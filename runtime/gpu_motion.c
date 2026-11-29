@@ -59,7 +59,7 @@ typedef struct Entry {
     u8 *fl;                  /* each word's W_ flags, as of its last change */
     u32 slow_at;             /* the last picture a word of it changed at the logic's pace (blendable until a logic frame on) */
     u8 lay, lay_tries; u16 lay_stride, lay_off;   /* (a launch's: its bones' layout, found from its bytes - lay 0 none) */
-    u8 dn; u16 dm[8];        /* (a draw's: where its rotation matrices start, 3x4 by rows, as of its last change) */
+    u8 dn, dm_known; u16 dm[8];   /* (a draw's: where its rotation matrices start, 3x4 by rows; dm_known: looked for) */
     struct Rig *rig;         /* (a launch's: its skeleton, learned from its bones - rig_step) */
 } Entry;
 struct Rig;
@@ -133,6 +133,7 @@ static void sweep(void) {
 }
 
 static int in_match;
+static u64 block_ns[2], block_calls[2];   /* (the drawing thread's time in motion_block, draws' and launches': the minute line) */
 static void picture_done(void) {
     pictures++;
     gen++;
@@ -161,6 +162,10 @@ static void picture_done(void) {
                 memset(q, 0, sizeof kind_stat[k]);
             }
             launch_pictures = 0;
+            fprintf(stderr, "[motion] the drawing thread's time in it: draws %.1f ms a second (%.2f us each), launches %.1f ms a second (%.2f us each)\n",
+                    (double)block_ns[0] / 60e6, block_calls[0] ? (double)block_ns[0] / 1e3 / (double)block_calls[0] : 0,
+                    (double)block_ns[1] / 60e6, block_calls[1] ? (double)block_ns[1] / 1e3 / (double)block_calls[1] : 0);
+            block_ns[0] = block_ns[1] = block_calls[0] = block_calls[1] = 0;
             static int bank_lines = -1;   /* (SSBU_MOTION_STATS=1: a line for each launch buffer's bank and size) */
             if (bank_lines < 0) { const char *v = getenv("SSBU_MOTION_STATS"); bank_lines = v && *v == '1'; }
             for (int i = 0; bank_lines && i < 24 && bank_stat[i].size; i++) {
@@ -412,7 +417,7 @@ static void memo_put(u64 key, const void *data, u32 n) {
  * together, as the game's own skeleton would have them. A bone with no parent found is blended as a matrix, as before. */
 enum { RIG_MAX = 512, RIG_LEARN = 48 };
 typedef struct Rig {
-    u32 nb, frames, ready;
+    u32 nb, frames, ready, size, kept, stored;   /* (size: its buffer's; kept: changes since ready; stored: in the file) */
     i16 par[RIG_MAX], cand[RIG_MAX];
     u16 conf[RIG_MAX];
     u8 bad[RIG_MAX];   /* (changes in a row that did not turn about the joint: 3 and the parent is given up) */
@@ -477,9 +482,71 @@ static void bone_get(const u32 *w, u32 i, u32 O, u32 S, int lay, float *m) {
     if (!m12_of(w + O + i * S, lay, m)) memcpy(m, w + O + i * S, 48);
 }
 static float rig_a[RIG_MAX][12], rig_b[RIG_MAX][12], rig_ia[RIG_MAX][12], rig_ib[RIG_MAX][12];
+/* Skeletons kept (2026-11-29, the owner's ask): each learned one is written to build/motion_skeletons.bin once its joints
+ * have settled, and a launch's bones are first tried against the kept ones of the same size and bone count - the one whose
+ * joints their first change turns about (85% of its bones or more) is taken at once, no second of learning in a match.
+ * Its joints go on being kept up, and a bone that does not fit is given up as ever. */
+#define SKEL_FILE "build/motion_skeletons.bin"
+enum { SKEL_MAX = 256 };
+typedef struct Kept { u32 size, nb; i16 par[RIG_MAX]; float x[RIG_MAX][3]; } Kept;
+static Kept *kept_skel[SKEL_MAX];
+static u32 kept_n, kept_loaded;
+static void skel_load(void) {
+    if (kept_loaded) return;
+    kept_loaded = 1;
+    FILE *f = fopen(SKEL_FILE, "rb");
+    if (!f) return;
+    u32 magic = 0, ver = 0;
+    if (fread(&magic, 4, 1, f) == 1 && magic == 0x4C4B534Du && fread(&ver, 4, 1, f) == 1 && ver == 1) {
+        Kept k;
+        while (kept_n < SKEL_MAX && fread(&k.size, 4, 1, f) == 1 && fread(&k.nb, 4, 1, f) == 1 && k.nb >= 2 && k.nb <= RIG_MAX &&
+               fread(k.par, 2, k.nb, f) == k.nb && fread(k.x, 12, k.nb, f) == k.nb) {
+            Kept *c = malloc(sizeof *c);
+            if (!c) break;
+            *c = k;
+            kept_skel[kept_n++] = c;
+        }
+    }
+    fclose(f);
+    fprintf(stderr, "[motion] %u skeletons kept from earlier matches (%s)\n", kept_n, SKEL_FILE);
+}
+static void skel_save(void) {
+    FILE *f = fopen(SKEL_FILE ".tmp", "wb");
+    if (!f) return;
+    u32 magic = 0x4C4B534Du, ver = 1;
+    fwrite(&magic, 4, 1, f); fwrite(&ver, 4, 1, f);
+    for (u32 i = 0; i < kept_n; i++) {
+        Kept *k = kept_skel[i];
+        fwrite(&k->size, 4, 1, f); fwrite(&k->nb, 4, 1, f); fwrite(k->par, 2, k->nb, f); fwrite(k->x, 12, k->nb, f);
+    }
+    int ok = fclose(f) == 0;
+    remove(SKEL_FILE);
+    if (ok) rename(SKEL_FILE ".tmp", SKEL_FILE);
+}
+/* (how well a kept skeleton fits this change of the bones: the share of its bones with a parent that turned about its joint) */
+static float skel_fit(const Kept *k, u32 nb) {
+    u32 tried = 0, fit = 0;
+    for (u32 c = 0; c < nb; c++) {
+        int p = k->par[c];
+        if (p < 0 || p >= (int)c) continue;
+        float ia[12], ib[12], qa[12], qb[12];
+        if (!aff_inv(rig_a[p], ia) || !aff_inv(rig_b[p], ib)) continue;
+        aff_mul(ia, rig_a[c], qa); aff_mul(ib, rig_b[c], qb);
+        float res = 0, mag = 1e-2f + sqrtf(k->x[c][0] * k->x[c][0] + k->x[c][1] * k->x[c][1] + k->x[c][2] * k->x[c][2]);
+        const float *qs[2] = {qa, qb};
+        for (int s2 = 0; s2 < 2; s2++)
+            for (int i = 0; i < 3; i++) {
+                float v = qs[s2][i * 4] * k->x[c][0] + qs[s2][i * 4 + 1] * k->x[c][1] + qs[s2][i * 4 + 2] * k->x[c][2] + qs[s2][i * 4 + 3] - k->x[c][i];
+                res += v * v; mag += fabsf(qs[s2][i * 4 + 3]);
+            }
+        tried++;
+        fit += sqrtf(res) <= 0.03f * mag;
+    }
+    return tried >= 4 ? (float)fit / (float)tried : 0;
+}
 /* (a change of a launch's bones, from was to now: learning, once a picture for one launch, or the joints kept up) */
 static u64 rig_learned_at;
-static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u32 S, int lay) {
+static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u32 S, int lay, u32 size) {
     if (nb < 2 || nb > RIG_MAX) return;
     if (!e->rig) { e->rig = calloc(1, sizeof(Rig)); if (!e->rig) return; e->rig->nb = nb; }
     Rig *g = e->rig;
@@ -494,6 +561,28 @@ static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u3
         else if (rig_learned_at == pictures) return;   /* (one skeleton's learning a picture: the drawing thread's time) */
     }
     if (!have) for (u32 i = 0; i < nb; i++) { bone_get(was, i, O, S, lay, rig_a[i]); bone_get(now, i, O, S, lay, rig_b[i]); }
+    if (!g->ready && !have && g->frames == 0 && !g->kept) {   /* (a kept skeleton that fits: taken, no learning) */
+        g->kept = 1;   /* (tried once) */
+        skel_load();
+        float best = 0.85f;
+        const Kept *take = NULL;
+        for (u32 i = 0; i < kept_n; i++)
+            if (kept_skel[i]->nb == nb && kept_skel[i]->size == size) { float fit = skel_fit(kept_skel[i], nb); if (fit >= best) { best = fit; take = kept_skel[i]; } }
+        if (take) {
+            for (u32 c = 0; c < nb; c++) {
+                g->par[c] = take->par[c];
+                for (int j = 0; j < 3; j++) g->x[c][j] = take->x[c][j];
+                const float w = 0.05f;   /* (its joint as a prior, kept up from here as a learned one is) */
+                g->N[c][0] = g->N[c][3] = g->N[c][5] = w; g->N[c][1] = g->N[c][2] = g->N[c][4] = 0;
+                for (int j = 0; j < 3; j++) g->r[c][j] = w * take->x[c][j];
+            }
+            g->ready = 1; g->stored = 1; g->size = size; g->kept = 0;
+            static int said;
+            if (said++ < 8) fprintf(stderr, "[motion] a kept skeleton taken: %u bones, %.0f%% of them fit at once\n", nb, best * 100);
+            return;
+        }
+        g->kept = 0;
+    }
     if (!g->ready && have) {
         for (u32 c = 1; c < nb; c++) {
             int best = best_of[c];
@@ -577,6 +666,18 @@ static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u3
         for (u32 k = c + 1; k < nb; k++)
             if (g->par[k] == (int)c) { for (int j = 0; j < 3; j++) sum[j] += g->x[k][j]; kids++; }
         for (int j = 0; j < 3; j++) g->x[c][j] = kids ? sum[j] / (float)kids : 0;
+    }
+    if (!g->stored && ++g->kept >= 120 && kept_n < SKEL_MAX) {   /* (settled: kept for the next matches) */
+        Kept *k = malloc(sizeof *k);
+        g->stored = 1;
+        if (k) {
+            k->size = size; k->nb = nb;
+            for (u32 c = 0; c < nb; c++) { k->par[c] = g->par[c]; for (int j = 0; j < 3; j++) k->x[c][j] = g->x[c][j]; }
+            skel_load();
+            kept_skel[kept_n++] = k;
+            skel_save();
+            fprintf(stderr, "[motion] a skeleton kept (%u bones): %u in %s\n", nb, kept_n, SKEL_FILE);
+        }
     }
 }
 /* Q blended f of the way from qa to qb as a turn about the joint x (scale blended, and what of Q is not a turn about x
@@ -705,7 +806,15 @@ static u32 unit_of(const Entry *e, u32 k, u32 slots, u32 L, u32 O, u32 S) {
 
 /* (the GPU thread) one constant buffer of the current draw (compute 0) or launch (compute 1): the bytes to draw with
  * instead of the game's (valid until the next call), or NULL for the game's own. */
+static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
+    if (!active) return NULL;
+    u64 t0 = rt_clock_ns();
+    const void *r = motion_block_(compute, bank, tex_bank, va, size, read);
+    block_ns[compute ? 1 : 0] += rt_clock_ns() - t0; block_calls[compute ? 1 : 0]++;
+    return r;
+}
+static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
     if (!compute && draw_menu) return NULL;   /* (a menus' program: drawn as it is) */
     if (compute && !display_motion_fighters()) return NULL;   /* (motion_fighters = off: the characters at the game's 60) */
     if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > (compute ? MAX_SIZE : 0x4000u) || (size & 3)) return NULL;   /* (draws: as before; launches' bones may be larger) */
@@ -729,7 +838,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
         e->prev = e->last + size; e->at = (u32 *)(e->prev + size); e->fl = (u8 *)(e->at + n);
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
-        e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0;
+        e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0; e->dn = 0; e->dm_known = 0;
         ks[K_FRESH]++;
         return NULL;
     }
@@ -755,14 +864,18 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
          * matrix's rows changing by more and less than a step - had some rows blended and others drawn as they were: a
          * matrix no rotation makes, and Steve drawn pale for a picture or two as he turned, the owner's clip. Each 3x4 of
          * rotation in a draw's buffer, as it is now and was, is one unit, turned as a pose like a bone.) */
-        e->dn = 0;
-        if (!L)
+        /* (looked for once - again only when one of them is a matrix no more: the KO sparks' hundreds of draws looked
+         * through at each change cost the drawing thread its 240) */
+        if (L) e->dn = 0;
+        if (!L && !e->dm_known) {
+            e->dn = 0; e->dm_known = 1;
             for (u32 k = 0; k + 12 <= n && k < 192 && e->dn < 8; k += 4) {   /* (the first 768 bytes: a draw's own matrices are there) */
                 float ma[12], mb[12];
                 Pose pa, pb;
                 memcpy(ma, last + k, 48); memcpy(mb, now + k, 48);
                 if (pose_of(ma, &pa) && pose_of(mb, &pb)) { e->dm[e->dn++] = (u16)k; k += 8; }
             }
+        }
         if (!L) slots = e->dn;
 #define UNIT(k) unit_of(e, k, slots, L, O, S)
         for (u32 u = 0; u < slots + n / 4 + 1; u++) grp_ok[u] = 1;
@@ -773,13 +886,16 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             int step = pose_step(last + k0, now + k0, L ? e->lay : 1);
             u32 bad = 0;
             if (step == 0) bad = ch;
-            else if (step < 0) for (u32 k = k0; k < k0 + len; k++) bad += now[k] != last[k] && !bone_smooth(last[k], now[k]);
+            else if (step < 0) {
+                for (u32 k = k0; k < k0 + len; k++) bad += now[k] != last[k] && !bone_smooth(last[k], now[k]);
+                if (!L) e->dm_known = 0;   /* (a draw's matrix no more: looked for again at its next change) */
+            }
             bs->v[B_GCH]++;
             bs->v[step == 1 ? B_GPOSE : step == 0 ? B_GJUMP : B_GNOTM]++;
             changed += ch; jumps += bad; unit_changed += ch; unit_jumps += bad;
             if (bad) grp_ok[i] = 0;
         }
-        if (L && slots >= 2) rig_step(e, last, now, slots, O, S, e->lay);   /* (the skeleton: learned, or its joints kept up) */
+        if (L && slots >= 2) rig_step(e, last, now, slots, O, S, e->lay, size);   /* (the skeleton: learned, or its joints kept up) */
         for (u32 k = 0; k < n; k++) {   /* (the rest: by rows of 4 words) */
             if (now[k] == last[k] || UNIT(k) < slots) continue;
             changed++;
