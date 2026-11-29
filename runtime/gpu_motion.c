@@ -46,7 +46,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
 extern volatile LONG rt_refresh_mult;      /* (kernel.c) the refreshes a 60 Hz frame now */
 extern volatile float rt_passes_per_logic; /* (hle_frame_rate.c) pictures a logic frame lasts at the game's speed now */
 
-enum { ENTRIES = 1 << 14, OCC = 1 << 14, MARKS = 64, MIN_SIZE = 48, MAX_SIZE = 0x4000, SWEEP_EVERY = 480, STALE = 240 };
+enum { ENTRIES = 1 << 14, OCC = 1 << 14, MARKS = 64, MIN_SIZE = 48, MAX_SIZE = 0x10000, SWEEP_EVERY = 480, STALE = 240 };
 
 typedef struct Entry {
     u64 key;
@@ -253,7 +253,7 @@ static Entry *pick(u32 bank, u32 size) {
 /* (the GPU thread) one constant buffer of the current draw (compute 0) or launch (compute 1): the bytes to draw with
  * instead of the game's (valid until the next call), or NULL for the game's own. */
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
-    if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > MAX_SIZE || (size & 3)) return NULL;
+    if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > (compute ? MAX_SIZE : 0x4000u) || (size & 3)) return NULL;   /* (draws: as before; launches' bones may be larger) */
     Entry *e;
     if (compute) {   /* (its bytes first: they choose its history) */
         read(va, size, scratch);

@@ -1405,7 +1405,7 @@ void watchdog_frame(void);   /* debug_watchdog.c (the freeze watchdog's "a frame
                               * code had started it, a Vulkan game that kept drawing wrote freeze reports and minidumps 5, 30 and
                               * 120 s into every online match; offline it stays off on Vulkan, as before) */
 int motion_active(void);   /* (gpu_motion.c) */
-static u64 vk_stat_res_age[5], vk_stat_res_writes;   /* (below, at the regions) */
+static u64 vk_stat_res_age[5], vk_stat_res_writes, vk_stat_motion_inputs;   /* (below, at the regions) */
 static void vk_present_(u64 guest, u32 width, u32 height) {
     (void)width; (void)height;
     enter();
@@ -1415,9 +1415,9 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
     gfx_stat_presented++;
     if (gfx_stat_presented % 14400 == 0 && motion_active()) {
         fprintf(stderr, "[vulkan] motion: draws reading what launches wrote, pictures after the write: 0:%llu 1:%llu 2:%llu 3:%llu 4+:%llu; "
-                        "%llu launch writes\n", vk_stat_res_age[0], vk_stat_res_age[1], vk_stat_res_age[2], vk_stat_res_age[3],
-                vk_stat_res_age[4], vk_stat_res_writes);
-        memset(vk_stat_res_age, 0, sizeof vk_stat_res_age); vk_stat_res_writes = 0;
+                        "%llu launch writes; %llu launches' inputs blended\n", vk_stat_res_age[0], vk_stat_res_age[1], vk_stat_res_age[2], vk_stat_res_age[3],
+                vk_stat_res_age[4], vk_stat_res_writes, vk_stat_motion_inputs);
+        memset(vk_stat_res_age, 0, sizeof vk_stat_res_age); vk_stat_res_writes = 0; vk_stat_motion_inputs = 0;
     }
     if (gfx_stat_presented == 600) trial_passed();   /* (renderer = auto: past its first seconds) */
     unsigned bw, bh;
@@ -1917,7 +1917,7 @@ static VkDeviceSize ssbo_align = 256;
 /* (display.ini's motion: draws that read a region, by how many pictures before a launch last wrote it - 0 this picture,
  * 4: 4 or more - and the launches' regions written; logged once a minute: whether the fighters' draws read the skinning
  * done for their own picture, with its blended bones) */
-static u64 vk_stat_res_age[5], vk_stat_res_writes;
+static u64 vk_stat_res_age[5], vk_stat_res_writes, vk_stat_motion_inputs;
 static void res_read_note(const Resident *r) {
     u64 age = gfx_stat_presented - r->written;
     vk_stat_res_age[age < 4 ? age : 4]++;
@@ -2053,12 +2053,15 @@ static Resident *input_buffer(u64 va, u64 size) {
         b->used = ++tick;
         /* (asked every launch: asking once a submission, as resident_check does, drew the fighters pale again -
          * the CPU rewrites these inputs between launches of one submission) */
-        if (watch_written(g, size, &b->seen)) { resident_fill(b, 0, size); vk_stat_input_refills++; vk_stat_input_refill_bytes += size; }
+        if (watch_written(g, size, &b->seen)) {
+            resident_fill(b, 0, size); vk_stat_input_refills++; vk_stat_input_refill_bytes += size;
+            b->written = gfx_stat_presented;   /* (an input's: the picture the CPU last wrote it - motion blends those it writes) */
+        }
         return b;
     }
     b = lru;
     resident_drop(b);
-    Resident made = {va, size, g, 0, 0, ++tick, ((size + 15) & ~15ull) + 256, VK_NULL_HANDLE, {0}, 0};
+    Resident made = {va, size, g, 0, 0, ++tick, ((size + 15) & ~15ull) + 256, VK_NULL_HANDLE, {0}, gfx_stat_presented - 1000};
     made.buf = make_buffer(made.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &made.mem);
     if (!made.buf) return NULL;
     *b = made;
@@ -5956,6 +5959,23 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
         if (r && writes) { r->written = gfx_stat_presented; vk_stat_res_writes++; }
         if (r) resident_check(r);
         if (!r && learned && !writes && (r = input_buffer(va, size)) != NULL) {   /* only read: cached */
+            /* (motion: an input the CPU writes every logic frame - the fighters' bones, 2026-11-29: the draws read the
+             * skinning done for their own picture, yet fighters moved at 60 with every constant buffer blended - is
+             * blended as the constant buffers are; one it has not written lately - the meshes - stays the cached one) */
+            if (blend && size <= 0x10000 && gfx_stat_presented - r->written <= 8) {
+                const void *m = motion_block(1, 32 + k, 0xFF, va, (u32)size, read_gpu);
+                VkBuffer mb;
+                VkDeviceSize moff;
+                u32 mbytes = (size + 15) & ~15u;
+                u8 *mp = m ? arena(mbytes, ssbo_align, &mb, &moff) : NULL;
+                if (mp) {
+                    memcpy(mp, m, size);
+                    if (mbytes > size) memset(mp + size, 0, mbytes - size);
+                    sb[k] = (VkDescriptorBufferInfo){mb, moff, mbytes};
+                    vk_stat_motion_inputs++;
+                    continue;
+                }
+            }
             sb[k] = (VkDescriptorBufferInfo){r->buf, 0, (size + 3) & ~3ull};
             continue;
         }
