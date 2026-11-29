@@ -823,6 +823,11 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
 }
 static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
     if (!compute && draw_menu) return NULL;   /* (a menus' program: drawn as it is) */
+    /* (a draw's big buffers - 4 KB and up: a stage's light and shadow tables, its instances' lists - are drawn as they are:
+     * read and compared at every draw of every picture, they were most of the blending's time on a busy stage (the drawing
+     * thread 99% busy on the Galaxy stage at 240, the owner's log), and the renderer keeps them on the card, checked once
+     * a submission. What moves - the camera, a model's matrices - is in the small ones.) */
+    if (!compute && size >= 0x1000) return NULL;
     if (compute && !display_motion_fighters()) return NULL;   /* (motion_fighters = off: the characters at the game's 60) */
     if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > (compute ? MAX_SIZE : 0x4000u) || (size & 3)) return NULL;   /* (draws: as before; launches' bones may be larger) */
     Entry *e;
