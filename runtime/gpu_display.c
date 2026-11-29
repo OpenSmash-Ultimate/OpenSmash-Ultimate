@@ -73,7 +73,6 @@ static struct {
 static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
-static int cfg_frame_gen;          /* display.ini's frame_gen: 0 off, 1 on (display_frame_gen) */
 static int cfg_motion_fighters = 1;   /* display.ini's motion_fighters: the characters' own animation blended too (display_motion_fighters) */
 static int cfg_menu_frame_rate = 120;   /* display.ini's menu_frame_rate: the menus' frames a second, at most frame_rate's */
 
@@ -148,10 +147,6 @@ static const char DEFAULT_INI[] =
     ";   camera, the stage and the effects move at frame_rate and the characters animate at the game's 60 - clean on every\n"
     ";   character; on: smoother characters, with now and then a part drawn wrong for a picture on fast moves.\n"
     "motion_fighters = on\n"
-    "; frame_gen = off | on (testing, Vulkan): with frame_rate 120 or 240, the game draws a picture only once a logic frame\n"
-    ";   (as at 60) and the pictures between are its last one drawn again, the characters and the camera moved ahead\n"
-    ";   (extrapolated). Much less work for the processor on busy stages; the logic and its input timing are unchanged.\n"
-    "frame_gen = off\n"
     "; menu_frame_rate = 60 | 120 | 240: with frame_rate 120 or 240, the frames a second outside a match (the menus, the\n"
     ";   select screens, the results), at most frame_rate; a match gets frame_rate as it loads. 60: the menus and their\n"
     ";   animations exactly as at 60. 120: smoother, some menu animations quicker. 240: smoothest, those quicker still.\n"
@@ -343,7 +338,6 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
         else if (!_stricmp(key, "motion_fighters")) cfg_motion_fighters = !(!_stricmp(value, "off") || !_stricmp(value, "0") || !_stricmp(value, "false"));
         else if (!_stricmp(key, "menu_frame_rate")) cfg_menu_frame_rate = parse_frame_rate(value, path);
-        else if (!_stricmp(key, "frame_gen")) cfg_frame_gen = !_stricmp(value, "on") || !_stricmp(value, "1") || !_stricmp(value, "true");
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
         else if (!_stricmp(key, "runahead")) (void)value;   /* (ignored: run-ahead is off for everyone, issue #250; SSBU_RUNAHEAD only) */
@@ -384,7 +378,6 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if ((env = getenv("SSBU_MOTION")) && *env) cfg_motion = parse_motion(env, "SSBU_MOTION");
     if ((env = getenv("SSBU_MOTION_FIGHTERS")) && *env) cfg_motion_fighters = !(*env == '0' || !_stricmp(env, "off"));
     if ((env = getenv("SSBU_MENU_FRAME_RATE")) && *env) cfg_menu_frame_rate = parse_frame_rate(env, "SSBU_MENU_FRAME_RATE");
-    if ((env = getenv("SSBU_FRAME_GEN")) && *env) cfg_frame_gen = !_stricmp(env, "on") || atoi(env) > 0;
     if ((env = getenv("SSBU_LOW_LATENCY")) && *env) cfg.low_latency = atoi(env) != 0;
     if ((env = getenv("SSBU_WINDOW_SIZE")) && *env) sscanf(env, "%dx%d", &cfg.width, &cfg.height);
     if ((env = getenv("SSBU_RENDER_SCALE")) && *env) parse_render_scale(env);
@@ -424,7 +417,6 @@ static volatile LONG saved_motion = -1;
 int display_motion(void) { load(); return saved_motion >= 0 ? (int)saved_motion : cfg_motion; }
 int display_motion_fighters(void) { load(); return cfg_motion_fighters; }
 void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 2 ? 2 : mode); }
-int display_frame_gen(void) { load(); return cfg_frame_gen; }
 void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
 int net_match_now(void);     /* (host.c: a networked match set up or under way) */
 /* The refreshes the game sees in a 60 Hz frame now: frame_rate / 60, but 1 while a networked match is set up or under way
