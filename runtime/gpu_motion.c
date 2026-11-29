@@ -71,7 +71,7 @@ static u8 scratch[MAX_SIZE], out[MAX_SIZE];
 /* (per kind, [0] a draw's, [1] a launch's - the fighters' skinning: seen with a history, its history started, blended,
  * left alone as faster than the logic, as a cut, as still, and none of its words to blend; and the pictures with a launch) */
 enum { K_SEEN, K_FRESH, K_BLEND, K_FAST, K_CUT, K_STILL, K_NONE, K_N };
-static u64 kind_stat[2][K_N], launch_pictures, launch_pic_was;
+static u64 kind_stat[2][K_N], launch_pictures, launch_pic_was, gap_hist[10];   /* (gap_hist: launches' words, pictures between changes) */
 static u64 stat_blended, stat_live, stat_cut, stat_words;   /* (stat_words: blended though others in the buffer change faster) */
 
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); return h * 0xff51afd7ed558ccdull ^ (h >> 29); }
@@ -131,7 +131,12 @@ static void picture_done(void) {
                         k ? "skinning launches' buffers" : "draws' buffers", (unsigned long long)q[K_SEEN], (unsigned long long)q[K_FRESH],
                         (unsigned long long)q[K_BLEND], (unsigned long long)q[K_FAST], (unsigned long long)q[K_CUT],
                         (unsigned long long)q[K_STILL], (unsigned long long)q[K_NONE], k ? "" : "\n");
-                if (k) fprintf(stderr, " (in %llu pictures)\n", (unsigned long long)launch_pictures);
+                if (k) {
+                    fprintf(stderr, " (in %llu pictures); their words' changes, pictures apart:", (unsigned long long)launch_pictures);
+                    for (int g = 0; g < 10; g++) fprintf(stderr, " %d%s:%llu", g, g == 9 ? "+" : "", (unsigned long long)gap_hist[g]);
+                    fputc('\n', stderr);
+                    memset(gap_hist, 0, sizeof gap_hist);
+                }
                 memset(q, 0, sizeof kind_stat[k]);
             }
             launch_pictures = 0;
@@ -276,8 +281,15 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             if (now[k] == last[k]) continue;
             u32 gap = pic - e->at[k];
             u8 fl = 0;
-            if ((float)gap < per * 0.75f) fl |= W_FAST;
-            if ((float)gap <= per * 1.25f) fl |= W_MOVING;
+            /* (a skinning launch's bones: the GPU thread reads them as it reaches the launch, and the game's thread may have
+             * written the next logic frame's by then or not yet - at normal speed (4 pictures a logic frame at 240) their
+             * changes came 2-3 and 5-6 pictures apart, every bone "faster than the logic", fighters drawn at 60; at
+             * training's 2/3 speed (6 apart) the same wobble fit and they moved at 240: the owner's test, 2026-11-29. A
+             * launch's word is fast only when it changes within half a logic frame, and in motion up to one and three quarters.) */
+            float fast = compute ? 0.5f : 0.75f, moving = compute ? 1.75f : 1.25f;
+            if (compute && k % 4 == 0) gap_hist[gap < 9 ? gap : 9]++;
+            if ((float)gap < per * fast) fl |= W_FAST;
+            if ((float)gap <= per * moving) fl |= W_MOVING;
             int blendable = !e->cut && !(fl & W_FAST) && smooth(last[k], now[k]);
             prev[k] = blendable ? last[k] : now[k];   /* (a jump, a cut, a fast word: nothing to blend from) */
             last[k] = now[k];
