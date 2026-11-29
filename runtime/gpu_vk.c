@@ -1773,8 +1773,10 @@ static void kept_drop(Kept *e) {
 }
 /* (note_wrote) guest memory [lo, hi) written by the GPU's commands: kept buffers over it are stale */
 static void ks_written(u64 lo, u64 hi);
+static void inputs_written(u64 lo, u64 hi);
 static void kept_written(u64 lo, u64 hi) {
     ks_written(lo, hi);
+    inputs_written(lo, hi);
     if (hi - lo > (1ull << 32)) return;   /* (somewhere unknown) */
     int any = 0;
     for (u64 b = lo >> 16; b <= (hi - 1) >> 16 && !any; b++) any = kept_blocks[KEPT_BLOCK(b)] != 0;
@@ -2255,7 +2257,14 @@ static VkBufferView resident_texels(Resident *r, u64 va, u64 size, u32 *skip) {
 /* Compute inputs (what a launch only reads: bind poses, skin weights): device buffers of guest memory, taken
  * again when the write watch says the CPU wrote them (gpu_d3d11.c's input buffers). */
 #define MAX_INPUTS 128
+#define INPUT_QUIET 60
+static u64 vk_stat_input_asks_saved;
 static Resident inputs[MAX_INPUTS];
+/* (kept_written: the GPU's commands wrote guest memory [lo, hi), [0, ~0) somewhere: the inputs there asked again at their next launch) */
+static void inputs_written(u64 lo, u64 hi) {
+    for (u32 i = 0; i < MAX_INPUTS; i++)
+        if (inputs[i].buf && inputs[i].guest < hi && lo < inputs[i].guest + inputs[i].size) inputs[i].asked = 0;
+}
 static Resident *input_buffer(u64 va, u64 size) {
     u64 g = gpu_va_to_guest(va);
     if (!g || !size || !watched(g, size) || gpu_va_to_guest(va + size - 1) != g + size - 1) return NULL;
@@ -2267,8 +2276,15 @@ static Resident *input_buffer(u64 va, u64 size) {
     if (b) {
         b->used = ++tick;
         /* (asked every launch: asking once a submission, as resident_check does, drew the fighters pale again -
-         * the CPU rewrites these inputs between launches of one submission) */
-        if (watch_written(g, size, &b->seen)) {
+         * the CPU rewrites these inputs between launches of one submission. But only those it writes: the meshes
+         * the skinning reads never change, and asking about them at every launch - a call into the system over
+         * their pages, thousands a second - was a fifth of the drawing thread with Mr. Game & Watch on a busy stage.
+         * An input the CPU has not written for INPUT_QUIET pictures is asked once a submission; one written since,
+         * every launch again.) */
+        int ask = gfx_stat_presented - b->written <= INPUT_QUIET || b->asked != gpu_stat_batches;
+        if (!ask) vk_stat_input_asks_saved++;
+        if (ask) b->asked = gpu_stat_batches;
+        if (ask && watch_written(g, size, &b->seen)) {
             resident_fill(b, 0, size); vk_stat_input_refills++; vk_stat_input_refill_bytes += size;
             b->written = gfx_stat_presented;   /* (an input's: the picture the CPU last wrote it - motion blends those it writes) */
         }
@@ -6767,9 +6783,9 @@ static void vk_status_lines(void) {
         if (vk_landing_status(said, sizeof said)) fputs(said, stderr);   /* (a landing past a stack top grew: SSBU_VK_STACK_LANDING) */
     }
     fprintf(stderr, "[status] vulkan launches' parts (s): program %.2f, constant buffers %.2f, storage buffers %.2f, set %.2f, recording %.2f, "
-                    "learning's read-back %.2f; compute inputs taken again %llu (%llu MB)\n",
+                    "learning's read-back %.2f; compute inputs taken again %llu (%llu MB), asked about once a submission %llu times\n",
             vk_ns_launch[0] / 1e9, vk_ns_launch[1] / 1e9, vk_ns_launch[2] / 1e9, vk_ns_launch[3] / 1e9, vk_ns_launch[4] / 1e9, vk_ns_launch[5] / 1e9,
-            vk_stat_input_refills, vk_stat_input_refill_bytes >> 20);
+            vk_stat_input_refills, vk_stat_input_refill_bytes >> 20, vk_stat_input_asks_saved);
     if (warm_nrecords)
         fprintf(stderr, "[status] vulkan warm start: %u pipelines and programs listed, %lld programs loaded (%llu taken by draws), %lld pipelines made (%llu drawn with), %ld left out%s\n",
                 warm_nrecords, (long long)vk_stat_warm_loaded, vk_stat_warm_taken, (long long)vk_stat_warm_pipelines, vk_stat_warm_used, (long)warm_left,
