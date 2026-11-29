@@ -193,7 +193,7 @@ static Entry *find(u64 key, int make) {
 }
 
 /* A word moved by a small step: both ordinary floats (or zero), the difference small beside them. */
-static int smooth(u32 a, u32 b) {
+static __attribute__((unused)) int smooth(u32 a, u32 b) {
     if (((a & 0x7f800000u) == 0 && (a & 0x7fffffffu)) || ((b & 0x7f800000u) == 0 && (b & 0x7fffffffu))) return 0;   /* (an integer's bits) */
     float x, y;
     memcpy(&x, &a, 4); memcpy(&y, &b, 4);
@@ -202,6 +202,9 @@ static int smooth(u32 a, u32 b) {
     return m < 1e7f && (d <= 0.25f * m || d < 1e-3f);
 }
 
+/* (2026-11-29, later: the draws' buffers too - a fighter's own matrices are theirs, and with a third of their words through
+ * zero a turning fighter's draw was a cut, drawn as the game's newest while the rest lagged it: with interpolate the parts
+ * of one fighter a logic frame apart, the owner's "extrapolate looks better"; smooth() is no longer used.) */
 /* A bone's word moved by a small step (a skinning launch's buffers: 3x4 matrices). smooth() asks a step of a quarter of
  * the value - and a rotation's entries pass through zero as a bone turns: at normal speed a fighter's bones turned far
  * enough in a logic frame that a third of the words read as jumps, the whole buffer as a cut, and fighters were drawn at
@@ -289,7 +292,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
         u32 changed = 0, jumps = 0;
         for (u32 k = 0; k < n; k++)
-            if (now[k] != last[k]) { changed++; jumps += !(compute ? bone_smooth(last[k], now[k]) : smooth(last[k], now[k])); }
+            if (now[k] != last[k]) { changed++; jumps += !bone_smooth(last[k], now[k]); }
         e->live = (float)(e->passes + 1) < per * 0.75f;   /* (the buffer changed again sooner than a logic frame lasts) */
         e->moving = (float)(e->passes + 1) <= per * 1.25f;  /* (and changed a logic frame before too: in motion, not a step from rest) */
         e->cut = jumps * 3 > changed;
@@ -300,7 +303,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             if (compute && k % 4 == 0) gap_hist[gap < 9 ? gap : 9]++;   /* (the launches' words: 4 apart at 240, as they should) */
             if ((float)gap < per * 0.75f) fl |= W_FAST;
             if ((float)gap <= per * 1.25f) fl |= W_MOVING;
-            int blendable = !e->cut && !(fl & W_FAST) && (compute ? bone_smooth(last[k], now[k]) : smooth(last[k], now[k]));
+            int blendable = !e->cut && !(fl & W_FAST) && bone_smooth(last[k], now[k]);
             prev[k] = blendable ? last[k] : now[k];   /* (a jump, a cut, a fast word: nothing to blend from) */
             last[k] = now[k];
             e->at[k] = pic;
