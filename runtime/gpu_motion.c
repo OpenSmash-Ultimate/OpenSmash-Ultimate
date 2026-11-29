@@ -58,6 +58,8 @@ typedef struct Entry {
     u32 *at;                 /* each word's picture of its last change (pictures, low 32 bits) */
     u8 *fl;                  /* each word's W_ flags, as of its last change */
     u32 slow_at;             /* the last picture a word of it changed at the logic's pace (blendable until a logic frame on) */
+    u8 lay, lay_tries; u16 lay_stride, lay_off;   /* (a launch's: its bones' layout, found from its bytes - lay 0 none) */
+    u8 dn; u16 dm[8];        /* (a draw's: where its rotation matrices start, 3x4 by rows, as of its last change) */
 } Entry;
 enum { W_FAST = 1, W_MOVING = 2, W_POSE = 4 };   /* (W_POSE: this picture's output has its bone's pose) */
 static Entry table[ENTRIES];
@@ -68,12 +70,25 @@ static int active;           /* this picture: blend (motion on and frame_rate ab
 static SRWLOCK marks_lock = SRWLOCK_INIT;
 static u64 mark_at[MARKS], marks_in, marks_out;
 static u8 scratch[MAX_SIZE], out[MAX_SIZE];
-static u8 grp_ok[MAX_SIZE / 16 + 1];   /* (motion_block: each matrix or row of the buffer, whether it blends) */
+static u8 grp_ok[MAX_SIZE / 4 + 2];   /* (groups of 4 words or more) */   /* (motion_block: each matrix or row of the buffer, whether it blends) */
 /* (per kind, [0] a draw's, [1] a launch's - the fighters' skinning: seen with a history, its history started, blended,
  * left alone as faster than the logic, as a cut, as still, and none of its words to blend; and the pictures with a launch) */
 enum { K_SEEN, K_FRESH, K_BLEND, K_FAST, K_CUT, K_STILL, K_NONE, K_N };
 static u64 kind_stat[2][K_N], launch_pictures, launch_pic_was, gap_hist[10];   /* (gap_hist: launches' words, pictures between changes) */
-static u64 stat_blended, stat_live, stat_cut, stat_words;   /* (stat_words: blended though others in the buffer change faster) */
+static u64 stat_blended, stat_live, stat_cut, stat_words;
+/* (the launches' buffers by bank and size, logged with the minute line: which are blended, which left alone and why, and
+ * of their 16-word groups that changed, how many moved as a pose, were not a matrix, jumped, or changed too fast) */
+enum { B_SEEN, B_BLEND, B_FAST, B_CUT, B_STILL, B_NONE, B_GCH, B_GPOSE, B_GNOTM, B_GJUMP, B_GFAST, B_OUTPOSE, B_N };
+typedef struct BankStat { u32 bank, size, lay, stride, off; u64 v[B_N]; } BankStat;
+static BankStat bank_stat[24];
+static BankStat *bank_of(u32 bank, u32 size) {
+    for (int i = 0; i < 24; i++) {
+        if (bank_stat[i].size == size && bank_stat[i].bank == bank) return &bank_stat[i];
+        if (!bank_stat[i].size) { bank_stat[i].bank = bank; bank_stat[i].size = size; return &bank_stat[i]; }
+    }
+    return NULL;
+}
+static BankStat bank_dummy;   /* (stat_words: blended though others in the buffer change faster) */
 
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); return h * 0xff51afd7ed558ccdull ^ (h >> 29); }
 
@@ -141,6 +156,20 @@ static void picture_done(void) {
                 memset(q, 0, sizeof kind_stat[k]);
             }
             launch_pictures = 0;
+            static int bank_lines = -1;   /* (SSBU_MOTION_STATS=1: a line for each launch buffer's bank and size) */
+            if (bank_lines < 0) { const char *v = getenv("SSBU_MOTION_STATS"); bank_lines = v && *v == '1'; }
+            for (int i = 0; bank_lines && i < 24 && bank_stat[i].size; i++) {
+                u64 *v = bank_stat[i].v;
+                if (v[B_SEEN] < 1000) continue;
+                fprintf(stderr, "[motion]   launch bank %u size 0x%x (bones: layout %u, every %u words from %u): %llu seen, %llu blended (%llu bones posed), left alone %llu faster, %llu cut, %llu still, "
+                                "%llu nothing; groups changed %llu: %llu poses, %llu jumps, %llu not matrices, %llu too fast\n",
+                        bank_stat[i].bank, bank_stat[i].size, bank_stat[i].lay, bank_stat[i].stride, bank_stat[i].off, (unsigned long long)v[B_SEEN], (unsigned long long)v[B_BLEND],
+                        (unsigned long long)v[B_OUTPOSE], (unsigned long long)v[B_FAST], (unsigned long long)v[B_CUT],
+                        (unsigned long long)v[B_STILL], (unsigned long long)v[B_NONE], (unsigned long long)v[B_GCH],
+                        (unsigned long long)v[B_GPOSE], (unsigned long long)v[B_GJUMP], (unsigned long long)v[B_GNOTM],
+                        (unsigned long long)v[B_GFAST]);
+            }
+            memset(bank_stat, 0, sizeof bank_stat);
         }
     }
     int was = active;
@@ -227,9 +256,28 @@ static int bone_smooth(u32 a, u32 b) {
  * backflip, his fingers: steps at 60 and warps, the owner's 240 fps clip). 0: not a bone's matrix (other data: blended
  * word by word, as before). */
 typedef struct Pose { float q[4], s[3], t[3]; } Pose;
-static int pose_of(const u32 *w, Pose *p) {
-    float m[12];
-    memcpy(m, w, sizeof m);
+/* A launch's bones (2026-11-29): 3x4 matrices - three rows of four words, the translation in each row's 4th - one every
+ * 12 or 16 words from some start, or 4x4 ones column by column (the translation in words 12-14). Which, is found from each
+ * buffer's bytes (layout_find): taking them as 12 words from its start found one bone in four, and as 4x4 rows with a
+ * (0 0 0 1) last row none - the log's "not matrices". lay 1: rows (12 words); 2: 16 words by columns. */
+static int is_about(float v, float want) { return fabsf(v - want) < 1e-3f; }
+static u32 lay_len(int lay) { return lay == 2 ? 16 : 12; }
+static int m12_of(const u32 *w, int lay, float *m) {
+    if (lay == 1) { memcpy(m, w, 48); return 1; }
+    float f[16];
+    memcpy(f, w, sizeof f);
+    if (!(is_about(f[3], 0) && is_about(f[7], 0) && is_about(f[11], 0) && is_about(f[15], 1))) return 0;
+    for (int r = 0; r < 3; r++) { for (int c = 0; c < 3; c++) m[r * 4 + c] = f[c * 4 + r]; m[r * 4 + 3] = f[12 + r]; }
+    return 1;
+}
+static void m12_put(const float *m, int lay, const u32 *like, u32 *w) {
+    if (lay == 1) { memcpy(w, m, 48); return; }
+    float f[16];
+    memcpy(f, like, sizeof f);
+    for (int r = 0; r < 3; r++) { for (int c = 0; c < 3; c++) f[c * 4 + r] = m[r * 4 + c]; f[12 + r] = m[r * 4 + 3]; }
+    memcpy(w, f, sizeof f);
+}
+static int pose_of(const float *m, Pose *p) {
     for (int i = 0; i < 12; i++) if (!isfinite(m[i]) || fabsf(m[i]) > 1e6f) return 0;
     float r[3][3];
     for (int c = 0; c < 3; c++) {
@@ -264,12 +312,13 @@ static int pose_of(const u32 *w, Pose *p) {
 /* The turn between two poses (radians, the shorter way), and whether a logic frame's step from a to b is a move: a turn
  * under 100 degrees, a scale and a translation that change by a step and not a jump. -1: not both bones' matrices. */
 static float pose_dot(const Pose *a, const Pose *b) { return a->q[0] * b->q[0] + a->q[1] * b->q[1] + a->q[2] * b->q[2] + a->q[3] * b->q[3]; }
-static int pose_step(const u32 *from, const u32 *to) {
+static int pose_step(const u32 *from, const u32 *to, int lay) {
     Pose a, b;
-    if (!pose_of(from, &a) || !pose_of(to, &b)) return -1;
+    float ma[12], mb[12];
+    if (!m12_of(from, lay, ma) || !m12_of(to, lay, mb) || !pose_of(ma, &a) || !pose_of(mb, &b)) return -1;
     float d = fabsf(pose_dot(&a, &b));
     if (d > 1) d = 1;
-    if (2 * acosf(d) > 1.745f) return 0;
+    if (2 * acosf(d) > 2.97f) return 0;   /* (past 170 degrees the shorter way may be the wrong one: a jump) */
     for (int k = 0; k < 3; k++) {
         float m = fmaxf(fabsf(a.t[k]), fabsf(b.t[k]));
         if (fabsf(b.t[k] - a.t[k]) > fmaxf(0.25f * m, 8.0f)) return 0;
@@ -277,32 +326,48 @@ static int pose_step(const u32 *from, const u32 *to) {
     }
     return 1;
 }
-/* The pose f of the way from a to b (f past 1: carried on, extrapolate) into 12 words; 0 when either is not a bone's. */
-static int pose_blend(const u32 *from, const u32 *to, float f, u32 *outw) {
+/* The pose f of the way from a to b (f past 1: carried on, extrapolate) into its 16 words; 0 when either is not a bone's. */
+static int pose_blend(const u32 *from, const u32 *to, float f, u32 *outw, int lay) {
     Pose a, b;
-    if (!pose_of(from, &a) || !pose_of(to, &b)) return 0;
-    float d = pose_dot(&a, &b), sign = 1;
-    if (d < 0) { d = -d; sign = -1; }
+    float ma[12], mb[12], m[12];
+    if (!m12_of(from, lay, ma) || !m12_of(to, lay, mb) || !pose_of(ma, &a) || !pose_of(mb, &b)) return 0;
+    float d = fabsf(pose_dot(&a, &b));
     if (d > 1) d = 1;
-    float th = acosf(d), wa, wb;
-    if (th < 1e-4f) { wa = 1 - f; wb = f; }
-    else { float st = sinf(th); wa = sinf((1 - f) * th) / st; wb = sinf(f * th) / st; }
-    float q[4], n = 0;
-    for (int k = 0; k < 4; k++) { q[k] = wa * a.q[k] + wb * sign * b.q[k]; n += q[k] * q[k]; }
-    if (n < 1e-8f) return 0;
-    n = 1 / sqrtf(n);
-    for (int k = 0; k < 4; k++) q[k] *= n;
-    float x = q[0], y = q[1], z = q[2], w = q[3];
-    float r[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
-                     {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
-                     {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
-    float m[12];
-    for (int row = 0; row < 3; row++) {
-        for (int c = 0; c < 3; c++) m[row * 4 + c] = r[row][c] * (a.s[c] + (b.s[c] - a.s[c]) * f);
-        m[row * 4 + 3] = a.t[row] + (b.t[row] - a.t[row]) * f;
+    float turn = 2 * acosf(d);
+    /* (the matrices blended as they are, 2026-11-29: every vertex goes straight from where one logic frame put it to where
+     * the next puts it, so bones that share vertices - a shoulder, an elbow, a wrist - always agree. Turned as a pose (a
+     * quaternion, and the translation about the point that moved least) a fast swing kept each bone's shape but not its
+     * place: Steve's arm flew off his body in his up tilt and as he ran, Sora's arm stretched - the owner's clips. The
+     * price: a bone turning far in a logic frame is drawn a little smaller between the two, for a picture or two.
+     * extrapolate: carried on in full under 25 degrees a logic frame, less up to 60, not past it - a matrix carried on
+     * grows as it turns.) */
+    if (f > 1) {
+        float k = (1.047f - turn) / 0.611f;
+        f = 1 + (f - 1) * (k < 0 ? 0 : k > 1 ? 1 : k);
     }
-    memcpy(outw, m, sizeof m);
+    for (int k = 0; k < 12; k++) m[k] = ma[k] + (mb[k] - ma[k]) * f;
+    m12_put(m, lay, to, outw);
     return 1;
+}
+
+/* A launch buffer's bones: the layout, stride and start under which most of its first 64 places hold a rotation matrix. */
+static void layout_find(Entry *e, const u32 *w, u32 n) {
+    u32 best = 0;
+    e->lay = 0;
+    for (int lay = 1; lay <= 2; lay++)
+        for (u32 stride = lay == 1 ? 12 : 16; stride <= 16; stride += 4)
+            for (u32 off = 0; off < stride; off += 4) {
+                u32 found = 0, places = 0;
+                for (u32 k0 = off; k0 + lay_len(lay) <= n && places < 64; k0 += stride) {
+                    float m[12];
+                    Pose p;
+                    places++;
+                    if (m12_of(w + k0, lay, m) && pose_of(m, &p)) found++;
+                }
+                if (found > best && found >= 4 && found * 10 >= places * 6) {
+                    best = found; e->lay = (u8)lay; e->lay_stride = (u16)stride; e->lay_off = (u16)off;
+                }
+            }
 }
 
 /* A skinning launch's buffer: the history it continues (2026-11-29). Launches of the same program on the same mesh - the
@@ -334,13 +399,26 @@ static Entry *pick(u32 bank, u32 size) {
         }
         if (d < best_d) { best_d = d; best = e; }
     }
-    if (best && (best_d < 1e30f || !fresh)) return best;
+    /* (none near enough - each sampled word off by a quarter of itself on average: not this launch's history, whichever
+     * it is; continued anyway, its bones blended toward another mesh's - Sephiroth's coat drawn in shreds, the owner's
+     * clip. A new history, or none: drawn as the game's own) */
+    u32 samples = (n + step - 1) / step;
+    if (best && best_d < 1e30f && best_d <= 0.25f * (float)samples) return best;
+    if (best && !fresh && best_d >= 1e30f) return best;
     return fresh ? find(fresh, 1) : NULL;
+}
+
+/* The unit a word blends with: a launch's bone (its layout), a draw's matrix (e->dm), or else its row of 4 words. */
+static u32 unit_of(const Entry *e, u32 k, u32 slots, u32 L, u32 O, u32 S) {
+    if (L) return slots && k >= O && (k - O) / S < slots && (k - O) % S < L ? (k - O) / S : slots + k / 4;
+    for (u32 i = 0; i < e->dn; i++) if (k >= e->dm[i] && k < e->dm[i] + 12u) return i;
+    return slots + k / 4;
 }
 
 /* (the GPU thread) one constant buffer of the current draw (compute 0) or launch (compute 1): the bytes to draw with
  * instead of the game's (valid until the next call), or NULL for the game's own. */
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
+    if (compute && !display_motion_fighters()) return NULL;   /* (motion_fighters = off: the characters at the game's 60) */
     if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > (compute ? MAX_SIZE : 0x4000u) || (size & 3)) return NULL;   /* (draws: as before; launches' bones may be larger) */
     Entry *e;
     if (compute) {   /* (its bytes first: they choose its history) */
@@ -361,11 +439,14 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
         e->prev = e->last + size; e->at = (u32 *)(e->prev + size); e->fl = (u8 *)(e->at + n);
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
-        e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u;
+        e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0;
         ks[K_FRESH]++;
         return NULL;
     }
     ks[K_SEEN]++;
+    BankStat *bs = compute ? bank_of(bank, size) : NULL;
+    if (!bs) bs = &bank_dummy;
+    bs->v[B_SEEN]++;
     float per = rt_passes_per_logic > 1 ? rt_passes_per_logic : (float)rt_refresh_mult;
     const u32 *now = (const u32 *)scratch;
     u32 *last = (u32 *)e->last, *prev = (u32 *)e->prev;
@@ -375,27 +456,56 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
      * the stage moved at 240. Now a word that changed sooner than a logic frame after its own last change is drawn as it
      * is (W_FAST), and the rest blend between their own last two values, each from its own change. */
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
-        u32 changed = 0, jumps = 0;
-        u32 G = compute ? 12 : 4;
-        for (u32 g = 0; g * G < n; g++) grp_ok[g] = 1;
-        for (u32 g = 0; g * G < n; g++) {   /* (a launch's bone: a step if its pose moved by one; other data word by word) */
-            u32 k0 = g * G, k1 = k0 + G < n ? k0 + G : n, ch = 0, bad = 0;
-            for (u32 k = k0; k < k1; k++) if (now[k] != last[k]) { ch++; bad += !bone_smooth(last[k], now[k]); }
+        u32 changed = 0, jumps = 0, unit_changed = 0, unit_jumps = 0;
+        if (compute && !e->lay && e->lay_tries < 8) { e->lay_tries++; layout_find(e, now, n); }
+        u32 L = compute && e->lay ? lay_len(e->lay) : 0, S = e->lay_stride, O = e->lay_off;
+        u32 slots = L && n >= O + L ? (n - O - L) / S + 1 : 0;
+        bs->lay = e->lay; bs->stride = S; bs->off = O;
+        /* (a draw's matrices too, 2026-11-29: its buffers were taken by 4-word rows, and a fighter turning round - a
+         * matrix's rows changing by more and less than a step - had some rows blended and others drawn as they were: a
+         * matrix no rotation makes, and Steve drawn pale for a picture or two as he turned, the owner's clip. Each 3x4 of
+         * rotation in a draw's buffer, as it is now and was, is one unit, turned as a pose like a bone.) */
+        e->dn = 0;
+        if (!L)
+            for (u32 k = 0; k + 12 <= n && k < 192 && e->dn < 8; k += 4) {   /* (the first 768 bytes: a draw's own matrices are there) */
+                float ma[12], mb[12];
+                Pose pa, pb;
+                memcpy(ma, last + k, 48); memcpy(mb, now + k, 48);
+                if (pose_of(ma, &pa) && pose_of(mb, &pb)) { e->dm[e->dn++] = (u16)k; k += 8; }
+            }
+        if (!L) slots = e->dn;
+#define UNIT(k) unit_of(e, k, slots, L, O, S)
+        for (u32 u = 0; u < slots + n / 4 + 1; u++) grp_ok[u] = 1;
+        for (u32 i = 0; i < slots; i++) {   /* (a launch's bone, a draw's matrix: a step if its pose moved by one) */
+            u32 k0 = L ? O + i * S : e->dm[i], len = L ? L : 12, ch = 0;
+            for (u32 k = k0; k < k0 + len; k++) ch += now[k] != last[k];
             if (!ch) continue;
-            int step = compute && k1 - k0 == 12 ? pose_step(last + k0, now + k0) : -1;
-            if (step == 1) bad = 0;
-            else if (step == 0) bad = ch;
-            changed += ch; jumps += bad;
-            if (bad) grp_ok[g] = 0;
+            int step = pose_step(last + k0, now + k0, L ? e->lay : 1);
+            u32 bad = 0;
+            if (step == 0) bad = ch;
+            else if (step < 0) for (u32 k = k0; k < k0 + len; k++) bad += now[k] != last[k] && !bone_smooth(last[k], now[k]);
+            bs->v[B_GCH]++;
+            bs->v[step == 1 ? B_GPOSE : step == 0 ? B_GJUMP : B_GNOTM]++;
+            changed += ch; jumps += bad; unit_changed += ch; unit_jumps += bad;
+            if (bad) grp_ok[i] = 0;
+        }
+        for (u32 k = 0; k < n; k++) {   /* (the rest: by rows of 4 words) */
+            if (now[k] == last[k] || UNIT(k) < slots) continue;
+            changed++;
+            if (!bone_smooth(last[k], now[k])) { jumps++; grp_ok[UNIT(k)] = 0; }
         }
         e->live = (float)(e->passes + 1) < per * 0.75f;   /* (the buffer changed again sooner than a logic frame lasts) */
         e->moving = (float)(e->passes + 1) <= per * 1.25f;  /* (and changed a logic frame before too: in motion, not a step from rest) */
-        e->cut = jumps * 3 > changed;
+        /* (a launch with bones found: cut by its bones alone - the words beside them, jumping as they will, cut a third of one
+         * fighter's 52-bone buffer whole, drawn at 60 for that frame with every bone in it a pose: the minute line's 0xd00) */
+        /* (and any bone of it jumping cuts it whole: one bone drawn as the game's newest beside others blended tears the
+         * mesh they share - a coat, a sleeve - in shreds for a picture or two) */
+        e->cut = L ? unit_jumps > 0 : jumps * 3 > changed;
         /* (a matrix blends whole or not at all, 2026-11-29: each word deciding alone, a fast turn - Sora's hands - blended
          * some entries of a bone's matrix and drew others as they were, a matrix no rotation makes: the hands warped. A
-         * launch's bones are 3x4 matrices from the buffer's start (12 words); a draw's buffers are taken by 4-word rows.) */
+         * launch's bones are found as layout_find says; the rest is taken by 4-word rows.) */
         for (u32 k = 0; k < n; k++)
-            if (now[k] != last[k] && (float)(pic - e->at[k]) < per * 0.75f) grp_ok[k / G] = 0;
+            if (now[k] != last[k] && (float)(pic - e->at[k]) < per * 0.75f && UNIT(k) >= slots && grp_ok[UNIT(k)]) { grp_ok[UNIT(k)] = 0; bs->v[B_GFAST]++; }
         for (u32 k = 0; k < n; k++) {
             if (now[k] == last[k]) continue;
             u32 gap = pic - e->at[k];
@@ -403,7 +513,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             if (compute && k % 4 == 0) gap_hist[gap < 9 ? gap : 9]++;   /* (the launches' words: 4 apart at 240, as they should) */
             if ((float)gap < per * 0.75f) fl |= W_FAST;
             if ((float)gap <= per * 1.25f) fl |= W_MOVING;
-            int blendable = !e->cut && !(fl & W_FAST) && grp_ok[k / G];
+            int blendable = !e->cut && (!(fl & W_FAST) || UNIT(k) < slots) && grp_ok[UNIT(k)];
             prev[k] = blendable ? last[k] : now[k];   /* (a jump, a cut, a fast word: nothing to blend from) */
             last[k] = now[k];
             e->at[k] = pic;
@@ -411,29 +521,33 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             if (blendable) e->slow_at = pic;
         }
         e->passes = 0;
+#undef UNIT
     } else e->passes++;
     if ((float)(pic - e->slow_at) >= per) {   /* (nothing of it moving at the logic's pace now) */
         if (e->live) stat_live++;
         else if (e->cut) stat_cut++;
         ks[e->live ? K_FAST : e->cut ? K_CUT : K_STILL]++;
+        bs->v[e->live ? B_FAST : e->cut ? B_CUT : B_STILL]++;
         return NULL;
     }
     int extrapolate = display_motion() == 2;
     u32 *o = (u32 *)out, blended = 0;
-    if (compute)   /* (a launch's bones turned as poses; what is not a bone's matrix goes on word by word below) */
-        for (u32 k0 = 0; k0 + 12 <= n; k0 += 12) {
-            u32 from[12], k1 = k0 + 12, moving = 0;
+    u32 PL = compute && e->lay ? lay_len(e->lay) : 12, units = compute && e->lay ? (n >= e->lay_off + PL ? (n - e->lay_off - PL) / e->lay_stride + 1 : 0) : e->dn;
+    /* (a launch's bones and a draw's matrices turned as poses; what is not a matrix goes on word by word below) */
+    for (u32 i = 0; i < units; i++) {
+            u32 k0 = compute && e->lay ? e->lay_off + i * e->lay_stride : e->dm[i];
+            u32 from[16], k1 = k0 + PL, moving = 0;
             float a = 0;
             for (u32 k = k0; k < k1; k++) {
                 from[k - k0] = last[k];
-                if (prev[k] == last[k] || (e->fl[k] & W_FAST) || !(e->fl[k] & W_MOVING)) continue;
+                if (prev[k] == last[k] || !(e->fl[k] & (W_MOVING | W_FAST))) continue;
                 float ak = (float)(pic - e->at[k]) / per;
                 if (ak >= 1 || (extrapolate && ak <= 0)) continue;
                 from[k - k0] = prev[k]; a = ak; moving++;
             }
             if (!moving) continue;
-            if (pose_blend(from, last + k0, extrapolate ? 1 + a : a, o + k0)) {
-                blended++;
+            if (pose_blend(from, last + k0, extrapolate ? 1 + a : a, o + k0, compute && e->lay ? e->lay : 1)) {
+                blended++; bs->v[B_OUTPOSE]++;
                 for (u32 k = k0; k < k1; k++) e->fl[k] |= W_POSE;   /* (done: the words below leave it) */
             }
         }
@@ -458,8 +572,8 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
         memcpy(&o[k], &v, 4);
         blended++;
     }
-    if (!blended) { ks[K_NONE]++; return NULL; }
-    ks[K_BLEND]++;
+    if (!blended) { ks[K_NONE]++; bs->v[B_NONE]++; return NULL; }
+    ks[K_BLEND]++; bs->v[B_BLEND]++;
     stat_blended++;
     if (e->live) stat_words++;
     return out;

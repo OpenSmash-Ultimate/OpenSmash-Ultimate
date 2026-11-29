@@ -74,6 +74,7 @@ static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
 static int cfg_frame_gen;          /* display.ini's frame_gen: 0 off, 1 on (display_frame_gen) */
+static int cfg_motion_fighters = 1;   /* display.ini's motion_fighters: the characters' own animation blended too (display_motion_fighters) */
 static int cfg_menu_frame_rate = 120;   /* display.ini's menu_frame_rate: the menus' frames a second, at most frame_rate's */
 
 static const char DEFAULT_INI[] =
@@ -143,6 +144,10 @@ static const char DEFAULT_INI[] =
     ";   is the same). interpolate: smooth, each logic frame fully shown when a 60 frames a second picture would show it.\n"
     ";   extrapolate: no later than the game's own picture, guessing ahead (a slight overshoot when something turns at once).\n"
     "motion = off\n"
+    "; motion_fighters = on | off: with motion on, the characters' own animation (their bones) blended too. off: the\n"
+    ";   camera, the stage and the effects move at frame_rate and the characters animate at the game's 60 - clean on every\n"
+    ";   character; on: smoother characters, with now and then a part drawn wrong for a picture on fast moves.\n"
+    "motion_fighters = on\n"
     "; frame_gen = off | on (testing, Vulkan): with frame_rate 120 or 240, the game draws a picture only once a logic frame\n"
     ";   (as at 60) and the pictures between are its last one drawn again, the characters and the camera moved ahead\n"
     ";   (extrapolated). Much less work for the processor on busy stages; the logic and its input timing are unchanged.\n"
@@ -336,6 +341,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "pacing")) parse_pacing(value);
         else if (!_stricmp(key, "frame_rate")) cfg_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
+        else if (!_stricmp(key, "motion_fighters")) cfg_motion_fighters = !(!_stricmp(value, "off") || !_stricmp(value, "0") || !_stricmp(value, "false"));
         else if (!_stricmp(key, "menu_frame_rate")) cfg_menu_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "frame_gen")) cfg_frame_gen = !_stricmp(value, "on") || !_stricmp(value, "1") || !_stricmp(value, "true");
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
@@ -376,6 +382,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if ((env = getenv("SSBU_PACING")) && *env) parse_pacing(env);
     if ((env = getenv("SSBU_FRAME_RATE")) && *env) cfg_frame_rate = parse_frame_rate(env, "SSBU_FRAME_RATE");
     if ((env = getenv("SSBU_MOTION")) && *env) cfg_motion = parse_motion(env, "SSBU_MOTION");
+    if ((env = getenv("SSBU_MOTION_FIGHTERS")) && *env) cfg_motion_fighters = !(*env == '0' || !_stricmp(env, "off"));
     if ((env = getenv("SSBU_MENU_FRAME_RATE")) && *env) cfg_menu_frame_rate = parse_frame_rate(env, "SSBU_MENU_FRAME_RATE");
     if ((env = getenv("SSBU_FRAME_GEN")) && *env) cfg_frame_gen = !_stricmp(env, "on") || atoi(env) > 0;
     if ((env = getenv("SSBU_LOW_LATENCY")) && *env) cfg.low_latency = atoi(env) != 0;
@@ -415,6 +422,7 @@ static volatile LONG saved_frame_rate = -1;
 int display_frame_rate(void) { load(); return saved_frame_rate > 0 ? (int)saved_frame_rate : cfg_frame_rate; }
 static volatile LONG saved_motion = -1;
 int display_motion(void) { load(); return saved_motion >= 0 ? (int)saved_motion : cfg_motion; }
+int display_motion_fighters(void) { load(); return cfg_motion_fighters; }
 void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 2 ? 2 : mode); }
 int display_frame_gen(void) { load(); return cfg_frame_gen; }
 void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
