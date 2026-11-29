@@ -63,6 +63,9 @@ typedef struct Entry {
     u8 lay, lay_tries; u16 lay_stride, lay_off;   /* (a launch's: its bones' layout, found from its bytes - lay 0 none) */
     u8 dn, dm_known; u16 dm[8];   /* (a draw's: where its rotation matrices start, 3x4 by rows; dm_known: looked for) */
     struct Rig *rig;         /* (a launch's: its skeleton, learned from its bones - rig_step) */
+    u32 skip_to;             /* (a draw's: not read until this picture - live_skip below) */
+    u16 live_run;            /* (pictures in a row it was left alone for changing faster than the logic) */
+    u8 ever_blended, resync; /* (a word of it ever blended; its history to be taken afresh at its next read) */
 } Entry;
 struct Rig;
 static void rig_free(struct Rig **r);
@@ -78,7 +81,7 @@ static u8 scratch[MAX_SIZE], out[MAX_SIZE];
 static u8 grp_ok[MAX_SIZE / 4 + 2];   /* (groups of 4 words or more) */   /* (motion_block: each matrix or row of the buffer, whether it blends) */
 /* (per kind, [0] a draw's, [1] a launch's - the fighters' skinning: seen with a history, its history started, blended,
  * left alone as faster than the logic, as a cut, as still, and none of its words to blend; and the pictures with a launch) */
-enum { K_SEEN, K_FRESH, K_BLEND, K_FAST, K_CUT, K_STILL, K_NONE, K_N };
+enum { K_SEEN, K_FRESH, K_BLEND, K_FAST, K_CUT, K_STILL, K_NONE, K_SKIP, K_N };
 static u64 kind_stat[2][K_N], launch_pictures, launch_pic_was, gap_hist[10];   /* (gap_hist: launches' words, pictures between changes) */
 static u64 stat_blended, stat_live, stat_cut, stat_words;
 /* (the launches' buffers by bank and size, logged with the minute line: which are blended, which left alone and why, and
@@ -167,10 +170,11 @@ static void picture_done(void) {
                     (unsigned long long)stat_live, (unsigned long long)stat_cut, entries);
             for (int k = 0; k < 2; k++) {
                 u64 *q = kind_stat[k];
-                fprintf(stderr, "[motion] %s: %llu seen, %llu started, %llu blended; left alone %llu faster, %llu cut, %llu still, %llu nothing to blend%s",
+                fprintf(stderr, "[motion] %s: %llu seen, %llu started, %llu blended; left alone %llu faster, %llu cut, %llu still, %llu nothing to blend, "
+                        "%llu not read (changing every picture, never moving with the logic)%s",
                         k ? "skinning launches' buffers" : "draws' buffers", (unsigned long long)q[K_SEEN], (unsigned long long)q[K_FRESH],
                         (unsigned long long)q[K_BLEND], (unsigned long long)q[K_FAST], (unsigned long long)q[K_CUT],
-                        (unsigned long long)q[K_STILL], (unsigned long long)q[K_NONE], k ? "" : "\n");
+                        (unsigned long long)q[K_STILL], (unsigned long long)q[K_NONE], (unsigned long long)q[K_SKIP], k ? "" : "\n");
                 if (k) {
                     fprintf(stderr, " (in %llu pictures); their words' changes, pictures apart:", (unsigned long long)launch_pictures);
                     for (int g = 0; g < 10; g++) fprintf(stderr, " %d%s:%llu", g, g == 9 ? "+" : "", (unsigned long long)gap_hist[g]);
@@ -830,6 +834,8 @@ static u32 unit_of(const Entry *e, u32 k, u32 slots, u32 L, u32 O, u32 S) {
 
 /* (the GPU thread) one constant buffer of the current draw (compute 0) or launch (compute 1): the bytes to draw with
  * instead of the game's (valid until the next call), or NULL for the game's own. */
+#define LIVE_RUN 60    /* (reads: a draw's buffers that are not moving are read about once a logic frame) */
+#define LIVE_SKIP 48   /* (pictures) */
 static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
     if (!active) return NULL;
@@ -853,6 +859,13 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         if (!(e = pick(bank, size))) return NULL;
     } else {
         if (!(e = find(mix(draw_now, (u64)compute << 8 | bank), 1))) return NULL;
+        /* (a draw's buffer the game rewrites every picture that has never had a word move at the logic's pace - an effect's
+         * or a stage's clock, a scrolling texture's offset - is left alone every time: read and compared at every draw of
+         * every picture, those were most of the blending's time on a busy stage (Hollow Bastion, 2026-11-29). After
+         * LIVE_RUN pictures of that in a row it is not read for LIVE_SKIP pictures, then read again from scratch (its
+         * history taken afresh: no blend from the bytes before the gap). A buffer that ever blended - a fighter's, whose
+         * matrices move with the logic beside its clock - is read every time, as before.) */
+        if ((int32_t)(e->skip_to - (u32)pictures) > 0) { e->seen = pictures; kind_stat[0][K_SKIP]++; return NULL; }
         /* (a draw's buffer not blending now, at a picture without a logic frame: not read - the game changes what moves at
          * its logic frames, and a step from rest is not blended anyway, so its next change is taken at the next one. Reading
          * every buffer of every draw at every picture was the blending's most time: 0.4 s a second of the drawing thread on
@@ -863,6 +876,14 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
             return NULL;
         }
         read(va, size, scratch);
+        if (e->resync && e->last && e->size == size) {   /* (back from not being read: its history from here) */
+            u32 n = size / 4, pic = (u32)pictures;
+            memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size); memcpy(e->older, scratch, size);
+            for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
+            e->resync = 0; e->passes = 0; e->seen = pictures;
+            return NULL;
+        }
+        e->resync = 0;
     }
     e->seen = pictures;
     u32 n = size / 4, pic = (u32)pictures;
@@ -879,6 +900,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
         e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0; e->dn = 0; e->dm_known = 0;
+        e->live_run = 0; e->ever_blended = 0; e->resync = 0; e->skip_to = pic;
         ks[K_FRESH]++;
         return NULL;
     }
@@ -969,7 +991,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
             last[k] = now[k];
             e->at[k] = pic;
             e->fl[k] = fl;
-            if (blendable) e->slow_at = pic;
+            if (blendable) { e->slow_at = pic; e->ever_blended = 1; }
         }
         e->passes = 0;
 #undef UNIT
@@ -977,6 +999,10 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
     if ((float)(pic - e->slow_at) >= per) {   /* (nothing of it moving at the logic's pace now) */
         if (e->live) stat_live++;
         else if (e->cut) stat_cut++;
+        if (!compute && e->live && !e->ever_blended) {
+            if (e->live_run < LIVE_RUN) e->live_run++;
+            if (e->live_run >= LIVE_RUN) { e->skip_to = pic + LIVE_SKIP; e->resync = 1; }   /* (and again after each read from scratch, while it stays so) */
+        } else e->live_run = 0;
         ks[e->live ? K_FAST : e->cut ? K_CUT : K_STILL]++;
         bs->v[e->live ? B_FAST : e->cut ? B_CUT : B_STILL]++;
         return NULL;
