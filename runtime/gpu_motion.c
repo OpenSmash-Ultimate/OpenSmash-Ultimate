@@ -338,7 +338,10 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
          * under him, until he moved - and a single step from rest, as when a model shows one of its parts by moving it out
          * of another (Steve's face and eyes swapping expression in a taunt), was carried on past where the game put it:
          * two faces at once. Both draw the game's newest state - never an older one, so no delay is added.) */
-        if (extrapolate && (a <= 0 || !(e->fl[k] & W_MOVING))) continue;
+        /* (interpolate too blends only a word in motion, 2026-11-29: a single step from rest - a select screen's tile, a
+         * preview's pane, a label moved to its new place at once - was drawn sliding from its old place, the panes split
+         * and smeared, the owner's video; extrapolate already drew those as they are, and looked right) */
+        if (!(e->fl[k] & W_MOVING) || (extrapolate && a <= 0)) continue;
         float p, l, v;
         memcpy(&p, &prev[k], 4); memcpy(&l, &last[k], 4);
         v = extrapolate ? l + (l - p) * a : p + (l - p) * a;
