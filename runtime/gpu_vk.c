@@ -166,10 +166,15 @@ static void chunk_give(Chunk *c, VkDeviceSize off, VkDeviceSize size) {
 
 static u64 vk_allocs;   /* (vkAllocateMemory calls: SSBU_VK_GPU_TIME's lines) */
 /* Memory for an image or buffer: device local where there is some; host: memory the CPU writes (a->ptr). */
+static int dev_alloc_type(const VkMemoryRequirements *mr, Alloc *a, int host, int type);
 static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
     VkMemoryPropertyFlags want = host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     int type = memory_type(mr->memoryTypeBits, want);
     if (type < 0 && !host) type = memory_type(mr->memoryTypeBits, 0);
+    return dev_alloc_type(mr, a, host, type);
+}
+/* (the same in memory type `type`; host: the CPU must see it) */
+static int dev_alloc_type(const VkMemoryRequirements *mr, Alloc *a, int host, int type) {
     memset(a, 0, sizeof *a);
     if (type < 0) return 0;
     int mappable = (memory_props.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
@@ -1767,7 +1772,9 @@ static void kept_drop(Kept *e) {
     memset(&e->mem, 0, sizeof e->mem);
 }
 /* (note_wrote) guest memory [lo, hi) written by the GPU's commands: kept buffers over it are stale */
+static void ks_written(u64 lo, u64 hi);
 static void kept_written(u64 lo, u64 hi) {
+    ks_written(lo, hi);
     if (hi - lo > (1ull << 32)) return;   /* (somewhere unknown) */
     int any = 0;
     for (u64 b = lo >> 16; b <= (hi - 1) >> 16 && !any; b++) any = kept_blocks[KEPT_BLOCK(b)] != 0;
@@ -1834,6 +1841,214 @@ static VkBufferView kept_cb(u64 va, u32 size) {
     e->buf = buf; e->mem = mem; e->view = view;
     kept_blocks_add(e, 1);
     vk_stat_kept_made++;
+    vk_stat_upload_bytes += bytes;
+    return view;
+}
+
+/* ---- kept vertex streams ------------------------------------------------------------------------------
+ * A stage's geometry is the same bytes picture after picture, but each submission copied every stream it drew
+ * into its upload memory again: some 10 MB a picture on a busy stage, 2 GB a second at 240 frames a second, the
+ * drawing thread's largest single cost. Streams of 4 KB or more in the write-watched alias area now stay on the
+ * card in buffers of their own, as the big constant buffers do (kept_cb), for as long as nothing writes them:
+ * - the CPU: the write watch, asked at a stream's first use in each submission (the 2 MB chunks around it, once a
+ *   submission for every stream there);
+ * - the GPU's own commands: note_wrote's writes (ks_written, exact by 64 KB block);
+ * - the system: files read straight into guest memory are stamped as written (watch_stamp, hle_fs.c);
+ * - and a check of its own: every KS_SAMPLE_EVERY pictures, a few places of each stream compared with guest
+ *   memory, so a write none of these saw is found within a fraction of a second (counted in the status line:
+ *   what the watch missed).
+ * A stream found written is compared with its copy first (the watch's pages are shared with data written each
+ * frame): the same bytes stay; changed ones are made again, and one that changes within KEPT_SETTLE pictures of
+ * being made (vertices the game writes each frame) is copied with the rest for a while instead. Kept in the
+ * card's CPU-visible memory where there is some. Off on AMD cards by default (#353: vertex streams read there
+ * came back empty); SSBU_VK_KEPT_STREAMS=0 turns it off, =1 on; SSBU_VK_KEPT_STREAMS_MB the room (default 384).
+ * (An earlier try, before the write watch's stamps were shared by its users, drew Donkey Kong pale with stale
+ * vertices at a fight's start: then a user taking the watch's news took it from the others.) */
+#define KS_SETS 2048
+#define KS_WAYS 4
+#define KS_MIN 0x1000u
+#define KS_MAX (64u << 20)
+#define KS_SAMPLES 16
+#define KS_SAMPLE_EVERY 16
+typedef struct KStream { u64 va, guest, seen, used, checked, made, paused_to, sampled; u32 size, bytes; int stale; VkBuffer buf; Alloc mem; VkBufferView view; u8 *shadow; } KStream;
+static KStream kstreams[KS_SETS * KS_WAYS];
+static u16 *ks_blocks;   /* (kept streams over each 64 KB block of the alias area: exact, not hashed) */
+static u64 ks_taken[ALIAS_SIZE >> 21];   /* (the submission each 2 MB chunk's write watch news was last taken in, +1) */
+static u64 ks_bytes, ks_budget, ks_live, ks_evicted_at;
+static u64 vk_stat_ks_made, vk_stat_ks_hits, vk_stat_ks_changed, vk_stat_ks_same, vk_stat_ks_sampled, vk_stat_ks_paused, vk_stat_ks_full,
+    vk_stat_ks_gpu, vk_stat_ks_unknown, vk_stat_ks_takes;
+static int ks_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("SSBU_VK_KEPT_STREAMS");
+        on = v && *v ? atoi(v) != 0 : limits_vendor != 0x1002;
+        const char *mb = getenv("SSBU_VK_KEPT_STREAMS_MB");
+        ks_budget = (u64)(mb && atoi(mb) > 0 ? atoi(mb) : 384) << 20;
+        if (on && !(ks_blocks = calloc(ALIAS_SIZE >> 16, sizeof *ks_blocks))) on = 0;
+        fprintf(stderr, "[vulkan] vertex streams: %s\n", on ? "kept on the card between pictures (SSBU_VK_KEPT_STREAMS=0: copied each submission)"
+                                                            : "copied each submission (SSBU_VK_KEPT_STREAMS=1: kept on the card)");
+    }
+    return on;
+}
+static void ks_blocks_add(const KStream *e, int d) {
+    for (u64 b = (e->guest - ALIAS_BASE) >> 16; b <= (e->guest + e->size - 1 - ALIAS_BASE) >> 16; b++) ks_blocks[b] += (u16)d;
+}
+static void ks_drop(KStream *e) {   /* (its key and history stay: the slot knows it was here) */
+    if (!e->buf) return;
+    ks_blocks_add(e, -1);
+    bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, e->view});
+    free(e->shadow);
+    e->shadow = NULL;
+    e->buf = VK_NULL_HANDLE;
+    e->view = VK_NULL_HANDLE;
+    memset(&e->mem, 0, sizeof e->mem);
+    ks_bytes -= e->bytes;
+    ks_live--;
+}
+/* (note_wrote, through kept_written) guest memory [lo, hi) written by the GPU's commands; [0, ~0): somewhere */
+static void ks_written(u64 lo, u64 hi) {
+    if (!ks_live) return;
+    if (hi - lo > (1ull << 32)) {   /* (somewhere not known: every stream compared with its copy at its next use) */
+        vk_stat_ks_unknown++;
+        for (u32 i = 0; i < KS_SETS * KS_WAYS; i++) if (kstreams[i].buf) kstreams[i].stale = 1;
+        return;
+    }
+    if (hi <= ALIAS_BASE || lo >= ALIAS_BASE + ALIAS_SIZE) return;
+    if (lo < ALIAS_BASE) lo = ALIAS_BASE;
+    if (hi > ALIAS_BASE + ALIAS_SIZE) hi = ALIAS_BASE + ALIAS_SIZE;
+    int any = 0;
+    for (u64 b = (lo - ALIAS_BASE) >> 16; b <= (hi - 1 - ALIAS_BASE) >> 16 && !any; b++) any = ks_blocks[b] != 0;
+    if (!any) return;
+    for (u32 i = 0; i < KS_SETS * KS_WAYS; i++)
+        if (kstreams[i].buf && kstreams[i].guest < hi && lo < kstreams[i].guest + kstreams[i].size) { kstreams[i].stale = 1; vk_stat_ks_gpu++; }
+}
+static void ks_unmapped(u64 lo, u64 hi, int by_va) {
+    if (!ks_live) return;
+    for (u32 i = 0; i < KS_SETS * KS_WAYS; i++) {
+        KStream *e = &kstreams[i];
+        u64 at = by_va ? e->va : e->guest;
+        if (e->buf && at < hi && lo < at + e->size) ks_drop(e);
+    }
+}
+/* Has the CPU written guest memory [g, g + size) since *seen? (as watch_written, the news taken a 2 MB chunk at a
+ * time, once a submission: a stage's streams lie side by side, and each question is a call into the system) */
+static int ks_cpu_wrote(u64 g, u32 size, u64 *seen) {
+    u64 c0 = (g - ALIAS_BASE) >> 21, c1 = (g + size - 1 - ALIAS_BASE) >> 21;
+    for (u64 c = c0; c <= c1;) {
+        if (ks_taken[c] == gpu_stat_batches + 1) { c++; continue; }
+        u64 e = c;
+        while (e <= c1 && ks_taken[e] != gpu_stat_batches + 1) ks_taken[e++] = gpu_stat_batches + 1;
+        watch_take(ALIAS_BASE + (c << 21), ALIAS_BASE + (e << 21));
+        vk_stat_ks_takes++;
+        c = e;
+    }
+    u64 now = watch_clock;   /* (read before looking: a stamp made meanwhile is newer, news next time) */
+    u64 lo = g & ~0xFFFull, hi = (g + size + 0xFFF) & ~0xFFFull;
+    int wrote = watch_next(lo, hi, *seen) < hi;
+    *seen = now;
+    return wrote;
+}
+/* KS_SAMPLES places of the stream, its copy against guest memory: 0 if one differs (or some is gone) */
+static int ks_samples_same(const KStream *e) {
+    for (u32 i = 0; i < KS_SAMPLES; i++) {
+        u32 o = (u32)(((u64)(e->size - 8) * i / (KS_SAMPLES - 1)) & ~7ull);
+        if (!guest_same(e->shadow + o, P(u8, e->guest) + o, 8)) return 0;
+    }
+    return 1;
+}
+/* Room for `bytes` more: streams not drawn for a second given up, oldest first (looked for once a picture) */
+static int ks_room(u32 bytes) {
+    if (ks_bytes + bytes <= ks_budget) return 1;
+    if (ks_evicted_at == gfx_stat_presented) return 0;
+    ks_evicted_at = gfx_stat_presented;
+    while (ks_bytes + bytes > ks_budget) {
+        KStream *old = NULL;
+        for (u32 i = 0; i < KS_SETS * KS_WAYS; i++)
+            if (kstreams[i].buf && gfx_stat_presented - kstreams[i].used > 240 && (!old || kstreams[i].used < old->used)) old = &kstreams[i];
+        if (!old) return 0;
+        ks_drop(old);
+    }
+    return 1;
+}
+/* The kept buffer for vertex stream [va, va + size), or NULL (then uploaded with the rest). */
+static VkBufferView kept_stream(u64 va, u64 size64) {
+    if (size64 < KS_MIN || size64 > KS_MAX || !ks_on()) return VK_NULL_HANDLE;
+    u32 size = (u32)size64;
+    u64 g = gpu_va_contig(va, size);
+    if (!g || !watched(g, size) || gone_in(P(void, g), size)) return VK_NULL_HANDLE;
+    KStream *set = &kstreams[((((va >> 4) * 0x9E3779B97F4A7C15ull) ^ size) >> 53 & (KS_SETS - 1)) * KS_WAYS], *e = NULL, *lru = &set[0];
+    for (u32 w = 0; w < KS_WAYS && !e; w++) {
+        if (set[w].va == va && set[w].size == size && set[w].guest == g) e = &set[w];
+        else if (set[w].used < lru->used) lru = &set[w];
+    }
+    if (e && e->buf && !e->stale && e->checked != gpu_stat_batches) {   /* first use in this submission: written since? */
+        e->checked = gpu_stat_batches;
+        if (ks_cpu_wrote(g, size, &e->seen)) e->stale = 1;
+        else if (gfx_stat_presented - e->sampled >= KS_SAMPLE_EVERY) {
+            e->sampled = gfx_stat_presented;
+            if (!ks_samples_same(e)) { e->stale = 1; vk_stat_ks_sampled++; }
+        }
+    }
+    if (e && e->buf && e->stale && e->shadow && guest_same(e->shadow, P(void, g), size)) { e->stale = 0; vk_stat_ks_same++; }   /* (written, the same bytes) */
+    if (e && e->buf && !e->stale) { e->used = gfx_stat_presented; vk_stat_ks_hits++; return e->view; }
+    if (e && e->buf) {   /* changed */
+        vk_stat_ks_changed++;
+        ks_drop(e);
+        if (gfx_stat_presented - e->made < KEPT_SETTLE) { e->paused_to = gfx_stat_presented + KEPT_PAUSE; vk_stat_ks_paused++; }
+    }
+    if (e && gfx_stat_presented < e->paused_to) { e->used = gfx_stat_presented; return VK_NULL_HANDLE; }
+    if (!e) {
+        if (lru->buf && lru->used == gfx_stat_presented) return VK_NULL_HANDLE;   /* (all four drawn in this picture: not pushed out) */
+        e = lru;
+        ks_drop(e);
+        memset(e, 0, sizeof *e);
+    }
+    u32 bytes = (size + 15) & ~15u;
+    if (bytes / 4 > limits.maxTexelBufferElements) return VK_NULL_HANDLE;
+    if (!ks_room(bytes)) { vk_stat_ks_full++; e->va = va; e->guest = g; e->size = size; e->used = gfx_stat_presented; e->paused_to = gfx_stat_presented + KEPT_PAUSE; return VK_NULL_HANDLE; }
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, bytes, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL};
+    VkBuffer buf;
+    if (vkCreateBuffer(device, &bci, NULL, &buf) != VK_SUCCESS) return VK_NULL_HANDLE;
+    VkMemoryRequirements mr;
+    vkGetBufferMemoryRequirements(device, buf, &mr);
+    Alloc mem;
+    /* (the card's memory the CPU can write, as the upload blocks use: the draws read it there, not across the bus) */
+    static int sysmem = -1;
+    if (sysmem < 0) { const char *v = getenv("SSBU_VK_SYSMEM"); sysmem = v && *v && atoi(v) != 0; }
+    int local = sysmem ? -1 : memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (!((local >= 0 && dev_alloc_type(&mr, &mem, 1, local)) || dev_alloc_in(&mr, &mem, 1)) || vkBindBufferMemory(device, buf, mem.mem, mem.off) != VK_SUCCESS) {
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        return VK_NULL_HANDLE;
+    }
+    e->va = va; e->guest = g; e->size = size; e->bytes = bytes; e->stale = 0; e->checked = gpu_stat_batches;
+    e->made = e->used = e->sampled = gfx_stat_presented;
+    ks_cpu_wrote(g, size, &e->seen);   /* (before reading: a write meanwhile is news next time) */
+    e->shadow = malloc(size);
+    if (!e->shadow || !guest_read(e->shadow, P(void, g), size)) {
+        free(e->shadow);
+        e->shadow = NULL;
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        e->paused_to = gfx_stat_presented + KEPT_PAUSE;
+        return VK_NULL_HANDLE;
+    }
+    memcpy(mem.ptr, e->shadow, size);
+    if (bytes > size) memset(mem.ptr + size, 0, bytes - size);
+    VkBufferViewCreateInfo vci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, buf, VK_FORMAT_R32_UINT, 0, bytes};
+    VkBufferView view;
+    if (vkCreateBufferView(device, &vci, NULL, &view) != VK_SUCCESS) {
+        free(e->shadow);
+        e->shadow = NULL;
+        bury_grave((Grave){VK_NULL_HANDLE, buf, VK_NULL_HANDLE, mem, VK_NULL_HANDLE});
+        e->paused_to = gfx_stat_presented + KEPT_PAUSE;
+        return VK_NULL_HANDLE;
+    }
+    e->buf = buf; e->mem = mem; e->view = view;
+    ks_blocks_add(e, 1);
+    ks_bytes += bytes;
+    ks_live++;
+    vk_stat_ks_made++;
     vk_stat_upload_bytes += bytes;
     return view;
 }
@@ -5548,7 +5763,8 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         stream_skip[j] = 0;
         /* (NOT a kept buffer, as the big constant buffers are: tried, 174 -> 41 GB uploaded in a run, and Donkey Kong
          * was drawn pale again at the fight's start - stale vertices; copied once a submission instead) */
-        vb.vb[n] = stream_view[j] = upload(start, (u32)size);
+        VkBufferView kv = kept_stream(start, size);
+        vb.vb[n] = stream_view[j] = kv ? kv : upload(start, (u32)size);
     }
     params.base[0] = regs[M_GLOBAL_BASE_VERTEX];
     params.base[1] = regs[M_GLOBAL_BASE_INSTANCE] + instance_counter;
@@ -5826,6 +6042,7 @@ static void vk_guest_unmapped(u64 addr, u64 size) {
     enter();
     tex_gen++;
     residents_unmapped(addr, addr + size, 1);
+    ks_unmapped(addr, addr + size, 0);
     for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++)
         if (kept[i].buf && kept[i].guest < addr + size && addr < kept[i].guest + kept[i].size) kept_drop(&kept[i]);
     for (u32 i = 0; i < ntextures; i++)
@@ -5838,6 +6055,7 @@ static void vk_gpu_unmapped(u64 va, u64 size) {
     tex_gen++;
     note_wrote(0, 0);   /* (what was uploaded by GPU address may have moved: nothing taken again unlooked) */
     residents_unmapped(va, va + size, 0);
+    ks_unmapped(va, va + size, 1);
     for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++)
         if (kept[i].buf && kept[i].va < va + size && va < kept[i].va + kept[i].size) kept_drop(&kept[i]);
     note_wrote(0, 0);
@@ -6565,6 +6783,12 @@ static void vk_status_lines(void) {
             vk_ns_phase[5] / 1e9, vk_ns_phase[6] / 1e9, vk_ns_phase[7] / 1e9, vk_ns_res[0] / 1e9, vk_ns_res[1] / 1e9, vk_ns_res[2] / 1e9, vk_stat_kept_made, vk_stat_kept_hits, vk_stat_kept_stale, vk_stat_cb_copies[0], vk_stat_cb_bytes[0] >> 20, vk_stat_cb_copies[1], vk_stat_cb_bytes[1] >> 20, vk_stat_cb_same, vk_stat_cb_compared, vk_stat_cb_unchanged, vk_stat_window_copies, vk_stat_window_hits,
             vk_stat_views_made, vk_stat_views_kept, vk_stat_sets_made, vk_stat_sets_kept, vk_stat_params_kept, vk_stat_binds_kept, vk_stat_index_reused,
             vk_stat_tex_memo, vk_stat_textures_1d, vk_stat_depth_textures, vk_stat_downscaled);
+    if (ks_on())
+        fprintf(stderr, "[status] vulkan kept vertex streams: %llu kept (%llu MB), %llu made, %llu used, %llu found changed (%llu written but the same), "
+                        "%llu changing too often (copied a while), %llu no room; %llu found written by the GPU's commands, %llu writes somewhere unknown; "
+                        "%llu missed by the write watch and found by the sample check; %llu write watch questions\n",
+                ks_live, ks_bytes >> 20, vk_stat_ks_made, vk_stat_ks_hits, vk_stat_ks_changed, vk_stat_ks_same, vk_stat_ks_paused, vk_stat_ks_full,
+                vk_stat_ks_gpu, vk_stat_ks_unknown, vk_stat_ks_sampled, vk_stat_ks_takes);
     if (slabs_on())
         fprintf(stderr, "[status] vulkan small uploads in fixed slots: %llu (their views: %llu made, kept since; SSBU_VK_SLABS=0 for the arena)\n",
                 vk_stat_slab_slots, vk_stat_slab_views);

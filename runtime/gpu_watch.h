@@ -43,10 +43,16 @@ static inline u64 watch_next(u64 p, u64 hi, u64 seen) {
 static inline int watch_written(u64 g, u64 size, u64 *seen) {
     u64 lo = g & ~0xFFFull, hi = (g + size + 0xFFF) & ~0xFFFull;
     watch_take(lo, hi);
+    u64 now = watch_clock;   /* (read before looking: a stamp another thread makes meanwhile is newer, news next time) */
     int written = watch_next(lo, hi, *seen) < hi;
-    *seen = watch_clock;
+    *seen = now;
     return written;
 }
+
+/* Guest memory [p, p + n) written by the system on the game's behalf (a file read straight into it): its pages
+ * in the alias area stamped as written now, for every user of the watch - the system's own writes into memory
+ * may not set the write watch's bits. Any thread. */
+void watch_stamp(const void *p, u64 n);
 
 /* (rollback netplay, SSBU_RB: hle_rb_state.c declares its own) */
 u64 watch_rb_take(u64 lo, u64 hi);
