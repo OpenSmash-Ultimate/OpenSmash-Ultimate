@@ -415,6 +415,8 @@ typedef struct Rig {
     u32 nb, frames, ready;
     i16 par[RIG_MAX], cand[RIG_MAX];
     u16 conf[RIG_MAX];
+    u8 bad[RIG_MAX];   /* (changes in a row that did not turn about the joint: 3 and the parent is given up) */
+    u32 dropped;
     float N[RIG_MAX][6], r[RIG_MAX][3], x[RIG_MAX][3];   /* (the joint's normal equations, kept with a decay, and the joint) */
 } Rig;
 static void rig_free(struct Rig **r) { free(*r); *r = NULL; }
@@ -549,6 +551,20 @@ static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u3
         float ia[12], ib[12], qa[12], qb[12];
         if (!aff_inv(rig_a[p], ia) || !aff_inv(rig_b[p], ib)) continue;
         aff_mul(ia, rig_a[c], qa); aff_mul(ib, rig_b[c], qb);
+        /* (still a joint? a parent voted wrong - a sibling, a bone the physics moves - shows here as a change that does not
+         * turn about the joint, and a bone blended about the wrong point flies off: three of those in a row and the bone
+         * is blended as a matrix instead, as it was before the skeleton) */
+        if (g->N[c][0] + g->N[c][3] + g->N[c][5] > 1e-6f) {
+            float res = 0, mag = 1e-2f + sqrtf(g->x[c][0] * g->x[c][0] + g->x[c][1] * g->x[c][1] + g->x[c][2] * g->x[c][2]);
+            const float *qs[2] = {qa, qb};
+            for (int s2 = 0; s2 < 2; s2++)
+                for (int i = 0; i < 3; i++) {
+                    float v = qs[s2][i * 4] * g->x[c][0] + qs[s2][i * 4 + 1] * g->x[c][1] + qs[s2][i * 4 + 2] * g->x[c][2] + qs[s2][i * 4 + 3] - g->x[c][i];
+                    res += v * v; mag += fabsf(qs[s2][i * 4 + 3]);
+                }
+            if (sqrtf(res) > 0.03f * mag) { if (++g->bad[c] >= 3) { g->par[c] = -1; g->dropped++; continue; } }
+            else g->bad[c] = 0;
+        }
         for (int k = 0; k < 6; k++) g->N[c][k] *= 0.97f;
         for (int k = 0; k < 3; k++) g->r[c][k] *= 0.97f;
         joint_add(g->N[c], g->r[c], qa, 1); joint_add(g->N[c], g->r[c], qb, 1);
@@ -608,7 +624,9 @@ static int rig_blend(const Entry *e, const u32 *from, const u32 *last, const flo
         bone_get(from, i, O, S, lay, a); bone_get(last, i, O, S, lay, b);
         int p = g->par[i];
         if (f[i] < 0) { memcpy(rig_out[i], b, 48); continue; }   /* (not moving: the game's own, as its world matrix is) */
-        if (p < 0) { q_blend(a, b, g->x[i], f[i], rig_out[i]); continue; }
+        if (p < 0) { for (int k = 0; k < 12; k++) rig_out[i][k] = a[k] + (b[k] - a[k]) * f[i]; continue; }   /* (a root, or a bone without
+                    * its parent: as a matrix - turned about a guessed point, one hanging from a parent not found swung about the
+                    * model's origin, and Richter's and Sora's parts flew off) */
         float pa[12], pb[12], ia[12], ib[12], qa[12], qb[12], q[12];
         bone_get(from, (u32)p, O, S, lay, pa); bone_get(last, (u32)p, O, S, lay, pb);
         if (!aff_inv(pa, ia) || !aff_inv(pb, ib)) { if (f[i] >= 0) for (int k = 0; k < 12; k++) rig_out[i][k] = a[k] + (b[k] - a[k]) * f[i]; continue; }
