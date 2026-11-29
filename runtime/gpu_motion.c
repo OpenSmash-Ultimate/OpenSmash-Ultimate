@@ -60,7 +60,10 @@ typedef struct Entry {
     u32 slow_at;             /* the last picture a word of it changed at the logic's pace (blendable until a logic frame on) */
     u8 lay, lay_tries; u16 lay_stride, lay_off;   /* (a launch's: its bones' layout, found from its bytes - lay 0 none) */
     u8 dn; u16 dm[8];        /* (a draw's: where its rotation matrices start, 3x4 by rows, as of its last change) */
+    struct Rig *rig;         /* (a launch's: its skeleton, learned from its bones - rig_step) */
 } Entry;
+struct Rig;
+static void rig_free(struct Rig **r);
 enum { W_FAST = 1, W_MOVING = 2, W_POSE = 4 };   /* (W_POSE: this picture's output has its bone's pose) */
 static Entry table[ENTRIES];
 static u32 entries;
@@ -117,11 +120,11 @@ static void sweep(void) {
     for (u32 i = 0; i < ENTRIES; i++) {
         Entry *e = &table[i];
         if (e->used != 1) continue;
-        if (pictures - e->seen > STALE) { free(e->last); continue; }
+        if (pictures - e->seen > STALE) { free(e->last); rig_free(&e->rig); continue; }
         u32 j = (u32)(e->key >> 17) & (ENTRIES - 1);
         u32 run = 0;
         while (rebuilt[j].used && run < PROBES) { j = (j + 1) & (ENTRIES - 1); run++; }   /* (fewer than ENTRIES * 3 / 4 live: room) */
-        if (run >= PROBES) { free(e->last); continue; }   /* (find() would not reach it: its history starts again) */
+        if (run >= PROBES) { free(e->last); rig_free(&e->rig); continue; }   /* (find() would not reach it: its history starts again) */
         rebuilt[j] = *e;
         kept++;
     }
@@ -129,9 +132,11 @@ static void sweep(void) {
     entries = kept;
 }
 
+static int in_match;
 static void picture_done(void) {
     pictures++;
     gen++;
+    { int frame_rate_fighters_on(void); in_match = frame_rate_fighters_on(); }   /* (hle_frame_rate.c) */
     if (pictures % SWEEP_EVERY == 0) {
         sweep();
         static u64 said;
@@ -193,8 +198,28 @@ void motion_job_done(u64 jobs_done) {
 }
 
 /* (the GPU thread) a draw: the buffers asked for next are its */
+/* The menus' programs (2026-11-29): a draw by a vertex program the game used outside a match - the menus, the select
+ * screens - is drawn as the game's own in a match too. Those are the 2D ones: the names and the damage shown over the
+ * fighters, the HUD; their glyphs are drawn alike and in an order that changes as the text does, so blended each took
+ * another's place between two logic frames and the numbers over the fighters flew about (the owner's clip). */
+enum { MENU_VS = 4096 };
+static u64 menu_vs[MENU_VS];
+static int draw_menu;
+static int menu_vs_has(u64 vs, int add) {
+    u32 i = (u32)(vs >> 7) & (MENU_VS - 1);
+    for (u32 k = 0; k < MENU_VS; k++, i = (i + 1) & (MENU_VS - 1)) {
+        if (menu_vs[i] == vs) return 1;
+        if (!menu_vs[i]) { if (add) menu_vs[i] = vs; return 0; }
+    }
+    return 0;
+}
 void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target) {
     if (!active) return;
+    draw_menu = 0;
+    if (ps != 0xC0C0 && vs) {   /* (not a launch) */
+        if (!in_match) menu_vs_has(vs, 1);
+        else draw_menu = menu_vs_has(vs, 0);
+    }
     u64 id = mix(mix(mix(mix(vs, ps), data), count), target);
     u32 i = (u32)(id >> 13) & (OCC - 1);
     for (u32 probes = 0; occ_gen[i] == gen && occ_key[i] != id && probes < OCC; probes++) i = (i + 1) & (OCC - 1);
@@ -350,6 +375,248 @@ static int pose_blend(const u32 *from, const u32 *to, float f, u32 *outw, int la
     return 1;
 }
 
+/* (once a picture for each set of bones: a fighter's skinning is several launches - a mesh each - with the same bones,
+ * and each learned and blended the whole skeleton again: 9 to 18 times a picture, the drawing thread too slow for 240,
+ * the owner's log full of slow passes. Kept by a hash of the bones' bytes, for this picture.) */
+enum { MEMOS = 32 };
+typedef struct Memo { u64 pic, key; u32 n; void *data; } Memo;
+static Memo memos[MEMOS];
+static u64 bytes_hash(const void *p, u32 n, u64 h) {
+    const u8 *b = (const u8 *)p;
+    for (u32 i = 0; i + 8 <= n; i += 8) { u64 v; memcpy(&v, b + i, 8); h = (h ^ v) * 0x100000001b3ull; h ^= h >> 29; }
+    return h;
+}
+static void *memo_get(u64 key, u32 n) {
+    for (int i = 0; i < MEMOS; i++)
+        if (memos[i].pic == pictures && memos[i].key == key && memos[i].n == n) return memos[i].data;
+    return NULL;
+}
+static void memo_put(u64 key, const void *data, u32 n) {
+    Memo *m = &memos[key % MEMOS];
+    if (m->n < n || !m->data) { free(m->data); m->data = malloc(n); if (!m->data) { m->n = 0; return; } }
+    memcpy(m->data, data, n);
+    m->pic = pictures; m->key = key; m->n = n;
+}
+/* ---- a launch's skeleton, learned from its bones (2026-11-29) ----------------------------------------------------------
+ * Blending each bone's matrix on its own - as matrices, or as poses about a guessed point - cannot keep a skeleton whole on
+ * a fast move: the bones are the game's finished matrices (the joint's world placement times its bind pose's inverse), and
+ * which bone hangs from which, and where they meet, is gone. The owner's clips: arms off the body, coats in shreds. So it
+ * is learned back. Of two bones p and c, the change Q = Mp^-1 Mc is the child's local motion seen from the parent, and for a
+ * real parent it turns about one fixed point, the joint (the child's place in the bind pose) - whatever the parent and the
+ * rest of the body do. For each bone, over its first frames in motion, the earlier bone whose change kept a fixed point
+ * best is voted its parent, and the joint is solved for. Then a picture between two logic frames blends each bone's Q -
+ * its turn about the joint, as a rotation - and puts it on its parent's blended matrix, root first: the joints stay
+ * together, as the game's own skeleton would have them. A bone with no parent found is blended as a matrix, as before. */
+enum { RIG_MAX = 512, RIG_LEARN = 48 };
+typedef struct Rig {
+    u32 nb, frames, ready;
+    i16 par[RIG_MAX], cand[RIG_MAX];
+    u16 conf[RIG_MAX];
+    float N[RIG_MAX][6], r[RIG_MAX][3], x[RIG_MAX][3];   /* (the joint's normal equations, kept with a decay, and the joint) */
+} Rig;
+static void rig_free(struct Rig **r) { free(*r); *r = NULL; }
+
+static void aff_mul(const float *a, const float *b, float *o) {   /* o = a * b (3x4 affine, rows) */
+    float t[12];
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) t[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j];
+        t[i * 4 + 3] = a[i * 4] * b[3] + a[i * 4 + 1] * b[7] + a[i * 4 + 2] * b[11] + a[i * 4 + 3];
+    }
+    memcpy(o, t, sizeof t);
+}
+static int aff_inv(const float *m, float *o) {
+    float a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10];
+    float A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
+    if (fabsf(det) < 1e-12f) return 0;
+    float k = 1 / det, r[9] = {A * k, (c * h - b * i) * k, (b * f - c * e) * k, B * k, (a * i - c * g) * k, (c * d - a * f) * k,
+                                 C * k, (b * g - a * h) * k, (a * e - b * d) * k};
+    for (int x = 0; x < 3; x++) {
+        for (int y = 0; y < 3; y++) o[x * 4 + y] = r[x * 3 + y];
+        o[x * 4 + 3] = -(r[x * 3] * m[3] + r[x * 3 + 1] * m[7] + r[x * 3 + 2] * m[11]);
+    }
+    return 1;
+}
+/* (N += (R - I)'(R - I), r += -(R - I)' t: the joint x with Q x = x, by least squares) */
+static void joint_add(float *N, float *r, const float *q, float w) {
+    float A[9];
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) A[i * 3 + j] = q[i * 4 + j] - (i == j);
+    int at = 0;
+    for (int i = 0; i < 3; i++)
+        for (int j = i; j < 3; j++) N[at++] += w * (A[i] * A[j] + A[3 + i] * A[3 + j] + A[6 + i] * A[6 + j]);
+    for (int i = 0; i < 3; i++) r[i] -= w * (A[i] * q[3] + A[3 + i] * q[7] + A[6 + i] * q[11]);
+}
+static void joint_solve(const float *N, const float *r, float *x) {   /* (N packed 00 01 02 11 12 22, damped) */
+    float tr = N[0] + N[3] + N[5], l = 1e-5f * tr + 1e-9f;
+    float a = N[0] + l, b = N[1], c = N[2], e = N[3] + l, f = N[4], i = N[5] + l;
+    float A = e * i - f * f, B = c * f - b * i, C = b * f - c * e, det = a * A + b * B + c * C;
+    if (fabsf(det) < 1e-20f) { x[0] = x[1] = x[2] = 0; return; }
+    float k = 1 / det;
+    float m[9] = {A, B, C, B, a * i - c * c, b * c - a * f, C, b * c - a * f, a * e - b * b};
+    for (int j = 0; j < 3; j++) x[j] = (m[j * 3] * r[0] + m[j * 3 + 1] * r[1] + m[j * 3 + 2] * r[2]) * k;
+}
+/* How far Q a and Q b are from turning about one point (0: a joint), and that point. */
+static float joint_fit(const float *qa, const float *qb, float *x) {
+    float N[6] = {0}, r[3] = {0};
+    joint_add(N, r, qa, 1); joint_add(N, r, qb, 1);
+    joint_solve(N, r, x);
+    float res = 0, mag = 0;
+    const float *q[2] = {qa, qb};
+    for (int s = 0; s < 2; s++)
+        for (int i = 0; i < 3; i++) {
+            float v = q[s][i * 4] * x[0] + q[s][i * 4 + 1] * x[1] + q[s][i * 4 + 2] * x[2] + q[s][i * 4 + 3] - x[i];
+            res += v * v; mag += q[s][i * 4 + 3] * q[s][i * 4 + 3];
+        }
+    return sqrtf(res) / (sqrtf(mag) + sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) + 1e-2f);
+}
+static void bone_get(const u32 *w, u32 i, u32 O, u32 S, int lay, float *m) {
+    if (!m12_of(w + O + i * S, lay, m)) memcpy(m, w + O + i * S, 48);
+}
+static float rig_a[RIG_MAX][12], rig_b[RIG_MAX][12], rig_ia[RIG_MAX][12], rig_ib[RIG_MAX][12];
+/* (a change of a launch's bones, from was to now: learning, once a picture for one launch, or the joints kept up) */
+static u64 rig_learned_at;
+static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u32 S, int lay) {
+    if (nb < 2 || nb > RIG_MAX) return;
+    if (!e->rig) { e->rig = calloc(1, sizeof(Rig)); if (!e->rig) return; e->rig->nb = nb; }
+    Rig *g = e->rig;
+    if (g->nb != nb) { memset(g, 0, sizeof *g); g->nb = nb; }
+    static i16 best_of[RIG_MAX];
+    u64 lkey = 0;
+    int have = 0;
+    if (!g->ready) {   /* (another launch of these bones learned from them this picture: its findings) */
+        lkey = bytes_hash(now, (O + nb * S) * 4, bytes_hash(was, (O + nb * S) * 4, 0x1ea7ull));
+        const i16 *m = memo_get(lkey, nb * 2);
+        if (m) { memcpy(best_of, m, nb * 2); have = 1; }
+        else if (rig_learned_at == pictures) return;   /* (one skeleton's learning a picture: the drawing thread's time) */
+    }
+    if (!have) for (u32 i = 0; i < nb; i++) { bone_get(was, i, O, S, lay, rig_a[i]); bone_get(now, i, O, S, lay, rig_b[i]); }
+    if (!g->ready && have) {
+        for (u32 c = 1; c < nb; c++) {
+            int best = best_of[c];
+            if (best < 0) continue;
+            if (g->conf[c] == 0) { g->cand[c] = (i16)best; g->conf[c] = 1; }
+            else if (g->cand[c] == best) { if (g->conf[c] < 60000) g->conf[c]++; }
+            else g->conf[c]--;
+        }
+    }
+    if (!g->ready && !have) {
+        rig_learned_at = pictures;
+        best_of[0] = -1;
+        for (u32 i = 0; i < nb; i++) {
+            if (!aff_inv(rig_a[i], rig_ia[i])) memset(rig_ia[i], 0, 48);
+            if (!aff_inv(rig_b[i], rig_ib[i])) memset(rig_ib[i], 0, 48);
+        }
+        for (u32 c = 1; c < nb; c++) {
+            float moved = 0;
+            best_of[c] = -1;
+            for (int k = 0; k < 12; k++) moved = fmaxf(moved, fabsf(rig_a[c][k] - rig_b[c][k]));
+            if (moved < 1e-4f) continue;
+            int best = -1;
+            float best_res = 0.02f, x[3];
+            for (u32 p = 0; p < c; p++) {
+                if (rig_ia[p][0] == 0 && rig_ia[p][5] == 0) continue;
+                float qa[12], qb[12];
+                aff_mul(rig_ia[p], rig_a[c], qa); aff_mul(rig_ib[p], rig_b[c], qb);
+                float turn = 0;   /* (the child turned against this bone: its joint can be seen) */
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) turn = fmaxf(turn, fabsf(qa[i * 4 + j] - qb[i * 4 + j]));
+                if (turn < 2e-3f) continue;
+                float res = joint_fit(qa, qb, x);
+                if (res < best_res) { best_res = res; best = (int)p; }
+            }
+            best_of[c] = (i16)best;
+            if (best < 0) continue;
+            if (g->conf[c] == 0) { g->cand[c] = (i16)best; g->conf[c] = 1; }
+            else if (g->cand[c] == best) { if (g->conf[c] < 60000) g->conf[c]++; }
+            else g->conf[c]--;
+        }
+        memo_put(lkey, best_of, nb * 2);
+    }
+    if (!g->ready) {
+        if (++g->frames >= RIG_LEARN) {
+            u32 found = 0;
+            for (u32 c = 0; c < nb; c++) { g->par[c] = c && g->conf[c] >= 4 ? g->cand[c] : -1; found += g->par[c] >= 0; }
+            g->ready = 1;
+            static int said;
+            if (said++ < 8) fprintf(stderr, "[motion] a skeleton learned: %u bones, %u with their parent and joint found\n", nb, found);
+        }
+        return;
+    }
+    for (u32 c = 0; c < nb; c++) {   /* (ready: each bone's joint, from its changes against its parent) */
+        int p = g->par[c];
+        if (p < 0) continue;
+        float ia[12], ib[12], qa[12], qb[12];
+        if (!aff_inv(rig_a[p], ia) || !aff_inv(rig_b[p], ib)) continue;
+        aff_mul(ia, rig_a[c], qa); aff_mul(ib, rig_b[c], qb);
+        for (int k = 0; k < 6; k++) g->N[c][k] *= 0.97f;
+        for (int k = 0; k < 3; k++) g->r[c][k] *= 0.97f;
+        joint_add(g->N[c], g->r[c], qa, 1); joint_add(g->N[c], g->r[c], qb, 1);
+        joint_solve(g->N[c], g->r[c], g->x[c]);
+    }
+    for (u32 c = 0; c < nb; c++) {   /* (a root: turned about the middle of its children's joints - on the body - moved straight) */
+        if (g->par[c] >= 0) continue;
+        float sum[3] = {0, 0, 0};
+        u32 kids = 0;
+        for (u32 k = c + 1; k < nb; k++)
+            if (g->par[k] == (int)c) { for (int j = 0; j < 3; j++) sum[j] += g->x[k][j]; kids++; }
+        for (int j = 0; j < 3; j++) g->x[c][j] = kids ? sum[j] / (float)kids : 0;
+    }
+}
+/* Q blended f of the way from qa to qb as a turn about the joint x (scale blended, and what of Q is not a turn about x
+ * blended straight, so both ends are exact). */
+static void q_blend(const float *qa, const float *qb, const float *x, float f, float *o) {
+    float m3[12] = {0};
+    int ok = 0;
+    {
+        Pose pa, pb;
+        if (pose_of(qa, &pa) && pose_of(qb, &pb)) {
+            float d = pose_dot(&pa, &pb), sign = 1;
+            if (d < 0) { d = -d; sign = -1; }
+            if (d > 1) d = 1;
+            float th = acosf(d), wa_, wb_;
+            if (th < 1e-4f) { wa_ = 1 - f; wb_ = f; } else { float st = sinf(th); wa_ = sinf((1 - f) * th) / st; wb_ = sinf(f * th) / st; }
+            float q[4], n = 0;
+            for (int k = 0; k < 4; k++) { q[k] = wa_ * pa.q[k] + wb_ * sign * pb.q[k]; n += q[k] * q[k]; }
+            if (n > 1e-8f) {
+                n = 1 / sqrtf(n);
+                float X = q[0] * n, Y = q[1] * n, Z = q[2] * n, W = q[3] * n;
+                float r[3][3] = {{1 - 2 * (Y * Y + Z * Z), 2 * (X * Y - Z * W), 2 * (X * Z + Y * W)},
+                                 {2 * (X * Y + Z * W), 1 - 2 * (X * X + Z * Z), 2 * (Y * Z - X * W)},
+                                 {2 * (X * Z - Y * W), 2 * (Y * Z + X * W), 1 - 2 * (X * X + Y * Y)}};
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m3[i * 4 + j] = r[i][j] * (pa.s[j] + (pb.s[j] - pa.s[j]) * f);
+                ok = 1;
+            }
+        }
+    }
+    if (!ok) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m3[i * 4 + j] = qa[i * 4 + j] + (qb[i * 4 + j] - qa[i * 4 + j]) * f;
+    for (int i = 0; i < 3; i++) {
+        float ra = qa[i * 4] * x[0] + qa[i * 4 + 1] * x[1] + qa[i * 4 + 2] * x[2] + qa[i * 4 + 3] - x[i];
+        float rb = qb[i * 4] * x[0] + qb[i * 4 + 1] * x[1] + qb[i * 4 + 2] * x[2] + qb[i * 4 + 3] - x[i];
+        m3[i * 4 + 3] = x[i] - (m3[i * 4] * x[0] + m3[i * 4 + 1] * x[1] + m3[i * 4 + 2] * x[2]) + ra + (rb - ra) * f;
+    }
+    memcpy(o, m3, 48);
+}
+static float rig_out[RIG_MAX][12];
+/* (a picture between two logic frames: every bone of a learned skeleton blended, root first, into o's words; f[i] each
+ * bone's way from from-words to last-words, -1 for a bone not moving. 0: not done - the bones as before) */
+static int rig_blend(const Entry *e, const u32 *from, const u32 *last, const float *f, u32 O, u32 S, int lay, u32 *o) {
+    const Rig *g = e->rig;
+    u32 nb = g->nb;
+    for (u32 i = 0; i < nb; i++) {
+        float a[12], b[12];
+        bone_get(from, i, O, S, lay, a); bone_get(last, i, O, S, lay, b);
+        int p = g->par[i];
+        if (f[i] < 0) { memcpy(rig_out[i], b, 48); continue; }   /* (not moving: the game's own, as its world matrix is) */
+        if (p < 0) { q_blend(a, b, g->x[i], f[i], rig_out[i]); continue; }
+        float pa[12], pb[12], ia[12], ib[12], qa[12], qb[12], q[12];
+        bone_get(from, (u32)p, O, S, lay, pa); bone_get(last, (u32)p, O, S, lay, pb);
+        if (!aff_inv(pa, ia) || !aff_inv(pb, ib)) { if (f[i] >= 0) for (int k = 0; k < 12; k++) rig_out[i][k] = a[k] + (b[k] - a[k]) * f[i]; continue; }
+        aff_mul(ia, a, qa); aff_mul(ib, b, qb);
+        q_blend(qa, qb, g->x[i], f[i], q);
+        aff_mul(rig_out[p], q, rig_out[i]);   /* (on its parent's blended matrix: the joint where the parent puts it) */
+    }
+    for (u32 i = 0; i < nb; i++) m12_put(rig_out[i], lay, last + O + i * S, o + O + i * S);
+    return 1;
+}
+
 /* A launch buffer's bones: the layout, stride and start under which most of its first 64 places hold a rotation matrix. */
 static void layout_find(Entry *e, const u32 *w, u32 n) {
     u32 best = 0;
@@ -418,6 +685,7 @@ static u32 unit_of(const Entry *e, u32 k, u32 slots, u32 L, u32 O, u32 S) {
 /* (the GPU thread) one constant buffer of the current draw (compute 0) or launch (compute 1): the bytes to draw with
  * instead of the game's (valid until the next call), or NULL for the game's own. */
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
+    if (!compute && draw_menu) return NULL;   /* (a menus' program: drawn as it is) */
     if (compute && !display_motion_fighters()) return NULL;   /* (motion_fighters = off: the characters at the game's 60) */
     if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > (compute ? MAX_SIZE : 0x4000u) || (size & 3)) return NULL;   /* (draws: as before; launches' bones may be larger) */
     Entry *e;
@@ -434,6 +702,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
     if (compute && launch_pic_was != pictures) { launch_pic_was = pictures; launch_pictures++; }
     if (e->size != size || !e->last) {   /* new, or another size: its history starts here */
         free(e->last);
+        rig_free(&e->rig);
         e->last = malloc((size_t)size * 3 + n);
         if (!e->last) { e->prev = NULL; e->at = NULL; e->fl = NULL; e->size = 0; return NULL; }
         e->prev = e->last + size; e->at = (u32 *)(e->prev + size); e->fl = (u8 *)(e->at + n);
@@ -489,6 +758,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             changed += ch; jumps += bad; unit_changed += ch; unit_jumps += bad;
             if (bad) grp_ok[i] = 0;
         }
+        if (L && slots >= 2) rig_step(e, last, now, slots, O, S, e->lay);   /* (the skeleton: learned, or its joints kept up) */
         for (u32 k = 0; k < n; k++) {   /* (the rest: by rows of 4 words) */
             if (now[k] == last[k] || UNIT(k) < slots) continue;
             changed++;
@@ -533,6 +803,32 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
     int extrapolate = display_motion() == 2;
     u32 *o = (u32 *)out, blended = 0;
     u32 PL = compute && e->lay ? lay_len(e->lay) : 12, units = compute && e->lay ? (n >= e->lay_off + PL ? (n - e->lay_off - PL) / e->lay_stride + 1 : 0) : e->dn;
+    if (compute && e->lay && e->rig && e->rig->ready && e->rig->nb == units) {   /* (a learned skeleton: every bone at once) */
+        static u32 fromw[MAX_SIZE / 4];
+        static float fb[RIG_MAX];
+        u32 any = 0;
+        memcpy(fromw, last, size);
+        for (u32 i = 0; i < units; i++) {
+            u32 k0 = e->lay_off + i * e->lay_stride;
+            fb[i] = -1;
+            for (u32 k = k0; k < k0 + PL; k++) {
+                if (prev[k] == last[k] || !(e->fl[k] & (W_MOVING | W_FAST))) continue;
+                float ak = (float)(pic - e->at[k]) / per;
+                if (ak >= 1 || (extrapolate && ak <= 0)) continue;
+                fromw[k] = prev[k]; fb[i] = extrapolate ? 1 + ak : ak;
+            }
+            if (fb[i] >= 0) any++;
+        }
+        u64 bkey = any ? bytes_hash(fb, units * 4, bytes_hash(last, size, bytes_hash(fromw, size, 0xb1e4dull))) : 0;
+        const void *was_done = any ? memo_get(bkey, size) : NULL;
+        if (was_done) memcpy(o, was_done, size);   /* (these bones blended for another launch this picture) */
+        if (any && (was_done || (rig_blend(e, fromw, last, fb, e->lay_off, e->lay_stride, e->lay, o) && (memo_put(bkey, o, size), 1)))) {
+            blended++; bs->v[B_OUTPOSE] += any;
+            for (u32 i = 0; i < units; i++)
+                for (u32 k = e->lay_off + i * e->lay_stride; k < e->lay_off + i * e->lay_stride + PL; k++) e->fl[k] |= W_POSE;
+        }
+        units = 0;   /* (done) */
+    }
     /* (a launch's bones and a draw's matrices turned as poses; what is not a matrix goes on word by word below) */
     for (u32 i = 0; i < units; i++) {
             u32 k0 = compute && e->lay ? e->lay_off + i * e->lay_stride : e->dm[i];
