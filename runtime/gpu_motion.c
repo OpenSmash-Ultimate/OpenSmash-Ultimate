@@ -217,7 +217,10 @@ void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target) {
     if (!active) return;
     draw_menu = 0;
     if (ps != 0xC0C0 && vs) {   /* (not a launch) */
-        if (!in_match) menu_vs_has(vs, 1);
+        /* (outside a match with no character skinned lately only: the results screen and the like show the fighters
+         * themselves outside a match - taken as the menus', their draws were left at 60 in the next match while their
+         * bones blended, and Steve's arms flew off as he ran) */
+        if (!in_match && pictures - launch_pic_was > 120) menu_vs_has(vs, 1);
         else draw_menu = menu_vs_has(vs, 0);
     }
     u64 id = mix(mix(mix(mix(vs, ps), data), count), target);
