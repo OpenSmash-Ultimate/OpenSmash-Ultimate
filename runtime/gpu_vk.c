@@ -2122,6 +2122,125 @@ static VkBufferView upload(u64 va, u32 size) {
     return v;
 }
 
+/* ---- launches' constant buffers, kept between pictures -------------------------------------------------
+ * A skinning launch's constant buffers (its bones and matrices, some 35 KB) were copied into the frame's upload
+ * memory at every launch of every picture: with eight fighters, 13,000 launches a second, a sixth of the drawing
+ * thread - though a fighter's bones change once a logic frame, every fourth picture at 240. Each is now kept on the
+ * card, LCB_VERS copies of it side by side: at each launch guest memory is compared with what the card has (exact,
+ * byte for byte - the CPU writes these between launches of one submission, so the write watch, asked once a
+ * submission, would not do); the same bytes are the card's copy as it is, changed ones go into the next copy no frame
+ * still in flight reads (a frame that used it done: LCB_VERS covers a change at every picture), the copy before
+ * left as it was for the frames that read it. SSBU_VK_LAUNCH_CBS=0: copied at every launch, as before. */
+#define LCB_SETS 256
+#define LCB_WAYS 4
+#define LCB_VERS 4
+#define LCB_MIN 1024u
+typedef struct LCb { u64 va, guest, used, vser[LCB_VERS], batch, wseq; u32 size, stride, cur; VkBuffer buf; Alloc mem; VkBufferView view[LCB_VERS]; u8 *shadow; } LCb;
+static LCb lcbs[LCB_SETS * LCB_WAYS];
+static u64 vk_stat_lcb_same, vk_stat_lcb_changed, vk_stat_lcb_made, vk_stat_lcb_busy, vk_stat_lcb_bytes_saved;
+static int lcb_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *v = getenv("SSBU_VK_LAUNCH_CBS"); on = !(v && *v == '0'); }
+    return on;
+}
+static void lcb_drop(LCb *e) {
+    if (!e->buf) return;
+    for (u32 v = 0; v < LCB_VERS; v++) if (e->view[v]) bury_grave((Grave){VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, {0}, e->view[v]});
+    bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, VK_NULL_HANDLE});
+    free(e->shadow);
+    memset(e, 0, sizeof *e);
+}
+static void lcb_unmapped(u64 lo, u64 hi, int by_va) {
+    for (u32 i = 0; i < LCB_SETS * LCB_WAYS; i++) {
+        LCb *e = &lcbs[i];
+        u64 at = by_va ? e->va : e->guest;
+        if (e->buf && at < hi && lo < at + e->size) lcb_drop(e);
+    }
+}
+/* The card's copy of launch constant buffer [va, va + size) as it is in guest memory now, or NULL (then uploaded). */
+static VkBufferView launch_cb(u64 va, u32 size) {
+    if (size < LCB_MIN || !lcb_on()) return VK_NULL_HANDLE;
+    u64 g = gpu_va_contig(va, size);
+    if (!g || gone_in(P(void, g), size)) return VK_NULL_HANDLE;
+    cmd();
+    u64 serial = frames[frame_at].serial;
+    LCb *set = &lcbs[((((va >> 4) * 0x9E3779B97F4A7C15ull) ^ size) >> 56 & (LCB_SETS - 1)) * LCB_WAYS], *e = NULL, *lru = &set[0];
+    for (u32 w = 0; w < LCB_WAYS && !e; w++) {
+        if (set[w].buf && set[w].va == va && set[w].size == size && set[w].guest == g) e = &set[w];
+        else if (!set[w].buf || set[w].used < lru->used) lru = !lru->buf ? lru : &set[w];
+    }
+    if (e) {
+        e->used = ++tick;
+        /* (found as it is in this submission, unwritten by the GPU's commands since: not compared again - as upload() takes
+         * the same range again in a submission) */
+        if (e->batch == gpu_stat_batches && e->vser[e->cur] == serial && unwritten_since(e->wseq, g, size)) {
+            e->wseq = write_seq;
+            vk_stat_lcb_same++;
+            vk_stat_lcb_bytes_saved += size;
+            return e->view[e->cur];
+        }
+        e->batch = gpu_stat_batches; e->wseq = write_seq;
+        if (guest_same(e->shadow, P(void, g), size)) {
+            e->vser[e->cur] = serial;
+            vk_stat_lcb_same++;
+            vk_stat_lcb_bytes_saved += size;
+            return e->view[e->cur];
+        }
+        /* changed: into a copy no frame in flight reads (the frames nframes back and before are done: cmd() waited) */
+        u32 v = LCB_VERS;
+        for (u32 k = 1; k < LCB_VERS && v == LCB_VERS; k++) {
+            u32 c = (e->cur + k) % LCB_VERS;
+            if (!e->vser[c] || e->vser[c] + nframes <= serial) v = c;
+        }
+        if (v == LCB_VERS) { vk_stat_lcb_busy++; return VK_NULL_HANDLE; }
+        if (!guest_read(e->shadow, P(void, g), size)) { lcb_drop(e); return VK_NULL_HANDLE; }
+        memcpy(e->mem.ptr + (VkDeviceSize)v * e->stride, e->shadow, size);
+        e->cur = v;
+        e->vser[v] = serial;
+        vk_stat_lcb_changed++;
+        vk_stat_upload_bytes += size;
+        return e->view[v];
+    }
+    e = lru;
+    lcb_drop(e);
+    u32 bytes = (size + 15) & ~15u, stride = (u32)((bytes + texel_align - 1) / texel_align * texel_align);
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, (VkDeviceSize)stride * LCB_VERS, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
+                              VK_SHARING_MODE_EXCLUSIVE, 0, NULL};
+    VkBuffer buf;
+    if (vkCreateBuffer(device, &bci, NULL, &buf) != VK_SUCCESS) return VK_NULL_HANDLE;
+    VkMemoryRequirements mr;
+    vkGetBufferMemoryRequirements(device, buf, &mr);
+    Alloc mem;
+    static int sysmem = -1;
+    if (sysmem < 0) { const char *sv = getenv("SSBU_VK_SYSMEM"); sysmem = sv && *sv ? atoi(sv) != 0 : limits_vendor == 0x1002; }
+    int local = sysmem ? -1 : memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (!((local >= 0 && dev_alloc_type(&mr, &mem, 1, local)) || dev_alloc_in(&mr, &mem, 1)) || vkBindBufferMemory(device, buf, mem.mem, mem.off) != VK_SUCCESS) {
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        return VK_NULL_HANDLE;
+    }
+    u8 *shadow = malloc(size);
+    if (!shadow || !guest_read(shadow, P(void, g), size)) {
+        free(shadow);
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        return VK_NULL_HANDLE;
+    }
+    memset(mem.ptr, 0, (size_t)stride * LCB_VERS);
+    memcpy(mem.ptr, shadow, size);
+    memset(e, 0, sizeof *e);
+    e->buf = buf; e->mem = mem; e->shadow = shadow; e->va = va; e->guest = g; e->size = size; e->stride = stride; e->used = ++tick;
+    for (u32 v = 0; v < LCB_VERS; v++) {
+        VkBufferViewCreateInfo vci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, buf, VK_FORMAT_R32_UINT, (VkDeviceSize)v * stride, bytes};
+        if (vkCreateBufferView(device, &vci, NULL, &e->view[v]) != VK_SUCCESS) { lcb_drop(e); return VK_NULL_HANDLE; }
+    }
+    e->vser[0] = serial;
+    e->batch = gpu_stat_batches; e->wseq = write_seq;
+    vk_stat_lcb_made++;
+    vk_stat_upload_bytes += size;
+    return e->view[0];
+}
+
 /* ---- resident regions: what compute launches write stays on the GPU (step 6) ------------------------
  * As gpu_d3d11.c's resident regions, simpler: every storage buffer of a launch, in the write-watched alias
  * area, becomes (or is part of) a region - a device buffer holding the guest memory there, taken again
@@ -6205,6 +6324,7 @@ static void vk_guest_unmapped(u64 addr, u64 size) {
     tex_gen++;
     residents_unmapped(addr, addr + size, 1);
     ks_unmapped(addr, addr + size, 0);
+    lcb_unmapped(addr, addr + size, 0);
     for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++)
         if (kept[i].buf && kept[i].guest < addr + size && addr < kept[i].guest + kept[i].size) kept_drop(&kept[i]);
     for (u32 i = 0; i < ntextures; i++)
@@ -6218,6 +6338,7 @@ static void vk_gpu_unmapped(u64 va, u64 size) {
     note_wrote(0, 0);   /* (what was uploaded by GPU address may have moved: nothing taken again unlooked) */
     residents_unmapped(va, va + size, 0);
     ks_unmapped(va, va + size, 1);
+    lcb_unmapped(va, va + size, 1);
     for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++)
         if (kept[i].buf && kept[i].va < va + size && va < kept[i].va + kept[i].size) kept_drop(&kept[i]);
     note_wrote(0, 0);
@@ -6307,7 +6428,9 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
         u32 size = cb[b].size > 0x10000 ? 0x10000 : cb[b].size;
         if (size > cs->info.cbuf_extent[b]) size = cs->info.cbuf_extent[b];
         const void *m = blend ? motion_block(1, b, 0xFF, cb[b].address, size, read_gpu) : NULL;
-        cbv[b] = m ? upload_host(m, size) : upload(cb[b].address, size);
+        cbv[b] = m ? upload_host(m, size) : VK_NULL_HANDLE;
+        if (!cbv[b]) cbv[b] = launch_cb(cb[b].address, size);   /* (kept on the card between pictures) */
+        if (!cbv[b]) cbv[b] = upload(cb[b].address, size);
     }
     LAUNCH_PART(1);
     DrawParams params;
@@ -6945,6 +7068,10 @@ static void vk_status_lines(void) {
             vk_ns_phase[5] / 1e9, vk_ns_phase[6] / 1e9, vk_ns_phase[7] / 1e9, vk_ns_res[0] / 1e9, vk_ns_res[1] / 1e9, vk_ns_res[2] / 1e9, vk_stat_kept_made, vk_stat_kept_hits, vk_stat_kept_stale, vk_stat_cb_copies[0], vk_stat_cb_bytes[0] >> 20, vk_stat_cb_copies[1], vk_stat_cb_bytes[1] >> 20, vk_stat_cb_same, vk_stat_cb_compared, vk_stat_cb_unchanged, vk_stat_window_copies, vk_stat_window_hits,
             vk_stat_views_made, vk_stat_views_kept, vk_stat_sets_made, vk_stat_sets_kept, vk_stat_params_kept, vk_stat_binds_kept, vk_stat_index_reused,
             vk_stat_tex_memo, vk_stat_textures_1d, vk_stat_depth_textures, vk_stat_downscaled);
+    if (lcb_on())
+        fprintf(stderr, "[status] vulkan launches' constant buffers kept on the card: %llu made, %llu found the same (%llu MB not copied), "
+                        "%llu changed (into another copy), %llu changed with no copy free (copied as before)\n",
+                vk_stat_lcb_made, vk_stat_lcb_same, vk_stat_lcb_bytes_saved >> 20, vk_stat_lcb_changed, vk_stat_lcb_busy);
     if (rec_running)
         fprintf(stderr, "[status] vulkan recording thread: %llu draws recorded (%llu skipped), busy %.1f s; the drawing thread waited for it %.1f ms "
                         "with its ring full (%llu times), %.1f ms for it to catch up before other commands (%llu times)\n",
