@@ -56,6 +56,7 @@ typedef struct Entry {
     u64 seen;                /* the picture it was last read in */
     u8 *last, *prev, *older; /* (size bytes each; one allocation with at and fast. older: the bytes before the last change) */
     u32 changed_at;          /* (the picture of the last change) */
+    u64 h_last, h_older;     /* (hashes of last and older, kept at each change: a skeleton's blend is known by them) */
     u32 *at;                 /* each word's picture of its last change (pictures, low 32 bits) */
     u8 *fl;                  /* each word's W_ flags, as of its last change */
     u32 slow_at;             /* the last picture a word of it changed at the logic's pace (blendable until a logic frame on) */
@@ -874,6 +875,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         if (!e->last) { e->prev = NULL; e->at = NULL; e->fl = NULL; e->size = 0; return NULL; }
         e->prev = e->last + size; e->older = e->prev + size; e->at = (u32 *)(e->older + size); e->fl = (u8 *)(e->at + n);
         memcpy(e->older, scratch, size); e->changed_at = pic - 0x10000u;
+        e->h_last = e->h_older = 0;
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
         e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0; e->dn = 0; e->dm_known = 0;
@@ -895,6 +897,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
         if (!compute && logic_period > 1) phase_hits[pic % logic_period]++;
         memcpy(e->older, e->last, size); e->changed_at = pic;   /* (the whole state before it: a skeleton blends from there) */
+        if (compute && e->rig && e->rig->ready) { e->h_older = e->h_last; e->h_last = bytes_hash(now, size, 0x9a57ull); }
         if (compute && e->rig && e->rig->ready) e->slow_at = pic;
         u32 changed = 0, jumps = 0, unit_changed = 0, unit_jumps = 0;
         if (compute && !e->lay && e->lay_tries < 8) { e->lay_tries++; layout_find(e, now, n); }
@@ -996,7 +999,12 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
             for (u32 i = 0; i < units; i++)
                 for (u32 k = e->lay_off + i * e->lay_stride; k < e->lay_off + i * e->lay_stride + PL; k++) { o[k] = last[k]; e->fl[k] |= W_POSE; }
         }
-        u64 bkey = any ? bytes_hash(fb, units * 4, bytes_hash(last, size, bytes_hash(fromw, size, 0xb1e4dull))) : 0;
+        /* (known by its two states' hashes, kept at its changes, and how far between them: hashing both states at every
+         * picture was most of a launch's 8 us) */
+        u32 fbits = 0;
+        if (any) memcpy(&fbits, &fb[0], 4);
+        u64 bkey = any ? mix(mix(mix(e->h_older, e->h_last), fbits), size) : 0;
+        if (any && (!e->h_older || !e->h_last)) bkey = bytes_hash(fb, units * 4, bytes_hash(last, size, bytes_hash(fromw, size, 0xb1e4dull)));
         const void *was_done = any ? memo_get(bkey, size) : NULL;
         if (was_done) memcpy(o, was_done, size);   /* (these bones blended for another launch this picture) */
         if (any && (was_done || (rig_blend(e, fromw, last, fb, e->lay_off, e->lay_stride, e->lay, o) && (memo_put(bkey, o, size), 1)))) {
