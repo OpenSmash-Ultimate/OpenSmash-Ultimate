@@ -63,7 +63,7 @@ enum { W_FAST = 1, W_MOVING = 2 };
 static Entry table[ENTRIES];
 static u32 entries;
 static u64 occ_key[OCC]; static u32 occ_n[OCC], occ_gen[OCC], gen = 1;
-static u64 draw_now, pictures;
+static u64 draw_now, draw_id_now, pictures;   /* (draw_id_now: the draw's kind, before its count in the picture) */
 static int active;           /* this picture: blend (motion on and frame_rate above 60) */
 static SRWLOCK marks_lock = SRWLOCK_INIT;
 static u64 mark_at[MARKS], marks_in, marks_out;
@@ -164,6 +164,7 @@ void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target) {
     u32 i = (u32)(id >> 13) & (OCC - 1);
     for (u32 probes = 0; occ_gen[i] == gen && occ_key[i] != id && probes < OCC; probes++) i = (i + 1) & (OCC - 1);
     if (occ_gen[i] != gen) { occ_gen[i] = gen; occ_key[i] = id; occ_n[i] = 0; }
+    draw_id_now = id;
     draw_now = mix(id, ++occ_n[i]);
 }
 void motion_dispatch(u64 program) { motion_draw(program, 0xC0C0, 0, 0, 0); }
@@ -196,13 +197,51 @@ static int smooth(u32 a, u32 b) {
     return m < 1e7f && (d <= 0.25f * m || d < 1e-3f);
 }
 
+/* A skinning launch's buffer: the history it continues (2026-11-29). Launches of the same program on the same mesh - the
+ * same fighter more than once (a ditto, a Steve against three Steves) - are told apart only by their order in the picture,
+ * and that order changes: each bank of such a launch takes, of the histories of its kind not read yet this picture, the
+ * one its bytes are nearest (a sample of its words), or a new one. Draws keep their order's: theirs stays put. */
+enum { CANDIDATES = 16, SAMPLE = 64 };
+static Entry *pick(u32 bank, u32 size) {
+    const u32 *now = (const u32 *)scratch;
+    u32 n = size / 4, step = n > SAMPLE ? n / SAMPLE : 1;
+    Entry *best = NULL;
+    u64 fresh = 0;
+    float best_d = 3e38f;
+    for (u32 c = 1; c <= CANDIDATES; c++) {
+        u64 key = mix(mix(draw_id_now, c), (u64)1 << 8 | bank);
+        Entry *e = find(key, 0);
+        if (!e) { if (!fresh) fresh = key; continue; }
+        if (e->seen == pictures) continue;   /* (another launch's already, this picture) */
+        float d = 1e30f;
+        if (e->size == size && e->last) {
+            const u32 *last = (const u32 *)e->last;
+            d = 0;
+            for (u32 k = 0; k < n; k += step) {
+                if (now[k] == last[k]) continue;
+                float x, y;
+                memcpy(&x, &now[k], 4); memcpy(&y, &last[k], 4);
+                d += isfinite(x) && isfinite(y) ? fabsf(x - y) / (1 + fabsf(y)) : 1;
+            }
+        }
+        if (d < best_d) { best_d = d; best = e; }
+    }
+    if (best && (best_d < 1e30f || !fresh)) return best;
+    return fresh ? find(fresh, 1) : NULL;
+}
+
 /* (the GPU thread) one constant buffer of the current draw (compute 0) or launch (compute 1): the bytes to draw with
  * instead of the game's (valid until the next call), or NULL for the game's own. */
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
     if (!active || !va || bank == 0 || (!compute && bank == tex_bank) || size < MIN_SIZE || size > MAX_SIZE || (size & 3)) return NULL;
-    Entry *e = find(mix(draw_now, (u64)compute << 8 | bank), 1);
-    if (!e) return NULL;
-    read(va, size, scratch);
+    Entry *e;
+    if (compute) {   /* (its bytes first: they choose its history) */
+        read(va, size, scratch);
+        if (!(e = pick(bank, size))) return NULL;
+    } else {
+        if (!(e = find(mix(draw_now, (u64)compute << 8 | bank), 1))) return NULL;
+        read(va, size, scratch);
+    }
     e->seen = pictures;
     u32 n = size / 4, pic = (u32)pictures;
     u64 *ks = kind_stat[compute ? 1 : 0];
