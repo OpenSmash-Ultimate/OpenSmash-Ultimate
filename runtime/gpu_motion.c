@@ -668,8 +668,11 @@ static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u3
         for (int j = 0; j < 3; j++) g->x[c][j] = kids ? sum[j] / (float)kids : 0;
     }
     if (!g->stored && ++g->kept >= 120 && kept_n < SKEL_MAX) {   /* (settled: kept for the next matches) */
-        Kept *k = malloc(sizeof *k);
         g->stored = 1;
+        skel_load();
+        for (u32 i = 0; i < kept_n; i++)   /* (one like it kept already - this fighter's other launches: not again) */
+            if (kept_skel[i]->nb == nb && kept_skel[i]->size == size && skel_fit(kept_skel[i], nb) >= 0.85f) return;
+        Kept *k = malloc(sizeof *k);
         if (k) {
             k->size = size; k->nb = nb;
             for (u32 c = 0; c < nb; c++) { k->par[c] = g->par[c]; for (int j = 0; j < 3; j++) k->x[c][j] = g->x[c][j]; }

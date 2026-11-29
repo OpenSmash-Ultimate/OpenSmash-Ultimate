@@ -139,10 +139,21 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
         if (k > m - 1) k = m - 1;                   /* (at most a whole 60 Hz frame a pass: one logic frame) */
         if (k) { refreshes += k; late -= k; made_up += k; slow_passes++; }
     }
+    /* (where a slow pass's time went, 2026-11-29 - effects at 240 slow where 120 is not: the game's own thread's passes, and
+     * the drawing thread's busy time, over the same 10 s) */
+    static u64 pass_ns_sum, pass_ns_max, passes_n;
+    if (took && took < 1000000000ull) { pass_ns_sum += took; passes_n++; if (took > pass_ns_max) pass_ns_max = took; }
     if (made_up && now - said_ns >= 10000000000ull) {
-        fprintf(stderr, "[frame rate] the last 10 s: %llu passes slower than a refresh, %llu refreshes made up (the game kept its speed)\n",
-                (unsigned long long)slow_passes, (unsigned long long)made_up);
+        extern double gpu_q_busy_ms[2];   /* (gpu_queue.c: the drawing thread's time on the game's submissions) */
+        static double busy_was;
+        double busy = gpu_q_busy_ms[0] + gpu_q_busy_ms[1], span = said_ns ? (double)(now - said_ns) / 1e6 : 10000.0;
+        fprintf(stderr, "[frame rate] the last 10 s: %llu passes slower than a refresh, %llu refreshes made up (the game kept its speed); "
+                        "a pass %.2f ms on average, %.1f at most; the drawing thread busy %.0f%%\n",
+                (unsigned long long)slow_passes, (unsigned long long)made_up, passes_n ? (double)pass_ns_sum / 1e6 / (double)passes_n : 0,
+                (double)pass_ns_max / 1e6, span > 0 ? 100.0 * (busy - busy_was) / span : 0);
+        busy_was = busy;
         made_up = slow_passes = 0; said_ns = now;
+        pass_ns_sum = pass_ns_max = passes_n = 0;
     }
     u32 total = rest + own * refreshes, step = total / m;
     rest = total % m;
