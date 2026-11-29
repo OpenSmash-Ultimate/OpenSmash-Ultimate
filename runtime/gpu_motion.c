@@ -202,6 +202,21 @@ static int smooth(u32 a, u32 b) {
     return m < 1e7f && (d <= 0.25f * m || d < 1e-3f);
 }
 
+/* A bone's word moved by a small step (a skinning launch's buffers: 3x4 matrices). smooth() asks a step of a quarter of
+ * the value - and a rotation's entries pass through zero as a bone turns: at normal speed a fighter's bones turned far
+ * enough in a logic frame that a third of the words read as jumps, the whole buffer as a cut, and fighters were drawn at
+ * 60 (at training's 2/3 speed, smaller steps: blended - the owner's test, 2026-11-29). Here a step up to a quarter of the
+ * value or of 1, whichever is more: a turn of up to ~15 degrees a logic frame, a move of a quarter of a unit near the
+ * origin; a part shown by scaling it from 0 to 1 (Steve's faces) is still a jump. */
+static int bone_smooth(u32 a, u32 b) {
+    if (((a & 0x7f800000u) == 0 && (a & 0x7fffffffu)) || ((b & 0x7f800000u) == 0 && (b & 0x7fffffffu))) return 0;
+    float x, y;
+    memcpy(&x, &a, 4); memcpy(&y, &b, 4);
+    if (!isfinite(x) || !isfinite(y)) return 0;
+    float m = fabsf(x) > fabsf(y) ? fabsf(x) : fabsf(y), d = fabsf(x - y);
+    return m < 1e7f && d <= 0.25f * (m > 1 ? m : 1);
+}
+
 /* A skinning launch's buffer: the history it continues (2026-11-29). Launches of the same program on the same mesh - the
  * same fighter more than once (a ditto, a Steve against three Steves) - are told apart only by their order in the picture,
  * and that order changes: each bank of such a launch takes, of the histories of its kind not read yet this picture, the
@@ -273,7 +288,8 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
      * is (W_FAST), and the rest blend between their own last two values, each from its own change. */
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
         u32 changed = 0, jumps = 0;
-        for (u32 k = 0; k < n; k++) if (now[k] != last[k]) { changed++; jumps += !smooth(last[k], now[k]); }
+        for (u32 k = 0; k < n; k++)
+            if (now[k] != last[k]) { changed++; jumps += !(compute ? bone_smooth(last[k], now[k]) : smooth(last[k], now[k])); }
         e->live = (float)(e->passes + 1) < per * 0.75f;   /* (the buffer changed again sooner than a logic frame lasts) */
         e->moving = (float)(e->passes + 1) <= per * 1.25f;  /* (and changed a logic frame before too: in motion, not a step from rest) */
         e->cut = jumps * 3 > changed;
@@ -281,16 +297,10 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             if (now[k] == last[k]) continue;
             u32 gap = pic - e->at[k];
             u8 fl = 0;
-            /* (a skinning launch's bones: the GPU thread reads them as it reaches the launch, and the game's thread may have
-             * written the next logic frame's by then or not yet - at normal speed (4 pictures a logic frame at 240) their
-             * changes came 2-3 and 5-6 pictures apart, every bone "faster than the logic", fighters drawn at 60; at
-             * training's 2/3 speed (6 apart) the same wobble fit and they moved at 240: the owner's test, 2026-11-29. A
-             * launch's word is fast only when it changes within half a logic frame, and in motion up to one and three quarters.) */
-            float fast = compute ? 0.5f : 0.75f, moving = compute ? 1.75f : 1.25f;
-            if (compute && k % 4 == 0) gap_hist[gap < 9 ? gap : 9]++;
-            if ((float)gap < per * fast) fl |= W_FAST;
-            if ((float)gap <= per * moving) fl |= W_MOVING;
-            int blendable = !e->cut && !(fl & W_FAST) && smooth(last[k], now[k]);
+            if (compute && k % 4 == 0) gap_hist[gap < 9 ? gap : 9]++;   /* (the launches' words: 4 apart at 240, as they should) */
+            if ((float)gap < per * 0.75f) fl |= W_FAST;
+            if ((float)gap <= per * 1.25f) fl |= W_MOVING;
+            int blendable = !e->cut && !(fl & W_FAST) && (compute ? bone_smooth(last[k], now[k]) : smooth(last[k], now[k]));
             prev[k] = blendable ? last[k] : now[k];   /* (a jump, a cut, a fast word: nothing to blend from) */
             last[k] = now[k];
             e->at[k] = pic;
