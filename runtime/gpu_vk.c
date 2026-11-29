@@ -1404,6 +1404,8 @@ void hitch_present(void);   /* debug_profile.c (SSBU_HITCH's frame accounting, a
 void watchdog_frame(void);   /* debug_watchdog.c (the freeze watchdog's "a frame was shown", without starting it: once the rollback
                               * code had started it, a Vulkan game that kept drawing wrote freeze reports and minidumps 5, 30 and
                               * 120 s into every online match; offline it stays off on Vulkan, as before) */
+int motion_active(void);   /* (gpu_motion.c) */
+static u64 vk_stat_res_age[5], vk_stat_res_writes;   /* (below, at the regions) */
 static void vk_present_(u64 guest, u32 width, u32 height) {
     (void)width; (void)height;
     enter();
@@ -1411,6 +1413,12 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
     watchdog_frame();
     hitch_present();
     gfx_stat_presented++;
+    if (gfx_stat_presented % 14400 == 0 && motion_active()) {
+        fprintf(stderr, "[vulkan] motion: draws reading what launches wrote, pictures after the write: 0:%llu 1:%llu 2:%llu 3:%llu 4+:%llu; "
+                        "%llu launch writes\n", vk_stat_res_age[0], vk_stat_res_age[1], vk_stat_res_age[2], vk_stat_res_age[3],
+                vk_stat_res_age[4], vk_stat_res_writes);
+        memset(vk_stat_res_age, 0, sizeof vk_stat_res_age); vk_stat_res_writes = 0;
+    }
     if (gfx_stat_presented == 600) trial_passed();   /* (renderer = auto: past its first seconds) */
     unsigned bw, bh;
     if (display_take_size(&bw, &bh)) recreate = 1;   /* the window's new size (F11, a drag) */
@@ -1906,6 +1914,14 @@ static u32 nresidents;   /* (slots in use up to here; a free one has no buffer) 
 static u64 vk_stat_residents_made, vk_stat_resident_refills, vk_stat_skip_compute, vk_stat_flushes, vk_stat_residents_retired,
     vk_stat_learned, vk_stat_resident_copies, vk_stat_resident_flushed;
 static VkDeviceSize ssbo_align = 256;
+/* (display.ini's motion: draws that read a region, by how many pictures before a launch last wrote it - 0 this picture,
+ * 4: 4 or more - and the launches' regions written; logged once a minute: whether the fighters' draws read the skinning
+ * done for their own picture, with its blended bones) */
+static u64 vk_stat_res_age[5], vk_stat_res_writes;
+static void res_read_note(const Resident *r) {
+    u64 age = gfx_stat_presented - r->written;
+    vk_stat_res_age[age < 4 ? age : 4]++;
+}
 /* where a launch's time goes (the status lines): finding its program, its constant buffers, its storage buffers
  * (and of them the compute inputs taken again: count, bytes), its descriptor set, recording, learning's read-back */
 static u64 vk_ns_launch[6], vk_stat_input_refills, vk_stat_input_refill_bytes;
@@ -5151,7 +5167,7 @@ static void stage_resources(const u32 *regs, const CbBinding cb[STAGES][18], int
         if (!res && nresidents && va && desc[2] && desc[2] < size && (va & 3) == 0 && (res = resident_covering(va, desc[2])) != NULL)
             in_region = (u32)(res->va + res->size - va);
         u32 skip;
-        if (res) resident_check(res);
+        if (res) { resident_check(res); res_read_note(res); }
         if (res && (b->gm[k] = resident_texels(res, va, in_region, &skip))) {   /* (the view may start a little before va) */
             params->sb[stage][k][0] = (u32)(va - skip);
             params->sb[stage][k][1] = (u32)((va - skip) >> 32);
@@ -5517,6 +5533,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         if (res) {
             u32 skip;
             resident_check(res);
+            res_read_note(res);
             VkBufferView v = resident_texels(res, start, size, &skip);
             if (v && off + skip <= 0x3FFF) {
                 vb.vb[n] = stream_view[j] = v;
@@ -5936,7 +5953,7 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
         if (!va || !size) continue;
         int writes = learned && (cs->written_mask >> k & 1);
         Resident *r = !learned ? NULL : writes ? resident_acquire(va, size) : resident_covering(va, size);
-        if (r && writes) r->written = gfx_stat_presented;
+        if (r && writes) { r->written = gfx_stat_presented; vk_stat_res_writes++; }
         if (r) resident_check(r);
         if (!r && learned && !writes && (r = input_buffer(va, size)) != NULL) {   /* only read: cached */
             sb[k] = (VkDescriptorBufferInfo){r->buf, 0, (size + 3) & ~3ull};
