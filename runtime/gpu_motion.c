@@ -67,6 +67,10 @@ static int active;           /* this picture: blend (motion on and frame_rate ab
 static SRWLOCK marks_lock = SRWLOCK_INIT;
 static u64 mark_at[MARKS], marks_in, marks_out;
 static u8 scratch[MAX_SIZE], out[MAX_SIZE];
+/* (per kind, [0] a draw's, [1] a launch's - the fighters' skinning: seen with a history, its history started, blended,
+ * left alone as faster than the logic, as a cut, as still, and none of its words to blend; and the pictures with a launch) */
+enum { K_SEEN, K_FRESH, K_BLEND, K_FAST, K_CUT, K_STILL, K_NONE, K_N };
+static u64 kind_stat[2][K_N], launch_pictures, launch_pic_was;
 static u64 stat_blended, stat_live, stat_cut, stat_words;   /* (stat_words: blended though others in the buffer change faster) */
 
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); return h * 0xff51afd7ed558ccdull ^ (h >> 29); }
@@ -120,6 +124,16 @@ static void picture_done(void) {
                             "(faster than the logic), %llu jumps drawn as they are; %u kept\n",
                     display_motion() == 2 ? "extrapolate" : "interpolate", (unsigned long long)stat_blended, (unsigned long long)stat_words,
                     (unsigned long long)stat_live, (unsigned long long)stat_cut, entries);
+            for (int k = 0; k < 2; k++) {
+                u64 *q = kind_stat[k];
+                fprintf(stderr, "[motion] %s: %llu seen, %llu started, %llu blended; left alone %llu faster, %llu cut, %llu still, %llu nothing to blend%s",
+                        k ? "skinning launches' buffers" : "draws' buffers", (unsigned long long)q[K_SEEN], (unsigned long long)q[K_FRESH],
+                        (unsigned long long)q[K_BLEND], (unsigned long long)q[K_FAST], (unsigned long long)q[K_CUT],
+                        (unsigned long long)q[K_STILL], (unsigned long long)q[K_NONE], k ? "" : "\n");
+                if (k) fprintf(stderr, " (in %llu pictures)\n", (unsigned long long)launch_pictures);
+                memset(q, 0, sizeof kind_stat[k]);
+            }
+            launch_pictures = 0;
         }
     }
     int was = active;
@@ -188,6 +202,8 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
     read(va, size, scratch);
     e->seen = pictures;
     u32 n = size / 4, pic = (u32)pictures;
+    u64 *ks = kind_stat[compute ? 1 : 0];
+    if (compute && launch_pic_was != pictures) { launch_pic_was = pictures; launch_pictures++; }
     if (e->size != size || !e->last) {   /* new, or another size: its history starts here */
         free(e->last);
         e->last = malloc((size_t)size * 3 + n);
@@ -196,8 +212,10 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
         e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u;
+        ks[K_FRESH]++;
         return NULL;
     }
+    ks[K_SEEN]++;
     float per = rt_passes_per_logic > 1 ? rt_passes_per_logic : (float)rt_refresh_mult;
     const u32 *now = (const u32 *)scratch;
     u32 *last = (u32 *)e->last, *prev = (u32 *)e->prev;
@@ -230,6 +248,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
     if ((float)(pic - e->slow_at) >= per) {   /* (nothing of it moving at the logic's pace now) */
         if (e->live) stat_live++;
         else if (e->cut) stat_cut++;
+        ks[e->live ? K_FAST : e->cut ? K_CUT : K_STILL]++;
         return NULL;
     }
     int extrapolate = display_motion() == 2;
@@ -251,7 +270,8 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
         memcpy(&o[k], &v, 4);
         blended++;
     }
-    if (!blended) return NULL;
+    if (!blended) { ks[K_NONE]++; return NULL; }
+    ks[K_BLEND]++;
     stat_blended++;
     if (e->live) stat_words++;
     return out;

@@ -74,6 +74,7 @@ static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
 static int cfg_frame_gen;          /* display.ini's frame_gen: 0 off, 1 on (display_frame_gen) */
+static int cfg_menu_frame_rate = 60;   /* display.ini's menu_frame_rate: 60, or frame_rate's in the menus too */
 
 static const char DEFAULT_INI[] =
     "; display.ini: the game's window and the pacing of its frames. Read when the game starts; the\n"
@@ -146,6 +147,10 @@ static const char DEFAULT_INI[] =
     ";   (as at 60) and the pictures between are its last one drawn again, the characters and the camera moved ahead\n"
     ";   (extrapolated). Much less work for the processor on busy stages; the logic and its input timing are unchanged.\n"
     "frame_gen = off\n"
+    "; menu_frame_rate = 60 | 120 | 240: with frame_rate 120 or 240, the frames a second outside a match (the menus, the\n"
+    ";   select screens, the results). 60: there the game runs as it does at 60, its menus and their animations at their\n"
+    ";   own speed; a match gets frame_rate as it loads. 120 / 240 (up to frame_rate): the menus at that rate too.\n"
+    "menu_frame_rate = 60\n"
     "; latency = 1-3: how many frames the graphics card may work ahead. Lower is more responsive.\n"
     ";   (the Vulkan renderer keeps 2 at least: with 1 the processor and the card wait for each other every frame)\n"
     "latency = 3\n"
@@ -331,6 +336,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "pacing")) parse_pacing(value);
         else if (!_stricmp(key, "frame_rate")) cfg_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
+        else if (!_stricmp(key, "menu_frame_rate")) cfg_menu_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "frame_gen")) cfg_frame_gen = !_stricmp(value, "on") || !_stricmp(value, "1") || !_stricmp(value, "true");
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
@@ -370,6 +376,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if ((env = getenv("SSBU_PACING")) && *env) parse_pacing(env);
     if ((env = getenv("SSBU_FRAME_RATE")) && *env) cfg_frame_rate = parse_frame_rate(env, "SSBU_FRAME_RATE");
     if ((env = getenv("SSBU_MOTION")) && *env) cfg_motion = parse_motion(env, "SSBU_MOTION");
+    if ((env = getenv("SSBU_MENU_FRAME_RATE")) && *env) cfg_menu_frame_rate = parse_frame_rate(env, "SSBU_MENU_FRAME_RATE");
     if ((env = getenv("SSBU_FRAME_GEN")) && *env) cfg_frame_gen = !_stricmp(env, "on") || atoi(env) > 0;
     if ((env = getenv("SSBU_LOW_LATENCY")) && *env) cfg.low_latency = atoi(env) != 0;
     if ((env = getenv("SSBU_WINDOW_SIZE")) && *env) sscanf(env, "%dx%d", &cfg.width, &cfg.height);
@@ -453,6 +460,22 @@ int display_refresh_mult(void) {
     if (net_match_now()) { net_fight = 1; return 1; }
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
     if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
+    /* Outside a match (2026-11-29): the menus' own animations and timers do not all follow the game's frame scheduler -
+     * at 240 HDR's select screen and its menus ran several times too fast (the owner's report). With menu_frame_rate 60
+     * (the default) the game runs there as at 60, a pass a logic frame, and gets frame_rate once a match's fighters are
+     * there (frame_rate_fighters_on: their frame line, or a fight on - a pause too). */
+    int mm = cfg_menu_frame_rate >= 240 ? 4 : cfg_menu_frame_rate >= 120 ? 2 : 1;
+    if (mm < m) {
+        int frame_rate_fighters_on(void);   /* (hle_frame_rate.c) */
+        int in_match = frame_rate_fighters_on();
+        static volatile int said = -1;
+        if (in_match != said) {
+            said = in_match;
+            fprintf(stderr, in_match ? "[frame rate] a match: %d frames a second\n"
+                                     : "[frame rate] the menus: %d frames a second (menu_frame_rate)\n", in_match ? fps : 60 * mm);
+        }
+        if (!in_match) return mm;
+    }
     return m;
 }
 Pacing display_pacing(void) { load(); return cfg.pacing; }

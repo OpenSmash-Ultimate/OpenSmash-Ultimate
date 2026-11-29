@@ -150,7 +150,18 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
     written = 1;
 }
 
+/* A match's fighters are there (gpu_display.c's menu_frame_rate): their frame line ran in the last second and a half, or
+ * a fight is on (its ready-go flag: a pause stops the line, not the fight). Any thread. */
+int game_fight_on(void);   /* (hle_fight_test.c) */
+static volatile u64 line_at;
+static void line_seen(Cpu *c, const u64 args[8], void *ctx) { (void)c; (void)args; (void)ctx; line_at = rt_now_ns(); }
+int frame_rate_fighters_on(void) {
+    u64 at = line_at;
+    return (at && rt_now_ns() - at < 1500000000ull) || game_fight_on();
+}
+
 __attribute__((constructor)) static void frame_rate_init(void) {
+    frame_hook_add(FRAME_HOOK_LINE, 410, line_seen, NULL, NULL);
     /* (innermost on the frame end: its after runs first, before rollback's, which this does not touch) */
     frame_hook_add(FRAME_HOOK_END, 400, NULL, frame_end_after, NULL);
 }
