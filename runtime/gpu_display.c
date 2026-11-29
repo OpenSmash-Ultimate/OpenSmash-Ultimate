@@ -74,7 +74,7 @@ static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
 static int cfg_frame_gen;          /* display.ini's frame_gen: 0 off, 1 on (display_frame_gen) */
-static int cfg_menu_frame_rate = 60;   /* display.ini's menu_frame_rate: 60, or frame_rate's in the menus too */
+static int cfg_menu_frame_rate = 120;   /* display.ini's menu_frame_rate: the menus' frames a second, at most frame_rate's */
 
 static const char DEFAULT_INI[] =
     "; display.ini: the game's window and the pacing of its frames. Read when the game starts; the\n"
@@ -148,9 +148,9 @@ static const char DEFAULT_INI[] =
     ";   (extrapolated). Much less work for the processor on busy stages; the logic and its input timing are unchanged.\n"
     "frame_gen = off\n"
     "; menu_frame_rate = 60 | 120 | 240: with frame_rate 120 or 240, the frames a second outside a match (the menus, the\n"
-    ";   select screens, the results). 60: there the game runs as it does at 60, its menus and their animations at their\n"
-    ";   own speed; a match gets frame_rate as it loads. 120 / 240 (up to frame_rate): the menus at that rate too.\n"
-    "menu_frame_rate = 60\n"
+    ";   select screens, the results), at most frame_rate; a match gets frame_rate as it loads. 60: the menus and their\n"
+    ";   animations exactly as at 60. 120: smoother, some menu animations quicker. 240: smoothest, those quicker still.\n"
+    "menu_frame_rate = 120\n"
     "; latency = 1-3: how many frames the graphics card may work ahead. Lower is more responsive.\n"
     ";   (the Vulkan renderer keeps 2 at least: with 1 the processor and the card wait for each other every frame)\n"
     "latency = 3\n"
@@ -461,9 +461,9 @@ int display_refresh_mult(void) {
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
     if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
     /* Outside a match (2026-11-29): the menus' own animations and timers do not all follow the game's frame scheduler -
-     * at 240 HDR's select screen and its menus ran several times too fast (the owner's report). With menu_frame_rate 60
-     * (the default) the game runs there as at 60, a pass a logic frame, and gets frame_rate once a match's fighters are
-     * there (frame_rate_fighters_on: their frame line, or a fight on - a pause too). */
+     * at 240 HDR's select screen and its menus ran several times too fast (the owner's report). There the game runs at
+     * menu_frame_rate (120 by default, the owner's middle ground; 60: a pass a logic frame, as the game's own), and gets
+     * frame_rate once a match's fighters are there (frame_rate_fighters_on: their frame line, or a fight on - a pause too). */
     int mm = cfg_menu_frame_rate >= 240 ? 4 : cfg_menu_frame_rate >= 120 ? 2 : 1;
     if (mm < m) {
         int frame_rate_fighters_on(void);   /* (hle_frame_rate.c) */

@@ -5114,6 +5114,7 @@ static u32 draw_tsc[2][4];
 static int vk_timing;
 void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target);   /* (gpu_motion.c: display.ini's motion) */
 void motion_dispatch(u64 program);
+void motion_dispatch_mesh(u64 program, u64 mesh);
 int motion_active(void);
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
 static void stage_resources(const u32 *regs, const CbBinding cb[STAGES][18], int stage, const VShader *s, DrawParams *params, StageBinds *b) {
@@ -5887,7 +5888,20 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
 
     VkBufferView cbv[18] = {0};
     int blend = motion_active();   /* (display.ini's motion: a skinning launch's bones, blended) */
-    if (blend) motion_dispatch(cs->hash);
+    if (blend) {
+        /* (the launch known by the program and the buffers it only reads - the mesh it skins, which stays put - not by how
+         * many launches came before it: the fighters' order changes between pictures, and with it the bones each n-th
+         * launch had, so every bone looked faster than the logic and was drawn as it was: fighters at 60, 2026-11-29 play.log) */
+        u64 mesh = 0;
+        if (cb[0].address && (cs->learn_runs >= 8 || !cs->info.stores))
+            for (u32 k = 0; k < cs->info.sb_count && k < 16; k++) {
+                if (cs->written_mask >> k & 1) continue;
+                u32 desc[4] = {0};
+                read_gpu(cb[0].address + cs->info.sb_offset[k], 16, desc);
+                mesh = mesh * 0x9E3779B97F4A7C15ull + ((u64)desc[1] << 32 | desc[0]) + 1;
+            }
+        motion_dispatch_mesh(cs->hash, mesh);
+    }
     for (u32 mask = cs->info.cbuf_mask & 0x3FFFFu; mask; mask &= mask - 1) {
         u32 b = (u32)__builtin_ctz(mask);
         u32 size = cb[b].size > 0x10000 ? 0x10000 : cb[b].size;

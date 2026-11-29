@@ -40,6 +40,7 @@ void motion_job_done(u64 jobs_done);
 int motion_active(void);
 void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target);
 void motion_dispatch(u64 program);
+void motion_dispatch_mesh(u64 program, u64 mesh);
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
 
 extern volatile LONG rt_refresh_mult;      /* (kernel.c) the refreshes a 60 Hz frame now */
@@ -166,6 +167,8 @@ void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target) {
     draw_now = mix(id, ++occ_n[i]);
 }
 void motion_dispatch(u64 program) { motion_draw(program, 0xC0C0, 0, 0, 0); }
+/* (a launch known by the buffers it only reads, too: gpu_vk.c's skinning launches, the mesh each skins) */
+void motion_dispatch_mesh(u64 program, u64 mesh) { motion_draw(program, 0xC0C0, mesh, 0, 0); }
 
 static Entry *find(u64 key, int make) {
     u32 i = (u32)(key >> 17) & (ENTRIES - 1), free_at = ~0u;
