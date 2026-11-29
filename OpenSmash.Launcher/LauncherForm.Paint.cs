@@ -14,7 +14,7 @@ namespace OpenSmash.Launcher
     // LauncherForm drawing and animation, in the style of the OpenSmash site: the
     // hero's slashes, speed lines and sparks, the staggered entrance, the section
     // headings' wipe, slanted buttons and cut-corner cards. Every view is drawn in
-    // launcher units (the window is 1280 x 720 of them, _s pixels each).
+    // launcher units (a 1280 x 720 window's, _s pixels each; a window of another shape has more of them one way).
     // ============================================================================
     public partial class LauncherForm
     {
@@ -489,7 +489,9 @@ namespace OpenSmash.Launcher
             var g = e.Graphics;
             int W = ClientSize.Width, H = ClientSize.Height;
             if (W <= 0 || H <= 0) return;
-            float s = H / 720f;
+            // (the scale of a 1280 x 720 window that fits inside this one: a window taller than 16:9 keeps the scale its
+            // width gives and its lists show more rows; a wider one, the height's, and its rows and cards stretch across)
+            float s = Math.Min(H / 720f, W / 1280f);
             if (s != _s) { _s = s; ClearScaleCaches(); }
 
             _hits.Clear();
