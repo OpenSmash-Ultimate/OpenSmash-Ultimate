@@ -134,11 +134,27 @@ static void sweep(void) {
 }
 
 static int in_match;
+/* (which pictures carry the logic frames' changes: draws' buffers changing, counted by the picture's place in a logic frame
+ * - its 2 or 4 pictures at 120 / 240 at normal speed - and the place most of them change at taken; -1: not known, every
+ * buffer read) */
+static u32 phase_hits[4], logic_period = 1;
+static int logic_phase = -1;
 static u64 block_ns[2], block_calls[2];   /* (the drawing thread's time in motion_block, draws' and launches': the minute line) */
 static void picture_done(void) {
     pictures++;
     gen++;
     { int frame_rate_fighters_on(void); in_match = frame_rate_fighters_on(); }   /* (hle_frame_rate.c) */
+    {
+        float per = rt_passes_per_logic;
+        u32 period = per > 3.99f && per < 4.01f ? 4 : per > 1.99f && per < 2.01f ? 2 : 1;
+        if (period != logic_period) { logic_period = period; logic_phase = -1; memset(phase_hits, 0, sizeof phase_hits); }
+        if (period > 1 && pictures % 32 == 0) {   /* (the place most changes came at, of the last pictures: 3 in 4 of them or none) */
+            u32 best = 0, sum = 0;
+            for (u32 i = 0; i < period; i++) { sum += phase_hits[i]; if (phase_hits[i] > phase_hits[best]) best = i; }
+            logic_phase = sum >= 16 && phase_hits[best] * 4 >= sum * 3 ? (int)best : -1;
+            for (u32 i = 0; i < period; i++) phase_hits[i] /= 2;
+        }
+    }
     if (pictures % SWEEP_EVERY == 0) {
         sweep();
         static u64 said;
@@ -836,6 +852,15 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         if (!(e = pick(bank, size))) return NULL;
     } else {
         if (!(e = find(mix(draw_now, (u64)compute << 8 | bank), 1))) return NULL;
+        /* (a draw's buffer not blending now, at a picture without a logic frame: not read - the game changes what moves at
+         * its logic frames, and a step from rest is not blended anyway, so its next change is taken at the next one. Reading
+         * every buffer of every draw at every picture was the blending's most time: 0.4 s a second of the drawing thread on
+         * a busy stage at 240, 99% busy, the owner's log. The renderer reads it as ever.) */
+        if (logic_phase >= 0 && (u32)(pictures % logic_period) != (u32)logic_phase && e->last && e->size == size &&
+            (float)((u32)pictures - e->slow_at) >= rt_passes_per_logic) {
+            e->seen = pictures; e->passes++;
+            return NULL;
+        }
         read(va, size, scratch);
     }
     e->seen = pictures;
@@ -868,6 +893,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
      * the stage moved at 240. Now a word that changed sooner than a logic frame after its own last change is drawn as it
      * is (W_FAST), and the rest blend between their own last two values, each from its own change. */
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
+        if (!compute && logic_period > 1) phase_hits[pic % logic_period]++;
         memcpy(e->older, e->last, size); e->changed_at = pic;   /* (the whole state before it: a skeleton blends from there) */
         if (compute && e->rig && e->rig->ready) e->slow_at = pic;
         u32 changed = 0, jumps = 0, unit_changed = 0, unit_jumps = 0;
