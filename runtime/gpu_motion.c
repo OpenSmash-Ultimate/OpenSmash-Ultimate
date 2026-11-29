@@ -54,7 +54,8 @@ typedef struct Entry {
     int used, live, cut;     /* live: changes faster than the logic; cut: the last change was a jump */
     int moving;              /* the last change came a logic frame after the one before (extrapolate guesses on only then) */
     u64 seen;                /* the picture it was last read in */
-    u8 *last, *prev;         /* (size bytes each; one allocation with at and fast) */
+    u8 *last, *prev, *older; /* (size bytes each; one allocation with at and fast. older: the bytes before the last change) */
+    u32 changed_at;          /* (the picture of the last change) */
     u32 *at;                 /* each word's picture of its last change (pictures, low 32 bits) */
     u8 *fl;                  /* each word's W_ flags, as of its last change */
     u32 slow_at;             /* the last picture a word of it changed at the logic's pace (blendable until a logic frame on) */
@@ -551,6 +552,7 @@ static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u3
     if (!e->rig) { e->rig = calloc(1, sizeof(Rig)); if (!e->rig) return; e->rig->nb = nb; }
     Rig *g = e->rig;
     if (g->nb != nb) { memset(g, 0, sizeof *g); g->nb = nb; }
+    if (g->ready && g->stored && (++g->frames & 3)) return;   /* (settled: its joints kept up from one change in four) */
     static i16 best_of[RIG_MAX];
     u64 lkey = 0;
     int have = 0;
@@ -634,6 +636,8 @@ static void rig_step(Entry *e, const u32 *was, const u32 *now, u32 nb, u32 O, u3
         }
         return;
     }
+    /* (ready: the joints kept up from one change in four - a fighter's launches each kept them up at every change, 8 us a
+     * launch, a tenth of the drawing thread at 240 with its 300-bone skeletons) */
     for (u32 c = 0; c < nb; c++) {   /* (ready: each bone's joint, from its changes against its parent) */
         int p = g->par[c];
         if (p < 0) continue;
@@ -836,9 +840,10 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
     if (e->size != size || !e->last) {   /* new, or another size: its history starts here */
         free(e->last);
         rig_free(&e->rig);
-        e->last = malloc((size_t)size * 3 + n);
+        e->last = malloc((size_t)size * 4 + n);
         if (!e->last) { e->prev = NULL; e->at = NULL; e->fl = NULL; e->size = 0; return NULL; }
-        e->prev = e->last + size; e->at = (u32 *)(e->prev + size); e->fl = (u8 *)(e->at + n);
+        e->prev = e->last + size; e->older = e->prev + size; e->at = (u32 *)(e->older + size); e->fl = (u8 *)(e->at + n);
+        memcpy(e->older, scratch, size); e->changed_at = pic - 0x10000u;
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
         e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0; e->dn = 0; e->dm_known = 0;
@@ -858,6 +863,8 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
      * the stage moved at 240. Now a word that changed sooner than a logic frame after its own last change is drawn as it
      * is (W_FAST), and the rest blend between their own last two values, each from its own change. */
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
+        memcpy(e->older, e->last, size); e->changed_at = pic;   /* (the whole state before it: a skeleton blends from there) */
+        if (compute && e->rig && e->rig->ready) e->slow_at = pic;
         u32 changed = 0, jumps = 0, unit_changed = 0, unit_jumps = 0;
         if (compute && !e->lay && e->lay_tries < 8) { e->lay_tries++; layout_find(e, now, n); }
         u32 L = compute && e->lay ? lay_len(e->lay) : 0, S = e->lay_stride, O = e->lay_off;
@@ -947,17 +954,16 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         static u32 fromw[MAX_SIZE / 4];
         static float fb[RIG_MAX];
         u32 any = 0;
-        memcpy(fromw, last, size);
-        for (u32 i = 0; i < units; i++) {
-            u32 k0 = e->lay_off + i * e->lay_stride;
-            fb[i] = -1;
-            for (u32 k = k0; k < k0 + PL; k++) {
-                if (prev[k] == last[k] || !(e->fl[k] & (W_MOVING | W_FAST))) continue;
-                float ak = (float)(pic - e->at[k]) / per;
-                if (ak >= 1 || (extrapolate && ak <= 0)) continue;
-                fromw[k] = prev[k]; fb[i] = extrapolate ? 1 + ak : ak;
-            }
-            if (fb[i] >= 0) any++;
+        /* (every bone from the whole skeleton's state before the change, all at the same point between the two - 2026-11-29:
+         * each bone's own flags let some of them blend and drew the others as the game's newest, a logic frame ahead of the
+         * rest with interpolate - Richter's parts torn apart, worse than extrapolate, where the newest is where all are) */
+        float a = (float)(pic - e->changed_at) / per;
+        memcpy(fromw, e->older, size);
+        if (a < 1 && !(extrapolate && a <= 0))
+            for (u32 i = 0; i < units; i++) { fb[i] = extrapolate ? 1 + a : a; any++; }
+        if (!any) {   /* (a logic frame on, no change yet: the game's own) */
+            for (u32 i = 0; i < units; i++)
+                for (u32 k = e->lay_off + i * e->lay_stride; k < e->lay_off + i * e->lay_stride + PL; k++) { o[k] = last[k]; e->fl[k] |= W_POSE; }
         }
         u64 bkey = any ? bytes_hash(fb, units * 4, bytes_hash(last, size, bytes_hash(fromw, size, 0xb1e4dull))) : 0;
         const void *was_done = any ? memo_get(bkey, size) : NULL;
