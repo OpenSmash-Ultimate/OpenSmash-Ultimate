@@ -839,9 +839,14 @@ static u32 unit_of(const Entry *e, u32 k, u32 slots, u32 L, u32 O, u32 S) {
 static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
     if (!active) return NULL;
+    /* (timed one call in 32, the time scaled up: two clock reads at every call - millions a second on a busy stage - were
+     * half the time this line measured, Final Destination's background, 2026-11-29) */
+    static u32 n;
+    block_calls[compute ? 1 : 0]++;
+    if (++n & 31) return motion_block_(compute, bank, tex_bank, va, size, read);
     u64 t0 = rt_clock_ns();
     const void *r = motion_block_(compute, bank, tex_bank, va, size, read);
-    block_ns[compute ? 1 : 0] += rt_clock_ns() - t0; block_calls[compute ? 1 : 0]++;
+    block_ns[compute ? 1 : 0] += (rt_clock_ns() - t0) * 32;
     return r;
 }
 static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *)) {
