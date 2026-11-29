@@ -68,6 +68,7 @@ static int active;           /* this picture: blend (motion on and frame_rate ab
 static SRWLOCK marks_lock = SRWLOCK_INIT;
 static u64 mark_at[MARKS], marks_in, marks_out;
 static u8 scratch[MAX_SIZE], out[MAX_SIZE];
+static u8 grp_ok[MAX_SIZE / 16 + 1];   /* (motion_block: each matrix or row of the buffer, whether it blends) */
 /* (per kind, [0] a draw's, [1] a launch's - the fighters' skinning: seen with a history, its history started, blended,
  * left alone as faster than the logic, as a cut, as still, and none of its words to blend; and the pictures with a launch) */
 enum { K_SEEN, K_FRESH, K_BLEND, K_FAST, K_CUT, K_STILL, K_NONE, K_N };
@@ -296,6 +297,13 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
         e->live = (float)(e->passes + 1) < per * 0.75f;   /* (the buffer changed again sooner than a logic frame lasts) */
         e->moving = (float)(e->passes + 1) <= per * 1.25f;  /* (and changed a logic frame before too: in motion, not a step from rest) */
         e->cut = jumps * 3 > changed;
+        /* (a matrix blends whole or not at all, 2026-11-29: each word deciding alone, a fast turn - Sora's hands - blended
+         * some entries of a bone's matrix and drew others as they were, a matrix no rotation makes: the hands warped. A
+         * launch's bones are 3x4 matrices from the buffer's start (12 words); a draw's buffers are taken by 4-word rows.) */
+        u32 G = compute ? 12 : 4;
+        for (u32 g = 0; g * G < n; g++) grp_ok[g] = 1;
+        for (u32 k = 0; k < n; k++)
+            if (now[k] != last[k] && ((float)(pic - e->at[k]) < per * 0.75f || !bone_smooth(last[k], now[k]))) grp_ok[k / G] = 0;
         for (u32 k = 0; k < n; k++) {
             if (now[k] == last[k]) continue;
             u32 gap = pic - e->at[k];
@@ -303,7 +311,7 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
             if (compute && k % 4 == 0) gap_hist[gap < 9 ? gap : 9]++;   /* (the launches' words: 4 apart at 240, as they should) */
             if ((float)gap < per * 0.75f) fl |= W_FAST;
             if ((float)gap <= per * 1.25f) fl |= W_MOVING;
-            int blendable = !e->cut && !(fl & W_FAST) && bone_smooth(last[k], now[k]);
+            int blendable = !e->cut && !(fl & W_FAST) && grp_ok[k / G];
             prev[k] = blendable ? last[k] : now[k];   /* (a jump, a cut, a fast word: nothing to blend from) */
             last[k] = now[k];
             e->at[k] = pic;
