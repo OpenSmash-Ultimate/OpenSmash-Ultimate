@@ -53,8 +53,12 @@ typedef struct Entry {
     int used, live, cut;     /* live: changes faster than the logic; cut: the last change was a jump */
     int moving;              /* the last change came a logic frame after the one before (extrapolate guesses on only then) */
     u64 seen;                /* the picture it was last read in */
-    u8 *last, *prev;         /* (size bytes each) */
+    u8 *last, *prev;         /* (size bytes each; one allocation with at and fast) */
+    u32 *at;                 /* each word's picture of its last change (pictures, low 32 bits) */
+    u8 *fl;                  /* each word's W_ flags, as of its last change */
+    u32 slow_at;             /* the last picture a word of it changed at the logic's pace (blendable until a logic frame on) */
 } Entry;
+enum { W_FAST = 1, W_MOVING = 2 };
 static Entry table[ENTRIES];
 static u32 entries;
 static u64 occ_key[OCC]; static u32 occ_n[OCC], occ_gen[OCC], gen = 1;
@@ -63,7 +67,7 @@ static int active;           /* this picture: blend (motion on and frame_rate ab
 static SRWLOCK marks_lock = SRWLOCK_INIT;
 static u64 mark_at[MARKS], marks_in, marks_out;
 static u8 scratch[MAX_SIZE], out[MAX_SIZE];
-static u64 stat_blended, stat_live, stat_cut;
+static u64 stat_blended, stat_live, stat_cut, stat_words;   /* (stat_words: blended though others in the buffer change faster) */
 
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); return h * 0xff51afd7ed558ccdull ^ (h >> 29); }
 
@@ -92,11 +96,11 @@ static void sweep(void) {
     for (u32 i = 0; i < ENTRIES; i++) {
         Entry *e = &table[i];
         if (e->used != 1) continue;
-        if (pictures - e->seen > STALE) { free(e->last); free(e->prev); continue; }
+        if (pictures - e->seen > STALE) { free(e->last); continue; }
         u32 j = (u32)(e->key >> 17) & (ENTRIES - 1);
         u32 run = 0;
         while (rebuilt[j].used && run < PROBES) { j = (j + 1) & (ENTRIES - 1); run++; }   /* (fewer than ENTRIES * 3 / 4 live: room) */
-        if (run >= PROBES) { free(e->last); free(e->prev); continue; }   /* (find() would not reach it: its history starts again) */
+        if (run >= PROBES) { free(e->last); continue; }   /* (find() would not reach it: its history starts again) */
         rebuilt[j] = *e;
         kept++;
     }
@@ -112,9 +116,10 @@ static void picture_done(void) {
         static u64 said;
         if (active && pictures - said >= 240 * 60) {
             said = pictures;
-            fprintf(stderr, "[motion] %s: %llu buffers blended, %llu left alone (faster than the logic), %llu jumps drawn as they are; %u kept\n",
-                    display_motion() == 2 ? "extrapolate" : "interpolate", (unsigned long long)stat_blended, (unsigned long long)stat_live,
-                    (unsigned long long)stat_cut, entries);
+            fprintf(stderr, "[motion] %s: %llu buffers blended (%llu of them beside words faster than the logic), %llu left alone "
+                            "(faster than the logic), %llu jumps drawn as they are; %u kept\n",
+                    display_motion() == 2 ? "extrapolate" : "interpolate", (unsigned long long)stat_blended, (unsigned long long)stat_words,
+                    (unsigned long long)stat_live, (unsigned long long)stat_cut, entries);
         }
     }
     int was = active;
@@ -182,48 +187,72 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
     if (!e) return NULL;
     read(va, size, scratch);
     e->seen = pictures;
-    if (e->size != size || !e->last || !e->prev) {   /* new, or another size: its history starts here */
-        free(e->last); free(e->prev);
-        e->last = malloc(size); e->prev = malloc(size);
-        if (!e->last || !e->prev) { free(e->last); free(e->prev); e->last = e->prev = NULL; e->size = 0; return NULL; }
+    u32 n = size / 4, pic = (u32)pictures;
+    if (e->size != size || !e->last) {   /* new, or another size: its history starts here */
+        free(e->last);
+        e->last = malloc((size_t)size * 3 + n);
+        if (!e->last) { e->prev = NULL; e->at = NULL; e->fl = NULL; e->size = 0; return NULL; }
+        e->prev = e->last + size; e->at = (u32 *)(e->prev + size); e->fl = (u8 *)(e->at + n);
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
-        e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0;
+        for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
+        e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u;
         return NULL;
     }
     float per = rt_passes_per_logic > 1 ? rt_passes_per_logic : (float)rt_refresh_mult;
-    const u32 *now = (const u32 *)scratch, *last = (const u32 *)e->last;
-    u32 n = size / 4;
+    const u32 *now = (const u32 *)scratch;
+    u32 *last = (u32 *)e->last, *prev = (u32 *)e->prev;
+    /* Each word on its own (2026-11-29): until then a buffer that changed sooner than a logic frame after its last change
+     * was left alone whole - and a character's buffers carry, beside the bones and matrices that move with the logic,
+     * words the game changes every picture (a shader's clock, a blink): every fighter drawn at 60 while the camera and
+     * the stage moved at 240. Now a word that changed sooner than a logic frame after its own last change is drawn as it
+     * is (W_FAST), and the rest blend between their own last two values, each from its own change. */
     if (memcmp(scratch, e->last, size)) {   /* a change: the game's newest state */
         u32 changed = 0, jumps = 0;
         for (u32 k = 0; k < n; k++) if (now[k] != last[k]) { changed++; jumps += !smooth(last[k], now[k]); }
-        e->live = (float)(e->passes + 1) < per * 0.75f;   /* (changed again sooner than a logic frame lasts) */
+        e->live = (float)(e->passes + 1) < per * 0.75f;   /* (the buffer changed again sooner than a logic frame lasts) */
         e->moving = (float)(e->passes + 1) <= per * 1.25f;  /* (and changed a logic frame before too: in motion, not a step from rest) */
         e->cut = jumps * 3 > changed;
-        memcpy(e->prev, e->cut ? scratch : e->last, size);   /* (a cut: nothing to blend from) */
-        memcpy(e->last, scratch, size);
+        for (u32 k = 0; k < n; k++) {
+            if (now[k] == last[k]) continue;
+            u32 gap = pic - e->at[k];
+            u8 fl = 0;
+            if ((float)gap < per * 0.75f) fl |= W_FAST;
+            if ((float)gap <= per * 1.25f) fl |= W_MOVING;
+            int blendable = !e->cut && !(fl & W_FAST) && smooth(last[k], now[k]);
+            prev[k] = blendable ? last[k] : now[k];   /* (a jump, a cut, a fast word: nothing to blend from) */
+            last[k] = now[k];
+            e->at[k] = pic;
+            e->fl[k] = fl;
+            if (blendable) e->slow_at = pic;
+        }
         e->passes = 0;
     } else e->passes++;
-    if (e->live) { stat_live++; return NULL; }
-    if (e->cut) { stat_cut++; return NULL; }
-    float a = (float)e->passes / per;
-    if (a > 1) a = 1;
+    if ((float)(pic - e->slow_at) >= per) {   /* (nothing of it moving at the logic's pace now) */
+        if (e->live) stat_live++;
+        else if (e->cut) stat_cut++;
+        return NULL;
+    }
     int extrapolate = display_motion() == 2;
-    if ((extrapolate && a <= 0) || (!extrapolate && a >= 1)) return NULL;   /* (the game's own picture) */
-    /* (extrapolate: only while the buffer is in motion, and only until the next logic frame is due. Until 2026-11-28 a
-     * buffer that stopped stayed drawn a whole step past its last state - a still Steve a few pixels above the block a
-     * nil2 put under him, until he moved - and a single step from rest, as when a model shows one of its parts by moving
-     * it out of another (Steve's face and eyes swapping expression in a taunt), was carried on past where the game put
-     * it: two faces at once. Both now draw the game's newest state - never an older one, so no delay is added.) */
-    if (extrapolate && (a >= 1 || !e->moving)) return NULL;
-    const u32 *prev = (const u32 *)e->prev;
-    u32 *o = (u32 *)out;
+    u32 *o = (u32 *)out, blended = 0;
     for (u32 k = 0; k < n; k++) {
-        if (prev[k] == last[k] || !smooth(prev[k], last[k])) { o[k] = last[k]; continue; }
+        o[k] = last[k];
+        if (prev[k] == last[k] || (e->fl[k] & W_FAST)) continue;
+        float a = (float)(pic - e->at[k]) / per;
+        if (a >= 1) continue;   /* (the game's own value: a logic frame on) */
+        /* (extrapolate: only a word in motion, and only until the next logic frame is due. Until 2026-11-28 a value that
+         * stopped stayed drawn a whole step past its last state - a still Steve a few pixels above the block a nil2 put
+         * under him, until he moved - and a single step from rest, as when a model shows one of its parts by moving it out
+         * of another (Steve's face and eyes swapping expression in a taunt), was carried on past where the game put it:
+         * two faces at once. Both draw the game's newest state - never an older one, so no delay is added.) */
+        if (extrapolate && (a <= 0 || !(e->fl[k] & W_MOVING))) continue;
         float p, l, v;
         memcpy(&p, &prev[k], 4); memcpy(&l, &last[k], 4);
         v = extrapolate ? l + (l - p) * a : p + (l - p) * a;
         memcpy(&o[k], &v, 4);
+        blended++;
     }
+    if (!blended) return NULL;
     stat_blended++;
+    if (e->live) stat_words++;
     return out;
 }
