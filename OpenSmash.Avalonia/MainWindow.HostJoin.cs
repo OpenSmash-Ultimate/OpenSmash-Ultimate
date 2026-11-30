@@ -82,7 +82,10 @@ public sealed partial class MainWindow
         }
         join.Click += (_, _) => Join();
         code.KeyDown += (_, e) => { if (e.Key == Key.Enter) Join(); };
-        var paste = new Button { Content = UiLocale.Text("PASTE"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Stretch };
+        // (a clipboard: the board with its clip cut out, drawn so that no icon font is needed)
+        var clipboard = Geometry.Parse("M4,3 H7 V6 H17 V3 H20 V22 H4 Z M9,1 H15 V4 H9 Z");
+        var paste = new Button { Content = new PathIcon { Data = clipboard, Width = 16, Height = 16 }, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Stretch };
+        ToolTip.SetTip(paste, UiLocale.Text("Paste code"));
         paste.Click += async (_, _) =>
         {
             string copied = (window.Clipboard == null ? "" : await window.Clipboard.TryGetTextAsync() ?? "").Trim().ToUpperInvariant();
