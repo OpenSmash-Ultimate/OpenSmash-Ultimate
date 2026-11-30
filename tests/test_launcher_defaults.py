@@ -243,7 +243,8 @@ class LauncherDefaultsTests(unittest.TestCase):
         written = set(re.findall(r'snprintf\(line, sizeof line, "(\w+)"\)', save))
         self.assertEqual(written, {'off', 'lan', 'auto'})   # (no 'eos': Epic Online Services, gone in 0.5.0)
         as_choice = {'off': 'offline'}
-        self.assertEqual({as_choice.get(w, w) for w in written} | {'private', 'custom'}, set(self.choices['lobby']))
+        self.assertIn('"host%s%s"', save)   # (host carries an optional room name)
+        self.assertEqual({as_choice.get(w, w) for w in written} | {'private', 'custom', 'host'}, set(self.choices['lobby']))
         modes = re.search(r'enum \{ NET_PUBLIC, (.*?), NET_MODE_COUNT \}', self.menu_c).group(1)
         self.assertEqual(len(modes.split(',')) + 1, len(self.choices['lobby']), 'one launcher choice per game menu choice')
 
