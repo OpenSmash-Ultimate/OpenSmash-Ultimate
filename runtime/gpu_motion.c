@@ -45,6 +45,10 @@ const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, 
 
 extern volatile LONG rt_refresh_mult;      /* (kernel.c) the refreshes a 60 Hz frame now */
 extern volatile float rt_passes_per_logic; /* (hle_frame_rate.c) pictures a logic frame lasts at the game's speed now */
+/* (the bones' jumps by what made them one, and those judged against their parents: pose_step_m, bone_step_local) */
+enum { J_TURN, J_MOVE, J_SCALE, J_LOCAL, J_N };
+static u64 jump_why[J_N];
+static int local_jumps_on(void);
 
 enum { ENTRIES = 1 << 14, OCC = 1 << 14, MARKS = 64, MIN_SIZE = 48, MAX_SIZE = 0x10000, SWEEP_EVERY = 480, STALE = 240 };
 
@@ -178,7 +182,10 @@ static void picture_done(void) {
                 if (k) {
                     fprintf(stderr, " (in %llu pictures); their words' changes, pictures apart:", (unsigned long long)launch_pictures);
                     for (int g = 0; g < 10; g++) fprintf(stderr, " %d%s:%llu", g, g == 9 ? "+" : "", (unsigned long long)gap_hist[g]);
-                    fputc('\n', stderr);
+                    fprintf(stderr, "; bones' and matrices' jumps: %llu turns past 170 degrees, %llu moves, %llu scales (%llu bones judged on their parents%s)\n",
+                            (unsigned long long)jump_why[J_TURN], (unsigned long long)jump_why[J_MOVE], (unsigned long long)jump_why[J_SCALE],
+                            (unsigned long long)jump_why[J_LOCAL], local_jumps_on() ? "" : ", SSBU_MOTION_LOCAL_JUMPS=0");
+                    memset(jump_why, 0, sizeof jump_why);
                     memset(gap_hist, 0, sizeof gap_hist);
                 }
                 memset(q, 0, sizeof kind_stat[k]);
@@ -367,19 +374,25 @@ static int pose_of(const float *m, Pose *p) {
 /* The turn between two poses (radians, the shorter way), and whether a logic frame's step from a to b is a move: a turn
  * under 100 degrees, a scale and a translation that change by a step and not a jump. -1: not both bones' matrices. */
 static float pose_dot(const Pose *a, const Pose *b) { return a->q[0] * b->q[0] + a->q[1] * b->q[1] + a->q[2] * b->q[2] + a->q[3] * b->q[3]; }
-static int pose_step(const u32 *from, const u32 *to, int lay) {
+/* (the bones' jumps by what made them one - a turn past 170 degrees, a move, a scale - and how many were judged against
+ * their parents: the skinning launches' minute line) */
+static int pose_step_m(const float *ma, const float *mb) {
     Pose a, b;
-    float ma[12], mb[12];
-    if (!m12_of(from, lay, ma) || !m12_of(to, lay, mb) || !pose_of(ma, &a) || !pose_of(mb, &b)) return -1;
+    if (!pose_of(ma, &a) || !pose_of(mb, &b)) return -1;
     float d = fabsf(pose_dot(&a, &b));
     if (d > 1) d = 1;
-    if (2 * acosf(d) > 2.97f) return 0;   /* (past 170 degrees the shorter way may be the wrong one: a jump) */
+    if (2 * acosf(d) > 2.97f) { jump_why[J_TURN]++; return 0; }   /* (past 170 degrees the shorter way may be the wrong one: a jump) */
     for (int k = 0; k < 3; k++) {
         float m = fmaxf(fabsf(a.t[k]), fabsf(b.t[k]));
-        if (fabsf(b.t[k] - a.t[k]) > fmaxf(0.25f * m, 8.0f)) return 0;
-        if (fabsf(b.s[k] - a.s[k]) > 0.25f * fmaxf(a.s[k], b.s[k])) return 0;
+        if (fabsf(b.t[k] - a.t[k]) > fmaxf(0.25f * m, 8.0f)) { jump_why[J_MOVE]++; return 0; }
+        if (fabsf(b.s[k] - a.s[k]) > 0.25f * fmaxf(a.s[k], b.s[k])) { jump_why[J_SCALE]++; return 0; }
     }
     return 1;
+}
+static int pose_step(const u32 *from, const u32 *to, int lay) {
+    float ma[12], mb[12];
+    if (!m12_of(from, lay, ma) || !m12_of(to, lay, mb)) return -1;
+    return pose_step_m(ma, mb);
 }
 /* The pose f of the way from a to b (f past 1: carried on, extrapolate) into its 16 words; 0 when either is not a bone's. */
 static int pose_blend(const u32 *from, const u32 *to, float f, u32 *outw, int lay) {
@@ -767,6 +780,31 @@ static int rig_blend(const Entry *e, const u32 *from, const u32 *last, const flo
     return 1;
 }
 
+/* A bone's step judged against its parent (2026-11-30): a learned skeleton's bone i, as it sits on its parent before and
+ * after the change. Judged in the model's own space, a fast swing - Pac-Man's smash attacks, a spin - can move a hand's or
+ * a foot's matrix more than 8 units in a logic frame though each joint turned only a little: a jump, and the whole
+ * skeleton drawn at 60 for that frame, while at training's 2/3 speed the same moves were two thirds of the step and
+ * blended (the owner's test, 2026-11-30). On its parent a joint's turn is what it is, and a bone's place moves only by
+ * its own joint; a real jump (a respawn, a model swapped) still shows at the root, which has no parent and is judged as
+ * before. SSBU_MOTION_LOCAL_JUMPS=0: every bone judged in the model's space, as before. */
+static int bone_step_local(const Entry *e, const u32 *last, const u32 *now, u32 i, u32 O, u32 S, int lay) {
+    const Rig *g = e->rig;
+    int p = g->par[i];
+    if (p < 0 || (u32)p >= g->nb) return pose_step(last + O + i * S, now + O + i * S, lay);
+    float a[12], b[12], pa[12], pb[12], ia[12], ib[12], qa[12], qb[12];
+    bone_get(last, i, O, S, lay, a); bone_get(now, i, O, S, lay, b);
+    bone_get(last, (u32)p, O, S, lay, pa); bone_get(now, (u32)p, O, S, lay, pb);
+    if (!aff_inv(pa, ia) || !aff_inv(pb, ib)) return pose_step(last + O + i * S, now + O + i * S, lay);
+    aff_mul(ia, a, qa); aff_mul(ib, b, qb);
+    jump_why[J_LOCAL]++;
+    return pose_step_m(qa, qb);
+}
+static int local_jumps_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *v = getenv("SSBU_MOTION_LOCAL_JUMPS"); on = !(v && *v == '0'); }
+    return on;
+}
+
 /* A launch buffer's bones: the layout, stride and start under which most of its first 64 places hold a rotation matrix. */
 static void layout_find(Entry *e, const u32 *w, u32 n) {
     u32 best = 0;
@@ -950,11 +988,12 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         if (!L) slots = e->dn;
 #define UNIT(k) unit_of(e, k, slots, L, O, S)
         for (u32 u = 0; u < slots + n / 4 + 1; u++) grp_ok[u] = 1;
+        int on_parents = L && e->rig && e->rig->ready && e->rig->nb == slots && local_jumps_on();
         for (u32 i = 0; i < slots; i++) {   /* (a launch's bone, a draw's matrix: a step if its pose moved by one) */
             u32 k0 = L ? O + i * S : e->dm[i], len = L ? L : 12, ch = 0;
             for (u32 k = k0; k < k0 + len; k++) ch += now[k] != last[k];
             if (!ch) continue;
-            int step = pose_step(last + k0, now + k0, L ? e->lay : 1);
+            int step = on_parents ? bone_step_local(e, last, now, i, O, S, e->lay) : pose_step(last + k0, now + k0, L ? e->lay : 1);
             u32 bad = 0;
             if (step == 0) bad = ch;
             else if (step < 0) {
