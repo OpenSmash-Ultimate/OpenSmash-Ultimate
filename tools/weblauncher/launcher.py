@@ -361,6 +361,10 @@ def write_settings(root, values):
         s["lobby"], s["server"] = lobby, host
     # (the Online rules: what the choice does not use reset and written; Direct connections back to "on" when leaving the
     # official servers for a server of one's own or the LAN)
+    if lobby == "host" and before != "host" and "code" not in given:   # (another lobby's code is not the room's name)
+        code = given["code"] = ""
+    if before == "host" and lobby == "private" and not code:   # (hosting keeps launcher.ini's remembered code)
+        code = given["code"] = ini_value(config_file(root, "launcher.ini"), "opensmash", "code") or ""
     s["code"], s["server"] = code, host
     for k in normalize_online(s):
         given[k] = s[k]
@@ -392,7 +396,7 @@ def write_settings(root, values):
         launcher_ini = config_file(root, "launcher.ini")
         set_ini(launcher_ini, "opensmash", "lobby", lobby)
         # (a code or a server reset by the choice is reset in the remembered copy too: none comes back stale)
-        if code or ini_value(launcher_ini, "opensmash", "code"):
+        if lobby != "host" and (code or ini_value(launcher_ini, "opensmash", "code")):
             set_ini(launcher_ini, "opensmash", "code", code)
         if host or ini_value(launcher_ini, "opensmash", "server"):
             set_ini(launcher_ini, "opensmash", "server", host)

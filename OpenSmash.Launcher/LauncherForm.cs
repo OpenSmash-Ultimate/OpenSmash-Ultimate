@@ -2078,7 +2078,11 @@ namespace OpenSmash.Launcher
             {
                 // (OpenSmash.Core.OnlineSettings: what the new choice does not use is reset, and written with it)
                 // (the lists set the value before calling here: the choice shown before is the one remembered)
-                foreach (var k in OpenSmash.Core.OnlineSettings.Choose(_iniValues, value, _lobbyShown)) _changed.Add(k);
+                string before = _lobbyShown;
+                foreach (var k in OpenSmash.Core.OnlineSettings.Choose(_iniValues, value, before)) _changed.Add(k);
+                // (hosting keeps launcher.ini's remembered code: back to the private lobby with it)
+                if (before == "host" && value == "private" && _iniValues.GetValueOrDefault("code", "") == "")
+                { _iniValues["code"] = IniValue(GameFolder.ConfigFile(_repo, "launcher.ini"), "opensmash", "code") ?? ""; _changed.Add("code"); }
                 _lobbyShown = value;
                 if (_editingKey is "code" or "server" && !SettingOn(_settings.First(x => x.Key == _editingKey))) { _settingEdit.Visible = false; _editingKey = null; }
                 PersistSettings();
@@ -2177,7 +2181,7 @@ namespace OpenSmash.Launcher
             {
                 // (a code or a server reset by the lobby choice is reset in the remembered copy too: none comes back stale)
                 string launcherIni = GameFolder.ConfigFile(_repo, "launcher.ini");
-                if (code != "" || !string.IsNullOrEmpty(IniValue(launcherIni, "opensmash", "code"))) SetIni(launcherIni, "opensmash", "code", code);
+                if (lobby != "host" && (code != "" || !string.IsNullOrEmpty(IniValue(launcherIni, "opensmash", "code")))) SetIni(launcherIni, "opensmash", "code", code);
                 if (host != "" || !string.IsNullOrEmpty(IniValue(launcherIni, "opensmash", "server"))) SetIni(launcherIni, "opensmash", "server", host);
             }
         }

@@ -94,7 +94,11 @@ public sealed partial class ClassicSurface
         if(key=="lobby")
         {
             // (OpenSmash.Core.OnlineSettings: what the new choice does not use is reset, and written with it)
-            _changedSettings.UnionWith(OpenSmash.Core.OnlineSettings.Choose(_iniValues,value));
+            string before=_iniValues.GetValueOrDefault("lobby",OpenSmash.Core.OnlineSettings.Official);
+            _changedSettings.UnionWith(OpenSmash.Core.OnlineSettings.Choose(_iniValues,value,before));
+            // (hosting keeps launcher.ini's remembered code: back to the private lobby with it)
+            if(before=="host"&&value=="private"&&_iniValues.GetValueOrDefault("code","")=="")
+            {_iniValues["code"]=IniValue(Project.ConfigFile("launcher.ini"),"opensmash","code")??"";_changedSettings.Add("code");}
             if(_editingKey is "code" or "server"&&!OpenSmash.Core.OnlineSettings.Shown(_editingKey,value)){_editingKey=null;_settingEdit.IsVisible=false;}
             try { WriteSettingsFiles(); }catch(Exception error){Alert("COULD NOT SAVE",error.Message);}
             InvalidateVisual();return;

@@ -293,6 +293,7 @@ function fillSettings(s, choices, all) {
   for (const key of ["name", "code", "server", "volume"])
     if (!kept.has(key)) form.elements[key].value = s[key] || (key === "volume" ? 100 : "");
   $("#volume-out").textContent = form.elements.volume.value;
+  shownLobby = form.elements.lobby.value;   // (loaded, not chosen: a saved room name stays shown)
   lobbyFields();
   const after = formValues();
   for (const k of kept) after[k] = filled[k];
@@ -303,13 +304,15 @@ function fillSettings(s, choices, all) {
    the private lobby no server of one's own: hidden and emptied, so nothing stale is saved. Leaving them for a server of
    one's own or the LAN shows those rows again, empty, with Direct connections back to "On". */
 const OFFICIAL_SERVERS = ["public", "private"];
-let shownLobby = null;
+let shownLobby = null, codeBeforeHost = "";
 function lobbyFields() {
   const f = $("#settings").elements, lobby = f.lobby.value;
   $(".lobby-code").hidden = !(lobby === "private" || lobby === "custom" || lobby === "host");
   $(".lobby-server").hidden = lobby !== "custom";
   $(".lobby-region").hidden = !OFFICIAL_SERVERS.includes(lobby) || !!(state && state.settings.region_shown);   // (an override: no regions)
   $(".lobby-direct").hidden = !["custom", "lan", "host"].includes(lobby);
+  if (lobby === "host" && shownLobby && shownLobby !== "host") { codeBeforeHost = f.code.value; f.code.value = ""; }   // (host: not another lobby's code)
+  else if (lobby === "private" && shownLobby === "host" && !f.code.value) f.code.value = codeBeforeHost;
   if (lobby === "public") f.code.value = "";
   if (OFFICIAL_SERVERS.includes(lobby)) { f.server.value = ""; f.direct.value = "off"; }
   else if (shownLobby && OFFICIAL_SERVERS.includes(shownLobby) && ["custom", "lan", "host"].includes(lobby)) f.direct.value = "on";

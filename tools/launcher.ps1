@@ -486,8 +486,13 @@ $netNote = New-Text '' $R 250 344 34 -Dim
 # (config\server_region.txt as the game reads it: a region's id, anything else auto)
 $regionWord = ([string](Get-LineValue (Join-Path (Join-Path $Root 'config') 'server_region.txt'))).Trim() -split '[ \t]+' | Select-Object -First 1
 $regionNow = @($ServerRegions | Where-Object { $_.Id -eq $regionWord } | ForEach-Object { $_.Label }) + @('Auto: the closest') | Select-Object -First 1
+$script:netShown = $netMode
+$script:codeBeforeHost = ''
 $updateNet = {
     $m = $modeBox.SelectedItem.Value
+    if ($m -eq 'host' -and $script:netShown -ne 'host') { $script:codeBeforeHost = $codeBox.Text; $codeBox.Text = '' }   # (another lobby's code is not the room's name)
+    elseif ($m -eq 'private' -and $script:netShown -eq 'host' -and -not $codeBox.Text) { $codeBox.Text = $script:codeBeforeHost }
+    $script:netShown = $m
     $codeBox.Enabled = $m -eq 'private' -or $m -eq 'custom' -or $m -eq 'host'
     $serverBox.Enabled = $m -eq 'custom'
     $nameBox.Enabled = $m -ne 'offline'

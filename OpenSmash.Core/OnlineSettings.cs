@@ -80,6 +80,8 @@ namespace OpenSmash.Core
             Set(v, "lobby", lobby, changed);
             if (!changed.Contains("lobby")) changed.Add("lobby");
             foreach (var k in Normalize(v)) if (!changed.Contains(k)) changed.Add(k);
+            // (another lobby's code is not the hosted room's name: joiners with none would not see the room)
+            if (lobby == "host" && before != "host") Set(v, "code", "", changed);
             if (OfficialServer(before) && !OfficialServer(lobby) && lobby != "offline") Set(v, "direct", DirectDefault, changed);
             return changed;
         }

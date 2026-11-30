@@ -250,7 +250,7 @@ static volatile LONG osk_state;
 static char osk_title[160], osk_text[1024];
 static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK's, nobody waits for it) */
 
-static struct { int mode; char custom[128], code[40], name[40]; int direct, protocol, rollback; } net;
+static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
 enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
 /* (the first choice is the official lobby: relay only, one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
  * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c) */
@@ -269,7 +269,11 @@ static void net_load(void)
     else if (!_stricmp(host, "lan"))
         net.mode = NET_LAN; /* (net_relay.c's LAN discovery) */
     else if (!_stricmp(host, "host"))
+    {
         net.mode = NET_HOST;
+        snprintf(net.host_room, sizeof net.host_room, "%s", code); /* (a room name written by hand: kept) */
+        net.code[0] = 0;
+    }
     else if (net_means_official_lobby(host)) /* ("auto", the official lobby's name, an older public lobby's, "eos": net_relay.c) */
         net.mode = code[0] ? NET_PRIVATE : NET_PUBLIC; /* (the official lobby; which region's: net_region.c) */
     else
@@ -295,7 +299,7 @@ static void net_save_server(void)
     else if (net.mode == NET_LAN)
         snprintf(line, sizeof line, "lan");
     else if (net.mode == NET_HOST)
-        snprintf(line, sizeof line, "host%s%s", net.code[0] ? " " : "", net.code);
+        snprintf(line, sizeof line, "host%s%s", net.host_room[0] ? " " : "", net.host_room); /* (not the private lobby's code) */
     else if (net.mode == NET_PUBLIC)
         snprintf(line, sizeof line, "auto");
     else if (net.mode == NET_PRIVATE)
@@ -1343,7 +1347,7 @@ static void build(void)
         if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM || net.mode == NET_HOST)
         {
             r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
-            snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+            snprintf(r->value, sizeof r->value, "%s", net.mode == NET_HOST ? (net.host_room[0] ? net.host_room : "(none)") : net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
         }
         if (net.mode == NET_CUSTOM)
         {
@@ -1589,7 +1593,7 @@ static void start_edit(int id)
 {
     editing = id;
     grid_r = grid_c = 0;
-    const char *v = id == R_NET_CODE ? net.code : id == R_NET_SERVER ? net.custom
+    const char *v = id == R_NET_CODE ? (net.mode == NET_HOST ? net.host_room : net.code) : id == R_NET_SERVER ? net.custom
                                                                      : net.name;
     snprintf(edit_buf, sizeof edit_buf, "%s", v);
 }
@@ -1628,7 +1632,9 @@ static void finish_edit(void)
     }
     else if (!strchr(s, ' '))
     {
-        if (editing == R_NET_CODE)
+        if (editing == R_NET_CODE && net.mode == NET_HOST)
+            snprintf(net.host_room, sizeof net.host_room, "%s", s);
+        else if (editing == R_NET_CODE)
             snprintf(net.code, sizeof net.code, "%s", s);
         else if (editing == R_NET_SERVER && *s)
             snprintf(net.custom, sizeof net.custom, "%s", s);
