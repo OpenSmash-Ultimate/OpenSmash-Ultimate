@@ -180,6 +180,10 @@ def annotate(tree, m):
         m["about"] = describe.describe(folder) or ""
     except Exception:
         m["about"] = ""
+    try:   # (the launcher's Sort: type)
+        m["kind"] = describe.kind(folder)
+    except Exception:
+        m["kind"] = "other"
     try:
         m["online"] = (packs.online_safety(folder) or {}).get("level") or ""
     except Exception:

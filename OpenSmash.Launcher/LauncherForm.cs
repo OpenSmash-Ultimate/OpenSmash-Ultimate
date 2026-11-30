@@ -540,6 +540,7 @@ namespace OpenSmash.Launcher
                     list.Add(new ModInfo
                     {
                         Name = name,
+                        Order = list.Count,
                         Title = title.Length > 0 ? title : name,
                         Enabled = !m.TryGetProperty("enabled", out var en) || en.ValueKind != JsonValueKind.False,
                         Author = GetString(m, "author"),
@@ -1473,6 +1474,8 @@ namespace OpenSmash.Launcher
                             list.Add(new ModInfo
                             {
                                 Name = name,
+                                Order = list.Count,
+                                Kind = GetString(m, "kind"),
                                 Title = GetString(m, "title"),
                                 Files = files,
                                 Plugin = plugin,
@@ -1541,11 +1544,71 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        // ---------------------------------------------------------------------------
+        // The installed list's order (the SORT menu above it), kept in launcher.ini [mods] sort.
+        static readonly string[] ModSorts = { "DATE INSTALLED", "PLUGIN BUILT IN", "TYPE", "NAME" };
+        static readonly string[] ModKinds = { "character", "moveset", "skin", "stage", "music", "ui", "effects", "assist", "code", "plugin_option", "other" };
+        int _modSort = -1;
+
+        int ModSort
+        {
+            get
+            {
+                if (_modSort < 0)
+                {
+                    _modSort = 0;
+                    try
+                    {
+                        string v = IniValue(GameFolder.ConfigFile(_repo, "launcher.ini"), "mods", "sort") ?? "";
+                        int i = Array.FindIndex(ModSorts, x => x.Replace(" ", "_").Equals(v, StringComparison.OrdinalIgnoreCase));
+                        if (i >= 0) _modSort = i;
+                    }
+                    catch { }
+                }
+                return _modSort;
+            }
+        }
+
+        void SetModSort(int i)
+        {
+            if (i < 0 || i >= ModSorts.Length) return;
+            _modSort = i;
+            _openDropdownKey = null;
+            try
+            {
+                string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
+                Directory.CreateDirectory(Path.GetDirectoryName(ini)!);
+                SetIni(ini, "mods", "sort", ModSorts[i].Replace(" ", "_").ToLowerInvariant());
+            }
+            catch { }
+            _modScroll = 0;
+            BuildModLines();
+            Invalidate();
+        }
+
+        // The mods in the chosen order (a pack's parts go where its first part does; ties keep the install order).
+        IEnumerable<ModInfo> SortedMods()
+        {
+            switch (ModSort)
+            {
+                case 1:   // the ones with a plugin (built into the game, or waiting to be) first
+                    return _mods.OrderBy(m => m.Plugin || !string.IsNullOrEmpty(m.Code) ? 0 : 1).ThenBy(m => m.Order);
+                case 2:
+                    return _mods.OrderBy(m => { int k = Array.IndexOf(ModKinds, m.Kind ?? ""); return k < 0 ? ModKinds.Length : k; })
+                                .ThenBy(m => m.Order);
+                case 3:
+                    return _mods.OrderBy(m => string.IsNullOrEmpty(m.GroupTitle) ? (string.IsNullOrEmpty(m.Title) ? m.Name : m.Title) : m.GroupTitle,
+                                         StringComparer.CurrentCultureIgnoreCase).ThenBy(m => m.Order);
+                default:
+                    return _mods.OrderBy(m => m.Order);
+            }
+        }
+
         void BuildModLines()
         {
             var lines = new List<ModLine>();
             var seen = new HashSet<string>();
-            foreach (var m in _mods)
+            foreach (var m in SortedMods())
             {
                 if (string.IsNullOrEmpty(m.Group))
                 {
@@ -2332,7 +2395,9 @@ namespace OpenSmash.Launcher
                 }
                 else if (id != null && id.StartsWith("modpick:opt:"))
                     _dropdownHoverIndex = int.Parse(id.Substring("modpick:opt:".Length));
-                else if (id == null || (!id.StartsWith("modpick:") && !(id.StartsWith("set:") && id.Contains(":opt:"))))
+                else if (id != null && id.StartsWith("modsort:opt:"))
+                    _dropdownHoverIndex = int.Parse(id.Substring("modsort:opt:".Length));
+                else if (id == null || (!id.StartsWith("modpick:") && !id.StartsWith("modsort:") && !(id.StartsWith("set:") && id.Contains(":opt:"))))
                     _dropdownHoverIndex = -1;
                 Invalidate();
             }
@@ -2357,6 +2422,11 @@ namespace OpenSmash.Launcher
             if (e.Button == MouseButtons.Left)
             {
                 string id = HitAt(e.X, e.Y);
+                if (_openDropdownKey == "modsort" && (string.IsNullOrEmpty(id) || !id.StartsWith("modsort:")))
+                {   // (a click anywhere else closes the SORT menu, and does what it would have done)
+                    _openDropdownKey = null;
+                    Invalidate();
+                }
                 if (!string.IsNullOrEmpty(id) && id != "setscroll" && id != "modscroll" && !id.StartsWith("vol:"))
                 {
                     if (_pressed != id) { _pressed = id; Invalidate(); }
@@ -2636,6 +2706,13 @@ namespace OpenSmash.Launcher
                         return;
                     }
                 }
+                else if (_openDropdownKey == "modsort")
+                {
+                    if (e.KeyCode == Keys.Up) { _dropdownHoverIndex = Math.Max(0, _dropdownHoverIndex - 1); Invalidate(); }
+                    if (e.KeyCode == Keys.Down) { _dropdownHoverIndex = Math.Min(ModSorts.Length - 1, Math.Max(0, _dropdownHoverIndex) + 1); Invalidate(); }
+                    if (e.KeyCode == Keys.Enter && _dropdownHoverIndex >= 0) SetModSort(_dropdownHoverIndex);
+                    if (e.KeyCode == Keys.Escape) { _openDropdownKey = null; Invalidate(); }
+                }
                 else if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:"))
                 {
                     var line = _modLines.FirstOrDefault(l => l.Pick && "modpick:" + l.GroupKey == _openDropdownKey);
@@ -2730,6 +2807,8 @@ namespace OpenSmash.Launcher
         void ActivateHit(string id)
         {
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:") && !id.StartsWith("modpick:"))
+                _openDropdownKey = null;
+            if (_openDropdownKey == "modsort" && !id.StartsWith("modsort:"))
                 _openDropdownKey = null;
             if (ActivateCommunityHit(id)) return;
             if (ActivateCompetitiveHit(id)) return;   // (LauncherForm.Competitive.cs)
@@ -2874,6 +2953,14 @@ namespace OpenSmash.Launcher
                     Invalidate();
                 }
             }
+            else if (id == "modsort:dd")
+            {
+                _openDropdownKey = _openDropdownKey == "modsort" ? null : "modsort";
+                _dropdownHoverIndex = ModSort;
+                Invalidate();
+            }
+            else if (id.StartsWith("modsort:opt:"))
+                SetModSort(int.Parse(id.Substring("modsort:opt:".Length)));
             else if (id.StartsWith("modpick:opt:"))
             {
                 int vi = int.Parse(id.Substring("modpick:opt:".Length));
@@ -5551,6 +5638,8 @@ namespace OpenSmash.Launcher
         public string Category = "";
         public string About = "";
         public string Online = "";
+        public string Kind = "";   // (tools/modmanager/describe.py kind: what Sort: type orders by)
+        public int Order;          // (mods.json's order: when it was installed)
         public bool NewSlots;
         public string Code = "";
         public bool Pick;

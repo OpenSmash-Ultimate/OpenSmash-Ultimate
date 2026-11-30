@@ -184,3 +184,31 @@ def pick_groups(entries, keys):
         if abouts and all(a.startswith("Changes menus") for a in abouts):
             out.add(k)
     return out
+
+
+# The kinds the launcher's mod list sorts by (Sort: type), in that order.
+KINDS = ("character", "moveset", "skin", "stage", "music", "ui", "effects", "assist", "code", "plugin_option", "other")
+
+
+def kind(folder):
+    """What sort of mod it is, one of KINDS: from the same files describe() reads."""
+    costumes, tops = scan(folder)
+    plugin_files = mods.plugins(folder)
+    named = bool(costumes)
+    if plugin_files and named:
+        adds = any(_reads(os.path.join(folder, p), b"add_chara_db_entry_info") for p in plugin_files)
+        return "character" if adds else "moveset"
+    assist = os.path.isdir(os.path.join(folder, "assist")) or any(
+        os.path.isdir(os.path.join(r, "assist")) for r in mods.find_roots(folder))
+    if assist and not named:
+        return "assist"
+    if plugin_files:
+        return "code"
+    if named:
+        return "skin"
+    if tops <= mods.PLUGIN_DATA and tops:
+        return "plugin_option"
+    for t, k in (("stage", "stage"), ("stream;", "music"), ("sound", "music"), ("ui", "ui"), ("effect", "effects")):
+        if t in tops:
+            return k
+    return "other"
