@@ -44,6 +44,7 @@ typedef int SOCKET;
 #include "net_backend.h"
 #include "net_nex.h"
 #include "online.h"
+#include "room_code.h"
 
 #define DEFAULT_HOST "10.13.0.1"
 #define DEFAULT_PORT 60000
@@ -381,6 +382,15 @@ static int lobby_address(struct sockaddr_in *out) {
     const char *v = net_relay_address();
     char host[256];
     if (!v || !*v) return 0;
+    u32 code_ip;
+    u16 code_port;
+    if (room_code_read(v, &code_ip, &code_port)) {   /* a room code: the address in it, never asked of DNS */
+        memset(out, 0, sizeof *out);
+        out->sin_family = AF_INET;
+        out->sin_addr.s_addr = htonl(code_ip);
+        out->sin_port = htons(code_port);
+        return 1;
+    }
     snprintf(host, sizeof host, "%s", v);
     u16 port = NET_DEFAULT_PORT;
     char *colon = strrchr(host, ':');
