@@ -2075,6 +2075,10 @@ def apply(tree, log=print):
     global ONE_SLOT_PLUGIN
     ONE_SLOT_PLUGIN = os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libone_slot_eff.nro"))
     lines = vanilla_cfg(tree)
+    try:   # (switches ARCropolis' own menu changed: kept, not undone by this apply)
+        read_back_switches(tree, log)
+    except Exception as e:
+        log(f"ARCropolis' menu's switches: not read: {e}")
     state = tree.load()
     on = [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
     prcxml_redirects(tree, on, log)
@@ -2092,6 +2096,7 @@ def apply(tree, log=print):
         sync_plugins(tree, log)
         shutil.copyfile(tree.vanilla_cfg, tree.cfg)
         write_applied(tree, state, on)
+        write_on_list(tree, state)
         log(f"{len(on)} mod(s) on: ARCropolis loads them as the game runs (the game's own data stays as it is)"
             + (" - HDR mode: ARCropolis' HDR workspace, HewDraw Remix alone" if hdr_mode(state) else ""))
         return {"mods": on, "files": 0, "skipped": {}}
@@ -2173,10 +2178,53 @@ def hdr_seen(tree):
     return tuple(m for m in HDR_FOLDERS if os.path.isdir(os.path.join(tree.mods, m)))
 
 
+def every_mod_shown(tree):
+    """Every installed mod shown to ARCropolis, its switch kept in ARCropolis' preset (tools/arc_workspace.py), as
+    ARCropolis' own menu does: turning one on or off then needs no apply and no build, and the menu lists the ones
+    turned off too. With the real ARCropolis only, once it has settings to keep the switches in (it makes them at the
+    game's first start: until then, only the turned-on mods are shown, or it would turn every one on).
+    SSBU_EVERY_MOD_SHOWN=0: only the turned-on mods shown, each switch an apply, as before 2026-11-29."""
+    if os.environ.get("SSBU_EVERY_MOD_SHOWN") == "0":
+        return False
+    if not os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libarcropolis.nro")):
+        return False
+    import arc_workspace
+    return bool(arc_workspace.config_dirs(tree.root))
+
+
 def seen(tree, state):
-    """The mods folders ARCropolis is shown (dump/skyline/mods.txt), in order: the turned-on ones and HDR's."""
+    """The mods folders ARCropolis is shown (dump/skyline/mods.txt), in order: every installed one (every_mod_shown:
+    ARCropolis' preset says which load), else the turned-on ones; and HDR's."""
+    if every_mod_shown(tree):
+        return [n for n in state["order"] if n in state["mods"]]
     always = set(hdr_seen(tree))
     return [n for n in state["order"] if n in always or state["mods"].get(n, {}).get("enabled")]
+
+
+def on_mods(state):
+    """The turned-on mods, in order."""
+    return [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
+
+
+def write_on_list(tree, state):
+    """dump/skyline/mods_on.txt: the turned-on mods, one a line - what the game counts as the mods it runs (the code
+    patches' "on while a mod runs", runtime/hle_mod_switch.c), now that mods.txt lists the turned-off ones too."""
+    folder = os.path.join(tree.root, "dump", "skyline")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "mods_on.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(n + "\n" for n in (list(hdr_seen(tree)) if hdr_mode(state) else on_mods(state)))
+
+
+def read_back_switches(tree, log=print):
+    """ARCropolis' menu's switches since the last time they were written here, into mods.json: the names changed."""
+    if not every_mod_shown(tree):
+        return []
+    import arc_workspace
+    state = tree.load()
+    changed = arc_workspace.read_back(tree, state, log)
+    if changed:
+        tree.save(state)
+    return changed
 
 
 def hdr_mode(state):

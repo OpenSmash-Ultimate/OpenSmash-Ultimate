@@ -542,7 +542,11 @@ def write_list(tree, log=print):
     # they change stages (stage-alts' forms), and online the other player's game would not have them
     hdr_on = all(t.load()["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
     stage = {"stage_alts", "stage_config"} if keep and not hdr and not hdr_on else set()
-    names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage]
+    # (every installed mod is shown to ARCropolis and its plugins built - mods.every_mod_shown - so a turned-off mod's
+    # plugin with a name of its own, which the game would run itself, left out here: ARCropolis' preset keeps its files)
+    state_mods = t.load()["mods"]
+    off = {n for n, m in state_mods.items() if not m.get("enabled") and not (hdr and n in keep)} if mods.every_mod_shown(t) else set()
+    names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage and r[1] not in off]
     if stage & {r[0] for r in rows}:
         log("Play: HDR's stage plugins left out (they run in HDR mode, or with HDR switched on)")
     if hdr and len(names) < len(rows):

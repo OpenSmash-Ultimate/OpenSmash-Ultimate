@@ -53,12 +53,33 @@ CODE_ABOUT = ("The game-code fixes ARCropolis makes for costume slots a mod adds
 
 
 def mods_running(tree):
-    """How many mods the game runs: dump/skyline/mods.txt's (the last apply's) lines."""
+    """How many mods the game runs: dump/skyline/mods_on.txt's lines (mods.write_on_list), else mods.txt's (the last
+    apply's: before every mod was shown to ARCropolis, the turned-on ones)."""
+    for name in ("mods_on.txt", "mods.txt"):
+        try:
+            with open(os.path.join(tree.root, "dump", "skyline", name), encoding="utf-8") as f:
+                return sum(1 for line in f if line.strip())
+        except OSError:
+            continue
+    return 0
+
+
+def quick_switch(tree, log):
+    """A switch changed (mods.json saved): ARCropolis' preset made from it at once, as ARCropolis' own menu does - no
+    apply, no build. What follows from it (the select screen's merged entries, the online mod set) is applied as the
+    game next starts (apply_pending). False: an apply is needed now (a mod not shown to ARCropolis yet)."""
+    import arc_workspace
+    state = tree.load()
     try:
-        with open(os.path.join(tree.root, "dump", "skyline", "mods.txt"), encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip())
-    except OSError:
-        return 0
+        if not arc_workspace.write_play(tree, state, lambda t: None):
+            return False
+        skyline.write_list(tree.root, lambda t: None)   # (a turned-off mod's own named plugin: not run)
+        mods.write_on_list(tree, state)
+    except Exception as e:
+        log(f"ARCropolis' preset: not written ({e}): applying instead")
+        return False
+    apply_pending(tree)
+    return True
 
 
 def code_patches_on(tree, state=None):
@@ -240,6 +261,11 @@ def normalize_picks(tree, prefer=None):
 
 
 def status(tree):
+    try:   # (ARCropolis' own menu turned mods on or off: the launcher shows them so, and the game applies them as it starts)
+        if mods.read_back_switches(tree, lambda t: None):
+            apply_pending(tree)
+    except Exception:
+        pass
     data = mods.listing(tree)
     cache = os.path.join(tree.root, "build", "work", "modthumbs")
     for m in data["mods"]:
@@ -335,7 +361,10 @@ def main(argv):
             changed = set_switches(tree, argv[2:], cmd == "enable")
             if cmd == "enable":
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:] if n != CODE]) or changed
-            if changed or CODE not in argv[2:]:
+            if changed and quick_switch(tree, log):   # (ARCropolis' preset, at once: mods.every_mod_shown)
+                log(f"{', '.join(n for n in argv[2:] if n != CODE)}: {'on' if cmd == 'enable' else 'off'} "
+                    "(ARCropolis' switch: no rebuild; the select screen follows as the game starts)")
+            elif changed or CODE not in argv[2:]:
                 mods.apply(tree, log)
             else:
                 log(f"{CODE_TITLE}: {'on' if cmd == 'enable' else 'off'} (counts when the game starts)")
@@ -346,7 +375,7 @@ def main(argv):
             changed = set_switches(tree, argv[2:-1], argv[-1] == "on")
             if argv[-1] == "on":
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:-1] if n != CODE]) or changed
-            if changed:
+            if changed and not quick_switch(tree, log):
                 apply_pending(tree)
             log(f"{', '.join(CODE_TITLE if n == CODE else n for n in argv[2:-1])}: {argv[-1]} (counts when the game starts)")
             return result(True)
