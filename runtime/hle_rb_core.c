@@ -962,6 +962,8 @@ static void ring_test(Cpu *c, u64 frame) {
 static u32 net_gone_after[RBN_PLAYERS];
 static const char *net_gone_why[RBN_PLAYERS];
 static int net_gone_shown[RBN_PLAYERS];
+static int net_gone_dump_late[RBN_PLAYERS];   /* (a LEFT's report not written yet: net_gone_show writes it) */
+static const char NET_LEFT_WHY[] = "they left the fight or lost their connection";
 static double net_pads_heard_ms[RBN_PLAYERS];
 static int net_left_take(const u8 *buf, int len);
 static void net_gone_check(u32 key, double waited_ms);
@@ -3988,6 +3990,7 @@ static void net_gone_reset(void) {
     net_self_cut = 0;
     memset(net_pads_heard_ms, 0, sizeof net_pads_heard_ms);
     memset(net_gone_shown, 0, sizeof net_gone_shown);
+    memset(net_gone_dump_late, 0, sizeof net_gone_dump_late);
     memset(net_gone_why, 0, sizeof net_gone_why);
     net_pre_left_pending = 1;   /* (applied by the fight's first check of who is gone: net_gone_check) */
 }
@@ -4015,6 +4018,13 @@ static void net_gone_mark(int p, u32 after, const char *why) {
                 net_pads_heard_ms[p] > 0 ? (now_ms() - net_pads_heard_ms[p]) / 1000 : -1.0);
         { void rbl_relay_report(void); rbl_relay_report(); }
     }
+    /* (a LEFT is what every game sends as its fight ends: with rollback one game ends a frame or a few before the
+     * other, so at a normal end the other game hears it just before its own last frame, and each such match wrote a
+     * "player N lost: they left the fight" report - most of those in the players' reports, 26-30/11. Its report is
+     * written once this fight goes on past their end (net_gone_show), as the box. SSBU_RB_LEFT_REPORT_NOW=1: at once) */
+    static int now_dump = -1;
+    if (now_dump < 0) { const char *e = getenv("SSBU_RB_LEFT_REPORT_NOW"); now_dump = e && *e == '1'; }
+    if (why == NET_LEFT_WHY && !now_dump) { net_gone_dump_late[p] = 1; return; }
     char why_all[160]; snprintf(why_all, sizeof why_all, "player %d lost: %s", p + 1, why);
     rb_keep_dump(why_all);
 }
@@ -4027,6 +4037,11 @@ static void net_left_for(int p, u32 after) {   /* (the host: a joiner it gave up
 static void net_gone_show(int p) {   /* (once this game's fight runs on past the gone player's: not at a normal end) */
     if (net_gone_shown[p]) return;
     net_gone_shown[p] = 1;
+    if (net_gone_dump_late[p]) {   /* (its report, held back at the LEFT: net_gone_mark) */
+        net_gone_dump_late[p] = 0;
+        char why_all[160]; snprintf(why_all, sizeof why_all, "player %d lost: %s", p + 1, net_gone_why[p] ? net_gone_why[p] : NET_LEFT_WHY);
+        rb_keep_dump(why_all);
+    }
     fprintf(stderr, "[rb] net mode: this fight went on past player %d's end: the box shown\n", p + 1);
     static char text[768];
     snprintf(text, sizeof text,
@@ -4057,7 +4072,7 @@ static int net_left_take(const u8 *buf, int len) {
         return 1;
     }
     if (l.player == net_local) net_all_gone("the host stopped waiting for this game");   /* (it gave up on us: we are out) */
-    else net_gone_mark(l.player, l.frame, "they left the fight or lost their connection");
+    else net_gone_mark(l.player, l.frame, NET_LEFT_WHY);
     return 1;
 }
 /* (each frame of a fight) a player silent NET_GONE_MS is gone: the host decides for the joiners and tells every game the
@@ -5046,6 +5061,19 @@ static void ms_fight_end(void) {
         int gone = -1;
         if (net_mode == 2) for (int p = 0; p < MS.n && p < RBN_PLAYERS; p++) if (net_gone_after[p] && net_gone_shown[p]) { gone = p; break; }
         int timeout = MS.limit > 0 && lf + 2 >= MS.limit;
+        /* (the time limit as the end: the logic frame at the fight's end was 4 to 99 frames short of the limit in the players'
+         * logs - 8925..8996 of 9000, 10701..10796 of 10800 - so time-outs, and the sudden deaths after them, were said
+         * "left" with nobody named, a report the lobby refused (30/11: 9% of Quickplay reports, the whole match lost for
+         * mastery). With nobody gone and the fight's end near the limit (a 16th of it, 10 s at least: the shortfall grows
+         * with the match), a time match's fight (no stocks) or a stock fight ending with 2+ players' stocks read and left
+         * ends by the clock: a player who quits early is still "left" with nobody named, as before.
+         * SSBU_MASTERY_TIME_END=0: as 0.5.4) */
+        static int time_end = -1;
+        if (time_end < 0) { const char *e = getenv("SSBU_MASTERY_TIME_END"); time_end = !(e && *e == '0'); }
+        if (time_end && !timeout && gone < 0 && MS.limit > 0) {
+            u32 slack = MS.limit / 16 > 600 ? MS.limit / 16 : 600;
+            if (lf + slack >= MS.limit && (MS.stock_start == 0 || (read && alive >= 2))) timeout = 1;
+        }
         MS.left = -1;
         if (gone >= 0) { MS.end = MASTERY_END_LEFT; MS.left = gone; }
         else if (MS.stock_start > 0 && read && alive <= 1) MS.end = MASTERY_END_NORMAL;

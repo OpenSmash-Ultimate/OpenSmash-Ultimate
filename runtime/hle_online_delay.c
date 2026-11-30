@@ -114,6 +114,12 @@ static void online_pads_local(u64 self, int after) {
  * tail ends it (below), once per hold. */
 #define STEP_END 0x71016cced0ull   /* (the step's end of its session: (step, kind) - the scene's callback, state 6) */
 static int sd_ended;   /* (this hold's end done: no second one) */
+/* (SSBU_RB_OVER_LATE, below: the step moved to state 5 or 6 by the other game's end while rollback still plays the match
+ * here; kept out of the step for at most LATE_HOLD calls meanwhile, so it asks no end of its own before this fight's end) */
+#define LATE_HOLD 600
+static int late_moved;
+static long late_held;
+static u64 late_self;
 static int rb_sd_end_let(u64 self) {
     int rb_sd_hold_now(void);
     if (!rb_sd_hold_now()) { sd_ended = 0; return 0; }
@@ -323,6 +329,16 @@ HLE_WRAP(71016d7730) {
                 asked = 0;
             }
         }
+        {   /* (SSBU_RB_OVER_LATE: the other game's end moved this step on while rollback plays the match here) */
+            static int late_on = -1;
+            if (late_on < 0) { const char *e = getenv("SSBU_RB_OVER_LATE"); late_on = !(e && *e == '0'); }
+            u8 st = ld8(self + 0x62);
+            if (late_on && !keep && played && self == played_self && rb_online_match_now() > 0 && (st == 5 || st == 6) && !asked && !late_moved) {
+                late_moved = 1; late_held = 0; late_self = self;
+                fprintf(stderr, "[net] online step: moved to state %u by the other game's end while rollback's fight runs here (logic frame %u): "
+                                "left out to this fight's end, then \"over\" asked\n", st, ld32(0x71052c5184ull));
+            }
+        }
         if (!keep && rb_online_match_now() > 0 && ld8(self + 0x62) == 4 && rb_sd_end_let(self)) {
             /* (the step stays left out; its count down to the end, and the end itself, as its tail does them: +0x66
              * down by one a call, main+0x16cced0 when it reaches 0. The step's state 6 then runs on the next call.) */
@@ -355,7 +371,7 @@ HLE_WRAP(71016d7730) {
                 return;
             }
         } else if (!keep && rb_online_match_now() > 0 && ld8(self + 0x62) == 4) {
-            played = 1; played_self = self; since = 0;
+            played = 1; played_self = self; since = 0; late_moved = 0;
             if (asked) {
                 if (++undone <= 5 || undone % 600 == 0)
                     fprintf(stderr, "[net] rollback's Online match: the game's own end of the match taken back (kind %u: %s, code %u%s; logic frame %u; %ld so far)\n",
@@ -371,12 +387,30 @@ HLE_WRAP(71016d7730) {
                 st8(self + 0x5F, ld8(self + 0x5F) & ~1); st8(self + 0x3B, 0); st8(self + 0x63, 0); st16(self + 0x64, 0); st16(self + 0x66, 0);
             }
         } else if (played && rb_online_match_now() <= 0) {
-            if (self == played_self && ld8(self + 0x62) == 4) {
+            /* (the other game's end first: with rollback the two games end the fight at the same logic frame but not at
+             * the same moment, and the game that ends first asks its "over" at once - its state 5 tells the other game,
+             * whose step the game's own netcode then moves to state 6 with no end asked while that game still plays the
+             * fight's last frames (the "they left" LEFT and "state 6, end 0/0" together in the logs). At its fight's end
+             * the step was no longer at 4, "over" was not asked, and the game's state 6 asked its own end some 30 frames
+             * on: kind 2 "cut short", code 1 - the match a disconnection on that game, no results of its own, the
+             * provisional penalty record kept (14 of 195 rollback Online matches in the players' logs, 26-30/11). So a
+             * step moved to 5 or 6 by the other game while rollback played the match gets the same "over" at the fight's
+             * end. SSBU_RB_OVER_LATE=0: as 0.5.4) */
+            static int late_on = -1;
+            if (late_on < 0) { const char *e = getenv("SSBU_RB_OVER_LATE"); late_on = !(e && *e == '0'); }
+            u8 st_now = ld8(self + 0x62);
+            if (late_on && self == played_self && (st_now == 5 || st_now == 6) && late_moved && asked != 1) {
+                fprintf(stderr, "[net] online step: rollback's fight is over, the step moved on by the other game's end (state %u, end %u/%u): "
+                                "the game's own \"over\" asked as at state 4 (logic frame %u)\n", st_now, asked, ld16(self + 0x64), ld32(0x71052c5184ull));
+                st8(self + 0x5F, ld8(self + 0x5F) & ~1); st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1);
+                asked = 1;
+                penalty_settle(c);
+            } else if (self == played_self && ld8(self + 0x62) == 4) {
                 if (asked != 1) { st8(self + 0x5F, ld8(self + 0x5F) & ~1); st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1); }
                 fprintf(stderr, "[net] online step: rollback's fight is over: the game's own \"over\" asked (was %u; logic frame %u)\n", asked, ld32(0x71052c5184ull));
                 penalty_settle(c);
             }
-            played = 0;
+            played = 0; late_moved = 0;
         }
     }
     {   /* (the match's end asked: +0x63 the kind - 1 the game over, as from main+0x16d5e50; 2 cut short, main+0x16ce7c0 -
@@ -438,7 +472,7 @@ HLE_WRAP(71016d7730) {
         static int run = -1;
         static long skipped;
         if (run < 0) { const char *e = getenv("SSBU_RB_STEP_RUN"); run = e && *e == '1'; }
-        if (!run && rb_online_match_now() > 0 && ld8(self + 0x62) == 4) {
+        if (!run && rb_online_match_now() > 0 && (ld8(self + 0x62) == 4 || (late_moved && self == late_self && late_held++ < LATE_HOLD))) {
             if (!skipped++) fprintf(stderr, "[net] rollback's Online match: the game's own step left out while rollback plays the match (logic frame %u)\n",
                                     ld32(0x71052c5184ull));
             online_pads_local(self, 1);
