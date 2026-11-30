@@ -1047,7 +1047,7 @@ static class Program
         Check(!Updater.BuildStopsShaders("0") && !Updater.BuildStopsShaders(" 0 "), "build stops shaders: 0 = not, as before");
 
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
-        Check(PrivatePlay.CleanCode(" abcde-\r\n fgh​jk ") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
+        Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
