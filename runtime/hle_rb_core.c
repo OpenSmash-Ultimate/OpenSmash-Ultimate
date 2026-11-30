@@ -336,6 +336,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             { void rb_release_held(void); rb_release_held(); }
             if (net_mode == 2) { void rb_ring_drop(void); rb_ring_drop(); }   /* (the GO! freeze: no undo of the next loading at the next fight's first save) */
             { void kernel_rb_defer_fight(int on); kernel_rb_defer_fight(0); }   /* (kernel.c SSBU_RB_DCDEFER: what the game gave back in the fight, decommitted now) */
+            { void kernel_dcd_hold(int on); kernel_dcd_hold(0); }   /* (kernel.c SSBU_DCDEFER_ALL: kept outside a fight again from now on) */
             if (hold) sd_hold_arm(c);
         } else if (sd_holding) sd_hold_frame(c);
         return;

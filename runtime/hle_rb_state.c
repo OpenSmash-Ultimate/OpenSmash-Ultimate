@@ -2425,6 +2425,7 @@ static double load_last[5];   /* (the last load: hold, check and scratch stacks,
 __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     u32 n;
     double t0 = now_ms();
+    { extern volatile int dcd_held_flag; if (!dcd_held_flag) { void kernel_dcd_hold(int on); kernel_dcd_hold(1); } }   /* (kernel.c SSBU_DCDEFER_ALL: what was kept outside a fight, let go before a state sees it) */
     /* (r16_3: a guest thread that would not park cost the full limit, 500 ms, at every save: 70 frames of a fight at a
      * frame a second, and the other player gave this one up. After a save the threads didn't stop for, the next ones
      * wait SAVE_AGAIN_MS at most until one holds them. Loads keep the full limit.) */

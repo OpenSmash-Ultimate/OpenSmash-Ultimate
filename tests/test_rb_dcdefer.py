@@ -91,6 +91,31 @@ int main(void) {
     CHECK(runs == 0);
     dcd_take(&d, 0, PAGES, 1, is_mapped, clear, NULL);
     CHECK(runs == 1 && count(cleared, 0, PAGES) == 5 && count(cleared, 505, 510) == 5);
+
+    /* (0.5.5) SSBU_DCDEFER_ALL's rule: in a rollback fight kept as before; outside one only with the switch, not
+       while savestates are in use (held) and within the cap; SSBU_RB_DCDEFER=0 never */
+    CHECK(dcd_keep_policy(1, 1, 0, 0, 0, 10, 0) && dcd_keep_policy(1, 1, 1, 1, 999, 10, 0));
+    CHECK(!dcd_keep_policy(0, 1, 1, 0, 0, 10, 100) && !dcd_keep_policy(0, 0, 1, 0, 0, 10, 100));
+    CHECK(dcd_keep_policy(1, 0, 1, 0, 0, 10, 100) && dcd_keep_policy(1, 0, 1, 0, 90, 10, 100));
+    CHECK(!dcd_keep_policy(1, 0, 1, 0, 91, 10, 100));        /* (past the cap: decommitted at once) */
+    CHECK(!dcd_keep_policy(1, 0, 1, 1, 0, 10, 100));         /* (held: as 0.5.4) */
+    CHECK(!dcd_keep_policy(1, 0, 0, 0, 0, 10, 100));         /* (SSBU_DCDEFER_ALL=0: as 0.5.4) */
+    CHECK(dcd_keep_policy(2, 0, 1, 0, 0, 1, 1));
+
+    /* kept outside a fight, then savestates start (kernel_dcd_hold: dcd_end mode 1): what the game has not mapped
+       again is released, a page it mapped meanwhile (cleared by dcd_take) is not */
+    fresh(&d);
+    dcd_mark(&d, 600, 640);
+    for (int i = 600; i < 610; i++) mapped[i] = 1;
+    dcd_take(&d, 600, 610, 0, is_mapped, clear, NULL);   /* (mapped before the take: not cleared) */
+    CHECK(count(cleared, 600, 610) == 0);
+    for (int i = 600; i < 610; i++) mapped[i] = 0;
+    dcd_take(&d, 600, 610, 0, is_mapped, clear, NULL);   /* (the game maps 600..610 anew: zeros, as a fresh commit) */
+    CHECK(count(cleared, 600, 610) == 10 && d.now == 30 && !dcd_bit(zero, 605));
+    for (int i = 600; i < 610; i++) mapped[i] = 1;
+    runs = 0;
+    CHECK(dcd_end(&d, 1, is_mapped, release, NULL) == 30 && count(released, 610, 640) == 30 && count(released, 600, 610) == 0);
+    CHECK(runs == 1 && d.now == 0 && d.lo == ~0ull);
     puts("ok");
     return 0;
 }
@@ -108,6 +133,23 @@ class DcDeferBits(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run([exe], capture_output=True, text=True, timeout=30)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
+
+
+
+class DcDeferAllSource(unittest.TestCase):
+    """SSBU_DCDEFER_ALL's wiring, checked against the sources (the give-backs need the game)."""
+    def test_wiring(self):
+        k = (ROOT / 'runtime' / 'kernel.c').read_text(encoding='utf-8')
+        st = (ROOT / 'runtime' / 'hle_rb_state.c').read_text(encoding='utf-8')
+        core = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
+        self.assertIn('getenv("SSBU_DCDEFER_ALL")', k)
+        self.assertIn("dcd_all = !(e && *e == '0')", k)                       # on unless 0
+        self.assertIn('dcd_keep_policy(dcd_mode, fight, dcd_all, dcd_held', k)
+        self.assertIn('if (on) { if (!dcd_fight) kernel_dcd_hold(1);', k)       # a rollback fight lets go first
+        save = st[st.index('int rb_save(Cpu *c, u64 frame) {'):]
+        self.assertLess(save.index('kernel_dcd_hold(1)'), save.index('hold(c->thread, &n)'))   # before the state sees it
+        end = core.index('kernel_rb_defer_fight(0); }   /* (kernel.c SSBU_RB_DCDEFER: what the game gave back in the fight')
+        self.assertIn('kernel_dcd_hold(0)', core[end:end + 400])                # kept outside again after the fight
 
 
 if __name__ == '__main__':

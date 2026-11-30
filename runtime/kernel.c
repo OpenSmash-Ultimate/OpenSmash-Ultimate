@@ -775,7 +775,7 @@ void kernel_mem_event(char kind, u64 addr, u64 size) {
 static const char *mem_event_name(char k) {
     return k == 'C' ? "committed" : k == 'D' ? "decommitted (UnmapPhysicalMemory)" : k == 'U' ? "unmapped (UnmapMemory)" :
            k == 'L' ? "pages decommitted by a rollback load, within" : k == 'R' ? "pages recommitted by a rollback load, within" :
-           k == 'K' ? "given back (UnmapPhysicalMemory), KEPT COMMITTED in the rollback fight (SSBU_RB_DCDEFER)" :
+           k == 'K' ? "given back (UnmapPhysicalMemory), KEPT COMMITTED (SSBU_RB_DCDEFER in a rollback fight, SSBU_DCDEFER_ALL outside)" :
            k == 'M' ? "pages a rollback load gave back, KEPT COMMITTED (SSBU_RB_DCDEFER), within" : "?";
 }
 /* (host.c, a crash's report) What the kernel's map and Windows say about guest address g, and the recent changes near it.
@@ -869,14 +869,54 @@ static int dcd_maps(void) {   /* (made on the first page kept: 2 MiB of address 
     if (!dcd.zero) dcd.zero = VirtualAlloc(NULL, DCD_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     return dcd.kept && dcd.zero;
 }
+/* ---- (0.5.5) SSBU_DCDEFER_ALL: memory the game gives back, kept committed outside rollback fights too ----
+ * The top crash family of 0.5.3 / 0.5.4 (28-30/11: 21 reports, 14 PCs, all offline: training, local matches): the
+ * plugin ml_combo_fx calls the game's WorkModule set_int (main+0x4e4620) with an index far past the array
+ * (0xcc01), so the game writes 0x66008 bytes past it - into heap pages it had given back (UnmapPhysicalMemory)
+ * 6-145 s before: "reserved, not committed", a crash. On the console the stray write most likely lands in memory
+ * still mapped and goes unnoticed. 6 more reports of other families read or wrote such pages. With this on (default
+ * 1), a give-back outside a rollback fight keeps the pages committed with their bytes, as SSBU_RB_DCDEFER does in a
+ * fight: the guest's view is the same (the region gone from its map, zeros when it maps the range again: the ZERO
+ * bit, cleared by dcd_taken), only a stray access no longer faults. At most SSBU_DCDEFER_ALL_MB (default 256) are kept
+ * this way; past that, decommitted at once as before. The rollback's savestates see committed pages as the game's:
+ * the first save of a fight or of its set-up (rb_save -> kernel_dcd_hold(1)) first decommits for real what was kept
+ * outside, and nothing more is kept that way until the fight ends (kernel_dcd_hold(0)) - in a fight with savestates
+ * only SSBU_RB_DCDEFER's own rules apply, as in 0.5.4. SSBU_DCDEFER_ALL=0: off (as 0.5.4); SSBU_RB_DCDEFER=0: all off. */
+static int dcd_all = -1;
+static long long dcd_all_cap;   /* (pages) */
+volatile int dcd_held_flag;   /* (savestates in use: a fight or its set-up, kernel_dcd_hold; read by rb_save) */
+#define dcd_held dcd_held_flag
+static long long dcd_out_calls, dcd_out_pages, dcd_out_capped, dcd_out_released;
+static int dcd_all_now(void) {
+    if (dcd_all < 0) {
+        const char *e = getenv("SSBU_DCDEFER_ALL"), *m = getenv("SSBU_DCDEFER_ALL_MB");
+        long long mb = m && *m ? atoll(m) : 256;
+        if (mb < 0) mb = 0;
+        dcd_all_cap = mb << 8;
+        dcd_all = !(e && *e == '0');
+    }
+    return dcd_all;
+}
 /* (svc UnmapPhysicalMemory, klock held) 1: [at, at + size) is kept committed (the caller does not decommit it) */
 static int dcd_keep(u64 at, u64 size) {
     u64 i0, i1;
-    if (!dcd_fight || dcd_mode_now() <= 0 || !dcd_pages_of(at, size, &i0, &i1)) return 0;
+    int fight = dcd_fight;
+    if ((!fight && (dcd_held || !dcd_all_now())) || dcd_mode_now() <= 0 || !dcd_pages_of(at, size, &i0, &i1)) return 0;
     AcquireSRWLockExclusive(&dcd_lock);
-    int ok = dcd_fight && dcd_maps();
-    if (ok) { dcd_mark(&dcd, i0, i1); dcd.calls++; dcd.pages += (long long)(i1 - i0); }
+    fight = dcd_fight;
+    int ok = dcd_keep_policy(dcd_mode, fight, dcd_all, dcd_held, dcd.now, (long long)(i1 - i0), dcd_all_cap) && dcd_maps();
+    if (ok) {
+        dcd_mark(&dcd, i0, i1);
+        if (fight) { dcd.calls++; dcd.pages += (long long)(i1 - i0); }
+        else { dcd_out_calls++; dcd_out_pages += (long long)(i1 - i0); }
+    } else if (!fight && !dcd_held) dcd_out_capped++;
     ReleaseSRWLockExclusive(&dcd_lock);
+    if (ok && !fight) {
+        static volatile LONG said;
+        if (!InterlockedExchange(&said, 1))
+            fprintf(stderr, "[kernel] memory the game gives back is kept committed outside rollback fights too (SSBU_DCDEFER_ALL=1, "
+                            "at most %lld MB; 0: decommitted at once as 0.5.4): a stray access to it no longer crashes\n", dcd_all_cap >> 8);
+    }
     return ok;
 }
 /* (svc UnmapPhysicalMemory, decommitted for real) its pages are not kept any more */
@@ -926,11 +966,33 @@ static void dcd_release(uint64_t i, uint64_t j, void *ctx) {   /* (the fight's e
     kernel_mem_event('D', at, size);
     VirtualFree(G2H(at), size, MEM_DECOMMIT);
 }
+/* (hle_rb_state.c rb_save, a save while not held: a fight's or its set-up's first; hle_rb_core.c, a fight's end) on: the
+ * pages SSBU_DCDEFER_ALL kept outside a fight that the game has not taken again are decommitted for real now, as
+ * UnmapPhysicalMemory would have, before the savestate sees them; and no more are kept outside a fight until off. */
+void kernel_dcd_hold(int on) {
+    if (!on) { dcd_held = 0; return; }
+    if (dcd_held) return;
+    dcd_held = 1;
+    if (!dcd.kept || dcd_fight) return;   /* (in a rollback fight: its own rules, kernel_rb_defer_fight) */
+    u64 t0 = now_ns();
+    EnterCriticalSection(&klock);   /* (no MapPhysicalMemory / UnmapPhysicalMemory meanwhile) */
+    AcquireSRWLockExclusive(&dcd_lock);
+    long long freed = dcd_fight ? 0 : dcd_end(&dcd, 1, dcd_mapped, dcd_release, NULL);
+    long long calls = dcd_out_calls, pages = dcd_out_pages, capped = dcd_out_capped;
+    dcd_out_released += freed;
+    dcd_out_calls = dcd_out_pages = dcd_out_capped = 0;
+    ReleaseSRWLockExclusive(&dcd_lock);
+    LeaveCriticalSection(&klock);
+    if (calls || freed || capped)
+        fprintf(stderr, "[kernel] savestates in use: memory kept committed outside a fight (SSBU_DCDEFER_ALL) decommitted now: %.1f MB in %.1f ms "
+                        "(since the last time: %lld give-backs kept, %.1f MB; %lld past the cap, decommitted at once)\n",
+                freed * 4096.0 / 1048576.0, (now_ns() - t0) / 1e6, calls, pages * 4096.0 / 1048576.0, capped);
+}
 /* (hle_rb_core.c, at a rollback fight's start (1) and end (0), on the main thread) At the end the kept pages the
  * game has not taken again are decommitted for real, as UnmapPhysicalMemory would have (=2: left for the game). */
 void kernel_rb_defer_fight(int on) {
     if (dcd_mode_now() <= 0) return;
-    if (on) { dcd_fight = 1; return; }
+    if (on) { if (!dcd_fight) kernel_dcd_hold(1); dcd_fight = 1; return; }   /* (what SSBU_DCDEFER_ALL kept before: let go first) */
     if (!dcd_fight) return;
     EnterCriticalSection(&klock);   /* (no MapPhysicalMemory / UnmapPhysicalMemory meanwhile) */
     AcquireSRWLockExclusive(&dcd_lock);

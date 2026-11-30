@@ -20,6 +20,15 @@ static inline int dcd_bit(const uint64_t *b, uint64_t i) { return (int)(b[i >> 6
 static inline void dcd_set(uint64_t *b, uint64_t i) { b[i >> 6] |= 1ull << (i & 63); }
 static inline void dcd_unset(uint64_t *b, uint64_t i) { b[i >> 6] &= ~(1ull << (i & 63)); }
 
+/* (0.5.5, kernel.c SSBU_DCDEFER_ALL) Is a give-back of n pages kept committed? mode: SSBU_RB_DCDEFER (0: never);
+ * fight: a rollback fight is on (kept, as 0.5.4); outside one only with all (SSBU_DCDEFER_ALL), not while held
+ * (savestates in use: a fight's or its set-up's) and while the KEPT pages (now) stay within cap. */
+static inline int dcd_keep_policy(int mode, int fight, int all, int held, long long now, long long n, long long cap) {
+    if (mode <= 0) return 0;
+    if (fight) return 1;
+    return all && !held && now + n <= cap;
+}
+
 /* Pages [i0, i1) given back and kept committed. */
 static inline void dcd_mark(DcDefer *d, uint64_t i0, uint64_t i1) {
     for (uint64_t i = i0; i < i1; i++) {
