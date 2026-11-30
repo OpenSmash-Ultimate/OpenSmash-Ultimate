@@ -114,7 +114,7 @@ public sealed partial class ClassicSurface
     void CommitEdit()
     {
         if(_editingKey==null)return;string key=_editingKey;_editingKey=null;_settingEdit.IsVisible=false;
-        ChangeSetting(key,(_settingEdit.Text??"").Trim());
+        string typed=(_settingEdit.Text??"").Trim();ChangeSetting(key,key=="max_ping"?OpenSmash.Core.LatencyLimit.Normalize(typed):typed);
     }
     bool ActivateDetails(string id)
     {

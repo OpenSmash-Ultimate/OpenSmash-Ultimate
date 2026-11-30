@@ -47,6 +47,15 @@ namespace OpenSmash.Launcher
         float _modThumbH;
         int _modMaxScroll;
 
+        // A row's help; Max ping's with this player's own ping, which the limit does not count.
+        string HelpFor(string key)
+        {
+            string help = SettingInfo.GetValueOrDefault(key, "");
+            if (key != "max_ping" || OpenSmash.Core.ServerRegion.Setting(_repo) != OpenSmash.Core.ServerRegion.Auto) return help;
+            var mine = OpenSmash.Core.ServerRegion.Kept(_repo);
+            return mine.Region != null && mine.Ms >= 0 ? "Opponent limit, Quickplay. Yours: " + mine.Ms + " ms." : help;
+        }
+
         static readonly Dictionary<string, string> SettingInfo = new()
         {
             ["window"] = "A window you can resize, borderless over the monitor, or full screen. F11 switches while playing.",
@@ -58,6 +67,8 @@ namespace OpenSmash.Launcher
             ["hide_cursor"] = "Hides the pointer over the game after 2 seconds without moving it.",
             ["overlay"] = "The frame rate in the corner. F1 shows or hides it while playing.",
             ["ui_language"] = "The launcher and external menu share this language. The game language is set separately.",
+            ["max_ping"] = "Highest opponent ping in Quickplay.",
+            ["max_ping_mode"] = "Flexible: +30 ms each minute of search.",
             ["volume"] = "The game's whole sound (display.ini volume, the same setting as the in-game menu's Volume row). 100 is full. It applies the next time you press Play.",
             ["name"] = "What other players see. Leave it empty and the game picks one.",
             ["lobby"] = "Official lobby: your region's server, every match relayed. Private: only players with the same code. LAN: players on this network. Offline: no network.",
@@ -1810,7 +1821,7 @@ namespace OpenSmash.Launcher
 
                     float lx = x + 76 * s + shift;
                     Theme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? Theme.Text : Theme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    Theme.DrawText(g, SettingInfo.GetValueOrDefault(set.Key, ""), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
+                    Theme.DrawText(g, HelpFor(set.Key), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
 
                     float cy = ry + (rowH - ctlH) / 2;
                     string val = ShownValue(set);
@@ -1818,7 +1829,11 @@ namespace OpenSmash.Launcher
                         _editRects[set.Key] = new Rectangle((int)ctlX, (int)cy, (int)ctlW, (int)ctlH);
                     if (set.Slider)
                     {
-                        if (inView) PaintVolume(g, ctlX, cy, ctlW, ctlH);
+                        if (inView)
+                        {
+                            if (set.Key == "max_ping") PaintMaxPing(g, ctlX, cy, ctlW, ctlH);
+                            else PaintVolume(g, ctlX, cy, ctlW, ctlH);
+                        }
                     }
                     else
                     {
@@ -1848,7 +1863,12 @@ namespace OpenSmash.Launcher
                     if (enabled && inView)
                     {
                         AddHit(id, x, Math.Max(ry, listTop), cw, Math.Min(ry + rowH, listTop + viewH) - Math.Max(ry, listTop));
-                        if (set.Slider) AddHit("vol:" + set.Key, ctlX, cy, ctlW, ctlH);
+                        if (set.Key == "max_ping")
+                        {
+                            AddHit("vol:" + set.Key, ctlX, cy, ctlW - PingBox * s, ctlH);
+                            AddHit("num:" + set.Key, ctlX + ctlW - PingBox * s, cy, PingBox * s, ctlH);
+                        }
+                        else if (set.Slider) AddHit("vol:" + set.Key, ctlX, cy, ctlW, ctlH);
                         else AddHit(id + ":dd", ctlX, cy, ctlW, ctlH);
                     }
                     HLine(g, x, x + cw, ry + rowH);
@@ -2211,6 +2231,28 @@ namespace OpenSmash.Launcher
             float r = 7 * s, tx = trackX + trackW * vol / 100f;
             using (var b = new SolidBrush(A(Theme.Text))) g.FillEllipse(b, tx - r, mid - r, r * 2, r * 2);
             Theme.Label(g, vol.ToString(), FM(13 * s), A(Theme.Text), ctlX + ctlW - labelW - 10 * s, cy, ctlH, 13 * s * 0.04f, StringAlignment.Far, labelW);
+        }
+
+        const float PingBox = 84;   // (the number's box at the slider's right end, which types it)
+
+        void PaintMaxPing(Graphics g, float ctlX, float cy, float ctlW, float ctlH)
+        {
+            float s = _s;
+            string limit = _iniValues.GetValueOrDefault("max_ping", "off");
+            float pad = 16 * s, boxW = PingBox * s;
+            float trackX = ctlX + pad, trackW = Math.Max(20 * s, ctlW - pad - boxW - 8 * s);
+            float trackH = Math.Max(3 * s, 4 * s), mid = cy + ctlH / 2, frac = OpenSmash.Core.LatencyLimit.Fraction(limit);
+            _pingTrackX = trackX;
+            _pingTrackW = trackW;
+            _editRects["max_ping"] = new Rectangle((int)(ctlX + ctlW - boxW), (int)cy, (int)boxW, (int)ctlH);
+            using (var b = new SolidBrush(A(White(40)))) g.FillRectangle(b, trackX, mid - trackH / 2, trackW, trackH);
+            using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, trackX, mid - trackH / 2, trackW * frac, trackH);
+            float r = 7 * s, tx = trackX + trackW * frac;
+            using (var b = new SolidBrush(A(Theme.Text))) g.FillEllipse(b, tx - r, mid - r, r * 2, r * 2);
+            using (var pen = new Pen(A(_editingKey == "max_ping" ? Theme.Accent : Theme.Line), Math.Max(1, s)))
+                g.DrawRectangle(pen, ctlX + ctlW - boxW, cy, boxW - 1, ctlH - 1);
+            if (_editingKey != "max_ping")
+                Theme.Label(g, limit == "off" ? "OFF" : limit + " MS", FM(13 * s), A(Theme.Text), ctlX + ctlW - boxW, cy, ctlH, 13 * s * 0.04f, StringAlignment.Far, boxW - 10 * s);
         }
 
         void PaintDropdown(Graphics g, int H, Setting set, int idx, float fx, float fy, float fw, float fh)

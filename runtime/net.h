@@ -170,6 +170,8 @@ void net_status(char *out, size_t n);
 /* The other players of this player's room, for the ping badge (gpu_overlay.c, after saad-script's
  * ssbu-online-deluxe idea): name, round trip in ms (-1 not known: relayed), relayed, and the quality
  * 0 good (green), 1 so-so (yellow), 2 poor (red). Returns how many (0 when not in a room). */
+/* The latency limit's newest notice from the lobby (net_latency.h), once; 0: none. */
+int net_latency_note_take(char *out, size_t n);
 typedef struct NetPeerQ { char name[40]; int rtt_ms, relayed, quality; } NetPeerQ;
 int net_peer_quality(NetPeerQ *out, int max);
 

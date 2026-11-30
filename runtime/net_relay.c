@@ -104,6 +104,7 @@ typedef int SOCKET;
 #include "host.h"
 #include "mod_diff.h"
 #include "net.h"
+#include "net_latency.h"
 #include "room_code.h"
 #include "settings.h"
 #include "sim_version.h"
@@ -113,6 +114,7 @@ typedef int SOCKET;
 enum { T_JOIN = 1, T_WELCOME, T_REJECT, T_PING, T_PONG, T_DATA, T_MEMBERS, T_LEAVE, T_LIST, T_LISTING, T_LIST_END,
        T_PEERS, T_BCAST, T_PUNCH, T_DIRECT };
 #define T_PROBE 30
+#define T_LIMIT 31   /* lobby: the latency limit's state (net_latency.h) */
 enum { W_LOBBY = 1, W_INTRODUCES = 2, W_ROOMS = 4, W_MATCH = 8, W_RB = 16 };   /* WELCOME's flags (4, 8, 16: version 3's) */
 #define R_VERSION 2   /* REJECT's reason: another netplay version */
 #define NAME_LEN 32
@@ -2029,8 +2031,25 @@ void net_part_key(char *out, size_t n) {
     snprintf(out, n, "p1-%016llx", (unsigned long long)x);
 }
 
+/* The latency limit's notices (net_latency.h): the lobby's newest, until the settings menu takes it to show. */
+static SRWLOCK limit_note_lock = SRWLOCK_INIT;
+static char limit_note[80];
+
+static NetLatency latency_limit(void) {
+    char line[64] = "";
+    return net_latency_parse(settings_line_read(NET_LATENCY_FILE, line, sizeof line) ? line : NULL);
+}
+int net_latency_note_take(char *out, size_t n) {
+    AcquireSRWLockExclusive(&limit_note_lock);
+    int any = limit_note[0] != 0;
+    if (any) snprintf(out, n, "%s", limit_note);
+    limit_note[0] = 0;
+    ReleaseSRWLockExclusive(&limit_note_lock);
+    return any;
+}
+
 static void send_join(void) {
-    u8 p[JOIN_V3_MAX + 2 + 4 + sizeof ticket + 4] = {0};
+    u8 p[JOIN_V3_MAX + 2 + 4 + sizeof ticket + 4 + NET_LATENCY_BLOCK] = {0};
     mod_set_make();
     int official = official_relay();
     if (official) ticket_refresh();   /* (a renewed ticket, and its name) */
@@ -2064,6 +2083,7 @@ static void send_join(void) {
     }
     p[len] = 'C'; p[len + 1] = 'V'; p[len + 2] = (u8)(NET_CLIENT_LEVEL >> 8); p[len + 3] = (u8)NET_CLIENT_LEVEL;
     len += 4;
+    len += net_latency_block(latency_limit(), p + len);   /* (then "LL", with a latency limit on: net_latency.h) */
     send_udp(client_sock, p, len, &relay_at);
 }
 
@@ -2850,6 +2870,13 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_MATCH_STATE:
             if (n >= 4 + MATCH_STATE_SIZE && lobby_has(W_MATCH)) match_state(buf + 4);
+            break;
+        case T_LIMIT:   /* (u16 limit ms now, u8 kind) */
+            if (n >= 7 && joined && lobby && latency_limit().mode != NET_LATENCY_OFF) {
+                AcquireSRWLockExclusive(&limit_note_lock);
+                net_latency_note(get16(buf + 4), buf[6], limit_note, sizeof limit_note);
+                ReleaseSRWLockExclusive(&limit_note_lock);
+            }
             break;
         case T_RB:   /* (source u32, message: from a player of this lobby code, through the lobby) */
             if (n > 8 && lobby_has(W_RB)) rb_take(get32(buf + 4), NET_RB_PORT, buf + 8, (u32)(n - 8), &rb_in_lobby);

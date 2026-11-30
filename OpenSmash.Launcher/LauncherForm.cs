@@ -167,6 +167,8 @@ namespace OpenSmash.Launcher
         float _volTrackX, _volTrackW, _volTrackY, _volTrackH;
         bool _volTrackValid;
         bool _volDragging;
+        string _dragKey = "volume";   // (which slider is dragged)
+        float _pingTrackX, _pingTrackW;
         TextBox _settingEdit;
         string _editingKey;
         bool _settingsLoaded;
@@ -339,7 +341,7 @@ namespace OpenSmash.Launcher
                 new SettingTab { Name = "Display", SettingKeys = new[] { "ui_language", "window", "window_size", "pacing" } },
                 new SettingTab { Name = "Graphics", SettingKeys = new[] { "render_scale", "gpu", "renderer", "overlay", "hide_cursor" } },
                 new SettingTab { Name = "Audio", SettingKeys = new[] { "volume" } },
-                new SettingTab { Name = "Online", SettingKeys = new[] { "name", "lobby", "region", "code", "server", "direct", "net_ping", "reports", "telemetry" } },   // ("direct": This network (LAN) only - the official lobbies are relay only)
+                new SettingTab { Name = "Online", SettingKeys = new[] { "name", "lobby", "region", "max_ping", "max_ping_mode", "code", "server", "direct", "net_ping", "reports", "telemetry" } },   // ("direct": This network (LAN) only - the official lobbies are relay only)
                 new SettingTab { Name = "Controllers", SettingKeys = new[] { "keyboard_player", "background", "remap", "pads" } },
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
@@ -363,6 +365,9 @@ namespace OpenSmash.Launcher
                 new Setting { Key = "lobby", Label = "Lobby", Values = SettingDefaults.Choices["lobby"], Labels = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Your own server", "This network (LAN)", "Offline" } },
                 // (the official lobbies, one a region: OpenSmash.Core.ServerRegion; config\server_region.txt, the game's menu writes it too)
                 new Setting { Key = "region", Label = "Server region", Values = SettingDefaults.Choices["region"], Labels = SettingDefaults.RegionLabels },
+                // (the latency limit: OpenSmash.Core.LatencyLimit, config\latency_limit.txt, the game's menu writes it too)
+                new Setting { Key = "max_ping", Label = "Max ping", Slider = true },
+                new Setting { Key = "max_ping_mode", Label = "Max ping mode", Values = new[] { "flexible", "strict" }, Labels = new[] { "Flexible: widens while you search", "Strict: never above it" } },
                 new Setting { Key = "code", Label = "Lobby code", Text = true },
                 new Setting { Key = "server", Label = "Server", Text = true },
                 new Setting { Key = "direct", Label = "Direct connections", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
@@ -1894,6 +1899,7 @@ namespace OpenSmash.Launcher
             _iniValues["name"] = FirstLine(GameFolder.ConfigFile(_repo, "online_name.txt"));
             // (Europe, North America East or South America: "auto" shows as the region it plays on, written only when one is picked)
             _iniValues["region"] = OpenSmash.Core.OnlineSettings.RegionShown(_repo);
+            (_iniValues["max_ping"], _iniValues["max_ping_mode"], _, _) = OpenSmash.Core.LatencyLimit.Read(_repo);
             // (what the lobby choice does not use, shown reset: an official lobby's leftover code, server or Direct
             // connections from an older launcher's files - the game's line has none of them; an unset line is written
             // below as the official lobby)
@@ -1996,6 +2002,7 @@ namespace OpenSmash.Launcher
         {
             if (_editingKey == null || _settingEdit == null || !_settingEdit.Visible) return;
             string typed = _settingEdit.Text.Trim();
+            if (_editingKey == "max_ping") typed = OpenSmash.Core.LatencyLimit.Normalize(typed);
             if (_iniValues.GetValueOrDefault(_editingKey, "") != typed) _changed.Add(_editingKey);
             _iniValues[_editingKey] = typed;
             _settingEdit.Visible = false;
@@ -2115,6 +2122,8 @@ namespace OpenSmash.Launcher
                     File.WriteAllText(Path.Combine(_repo, "config", "crash_reports.txt"), _iniValues.GetValueOrDefault("reports", "on") == "off" ? "off" : "on");
                 }
                 if (_changed.Contains("telemetry")) OpenSmash.Core.PerfReport.SetEnabled(_repo, _iniValues.GetValueOrDefault("telemetry", "on") != "off");
+                if (_changed.Contains("max_ping") || _changed.Contains("max_ping_mode"))
+                    OpenSmash.Core.LatencyLimit.Write(_repo, _iniValues.GetValueOrDefault("max_ping", "off"), _iniValues.GetValueOrDefault("max_ping_mode", "flexible"));
                 if (_changed.Contains("region"))
                 {
                     OpenSmash.Core.ServerRegion.SetSetting(_repo, _iniValues.GetValueOrDefault("region", "auto"));
@@ -2258,14 +2267,10 @@ namespace OpenSmash.Launcher
                 _modScroll = (int)Math.Round(Math.Clamp(frac, 0f, 1f) * _modMaxScroll);
                 Invalidate();
             }
-            if (_volDragging && _volTrackValid && _volTrackW > 0)
+            if (_volDragging && SliderAt(_dragKey, e.X) is string dragged)
             {
-                float frac = (e.X - _volTrackX) / _volTrackW;
-                frac = Math.Clamp(frac, 0f, 1f);
-                int val = (int)Math.Round(frac * 100f);
-                val = (int)(Math.Round(val / 5.0) * 5);
-                _iniValues["volume"] = val.ToString();
-                _changed.Add("volume");
+                _iniValues[_dragKey] = dragged;
+                _changed.Add(_dragKey);
                 Invalidate();
             }
             string id = HitAt(e.X, e.Y);
@@ -2353,7 +2358,7 @@ namespace OpenSmash.Launcher
                 else if (!string.IsNullOrEmpty(id))
                 {
                     Tag = id;
-                    if (id.StartsWith("vol:")) _volDragging = true;
+                    if (id.StartsWith("vol:")) { _volDragging = true; _dragKey = id.Substring(4); }
                 }
                 else
                 {
@@ -2382,7 +2387,7 @@ namespace OpenSmash.Launcher
                 ActivateHit(id);
             }
             if (_volDragging)
-                WriteSetting("volume", _iniValues.GetValueOrDefault("volume", "100"));
+                WriteSetting(_dragKey, _iniValues.GetValueOrDefault(_dragKey, _dragKey == "volume" ? "100" : "off"));
             _volDragging = false;
             _settingsThumbDrag = false;
             _modThumbDrag = false;
@@ -2592,7 +2597,7 @@ namespace OpenSmash.Launcher
                     {
                         var set = GetVisibleSetting(_sel);
                         if (set != null && set.Key == "remap") OpenRemap();
-                        else if (set != null && set.Text) BeginEdit(set);
+                        else if (set != null && (set.Text || set.Key == "max_ping")) BeginEdit(set);
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
                     }
                     else if (_settingsTab < _settingsTabs.Length && _settingsTabs[_settingsTab].Name == "Advanced")
@@ -2882,17 +2887,18 @@ namespace OpenSmash.Launcher
             }
             else if (id.StartsWith("vol:"))
             {
-                if (_volTrackValid && _volTrackW > 0)
+                string key = id.Substring(4);
+                if (SliderAt(key, _lastClickX) is string val)
                 {
-                    float frac = (_lastClickX - _volTrackX) / _volTrackW;
-                    frac = Math.Clamp(frac, 0f, 1f);
-                    int val = (int)Math.Round(frac * 100f);
-                    // snap to 5
-                    val = (int)(Math.Round(val / 5.0) * 5);
-                    _iniValues["volume"] = val.ToString();
-                    WriteSetting("volume", val.ToString());
+                    _iniValues[key] = val;
+                    WriteSetting(key, val);
                     Invalidate();
                 }
+            }
+            else if (id == "num:max_ping")   // (the number beside the slider: type it)
+            {
+                var set = _settings.FirstOrDefault(s => s.Key == "max_ping");
+                if (set != null) BeginEdit(set);
             }
             else if (id.StartsWith("tab:"))
             {
@@ -2901,6 +2907,17 @@ namespace OpenSmash.Launcher
             // Setup Modding hits
             else if (id == "setup_start") _ = FetchPlugins(false);
             else if (id == "setup_again") _ = FetchPlugins(true);
+        }
+
+        // A slider's value at x on its track; null while it is not painted. Volume: steps of 5 to 100; Max ping: Off, then
+        // OpenSmash.Core.LatencyLimit's steps.
+        string SliderAt(string key, float x)
+        {
+            if (key == "max_ping")
+                return _pingTrackW > 0 ? OpenSmash.Core.LatencyLimit.At((x - _pingTrackX) / _pingTrackW) : null;
+            if (!_volTrackValid || _volTrackW <= 0) return null;
+            float frac = Math.Clamp((x - _volTrackX) / _volTrackW, 0f, 1f);
+            return ((int)(Math.Round((int)Math.Round(frac * 100f) / 5.0) * 5)).ToString();
         }
 
         int GetVisibleSettingsCount() => GetVisibleSettings().Length;
@@ -2925,6 +2942,8 @@ namespace OpenSmash.Launcher
         // lobby has no code, no server of one's own, no Direct connections; a server of one's own has no region.
         string? _lobbyShown;
         bool SettingVisible(string key) =>
+            key is "max_ping" or "max_ping_mode" ? OpenSmash.Core.OnlineSettings.Shown("region", _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), false)
+                && (key == "max_ping" || _iniValues.GetValueOrDefault("max_ping", "off") != "off") :
             key is not ("code" or "server" or "direct" or "region") || OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
 
         void ShowSettingsSection(int tab)
@@ -2942,6 +2961,13 @@ namespace OpenSmash.Launcher
         void CycleSetting(int i, int dir)
         {
             var s = _settings[i];
+            if (s.Key == "max_ping" && SettingOn(s))
+            {
+                string next = OpenSmash.Core.LatencyLimit.Next(_iniValues.GetValueOrDefault(s.Key, "off"), dir);
+                _iniValues[s.Key] = next;
+                WriteSetting(s.Key, next);
+                return;
+            }
             if (s.Text || s.Values.Length == 0 || !SettingOn(s)) return;
             var vals = s.Values;
             string cur = _iniValues.GetValueOrDefault(s.Key, vals[0]);

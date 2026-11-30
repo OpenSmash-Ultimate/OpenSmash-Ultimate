@@ -172,6 +172,18 @@ Two games on one PC against a local lobby on 127.0.0.1:39421, for a test (each g
 
 Rollback's catch-up switches (each restores the older behaviour, for comparisons): `SSBU_RB_NET_HIDE=0` draws every frame run again (by default only a catch-up's last frame is drawn); `SSBU_RB_RERUN_LAZY=0` saves every frame run again (by default a catch-up keeps one state, at the newest frame whose pads are all real, and the next normal frame saves); `SSBU_RB_RERUN_KEEP_BACK=<n>` (8) keeps a state anyway once the newest would be more than n frames back; `SSBU_RB_LOAD_BESIDE_GPU=0` copies a load's memory only after the GPU's queue is drained (by default the pages the GPU cannot touch are copied while it drains).
 
+### Max ping (latency limit)
+
+> [!NOTE]
+> The game and the launchers send the limit and show the lobby's notices; the pairing is the lobby server's, and it has to support it. A server that doesn't ignores the limit.
+
+**Online > Max ping** (off by default) asks Quickplay to match you, 1 against 1, only with players whose ping to the lobby server is at most the number you set (20 to 200 ms). Your own ping is not counted; the match's round trip is about yours plus theirs. A lower number means longer waits. Battle Arenas and Local Wireless rooms, where you choose who you play, are not limited, and neither are matches of 3 or 4 players.
+
+- **Max ping mode:** **Flexible** (the default) widens the limit while you search, by 30 ms every minute, until there is none; each search starts at your number again. **Strict** never goes above it.
+- **Both players' limits count:** two players are matched only when each one's ping is within the other's limit, so a player who set none is held to yours.
+- **While searching:** after 45 seconds of a strict search the screen says that nobody is within your limit yet; a flexible search says so each time it widens.
+- It takes effect when the game starts again. The setting is `config/latency_limit.txt`: `off`, `<ms> strict`, or `<ms> flexible <step in ms> <seconds>`.
+
 ## Direct connections and your internet address
 
 

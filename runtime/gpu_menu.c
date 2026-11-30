@@ -36,6 +36,7 @@
 #include "ui_utf8.h"
 #include "mod_switch.h"
 #include "net.h"
+#include "net_latency.h"
 #include "pad.h"
 #include "padusb.h"
 #include "settings.h"
@@ -67,6 +68,9 @@ void menu_toast(const char *text)
 
 int menu_visible(void)
 {
+    char note[80];
+    if (net_latency_note_take(note, sizeof note))   /* (the latency limit's, from the lobby: net_latency.h) */
+        menu_toast(note);
     return open_ || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
@@ -157,7 +161,7 @@ enum {
     R_NET_STATUS, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
-    R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
+    R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION, R_NET_MAXPING, R_NET_MAXPING_MODE,
     R_FRAMERATE, R_MOTION,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
@@ -514,6 +518,19 @@ static void lan_row(int looking)
 
 static const char *const PROTOCOL_HELP = "3: the online lobby's room browser and matchmaking (the Lobby page), being tried out. A "
                                          "lobby or private room of version 2 still works: the game joins it in 2. 2: as before.";
+
+static NetLatency max_ping(void)
+{
+    char line[64] = "";
+    return net_latency_parse(settings_line_read(NET_LATENCY_FILE, line, sizeof line) ? line : NULL);
+}
+
+static void max_ping_save(NetLatency l)
+{
+    char line[64];
+    net_latency_format(l, line, sizeof line);
+    settings_line_write(NET_LATENCY_FILE, line);
+}
 
 static void add_protocol_row(void)
 {
@@ -1363,6 +1380,25 @@ static void build(void)
             else
                 snprintf(r->value, sizeof r->value, "%s", ui_text("Auto"));
         }
+        if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
+        { /* (the latency limit, net_latency.h; config/latency_limit.txt, the launcher's too) */
+            NetLatency l = max_ping();
+            int ms = -1;
+            r = add(R_NET_MAXPING, K_CHOICE, W_RESTART, "Max ping",
+                    "A latency limit for Quickplay, 1 against 1: only opponents whose ping to the server is at most this (yours is not counted). Lower means longer waits. Needs a server that supports it.");
+            if (l.mode == NET_LATENCY_OFF)
+                snprintf(r->value, sizeof r->value, "%s", ui_text("Off"));
+            else
+                snprintf(r->value, sizeof r->value, "%d ms", l.ms);
+            if (net_region_setting(NULL) < 0 && net_region_auto(&ms) >= 0 && ms >= 0)
+                snprintf(r->note, sizeof r->note, "yours: %d ms", ms);
+            if (l.mode != NET_LATENCY_OFF)
+            {
+                r = add(R_NET_MAXPING_MODE, K_CHOICE, W_RESTART, "Max ping mode",
+                        "Flexible: the limit widens while you search (30 ms every minute; both can be changed in config/latency_limit.txt). Strict: never above your limit.");
+                snprintf(r->value, sizeof r->value, "%s", ui_text(l.mode == NET_LATENCY_STRICT ? "Strict" : "Flexible"));
+            }
+        }
         r = add(R_NET_NAME, K_TEXT, W_RESTART, "Your name", "What other players see (up to 32 letters).");
         snprintf(r->value, sizeof r->value, "%s", net.name[0] ? net.name : "(picked at the first online start)");
         r = add(R_NET_DIRECT, K_CHOICE, W_RESTART, "Direct connections",
@@ -1938,6 +1974,16 @@ static void change(const Row *row, int dir)
     {
         int v = net_region_setting(NULL) + 1; /* (0 auto, 1.. the regions) */
         net_region_save(cycle(v, NET_REGION_COUNT + 1, dir) - 1);
+        break;
+    }
+    case R_NET_MAXPING: /* Off, 20 .. 200, round */
+        max_ping_save(net_latency_cycle(max_ping(), dir));
+        break;
+    case R_NET_MAXPING_MODE:
+    {
+        NetLatency l = max_ping();
+        l.mode = l.mode == NET_LATENCY_STRICT ? NET_LATENCY_FLEXIBLE : NET_LATENCY_STRICT;
+        max_ping_save(l);
         break;
     }
     case R_NET_DIRECT:

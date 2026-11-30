@@ -26,6 +26,8 @@ public sealed partial class ClassicSurface
             ["lobby"] = "Official lobby: your region's server, every match relayed. Private: only players with the same code. LAN: players on this network. Offline: no network.",
             ["code"] = "A word your friends type too. Capital letters count.",
             ["server"] = "host:port of a lobby you run, for example 192.168.1.20:39420.",
+            ["max_ping"] = "Highest opponent ping: 20-200 or off.",
+            ["max_ping_mode"] = "Flexible: +30 ms each minute of search.",
             ["direct"] = "On is faster. Off sends everything through the lobby, so your address stays private.",
             ["region"] = "Players on another region are not listed.",
             ["keyboard_player"] = "The keyboard adds to that player's controller.",
