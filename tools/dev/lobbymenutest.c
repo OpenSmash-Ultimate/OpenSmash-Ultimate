@@ -98,6 +98,7 @@ void display_set_pacing(Pacing pacing) { (void)pacing; }
 void display_set_hide_cursor(int on) { (void)on; }
 void display_set_latency(int frames) { (void)frames; }
 int display_runahead(void) { return 0; }                     /* (run-ahead: gpu_display.c, hle_rb_core.c) */
+int display_clipboard_copy(const char *text) { (void)text; return 0; }
 void display_set_runahead(int frames) { (void)frames; }
 static int frame_rate_saved = 60, motion_saved;                /* (frame rate and motion between frames: gpu_display.c) */
 int display_frame_rate(void) { return frame_rate_saved; }

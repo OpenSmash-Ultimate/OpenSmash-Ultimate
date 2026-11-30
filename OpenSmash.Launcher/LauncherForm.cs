@@ -360,7 +360,7 @@ namespace OpenSmash.Launcher
                 new Setting { Key = "volume", Label = "Volume", Slider = true },
                 new Setting { Key = "name", Label = "Your name", Text = true },
                 // (the official lobby is relay only, one server a region)
-                new Setting { Key = "lobby", Label = "Lobby", Values = SettingDefaults.Choices["lobby"], Labels = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Join a friend or your own server", "Host a room (your PC)", "This network (LAN)", "Offline" } },
+                new Setting { Key = "lobby", Label = "Lobby", Values = LobbyValues(false), Labels = LobbyLabels(false) },
                 // (the official lobbies, one a region: OpenSmash.Core.ServerRegion; config\server_region.txt, the game's menu writes it too)
                 new Setting { Key = "region", Label = "Server region", Values = SettingDefaults.Choices["region"], Labels = SettingDefaults.RegionLabels },
                 new Setting { Key = "code", Label = "Lobby code", Text = true },
@@ -1910,6 +1910,10 @@ namespace OpenSmash.Launcher
                 gpu.Values = gpu.Values.Append(_iniValues["gpu"]).ToArray();
                 gpu.Labels = gpu.Labels.Append(_iniValues["gpu"]).ToArray();
             }
+            // (hosting is the Host / Join button's: listed only while the game's menu has it set)
+            var lobbyRow = _settings.First(s => s.Key == "lobby");
+            lobbyRow.Values = LobbyValues(_iniValues["lobby"] == "host");
+            lobbyRow.Labels = LobbyLabels(_iniValues["lobby"] == "host");
             _settingsLoaded = true;
             _settingsStamp = SettingsFilesStamp();
             var size = _settings.First(s => s.Key == "window_size");
@@ -2148,6 +2152,7 @@ namespace OpenSmash.Launcher
             string code = _iniValues.GetValueOrDefault("code", "").Replace(" ", "");
             string host = _iniValues.GetValueOrDefault("server", "").Trim();
             string missing = OpenSmash.Core.OnlineSettings.Missing(lobby, code, host);
+            if (_privatePlay != null) missing = null;   // (Host / Join plays without the saved lobby)
             if (missing == "code")
             {
                 UiLocale.Message("Type a lobby code: a word your friends type too.", "OpenSmash");
@@ -2647,8 +2652,9 @@ namespace OpenSmash.Launcher
             {
                 int i = int.Parse(id.Substring(5));
                 if (i == 0) StartPlay();
-                else if (i == 1) GoView("mods");
-                else if (i == 2) GoView("settings");
+                else if (i == 1) StartHostJoin();
+                else if (i == 2) GoView("mods");
+                else if (i == 3) GoView("settings");
                 else Close();
             }
             else if (id == "back") GoBack();
@@ -4321,6 +4327,14 @@ namespace OpenSmash.Launcher
             Close();
         }
 
+        static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").ToArray();
+
+        static string[] LobbyLabels(bool hosting)
+        {
+            var all = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Your own server", "Host a room (set in the game's menu)", "This network (LAN)", "Offline" };
+            return all.Where((_, i) => hosting || SettingDefaults.Choices["lobby"][i] != "host").ToArray();
+        }
+
         void LoadLaunchMode()
         {
             _launchMode = "mods";
@@ -4335,6 +4349,7 @@ namespace OpenSmash.Launcher
 
         void CycleLaunchMode(int delta)
         {
+            if (_privatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
             string[] modes = { "mods", "vanilla" };
             int i = Array.IndexOf(modes, _launchMode);
             if (i < 0) i = 0;
@@ -4419,7 +4434,7 @@ namespace OpenSmash.Launcher
                 await Task.Run(EnsureOnlineFiles);
                 // Same start as Play SSBU.bat: build\ssbu.exe dump\modules --status 30 --online
                 string? pass = await AccountPassForGame();   // (v0.5.0: the lobby ticket, LauncherForm.Account.cs)
-                _gameProcess = GameFolder.StartGame(_repo, pass);
+                _gameProcess = GameFolder.StartGame(_repo, pass, _privatePlay);
                 AccountWatchGame(_gameProcess);
                 _gameLaunched = true;
                 if (_gameProcess != null)

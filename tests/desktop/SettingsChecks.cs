@@ -55,7 +55,7 @@ static class SettingsChecks
         Check(surface.GetSetting("lobby") == "auto" && surface.GetSetting("direct") == "off" && surface.GetSetting("code") == "" && surface.GetSetting("name") == "", "fresh: no online file is the official lobby, direct off");
         before = before.Append("online_server.txt").Order(StringComparer.Ordinal).ToArray();
         Check(File.ReadAllText(Path.Combine(root, "online_server.txt")).Trim() == "auto", "fresh: the official lobby's line written");
-        Check(Field<string[]>(Setting(surface, "lobby"), "Values").SequenceEqual(SettingDefaults.Choices["lobby"]) && Field<string[]>(Setting(surface, "window"), "Values").SequenceEqual(SettingDefaults.Choices["window"]), "lists offer the game menu's choices");
+        Check(Field<string[]>(Setting(surface, "lobby"), "Values").SequenceEqual(SettingDefaults.Choices["lobby"].Where(v => v != "host")) && Field<string[]>(Setting(surface, "window"), "Values").SequenceEqual(SettingDefaults.Choices["window"]), "lists offer the game menu's choices");
         Check(surface.ValidateSettingsForPlay() && Files(root).SequenceEqual(before), "fresh: Play writes no file (" + string.Join(", ", Files(root).Except(before)) + ")");
         string? asked = null; surface.ActionRequested += a => asked = a;
         surface.Activate("set:" + Array.IndexOf(Settings(surface), Setting(surface, "remap")));

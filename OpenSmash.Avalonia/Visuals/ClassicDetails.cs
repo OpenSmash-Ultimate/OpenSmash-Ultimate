@@ -74,6 +74,7 @@ public sealed partial class ClassicSurface
         CommitEdit();if(!_settingsLoaded)LoadSettings();
         string lobby=GetSetting("lobby"),code=GetSetting("code").Replace(" ",""),host=GetSetting("server").Trim();
         string missing=OpenSmash.Core.OnlineSettings.Missing(lobby,code,host);   // (OpenSmash.Core.OnlineSettings: a code, a host:port)
+        if(PrivatePlay!=null)missing=null;   // (Host / Join plays without the saved lobby)
         if(missing=="code"){Alert("TYPE A LOBBY CODE","Type a lobby code: a word your friends type too.");return false;}
         if(missing=="server"){Alert("CHECK YOUR SERVER","Type your friend's room code, or a server as host:port.");return false;}
         try{WriteSettingsFiles();return true;}catch(Exception error){Alert("COULD NOT SAVE",error.Message);return false;}

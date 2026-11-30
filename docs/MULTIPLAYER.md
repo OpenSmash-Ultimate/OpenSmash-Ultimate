@@ -215,10 +215,12 @@ One player hosts a room on their own PC; the others join it with the host's addr
 
 ### From the launcher or the settings menu
 
-No batch files and no server:
+No batch files and no server. The launcher's **Host / Join** button starts the game once without mods; your mods and settings stay as they are.
 
-- **Host:** set **Lobby** to **Host a room (your PC)** and press **Play**. The room code to give your friends is in the game's overlay (<kbd>F2</kbd>) and in `netplay_address.txt`. A **Lobby code**, if you type one, is the room's name. The game's settings menu calls it **Room name** while **Play online in** is **host a room (this PC)**; the default is `smash`.
-- **Friends:** set **Lobby** to **Join a friend or your own server**, type the room code in **Server**, type the host's **Lobby code** if there is one, and press **Play**.
+- **Host:** press **Host / Join**, then **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
+- **Friends:** press **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**.
+
+To host or join at every start instead, set **Play online in** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
 
 In the game's settings menu these are **Online → Play online in → host a room (this PC)** and **your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
 

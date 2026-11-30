@@ -153,7 +153,7 @@ namespace OpenSmash.Launcher
         static readonly string[] ClearedVars =
         {
             "SSBU_NET_BACKEND", "SSBU_YUZU_PASSWORD", "SSBU_YUZU_TOKEN", "SSBU_DATA_ROOT", "SSBU_INPUT", "SSBU_RENDERER", "SSBU_DISPLAY", "SSBU_NET_HOST", "SSBU_NET_RELAY", "SSBU_NET_BIND",
-            "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_NET_PORT"
+            "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_NET_PORT", "SSBU_PRIVATE_PLAY"
         };
 
         // The setup: tools\install_opensmash.ps1, else tools\install_windowsmash.ps1 in a copy from before the rename
@@ -193,7 +193,7 @@ namespace OpenSmash.Launcher
         [DllImport("user32.dll")]
         static extern bool AllowSetForegroundWindow(int dwProcessId);
 
-        public static Process? StartGame(string repo, string? onlinePassFile = null)
+        public static Process? StartGame(string repo, string? onlinePassFile = null, IDictionary<string, string>? extraEnv = null)
         {
             string exe = Path.Combine(BuildDir(repo), "ssbu.exe");
             if (!File.Exists(exe)) return null;
@@ -215,6 +215,7 @@ namespace OpenSmash.Launcher
             foreach (string v in ClearedVars) psi.EnvironmentVariables.Remove(v);
             psi.EnvironmentVariables[OpenSmash.Core.VersionInfo.EnvName] = OpenSmash.Core.VersionInfo.Launcher;   // (the game's Esc menu shows it)
             if (onlinePassFile != null) psi.EnvironmentVariables["SSBU_ONLINE_TICKET_FILE"] = onlinePassFile;   // (v0.5.0: the account's lobby ticket)
+            if (extraEnv != null) foreach (var (key, value) in extraEnv) psi.EnvironmentVariables[key] = value;   // (Host / Join)
             var proc = StartLogged(psi, log);
             if (proc != null) try { AllowSetForegroundWindow(proc.Id); } catch { }
             return proc;

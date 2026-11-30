@@ -154,6 +154,7 @@ public sealed partial class MainWindow : Window
                 case "bootstrap:download":await DownloadProject();break;
                 case "bootstrap:cancel":_bootstrapCancel?.Cancel();break;
                 case "play":await Play();break;
+                case "hostjoin":await HostJoin();break;
                 case "settings:shaders":await CompileShaders("medium");break;
                 case "settings:game":Surface.Navigate("setup");break;   // the build re-reads the game folder's DLC; finished steps are skipped
                 case "shaders:cancel":_shaderCancel?.Cancel();break;
@@ -272,7 +273,7 @@ public sealed partial class MainWindow : Window
             int exit;
             try
             {
-                exit=await GameLaunch.Monitor(Commands.Play(p,true) with {Environment=ticket},log,()=>{Surface.StartingGame=false;AccountGameStarted();Hide();},
+                exit=await GameLaunch.Monitor(Commands.Play(p,true) with {Environment=WithPrivatePlay(ticket)},log,()=>{Surface.StartingGame=false;AccountGameStarted();Hide();},
                     nativeLog:p.Platform==DesktopPlatform.MacOS?p.PathIn("build","play.log"):null);
             }
             finally{AccountGameEnded(p.Root);}
