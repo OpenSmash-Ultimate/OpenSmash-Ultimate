@@ -230,6 +230,19 @@ def annotate_groups(data):
     return keys, picks, titles
 
 
+def picks_possible(tree, names):
+    """Whether turning these mods on can touch a pick group (a UI color pack) - from the launcher's last status
+    (build/work/modstatus.json, which marks each pack's parts "pick"). normalize_picks walks every mod's files (a few
+    seconds), so a mod known not to be a pack's part is turned on without it. Unknown (no status, a mod not in it):
+    possible."""
+    try:
+        with open(os.path.join(tree.root, "build", "work", "modstatus.json"), encoding="utf-8") as f:
+            known = {m.get("name"): m for m in json.load(f).get("mods", []) if isinstance(m, dict)}
+    except (OSError, ValueError, AttributeError):
+        return True
+    return any(n not in known or known[n].get("pick") for n in names)
+
+
 def normalize_picks(tree, prefer=None):
     """Only one part of a pick group (UI color pack) stays on. prefer: names just turned on."""
     describe = _describe()
@@ -359,7 +372,7 @@ def main(argv):
             if len(argv) < 3:
                 raise mods.Error("name the mod's folder")
             changed = set_switches(tree, argv[2:], cmd == "enable")
-            if cmd == "enable":
+            if cmd == "enable" and picks_possible(tree, [n for n in argv[2:] if n != CODE]):
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:] if n != CODE]) or changed
             if changed and quick_switch(tree, log):   # (ARCropolis' preset, at once: mods.every_mod_shown)
                 log(f"{', '.join(n for n in argv[2:] if n != CODE)}: {'on' if cmd == 'enable' else 'off'} "
@@ -373,7 +386,7 @@ def main(argv):
             if len(argv) < 4 or argv[-1] not in ("on", "off"):
                 raise mods.Error("switch <folder>... on|off")
             changed = set_switches(tree, argv[2:-1], argv[-1] == "on")
-            if argv[-1] == "on":
+            if argv[-1] == "on" and picks_possible(tree, [n for n in argv[2:-1] if n != CODE]):
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:-1] if n != CODE]) or changed
             if changed and not quick_switch(tree, log):
                 apply_pending(tree)
