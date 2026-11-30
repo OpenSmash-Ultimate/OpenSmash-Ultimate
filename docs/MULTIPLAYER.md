@@ -175,7 +175,7 @@ Rollback's catch-up switches (each restores the older behaviour, for comparisons
 ### Max ping (latency limit)
 
 > [!NOTE]
-> The game and the launchers send the limit and show the lobby's notices; the pairing is the lobby server's, and it has to support it. A server that doesn't ignores the limit.
+> The game sends the limit to the official lobby only and shows the lobby's notices; the pairing is the lobby server's, and it has to support it. A server that doesn't ignores the limit.
 
 **Online > Max ping** (off by default) asks Quickplay to match you, 1 against 1, only with players whose ping to the lobby server is at most the number you set (20 to 200 ms). Your own ping is not counted; the match's round trip is about yours plus theirs. A lower number means longer waits. Battle Arenas and Local Wireless rooms, where you choose who you play, are not limited, and neither are matches of 3 or 4 players.
 

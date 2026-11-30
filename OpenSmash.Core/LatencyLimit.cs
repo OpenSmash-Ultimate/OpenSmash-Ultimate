@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The latency limit ("Max ping"): config/latency_limit.txt, as the game reads and writes it (runtime/net_latency.h,
-// which says what it means). One line: "off" (the default), "<ms> strict", or "<ms> flexible [<step> [<seconds>]]".
+// which says what it means). One line: "off" (the default), "<ms> strict [<step> <seconds>]", or "<ms> flexible
+// [<step> [<seconds>]]"; blank lines and # comments around it are the player's, and kept.
 // Here the limit is "off" or the milliseconds as text, the mode "flexible" or "strict"; the step and the seconds are
 // the file's own (changed by hand) and are kept.
 using System;
@@ -30,7 +31,8 @@ namespace OpenSmash.Core
         {
             limit = Normalize(limit);
             if (limit == Off) return Off;
-            return mode == Strict ? limit + " " + Strict : string.Create(CultureInfo.InvariantCulture, $"{limit} {Flexible} {widen} {seconds}");
+            if (mode == Strict && widen == 30 && seconds == 60) return limit + " " + Strict;
+            return string.Create(CultureInfo.InvariantCulture, $"{limit} {(mode == Strict ? Strict : Flexible)} {widen} {seconds}");
         }
 
         /// <summary>what a player typed ("60", "60 ms", "off", nothing): "off" or the milliseconds, within Min..Max</summary>
@@ -60,9 +62,17 @@ namespace OpenSmash.Core
 
         static string PathOf(string root) => Path.Combine(root, "config", SettingFile);
 
+        // the setting's line, as the game finds it (runtime/hle_settings.c): -1 none
+        static int LineAt(string[] lines) => Array.FindIndex(lines, l => l.Trim().Length > 0 && !l.TrimStart().StartsWith('#'));
+
         public static (string Limit, string Mode, int Widen, int Seconds) Read(string root)
         {
-            try { return Parse(File.Exists(PathOf(root)) ? File.ReadAllText(PathOf(root)).Split('\n')[0] : ""); }
+            try
+            {
+                var lines = File.Exists(PathOf(root)) ? File.ReadAllLines(PathOf(root)) : Array.Empty<string>();
+                int i = LineAt(lines);
+                return Parse(i < 0 ? "" : lines[i]);
+            }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return Parse(""); }
         }
 
@@ -70,7 +80,11 @@ namespace OpenSmash.Core
         {
             var kept = Read(root);
             Directory.CreateDirectory(Path.Combine(root, "config"));
-            File.WriteAllText(PathOf(root), Line(limit, mode, kept.Widen, kept.Seconds) + "\n");
+            var lines = File.Exists(PathOf(root)) ? File.ReadAllLines(PathOf(root)) : Array.Empty<string>();
+            int i = LineAt(lines);
+            if (i < 0) { i = lines.Length; Array.Resize(ref lines, i + 1); }
+            lines[i] = Line(limit, mode, kept.Widen, kept.Seconds);
+            File.WriteAllText(PathOf(root), string.Join("\n", lines) + "\n");
         }
     }
 }

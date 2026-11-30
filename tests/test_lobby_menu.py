@@ -809,10 +809,12 @@ class Version(MenuTest):
         m.key('ESC')   # (opened again: read from the file)
         self.assertEqual(m.row('Netplay version')['value'], '3 (being tried out)')
 
-    def join_of(self, **kw):
-        """The first JOIN a menu's game sends to a fake lobby."""
+    def join_of(self, official=False, **kw):
+        """The first JOIN a menu's game sends to a fake lobby (official: the fake one is the official lobby)."""
         lobby = FakeLobby()
         self.fakes.append(lobby)
+        if official:
+            kw['SSBU_OFFICIAL_LOBBY'] = lobby.address
         m = self.menu(lobby.address, **kw)
         m.ask('net 0')   # (the client starts when first asked, as the game's overlay asks)
         return lobby.next(R.JOIN)[0], m
@@ -830,9 +832,12 @@ class Version(MenuTest):
         self.assertEqual((join[2], len(join)), (2, R.JOIN_SIZE + tail))
 
     def test_latency_limit_in_join(self):
-        """config/latency_limit.txt on: the JOIN ends with "LL" (runtime/net_latency.h)."""
-        join, _ = self.join_of(files={'config/latency_limit.txt': '60 strict\n'})
-        self.assertEqual(join[-12:], b'LL' + bytes([0, 8, 1, 0, 0, 60, 0, 30, 0, 60]))
+        """config/latency_limit.txt on: the official lobby's JOIN ends with "LL" (runtime/net_latency.h), no other's."""
+        limit, block = {'config/latency_limit.txt': '60 strict\n'}, b'LL' + bytes([0, 8, 1, 0, 0, 60, 0, 30, 0, 60])
+        join, _ = self.join_of(official=True, files=limit)
+        self.assertEqual(join[-12:], block)
+        join, _ = self.join_of(files=limit)
+        self.assertNotIn(block, join)
 
     def test_variable_wins(self):
         join, m = self.join_of(protocol=2, files={'online_protocol.txt': '3\n'})

@@ -5,12 +5,12 @@
  *
  * config/latency_limit.txt (the settings menu's and the launcher's Online > Max ping), one line:
  *   off                                  (the default)
- *   <ms> strict                          never matched above <ms>
+ *   <ms> strict [<step> <seconds>]       never matched above <ms> (step and seconds: flexible's, kept)
  *   <ms> flexible [<step> [<seconds>]]   <step> ms more every <seconds> of searching (30 and 60), then no limit;
  *                                        each search starts at <ms> again
  *
  * ON THE WIRE (netplay versions 2 and 3):
- *   JOIN, after "CV": 'L' 'L', u16 length 8, u8 mode (1 strict, 2 flexible), u8 0, u16 limit ms, u16 step ms,
+ *   JOIN to the official lobby, after "CV": 'L' 'L', u16 length 8, u8 mode (1 strict, 2 flexible), u8 0, u16 limit ms, u16 step ms,
  *   u16 seconds (all big-endian). Not sent with the limit off.
  *   Type 31 LIMIT, lobby to game: u16 limit ms now (0: none any more), u8 kind (1: nobody within it yet, once,
  *   after 45 s of a strict search; 2: a flexible search widened to it).
@@ -50,7 +50,8 @@ static inline NetLatency net_latency_parse(const char *line) {
 
 static inline void net_latency_format(NetLatency l, char *out, size_t n) {
     if (l.mode == NET_LATENCY_OFF) snprintf(out, n, "off");
-    else if (l.mode == NET_LATENCY_STRICT) snprintf(out, n, "%d strict", l.ms);
+    else if (l.mode == NET_LATENCY_STRICT && l.step == 30 && l.seconds == 60) snprintf(out, n, "%d strict", l.ms);
+    else if (l.mode == NET_LATENCY_STRICT) snprintf(out, n, "%d strict %d %d", l.ms, l.step, l.seconds);
     else snprintf(out, n, "%d flexible %d %d", l.ms, l.step, l.seconds);
 }
 

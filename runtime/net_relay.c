@@ -2035,9 +2035,18 @@ void net_part_key(char *out, size_t n) {
 static SRWLOCK limit_note_lock = SRWLOCK_INIT;
 static char limit_note[80];
 
-static NetLatency latency_limit(void) {
+/* As the file stood at this start's first JOIN: the settings say a change takes effect when the game starts again. */
+static NetLatency limit_now;
+static BOOL CALLBACK latency_limit_read(PINIT_ONCE once, PVOID parameter, PVOID *context) {
     char line[64] = "";
-    return net_latency_parse(settings_line_read(NET_LATENCY_FILE, line, sizeof line) ? line : NULL);
+    (void)once; (void)parameter; (void)context;
+    limit_now = net_latency_parse(settings_line_read(NET_LATENCY_FILE, line, sizeof line) ? line : NULL);
+    return TRUE;
+}
+static NetLatency latency_limit(void) {
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, latency_limit_read, NULL, NULL);
+    return limit_now;
 }
 int net_latency_note_take(char *out, size_t n) {
     AcquireSRWLockExclusive(&limit_note_lock);
@@ -2083,7 +2092,7 @@ static void send_join(void) {
     }
     p[len] = 'C'; p[len + 1] = 'V'; p[len + 2] = (u8)(NET_CLIENT_LEVEL >> 8); p[len + 3] = (u8)NET_CLIENT_LEVEL;
     len += 4;
-    len += net_latency_block(latency_limit(), p + len);   /* (then "LL", with a latency limit on: net_latency.h) */
+    if (official) len += net_latency_block(latency_limit(), p + len);   /* (then "LL", the official lobby's only: net_latency.h) */
     send_udp(client_sock, p, len, &relay_at);
 }
 
@@ -2872,7 +2881,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             if (n >= 4 + MATCH_STATE_SIZE && lobby_has(W_MATCH)) match_state(buf + 4);
             break;
         case T_LIMIT:   /* (u16 limit ms now, u8 kind) */
-            if (n >= 7 && joined && lobby && latency_limit().mode != NET_LATENCY_OFF) {
+            if (n >= 7 && joined && lobby && official_relay() && latency_limit().mode != NET_LATENCY_OFF) {
                 AcquireSRWLockExclusive(&limit_note_lock);
                 net_latency_note(get16(buf + 4), buf[6], limit_note, sizeof limit_note);
                 ReleaseSRWLockExclusive(&limit_note_lock);

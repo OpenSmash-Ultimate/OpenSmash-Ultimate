@@ -645,7 +645,8 @@ static class Tests
         Check(L("") == ("off", "flexible", 30, 60) && L("junk").Limit == "off", "max ping: off by default");
         Check(L("60 strict").Mode == "strict" && L("999 flexible 1 1") == ("200", "flexible", 5, 15), "max ping: read, within bounds");
         Check(OpenSmash.Core.LatencyLimit.Line("60", "flexible", 30, 60) == "60 flexible 30 60"
-              && OpenSmash.Core.LatencyLimit.Line("off", "strict", 30, 60) == "off", "max ping: written as the game does");
+              && OpenSmash.Core.LatencyLimit.Line("off", "strict", 30, 60) == "off"
+              && OpenSmash.Core.LatencyLimit.Line("60", "strict", 10, 90) == "60 strict 10 90", "max ping: written as the game does");
         Check(OpenSmash.Core.LatencyLimit.Normalize("5 ms") == "20" && OpenSmash.Core.LatencyLimit.At(0) == "off"
               && OpenSmash.Core.LatencyLimit.At(1) == "200" && OpenSmash.Core.LatencyLimit.Next("off", 1) == "20"
               && OpenSmash.Core.LatencyLimit.Next("off", -1) == "off", "max ping: typed and slid");

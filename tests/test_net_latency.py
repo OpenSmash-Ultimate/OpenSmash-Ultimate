@@ -24,8 +24,8 @@ static void show(const char *line) {
     printf("\n");
 }
 int main(void) {
-    const char *lines[] = {"off", "", "junk", "60 strict", "60 flexible", "5 strict", "999 flexible 1 1", "300"};
-    for (int i = 0; i < 8; i++) show(lines[i]);
+    const char *lines[] = {"off", "", "junk", "60 strict", "60 flexible", "5 strict", "999 flexible 1 1", "300", "60 strict 10 90"};
+    for (int i = 0; i < 9; i++) show(lines[i]);
     NetLatency l = net_latency_parse("off");
     l = net_latency_cycle(l, 1);  printf("up %d %d\n", l.mode, l.ms);
     l = net_latency_cycle(l, -1); printf("down %d\n", l.mode);
@@ -48,6 +48,7 @@ EXPECTED = [
     '5 strict|20 strict|4c4c000801000014001e003c',
     '999 flexible 1 1|200 flexible 5 15|4c4c0008020000c80005000f',
     '300|200 flexible 30 60|4c4c0008020000c8001e003c',
+    '60 strict 10 90|60 strict 10 90|4c4c00080100003c000a005a',
     'up 2 20', 'down 0', 'round 2 200', 'past 0',
     'No opponent within 60 ms yet', 'Now searching up to 90 ms', 'Now searching at any ping', '[]',
 ]

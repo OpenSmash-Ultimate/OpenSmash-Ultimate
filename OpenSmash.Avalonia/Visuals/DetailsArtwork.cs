@@ -3,6 +3,15 @@ using System.Drawing;
 namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
+        // A row's help; Max ping's with this player's own ping, which the limit does not count.
+        string HelpFor(string key)
+        {
+            string help = SettingInfo.GetValueOrDefault(key, "");
+            if (key != "max_ping" || Project == null || OpenSmash.Core.ServerRegion.Setting(Project.Root) != OpenSmash.Core.ServerRegion.Auto) return help;
+            var mine = OpenSmash.Core.ServerRegion.Kept(Project.Root);
+            return mine.Region != null && mine.Ms >= 0 ? "Opponent limit, Quickplay. Yours: " + mine.Ms + " ms." : help;
+        }
+
         static readonly Dictionary<string, string> SettingInfo = new()
         {
             ["theme_preset"] = "Built-in palettes and your saved themes. Manual color edits are kept as custom colors.",
@@ -187,7 +196,7 @@ public sealed partial class ClassicSurface
 
                     float lx = x + 76 * s + shift;
                     ArtworkTheme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? ArtworkTheme.Text : ArtworkTheme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    ArtworkTheme.DrawText(g, SettingInfo.GetValueOrDefault(set.Key, ""), FB(13.5f * s), A(enabled ? ArtworkTheme.Muted : ArtworkTheme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
+                    ArtworkTheme.DrawText(g, HelpFor(set.Key), FB(13.5f * s), A(enabled ? ArtworkTheme.Muted : ArtworkTheme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
 
                     float cy = ry + (rowH - ctlH) / 2;
                     string val = ShownValue(set);
