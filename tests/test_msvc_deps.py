@@ -323,6 +323,51 @@ class InstallFlowTests(unittest.TestCase):
         self.assertNotIn('license', shown.lower())
 
 
+class LostProgramTests(unittest.TestCase):
+    """#639, #651: deps/llvm's record there but clang-cl.exe gone (an antivirus): LLVM is downloaded again."""
+
+    def folder(self, programs):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for p in programs:
+            path = os.path.join(d, *p.split('/'))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            Path(path).write_bytes(b'exe')
+        Path(d, msvc_deps.RECORD).write_text(json.dumps({'version': msvc_deps.LLVM_VERSION}))
+        return d
+
+    def test_missing_programs(self):
+        d = self.folder(msvc_deps.LLVM_PROGRAMS[1:])
+        self.assertEqual(msvc_deps.llvm_programs_missing(d), ['bin/clang-cl.exe'])
+        self.assertEqual(msvc_deps.llvm_programs_missing(self.folder(msvc_deps.LLVM_PROGRAMS)), [])
+        with mock.patch.dict(os.environ, {'SSBU_LLVM_CHECK_FILES': '0'}):
+            self.assertEqual(msvc_deps.llvm_programs_missing(d), [])
+
+    def install(self, programs, env=None):
+        d = self.folder(programs)
+        with mock.patch.object(msvc_deps, 'LLVM_DIR', d), mock.patch.dict(os.environ, env or {}),                 mock.patch.object(msvc_deps, 'download', side_effect=RuntimeError('downloaded')) as download,                 mock.patch.object(msvc_deps, 'log'):
+            try:
+                record = msvc_deps.install_llvm()
+            except RuntimeError:
+                record = None
+        return record, download
+
+    def test_a_whole_folder_is_kept(self):
+        record, download = self.install(msvc_deps.LLVM_PROGRAMS)
+        self.assertEqual(record['version'], msvc_deps.LLVM_VERSION)
+        download.assert_not_called()
+
+    def test_a_folder_without_clang_cl_is_downloaded_again(self):
+        record, download = self.install(msvc_deps.LLVM_PROGRAMS[1:])
+        self.assertIsNone(record)
+        download.assert_called_once()
+
+    def test_switched_off_the_record_alone_counts(self):
+        record, download = self.install(msvc_deps.LLVM_PROGRAMS[1:], {'SSBU_LLVM_CHECK_FILES': '0'})
+        self.assertIsNotNone(record)
+        download.assert_not_called()
+
+
 class ToolchainChoiceTests(unittest.TestCase):
     """cc._find_toolchain: SSBU_CLANG, then deps (both finished), then Visual Studio's."""
     def setUp(self):

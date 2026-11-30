@@ -509,12 +509,25 @@ def zstd_reader(path):
                                                                                   closefd=True)
 
 
+def llvm_programs_missing(folder=None):
+    """The programs of LLVM_PROGRAMS that deps\\llvm lacks though its record is there (#639, #651: an update found no
+    clang-cl.exe in an install that had built the game minutes before; an antivirus that removed it, most likely).
+    SSBU_LLVM_CHECK_FILES=0: not looked at (as v0.5.4: the record alone said it was there)."""
+    if os.environ.get("SSBU_LLVM_CHECK_FILES") == "0":
+        return []
+    folder = folder or LLVM_DIR
+    return [p for p in LLVM_PROGRAMS if not os.path.isfile(os.path.join(folder, *p.split("/")))]
+
+
 def install_llvm(keep_downloads=False):
     """deps\\llvm from the pinned release, unless it is there already. Returns its record."""
     record = read_record(LLVM_DIR)
-    if record and record.get("version") == LLVM_VERSION:
+    lost = llvm_programs_missing()
+    if record and record.get("version") == LLVM_VERSION and not lost:
         log(f"  deps\\llvm: LLVM {LLVM_VERSION}, already there")
         return record
+    if record and lost:
+        log(f"  deps\\llvm lacks {', '.join(lost)} (an antivirus may have removed it): LLVM is downloaded again")
     archive = os.path.join(DOWNLOADS, LLVM_ASSET)
     got = download(LLVM_URL, archive, LLVM_SHA256, LLVM_SIZE, f"LLVM {LLVM_VERSION} (clang) from GitHub",
                    progress=Progress("LLVM", LLVM_SIZE))

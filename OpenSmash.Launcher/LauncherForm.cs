@@ -818,11 +818,18 @@ namespace OpenSmash.Launcher
         // network) or the check's answer. Unverified when neither can tell: the update is not called a failure then.
         internal enum UpdateVerdict { Done, NotFinished, Unverified }
 
-        internal static UpdateVerdict AfterUpdateVerdict(string checkState, bool checkUnavailable, string updaterOutput, string localCommit)
+        // releaseCommit (the release channel's commit the updater was asked for): a copy at that commit is done too (#599,
+        // #639: the sources were the release's already and its game build was pending - an older installer said nothing,
+        // the update was called "not finished" and the rebuild after it never ran, at every Update).
+        // SSBU_UPDATE_SAY_CURRENT=0: not (as v0.5.4).
+        internal static UpdateVerdict AfterUpdateVerdict(string checkState, bool checkUnavailable, string updaterOutput, string localCommit,
+                                                         string releaseCommit = "")
         {
             if (checkState == "uptodate") return UpdateVerdict.Done;
             string installed = InstalledCommit(updaterOutput);
             if (installed.Length > 0 && installed.Equals(localCommit, StringComparison.OrdinalIgnoreCase)) return UpdateVerdict.Done;
+            if (Environment.GetEnvironmentVariable("SSBU_UPDATE_SAY_CURRENT") != "0" && !string.IsNullOrEmpty(releaseCommit)
+                && releaseCommit.Equals(localCommit ?? "", StringComparison.OrdinalIgnoreCase)) return UpdateVerdict.Done;
             return checkUnavailable ? UpdateVerdict.Unverified : UpdateVerdict.NotFinished;
         }
 
@@ -1214,7 +1221,7 @@ namespace OpenSmash.Launcher
             string unverified = "";
             if (why.Length == 0)
             {
-                switch (AfterUpdateVerdict(_updateState, _updateCheckUnavailable, output, _updateLocal))
+                switch (AfterUpdateVerdict(_updateState, _updateCheckUnavailable, output, _updateLocal, s_updateCommit ?? ""))
                 {
                     case UpdateVerdict.NotFinished: why = UiLocale.Text("The update did not finish. ") + Tail(output); break;
                     case UpdateVerdict.Unverified: unverified = _updateMessage; break;   // (the updater finished; GitHub could not confirm the version)
