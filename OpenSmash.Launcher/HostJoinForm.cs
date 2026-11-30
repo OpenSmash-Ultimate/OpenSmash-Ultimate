@@ -62,10 +62,11 @@ internal sealed class HostJoinForm : Form
         code.Text = lastCode;
         var paste = new Button
         {
-            Name = "paste", Text = "PASTE", Width = (int)(90 * scale), Height = code.PreferredHeight, FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent2,
-            ForeColor = Theme.Text, Font = Theme.Body(13 * scale, true), Margin = new Padding(gap, 0, 0, 0), UseVisualStyleBackColor = false
+            Name = "paste", Text = "", AccessibleName = "Paste code", Width = code.PreferredHeight, Height = code.PreferredHeight, FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent2,
+            ForeColor = Theme.Text, Font = new Font("Segoe MDL2 Assets", 17 * scale, GraphicsUnit.Pixel), Margin = new Padding(gap, 0, 0, 0), UseVisualStyleBackColor = false
         };
         paste.FlatAppearance.BorderSize = 0;
+        new ToolTip().SetToolTip(paste, UiLocale.Text("Paste code"));
         paste.Click += (_, _) =>
         {
             string copied = "";
