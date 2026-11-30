@@ -22,7 +22,7 @@ namespace OpenSmash.Launcher
 
         Bitmap _bg;
         float _s;
-        readonly string[] _menuItems = { "PLAY", "MODS", "SETTINGS", "QUIT" };
+        readonly string[] _menuItems = { "PLAY", "HOST / JOIN", "MODS", "SETTINGS", "QUIT" };
 
         Setting[] _settings;
         SettingTab[] _settingsTabs;
@@ -897,7 +897,7 @@ namespace OpenSmash.Launcher
             {
                 var st = PushFade(g, Up(t, 1.05f), 24 * s);
                 float bx = left, by = 494 * s, bh = 52 * s, aw = bh, ag = 8 * s;
-                float[] widths = { 190, 130, 160, 105 };
+                float[] widths = { 190, 180, 120, 150, 100 };
                 string playLabel = _launchMode == "vanilla" ? "VANILLA" : "PLAY";
                 bool playEnabled = _built && !Busy;
                 Theme.ButtonAnimated(g, "<", bx, by, aw, bh, s, primary: false, Hov("nav:mode-prev", _hover == "nav:mode-prev"), _built, 18 * s, _alpha, press: Press("nav:mode-prev"));
@@ -907,7 +907,7 @@ namespace OpenSmash.Launcher
                 {
                     string id = $"menu:{i}";
                     float bw = widths[i] * s;
-                    bool enabled = i == 0 ? playEnabled : true;
+                    bool enabled = i == 0 || i == 1 ? playEnabled : true;
                     float hv = Hov(id, enabled && (_hover == id || (_keys && _sel == i)));
                     Theme.ButtonAnimated(g, i == 0 ? playLabel : _menuItems[i], bx, by, bw, bh, s, primary: i == 0, hv, enabled, 15 * s, _alpha,
                         i == 0 ? DrawArrow : null, press: Press(id));

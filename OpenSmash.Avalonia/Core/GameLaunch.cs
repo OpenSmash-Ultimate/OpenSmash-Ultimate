@@ -61,6 +61,8 @@ public static partial class GameLaunch
         foreach (string arg in command.Arguments) info.ArgumentList.Add(arg);
         foreach (var entry in original.Environment) info.Environment[entry.Key] = entry.Value;
         foreach (string key in Commands.ClearedGameVariables) info.Environment.Remove(key);
+        // (what this start sets itself comes after the inherited ones are cleared: Host / Join, SSBU_PRIVATE_PLAY)
+        if (command.Environment != null) foreach (var entry in command.Environment) info.Environment[entry.Key] = entry.Value;
         info.Environment["OPENSMASH_GAME_LOG"] = log;
         return new Child(Process.Start(info) ?? throw new IOException("The game process could not start."));
     }
