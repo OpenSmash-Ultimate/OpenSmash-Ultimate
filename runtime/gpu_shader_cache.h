@@ -21,8 +21,8 @@
 #define SHADER_CACHE_VERSION 10
 /* DXBC files' version: the translator's, and the Direct3D 11 HLSL dialect's own revision
  * (bump the last digits for a change to D3D11 HLSL alone, so SPIR-V and MSL keep their caches).
- * 1001: VERTEX_FETCH_COMPACT (gpu_shader.c). */
-#define SHADER_CACHE_DXBC_VERSION (SHADER_CACHE_VERSION * 100 + 1)
+ * 1001: VERTEX_FETCH_COMPACT (gpu_shader.c). 1002: clustered-light vertex programs at fxc's optimisation level 0 (shader_cache_compile). */
+#define SHADER_CACHE_DXBC_VERSION (SHADER_CACHE_VERSION * 100 + 2)
 /* MSL files' version: the translator's, and the MSL dialect's own revision (bump the last
  * digits for a change to MSL alone). */
 #define SHADER_CACHE_MSL_VERSION (SHADER_CACHE_VERSION * 100 + 3)
@@ -107,14 +107,20 @@ static inline int shader_cache_unplayed(const char *path) {
 }
 #else
 /* fxc as the renderer runs it: dispatch-loop programs ("npc_") without fxc's optimiser (they
- * compile much faster, and the driver optimises the bytecode anyway); any other program again
- * without it when the optimiser fails (it has internal errors on some). */
+ * compile much faster, and the driver optimises the bytecode anyway). Not the vertex programs with
+ * the clustered point-light loop (light grid cb15, lights cb14): with D3DCOMPILE_SKIP_OPTIMIZATION
+ * their light colour comes out wrong (the Battlefield pond turns purple), so those are compiled at
+ * optimisation level 0. Any other program, or one that fails at these levels, again without the
+ * optimiser (it has internal errors on some). */
 static inline HRESULT shader_cache_compile(const char *hlsl, const char *name, int stage, ID3DBlob **code, ID3DBlob **errors) {
     const char *target = stage == SHADER_VERTEX ? "vs_5_0" : stage == SHADER_PIXEL ? "ps_5_0" : "cs_5_0";
-    UINT flags = strstr(hlsl, "npc_") ? D3DCOMPILE_SKIP_OPTIMIZATION : D3DCOMPILE_OPTIMIZATION_LEVEL1;
+    UINT flags = !strstr(hlsl, "npc_") ? D3DCOMPILE_OPTIMIZATION_LEVEL1
+               : stage == SHADER_VERTEX && strstr(hlsl, "cb14.Load") && strstr(hlsl, "cb15.Load") ? D3DCOMPILE_OPTIMIZATION_LEVEL0
+               : D3DCOMPILE_SKIP_OPTIMIZATION;
     *code = *errors = NULL;
     HRESULT hr = D3DCompile(hlsl, strlen(hlsl), name, NULL, NULL, "main", target, flags, 0, code, errors);
     if (FAILED(hr) && flags != D3DCOMPILE_SKIP_OPTIMIZATION) {
+        if (flags == D3DCOMPILE_OPTIMIZATION_LEVEL0) fprintf(stderr, "[shader] %s: fxc failed at level 0, compiled without the optimiser\n", name);
         if (*errors) (*errors)->lpVtbl->Release(*errors);
         *errors = NULL;
         hr = D3DCompile(hlsl, strlen(hlsl), name, NULL, NULL, "main", target, D3DCOMPILE_SKIP_OPTIMIZATION, 0, code, errors);
