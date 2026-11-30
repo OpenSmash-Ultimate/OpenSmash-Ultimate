@@ -55,13 +55,30 @@ internal sealed class HostJoinForm : Form
         rows.Controls.Add(Line("JOIN", Theme.Text, 18, true, pad));
         rows.Controls.Add(Line("Type or paste the host's room code. In the game: Local Wireless > Rooms List, then the host's room.", Theme.Muted));
         code.Font = Theme.Body(20 * scale);
-        code.Width = width;
         code.BackColor = Theme.Bg3;
         code.ForeColor = Theme.Text;
         code.BorderStyle = BorderStyle.FixedSingle;
         code.Margin = new Padding(0);
         code.Text = lastCode;
-        rows.Controls.Add(code);
+        var paste = new Button
+        {
+            Name = "paste", Text = "PASTE", Width = (int)(90 * scale), Height = code.PreferredHeight, FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent2,
+            ForeColor = Theme.Text, Font = Theme.Body(13 * scale, true), Margin = new Padding(gap, 0, 0, 0), UseVisualStyleBackColor = false
+        };
+        paste.FlatAppearance.BorderSize = 0;
+        paste.Click += (_, _) =>
+        {
+            string copied = "";
+            try { copied = Clipboard.GetText().Trim().ToUpperInvariant(); } catch (System.Runtime.InteropServices.ExternalException) { }
+            if (copied != "") code.Text = copied.Length > code.MaxLength ? copied[..code.MaxLength] : copied;
+            code.Focus();
+            code.SelectionStart = code.TextLength;
+        };
+        code.Width = width - paste.Width - gap;
+        var entry = new FlowLayoutPanel { WrapContents = false, AutoSize = true, Margin = new Padding(0) };
+        entry.Controls.Add(code);
+        entry.Controls.Add(paste);
+        rows.Controls.Add(entry);
         var join = Big("join", "JOIN");
         join.Click += (_, _) =>
         {

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -81,6 +82,18 @@ public sealed partial class MainWindow
         }
         join.Click += (_, _) => Join();
         code.KeyDown += (_, e) => { if (e.Key == Key.Enter) Join(); };
+        var paste = new Button { Content = UiLocale.Text("PASTE"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Stretch };
+        paste.Click += async (_, _) =>
+        {
+            string copied = (window.Clipboard == null ? "" : await window.Clipboard.TryGetTextAsync() ?? "").Trim().ToUpperInvariant();
+            if (copied != "") code.Text = copied.Length > code.MaxLength ? copied[..code.MaxLength] : copied;
+            code.Focus();
+            code.CaretIndex = (code.Text ?? "").Length;
+        };
+        var entry = new DockPanel();
+        DockPanel.SetDock(paste, Dock.Right);
+        entry.Children.Add(paste);
+        entry.Children.Add(code);
         window.KeyDown += (_, e) => { if (e.Key == Key.Escape) window.Close(); };
         window.Opened += (_, _) => { if (lastCode != "") { code.Focus(); code.SelectAll(); } };
         foreach (Control c in new Control[]
@@ -90,7 +103,7 @@ public sealed partial class MainWindow
             Words("The code contains your internet address: share it only with people you trust."),
             host,
             Words("Type or paste the host's room code. In the game: Local Wireless > Rooms List, then the host's room."),
-            code, wrong, join
+            entry, wrong, join
         }) rows.Children.Add(c);
         return await window.ShowDialog<(bool, string)?>(this);
     }
