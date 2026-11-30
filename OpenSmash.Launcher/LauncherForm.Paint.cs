@@ -51,8 +51,10 @@ namespace OpenSmash.Launcher
         string HelpFor(string key)
         {
             string help = SettingInfo.GetValueOrDefault(key, "");
-            if (key != "max_ping" || OpenSmash.Core.ServerRegion.Setting(_repo) != OpenSmash.Core.ServerRegion.Auto) return help;
-            var mine = OpenSmash.Core.ServerRegion.Kept(_repo);
+            if (key != "max_ping" || _regionOverride || OpenSmash.Core.ServerRegion.Setting(_repo) != OpenSmash.Core.ServerRegion.Auto) return help;
+            (OpenSmash.Core.ServerRegion Region, int Ms) mine;
+            try { mine = OpenSmash.Core.ServerRegion.Kept(_repo); }
+            catch (System.UnauthorizedAccessException) { return help; }   // (while painting)
             return mine.Region != null && mine.Ms >= 0 ? "Opponent limit, Quickplay. Yours: " + mine.Ms + " ms." : help;
         }
 

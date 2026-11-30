@@ -2035,7 +2035,7 @@ void net_part_key(char *out, size_t n) {
 static SRWLOCK limit_note_lock = SRWLOCK_INIT;
 static char limit_note[80];
 
-/* As the file stood at this start's first JOIN: the settings say a change takes effect when the game starts again. */
+/* As the file stood at this start's first JOIN: a change after that takes effect when the game starts again. */
 static NetLatency limit_now;
 static BOOL CALLBACK latency_limit_read(PINIT_ONCE once, PVOID parameter, PVOID *context) {
     char line[64] = "";

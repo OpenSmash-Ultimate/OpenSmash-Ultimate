@@ -7,8 +7,10 @@ public sealed partial class ClassicSurface
         string HelpFor(string key)
         {
             string help = SettingInfo.GetValueOrDefault(key, "");
-            if (key != "max_ping" || Project == null || OpenSmash.Core.ServerRegion.Setting(Project.Root) != OpenSmash.Core.ServerRegion.Auto) return help;
-            var mine = OpenSmash.Core.ServerRegion.Kept(Project.Root);
+            if (key != "max_ping" || Project == null || OpenSmash.Core.OfficialLobby.Override(Project.Root) != null || OpenSmash.Core.ServerRegion.Setting(Project.Root) != OpenSmash.Core.ServerRegion.Auto) return help;
+            (OpenSmash.Core.ServerRegion Region, int Ms) mine;
+            try { mine = OpenSmash.Core.ServerRegion.Kept(Project.Root); }
+            catch (System.UnauthorizedAccessException) { return help; }   // (while painting)
             return mine.Region != null && mine.Ms >= 0 ? "Opponent limit, Quickplay. Yours: " + mine.Ms + " ms." : help;
         }
 
