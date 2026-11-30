@@ -735,6 +735,47 @@ def run_spirv_pass(exe, pack, cache, keys, jobs):
 PIPELINE_DONE = "vulkan_pipelines.done"   # (in the cache folder: the exe path whose driver cache pipeline_warm filled)
 
 
+def warm_strict():
+    """SSBU_WARM_STRICT (on unless 0; #665): the windowless warm start is only made for a game that may draw with Vulkan,
+    and that start (runtime/gpu_backend.c, hle_pad.c) ends as soon as it draws with Direct3D 11 and opens no controller.
+    0: as v0.5.4 (started whatever the renderer; with Direct3D 11 it ran on as a headless game for up to an hour and held
+    a GameCube adapter, the shader bar stuck at 100%)."""
+    return os.environ.get("SSBU_WARM_STRICT") != "0"
+
+
+D3D11_NAMES = ("direct3d11", "direct3d", "dx11")   # (runtime/renderer.h renderer_parse: Direct3D 11 whatever the card)
+
+
+def renderer_is_d3d11(root=None):
+    """True when the game is set to draw with Direct3D 11 whatever the card, as runtime/gpu_display.c reads it:
+    SSBU_RENDERER over config/display.ini's renderer (the port's own display.ini before config/ existed, SSBU_DISPLAY
+    for a file of its own). "d3d11" is the old spelling of auto, unless renderer_menu (the settings menu's last choice)
+    says otherwise. Auto, vulkan, an unknown value or no file: False (the game may draw with Vulkan)."""
+    if LINUX:
+        return False   # (DXVK's Direct3D 11 there: no warm start at all)
+    env = os.environ.get("SSBU_RENDERER", "").strip().lower()
+    if env:
+        return env in D3D11_NAMES
+    root = root or ROOT
+    path = os.environ.get("SSBU_DISPLAY") or os.path.join(root, "config", "display.ini")
+    if not os.environ.get("SSBU_DISPLAY") and not os.path.exists(path):
+        path = os.path.join(root, "display.ini")
+    values = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.split(";", 1)[0].split("#", 1)[0]
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    values[key.strip().lower()] = value.strip().lower()
+    except OSError:
+        return False
+    renderer = values.get("renderer", "")
+    if renderer == "d3d11" and values.get("renderer_menu"):
+        renderer = values["renderer_menu"]
+    return renderer in D3D11_NAMES
+
+
 def pipeline_warm(cache, game=None, limit=3600.0):
     """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
     no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
@@ -743,13 +784,18 @@ def pipeline_warm(cache, game=None, limit=3600.0):
     waited: 18 s before the first frame and up to 120 s before each of the first matches (measured 2026-11-17).
     At idle priority; it ends by itself when a game starts (and is started again here once that game has closed),
     and after `limit` seconds whatever happens (a PC whose game does not draw with Vulkan ends at once). Done once
-    for an exe path (PIPELINE_DONE). SSBU_SHADER_WARM=0: not at all. True when it finished."""
+    for an exe path (PIPELINE_DONE). SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
+    warm_strict). True when it finished."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
     if os.environ.get("SSBU_AOT_BY_GAME"):
         # (the game that waits for this tool holds the "game running" mutex: the windowless start would end at once
         # with code 3 and be started again for the whole `limit`, the game waiting. Its own warm start makes them.)
         print("the graphics driver's pipelines: left to the game's own start (this run was started by the game)", flush=True)
+        return False
+    if warm_strict() and renderer_is_d3d11():
+        print("the graphics driver's pipelines: left out, the game is set to draw with Direct3D 11 (display.ini's renderer)",
+              flush=True)
         return False
     game = os.path.abspath(game or os.path.join(ROOT, "build", "ssbu.exe"))
     marker = os.path.join(cache, PIPELINE_DONE)

@@ -1,0 +1,119 @@
+"""#665: Prepare Shaders' windowless warm start (tools/shader_aot.py pipeline_warm) is made only for a game that may
+draw with Vulkan, and such a start ends at once when it draws with Direct3D 11 and opens no controller
+(runtime/gpu_backend.c, runtime/hle_pad.c). SSBU_WARM_STRICT=0: as v0.5.4."""
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import shader_aot as S  # noqa: E402
+
+CLEAN = {"SSBU_RENDERER": "", "SSBU_DISPLAY": "", "SSBU_WARM_STRICT": "", "SSBU_SHADER_WARM": "", "SSBU_AOT_BY_GAME": ""}
+
+
+def display_ini(root, text, folder="config"):
+    d = os.path.join(root, folder) if folder else root
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "display.ini"), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+class RendererTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(os.environ, CLEAN)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(S, "LINUX", False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def check(self, text, want, folder="config"):
+        with tempfile.TemporaryDirectory() as d:
+            display_ini(d, text, folder)
+            self.assertIs(S.renderer_is_d3d11(d), want, text)
+
+    def test_direct3d11_names(self):
+        for name in ("direct3d11", "Direct3D11", "direct3d", "dx11"):
+            self.check("; comment\nrenderer = %s\n" % name, True)
+
+    def test_auto_vulkan_and_the_old_d3d11_spelling_may_draw_with_vulkan(self):
+        for name in ("auto", "vulkan", "d3d11", "", "nonsense"):
+            self.check("renderer = %s\n" % name, False)
+
+    def test_renderer_menu_stands_under_the_old_spelling(self):
+        self.check("renderer = d3d11\nrenderer_menu = direct3d11\n", True)
+        self.check("renderer = d3d11\nrenderer_menu = vulkan\n", False)
+        self.check("renderer = vulkan\nrenderer_menu = direct3d11\n", False)
+
+    def test_the_ports_own_display_ini_before_config(self):
+        self.check("renderer = direct3d11\n", True, folder="")
+
+    def test_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(S.renderer_is_d3d11(d))
+
+    def test_ssbu_renderer_wins(self):
+        with tempfile.TemporaryDirectory() as d:
+            display_ini(d, "renderer = vulkan\n")
+            with mock.patch.dict(os.environ, {"SSBU_RENDERER": "direct3d11"}):
+                self.assertTrue(S.renderer_is_d3d11(d))
+            display_ini(d, "renderer = direct3d11\n")
+            with mock.patch.dict(os.environ, {"SSBU_RENDERER": "auto"}):
+                self.assertFalse(S.renderer_is_d3d11(d))
+
+    def test_linux_never(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "LINUX", True):
+            display_ini(d, "renderer = direct3d11\n")
+            self.assertFalse(S.renderer_is_d3d11(d))
+
+
+class WarmTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(os.environ, CLEAN)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def warm(self, d3d11, env=None):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "LINUX", False), \
+                mock.patch.object(S, "renderer_is_d3d11", return_value=d3d11), mock.patch.object(S, "game_running", return_value=False), \
+                mock.patch.object(S.subprocess, "Popen", side_effect=OSError("not started in a test")) as popen, \
+                mock.patch("builtins.print"):
+            self.assertFalse(S.pipeline_warm(d, game=__file__, limit=1.0))
+            return popen
+
+    def test_a_game_set_to_direct3d11_never_starts_the_windowless_game(self):
+        self.warm(True).assert_not_called()
+
+    def test_a_game_that_may_draw_with_vulkan_starts_it(self):
+        self.warm(False).assert_called_once()
+
+    def test_switched_off_it_starts_as_before(self):
+        self.warm(True, {"SSBU_WARM_STRICT": "0"}).assert_called_once()
+
+
+class RuntimeSourceTests(unittest.TestCase):
+    """The runtime's side, read from its sources (the real build runs in CI)."""
+
+    def test_the_warm_only_start_ends_on_direct3d11(self):
+        src = (ROOT / "runtime" / "gpu_backend.c").read_text(encoding="utf-8")
+        i = src.index("getenv(\"SSBU_VK_WARM_ONLY\")")
+        self.assertIn("b == &D3D11", src[i - 600:i])
+        self.assertIn("SSBU_WARM_STRICT", src[i:i + 300])
+        self.assertIn("ExitProcess(0)", src[i:i + 600])
+        # (no "[vulkan] warm only:" line: shader_aot.py reads that one as a finished pass and writes its marker)
+        self.assertNotIn("[vulkan] warm only:", src)
+
+    def test_the_warm_only_start_opens_no_controller(self):
+        src = (ROOT / "runtime" / "hle_pad.c").read_text(encoding="utf-8")
+        start = src.index("static BOOL CALLBACK start_once")
+        body = src[start:src.index("\n}", start)]
+        self.assertLess(body.index("SSBU_VK_WARM_ONLY"), body.index("CreateThread(NULL, 0, input_thread"))
+        self.assertIn("SSBU_WARM_STRICT", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
