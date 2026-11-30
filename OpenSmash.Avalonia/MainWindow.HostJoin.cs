@@ -76,7 +76,7 @@ public sealed partial class MainWindow
         host.Click += (_, _) => window.Close(((bool, string)?)(true, code.Text ?? ""));
         void Join()
         {
-            string typed = (code.Text ?? "").Trim().ToUpperInvariant();
+            string typed = OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
             if (OpenSmash.Core.OnlineSettings.IsRoomCode(typed)) window.Close(((bool, string)?)(false, typed));
             else wrong.Text = UiLocale.Text("That is not a room code: it has 10 letters and digits, like XXXXX-XXXXX.");
         }
@@ -88,8 +88,15 @@ public sealed partial class MainWindow
         ToolTip.SetTip(paste, UiLocale.Text("Paste code"));
         paste.Click += async (_, _) =>
         {
-            string copied = (window.Clipboard == null ? "" : await window.Clipboard.TryGetTextAsync() ?? "").Trim().ToUpperInvariant();
-            if (copied != "") code.Text = copied.Length > code.MaxLength ? copied[..code.MaxLength] : copied;
+            string copied = "";
+            // (a clipboard that fails to answer must not end the launcher: this handler has no caller to catch it)
+            try { if (window.Clipboard != null) copied = OpenSmash.Core.PrivatePlay.CleanCode(await window.Clipboard.TryGetTextAsync()); }
+            catch (Exception) { }
+            if (copied != "")
+            {
+                code.Text = copied.Length > code.MaxLength ? copied[..code.MaxLength] : copied;
+                wrong.Text = "";
+            }
             code.Focus();
             code.CaretIndex = (code.Text ?? "").Length;
         };
