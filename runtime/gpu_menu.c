@@ -251,11 +251,11 @@ static char osk_title[160], osk_text[1024];
 static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK's, nobody waits for it) */
 
 static struct { int mode; char custom[128], code[40], name[40]; int direct, protocol, rollback; } net;
-enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_MODE_COUNT };
+enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
 /* (the first choice is the official lobby: relay only, one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
  * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c) */
 static const char *const NET_MODES[NET_MODE_COUNT] = {"official lobby (relay only, EU / NA East / SA)", "private lobby (a code)", "your own server", "offline",
-                                                      "this network (LAN)"};
+                                                      "this network (LAN)", "host a room (this PC)"};
 
 static void net_load(void)
 {
@@ -268,6 +268,8 @@ static void net_load(void)
         net.mode = NET_OFFLINE;
     else if (!_stricmp(host, "lan"))
         net.mode = NET_LAN; /* (net_relay.c's LAN discovery) */
+    else if (!_stricmp(host, "host"))
+        net.mode = NET_HOST;
     else if (net_means_official_lobby(host)) /* ("auto", the official lobby's name, an older public lobby's, "eos": net_relay.c) */
         net.mode = code[0] ? NET_PRIVATE : NET_PUBLIC; /* (the official lobby; which region's: net_region.c) */
     else
@@ -292,6 +294,8 @@ static void net_save_server(void)
         snprintf(line, sizeof line, "off");
     else if (net.mode == NET_LAN)
         snprintf(line, sizeof line, "lan");
+    else if (net.mode == NET_HOST)
+        snprintf(line, sizeof line, "host%s%s", net.code[0] ? " " : "", net.code);
     else if (net.mode == NET_PUBLIC)
         snprintf(line, sizeof line, "auto");
     else if (net.mode == NET_PRIVATE)
@@ -1336,7 +1340,7 @@ static void build(void)
                 "Private: only players with the same code. Your own server: host:port. "
                 "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
-        if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM)
+        if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM || net.mode == NET_HOST)
         {
             r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
             snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));

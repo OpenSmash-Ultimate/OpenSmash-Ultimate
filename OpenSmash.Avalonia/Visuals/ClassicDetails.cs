@@ -75,7 +75,7 @@ public sealed partial class ClassicSurface
         string lobby=GetSetting("lobby"),code=GetSetting("code").Replace(" ",""),host=GetSetting("server").Trim();
         string missing=OpenSmash.Core.OnlineSettings.Missing(lobby,code,host);   // (OpenSmash.Core.OnlineSettings: a code, a host:port)
         if(missing=="code"){Alert("TYPE A LOBBY CODE","Type a lobby code: a word your friends type too.");return false;}
-        if(missing=="server"){Alert("CHECK YOUR SERVER","Your own server is host:port, for example 192.168.1.20:39420.");return false;}
+        if(missing=="server"){Alert("CHECK YOUR SERVER","Type your friend's room code, or a server as host:port.");return false;}
         try{WriteSettingsFiles();return true;}catch(Exception error){Alert("COULD NOT SAVE",error.Message);return false;}
     }
     public void ChangeSetting(string key,string value)

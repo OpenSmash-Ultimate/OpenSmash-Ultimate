@@ -330,6 +330,7 @@ $serverWords = @(([string](Get-LineValue $serverFile)).Trim() -split '[ \t]+') +
 $lobbyHost = $serverWords[0]
 $lobbyCode = $serverWords[1]
 $netMode = if (-not $lobbyHost -or $lobbyHost -eq 'off') { 'offline' }
+           elseif ($lobbyHost -eq 'host') { 'host' }
            elseif ($lobbyHost -eq 'lan') { 'lan' }   # (the in-game menu's This network (LAN): runtime/gpu_menu.c net_load)
            elseif (@($ServerRegions | ForEach-Object { $_.Lobby }) -contains $lobbyHost -or $lobbyHost -like 'smash.recomps.wtf*' -or $lobbyHost -like 'opensmash-lobby.duckdns.org*' -or @('auto', 'na', 'eu') -contains $lobbyHost) { if ($lobbyCode) { 'private' } else { 'public' } }
            else { 'custom' }
@@ -470,14 +471,15 @@ $nameBox = New-TextBox ([string](Get-LineValue $nameFile)) 32 $RC 84 $RW `
 $modeBox = New-Choice @(
     @{ Value = 'public'; Text = 'Public lobby' },
     @{ Value = 'private'; Text = 'Private lobby (a code)' },
-    @{ Value = 'custom'; Text = 'Your own server' },
+    @{ Value = 'custom'; Text = 'Join a friend or your own server' },
+    @{ Value = 'host'; Text = 'Host a room (your PC)' },
     @{ Value = 'lan'; Text = 'This network (LAN)' },
     @{ Value = 'offline'; Text = 'Offline' }) $netMode $RC 118 $RW `
     "Public lobby: everyone's rooms in Local Wireless, and Online.`nPrivate lobby: only the players with the same code.`nYour own server: the host:port of a lobby you run (docs\MULTIPLAYER.md)."
 [void](New-Text 'Lobby code' $R 155 120)
 $codeBox = New-TextBox $lobbyCode 32 $RC 152 $RW 'A word your friends type too, without spaces. Capital letters count: Smash and smash are two lobbies.'
 [void](New-Text 'Server' $R 189 120)
-$serverBox = New-TextBox $(if ($netMode -eq 'custom') { $lobbyHost } else { '' }) 0 $RC 186 $RW 'host:port, e.g. 192.168.1.20:39420'
+$serverBox = New-TextBox $(if ($netMode -eq 'custom') { $lobbyHost } else { '' }) 0 $RC 186 $RW "A friend's room code, or host:port, e.g. 192.168.1.20:39420"
 $directBox = New-Check 'Direct connections' (-not ((Get-LineValue $directFile) -match '^(?i)off')) $R 222 344 `
     "Private rooms and This network (LAN) only: the players connect to each other directly, which is faster, and a room on this network is announced.`nThe official lobbies never connect players directly, whatever this says."
 $netNote = New-Text '' $R 250 344 34 -Dim
@@ -486,14 +488,15 @@ $regionWord = ([string](Get-LineValue (Join-Path (Join-Path $Root 'config') 'ser
 $regionNow = @($ServerRegions | Where-Object { $_.Id -eq $regionWord } | ForEach-Object { $_.Label }) + @('Auto: the closest') | Select-Object -First 1
 $updateNet = {
     $m = $modeBox.SelectedItem.Value
-    $codeBox.Enabled = $m -eq 'private' -or $m -eq 'custom'
+    $codeBox.Enabled = $m -eq 'private' -or $m -eq 'custom' -or $m -eq 'host'
     $serverBox.Enabled = $m -eq 'custom'
     $nameBox.Enabled = $m -ne 'offline'
     $directBox.Enabled = $m -ne 'offline'
     $netNote.Text = switch ($m) {
         'public' { "The game joins the official lobby of your server region ($regionNow)." }
         'private' { 'Only the players with the same code (same capitals too) see your rooms.' }
-        'custom' { 'Your own lobby server; the code is optional.' }
+        'custom' { "A friend's room code, or a lobby server; the code is optional." }
+        'host' { 'Your PC is the server; the room code to give friends is shown in the game (F2).' }
         'offline' { 'The game does not go online.' }
     }
 }
@@ -547,6 +550,7 @@ function Get-WindowValues {
     $server = switch ($modeBox.SelectedItem.Value) {
         'offline' { 'off' }
         'lan' { 'lan' }
+        'host' { if ($code) { "host $code" } else { 'host' } }
         'public' { 'auto' }
         'private' { "$PublicLobby $code" }
         'custom' { $s = $serverBox.Text.Trim(); if (-not $s) { $s = '127.0.0.1:39420' }; if ($code) { "$s $code" } else { $s } }
@@ -603,8 +607,8 @@ $play.Add_Click({
         [void]$codeBox.Focus()
         return
     }
-    if ($modeBox.SelectedItem.Value -eq 'custom' -and $serverBox.Text.Trim() -and $serverBox.Text.Trim() -notmatch '^\S+:\d+$') {
-        [void][Windows.Forms.MessageBox]::Show($form, 'Your own server is host:port, e.g. 192.168.1.20:39420.', 'OpenSmash', 'OK', 'Warning')
+    if ($modeBox.SelectedItem.Value -eq 'custom' -and $serverBox.Text.Trim() -and $serverBox.Text.Trim() -notmatch '^(\S+:\d+|[0-7OILoil][0-9A-TV-Za-tv-z]{4}-?[0-9A-TV-Za-tv-z]{5})$') {
+        [void][Windows.Forms.MessageBox]::Show($form, 'Type your friend''s room code, or a server as host:port.', 'OpenSmash', 'OK', 'Warning')
         return
     }
     try { Save-WindowValues $before (Get-WindowValues) } catch {

@@ -318,7 +318,7 @@ def lobbies(server_line="", root=None):
     out = server_region.official_lobbies(root)   # (the one played on first, then the other regions')
     words = (server_line or "").split()
     host = words[0] if words else ""
-    if host and host.lower() not in ("off", "lan") and not means_official(host, root):
+    if host and host.lower() not in ("off", "lan", "host") and not re.fullmatch(r"[0-7OILoil][0-9A-TV-Za-tv-z]{4}-?[0-9A-TV-Za-tv-z]{5}", host) and not means_official(host, root):
         if ":" not in host:
             host += ":39420"
         if host.lower() not in (x.lower() for x in out):

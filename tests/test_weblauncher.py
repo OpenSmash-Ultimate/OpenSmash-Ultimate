@@ -166,6 +166,10 @@ class Settings(unittest.TestCase):
         self.assertEqual((launcher.ini_value(ini, "opensmash", "code"), launcher.ini_value(ini, "opensmash", "server")), ("", ""))
         s = launcher.write_settings(self.root, {"lobby": "lan"})
         self.assertEqual((launcher.first_line(server), launcher.first_line(direct)), ("lan", "on"))
+        s = launcher.write_settings(self.root, {"lobby": "host"})
+        self.assertEqual((launcher.first_line(server), launcher.first_line(direct)), ("host", "on"))
+        s = launcher.write_settings(self.root, {"lobby": "custom", "server": "5ZQ9P-RK1Y8"})
+        self.assertEqual(launcher.first_line(server), "5ZQ9P-RK1Y8")
         s = launcher.write_settings(self.root, {"lobby": "private", "code": "fr1"})
         self.assertEqual((launcher.first_line(server), s["server"], launcher.first_line(direct)), (launcher.PUBLIC_LOBBY + " fr1", "", "off"))
         os.remove(server)
@@ -207,6 +211,7 @@ class Settings(unittest.TestCase):
         pub = launcher.PUBLIC_LOBBY
         for line, lobby, back in (("", "public", "auto"), ("off", "offline", "off"), ("auto", "public", "auto"),
                                   ("na", "public", "auto"), ("eos", "public", "auto"), ("lan", "lan", "lan"), (pub, "public", "auto"),
+                                  ("host", "host", "host"), ("5ZQ9P-RK1Y8", "custom", "5ZQ9P-RK1Y8"), ("host ourroom", "host", "host ourroom"),
                                   (pub + " friends", "private", pub + " friends"), ("auto abc", "private", pub + " abc"),
                                   ("10.0.0.2:39420 abc", "custom", "10.0.0.2:39420 abc")):
             with open(os.path.join(self.root, "online_server.txt"), "w") as f:
