@@ -360,7 +360,7 @@ namespace OpenSmash.Launcher
                 new Setting { Key = "volume", Label = "Volume", Slider = true },
                 new Setting { Key = "name", Label = "Your name", Text = true },
                 // (the official lobby is relay only, one server a region)
-                new Setting { Key = "lobby", Label = "Lobby", Values = SettingDefaults.Choices["lobby"], Labels = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Your own server", "This network (LAN)", "Offline" } },
+                new Setting { Key = "lobby", Label = "Lobby", Values = SettingDefaults.Choices["lobby"], Labels = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Join a friend or your own server", "Host a room (your PC)", "This network (LAN)", "Offline" } },
                 // (the official lobbies, one a region: OpenSmash.Core.ServerRegion; config\server_region.txt, the game's menu writes it too)
                 new Setting { Key = "region", Label = "Server region", Values = SettingDefaults.Choices["region"], Labels = SettingDefaults.RegionLabels },
                 new Setting { Key = "code", Label = "Lobby code", Text = true },
@@ -1878,7 +1878,7 @@ namespace OpenSmash.Launcher
             var (lobby, code, server) = SettingDefaults.LobbyFromLine(line);
             string launcherIni = GameFolder.ConfigFile(_repo, "launcher.ini");
             _iniValues["lobby"] = lobby;
-            _iniValues["code"] = code != "" ? code : IniValue(launcherIni, "opensmash", "code") ?? "";
+            _iniValues["code"] = code != "" || lobby == "host" ? code : IniValue(launcherIni, "opensmash", "code") ?? "";
             string savedServer = IniValue(launcherIni, "opensmash", "server") ?? "";
             if (SettingDefaults.MeansPublicLobby(savedServer)) savedServer = "";   // (issue #389: an old public lobby, not "your own server")
             _iniValues["server"] = server != "" ? server : savedServer;
@@ -2151,7 +2151,7 @@ namespace OpenSmash.Launcher
             }
             if (missing == "server")
             {
-                UiLocale.Message("Your own server is host:port, for example 192.168.1.20:39420.", "OpenSmash");
+                UiLocale.Message("Type your friend's room code, or a server as host:port.", "OpenSmash");
                 return false;
             }
             WriteSettingsFiles();

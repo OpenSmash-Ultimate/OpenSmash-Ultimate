@@ -75,6 +75,10 @@ static const Case CASES[] = {
     {"a server of the player's own, Direct connections on in the file: not asked for by the file", "smash.example:39421 friends\n", NULL, "--online", "smash.example:39421", "friends", .direct = 0, .direct_file = "on\n"},
     {"lan and a room code in the file", "lan ourroom\n", NULL, "--online", NULL, "ourroom", .direct = 1},
     {"SSBU_NET_RELAY=lan", "auto\n", "SSBU_NET_RELAY=lan", "--online", NULL, "smash", .direct = 1},
+    {"host in the file: a private room hosted by this game, no lobby", "host\n", NULL, "--online", NULL, "smash", .direct = 1},
+    {"host and a room name in the file", "host ourroom\n", NULL, "--online", NULL, "ourroom", .direct = 1},
+    {"host, Direct connections off", "host\n", NULL, "--online", NULL, "smash", .direct = 0, .direct_file = "off\n"},
+    {"SSBU_NET_RELAY=host (the macOS / Linux launchers)", "host\n", "SSBU_NET_RELAY=host", "--online", NULL, "smash", .direct = 1},
     /* ---- the server region */
     {"Auto: North America answers sooner", "auto\n", NULL, "--online", NA_LOBBY, "smash", "eu=90,na-east=20", NULL, NULL, "na-east"},
     {"Auto: only North America answers", "auto\n", NULL, "--online", NA_LOBBY, "smash", "eu=-1,na-east=140", NULL, NULL, "na-east"},

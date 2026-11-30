@@ -113,7 +113,7 @@ async function refresh() {
     : "Set the game up first.") : state.game_running ? "The game is running." : `Ready (${state.program}).`;
   const s = state.settings;
   const where = s.region_shown || ({ eu: "Europe", "na-east": "North America East", sa: "South America" })[s.region] || "";
-  const lobby = { public: "the official lobby" + (where ? ` (${where})` : ""), private: `a private lobby (code ${s.code})`, custom: `your own server, ${s.server || "127.0.0.1:39420"}`, lan: "the players on this network (LAN)", offline: "offline" }[s.lobby];
+  const lobby = { public: "the official lobby" + (where ? ` (${where})` : ""), private: `a private lobby (code ${s.code})`, custom: `your own server, ${s.server || "127.0.0.1:39420"}`, lan: "the players on this network (LAN)", host: "the room this PC hosts (its room code is in the game, F2)", offline: "offline" }[s.lobby];
   $("#play-online").textContent = s.lobby === "offline" ? "Offline: Play doesn't go online." :
     `Play joins ${lobby}${s.name ? ", as " + s.name : ""}. Local Wireless lists everyone's rooms.`;
   // (v0.5.0: the official lobbies need a signed-in launcher's lobby ticket; this page cannot sign in)
@@ -306,13 +306,13 @@ const OFFICIAL_SERVERS = ["public", "private"];
 let shownLobby = null;
 function lobbyFields() {
   const f = $("#settings").elements, lobby = f.lobby.value;
-  $(".lobby-code").hidden = !(lobby === "private" || lobby === "custom");
+  $(".lobby-code").hidden = !(lobby === "private" || lobby === "custom" || lobby === "host");
   $(".lobby-server").hidden = lobby !== "custom";
   $(".lobby-region").hidden = !OFFICIAL_SERVERS.includes(lobby) || !!(state && state.settings.region_shown);   // (an override: no regions)
-  $(".lobby-direct").hidden = !(lobby === "custom" || lobby === "lan");
+  $(".lobby-direct").hidden = !["custom", "lan", "host"].includes(lobby);
   if (lobby === "public") f.code.value = "";
   if (OFFICIAL_SERVERS.includes(lobby)) { f.server.value = ""; f.direct.value = "off"; }
-  else if (shownLobby && OFFICIAL_SERVERS.includes(shownLobby) && (lobby === "custom" || lobby === "lan")) f.direct.value = "on";
+  else if (shownLobby && OFFICIAL_SERVERS.includes(shownLobby) && ["custom", "lan", "host"].includes(lobby)) f.direct.value = "on";
   shownLobby = lobby;
 }
 $("#settings").elements.lobby.addEventListener("change", lobbyFields);
