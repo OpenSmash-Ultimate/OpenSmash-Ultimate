@@ -1347,7 +1347,7 @@ static void build(void)
         if (net.mode == NET_HOST)
             r->help = ui_text("Host a room: this PC runs the room while the game is open, and friends can see your IP address. Once the game "
                               "runs as host, netplay_address.txt says what to give friends. The room code also shows at the top (Now) "
-                              "if the router lets friends in (UPnP or NAT-PMP).");
+                              "when an outside address for friends is found.");
         if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM || net.mode == NET_HOST)
         {
             if (net.mode == NET_HOST)
