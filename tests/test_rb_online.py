@@ -119,6 +119,34 @@ class OnlineMatch(unittest.TestCase):
         self.assertEqual(core.count('rb_keep_dump("a desync");'), 2, 'a desync')
         self.assertNotIn('click Collect logs', core, 'no such button in this port')
 
+    def test_left_report_waits_for_the_box(self):
+        # (a LEFT at a normal end - the other game's fight over a few frames first - writes no report; once this
+        # fight goes on past their end the report comes with the box. SSBU_RB_LEFT_REPORT_NOW=1: at once, as 0.5.4)
+        core = src('hle_rb_core.c')
+        self.assertIn('else net_gone_mark(l.player, l.frame, NET_LEFT_WHY);', core)
+        self.assertIn('if (why == NET_LEFT_WHY && !now_dump) { net_gone_dump_late[p] = 1; return; }', core)
+        self.assertRegex(core, r'net_gone_shown\[p\] = 1;\s+if \(net_gone_dump_late\[p\]\) \{')
+        self.assertIn('memset(net_gone_dump_late, 0, sizeof net_gone_dump_late);', core)
+        self.assertIn('getenv("SSBU_RB_LEFT_REPORT_NOW")', core)
+
+    def test_over_asked_after_the_other_games_end(self):
+        # (the step moved to state 5/6 by the other game's end while rollback still plays here: left out to this
+        # fight's end, then "over" asked as at state 4 - not the game's own "cut short, code 1". SSBU_RB_OVER_LATE=0)
+        step = src('hle_online_delay.c')
+        self.assertEqual(step.count('getenv("SSBU_RB_OVER_LATE")'), 2)
+        self.assertIn('(st == 5 || st == 6) && !asked && !late_moved', step)
+        self.assertIn('(ld8(self + 0x62) == 4 || (late_moved && self == late_self && late_held++ < LATE_HOLD))', step)
+        self.assertRegex(step, r'\(st_now == 5 \|\| st_now == 6\) && late_moved && asked != 1\) \{[^}]*st8\(self \+ 0x63, 1\);'
+                               r'\s+asked = 1;\s+penalty_settle\(c\);')
+        self.assertIn('played = 0; late_moved = 0;', step)
+
+    def test_time_out_end(self):
+        # (a time-out said "time", not "left" with nobody named - a report the lobby refused. SSBU_MASTERY_TIME_END=0)
+        core = src('hle_rb_core.c')
+        self.assertIn('getenv("SSBU_MASTERY_TIME_END")', core)
+        self.assertIn('u32 slack = MS.limit / 16 > 600 ? MS.limit / 16 : 600;', core)
+        self.assertIn('if (lf + slack >= MS.limit && (MS.stock_start == 0 || (read && alive >= 2))) timeout = 1;', core)
+
     def test_net_sim_on_the_relay_link(self):
         relay = src('hle_rb_relay.c')
         self.assertIn('getenv("SSBU_NET_SIM")', relay)
