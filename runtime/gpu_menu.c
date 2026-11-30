@@ -1344,10 +1344,23 @@ static void build(void)
                 "Private: only players with the same code. Your own server: host:port. "
                 "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
+        if (net.mode == NET_HOST)
+            r->help = ui_text("Host a room: this PC runs the room while the game is open. Friends join with the room code shown at "
+                              "the top (Now) once the game runs as host. They can see your IP address. The router must let them in "
+                              "(UPnP, a forwarded port or a VPN).");
         if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM || net.mode == NET_HOST)
         {
-            r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
-            snprintf(r->value, sizeof r->value, "%s", net.mode == NET_HOST ? (net.host_room[0] ? net.host_room : "(none)") : net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+            if (net.mode == NET_HOST)
+            {
+                r = add(R_NET_CODE, K_TEXT, W_RESTART, "Room name", "Your room's name (letters and digits, no spaces). Friends who join with the room "
+                        "code must set the same name as their lobby code, unless it is smash.");
+                snprintf(r->value, sizeof r->value, "%s", net.host_room[0] ? net.host_room : "smash");
+            }
+            else
+            {
+                r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
+                snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+            }
         }
         if (net.mode == NET_CUSTOM)
         {
@@ -3469,7 +3482,7 @@ void menu_draw(float w, float h)
         float bw = 900 * s, bh = 600 * s, bx = (w - bw) / 2, by = (h - bh) / 2, cs = 56 * s;
         modal_box(w, h, bx, by, bw, bh, s);
         ovl_text(bx + 36 * s, by + 28 * s, 30 * s, GREY, editing == R_OSK ? osk_title : ui_text(editing == R_NET_NAME ? "Your name"
-                                                                                    : editing == R_NET_CODE   ? "Lobby code"
+                                                                                    : editing == R_NET_CODE   ? (net.mode == NET_HOST ? "Room name" : "Lobby code")
                                                                                                               : "Server (host:port)"));
         char t[80];
         snprintf(t, sizeof t, "%s_", edit_buf);
