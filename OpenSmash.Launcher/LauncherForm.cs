@@ -3790,6 +3790,7 @@ namespace OpenSmash.Launcher
 
         void RunModEnable(string[] args, bool turningOff)
         {
+            ShowSwitchNow(args);
             _modsBusy = true;
             _ = Task.Run(() =>
             {
@@ -3805,6 +3806,28 @@ namespace OpenSmash.Launcher
                     if (why.Length > 0) UiLocale.Message(why, "OpenSmash");
                 });
             });
+        }
+
+        // The switch drawn as it was asked at once: the full status that follows (every mod walked, its thumbnail,
+        // updates, plugins - some 20 s) only confirms it. A switch is ARCropolis' preset, written in a moment
+        // (tools/os_mods.py quick_switch), so the row no longer waits for the walk; a status already on its way is
+        // older than the click and is dropped (_modsGen), and the one after the switch puts right anything else.
+        void ShowSwitchNow(string[] args)
+        {
+            if (args.Length < 2 || (args[0] != "enable" && args[0] != "disable")) return;
+            bool on = args[0] == "enable";
+            System.Threading.Interlocked.Increment(ref _modsGen);
+            foreach (string name in args.Skip(1))
+            {
+                var m = _mods.FirstOrDefault(x => x.Name == name);
+                if (m == null) continue;
+                m.Enabled = on;
+                if (on && m.Pick && !string.IsNullOrEmpty(m.Group))   // (a color pack: one variant on at a time)
+                    foreach (var other in _mods)
+                        if (other != m && other.Pick && other.Group == m.Group) other.Enabled = false;
+            }
+            BuildModLines();
+            Invalidate();
         }
 
         async Task RefreshPlugins()
