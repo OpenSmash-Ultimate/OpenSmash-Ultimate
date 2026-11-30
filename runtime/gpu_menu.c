@@ -1345,9 +1345,9 @@ static void build(void)
                 "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
         if (net.mode == NET_HOST)
-            r->help = ui_text("Host a room: this PC runs the room while the game is open. Friends join with the room code shown at "
-                              "the top (Now) once the game runs as host. They can see your IP address. The router must let them in "
-                              "(UPnP, a forwarded port or a VPN).");
+            r->help = ui_text("Host a room: this PC runs the room while the game is open, and friends can see your IP address. Once the game "
+                              "runs as host, netplay_address.txt says what to give friends. The room code also shows at the top (Now) "
+                              "if the router lets friends in (UPnP or NAT-PMP).");
         if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM || net.mode == NET_HOST)
         {
             if (net.mode == NET_HOST)
