@@ -8,7 +8,7 @@ namespace OpenSmash.Launcher;
 internal sealed class HostJoinForm : Form
 {
     public bool Host { get; private set; }
-    public string Code => code.Text.Trim();
+    public string Code => OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
     readonly TextBox code = new() { Name = "room-code", MaxLength = 16, CharacterCasing = CharacterCasing.Upper, PlaceholderText = "XXXXX-XXXXX" };
 
     public HostJoinForm(string lastCode, float scale)
@@ -66,11 +66,14 @@ internal sealed class HostJoinForm : Form
             ForeColor = Theme.Text, Font = new Font("Segoe MDL2 Assets", 17 * scale, GraphicsUnit.Pixel), Margin = new Padding(gap, 0, 0, 0), UseVisualStyleBackColor = false
         };
         paste.FlatAppearance.BorderSize = 0;
-        new ToolTip().SetToolTip(paste, UiLocale.Text("Paste code"));
+        var tip = new ToolTip();
+        tip.SetToolTip(paste, UiLocale.Text("Paste code"));
+        var glyphs = paste.Font;
+        Disposed += (_, _) => { tip.Dispose(); glyphs.Dispose(); };
         paste.Click += (_, _) =>
         {
             string copied = "";
-            try { copied = Clipboard.GetText().Trim().ToUpperInvariant(); } catch (System.Runtime.InteropServices.ExternalException) { }
+            try { copied = OpenSmash.Core.PrivatePlay.CleanCode(Clipboard.GetText()); } catch (System.Runtime.InteropServices.ExternalException) { }
             if (copied != "") code.Text = copied.Length > code.MaxLength ? copied[..code.MaxLength] : copied;
             code.Focus();
             code.SelectionStart = code.TextLength;

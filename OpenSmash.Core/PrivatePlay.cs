@@ -3,6 +3,8 @@
 // the host whether it answers, and the router is asked whether it opens ports (UPnP) before hosting.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -25,6 +27,10 @@ namespace OpenSmash.Core
         };
 
         public const string Variable = "SSBU_PRIVATE_PLAY";
+
+        /// <summary>a typed or pasted code without the spaces, line breaks and invisible characters a chat can add</summary>
+        public static string CleanCode(string text) => string.Concat((text ?? "")
+            .Where(c => !char.IsWhiteSpace(c) && char.GetUnicodeCategory(c) != UnicodeCategory.Format)).ToUpperInvariant();
 
         /// <summary>runtime/room_code.h's room_code_read</summary>
         public static bool ReadRoomCode(string text, out IPAddress address, out int port)
