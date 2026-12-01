@@ -41,9 +41,18 @@ public static class PluginImport
             if (!explicitPick && Standard.Contains(name) && File.Exists(dest))
             { skipped.Add(name + " (already installed)"); return; }
             string tmp = dest + ".tmp";
-            using (var o = File.Create(tmp)) data.CopyTo(o);
-            File.Move(tmp, dest, true);
-            added.Add(name);
+            try
+            {
+                using (var o = File.Create(tmp)) data.CopyTo(o);
+                File.Move(tmp, dest, true);
+                added.Add(name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                try { File.Delete(tmp); } catch (Exception) { }
+                seen.Remove(name);
+                errors.Add(name + ": " + ex.Message);
+            }
         }
 
         foreach (string src in sources)
@@ -52,10 +61,14 @@ public static class PluginImport
             {
                 if (Directory.Exists(src))
                 {
+                    string pluginsFull = Path.GetFullPath(pluginsDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                     foreach (string f in Directory.EnumerateFiles(src, "*.nro", SearchOption.AllDirectories))
                     {
+                        // A folder that contains the plugins folder: its plugins are already installed.
+                        if (Path.GetFullPath(f).StartsWith(pluginsFull, StringComparison.OrdinalIgnoreCase)) continue;
                         long len = new FileInfo(f).Length;
-                        if (len > MaxNroBytes || (total += len) > MaxTotalBytes) { errors.Add(Path.GetFileName(f) + " is too large"); continue; }
+                        if (len > MaxNroBytes || total + len > MaxTotalBytes) { errors.Add(Path.GetFileName(f) + " is too large"); continue; }
+                        total += len;
                         using var s = File.OpenRead(f);
                         Put(Path.GetFileName(f), s, false);
                     }
@@ -70,7 +83,8 @@ public static class PluginImport
                         // archive cannot write outside the plugins folder.
                         if (e.Name.Length == 0 || !e.Name.EndsWith(".nro", StringComparison.OrdinalIgnoreCase)) continue;
                         found++;
-                        if (e.Length > MaxNroBytes || (total += e.Length) > MaxTotalBytes) { errors.Add(e.Name + " is too large"); continue; }
+                        if (e.Length > MaxNroBytes || total + e.Length > MaxTotalBytes) { errors.Add(e.Name + " is too large"); continue; }
+                        total += e.Length;
                         using var s = e.Open();
                         Put(e.Name, s, false);
                     }
@@ -97,9 +111,9 @@ public static class PluginImport
     public static string Summary(Result r)
     {
         var parts = new List<string>();
-        if (r.Added.Count > 0) parts.Add("Added " + string.Join(", ", r.Added));
-        if (r.Skipped.Count > 0) parts.Add("Skipped " + string.Join(", ", r.Skipped));
-        if (r.Errors.Count > 0) parts.Add("Problems: " + string.Join("; ", r.Errors));
-        return parts.Count == 0 ? "Nothing to add." : string.Join(". ", parts) + ".";
+        if (r.Added.Count > 0) parts.Add("Added " + string.Join(", ", r.Added) + ".");
+        if (r.Skipped.Count > 0) parts.Add("Skipped " + string.Join(", ", r.Skipped) + ".");
+        if (r.Errors.Count > 0) parts.Add("Problems: " + string.Join("; ", r.Errors) + ".");
+        return parts.Count == 0 ? "Nothing to add." : string.Join("\n", parts);
     }
 }
