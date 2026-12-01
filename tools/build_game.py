@@ -1403,6 +1403,8 @@ def program_holders_plan(processes, unattended, env=os.environ):
 def free_program(path, shown_name, wait=10.0, recheck=2.0):
     """The game's program at path is to be built over and cannot be written (in_use): what holds it is ended, waited
     for or named (program_holders_plan). Raises Failed when it stays held."""
+    if LINUX or MACOS:   # (in_use there is the running program's own ETXTBSY: the game runs, as before)
+        raise Failed(f"The game is running from {shown_name}: close it, then run this again.")
     processes = windows_game_processes(path)
     plan = program_holders_plan(processes, NO_INPUT)
     if plan == "end":   # (looked at once more a moment later: ended only if still windowless then)

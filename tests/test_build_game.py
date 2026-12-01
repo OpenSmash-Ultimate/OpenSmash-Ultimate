@@ -839,8 +839,8 @@ class ProgramHoldersTests(unittest.TestCase):
     def test_young_or_other_session_is_kept(self):
         if os.name != 'nt':
             self.skipTest('Windows')
-        # (this Python started seconds ago: kept with the default age; with min_age 0 it is still listed)
-        me = dict(BUILD['windows_game_processes'](sys.executable))
+        # (this Python: younger than a very long min_age, so kept; with min_age 0 it is listed, kept only for a window)
+        me = dict(BUILD['windows_game_processes'](sys.executable, min_age=10 ** 9))
         self.assertTrue(me[os.getpid()])
         self.assertIn(os.getpid(), dict(BUILD['windows_game_processes'](sys.executable, min_age=0)))
 
@@ -853,7 +853,7 @@ class ProgramHoldersTests(unittest.TestCase):
     def test_free_program_names_the_process(self):
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free')['free_program'].__globals__
         ended = []
-        ns.update(windows_game_processes=lambda path: [(4242, True)], in_use=lambda path: True, NO_INPUT=True,
+        ns.update(windows_game_processes=lambda path: [(4242, True)], in_use=lambda path: True, LINUX=False, MACOS=False, NO_INPUT=True,
                   end_process=lambda pid, path: ended.append(pid), log=lambda msg='': None)
         with self.assertRaises(ns['Failed']) as e:
             ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
@@ -870,7 +870,7 @@ class ProgramHoldersTests(unittest.TestCase):
         # (no --no-input: a terminal, or any other caller without one - never ended, only named)
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free2')['free_program'].__globals__
         ended = []
-        ns.update(windows_game_processes=lambda path: [(4244, False)], in_use=lambda path: True, NO_INPUT=False,
+        ns.update(windows_game_processes=lambda path: [(4244, False)], in_use=lambda path: True, LINUX=False, MACOS=False, NO_INPUT=False,
                   can_ask=lambda: False, end_process=lambda pid, path: ended.append(pid), log=lambda msg='': None)
         with self.assertRaises(ns['Failed']):
             ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
@@ -879,7 +879,7 @@ class ProgramHoldersTests(unittest.TestCase):
     def test_window_seen_at_the_second_look_is_kept(self):
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free3')['free_program'].__globals__
         ended, looks = [], iter([[(4245, False)], [(4245, True)]])
-        ns.update(windows_game_processes=lambda path: next(looks), in_use=lambda path: True, NO_INPUT=True,
+        ns.update(windows_game_processes=lambda path: next(looks), in_use=lambda path: True, LINUX=False, MACOS=False, NO_INPUT=True,
                   end_process=lambda pid, path: ended.append(pid), log=lambda msg='': None)
         with self.assertRaises(ns['Failed']):
             ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
