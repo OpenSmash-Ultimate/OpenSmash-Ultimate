@@ -88,7 +88,7 @@ public sealed partial class ClassicSurface
                 _ => ("FRIENDS", "HOST / JOIN", "A private room by code, without mods."),
             };
             bool live = id == "play:arena" ? ArenaSupported : !Busy;
-            bool selected = i == _sel && !_hover.StartsWith("play:");
+            bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
             PaintCard(g, live ? id : "", x + (i % 2) * (cw + gap), y + 16 * s + (i / 2) * (ch + gap), cw, ch, i, selected,
                 badge, id == "play:mods" ? ArtworkTheme.Accent : Color.Empty, ArtworkTheme.Text, title, desc);
         }
