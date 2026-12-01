@@ -322,6 +322,10 @@ static void crash_blame(void **frames, int n, int from_pc) {
         const char *d = rt_describe(guest, name, sizeof name), *plus = strchr(d, '+');
         if (plus && plugin_module(d, (size_t)(plus - d))) {
             out(" - %s plugin %.*s (%s)", i == 0 && from_pc ? "in" : "in code called from", (int)(plus - d), d, d);
+            {   /* (hle_skyline.c, SSBU_PLUGIN_VERSION_WARN: one of its function hooks was at a 13.0.4 address) */
+                int skyline_plugin_built_for_1304(const char *name, size_t n);
+                if (skyline_plugin_built_for_1304(d, (size_t)(plus - d))) out(", built for game 13.0.4");
+            }
             return;
         }
         seen++;

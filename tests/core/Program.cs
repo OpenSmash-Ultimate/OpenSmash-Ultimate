@@ -758,6 +758,11 @@ static class Program
             h = CrashBlame.HintFor(broot, std);
             Check(h.Mod == null && h.Text != null && !h.Text.Contains("turn that mod off"), "crash blame: a standard plugin - no mod to turn off");
             Check(CrashBlame.HintFor(broot, none) == (null, null), "crash blame: nothing named, nothing said");
+            string old1304 = own.Replace("(made_up_moveset+0x12e04)", "(made_up_moveset+0x12e04), built for game 13.0.4");
+            Check(CrashBlame.Plugin(old1304) is { Module: "made_up_moveset", Own: true } && CrashBlame.OldGame(old1304) && !CrashBlame.OldGame(own), "crash blame: a plugin built for 13.0.4 (SSBU_PLUGIN_VERSION_WARN)");
+            h = CrashBlame.HintFor(broot, old1304);
+            Check(h.Mod == "Made-up Moveset (1.0)" && h.Text.Contains("made for game version 13.0.4"), "crash blame: the suggestion says the plugin's game version: " + h.Text);
+            Check(!CrashBlame.HintFor(broot, own).Text.Contains("13.0.4"), "crash blame: no version said when the line has none");
             Check(CrashBlame.HintOn(null) && CrashBlame.HintOn("1") && !CrashBlame.HintOn("0") && !CrashBlame.HintOn("Off"), "crash blame: OPENSMASH_CRASH_MOD_HINT");
             Directory.CreateDirectory(Path.Combine(broot, "reports"));
             File.WriteAllText(Path.Combine(broot, "reports", "crash_20990101_000000.txt"), own);

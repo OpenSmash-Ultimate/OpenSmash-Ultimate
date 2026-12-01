@@ -100,6 +100,31 @@ u64 rt_moved_in_13_0_5(u64 at) {
     return at;
 }
 
+/* ---- (0.5.5) plugins built for game 13.0.4: said, and named so in crash reports (plugin_version.h) ---- */
+#include "crash_blame.h"
+#include "plugin_version.h"
+static PluginVersions plugin_versions;
+static SRWLOCK plugin_versions_lock = SRWLOCK_INIT;
+static int plugin_version_warn(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_PLUGIN_VERSION_WARN"); on = !(e && *e == '0'); }
+    return on;
+}
+/* The plugin module guest address `at` is in: its name in buf, its length returned (0: not a plugin's). */
+static size_t plugin_of(u64 at, char *buf, size_t size) {
+    const char *d = rt_describe(at, buf, size), *plus = strchr(d, '+');
+    if (!plus || d != buf || !plugin_module(d, (size_t)(plus - d))) return 0;
+    return (size_t)(plus - d);
+}
+/* (host.c crash_blame) 1: plugin `name` (n characters) had a function hook at a 13.0.4 address */
+int skyline_plugin_built_for_1304(const char *name, size_t n) {
+    if (!plugin_version_warn()) return 0;
+    AcquireSRWLockShared(&plugin_versions_lock);
+    int old = pv_old(&plugin_versions, name, n);
+    ReleaseSRWLockShared(&plugin_versions_lock);
+    return old;
+}
+
 /* A64HookFunction(symbol, replace, result): calls to `symbol` go to `replace`; *result reaches
  * the function as it was. */
 HLE(A64HookFunction) {
@@ -108,6 +133,18 @@ HLE(A64HookFunction) {
     note_hook_target(target);
     u64 original = rt_hook_function(target, replace);
     if (target != asked) LOG("A64HookFunction at %s: a 13.0.4 address, moved", rt_describe(asked, m, sizeof m));
+    if (target != asked && plugin_version_warn()) {   /* (plugin_version.h: the plugin of the replacement, else the one calling) */
+        char who[96];
+        size_t n = plugin_of(replace, who, sizeof who);
+        if (!n) n = plugin_of(c->x[30], who, sizeof who);
+        AcquireSRWLockExclusive(&plugin_versions_lock);
+        int first = n && pv_moved(&plugin_versions, who, n);
+        ReleaseSRWLockExclusive(&plugin_versions_lock);
+        if (first)
+            LOG("plugin %.*s is built for game 13.0.4: its function hooks are moved for 13.0.5, but not its inline hooks nor "
+                "the game addresses its own code uses - crashes with it are likely; a 13.0.5 build of it avoids them "
+                "(SSBU_PLUGIN_VERSION_WARN=0: not said)", (int)n, who);
+    }
     LOG("A64HookFunction %s -> %s%s", rt_describe(target, a, sizeof a), rt_describe(replace, b, sizeof b),
         original ? "" : ": NOT a function entry, left alone");
     if (result) *P(u64, result) = original ? original : target;
