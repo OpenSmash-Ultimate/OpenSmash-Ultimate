@@ -136,8 +136,19 @@ class OnlineMatch(unittest.TestCase):
         self.assertEqual(step.count('getenv("SSBU_RB_OVER_LATE")'), 2)
         self.assertIn('(st == 5 || st == 6) && !asked && !late_moved', step)
         self.assertIn('(ld8(self + 0x62) == 4 || (late_moved && self == late_self && late_held++ < LATE_HOLD))', step)
-        self.assertRegex(step, r'\(st_now == 5 \|\| st_now == 6\) && late_moved && asked != 1\) \{[^}]*st8\(self \+ 0x63, 1\);'
-                               r'\s+asked = 1;\s+penalty_settle\(c\);')
+        self.assertRegex(step, r'\(st_now == 5 \|\| st_now == 6\) && \(\(late_moved && asked != 1\) \|\| moved_at_end\)\) \{[^}]*'
+                               r'st8\(self \+ 0x63, 1\);\s+asked = 1;\s+penalty_settle\(c\);')
+
+    def test_over_asked_when_moved_just_after_the_fight(self):
+        # (the other game's end moved the step to 5/6 after this fight was over but before the step's next call: no end
+        # asked, never seen moved during the fight - the same "over" and penalty_settle, under SSBU_RB_OVER_LATE)
+        step = src('hle_online_delay.c')
+        self.assertIn('int moved_at_end = !late_moved && asked == 0;', step)
+        a = step.index('int moved_at_end')
+        branch = step[step.rindex('} else if (played && rb_online_match_now() <= 0) {', 0, a):step.index('played = 0; late_moved = 0;', a)]
+        self.assertIn('late_on && self == played_self', branch)
+        self.assertIn('penalty_settle(c);', branch)
+        self.assertIn('getenv("SSBU_RB_OVER_LATE")', branch)
         self.assertIn('played = 0; late_moved = 0;', step)
 
     def test_time_out_end(self):
