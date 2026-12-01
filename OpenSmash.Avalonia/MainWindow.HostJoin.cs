@@ -9,7 +9,7 @@ using OpenSmash.Launcher;
 
 namespace OpenSmash;
 
-// The Host / Join button (as OpenSmash.Launcher/LauncherForm.HostJoin.cs; only the Windows launcher's is tested by
+// The Host / Join card of the Play page (as OpenSmash.Launcher/LauncherForm.HostJoin.cs; only the Windows launcher's is tested by
 // hand): the game started once without mods, hosting a room or joining one by its code.
 public sealed partial class MainWindow
 {

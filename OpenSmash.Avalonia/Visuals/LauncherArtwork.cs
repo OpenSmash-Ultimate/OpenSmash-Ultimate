@@ -47,34 +47,22 @@ public sealed partial class ClassicSurface
                 PopFade(g, st);
             }
 
-            // .cta-row: < PLAY > (same mode as the header), MODS, SETTINGS, QUIT
+            // .cta-row: PLAY (the PLAY page), MODS, SETTINGS, QUIT
             {
                 var st = PushFade(g, Up(t, 1.05f), 24 * s);
-                float bx = left, by = 494 * s, bh = 52 * s, aw = bh, ag = 8 * s;
-                float[] widths = { 220, 200, 140, 170, 115 };
-                string playLabel = _launchMode == "vanilla" ? "VANILLA" : "PLAY";
+                float bx = left, by = 494 * s, bh = 52 * s;
+                float[] widths = { 220, 140, 170, 115 };
                 bool playEnabled = _built && !Busy;
-                ArtworkTheme.ButtonAnimated(g, "<", bx, by, aw, bh, s, primary: false, Hov("nav:mode-prev", _hover == "nav:mode-prev"), _built, 18 * s, _alpha, press: Press("nav:mode-prev"));
-                AddHit("nav:mode-prev", bx, by, aw, bh);
-                bx += aw + ag;
                 for (int i = 0; i < _menuItems.Length; i++)
                 {
                     string id = $"menu:{i}";
                     float bw = widths[i] * s;
-                    bool enabled = i > 1 || playEnabled;
+                    bool enabled = i > 0 || playEnabled;
                     float hv = Hov(id, enabled && (_hover == id || (_keys && _sel == i)));
-                    ArtworkTheme.ButtonAnimated(g, i == 0 ? playLabel : _menuItems[i], bx, by, bw, bh, s, primary: i == 0, hv, enabled, 15 * s, _alpha,
+                    ArtworkTheme.ButtonAnimated(g, _menuItems[i], bx, by, bw, bh, s, primary: i == 0, hv, enabled, 15 * s, _alpha,
                         i == 0 ? DrawArrow : null, press: Press(id));
                     if (enabled) AddHit(id, bx, by, bw, bh);
-                    bx += bw;
-                    if (i == 0)
-                    {
-                        bx += ag;
-                        ArtworkTheme.ButtonAnimated(g, ">", bx, by, aw, bh, s, primary: false, Hov("nav:mode-next", _hover == "nav:mode-next"), _built, 18 * s, _alpha, press: Press("nav:mode-next"));
-                        AddHit("nav:mode-next", bx, by, aw, bh);
-                        bx += aw;
-                    }
-                    bx += 14 * s;
+                    bx += bw + 14 * s;
                 }
                 PopFade(g, st);
             }
@@ -197,25 +185,18 @@ public sealed partial class ClassicSurface
                 g.DrawLine(pen, nx - a, cy, nx + a, cy);
             AddHit("min", nx - 17 * s, cy - 17 * s, 34 * s, 34 * s);
 
-            // Call to action, with arrows for Play (mods) and Vanilla
+            // Call to action: the PLAY page
             var cf = FB(13 * s, true);
             float csp = 13 * s * 0.12f;
-            float labelW = Math.Max(ArtworkTheme.TextWidth(g, "PLAY", cf, csp), ArtworkTheme.TextWidth(g, "VANILLA", cf, csp));
-            float cw = labelW + 44 * s, chh = 38 * s, gap = 6 * s, aw = chh;
-            float ctaX = nx - 30 * s - aw - gap - cw;
-            float prevX = ctaX - gap - aw, nextX = ctaX + cw + gap;
-            string playLabel = _launchMode == "vanilla" ? "VANILLA" : "PLAY";
+            float cw = ArtworkTheme.TextWidth(g, "PLAY", cf, csp) + 60 * s, chh = 38 * s;
+            float ctaX = nx - 30 * s - cw;
             bool playEnabled = _built && !Busy;
-            ArtworkTheme.ButtonAnimated(g, "<", prevX, cy - chh / 2, aw, chh, s, primary: false, Hov("nav:mode-prev", _hover == "nav:mode-prev"), _built, 16 * s, _alpha, press: Press("nav:mode-prev"));
-            ArtworkTheme.ButtonAnimated(g, playLabel, ctaX, cy - chh / 2, cw, chh, s, primary: true, Hov("nav:play", playEnabled && _hover == "nav:play"), playEnabled, 13 * s, _alpha, press: Press("nav:play"));
-            ArtworkTheme.ButtonAnimated(g, ">", nextX, cy - chh / 2, aw, chh, s, primary: false, Hov("nav:mode-next", _hover == "nav:mode-next"), _built, 16 * s, _alpha, press: Press("nav:mode-next"));
-            AddHit("nav:mode-prev", prevX, cy - chh / 2, aw, chh);
+            ArtworkTheme.ButtonAnimated(g, "PLAY", ctaX, cy - chh / 2, cw, chh, s, primary: true, Hov("nav:play", playEnabled && _hover == "nav:play"), playEnabled, 13 * s, _alpha, press: Press("nav:play"));
             if (playEnabled) AddHit("nav:play", ctaX, cy - chh / 2, cw, chh);
-            AddHit("nav:mode-next", nextX, cy - chh / 2, aw, chh);
 
             // Section links with the red skewed underline
-            string active = _view == "home" ? "nav:home" : _view is "settings" or "remap" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
-            float lx = prevX - 8 * s;
+            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
+            float lx = ctaX - 8 * s;
             // (right to left: SETTINGS, COMPETITIVE - SSBU Arena's ranked, CompetitiveArtwork.cs - MODS, HOME)
             var links = CompetitiveOn
                 ? new[] { ("nav:settings", "SETTINGS"), ("nav:competitive", "COMPETITIVE"), ("nav:mods", "MODS"), ("nav:home", "HOME") }
@@ -287,6 +268,7 @@ public sealed partial class ClassicSurface
             string hint = _view switch
             {
                 "home" => "\u2190 \u2192  SELECT     ENTER  CONFIRM",
+                "play" => "\u2190 \u2192  SELECT     ENTER  CONFIRM     ESC  BACK",
                 "mods" => "\u2191 \u2193  SELECT     DEL  REMOVE     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 _ => "ESC  BACK",

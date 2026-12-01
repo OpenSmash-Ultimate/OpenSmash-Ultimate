@@ -78,7 +78,7 @@ public sealed partial class ClassicSurface : Control
     string PlatformCaption => Project?.Platform switch { DesktopPlatform.MacOS=>"MACOS ARM64", DesktopPlatform.Linux=>"LINUX X64", _=>"WINDOWS X64" };
     string PlatformName => Project?.Platform switch { DesktopPlatform.MacOS=>"macOS",DesktopPlatform.Linux=>"Linux",_=>"Windows" };
     const float Gutter=96, HeaderH=64, StatusH=40, SectionTitleTop=112, ContentTop=184;
-    readonly string[] _menuItems=["PLAY","HOST / JOIN","MODS","SETTINGS","QUIT"];
+    readonly string[] _menuItems=["PLAY","MODS","SETTINGS","QUIT"];
     readonly List<ModInfo> _mods=[];
     readonly Dictionary<(int,int),Font> _fontCache=new();
     readonly Dictionary<(string,int),GraphicsPath> _pathCache=new();
@@ -215,6 +215,7 @@ public sealed partial class ClassicSurface : Control
     {
         CommitEdit();
         LeaveRemap();if(view=="remap")EnterRemap(); // remap page (RemapArtwork.cs)
+        if(_view=="play"&&view!="play")_sel=0;
         if(view=="setup") { IsInstaller=true; _view="setup"; }
         else { IsInstaller=false; _view=view; }
         _viewAt=Now; if(view=="home") _heroAt=Now;
@@ -396,6 +397,7 @@ public sealed partial class ClassicSurface : Control
         if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
         if(_modal!=null){e.Handled=true;return;}
         if(!IsInstaller&&_view=="mods"&&HandleModsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
+        if(!IsInstaller&&_view=="play"&&!HasPrompt&&HandlePlayKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (PlayArtwork.cs)
         if(!IsInstaller&&_view=="home") { if(e.Key==Key.Left||e.Key==Key.Right){_keys=true;_sel=(_sel+(e.Key==Key.Left?_menuItems.Length-1:1))%_menuItems.Length;}if(e.Key==Key.Enter)Activate("menu:"+_sel); }
 
     }
@@ -411,15 +413,14 @@ public sealed partial class ClassicSurface : Control
         else if(id.StartsWith("opt:")) { switch(id){case "opt:shortcuts":_optShortcuts=!_optShortcuts;break;case "opt:firewall":_optFirewall=!_optFirewall;break;case "opt:shaders":_optShaders=!_optShaders;break;case "opt:updates":_optUpdates=!_optUpdates;break;case "opt:license":_optLicense=!_optLicense;break;} }
         else if(id=="jobs:-")_jobs=Math.Max(1,_jobs-1);
         else if(id=="jobs:+")_jobs=Math.Min(64,_jobs+1);
-        else if(id is "nav:mode-prev" or "nav:mode-next") { if(PrivatePlay!=null)return;_launchMode=_launchMode=="mods"?"vanilla":"mods";if(Project!=null){Directory.CreateDirectory(Project.PathIn("build"));File.WriteAllText(Project.PathIn("build","launch_mode.txt"),_launchMode+"\n");} }
+        else if(ActivatePlayHit(id)) { }   // (PlayArtwork.cs)
         else if(id=="nav:back")Navigate(_view is "mods_browser" or "setup_modding"?"mods":"home");
         else if(id is "nav:home" or "brand")Navigate("home");
-        else if(id=="menu:1")ActionRequested?.Invoke("hostjoin");
-        else if(id is "nav:mods" or "menu:2")Navigate("mods");
-        else if(id is "nav:settings" or "menu:3")Navigate("settings");
+        else if(id is "nav:mods" or "menu:1")Navigate("mods");
+        else if(id is "nav:settings" or "menu:2")Navigate("settings");
         else if(id=="nav:competitive")Navigate("competitive");   // (CompetitiveArtwork.cs)
-        else if(id is "menu:4")ActionRequested?.Invoke("close");
-        else if(id is "menu:0" or "nav:play")ActionRequested?.Invoke("play");
+        else if(id is "menu:3")ActionRequested?.Invoke("close");
+        else if(id is "menu:0" or "nav:play")OpenPlayPage();
         else if(id=="act:back")Navigate("setup");
         else if(id=="act:home"&&Installed&&!_running)Navigate("home");
         else if(id=="act:continue") { if(Installed){Navigate("home");ActionRequested?.Invoke("project:ready");}else ActionRequested?.Invoke("close"); }

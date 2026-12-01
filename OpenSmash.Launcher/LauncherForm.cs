@@ -2613,7 +2613,8 @@ namespace OpenSmash.Launcher
                 if (e.KeyCode == Keys.Escape) { GoBack(); e.SuppressKeyPress = true; }
                 return;
             }
-            if (_view == "home")
+            if (_view == "play") PlayKey(e);
+            else if (_view == "home")
             {
                 if (e.KeyCode == Keys.Up) { _sel = (_sel + _menuItems.Length - 1) % _menuItems.Length; Invalidate(); }
                 if (e.KeyCode == Keys.Down) { _sel = (_sel + 1) % _menuItems.Length; Invalidate(); }
@@ -2731,14 +2732,14 @@ namespace OpenSmash.Launcher
             if (ActivateReportHit(id)) return;
             if (ActivateVerifyHit(id)) return;
             if (ActivateDiscordHit(id)) return;
+            if (ActivatePlayHit(id)) return;   // (LauncherForm.PlayMenu.cs)
             if (ActivateNavHit(id)) return;
             if (id.StartsWith("menu:"))
             {
                 int i = int.Parse(id.Substring(5));
-                if (i == 0) StartPlay();
-                else if (i == 1) StartHostJoin();
-                else if (i == 2) GoView("mods");
-                else if (i == 3) GoView("settings");
+                if (i == 0) OpenPlayPage();
+                else if (i == 1) GoView("mods");
+                else if (i == 2) GoView("settings");
                 else Close();
             }
             else if (id == "back") GoBack();
@@ -4441,24 +4442,6 @@ namespace OpenSmash.Launcher
                     _launchMode = "vanilla";
             }
             catch { }
-        }
-
-        void CycleLaunchMode(int delta)
-        {
-            if (_privatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
-            string[] modes = { "mods", "vanilla" };
-            int i = Array.IndexOf(modes, _launchMode);
-            if (i < 0) i = 0;
-            i = (i + delta) % modes.Length;
-            if (i < 0) i += modes.Length;
-            _launchMode = modes[i];
-            try
-            {
-                Directory.CreateDirectory(_buildDir);
-                File.WriteAllText(Path.Combine(_buildDir, "launch_mode.txt"), _launchMode + "\n");
-            }
-            catch { }
-            Invalidate();
         }
 
         static string Tail(string text)
