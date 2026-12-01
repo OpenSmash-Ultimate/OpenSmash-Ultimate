@@ -2090,7 +2090,8 @@ static u64 real_ticks(void) { return rt_clock_ns() * 12 / 625; }   /* (19.2 MHz)
  * main thread runs or waits at a safe point (for the network too), are as before: only a frame that stood still that
  * long reads differently, and it was frozen before. */
 static int clock_stall_ms = -1, clock_stall_movie_ms = 20;
-extern volatile u64 host1x_last_ns;   /* (gpu_host1x.c: when the video engines last had a job) */
+volatile u64 host1x_last_ns;   /* (gpu_host1x.c sets it: when the video engines last had a job; defined here, as the kernel's
+                                 * test harnesses link kernel.c without gpu_host1x.c) */
 static volatile u64 rb_sp_ns;                  /* (rt_clock_ns at the last fight safe point, rb_clock_frame) */
 static volatile DWORD rb_sp_tid;               /* (the main thread's host thread: rb_clock_frame runs on it) */
 static volatile LONG64 rb_stall_lead;          /* (ticks: the most handed out past the fixed clock in this stall) */
