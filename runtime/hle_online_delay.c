@@ -395,13 +395,20 @@ HLE_WRAP(71016d7730) {
              * on: kind 2 "cut short", code 1 - the match a disconnection on that game, no results of its own, the
              * provisional penalty record kept (14 of 195 rollback Online matches in the players' logs, 26-30/11). So a
              * step moved to 5 or 6 by the other game while rollback played the match gets the same "over" at the fight's
-             * end. SSBU_RB_OVER_LATE=0: as 0.5.4) */
+             * end. The other game's end can also come right AFTER this fight is over and before the step's next call: the
+             * step is then found at 5 or 6 here with no end asked (asked 0, "end 0/0") and never seen moved while the fight
+             * ran (late_moved 0) - the same "cut short, code 1" otherwise (seen in a 0.5.4 / 0.5.5 pair, 01/12). This
+             * game's step is left out through the fight and asks its own end only at state 4 (this branch), so at that
+             * moment a step at 5 or 6 with nothing asked was moved by the other game's end: the same "over".
+             * SSBU_RB_OVER_LATE=0: as 0.5.4, both) */
             static int late_on = -1;
             if (late_on < 0) { const char *e = getenv("SSBU_RB_OVER_LATE"); late_on = !(e && *e == '0'); }
             u8 st_now = ld8(self + 0x62);
-            if (late_on && self == played_self && (st_now == 5 || st_now == 6) && late_moved && asked != 1) {
-                fprintf(stderr, "[net] online step: rollback's fight is over, the step moved on by the other game's end (state %u, end %u/%u): "
-                                "the game's own \"over\" asked as at state 4 (logic frame %u)\n", st_now, asked, ld16(self + 0x64), ld32(0x71052c5184ull));
+            int moved_at_end = !late_moved && asked == 0;
+            if (late_on && self == played_self && (st_now == 5 || st_now == 6) && ((late_moved && asked != 1) || moved_at_end)) {
+                fprintf(stderr, "[net] online step: rollback's fight is over, the step moved on by the other game's end%s (state %u, end %u/%u): "
+                                "the game's own \"over\" asked as at state 4 (logic frame %u)\n", moved_at_end ? " just after it" : "",
+                        st_now, asked, ld16(self + 0x64), ld32(0x71052c5184ull));
                 st8(self + 0x5F, ld8(self + 0x5F) & ~1); st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1);
                 asked = 1;
                 penalty_settle(c);
