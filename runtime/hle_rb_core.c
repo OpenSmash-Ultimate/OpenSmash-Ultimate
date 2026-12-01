@@ -1305,6 +1305,31 @@ static void net_wait_say(const char *what) {
     FILE *f = fopen("build\\rollback_status.txt", "w");
     if (f) { fputs(s, f); fclose(f); }
 }
+/* (0.5.5) SSBU_RB_WAIT_NOTE (default on; 0: as 0.5.4): a fight frame that has waited 1 s for another player's pads
+ * says so - the wait popup (the loading animation in the corner, as before the fight) and the window's title - and the
+ * log says how long it waited. Before, the picture just stood still (22 PCs in the freeze reports of 25-30/11, most at
+ * fight frame 7 with the other game never in the fight; players closed the game). Nothing of the fight changes; the
+ * watchdog still reports such a wait as before. With it on, net_gone_reset also starts net_gone_check's stall clock
+ * again, so that wait ends after NET_SILENT_MS as meant ("Lost player"), not minutes later. */
+static int net_wait_note_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_RB_WAIT_NOTE"); on = !(e && *e == '0'); }
+    return on;
+}
+static void net_wait_note(u32 key, int on) {
+    void display_wait_popup(const char *note);
+    static double t0; static long long notes;
+    if (on) {
+        t0 = now_ms(); notes++;
+        display_wait_popup("Waiting for the other player");
+        gfx_set_status("Waiting for the other player...");
+        if (notes <= 10) fprintf(stderr, "[rb] net mode: logic frame %u has waited 1 s for the other players' pads: the wait is shown (SSBU_RB_WAIT_NOTE)\n", key);
+    } else {
+        display_wait_popup(NULL);
+        gfx_set_status("");
+        if (notes <= 10) fprintf(stderr, "[rb] net mode: logic frame %u: the wait for the other players' pads ended %.1f s after it was shown\n", key, (now_ms() - t0) / 1000);
+    }
+}
 int rbl_who(void);
 void rbl_assign(int p);
 long long rbl_dropped(void);
@@ -2789,13 +2814,16 @@ static void net_step(Cpu *c, u64 frame) {
             double w0 = now_ms(), last = w0;
             /* (10 min: two PCs a room apart, started by one person; but a player heard from this fight and quiet for
              * NET_GONE_MS, or whose fight is over, is gone and waited for no more: rb_net - v0.9) */
+            int noted = 0;
             while (!rbn_can_run(key + 1) && now_ms() - w0 < 600000) {
                 Sleep(1);
                 net_receive(key);
                 if (now_ms() - last > 16) { net_send(key); last = now_ms(); }   /* (our pads and acks again: the peer may be waiting too) */
                 io_beat();   /* (SSBU_RB_IO_BARRIER: waiting for late pads, not blocked) */
                 net_gone_check(key, now_ms() - w0);
+                if (!noted && now_ms() - w0 > 1000 && net_wait_note_on()) { noted = 1; net_wait_note(key, 1); }   /* (SSBU_RB_WAIT_NOTE) */
             }
+            if (noted) net_wait_note(key, 0);
             net_wait_ms += now_ms() - w0;
             if (!rbn_can_run(key + 1)) fprintf(stderr, "[rb] net mode: no pads from the peer for 10 min (logic frame %u): going on with guesses\n", key);
         }
@@ -3926,10 +3954,18 @@ static void net_left_send(void) {
     size_t k = rbn_left_build(out, sizeof out, &l);
     for (int i = 0; k && i < 3; i++) rbl_send(out, (int)k);
 }
+static double net_gone_last_check;   /* (net_gone_check's last check; net_gone_reset starts it again with each fight) */
 static double net_fight_t0;   /* (v0.9.3: when this fight began here: a player never heard from in it is gone after NET_SILENT_MS) */
 static int net_pre_left_pending;
 static void net_gone_reset(void) {
     net_fight_t0 = now_ms();
+    /* (0.5.5, SSBU_RB_WAIT_NOTE, at net_wait_say) the last check was the previous fight's (or an earlier wait's): the time
+     * since then is no stall of this fight. Kept, the first check of the fight took the whole time between the two (49 s
+     * to 36 min in the freeze reports of 25-30/11) as this game's own stall and moved net_fight_t0 and every player's last
+     * heard on by it: a player whose game never began the fight was waited for that much longer than NET_SILENT_MS, at
+     * fight frame 7, with no picture and nothing on the screen. Now the stall clock starts at the fight's start (a stall
+     * of this game after it is still not counted against the others). */
+    if (net_wait_note_on()) net_gone_last_check = net_fight_t0;
     rb_hist_n = 0;
     {   /* (v0.9.6, diagnostics: the main thread's floating-point mode and the processor, to set beside the other PC's) */
         int r[4]; char brand[49] = "";
@@ -4026,14 +4062,14 @@ static void net_gone_check(u32 key, double waited_ms) {
     /* (a stall of this game's own - a long frame, a loading hitch, this game's logic held - is not the others' silence:
      * the time since the last check, past 1 s, is not counted against them; brawlonline.net's GekkoNet fix of the same,
      * where a stall on one PC dropped a healthy peer. Their messages wait in the link's queue meanwhile) */
-    static double last_check;
+    double last_check = net_gone_last_check;
     if (last_check > 0 && now - last_check > 1000) {
         double gap = now - last_check;
         for (int p = 0; p < net_n && p < RBN_PLAYERS; p++) if (net_pads_heard_ms[p] > 0) net_pads_heard_ms[p] += gap;
         if (net_fight_t0 > 0) net_fight_t0 += gap;
         fprintf(stderr, "[rb] net mode: this game stalled %.1f s between two checks: not counted as the others' silence\n", gap / 1000);
     }
-    last_check = now;
+    net_gone_last_check = now;
     if (net_pre_left_pending) {   /* (round 4: who gave up on this game while it loaded) */
         net_pre_left_pending = 0;
         if (net_local >= 0 && pre_left[net_local]) net_all_gone("the host began the fight without this game (it loaded too long)");
