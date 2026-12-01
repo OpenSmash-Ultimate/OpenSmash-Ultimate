@@ -31,6 +31,14 @@ static int K(const char *const *f, int n, int near_null, const char *(*loaded)(c
     if (strcmp(m, "the_csk_collection_") || strcmp(c->plugin, "the_csk_collection")) return -1;
     return !strcmp(fr, "main+0x35c2890") ? 1 : !strcmp(fr, "main+0x35c7aa0") ? 2 : -2;
 }
+static const char *hunter_on(const char *p) { return !strcmp(p, "hunter_ssbu") ? "hunter_ssbu" : NULL; }
+static int H(const char *const *f, int n, int near_null, const char *(*loaded)(const char *)) {
+    const char *m = NULL, *fr = NULL;
+    const KnownCrash *c = known_crash(f, n, near_null, loaded, &m, &fr);
+    if (!c) return 0;
+    if (strcmp(m, "hunter_ssbu") || strcmp(c->plugin, "hunter_ssbu")) return -1;
+    return !strcmp(fr, "main+0x355fea0") ? 1 : !strcmp(fr, "main+0x491e00") ? 2 : -2;
+}
 int main(void) {
     const char *g1[] = {"main+0x35c2890", "main+0x17dde90", "main+0x17eeee0"};
     const char *g1b[] = {"main+0x3602380", "main+0x36026c0", "main+0x35c7aa0", "main+0x35e0e50"};
@@ -40,6 +48,12 @@ int main(void) {
     CHECK(K(g1, 3, 1, csk_on) == 1 && K(g1b, 4, 1, csk_on) == 2 && K(g1c, 3, 1, csk_on) == 2);
     CHECK(K(g1, 3, 0, csk_on) == 0 && K(g1, 3, 1, csk_off) == 0);   /* (not a null read; the plugin not loaded) */
     CHECK(K(deep, 6, 1, csk_on) == 0 && K(other, 2, 1, csk_on) == 0 && K(g1, 0, 1, csk_on) == 0);
+    /* (0.5.5) the Hunter moveset's: either function, with hunter_ssbu (or a copy) loaded; not without it, nor with CSK only */
+    const char *h1[] = {"main+0x355fea0", "smashline+0xdf18", "main+0x60b6b0"};
+    const char *h2[] = {"main+0x491e00", "main+0x48d1b0", "main+0x60b6b0"};
+    CHECK(H(h1, 3, 1, hunter_on) == 1 && H(h2, 3, 1, hunter_on) == 2);
+    CHECK(H(h1, 3, 1, csk_on) == 0 && H(h2, 3, 1, csk_off) == 0 && H(h1, 3, 0, hunter_on) == 0);
+    CHECK(K(g1, 3, 1, hunter_on) == 0);   /* (CSK's frames with only the Hunter moveset loaded: not named) */
 
     CHECK(!P("main") && !P("sdk") && !P("rtld") && !P("subsdk0") && !P("subsdk9"));
     CHECK(!P("lua2cpp_common") && !P("lua2cpp_mario"));
