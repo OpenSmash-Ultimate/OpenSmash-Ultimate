@@ -797,6 +797,19 @@ class RelocateCfgTests(unittest.TestCase):
         self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
         self.assertFalse((self.modules / 'romfs.cfg.before-move').exists())
 
+    def test_crypt_named_line_is_left(self):
+        old = f'{self.old}\\base-0100\\romfs.bin'
+        self.write(old, '0')
+        (self.modules / 'romfs.crypt').write_text(f'{old}\t0\t10\t0\t{"0" * 32}\t{"0" * 16}\n', encoding='utf-8')
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
+        self.assertIn(self.old, self.cfg.read_text(encoding='utf-8'))
+
+    def test_not_utf8_is_left(self):
+        raw = f'{self.old}\\base-0100\\romfs.bin\n0\n'.encode('utf-8').replace(b'Ultimate', b'Ultim\xe0te')
+        self.cfg.write_bytes(raw)
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
+        self.assertEqual(self.cfg.read_bytes(), raw)
+
     def test_switch_off(self):
         self.write(f'{self.old}\\base-0100\\romfs.bin', '0')
         self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={'SSBU_RELOCATE_CFG': '0'}), [])
@@ -823,21 +836,54 @@ class ProgramHoldersTests(unittest.TestCase):
         me = BUILD['windows_game_processes'](sys.executable)   # (this Python: found, by its own path)
         self.assertIn(os.getpid(), [pid for pid, _shown in me])
 
+    def test_young_or_other_session_is_kept(self):
+        if os.name != 'nt':
+            self.skipTest('Windows')
+        # (this Python started seconds ago: kept with the default age; with min_age 0 it is still listed)
+        me = dict(BUILD['windows_game_processes'](sys.executable))
+        self.assertTrue(me[os.getpid()])
+        self.assertIn(os.getpid(), dict(BUILD['windows_game_processes'](sys.executable, min_age=0)))
+
+    def test_end_process_checks_the_path(self):
+        if os.name != 'nt':
+            self.skipTest('Windows')
+        # (a pid that runs another program is never ended: this Python, asked as some game's ssbu.exe)
+        self.assertFalse(BUILD['end_process'](os.getpid(), str(ROOT / 'build' / 'ssbu.exe')))
+
     def test_free_program_names_the_process(self):
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free')['free_program'].__globals__
         ended = []
-        ns.update(windows_game_processes=lambda path: [(4242, True)], in_use=lambda path: True, can_ask=lambda: False,
-                  end_process=ended.append, log=lambda msg='': None)
+        ns.update(windows_game_processes=lambda path: [(4242, True)], in_use=lambda path: True, NO_INPUT=True,
+                  end_process=lambda pid, path: ended.append(pid), log=lambda msg='': None)
         with self.assertRaises(ns['Failed']) as e:
-            ns['free_program']('x', 'build\\ssbu.exe', wait=0)
+            ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
         self.assertIn('process 4242', str(e.exception))
         self.assertIn('close it, then run this again', str(e.exception))
         self.assertEqual(ended, [])
         state = {'held': True}
         ns.update(windows_game_processes=lambda path: [(4243, False)], in_use=lambda path: state['held'],
-                  end_process=lambda pid: (ended.append(pid), state.update(held=False)))
-        ns['free_program']('x', 'build\\ssbu.exe', wait=0)
+                  end_process=lambda pid, path: (ended.append(pid), state.update(held=False)))
+        ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
         self.assertEqual(ended, [4243])
+
+    def test_only_the_launchers_build_ends(self):
+        # (no --no-input: a terminal, or any other caller without one - never ended, only named)
+        ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free2')['free_program'].__globals__
+        ended = []
+        ns.update(windows_game_processes=lambda path: [(4244, False)], in_use=lambda path: True, NO_INPUT=False,
+                  can_ask=lambda: False, end_process=lambda pid, path: ended.append(pid), log=lambda msg='': None)
+        with self.assertRaises(ns['Failed']):
+            ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
+        self.assertEqual(ended, [])
+
+    def test_window_seen_at_the_second_look_is_kept(self):
+        ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free3')['free_program'].__globals__
+        ended, looks = [], iter([[(4245, False)], [(4245, True)]])
+        ns.update(windows_game_processes=lambda path: next(looks), in_use=lambda path: True, NO_INPUT=True,
+                  end_process=lambda pid, path: ended.append(pid), log=lambda msg='': None)
+        with self.assertRaises(ns['Failed']):
+            ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
+        self.assertEqual(ended, [])
 
 
 class VersionFileTests(unittest.TestCase):

@@ -235,18 +235,33 @@ def relocate_cfgs(modules=None, env=os.environ):
         return []
     modules = modules or MODULES
     done = []
+    # (files read in place from the game's own encrypted file: romfs.crypt names them as romfs.cfg does, and the
+    # runtime matches the two names - such a line is never rewritten, or its decryption would be lost)
+    crypt = set()
+    try:
+        with open(os.path.join(modules, "romfs.crypt"), encoding="utf-8", errors="replace") as f:
+            crypt = {os.path.normcase(l.split("\t")[0].strip()) for l in f.read().splitlines() if "\t" in l}
+    except OSError:
+        pass
     for name in RELOCATED_CFGS:
         cfg = os.path.join(modules, name)
         try:
-            with open(cfg, encoding="utf-8-sig", errors="replace") as f:
-                lines = f.read().splitlines()
+            with open(cfg, "rb") as f:
+                raw = f.read()
         except OSError:
+            continue
+        try:   # (strict: a cfg in another encoding is left as it is, so no other line of it is changed by the rewrite)
+            lines = raw.decode("utf-8-sig").splitlines()
+        except UnicodeDecodeError:
+            if b"modules" in raw:
+                log(f"  dump\\modules\\{name} is not UTF-8 text: left as it is")
             continue
         changed = False
         out = []
         for line in lines:
             text = line.strip()
-            if text and text != "layered" and not text.isdigit() and not os.path.isfile(text):
+            if (text and text != "layered" and not text.isdigit() and not os.path.isfile(text)
+                    and os.path.normcase(text) not in crypt):
                 moved = moved_path(text, modules)
                 if moved:
                     out.append(moved)
@@ -1257,67 +1272,114 @@ def in_use(path):
         return e.errno == errno.ETXTBSY
 
 
-def windows_game_processes(path):
-    """(Windows) [(pid, has a visible window)] of the processes running the program at path: Toolhelp's process list,
-    each one's image path (QueryFullProcessImageNameW), and the top-level windows (EnumWindows). [] elsewhere, or
-    when the list cannot be read."""
-    if os.name != "nt":
-        return []
+HUNG_MIN_AGE = 60.0   # (seconds: a game younger than this may be booting, its window not made yet - never ended)
+
+
+def _win32():
+    """(Windows) kernel32 and user32 with the argument types used here (64-bit handles kept whole)."""
     import ctypes
     from ctypes import wintypes
     k32, u32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k32.GetSystemTimeAsFileTime.argtypes = [ctypes.POINTER(wintypes.FILETIME)]
+    k32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    return ctypes, wintypes, k32, u32
+
+
+def _image_path(ctypes, wintypes, k32, h):
+    buf, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+    return os.path.normcase(buf.value) if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else None
+
+
+def windows_game_processes(path, min_age=None):
+    """(Windows) [(pid, kept)] of the processes running the program at path: Toolhelp's process list, each one's image
+    path (QueryFullProcessImageNameW) compared with path itself, and the top-level windows (EnumWindows). kept: the
+    process may be a game someone uses, so it is never ended - it has a visible window, or it runs in another Windows
+    session (another user's), or it started less than min_age seconds ago (HUNG_MIN_AGE: still booting, its window not
+    made yet), or its age or session cannot be read. [] elsewhere, or when the list cannot be read."""
+    if os.name != "nt":
+        return []
+    min_age = HUNG_MIN_AGE if min_age is None else min_age
+    ctypes, wintypes, k32, u32 = _win32()
 
     class Entry(ctypes.Structure):
         _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
                     ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
                     ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
                     ("szExeFile", ctypes.c_wchar * 260)]
-    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)   # (TH32CS_SNAPPROCESS)
     if not snap or snap == wintypes.HANDLE(-1).value:
         return []
     want = os.path.normcase(os.path.abspath(path))
     name = os.path.basename(want)
-    pids = []
+    my_session = wintypes.DWORD()
+    if not k32.ProcessIdToSessionId(os.getpid(), ctypes.byref(my_session)):
+        my_session = None
+    now = wintypes.FILETIME()
+    k32.GetSystemTimeAsFileTime(ctypes.byref(now))
+    now = (now.dwHighDateTime << 32) | now.dwLowDateTime
+    pids, kept = [], set()
     try:
         e = Entry()
         e.dwSize = ctypes.sizeof(Entry)
         ok = k32.Process32FirstW(snap, ctypes.byref(e))
         while ok:
             if e.szExeFile.lower() == name:
-                h = k32.OpenProcess(0x1000, False, e.th32ProcessID)   # (PROCESS_QUERY_LIMITED_INFORMATION)
+                pid = e.th32ProcessID
+                h = k32.OpenProcess(0x1000, False, pid)   # (PROCESS_QUERY_LIMITED_INFORMATION)
                 if h:
-                    buf, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
-                    if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and os.path.normcase(buf.value) == want:
-                        pids.append(e.th32ProcessID)
-                    k32.CloseHandle(h)
+                    try:
+                        if _image_path(ctypes, wintypes, k32, h) == want:
+                            pids.append(pid)
+                            times = [wintypes.FILETIME() for _ in range(4)]
+                            session = wintypes.DWORD()
+                            if not k32.GetProcessTimes(h, *[ctypes.byref(t) for t in times]):
+                                kept.add(pid)
+                            else:
+                                started = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+                                if (now - started) / 1e7 < min_age:
+                                    kept.add(pid)
+                            if my_session is None or not k32.ProcessIdToSessionId(pid, ctypes.byref(session)) \
+                                    or session.value != my_session.value:
+                                kept.add(pid)
+                    finally:
+                        k32.CloseHandle(h)
             ok = k32.Process32NextW(snap, ctypes.byref(e))
     finally:
         k32.CloseHandle(snap)
-    shown = set()
     proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def each(hwnd, _):
         pid = wintypes.DWORD()
         u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if pid.value in pids and u32.IsWindowVisible(hwnd):
-            shown.add(pid.value)
+            kept.add(pid.value)
         return True
     u32.EnumWindows(proc(each), 0)
-    return [(pid, pid in shown) for pid in pids]
+    return [(pid, pid in kept) for pid in pids]
 
 
-def end_process(pid):
-    """(Windows) TerminateProcess, then up to 10 s for it to end. True when it ended."""
-    import ctypes
-    from ctypes import wintypes
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.OpenProcess.restype = wintypes.HANDLE
-    h = k32.OpenProcess(0x0001 | 0x00100000, False, pid)   # (PROCESS_TERMINATE | SYNCHRONIZE)
+def end_process(pid, path):
+    """(Windows) The process pid, if it still runs the program at path (checked again on the handle that ends it, so a
+    pid used again by another program is never touched): TerminateProcess, then up to 10 s for it to end. True when
+    it ended."""
+    ctypes, wintypes, k32, _u32 = _win32()
+    h = k32.OpenProcess(0x0001 | 0x00100000 | 0x1000, False, pid)   # (TERMINATE | SYNCHRONIZE | QUERY_LIMITED_INFORMATION)
     if not h:
         return False
     try:
+        if _image_path(ctypes, wintypes, k32, h) != os.path.normcase(os.path.abspath(path)):
+            return False
         k32.TerminateProcess(h, 1)
         return k32.WaitForSingleObject(h, 10000) == 0
     finally:
@@ -1326,28 +1388,33 @@ def end_process(pid):
 
 def program_holders_plan(processes, unattended, env=os.environ):
     """What to do about a program that can't be written (processes: windows_game_processes'): "end" the game
-    processes when the launcher's build runs them over (unattended, SSBU_END_HUNG_GAME not 0) and none has a window
-    on screen: a game that hangs after it was quit (0.5.5's first day: 10 updates stopped on "The game is running"
-    hours after the last match); "close" when a game with a window runs (the player's to close); "wait" when no
+    processes when the launcher's build runs them over (unattended: --no-input, which only the launcher's update and
+    maintenance builds pass; SSBU_END_HUNG_GAME not 0) and none is kept (a visible window, another session, younger
+    than HUNG_MIN_AGE): a game that hangs after it was quit (0.5.5's first day: 10 updates stopped on "The game is
+    running" hours after the last match); "close" when a kept game runs (the player's to close); "wait" when no
     process runs it (an antivirus reading the new file, the read-only attribute)."""
     if not processes:
         return "wait"
-    if unattended and env.get("SSBU_END_HUNG_GAME", "").strip() != "0" and not any(shown for _pid, shown in processes):
+    if unattended and env.get("SSBU_END_HUNG_GAME", "").strip() != "0" and not any(kept for _pid, kept in processes):
         return "end"
     return "close"
 
 
-def free_program(path, shown_name, wait=10.0):
+def free_program(path, shown_name, wait=10.0, recheck=2.0):
     """The game's program at path is to be built over and cannot be written (in_use): what holds it is ended, waited
     for or named (program_holders_plan). Raises Failed when it stays held."""
     processes = windows_game_processes(path)
-    plan = program_holders_plan(processes, not can_ask())
+    plan = program_holders_plan(processes, NO_INPUT)
+    if plan == "end":   # (looked at once more a moment later: ended only if still windowless then)
+        time.sleep(recheck)
+        processes = windows_game_processes(path)
+        plan = program_holders_plan(processes, NO_INPUT)
     if plan == "end":
         pids = ", ".join(str(p) for p, _s in processes)
         log(f"  {shown_name} still runs with no window (process {pids}): a game that did not end when it was quit; "
             "ending it (SSBU_END_HUNG_GAME=0: not)")
-        for pid, _shown in processes:
-            end_process(pid)
+        for pid, _kept in processes:
+            end_process(pid, path)
     elif plan == "wait" and os.name == "nt":
         try:   # (the read-only attribute: what a copy from some archives or drives leaves)
             import stat
