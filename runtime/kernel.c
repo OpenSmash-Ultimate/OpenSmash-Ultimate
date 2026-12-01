@@ -739,6 +739,8 @@ void kernel_map_status(void) {
     if (map_guard) fprintf(stderr, "; %llu sources made inaccessible while mapped (SSBU_MAP_GUARD)", maps_guarded);
     fprintf(stderr, "\n");
     LeaveCriticalSection(&klock);
+    void kernel_dcd_status(void);
+    kernel_dcd_status();
 }
 
 /* (rollback build, M3) The guest ranges committed or decommitted since hle_rb_state.c last
@@ -888,6 +890,10 @@ static long long dcd_all_cap;   /* (pages) */
 volatile int dcd_held_flag;   /* (savestates in use: a fight or its set-up, kernel_dcd_hold; read by rb_save) */
 #define dcd_held dcd_held_flag
 static long long dcd_out_calls, dcd_out_pages, dcd_out_capped, dcd_out_released;
+/* (the status lines, never reset; dcd_lock) give-backs kept outside a fight and their pages, past the cap; pages cleared
+ * when mapped again, in how many runs, and the time it took (under the kernel's lock) */
+static long long dcd_st_maps, dcd_st_map_pages, dcd_st_unmaps, dcd_st_unmap_pages;   /* (klock) */
+static long long dcd_st_kept, dcd_st_kept_pages, dcd_st_capped, dcd_st_cleared, dcd_st_clear_runs, dcd_st_clear_ns;
 static int dcd_all_now(void) {
     if (dcd_all < 0) {
         const char *e = getenv("SSBU_DCDEFER_ALL"), *m = getenv("SSBU_DCDEFER_ALL_MB");
@@ -909,8 +915,8 @@ static int dcd_keep(u64 at, u64 size) {
     if (ok) {
         dcd_mark(&dcd, i0, i1);
         if (fight) { dcd.calls++; dcd.pages += (long long)(i1 - i0); }
-        else { dcd_out_calls++; dcd_out_pages += (long long)(i1 - i0); }
-    } else if (!fight && !dcd_held) dcd_out_capped++;
+        else { dcd_out_calls++; dcd_out_pages += (long long)(i1 - i0); dcd_st_kept++; dcd_st_kept_pages += (long long)(i1 - i0); }
+    } else if (!fight && !dcd_held) { dcd_out_capped++; dcd_st_capped++; }
     ReleaseSRWLockExclusive(&dcd_lock);
     if (ok && !fight) {
         static volatile LONG said;
@@ -919,6 +925,17 @@ static int dcd_keep(u64 at, u64 size) {
                             "at most %lld MB; 0: decommitted at once as 0.5.4): a stray access to it no longer crashes\n", dcd_all_cap >> 8);
     }
     return ok;
+}
+/* (the status lines) what SSBU_RB_DCDEFER / SSBU_DCDEFER_ALL kept and cleared so far */
+void kernel_dcd_status(void) {
+    AcquireSRWLockShared(&dcd_lock);
+    long long kept = dcd_st_kept, kp = dcd_st_kept_pages, capped = dcd_st_capped, cl = dcd_st_cleared, runs = dcd_st_clear_runs, ns = dcd_st_clear_ns, now = dcd.now;
+    ReleaseSRWLockShared(&dcd_lock);
+    fprintf(stderr, "[status] physical memory: %lld maps (%.1f MB), %lld give-backs (%.1f MB)\n", dcd_st_maps, dcd_st_map_pages / 256.0, dcd_st_unmaps, dcd_st_unmap_pages / 256.0);
+    if (!kept && !capped && !cl) return;
+    fprintf(stderr, "[status] memory given back: %lld give-backs kept committed outside fights (%.1f MB), %lld past the cap; "
+                    "%lld pages cleared when mapped again (%lld runs, %.1f ms); %.1f MB kept now\n",
+            kept, kp * 4096.0 / 1048576.0, capped, cl, runs, ns / 1e6, now * 4096.0 / 1048576.0);
 }
 /* (svc UnmapPhysicalMemory, decommitted for real) its pages are not kept any more */
 static void dcd_forget(u64 at, u64 size) {
@@ -944,7 +961,10 @@ static void dcd_taken(u64 at, u64 size) {
     u64 i0, i1;
     if (!dcd.zero || !dcd_pages_of(at, size, &i0, &i1)) return;
     AcquireSRWLockExclusive(&dcd_lock);
+    long long z = dcd.zeroed, r = dcd.zero_calls;
+    u64 t0 = now_ns();
     dcd_take(&dcd, i0, i1, dcd_fight, dcd_mapped, dcd_clear, NULL);
+    if (dcd.zeroed != z) { dcd_st_cleared += dcd.zeroed - z; dcd_st_clear_runs += dcd.zero_calls - r; dcd_st_clear_ns += (long long)(now_ns() - t0); }
     ReleaseSRWLockExclusive(&dcd_lock);
 }
 /* (hle_rb_state.c: a rollback load is about to decommit page p, which the loaded state did not have) 1: kept
@@ -1641,12 +1661,14 @@ static void system_call(Cpu *c, u32 n) {
     }
     case 0x2C:     /* MapPhysicalMemory(address, size): back part of the alias area with memory */
         commit(x[0], x[1], "physical memory");
+        dcd_st_maps++; dcd_st_map_pages += (long long)(x[1] >> 12);
         dcd_taken(x[0], x[1]);   /* (SSBU_RB_DCDEFER: pages given back and kept committed are zeros again, as a fresh commit) */
         kernel_add_region(x[0], x[1], GM_HEAP, 3);
         x[0] = R_OK;
         break;
     case 0x2D: {   /* UnmapPhysicalMemory(address, size) */
         int kept = dcd_keep(x[0], x[1]);   /* (SSBU_RB_DCDEFER: in a rollback fight, left committed until it ends) */
+        dcd_st_unmaps++; dcd_st_unmap_pages += (long long)(x[1] >> 12);
         gpu_memory_unmapping(x[0], x[1]);   /* (queued GPU work and the renderer may read it) */
         watch_decommitting(x[0], x[1]);
         rb_mem_note(x[0], x[1]);
