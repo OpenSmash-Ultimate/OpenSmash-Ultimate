@@ -365,7 +365,12 @@ function Get-RestartArguments {
     <# The installer's own arguments again, for starting the updated copy, with -NoUpdate added. #>
     param([System.Collections.IDictionary]$Bound)
     $out = @()
-    foreach ($k in @($Bound.Keys | Sort-Object)) {
+    # (SSBU_RESTART_ARGS_FIX, on unless 0) $Bound.Keys is the VALUE of -Keys when the installer was given -Keys
+    # (PowerShell reads a dictionary's entries before its properties): the keys folder became one "-<folder>"
+    # argument, "-D:\..." bound to -DryRun, and the updated installer stopped at once - "Cannot convert value
+    # System.String to type SwitchParameter" (0F9CE095, 0.5.5's first day). The dictionary's own key list instead.
+    $names = if ($env:SSBU_RESTART_ARGS_FIX -eq '0') { $Bound.Keys } else { $Bound.get_Keys() }
+    foreach ($k in @($names | Sort-Object)) {
         $v = $Bound[$k]
         if ($v -is [System.Management.Automation.SwitchParameter] -or $v -is [bool]) {
             if ([bool]$v) { $out += "-$k" }

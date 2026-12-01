@@ -840,6 +840,20 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertEqual(got['b'], ['-NoUpdate'])
         self.assertEqual(got['c'], ['-NoUpdate'])
 
+    def test_restart_arguments_with_keys(self):
+        # (0F9CE095: the launcher's Setup passes -Keys; $Bound.Keys was that folder, and the updated installer got
+        # "-D:\...\Keys", bound to -DryRun. Also as $PSBoundParameters is: a Dictionary, not a hashtable)
+        bound = ("$d = New-Object 'System.Collections.Generic.Dictionary[string,object]'; "
+                 "$d['NoWizard'] = [switch]$true; $d['Game'] = 'D:\\Games\\CON games\\Smash'; "
+                 "$d['Keys'] = 'D:\\Games\\CON games\\Keys'; $d['Jobs'] = 14; ")
+        got = ps(bound + "@{ a = (Get-RestartArguments $d); "
+                 "b = (Get-RestartArguments @{ Keys = 'K:\\x'; Shaders = [switch]$true }) }")
+        self.assertEqual(got['a'], ['-Game', 'D:\\Games\\CON games\\Smash', '-Jobs', '14', '-Keys', 'D:\\Games\\CON games\\Keys',
+                                    '-NoWizard', '-NoUpdate'])
+        self.assertEqual(got['b'], ['-Keys', 'K:\\x', '-Shaders', '-NoUpdate'])
+        old = ps("$env:SSBU_RESTART_ARGS_FIX = '0'; " + bound + "@{ a = (Get-RestartArguments $d) }")
+        self.assertNotIn('-Keys', old['a'])   # (the switch: the bug as it was)
+
     def test_compiler_step_without_clang(self):
         # (the first run on a PC without the compiler: no Visual Studio, one edition, two editions, no winget;
         # the dry run says the download route comes first, with msvc_deps.py plan's lines, then the Build Tools)
