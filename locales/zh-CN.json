@@ -97,6 +97,7 @@
     "ADD": "添加",
     "ADD MOD": "添加模组",
     "ADD PLUGINS": "添加插件",
+    "ADD FOLDER": "添加文件夹",
     "APPLYING MODS": "正在应用模组",
     "ARCropolis' fixes to the game's code for costume slots a mod adds (c08 and up). Off: the game's own code, as with no mod. Auto: on while a mod runs. Players online need the same.": "ARCropolis 为模组新增服装槽位（c08 及以上）提供的游戏代码修复。关闭：使用原版代码。自动：运行模组时启用。联机玩家必须保持一致。",
     "Accept Microsoft's license terms to continue.": "接受微软许可条款后继续。",

@@ -1618,10 +1618,11 @@ namespace OpenSmash.Launcher
                 var st = PushReveal(g, 4);
                 float bx = x, by = H - 104 * s, bh = 46 * s;
                 var f = FB(13 * s, true);
-                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS";
+                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS", dbtn = "ADD FOLDER";
                 float wa = Theme.TextWidth(g, a, f, 1.3f * s) + 52 * s;
                 float wb = Theme.TextWidth(g, b, f, 1.3f * s) + 52 * s;
                 float wc = Theme.TextWidth(g, cbtn, f, 1.3f * s) + 52 * s;
+                float wd = Theme.TextWidth(g, dbtn, f, 1.3f * s) + 52 * s;
                 bool busy = _setupModding;
                 Theme.ButtonAnimated(g, a, bx, by, wa, bh, s, true, Hov("setup_start", _hover == "setup_start"), !busy, 13 * s, _alpha, press: Press("setup_start"));
                 if (!busy) AddHit("setup_start", bx, by, wa, bh);
@@ -1630,6 +1631,9 @@ namespace OpenSmash.Launcher
                 float xc = bx + wa + 12 * s + wb + 12 * s;
                 Theme.ButtonAnimated(g, cbtn, xc, by, wc, bh, s, false, Hov("setup_add", _hover == "setup_add"), !busy, 13 * s, _alpha, press: Press("setup_add"));
                 if (!busy) AddHit("setup_add", xc, by, wc, bh);
+                float xd = xc + wc + 12 * s;
+                Theme.ButtonAnimated(g, dbtn, xd, by, wd, bh, s, false, Hov("setup_folder", _hover == "setup_folder"), !busy, 13 * s, _alpha, press: Press("setup_folder"));
+                if (!busy) AddHit("setup_folder", xd, by, wd, bh);
                 PopFade(g, st);
             }
         }

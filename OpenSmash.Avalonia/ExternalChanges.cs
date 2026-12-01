@@ -81,11 +81,19 @@ public sealed partial class MainWindow
     async Task AddPluginFiles()
     {
         var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {Title="Add plugins",AllowMultiple=true,FileTypeFilter=[new FilePickerFileType("Plugin (*.nro)"){Patterns=["*.nro"]}]});
-        string folder=RequireProject().PathIn("skyline","plugins");Directory.CreateDirectory(folder);
-        foreach(var file in files)
-            if(file.TryGetLocalPath() is string source&&!Path.GetFullPath(source).Equals(Path.Combine(folder,Path.GetFileName(source)),StringComparison.OrdinalIgnoreCase))
-                File.Copy(source,Path.Combine(folder,Path.GetFileName(source)),true);
-        if(files.Count>0)await CheckExternalChanges(force:true);
+        {Title="Add plugins",AllowMultiple=true,FileTypeFilter=[new FilePickerFileType("Plugins (*.nro, *.zip)"){Patterns=["*.nro","*.zip"]}]});
+        await ImportPlugins(files.Select(f=>f.TryGetLocalPath()).OfType<string>());
+    }
+    async Task AddPluginFolder()
+    {
+        var folders=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Add plugins from a folder",AllowMultiple=true});
+        await ImportPlugins(folders.Select(f=>f.TryGetLocalPath()).OfType<string>());
+    }
+    async Task ImportPlugins(IEnumerable<string> sources)
+    {
+        var list=sources.ToList();if(list.Count==0)return;
+        var result=await Task.Run(()=>PluginImport.Import(list,RequireProject().PathIn("skyline","plugins")));
+        Surface.PluginActivity(false,PluginImport.Summary(result),result.Added.Count==0&&result.Errors.Count>0);
+        if(result.Added.Count>0)await CheckExternalChanges(force:true);
     }
 }

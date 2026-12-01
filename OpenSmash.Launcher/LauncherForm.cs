@@ -2770,17 +2770,23 @@ namespace OpenSmash.Launcher
             }
             else if (id == "setup_start") _ = FetchPlugins(false);
             else if (id == "setup_again") _ = FetchPlugins(true);
-            else if (id == "setup_add")
+            else if (id == "setup_add" || id == "setup_folder")
             {
-                using var d = new OpenFileDialog { Filter = "Plugin (*.nro)|*.nro|All files|*.*", Multiselect = true };
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                string folder = Path.Combine(_repo, "skyline", "plugins");
-                Directory.CreateDirectory(folder);
-                foreach (var src in d.FileNames)
+                string[] picked;
+                if (id == "setup_add")
                 {
-                    try { File.Copy(src, Path.Combine(folder, Path.GetFileName(src)), true); }
-                    catch (Exception ex) { UiLocale.Message(UiLocale.Interpolate($"Could not copy {Path.GetFileName(src)}: {ex.Message}"), "OpenSmash"); }
+                    using var d = new OpenFileDialog { Filter = "Plugins (*.nro, *.zip)|*.nro;*.zip|All files|*.*", Multiselect = true };
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    picked = d.FileNames;
                 }
+                else
+                {
+                    using var d = new FolderBrowserDialog { Description = "Add plugins from a folder" };
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    picked = new[] { d.SelectedPath };
+                }
+                var result = OpenSmash.Core.PluginImport.Import(picked, Path.Combine(_repo, "skyline", "plugins"));
+                _setupLog += OpenSmash.Core.PluginImport.Summary(result) + "\n";
                 UpdateMods();
                 _ = PushInstalledState();
                 Invalidate();

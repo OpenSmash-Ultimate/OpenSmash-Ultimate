@@ -182,6 +182,7 @@ public sealed partial class MainWindow : Window
                     try{await ModCommand("fetch",id=="setup_again"?["--again"]:[]);Surface.PluginActivity(false);}
                     catch{Surface.PluginActivity(false,failed:true);throw;}break;
                 case "setup_add":await AddPluginFiles();break;
+                case "setup_folder":await AddPluginFolder();break;
                 case "act:remove":
                     string[] names=Surface.SelectedModNames;if(names.Length>0)Surface.Confirm("REMOVE MODS?","Remove "+string.Join(", ",names)+" from this project?",async()=>{try{await ModCommand("remove",names);}catch(Exception error){Surface.Alert("COULD NOT REMOVE",error.Message);}});break;
                 case "act:build":await ModCommand("build");break;
