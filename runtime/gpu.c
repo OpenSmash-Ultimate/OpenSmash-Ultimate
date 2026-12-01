@@ -195,16 +195,52 @@ static void dma_surface(Engine *e, DmaSurface *s, u64 base, int pitch_linear, u3
     if (s->bd > 5) s->bd = 5;
 }
 
-#ifdef __APPLE__
+#ifndef __APPLE__
+/* Windows/Linux read a picture back only where the 2D engine has written one (a Mii fighter's icon), so
+ * other copies are untouched. SSBU_NO_PICTURE_READBACK=1: never (to rule this out). */
+static u64 blit_dst[8];
+static u32 blit_dst_next;
+static void blit_note(u64 g) {
+    if (!g) return;
+    for (u32 i = 0; i < 8; i++) if (blit_dst[i] == g) return;
+    blit_dst[blit_dst_next++ & 7] = g;
+}
+/* (one copy per picture: once it is in guest memory the address is forgotten, whatever it holds later) */
+static void blit_forget(u64 g) {
+    for (u32 i = 0; i < 8; i++) if (blit_dst[i] == g) blit_dst[i] = 0;
+}
+static int readback_wanted(u64 g) {
+    static int off = -1;
+    if (off < 0) { const char *v = getenv("SSBU_NO_PICTURE_READBACK"); off = v && atoi(v) != 0; }
+    if (off) return 0;
+    for (u32 i = 0; i < 8; i++) if (blit_dst[i] == g) return 1;
+    return 0;
+}
+#endif
+
 /* A picture the GPU drew where a copy reads (a Mii fighter's icon, shrunk by the 2D engine, then
  * copied out to be saved): only the host has it, so it is written into guest memory first, in the
  * copy's layout of its source (the surface's own, from its start). */
 static void surface_to_guest(const DmaSurface *src) {
-    static int told;
+    static u64 count, total_ns;
     u32 w, h;
     u8 *px;
     u64 g = guest(src->base);
-    if (!g || !gfx_surface_pixels(g, &w, &h, &px)) return;
+    if (!g) return;
+#ifndef __APPLE__
+    if (!readback_wanted(g)) return;
+#endif
+    u64 t0 = rt_clock_ns();
+    if (!gfx_surface_pixels(g, &w, &h, &px)) return;
+    /* (block linear only; width in bytes, or in elements for a remapped copy. A picture the host kept for this address long ago, the memory since used for something else: only a copy of the
+     * surface's own size is a copy of that picture) */
+    if (!src->pitch_linear && ((src->width != w * 4 && src->width != w) || (src->height && src->height != h))) {
+        static int skipped;
+        if (skipped++ < 8) fprintf(stderr, "[gpu] copy engine: %ux%u picture at %#llx not read back: the copy's source is %ux%u (%s)\n", w, h, g,
+                                   src->width, src->height, src->pitch_linear ? "pitch linear" : "block linear");
+        free(px);
+        return;
+    }
     DmaSurface s = *src;
     s.ox = s.oy = 0;
     if (!s.pitch_linear && s.width < w * 4) s.width = w * 4;
@@ -214,9 +250,14 @@ static void surface_to_guest(const DmaSurface *src) {
             if (d) { memcpy(P(void, d), px + ((u64)y * w + x) * 4, 4); gpu_rb_wrote(d, 4); }
         }
     free(px);
-    if (told++ < 8) fprintf(stderr, "[gpu] copy engine: read the GPU's %ux%u picture at %#llx back first\n", w, h, g);
-}
+#ifndef __APPLE__
+    blit_forget(g);
 #endif
+    total_ns += rt_clock_ns() - t0;
+    if (++count <= 64 || !(count & 63))
+        fprintf(stderr, "[gpu] copy engine: read the GPU's %ux%u picture at %#llx back first (copy source %ux%u): %llu read-backs, %.1f ms in all\n",
+                w, h, g, src->width, src->height, (unsigned long long)count, total_ns / 1e6);
+}
 
 static void dma_launch(Engine *e, u32 arg) {
     u64 src_va = (u64)e->regs[0x100] << 32 | e->regs[0x101], dst_va = (u64)e->regs[0x102] << 32 | e->regs[0x103];
@@ -232,9 +273,7 @@ static void dma_launch(Engine *e, u32 arg) {
         DmaSurface src, dst;
         dma_surface(e, &src, src_va, (arg >> 7) & 1, e->regs[0x104], 0x1CA);
         dma_surface(e, &dst, dst_va, (arg >> 8) & 1, e->regs[0x105], 0x1C3);
-#ifdef __APPLE__
         surface_to_guest(&src);
-#endif
         u32 comps = e->regs[0x1C2], csize = ((comps >> 16) & 3) + 1, nsrc = ((comps >> 20) & 3) + 1, ndst = ((comps >> 24) & 3) + 1;
         u32 src_bpe = remap ? csize * nsrc : 1, dst_bpe = remap ? csize * ndst : 1;
         int identity = !remap || (nsrc == ndst && (comps & 0x7777) == (0x3210 & ((1u << (4 * ndst)) - 1)));
@@ -464,6 +503,9 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
         if (method == 0x0C0) dma_launch(e, arg);
         break;
     case CLASS_2D:
+#ifndef __APPLE__
+        if (method == 0x237) blit_note(gpu_va_to_guest((u64)e->regs[0x88] << 32 | e->regs[0x89]));
+#endif
         if (method == 0x237) { gfx_blit2d(e->regs); if (gpu_lat_on && !gpu_job_hidden) lat_note(gpu_va_to_guest((u64)e->regs[0x88] << 32 | e->regs[0x89])); }   /* PIXELS_FROM_MEMORY_SRC_Y0_INT: blit */
         break;
     case CLASS_I2M:
