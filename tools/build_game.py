@@ -205,6 +205,70 @@ def romfs_cfg_ok(cfg):
     return bool(files) and all(os.path.isfile(p) for p in files)
 
 
+RELOCATED_CFGS = ("romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg")
+
+
+def moved_path(path, modules):
+    """(a folder moved or copied) path, a file of some dump/modules folder that is not there, as the same file in
+    modules when it is there; else None. Only dump/modules' own files: the game's files elsewhere are not guessed
+    (as the runtime: runtime/hle_fs.c rom_file_open)."""
+    parts = [p for p in re.split(r"[\\/]+", path) if p]
+    at = None
+    for i in range(len(parts) - 2):
+        if parts[i].lower() == "dump" and parts[i + 1].lower() == "modules":
+            at = i + 2
+    if at is None or at >= len(parts):
+        return None
+    candidate = os.path.join(modules, *parts[at:])
+    return candidate if os.path.isfile(candidate) else None
+
+
+def relocate_cfgs(modules=None, env=os.environ):
+    """(SSBU_RELOCATE_CFG, on unless 0) The game data's cfgs (romfs.cfg, romfs_base.cfg, romfs_vanilla.cfg) name their
+    files by full path. In a folder that was moved, or copied from another PC, the dump/modules files they name are
+    under the old path: the game finds them anyway (runtime/hle_fs.c), but step 3 called the game data not set up
+    (romfs_cfg_ok) and asked for the game files again - which the update's build cannot ask: "There is no folder ..."
+    on 0.5.5's first day (17 PCs with a copied folder, BFDDE6B5/E21F9FFE). Each such line is pointed at this folder's
+    dump/modules, when the file is there; the cfg as it was is kept beside it (<name>.before-move). Returns the cfgs
+    rewritten. SSBU_RELOCATE_CFG=0: nothing changed, as before."""
+    if env.get("SSBU_RELOCATE_CFG", "").strip() == "0":
+        return []
+    modules = modules or MODULES
+    done = []
+    for name in RELOCATED_CFGS:
+        cfg = os.path.join(modules, name)
+        try:
+            with open(cfg, encoding="utf-8-sig", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        changed = False
+        out = []
+        for line in lines:
+            text = line.strip()
+            if text and text != "layered" and not text.isdigit() and not os.path.isfile(text):
+                moved = moved_path(text, modules)
+                if moved:
+                    out.append(moved)
+                    changed = True
+                    continue
+            out.append(line)
+        if not changed:
+            continue
+        try:
+            keep = cfg + ".before-move"
+            if not os.path.exists(keep):
+                shutil.copyfile(cfg, keep)
+            with open(cfg + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(out) + "\n")
+            os.replace(cfg + ".tmp", cfg)
+            done.append(name)
+            log(f"  dump\\modules\\{name}: the folder was moved or copied: its files are named by their place here now")
+        except OSError as e:
+            log(f"  dump\\modules\\{name} names its files by their old place and could not be written ({e})")
+    return done
+
+
 def aoc_done(modules=None):
     """The DLC step is done: aoc.cfg is there, or step 7 found no DLC (aoc.none)."""
     modules = modules or MODULES
@@ -221,6 +285,7 @@ def prepared():
     """Everything step 3 to 8 make from the game files is there: the program (13.0.5's), the
     fonts (or the open ones), the game data's cfg (and the files it reads) and the DLC step. Then
     the game files are not asked for."""
+    relocate_cfgs()   # (a moved or copied folder: SSBU_RELOCATE_CFG)
     return (not [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(EXEFS, n))]
             and old_folder_version() is None
             and fonts_done() and romfs_cfg_ok(os.path.join(MODULES, "romfs.cfg")) and aoc_done())
@@ -1192,6 +1257,118 @@ def in_use(path):
         return e.errno == errno.ETXTBSY
 
 
+def windows_game_processes(path):
+    """(Windows) [(pid, has a visible window)] of the processes running the program at path: Toolhelp's process list,
+    each one's image path (QueryFullProcessImageNameW), and the top-level windows (EnumWindows). [] elsewhere, or
+    when the list cannot be read."""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+    k32, u32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.OpenProcess.restype = wintypes.HANDLE
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)   # (TH32CS_SNAPPROCESS)
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return []
+    want = os.path.normcase(os.path.abspath(path))
+    name = os.path.basename(want)
+    pids = []
+    try:
+        e = Entry()
+        e.dwSize = ctypes.sizeof(Entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            if e.szExeFile.lower() == name:
+                h = k32.OpenProcess(0x1000, False, e.th32ProcessID)   # (PROCESS_QUERY_LIMITED_INFORMATION)
+                if h:
+                    buf, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+                    if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and os.path.normcase(buf.value) == want:
+                        pids.append(e.th32ProcessID)
+                    k32.CloseHandle(h)
+            ok = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    shown = set()
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _):
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids and u32.IsWindowVisible(hwnd):
+            shown.add(pid.value)
+        return True
+    u32.EnumWindows(proc(each), 0)
+    return [(pid, pid in shown) for pid in pids]
+
+
+def end_process(pid):
+    """(Windows) TerminateProcess, then up to 10 s for it to end. True when it ended."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    h = k32.OpenProcess(0x0001 | 0x00100000, False, pid)   # (PROCESS_TERMINATE | SYNCHRONIZE)
+    if not h:
+        return False
+    try:
+        k32.TerminateProcess(h, 1)
+        return k32.WaitForSingleObject(h, 10000) == 0
+    finally:
+        k32.CloseHandle(h)
+
+
+def program_holders_plan(processes, unattended, env=os.environ):
+    """What to do about a program that can't be written (processes: windows_game_processes'): "end" the game
+    processes when the launcher's build runs them over (unattended, SSBU_END_HUNG_GAME not 0) and none has a window
+    on screen: a game that hangs after it was quit (0.5.5's first day: 10 updates stopped on "The game is running"
+    hours after the last match); "close" when a game with a window runs (the player's to close); "wait" when no
+    process runs it (an antivirus reading the new file, the read-only attribute)."""
+    if not processes:
+        return "wait"
+    if unattended and env.get("SSBU_END_HUNG_GAME", "").strip() != "0" and not any(shown for _pid, shown in processes):
+        return "end"
+    return "close"
+
+
+def free_program(path, shown_name, wait=10.0):
+    """The game's program at path is to be built over and cannot be written (in_use): what holds it is ended, waited
+    for or named (program_holders_plan). Raises Failed when it stays held."""
+    processes = windows_game_processes(path)
+    plan = program_holders_plan(processes, not can_ask())
+    if plan == "end":
+        pids = ", ".join(str(p) for p, _s in processes)
+        log(f"  {shown_name} still runs with no window (process {pids}): a game that did not end when it was quit; "
+            "ending it (SSBU_END_HUNG_GAME=0: not)")
+        for pid, _shown in processes:
+            end_process(pid)
+    elif plan == "wait" and os.name == "nt":
+        try:   # (the read-only attribute: what a copy from some archives or drives leaves)
+            import stat
+            if not os.stat(path).st_mode & stat.S_IWRITE:
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+                log(f"  {shown_name} was read-only: made writable")
+        except OSError:
+            pass
+    end = time.time() + wait
+    while in_use(path) and time.time() < end:
+        time.sleep(0.5)
+    if not in_use(path):
+        return
+    if plan == "wait":
+        raise Failed(f"{shown_name} can't be written, though no game runs from it: another program holds it (most often "
+                     "an antivirus reading it). Wait a minute, then run this again; if it stays, restart the PC.")
+    pids = ", ".join(str(p) for p, _s in processes)
+    raise Failed(f"The game is running from {shown_name}" + (f" (process {pids})" if pids else "") + ": close it, then "
+                 "run this again. If no game window is open, end ssbu.exe in the Task Manager (Details tab).")
+
+
 PLUGINS_FIRST_STAMP = os.path.join(DUMP, "skyline", "plugins_first.txt")
 
 
@@ -1260,6 +1437,7 @@ def build(a):
     if a.game and os.path.exists(no_aoc):   # (a game folder named now may have DLC that the last one hadn't)
         os.remove(no_aoc)
     old = old_folder_version()   # (set up from another version before: set up again from 13.0.5's files)
+    relocate_cfgs()   # (a moved or copied folder: its cfgs name dump/modules by the old path - SSBU_RELOCATE_CFG)
     exefs_done = not old and not [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(EXEFS, n))]
     romfs_done = not old and romfs_cfg_ok(cfg)
     log("\n[3/9] Your folders")
@@ -1268,6 +1446,19 @@ def build(a):
     game = keys = firmware = fonts_from = None
     # (a game folder named on the command line is always looked at: it may hold another version now)
     if a.game or old or not (exefs_done and romfs_done and aoc_done()):
+        if not a.game and os.environ.get("SSBU_SAY_WHY_GAME_FILES", "").strip() != "0":
+            # (said before the question: a launcher's build that cannot ask stops on it, and its report shows this line)
+            why = []
+            if old:
+                why.append(f"the game was set up from {old}")
+            else:
+                if not exefs_done:
+                    why.append("its program (dump\\exefs)")
+                if not romfs_done:
+                    why.append("its data (dump\\modules\\romfs.cfg, or a file it reads, is not there)")
+            if not aoc_done():
+                why.append("the DLC step (dump\\modules\\aoc.cfg)")
+            log("  the game files are needed again for: " + ", ".join(why))
         game = ask_folder("game", a.game, saved)
     if missing_fonts(FONTS):
         # (no firmware: --no-firmware (a.firmware ""), or none last time (dump/fonts.none) unless --firmware names one now)
@@ -1389,7 +1580,7 @@ def build(a):
         log(f"  {exe} is newer than everything it is built from: nothing to do (delete it to build again)")
     else:
         if in_use(EXE):
-            raise Failed(f"The game is running from {exe}: close it, then run this again.")
+            free_program(EXE, exe)
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             plugins_first(a.jobs)
         if not MACOS:

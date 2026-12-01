@@ -744,6 +744,102 @@ class RomfsCfgTests(unittest.TestCase):
         self.assertTrue(romfs_cfg_ok(self.cfg))
 
 
+class RelocateCfgTests(unittest.TestCase):
+    """A folder moved, or copied from another PC (0.5.5's first day, BFDDE6B5/E21F9FFE): romfs.cfg names dump/modules'
+    files by the old full path; step 3 must not call the game data missing (and ask for the game files) when the files
+    are in this folder's dump/modules."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='build-game-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_relocate')['relocate_cfgs'].__globals__
+        self.logged = []
+        self.ns['log'] = lambda msg='': self.logged.append(msg)
+        self.modules = Path(self.temp.name) / 'new place' / 'dump' / 'modules'
+        (self.modules / 'base-0100').mkdir(parents=True)
+        (self.modules / 'romfs.layers').write_bytes(b'map')
+        (self.modules / 'base-0100' / 'romfs.bin').write_bytes(b'base')
+        (self.modules / 'romfs_update.bin').write_bytes(b'patch')
+        self.old = 'D:\\Super Smash Bros. Ultimate\\dump\\modules'
+        self.game = 'E:\\my game\\update.nsp'   # (a game file read in place: elsewhere, never guessed)
+        self.cfg = self.modules / 'romfs.cfg'
+
+    def write(self, *lines):
+        self.cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+    def test_moved_layered_cfg_points_here(self):
+        self.write('layered', f'{self.old}\\romfs.layers', f'{self.old}\\base-0100\\romfs.bin', f'{self.old}/romfs_update.bin')
+        self.assertFalse(self.ns['romfs_cfg_ok'](str(self.cfg)))
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), ['romfs.cfg'])
+        self.assertTrue(self.ns['romfs_cfg_ok'](str(self.cfg)))
+        lines = self.cfg.read_text(encoding='utf-8').split('\n')
+        self.assertEqual(lines[0], 'layered')
+        self.assertEqual(Path(lines[2]), self.modules / 'base-0100' / 'romfs.bin')
+        self.assertIn(self.old, (self.modules / 'romfs.cfg.before-move').read_text(encoding='utf-8'))
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])   # (once: then nothing to do)
+
+    def test_plain_cfg_keeps_its_offset(self):
+        self.write(f'{self.old}\\base-0100\\romfs.bin', '0')
+        self.ns['relocate_cfgs'](str(self.modules), env={})
+        lines = self.cfg.read_text(encoding='utf-8').split('\n')
+        self.assertEqual((Path(lines[0]), lines[1]), (self.modules / 'base-0100' / 'romfs.bin', '0'))
+
+    def test_game_files_elsewhere_are_not_guessed(self):
+        self.write('layered', f'{self.old}\\romfs.layers', self.game)
+        self.ns['relocate_cfgs'](str(self.modules), env={})
+        lines = self.cfg.read_text(encoding='utf-8').split('\n')
+        self.assertEqual(Path(lines[1]), self.modules / 'romfs.layers')
+        self.assertEqual(lines[2], self.game)
+        self.assertFalse(self.ns['romfs_cfg_ok'](str(self.cfg)))   # (still asks for the game files: they are needed)
+
+    def test_missing_here_too_is_left(self):
+        self.write(f'{self.old}\\gone.bin', '0')
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
+        self.assertFalse((self.modules / 'romfs.cfg.before-move').exists())
+
+    def test_switch_off(self):
+        self.write(f'{self.old}\\base-0100\\romfs.bin', '0')
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={'SSBU_RELOCATE_CFG': '0'}), [])
+        self.assertIn(self.old, self.cfg.read_text(encoding='utf-8'))
+
+
+class ProgramHoldersTests(unittest.TestCase):
+    """0.5.5's first day: 10 update builds stopped on "The game is running from build\\ssbu.exe" hours after the last
+    match. A game process of this folder with no window, under the launcher's build (nobody to ask), is ended."""
+
+    plan = staticmethod(BUILD['program_holders_plan'])
+
+    def test_plans(self):
+        self.assertEqual(self.plan([], True, env={}), 'wait')
+        self.assertEqual(self.plan([(10, False)], True, env={}), 'end')
+        self.assertEqual(self.plan([(10, False), (11, True)], True, env={}), 'close')
+        self.assertEqual(self.plan([(10, False)], False, env={}), 'close')   # (a person at the terminal: theirs to close)
+        self.assertEqual(self.plan([(10, False)], True, env={'SSBU_END_HUNG_GAME': '0'}), 'close')
+
+    def test_no_process_of_another_path(self):
+        if os.name != 'nt':
+            self.skipTest('Windows')
+        self.assertEqual(BUILD['windows_game_processes'](str(ROOT / 'build' / 'no-such-program.exe')), [])
+        me = BUILD['windows_game_processes'](sys.executable)   # (this Python: found, by its own path)
+        self.assertIn(os.getpid(), [pid for pid, _shown in me])
+
+    def test_free_program_names_the_process(self):
+        ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free')['free_program'].__globals__
+        ended = []
+        ns.update(windows_game_processes=lambda path: [(4242, True)], in_use=lambda path: True, can_ask=lambda: False,
+                  end_process=ended.append, log=lambda msg='': None)
+        with self.assertRaises(ns['Failed']) as e:
+            ns['free_program']('x', 'build\\ssbu.exe', wait=0)
+        self.assertIn('process 4242', str(e.exception))
+        self.assertIn('close it, then run this again', str(e.exception))
+        self.assertEqual(ended, [])
+        state = {'held': True}
+        ns.update(windows_game_processes=lambda path: [(4243, False)], in_use=lambda path: state['held'],
+                  end_process=lambda pid: (ended.append(pid), state.update(held=False)))
+        ns['free_program']('x', 'build\\ssbu.exe', wait=0)
+        self.assertEqual(ended, [4243])
+
+
 class VersionFileTests(unittest.TestCase):
     """version.txt, the game version the launcher window and the game's settings menu show."""
 

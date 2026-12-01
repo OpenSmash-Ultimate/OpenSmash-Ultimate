@@ -27,7 +27,16 @@ if (-not $python) {
 }
 if (-not $python) { throw "Python 3.10 or newer was not found. Run the setup first." }
 
-if (Get-Process -Name ssbu -ErrorAction SilentlyContinue) {
+# (SSBU_GAME_CHECK_PATH, on unless 0) only a game running from THIS folder's build\ssbu.exe stops the build: an ssbu.exe
+# of another install (SSBU Arena's, another OpenSmash copy) has nothing to do with it, and build_game.py ends a game of
+# this folder that hangs with no window or names it (free_program). 0: any process named ssbu, as before.
+$own = [System.IO.Path]::GetFullPath((Join-Path $Root "build\ssbu.exe"))
+$games = @(Get-Process -Name ssbu -ErrorAction SilentlyContinue)
+if ($env:SSBU_GAME_CHECK_PATH -ne '0') {
+    $games = @($games | Where-Object { try { $_.Path -and ([System.IO.Path]::GetFullPath($_.Path) -eq $own) } catch { $false } })
+    $games = @($games | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })   # (windowless: build_game.py's to end)
+}
+if ($games.Count -gt 0) {
     throw "The game is still running. Close it before building again."
 }
 
