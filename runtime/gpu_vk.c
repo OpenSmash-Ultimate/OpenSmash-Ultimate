@@ -4172,8 +4172,41 @@ static void prep_note_from(const char *line) {
  * complete afterwards. */
 static int prep_run(const char *root) {
     char py[1200], cmd[2600], cwd[MAX_PATH * 2];
-    snprintf(py, sizeof py, "%s\\deps\\python\\python.exe", root);
-    int have_py = GetFileAttributesA(py) != INVALID_FILE_ATTRIBUTES;
+    /* SSBU_VK_PREP_VENV (1 = default, 0 = as before): the installer's own Python first, deps\venv\Scripts\python.exe, which
+     * has the packages the tool imports (zstandard for arc.py). Before, only deps\python\python.exe was looked for, which a
+     * player's install does not have, and then "python.exe" from the PATH: a PC's Python without those packages (or the
+     * Store's stand-in) ended the tool at once with code 1, so on an AMD card - the one card whose game runs this
+     * preparation itself, for the exact-f32tof16 SPIR-V (#353) the launcher's Prepare Shaders does not make - every
+     * program was translated in play, match after match (#510: "the tool ended with code 1"). */
+    int have_py = 0;
+    {   const char *e = getenv("SSBU_VK_PREP_VENV");
+        if (!(e && *e == '0')) {
+            snprintf(py, sizeof py, "%s\\deps\\venv\\Scripts\\python.exe", root);
+            have_py = GetFileAttributesA(py) != INVALID_FILE_ATTRIBUTES;
+        }
+    }
+    if (!have_py) {
+        snprintf(py, sizeof py, "%s\\deps\\python\\python.exe", root);
+        have_py = GetFileAttributesA(py) != INVALID_FILE_ATTRIBUTES;
+    }
+    {   /* (SSBU_VK_PREP_VENV) then the Python the installer chose, build\python_path.txt, as hle_mod_switch.c (#173) */
+        const char *e = getenv("SSBU_VK_PREP_VENV");
+        char file[1300], line[1100];
+        snprintf(file, sizeof file, "%s\\build\\python_path.txt", root);
+        FILE *pf = !have_py && !(e && *e == '0') ? fopen(file, "rb") : NULL;
+        if (pf) {
+            if (fgets(line, sizeof line, pf)) {
+                size_t k = strcspn(line, "\r\n");
+                line[k] = 0;
+                while (k && (line[k - 1] == ' ' || line[k - 1] == '"')) line[--k] = 0;
+                const char *s = line;
+                while (*s == ' ' || *s == '"') s++;
+                if (*s && GetFileAttributesA(s) != INVALID_FILE_ATTRIBUTES) { snprintf(py, sizeof py, "%s", s); have_py = 1; }
+            }
+            fclose(pf);
+        }
+    }
+    fprintf(stderr, "[vulkan] preparing shaders: Python %s\n", have_py ? py : "python.exe (from the PATH)");
     /* (--by-game: the tool pauses while a game runs, and this one is the game, waiting for it) */
     snprintf(cmd, sizeof cmd, "\"%s\" \"%s\\tools\\shader_aot.py\" --priority low --no-warm --by-game", have_py ? py : "python.exe", root);
     if (!GetFullPathNameA(root, sizeof cwd, cwd, NULL)) snprintf(cwd, sizeof cwd, "%s", root);
