@@ -15,8 +15,9 @@
  * Here, in such a fight, is_prepared_movie answers 1 from SSBU_RB_MOVIE_PREP_FRAMES (default 30) logic frames after
  * prepare_movie, and is_end_movie 1 from SSBU_RB_MOVIE_END_FRAMES (default 300) after start_movie; before that, 0. Both
  * frames are logic frames of the calls themselves (0x71052c5184, the same on both games and in a re-run). If the movie
- * is not loaded yet when is_prepared_movie turns 1, the caller waits for it here (real time, at most 2 s; the movie's
- * threads run on real time meanwhile: kernel_rb_movie_now) so start_movie finds it loaded; a movie still playing when
+ * is not loaded yet when is_prepared_movie turns 1 (seen in a catch-up, whose frames come faster than real time), it is
+ * started all the same and plays once loaded (SSBU_RB_MOVIE_WAIT_MS=<ms>, default 0: wait that long for it first - a
+ * 2 s wait there never saw it load, its loading goes on in the frames after: a 2 s hitch for nothing); a movie still playing when
  * is_end_movie turns 1 is cut by the script's exit_movie as the status ends (Sephiroth's ends at its own 345-frame
  * count either way, as with the real clock). The movie itself still plays on real time (SSBU_RB_CLOCK_MOVIE_REAL). */
 #include "host.h"
@@ -32,7 +33,7 @@ int kernel_rb_movie_now(void);       /* (kernel.c: the other threads on real tim
 extern volatile int rb_clock_fixed;  /* (kernel.c: the fixed clock of a fight with savestates) */
 
 #define MOVIE_LOGIC_FRAME 0x71052c5184ull   /* (the match's logic frame, as hle_fight_test.c's SSBU_DEBUG_FINAL_LOGIC) */
-static int movie_frames = -1, prep_frames = 30, end_frames = 300;
+static int movie_frames = -1, prep_frames = 30, end_frames = 300, wait_ms = 0;
 static GuestFn *orig_prepare, *orig_prepared, *orig_start, *orig_end;
 static volatile long long prep_at = -1, start_at = -1;   /* (logic frames of the last prepare_movie / start_movie) */
 static long long said_prep, said_end, waits, waits_ms, waits_failed;
@@ -40,10 +41,11 @@ static long long said_prep, said_end, waits, waits_ms, waits_failed;
 static int movie_switch(void) {
     if (movie_frames < 0) {
         const char *e = getenv("SSBU_RB_MOVIE_FRAMES"), *s = getenv("SSBU_RB_CLOCK_STALL_SYNC"), *p = getenv("SSBU_RB_MOVIE_PREP_FRAMES"),
-                   *n = getenv("SSBU_RB_MOVIE_END_FRAMES");
+                   *n = getenv("SSBU_RB_MOVIE_END_FRAMES"), *w = getenv("SSBU_RB_MOVIE_WAIT_MS");
         movie_frames = !(e && *e == '0') && !(s && *s == '0');
         if (p && *p && atoi(p) >= 0) prep_frames = atoi(p);
         if (n && *n && atoi(n) >= 0) end_frames = atoi(n);
+        if (w && *w && atoi(w) >= 0) wait_ms = atoi(w);
     }
     return movie_frames;
 }
@@ -72,15 +74,16 @@ static void prepared_hook(Cpu *c) {
     if (!rb_clock_fixed) return;
     long long f = logic_frame(), at = prep_at;
     int real = (int)(c->x[0] & 1), det = at >= 0 && f >= at && f - at >= prep_frames;
-    if (det && !real) {   /* (not loaded yet on this PC: wait for it here, so the movie starts loaded) */
+    if (det && !real) {   /* (not loaded yet on this PC: started all the same; SSBU_RB_MOVIE_WAIT_MS: wait for it first) */
         kernel_rb_movie_now();
         double t0 = (double)GetTickCount64();
         int st = movie_state(mgr);
-        while (st != 4 && st >= 0 && st < 4 && (double)GetTickCount64() - t0 < 2000) { Sleep(1); st = movie_state(mgr); }
+        while (st != 4 && st >= 0 && st < 4 && (double)GetTickCount64() - t0 < wait_ms) { Sleep(1); st = movie_state(mgr); }
         long long ms = (long long)((double)GetTickCount64() - t0);
         waits++; waits_ms += ms; if (st != 4) waits_failed++;
-        fprintf(stderr, "[rb] movie frames: logic frame %lld, %lld after prepare_movie: not loaded yet here, waited %lld ms for it (%s; SSBU_RB_MOVIE_FRAMES; %lld waits, %lld ms in all)\n",
-                f, f - at, ms, st == 4 ? "loaded" : "not loaded in 2 s: started anyway", waits, waits_ms);
+        if (waits <= 8)
+            fprintf(stderr, "[rb] movie frames: logic frame %lld, %lld after prepare_movie: not loaded yet here (state %d), %s (waited %lld ms; SSBU_RB_MOVIE_WAIT_MS=%d; %lld times)\n",
+                    f, f - at, st, st == 4 ? "loaded meanwhile" : "started all the same", ms, wait_ms, waits);
     }
     if (det != real && said_prep < 8 && (said_prep++, 1))
         fprintf(stderr, "[rb] movie frames: is_prepared_movie at logic frame %lld (%lld after prepare_movie): %d here, %d by the logic frame (SSBU_RB_MOVIE_PREP_FRAMES=%d)\n",
