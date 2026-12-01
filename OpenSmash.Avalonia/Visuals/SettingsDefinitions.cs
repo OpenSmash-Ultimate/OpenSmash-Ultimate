@@ -80,7 +80,7 @@ void InitializeSettings() {
                 new SettingTab { Name = "Display", SettingKeys = new[] { "window", "window_size", "pacing", "preload_shaders", "ui_language" } },
                 new SettingTab { Name = "Graphics", SettingKeys = new[] { "render_scale", "gpu", "renderer", "overlay", "hide_cursor" } },
                 new SettingTab { Name = "Audio", SettingKeys = new[] { "volume" } },
-                new SettingTab { Name = "Online", SettingKeys = new[] { "name", "lobby", "code", "server", "direct", "region", "net_ping" } },   // ("region": v0.5.0, after the original rows; "net_ping": v0.5.4)
+                new SettingTab { Name = "Online", SettingKeys = new[] { "name", "lobby", "code", "server", "direct", "region", "max_ping", "max_ping_mode", "net_ping" } },   // ("region": v0.5.0, after the original rows; "net_ping": v0.5.4)
                 new SettingTab { Name = "Controllers", SettingKeys = new[] { "keyboard_player", "background", "pads", "remap" } },
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
@@ -116,6 +116,9 @@ void InitializeSettings() {
                 new Setting { Key = "direct", Label = "Direct connections", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
                 // (v0.5.0: the official lobbies, one a region - OpenSmash.Core.ServerRegion; config/server_region.txt, the game's menu writes it too)
                 new Setting { Key = "region", Label = "Server region", Values = SettingDefaults.Choices["region"], Labels = SettingDefaults.RegionLabels },
+                // (the latency limit: OpenSmash.Core.LatencyLimit, config/latency_limit.txt; typed here, the WinForms launcher has a slider too)
+                new Setting { Key = "max_ping", Label = "Max ping", Text = true },
+                new Setting { Key = "max_ping_mode", Label = "Max ping mode", Values = new[] { "flexible", "strict" }, Labels = new[] { "Flexible: widens while you search", "Strict: never above it" } },
                 // (display.ini net_ping, SSBU_NET_PING: each other player's ping and the input delay in an online rollback fight; as OpenSmash.Launcher/LauncherForm.cs)
                 new Setting { Key = "net_ping", Label = "Ping in online fights", Values = new[] { "1", "0" }, Labels = new[] { "Shown, with the input delay", "Hidden" } },
                 new Setting { Key = "keyboard_player", Label = "Keyboard plays as", Values = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "0" }, Labels = new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8", "Nobody (no keyboard)" } },
@@ -131,7 +134,10 @@ void InitializeSettings() {
         public void RegionMeasured() => InvalidateVisual();
         // (the Online rows a lobby choice does not use are not shown at all - OpenSmash.Core.OnlineSettings: the official lobby
         // has no code, no server of one's own, no Direct connections; a server of one's own has no region)
-        bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "region"
+        bool SettingVisible(string key)=>key is "max_ping" or "max_ping_mode"
+            ? OpenSmash.Core.OnlineSettings.Shown("region", _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), false)
+                && (key == "max_ping" || _iniValues.GetValueOrDefault("max_ping", "off") != "off")
+            : key is "code" or "server" or "direct" or "region"
             ? OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), Project == null || OpenSmash.Core.OfficialLobby.Override(Project.Root) != null)
             : key!="preload_shaders"||_shaderUi||ShadersPending();
 
@@ -320,6 +326,7 @@ void InitializeSettings() {
             _iniValues["name"] = FirstLine(Project.ConfigFile("online_name.txt"));
             // (Europe, North America East or South America: "auto" shows as the region it plays on, written only when one is picked)
             _iniValues["region"] = OpenSmash.Core.OnlineSettings.RegionShown(Project.Root);
+            (_iniValues["max_ping"], _iniValues["max_ping_mode"], _, _) = OpenSmash.Core.LatencyLimit.Read(Project.Root);
             // (what the lobby choice does not use, shown reset: an official lobby's leftover code, server or Direct
             // connections from an older launcher's files - the game's line has none of them; an unset line is written
             // below as the official lobby)
@@ -371,6 +378,8 @@ void InitializeSettings() {
             if (serverReady && serverChanged) SetFirstLine(Project.ConfigFile("online_server.txt"), SettingDefaults.LineFromLobby(lobby, code, host));
             if (_changedSettings.Contains("name")) SetFirstLine(Project.ConfigFile("online_name.txt"), _iniValues.GetValueOrDefault("name", "").Trim());
             if (_changedSettings.Contains("direct")) SetFirstLine(Project.ConfigFile("online_direct.txt"), _iniValues.GetValueOrDefault("direct", SettingDefaults.OfFile("online_direct.txt")));
+            if (_changedSettings.Contains("max_ping") || _changedSettings.Contains("max_ping_mode"))
+                OpenSmash.Core.LatencyLimit.Write(Project.Root, _iniValues.GetValueOrDefault("max_ping", "off"), _iniValues.GetValueOrDefault("max_ping_mode", "flexible"));
             bool regionChanged = _changedSettings.Contains("region");
             if (regionChanged) OpenSmash.Core.ServerRegion.SetSetting(Project.Root, _iniValues.GetValueOrDefault("region", OpenSmash.Core.ServerRegion.Auto));
             string launcherIni = Project.ConfigFile("launcher.ini");

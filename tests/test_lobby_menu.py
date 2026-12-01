@@ -809,10 +809,12 @@ class Version(MenuTest):
         m.key('ESC')   # (opened again: read from the file)
         self.assertEqual(m.row('Netplay version')['value'], '3 (being tried out)')
 
-    def join_of(self, **kw):
-        """The first JOIN a menu's game sends to a fake lobby."""
+    def join_of(self, official=False, **kw):
+        """The first JOIN a menu's game sends to a fake lobby (official: the fake one is the official lobby)."""
         lobby = FakeLobby()
         self.fakes.append(lobby)
+        if official:
+            kw['SSBU_OFFICIAL_LOBBY'] = lobby.address
         m = self.menu(lobby.address, **kw)
         m.ask('net 0')   # (the client starts when first asked, as the game's overlay asks)
         return lobby.next(R.JOIN)[0], m
@@ -828,6 +830,14 @@ class Version(MenuTest):
         self.assertEqual((join[2], len(join), join[R.JOIN_SIZE:R.JOIN_SIZE + 2]), (2, R.JOIN_SIZE + tail, b'WS'))
         join, _ = self.join_of(files={'online_protocol.txt': '4\n'})   # (not a version: the default)
         self.assertEqual((join[2], len(join)), (2, R.JOIN_SIZE + tail))
+
+    def test_latency_limit_in_join(self):
+        """config/latency_limit.txt on: the official lobby's JOIN ends with "LL" (runtime/net_latency.h), no other's."""
+        limit, block = {'config/latency_limit.txt': '60 strict\n'}, b'LL' + bytes([0, 8, 1, 0, 0, 60, 0, 30, 0, 60])
+        join, _ = self.join_of(official=True, files=limit)
+        self.assertEqual(join[-12:], block)
+        join, _ = self.join_of(files=limit)
+        self.assertNotIn(block, join)
 
     def test_variable_wins(self):
         join, m = self.join_of(protocol=2, files={'online_protocol.txt': '3\n'})
@@ -887,6 +897,21 @@ class Region(MenuTest):
         e.go_to('Play online in')
         e.key('LEFT')   # (the first choice: around to the last, This network)
         self.assertEqual((e.row('Play online in')['value'], e.file('online_server.txt')), ('this network (LAN)', 'lan'))
+
+    def test_max_ping(self):
+        """Max ping (config/latency_limit.txt): off by default, in steps of 10; the mode's row only with a limit on."""
+        m = self.online(files={'config/latency_limit.txt': 'off'})
+        self.assertEqual(m.row('Max ping')['value'], 'Off')
+        self.assertNotIn('Max ping mode', m.labels())
+        m.go_to('Max ping')
+        m.key('RIGHT')
+        self.assertEqual((m.row('Max ping')['value'], m.file('config/latency_limit.txt')), ('20 ms', '20 flexible 30 60'))
+        m.go_to('Max ping mode')
+        m.key('RIGHT')
+        self.assertEqual((m.row('Max ping mode')['value'], m.file('config/latency_limit.txt')), ('Strict', '20 strict'))
+        m.go_to('Max ping')
+        m.key('LEFT')
+        self.assertEqual(m.file('config/latency_limit.txt'), 'off')
 
     def test_auto_then_each_region(self):
         m = self.online(files={'config/server_region_auto.txt': 'eu 24 1700000000\n'})
