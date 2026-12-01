@@ -461,6 +461,27 @@ class Server(unittest.TestCase):
     def test_other_host_names_are_refused(self):   # (DNS rebinding)
         self.assertEqual(self.call("GET", "/api/state", host="evil.example:80")[0], 403)
 
+    def test_fighter_icons_from_the_pack(self):
+        """(v0.5.5) /fighter-icon/<folder>.png from the release's zip beside the launcher; none there: 404 (initials)"""
+        import io
+        import zipfile
+        png = bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10]) + b"data"
+        app = launcher.App(self.root, "k3y")
+        self.assertIsNone(app.fighter_icon_png("jack"))
+        self.assertEqual(self.call("GET", "/fighter-icon/jack.png")[0], 404)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("jack/1.png", png)
+            z.writestr("fox/1.png", b"<html>")
+            z.writestr("CREDITS.txt", b"x")
+        with open(os.path.join(self.root, "opensmash-fighter-icons.zip"), "wb") as f:
+            f.write(buf.getvalue())
+        self.app._icons = None   # (read again: the zip is there now)
+        self.assertEqual(self.call("GET", "/fighter-icon/jack.png"), (200, png))
+        for path in ("/fighter-icon/fox.png", "/fighter-icon/nobody.png", "/fighter-icon/..%2Fjack.png", "/fighter-icon/JACK.png"):
+            self.assertEqual(self.call("GET", path)[0], 404, path)
+        self.assertEqual(self.call("GET", "/fighter-icon/jack.png", key=None)[0], 403)   # (the page's key, as everything)
+
     def test_static_files_and_no_way_out(self):
         for path in ("/ui/app.js", "/ui/app.css", "/ui/shared/gamepad.js", "/ui/shared/icon.svg"):
             self.assertEqual(self.call("GET", path)[0], 200, path)

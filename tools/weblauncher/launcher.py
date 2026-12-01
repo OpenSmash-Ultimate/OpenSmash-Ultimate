@@ -40,6 +40,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -870,6 +871,38 @@ class App:
             url += "&back=" + urllib.parse.quote(back, safe="")
         return {"url": url}
 
+    # (v0.5.5) the fighter icons from the release's zip on this computer (discord_account.fighter_icon): beside the
+    # Linux launcher (tools/launcher_fetch.py puts it there) or inside the macOS app; read once, nothing downloaded
+    # (the OpenSmash launcher downloads its own copy). None here: every icon is a 404 and the page shows initials.
+    _icons_lock = threading.Lock()
+    _icons = None
+    ICON_PACKS = ("opensmash-fighter-icons.zip", os.path.join("OpenSmash.Avalonia.app", "Contents", "Resources", "opensmash-fighter-icons.zip"))
+
+    def fighter_icon_png(self, folder):
+        """the PNG of an icon folder from the pack, or None"""
+        if not re.fullmatch(r"[a-z0-9_]{1,32}", folder or ""):
+            return None
+        with self._icons_lock:
+            if self._icons is None:
+                self._icons = {}
+                for rel in self.ICON_PACKS:
+                    path = os.path.join(self.root, rel)
+                    try:
+                        if not os.path.isfile(path) or os.path.getsize(path) > 16 << 20:
+                            continue
+                        with zipfile.ZipFile(path) as z:
+                            for e in z.infolist()[:512]:
+                                m = re.fullmatch(r"([a-z0-9_]{1,32})/1\.png", e.filename)
+                                if m and e.file_size <= 512 * 1024:
+                                    b = z.read(e)
+                                    if b.startswith(b"\x89PNG\r\n\x1a\n"):
+                                        self._icons[m.group(1)] = b
+                    except (OSError, ValueError, zipfile.BadZipFile):
+                        self._icons = {}
+                    if self._icons:
+                        break
+            return self._icons.get(folder)
+
     def api(self, method, path, q, body):
         if path == "/api/ping":
             self.last_ping, self.bye = time.time(), None
@@ -1052,6 +1085,9 @@ def make_handler(app):
                 return self.static(SHARED_UI, path[len("/ui/shared/"):])
             if path.startswith("/ui/"):
                 return self.static(UI, path[4:])
+            if path.startswith("/fighter-icon/") and path.endswith(".png"):
+                png = app.fighter_icon_png(path[len("/fighter-icon/"):-4])
+                return self.send(200, png, "image/png") if png else self.send(404, {"error": "no such icon"})
             if path.startswith("/api/"):
                 body = {}
                 if method == "POST":

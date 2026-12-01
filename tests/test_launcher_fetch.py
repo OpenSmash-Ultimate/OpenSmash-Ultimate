@@ -74,6 +74,19 @@ class LauncherFetch(unittest.TestCase):
         self.assertEqual(self.read("OpenSmash-Launcher"), b"newer")
         self.assertEqual([n for n in os.listdir(self.root) if n.startswith(".OpenSmash")], [])
 
+    def test_linux_icons_beside_the_program(self):
+        """(v0.5.5) the release's fighter icons are put beside the program, where the launcher looks; none in the archive
+        (an older release) or OPENSMASH_ICON_PACK=0: nothing written"""
+        lf.unpack(LINUX, "linux-x64", self.root)
+        self.assertFalse(os.path.exists(os.path.join(self.root, lf.ICONS)))
+        with_icons = archive([(".", None, 0o755), ("./OpenSmash.Avalonia", b"ELF launcher", 0o755), ("./" + lf.ICONS, b"PK zip", 0o644)])
+        lf.unpack(with_icons, "linux-x64", self.root)
+        self.assertEqual(self.read(lf.ICONS), b"PK zip")
+        self.assertEqual([n for n in os.listdir(self.root) if n.startswith(".")], [])
+        os.remove(os.path.join(self.root, lf.ICONS))
+        self.assertFalse(lf.unpack_icons(with_icons, self.root, {"OPENSMASH_ICON_PACK": "0"}))
+        self.assertFalse(os.path.exists(os.path.join(self.root, lf.ICONS)))
+
     def test_linux_source_folder_kept(self):
         src = os.path.join(self.root, "OpenSmash.Avalonia")
         os.makedirs(src)

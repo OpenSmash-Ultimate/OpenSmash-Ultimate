@@ -441,9 +441,15 @@ class Mastery(unittest.TestCase):
     def test_fighters_and_icons(self):
         self.assertEqual([da.fighter_key_any(v) for v in ("Joker", "jack", "ui_chara_jack", "Pyra / Mythra", "R.O.B.", "PT", "nobody")],
                          ["jack", "jack", "jack", "element", "robot", "ptrainer", None])
+        self._env(OPENSMASH_ICON_PACK="0")   # (0.5.4: SSBU Arena's .webp per fighter)
         self.assertEqual(da.fighter_icon("Joker"), {"name": "Joker", "icon": "https://www.ssbuarena.com/fighters/jack/1.webp"})
         self.assertEqual(da.fighter_icon("Ridley")["icon"], "https://www.ssbuarena.com/fighters/ridley/5.webp")
         self.assertEqual(da.fighter_icon("element")["icon"], "https://www.ssbuarena.com/fighters/eflame/1.webp")
+        self.assertEqual(da.fighter_icon("nobody")["icon"], "")
+        self._env(OPENSMASH_ICON_PACK=None)   # (v0.5.5: the icon pack, served by the launcher itself)
+        self.assertEqual(da.fighter_icon("Joker"), {"name": "Joker", "icon": "/fighter-icon/jack.png"})
+        self.assertEqual(da.fighter_icon("Ridley")["icon"], "/fighter-icon/ridley.png")
+        self.assertEqual(da.fighter_icon("element")["icon"], "/fighter-icon/eflame.png")
         self.assertEqual(da.fighter_icon("nobody")["icon"], "")
 
     def test_ranked_board(self):
