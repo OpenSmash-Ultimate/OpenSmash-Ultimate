@@ -81,6 +81,20 @@ static BOOL CALLBACK choose(PINIT_ONCE o, PVOID p, PVOID *c) {
         if (v) { b = v; gfx_renderer_chosen(RENDERER_VULKAN, NULL); }
         else gfx_renderer_chosen(RENDERER_DEFAULT, why);
     }
+#ifdef _WIN32
+    /* (#665) SSBU_VK_WARM_ONLY=1 is tools/shader_aot.py's windowless start that fills the driver's Vulkan pipeline cache
+     * (gpu_vk.c vk_warm_only_run). Drawing with Direct3D 11 it has nothing to make, and it ran on as a headless game for
+     * up to an hour, holding a GameCube adapter, the shader preparation waiting on it: it ends here, code 0 with no
+     * "warm only:" line (shader_aot.py: nothing to make on this PC). SSBU_WARM_STRICT=0: as before. */
+    if (b == &D3D11) {
+        const char *w = getenv("SSBU_VK_WARM_ONLY"), *strict = getenv("SSBU_WARM_STRICT");
+        if (w && *w == '1' && !(strict && *strict == '0')) {
+            fprintf(stderr, "[vulkan] warm-only start: the game draws with Direct3D 11 here, nothing to make: it ends\n");
+            fflush(stderr);
+            ExitProcess(0);
+        }
+    }
+#endif
     /* (pointer by pointer: each is one aligned store, so a thread reading the table meanwhile sees
      * a starter, which waits for the choice, or the chosen back end's function) */
     void *const *from = (void *const *)b;

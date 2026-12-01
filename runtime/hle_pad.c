@@ -1865,6 +1865,14 @@ static DWORD WINAPI input_thread(LPVOID unused) {
 static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     config_load();
+    /* (#665) SSBU_VK_WARM_ONLY=1, tools/shader_aot.py's windowless start that only fills the driver's pipeline cache: no
+     * controller is opened. A GameCube adapter over WinUSB is one process's at a time, so the player's game found it
+     * taken ("can't open it (error 5)") while that start ran. SSBU_WARM_STRICT=0: opened as before. */
+    {   const char *w = getenv("SSBU_VK_WARM_ONLY"), *strict = getenv("SSBU_WARM_STRICT");
+        if (w && *w == '1' && !(strict && *strict == '0')) {
+            fprintf(stderr, "[input] warm-only start: no controller opened\n");
+            return TRUE;
+        } }
     CloseHandle(CreateThread(NULL, 0, input_thread, NULL, 0, NULL));
     return TRUE;
 }
