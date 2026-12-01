@@ -570,6 +570,19 @@ static void adapter_name(const DXGI_ADAPTER_DESC1 *d, char *out, size_t size) {
     out[i] = 0;
 }
 
+#ifndef _WIN32
+/* (#638, host.c, before SDL makes the window) NVIDIA's driver cache in the game's folder. SDL loads libvulkan.so.1
+ * while it makes the window, and NVIDIA's driver reads __GL_SHADER_DISK_CACHE_PATH as it loads: set later (the first
+ * gfx_adapter_names or pick_adapter, which Linux did not reach at all), the game's own runs kept their GPU code in
+ * ~/.cache/nvidia/GLCache and never read what Prepare Shaders' warm pass put in <shader cache>/nvidia.
+ * SSBU_NV_CACHE_EARLY=0: not here (as v0.5.4). */
+void gfx_nv_cache_early(void) {
+    const char *e = getenv("SSBU_NV_CACHE_EARLY");
+    if (e && !strcmp(e, "0")) return;
+    nv_cache_vulkan_setup(cache_dir());
+}
+#endif
+
 /* The graphics cards' names, fastest first, without the software ones (the settings menu). */
 int gfx_adapter_names(char names[][64], int max) {
 #ifndef _WIN32

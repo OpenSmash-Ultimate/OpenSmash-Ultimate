@@ -307,9 +307,24 @@ void nv_cache_vulkan_setup(const char *shader_cache_dir) {
     if (mkdir(dir, 0755) && errno != EEXIST) return;
     setenv("__GL_SHADER_DISK_CACHE_PATH", dir, 1);
     const char *size = getenv("__GL_SHADER_DISK_CACHE_SIZE");
-    if (!size || !*size) setenv("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1", 0);
-    fprintf(stderr, "[gfx] NVIDIA's shader cache: the game's own folder %s (%s)\n", dir,
-            size && *size ? "at most __GL_SHADER_DISK_CACHE_SIZE" : "no limit: the game's programs only");
+    /* (#638) SKIP_CLEANUP alone did not lift the driver's default size: a 42-minute warm pass stopped growing the
+     * file at 1.02 GiB (RTX 5090, driver 620.73.4), its last programs thrown away; with __GL_SHADER_DISK_CACHE_SIZE
+     * at 8 GiB the folder reached 1.36 GB. So, with no size set by the player, SSBU_NV_CACHE_GB (default 8) gives
+     * one, in bytes as the driver reads it. SSBU_NV_CACHE_GB=0: none (as v0.5.4). */
+    char said[96];
+    if (size && *size) snprintf(said, sizeof said, "at most __GL_SHADER_DISK_CACHE_SIZE = %s bytes", size);
+    else {
+        setenv("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1", 0);
+        const char *gb = getenv("SSBU_NV_CACHE_GB");
+        unsigned long long n = gb && *gb ? strtoull(gb, NULL, 10) : 8;
+        if (n) {
+            char bytes[32];
+            snprintf(bytes, sizeof bytes, "%llu", n << 30);
+            setenv("__GL_SHADER_DISK_CACHE_SIZE", bytes, 1);
+            snprintf(said, sizeof said, "at most %llu GB, SSBU_NV_CACHE_GB", n);
+        } else snprintf(said, sizeof said, "no limit: the game's programs only");
+    }
+    fprintf(stderr, "[gfx] NVIDIA's shader cache: the game's own folder %s (%s)\n", dir, said);
 }
 void nv_cache_check(int vulkan) { (void)vulkan; }
 uint64_t nv_cache_trim(const char *dir, uint64_t cap, uint64_t keep_ms, uint32_t *removed, uint64_t *removed_bytes) {
