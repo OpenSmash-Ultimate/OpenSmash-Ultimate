@@ -3,15 +3,17 @@ using System.Windows.Forms;
 
 namespace OpenSmash.Launcher;
 
-// The Host / Join button's window: Host, or a friend's room code and Join. What is chosen is carried out by
+// The Host / Join button's window: Host, or a room code (a friend's game or a private server's), its password and Join. What is chosen is carried out by
 // LauncherForm.HostJoin.cs; the room code is made by the game (it copies it to the clipboard).
 internal sealed class HostJoinForm : Form
 {
     public bool Host { get; private set; }
     public string Code => OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
     readonly TextBox code = new() { Name = "room-code", MaxLength = 16, CharacterCasing = CharacterCasing.Upper, PlaceholderText = "XXXXX-XXXXX" };
+    public string Password => password.Text;
+    readonly TextBox password = new() { Name = "room-password", MaxLength = 32, UseSystemPasswordChar = true };
 
-    public HostJoinForm(string lastCode, float scale)
+    public HostJoinForm(string lastCode, string lastPassword, float scale)
     {
         Text = "Host / Join";
         Name = "host-join";
@@ -53,7 +55,7 @@ internal sealed class HostJoinForm : Form
         rows.Controls.Add(host);
 
         rows.Controls.Add(Line("JOIN", Theme.Text, 18, true, pad));
-        rows.Controls.Add(Line("Type or paste the host's room code. In the game: Local Wireless > Rooms List, then the host's room.", Theme.Muted));
+        rows.Controls.Add(Line("Type or paste the room code of a friend's game or private server. In the game: Local Wireless > Rooms List, then the room. On a server, one player creates a room first.", Theme.Muted));
         code.Font = Theme.Body(20 * scale);
         code.BackColor = Theme.Bg3;
         code.ForeColor = Theme.Text;
@@ -83,6 +85,16 @@ internal sealed class HostJoinForm : Form
         entry.Controls.Add(code);
         entry.Controls.Add(paste);
         rows.Controls.Add(entry);
+        rows.Controls.Add(Line("Password (only if the server or room has one)", Theme.Muted, above: gap));
+        password.Font = Theme.Body(20 * scale);
+        password.BackColor = Theme.Bg3;
+        password.ForeColor = Theme.Text;
+        password.BorderStyle = BorderStyle.FixedSingle;
+        password.Width = width;
+        password.Margin = new Padding(0);
+        password.Text = lastPassword;
+        rows.Controls.Add(password);
+        rows.Controls.Add(Line("A server may connect players straight to each other: they then see your internet address. To refuse, turn off Direct connections in the in-game menu.", Theme.Warn, above: gap));
         var join = Big("join", "JOIN");
         join.Click += (_, _) =>
         {
@@ -91,6 +103,13 @@ internal sealed class HostJoinForm : Form
                 UiLocale.Message("That is not a room code: it has 10 letters and digits, like XXXXX-XXXXX.", "OpenSmash");
                 code.Focus();
                 code.SelectAll();
+                return;
+            }
+            if (!OpenSmash.Core.PrivatePlay.PasswordOk(Password))
+            {
+                UiLocale.Message("The password can have up to 32 letters, digits and symbols (no accents or emoji).", "OpenSmash");
+                password.Focus();
+                password.SelectAll();
                 return;
             }
             Host = false;
@@ -102,6 +121,8 @@ internal sealed class HostJoinForm : Form
         // (Enter in the code box joins; Esc closes)
         code.Enter += (_, _) => AcceptButton = join;
         code.Leave += (_, _) => AcceptButton = null;
+        password.Enter += (_, _) => AcceptButton = join;
+        password.Leave += (_, _) => AcceptButton = null;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; };
         Shown += (_, _) =>

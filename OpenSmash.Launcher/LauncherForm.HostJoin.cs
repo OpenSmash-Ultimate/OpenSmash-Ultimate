@@ -8,7 +8,7 @@ public partial class LauncherForm
     Dictionary<string, string>? _privatePlay;
 
     // Host / Join: the game started once without mods, hosting a room or joining one by its code. Nothing saved
-    // changes but the last code typed (launcher.ini).
+    // changes but the last code (launcher.ini) and password (join_password.txt: launcher.ini's reader would alter some) typed.
     async void StartHostJoin()
     {
         if (Busy) return;
@@ -19,16 +19,18 @@ public partial class LauncherForm
         }
         string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
         string code = IniValue(ini, "opensmash", "join_code") ?? "";
+        string passwordFile = GameFolder.ConfigFile(_repo, "join_password.txt"), password = "";
+        try { password = File.ReadAllText(passwordFile).TrimEnd('\r', '\n'); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         bool host;
         while (true)
         {
-            using (var dialog = new HostJoinForm(code, DeviceDpi / 96f))
+            using (var dialog = new HostJoinForm(code, password, DeviceDpi / 96f))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 host = dialog.Host;
-                if (!host) code = dialog.Code;
+                if (!host) { code = dialog.Code; password = dialog.Password; }
             }
-            if (!host) try { SetIni(ini, "opensmash", "join_code", code); } catch { }
+            if (!host) try { SetIni(ini, "opensmash", "join_code", code); File.WriteAllText(passwordFile, password); } catch { }
             _startingPlay = true;
             bool go;
             try { go = host ? await CheckRouter(ini) : await CheckHost(code); }
@@ -42,7 +44,7 @@ public partial class LauncherForm
         }
 
         string mode = _launchMode;
-        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
+        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code, password);
         _launchMode = "vanilla";   // (not written to launch_mode.txt: Play stays as it was)
         _startingPlay = true;
         Invalidate();
@@ -95,8 +97,8 @@ public partial class LauncherForm
         var page = new TaskDialogPage
         {
             Caption = "OpenSmash",
-            Heading = UiLocale.Text("The host does not answer."),
-            Text = UiLocale.Text("Check the room code, and that the host's game is running."),
+            Heading = UiLocale.Text("The host or server does not answer."),
+            Text = UiLocale.Text("Check the room code, and that the host's game or the server is running."),
             Icon = TaskDialogIcon.Warning,
             Buttons = { go, back },
             DefaultButton = back,

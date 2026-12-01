@@ -1,5 +1,6 @@
 /* Netplay's relay (see net.h): the client every player's game runs, and the relay of a private
- * room, which the host player's game runs. tools/ssbu_relay.py is the online lobby: the same
+ * room, which the host player's game runs (tools/private_server.py is that relay without a game: it can also introduce
+ * its one room's players, WELCOME flag 2 and PEERS). tools/ssbu_relay.py is the online lobby: the same
  * protocol, plus room lists.
  *
  * Protocol 2, UDP, every field big-endian; each packet starts 'S' 'N' version type:
@@ -191,6 +192,7 @@ static int learn_ok = 1;              /* SSBU_NET_TEST_LEARN=0 (tests): as befor
 static volatile LONG sim_upnp;        /* SSBU_NET_TEST_UPNP=1 (tests), or a port mapping made: the simulated router forwards the game's port */
 static int proto_wanted = NET_PROTOCOL;   /* SSBU_NET_PROTOCOL: the version asked for first (proto: spoken now) */
 static u64 test_block_at = ~0ull;     /* SSBU_NET_TEST_BLOCK (tests): no direct packets from then on */
+static int password_room;   /* (Join with a password: the room's name, never shown or logged) */
 static int lan_mode, lan_test, lan_announce = 1, room_named;   /* relay "lan"; SSBU_NET_LAN_TEST; SSBU_NET_LAN; a room asked for */
 static u16 lan_port = NET_LAN_PORT;                            /* SSBU_NET_LAN_PORT (tests) */
 static volatile LONG lan_state;                                /* NET_LAN_* (LAN discovery, below) */
@@ -432,6 +434,11 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
         else if (_stricmp(r, "off")) snprintf(relay_text, sizeof relay_text, "%s", r);
     }
     else if (settings_online()) configure_from_files();
+    /* (Join's Password box: a private server's password, or a friend's room name) */
+    if (net_private_play() == 2 && (v = getenv("SSBU_PRIVATE_PLAY_PASSWORD")) && *v) {
+        snprintf(room, sizeof room, "%s", v);
+        room_named = password_room = 1;
+    }
     if (net_private_play()) name_from_file();
     else if (!hosting && relay_text[0] && _stricmp(relay_text, "lan")) discord_join_at_start();
     lan_mode = !hosting && !_stricmp(relay_text, "lan");
@@ -442,7 +449,9 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
     /* (the Direct connections setting, online_direct.txt, is this case's switch: "off" there and a private room goes
      * through its host's game alone and is not announced, as before 0.5.0 - the menu's row and its "Not announced: Direct
      * connections are off" say exactly that. It changes nothing with a lobby server.) */
-    if (!getenv("SSBU_NET_DIRECT") && (hosting || lan_mode)) {
+    /* (Join by code: the same switch - a private server with direct connections on introduces its players, a friend's
+     * game never does) */
+    if (!getenv("SSBU_NET_DIRECT") && (hosting || lan_mode || net_private_play() == 2)) {
         char off[16];
         direct_ok = !(settings_line_read(config_path(CONFIG_ONLINE_DIRECT), off, sizeof off) && !_strnicmp(off, "off", 3));
     }
@@ -475,6 +484,7 @@ int net_log(void) { configure(); return logging; }
 const char *net_player_name(void) { configure_backend(); return net_backend ? net_backend->name() : name; }
 const char *net_relay_address(void) { configure(); return !hosting && !lan_mode && relay_text[0] ? relay_text : NULL; }
 const char *net_lobby_code(void) { configure(); return room; }
+static const char *room_shown(void) { return password_room ? "(password)" : room; }
 
 /* ---- the relay (host mode) ------------------------------------------------------------ */
 typedef struct Member { struct sockaddr_in at; u64 nonce, seen; u32 ip; char name[NAME_LEN + 1]; } Member;
@@ -585,6 +595,16 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
             for (int i = 0; i < ROOMS && m < 0; i++)
                 for (int j = 0; j < rooms[i].count; j++)
                     if (rooms[i].members[j].nonce == nonce && !strcmp(rooms[i].name, want)) { r = &rooms[i]; m = j; r->members[j].at = *from; break; }
+        }
+        if (m < 0 && net_private_play() == 1 && strcmp(want, room)) {
+            /* (Host: one room. A Join with a password left from a private server would sit alone in a room of its own) */
+            u8 rej[REJECT_SIZE] = {0};
+            relay_header(rej, T_REJECT);
+            put64(rej + 4, nonce);
+            rej[12] = 1;
+            snprintf((char *)rej + 13, 64, "this room has no password: clear the Password box");
+            send_udp(relay_sock, rej, REJECT_SIZE, from);
+            return;
         }
         if (m < 0) {
             r = NULL;
@@ -1312,7 +1332,7 @@ static void peers_tick(u64 t) {
 static void direct_packet(const u8 *p, int n, const struct sockaddr_in *from) {
     u64 t = now_ms();
     int c = 0;
-    if (t >= test_block_at || !lobby || n < DIRECT_HEAD) return;
+    if (t >= test_block_at || !(lobby || (lobby_flags & W_INTRODUCES)) || n < DIRECT_HEAD) return;
     u64 secret = get64(p + 4);
     if (p[3] == T_DIRECT && n >= DIRECT_HEAD + 12) {
         const u8 *b = p + DIRECT_HEAD;
@@ -2747,7 +2767,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             put16(p + 44, map_state == 2 ? (u16)map_port : 0);
             send_udp(client_sock, p, sizeof p, &relay_at);
             last_ping = t;
-            if (lobby && local_port) map_start();
+            if ((lobby || (lobby_flags & W_INTRODUCES)) && local_port) map_start();
             if (lobby && probe_port && t - last_probe >= (seen_probe ? 20000u : 2000u)) {   /* (the lobby's PROBE port: a second port of the router's) */
                 u8 q[12];
                 struct sockaddr_in at = relay_at;
@@ -2807,7 +2827,8 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             reject_text[0] = 0;
             if (!joined && lobby) fprintf(stderr, "[net] joined the lobby on %s as 10.13.%u.%u (lobby code %s)%s\n", relay_text, my_ip >> 8 & 255, my_ip & 255, room,
                                           proto == NET_PROTOCOL_V3 ? ", protocol 3" : "");
-            else if (!joined) fprintf(stderr, "[net] joined room %s on %s as 10.13.%u.%u (%ld players)\n", room, relay_text, my_ip >> 8 & 255, my_ip & 255, (long)members);
+            else if (!joined) fprintf(stderr, "[net] joined room %s on %s as 10.13.%u.%u (%ld players)%s\n", room_shown(), relay_text, my_ip >> 8 & 255,
+                                      my_ip & 255, (long)members, buf[24] & W_INTRODUCES ? ", players connect directly" : "");
             InterlockedExchange(&joined, 1);
             break;
         case T_REJECT:
@@ -2863,7 +2884,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             if (n >= 9 && lobby) ldn_list_end(get32(buf + 4));
             break;
         case T_PEERS:
-            if (n >= 4 + 8 + 5 && lobby && get64(buf + 4) == cookie) read_peers(buf + 12, n - 12);
+            if (n >= 4 + 8 + 5 && (lobby || (lobby_flags & W_INTRODUCES)) && get64(buf + 4) == cookie) read_peers(buf + 12, n - 12);
             break;
         case T_ROOM_INFO:
             if (lobby_has(W_ROOMS)) rooms_info(buf + 4, n - 4);
@@ -3048,6 +3069,20 @@ void net_status(char *out, size_t n) {
         }
         if (lan_state == NET_LAN_ANNOUNCING) snprintf(share + strlen(share), sizeof share - strlen(share), "  | announced on this network");
     }
-    snprintf(out, n, "Netplay: %sroom %s, %ld player%s, %s 10.13.%u.%u, ping %ld ms%s", hosted, room, (long)members, members == 1 ? "" : "s",
+    snprintf(out, n, "Netplay: %sroom %s, %ld player%s, %s 10.13.%u.%u, ping %ld ms%s", hosted, room_shown(), (long)members, members == 1 ? "" : "s",
              name, my_ip >> 8 & 255, my_ip & 255, (long)ping_ms, share);
+    if (lobby_flags & W_INTRODUCES) {   /* (a private server's players: direct, or through it) */
+        size_t l = strlen(out);
+        u64 t = now_ms();
+        AcquireSRWLockShared(&peers_lock);
+        for (int i = 0; i < npeers && l + 1 < n; i++) {
+            char st[48];
+            int w = snprintf(out + l, n - l, "%s%s %s", i ? ", " : "\nRoom: ", peers[i].name, peer_state(&peers[i], t, st));
+            l = w < 0 ? n - 1 : l + (size_t)w < n ? l + (size_t)w : n - 1;
+        }
+        ReleaseSRWLockShared(&peers_lock);
+    }
 }
+
+/* Joined to a private server that connects its players directly, and this game agrees: they see each other's addresses. */
+int net_server_direct(void) { return joined && !lobby && (lobby_flags & W_INTRODUCES) && direct_ok; }

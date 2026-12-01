@@ -121,7 +121,10 @@ static void private_play_notices(void)
         if (!connected)
         {
             connected = 1;
-            toast_for("Connected to host", 4000);
+            if (net_server_direct())   /* (the server's owner turned them on; Direct connections off refuses) */
+                toast_for("Connected. Direct connections: other players can see your internet address.", 10000);
+            else
+                toast_for("Connected to host", 4000);
         }
         said = 0;
     }

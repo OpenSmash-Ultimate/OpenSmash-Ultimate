@@ -21,12 +21,19 @@ namespace OpenSmash.Core
         const string Digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
         /// <summary>the environment of one game start: this start only, the saved settings stay as they are</summary>
-        public static Dictionary<string, string> Environment(bool host, string code) => new()
+        public static Dictionary<string, string> Environment(bool host, string code, string password = "") => new()
         {
             [Variable] = host ? "host" : (code ?? "").Replace(" ", ""),
+            // (Join only; empty: none - and none a start before this one may have left)
+            [PasswordVariable] = host ? "" : password ?? "",
         };
 
         public const string Variable = "SSBU_PRIVATE_PLAY";
+        public const string PasswordVariable = "SSBU_PRIVATE_PLAY_PASSWORD";
+
+        /// <summary>a password the game and the server compare byte for byte: printable ASCII, a room name's 32 at most</summary>
+        public static bool PasswordOk(string password) =>
+            (password ?? "").Length <= 32 && (password ?? "").All(c => c >= ' ' && c <= '~');
 
         /// <summary>a typed or pasted code without the spaces, line breaks and invisible characters a chat can add</summary>
         public static string CleanCode(string text) => string.Concat((text ?? "")

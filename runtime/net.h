@@ -108,6 +108,7 @@ int net_means_official_lobby(const char *host);
 void net_part_key(char *out, size_t n);   /* who may meet whom: build, lobby code, sim version, mods (net_relay.c) */
 int net_unreachable(void);           /* asked for, but the relay has not answered for a while: offline */
 /* The launcher's Host / Join, and what its notices need (net_relay.c). */
+int net_server_direct(void);         /* joined to a private server that connects its players directly, this game too */
 int net_private_play(void);          /* 0 none, 1 Host, 2 Join (SSBU_PRIVATE_PLAY: host, or a room code) */
 int net_share_code(char out[12]);    /* a hosted room's code: 0 none yet, 1 for the internet, 2 for this network only */
 enum { NET_JOIN_TRYING, NET_JOIN_JOINED, NET_JOIN_UNREACHABLE, NET_JOIN_REFUSED };

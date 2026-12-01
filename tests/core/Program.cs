@@ -905,6 +905,10 @@ static class Program
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
         Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
+        Check(PrivatePlay.Environment(false, "ABCDE-FGHJK", "kong 7")[PrivatePlay.PasswordVariable] == "kong 7", "join: the password goes with the code");
+        Check(PrivatePlay.Environment(true, "", "kong 7")[PrivatePlay.PasswordVariable] == "", "host: no password");
+        Check(PrivatePlay.PasswordOk("") && PrivatePlay.PasswordOk(new string('a', 32)), "password: none, or up to 32");
+        Check(!PrivatePlay.PasswordOk(new string('a', 33)) && !PrivatePlay.PasswordOk("p\u00e4ss"), "password: too long, or not ASCII");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
