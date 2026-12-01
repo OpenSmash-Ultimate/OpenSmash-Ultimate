@@ -86,8 +86,36 @@ class ClockMovieReal(unittest.TestCase):
     def test_safe_point(self):
         f = body('void rb_clock_frame(int fight, u64 gpu_now) {')
         self.assertIn('int on = fight && rb_clock_fixed && h && h + 2000000000ull > rb_sp_ns;', f)
-        self.assertIn('rb_movie_off = (i64)(at - real_ticks());', f)
+        self.assertIn('rb_movie_off = (i64)(at - real_ticks());', body('static void movie_begin(void) {'))
         self.assertIn('if (!fight || !rb_clock_fixed) rb_movie_hi = 0;', f)
+
+
+M = (ROOT / 'runtime' / 'hle_rb_movie.c').read_text(encoding='utf-8')
+
+
+class MovieFrames(unittest.TestCase):
+    """SSBU_RB_MOVIE_FRAMES (hle_rb_movie.c, default 1 with SYNC): in a fight with the fixed clock the fighter manager's
+    is_prepared_movie / is_end_movie answer by the logic frames since prepare_movie / start_movie, not by the decoder."""
+    def test_switch(self):
+        self.assertIn('getenv("SSBU_RB_MOVIE_FRAMES")', M)
+        self.assertIn("movie_frames = !(e && *e == '0') && !(s && *s == '0');", M)   # SYNC=0 turns it off too
+        self.assertIn('prep_frames = 30, end_frames = 300', M)
+
+    def test_hooks(self):
+        for a in ('0x7102141890ull, prepare_hook', '0x71021418a0ull, prepared_hook', '0x71021418f0ull, start_hook',
+                  '0x7102141910ull, end_hook'):
+            self.assertIn(a, M)
+        self.assertIn('#define MOVIE_LOGIC_FRAME 0x71052c5184ull', M)
+
+    def test_answers(self):
+        self.assertIn('det = at >= 0 && f >= at && f - at >= prep_frames;', M)
+        self.assertIn('det = at >= 0 && f >= at && f - at >= end_frames;', M)
+        self.assertEqual(M.count('c->x[0] = (u64)det;'), 2)
+        self.assertEqual(M.count('if (!rb_clock_fixed) return;'), 2)   # outside such a fight: the game's own answer
+
+    def test_movie_now(self):
+        self.assertIn('int kernel_rb_movie_now(void) {', K)
+        self.assertIn('if (w > h) h = w;', body('void rb_clock_frame(int fight, u64 gpu_now) {'))
 
 
 if __name__ == '__main__':
