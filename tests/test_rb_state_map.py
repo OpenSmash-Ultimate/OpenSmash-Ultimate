@@ -90,6 +90,9 @@ class Owners(unittest.TestCase):
             self.assertIn(a, m, 'a jemalloc entry point (13.0.5)')
         self.assertIn('rb_map_install();', fs, 'hooked once the RomFS is mounted')
         self.assertIn('getenv("SSBU_RB_MAP")', m, 'SSBU_RB_MAP=0: no hooks, every page in')
+        # (0.5.6) off unless SSBU_RB_MAP=1 or the census: the hooks cost offline play in a game started online
+        self.assertIn("if (!rb_on || (e && *e == '0') || (!(e && *e) && !census_asked)) {", m)
+        self.assertIn("int census_asked = cz && *cz && *cz != '0';", m)
         self.assertIn('getenv("SSBU_RB_MAP_SKIP")', m)
         self.assertIn('getenv("SSBU_RB_MAP_CENSUS")', m)
         self.assertIn('{0x7103816ef4ull, 0},', m, "the graphics module's 16 MB buffers")

@@ -25,7 +25,13 @@
  * that state's, as jemalloc's own bookkeeping (guest memory, in the state) is. A block joins the set only once every
  * state kept is younger than it (map_oldest below). A page that leaves the set (its block freed) is copied into the
  * shadow at the next save (hle_rb_state.c, as for SSBU_RB_SKIP's ranges).
- * SSBU_RB_MAP=0: no hooks, nothing left out (the fallback: every page in, as before). */
+ * SSBU_RB_MAP=0: no hooks, nothing left out (the fallback: every page in, as before).
+ * (0.5.6) OFF BY DEFAULT: SSBU_RB_MAP=1 (or SSBU_RB_MAP_CENSUS) turns the hooks on, as 0.5.5 had them. They are
+ * installed at boot whenever rollback is on, and the launcher starts every game online (rollback on by default), so
+ * they ran on every malloc and free of offline play too: an offline Hollow Bastion match vs a CPU at 60 fps ran at 53
+ * fps with ~250-320 frames over 25 ms in 2 minutes, against a flat 60.0 and none with them off; at 240, 178-195 fps
+ * against 226. Making their bookkeeping lock-free changed nothing (the cost is the hooked calls themselves). Off,
+ * every page is in the savestates (correct by construction; a save copies the built-in sites' pages too). */
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -247,7 +253,13 @@ void rb_map_install(void) {
     if (map_on >= 0) return;
     map_on = 0;
     const char *e = getenv("SSBU_RB_MAP"), *cz = getenv("SSBU_RB_MAP_CENSUS");
-    if (!rb_on || (e && *e == '0')) return;
+    /* (0.5.6: off unless SSBU_RB_MAP=1 or the census - see the head of this file) */
+    int census_asked = cz && *cz && *cz != '0';
+    if (!rb_on || (e && *e == '0') || (!(e && *e) && !census_asked)) {
+        if (rb_on && !(e && *e))
+            fprintf(stderr, "[rb] state map by owner: off (SSBU_RB_MAP=1 turns its allocator hooks on: they cost offline frames, 0.5.6)\n");
+        return;
+    }
     if (cz && *cz && *cz != '0') {
         char file[512] = "";
         int n = sscanf(cz, "%d,%d,%511s", &census_from, &census_len, file);
