@@ -117,6 +117,14 @@ namespace OpenSmash.Core
             return HintFor(root, head);
         }
 
+        /// <summary>(0.5.5) the report's first line says the plugin named was built for game 13.0.4 (runtime/hle_skyline.c,
+        /// SSBU_PLUGIN_VERSION_WARN): one of its hooks was at a 13.0.4 address</summary>
+        public static bool OldGame(string report)
+        {
+            string first = (report ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+            return Regex.IsMatch(first, @" - in (code called from )?plugin [A-Za-z0-9_.\-]+ \([^)]*\), built for game 13\.0\.4");
+        }
+
         /// <summary>Hint for a report's text (tests)</summary>
         public static (string Mod, string Text) HintFor(string root, string report)
         {
@@ -141,7 +149,8 @@ namespace OpenSmash.Core
                 return (null, "The game crashed " + where + ". If it happens again, try the game with the mod that installs this plugin turned off.");
             if (mod.Value.Standard)   // (on nearly every modded PC: the mod that uses it is more likely the cause, and which one is not known)
                 return (null, "The game crashed " + where + ", one of the plugins every modded game loads. If it happens again, try turning off the mods you added most recently.");
-            return (mod.Value.Mod, "The game crashed " + where + ", from the mod \"" + mod.Value.Mod + "\". If it happens again, turn that mod off in Mods.");
+            string version = OldGame(report) ? " This plugin was made for game version 13.0.4: an update of the mod made for 13.0.5 should not crash so." : "";
+            return (mod.Value.Mod, "The game crashed " + where + ", from the mod \"" + mod.Value.Mod + "\". If it happens again, turn that mod off in Mods." + version);
         }
     }
 }
