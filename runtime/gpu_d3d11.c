@@ -2269,7 +2269,7 @@ static int by_u64(const void *a, const void *b) {
 
 #ifdef _WIN32
 /* ---- ssbu --warm-shaders <cache dir> <adapter LUID, hex>: started as the game closes. Each
- * thread draws programs once on a device of its own (compiling on the thread itself), then lets
+ * thread draws programs once on a device of its own (made as the game makes its own: SSBU_WARM_GAME_DEVICE), then lets
  * the device go, so the driver keeps the GPU code in its disk cache. It runs in Windows'
  * background mode at idle priority (processor, disk and memory below what the user does), and
  * each game holds a mutex while it runs (WARM_GAME): once one does, the threads stop after the
@@ -2296,8 +2296,16 @@ static DWORD WINAPI warm_worker(void *arg) {
     ID3D11DeviceContext *c = NULL;
     /* (SSBU_D3D_DEBUG: Direct3D's debug layer, a draw it refused counted as not drawn, its message on stderr) */
     UINT debug = getenv("SSBU_D3D_DEBUG") ? D3D11_CREATE_DEVICE_DEBUG : 0;
+    /* SSBU_WARM_GAME_DEVICE (on unless 0): the device is made as the game makes its rendering device (init: BGRA support,
+     * the driver's own threads on). Made with D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, as before, AMD's
+     * driver (RX 6800 XT, 32.0.21045) cached nothing the game's device could use for a VERTEX program: a test program's 8
+     * vertex programs drawn so in one process still took the next process's Present 2.0 s (cold: 2.6 s), drawn with the
+     * game's flags 5 ms; a whole warm pass (1,506 programs, 12 min) left the first game as cold as without it (128 frames
+     * over 50 ms against 138). Pixel programs were reused either way. 0: the old flags. */
+    const char *gd = getenv("SSBU_WARM_GAME_DEVICE");
+    UINT flags = gd && gd[0] == '0' ? D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS : D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     if (FAILED(D3D11CreateDevice((IDXGIAdapter *)r->adapter, r->adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, NULL,
-                                 D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS | debug, levels, 2, D3D11_SDK_VERSION, &d, NULL, &c)))
+                                 flags | debug, levels, 2, D3D11_SDK_VERSION, &d, NULL, &c)))
         return 1;
     ID3D11InfoQueue *iq = NULL;
     if (debug && FAILED(ID3D11Device_QueryInterface(d, &IID_ID3D11InfoQueue, (void **)&iq))) iq = NULL;
