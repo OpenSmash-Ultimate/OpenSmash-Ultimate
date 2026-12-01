@@ -808,11 +808,10 @@ public sealed partial class ClassicSurface
                 var st = PushReveal(g, 4);
                 float bx = x, by = H - 104 * s, bh = 46 * s;
                 var f = FB(13 * s, true);
-                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS", dbtn = "ADD FOLDER";
+                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS";
                 float wa = ArtworkTheme.TextWidth(g, a, f, 1.3f * s) + 52 * s;
                 float wb = ArtworkTheme.TextWidth(g, b, f, 1.3f * s) + 52 * s;
                 float wc = ArtworkTheme.TextWidth(g, cbtn, f, 1.3f * s) + 52 * s;
-                float wd = ArtworkTheme.TextWidth(g, dbtn, f, 1.3f * s) + 52 * s;
                 bool busy = _setupModding;
                 ArtworkTheme.ButtonAnimated(g, a, bx, by, wa, bh, s, true, Hov("setup_start", _hover == "setup_start"), !busy, 13 * s, _alpha, press: Press("setup_start"));
                 if (!busy) AddHit("setup_start", bx, by, wa, bh);
@@ -821,9 +820,6 @@ public sealed partial class ClassicSurface
                 float xc = bx + wa + 12 * s + wb + 12 * s;
                 ArtworkTheme.ButtonAnimated(g, cbtn, xc, by, wc, bh, s, false, Hov("setup_add", _hover == "setup_add"), !busy, 13 * s, _alpha, press: Press("setup_add"));
                 if (!busy) AddHit("setup_add", xc, by, wc, bh);
-                float xd = xc + wc + 12 * s;
-                ArtworkTheme.ButtonAnimated(g, dbtn, xd, by, wd, bh, s, false, Hov("setup_folder", _hover == "setup_folder"), !busy, 13 * s, _alpha, press: Press("setup_folder"));
-                if (!busy) AddHit("setup_folder", xd, by, wd, bh);
                 PopFade(g, st);
             }
         }

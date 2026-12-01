@@ -80,12 +80,6 @@ public sealed partial class MainWindow
     }
     async Task AddPluginFiles()
     {
-        var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {Title="Add plugins",AllowMultiple=true,FileTypeFilter=[new FilePickerFileType("Plugins (*.nro, *.zip)"){Patterns=["*.nro","*.zip"]}]});
-        await ImportPlugins(files.Select(f=>f.TryGetLocalPath()).OfType<string>());
-    }
-    async Task AddPluginFolder()
-    {
         var folders=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Add plugins from a folder",AllowMultiple=true});
         await ImportPlugins(folders.Select(f=>f.TryGetLocalPath()).OfType<string>());
     }

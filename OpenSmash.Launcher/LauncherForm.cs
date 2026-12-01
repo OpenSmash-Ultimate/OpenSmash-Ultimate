@@ -2770,21 +2770,11 @@ namespace OpenSmash.Launcher
             }
             else if (id == "setup_start") _ = FetchPlugins(false);
             else if (id == "setup_again") _ = FetchPlugins(true);
-            else if (id == "setup_add" || id == "setup_folder")
+            else if (id == "setup_add")
             {
-                string[] picked;
-                if (id == "setup_add")
-                {
-                    using var d = new OpenFileDialog { Filter = "Plugins (*.nro, *.zip)|*.nro;*.zip|All files|*.*", Multiselect = true };
-                    if (d.ShowDialog(this) != DialogResult.OK) return;
-                    picked = d.FileNames;
-                }
-                else
-                {
-                    using var d = new FolderBrowserDialog { Description = "Add plugins from a folder" };
-                    if (d.ShowDialog(this) != DialogResult.OK) return;
-                    picked = new[] { d.SelectedPath };
-                }
+                using var d = new FolderBrowserDialog { Description = "Add plugins from a folder" };
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string[] picked = new[] { d.SelectedPath };
                 var result = OpenSmash.Core.PluginImport.Import(picked, Path.Combine(_repo, "skyline", "plugins"));
                 _setupLog += OpenSmash.Core.PluginImport.Summary(result) + "\n";
                 UpdateMods();

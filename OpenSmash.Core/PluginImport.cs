@@ -1,19 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 
 namespace OpenSmash.Core;
 
 /// <summary>
-/// "Add plugins": copies skyline plugins (.nro) into the plugins folder from single files,
-/// folders (searched recursively) or .zip archives (only the .nro entries are read).
+/// "Add plugins": copies skyline plugins (.nro) into the plugins folder from a picked folder
+/// (searched recursively).
 /// </summary>
 public static class PluginImport
 {
     // The plugins the launcher fetches itself. A pack that bundles an older copy of one
-    // of these must not replace the fetched one, so archives and folders skip them when
-    // already installed. A .nro picked directly always replaces (an explicit choice).
+    // of these must not replace the fetched one, so they are skipped when already installed.
     static readonly HashSet<string> Standard = new(StringComparer.OrdinalIgnoreCase)
     {
         "libsmashline_plugin.nro", "libnro_hook.nro", "libarcropolis.nro",
@@ -34,11 +32,11 @@ public static class PluginImport
         long total = 0;
         Directory.CreateDirectory(pluginsDir);
 
-        void Put(string name, Stream data, bool explicitPick)
+        void Put(string name, Stream data)
         {
             if (!seen.Add(name)) { skipped.Add(name + " (duplicate in this import)"); return; }
             string dest = Path.Combine(pluginsDir, name);
-            if (!explicitPick && Standard.Contains(name) && File.Exists(dest))
+            if (Standard.Contains(name) && File.Exists(dest))
             { skipped.Add(name + " (already installed)"); return; }
             string tmp = dest + ".tmp";
             try
@@ -70,35 +68,10 @@ public static class PluginImport
                         if (len > MaxNroBytes || total + len > MaxTotalBytes) { errors.Add(Path.GetFileName(f) + " is too large"); continue; }
                         total += len;
                         using var s = File.OpenRead(f);
-                        Put(Path.GetFileName(f), s, false);
+                        Put(Path.GetFileName(f), s);
                     }
                 }
-                else if (src.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    using var zip = ZipFile.OpenRead(src);
-                    int found = 0;
-                    foreach (var e in zip.Entries)
-                    {
-                        // Only the entry's file name is used, never its path, so a crafted
-                        // archive cannot write outside the plugins folder.
-                        if (e.Name.Length == 0 || !e.Name.EndsWith(".nro", StringComparison.OrdinalIgnoreCase)) continue;
-                        found++;
-                        if (e.Length > MaxNroBytes || total + e.Length > MaxTotalBytes) { errors.Add(e.Name + " is too large"); continue; }
-                        total += e.Length;
-                        using var s = e.Open();
-                        Put(e.Name, s, false);
-                    }
-                    if (found == 0) errors.Add(Path.GetFileName(src) + " has no .nro plugins");
-                }
-                else if (src.EndsWith(".nro", StringComparison.OrdinalIgnoreCase))
-                {
-                    string name = Path.GetFileName(src);
-                    if (Path.GetFullPath(src).Equals(Path.GetFullPath(Path.Combine(pluginsDir, name)), StringComparison.OrdinalIgnoreCase))
-                    { skipped.Add(name + " (already in the plugins folder)"); continue; }
-                    using var s = File.OpenRead(src);
-                    Put(name, s, true);
-                }
-                else errors.Add(Path.GetFileName(src) + " is not a .nro, .zip or folder");
+                else errors.Add(src + " is not a folder");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
