@@ -603,7 +603,13 @@ def prepare(a, tree, cache, t0):
     elif not ok:
         print("warm: skipped: the compile did not finish", flush=True)
     elif not LINUX:
-        print("warm: on Windows the game draws the cache for AMD's driver when it closes", flush=True)
+        why = d3d11_first_warm(tree)
+        if why and start_driver_warm(cache):
+            state = "being filled in the background"
+            print(f"warm: {why}: the cache is drawn for AMD's driver now, before the first game (SSBU_D3D11_FIRST_WARM=0: "
+                  "only when a game closes)", flush=True)
+        else:
+            print("warm: on Windows the game draws the cache for AMD's driver when it closes", flush=True)
     elif a.no_warm:
         print("warm: skipped (--no-warm): the game makes the driver's pipeline and GPU code at first use", flush=True)
     else:
@@ -774,6 +780,41 @@ def renderer_is_d3d11(root=None):
     if renderer == "d3d11" and values.get("renderer_menu"):
         renderer = values["renderer_menu"]
     return renderer in D3D11_NAMES
+
+
+PLAY_LOG_HEAD = 256 * 1024   # (the game's start, where it says which renderer draws: runtime/gpu_renderer.c, gpu_d3d11.c)
+
+
+def drew_with_d3d11(root=None):
+    """True when the last game (build\\play.log, else play.prev.log) drew with Direct3D 11: "[gfx] Direct3D 11 ready" in
+    its start - an auto or vulkan setting that fell back (no Vulkan driver, Vulkan refused), as well as direct3d11."""
+    build = os.path.join(root or ROOT, "build")
+    for name in ("play.log", "play.prev.log"):
+        try:
+            with open(os.path.join(build, name), "rb") as f:
+                head = f.read(PLAY_LOG_HEAD)
+        except OSError:
+            continue
+        return b"[gfx] Direct3D 11 ready" in head
+    return False
+
+
+def d3d11_first_warm(root=None):
+    """SSBU_D3D11_FIRST_WARM (on unless 0; Windows): the driver warm pass (start_driver_warm: ssbu --warm-shaders, AMD
+    cards only, idle priority, it pauses while a game runs, and warm.done leaves out what it drew for this exe and driver
+    before) is started at the end of Prepare Shaders when the game draws with Direct3D 11 - set so (renderer_is_d3d11),
+    or the last game fell back to it (drew_with_d3d11). Before, it ran only as a game closed, so the FIRST Direct3D 11
+    game of an install (or after a driver update) found AMD's shader cache cold: measured on an RX 6800 XT, about 115
+    frames over 50 ms in its first 2.5 minutes (Present waiting for the driver's compiles, up to 1.4 s) against 10-13
+    with the cache warm. AMD keeps that cache by the exe's path, so it is build\\ssbu.exe, the game's own. Not for a
+    game that draws with Vulkan (its pass is pipeline_warm; nothing more runs beside it). The reason in words, or ''."""
+    if LINUX or os.environ.get("SSBU_D3D11_FIRST_WARM", "").strip() == "0":
+        return ""
+    if renderer_is_d3d11(root):
+        return "the game is set to draw with Direct3D 11"
+    if drew_with_d3d11(root):
+        return "the last game drew with Direct3D 11"
+    return ""
 
 
 def pipeline_warm(cache, game=None, limit=3600.0):
