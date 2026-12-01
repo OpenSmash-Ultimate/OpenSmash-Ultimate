@@ -85,9 +85,21 @@ in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The note
 - **Steam Deck (SteamOS):** run `sudo steamos-readonly disable` (and `passwd`, if the `deck` user
   has no password) in Konsole first.
 - **Bazzite** and other image-based systems: the packages may only arrive after a restart. The log
-  says so. Restart, then press *Set up and build* again.
+  says so. Restart, then press *Set up and build* again. See [Image-based systems](#image-based-systems)
+  if rpm-ostree cannot add them at all.
 
 Run the setup in Desktop Mode. A password dialog may not show in Game Mode.
+
+### Image-based systems
+
+On Fedora's image-based systems (Silverblue, Kinoite, Bazzite, Bluefin, Aurora and the like) the setup
+adds its packages with `rpm-ostree`. Some images leave out packages that the build's packages need: on
+Bazzite with Fedora 45, `SDL2-devel` comes from `sdl2-compat-devel`, which needs `mesa-libGLU-devel`,
+and Bazzite's own mesa means Fedora's is "filtered out by exclude filtering" (#464). rpm-ostree then
+says it "could not depsolve", and no restart or retry changes that. Set up and build inside a Fedora
+container where `dnf` works (a `toolbox` or `distrobox` of the same Fedora version), and start the game
+from that container too, since the game's libraries are the container's. This route is reported by
+players; it has not been checked by us yet.
 
 ### Steam Deck and Game Mode
 

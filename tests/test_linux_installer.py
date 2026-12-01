@@ -104,6 +104,16 @@ class SystemTests(unittest.TestCase):
         self.assertFalse(il.install_layered(['vulkan-tools'], run))
         self.assertEqual(len(calls), 1)
 
+    def test_a_layering_that_cannot_be_solved_points_to_a_container(self):
+        # (#464: Bazzite leaves Fedora's mesa out, so SDL2-devel can't be layered; no retry or restart helps)
+        text = il.layer_failed(['SDL2-devel'])
+        self.assertIn('SDL2-devel', text)
+        self.assertIn('another transaction', text)
+        self.assertIn('filtered out by exclude filtering', text)
+        self.assertIn('toolbox or distrobox', text)
+        with unittest.mock.patch.dict(os.environ, {'SSBU_LAYER_HINT': '0'}):
+            self.assertNotIn('distrobox', il.layer_failed(['SDL2-devel']))
+
     def test_still_missing(self):
         here = {'clang', 'lld'}
         self.assertEqual(il.still_missing(['clang', 'lld', 'bison', 'zenity'], lambda p: p in here), ['bison'])

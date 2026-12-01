@@ -696,6 +696,21 @@ def install_layered(missing, run):
     return bool(needed) and run([*INSTALL["rpm-ostree"], *needed])
 
 
+def layer_failed(needed):
+    """What to do when rpm-ostree could not add the build's packages (its own message is above). #464: on Bazzite
+    (Fedora 45) SDL2-devel comes from sdl2-compat-devel, which needs mesa-libGLU-devel, and Bazzite leaves Fedora's
+    mesa packages out ("filtered out by exclude filtering"): no retry or restart helps there. SSBU_LAYER_HINT=0: only
+    the line about another transaction (as v0.5.4)."""
+    text = (f"rpm-ostree could not add {', '.join(needed)} (see above). If it says another transaction is running "
+            "(an update), wait for it, then run this again.")
+    if os.environ.get("SSBU_LAYER_HINT") == "0":
+        return text
+    return (text + " If it says it could not depsolve, or that a package is \"filtered out by exclude filtering\" "
+            "(Bazzite and other images leave some of Fedora's packages out), this system can't take them: set up and "
+            "build inside a Fedora container where dnf works (toolbox or distrobox), and start the game from that "
+            "container too. docs/LINUX.md, \"Image-based systems\".")
+
+
 def still_missing(wanted, is_installed):
     """The build's packages that are not installed (the ones it does without left out)."""
     return [p for p in wanted if p not in OPTIONAL and not is_installed(p)]
@@ -814,8 +829,7 @@ def step_packages(a):
         needed = [p for p in missing if p not in OPTIONAL]
         if not install_layered(missing, lambda cmd: sudo_run(cmd, a.dry_run)):
             if needed:
-                raise Stop(f"rpm-ostree could not add {', '.join(needed)} (see above). If it says another transaction "
-                           "is running (an update), wait for it, then run this again.")
+                raise Stop(layer_failed(needed))
             info(f"not added, and not needed for the build: {', '.join(missing)}")
     else:
         info(f"installing {', '.join(missing)} with {manager}; sudo asks for your password")
