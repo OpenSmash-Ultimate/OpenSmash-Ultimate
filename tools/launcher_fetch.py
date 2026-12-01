@@ -13,7 +13,9 @@ Where it comes from (default: the first that works):
   2. the newest release's build for this computer (release.yml: OpenSmash-linux-x64.tar.gz,
      OpenSmash-macos-arm64.tar.gz, OpenSmash-macos-x64.tar.gz), named with its SHA-256 in the release's
      opensmash-release.json ("launcher"), checked before anything is unpacked; again only for a newer release
-     (build/cache/launcher_release.txt). Only the program (or the .app) is taken from the archive.
+     (build/cache/launcher_release.txt). Only the program (or the .app) is taken from the archive, and on Linux
+     (v0.5.5) the fighter icons' opensmash-fighter-icons.zip beside it, where the launcher looks for them
+     (OpenSmash.Core/Fighters.cs; macOS: inside the .app). OPENSMASH_ICON_PACK=0: not taken.
 Nothing here is needed to play: when neither works the web launcher stays. Only the standard library is used.
 """
 import argparse
@@ -36,6 +38,8 @@ ASSET = "https://github.com/" + REPO + "/releases/download/v{version}/{name}"
 PROGRAM = "OpenSmash-Launcher"
 ARCHIVED = "OpenSmash.Avalonia"
 APP = "OpenSmash.Avalonia.app"
+ICONS = "opensmash-fighter-icons.zip"
+ICONS_MAX = 16 << 20
 # the manifest's launcher keys (tools/release/make_release.py LAUNCHERS) and the dotnet runtime ids
 KEYS = {"linux-x64": "linux-x64", "macos-arm64": "osx-arm64", "macos-x64": "osx-x64"}
 SOURCES = ("OpenSmash.Avalonia", "OpenSmash.Core", os.path.join("OpenSmash.Launcher", "SettingDefaults.cs"), "locales")
@@ -104,6 +108,31 @@ def _safe_members(tar, prefix):
     return out
 
 
+def unpack_icons(data, root, env=None):
+    """(v0.5.5) the archive's opensmash-fighter-icons.zip into root, beside the program (replaced in one step); True when
+    put there. None in the archive (a release before 0.5.5), one too big or not a plain file, OPENSMASH_ICON_PACK=0:
+    nothing is done (the launcher then downloads the release's copy once, or shows initials)."""
+    env = os.environ if env is None else env
+    if (env.get("OPENSMASH_ICON_PACK") or "").strip().lower() in ("0", "off", "false"):
+        return False
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for m in tar.getmembers():
+            if (m.name[2:] if m.name.startswith("./") else m.name) != ICONS:
+                continue
+            if not m.isfile() or m.size > ICONS_MAX:
+                return False
+            tmp = os.path.join(root, "." + ICONS + "." + uuid.uuid4().hex)
+            try:
+                with tar.extractfile(m) as src, open(tmp, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                os.replace(tmp, os.path.join(root, ICONS))
+                return True
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+    return False
+
+
 def unpack(data, key, root):
     """the program (Linux) or the .app (macOS) from the archive's bytes into root, replacing the one there in one
     step (a staging copy renamed); the path put in place"""
@@ -139,6 +168,8 @@ def unpack(data, key, root):
             shutil.rmtree(old, ignore_errors=True)
         else:
             os.replace(built, target)   # (a running launcher keeps its old file open: replaced, not overwritten)
+        if not key.startswith("macos"):
+            unpack_icons(data, root)
         return target
     finally:
         shutil.rmtree(stage, ignore_errors=True)

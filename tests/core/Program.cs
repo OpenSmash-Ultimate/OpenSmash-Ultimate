@@ -673,10 +673,12 @@ static class Program
         {
             string iconRoot = Path.Combine(Path.GetTempPath(), "os-core-icons-" + Guid.NewGuid().ToString("N"));
             string settingsWas = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR"), cacheWas = Environment.GetEnvironmentVariable(Fighters.CacheVariable);
+            string packWas = Environment.GetEnvironmentVariable(Fighters.PackVariable);
             var fake = new FakeIcons();
             using var http = new HttpClient(fake);
             try
             {
+                Environment.SetEnvironmentVariable(Fighters.PackVariable, "0");   // (0.5.4's one PNG per fighter; the pack: IconPackChecks.cs)
                 Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", iconRoot);
                 Environment.SetEnvironmentVariable(Fighters.CacheVariable, null);
                 string kept = Path.Combine(iconRoot, "fighter-icons", "jack.png");
@@ -725,11 +727,13 @@ static class Program
             {
                 Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", settingsWas);
                 Environment.SetEnvironmentVariable(Fighters.CacheVariable, cacheWas);
+                Environment.SetEnvironmentVariable(Fighters.PackVariable, packWas);
                 Fighters.ForgetIcons();
                 try { Directory.Delete(iconRoot, true); } catch { }
                 try { Directory.Delete(iconRoot + "-off", true); } catch { }
             }
         }
+        await IconPackChecks.Run(Check);   // (v0.5.5: the fighter icons from one zip, IconPackChecks.cs)
         // ---- the Online rules (OnlineSettings): the same in every launcher
         {
             var v = new Dictionary<string, string> { ["lobby"] = "auto", ["code"] = "old", ["server"] = "my.host:1", ["direct"] = "on" };

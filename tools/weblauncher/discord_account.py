@@ -590,13 +590,28 @@ def fighter_key_any(v):
     return _ALIAS.get(_squash(s)) or None
 
 
+def icon_pack_on(env=None):
+    """(v0.5.5) The icons come from the release's opensmash-fighter-icons.zip on this computer (OpenSmash.Core/Fighters.cs's
+    OPENSMASH_ICON_PACK, default on), served by this launcher at /fighter-icon/<folder>.png, never from ssbuarena.com;
+    OPENSMASH_ICON_PACK=0: SSBU Arena's .webp per fighter, as 0.5.4."""
+    env = os.environ if env is None else env
+    return (env.get("OPENSMASH_ICON_PACK") or "").strip().lower() not in ("0", "off", "false")
+
+
 def fighter_icon(v):
-    """{"name", "icon"} of a fighter (any spelling): its stock icon as SSBU Arena serves it, "" when there is none."""
+    """{"name", "icon"} of a fighter (any spelling): its stock icon, "" when there is none. The icon pack (icon_pack_on):
+    this launcher's /fighter-icon/<folder>.png (a 404 when the zip is not here: the page shows the initial); else the
+    .webp as SSBU Arena serves it."""
     k = fighter_key_any(v)
     if not k:
         return {"name": str(v or "").strip()[:40], "icon": ""}
     folder = _ICON_FOLDER_OF.get(k, k)
-    icon = f"{ICON_BASE}{folder}/{_COSTUME.get(folder, 1)}.webp" if folder in _ICON_FOLDERS else ""
+    if folder not in _ICON_FOLDERS:
+        icon = ""
+    elif icon_pack_on():
+        icon = f"/fighter-icon/{folder}.png"
+    else:
+        icon = f"{ICON_BASE}{folder}/{_COSTUME.get(folder, 1)}.webp"
     return {"name": fighter_key_name(k), "icon": icon}
 
 

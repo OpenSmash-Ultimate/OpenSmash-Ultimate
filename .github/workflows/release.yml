@@ -8,6 +8,11 @@
 #                                          (tools/make_recomplauncher_zip.py)
 #   opensmash-release.json, SHA256SUMS     what the launcher reads (tools/release/make_release.py): versions, SHA-256s,
 #                                          the official lobby, the lowest online level it lets in
+#   opensmash-fighter-icons.zip            (v0.5.5) the fighter icons (tools/release/fighter_icons.py): one download of
+#                                          SSBU Arena's pack per release (else the previous release's asset), never
+#                                          committed; also inside the Windows-x64 zip and the Linux and macOS archives.
+#                                          The launchers read it instead of asking ssbuarena.com for every icon
+#                                          (OpenSmash.Core/Fighters.cs). Variable OPENSMASH_RELEASE_ICONS=0: none, as 0.5.4.
 # Nothing in it comes from the game: the whole history is checked first (check_no_game_data.py) and every file of
 # the release is audited again before the draft is made. A person publishes the draft (and marks it Latest for the
 # stable channel); players' launchers only see published releases.
@@ -17,6 +22,7 @@
 #   OPENSMASH_SIGNIN_PAGE, OPENSMASH_ACCOUNT_PAGE    optional: a site sign-in page, the account page
 #   OPENSMASH_LOBBY                                  the official lobby, HOST:PORT
 #   OPENSMASH_MIN_CLIENT_LEVEL                       the lowest online level the lobby lets in (runtime/net.h)
+#   OPENSMASH_RELEASE_ICONS                          optional: 0 = no fighter icons in the release (default: they are)
 name: Release
 
 on:
@@ -58,6 +64,33 @@ jobs:
     with:
       ref: ${{ needs.check.outputs.tag }}   # (workflow_dispatch: the tag's commit, not the branch the run started from)
 
+  icons:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        if: vars.OPENSMASH_RELEASE_ICONS != '0'
+        with:
+          ref: ${{ needs.check.outputs.tag }}
+      - name: The fighter icons (opensmash-fighter-icons.zip)
+        if: vars.OPENSMASH_RELEASE_ICONS != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          if ! python3 -I tools/release/fighter_icons.py fetch dist/opensmash-fighter-icons.zip; then
+            echo "::warning::SSBU Arena's icon pack could not be read: the previous release's icons instead"
+            mkdir -p "$RUNNER_TEMP/previous"
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern opensmash-fighter-icons.zip --dir "$RUNNER_TEMP/previous"
+            python3 -I tools/release/fighter_icons.py repack "$RUNNER_TEMP/previous/opensmash-fighter-icons.zip" dist/opensmash-fighter-icons.zip
+          fi
+      - uses: actions/upload-artifact@v4
+        if: vars.OPENSMASH_RELEASE_ICONS != '0'
+        with:
+          name: release-icons
+          path: dist/opensmash-fighter-icons.zip
+
   launcher:
     needs: check
     runs-on: windows-2025
@@ -94,7 +127,7 @@ jobs:
           path: dist/OpenSmash.exe
 
   launcher-unix:
-    needs: check
+    needs: [check, icons]
     strategy:
       fail-fast: false
       matrix:
@@ -127,9 +160,15 @@ jobs:
           OPENSMASH_SIGNIN_PAGE: ${{ vars.OPENSMASH_SIGNIN_PAGE }}
           OPENSMASH_ACCOUNT_PAGE: ${{ vars.OPENSMASH_ACCOUNT_PAGE }}
         run: python tools/release/make_release.py service OpenSmash.Core/account_service.json
+      - uses: actions/download-artifact@v4
+        if: vars.OPENSMASH_RELEASE_ICONS != '0'
+        with:
+          name: release-icons
+          path: ${{ runner.temp }}/icons
       - name: Build the launcher (${{ matrix.rid }})
         run: |
-          python tools/publish_avalonia.py --rid ${{ matrix.rid }} --version ${{ needs.check.outputs.version }} --output-root "$RUNNER_TEMP/avalonia"
+          icons=(); [ -f "$RUNNER_TEMP/icons/opensmash-fighter-icons.zip" ] && icons=(--icons "$RUNNER_TEMP/icons/opensmash-fighter-icons.zip")
+          python tools/publish_avalonia.py --rid ${{ matrix.rid }} --version ${{ needs.check.outputs.version }} --output-root "$RUNNER_TEMP/avalonia" "${icons[@]}"
           mkdir -p dist
           cp "$RUNNER_TEMP/avalonia/${{ matrix.rid }}.tar.gz" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
@@ -138,7 +177,7 @@ jobs:
           path: dist/${{ matrix.asset }}
 
   draft:
-    needs: [check, runtime, launcher, launcher-unix]
+    needs: [check, runtime, icons, launcher, launcher-unix]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +194,8 @@ jobs:
         run: |
           case "${{ needs.check.outputs.version }}" in
             *-*) echo "a pre-release: no RecompLauncher zip" ;;
-            *) python3 tools/make_recomplauncher_zip.py --tag "${{ needs.check.outputs.tag }}" --rev HEAD --exe dist/OpenSmash.exe --out dist ;;
+            *) icons=(); [ -f dist/opensmash-fighter-icons.zip ] && icons=(--icons dist/opensmash-fighter-icons.zip)
+               python3 tools/make_recomplauncher_zip.py --tag "${{ needs.check.outputs.tag }}" --rev HEAD --exe dist/OpenSmash.exe --out dist "${icons[@]}" ;;
           esac
       - name: Manifest and audit
         run: |
