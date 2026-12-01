@@ -575,6 +575,15 @@ static partial class Tests
         Check(LauncherForm.AfterUpdateVerdict("error", true, "Updated.", sha) == LauncherForm.UpdateVerdict.Unverified, "GitHub not answering, no proof: not known, not a failure");
         Check(LauncherForm.AfterUpdateVerdict("error", true, output, other) == LauncherForm.UpdateVerdict.Unverified, "proof of another commit, GitHub not answering: not known");
         Check(LauncherForm.AfterUpdateVerdict("available", false, "Updated.", sha) == LauncherForm.UpdateVerdict.NotFinished, "GitHub says there is still a newer one: did not finish");
+        // (#599, #639) the copy at the release's commit already, its game build pending, an older installer's "Nothing to update."
+        Check(LauncherForm.AfterUpdateVerdict("available", false, "at the release already\r\nNothing to update.", sha, sha) == LauncherForm.UpdateVerdict.Done,
+              "the copy is the release's commit: done, the rebuild comes next");
+        Check(LauncherForm.AfterUpdateVerdict("available", false, "Nothing to update.", sha, other) == LauncherForm.UpdateVerdict.NotFinished,
+              "the copy is not the release's commit: did not finish");
+        Environment.SetEnvironmentVariable("SSBU_UPDATE_SAY_CURRENT", "0");
+        Check(LauncherForm.AfterUpdateVerdict("available", false, "Nothing to update.", sha, sha) == LauncherForm.UpdateVerdict.NotFinished,
+              "SSBU_UPDATE_SAY_CURRENT=0: as v0.5.4");
+        Environment.SetEnvironmentVariable("SSBU_UPDATE_SAY_CURRENT", null);
     }
 
     static async Task Feed()

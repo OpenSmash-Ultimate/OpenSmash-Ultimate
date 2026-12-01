@@ -276,6 +276,45 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertIn('ERROR: The game compiler is not ready.', out)
         self.assertIn('STEPS: pc,python,compiler', out)
 
+    UPDATE_MOCKS = ("$global:steps = [Collections.Generic.List[string]]::new(); $global:n = 0; "
+                    "function Step-CheckPc { }; function Step-Python { }; function Step-Sdl3 { }; function Step-Codecs { }; "
+                    "function Get-UpdateBuildAnswers { @{ Game = 'D:\\Game'; Keys = 'D:\\Keys' } }; "
+                    "function Step-Build { $global:steps.Add('build') }; "
+                    "function Invoke-Python { param($Arguments) $global:steps.Add('python:' + (Split-Path -Leaf $Arguments[0]) + ' ' + $Arguments[1]); 0 }; "
+                    "function Test-Compiler { $global:n++; $global:steps.Add('check'); "
+                    "@{ Ok = ($global:n -gt $global:fails); Output = 'ERROR: No compiler (clang-cl.exe) was found.' } }; ")
+    UPDATE_RUN = ("try { Invoke-UpdateGameBuild } catch { 'ERROR: ' + $_.Exception.Message }; "
+                  "'STEPS: ' + ($global:steps -join ',')")
+
+    def update_with(self, fails, msvc_record=True, env=''):
+        with tempfile.TemporaryDirectory() as tmp:
+            if msvc_record:
+                os.makedirs(os.path.join(tmp, 'deps', 'msvc'))
+                Path(tmp, 'deps', 'msvc', 'windowsmash.json').write_text('{}')
+            return ps_text(f"$Root = '{tmp}'; $global:fails = {fails}; {env}" + self.UPDATE_MOCKS + self.UPDATE_RUN)
+
+    def test_update_puts_the_portable_compiler_back_then_builds(self):
+        # (#639, #651: clang-cl.exe gone from deps\llvm after a good install; deps\msvc's record says the license was
+        # accepted, so msvc_deps.py install asks nothing and the update goes on)
+        out = self.update_with(1)
+        self.assertIn('STEPS: check,python:msvc_deps.py install,check,build', out)
+        self.assertNotIn('ERROR: The game compiler', out)
+
+    def test_update_still_stops_when_the_repair_does_not_help(self):
+        out = self.update_with(2)
+        self.assertIn('ERROR: The game compiler is not ready.', out)
+        self.assertIn('antivirus', out)
+        self.assertIn('STEPS: check,python:msvc_deps.py install,check', out)
+        self.assertNotIn(',build', out)
+
+    def test_update_repairs_nothing_without_the_portable_compiler_or_when_off(self):
+        for out in (self.update_with(1, msvc_record=False),
+                    self.update_with(1, env="$env:SSBU_UPDATE_COMPILER_REPAIR = '0'; "),
+                    self.update_with(1, env="$env:SSBU_CLANG = 'C:\\x\\clang-cl.exe'; ")):
+            self.assertIn('ERROR: The game compiler is not ready.', out)
+            self.assertIn('STEPS: check', out)
+            self.assertNotIn('msvc_deps', out.split('STEPS: ')[-1])
+
     def test_update_game_build_skips_current_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
@@ -688,6 +727,22 @@ class InstallerDecisionTests(unittest.TestCase):
             out = ps_text(base + current + "'result=' + (Step-Update)")
             self.assertIn('result=False', out)
             self.assertIn('__OPENSMASH_SOURCE__ ' + local, out)
+
+    def test_update_at_the_release_already_says_so(self):
+        # (#599, #639) the launcher's update with the sources at the release already (its game build still pending):
+        # the proof line, so the launcher calls the update finished and goes on to the rebuild
+        with tempfile.TemporaryDirectory() as root:
+            local = 'b' * 40
+            Path(root, 'tools').mkdir()
+            Path(root, 'tools', 'source_version.txt').write_text(f'{local} 2026-11-27')
+            base = (f"$env:OPENSMASH_UPDATE_COMMIT = '{local}'; $Root = '{root}'; "
+                    "function Update-FromZip { 'ZIP' }; function Invoke-Api { 'API' }; ")
+            out = ps_text(base + "'result=' + (Step-Update)")
+            self.assertIn('at the release already', out)
+            self.assertIn('__OPENSMASH_SOURCE__ ' + local, out)
+            self.assertIn('result=False', out)
+            out = ps_text(base + "$env:SSBU_UPDATE_SAY_CURRENT = '0'; 'result=' + (Step-Update)")
+            self.assertNotIn('__OPENSMASH_SOURCE__', out)
 
     def test_launcher_only_fallback(self):
         # -LauncherOnly (a launcher rebuild that failed): the release's OpenSmash.exe, whatever OPENSMASH_LAUNCHER_REBUILDS

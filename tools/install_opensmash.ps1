@@ -851,7 +851,14 @@ function Step-Update {
     $release = [string]$env:OPENSMASH_UPDATE_COMMIT
     if ($release -match '^[0-9a-fA-F]{40}$') {
         $release = $release.ToLowerInvariant()
-        if ($release -eq $local) { Write-Info "at the release already ($short)"; return $false }
+        if ($release -eq $local) {
+            Write-Info "at the release already ($short)"
+            # (#599, #639) the launcher runs this when the release's game build is still pending (an earlier build that
+            # stopped) though the sources are the release's: without this line it called the update "not finished"
+            # and never got to the rebuild, so every Update failed the same way. SSBU_UPDATE_SAY_CURRENT=0: not said.
+            if ($env:SSBU_UPDATE_SAY_CURRENT -ne '0') { Write-Host "__OPENSMASH_SOURCE__ $release" }
+            return $false
+        }
         $rel = Invoke-Api "$RepoApi/commits/$release"
         $relDate = (Get-Date).ToString('yyyy-MM-dd')
         if ($rel.Ok) { $relDate = ([string]$rel.Data.commit.committer.date).Substring(0, 10) }
@@ -1778,13 +1785,37 @@ function Step-StaleShaders {
     Invoke-Python @((Join-Path $Root 'tools\shader_aot.py'), '--forget-stale') | Out-Null
 }
 
+function Repair-CompilerForUpdate {
+    <# (#639, #651) The update's build found the compiler not working, in installs that had built the game minutes
+       before: deps\llvm's clang-cl.exe gone ("No compiler (clang-cl.exe) was found"; an antivirus that removed it, most
+       likely), or a file of deps\msvc that could not be opened. Where the portable compiler was set up here (deps\msvc
+       has its record: Microsoft's license terms were accepted then, so nothing is asked now), tools\msvc_deps.py
+       install puts back what is missing and tries a test program; a file it could not open may be free again by then.
+       Then the update's check runs once more. $true when that is worth doing. SSBU_UPDATE_COMPILER_REPAIR=0: not tried
+       (as v0.5.4: the update stopped at once). #>
+    param([string]$Output)
+    if ($env:SSBU_UPDATE_COMPILER_REPAIR -eq '0') { return $false }
+    if ($env:SSBU_CLANG) { return $false }   # (the player's own compiler: not ours to repair)
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'deps\msvc\windowsmash.json'))) { return $false }
+    Write-Warn 'the compiler in deps\llvm and deps\msvc did not pass the check: putting back what is missing (tools\msvc_deps.py install)'
+    $first = $Output -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -First 1
+    if ($first) { Write-Info $first.Trim() }
+    if ($DryRun) { Write-Would 'run tools\msvc_deps.py install'; return $false }
+    $code = Invoke-Python @((Join-Path $Root 'tools\msvc_deps.py'), 'install')
+    if ($code -ne 0) { Write-Warn "tools\msvc_deps.py install stopped (code $code, see above)" }
+    return $true
+}
+
 function Invoke-UpdateGameBuild {
     Write-Info 'Checking the game build after the source update'
     Step-CheckPc
     Step-Python
     $compiler = Test-Compiler
+    if (-not $compiler.Ok -and (Repair-CompilerForUpdate $compiler.Output)) { $compiler = Test-Compiler }
     if (-not $compiler.Ok) {
-        throw ("The game compiler is not ready. Open Setup to repair the compiler, then retry the update.`n" + $compiler.Output)
+        throw ("The game compiler is not ready. Open Setup to repair the compiler, then retry the update. If an antivirus " +
+               "removed or locked files in this folder (deps\llvm, deps\msvc), add the OpenSmash folder as an exclusion first.`n" +
+               $compiler.Output)
     }
     Step-Sdl3
     Step-Codecs
