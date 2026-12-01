@@ -2044,6 +2044,19 @@ static long long rb_stalls, rb_stall_ticks_all;
  * thread still waits SSBU_RB_CLOCK_STALL ms after the cap was reached does the old rule come in for the time past that
  * (kept, so no freeze; logged, as the games can then go apart). */
 static int clock_stall_sync = 1;
+/* (0.5.5, part of SYNC; SSBU_RB_CLOCK_MOVIE_REAL=0: off alone) While a movie plays (the video engines had a job in the
+ * last 2 s, looked at once a frame at the safe point) the other threads read real time, continued from the fixed clock
+ * and never below it; the main thread keeps the fixed clock. A Final Smash cinematic's fighter status ends on its own
+ * frame count once the movie is over: with the movie on real time (as with SSBU_RB_CLOCK=0, which stayed in sync) it is
+ * over before that count on both games, so the status ends on the same logic frame. With the movie on the fixed clock
+ * (one frame of clock a logic frame at most, less whenever the decoder waits) it ran past the count and its real end -
+ * another logic frame on each PC - ended the status. After the movie, the other threads never read less than the most
+ * they were given (rb_movie_hi) until the fixed clock is past it. */
+static int clock_movie_real = 1;
+static volatile int rb_movie_on;               /* (a movie plays: the other threads on real time) */
+static volatile i64 rb_movie_off;              /* (real_ticks() + this = their clock, set when it starts) */
+static volatile LONG64 rb_movie_hi;            /* (the most they read meanwhile) */
+static long long rb_movies;
 static volatile LONG64 rb_stall_inframe;       /* (SYNC: ticks, the most handed out in this frame's stall, not kept) */
 static long long rb_stalls_inframe, rb_stall_inframe_all;
 static int clock_stall_now(void) {
@@ -2053,6 +2066,7 @@ static int clock_stall_now(void) {
         if (m && *m) clock_stall_movie_ms = atoi(m);
         if (clock_stall_movie_ms <= 0 || clock_stall_movie_ms > clock_stall_ms) clock_stall_movie_ms = clock_stall_ms;
         clock_stall_sync = !(y && *y == '0');
+        { const char *r = getenv("SSBU_RB_CLOCK_MOVIE_REAL"); clock_movie_real = clock_stall_sync && !(r && *r == '0'); }
     }
     return clock_stall_ms;
 }
@@ -2066,6 +2080,16 @@ u64 rt_ticks(void) {
     u64 g = rb_clock_gen;
     if (tick_gen != g) { tick_gen = g; tick_reads = 0; }
     u64 v = rb_vtick + rb_stall_add + tick_reads++;
+    if (rb_movie_hi && GetCurrentThreadId() != rb_sp_tid) {   /* (SSBU_RB_CLOCK_MOVIE_REAL: a movie plays or has played) */
+        u64 hi = (u64)rb_movie_hi;
+        if (rb_movie_on) {
+            u64 r = real_ticks() + (u64)rb_movie_off;
+            if (r > v) v = r;
+            if (v > hi) rb_stall_max(&rb_movie_hi, (LONG64)v);
+            return v;
+        }
+        if (v < hi) return hi + tick_reads;   /* (after it: never back) */
+    }
     if (rb_main_wait_since && clock_stall_now() && GetCurrentThreadId() != rb_sp_tid) {   /* (the main thread in a kernel wait now) */
         u64 now = now_ns(), h = host1x_last_ns;
         int ms = h && now - h < 2000000000ull ? clock_stall_movie_ms : clock_stall_ms;   /* (a movie plays: its frames wait less) */
@@ -2120,6 +2144,25 @@ void rb_clock_frame(int fight, u64 gpu_now) {
                     clock_stall_ms, clock_stall_movie_ms, inf * 625.0 / 12 / 1e6, rb_stalls_inframe, rb_stall_inframe_all * 625.0 / 12 / 1e9);
     }
     rb_sp_ns = now_ns(); rb_sp_tid = GetCurrentThreadId();
+    if (clock_stall_now() && clock_movie_real) {   /* (SSBU_RB_CLOCK_MOVIE_REAL: a movie plays in a fight with the fixed clock) */
+        u64 h = host1x_last_ns;
+        int on = fight && rb_clock_fixed && h && h + 2000000000ull > rb_sp_ns;
+        if (on && !rb_movie_on) {
+            u64 at = rb_vtick + rb_stall_add, hi = (u64)rb_movie_hi;
+            if (hi > at) at = hi;
+            rb_movie_off = (i64)(at - real_ticks());
+            if (!rb_movie_hi) rb_movie_hi = (LONG64)at;
+            rb_movie_on = 1; rb_movies++;
+            if (rb_movies <= 3 || !(rb_movies & (rb_movies - 1)))
+                fprintf(stderr, "[rb] fixed clock: a movie plays (the video engines have work): the other threads read real time from here, the main "
+                                "thread the fixed clock (SSBU_RB_CLOCK_MOVIE_REAL; %lld movies)\n", rb_movies);
+        } else if (!on && rb_movie_on) {
+            rb_movie_on = 0;
+            fprintf(stderr, "[rb] fixed clock: the movie is over: the other threads back on the fixed clock, %.0f ms ahead of it until it gets there\n",
+                    (double)((i64)rb_movie_hi - (i64)(rb_vtick + rb_stall_add)) * 625.0 / 12 / 1e6);
+        }
+        if (!fight || !rb_clock_fixed) rb_movie_hi = 0;   /* (out of the fight: as before) */
+    }
     if (fight && !rb_clock_fixed) {
         rb_vtick = real_ticks() + (u64)rb_clock_off;
         rb_gpu_base = gpu_now + (u64)rb_gpu_off; rb_vtick_base = rb_vtick;
