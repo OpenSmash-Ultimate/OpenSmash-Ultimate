@@ -117,6 +117,37 @@ void perf_session_clean_exit(void) {
 #endif
     perf_session_write(1);
 }
+/* (perf-055) SSBU_PERF_SESSION_ASYNC (default 1; 0 = as before): the write every 30 s no longer runs on the thread that shows
+ * the frames (ipc_vi.c's show: the vsync thread). It creates, writes and renames a file: on a PC whose disk or virus scanner
+ * holds file calls that thread waited with it (a field freeze report: the vsync thread 5.1 s inside perf_session_write ->
+ * WriteFile, no frame shown). A helper thread below normal priority writes it now; the frame thread only sets an event. The
+ * write at the window's close stays where it was (the process ends right after it). */
+#ifdef _WIN32
+static HANDLE async_ev;
+static DWORD WINAPI async_main(void *unused) {
+    (void)unused;
+    SetThreadDescription(GetCurrentThread(), L"perf session writer");
+    for (;;) { WaitForSingleObject(async_ev, INFINITE); perf_session_write(0); }
+}
+static int async_kick(void) {   /* 1: handed to the helper */
+    static int a = -1;
+    if (a < 0) {
+        const char *e = getenv("SSBU_PERF_SESSION_ASYNC");
+        a = !(e && e[0] == '0');
+        if (a) {
+            HANDLE t = NULL;
+            async_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+            if (async_ev) t = CreateThread(NULL, 64 << 10, async_main, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+            if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); } else a = 0;
+        }
+    }
+    if (!a) return 0;
+    SetEvent(async_ev);
+    return 1;
+}
+#else
+static int async_kick(void) { return 0; }
+#endif
 
 /* SSBU_PERF_FRAMES=<file> (tests: tools/dev/stutter_run.py): every frame's time since the one before, in ms, a line
  * each, whatever the telemetry setting - the hitches a player sees, frame by frame. */
@@ -153,7 +184,7 @@ void perf_frame_shown(void) {
     }
     frames++;
     t_last = now;
-    if (now - t_written >= 30000) perf_session_write(0);
+    if (now - t_written >= 30000) { if (async_kick()) t_written = now; else perf_session_write(0); }      /* (perf-055) SSBU_PERF_SESSION_ASYNC */
 }
 /* the renderers: a draw waited ms for a shader or a pipeline first used now */
 void perf_shader_wait(double ms) {
