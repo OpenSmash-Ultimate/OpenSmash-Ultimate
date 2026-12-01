@@ -1385,7 +1385,7 @@ static void build(void)
             NetLatency l = max_ping();
             int ms = -1;
             r = add(R_NET_MAXPING, K_CHOICE, W_RESTART, "Max ping",
-                    "A latency limit for Quickplay, 1 against 1: only opponents whose ping to the server is at most this (yours is not counted). Lower means longer waits. Needs a server that supports it.");
+                    "A latency limit for Quickplay, 1 against 1: only opponents whose ping to the server is at most this (yours is not counted). Lower means longer waits.");
             if (l.mode == NET_LATENCY_OFF)
                 snprintf(r->value, sizeof r->value, "%s", ui_text("Off"));
             else
