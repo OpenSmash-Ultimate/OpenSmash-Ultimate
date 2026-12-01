@@ -1,0 +1,41 @@
+"""runtime/kernel.c SSBU_RB_CLOCK_STALL: the rollback's fixed clock runs for the other threads while the main thread is
+stuck in a kernel wait mid-frame (a DLC Final Smash movie froze online rollback fights). Checked against the source:
+the stall needs the game (it was reproduced and checked with Sephiroth's Final Smash, see the commit)."""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+K = (ROOT / 'runtime' / 'kernel.c').read_text(encoding='utf-8')
+
+
+def body(name):
+    i = K.index(name)
+    j = K.index('\n}\n', i)
+    return K[i:j]
+
+
+class ClockStall(unittest.TestCase):
+    def test_switch(self):
+        self.assertIn('getenv("SSBU_RB_CLOCK_STALL")', K)
+        self.assertRegex(K, r'clock_stall_ms = e && \*e \? atoi\(e\) : 100;')   # default 100 ms, 0 off
+
+    def test_ticks(self):
+        t = body('u64 rt_ticks(void) {')
+        self.assertIn('if (!rb_clock_fixed) return real_ticks() + (u64)rb_clock_off;', t)   # off a fight: as before
+        self.assertIn('rb_vtick + rb_stall_add + tick_reads++', t)
+        # only while the main thread is in a kernel wait, never for the main thread itself, past the bound
+        self.assertIn('rb_main_wait_since && clock_stall_now() && GetCurrentThreadId() != rb_sp_tid', t)
+        self.assertIn('rb_sp_ns + (u64)clock_stall_ms * 1000000', t)
+
+    def test_safe_point(self):
+        f = body('void rb_clock_frame(int fight, u64 gpu_now) {')
+        # what a stall handed out is kept (never a step back), the safe point's time and thread taken
+        self.assertLess(f.index('InterlockedExchange64(&rb_stall_lead, 0)'), f.index('rb_sp_ns = now_ns(); rb_sp_tid = GetCurrentThreadId();'))
+        self.assertIn('rb_stall_add += (u64)lead;', f)
+        self.assertIn('rb_stall_add = 0;', f)                                  # a new fight starts from nothing
+        self.assertRegex(f, r'rb_vtick \+= rb_stall_add; rb_stall_add = 0;')   # the fight's end goes on from it
+
+
+if __name__ == '__main__':
+    unittest.main()
