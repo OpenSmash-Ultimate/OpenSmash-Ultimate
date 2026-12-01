@@ -40,6 +40,55 @@ class ClockStall(unittest.TestCase):
         self.assertIn('rb_stall_add = 0;', f)                                  # a new fight starts from nothing
         self.assertRegex(f, r'rb_vtick \+= rb_stall_add; rb_stall_add = 0;')   # the fight's end goes on from it
 
+class ClockStallSync(unittest.TestCase):
+    """SSBU_RB_CLOCK_STALL_SYNC (default 1): a stall's time is handed out within the frame only (at most 7/8 of a pass,
+    not kept), so the clock stays the same function of the logic frame on both games of a pair; 0 = as above."""
+    def test_switch(self):
+        self.assertIn('getenv("SSBU_RB_CLOCK_STALL_SYNC")', K)
+        self.assertIn("clock_stall_sync = !(y && *y == '0');", K)
+        self.assertIn('static int clock_stall_sync = 1;', K)
+
+    def test_cap(self):
+        self.assertIn('return (LONG64)(320000 / (m > 1 ? (u64)m : 1)) * 7 / 8;', body('static LONG64 rb_stall_cap(void)'))
+
+    def test_ticks(self):
+        t = body('u64 rt_ticks(void) {')
+        s = t[t.index('if (clock_stall_sync) {'):t.index('} else {')]
+        self.assertIn('lead = cap;', s)                                     # in the frame: up to the cap
+        self.assertIn('rb_stall_max(&rb_stall_inframe, lead);', s)          # (counted, not kept)
+        # kept (rb_stall_lead -> rb_stall_add) only past the cap and SSBU_RB_CLOCK_STALL ms more: a real freeze
+        self.assertIn('u64 late = from + (u64)cap * 625 / 12 + (u64)clock_stall_ms * 1000000;', s)
+        self.assertIn('if (over > 0) rb_stall_max(&rb_stall_lead, over);', s)
+        old = t[t.index('} else {'):]
+        self.assertIn('rb_stall_max(&rb_stall_lead, lead);', old)          # SYNC=0: every stall kept, as before
+
+    def test_safe_point(self):
+        f = body('void rb_clock_frame(int fight, u64 gpu_now) {')
+        self.assertIn('InterlockedExchange64(&rb_stall_inframe, 0)', f)
+        self.assertNotIn('rb_stall_add += (u64)inf', f)                     # the in-frame time never goes in the clock
+
+
+class ClockMovieReal(unittest.TestCase):
+    """SSBU_RB_CLOCK_MOVIE_REAL (default 1 with SYNC): while a movie plays in a fixed-clock fight the other threads read
+    real time (continued from the fixed clock, never below it), the main thread the fixed clock; after it they never
+    read less than the most they had."""
+    def test_switch(self):
+        self.assertIn('getenv("SSBU_RB_CLOCK_MOVIE_REAL")', K)
+        self.assertIn("clock_movie_real = clock_stall_sync && !(r && *r == '0');", K)   # SYNC=0: off too
+
+    def test_ticks(self):
+        t = body('u64 rt_ticks(void) {')
+        m = t[t.index('if (rb_movie_hi && GetCurrentThreadId() != rb_sp_tid) {'):t.index('if (rb_main_wait_since')]
+        self.assertIn('u64 r = real_ticks() + (u64)rb_movie_off;', m)
+        self.assertIn('if (r > v) v = r;', m)                       # never below the fixed clock
+        self.assertIn('if (v < hi) return hi + tick_reads;', m)      # after the movie: never back
+
+    def test_safe_point(self):
+        f = body('void rb_clock_frame(int fight, u64 gpu_now) {')
+        self.assertIn('int on = fight && rb_clock_fixed && h && h + 2000000000ull > rb_sp_ns;', f)
+        self.assertIn('rb_movie_off = (i64)(at - real_ticks());', f)
+        self.assertIn('if (!fight || !rb_clock_fixed) rb_movie_hi = 0;', f)
+
 
 if __name__ == '__main__':
     unittest.main()
