@@ -93,6 +93,17 @@ def default_layout(rid, environ=None):
     return "single-file"
 
 
+ICONS = "opensmash-fighter-icons.zip"
+
+
+def icons_folder(rid, output):
+    """Where the fighter icons go in a published launcher: beside the program (its AppContext.BaseDirectory), on macOS the
+    app's Contents/Resources (a file in Contents/MacOS would be taken for code by codesign; Fighters.cs looks there too)."""
+    if rid.startswith("osx"):
+        return output / "OpenSmash.Avalonia.app" / "Contents" / "Resources"
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rid", required=True, choices=RIDS)
@@ -102,9 +113,15 @@ def main():
                         help="single-file bundles/compresses the runtime and native libraries (default on Windows and "
                              "Linux); folder leaves them beside the program (default on macOS, see default_layout)")
     parser.add_argument("--version", help="the release's version (X.Y.Z[-pre]): the program's and the macOS bundle's")
+    parser.add_argument("--icons", type=pathlib.Path,
+                        help="the release's opensmash-fighter-icons.zip (tools/release/fighter_icons.py), shipped beside the "
+                             "launcher (macOS: the app's Contents/Resources, outside the signed code), where "
+                             "OpenSmash.Core/Fighters.cs looks first")
     parser.add_argument("--source-manifest", type=pathlib.Path,
                         help="embed a checksum-pinned release source manifest prepared by prepare_desktop_source.py")
     args = parser.parse_args()
+    if args.icons is not None and not args.icons.is_file():
+        parser.error(f"--icons: no such file: {args.icons}")
     if args.version is not None and not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", args.version):
         parser.error("--version: X.Y.Z or X.Y.Z-pre")
     rid = args.rid
@@ -172,6 +189,10 @@ def main():
             shutil.copytree(published, target, dirs_exist_ok=True)
         legal = target.parent / "Resources" if rid.startswith("osx") else output
         shutil.copytree(notices, legal, dirs_exist_ok=True)
+        if args.icons is not None:
+            icons_dir = icons_folder(rid, output)
+            icons_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(args.icons, icons_dir / ICONS)
     if rid.startswith("osx"):
         contents = target.parent
         icon = {"CFBundleIconFile": "OpenSmash"} if mac_icon(contents / "Resources") else {}

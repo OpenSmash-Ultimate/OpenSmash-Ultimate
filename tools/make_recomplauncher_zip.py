@@ -8,6 +8,10 @@ prepare's OPENSMASH_RELEASE_TAG, so the setup step builds the game the way a rel
 library, the release's prebuilt runtime: tools/install_opensmash.ps1).
 
     python tools/make_recomplauncher_zip.py --tag v0.5.0 --exe dist/OpenSmash.exe [--out dist] [--rev HEAD]
+                                            [--icons dist/opensmash-fighter-icons.zip]
+
+--icons (v0.5.5): the release's fighter icons (tools/release/fighter_icons.py) go in too, at the top next to OpenSmash.exe,
+where the launcher looks first (OpenSmash.Core/Fighters.cs): a fresh install has them with no download.
 
 The release workflow (.github/workflows/release.yml) makes it for every stable release, beside OpenSmash.exe. A release
 without it breaks RecompLauncher's installs: an update from a release that had it to one that has only OpenSmash.exe
@@ -23,6 +27,7 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+ICONS = "opensmash-fighter-icons.zip"
 
 
 def manifest(tag):
@@ -32,7 +37,7 @@ def manifest(tag):
     return (json.dumps(data, indent=2) + "\n").encode("utf-8")
 
 
-def build(tag, exe, out, rev=None):
+def build(tag, exe, out, rev=None, icons=None):
     """OpenSmash-<tag>-Windows-x64.zip in out: the source at rev (the tag when None) with exe and the tag's
     recomplauncher.json at the top. Its path."""
     exe = pathlib.Path(exe)
@@ -42,11 +47,13 @@ def build(tag, exe, out, rev=None):
     target = out / f"OpenSmash-{tag}-Windows-x64.zip"
     with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as dst:
         for info in src.infolist():
-            if info.filename in ("recomplauncher.json", "OpenSmash.exe"):
+            if info.filename in ("recomplauncher.json", "OpenSmash.exe", ICONS):
                 continue
             dst.writestr(info, src.read(info))
         dst.writestr("recomplauncher.json", manifest(tag))
         dst.write(exe, "OpenSmash.exe")
+        if icons:
+            dst.write(icons, ICONS, compress_type=zipfile.ZIP_STORED)   # (a zip of PNGs: nothing to gain)
     return target
 
 
@@ -56,10 +63,12 @@ def main(argv=None):
     ap.add_argument("--exe", required=True, help="the release's OpenSmash.exe")
     ap.add_argument("--out", default=str(ROOT / "dist"), help="the folder the zip goes into (default dist)")
     ap.add_argument("--rev", help="the source's git revision when it is not the tag (the release workflow: HEAD, the tag's commit checked out)")
+    ap.add_argument("--icons", help="the release's opensmash-fighter-icons.zip, put at the top (v0.5.5)")
     a = ap.parse_args(argv)
-    if not pathlib.Path(a.exe).is_file():
-        ap.error(f"no such file: {a.exe}")
-    print(build(a.tag, a.exe, a.out, a.rev))
+    for f in (a.exe, a.icons):
+        if f and not pathlib.Path(f).is_file():
+            ap.error(f"no such file: {f}")
+    print(build(a.tag, a.exe, a.out, a.rev, a.icons))
     return 0
 
 

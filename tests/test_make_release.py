@@ -149,5 +149,103 @@ class Release(unittest.TestCase):
         self.assertTrue(s["url"].startswith("https://") and s["publishable_key"].startswith("sb_publishable_"))
 
 
+
+# ---- (v0.5.5) the fighter icons of a release: tools/release/fighter_icons.py, the manifest's "icons", the archives -----
+import hashlib   # noqa: E402
+import importlib.util   # noqa: E402
+import io   # noqa: E402
+import pathlib   # noqa: E402
+import subprocess   # noqa: E402
+
+import fighter_icons as FI   # noqa: E402
+
+PNG = bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10]) + bytes(8)
+KEYS = [f"f{i:02d}" for i in range(90)]
+
+
+def arena_pack(keys=KEYS, extra=None, png=PNG):
+    """a pack as SSBU Arena serves it (scripts/fighter_icons.py there): <key>/1.png, stored"""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for k in keys:
+            z.writestr(f"{k}/1.png", png + k.encode())
+        for n, d in (extra or {}).items():
+            z.writestr(n, d)
+    return out.getvalue()
+
+
+class FighterIcons(unittest.TestCase):
+    def test_pack_checked_and_written_the_same_way(self):
+        icons = FI.icons_of(arena_pack(extra={"notes.txt": b"x"}))
+        self.assertEqual(sorted(icons), KEYS)
+        a, b = FI.pack(icons), FI.pack(dict(reversed(list(icons.items()))))
+        self.assertEqual(a, b)   # (the same bytes for the same icons: the same SHA-256 release after release)
+        with zipfile.ZipFile(io.BytesIO(a)) as z:
+            self.assertEqual(z.namelist(), ["CREDITS.txt"] + [f"{k}/1.png" for k in KEYS])
+            self.assertTrue(all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist()))
+        self.assertEqual(FI.icons_of(a), icons)
+
+    def test_bad_packs_refused(self):
+        for bad in (b"not a zip", arena_pack(KEYS[:10]), arena_pack(png=b"<html>"), arena_pack(extra={"../x/1.png": PNG})):
+            with self.assertRaises(SystemExit):
+                FI.icons_of(bad)
+
+    def test_fetch_checks_pack_json(self):
+        data = arena_pack()
+        info = {"version": 1, "file": "pack-0123456789abcdef.zip", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "count": 90}
+        asked = []
+
+        def get(url, limit):
+            asked.append(url)
+            return json.dumps(info).encode() if url.endswith("pack.json") else data
+        self.assertEqual(sorted(FI.fetch("https://site.example", get)), KEYS)
+        self.assertEqual(asked, ["https://site.example/fighters/pack.json", "https://site.example/fighters/pack-0123456789abcdef.zip"])
+        for change in ({"sha256": "0" * 64}, {"size": 1}, {"file": "../evil.zip"}, {"version": 2}):
+            with self.assertRaises(SystemExit):
+                FI.fetch("https://site.example", lambda url, limit, c=change: json.dumps({**info, **c}).encode() if url.endswith("pack.json") else data)
+        with self.assertRaises(SystemExit):
+            FI.fetch("http://site.example", get)   # (https only, but for a local test server)
+
+    def test_manifest_lists_the_icons(self):
+        with tempfile.TemporaryDirectory() as dist:
+            with open(os.path.join(dist, "OpenSmash.exe"), "wb") as f:
+                f.write(b"MZ not a real launcher")
+            with open(os.path.join(dist, FI.NAME), "wb") as f:
+                f.write(FI.pack(FI.icons_of(arena_pack())))
+            m = M.manifest(dist, "v0.5.5", COMMIT)
+            self.assertEqual(m["icons"], {"file": FI.NAME, "sha256": M.sha256(os.path.join(dist, FI.NAME))})
+            with open(os.path.join(dist, "SHA256SUMS")) as f:
+                self.assertIn(f"{m['icons']['sha256']}  {FI.NAME}", f.read().splitlines())
+            self.assertEqual(M.ICONS, FI.NAME)
+
+    def test_recomplauncher_zip_holds_them(self):
+        spec = importlib.util.spec_from_file_location("make_recomplauncher_zip", os.path.join(HERE, "..", "tools", "make_recomplauncher_zip.py"))
+        R = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(R)
+        self.assertEqual(R.ICONS, FI.NAME)
+        with tempfile.TemporaryDirectory() as tmp:
+            exe, icons = os.path.join(tmp, "OpenSmash.exe"), os.path.join(tmp, FI.NAME)
+            with open(exe, "wb") as f:
+                f.write(b"MZ")
+            with open(icons, "wb") as f:
+                f.write(FI.pack(FI.icons_of(arena_pack())))
+            try:
+                out = R.build("v0.5.5", exe, os.path.join(tmp, "out"), rev="HEAD", icons=icons)
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                self.skipTest("no git checkout here")
+            with zipfile.ZipFile(out) as z, open(icons, "rb") as f:
+                self.assertEqual(z.read(FI.NAME), f.read())
+                self.assertIn("OpenSmash.exe", z.namelist())
+
+    def test_avalonia_archives_put_them_where_the_launcher_looks(self):
+        spec = importlib.util.spec_from_file_location("publish_avalonia", os.path.join(HERE, "..", "tools", "publish_avalonia.py"))
+        P = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(P)
+        out = pathlib.Path("o")
+        self.assertEqual(P.icons_folder("linux-x64", out), out)   # (beside the single-file program: AppContext.BaseDirectory)
+        self.assertEqual(P.icons_folder("osx-arm64", out), out / "OpenSmash.Avalonia.app" / "Contents" / "Resources")
+        self.assertEqual(P.ICONS, FI.NAME)
+
+
 if __name__ == "__main__":
     unittest.main()

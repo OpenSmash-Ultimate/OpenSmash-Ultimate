@@ -4,7 +4,8 @@
 //   {"schema": 1, "version": "0.5.0", "commit": "<40 hex>", "channel": "stable",
 //    "launcher": {"windows-x64": {"file": "OpenSmash.exe", "sha256": "..."}},
 //    "runtime": {"windows-avx2": {"file": "opensmash-runtime-windows-avx2.zip", "sha256": "..."}, ...},
-//    "lobby": "<official lobby host:port>", "min_client_level": 1}
+//    "lobby": "<official lobby host:port>", "min_client_level": 1,
+//    "icons": {"file": "opensmash-fighter-icons.zip", "sha256": "..."}}     (0.5.5 on: the fighter icons, Fighters.cs)
 // Channels: "stable" = GitHub's latest release (never a pre-release); "testing" = the newest release, pre-releases too.
 // A developer's git checkout follows its own branch and is never changed (the installer's own updater does that).
 // Tests: OPENSMASH_RELEASE_DIR=<folder> reads opensmash-release.json and its files from a folder instead of GitHub.
@@ -33,6 +34,8 @@ namespace OpenSmash.Core
         public int MinClientLevel;
         public Dictionary<string, ReleaseFile> Launcher = new Dictionary<string, ReleaseFile>();   // by platform: "windows-x64"...
         public Dictionary<string, ReleaseFile> Runtime = new Dictionary<string, ReleaseFile>();    // by platform and ISA
+        /// <summary>the fighter icons' zip (0.5.5 on: Fighters.cs), or null</summary>
+        public ReleaseFile Icons;
         /// <summary>the source archive of the release's commit (the first install and the game's updates)</summary>
         public string SourceZipUrl => "https://codeload.github.com/" + Releases.Repo + "/zip/" + Commit;
     }
@@ -156,6 +159,7 @@ namespace OpenSmash.Core
             };
             Files(root, "launcher", r.Launcher, url);
             Files(root, "runtime", r.Runtime, url);
+            if (root.TryGetProperty("icons", out var icons) && icons.ValueKind == JsonValueKind.Object) r.Icons = File1(icons, url);
             return r;
         }
 
@@ -165,11 +169,15 @@ namespace OpenSmash.Core
         {
             if (!root.TryGetProperty(name, out var set) || set.ValueKind != JsonValueKind.Object) return;
             foreach (var p in set.EnumerateObject())
-            {
-                string file = Str(p.Value, "file"), sha = Str(p.Value, "sha256");
-                if (file == null || sha == null || file.Contains('/') || file.Contains('\\') || file.Contains("..")) continue;
-                into[p.Name] = new ReleaseFile { File = file, Sha256 = sha.ToLowerInvariant(), Url = url(file) };
-            }
+                if (p.Value.ValueKind == JsonValueKind.Object && File1(p.Value, url) is { } f) into[p.Name] = f;
+        }
+
+        /// <summary>one listed file {"file", "sha256"}, or null (a name with a path in it, no SHA-256)</summary>
+        static ReleaseFile File1(JsonElement e, Func<string, string> url)
+        {
+            string file = Str(e, "file"), sha = Str(e, "sha256");
+            if (file == null || sha == null || file.Contains('/') || file.Contains('\\') || file.Contains("..")) return null;
+            return new ReleaseFile { File = file, Sha256 = sha.ToLowerInvariant(), Url = url(file) };
         }
 
         /// <summary>this launcher's platform key in the manifest</summary>
