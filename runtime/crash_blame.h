@@ -16,6 +16,8 @@ static inline int plugin_module(const char *name, size_t n) {
  * are all the game's (so no plugin is named above) but that field reports show only with one plugin loaded. The report's
  * first line then ends " - with plugin <module> (a known crash with it loaded: <frame>)", which the launcher reads
  * (OpenSmash.Core CrashBlame.cs) as it reads " - in plugin" and suggests turning off the mod behind it.
+ * Each known crash: the plugin, then up to three guest function starts one of which must be among the innermost
+ * KNOWN_DEPTH frames (SSBU_CRASH_BLAME_KNOWN=0 turns them all off).
  * The CSK Collection: a read of a null pointer (+0x20, or 0) at a match's loading or right after a match, on guest thread
  * 11 or the main thread, with main+0x35c2890 or main+0x35c7aa0 among the innermost guest frames (mostly
  * main+0x35c2890 < main+0x17dde90 < main+0x17eeee0; also main+0x35c7aa0 < main+0x35e0e50 < main+0x35c2890, and
@@ -26,6 +28,11 @@ static inline int plugin_module(const char *name, size_t n) {
 typedef struct { const char *plugin; const char *frames[3]; } KnownCrash;
 static const KnownCrash known_crashes[] = {
     {"the_csk_collection", {"main+0x35c2890", "main+0x35c7aa0", NULL}},
+    /* (0.5.5) a Hunter moveset (plugin hunter_ssbu, which adds a character to the CSK Collection): a read of address 0
+     * on guest thread 11 or 12 in the game's code under a fighter's update (main+0x60b6b0), either main+0x355fea0 <
+     * smashline+0xdf18 or main+0x491e00 < main+0x48d1b0: 14 reports from 9 PCs, 28-30/11, 13 of them with hunter_ssbu
+     * loaded, which 16 of the 263 PCs that sent reports have (no other plugin is common to both). */
+    {"hunter_ssbu", {"main+0x355fea0", "main+0x491e00", NULL}},
 };
 
 /* The known crash a report matches, or NULL. described: the innermost guest frames as rt_describe writes them (n of
