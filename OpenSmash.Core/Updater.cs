@@ -41,6 +41,19 @@ namespace OpenSmash.Core
         /// <summary>a developer's git checkout: nothing is changed there unless OPENSMASH_UPDATE=force</summary>
         public static bool DevCopy(string root) => root != null && Directory.Exists(Path.Combine(root, ".git")) && Mode != "force";
 
+        /// <summary>(OPENSMASH_RESUME_AFTER_SWAP, on unless 0) a launcher started by the one it replaced in the middle of an
+        /// Update (--updated) goes on with the game's part once its check finds the release, whether or not the boot
+        /// prompt is on: the player asked for the update already. It went on only with the prompt on, so "Don't show
+        /// this again" ticked on that very prompt - saved before the swap - left the sources at the old release, and
+        /// Play said the game was not updated (stale_game 75F96337, 7 PCs on 0.5.5's first day). 0: the prompt's
+        /// setting decides, as before.</summary>
+        public static bool ResumeUpdate(bool afterSwap, bool releaseMode, bool promptEnabled, string variable = null)
+        {
+            if (promptEnabled) return true;
+            variable ??= Environment.GetEnvironmentVariable("OPENSMASH_RESUME_AFTER_SWAP");
+            return afterSwap && releaseMode && (variable ?? "").Trim() != "0";
+        }
+
         /// <summary>the channel this install follows: config/update_channel.txt "testing", else "stable"</summary>
         public static string Channel(string root)
         {

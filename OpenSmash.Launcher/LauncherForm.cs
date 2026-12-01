@@ -954,7 +954,7 @@ namespace OpenSmash.Launcher
             finally
             {
                 _updateChecking = false;
-                if (atBoot && _updateState == "available" && UpdatePromptEnabled()) _updatePromptPending = true;
+                if (atBoot && _updateState == "available" && OpenSmash.Core.Updater.ResumeUpdate(s_afterSelfUpdate, ReleaseMode, UpdatePromptEnabled())) _updatePromptPending = true;
                 Invalidate();
             }
         }

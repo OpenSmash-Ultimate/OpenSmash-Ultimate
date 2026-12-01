@@ -1032,6 +1032,14 @@ static class Program
         FileChecks();
         BuildCommitChecks();
 
+        // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,
+        // the boot prompt on or off (stale_game 75F96337: "Don't show this again" left the sources at the old release)
+        Check(Updater.ResumeUpdate(true, true, false, ""), "resume after swap: on with the prompt off");
+        Check(Updater.ResumeUpdate(false, true, true, "") && Updater.ResumeUpdate(false, false, true, ""), "resume after swap: the prompt on, as before");
+        Check(!Updater.ResumeUpdate(false, true, false, ""), "resume after swap: no swap, prompt off: nothing");
+        Check(!Updater.ResumeUpdate(true, false, false, ""), "resume after swap: not a release copy: nothing");
+        Check(!Updater.ResumeUpdate(true, true, false, "0"), "resume after swap: 0 = the prompt decides, as before");
+
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
