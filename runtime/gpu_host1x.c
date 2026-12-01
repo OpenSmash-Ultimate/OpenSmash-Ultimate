@@ -561,7 +561,9 @@ void host1x_run(u32 cls, const u32 *w, u32 n) {
 }
 
 /* A Submit's command buffer: {nvmap handle, byte offset, word count}. */
+volatile u64 host1x_last_ns;   /* (kernel.c SSBU_RB_CLOCK_STALL_MOVIE: when the last job came - a movie plays) */
 void host1x_submit(u32 cls, u32 handle, u32 offset, u32 words) {
+    host1x_last_ns = rt_clock_ns();
     if (handle >= NVMAP_MAX || !gpu_maps[handle].addr || (u64)offset + 4ull * words > gpu_maps[handle].size) return;
     host1x_run(cls, P(u32, gpu_maps[handle].addr + offset), words);
 }

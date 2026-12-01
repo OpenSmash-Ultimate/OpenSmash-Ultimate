@@ -26,7 +26,11 @@ class ClockStall(unittest.TestCase):
         self.assertIn('rb_vtick + rb_stall_add + tick_reads++', t)
         # only while the main thread is in a kernel wait, never for the main thread itself, past the bound
         self.assertIn('rb_main_wait_since && clock_stall_now() && GetCurrentThreadId() != rb_sp_tid', t)
-        self.assertIn('rb_sp_ns + (u64)clock_stall_ms * 1000000', t)
+        self.assertIn('rb_sp_ns + (u64)ms * 1000000', t)
+        # a movie playing (a video engine job in the last 2 s): the shorter bound
+        self.assertIn('h && now - h < 2000000000ull ? clock_stall_movie_ms : clock_stall_ms', t)
+        self.assertIn('getenv("SSBU_RB_CLOCK_STALL_MOVIE")', K)
+        self.assertIn('host1x_last_ns = rt_clock_ns();', (ROOT / 'runtime' / 'gpu_host1x.c').read_text(encoding='utf-8'))
 
     def test_safe_point(self):
         f = body('void rb_clock_frame(int fight, u64 gpu_now) {')

@@ -2019,19 +2019,27 @@ static u64 real_ticks(void) { return rt_clock_ns() * 12 / 625; }   /* (19.2 MHz)
  * the kernel; the decoder's own threads wait for times on the system tick (ALooper's delayed messages), which in a
  * fight moves only at the main thread's safe point and by a tick per read: it never gets there, and the game froze for
  * good (reproduced offline with run-ahead's savestates and Sephiroth's Final Smash; with SSBU_RB_CLOCK=0 it plays).
+ * SSBU_RB_CLOCK_STALL_MOVIE=<ms> (default 20, at most the other): the bound while the video engines had a job in the last
+ * 2 s (a movie plays: each of its frames waits so, 100 ms would slow it down five times).
  * Once the main thread has been in a kernel wait with no safe point for this long, a read from another thread gets the
  * real time that went by past the bound on top of the fixed clock; the next safe point adds the most handed out so to
  * the fixed clock (rb_stall_add), so no thread sees it step back. The main thread's own reads, and every read while the
  * main thread runs or waits at a safe point (for the network too), are as before: only a frame that stood still that
  * long reads differently, and it was frozen before. */
-static int clock_stall_ms = -1;
+static int clock_stall_ms = -1, clock_stall_movie_ms = 20;
+extern volatile u64 host1x_last_ns;   /* (gpu_host1x.c: when the video engines last had a job) */
 static volatile u64 rb_sp_ns;                  /* (rt_clock_ns at the last fight safe point, rb_clock_frame) */
 static volatile DWORD rb_sp_tid;               /* (the main thread's host thread: rb_clock_frame runs on it) */
 static volatile LONG64 rb_stall_lead;          /* (ticks: the most handed out past the fixed clock in this stall) */
 static u64 rb_stall_add;                       /* (ticks added to the fixed clock by the stalls so far, this fight) */
 static long long rb_stalls, rb_stall_ticks_all;
 static int clock_stall_now(void) {
-    if (clock_stall_ms < 0) { const char *e = getenv("SSBU_RB_CLOCK_STALL"); clock_stall_ms = e && *e ? atoi(e) : 100; if (clock_stall_ms < 0) clock_stall_ms = 0; }
+    if (clock_stall_ms < 0) {
+        const char *e = getenv("SSBU_RB_CLOCK_STALL"), *m = getenv("SSBU_RB_CLOCK_STALL_MOVIE");
+        clock_stall_ms = e && *e ? atoi(e) : 100; if (clock_stall_ms < 0) clock_stall_ms = 0;
+        if (m && *m) clock_stall_movie_ms = atoi(m);
+        if (clock_stall_movie_ms <= 0 || clock_stall_movie_ms > clock_stall_ms) clock_stall_movie_ms = clock_stall_ms;
+    }
     return clock_stall_ms;
 }
 u64 rt_ticks(void) {
@@ -2040,7 +2048,9 @@ u64 rt_ticks(void) {
     if (tick_gen != g) { tick_gen = g; tick_reads = 0; }
     u64 v = rb_vtick + rb_stall_add + tick_reads++;
     if (rb_main_wait_since && clock_stall_now() && GetCurrentThreadId() != rb_sp_tid) {   /* (the main thread in a kernel wait now) */
-        u64 now = now_ns(), from = rb_sp_ns + (u64)clock_stall_ms * 1000000;
+        u64 now = now_ns(), h = host1x_last_ns;
+        int ms = h && now - h < 2000000000ull ? clock_stall_movie_ms : clock_stall_ms;   /* (a movie plays: its frames wait less) */
+        u64 from = rb_sp_ns + (u64)ms * 1000000;
         if (rb_sp_ns && now > from) {
             LONG64 lead = (LONG64)((now - from) * 12 / 625), was;
             while ((was = rb_stall_lead) < lead && InterlockedCompareExchange64(&rb_stall_lead, lead, was) != was) {}
@@ -2065,8 +2075,8 @@ void rb_clock_frame(int fight, u64 gpu_now) {
     if (lead > 0) {
         rb_stall_add += (u64)lead; rb_stalls++; rb_stall_ticks_all += lead;
         if (rb_stalls <= 5 || !(rb_stalls & (rb_stalls - 1)))
-            fprintf(stderr, "[rb] fixed clock: the main thread stood in a kernel wait mid-frame past %d ms; the clock ran %.0f ms more for the "
-                            "other threads (SSBU_RB_CLOCK_STALL; %lld stalls, %.1f s in all)\n", clock_stall_ms, lead * 625.0 / 12 / 1e6, rb_stalls,
+            fprintf(stderr, "[rb] fixed clock: the main thread stood in a kernel wait mid-frame past %d ms (%d while a movie plays); the clock ran "
+                            "%.0f ms more for the other threads (SSBU_RB_CLOCK_STALL; %lld stalls, %.1f s in all)\n", clock_stall_ms, clock_stall_movie_ms, lead * 625.0 / 12 / 1e6, rb_stalls,
                     rb_stall_ticks_all * 625.0 / 12 / 1e9);
     }
     rb_sp_ns = now_ns(); rb_sp_tid = GetCurrentThreadId();
