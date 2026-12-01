@@ -18,7 +18,12 @@ namespace OpenSmash.Launcher
 
         void OpenPlayPage()
         {
-            if (!_built || Busy) return;
+            if (Busy) return;
+            if (!_built)
+            {
+                UiLocale.Message("The game is not built yet. Run the installer first.", "OpenSmash");
+                return;
+            }
             _arenaExe = ArenaEdition.Find();
             GoView("play");
             _sel = Math.Max(0, Array.IndexOf(PlayChoices, "play:" + _launchMode));   // (the last of the two started)

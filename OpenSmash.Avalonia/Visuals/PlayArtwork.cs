@@ -42,8 +42,12 @@ public sealed partial class ClassicSurface
         if (PrivatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
         _launchMode = mode;
         if (Project == null) return;
-        Directory.CreateDirectory(Project.PathIn("build"));
-        File.WriteAllText(Project.PathIn("build", "launch_mode.txt"), _launchMode + "\n");
+        try
+        {
+            Directory.CreateDirectory(Project.PathIn("build"));
+            File.WriteAllText(Project.PathIn("build", "launch_mode.txt"), _launchMode + "\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (not remembered; still plays)
     }
 
     bool HandlePlayKey(Key key)
