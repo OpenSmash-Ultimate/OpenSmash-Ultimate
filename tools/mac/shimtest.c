@@ -65,6 +65,9 @@
 
 extern char **environ;
 
+/* host.c's crash blame asks hle_skyline.c (not linked here) whether a plugin was built for 13.0.4: never, in this test */
+int skyline_plugin_built_for_1304(const char *name, size_t n) { (void)name; (void)n; return 0; }
+
 /* (runtime/macos: not in windows.h, the shim's own) */
 int rt_ww_fault(void *address);
 const char *rt_futex_mode(void);
