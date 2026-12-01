@@ -54,6 +54,18 @@ namespace OpenSmash.Core
             return afterSwap && releaseMode && (variable ?? "").Trim() != "0";
         }
 
+        /// <summary>(OPENSMASH_BUILD_STOPS_SHADERS, on unless 0) the launcher's game build (an update's, a maintenance build)
+        /// first stops its own Prepare Shaders: tools/shader_aot.py runs build\ssbu.exe with no window (the driver's warm
+        /// start) and holds build\ssbu.exe and build\ssbu_game.dll, so the build could not link them - "The game is running
+        /// from build\ssbu.exe" 30-60 s after the launcher replaced itself (it starts Prepare Shaders at every start), or a
+        /// PermissionError on ssbu_game.dll. Prepare Shaders carries on where it stopped after the build. 0: not stopped, as
+        /// before.</summary>
+        public static bool BuildStopsShaders(string variable = null)
+        {
+            variable ??= Environment.GetEnvironmentVariable("OPENSMASH_BUILD_STOPS_SHADERS");
+            return (variable ?? "").Trim() != "0";
+        }
+
         /// <summary>the channel this install follows: config/update_channel.txt "testing", else "stable"</summary>
         public static string Channel(string root)
         {

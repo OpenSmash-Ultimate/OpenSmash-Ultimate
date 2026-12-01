@@ -1039,6 +1039,9 @@ static class Program
         Check(!Updater.ResumeUpdate(false, true, false, ""), "resume after swap: no swap, prompt off: nothing");
         Check(!Updater.ResumeUpdate(true, false, false, ""), "resume after swap: not a release copy: nothing");
         Check(!Updater.ResumeUpdate(true, true, false, "0"), "resume after swap: 0 = the prompt decides, as before");
+        // (OPENSMASH_BUILD_STOPS_SHADERS) the launcher's game build stops its own Prepare Shaders first
+        Check(Updater.BuildStopsShaders("") && Updater.BuildStopsShaders("1"), "build stops shaders: on by default");
+        Check(!Updater.BuildStopsShaders("0") && !Updater.BuildStopsShaders(" 0 "), "build stops shaders: 0 = not, as before");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;

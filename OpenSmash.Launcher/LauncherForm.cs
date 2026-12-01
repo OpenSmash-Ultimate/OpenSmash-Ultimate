@@ -1148,13 +1148,18 @@ namespace OpenSmash.Launcher
             if (!File.Exists(script)) throw new FileNotFoundException("tools\\install_opensmash.ps1 is missing.");
             SetLoad("REBUILDING THE GAME", -1);
             _reportLine = "";   // (the message after it names this rebuild's report, not an older one)
+            bool shadersStopped = StopShadersForBuild();   // (OPENSMASH_BUILD_STOPS_SHADERS)
             try
             {
                 var built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine));
                 if (built.Code != 0) ReportRebuild(built.Code, built.Output);   // (v0.5.5: LauncherForm.SetupReports.cs)
                 return built;
             }
-            finally { ClearLoad(); }
+            finally
+            {
+                ClearLoad();
+                if (shadersStopped) AskShadersIfNeeded();   // (carries on where it stopped)
+            }
         }
 
         void NoteGameBuildLine(string line)
@@ -3859,6 +3864,7 @@ namespace OpenSmash.Launcher
                 MessageBox.Show($"Build script not found: {script}", "OpenSmash");
                 return;
             }
+            StopShadersForBuild();   // (OPENSMASH_BUILD_STOPS_SHADERS: its windowless build\ssbu.exe would hold the program)
 
             var psi = new ProcessStartInfo
             {
@@ -4153,6 +4159,18 @@ namespace OpenSmash.Launcher
             }
             var dxbc = Regex.Match(header, @"#define SHADER_CACHE_DXBC_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)");
             return !dxbc.Success || Regex.IsMatch(text, @"(?m)^dxbc v" + (int.Parse(ver.Groups[1].Value) * 100 + int.Parse(dxbc.Groups[1].Value)) + @"\r?$");
+        }
+
+        // (OPENSMASH_BUILD_STOPS_SHADERS: Updater.BuildStopsShaders) Prepare Shaders runs build\ssbu.exe with no window and
+        // holds it and build\ssbu_game.dll: a game build that links them stops it first. true when it was running.
+        bool StopShadersForBuild()
+        {
+            if (!OpenSmash.Core.Updater.BuildStopsShaders() || _shaderProc == null || _shaderProc.HasExited) return false;
+            try { _shaderProc.Kill(entireProcessTree: true); _shaderProc.WaitForExit(10000); } catch { }
+            _shaderUi = false;
+            OpenSmash.Core.Updater.Log(_repo, "Prepare Shaders stopped for the game build (it carries on after it)");
+            Invalidate();
+            return true;
         }
 
         void StartShaders(string priority)
