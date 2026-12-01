@@ -1545,6 +1545,7 @@ static void test_host(void) {
     write_images(path);
     static char out[1 << 17];
     unsetenv("SSBU_FIXED_SEED");   /* (set only for the SSBU_CWD run, below) */
+    setenv("SSBU_DCDEFER_ALL", "0", 1);   /* (0.5.5 keeps given-back memory committed outside fights; this checks the decommit) */
     int status = run_game(dir, "crash", out, sizeof out);
     if (getenv("SHIMTEST_VERBOSE")) printf("%s", out);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 5, "the game's exit status %#x (want 5: a crash report)", status);
