@@ -2120,6 +2120,18 @@ static volatile int rb_movie_on;               /* (a movie plays: the other thre
 static volatile i64 rb_movie_off;              /* (real_ticks() + this = their clock, set when it starts) */
 static volatile LONG64 rb_movie_hi;            /* (the most they read meanwhile) */
 static long long rb_movies;
+static volatile u64 rb_movie_wanted_ns;        /* (kernel_rb_movie_now: a movie is being prepared - as a video engine job then) */
+static void movie_begin(void) {   /* (the other threads on real time from now on, continued from the fixed clock) */
+    u64 at = rb_vtick + rb_stall_add, hi = (u64)rb_movie_hi;
+    if (hi > at) at = hi;
+    rb_movie_off = (i64)(at - real_ticks());
+    if (!rb_movie_hi) rb_movie_hi = (LONG64)at;
+    MemoryBarrier();
+    rb_movie_on = 1; rb_movies++;
+    if (rb_movies <= 3 || !(rb_movies & (rb_movies - 1)))
+        fprintf(stderr, "[rb] fixed clock: a movie plays (the video engines have work): the other threads read real time from here, the main "
+                        "thread the fixed clock (SSBU_RB_CLOCK_MOVIE_REAL; %lld movies)\n", rb_movies);
+}
 static volatile LONG64 rb_stall_inframe;       /* (SYNC: ticks, the most handed out in this frame's stall, not kept) */
 static long long rb_stalls_inframe, rb_stall_inframe_all;
 static int clock_stall_now(void) {
@@ -2209,17 +2221,11 @@ void rb_clock_frame(int fight, u64 gpu_now) {
     rb_sp_ns = now_ns(); rb_sp_tid = GetCurrentThreadId();
     if (clock_stall_now() && clock_movie_real) {   /* (SSBU_RB_CLOCK_MOVIE_REAL: a movie plays in a fight with the fixed clock) */
         u64 h = host1x_last_ns;
+        u64 w = rb_movie_wanted_ns;
+        if (w > h) h = w;
         int on = fight && rb_clock_fixed && h && h + 2000000000ull > rb_sp_ns;
-        if (on && !rb_movie_on) {
-            u64 at = rb_vtick + rb_stall_add, hi = (u64)rb_movie_hi;
-            if (hi > at) at = hi;
-            rb_movie_off = (i64)(at - real_ticks());
-            if (!rb_movie_hi) rb_movie_hi = (LONG64)at;
-            rb_movie_on = 1; rb_movies++;
-            if (rb_movies <= 3 || !(rb_movies & (rb_movies - 1)))
-                fprintf(stderr, "[rb] fixed clock: a movie plays (the video engines have work): the other threads read real time from here, the main "
-                                "thread the fixed clock (SSBU_RB_CLOCK_MOVIE_REAL; %lld movies)\n", rb_movies);
-        } else if (!on && rb_movie_on) {
+        if (on && !rb_movie_on) movie_begin();
+        else if (!on && rb_movie_on) {
             rb_movie_on = 0;
             fprintf(stderr, "[rb] fixed clock: the movie is over: the other threads back on the fixed clock, %.0f ms ahead of it until it gets there\n",
                     (double)((i64)rb_movie_hi - (i64)(rb_vtick + rb_stall_add)) * 625.0 / 12 / 1e6);
@@ -2240,4 +2246,18 @@ void rb_clock_frame(int fight, u64 gpu_now) {
         if (rb_gpu_off < 0) rb_gpu_off = 0;   /* (back to GetGpuTime's real time, which is ahead: a step forward) */
     }
     rb_clock_gen++;
+}
+
+/* (SSBU_RB_MOVIE_FRAMES, hle_rb_movie.c) A fight's movie is being prepared (the fighter manager's prepare_movie): the
+ * other threads go on real time at once (SSBU_RB_CLOCK_MOVIE_REAL), before the video engines have their first job, and
+ * stay so as if one had come now. Only with the fixed clock in a fight and MOVIE_REAL on; 0 when nothing was done. */
+int kernel_rb_movie_now(void) {
+    if (!rb_clock_fixed || !clock_stall_now() || !clock_movie_real) return 0;
+    rb_movie_wanted_ns = now_ns();
+    static volatile LONG begin_lock;
+    if (!rb_movie_on && !InterlockedExchange(&begin_lock, 1)) {
+        if (!rb_movie_on && rb_clock_fixed) movie_begin();
+        InterlockedExchange(&begin_lock, 0);
+    }
+    return 1;
 }
