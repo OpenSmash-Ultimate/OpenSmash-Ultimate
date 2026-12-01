@@ -31,6 +31,43 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual([il.update_decision(s) for s in ('identical', 'ahead', 'behind', 'diverged', 'odd')],
                          ['current', 'update', 'newer', 'diverged', 'unknown'])
 
+    def test_update_ref_is_the_release(self):
+        # (0.5.5's first day: Linux copies took main's e436d79, after the release c1c525e - stale_game C8A6C9FA)
+        answers = {}
+        api = lambda url: answers[url.rsplit('/repos/', 1)[1]]
+        with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(il, 'api', api):
+            answers['OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest'] = ({'tag_name': 'v0.5.5'}, None)
+            self.assertEqual(il.update_ref({}, root), ('v0.5.5', None))
+            self.assertEqual(il.update_ref({'OPENSMASH_UPDATE_COMMIT': 'C1' * 20}, root), ('c1' * 20, None))
+            self.assertEqual(il.update_ref({'OPENSMASH_UPDATE_CHANNEL': 'main'}, root), ('main', None))
+            self.assertEqual(il.update_ref({'SSBU_LINUX_UPDATE_RELEASE': '0'}, root), ('main', None))
+            Path(root, 'tools').mkdir()
+            Path(root, 'tools', 'update_channel.txt').write_text('main\n')
+            self.assertEqual(il.update_ref({}, root), ('main', None))
+            Path(root, 'tools', 'update_channel.txt').unlink()
+            answers['OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest'] = (None, (True, 'HTTP 404'))
+            self.assertEqual(il.update_ref({}, root), ('main', None))   # (no release yet)
+            answers['OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest'] = (None, (False, 'rate limit'))
+            self.assertEqual(il.update_ref({}, root), (None, 'rate limit'))   # (never main when GitHub does not say)
+
+    def test_copy_on_main_goes_to_the_release(self):
+        local, release = 'e4' * 20, 'c1' * 20
+        answers = {'releases/latest': ({'tag_name': 'v0.5.5'}, None),
+                   'commits/v0.5.5': ({'sha': release, 'commit': {'committer': {'date': '2026-12-01T11:00:00Z'}}}, None),
+                   f'compare/{local}...{release}': ({'status': 'behind', 'ahead_by': 0, 'commits': []}, None)}
+        api = lambda url: answers[url.split('OpenSmash-Ultimate/OpenSmash-Ultimate/', 1)[1]]
+        got = []
+        a = types.SimpleNamespace(no_update=False, dry_run=False)
+        with unittest.mock.patch.object(il, 'api', api), unittest.mock.patch.object(il, 'local_commit', lambda: local), \
+                unittest.mock.patch.object(il, 'update_from_zip', lambda *x: got.append(x) or True), \
+                unittest.mock.patch.object(il.os.path, 'isdir', lambda p: False), \
+                unittest.mock.patch.dict(il.os.environ, {}, clear=False), contextlib.redirect_stdout(io.StringIO()):
+            il.os.environ.pop('OPENSMASH_UPDATE_COMMIT', None)
+            il.os.environ.pop('OPENSMASH_UPDATE_CHANNEL', None)
+            il.os.environ.pop('SSBU_LINUX_UPDATE_RELEASE', None)
+            self.assertTrue(il.step_update(a))
+        self.assertEqual(got, [(local, release, '2026-12-01')])
+
     def test_removed_paths(self):
         old = ['a.py', 'tools/gone.py', 'tools/kept.py', '../outside', '/abs', 'c:/x', 'a/../b']
         self.assertEqual(il.removed_paths(old, ['a.py', 'tools/kept.py']), ['tools/gone.py'])

@@ -534,6 +534,38 @@ def update_from_zip(old, new, new_date):
     return True
 
 
+def update_ref(env=None, root=None):
+    """(ref, problem): what an update brings this copy to. The latest release's tag (GitHub's releases/latest), as the
+    Windows installer and the launchers do (issue #329): before, the Linux and macOS updates always took main, so on
+    0.5.5's first day two Linux copies got main's e436d79 (a commit after the release) and the launcher called the game
+    "not updated" (stale_game C8A6C9FA). OPENSMASH_UPDATE_COMMIT (40 hex, the launcher's release commit) first; main
+    when the channel says so (OPENSMASH_UPDATE_CHANNEL=main, or "main" in tools/update_channel.txt) or there is no
+    release yet; (None, why) when GitHub does not say - never main then. SSBU_LINUX_UPDATE_RELEASE=0: main, as before."""
+    env = os.environ if env is None else env
+    root = root or ROOT
+    if env.get("SSBU_LINUX_UPDATE_RELEASE", "").strip() == "0":
+        return BRANCH, None
+    commit = env.get("OPENSMASH_UPDATE_COMMIT", "").strip().lower()
+    if re.fullmatch(r"[0-9a-f]{40}", commit):
+        return commit, None
+    channel = env.get("OPENSMASH_UPDATE_CHANNEL", "").strip()
+    if not channel:
+        try:
+            with open(os.path.join(root, "tools", "update_channel.txt"), encoding="utf-8", errors="replace") as f:
+                channel = f.read().strip()
+        except OSError:
+            channel = ""
+    if channel.lower() == "main":
+        return BRANCH, None
+    rel, err = api(f"{REPO_API}/releases/latest")
+    tag = (rel or {}).get("tag_name") or ""
+    if tag.strip():
+        return tag.strip(), None
+    if not rel and err and err[0]:   # (404: no release yet)
+        return BRANCH, None
+    return None, (err[1] if err else "its answer names no release")
+
+
 def step_update(a):
     step("[1/8] Get the newest OpenSmash")
     if a.no_update:
@@ -546,13 +578,18 @@ def step_update(a):
         info(f"this folder does not say which version it is ({SOURCE_VERSION} names no commit): not updating.")
         info(f"To get the newest, download the ZIP again from https://github.com/{REPO_OWNER}/{REPO_NAME}")
         return False
-    head, err = api(f"{REPO_API}/commits/{BRANCH}")
+    ref, problem = update_ref()
+    if not ref:
+        info(f"could not ask GitHub which release is the latest ({problem}); going on with this one")
+        return False
+    release = ref != BRANCH
+    head, err = api(f"{REPO_API}/commits/{ref}")
     if not head:
         info(f"could not ask GitHub for a newer version ({err[1]}); going on with this one")
         return False
     sha, date = head["sha"], head["commit"]["committer"]["date"][:10]
     if sha == local:
-        info(f"up to date ({local[:7]}, {date})")
+        info(f"up to date ({local[:7]}, {date}{', release ' + ref if release else ''})")
         return False
     cmp, err = api(f"{REPO_API}/compare/{local}...{sha}")
     if not cmp:
@@ -560,13 +597,21 @@ def step_update(a):
              f"could not ask GitHub for a newer version ({err[1]}); going on with this one")
         return False
     decision = update_decision(cmp.get("status"))
+    if release and decision in ("newer", "diverged"):
+        # (a copy that followed main - every Linux and macOS copy before this - is brought to the release, as the
+        # Windows installer brings it to OPENSMASH_UPDATE_COMMIT: the launcher compares the game with the release)
+        info(f"this copy ({local[:7]}) is not the release {ref}'s ({sha[:7]}): putting the release's in place")
+        decision = "update"
     if decision != "update":
-        info({"current": f"up to date ({local[:7]})", "newer": f"this copy ({local[:7]}) is newer than GitHub's {BRANCH}: not updating",
-              "diverged": f"this copy ({local[:7]}) comes from another branch than {BRANCH}: not updating"}.get(
+        info({"current": f"up to date ({local[:7]})", "newer": f"this copy ({local[:7]}) is newer than GitHub's {ref}: not updating",
+              "diverged": f"this copy ({local[:7]}) comes from another branch than {ref}: not updating"}.get(
             decision, f"GitHub's answer ({cmp.get('status')}) was not understood: not updating"))
         return False
     n = int(cmp.get("ahead_by", 0))
-    info(f"a newer OpenSmash is on GitHub: {n} new commit{'s' if n != 1 else ''} ({local[:7]} to {sha[:7]}, {date})")
+    if release:
+        info(f"OpenSmash {ref} is on GitHub ({local[:7]} to {sha[:7]}, {date})")
+    else:
+        info(f"a newer OpenSmash is on GitHub: {n} new commit{'s' if n != 1 else ''} ({local[:7]} to {sha[:7]}, {date})")
     titles = [c["commit"]["message"].split("\n")[0] for c in cmp.get("commits", [])]
     titles = [t for t in reversed(titles) if not re.match(r"Merge (pull request|branch) ", t)]
     for t in titles[:8]:
