@@ -8,14 +8,11 @@ using OpenSmash.Core;
 namespace OpenSmash.Launcher
 {
     // The PLAY page: PLAY (the header's and the home page's) opens it, and its cards start the game without or with
-    // mods, hand over to SSBU Arena, or host / join a private room.
+    // mods, in OpenSmash's competitive mode, or host / join a private room.
     public partial class LauncherForm
     {
         /// <summary>the cards shown, in reading order (two per row)</summary>
-        static string[] PlayChoices => (CompetitiveOn
-            ? new[] { "play:vanilla", "play:mods", "play:arena", "play:hostjoin" }
-            : new[] { "play:vanilla", "play:mods", "play:hostjoin" })
-            .Concat(CompetitivePreview ? new[] { "play:competitive" } : Array.Empty<string>()).ToArray();
+        static string[] PlayChoices => new[] { "play:vanilla", "play:mods", "play:competitive", "play:hostjoin" };
 
         void OpenPlayPage()
         {
@@ -25,7 +22,6 @@ namespace OpenSmash.Launcher
                 UiLocale.Message("The game is not built yet. Run the installer first.", "OpenSmash");
                 return;
             }
-            _arenaExe = ArenaEdition.Find();
             GoView("play");
             _sel = Math.Max(0, Array.IndexOf(PlayChoices, "play:" + _launchMode));   // (the last of the two started)
             Invalidate();
@@ -39,7 +35,6 @@ namespace OpenSmash.Launcher
                 case "play:mods":
                     if (!Busy) { SetLaunchMode(id == "play:vanilla" ? "vanilla" : "mods"); StartPlay(); }
                     return true;
-                case "play:arena": Updater.Log(_repo, ArenaEdition.Open(url => OpenUrl(url))); return true;
                 case "play:hostjoin": StartHostJoin(); return true;
                 case "play:competitive": StartCompetitive(); return true;
             }
@@ -86,13 +81,10 @@ namespace OpenSmash.Launcher
                 {
                     "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods stay off."),
                     "play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),
-                    "play:arena" => ("SSBU ARENA", "COMPETITIVE", _arenaExe != null
-                        ? "Ranked and tournament play. Opens SSBU Arena."
-                        : "Ranked and tournament play. Opens its download page."),
                     "play:competitive" => ("OPENSMASH", "COMPETITIVE", "Fixed rules, no items, no mods. Both players need it."),
                     _ => ("FRIENDS", "HOST / JOIN", "A private room by code, without mods."),
                 };
-                bool live = id == "play:arena" || !Busy;
+                bool live = !Busy;
                 bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
                 PaintCard(g, live ? id : "", x + (i % 2) * (cw + gap), y + 16 * s + (i / 2) * (ch + gap), cw, ch, i, selected,
                     badge, id == "play:mods" ? Theme.Accent : Color.Empty, Theme.Text, title, desc);
