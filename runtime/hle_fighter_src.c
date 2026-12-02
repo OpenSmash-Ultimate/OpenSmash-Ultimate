@@ -93,10 +93,9 @@ static const char *folder(char *buf, size_t n) {
 }
 
 /* (host.c, after a module's init) a script module's fighter library, if it has one */
-int competitive_on(void);   /* (hle_competitive.c: SSBU_COMPETITIVE=1: the game's own scripts, as SSBU_FIGHTER_SRC=0) */
 void fighter_src_module_loaded(const char *module, u64 base) {
     const char *off = getenv("SSBU_FIGHTER_SRC");
-    if ((off && off[0] == '0') || competitive_on() || strncmp(module, "lua2cpp_", 8)) return;
+    if ((off && off[0] == '0') || strncmp(module, "lua2cpp_", 8)) return;
     const char *name = module + 8;
     for (int i = 0; i < nmods; i++)
         if (!strcmp(mods[i]->name, name)) {   /* loaded again: the hooks stand (same addresses) */
@@ -150,7 +149,7 @@ void fighter_src_module_loaded(const char *module, u64 base) {
 int fighter_src_attach_clone(const char *name, const char *path, u64 base, u64 donor_base, u64 donor_size, GuestFn **code, GuestFn **odd,
                              u64 text_size) {
     const char *off = getenv("SSBU_FIGHTER_SRC");
-    if ((off && off[0] == '0') || competitive_on()) return -1;
+    if (off && off[0] == '0') return -1;
     for (int i = 0; i < nmods; i++) if (!strcmp(mods[i]->name, name) && mods[i]->base == base) return i;
     if (nmods == MODS) { fprintf(stderr, "[fighter] more than %d fighter libraries: %s left out\n", MODS, path); return -1; }
     if (fls == FLS_OUT_OF_INDEXES) fls = FlsAlloc(NULL);

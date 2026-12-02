@@ -1435,27 +1435,9 @@ static void net_take_number(int p, int players) {
 /* A hello came: 1 if it is the other game's and speaks our version; then its sender is the peer (rbl_accept),
  * its clock is kept for our next hello's echo, and its echo of ours is a round trip. All by when it arrived
  * (the link's receive thread), not when the game read it: a frame's wait on each side is no part of the trip. */
-static int comp_refused;   /* (a peer whose competitive profile differs sent a hello: a game with the profile on does not hand that match to the game's own netcode) */
-/* A competitive game that cannot agree with the other game plays no match: the rules could differ, and the game's own netcode
- * would play it. Says why, closes as the window's close does (gpu_window.c) and does not return. */
-static void comp_close(const char *why) {
-    void perf_session_write(int clean); void rbl_upnp_close(void); void gfx_closing(void);
-    fprintf(stderr, "[rb] competitive: %s: no match is played, the game closes\n", why); fflush(NULL);
-    gfx_set_status("Competitive rules: no agreement with the other game. Closing.");
-    for (double c0 = now_ms(); now_ms() - c0 < 4000; ) { watchdog_present(); Sleep(16); }
-    perf_session_write(1); gfx_closing(); rbl_upnp_close(); fflush(NULL);
-    ExitProcess(4);
-}
 static int net_hello_heard(const RbnHello *h) {
     int p = h->player;
     if (h->version != RBN_VERSION) return 0;
-    if (rbn_comp_profile && h->comp_hash != rbn_comp_hash()) {   /* (only a game with the profile on checks: others are as before) */
-        comp_refused = 1;
-        static int said;
-        if (!said++) fprintf(stderr, "[rb] handshake: the peer's competitive profile hash %08x is not this game's %08x: no agreement (both PCs need SSBU_COMPETITIVE=1 and the same build)\n",
-                             (unsigned)h->comp_hash, (unsigned)rbn_comp_hash());
-        return 0;
-    }
     if (net_local == 0 && p == -1) {                 /* (the host: a joiner asking for its number) */
         if ((p = net_join(h->seed)) < 0) return 0;
     } else {
@@ -3125,7 +3107,6 @@ static void net_hello_send(void) {
     for (int p = 0; p < net_n; p++) {
         if (p == net_local || (net_local != 0 && p != 0)) continue;
         RbnHello h = {net_local, RBN_VERSION, hs_agreed, 0, (net_local == 0 && hs_delay_ready) || hs_agreed ? hs_seed : 0};
-        h.comp_hash = rbn_comp_profile ? rbn_comp_hash() : 0;
         if (net_local == 0) { h.players = net_n; h.assign = p + 1; }   /* (Host/Join: its number, every time) */
         if (net_local < 0) {   /* (a joiner with no number yet: its join id) */
             if (!hs_join_id) { LARGE_INTEGER t; QueryPerformanceCounter(&t); hs_join_id = net_mix((u64)t.QuadPart, (u64)GetCurrentProcessId()) | 1; }
@@ -4433,7 +4414,6 @@ static void net_hello_wait(void) {
     double t0 = now_ms();
     while (!hs_agreed && now_ms() - t0 < 600000) {
         net_hello(1);
-        if (rbn_comp_profile && comp_refused && now_ms() - t0 >= 5000) comp_close("the other game is not on this game's competitive profile");
         net_wait_say(net_pending ? "Waiting for the room's players..." : net_local == 0 ? "Waiting for players to join..." : "Waiting for the host...");
         Sleep(16);
     }
@@ -5307,7 +5287,6 @@ static int online_setup(u64 st) {
 }
 static int online_setup_try(u64 st) {
     online_forget("a new match set-up");
-    comp_refused = 0;
     u8 mode = ld8(MELEE_INFO);
     u32 ips[RBN_PLAYERS] = {0}, seen[8];
     int peers;
@@ -5327,7 +5306,7 @@ static int online_setup_try(u64 st) {
     int own = ld32(st + 0x78) == 0 && !ld8(st + 0x451) ? 0 : 1;   /* (player 1's panel is this game's own, or the network player's) */
     ips[1 - own] = seen[0];
     net_n = 2;
-    if (!rbl_relay_online(own, net_n, ips)) { if (rbn_comp_profile) comp_close("the link to the other game could not be set up"); return 0; }
+    if (!rbl_relay_online(own, net_n, ips)) return 0;
     net_local = own; net_pending = 0;
     if (own == 0) rbl_players(net_n);
     fprintf(stderr, "[rb] online: %s (melee mode %u): this game is player %d; waiting for the other game's rollback (up to %.0f s)\n",
@@ -5354,7 +5333,6 @@ static int online_setup_try(u64 st) {
         net_hello(1);
         if (hs_agreed) break;
         double waited = now_ms() - t0, heard = rbl_relay_heard_ago(seen[0]);
-        if (rbn_comp_profile && comp_refused && waited >= 5000) break;   /* (a peer on another profile: no reason to wait the rest) */
         if (waited >= ONLINE_WAIT_MS) {
             if (heard > ONLINE_HEARD_MS || waited >= ONLINE_WAIT_MAX_MS) break;
             if (!extended) {
@@ -5377,10 +5355,8 @@ static int online_setup_try(u64 st) {
     net_wait_say(NULL);
     if (!hs_agreed) {
         double heard = rbl_relay_heard_ago(seen[0]);
-        fprintf(stderr, "[rb] online: no answer from the other game's rollback in %.0f s (%s): %s\n",
-                (now_ms() - t0) / 1000, heard > 1e11 ? "nothing heard from it: rollback off there, or another build" : "heard, but no agreement",
-                rbn_comp_profile ? "competitive: no match is played" : "the game's own netcode plays this match");
-        if (rbn_comp_profile) comp_close(comp_refused ? "no agreement with the other game (its competitive profile differs)" : "no agreement with the other game (no competitive rollback there)");   /* (a match on the game's own netcode would run on rules that may differ) */
+        fprintf(stderr, "[rb] online: no answer from the other game's rollback in %.0f s (%s): the game's own netcode plays this match\n",
+                (now_ms() - t0) / 1000, heard > 1e11 ? "nothing heard from it: rollback off there, or another build" : "heard, but no agreement");
         online_forget("no rollback on the other side");
         return 0;
     }

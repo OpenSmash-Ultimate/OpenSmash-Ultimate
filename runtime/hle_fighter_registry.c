@@ -177,11 +177,9 @@ const int rt_main_kind_room_unknown = -1;
 #pragma comment(linker, "/alternatename:rt_main_kind_room=rt_main_kind_room_unknown")
 
 /* (hle_native_mods.c, before it reads SSBU_MODS; and ssbu_registry()) */
-int competitive_on(void);   /* (hle_competitive.c: SSBU_COMPETITIVE=1: no new fighter) */
 void fighter_registry_scan(void) {
     static LONG done;
     if (InterlockedExchange(&done, 1)) return;
-    if (competitive_on()) return;
     const char *root = getenv("SSBU_CHARACTERS");
     if (!root || !root[0]) return;
     if (rt_main_kind_room >= 0 && rt_main_kind_room <= 0x5e) {

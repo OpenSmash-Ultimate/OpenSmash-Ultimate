@@ -1810,11 +1810,9 @@ static void fighter_setup(Cpu *c) {
 static volatile int plugin_patches_on;
 int rt_plugin_patches_on(void) { return __atomic_load_n(&plugin_patches_on, __ATOMIC_ACQUIRE); }
 
-int competitive_on(void);   /* (hle_competitive.c: SSBU_COMPETITIVE=1) */
 void skyline_load_plugins(Cpu *c) {
     static int done;
     if (done++) return;
-    if (competitive_on()) { fprintf(stderr, "[skyline] competitive profile (SSBU_COMPETITIVE=1): no plugin is loaded (plugins.txt left as it is)\n"); return; }
     char path[1200], line[256];
     snprintf(path, sizeof path, "%s/../skyline/plugins.txt", rt_data_dir);
     FILE *f = fopen(path, "r");

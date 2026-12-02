@@ -40,18 +40,6 @@ const char *rt_build_commit(void) {
     return commit[0] ? commit : NULL;
 }
 
-/* The game library's commit (40 hex digits), or NULL: not recorded, or no game library (a single program, or not Windows).
- * (hle_competitive.c: the build's identity in the competitive profile's integrity) */
-const char *rt_game_library_commit(void) {
-    static char commit[41];
-#ifdef _WIN32
-    HMODULE game = GetModuleHandleA("ssbu_game.dll");
-    volatile const char *mark = game ? (volatile const char *)(uintptr_t)GetProcAddress(game, "rt_game_build_commit") : NULL;
-    if (mark) copy_mark(mark, commit);
-#endif
-    return commit[0] ? commit : NULL;
-}
-
 static int build_commit_on(void) {
     const char *v = getenv("SSBU_BUILD_COMMIT_CHECK");
     return !(v && v[0] == '0' && !v[1]);

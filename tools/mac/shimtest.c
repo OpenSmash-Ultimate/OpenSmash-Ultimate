@@ -1311,8 +1311,6 @@ int input_seq_on(void) { return 0; }   /* (hle_hid.c's SSBU_SEQ, and hle_movie_s
 void input_seq_mark(const char *what) { (void)what; }
 void movie_test_start(void) {}
 void test_fight_start(void) {}   /* (hle_fight_test.c's switches: none here) */
-void competitive_start(void) {}   /* (hle_competitive.c's SSBU_COMPETITIVE: no match here, and its frame hooks and rollback hello are not linked) */
-int competitive_on(void) { return 0; }   /* (host.c's plugin DLLs ask it) */
 void fiber_counts(u32 *slots, u32 *finalized, u64 *made) { *slots = *finalized = 0; *made = 0; }
 void *ipc_connect(const char *port) { return !strcmp(port, "sm:") ? (void *)&checks : NULL; }
 u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) { (void)c; (void)session; (void)message; (void)size; return 0; }
