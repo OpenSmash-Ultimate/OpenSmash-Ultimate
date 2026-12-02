@@ -103,8 +103,9 @@ typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t see
  * before it: those bytes were always zero. A game with the profile on plays only a peer that sends the same value; a game with it off
  * ignores it, so nothing changes for normal matches or older clients. */
 /* The competitive profile: 0 = off (the default; the hello then carries zeros, as every older game's does), else its version
- * (hle_competitive.c sets it at start). The hash covers the version and the rule fields the profile keeps off, so a game that
- * keeps another set (a later build) is not matched with this one. */
+ * (hle_competitive.c sets it at start). The hash covers the version and every rule value the profile enforces
+ * (competitive_rule.h cr_profile_hash), so a game that enforces other values (a later or changed build) is not matched with
+ * this one. */
 extern int rbn_comp_profile;
 uint32_t rbn_comp_hash(void);
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);

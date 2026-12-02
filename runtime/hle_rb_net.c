@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "hle_rb_net.h"
+#include "competitive_rule.h"
 
 #define MASK (RBN_RING - 1)
 
@@ -235,13 +236,8 @@ int rbn_parse(const uint8_t *b, size_t len, RbnMsg *m) {
 }
 
 int rbn_comp_profile;
-uint32_t rbn_comp_hash(void) {
-    static const unsigned char fields[] = {0x5f, 0x61, 0x63, 0x65, 0x68, 0x54};   /* (rule offsets kept off; 0x54: the match block's items; keep in step with comp_clear's list in hle_competitive.c) */
-    uint32_t h = 0x811c9dc5u;
-    h = (h ^ (uint32_t)rbn_comp_profile) * 0x01000193u;
-    for (unsigned i = 0; i < sizeof fields; i++) h = (h ^ fields[i]) * 0x01000193u;
-    return h;
-}
+/* (profile 1 hashed the list of the offsets it cleared; profile 2 hashes the values it enforces: competitive_rule.h) */
+uint32_t rbn_comp_hash(void) { return cr_profile_hash(rbn_comp_profile, CR_IMAGE); }
 size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     if (cap < RBN_HELLO_BYTES || h->player < -1 || h->player >= RBN_PLAYERS) return 0;   /* (-1: a joiner with no number yet) */
     memset(b, 0, RBN_HELLO_BYTES);

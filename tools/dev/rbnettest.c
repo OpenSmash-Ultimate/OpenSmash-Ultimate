@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../runtime/hle_rb_net.h"
+#include "../../runtime/competitive_rule.h"
 #ifdef _WIN32
 static void rb_setenv(const char *k, const char *v) { char t[128]; snprintf(t, sizeof t, "%s=%s", k, v); _putenv(t); }
 #else
@@ -189,6 +190,17 @@ int main(int argc, char **argv) {
         n = rbn_hello_build(b, sizeof b, &cp);
         if (n != RBN_HELLO_BYTES || !rbn_hello_parse(b, n, &cq) || cq.comp_hash != 0xdeadbeefu) { fprintf(stderr, "FAIL: HELLO competitive profile\n"); return 1; }
         if ((n = rbn_hello_build(b, sizeof b, &h)) != RBN_HELLO_BYTES || b[36] || b[37] || b[38] || b[39] || !rbn_hello_parse(b, n, &cq) || cq.comp_hash) { fprintf(stderr, "FAIL: HELLO without the profile is not zero there\n"); return 1; }
+        /* (the profile's rule: the official rule hashes to Arena's pinned value, so the played-rule hash means the same on both
+         * products; the hello's hash changes with the profile number and with any one value of the image) */
+        if (cr_official_hash() != CR_OFFICIAL_HASH) { fprintf(stderr, "FAIL: the official rule's hash %08x is not %08x\n", cr_official_hash(), CR_OFFICIAL_HASH); return 1; }
+        rbn_comp_profile = 1; uint32_t h1 = rbn_comp_hash();
+        rbn_comp_profile = 2; uint32_t h2 = rbn_comp_hash();
+        rbn_comp_profile = 0;
+        if (h1 == h2 || h2 != cr_profile_hash(2, CR_IMAGE)) { fprintf(stderr, "FAIL: the profile hash does not follow the profile number\n"); return 1; }
+        for (int k = 0; k < CR_LEN; k++) {
+            uint8_t img[CR_LEN]; memcpy(img, CR_IMAGE, CR_LEN); img[k] ^= 1;
+            if (cr_profile_hash(2, img) == h2) { fprintf(stderr, "FAIL: the profile hash does not change with the rule's byte + 0x%x\n", CR_OFF + k); return 1; }
+        }
         /* (Host/Join: a joiner with no number yet, its join id in the seed; the host's answer saying its number) */
         RbnHello j = {-1, RBN_VERSION, 0, 0, 0xfeedfacecafebeefull}, k;
         n = rbn_hello_build(b, sizeof b, &j);
