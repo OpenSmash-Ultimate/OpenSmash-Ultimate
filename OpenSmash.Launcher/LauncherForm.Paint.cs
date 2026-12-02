@@ -548,7 +548,7 @@ namespace OpenSmash.Launcher
                 case "mods_browser": PaintModsBrowser(g, W, H); break;
                 case "setup_modding": PaintSetupModding(g, W, H); break;
                 case "settings": PaintSettings(g, W, H); break;
-                case "competitive": PaintCompetitive(g, W, H); break;   // (LauncherForm.Competitive.cs: SSBU Arena's ranked)
+                case "competitive": PaintCompetitive(g, W, H); break;   // (LauncherForm.Competitive.cs: the ranked board)
                 case "yuzu": PaintYuzuRoom(g, W, H); break;
                 case "play": PaintPlayPage(g, W, H); break;
                 case "remap": PaintRemap(g, W, H); break;
@@ -627,9 +627,9 @@ namespace OpenSmash.Launcher
             // Section links with the red skewed underline
             string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view == "settings" || _view == "yuzu" || _view == "remap" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
             float lx = ctaX - 8 * s;
-            // (right to left: SETTINGS, COMPETITIVE - SSBU Arena's ranked, LauncherForm.Competitive.cs - MODS, HOME)
+            // (right to left: SETTINGS, LEADERBOARD, LauncherForm.Competitive.cs - MODS, HOME)
             var links = CompetitiveOn
-                ? new[] { ("nav:settings", "SETTINGS"), ("nav:competitive", "COMPETITIVE"), ("nav:mods", "MODS"), ("nav:home", "HOME") }
+                ? new[] { ("nav:settings", "SETTINGS"), ("nav:competitive", "LEADERBOARD"), ("nav:mods", "MODS"), ("nav:home", "HOME") }
                 : new[] { ("nav:settings", "SETTINGS"), ("nav:mods", "MODS"), ("nav:home", "HOME") };
             foreach (var (id, label) in links)
             {
