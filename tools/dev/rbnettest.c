@@ -184,6 +184,11 @@ int main(int argc, char **argv) {
             if (!rbn_hello_parse(b, n, &g) || g.delay_how != 0) { fprintf(stderr, "FAIL: a HELLO with byte 7 = %d\n", how + 5); return 1; }
         }
         h.delay_how = 0;
+        /* (the competitive profile: bytes 36-39 round trip; zero in a hello that does not set it, as in every older game's) */
+        RbnHello cp = {0, RBN_VERSION, 0, 0, 0}, cq; cp.comp_hash = 0xdeadbeefu;
+        n = rbn_hello_build(b, sizeof b, &cp);
+        if (n != RBN_HELLO_BYTES || !rbn_hello_parse(b, n, &cq) || cq.comp_hash != 0xdeadbeefu) { fprintf(stderr, "FAIL: HELLO competitive profile\n"); return 1; }
+        if ((n = rbn_hello_build(b, sizeof b, &h)) != RBN_HELLO_BYTES || b[36] || b[37] || b[38] || b[39] || !rbn_hello_parse(b, n, &cq) || cq.comp_hash) { fprintf(stderr, "FAIL: HELLO without the profile is not zero there\n"); return 1; }
         /* (Host/Join: a joiner with no number yet, its join id in the seed; the host's answer saying its number) */
         RbnHello j = {-1, RBN_VERSION, 0, 0, 0xfeedfacecafebeefull}, k;
         n = rbn_hello_build(b, sizeof b, &j);

@@ -98,7 +98,15 @@ enum { RBN_MSG_HELLO = 2 };
  * host gives each joiner the lowest free player and says which in every hello to it: assign, byte 6, its player + 1.) */
 /* (the ping overlay, net_ping.h) how, byte 7: how player 1 chose the input delay it sends, NET_DELAY_* - 1 from the round
  * trip, 2 set by hand, 0 not said (an older game, which sends 0 there and reads nothing from it). Shown only. */
-typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how; } RbnHello;
+typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how; uint32_t comp_hash; } RbnHello;
+/* comp_hash (bytes 36-39): the competitive profile's hash (SSBU_COMPETITIVE, hle_competitive.c); 0 from a game without it, and from every game
+ * before it: those bytes were always zero. A game with the profile on plays only a peer that sends the same value; a game with it off
+ * ignores it, so nothing changes for normal matches or older clients. */
+/* The competitive profile: 0 = off (the default; the hello then carries zeros, as every older game's does), else its version
+ * (hle_competitive.c sets it at start). The hash covers the version and the rule fields the profile keeps off, so a game that
+ * keeps another set (a later build) is not matched with this one. */
+extern int rbn_comp_profile;
+uint32_t rbn_comp_hash(void);
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);
 /* The input delay for a round trip (ms), when it is left to the handshake (RB_DELAY=auto): 1 up to 50 ms,
  * one more for each 50 ms, at most 5. The rest of the trip the rollback covers (RBN_MAX_BACK frames). */
