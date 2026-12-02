@@ -303,9 +303,25 @@ static void rom_unverified_note(void) {
 
 /* romfs.cfg: "<file>\n<byte offset>\n" (the image in place in one file), or "layered\n<layer
  * map>\n<source 0>\n<source 1>...\n" (tools/update.py). */
+int competitive_on(void);   /* (hle_competitive.c: SSBU_COMPETITIVE=1) */
 static void rom_open(void) {
     char cfg[1024], path[1024];
     snprintf(cfg, sizeof cfg, "%s/romfs.cfg", rt_data_dir);
+    if (competitive_on()) {
+        /* (the competitive profile: the game's own data. romfs.cfg is the mods' layers when mods are applied; the game's
+         * own config is kept beside it the first time they are (tools/mods.py vanilla_cfg), and until then romfs.cfg is it) */
+        char own[1024];
+        snprintf(own, sizeof own, "%s/romfs_vanilla.cfg", rt_data_dir);
+        FILE *v = fopen(own, "r");
+        if (v) { fclose(v); snprintf(cfg, sizeof cfg, "%s", own); }
+        char text[4096] = {0};
+        FILE *c = fopen(cfg, "r");
+        if (c) { size_t n = fread(text, 1, sizeof text - 1, c); text[n] = 0; fclose(c); }
+        if (strstr(text, "romfs_mods.layers"))
+            rt_fatal("competitive profile (SSBU_COMPETITIVE=1): the game's data here is the mods' (%s) and the game's own config "
+                     "(romfs_vanilla.cfg) is not there. Turn the mods off once in the launcher, or start without SSBU_COMPETITIVE.", cfg);
+        fprintf(stderr, "[fs] competitive profile: the game's own data, no mod's files (%s)\n", cfg);
+    }
     FILE *f = fopen(cfg, "r");
     if (!f || !fgets(path, sizeof path, f)) rt_fatal("cannot read %s", cfg);
     path[strcspn(path, "\r\n")] = 0;
@@ -410,6 +426,47 @@ static BOOL CALLBACK init_fs(PINIT_ONCE o, PVOID p, PVOID *ctx) {
 }
 static void ready(void) { InitOnceExecuteOnce(&once, init_fs, NULL, NULL); }
 
+/* (hle_competitive.c, the competitive profile's integrity) An identity of the game data this run reads: data.arc as the
+ * RomFS gives it (the layers applied: base and update). Hashed (FNV-1a 64): its size, its header (0x38 bytes: the
+ * sections' offsets), its whole file table (the block at the header's + 0x20: every file's place, sizes and flags,
+ * zstd-compressed, some MB) and 16 samples of 64 KB spread over the file. Not the whole file: it is about 16 GB, minutes
+ * to read at every start (SSBU Arena hashes it whole once, in its installer, against a reference SHA-256). A mod that
+ * replaces or adds files changes the table; a file changed in place to the same compressed size would be seen only if a
+ * sample falls on it. 0 when data.arc is not there or not one (no magic). */
+int rt_romfs_arc_identity(u64 *size, u64 *digest) {
+    ready();
+    u32 dir, file;
+    if (!rom_lookup("data.arc", &dir, &file) || file == NONE) return 0;
+    const RomFile *f = rom_file(file);
+    u64 at = rom.data + f->offset, n = f->size, hdr[7];
+    u64 h = 0xcbf29ce484222325ull;
+#define FNV64(p, len) do { const u8 *b_ = (const u8 *)(p); for (u64 i_ = 0; i_ < (u64)(len); i_++) { h ^= b_[i_]; h *= 0x100000001b3ull; } } while (0)
+    FNV64(&n, sizeof n);
+    if (n < sizeof hdr || !rom_read(at, hdr, sizeof hdr) || hdr[0] != 0xABCDEF9876543210ull) return 0;
+    FNV64(hdr, sizeof hdr);
+    u32 table[4];   /* (0x10, the table's size, its compressed size, the section's size) */
+    if (hdr[4] + sizeof table > n || !rom_read(at + hdr[4], table, sizeof table) || table[2] > 256u << 20 || hdr[4] + sizeof table + table[2] > n) return 0;
+    FNV64(table, sizeof table);
+    enum { PIECE = 1 << 20, SAMPLE = 64 << 10 };
+    u8 *buf = malloc(PIECE);
+    if (!buf) return 0;
+    for (u64 o = 0; o < table[2]; o += PIECE) {
+        u64 k = table[2] - o < PIECE ? table[2] - o : PIECE;
+        if (!rom_read(at + hdr[4] + sizeof table + o, buf, k)) { free(buf); return 0; }
+        FNV64(buf, k);
+    }
+    for (u64 s = 0; s < 16 && n > SAMPLE; s++) {
+        u64 o = (n - SAMPLE) / 15 * s;
+        if (!rom_read(at + o, buf, SAMPLE)) { free(buf); return 0; }
+        FNV64(buf, SAMPLE);
+    }
+#undef FNV64
+    free(buf);
+    *size = n;
+    *digest = h;
+    return 1;
+}
+
 static struct Mount *find_mount(const char *path, const char **rest) {
     const char *colon = strchr(path, ':');
     if (!colon) return NULL;
@@ -464,6 +521,7 @@ static char **mods_list;   /* (any number, any length: a big modpack has hundred
 static int mods_count = -1;
 
 static void load_mods_list(void) {
+    if (mods_count < 0 && competitive_on()) mods_count = 0;   /* (the competitive profile: no mod) */
     if (mods_count < 0) {
         char path[1024], line[4096];
         snprintf(path, sizeof path, "%s/../skyline/mods.txt", rt_data_dir);

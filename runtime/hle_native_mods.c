@@ -169,9 +169,11 @@ static int load_folder(const char *dir) {
 void fighter_registry_scan(void);   /* (hle_fighter_registry.c) */
 /* (hle_fs.c, when the game mounts its data, after the Skyline plugins) */
 int mods_enabled_names(char names[][128], int max);   /* (hle_mod_switch.c) the mods switched on in mods.json */
+int competitive_on(void);   /* (hle_competitive.c: SSBU_COMPETITIVE=1) */
 void native_mods_load(void) {
     static LONG done;
     if (InterlockedExchange(&done, 1)) return;
+    if (competitive_on()) { fprintf(stderr, "[mod] competitive profile (SSBU_COMPETITIVE=1): no native mod and no new fighter is loaded\n"); return; }
     int n = 0;
     fighter_registry_scan();   /* (hle_fighter_registry.c: SSBU_CHARACTERS; it may set SSBU_MODS) */
     const char *dir = getenv("SSBU_MODS");

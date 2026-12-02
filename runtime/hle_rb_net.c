@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "hle_rb_net.h"
+#include "competitive_rule.h"
 
 #define MASK (RBN_RING - 1)
 
@@ -234,6 +235,11 @@ int rbn_parse(const uint8_t *b, size_t len, RbnMsg *m) {
     return i == m->count;
 }
 
+int rbn_comp_profile;
+uint32_t rbn_comp_integrity;
+/* (profile 1 hashed the list of the offsets it cleared; profile 2 hashes the values it enforces and the game's integrity:
+ * competitive_rule.h) */
+uint32_t rbn_comp_hash(void) { return cr_profile_hash(rbn_comp_profile, CR_IMAGE, rbn_comp_integrity); }
 size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     if (cap < RBN_HELLO_BYTES || h->player < -1 || h->player >= RBN_PLAYERS) return 0;   /* (-1: a joiner with no number yet) */
     memset(b, 0, RBN_HELLO_BYTES);
@@ -242,6 +248,7 @@ size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     b[5] = (uint8_t)(h->players < 0 ? 0 : h->players > RBN_PLAYERS ? RBN_PLAYERS : h->players);
     b[6] = (uint8_t)(h->assign < 0 ? 0 : h->assign > RBN_PLAYERS ? 0 : h->assign);
     b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);
+    put32(b + 36, h->comp_hash);
     put64(b + 8, h->seed); put64(b + 16, h->t); put64(b + 24, h->echo); put32(b + 32, h->hold);
     return RBN_HELLO_BYTES;
 }
@@ -298,6 +305,7 @@ int rbn_hello_parse(const uint8_t *b, size_t len, RbnHello *h) {
         h->input_delay = b[4]; h->players = b[5]; h->assign = b[6] <= RBN_PLAYERS ? b[6] : 0;
         h->delay_how = b[7] == 1 || b[7] == 2 ? b[7] : 0;
         h->t = get64(b + 16); h->echo = get64(b + 24); h->hold = get32(b + 32);
+        h->comp_hash = get32(b + 36);
     }
     return 1;
 }
