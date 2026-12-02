@@ -49,7 +49,7 @@ def mods_running(tree):
     """How many mods the game runs: dump/skyline/mods.txt's (the last apply's) lines."""
     try:
         with open(os.path.join(tree.root, "dump", "skyline", "mods.txt"), encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip())
+            return sum(1 for line in f if line.strip() and not line.startswith("."))   # (mods/.competitive is no mod of theirs)
     except OSError:
         return 0
 

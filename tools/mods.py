@@ -677,16 +677,19 @@ def play_competitive(tree, log=print):
     """Play without the user's mods, but with the competitive stage list: play_vanilla, then dump/skyline/mods.txt
     lists only mods/.competitive (made here from the game's own ui_stage_db, so no game data is shipped; made
     again whenever it is missing). The next normal start (apply or vanilla) rewrites mods.txt."""
+    if not os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libarcropolis.nro")):
+        raise Error("the competitive stage list needs ARCropolis (skyline/plugins/libarcropolis.nro): update the game files first")
     play_vanilla(tree, log)
     target = os.path.join(tree.mods, COMPETITIVE_MOD, *COMPETITIVE_STAGE_DB.split("/"))
-    if not os.path.exists(target):
+    if not os.path.exists(target) or os.path.getmtime(target) < os.path.getmtime(tree.vanilla_cfg):
         data = _arc.Arc(tree.vanilla_cfg).get(COMPETITIVE_STAGE_DB)
         if data is None:
             raise Error("ui_stage_db.prc isn't in the game's data")
         out = competitive_stage_db(data)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "wb") as f:
+        with open(target + ".tmp", "wb") as f:
             f.write(out)
+        os.replace(target + ".tmp", target)
         log("competitive stage list made (mods/.competitive)")
     listed = os.path.join(tree.root, "dump", "skyline", "mods.txt")
     os.makedirs(os.path.dirname(listed), exist_ok=True)

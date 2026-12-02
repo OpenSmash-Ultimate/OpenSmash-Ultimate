@@ -3732,6 +3732,12 @@ namespace OpenSmash.Launcher
                     await Task.Run(() => OsMods(new[] { _competitivePlay ? "competitive" : "vanilla" }));
                     _modsModded = false;
                 }
+                else if (!_mods.Any(m => m.Enabled))
+                {
+                    // (no mod on: the game as it is; a competitive start before this left mods\.competitive in mods.txt)
+                    await Task.Run(() => OsMods(new[] { "vanilla" }));
+                    _modsModded = false;
+                }
                 else if (!_modsModded && _mods.Any(m => m.Enabled))
                 {
                     SetLoad("APPLYING MODS", -1);
