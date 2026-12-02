@@ -4513,7 +4513,7 @@ namespace OpenSmash.Launcher
                 await Task.Run(EnsureOnlineFiles);
                 // Same start as Play SSBU.bat: build\ssbu.exe dump\modules --status 30 --online
                 string? pass = await AccountPassForGame();   // (v0.5.0: the lobby ticket, LauncherForm.Account.cs)
-                _gameProcess = GameFolder.StartGame(_repo, pass, _privatePlay);
+                _gameProcess = GameFolder.StartGame(_repo, pass, _privatePlay ?? (_competitivePlay ? CompetitiveEnv : null));
                 AccountWatchGame(_gameProcess);
                 _gameLaunched = true;
                 if (_gameProcess != null)

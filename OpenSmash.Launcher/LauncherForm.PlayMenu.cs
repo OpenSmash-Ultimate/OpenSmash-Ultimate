@@ -12,9 +12,10 @@ namespace OpenSmash.Launcher
     public partial class LauncherForm
     {
         /// <summary>the cards shown, in reading order (two per row)</summary>
-        static string[] PlayChoices => CompetitiveOn
+        static string[] PlayChoices => (CompetitiveOn
             ? new[] { "play:vanilla", "play:mods", "play:arena", "play:hostjoin" }
-            : new[] { "play:vanilla", "play:mods", "play:hostjoin" };
+            : new[] { "play:vanilla", "play:mods", "play:hostjoin" })
+            .Concat(CompetitivePreview ? new[] { "play:competitive" } : Array.Empty<string>()).ToArray();
 
         void OpenPlayPage()
         {
@@ -40,6 +41,7 @@ namespace OpenSmash.Launcher
                     return true;
                 case "play:arena": Updater.Log(_repo, ArenaEdition.Open(url => OpenUrl(url))); return true;
                 case "play:hostjoin": StartHostJoin(); return true;
+                case "play:competitive": StartCompetitive(); return true;
             }
             return false;
         }
@@ -47,7 +49,7 @@ namespace OpenSmash.Launcher
         // Remembered in build\launch_mode.txt.
         void SetLaunchMode(string mode)
         {
-            if (_privatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
+            if (_privatePlay != null || _competitivePlay) return;   // (Host / Join and Competitive start without mods, and the choice stays)
             _launchMode = mode;
             try
             {
@@ -87,6 +89,7 @@ namespace OpenSmash.Launcher
                     "play:arena" => ("SSBU ARENA", "COMPETITIVE", _arenaExe != null
                         ? "Ranked and tournament play. Opens SSBU Arena."
                         : "Ranked and tournament play. Opens its download page."),
+                    "play:competitive" => ("OPENSMASH", "COMPETITIVE", "Fixed rules, no items, no mods. Both players need it."),
                     _ => ("FRIENDS", "HOST / JOIN", "A private room by code, without mods."),
                 };
                 bool live = id == "play:arena" || !Busy;
