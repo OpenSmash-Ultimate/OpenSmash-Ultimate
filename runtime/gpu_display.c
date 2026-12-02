@@ -73,6 +73,8 @@ static struct {
 static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
+static int cfg_motion_fighters = 1;   /* display.ini's motion_fighters: the characters' own animation blended too (display_motion_fighters) */
+static int cfg_menu_frame_rate = 120;   /* display.ini's menu_frame_rate: the menus' frames a second, at most frame_rate's */
 
 static const char DEFAULT_INI[] =
     "; display.ini: the game's window and the pacing of its frames. Read when the game starts; the\n"
@@ -141,6 +143,14 @@ static const char DEFAULT_INI[] =
     ";   is the same). interpolate: smooth, each logic frame fully shown when a 60 frames a second picture would show it.\n"
     ";   extrapolate: no later than the game's own picture, guessing ahead (a slight overshoot when something turns at once).\n"
     "motion = off\n"
+    "; motion_fighters = on | off: with motion on, the characters' own animation (their bones) blended too. off: the\n"
+    ";   camera, the stage and the effects move at frame_rate and the characters animate at the game's 60 - clean on every\n"
+    ";   character; on: smoother characters, with now and then a part drawn wrong for a picture on fast moves.\n"
+    "motion_fighters = on\n"
+    "; menu_frame_rate = 60 | 120 | 240: with frame_rate 120 or 240, the frames a second outside a match (the menus, the\n"
+    ";   select screens, the results), at most frame_rate; a match gets frame_rate as it loads. 60: the menus and their\n"
+    ";   animations exactly as at 60. 120: smoother, some menu animations quicker. 240: smoothest, those quicker still.\n"
+    "menu_frame_rate = 120\n"
     "; latency = 1-3: how many frames the graphics card may work ahead. Lower is more responsive.\n"
     ";   (the Vulkan renderer keeps 2 at least: with 1 the processor and the card wait for each other every frame)\n"
     "latency = 3\n"
@@ -326,6 +336,8 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "pacing")) parse_pacing(value);
         else if (!_stricmp(key, "frame_rate")) cfg_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
+        else if (!_stricmp(key, "motion_fighters")) cfg_motion_fighters = !(!_stricmp(value, "off") || !_stricmp(value, "0") || !_stricmp(value, "false"));
+        else if (!_stricmp(key, "menu_frame_rate")) cfg_menu_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
         else if (!_stricmp(key, "runahead")) (void)value;   /* (ignored: run-ahead is off for everyone, issue #250; SSBU_RUNAHEAD only) */
@@ -364,6 +376,8 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if ((env = getenv("SSBU_PACING")) && *env) parse_pacing(env);
     if ((env = getenv("SSBU_FRAME_RATE")) && *env) cfg_frame_rate = parse_frame_rate(env, "SSBU_FRAME_RATE");
     if ((env = getenv("SSBU_MOTION")) && *env) cfg_motion = parse_motion(env, "SSBU_MOTION");
+    if ((env = getenv("SSBU_MOTION_FIGHTERS")) && *env) cfg_motion_fighters = !(*env == '0' || !_stricmp(env, "off"));
+    if ((env = getenv("SSBU_MENU_FRAME_RATE")) && *env) cfg_menu_frame_rate = parse_frame_rate(env, "SSBU_MENU_FRAME_RATE");
     if ((env = getenv("SSBU_LOW_LATENCY")) && *env) cfg.low_latency = atoi(env) != 0;
     if ((env = getenv("SSBU_WINDOW_SIZE")) && *env) sscanf(env, "%dx%d", &cfg.width, &cfg.height);
     if ((env = getenv("SSBU_RENDER_SCALE")) && *env) parse_render_scale(env);
@@ -401,6 +415,7 @@ static volatile LONG saved_frame_rate = -1;
 int display_frame_rate(void) { load(); return saved_frame_rate > 0 ? (int)saved_frame_rate : cfg_frame_rate; }
 static volatile LONG saved_motion = -1;
 int display_motion(void) { load(); return saved_motion >= 0 ? (int)saved_motion : cfg_motion; }
+int display_motion_fighters(void) { load(); return cfg_motion_fighters; }
 void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 2 ? 2 : mode); }
 void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
 int net_match_now(void);     /* (host.c: a networked match set up or under way) */
@@ -409,6 +424,28 @@ int net_match_now(void);     /* (host.c: a networked match set up or under way) 
  * frames), with SSBU_SPEED (its refresh per frame shown) and with run-ahead (SSBU_RUNAHEAD: a pass is a logic frame). */
 volatile int display_frame_rate_refused;   /* (hle_frame_rate.c: not this game's build or speed table: 60 stays) */
 int game_fight_on(void);     /* (hle_fight_test.c) */
+/* A movie (a Final Smash's, the menus') while frame_rate is above 60: the game's movie player is paced by its main loop's
+ * passes as at 60, so at 240 refreshes a second it decoded 8 pictures a second instead of 24 and the movie crawled (and
+ * ran too fast when a heavy stage made the PC miss refreshes): 2026-11-28 play.log, [movie] pace. So while the video
+ * decoder works (gpu_host1x.c calls display_movie_job at each decode job) the game runs at 60 a second, and goes back
+ * to frame_rate a second and a half after the last job. SSBU_MOVIE_AT_60=0: left at frame_rate. */
+static volatile long long movie_job_at;   /* (rt_now_ns of the last decode job; 0: none yet) */
+void display_movie_job(void) { movie_job_at = (long long)rt_now_ns(); }
+int display_movie_playing(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_MOVIE_AT_60"); on = !(e && *e == '0'); }
+    long long at = movie_job_at;
+    if (!on || !at) return 0;
+    long long since = (long long)rt_now_ns() - at;
+    static volatile int said;
+    int playing = since >= 0 && since < 1500000000ll;
+    if (playing != said) {
+        said = playing;
+        fprintf(stderr, playing ? "[movie] a movie plays: the game at its own 60 frames a second until it ends\n"
+                                : "[movie] the movie ended: frame_rate again\n");
+    }
+    return playing;
+}
 int display_refresh_mult(void) {
     load();
     int fps = display_frame_rate(), m = fps >= 240 ? 4 : fps >= 120 ? 2 : 1;
@@ -422,6 +459,23 @@ int display_refresh_mult(void) {
     static volatile int net_fight;   /* (a networked match seen: 60 until its fight is over, even if the match flag drops mid-fight) */
     if (net_match_now()) { net_fight = 1; return 1; }
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
+    if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
+    /* Outside a match (2026-11-29): the menus' own animations and timers do not all follow the game's frame scheduler -
+     * at 240 HDR's select screen and its menus ran several times too fast (the owner's report). There the game runs at
+     * menu_frame_rate (120 by default, the owner's middle ground; 60: a pass a logic frame, as the game's own), and gets
+     * frame_rate once a match's fighters are there (frame_rate_fighters_on: their frame line, or a fight on - a pause too). */
+    int mm = cfg_menu_frame_rate >= 240 ? 4 : cfg_menu_frame_rate >= 120 ? 2 : 1;
+    if (mm < m) {
+        int frame_rate_fighters_on(void);   /* (hle_frame_rate.c) */
+        int in_match = frame_rate_fighters_on();
+        static volatile int said = -1;
+        if (in_match != said) {
+            said = in_match;
+            fprintf(stderr, in_match ? "[frame rate] a match: %d frames a second\n"
+                                     : "[frame rate] the menus: %d frames a second (menu_frame_rate)\n", in_match ? fps : 60 * mm);
+        }
+        if (!in_match) return mm;
+    }
     return m;
 }
 Pacing display_pacing(void) { load(); return cfg.pacing; }

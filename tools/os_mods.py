@@ -13,6 +13,13 @@
     os_mods.py build
     os_mods.py conflicts               files more than one turned-on mod changes (RESULT: conflicts)
     os_mods.py updates                 installed GameBanana mods with a newer file (RESULT: updates)
+    os_mods.py hdr-install <zip|folder>   HewDraw Remix from its switch-package, already downloaded (tools/hdr.py)
+    os_mods.py hdr-download            HewDraw Remix's newest prerelease, downloaded from GitHub and installed
+    os_mods.py hdr-check               a newer HDR prerelease than the one installed (RESULT: installed, latest, newer, size)
+    os_mods.py hdr-update              install it (RESULT: updated, version), then apply
+    os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
+                                       the active one, or the one before it again (tools/arc_workspace.py); the
+                                       switches and plugins stay as they are (RESULT: changed: applied the first time)
     os_mods.py export-list <file>      the installed mods, to share (mods.py export-list)
     os_mods.py import-list <file>      install a shared list's mods from GameBanana (RESULT: installed,
                                        already, missing)
@@ -33,6 +40,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import hdr  # noqa: E402
 import mods  # noqa: E402
 import skyline  # noqa: E402
 import std_plugins  # noqa: E402
@@ -45,12 +53,33 @@ CODE_ABOUT = ("The game-code fixes ARCropolis makes for costume slots a mod adds
 
 
 def mods_running(tree):
-    """How many mods the game runs: dump/skyline/mods.txt's (the last apply's) lines."""
+    """How many mods the game runs: dump/skyline/mods_on.txt's lines (mods.write_on_list), else mods.txt's (the last
+    apply's: before every mod was shown to ARCropolis, the turned-on ones)."""
+    for name in ("mods_on.txt", "mods.txt"):
+        try:
+            with open(os.path.join(tree.root, "dump", "skyline", name), encoding="utf-8") as f:
+                return sum(1 for line in f if line.strip())
+        except OSError:
+            continue
+    return 0
+
+
+def quick_switch(tree, log):
+    """A switch changed (mods.json saved): ARCropolis' preset made from it at once, as ARCropolis' own menu does - no
+    apply, no build. What follows from it (the select screen's merged entries, the online mod set) is applied as the
+    game next starts (apply_pending). False: an apply is needed now (a mod not shown to ARCropolis yet)."""
+    import arc_workspace
+    state = tree.load()
     try:
-        with open(os.path.join(tree.root, "dump", "skyline", "mods.txt"), encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip())
-    except OSError:
-        return 0
+        if not arc_workspace.write_play(tree, state, lambda t: None):
+            return False
+        skyline.write_list(tree.root, lambda t: None)   # (a turned-off mod's own named plugin: not run)
+        mods.write_on_list(tree, state)
+    except Exception as e:
+        log(f"ARCropolis' preset: not written ({e}): applying instead")
+        return False
+    apply_pending(tree)
+    return True
 
 
 def code_patches_on(tree, state=None):
@@ -73,12 +102,15 @@ def set_switches(tree, names, on):
     changed = False
     if list(names) == ["--all"]:   # (the settings menu's "Turn every mod off")
         names = list(state["mods"])
+    only = state.get("hdr_only")
     for name in names:
         if name == CODE:
             state["code_patches"] = bool(on)
             continue
         if name not in state["mods"]:
             raise mods.Error(f"no mod called {name}")
+        if on and isinstance(only, dict) and not only.get("workspace") and name not in (only.get("mods") or ()):   # (HDR only: mods.Tree.load keeps it off anyway)
+            raise mods.Error(f"{name}: HDR mode runs HDR's mods only. Pick Play in the launcher to play with your mods")
         changed |= bool(state["mods"][name].get("enabled")) != bool(on)
         state["mods"][name]["enabled"] = bool(on)
     tree.save(state)
@@ -148,6 +180,10 @@ def annotate(tree, m):
         m["about"] = describe.describe(folder) or ""
     except Exception:
         m["about"] = ""
+    try:   # (the launcher's Sort: type)
+        m["kind"] = describe.kind(folder)
+    except Exception:
+        m["kind"] = "other"
     try:
         m["online"] = (packs.online_safety(folder) or {}).get("level") or ""
     except Exception:
@@ -198,6 +234,19 @@ def annotate_groups(data):
     return keys, picks, titles
 
 
+def picks_possible(tree, names):
+    """Whether turning these mods on can touch a pick group (a UI color pack) - from the launcher's last status
+    (build/work/modstatus.json, which marks each pack's parts "pick"). normalize_picks walks every mod's files (a few
+    seconds), so a mod known not to be a pack's part is turned on without it. Unknown (no status, a mod not in it):
+    possible."""
+    try:
+        with open(os.path.join(tree.root, "build", "work", "modstatus.json"), encoding="utf-8") as f:
+            known = {m.get("name"): m for m in json.load(f).get("mods", []) if isinstance(m, dict)}
+    except (OSError, ValueError, AttributeError):
+        return True
+    return any(n not in known or known[n].get("pick") for n in names)
+
+
 def normalize_picks(tree, prefer=None):
     """Only one part of a pick group (UI color pack) stays on. prefer: names just turned on."""
     describe = _describe()
@@ -229,6 +278,11 @@ def normalize_picks(tree, prefer=None):
 
 
 def status(tree):
+    try:   # (ARCropolis' own menu turned mods on or off: the launcher shows them so, and the game applies them as it starts)
+        if mods.read_back_switches(tree, lambda t: None):
+            apply_pending(tree)
+    except Exception:
+        pass
     data = mods.listing(tree)
     cache = os.path.join(tree.root, "build", "work", "modthumbs")
     for m in data["mods"]:
@@ -272,6 +326,10 @@ def status(tree):
                 "source": "custom",
             })
     data["plugins"] = plugins
+    try:
+        data["hdr"] = hdr.status(tree)
+    except Exception:
+        data["hdr"] = {"installed": None, "on": False, "only": False}
     data["mods"].append({"name": CODE, "title": CODE_TITLE, "enabled": code_patches_on(tree), "files": 0, "about": CODE_ABOUT,
                          "online": "same", "code": "", "new_slots": False})
     print(json.dumps(data), flush=True)
@@ -318,9 +376,12 @@ def main(argv):
             if len(argv) < 3:
                 raise mods.Error("name the mod's folder")
             changed = set_switches(tree, argv[2:], cmd == "enable")
-            if cmd == "enable":
+            if cmd == "enable" and picks_possible(tree, [n for n in argv[2:] if n != CODE]):
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:] if n != CODE]) or changed
-            if changed or CODE not in argv[2:]:
+            if changed and quick_switch(tree, log):   # (ARCropolis' preset, at once: mods.every_mod_shown)
+                log(f"{', '.join(n for n in argv[2:] if n != CODE)}: {'on' if cmd == 'enable' else 'off'} "
+                    "(ARCropolis' switch: no rebuild; the select screen follows as the game starts)")
+            elif changed or CODE not in argv[2:]:
                 mods.apply(tree, log)
             else:
                 log(f"{CODE_TITLE}: {'on' if cmd == 'enable' else 'off'} (counts when the game starts)")
@@ -329,9 +390,9 @@ def main(argv):
             if len(argv) < 4 or argv[-1] not in ("on", "off"):
                 raise mods.Error("switch <folder>... on|off")
             changed = set_switches(tree, argv[2:-1], argv[-1] == "on")
-            if argv[-1] == "on":
+            if argv[-1] == "on" and picks_possible(tree, [n for n in argv[2:-1] if n != CODE]):
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:-1] if n != CODE]) or changed
-            if changed:
+            if changed and not quick_switch(tree, log):
                 apply_pending(tree)
             log(f"{', '.join(CODE_TITLE if n == CODE else n for n in argv[2:-1])}: {argv[-1]} (counts when the game starts)")
             return result(True)
@@ -342,6 +403,52 @@ def main(argv):
         if cmd == "vanilla":
             mods.play_vanilla(tree, log)
             return result(True)
+        if cmd == "hdr-install":
+            if len(argv) < 3:
+                raise mods.Error("name HDR's switch-package: its zip, or the folder it was unpacked to")
+            st = hdr.install(tree, argv[2], log)
+            return result(True, version=st["installed"])
+        if cmd == "hdr-download":
+            last = [-1]
+
+            def progress(done, total=1):
+                pct = int(done * 100 / total) if total else 0
+                if pct != last[0]:
+                    last[0] = pct
+                    log(f"percent {pct}")
+            st = hdr.download(tree, progress, log)
+            return result(True, version=st["installed"])
+        if cmd == "hdr-check":   # (the launcher, HDR mode's start: a newer HDR to offer)
+            try:
+                return result(True, **hdr.check(tree))
+            except hdr.Error as e:   # (offline, say: nothing to offer, the game starts)
+                return result(True, newer=False, reason=str(e))
+        if cmd == "hdr-update":
+            last = [-1]
+
+            def progress(done, total=1):
+                pct = int(done * 100 / total) if total else 0
+                if pct != last[0]:
+                    last[0] = pct
+                    log(f"percent {pct}")
+            updated = hdr.update(tree, progress, log)
+            if updated:
+                normalize_picks(tree)
+                mods.apply(tree, log)
+                if mods.hdr_mode(tree.load()):
+                    import arc_workspace
+                    arc_workspace.activate(tree.root, True, log)
+            return result(True, updated=updated, version=hdr.installed(tree))
+        if cmd == "hdr-only":
+            if len(argv) < 3 or argv[2] not in ("on", "off"):
+                raise mods.Error("hdr-only on|off")
+            changed = hdr.set_only(tree, argv[2] == "on", log)   # (ARCropolis' workspace switched: tools/arc_workspace.py)
+            if changed:   # (the first time, or HDR's files changed: shown to ARCropolis, then its workspace made active)
+                normalize_picks(tree)
+                mods.apply(tree, log)
+                import arc_workspace
+                arc_workspace.activate(tree.root, argv[2] == "on", log)
+            return result(True, changed=changed)
         if cmd == "install":
             if len(argv) < 3:
                 raise mods.Error("name the GameBanana mod")
@@ -428,7 +535,7 @@ def main(argv):
             mods.apply(tree, log)
             return result(True, **got)
         raise mods.Error(f"unknown command {cmd}")
-    except mods.Error as e:
+    except (mods.Error, hdr.Error) as e:
         if cmd == "status":
             print(json.dumps({"error": str(e)}), flush=True)
             return 1

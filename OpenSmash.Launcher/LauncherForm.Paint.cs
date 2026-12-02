@@ -14,7 +14,7 @@ namespace OpenSmash.Launcher
     // LauncherForm drawing and animation, in the style of the OpenSmash site: the
     // hero's slashes, speed lines and sparks, the staggered entrance, the section
     // headings' wipe, slanted buttons and cut-corner cards. Every view is drawn in
-    // launcher units (the window is 1280 x 720 of them, _s pixels each).
+    // launcher units (a 1280 x 720 window's, _s pixels each; a window of another shape has more of them one way).
     // ============================================================================
     public partial class LauncherForm
     {
@@ -489,7 +489,9 @@ namespace OpenSmash.Launcher
             var g = e.Graphics;
             int W = ClientSize.Width, H = ClientSize.Height;
             if (W <= 0 || H <= 0) return;
-            float s = H / 720f;
+            // (the scale of a 1280 x 720 window that fits inside this one: a window taller than 16:9 keeps the scale its
+            // width gives and its lists show more rows; a wider one, the height's, and its rows and cards stretch across)
+            float s = Math.Min(H / 720f, W / 1280f);
             if (s != _s) { _s = s; ClearScaleCaches(); }
 
             _hits.Clear();
@@ -609,7 +611,7 @@ namespace OpenSmash.Launcher
             float cw = labelW + 44 * s, chh = 38 * s, gap = 6 * s, aw = chh;
             float ctaX = nx - 30 * s - cw;
             float prevX = ctaX - gap - aw, nextX = ctaX + cw + gap;
-            string playLabel = _launchMode == "vanilla" ? "VANILLA" : "PLAY";
+            string playLabel = _launchMode == "vanilla" ? "VANILLA" : _launchMode == "hdr" ? "HDR" : "PLAY";
             bool playEnabled = _built && !Busy;
             Theme.ButtonAnimated(g, "<", prevX, cy - chh / 2, aw, chh, s, primary: false, Hov("nav:mode-prev", _hover == "nav:mode-prev"), _built, 16 * s, _alpha, press: Press("nav:mode-prev"));
             Theme.ButtonAnimated(g, playLabel, ctaX, cy - chh / 2, cw, chh, s, primary: true, Hov("nav:play", playEnabled && _hover == "nav:play"), playEnabled, 13 * s, _alpha, press: Press("nav:play"));
@@ -898,7 +900,7 @@ namespace OpenSmash.Launcher
                 var st = PushFade(g, Up(t, 1.05f), 24 * s);
                 float bx = left, by = 494 * s, bh = 52 * s, aw = bh, ag = 8 * s;
                 float[] widths = { 190, 130, 160, 105 };
-                string playLabel = _launchMode == "vanilla" ? "VANILLA" : "PLAY";
+                string playLabel = _launchMode == "vanilla" ? "VANILLA" : _launchMode == "hdr" ? "HDR" : "PLAY";
                 bool playEnabled = _built && !Busy;
                 Theme.ButtonAnimated(g, "<", bx, by, aw, bh, s, primary: false, Hov("nav:mode-prev", _hover == "nav:mode-prev"), _built, 18 * s, _alpha, press: Press("nav:mode-prev"));
                 AddHit("nav:mode-prev", bx, by, aw, bh);
@@ -1199,7 +1201,25 @@ namespace OpenSmash.Launcher
                 var hf = FM(11 * s);
                 float sp = 11 * s * 0.16f;
                 int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
-                Theme.Label(g, $"INSTALLED  ({packages})", hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp);
+                string installed = $"INSTALLED  ({packages})";
+                Theme.Label(g, installed, hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp);
+                // SORT: the list's order, a menu of ModSorts (PaintModSortMenu, after everything else: on top)
+                {
+                    string sortText = "SORT:  " + ModSorts[ModSort];
+                    float sx = x + Theme.TextWidth(g, installed, hf, sp) + 36 * s;
+                    float sw = Theme.TextWidth(g, sortText, hf, sp);
+                    bool hot = _hover == "modsort:dd" || _openDropdownKey == "modsort";
+                    Theme.Label(g, sortText, hf, A(hot ? Theme.Text : Theme.Accent), sx, top - 26 * s, 20 * s, sp);
+                    float ax = sx + sw + 8 * s, ay = top - 16 * s;
+                    using (var b = new SolidBrush(A(hot ? Theme.Text : Theme.Accent)))
+                        g.FillPolygon(b, _openDropdownKey == "modsort"
+                            ? new[] { new PointF(ax, ay + 3 * s), new PointF(ax + 8 * s, ay + 3 * s), new PointF(ax + 4 * s, ay - 2 * s) }
+                            : new[] { new PointF(ax, ay - 2 * s), new PointF(ax + 8 * s, ay - 2 * s), new PointF(ax + 4 * s, ay + 3 * s) });
+                    _sortMenuX = sx - 10 * s;
+                    _sortMenuY = top - 30 * s;
+                    _sortMenuW = Math.Max(sw + 30 * s, 220 * s);
+                    AddHit("modsort:dd", sx - 8 * s, top - 30 * s, sw + 28 * s, 28 * s);
+                }
                 Theme.Label(g, "FILES", hf, A(Theme.Dim), 0, top - 26 * s, 20 * s, sp, StringAlignment.Far, sizeR);
                 Theme.Label(g, "ON", hf, A(Theme.Dim), typeX, top - 26 * s, 20 * s, sp);
                 HLine(g, x, x + cw, top);
@@ -1413,6 +1433,42 @@ namespace OpenSmash.Launcher
                 }
                 PopFade(g, st);
             }
+            if (_openDropdownKey == "modsort") PaintModSortMenu(g, H);
+        }
+
+        float _sortMenuX, _sortMenuY, _sortMenuW;
+
+        // The SORT menu under the installed list's header: ModSorts, the current one marked.
+        void PaintModSortMenu(Graphics g, int H)
+        {
+            float s = _s;
+            float itemH = 34 * s, listH = ModSorts.Length * itemH + 8 * s;
+            float fx = _sortMenuX, fw = _sortMenuW, ly = _sortMenuY + 30 * s;
+            float e = Theme.Ease(Clamp01((float)(Now - _ddAt) / 0.25f));
+            var st = g.Save();
+            g.SetClip(new RectangleF(fx - 2 * s, ly, fw + 4 * s, listH * e + 2 * s), CombineMode.Intersect);
+            using (var p = Theme.CutCorner(fx, ly, fw, listH, 14 * s))
+            {
+                using (var b = new SolidBrush(Theme.Bg2)) g.FillPath(b, p);
+                using (var pen = new Pen(White(60), Math.Max(1, s))) g.DrawPath(pen, p);
+            }
+            int current = ModSort;
+            for (int i = 0; i < ModSorts.Length; i++)
+            {
+                float iy = ly + 4 * s + i * itemH;
+                bool hot = _dropdownHoverIndex == i, sel = i == current;
+                if (hot)
+                {
+                    using (var b = new SolidBrush(Color.FromArgb(46, Theme.Accent))) g.FillRectangle(b, fx + 1, iy, fw - 2, itemH);
+                    using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, fx + 1, iy, 3 * s, itemH);
+                }
+                Theme.Label(g, ModSorts[i], FM(13 * s), hot || sel ? Theme.Text : Theme.Muted, fx + 20 * s, iy, itemH, 13 * s * 0.06f);
+                if (sel)
+                    using (var b = new SolidBrush(Theme.Accent))
+                        g.FillPolygon(b, new[] { new PointF(fx + fw - 28 * s, iy + itemH / 2 - 4 * s), new PointF(fx + fw - 18 * s, iy + itemH / 2 - 4 * s), new PointF(fx + fw - 21 * s, iy + itemH / 2 + 4 * s), new PointF(fx + fw - 31 * s, iy + itemH / 2 + 4 * s) });
+                AddHit($"modsort:opt:{i}", fx, iy, fw, itemH);
+            }
+            g.Restore(st);
         }
 
         void PaintSetupPrompt(Graphics g, int W, int H)
