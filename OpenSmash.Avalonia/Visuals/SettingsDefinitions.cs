@@ -110,7 +110,7 @@ void InitializeSettings() {
                 new Setting { Key = "overlay", Label = "Frame rate", Values = new[] { "1", "0" }, Labels = new[] { "Show it in the corner", "Hidden" } },
                 new Setting { Key = "volume", Label = "Volume", Slider = true },
                 new Setting { Key = "name", Label = "Your name", Text = true },
-                new Setting { Key = "lobby", Label = "Lobby", Values = SettingDefaults.Choices["lobby"], Labels = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Your own server", "This network (LAN)", "Offline" } },   // (one label a value of SettingDefaults.Choices["lobby"]; as OpenSmash.Launcher/LauncherForm.cs)
+                new Setting { Key = "lobby", Label = "Lobby", Values = LobbyValues(false), Labels = LobbyLabels(false) },   // (one label a value of SettingDefaults.Choices["lobby"]; as OpenSmash.Launcher/LauncherForm.cs)
                 new Setting { Key = "code", Label = "Lobby code", Text = true },
                 new Setting { Key = "server", Label = "Server", Text = true },
                 new Setting { Key = "direct", Label = "Direct connections", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
@@ -184,6 +184,14 @@ void InitializeSettings() {
                     if (set != null && SettingVisible(key)) list.Add(set);
                 }
             return list.ToArray();
+        }
+
+        static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").ToArray();
+
+        static string[] LobbyLabels(bool hosting)
+        {
+            var all = new[] { "Official lobby (relay only, EU / NA East / SA)", "Private lobby (a code)", "Your own server", "Host a room (set in the game's menu)", "This network (LAN)", "Offline" };
+            return all.Where((_, i) => hosting || SettingDefaults.Choices["lobby"][i] != "host").ToArray();
         }
 
         static string IniValue(string path, string section, string key)
@@ -307,7 +315,7 @@ void InitializeSettings() {
             var (lobby, code, server) = SettingDefaults.LobbyFromLine(line);
             string launcherIni = Project.ConfigFile("launcher.ini");
             _iniValues["lobby"] = lobby;
-            _iniValues["code"] = code != "" ? code : IniValue(launcherIni, "opensmash", "code") ?? "";
+            _iniValues["code"] = code != "" || lobby == "host" ? code : IniValue(launcherIni, "opensmash", "code") ?? "";
             string savedServer = IniValue(launcherIni, "opensmash", "server") ?? "";
             if (SettingDefaults.MeansPublicLobby(savedServer)) savedServer = "";   // (issue #389: an old public lobby, not "your own server")
             _iniValues["server"] = server != "" ? server : savedServer;
@@ -325,6 +333,10 @@ void InitializeSettings() {
             // below as the official lobby)
             OpenSmash.Core.OnlineSettings.Normalize(_iniValues);
             if (unset) _changedSettings.Add("lobby");
+            // (hosting is the Host / Join button's: listed only while the game's menu has it set)
+            var lobbyRow = _settings.First(s => s.Key == "lobby");
+            lobbyRow.Values = LobbyValues(_iniValues["lobby"] == "host");
+            lobbyRow.Labels = LobbyLabels(_iniValues["lobby"] == "host");
             var gpu = _settings.First(s => s.Key == "gpu");
             if (!gpu.Values.Contains(_iniValues["gpu"]))
             {
@@ -381,7 +393,7 @@ void InitializeSettings() {
             if (serverChanged)
             {
                 // (a code or a server reset by the lobby choice is reset in the remembered copy too: none comes back stale)
-                if (code != "" || !string.IsNullOrEmpty(IniValue(launcherIni, "opensmash", "code"))) SetIni(launcherIni, "opensmash", "code", code);
+                if (lobby != "host" && (code != "" || !string.IsNullOrEmpty(IniValue(launcherIni, "opensmash", "code")))) SetIni(launcherIni, "opensmash", "code", code);
                 if (host != "" || !string.IsNullOrEmpty(IniValue(launcherIni, "opensmash", "server"))) SetIni(launcherIni, "opensmash", "server", host);
             }
         }

@@ -1025,6 +1025,23 @@
     "SSBU Arena runs on Windows only.": "SSBU Arena 仅支持 Windows。",
     "SSBU ARENA SITE": "SSBU ARENA 网站",
     "Loading...": "加载中...",
-    "Not available now.": "暂不可用。"
+    "Not available now.": "暂不可用。",
+    "PLAY VANILLA": "原版开始",
+    "PLAY MODDED": "模组开始",
+    "COMPETITIVE": "竞技",
+    "HOST / JOIN": "创建 / 加入",
+    "FRIENDS": "好友",
+    "The game as it is: your mods stay off.": "原版游戏：模组保持关闭。",
+    "The game with your enabled mods.": "启用已开启的模组进行游戏。",
+    "Ranked 1v1 has just started. Players show here after their placement games.": "排位 1v1 刚刚开始。完成定级赛后玩家会显示在这里。",
+    "The top ranked players, with their tiers and ratings.": "顶尖排位玩家及其段位与评分。",
+    "THE LEADERBOARD": "排行榜",
+    "LEADERBOARD": "排行榜",
+    "Fixed rules, no items, no mods. Both players need it.": "固定规则，无道具，无模组。双方玩家都需要。",
+    "Ranked and tournament play. Opens SSBU Arena.": "排位与比赛玩法。打开 SSBU Arena。",
+    "Ranked and tournament play. Opens its download page.": "排位与比赛玩法。打开其下载页面。",
+    "Ranked and tournament play. Not available on this system yet.": "排位与比赛玩法。此系统暂不支持。",
+    "A private room by code, without mods.": "凭房间码的私人房间，不含模组。",
+    "← →  SELECT     ENTER  CONFIRM     ESC  BACK": "← →  选择     ENTER  确认     ESC  返回"
   }
 }

@@ -143,3 +143,5 @@ int gpu_timestamps_on(void);
 void gpu_frame_time_push(double work_ms, long long submit_qpc, long long end_qpc);
 double gpu_frame_ms_last(void);                    /* the last frame timed, ms; -1 before any */
 int gpu_frame_ms_stats(double *p50, double *p95);  /* the last 120 frames timed: their count, p50 and p95 in ms */
+/* text onto the clipboard, as the game window's: 1 done (Windows only; gpu_display.c) */
+int display_clipboard_copy(const char *text);

@@ -310,7 +310,7 @@ namespace OpenSmash.Launcher
             }
             catch (IOException) { }
             string host = server.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-            if (host != "" && !new[] { "off", "lan" }.Contains(host.ToLowerInvariant()) && !OpenSmash.Core.OfficialLobby.Means(host, repo))
+            if (host != "" && !new[] { "off", "lan", "host" }.Contains(host.ToLowerInvariant()) && !OpenSmash.Core.OnlineSettings.IsRoomCode(host) && !OpenSmash.Core.OfficialLobby.Means(host, repo))
             {
                 if (!host.Contains(':')) host += ":39420";
                 if (!list.Contains(host, StringComparer.OrdinalIgnoreCase)) list.Add(host);

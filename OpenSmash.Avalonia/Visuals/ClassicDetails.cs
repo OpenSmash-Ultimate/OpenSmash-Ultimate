@@ -53,7 +53,7 @@ public sealed partial class ClassicSurface
     }
     void PaintDetails(Graphics g,int W,int H)
     {
-        if(_view=="settings")PaintSettings(g,W,H);else if(_view=="competitive")PaintCompetitive(g,W,H);else if(_view=="rooms")PaintRooms(g,W,H);else if(_view=="setup_modding")PaintSetupModding(g,W,H);else if(_view=="mods_browser")PaintMarketplace(g,W,H);else PaintMods(g,W,H);
+        if(_view=="play")PaintPlayPage(g,W,H);else if(_view=="settings")PaintSettings(g,W,H);else if(_view=="competitive")PaintCompetitive(g,W,H);else if(_view=="rooms")PaintRooms(g,W,H);else if(_view=="setup_modding")PaintSetupModding(g,W,H);else if(_view=="mods_browser")PaintMarketplace(g,W,H);else PaintMods(g,W,H);
     }
     GraphicsState PushReveal(Graphics g,int i,bool repeat=true)=>PushFade(g,ArtworkTheme.Ease(Clamp01(((float)(Now-_viewAt)-.2f-(repeat?i%6:i)*.07f)/.9f)),40*_s);
     void FitSettingEdit(Rectangle rect)
@@ -74,8 +74,9 @@ public sealed partial class ClassicSurface
         CommitEdit();if(!_settingsLoaded)LoadSettings();
         string lobby=GetSetting("lobby"),code=GetSetting("code").Replace(" ",""),host=GetSetting("server").Trim();
         string missing=OpenSmash.Core.OnlineSettings.Missing(lobby,code,host);   // (OpenSmash.Core.OnlineSettings: a code, a host:port)
+        if(PrivatePlay!=null)missing=null;   // (Host / Join plays without the saved lobby)
         if(missing=="code"){Alert("TYPE A LOBBY CODE","Type a lobby code: a word your friends type too.");return false;}
-        if(missing=="server"){Alert("CHECK YOUR SERVER","Your own server is host:port, for example 192.168.1.20:39420.");return false;}
+        if(missing=="server"){Alert("CHECK YOUR SERVER","Type your friend's room code, or a server as host:port.");return false;}
         try{WriteSettingsFiles();return true;}catch(Exception error){Alert("COULD NOT SAVE",error.Message);return false;}
     }
     public void ChangeSetting(string key,string value)
@@ -94,7 +95,11 @@ public sealed partial class ClassicSurface
         if(key=="lobby")
         {
             // (OpenSmash.Core.OnlineSettings: what the new choice does not use is reset, and written with it)
-            _changedSettings.UnionWith(OpenSmash.Core.OnlineSettings.Choose(_iniValues,value));
+            string before=_iniValues.GetValueOrDefault("lobby",OpenSmash.Core.OnlineSettings.Official);
+            _changedSettings.UnionWith(OpenSmash.Core.OnlineSettings.Choose(_iniValues,value,before));
+            // (hosting keeps launcher.ini's remembered code: back to the private lobby with it)
+            if(before=="host"&&value=="private"&&_iniValues.GetValueOrDefault("code","")=="")
+            {_iniValues["code"]=IniValue(Project.ConfigFile("launcher.ini"),"opensmash","code")??"";_changedSettings.Add("code");}
             if(_editingKey is "code" or "server"&&!OpenSmash.Core.OnlineSettings.Shown(_editingKey,value)){_editingKey=null;_settingEdit.IsVisible=false;}
             try { WriteSettingsFiles(); }catch(Exception error){Alert("COULD NOT SAVE",error.Message);}
             InvalidateVisual();return;

@@ -748,6 +748,9 @@ static class Program
             Check(v["code"] == "" && v["server"] == "", "online: back to the official lobby, the code reset");
             OnlineSettings.Choose(v, "offline");
             Check(v["direct"] == "off", "online: offline leaves direct connections as they were");
+            v["code"] = "friends";
+            OnlineSettings.Choose(v, "host", "private");
+            Check(v["code"] == "", "online: hosting does not take the private code as its room name");
             Check(OnlineSettings.Shown("region", "auto") && OnlineSettings.Shown("region", "private") && !OnlineSettings.Shown("region", "auto", true) && !OnlineSettings.Shown("region", "custom")
                   && !OnlineSettings.Shown("code", "auto") && OnlineSettings.Shown("code", "private") && !OnlineSettings.Shown("direct", "auto") && !OnlineSettings.Shown("direct", "private")
                   && OnlineSettings.Shown("direct", "lan") && OnlineSettings.Shown("server", "custom") && !OnlineSettings.Shown("name", "offline"), "online: the rows each choice shows");
@@ -1042,6 +1045,10 @@ static class Program
         // (OPENSMASH_BUILD_STOPS_SHADERS) the launcher's game build stops its own Prepare Shaders first
         Check(Updater.BuildStopsShaders("") && Updater.BuildStopsShaders("1"), "build stops shaders: on by default");
         Check(!Updater.BuildStopsShaders("0") && !Updater.BuildStopsShaders(" 0 "), "build stops shaders: 0 = not, as before");
+
+        // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
+        Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
+        Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;

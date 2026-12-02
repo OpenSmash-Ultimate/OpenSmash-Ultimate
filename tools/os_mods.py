@@ -8,6 +8,7 @@
     os_mods.py install <gamebanana id> [file id]
     os_mods.py apply
     os_mods.py vanilla
+    os_mods.py competitive             without mods but the six competitive stages (a competitive start)
     os_mods.py fetch [--again]
     os_mods.py refresh                 a replaced plugin.nro: rebuild its DLL, leave the game
     os_mods.py build
@@ -48,7 +49,7 @@ def mods_running(tree):
     """How many mods the game runs: dump/skyline/mods.txt's (the last apply's) lines."""
     try:
         with open(os.path.join(tree.root, "dump", "skyline", "mods.txt"), encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip())
+            return sum(1 for line in f if line.strip() and not line.startswith("."))   # (mods/.competitive is no mod of theirs)
     except OSError:
         return 0
 
@@ -341,6 +342,9 @@ def main(argv):
             return result(True)
         if cmd == "vanilla":
             mods.play_vanilla(tree, log)
+            return result(True)
+        if cmd == "competitive":
+            mods.play_competitive(tree, log)
             return result(True)
         if cmd == "install":
             if len(argv) < 3:

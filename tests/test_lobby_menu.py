@@ -885,7 +885,8 @@ class Region(MenuTest):
         self.assertIn('Server region', e.labels())
         self.assertNotIn('Epic', ' '.join(e.labels()))
         e.go_to('Play online in')
-        e.key('LEFT')   # (the first choice: around to the last, This network)
+        e.key('LEFT')   # (the first choice: around to the last, Host a room; then This network)
+        e.key('LEFT')
         self.assertEqual((e.row('Play online in')['value'], e.file('online_server.txt')), ('this network (LAN)', 'lan'))
 
     def test_auto_then_each_region(self):

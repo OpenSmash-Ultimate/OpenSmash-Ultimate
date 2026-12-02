@@ -12,13 +12,10 @@ using OpenSmash.Core;
 
 namespace OpenSmash.Launcher
 {
-    // The COMPETITIVE page (top menu, between MODS and SETTINGS): SSBU Arena's ranked 1v1, the competitive ladder of the
-    // same account (OpenSmash itself has mastery points, no ranking). Its top 10 from the accounts service's public
-    // ranked_board (OpenSmash.Core.RankedBoard; All / EU / NA East / SA), each row with the player's fighters (Max_Hamm's stock
-    // icons as ssbuarena.com serves them: OpenSmash.Core.Fighters), name#tag, tier (its colour) and rating; the main
-    // button starts SSBU Arena when it is installed (its launcher writes %LOCALAPPDATA%\SSBU Arena\install_path.txt:
-    // OpenSmash.Core.ArenaEdition), else opens its download page; "Full leaderboard" opens ssbuarena.com's. An empty board
-    // or no answer is said quietly; the page asks again every minute while it is shown.
+    // The LEADERBOARD page (top menu, between MODS and SETTINGS): the ranked board of the current source (OpenSmash.Core.Leaderboard:
+    // today SSBU Arena's accounts service, the same account as OpenSmash). Its top 10, each row with the player's fighters (Max_Hamm's
+    // stock icons: OpenSmash.Core.Fighters), name#tag, tier (its colour) and rating, a region filter, and a link to the source's full
+    // board. An empty board or no answer is said quietly; the page asks again every minute while it is shown. See docs/LEADERBOARD.md.
     // Also here: the fighter icons the home's top mastery and the account card draw.
     public partial class LauncherForm
     {
@@ -39,15 +36,15 @@ namespace OpenSmash.Launcher
             try
             {
                 int region = _rankedRegion;
-                _arenaExe = await Task.Run(() => ArenaEdition.Find());
-                var rows = await RankedBoard.TopAsync(_account, RankedBoard.Regions[region], 10);
+                var rows = await Leaderboard.Current.TopAsync(_account, Leaderboard.Current.Regions[region], 10);
                 if (region != _rankedRegion) return;   // (another region was picked meanwhile: its own answer follows)
                 _rankedFailed = rows == null;
                 if (rows != null) _rankedRows = rows;
                 _rankedAsked = true;
                 _rankedAt = DateTime.UtcNow;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { _rankedFailed = true; _rankedAsked = true; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
+                                      or System.Net.Http.HttpRequestException or TaskCanceledException) { _rankedFailed = true; _rankedAsked = true; }
             finally { Interlocked.Exchange(ref _rankedBusy, 0); }
             if (_view == "competitive") Invalidate();
         }
@@ -56,14 +53,11 @@ namespace OpenSmash.Launcher
         {
             switch (id)
             {
-                case "comp:arena":
-                    Updater.Log(_repo, ArenaEdition.Open(url => OpenUrl(url)));
-                    return true;
                 case "comp:full":
-                    OpenUrl(RankedBoard.LeaderboardPage);
+                    if (Leaderboard.Current.FullPage is { } page) OpenUrl(page);
                     return true;
             }
-            if (id.StartsWith("comp:region:") && int.TryParse(id.Substring(12), out int r) && r >= 0 && r < RankedBoard.Regions.Length)
+            if (id.StartsWith("comp:region:") && int.TryParse(id.Substring(12), out int r) && r >= 0 && r < Leaderboard.Current.Regions.Length)
             {
                 if (r != _rankedRegion) { _rankedRegion = r; _rankedRows = null; _rankedAsked = false; _ = RankedRefresh(force: true); }
                 Invalidate();
@@ -126,9 +120,9 @@ namespace OpenSmash.Launcher
         void PaintCompetitive(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
-            PaintSectionHead(g, "03 / COMPETITIVE", "COMPETITIVE");
+            PaintSectionHead(g, "03 / LEADERBOARD", "LEADERBOARD");
 
-            // the SSBU Arena card: what it is, the main button and the full leaderboard
+            // the source card: what the board is and the link to its full page
             float cy = ContentTop * s, ch = 108 * s, cut = 22 * s, pad = 24 * s;
             {
                 var st = PushReveal(g, 0);
@@ -139,18 +133,18 @@ namespace OpenSmash.Launcher
                 }
                 using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + cw - cut, cy, x + cw, cy + cut);
                 float bw = 236 * s, bx = x + cw - pad - bw - 18 * s;
-                Badge(g, "SSBU ARENA  ·  RANKED 1V1", x + pad, cy + 20 * s, Theme.Accent, Color.White);
-                string title = "THE COMPETITIVE LADDER";
+                Badge(g, Leaderboard.Current.Badge, x + pad, cy + 20 * s, Theme.Accent, Color.White);
+                string title = "THE LEADERBOARD";
                 float titlePx = 30 * s, maxTitleW = bx - x - pad - 24 * s;
                 while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
                 Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, cy + 52 * s, 26 * s, 0.3f * s);
-                Theme.DrawText(g, "Tournament rules, one rating per account, tiers from Bronze to Grandmaster. Same account as OpenSmash.",
+                Theme.DrawText(g, "The top ranked players, with their tiers and ratings.",
                     FB(14 * s), A(Theme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
-                string label = _arenaExe != null ? "PLAY SSBU ARENA" : "GET SSBU ARENA";
-                Theme.ButtonAnimated(g, label, bx, cy + 16 * s, bw, 38 * s, s, primary: true, Hov("comp:arena", _hover == "comp:arena"), true, 13 * s, _alpha, press: Press("comp:arena"));
-                AddHit("comp:arena", bx, cy + 16 * s, bw, 38 * s);
-                Theme.ButtonAnimated(g, "FULL LEADERBOARD  →", bx, cy + 60 * s, bw, 32 * s, s, primary: false, Hov("comp:full", _hover == "comp:full"), true, 12 * s, _alpha, press: Press("comp:full"));
-                AddHit("comp:full", bx, cy + 60 * s, bw, 32 * s);
+                if (Leaderboard.Current.FullPage != null)
+                {
+                    Theme.ButtonAnimated(g, "FULL LEADERBOARD  →", bx, cy + 38 * s, bw, 32 * s, s, primary: false, Hov("comp:full", _hover == "comp:full"), true, 12 * s, _alpha, press: Press("comp:full"));
+                    AddHit("comp:full", bx, cy + 38 * s, bw, 32 * s);
+                }
                 PopFade(g, st);
             }
 
@@ -162,13 +156,13 @@ namespace OpenSmash.Launcher
                 var st = PushReveal(g, 1);
                 var hf = FM(11 * s);
                 float sp = 11 * s * 0.16f;
-                string region = RankedBoard.RegionLabels[_rankedRegion];
+                string region = Leaderboard.Current.RegionLabels[_rankedRegion];
                 Theme.Label(g, _rankedRegion == 0 ? "TOP 10  ·  RANKED" : "TOP 10  ·  RANKED  ·  " + region, FM(12 * s, true), A(Theme.Dim), x, top - 52 * s, 20 * s, 12 * s * 0.14f);
                 // (All / EU / NA East / SA: the board's region filter)
                 float rx = x + cw;
-                for (int i = RankedBoard.Regions.Length - 1; i >= 0; i--)
+                for (int i = Leaderboard.Current.Regions.Length - 1; i >= 0; i--)
                 {
-                    string id = "comp:region:" + i.ToString(CultureInfo.InvariantCulture), text = RankedBoard.RegionLabels[i];
+                    string id = "comp:region:" + i.ToString(CultureInfo.InvariantCulture), text = Leaderboard.Current.RegionLabels[i];
                     var f = FM(11 * s, true);
                     float w = Theme.TextWidth(g, text, f, sp) + 26 * s, h = 26 * s;
                     rx -= w;
@@ -215,7 +209,7 @@ namespace OpenSmash.Launcher
                     using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawPath(pen, path);
                     g.Restore(ps);
                     Theme.Label(g, _rankedFailed ? "The ranked board could not be read. It is asked again in a few minutes."
-                                                 : "Ranked 1v1 has just started. Players show here after their placement games in SSBU Arena.",
+                                                 : "Ranked 1v1 has just started. Players show here after their placement games.",
                         FB(15 * s), A(Theme.Muted), x, top + 30 * s + b.Height + 14 * s, 22 * s);
                 }
                 PopFade(g, st);

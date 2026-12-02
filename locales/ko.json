@@ -234,6 +234,24 @@
     "SSBU Arena runs on Windows only.": "SSBU Arena는 Windows 전용입니다.",
     "SSBU ARENA SITE": "SSBU ARENA 사이트",
     "Loading...": "불러오는 중...",
-    "Not available now.": "지금은 사용할 수 없습니다."
+    "Not available now.": "지금은 사용할 수 없습니다.",
+    "PLAY VANILLA": "바닐라 플레이",
+    "PLAY MODDED": "모드 플레이",
+    "COMPETITIVE": "경쟁",
+    "HOST / JOIN": "호스트 / 참가",
+    "VANILLA": "바닐라",
+    "FRIENDS": "친구",
+    "The game as it is: your mods stay off.": "게임 그대로. 모드는 꺼집니다.",
+    "The game with your enabled mods.": "켜 둔 모드를 적용해 실행합니다.",
+    "Ranked 1v1 has just started. Players show here after their placement games.": "랭크 1v1이 막 시작되었습니다. 배치 경기 후 여기에 표시됩니다.",
+    "The top ranked players, with their tiers and ratings.": "상위 랭크 플레이어와 티어, 레이팅.",
+    "THE LEADERBOARD": "순위표",
+    "LEADERBOARD": "순위표",
+    "Fixed rules, no items, no mods. Both players need it.": "고정 규칙, 아이템 없음, 모드 없음. 두 플레이어 모두 필요합니다.",
+    "Ranked and tournament play. Opens SSBU Arena.": "랭크 및 대회 플레이. SSBU Arena를 엽니다.",
+    "Ranked and tournament play. Opens its download page.": "랭크 및 대회 플레이. 다운로드 페이지를 엽니다.",
+    "Ranked and tournament play. Not available on this system yet.": "랭크 및 대회 플레이. 이 시스템에서는 아직 사용할 수 없습니다.",
+    "A private room by code, without mods.": "코드로 들어가는 비공개 방 (모드 없음).",
+    "← →  SELECT     ENTER  CONFIRM     ESC  BACK": "← →  선택     ENTER  확인     ESC  뒤로"
   }
 }
