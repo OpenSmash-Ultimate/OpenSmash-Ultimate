@@ -13,9 +13,9 @@ data source and no page code.
 | Member | Meaning |
 |---|---|
 | `Badge` | small text above the page title |
-| `Regions` / `RegionLabels` | filter buttons; `null` = every region; the first is the default. One entry hides nothing; the filter row still draws |
+| `Regions` / `RegionLabels` | filter buttons; both arrays must have the same length, the source is set once at start; `null` = every region; the first is the default. One entry hides nothing; the filter row still draws |
 | `FullPage` | web page opened by FULL LEADERBOARD; `null` hides the button |
-| `TopAsync(account, region, limit)` | rows, best first. `null` = no answer (page says "NOT AVAILABLE NOW", asks again); empty list = empty board |
+| `TopAsync(account, region, limit)` | should not throw (return `null` on failure). rows, best first. `null` = no answer (page says "NOT AVAILABLE NOW", asks again); empty list = empty board |
 
 ## The row: `OpenSmash.Core.RankedRow`
 

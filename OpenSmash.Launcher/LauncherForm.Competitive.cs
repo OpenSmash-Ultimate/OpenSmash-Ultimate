@@ -43,7 +43,8 @@ namespace OpenSmash.Launcher
                 _rankedAsked = true;
                 _rankedAt = DateTime.UtcNow;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { _rankedFailed = true; _rankedAsked = true; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
+                                      or System.Net.Http.HttpRequestException or TaskCanceledException) { _rankedFailed = true; _rankedAsked = true; }
             finally { Interlocked.Exchange(ref _rankedBusy, 0); }
             if (_view == "competitive") Invalidate();
         }

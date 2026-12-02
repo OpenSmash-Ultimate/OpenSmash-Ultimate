@@ -40,12 +40,10 @@ namespace OpenSmash.Launcher
         bool _lobbyPageUp, _shownHooked;
         // the leaderboard rows' Discord profile pictures by URL: null while asked or when it could not be had (initials)
         readonly Dictionary<string, Image?> _boardAvatars = new();
-        // (mastery) the home's "SSBU Arena · Competitive" card in place of the GSP leaderboard: Arena's launcher when it is
-        // installed (OpenSmash.Core.ArenaEdition, looked for at each refresh), and the official lobbies' top mastery
+        // (mastery) the home's "SSBU Arena · Competitive" card in place of the GSP leaderboard: the official lobbies' top mastery
         // (/mastery.json, summed over the regions; null with _topMasteryAsked: no lobby has it yet)
         List<OpenSmash.Core.MasteryRow>? _topMastery;
         bool _topMasteryAsked;
-        string? _arenaExe;
 
         void CommunityInit()
         {
