@@ -90,6 +90,8 @@ namespace OpenSmash.Launcher
         readonly Dictionary<string, float> _hov = new();         // hit id -> hover progress 0..1
         readonly HashSet<string> _hovOn = new();                 // hit ids hovered or selected this frame
         float _mx, _my, _tx, _ty;
+        bool _dragPending;                                       // an empty-space press waiting for movement to start the window drag
+        Point _dragFrom;
         List<EmulatorInfo> _emus = new();
 
         double Now => _clock.Elapsed.TotalSeconds;
@@ -121,6 +123,18 @@ namespace OpenSmash.Launcher
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (_dragPending)
+            {
+                var d = SystemInformation.DragSize;
+                if ((e.Button & MouseButtons.Left) == 0) _dragPending = false;
+                else if (Math.Abs(e.X - _dragFrom.X) >= d.Width / 2 || Math.Abs(e.Y - _dragFrom.Y) >= d.Height / 2)
+                {
+                    _dragPending = false;
+                    ReleaseCapture();
+                    SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+                    return;
+                }
+            }
             if (ClientSize.Width > 0 && ClientSize.Height > 0)
             {
                 _mx = (e.X / (float)ClientSize.Width - 0.5f) * 2;

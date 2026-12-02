@@ -2413,9 +2413,10 @@ namespace OpenSmash.Launcher
                 }
                 else
                 {
-                    // Drag window
-                    ReleaseCapture();
-                    SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+                    // Drag window: started by the first real movement (see OnMouseMove). Starting it here enters the system's
+                    // move loop at once, which holds the animation timer (the background stops) until the mouse moves.
+                    _dragFrom = e.Location;
+                    _dragPending = true;
                 }
             }
             else if (e.Button == MouseButtons.Right && _view == "settings")
@@ -2432,6 +2433,7 @@ namespace OpenSmash.Launcher
 
         void OnMouseUp(object sender, MouseEventArgs e)
         {
+            _dragPending = false;
             if (e.Button == MouseButtons.Left && Tag is string id && HitAt(e.X, e.Y) == id)
             {
                 _lastClickX = e.X;
