@@ -1,6 +1,6 @@
-/* Competitive rules (SSBU_COMPETITIVE=1): every match plays SSBU Arena 0.2.78's official ranked rule (competitive_rule.h:
+/* Competitive rules (SSBU_COMPETITIVE=1): every online match plays SSBU Arena 0.2.78's official ranked rule (competitive_rule.h:
  * 1 on 1 stock, 3 stocks, 7:00, launch rate 1.0x, no items, no Final Smash meter, no hazards, no stage morph, no pause),
- * whatever ruleset the player picked or the room host sent. Ported from SSBU Arena's competitive.c and ranked_rule.c; the
+ * whatever ruleset the player picked or the room host sent; offline matches keep the player's own rule (comp_online). Ported from SSBU Arena's competitive.c and ranked_rule.c; the
  * rule copies and the match block were checked on 13.0.5 (docs/research/m98-4-ranked-rule-hash.md in the notes repo, and
  * the "[competitive] the game's rule" line below, which decodes the player's own rule as the game loads it).
  *
@@ -14,7 +14,7 @@
  *
  * Where: the player record builder runs once per player as a match is set up, before the battle takes its copy of the rule,
  * and the graphics frame end runs once a frame (also on a rollback's re-run frames, in the same order on both peers, so the
- * rule stays identical); both write the image. No thread, no polling. The rule editor still shows and saves the player's
+ * rule stays identical); both write the image, in a networked match only. No thread, no polling. The rule editor still shows and saves the player's
  * choices: it works on its own buffer, and the save's rule sets are never written here.
  * Both players of a rollback match must run it (the rules must match): the rollback hello carries the profile hash
  * (hle_rb_net.c rbn_comp_hash, which covers the values enforced and the integrity below: the build, no mods or plugins,
@@ -71,6 +71,27 @@ static int played_pending;               /* a match was set up: its rule is hash
 static volatile LONG played_have, played_hash;
 static int set_ups;
 
+/* Online matches only (the owner, 02/12): rollback's 1 on 1, the game's Online mode, a relay's or a Local Wireless room's
+ * match. Offline ones (local Smash, Squad Strike, Tourney, training, 8 players) play the player's own rule, untouched.
+ * Decided once per set-up, at player 1's record, by net_match_on() (hle_rb_core.c: the same "a networked match is set up
+ * or under way" the picture shape and the match watch use). Rollback's own record hook runs first (order 150: it arms
+ * net mode and agrees an Online match for this set-up), and the battle takes its copy of the rule only after the records,
+ * so the rule is the competitive one before anything reads it. Both games of a networked match see one (both are set up
+ * as one), so both decide alike; an offline match has no peer to differ from.
+ * The player's own blocks are kept at the first online set-up and put back once the networked match is over (no fight,
+ * and net_match_on() off: the results passed, the players gone) or when an offline match is set up, so the menus and
+ * offline matches show and play the player's rule. Put back outside the fight only: a peer's copies then differ, but no
+ * rollback runs any more. */
+int net_match_on(void);   /* (hle_rb_core.c) */
+static int comp_online;                  /* the match set up last is a networked one: the competitive rule is kept */
+static u8 own_rule[3][CR_LEN];           /* the player's own blocks, from before the first write */
+static void comp_own_back(const char *why) {
+    for (int i = 0; i < 3; i++) { u64 b = copy_block(i); if (b) memcpy(P(u8, b), own_rule[i], CR_LEN); }
+    comp_online = 0;
+    char t[240]; cr_describe(own_rule[1], t, sizeof t);
+    fprintf(stderr, "[competitive] %s: the player's own rule back on the three copies (copy 1: %s)\n", why, t);
+}
+
 /* the record builder (args: x0 the panel state, x1 the player): before it, the copies, the header and this player's panel;
  * after it, the copies and the header again (the builder is the game's: nothing it does is left to stand) */
 static void comp_record_before(Cpu *c, const u64 args[8], void *ctx) {
@@ -79,17 +100,31 @@ static void comp_record_before(Cpu *c, const u64 args[8], void *ctx) {
     int idx = (int)args[1];
     if (idx == 0) {
         u64 mb = GAME_ADDR(MATCH_BLOCK);
+        if (!net_match_on()) {
+            if (comp_online) comp_own_back("an offline match is set up");
+            played_pending = 0;
+            if (set_ups++ < 20)
+                fprintf(stderr, "[competitive] match set-up: offline (not a networked match): the player's own rule (rule kind %u, time %u frames, %u stocks, items %u), nothing written\n",
+                        ld8(mb + 5), ld32(mb + 0x48), ld32(mb + 0x4c), ld32(mb + 0x54));
+            return;
+        }
+        if (!comp_online) {
+            for (int i = 0; i < 3; i++) { u64 b = copy_block(i); if (b) memcpy(own_rule[i], P(u8, b), CR_LEN); }
+            comp_online = 1;
+        }
         if (set_ups++ < 20)
-            fprintf(stderr, "[competitive] match set-up: the header had rule kind %u, time %u frames, %u stocks, items %u: the competitive rule's written\n",
+            fprintf(stderr, "[competitive] match set-up: a networked match: the header had rule kind %u, time %u frames, %u stocks, items %u: the competitive rule's written\n",
                     ld8(mb + 5), ld32(mb + 0x48), ld32(mb + 0x4c), ld32(mb + 0x54));
         played_pending = 1; InterlockedExchange(&played_have, 0);
     }
+    if (!comp_online) return;
     comp_keep();
     comp_header();
     if (st) { st8(st + 5, (u8)CR_PANEL_KIND); st16(st + 8, (u16)CR_PANEL_TIME); st8(st + 0xa, (u8)CR_PANEL_STOCK); }
 }
 static void comp_record_after(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
+    if (!comp_online) return;
     comp_keep();
     comp_header();
 }
@@ -110,8 +145,11 @@ static void comp_played(void) {
             h, CR_OFFICIAL_HASH, h == CR_OFFICIAL_HASH ? "the official rule" : "NOT the official rule", t, same ? "" : " (the three copies differ)",
             p.mb_kind, p.mb_time, p.mb_stock, p.mb_items, p.hazards);
 }
+/* the frame end: the rule kept while a networked match is on (its re-run frames too), nothing outside one */
 static void comp_frame_end(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
+    if (!comp_online) return;
+    if (!game_fight_on() && !net_match_on()) { played_pending = 0; comp_own_back("the networked match is over"); return; }
     comp_keep();
     u64 items = GAME_ADDR(MATCH_BLOCK) + 0x54;   /* (the item frequency, every frame as profile 1 did: items came out without it) */
     if (ld32(items) != CR_MB_ITEMS) st32(items, CR_MB_ITEMS);
@@ -195,7 +233,7 @@ void competitive_start(void) {
     rbn_comp_profile = 2;   /* (the rollback handshake compares its hash: hle_rb_net.h) */
     rbn_comp_integrity = comp_integrity();
     char t[240]; cr_describe(CR_IMAGE, t, sizeof t);
-    fprintf(stderr, "[competitive] SSBU_COMPETITIVE=1 (profile %d, hash %08x): every match plays the competitive rule: %s\n",
+    fprintf(stderr, "[competitive] SSBU_COMPETITIVE=1 (profile %d, hash %08x): every online match plays the competitive rule (offline ones the player's own): %s\n",
             rbn_comp_profile, rbn_comp_hash(), t);
     frame_hook_add(FRAME_HOOK_RECORD, COMP_ORDER, comp_record_before, comp_record_after, NULL);
     frame_hook_add(FRAME_HOOK_END, COMP_ORDER, comp_frame_end, NULL, NULL);
