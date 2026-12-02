@@ -24,6 +24,8 @@ public static partial class GameLaunch
             Input = input.DangerousGetHandle(), Output = output.SafeFileHandle.DangerousGetHandle(), Error = output.SafeFileHandle.DangerousGetHandle() };
         var info = command.StartInfo();
         foreach (string key in Commands.ClearedGameVariables) info.Environment.Remove(key);
+        // (what this start sets itself comes after the inherited ones are cleared: Host / Join, SSBU_PRIVATE_PLAY)
+        if (command.Environment != null) foreach (var entry in command.Environment) info.Environment[entry.Key] = entry.Value;
         string environment = string.Join('\0', info.Environment.OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase).Select(e => e.Key + "=" + e.Value)) + "\0\0";
         IntPtr block = Marshal.StringToHGlobalUni(environment);
         try

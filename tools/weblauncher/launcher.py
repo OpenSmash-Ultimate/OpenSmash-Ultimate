@@ -212,7 +212,7 @@ CHOICES = {
                      ("2", "2: 3840x2160 (4K)"), ("3", "3: 5760x3240")],
     "overlay": [("1", "Show it in the corner"), ("0", "Hidden")],
     "hide_cursor": [("1", "When it stops moving"), ("0", "Keep it shown")],
-    "lobby": [("public", "Official lobby (relay only, EU / NA East / SA)"), ("private", "Private lobby (a code)"), ("custom", "Your own server"),
+    "lobby": [("public", "Official lobby (relay only, EU / NA East / SA)"), ("private", "Private lobby (a code)"), ("custom", "Join a friend or your own server"), ("host", "Host a room (your PC)"),
               ("lan", "This network (LAN)"), ("offline", "Offline")],
     # (our regions only, as OpenSmash.Core.OnlineSettings: "auto" in the file - the game's default, the closest - is shown as
     # the region it plays on and written only when one is picked)
@@ -244,8 +244,8 @@ def lobby_from_line(line):
     h = host.lower()
     if not h or h == "off":
         return "offline", code, ""
-    if h == "lan":
-        return "lan", code, ""
+    if h in ("lan", "host"):
+        return h, code, ""
     # ("eos": Epic Online Services, gone in 0.5.0 - the official lobby, as the game reads it; #460: read as "your own
     # server", it stopped Play with "Your own server is eos")
     if h in ("auto", "eos", "na", "eu") or means_public_lobby(h):   # (any region's lobby: the region says which; the older ones mean it too)
@@ -274,7 +274,7 @@ def read_settings(root):
     s["lobby"], s["code"], s["server"] = lobby_from_line(first_line(config_file(root, "online_server.txt")) or "auto")
     launcher_ini = config_file(root, "launcher.ini")
     saved = {k: ini_value(launcher_ini, "opensmash", k) for k in ("code", "server")}
-    if not s["code"] and saved["code"]:
+    if not s["code"] and saved["code"] and s["lobby"] != "host":
         s["code"] = saved["code"]
     if not s["server"] and saved["server"] and not means_public_lobby(saved["server"]):   # (issue #389)
         s["server"] = saved["server"]
@@ -361,16 +361,20 @@ def write_settings(root, values):
         s["lobby"], s["server"] = lobby, host
     # (the Online rules: what the choice does not use reset and written; Direct connections back to "on" when leaving the
     # official servers for a server of one's own or the LAN)
+    if lobby == "host" and before != "host" and "code" not in given:   # (another lobby's code is not the room's name)
+        code = given["code"] = ""
+    if before == "host" and lobby == "private" and not code:   # (hosting keeps launcher.ini's remembered code)
+        code = given["code"] = ini_value(config_file(root, "launcher.ini"), "opensmash", "code") or ""
     s["code"], s["server"] = code, host
     for k in normalize_online(s):
         given[k] = s[k]
     code, host = s["code"], s["server"]
-    if "lobby" in given and before in OFFICIAL_SERVERS and lobby in ("custom", "lan") and "direct" not in values:
+    if "lobby" in given and before in OFFICIAL_SERVERS and lobby in ("custom", "lan", "host") and "direct" not in values:
         s["direct"] = given["direct"] = "on"
     if lobby_changed and lobby == "private" and not code:
         raise Error("Type a lobby code: a word your friends type too.")
-    if lobby_changed and lobby == "custom" and not re.fullmatch(r"[^\s:]+:\d{1,5}", host):
-        raise Error("Your own server is host:port, for example 192.168.1.20:39420.")
+    if lobby_changed and lobby == "custom" and not re.fullmatch(r"[^\s:]+:\d{1,5}|[0-7OILoil][0-9A-TV-Za-tv-z]{4}-?[0-9A-TV-Za-tv-z]{5}", host):
+        raise Error("Type your friend's room code, or a server as host:port.")
     if "name" in given and len(s["name"]) > 64:
         raise Error("The name is 64 letters at most.")
     display = config_file(root, "display.ini")
@@ -386,12 +390,13 @@ def write_settings(root, values):
             set_ini(pads, "general", key, s[key])
     if lobby_changed:
         server = {"offline": "off", "lan": "lan", "private": f"{PUBLIC_LOBBY} {code}",
-                  "custom": host + (f" {code}" if code else "")}.get(lobby, "auto")
+                  "custom": host + (f" {code}" if code else ""),
+                  "host": "host" + (f" {code}" if code else "")}.get(lobby, "auto")
         set_first_line(config_file(root, "online_server.txt"), server)
         launcher_ini = config_file(root, "launcher.ini")
         set_ini(launcher_ini, "opensmash", "lobby", lobby)
         # (a code or a server reset by the choice is reset in the remembered copy too: none comes back stale)
-        if code or ini_value(launcher_ini, "opensmash", "code"):
+        if lobby != "host" and (code or ini_value(launcher_ini, "opensmash", "code")):
             set_ini(launcher_ini, "opensmash", "code", code)
         if host or ini_value(launcher_ini, "opensmash", "server"):
             set_ini(launcher_ini, "opensmash", "server", host)

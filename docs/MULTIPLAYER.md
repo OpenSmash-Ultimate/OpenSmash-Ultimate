@@ -207,11 +207,35 @@ Direct connections need a lobby of this version (the public lobby is). With an o
 >
 > To keep your address to yourself, turn **Direct connections** off in the settings (**Online** page), then restart the game. Or create a file named `online_direct.txt` next to `OpenSmash.exe` (on Linux, next to `run.sh`) containing the word `off`. All your traffic then goes through the lobby, which gives your address to nobody.
 
-Private rooms always go through the host.
+Private rooms always go through the host (a [private server](#a-private-server) can connect its players directly).
 
 ## Private room
 
 One player hosts a room on their own PC; the others join it with the host's address. Agree on a room name first, for example `smash`.
+
+### From the launcher or the settings menu
+
+No batch files and no server. The launcher's **Host / Join** button starts the game once without mods; your mods and settings stay as they are.
+
+- **Host:** press **Host / Join**, then **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
+- **Friends:** press **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**. The **Password** box stays empty, unless the host named the room in the settings.
+
+To host or join at every start instead, set **Play online in** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
+
+In the game's settings menu these are **Online → Play online in → host a room (this PC)** and **your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
+
+### A private server
+
+An always-on room for friends: nobody has to keep a game running to host, and every player joins. It is a small separate program, [`tools/private_server.py`](../tools/private_server.py), for any computer with Python 3.8 or newer: a PC, a small board such as a NanoPi, or a rented server. That computer doesn't need the game.
+
+- **Start it:** `python3 private_server.py` (the file alone is enough). The first start asks for a password and for direct connections, saves them in `private_server.ini` beside it, and shows the room code. While it runs, type `code`, `players`, `password`, `direct` or `quit`. On a computer with no screen, or as a service, start it with `--no-menu` once the settings are saved.
+- **For a PC without Python:** `python tools/build_private_server.py` makes a zip with Python packed in (Windows, 64-bit): unpack it and double-click **Start server**.
+- **Friends:** press **Host / Join**, paste the room code, type the password if there is one, then **Join**. In the game, one player goes to **Local Wireless → Create a Room**, the others to **Rooms List**.
+- **Password:** with one set, the server refuses games that don't give it. Without one, anyone with the code can join. The password and the traffic are not encrypted, so don't reuse one that matters.
+- **Room code:** it contains the server's internet address, like giving out a Minecraft server's address. A home internet address can change, and the code with it.
+- **Router:** the server asks the router to open UDP port 39420 (UPnP). If friends can't connect, forward that port to the server's computer, or use a virtual LAN. A rented server needs the port allowed in its firewall.
+- **One room:** up to eight players, all with the same game version and mods as the first one in. Another group needs a second server on another port (`--port`, with its own `--config`).
+- **Direct connections** (off unless you turn them on in the server): the players' games then send to each other directly where their routers allow it, and through the server otherwise. **Those players see each other's internet addresses.** A player with **Online → Direct connections** off in the game is connected to nobody directly.
 
 ### The host
 
@@ -263,9 +287,9 @@ The announcement is a small UDP packet to the multicast group `239.255.13.13` an
 | Different homes, UPnP works | The public address the launcher shows | Nothing more: the launcher opened the port. |
 | Different homes, port forwarded by hand | The host's public address and port | Forward **UDP 39420** on the router to the host PC; allow it in the firewall. |
 | Everyone on one VPN or virtual LAN | The host's VPN address and port | Everyone joins the same virtual network and allows traffic between its members. |
-| A relay on a server | The server's address and port | Everyone, the host included, uses `launchers\Join SSBU Netplay.bat`. |
+| [A private server](#a-private-server) | Its room code | Everyone uses **Host / Join → Join**. |
 
-If your internet provider uses carrier-grade NAT, or your router sits behind another router, forwarding a port at home may not be enough. A virtual LAN, a relay on a server, or the [online lobby](#online-lobby) is usually easier.
+If your internet provider uses carrier-grade NAT, or your router sits behind another router, forwarding a port at home may not be enough. A virtual LAN, a [private server](#a-private-server), or the [online lobby](#online-lobby) is usually easier.
 
 ## If a room doesn't appear
 
@@ -281,7 +305,7 @@ If your internet provider uses carrier-grade NAT, or your router sits behind ano
 | The relay count is right, but no Local Wireless room | The host must create a room in the game: being connected doesn't create one. Wait for the list to refresh. |
 | Two people show up as one player | Their installs share an identity. Close the game on one PC and **rename** its `netplay_id.txt`, so a new one is made. Keep both saves. |
 | *Communication error* after joining | Packet loss, whether the relay can be reached, matching DLC, and whether the host or relay closed or changed networks. |
-| Works at home, not over the internet | The host's firewall, UDP port forwarding, double NAT or carrier-grade NAT. Or use a virtual LAN, a relay on a server, or the online lobby. |
+| Works at home, not over the internet | The host's firewall, UDP port forwarding, double NAT or carrier-grade NAT. Or use a virtual LAN, a private server, or the online lobby. |
 | Online, a player is always `relayed` | Their router or yours doesn't allow direct paths (symmetric NAT, common on mobile networks), a firewall drops the game's packets, or the lobby is older than direct connections. Play still works through the lobby. If Windows Firewall was told to block `ssbu.exe`, allow it in **Windows Security → Firewall & network protection → Allow an app through firewall**. |
 | It works, but feels delayed | Traffic through a relay or the lobby adds both players' pings to it. Pick a host or lobby close to the players, and check the overlay for players who aren't `direct`. |
 
@@ -291,7 +315,7 @@ In a private room, the host has no relay hop to itself; each joining player's tr
 
 The lobby server is not part of this repository. A community that runs a lobby gives its players an address: put it in `online_server.txt` (or the launcher's **Lobby** setting, **Your own server**, as `host:port`) and start the game with `OpenSmash.exe`. A lobby with Online mode needs **TCP as well as UDP** on its port.
 
-To play with a group without any server, use a [private room](#private-room): the host's game is the relay. Players on one network can also pick **This network (LAN)**: the game finds a private room hosted on the network by itself.
+To play with a group without a lobby, use a [private room](#private-room): the host's game is the relay, or run a [private server](#a-private-server). Players on one network can also pick **This network (LAN)**: the game finds a private room hosted on the network by itself.
 
 The lobby checks where messages come from, limits how fast each player can send, and carries each room's traffic only between that room's players. A game accepts direct packets only from addresses the lobby gave it, carrying that pair's secret, and only from players in its own room. Even so, it's a transport for players you trust: lobby codes and room names aren't passwords, and the traffic isn't encrypted or authenticated.
 

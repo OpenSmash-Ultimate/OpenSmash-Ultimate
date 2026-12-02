@@ -73,8 +73,8 @@ static class CommunityChecks
             if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,$"community-{w}.png"));
             // (mastery: the top mastery's full leaderboard link; SSBU Arena has its own COMPETITIVE page)
             var board=hits.FirstOrDefault(x=>x.Id=="community:board");var signin=hits.FirstOrDefault(x=>x.Id=="community:signin");
-            var play=hits.First(x=>x.Id=="menu:3");
-            Check(board.Id!=null&&signin.Id!=null&&board.R.Right<=frame!.PixelSize.Width&&signin.R.Left>play.R.Right,$"home right column fits beside the buttons at {w}x{h}");
+            var play=hits.Where(x=>x.Id.StartsWith("menu:")).MaxBy(x=>x.R.Right);
+            Check(board.Id!=null&&signin.Id!=null&&board.R.Right<=frame!.PixelSize.Width&&(signin.R.Left>play.R.Right||board.R.Bottom<play.R.Top),$"home right column stays clear of the buttons at {w}x{h}");
         }
         // OPENSMASH_MASTERY_UI=0: the GSP leaderboard as before; mastery, the account's total on the card
         string? mastery=Environment.GetEnvironmentVariable("OPENSMASH_MASTERY_UI");

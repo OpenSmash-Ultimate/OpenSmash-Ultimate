@@ -56,17 +56,95 @@ int menu_blocks_input(void) { return open_ || releasing; }
 static SRWLOCK toast_lock = SRWLOCK_INIT;
 static char toast[480];
 static ULONGLONG toast_until; /* 1: not shown yet (its time starts at the first draw) */
+static ULONGLONG toast_ms;
 
-void menu_toast(const char *text)
+static void toast_for(const char *text, unsigned ms)
 {
     AcquireSRWLockExclusive(&toast_lock);
     snprintf(toast, sizeof toast, "%s", text);
     toast_until = 1;
+    toast_ms = ms;
     ReleaseSRWLockExclusive(&toast_lock);
+}
+
+void menu_toast(const char *text) { toast_for(text, 4000); }
+
+static void copy_room_code(void)
+{
+    char code[12];
+    int kind = net_share_code(code);
+    if (!kind)
+        toast_for("No room code yet", 4000);
+    else if (!display_clipboard_copy(code))
+#ifdef _WIN32
+        toast_for("Could not copy the room code: it is in netplay_address.txt", 8000);
+#else
+        toast_for("Your room code is in netplay_address.txt", 8000);   /* (no clipboard here) */
+#endif
+    else if (kind == 2)
+        toast_for("Room code copied. Only people on this network can join.", 10000);
+    else
+        toast_for("Room code copied", 6000);
+}
+
+/* The launcher's Host / Join: its notices, looked for a few times a second (menu_visible, every present). */
+static void private_play_notices(void)
+{
+    static ULONGLONG next, said;
+    static int copied, connected;
+    ULONGLONG now = GetTickCount64();
+    if (now < next)
+        return;
+    next = now + 250;
+    int kind = net_private_play();
+    if (!kind)
+        return;
+    char why[480];
+    int state = net_join_state(why, sizeof why);
+    if (kind == 1)
+    {
+        char code[12];
+        if (!copied && net_share_code(code))
+        {
+            copied = 1;
+            copy_room_code();
+        }
+        else if (state == NET_JOIN_REFUSED && (!said || now - said >= 30000))
+        { /* (the port in use: another game hosts already) */
+            said = now;
+            toast_for(why, 10000);
+        }
+        return;
+    }
+    if (state == NET_JOIN_JOINED)
+    {
+        if (!connected)
+        {
+            connected = 1;
+            if (net_server_direct())   /* (the server's owner turned them on; Direct connections off refuses) */
+                toast_for("Connected. Direct connections: other players can see your internet address.", 10000);
+            else
+                toast_for("Connected to host", 4000);
+        }
+        said = 0;
+    }
+    else if ((state == NET_JOIN_REFUSED || state == NET_JOIN_UNREACHABLE) && (!said || now - said >= 30000))
+    {
+        said = now;
+        if (state == NET_JOIN_UNREACHABLE)
+            toast_for("Can't reach the host, still trying", 6000);
+        else
+        {
+            char t[480];
+            snprintf(t, sizeof t, "%s\n%s", ui_text("The host refused the connection:"), why);
+            toast_for(t, 10000);
+        }
+    }
 }
 
 int menu_visible(void)
 {
+    private_play_notices();
     return open_ || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
@@ -154,7 +232,7 @@ enum {
     R_PAD_LAYOUT, R_PAD_DEADZONE, R_PAD_RUMBLE, R_PAD_TRIGGER, R_PAD_DPAD, R_PAD_STICKTAUNT, R_PAD_REMAP, R_PAD_TEST, R_PAD_RESET,
     R_PAD_STICKS, R_PAD_RECAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
-    R_NET_STATUS, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
+    R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
@@ -250,12 +328,12 @@ static volatile LONG osk_state;
 static char osk_title[160], osk_text[1024];
 static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK's, nobody waits for it) */
 
-static struct { int mode; char custom[128], code[40], name[40]; int direct, protocol, rollback; } net;
-enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_MODE_COUNT };
+static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
+enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
 /* (the first choice is the official lobby: relay only, one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
  * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c) */
 static const char *const NET_MODES[NET_MODE_COUNT] = {"official lobby (relay only, EU / NA East / SA)", "private lobby (a code)", "your own server", "offline",
-                                                      "this network (LAN)"};
+                                                      "this network (LAN)", "host a room (this PC)"};
 
 static void net_load(void)
 {
@@ -268,6 +346,12 @@ static void net_load(void)
         net.mode = NET_OFFLINE;
     else if (!_stricmp(host, "lan"))
         net.mode = NET_LAN; /* (net_relay.c's LAN discovery) */
+    else if (!_stricmp(host, "host"))
+    {
+        net.mode = NET_HOST;
+        snprintf(net.host_room, sizeof net.host_room, "%s", code); /* (a room name written by hand: kept) */
+        net.code[0] = 0;
+    }
     else if (net_means_official_lobby(host)) /* ("auto", the official lobby's name, an older public lobby's, "eos": net_relay.c) */
         net.mode = code[0] ? NET_PRIVATE : NET_PUBLIC; /* (the official lobby; which region's: net_region.c) */
     else
@@ -292,6 +376,8 @@ static void net_save_server(void)
         snprintf(line, sizeof line, "off");
     else if (net.mode == NET_LAN)
         snprintf(line, sizeof line, "lan");
+    else if (net.mode == NET_HOST)
+        snprintf(line, sizeof line, "host%s%s", net.host_room[0] ? " " : "", net.host_room); /* (not the private lobby's code) */
     else if (net.mode == NET_PUBLIC)
         snprintf(line, sizeof line, "auto");
     else if (net.mode == NET_PRIVATE)
@@ -1308,7 +1394,7 @@ static void build(void)
     }
     case P_ONLINE:
     {
-        const char *launcher = getenv("SSBU_NET_RELAY") && *getenv("SSBU_NET_RELAY") ? "SSBU_NET_RELAY set" : getenv("SSBU_NET_HOST") && *getenv("SSBU_NET_HOST") ? "hosting (launcher)"
+        const char *launcher = net_private_play() ? "Host / Join (this start)" : getenv("SSBU_NET_RELAY") && *getenv("SSBU_NET_RELAY") ? "SSBU_NET_RELAY set" : getenv("SSBU_NET_HOST") && *getenv("SSBU_NET_HOST") ? "hosting (launcher)"
                                                                                                                                                                   : NULL;
         r = add(R_NET_STATUS, K_INFO, W_NONE, "Now", "What the game is connected to.");
         char status[512];
@@ -1321,6 +1407,11 @@ static void build(void)
         } /* (a refusal's what-differs, the room's players) */
         snprintf(r->value, sizeof r->value, "%.110s", status[0] ? status : net_configured() ? "connecting..."
                                                                                             : "offline");
+#ifdef _WIN32
+        char share[12];
+        if (net_share_code(share))
+            add(R_NET_COPY_CODE, K_ACTION, W_NONE, "Copy room code", "Copies your room's code again, to give to friends. It contains your internet address: share it only with people you trust.");
+#endif
         if (yuzu_client())
         {
             r = add(R_NET_MODE, K_INFO, W_NONE, "Connection", "Change the room server and nickname in the launcher: Settings > Yuzu room.");
@@ -1336,10 +1427,23 @@ static void build(void)
                 "Private: only players with the same code. Your own server: host:port. "
                 "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
-        if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM)
+        if (net.mode == NET_HOST)
+            r->help = ui_text("Host a room: this PC runs the room while the game is open, and friends can see your IP address. Once the game "
+                              "runs as host, netplay_address.txt says what to give friends. The room code also shows at the top (Now) "
+                              "when an outside address for friends is found.");
+        if (net.mode == NET_PRIVATE || net.mode == NET_CUSTOM || net.mode == NET_HOST)
         {
-            r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
-            snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+            if (net.mode == NET_HOST)
+            {
+                r = add(R_NET_CODE, K_TEXT, W_RESTART, "Room name", "Your room's name (letters and digits, no spaces). Friends who join with the room "
+                        "code must set the same name as their lobby code, unless it is smash.");
+                snprintf(r->value, sizeof r->value, "%s", net.host_room[0] ? net.host_room : "smash");
+            }
+            else
+            {
+                r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
+                snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+            }
         }
         if (net.mode == NET_CUSTOM)
         {
@@ -1386,6 +1490,8 @@ static void build(void)
 #endif
         for (int i = 1; i < nrows; i++)
         {
+            if (rows[i].id == R_NET_COPY_CODE)
+                continue; /* (no setting: nothing overrides it) */
             if (launcher)
                 snprintf(rows[i].note, sizeof rows[i].note, "%s", launcher);
             else if (!settings_online())
@@ -1585,7 +1691,7 @@ static void start_edit(int id)
 {
     editing = id;
     grid_r = grid_c = 0;
-    const char *v = id == R_NET_CODE ? net.code : id == R_NET_SERVER ? net.custom
+    const char *v = id == R_NET_CODE ? (net.mode == NET_HOST ? net.host_room : net.code) : id == R_NET_SERVER ? net.custom
                                                                      : net.name;
     snprintf(edit_buf, sizeof edit_buf, "%s", v);
 }
@@ -1624,7 +1730,9 @@ static void finish_edit(void)
     }
     else if (!strchr(s, ' '))
     {
-        if (editing == R_NET_CODE)
+        if (editing == R_NET_CODE && net.mode == NET_HOST)
+            snprintf(net.host_room, sizeof net.host_room, "%s", s);
+        else if (editing == R_NET_CODE)
             snprintf(net.code, sizeof net.code, "%s", s);
         else if (editing == R_NET_SERVER && *s)
             snprintf(net.custom, sizeof net.custom, "%s", s);
@@ -2110,6 +2218,9 @@ static void action(const Row *row)
         break;
     case R_ROOMS:
         net_rooms_ask();
+        break;
+    case R_NET_COPY_CODE:
+        copy_room_code();
         break;
     case R_ROOMS_PREV:
         room_view = room_view > ROOM_PAGE ? room_view - ROOM_PAGE : 0;
@@ -3163,7 +3274,7 @@ static int toast_now(char *t, size_t size)
     ULONGLONG now = GetTickCount64();
     AcquireSRWLockExclusive(&toast_lock);
     if (toast_until == 1)
-        toast_until = now + 4000;
+        toast_until = now + toast_ms;
     int show = toast_until && now < toast_until;
     snprintf(t, size, "%s", ui_text(toast));
     ReleaseSRWLockExclusive(&toast_lock);
@@ -3184,10 +3295,24 @@ static void draw_toast(float w, float h, float s)
     char t[480];
     if (!toast_now(t, sizeof t))
         return;
-    float size = 28 * s, tw = text_w(t, size) + 48 * s, th = size + 28 * s;
+    float size = 28 * s;
+    char lines[600];
+    wrap(t, (int)((w - 96 * s) / (size / 2)), lines, sizeof lines);
+    float widest = 0;
+    int n = 0;
+    for (const char *at = lines; at; n++)
+    {
+        const char *nl = strchr(at, '\n');
+        char line[600];
+        snprintf(line, sizeof line, "%.*s", nl ? (int)(nl - at) : (int)strlen(at), at);
+        float lw = text_w(line, size);
+        widest = lw > widest ? lw : widest;
+        at = nl ? nl + 1 : NULL;
+    }
+    float tw = widest + 48 * s, th = (float)n * size + 28 * s;
     float x = (w - tw) / 2, y = h - th - 40 * s;
     box(x, y, tw, th, s);
-    ovl_text(x + 24 * s, y + 14 * s, size, OVL_RGBA(240, 240, 240, 255), t);
+    ovl_text(x + 24 * s, y + 14 * s, size, OVL_RGBA(240, 240, 240, 255), lines);
 }
 
 static void mouse_button(float x, float y, float bw, float bh, float size, float s, int kind, unsigned color, const char *text)
@@ -3459,7 +3584,7 @@ void menu_draw(float w, float h)
         float bw = 900 * s, bh = 600 * s, bx = (w - bw) / 2, by = (h - bh) / 2, cs = 56 * s;
         modal_box(w, h, bx, by, bw, bh, s);
         ovl_text(bx + 36 * s, by + 28 * s, 30 * s, GREY, editing == R_OSK ? osk_title : ui_text(editing == R_NET_NAME ? "Your name"
-                                                                                    : editing == R_NET_CODE   ? "Lobby code"
+                                                                                    : editing == R_NET_CODE   ? (net.mode == NET_HOST ? "Room name" : "Lobby code")
                                                                                                               : "Server (host:port)"));
         char t[80];
         snprintf(t, sizeof t, "%s_", edit_buf);

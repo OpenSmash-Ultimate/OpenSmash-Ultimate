@@ -1331,6 +1331,30 @@ void display_wait_popup(const char *note) {
 #endif
 }
 
+int display_clipboard_copy(const char *text) {
+#ifdef _WIN32
+    size_t n = strlen(text) + 1;   /* (ASCII: a room code) */
+    if (!game_window) return 0;    /* (EmptyClipboard with no window leaves no owner to set data) */
+    int open = 0;
+    for (int i = 0; i < 5 && !(open = OpenClipboard(game_window)); i++) Sleep(10);   /* (another program may hold it) */
+    if (!open) return 0;
+    HGLOBAL mem = EmptyClipboard() ? GlobalAlloc(GMEM_MOVEABLE, n) : NULL;
+    void *at = mem ? GlobalLock(mem) : NULL;
+    int done = 0;
+    if (at) {
+        memcpy(at, text, n);
+        GlobalUnlock(mem);
+        done = SetClipboardData(CF_TEXT, mem) != NULL;
+    }
+    if (mem && !done) GlobalFree(mem);
+    CloseClipboard();
+    return done;
+#else
+    (void)text;
+    return 0;
+#endif
+}
+
 /* (both renderers, just before each present: the loading animation stops at the first) */
 void display_before_present(void) {
 #ifdef _WIN32

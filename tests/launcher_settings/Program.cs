@@ -139,6 +139,7 @@ static partial class Tests
             ("eos", "auto", "auto"), ("EOS", "auto", "auto"), ("eos mine", "private", pub + " mine"),   // (Epic Online Services, gone in 0.5.0: the official lobby)
             ("lan", "lan", "lan"), (pub, "auto", "auto"), (pub + " friends", "private", pub + " friends"),
             ("10.0.0.2:39420", "custom", "10.0.0.2:39420"), ("10.0.0.2:39420 abc", "custom", "10.0.0.2:39420 abc"),
+            ("host", "host", "host"), ("host ourroom", "host", "host ourroom"), ("5ZQ9P-RK1Y8", "custom", "5ZQ9P-RK1Y8"),
         };
         foreach (var c in cases)
         {

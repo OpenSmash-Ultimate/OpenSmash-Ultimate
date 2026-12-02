@@ -312,7 +312,7 @@ int settings_line_write(const char *path, const char *line) {
 }
 
 /* ---- starting again --------------------------------------------------------------------- */
-static const char *const NET_VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT"};
+static const char *const NET_VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_PRIVATE_PLAY", "SSBU_PRIVATE_PLAY_PASSWORD"};
 
 #ifdef _WIN32
 void settings_restart(void) {

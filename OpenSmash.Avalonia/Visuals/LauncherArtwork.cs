@@ -51,7 +51,7 @@ public sealed partial class ClassicSurface
             {
                 var st = PushFade(g, Up(t, 1.05f), 24 * s);
                 float bx = left, by = 494 * s, bh = 52 * s, aw = bh, ag = 8 * s;
-                float[] widths = { 220, 150, 184, 128 };
+                float[] widths = { 220, 200, 140, 170, 115 };
                 string playLabel = _launchMode == "vanilla" ? "VANILLA" : "PLAY";
                 bool playEnabled = _built && !Busy;
                 ArtworkTheme.ButtonAnimated(g, "<", bx, by, aw, bh, s, primary: false, Hov("nav:mode-prev", _hover == "nav:mode-prev"), _built, 18 * s, _alpha, press: Press("nav:mode-prev"));
@@ -61,7 +61,7 @@ public sealed partial class ClassicSurface
                 {
                     string id = $"menu:{i}";
                     float bw = widths[i] * s;
-                    bool enabled = i != 0 || playEnabled;
+                    bool enabled = i > 1 || playEnabled;
                     float hv = Hov(id, enabled && (_hover == id || (_keys && _sel == i)));
                     ArtworkTheme.ButtonAnimated(g, i == 0 ? playLabel : _menuItems[i], bx, by, bw, bh, s, primary: i == 0, hv, enabled, 15 * s, _alpha,
                         i == 0 ? DrawArrow : null, press: Press(id));
