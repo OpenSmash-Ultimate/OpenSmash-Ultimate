@@ -22,12 +22,14 @@ public partial class LauncherForm
         string mode = _launchMode;
         _competitivePlay = true;
         _launchMode = "vanilla";   // (not written to launch_mode.txt: Play stays as it was)
+        _startingPlay = true;   // (the Play page stays shut while the start runs, as Host / Join does)
         Invalidate();
         try { await StartPlayCore(); }
         finally
         {
             _launchMode = mode;
             _competitivePlay = false;
+            _startingPlay = false;
             Invalidate();
         }
     }
