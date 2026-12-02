@@ -976,8 +976,8 @@ static void build(void)
                                                                                                                 : "clock");
         note_env(r, "SSBU_PACING");
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
-                "How many frames a second the game draws and reads the controllers: 60, 120 or 240. Its logic stays at 60, so it plays at "
-                "its normal speed (240 keeps Steve's NIL timing as at 60). Online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
+                "How many frames a second the game draws during offline fights: 60, 120 or 240. Its logic stays at 60, so it plays at "
+                "its normal speed (240 keeps Steve's NIL timing as at 60). Menus and online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
         snprintf(r->value, sizeof r->value, "%d", display_frame_rate());
         note_env(r, "SSBU_FRAME_RATE");
         r = add(R_MOTION, K_CHOICE, W_NOW, "Motion between frames",

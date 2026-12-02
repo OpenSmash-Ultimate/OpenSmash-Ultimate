@@ -20,7 +20,7 @@
  * game's frame scheduler for it, as Smash Ultimate's 120/240 FPS exefs mods do on the console). The
  * clock then ticks 120/240 times a second; `display` pacing follows a monitor whose rate is that
  * many refreshes or a multiple of it, else the clock; the renderers never block on the monitor
- * (FIFO / sync interval 1) then. Online matches, SSBU_SPEED and run-ahead stay at 60 (display_refresh_mult).
+ * (FIFO / sync interval 1) then. Menus, online matches, SSBU_SPEED and run-ahead stay at 60 (display_refresh_mult).
  * SSBU_WINDOW, SSBU_WINDOW_SIZE (WxH) and SSBU_PACING override the file (test runs).
  *
  * Linux: the window is SDL's, made and run by linux/window.c with this file's settings
@@ -44,6 +44,7 @@
 
 #include "config_folder.h"
 #include "display.h"
+#include "gpu_menu.h"
 #include "host.h"
 #include "testrun.h"
 #include <wchar.h>
@@ -131,9 +132,9 @@ static const char DEFAULT_INI[] =
     ";   display: as clock (Linux has no wait for the monitor's refresh here).\n"
 #endif
     "pacing = clock\n"
-    "; frame_rate = 60 | 120 | 240: how many frames a second the game draws and reads the controllers.\n"
+    "; frame_rate = 60 | 120 | 240: how many frames a second the game draws during offline fights.\n"
     ";   Its logic stays at 60 frames a second (the game's own frame scheduler, set as Smash Ultimate's\n"
-    ";   120/240 FPS mods set it), so it plays at its normal speed. Online matches always run at 60.\n"
+    ";   120/240 FPS mods set it), so it plays at its normal speed. Menus and online matches run at 60.\n"
     ";   The PC has to keep up: a frame it misses is a slowdown. Smoothest on a 120/240 Hz or VRR monitor.\n"
     "frame_rate = 60\n"
     "; motion = off | interpolate | extrapolate: with frame_rate 120 or 240, the pictures between two logic frames show\n"
@@ -422,7 +423,7 @@ int display_refresh_mult(void) {
     static volatile int net_fight;   /* (a networked match seen: 60 until its fight is over, even if the match flag drops mid-fight) */
     if (net_match_now()) { net_fight = 1; return 1; }
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
-    return m;
+    return game_fight_on() && !menu_is_open() ? m : 1;
 }
 Pacing display_pacing(void) { load(); return cfg.pacing; }
 const char *display_gpu(void) { load(); return cfg.gpu; }
@@ -1141,7 +1142,7 @@ void display_wait_tick(void) {
     long long rate = 60LL * mult;
     if (mult != mult_was) {
         fprintf(stderr, "[display] the game now runs %lld frames a second%s\n", rate,
-                mult > 1 ? " (its logic at 60)" : display_frame_rate() > 60 ? " (frame_rate is for offline play: online, SSBU_SPEED and run-ahead run at 60)" : "");
+                mult > 1 ? " (its logic at 60)" : display_frame_rate() > 60 ? " (menus, online matches, SSBU_SPEED and run-ahead run at 60)" : "");
         mult_was = mult;
         if (freq.QuadPart) { QueryPerformanceCounter(&base); ticks = 0; }
     }
