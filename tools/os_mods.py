@@ -8,6 +8,7 @@
     os_mods.py install <gamebanana id> [file id]
     os_mods.py apply
     os_mods.py vanilla
+    os_mods.py competitive             without mods but the six competitive stages (a competitive start)
     os_mods.py fetch [--again]
     os_mods.py refresh                 a replaced plugin.nro: rebuild its DLL, leave the game
     os_mods.py build
@@ -341,6 +342,9 @@ def main(argv):
             return result(True)
         if cmd == "vanilla":
             mods.play_vanilla(tree, log)
+            return result(True)
+        if cmd == "competitive":
+            mods.play_competitive(tree, log)
             return result(True)
         if cmd == "install":
             if len(argv) < 3:

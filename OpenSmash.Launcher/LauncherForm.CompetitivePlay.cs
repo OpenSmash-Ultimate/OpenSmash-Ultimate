@@ -4,8 +4,8 @@ namespace OpenSmash.Launcher;
 
 public partial class LauncherForm
 {
-    // Competitive (SSBU_COMPETITIVE=1, runtime/hle_competitive.c): this start only, never saved, and without mods (the
-    // handshake hash does not cover mod data). Hidden from players until the competitive stage list is in: the Play page
+    // Competitive (SSBU_COMPETITIVE=1, runtime/hle_competitive.c): this start only, never saved, and without the user's mods, only the six-stage mod (os_mods.py competitive; the
+    // handshake hash does not cover mod data, and the stage list is not part of the rules). Hidden from players until the competitive stage list is in: the Play page
     // shows the card only with OPENSMASH_COMPETITIVE_PREVIEW=1 in the launcher's environment.
     static readonly Dictionary<string, string> CompetitiveEnv = new() { ["SSBU_COMPETITIVE"] = "1" };
     static bool CompetitivePreview => Environment.GetEnvironmentVariable("OPENSMASH_COMPETITIVE_PREVIEW") == "1";

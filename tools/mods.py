@@ -638,6 +638,63 @@ def play_vanilla(tree, log=print):
     log("the game as it is (the mods stay on the list: Apply to game turns them back on)")
 
 
+COMPETITIVE_MOD = ".competitive"   # (mods/.competitive: hidden from the list; only a competitive start turns it on)
+COMPETITIVE_STAGES = ["BattleField", "BattleFieldS", "End", "Poke_Stadium2", "Animal_Village", "Animal_City"]
+COMPETITIVE_RANDOM = ["Random", "RandomNormal", "RandomBattleField", "RandomEnd"]
+COMPETITIVE_STAGE_DB = "ui/param/database/ui_stage_db.prc"
+
+
+def competitive_stage_db(data):
+    """ui_stage_db.prc's bytes with only the six competitive stages selectable (the others get disp_order -1 and
+    can_select false, the game's own way to hide a row; the random entries stay as they are). The edit is the
+    one Arena's make_competitive.py makes; nothing else (items, rules) is touched: runtime/hle_competitive.c's
+    enforcer covers those."""
+    import prc
+    root = prc.read(data)
+    name_key, order_key, select_key = (prc.hash40(k) for k in ("name_id", "disp_order", "can_select"))
+    rows = next(p[1] for _k, p in root[1] if p[0] == prc.LIST)
+    kept = []
+    for _t, row in rows:
+        f = {k: i for i, (k, _p) in enumerate(row)}
+        name = row[f[name_key]][1][1]
+        order, select = f[order_key], f[select_key]
+        if name in COMPETITIVE_STAGES:
+            row[order] = (order_key, (row[order][1][0], COMPETITIVE_STAGES.index(name) + 1))
+            row[select] = (select_key, (row[select][1][0], 1))
+            kept.append(name)
+        elif name in COMPETITIVE_RANDOM:
+            continue
+        elif row[order][1][1] >= 0 or row[select][1][1]:
+            row[order] = (order_key, (row[order][1][0], -1))
+            row[select] = (select_key, (row[select][1][0], 0))
+    missing = set(COMPETITIVE_STAGES) - set(kept)
+    if missing:
+        raise Error("competitive stages not found in ui_stage_db: " + ", ".join(sorted(missing)))
+    return prc.write(root)
+
+
+def play_competitive(tree, log=print):
+    """Play without the user's mods, but with the competitive stage list: play_vanilla, then dump/skyline/mods.txt
+    lists only mods/.competitive (made here from the game's own ui_stage_db, so no game data is shipped; made
+    again whenever it is missing). The next normal start (apply or vanilla) rewrites mods.txt."""
+    play_vanilla(tree, log)
+    target = os.path.join(tree.mods, COMPETITIVE_MOD, *COMPETITIVE_STAGE_DB.split("/"))
+    if not os.path.exists(target):
+        data = _arc.Arc(tree.vanilla_cfg).get(COMPETITIVE_STAGE_DB)
+        if data is None:
+            raise Error("ui_stage_db.prc isn't in the game's data")
+        out = competitive_stage_db(data)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as f:
+            f.write(out)
+        log("competitive stage list made (mods/.competitive)")
+    listed = os.path.join(tree.root, "dump", "skyline", "mods.txt")
+    os.makedirs(os.path.dirname(listed), exist_ok=True)
+    with open(listed, "w", encoding="utf-8", newline="\n") as f:
+        f.write(COMPETITIVE_MOD + "\n")
+    log("competitive: the six stages only, no other mod")
+
+
 def vanilla_cfg(tree):
     """romfs_vanilla.cfg: the game as it is (romfs.cfg, kept the first time mods are applied)."""
     if not tree.is_modded() and os.path.exists(tree.cfg):

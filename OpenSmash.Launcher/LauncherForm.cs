@@ -3728,7 +3728,8 @@ namespace OpenSmash.Launcher
                 if (_launchMode == "vanilla")
                 {
                     SetLoad("PLAY WITHOUT MODS", -1);
-                    await Task.Run(() => OsMods(new[] { "vanilla" }));
+                    // (a competitive start: no mods, but the six competitive stages, tools\mods.py play_competitive)
+                    await Task.Run(() => OsMods(new[] { _competitivePlay ? "competitive" : "vanilla" }));
                     _modsModded = false;
                 }
                 else if (!_modsModded && _mods.Any(m => m.Enabled))
