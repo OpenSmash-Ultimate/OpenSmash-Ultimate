@@ -17,7 +17,9 @@
  * rule stays identical); both write the image. No thread, no polling. The rule editor still shows and saves the player's
  * choices: it works on its own buffer, and the save's rule sets are never written here.
  * Both players of a rollback match must run it (the rules must match): the rollback hello carries the profile hash
- * (hle_rb_net.c rbn_comp_hash, which covers the values enforced), and a flagged game refuses a peer without the same one.
+ * (hle_rb_net.c rbn_comp_hash, which covers the values enforced and the integrity below: the build, no mods or plugins,
+ * the game data), and a flagged game refuses a peer without the same one. The profile also loads no mod and no plugin
+ * (competitive_on, below).
  *
  * At each fight's start the rule really played is read back and hashed (cr_hash, the layout of Arena's rule hash, so the
  * official rule gives CR_OFFICIAL_HASH as on Arena) and logged once; competitive_rule_last() keeps it for a later report. */
@@ -124,11 +126,74 @@ int competitive_rule_last(uint32_t *hash) {
     return 1;
 }
 
+/* Whether the profile is on. Asked before competitive_start too, as the game starts: under the profile the mod and plugin
+ * loaders load nothing (hle_mod_switch.c mods_start, hle_fs.c rom_open and the mods' list, hle_skyline.c's plugins,
+ * host.c's plugin DLLs, hle_native_mods.c, hle_fighter_registry.c, hle_fighter_src.c, hle_mod_refresh.c): the game's own
+ * files only, the player's mod setup left on disk as it is for the next start without the flag. */
+int competitive_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_COMPETITIVE"); on = e && e[0] == '1'; }
+    return on;
+}
+
+/* The profile's integrity (folded into the hello's hash, rbn_comp_integrity): FNV-1a 32 over
+ *   - the build: the program's commit (tools/build_commit.py stamps it at every link). Not the program's bytes: every
+ *     player builds the game on their own PC (their compiler, instruction set, mod hooks), so two good builds of one
+ *     commit differ. Not the game library's commit either (logged only): an update that changes only the runtime keeps
+ *     the library, with its older commit, when its objects are the same, so two players of one release can differ
+ *     there with the same game. A build left unstamped (a developer's) is its program's bytes instead (4 MB, a few ms);
+ *   - that no mod and no plugin runs: the mods' count and the code patches' switch as the loaders left them (0 and 0
+ *     under the profile; the gates above, not this value, are what keeps mods out);
+ *   - the game data actually read: hle_fs.c rt_romfs_arc_identity (data.arc's size, header, file table and 16 samples).
+ * It stops two games on different builds or game data from pairing by accident. It proves nothing to a server: a
+ * modified client can send any value (the server has to check the build and the result itself). */
+const char *rt_build_commit(void);          /* (hle_build_commit.c) */
+const char *rt_game_library_commit(void);   /* (hle_build_commit.c) */
+int mods_running_count(void);               /* (hle_mod_switch.c) */
+int rt_code_patches_on(void);               /* (hle_mod_switch.c) */
+int rt_romfs_arc_identity(u64 *size, u64 *digest);   /* (hle_fs.c) */
+static u32 comp_integrity(void) {
+    LARGE_INTEGER f0, t0, t1; QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&t0);
+    u32 h = 0x811c9dc5u;
+    const char *exe = rt_build_commit(), *lib = rt_game_library_commit();
+    char build[120];
+    if (exe) {
+        h = cr_fnv(h, "commit", 6); h = cr_fnv(h, exe, 40);
+        snprintf(build, sizeof build, "commit %.10s, game library %.10s", exe, lib ? lib : "not recorded");
+    } else {
+        h = cr_fnv(h, "unstamped", 9);
+        u64 bytes = 0;
+#ifdef _WIN32
+        char path[MAX_PATH + 1];
+        DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
+        FILE *f = n && n < MAX_PATH ? (path[n] = 0, fopen(path, "rb")) : NULL;
+        if (f) {
+            static u8 buf[1 << 16];
+            size_t k;
+            while ((k = fread(buf, 1, sizeof buf, f)) > 0) { h = cr_fnv(h, buf, k); bytes += k; }
+            fclose(f);
+        }
+#endif
+        snprintf(build, sizeof build, "no commit stamped: the program's %llu bytes", (unsigned long long)bytes);
+    }
+    int mods = mods_running_count(), patches = rt_code_patches_on();
+    h = cr_fnv(h, "mods", 4); h = cr_fnv_u32(h, (u32)mods); h = cr_fnv_u32(h, (u32)patches);
+    u64 size = 0, digest = 0;
+    int data = rt_romfs_arc_identity(&size, &digest);
+    h = cr_fnv(h, "data", 4);
+    if (data) { h = cr_fnv(h, &size, sizeof size); h = cr_fnv(h, &digest, sizeof digest); }
+    QueryPerformanceCounter(&t1);
+    fprintf(stderr, "[competitive] integrity %08x: %s; %d mods, code patches %s; game data: %s%llu bytes of data.arc, identity %016llx (%.0f ms)\n",
+            h, build, mods, patches ? "on" : "off", data ? "" : "NOT READ, ", (unsigned long long)size, (unsigned long long)digest,
+            (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f0.QuadPart);
+    return h;
+}
+
 /* (main, before the game runs) */
 void competitive_start(void) {
-    const char *e = getenv("SSBU_COMPETITIVE");
-    if (!e || e[0] != '1') return;
+    if (!competitive_on()) return;
     rbn_comp_profile = 2;   /* (the rollback handshake compares its hash: hle_rb_net.h) */
+    rbn_comp_integrity = comp_integrity();
     char t[240]; cr_describe(CR_IMAGE, t, sizeof t);
     fprintf(stderr, "[competitive] SSBU_COMPETITIVE=1 (profile %d, hash %08x): every match plays the competitive rule: %s\n",
             rbn_comp_profile, rbn_comp_hash(), t);

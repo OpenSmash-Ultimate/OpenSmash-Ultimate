@@ -24,8 +24,9 @@
  *            + 0x54 item frequency) and the hazards switch. The same layout as Arena's rr_hash, so the official rule gives
  *            the same value on both products (CR_OFFICIAL_HASH, Arena's RR_OFFICIAL_HASH): a later server report can
  *            compare it as Arena's server does.
- *   cr_profile_hash: what the rollback hello carries (bytes 36-39): the profile's version and every value it enforces,
- *            so two builds that force different values never agree, even with the same profile number. */
+ *   cr_profile_hash: what the rollback hello carries (bytes 36-39): the profile's version, every value it enforces and
+ *            the game's integrity (hle_competitive.c: the build, no mods or plugins, the game data), so two games that
+ *            force different values, or run another build or other game data, never agree. */
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
@@ -118,10 +119,11 @@ static inline uint32_t cr_official_hash(void) { CrPlayed p; cr_official(&p); ret
  * server compares) */
 #define CR_OFFICIAL_HASH 0xedc75c77u
 
-/* The hello's profile hash: the profile's version and each value it enforces (the block `img`, the match block's and the
- * panels' values). A different number or any different value gives another hash, so the handshake pairs only games that
- * enforce the same rule. */
-static inline uint32_t cr_profile_hash(int profile, const uint8_t img[CR_LEN]) {
+/* The hello's profile hash: the profile's version, each value it enforces (the block `img`, the match block's and the
+ * panels' values) and `integrity` (hle_competitive.c comp_integrity; 0 before it is known). A different number, any
+ * different value or another integrity gives another hash, so the handshake pairs only games that enforce the same rule
+ * on the same build and game data. */
+static inline uint32_t cr_profile_hash(int profile, const uint8_t img[CR_LEN], uint32_t integrity) {
     uint32_t h = 0x811c9dc5u;
     h = cr_fnv(h, "competitive", 11);
     h = cr_fnv_u32(h, (uint32_t)profile);
@@ -129,6 +131,7 @@ static inline uint32_t cr_profile_hash(int profile, const uint8_t img[CR_LEN]) {
     h = cr_fnv_u32(h, CR_MB_KIND); h = cr_fnv_u32(h, CR_MB_TIME); h = cr_fnv_u32(h, CR_MB_STOCK); h = cr_fnv_u32(h, CR_MB_ITEMS);
     h = cr_fnv_u32(h, CR_HAZ);
     h = cr_fnv_u32(h, CR_PANEL_KIND); h = cr_fnv_u32(h, CR_PANEL_TIME); h = cr_fnv_u32(h, CR_PANEL_STOCK);
+    h = cr_fnv_u32(h, integrity);
     return h;
 }
 

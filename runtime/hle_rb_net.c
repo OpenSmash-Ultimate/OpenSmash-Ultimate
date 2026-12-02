@@ -236,8 +236,10 @@ int rbn_parse(const uint8_t *b, size_t len, RbnMsg *m) {
 }
 
 int rbn_comp_profile;
-/* (profile 1 hashed the list of the offsets it cleared; profile 2 hashes the values it enforces: competitive_rule.h) */
-uint32_t rbn_comp_hash(void) { return cr_profile_hash(rbn_comp_profile, CR_IMAGE); }
+uint32_t rbn_comp_integrity;
+/* (profile 1 hashed the list of the offsets it cleared; profile 2 hashes the values it enforces and the game's integrity:
+ * competitive_rule.h) */
+uint32_t rbn_comp_hash(void) { return cr_profile_hash(rbn_comp_profile, CR_IMAGE, rbn_comp_integrity); }
 size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     if (cap < RBN_HELLO_BYTES || h->player < -1 || h->player >= RBN_PLAYERS) return 0;   /* (-1: a joiner with no number yet) */
     memset(b, 0, RBN_HELLO_BYTES);

@@ -55,6 +55,7 @@ void rt_call(Cpu *c, u64 addr) {
 }
 int frame_hook_add(int p, int o, FrameHookFn *b, FrameHookFn *a, void *ctx) { return 1; }
 int menu_blocks_input(void) { return blocked; }
+int competitive_on(void) { return 0; }   /* (hle_competitive.c: SSBU_COMPETITIVE, off) */
 int pad_get(u32 slot, PadState *out) { memset(out, 0, sizeof *out); out->buttons = buttons; return slot == 0; }
 void kernel_memory_hold(void) {}
 void kernel_memory_release(void) {}

@@ -107,6 +107,8 @@ typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t see
  * (competitive_rule.h cr_profile_hash), so a game that enforces other values (a later or changed build) is not matched with
  * this one. */
 extern int rbn_comp_profile;
+/* (the profile's integrity, hle_competitive.c: the build, no mods or plugins, the game data; folded into the hash) */
+extern uint32_t rbn_comp_integrity;
 uint32_t rbn_comp_hash(void);
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);
 /* The input delay for a round trip (ms), when it is left to the handshake (RB_DELAY=auto): 1 up to 50 ms,

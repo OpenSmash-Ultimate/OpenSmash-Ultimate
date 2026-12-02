@@ -1994,8 +1994,10 @@ static int nro_linked(const RtModule *mod) {
     return 0;
 }
 
+int competitive_on(void);   /* (hle_competitive.c: SSBU_COMPETITIVE=1: no mod's plugin) */
 static void load_plugin_dlls(void) {
 #ifdef _WIN32
+    if (competitive_on()) return;
     char list[1200], line[1200], root[1024];
     snprintf(list, sizeof list, "%s/../skyline/plugin_dlls.txt", rt_data_dir);
     FILE *f = fopen(list, "r");
