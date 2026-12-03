@@ -17,6 +17,11 @@ public partial class LauncherForm
             UiLocale.Message("Close the game first.", "OpenSmash");
             return;
         }
+        if (ArenaGameRunningNow())
+        {   // (the two games never run together: SSBU Arena's game, also one started by its own launcher)
+            UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash");
+            return;
+        }
         string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
         string code = IniValue(ini, "opensmash", "join_code") ?? "";
         bool host;

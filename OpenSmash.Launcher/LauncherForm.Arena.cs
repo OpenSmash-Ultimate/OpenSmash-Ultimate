@@ -129,6 +129,24 @@ namespace OpenSmash.Launcher
             return false;
         }
 
+        /// <summary>SSBU Arena's game runs: the last status (read every 30 s at most) or, read now, a game process under its
+        /// install folder (started by SSBU Arena's own launcher since the last status). For OpenSmash's Play and Host / Join.</summary>
+        bool ArenaGameRunningNow()
+        {
+            if (_arenaState.GameRunning) return true;
+            string dir = _arenaState.InstallDir;
+            if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(dir)) return false;
+            string under = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+            foreach (var n in new[] { "ssbu_native", "ssbu_native_rb", "ssbu_ui_native" })
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName(n))
+                {
+                    try { if (p.MainModule?.FileName is string f && f.StartsWith(under, StringComparison.OrdinalIgnoreCase)) return true; }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            return false;
+        }
+
         void ArenaPlay(bool offline, bool originalMenu = false)
         {
             if (_arena == null) return;

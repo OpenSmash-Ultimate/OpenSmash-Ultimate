@@ -4321,7 +4321,7 @@ namespace OpenSmash.Launcher
             if (Busy) return;
             if (YuzuGameRunning()) { OpenYuzuRoom(); return; }
             // (the two games never run together: SSBU Arena's game started by its own launcher too - LauncherForm.Arena.cs)
-            if (_arenaState.GameRunning) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); _ = ArenaLook(force: true); return; }
+            if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); _ = ArenaLook(force: true); return; }
             _startingPlay = true;
             Invalidate();
             try { await StartPlayCore(); }
