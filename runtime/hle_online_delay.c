@@ -179,8 +179,10 @@ static void online_match_over(void) {
  *  - the list is kept empty: each record is dropped as soon as it is seen (the menus every 30 frames, each call of
  *    the Online step, each ban check), with a line in the log.
  * SSBU_NET_PENALTY=game: the game's own penalty, as before (with #481's settling of a rollback match's record).
- * SSBU_NET_PENALTY_TEST=<n> (tests): n kind 6 records added once, as n matches cut short would leave them, then the
- * game's own check and OpenSmash's are asked and logged (online_penalty_test, the menus). */
+ * SSBU_NET_PENALTY_TEST=<n>[,<frames>[,<kind>]] (tests): n records of that kind (default 6, a match left "disconnected")
+ * added once, <frames> (1800) menu frames on, then the game's own check and OpenSmash's are asked and logged
+ * (online_penalty_test, the menus of an online start). 2026-12-03, 90 records of kind 2: SSBU_NET_PENALTY=game BANNED
+ * for 12500 minutes; by default "not banned", the ban's end 0, the list emptied. */
 #define PENALTY_MGR 0x71052C4C58ull
 #define PENALTY_EVAL 0x71052C3940ull
 #define PENALTY_LIST 0xd30ull   /* (P+: 100 records of 16 bytes, {i64 time, u8 kind}) */
@@ -353,16 +355,25 @@ HLE_WRAP(7101705d60) {
  * caller reaches it (the wrap above) and the list counted again. Logged as "[net] penalty test: ...". */
 void online_penalty_test(Cpu *c) {
     static int n = -1;
-    if (n < 0) { const char *e = getenv("SSBU_NET_PENALTY_TEST"); n = e && *e ? atoi(e) : 0; if (n > PENALTY_RECORDS) n = PENALTY_RECORDS; }
+    static long wait, frames;
+    static u32 kind = 6;
+    if (n < 0) {
+        const char *e = getenv("SSBU_NET_PENALTY_TEST"), *k = e ? strchr(e, ',') : NULL, *k2 = k ? strchr(k + 1, ',') : NULL;
+        n = e && *e ? atoi(e) : 0;
+        if (n > PENALTY_RECORDS) n = PENALTY_RECORDS;
+        wait = k ? atol(k + 1) : 1800;   /* (,<frames>: that many menu frames after the manager is there - the game's online
+                                          * parameters, which weigh the records, are read some seconds after the start) */
+        if (k2 && atoi(k2 + 1) >= 1 && atoi(k2 + 1) <= 9) kind = (u32)atoi(k2 + 1);   /* (,<kind>: 1-9, default 6) */
+    }
     if (n <= 0) return;
     u64 x = penalty_mgr(), p = penalty_obj();
-    if (!x || !p) return;
+    if (!x || !p || ++frames < wait) return;
     int want = n;
     n = 0;   /* (once) */
     Cpu keep = *c;
     int added = 0;
     for (int i = 0; i < want; i++) {
-        c->x[0] = p; c->x[1] = 6; c->x[2] = 0;
+        c->x[0] = p; c->x[1] = kind; c->x[2] = 0;
         rt_call(c, PENALTY_ADD);
         added += (int)(c->x[0] & 1);
         *c = keep;
@@ -378,8 +389,8 @@ void online_penalty_test(Cpu *c) {
     f_7101705d60_orig(c);
     i64 game_end = (i64)c->x[0];
     *c = keep;
-    fprintf(stderr, "[net] penalty test: %d kind 6 records added (%d said done), %d in the list; the game's own check: %s, its ban's end %lld "
-                    "(%lld minutes after the newest record, at %llu)\n", want, added, in_list, game_banned ? "BANNED" : "not banned",
+    fprintf(stderr, "[net] penalty test: %d kind %u records added (%d said done), %d in the list; the game's own check (its code, with the ban's end of this mode): %s, ban's end %lld "
+                    "(%lld minutes after the newest record, at %llu)\n", want, kind, added, in_list, game_banned ? "BANNED" : "not banned",
             (long long)game_end, t0 ? ((long long)game_end - (long long)t0) / 60 : 0, (unsigned long long)t0);
     c->x[0] = x + 0xa0;
     rt_call(c, 0x7101705be0ull);   /* (as the game's callers reach it) */
