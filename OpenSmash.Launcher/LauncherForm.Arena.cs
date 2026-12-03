@@ -290,7 +290,8 @@ namespace OpenSmash.Launcher
                 case ArenaStateKind.Ready:
                     if (AccountMode && !signedIn) list.Add(("arena:signin", "SIGN IN TO PLAY RANKED", true, !_accountBusy));
                     else list.Add(("arena:play", "PLAY", true, canPlay));
-                    list.Add(("arena:offline", "PLAY OFFLINE", false, canPlay));
+                    // (0.2.80, protocol 1, has no offline play: its --play-ranked opens SSBU Arena's own window on Ranked)
+                    if (v2) list.Add(("arena:offline", "PLAY OFFLINE", false, canPlay));
                     break;
                 case ArenaStateKind.Error:
                     switch (s.Offer)
@@ -313,7 +314,8 @@ namespace OpenSmash.Launcher
                         case ArenaOffer.Setup: list.Add(("arena:setup", "LINK AGAIN", true, true)); break;
                         case ArenaOffer.SignIn:
                             list.Add(("arena:signin", "SIGN IN", true, !_accountBusy));
-                            list.Add(("arena:offline", "PLAY OFFLINE", false, canPlay)); break;
+                            if (v2) list.Add(("arena:offline", "PLAY OFFLINE", false, canPlay));
+                            break;
                     }
                     if (s.Installed && v2) list.Add(("arena:logs", "SEND LOGS", false, true));
                     if (!string.IsNullOrEmpty(s.Message)) list.Add(("arena:details", "DETAILS", false, true));
@@ -416,8 +418,8 @@ namespace OpenSmash.Launcher
                     if (OpenSmashGameRunning) more = "Close OpenSmash's game to play SSBU Arena.";
                     else if (s.Play?.Hint == "graphics") more = "SSBU Arena's game could not start its graphics: update the graphics driver.";
                     else if (s.Play?.Crash != null && s.Play.Crash.Kind == "crash") more = s.Play.CrashSent == true ? "The game closed with an error. The report was sent: thank you." : "The game closed with an error.";
-                    else if (AccountMode && _account?.SignedIn != true) more = "Sign in to play online. Offline works without an account.";
                     else if (s.Protocol < 2) more = "This version opens SSBU Arena's own window first.";
+                    else if (AccountMode && _account?.SignedIn != true) more = "Sign in to play online. Offline works without an account.";
                     return ("RANKED 1V1", "Same account as OpenSmash. The game opens on SSBU Arena's menu: Ranked is there.", more);
                 }
                 case ArenaStateKind.Starting:
