@@ -446,6 +446,9 @@ namespace OpenSmash.Launcher
 
         // ---- the card
 
+        // The card is as tall as the three above it (160 at 720p): badge, version and title at the top left; the text (or
+        // the progress, its thin bar and the time left) under them; the buttons at the right, centred; the folder or the
+        // free space small at the top right. Every text is measured, and made smaller rather than cut, in every language.
         void PaintArenaCard(Graphics g, float x, float y, float w, float h, int reveal, bool keyHot)
         {
             float s = _s;
@@ -466,92 +469,149 @@ namespace OpenSmash.Launcher
             using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
             AddHit(id, x, y, w, h);
 
-            float pad = 28 * s, ix = x + pad, iw = w - 2 * pad;
-            float bw = Badge(g, "RANKED  ·  SSBU ARENA", ix, y + 20 * s, Theme.Accent, Color.White);
-            // (the version, and the one an update brings)
+            float pad = 28 * s, ix = x + pad, iw = w - 2 * pad, right = x + w - pad;
+
+            // the buttons first (the text gets what they leave): SSBU Arena's, then SETTINGS, at the right, centred
+            var buttons = new List<(string Id, string Label, bool Primary, bool On)>(ArenaButtons(a));
+            if (ArenaTabOn && a.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable or ArenaStateKind.Incomplete)
+                buttons.Add(("arena:settings", "SETTINGS", false, true));
+            var bf = FM(13 * s);
+            float bgap = 12 * s, bh = 40 * s, maxRow = iw * 0.58f;
+            float minPrimary = 170 * s, minOther = 120 * s, side = 44 * s;
+            float[] widths = new float[buttons.Count];
+            for (int pass = 0; pass < 3; pass++)
+            {   // (too wide for the row: smaller minimum widths, then tighter sides)
+                for (int i = 0; i < buttons.Count; i++)
+                    widths[i] = Math.Max(buttons[i].Primary ? minPrimary : minOther, Theme.TextWidth(g, buttons[i].Label, bf, 13 * s * 0.12f) + side);
+                if (widths.Sum() + bgap * Math.Max(0, buttons.Count - 1) <= maxRow) break;
+                minPrimary = 120 * s; minOther = 0; side = pass == 0 ? 40 * s : 32 * s;
+            }
+            float rowW = widths.Sum() + bgap * Math.Max(0, buttons.Count - 1);
+            float bx = right - rowW, by = y + (h - bh) / 2 + 4 * s;
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                var (bid, label, primary, on) = buttons[i];
+                Theme.ButtonAnimated(g, label, bx, by, widths[i], bh, s, primary, Hov(bid, on && _hover == bid), on, 13 * s, _alpha, press: on ? Press(bid) : 0);
+                if (on) AddHit(bid, bx, by, widths[i], bh);
+                bx += widths[i] + bgap;
+            }
+            float tw = (buttons.Count > 0 ? right - rowW - 32 * s : right) - ix;   // (the text's width)
+
+            // the top row: badge, version (and the one an update brings); the folder / free space / window, small, at the right
+            float bw = Badge(g, "RANKED  ·  SSBU ARENA", ix, y + 16 * s, Theme.Accent, Color.White);
             string ver = a.Version != null ? "v" + a.Version : "";
             if (a.Kind == ArenaStateKind.UpdateAvailable && a.LatestVersion != null) ver = (a.Version != null ? a.Version + "  →  " : "") + a.LatestVersion;
-            if (ver != "") Theme.Label(g, ver, FM(12 * s, true), A(Theme.Muted), ix + bw + 14 * s, y + 20 * s, 20 * s, 12 * s * 0.08f);
+            float verEnd = ix + bw;
+            if (ver != "")
+            {
+                var vf = FM(11.5f * s, true);
+                Theme.Label(g, ver, vf, A(Theme.Muted), ix + bw + 12 * s, y + 16 * s, 20 * s, 11.5f * s * 0.08f);
+                verEnd = ix + bw + 12 * s + Theme.TextWidth(g, ver, vf, 11.5f * s * 0.08f, localize: false);
+            }
+            string meta = "";
+            if (a.Kind == ArenaStateKind.NotInstalled && a.HintDrive != null)
+                meta = a.HintFreeGb is double free
+                    ? UiLocale.Format("Needs {0} GB free on {1} ({2} GB free)", ArenaState.NeedGbNew, a.HintDrive.TrimEnd('\\'), Math.Floor(free))
+                    : UiLocale.Format("Needs {0} GB free on {1}", ArenaState.NeedGbNew, a.HintDrive.TrimEnd('\\'));
+            else if (a.Kind == ArenaStateKind.Ready && _arena?.PlayBusy == true) meta = UiLocale.Text("SSBU Arena's window is open");
+            else if (a.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable or ArenaStateKind.Incomplete && a.InstallDir != null) meta = a.InstallDir!;
+            if (meta != "")
+            {
+                float mx = verEnd + 24 * s, mw = right - cut * 0.5f - mx;
+                if (mw > 80 * s)
+                {
+                    if (meta == a.InstallDir) Theme.DrawPath(g, meta, FB(11.5f * s), A(Theme.Dim), mx, y + 14 * s, mw, 24 * s, StringAlignment.Far);
+                    else
+                    {   // (a sentence: smaller rather than cut)
+                        float px = 12 * s;
+                        while (px > 9.5f * s && Theme.TextWidth(g, meta, FB(px), 0, localize: false) > mw) px -= 0.5f * s;
+                        Theme.DrawText(g, meta, FB(px), A(Theme.Muted), mx, y + 14 * s, mw, 24 * s, StringAlignment.Far, localize: false);
+                    }
+                }
+            }
 
+            // the title, as big as fits the text's width
             var (title, line, more) = ArenaTexts(a);
-            float titlePx = 32 * s;
-            while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > iw * 0.6f) titlePx -= 1 * s;
-            Theme.Label(g, title, FD(titlePx), A(a.Kind == ArenaStateKind.Error ? Theme.Accent : Theme.Text), ix, y + 54 * s, 28 * s, 0.3f * s);
+            float titlePx = 30 * s;
+            while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > tw) titlePx -= 1 * s;
+            Theme.Label(g, title, FD(titlePx), A(a.Kind == ArenaStateKind.Error ? Theme.Accent : Theme.Text), ix, y + 42 * s, 28 * s, 0.3f * s);
 
-            float ty = y + 92 * s, moreY = y + 140 * s;
+            string m = more;
+            if (_arenaNote != "" && a.Kind is not (ArenaStateKind.Installing or ArenaStateKind.Starting or ArenaStateKind.Playing)) m = _arenaNote;
+            float bottom = y + h - 14 * s;
             var p = a.Progress;
             if (a.Kind is ArenaStateKind.Installing or ArenaStateKind.Starting && p != null)
             {
-                ty = y + 88 * s; moreY = y + 146 * s;
-                // the progress: what runs, its bar (moving when SSBU Arena gives no percent), the time left
+                // what runs and its percent; the thin bar (moving when SSBU Arena gives no percent); the time left; the line
                 string what = UiLocale.Text(ArenaPhaseText(p.Phase, a.Kind == ArenaStateKind.Starting));
                 string pct = p.Indeterminate ? "" : "  " + Math.Floor(p.Percent).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " %";
-                Theme.DrawText(g, what + pct, FB(15 * s, true), A(Theme.Text), ix, ty, iw * 0.62f, 22 * s, localize: false);
-                float barY = ty + 28 * s, barW = iw * 0.62f, barH = 6 * s;   // (the bar, the time left under it, then the line below)
-                using (var b = new SolidBrush(A(White(28)))) g.FillRectangle(b, ix, barY, barW, barH);
+                float py = y + 74 * s;
+                var bits = new List<string>();
+                if (p.EtaSeconds is double eta && eta > 0) bits.Add(eta < 90 ? UiLocale.Text("less than 2 min left") : UiLocale.Format("about {0} min left", Math.Round(eta / 60)));
+                if (!string.IsNullOrEmpty(p.Detail)) bits.Add(p.Detail);
+                string eta2 = string.Join("  ·  ", bits);
+                var ef = FB(12.5f * s);
+                float etaW = eta2 == "" ? 0 : Theme.TextWidth(g, eta2, ef, 0, localize: false);
+                float wpx = 14 * s;
+                while (wpx > 11 * s && Theme.TextWidth(g, what + pct, FB(wpx, true), 0, localize: false) > tw) wpx -= 0.5f * s;
+                float whatW = Theme.TextWidth(g, what + pct, FB(wpx, true), 0, localize: false);
+                bool etaInline = eta2 != "" && whatW + 24 * s + etaW <= tw;   // (the time left at the right of the same row when it fits)
+                Theme.DrawText(g, what + pct, FB(wpx, true), A(Theme.Text), ix, py, tw, 20 * s, localize: false);
+                if (etaInline) Theme.DrawText(g, eta2, ef, A(Theme.Muted), ix, py, tw, 20 * s, StringAlignment.Far, localize: false);
+                float barY = py + 26 * s, barH = 4 * s;
+                using (var b = new SolidBrush(A(White(28)))) g.FillRectangle(b, ix, barY, tw, barH);
                 using (var b = new SolidBrush(A(Theme.Accent)))
                 {
                     if (p.Indeterminate)
                     {
-                        float t = (float)(Now % 1.6 / 1.6), seg = barW * 0.25f;
-                        float sx = ix + (barW + seg) * t - seg;
-                        float l = Math.Max(ix, sx), r = Math.Min(ix + barW, sx + seg);
+                        float t = (float)(Now % 1.6 / 1.6), seg = tw * 0.25f;
+                        float sx = ix + (tw + seg) * t - seg;
+                        float l = Math.Max(ix, sx), r = Math.Min(ix + tw, sx + seg);
                         if (r > l) g.FillRectangle(b, l, barY, r - l, barH);
                         Invalidate();   // (the moving bar)
                     }
-                    else g.FillRectangle(b, ix, barY, barW * (float)Math.Clamp(p.Percent / 100, 0, 1), barH);
+                    else g.FillRectangle(b, ix, barY, tw * (float)Math.Clamp(p.Percent / 100, 0, 1), barH);
                 }
-                var bits = new List<string>();
-                if (p.EtaSeconds is double eta && eta > 0) bits.Add(eta < 90 ? UiLocale.Text("less than 2 min left") : UiLocale.Format("about {0} min left", Math.Round(eta / 60)));
-                if (!string.IsNullOrEmpty(p.Detail)) bits.Add(p.Detail);
-                if (bits.Count > 0) Theme.DrawText(g, string.Join("  ·  ", bits), FB(13 * s), A(Theme.Muted), ix, barY + 10 * s, barW, 18 * s, localize: false);
-            }
-            else if (line != "")
-                Theme.DrawWrapped(g, line, FB(14.5f * s), A(Theme.Muted), ix, ty, iw * 0.66f, 42 * s);
-            if (more != "" || _arenaNote != "")
-            {
-                string m = _arenaNote != "" && a.Kind is not (ArenaStateKind.Installing or ArenaStateKind.Starting or ArenaStateKind.Playing) ? _arenaNote : more;
-                if (m != "") Theme.DrawText(g, m, FB(13 * s), A(_arenaNote == m ? Theme.Text : Theme.Dim), ix, moreY, iw * 0.66f, 18 * s);
-            }
-
-            // the buttons, bottom left; the free space and the settings at the right
-            var buttons = ArenaButtons(a);
-            float by = y + h - 24 * s - 40 * s, bx = ix;
-            foreach (var (bid, label, primary, on) in buttons)
-            {
-                var f = FM(13 * s);
-                float w2 = Math.Max(primary ? 180 * s : 140 * s, Theme.TextWidth(g, label, f, 13 * s * 0.12f) + 48 * s);
-                if (bx + w2 > x + w - pad) break;
-                Theme.ButtonAnimated(g, label, bx, by, w2, 40 * s, s, primary, Hov(bid, on && _hover == bid), on, 13 * s, _alpha, press: on ? Press(bid) : 0);
-                if (on) AddHit(bid, bx, by, w2, 40 * s);
-                bx += w2 + 12 * s;
-            }
-            float rx = x + w - pad;
-            if (ArenaTabOn && a.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable or ArenaStateKind.Incomplete)
-            {
-                const string sid = "arena:settings";
-                var f = FM(12 * s);
-                float sw = Theme.TextWidth(g, "SETTINGS", f, 12 * s * 0.12f) + 40 * s;
-                Theme.ButtonAnimated(g, "SETTINGS", rx - sw, by + 4 * s, sw, 32 * s, s, false, Hov(sid, _hover == sid), true, 12 * s, _alpha, press: Press(sid));
-                AddHit(sid, rx - sw, by + 4 * s, sw, 32 * s);
-                rx -= sw + 16 * s;
-            }
-            string right = "";
-            if (a.Kind == ArenaStateKind.NotInstalled && a.HintDrive != null)
-                right = a.HintFreeGb is double free
-                    ? UiLocale.Format("Needs {0} GB free on {1} ({2} GB free)", ArenaState.NeedGbNew, a.HintDrive.TrimEnd('\\'), Math.Floor(free))
-                    : UiLocale.Format("Needs {0} GB free on {1}", ArenaState.NeedGbNew, a.HintDrive.TrimEnd('\\'));
-            else if (a.Kind == ArenaStateKind.Ready && _arena?.PlayBusy == true) right = UiLocale.Text("SSBU Arena's window is open");
-            else if (a.Kind is ArenaStateKind.Ready && a.InstallDir != null) right = a.InstallDir;
-            if (right != "")
-            {
-                float avail = rx - Math.Max(bx, x + w * 0.55f);
-                if (avail > 60 * s)
+                float ny = barY + 12 * s;
+                if (eta2 != "" && !etaInline)
                 {
-                    Theme.DrawText(g, right, FB(right == a.InstallDir ? 12.5f * s : 13 * s), A(right == a.InstallDir ? Theme.Dim : Theme.Muted), rx - avail, by, avail, 40 * s, StringAlignment.Far, localize: false);
+                    float epx = 12.5f * s;
+                    while (epx > 10 * s && Theme.TextWidth(g, eta2, FB(epx), 0, localize: false) > tw) epx -= 0.5f * s;
+                    Theme.DrawText(g, eta2, FB(epx), A(Theme.Muted), ix, ny, tw, 18 * s, localize: false);
+                    ny += 20 * s;
                 }
+                if (m != "") ArenaTextBlock(g, new[] { (m, A(Theme.Dim)) }, ix, ny, tw, bottom - ny, 12.5f * s);
+            }
+            else
+            {
+                var parts = new List<(string, Color)>();
+                if (line != "") parts.Add((line, A(Theme.Muted)));
+                if (m != "") parts.Add((m, A(_arenaNote != "" && m == _arenaNote ? Theme.Text : Theme.Dim)));
+                if (parts.Count > 0) ArenaTextBlock(g, parts, ix, y + 78 * s, tw, bottom - (y + 78 * s), 14 * s);
             }
             PopFade(g, st);
+        }
+
+        /// <summary>paragraphs one under the other in a box: the biggest size (from px down) at which they all fit whole</summary>
+        void ArenaTextBlock(Graphics g, IList<(string Text, Color Color)> parts, float x, float y, float w, float h, float px)
+        {
+            float s = _s;
+            var texts = parts.Select(t => UiLocale.Text(t.Text)).ToArray();
+            float[] hs = new float[texts.Length];
+            for (; ; px -= 0.5f * s)
+            {
+                var f = FB(px);
+                float total = 0;
+                for (int i = 0; i < texts.Length; i++) { hs[i] = g.MeasureString(texts[i], f, (int)Math.Max(1, w)).Height; total += hs[i] + (i > 0 ? 3 * s : 0); }
+                if (total <= h || px <= 10.5f * s) break;
+            }
+            var font = FB(px);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                using var b = new SolidBrush(parts[i].Color);
+                g.DrawString(texts[i], font, b, new RectangleF(x, y, Math.Max(1, w), hs[i] + 2 * s));
+                y += hs[i] + 3 * s;
+            }
         }
     }
 }

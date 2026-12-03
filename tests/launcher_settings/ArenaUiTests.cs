@@ -2,7 +2,8 @@
 // the states are made with OpenSmash.Core.Arena's own builders from the recorded lines of tests/core/arena. Checked: every exit
 // code has its sentence and its button; the tab is there only while SSBU Arena is installed (after Controllers), drawn from the
 // recorded schema without the three shared rows; the sliders' lists stay short; the six catalogs translate what the card says.
-// LAUNCHER_TEST_ARENA_SHOTS=<folder>: one picture per state of the card and of the tab (1280x720), for a review.
+// LAUNCHER_TEST_ARENA_SHOTS=<folder>: one picture per state of the card and of the tab (1280x720), for a review;
+// LAUNCHER_TEST_ARENA_SHOTS_LANGS=de,fr: the card's again in those languages.
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
@@ -250,6 +251,24 @@ static partial class Tests
         Call("ArenaRowsBuild");
         Set("_settingsTab", Tab("Online")); Set("_settingsScroll", 0f);
         Shot("settings-online-shared.png", "settings");
+        // LAUNCHER_TEST_ARENA_SHOTS_LANGS=de,fr: the card's states again in those languages (the longest texts)
+        string before = UiLocale.Preference;
+        foreach (string lang in (Environment.GetEnvironmentVariable("LAUNCHER_TEST_ARENA_SHOTS_LANGS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            UiLocale.Select(lang);
+            foreach (var (name, st) in states)
+            {
+                Set("_arenaNote", "");
+                Show(st);
+                Set("_sel", 3); Set("_keys", true);
+                Shot(lang + "-card-" + name + ".png", "play");
+            }
+            Show(states.First(x => x.Name == "ready").State);
+            Set("_arenaSettings", RecordedSettings(rec)); Call("ArenaRowsBuild");
+            Set("_settingsTab", Tab("SSBU Arena")); Set("_settingsScroll", 0f); Set("_sel", 0); Set("_keys", false);
+            Shot(lang + "-settings-arena-1.png", "settings");
+        }
+        UiLocale.Select(before);
         form.Hide();
     }
 }

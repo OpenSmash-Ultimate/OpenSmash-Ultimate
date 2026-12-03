@@ -87,8 +87,8 @@ namespace OpenSmash.Launcher
                 string id = choices[i];
                 bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
                 if (id == "play:arena")
-                {   // (across the page, under the three: LauncherForm.Arena.cs)
-                    float ay = y + 16 * s + ch + gap, ah = Math.Min(230 * s, H - StatusH * s - 12 * s - ay);
+                {   // (across the page, under the three, as tall as they are: LauncherForm.Arena.cs)
+                    float ay = y + 16 * s + ch + gap, ah = Math.Min(ch, H - StatusH * s - 12 * s - ay);
                     PaintArenaCard(g, x, ay, W - 2 * x, ah, i, selected);
                     continue;
                 }

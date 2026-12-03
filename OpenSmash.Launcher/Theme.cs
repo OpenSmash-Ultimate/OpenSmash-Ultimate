@@ -138,10 +138,11 @@ namespace OpenSmash.Launcher
         }
 
         // Paths are long; trim the middle so the drive and the file name both stay visible.
-        public static void DrawPath(Graphics g, string text, Font font, Color color, float x, float y, float w, float h)
+        public static void DrawPath(Graphics g, string text, Font font, Color color, float x, float y, float w, float h,
+            StringAlignment align = StringAlignment.Near)
         {
             if (string.IsNullOrEmpty(text)) return;
-            using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisPath, FormatFlags = StringFormatFlags.NoWrap };
+            using var sf = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisPath, FormatFlags = StringFormatFlags.NoWrap };
             using var b = new SolidBrush(color);
             g.DrawString(text, font, b, new RectangleF(x, y, Math.Max(1, w), Math.Max(1, h)), sf);
         }
