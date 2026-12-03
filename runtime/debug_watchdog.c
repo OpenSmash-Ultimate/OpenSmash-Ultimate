@@ -31,7 +31,8 @@ int rt_write_dump(const char *path, DWORD tid, EXCEPTION_POINTERS *e, DWORD wait
 /* (v0.5.7) The watchdog's clock, ms: on Windows QueryUnbiasedInterruptTime, which stands still while the PC sleeps or
  * hibernates. GetTickCount64 does not: a game left open over a sleep had its first look after the wake see "no frame
  * presented for" the whole sleep, and a freeze report went (crash reports: 2707 s, 27047 s, 53888 s, 256954 s from
- * 0.5.4, 28/11 - 03/12). Linux's GetTickCount64 (CLOCK_MONOTONIC) already leaves a suspend out. */
+ * 0.5.4, 28/11 - 03/12). Linux's GetTickCount64 (CLOCK_MONOTONIC) already leaves a suspend out. Modern Standby (S0) is
+ * counted by every clock, but it pauses the game: the watchdog's look after it comes seconds late (freeze_schedule_late). */
 static U64 wd_now(void) {
 #ifdef _WIN32
     ULONGLONG t = 0;
@@ -82,14 +83,21 @@ static DWORD WINAPI watchdog(void *unused) {
     FreezeSchedule s;   /* (freeze_schedule.h: SSBU_FREEZE_CONFIRM, the first report after 15 s; 0: after 5 s, as before) */
     freeze_schedule_init(&s, getenv("SSBU_FREEZE_CONFIRM"));
     if (!s.old) fprintf(stderr, "[watchdog] a freeze report after %.0f s with no frame (SSBU_FREEZE_CONFIRM; 0: after 5 s, as before)\n", s.at[0] / 1000.0);
-    U64 stalls = 0;
+    U64 stalls = 0, prev = wd_now();
     for (;;) {
         Sleep(500);
-        U64 now = wd_now(), len = 0;
+        U64 now = wd_now(), len = 0, gap = now - prev;
+        prev = now;
         if (disarmed) return 0;   /* (the game is closing: watchdog_disarm) */
+        /* (v0.5.7) this look came seconds late: the process was paused (Modern Standby, whose time the clock counts), not frozen */
+        if (freeze_schedule_late(&s, gap)) {
+            last_present = now;
+            fprintf(stderr, "[watchdog] the game was paused for %.1f s (the PC in standby?): not a freeze\n", gap / 1000.0);
+            continue;
+        }
         if (paused || IsDebuggerPresent()) continue;
         switch (freeze_schedule_tick(&s, now, last_present, &len)) {
-        case FREEZE_REPORT: write_report(len, s.reports == 1); break;
+        case FREEZE_REPORT: write_report(len, s.reports == 1); prev = wd_now(); break;   /* (the report's own time is no gap) */
         case FREEZE_RESUMED:
             if (s.old) fprintf(stderr, "[watchdog] frames are presented again\n");
             else fprintf(stderr, "[watchdog] frames are presented again (after %.1f s without)\n", len / 1000.0);

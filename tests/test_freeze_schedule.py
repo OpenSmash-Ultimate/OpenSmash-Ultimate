@@ -70,6 +70,16 @@ int main(void) {
     CHECK(s.at[0] == 15000);
     freeze_schedule_init(&s, "");
     CHECK(s.at[0] == 15000);
+    /* (v0.5.7) a look on time is no pause; one an hour late (Modern Standby) forgets the stall and its report */
+    freeze_schedule_init(&s, NULL);
+    CHECK(!freeze_schedule_late(&s, 500) && !freeze_schedule_late(&s, FREEZE_LATE_MS));
+    n = 0; first = 0;
+    CHECK(run(&s, 1000, 17000, 1000, &n, &first) == FREEZE_NONE && n == 1 && s.from == 1000);
+    CHECK(freeze_schedule_late(&s, 3600000) && s.reports == 0 && s.from == 0);
+    /* the caller takes the look's time as the last frame: no stall line, no report after it */
+    CHECK(freeze_schedule_tick(&s, 3617500, 3617000, &len) == FREEZE_NONE);
+    n = 0;
+    CHECK(run(&s, 3618000, 3630000, 3617800, &n, &first) == FREEZE_NONE && n == 0);
     puts("ok");
     return 0;
 }

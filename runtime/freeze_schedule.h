@@ -35,6 +35,18 @@ static inline void freeze_schedule_init(FreezeSchedule *s, const char *env) {
 
 enum { FREEZE_NONE, FREEZE_REPORT, FREEZE_RESUMED, FREEZE_STALL_ENDED };
 
+#define FREEZE_LATE_MS 5000ull   /* (v0.5.7) a look this long after the one before (they are 500 ms apart): the process was paused */
+
+/* (v0.5.7) `gap`: the time since the watchdog's last look. Over FREEZE_LATE_MS the whole process was paused - a PC in
+ * Modern Standby, whose time every clock counts - and frames could not come: 1, the stall and its reports are forgotten
+ * (the caller takes "now" as the last frame). 0: a look on time. */
+static inline int freeze_schedule_late(FreezeSchedule *s, unsigned long long gap) {
+    if (gap <= FREEZE_LATE_MS) return 0;
+    s->reports = 0;
+    s->from = 0;
+    return 1;
+}
+
 /* One look (every 500 ms): `now` the clock, `last` the last frame presented (ms). FREEZE_REPORT: write a report
  * (*len: how long there was no frame; the first of the freeze when s->reports is 1 after the call);
  * FREEZE_RESUMED: frames again after a report (*len: how long they stopped); FREEZE_STALL_ENDED: frames again after
