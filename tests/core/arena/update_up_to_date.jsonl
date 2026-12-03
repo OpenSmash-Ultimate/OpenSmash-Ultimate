@@ -1,0 +1,33 @@
+# SSBU-Arena.exe 0.2.80 --setup-from-opensmash run by ArenaHandoff.UpdateAsync on the install already built and up to date (real run 03/12/2026; folders replaced)
+{"v":1,"ev":"start","op":"setup-from-opensmash","arena":"0.2.80","pid":8020}
+{"v":1,"ev":"progress","phase":"prepare","step":null,"title":"Checking OpenSmash Ultimate's game files","percent":1,"eta_s":null}
+{"v":1,"ev":"info","msg":"install folder: D:\\Games\\SSBU Arena (the install this SSBU-Arena.exe belongs to)","install_dir":"D:\\Games\\SSBU Arena"}
+{"v":1,"ev":"progress","phase":"download","step":null,"title":"Checking the latest SSBU Arena release","percent":2,"eta_s":null}
+{"v":1,"ev":"progress","phase":"tools","step":null,"title":"Preparing the tools","percent":5,"eta_s":null}
+{"v":1,"ev":"progress","phase":"check","step":null,"title":"Checking OpenSmash Ultimate's game data","percent":8,"eta_s":null}
+{"v":1,"ev":"info","msg":"checking the install","priority":"low"}
+{"v":1,"ev":"progress","phase":"install","step":"update","title":"Update this program","percent":10,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"precheck","title":"Check this PC","percent":10,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"packages","title":"Python packages","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"inputs","title":"Find your game files","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"dump","title":"Prepare the game files","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"tools","title":"Build tools","percent":10.6,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"media","title":"Music and movies","percent":12.5,"eta_s":419,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"dlc","title":"Add-on contents (DLC)","percent":13.7,"eta_s":413,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"deps","title":"Check tools and game files","percent":13.7,"eta_s":412,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"stage","title":"Lay out the sources","percent":14,"eta_s":411,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"convert","title":"Convert the game code","percent":14.2,"eta_s":410,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"modules","title":"Script modules","percent":14.2,"eta_s":409,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"tables","title":"Tables","percent":14.2,"eta_s":408,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"lift","title":"Translate the game code","percent":14.2,"eta_s":408,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"sdk","title":"System library","percent":14.3,"eta_s":399,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":398,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"nro","title":"Check the script modules","percent":31.7,"eta_s":63,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"link","title":"Link the game","percent":32.2,"eta_s":61,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"rollback","title":"Remove the old build","percent":38.5,"eta_s":43,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"check","title":"Self-tests","percent":39.9,"eta_s":40,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":"menu","title":"SSBU Arena menu","percent":45,"eta_s":31,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":"files","title":"Record the files (for Check and repair)","percent":65.6,"eta_s":19,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":"unblock","title":"Unblock files","percent":96.4,"eta_s":1,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":null,"title":"Finishing","percent":99.5,"eta_s":null}
+{"v":1,"ev":"done","ok":true,"code":0,"result":"up_to_date","percent":100,"install_dir":"D:\\Games\\SSBU Arena","exe":"D:\\Games\\SSBU Arena\\SSBU-Arena.exe","version":"0.2.80","game_version":"13.0.5","shared_from":"D:\\Games\\OpenSmash Ultimate","cleanup":"A","secs":17}
