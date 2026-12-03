@@ -23,6 +23,18 @@ namespace OpenSmash.Core
         static string Mode => (Environment.GetEnvironmentVariable("OPENSMASH_UPDATE") ?? "").Trim().ToLowerInvariant();
         public static bool Off => Mode == "off";
 
+        /// <summary>(RECOMPLAUNCHER=1) RecompLauncher started this copy and installs and switches its versions itself: the
+        /// launcher never checks for, offers or installs an update of its own then (no check, no Update, no rebuild that
+        /// replaces OpenSmash.exe)</summary>
+        public static bool ByRecompLauncher(string variable = null)
+        {
+            variable ??= Environment.GetEnvironmentVariable("RECOMPLAUNCHER");
+            return (variable ?? "").Trim() == "1";
+        }
+
+        /// <summary>what the Update page says instead under RecompLauncher</summary>
+        public const string RecompLauncherLine = "RecompLauncher keeps OpenSmash up to date.";
+
         /// <summary>this launcher's version (the release workflow builds it with -p:Version=X.Y.Z); 0.0.0 for a local build</summary>
         public static SemVer Current
         {
