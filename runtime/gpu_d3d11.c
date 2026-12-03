@@ -1715,11 +1715,25 @@ static int prewarm_queue_file(const char *fname, Shader **head, Shader **tail, P
  * number caps the queue at that many programs. */
 #define PREWARM_LIST_TOTAL 6000
 static u32 prewarm_queue_named(const char *list, u32 total, Shader **head, Shader **tail, Prewarm ***order, u32 *cap, u32 *queued, u32 *listed);
-static u32 prewarm_queue_list(Shader **head, Shader **tail, Prewarm ***order, u32 *cap, u32 *queued, u32 *listed) {
+static u32 prewarm_list_total(void) {
     const char *set = getenv("SSBU_SHADER_PREWARM_LIST");
     u32 total = set && *set ? (u32)strtoul(set, NULL, 10) : PREWARM_LIST_TOTAL;
     if (set && *set && total < 2) total = total ? PREWARM_LIST_TOTAL : 0;   /* (=1 was "on" before the number meant a total) */
-    return prewarm_queue_named("shader_prewarm.txt", total, head, tail, order, cap, queued, listed);
+    return total;
+}
+static u32 prewarm_queue_list(Shader **head, Shader **tail, Prewarm ***order, u32 *cap, u32 *queued, u32 *listed) {
+    return prewarm_queue_named("shader_prewarm.txt", prewarm_list_total(), head, tail, order, cap, queued, listed);
+}
+/* (prewarm_main, before prewarm_queue_list) the programs any fight draws (media/shader_prewarm_common.txt: the common
+ * group of tools/dev/pipeline_sweep.py groups, the menus' left out), within the same total. shader_prewarm.txt is in the
+ * sweep's order, so the queue's total (6,000) and the memory budget cut it at a place that says nothing about use: in
+ * the players' logs of 2026-11-25..12-03, 70 NVIDIA sessions whose prewarm went over its budget loaded 4,071 programs at
+ * first use (logged as "loaded from the disk cache in N ms": about 1 s each on average), 3,685 of them in shader_prewarm.txt past what was made; 1,173 of those
+ * (29%) are in this list's 1,522, which now come before the rest. SSBU_SHADER_PREWARM_COMMON=0: not read (the order before). */
+static u32 prewarm_queue_common(Shader **head, Shader **tail, Prewarm ***order, u32 *cap, u32 *queued, u32 *listed) {
+    const char *set = getenv("SSBU_SHADER_PREWARM_COMMON");
+    if (set && *set == '0') return 0;
+    return prewarm_queue_named("shader_prewarm_common.txt", prewarm_list_total(), head, tail, order, cap, queued, listed);
 }
 /* (the same for any list: shader_prewarm.txt, shader_prewarm_first.txt) */
 static u32 prewarm_queue_named(const char *list, u32 total, Shader **head, Shader **tail, Prewarm ***order, u32 *cap, u32 *queued, u32 *listed) {
@@ -1941,7 +1955,8 @@ static DWORD WINAPI prewarm_main(void *unused) {
     /* then the programs the game draws in normal play (media/shader_prewarm.txt, from a played cache) that Prepare
      * Shaders put in this cache: a new player's cache has those files but none dated as played, so without the list
      * each would be made at its first draw (30-125 ms on NVIDIA, issue #227) */
-    u32 listed = 0, shipped = 0;
+    u32 listed = 0, shipped = 0, common_listed = 0, common = 0;
+    if (table && order) common = prewarm_queue_common(&head, &tail, &order, &order_cap, &queued, &common_listed);
     if (table && order) shipped = prewarm_queue_list(&head, &tail, &order, &order_cap, &queued, &listed);
     if (!queued) { free(order); InterlockedExchange(&prewarm_listed, 2); return 0; }
     prewarm_total = (LONG)queued;
@@ -1955,7 +1970,10 @@ static DWORD WINAPI prewarm_main(void *unused) {
                      : unplayed == UNPLAYED_VS ? "the played programs and the unused vertex ones"
                      : "the played programs";
     fprintf(stderr, "[gfx] prewarm: %u shaders the menus draw first (%u listed), %u from the disk cache (%s), %u more from the shipped list (%u programs played), on %u threads, %ld during a fight after the first %d s\n",
-            first, first_listed, queued - shipped - first, mode, shipped, listed, ncompilers - 1, (long)prewarm_after, PREWARM_FULL_MS / 1000);
+            first, first_listed, queued - shipped - common - first, mode, shipped + common, listed, ncompilers - 1, (long)prewarm_after, PREWARM_FULL_MS / 1000);
+    if (common_listed)
+        fprintf(stderr, "[gfx] prewarm: %u of the shipped list's are the ones any fight draws, made before the rest (%u listed; SSBU_SHADER_PREWARM_COMMON=0: not first)\n",
+                common, common_listed);
     if (warm_mode >= 2) warm_prewarmed(order, queued);
     free(order);
     return 0;

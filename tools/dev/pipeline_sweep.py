@@ -505,6 +505,24 @@ def cmd_groups(a):
     groups_write(work, runs, a.into or REPO)
 
 
+COMMON_HEAD = ("# The programs any fight draws (the common group: the base and items runs, and what two fighters' or stages' runs\n"
+               "# drew), the menus' left out: Direct3D 11's prewarm makes them after the played ones and before the rest of\n"
+               "# shader_prewarm.txt (runtime/gpu_d3d11.c; SSBU_SHADER_PREWARM_COMMON=0: not read). Written by\n"
+               "# tools/dev/pipeline_sweep.py groups.\n")
+
+
+def common_programs(common, recs, first):
+    """Direct3D 11's keys of the common group's records (sums), in the order of their sums, once each: no compute
+    programs (the prewarm lists have none) and none of the menus' list (first), which the prewarm makes before."""
+    out, seen = [], set(first)
+    for x in sorted(common):
+        for k in record_programs(recs[x]) if x in recs else []:
+            if k not in seen and not k.startswith("cs_"):
+                seen.add(k)
+                out.append(k)
+    return out
+
+
 def groups_write(work, runs, into):
     import re
     boot, common, per = set(), set(), {}
@@ -582,6 +600,11 @@ def groups_write(work, runs, into):
         f.write("# The programs the title, the menus and the select screens draw: Direct3D 11's prewarm makes them\n"
                 "# first (runtime/gpu_d3d11.c). Written by tools/dev/pipeline_sweep.py groups.\n" + "\n".join(first) + "\n")
     print(f"{first_path}: {len(first)} programs")
+    common_path = os.path.join(into, "media", "shader_prewarm_common.txt")
+    common_keys = common_programs(common, recs, first)
+    with open(common_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(COMMON_HEAD + "\n".join(common_keys) + "\n")
+    print(f"{common_path}: {len(common_keys)} programs")
     print(f"{path}: of {len(shipped)} shipped records: boot {counts['boot']}, common {counts['common']}, fighters' {counts.get('f', 0)}, "
           f"stages' {counts.get('s', 0)}, in no group {len(shipped - grouped)}")
 
