@@ -1065,7 +1065,7 @@ namespace OpenSmash.Launcher
         }
 
         void PaintCard(Graphics g, string id, float x, float y, float w, float h, int reveal, bool keyHot,
-            string badge, Color badgeBg, Color badgeFg, string title, string desc)
+            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false)
         {
             float s = _s;
             var st = PushReveal(g, reveal);
@@ -1103,7 +1103,8 @@ namespace OpenSmash.Launcher
             float maxTitleW = w - pad - 44 * s;
             while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
             Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
-            Theme.DrawText(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
+            if (wrap) Theme.DrawWrapped(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 42 * s);   // (a narrow card: two lines)
+            else Theme.DrawText(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
             if (live)
             {
                 float ax = x + w - 44 * s + 6 * s * e;
@@ -1740,11 +1741,15 @@ namespace OpenSmash.Launcher
                 return;
             }
 
+            // (Settings > SSBU Arena: its schema asked when the tab is shown, as Storage asks its sizes)
+            if (IsArenaTab(tab) && _arenaSettings == null && !_arenaSettingsBusy && !_arenaSettingsFailed && _arenaState.Kind != OpenSmash.Core.Arena.ArenaStateKind.Installing)
+                _ = ArenaLoadSettings();
+
             _volTrackValid = false;
             Font valueFont = FM(13 * s);
             float valueSpacing = 13 * s * 0.06f;
             float longestValue = 0;
-            foreach (var set in _settings)
+            foreach (var set in _settings.Where(x => IsArenaKey(x.Key) == IsArenaTab(tab)))   // (SSBU Arena's long choices size its own tab only)
             {
                 if (set.Labels == null) continue;
                 for (int vi = 0; vi < set.Labels.Length; vi++)
@@ -1769,6 +1774,7 @@ namespace OpenSmash.Launcher
                 Theme.Label(g, name, hf, A(Theme.Accent), x, hy, headerH, 12 * s * 0.16f);
                 float rule = x + Theme.TextWidth(g, name, hf, 12 * s * 0.16f) + 14 * s;
                 if (rule < x + cw) HLine(g, rule, x + cw, hy + headerH / 2);
+                if (IsArenaTab(tab)) PaintArenaTabNote(g, x, hy, cw, headerH);   // (LauncherForm.ArenaSettings.cs)
                 int local = 0;
                 foreach (var key in _settingsTabs[tab].SettingKeys)
                 {
@@ -1799,7 +1805,7 @@ namespace OpenSmash.Launcher
 
                     float lx = x + 76 * s + shift;
                     Theme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? Theme.Text : Theme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    Theme.DrawText(g, SettingInfo.GetValueOrDefault(set.Key, ""), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
+                    Theme.DrawText(g, SettingHelp(set), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
 
                     float cy = ry + (rowH - ctlH) / 2;
                     string val = ShownValue(set);
@@ -1833,7 +1839,7 @@ namespace OpenSmash.Launcher
                             using (var b = new SolidBrush(A(swatch))) g.FillRectangle(b, ctlX + ctlW - 22 * s - sw, cy + 8 * s, sw, sw);
                             using (var pen = new Pen(A(Theme.Mix(Theme.Line, Theme.Text, .4f)), Math.Max(1, s))) g.DrawRectangle(pen, ctlX + ctlW - 22 * s - sw, cy + 8 * s, sw, sw);
                         }
-                        else if (!set.Text && set.Key is not ("theme_save" or "theme_reset"))   // (buttons, not lists: no arrow)
+                        else if (!set.Text && set.Key is not ("theme_save" or "theme_reset") && !ArenaButtonRow(set))   // (buttons, not lists: no arrow)
                         {
                             float chx = ctlX + ctlW - 32 * s, chy = cy + ctlH / 2, ca = 4.5f * s, dir = isOpen ? -1 : 1;
                             using (var pen = new Pen(A(isOpen ? Theme.Accent : Theme.Mix(Theme.Muted, Theme.Text, fh)), Math.Max(1.2f, 1.6f * s)))

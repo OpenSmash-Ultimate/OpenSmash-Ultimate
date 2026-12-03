@@ -14,5 +14,6 @@
     <ProjectReference Include="../../OpenSmash.Launcher/OpenSmash.Launcher.csproj" />
     <Compile Include="Program.cs" />
     <Compile Include="SetupReportTests.cs" />
+    <Compile Include="ArenaUiTests.cs" />
   </ItemGroup>
 </Project>
