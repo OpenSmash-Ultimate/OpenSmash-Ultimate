@@ -972,6 +972,33 @@ int display_pacing_vrr(void) { load(); return cfg.pacing == PACING_VRR && cfg.sp
  * is tear-free - mailbox. A card without mailbox gets FIFO there, as before, rather than immediate's tearing) */
 int display_present_odd_rate(void) { load(); return cfg.pacing == PACING_DISPLAY && cfg.speed == 1 && vblank_odd_rate != 0 && display_refresh_mult() == 1; }
 
+/* (#691) A Vulkan driver without mailbox - AMD's and Intel's on Windows: every such play.log of 0.5.x lists only immediate
+ * and FIFO - got immediate for clock and display pacing, which tears on a borderless or full-screen window: the window is
+ * then the screen's own, not composed by the desktop (a windowed one is composed and does not tear). Most of those
+ * players play borderless or full screen. FIFO is tear-free, and paces as mailbox does while the monitor refreshes clearly
+ * faster than the game hands frames over (144/165/240 Hz at frame_rate 60): a frame waits at most for the next refresh,
+ * and a late one cannot hold back the ones after it, the queue is empty again at the next refresh. At a monitor no
+ * faster than the game's frame rate (60 Hz at frame_rate 60) a frame late once would stay a refresh late from then on in
+ * FIFO's queue, more input delay for good: immediate stays there, as before. The configured frame_rate is compared, not
+ * the rate now, so an online match (60) does not make the swap chain again. SSBU_VK_TEARFREE=0: immediate as before. */
+static volatile LONG tf_hz;   /* (the window's monitor's rate in Hz, display_wait_tick's look; 0 unknown) */
+static int tearfree_fifo_wanted(int on, double speed, int vrr, int windowed, int hz, int frame_rate) {
+    if (!on || speed != 1 || vrr || windowed || hz <= 0 || frame_rate <= 0) return 0;
+    return hz * 100 >= frame_rate * 115;   /* (69 Hz and up for 60 frames a second) */
+}
+int display_fifo_tearfree(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_VK_TEARFREE"); on = !(e && *e == '0'); }
+    load();
+#ifdef _WIN32
+    return tearfree_fifo_wanted(on, cfg.speed, cfg.pacing == PACING_VRR, current_mode == MODE_WINDOWED, (int)tf_hz, display_frame_rate());
+#else
+    (void)tearfree_fifo_wanted;
+    return 0;   /* (Linux and macOS: their own window code; not measured there) */
+#endif
+}
+int display_fifo_tearfree_hz(void) { return (int)tf_hz; }
+
 void *gfx_display_output(void);   /* gpu_d3d11.c: the swap chain's output (IDXGIOutput, referenced), or NULL */
 
 /* The refresh rate of the window's monitor, in Hz (0 unknown). */
@@ -1146,6 +1173,8 @@ void display_wait_tick(void) {
         if (freq.QuadPart) { QueryPerformanceCounter(&base); ticks = 0; }
     }
     InterlockedExchange(&tick_mult, mult);
+    {   static int look;   /* (the monitor's rate for display_fifo_tearfree: about once a second) */
+        if (--look <= 0 && gfx_window_handle()) { look = 60 * mult; InterlockedExchange(&tf_hz, monitor_hz()); } }
     if (!freq.QuadPart) {
         QueryPerformanceFrequency(&freq);
         QueryPerformanceCounter(&base);

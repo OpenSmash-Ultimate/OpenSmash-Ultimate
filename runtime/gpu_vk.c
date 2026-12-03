@@ -1119,6 +1119,9 @@ static VkPresentModeKHR wanted_mode(void) {
     if (display_present_sync()) return VK_PRESENT_MODE_FIFO_KHR;
     if (have_mailbox) return VK_PRESENT_MODE_MAILBOX_KHR;   /* clock / display pacing: the newest frame at the next refresh */
     if (display_present_odd_rate()) return VK_PRESENT_MODE_FIFO_KHR;   /* (tear-free at 144/165 Hz without mailbox: gpu_display.c) */
+    /* (#691: no mailbox - AMD's and Intel's drivers - on a borderless / full-screen window and a monitor faster than the
+     * frame rate: FIFO, tear-free; immediate tore there. gpu_display.c display_fifo_tearfree) */
+    if (display_fifo_tearfree()) return VK_PRESENT_MODE_FIFO_KHR;
     return have_immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
 }
 
@@ -1193,7 +1196,13 @@ static int make_swapchain(void) {
     static u32 told_w, told_h;
     static VkPresentModeKHR told_mode = (VkPresentModeKHR)-1;
     if (told_w != swap_w || told_h != swap_h || told_mode != present_mode) {
-        fprintf(stderr, "[vulkan] swap chain %ux%u, %u images, %s\n", swap_w, swap_h, nswap, mode_name(present_mode));
+        /* (#691: why a card without mailbox presents as it does - the support question "it tears in full screen") */
+        const char *why = "";
+        if (!have_mailbox && !(display_present_flags() & 0x200u) && !display_present_sync())
+            why = present_mode == VK_PRESENT_MODE_FIFO_KHR && display_fifo_tearfree() ? " (no mailbox on this card: FIFO, tear-free, the monitor is faster than the frame rate)"
+                : present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? " (no mailbox on this card: immediate; tear-free in a window, may tear borderless or full screen at a monitor no faster than the frame rate)"
+                : "";
+        fprintf(stderr, "[vulkan] swap chain %ux%u, %u images, %s%s\n", swap_w, swap_h, nswap, mode_name(present_mode), why);
         told_w = swap_w; told_h = swap_h; told_mode = present_mode;
     }
     return 1;
