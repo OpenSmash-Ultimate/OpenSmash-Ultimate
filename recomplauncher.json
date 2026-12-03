@@ -17,13 +17,27 @@
       "id": "prodkeys",
       "label": "Your Switch's prod.keys",
       "role": "key",
-      "shared": "switch.prod-keys"
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "keys"
+          ]
+        }
+      ]
     },
     {
       "id": "titlekeys",
       "label": "Your Switch's title.keys",
       "role": "key",
-      "shared": "switch.title-keys"
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "keys"
+          ]
+        }
+      ]
     }
   ],
   "prepare": {
