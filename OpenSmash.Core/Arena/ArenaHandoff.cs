@@ -305,7 +305,12 @@ namespace OpenSmash.Core.Arena
                 else ArenaInstall.Remember(rememberFile, last.InstallDir);
                 var done = ArenaCard.Apply(State, last);
                 var look = await LookAsync(false, false, default);
-                if (look.Installed || removed) { look.Result = last.Result; look.Operation = done.Operation; Set(look); }
+                if (look.Installed || removed)
+                {
+                    look.Result = last.Result; look.Operation = done.Operation;
+                    look.Removed = done.Removed; look.Kept = done.Kept; look.Left = done.Left;   // (--uninstall's lists)
+                    Set(look);
+                }
                 else Set(done);
                 Say("SSBU Arena: " + op + " ended: " + last.Result + (last.Secs != null ? " (" + last.Secs + " s)" : "") + ": " + State);
                 return State;

@@ -116,6 +116,9 @@ namespace OpenSmash.Core.Arena
         public bool? Online, Adopted, Renewed, Expiring, AccountChanged, Send, GameRunning, LauncherOpen, SetupRunning, PlayRunning;
         /// <summary>error / info: problems (51), missing (52)</summary>
         public string[] Problems, Missing;
+        /// <summary>--uninstall's done: what goes (dry run: remove) or went (removed), what was kept (the saves), what was left
+        /// in place as not SSBU Arena's (left)</summary>
+        public string[] Remove, Removed, Kept, Left;
 
         /// <summary>a line printed by SSBU-Arena.exe, or null when it is not one of the protocol's (empty, not JSON, no "ev")</summary>
         public static ArenaLine Parse(string line)
@@ -147,6 +150,7 @@ namespace OpenSmash.Core.Arena
                 l.AccountChanged = Bool(r, "account_changed"); l.Send = Bool(r, "send"); l.GameRunning = Bool(r, "game_running");
                 l.LauncherOpen = Bool(r, "launcher_open"); l.SetupRunning = Bool(r, "setup_running"); l.PlayRunning = Bool(r, "play_running");
                 l.Problems = Strs(r, "problems"); l.Missing = Strs(r, "missing");
+                l.Remove = Strs(r, "remove"); l.Removed = Strs(r, "removed"); l.Kept = Strs(r, "kept"); l.Left = Strs(r, "left");
                 return l;
             }
             catch (JsonException) { return null; }

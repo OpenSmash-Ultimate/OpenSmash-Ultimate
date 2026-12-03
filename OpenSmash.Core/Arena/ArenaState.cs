@@ -139,6 +139,11 @@ namespace OpenSmash.Core.Arena
         public ArenaProgress Progress { get; internal set; }
         /// <summary>the last setup's result: installed, updated, repaired, up_to_date</summary>
         public string Result { get; internal set; }
+        /// <summary>(--uninstall) the folders that go (dry run) or went, the ones kept (saves) and the ones left in place as not
+        /// SSBU Arena's: show them, never say "everything is gone"</summary>
+        public string[] Removed { get; internal set; }
+        public string[] Kept { get; internal set; }
+        public string[] Left { get; internal set; }
         /// <summary>the last setup was cancelled (it resumes at the next Install / Update)</summary>
         public bool Cancelled { get; internal set; }
 
@@ -226,6 +231,7 @@ namespace OpenSmash.Core.Arena
             var n = s.Copy();
             n.Kind = ArenaStateKind.Installing; n.Operation = operation; n.Progress = first ?? new ArenaProgress { Phase = "prepare", Percent = 0 };
             n.Result = null; n.Cancelled = false; ClearError(n);
+            n.Removed = null; n.Kept = null; n.Left = null;
             return n;
         }
 
@@ -356,6 +362,7 @@ namespace OpenSmash.Core.Arena
                     if (SemVer.TryParse(l.Version, out var v)) n.Version = v;
                     n.GameVersion = l.GameVersion ?? n.GameVersion; n.SharedFrom = l.SharedFrom ?? n.SharedFrom;
                     n.Result = l.Result;
+                    n.Removed = l.Removed ?? l.Remove; n.Kept = l.Kept; n.Left = l.Left;
                     n.Progress = new ArenaProgress { Phase = "finish", Title = n.Progress?.Title, Percent = 100 };
                     Settle(n);
                     return n;

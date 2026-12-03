@@ -79,6 +79,12 @@ static class ArenaChecks
         check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 25 (18 of v1 with 0.2.81's 15, 50-56 of v2)");
         foreach (var (c, (name, offer)) in want)
             check(ArenaCodes.Name(c) == name && ArenaCodes.Offer(c) == offer, "arena codes: " + c + " " + name + " " + offer);
+        // --uninstall's lists (0.2.81): what goes, what is kept, what is left in place; a new setup forgets them
+        var un = ArenaCard.Apply(ArenaCard.Begin(new ArenaState(), "uninstall"), ArenaLine.Parse(@"{""v"":2,""ev"":""done"",""ok"":true,""code"":0,""result"":""removed"",""removed"":[""D:\\Games\\SSBU Arena""],""kept"":[""D:\\Games\\SSBU Arena\\build\\saves""],""left"":[""D:\\Games\\SSBU Arena\\OpenSmash""]}"));
+        var dr = ArenaCard.Apply(ArenaCard.Begin(new ArenaState(), "uninstall"), ArenaLine.Parse(@"{""v"":2,""ev"":""done"",""ok"":true,""code"":0,""result"":""dry_run"",""remove"":[""D:\\A"",""D:\\B""],""kept"":[]}"));
+        check(un.Removed.SequenceEqual(new[] { @"D:\Games\SSBU Arena" }) && un.Kept.SequenceEqual(new[] { @"D:\Games\SSBU Arena\build\saves" })
+              && un.Left.SequenceEqual(new[] { @"D:\Games\SSBU Arena\OpenSmash" }) && dr.Removed.Length == 2 && dr.Kept.Length == 0 && dr.Left == null
+              && ArenaCard.Begin(un, "install").Kept == null, "arena uninstall: the removed / kept / left lists (dry run: remove)");
         check(ArenaCodes.Name(57) == "internal_error" && ArenaCodes.Offer(57) == ArenaOffer.Retry, "arena codes: a later code: Retry");
         check(ArenaCodes.OfferFor(41, "repair-files") == ArenaOffer.RepairFiles && ArenaCodes.OfferFor(70, "settings") == ArenaOffer.OpenSettings
               && ArenaCodes.OfferFor(56, "ticket") == ArenaOffer.NewTicket && ArenaCodes.OfferFor(55, "setup") == ArenaOffer.Setup

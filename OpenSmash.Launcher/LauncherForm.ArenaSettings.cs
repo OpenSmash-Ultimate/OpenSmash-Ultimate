@@ -384,7 +384,7 @@ namespace OpenSmash.Launcher
 
         // ---- removing
 
-        void ArenaRemoveAsk()
+        async void ArenaRemoveAsk()
         {
             if (_arena == null || !_arenaState.Installed) return;
             if (_arenaState.Protocol < 2 || !_arenaState.Has("uninstall"))
@@ -392,14 +392,33 @@ namespace OpenSmash.Launcher
                 UiLocale.Message(this, "Update SSBU Arena to remove it from here, or remove its folder.", "SSBU Arena", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            // first SSBU Arena's own dry run: the question names exactly the folders it would remove, and the ones it leaves
+            // (OPENSMASH_ARENA_REMOVE_DRY_RUN=0: the question with the install folder only, as before)
+            ArenaState? dry = null;
+            if (Environment.GetEnvironmentVariable("OPENSMASH_ARENA_REMOVE_DRY_RUN") != "0")
+            {
+                _arenaSettingsNote = "";
+                try { dry = await _arena.UninstallAsync(keepSaves: true, dryRun: true); }
+                catch (Exception e) { OpenSmash.Core.Updater.Log(_repo, "SSBU Arena: " + e); _arenaNote = e.Message; Invalidate(); return; }
+                Invalidate();
+                if (dry.Result != "dry_run") return;      // (its error is on the card)
+                if (dry.Removed == null || dry.Removed.Length == 0)
+                {
+                    UiLocale.Message(this, "SSBU Arena found nothing of its own to remove here.", "SSBU Arena", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
             var remove = new TaskDialogButton(UiLocale.Text("Remove"));
             var back = new TaskDialogButton(UiLocale.Text("Cancel"));
             var keep = new TaskDialogVerificationCheckBox(UiLocale.Text("Keep my SSBU Arena saves and replays"), true);
+            string text = dry == null
+                ? UiLocale.Format("Its folder goes: {0}. OpenSmash, its files and its saves stay as they are.", _arenaState.InstallDir ?? "")
+                : ArenaRemovalText(UiLocale.Text("These folders go:"), dry.Removed, null, dry.Left) + "\n\n" + UiLocale.Text("OpenSmash, its files and its saves stay as they are.");
             var page = new TaskDialogPage
             {
                 Caption = "SSBU Arena",
                 Heading = UiLocale.Text("Remove SSBU Arena?"),
-                Text = UiLocale.Format("Its folder goes: {0}. OpenSmash, its files and its saves stay as they are.", _arenaState.InstallDir ?? ""),
+                Text = text,
                 Icon = TaskDialogIcon.Warning,
                 Buttons = { remove, back },
                 DefaultButton = back,
@@ -411,7 +430,36 @@ namespace OpenSmash.Launcher
             if (!keepSaves && UiLocale.Message(this, "Your SSBU Arena saves and replays are removed too. This cannot be undone. Remove them?",
                     "SSBU Arena", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             _arenaSettingsNote = "";
-            _ = ArenaRun(() => _arena.UninstallAsync(keepSaves));
+            ArenaState end;
+            try { end = await _arena.UninstallAsync(keepSaves); }
+            catch (Exception e) { OpenSmash.Core.Updater.Log(_repo, "SSBU Arena: " + e); _arenaNote = e.Message; Invalidate(); return; }
+            // never "everything is gone" when SSBU Arena kept or left folders: say which
+            if (end.Result == "removed" && ((end.Kept?.Length ?? 0) > 0 || (end.Left?.Length ?? 0) > 0))
+            {
+                _arenaNote = UiLocale.Text("SSBU Arena was removed. Some folders stay where they were: see the list.");
+                Invalidate();
+                UiLocale.Message(this, UiLocale.Text("SSBU Arena was removed, except these folders:") + "\n\n" + ArenaRemovalText(null, null, end.Kept, end.Left),
+                    "SSBU Arena", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            Invalidate();
+        }
+
+        /// <summary>the folders of an uninstall, at most 10 a list: what goes, what is kept (the saves), what is left as not SSBU Arena's</summary>
+        internal static string ArenaRemovalText(string? goesTitle, string[]? goes, string[]? kept, string[]? left)
+        {
+            var sb = new System.Text.StringBuilder();
+            void List(string title, string[]? paths)
+            {
+                if (paths == null || paths.Length == 0) return;
+                if (sb.Length > 0) sb.Append("\n\n");
+                sb.Append(title);
+                foreach (string p in paths.Take(10)) sb.Append("\n  ").Append(p);
+                if (paths.Length > 10) sb.Append("\n  ").Append(UiLocale.Format("... and {0} more", paths.Length - 10));
+            }
+            if (goesTitle != null) List(goesTitle, goes);
+            List(UiLocale.Text("Kept:"), kept);
+            List(UiLocale.Text("Left as they are (not SSBU Arena's files):"), left);
+            return sb.ToString();
         }
 
         // ---- the tab's heading: what the last change did

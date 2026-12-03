@@ -113,6 +113,11 @@ static partial class Tests
         Check(Ids("playing").Length == 0 && Ids("not-supported").Length == 0, "running, Windows only: no button");
         Check(Ids("error-game-files").Take(1).SequenceEqual(new[] { "arena:fix" }) && Ids("error-game-files").Contains("arena:logs"), "51: REPAIR, SEND LOGS");
         Check(Ids("error-arena-menu").Contains("arena:origmenu"), "53: PLAY WITH THE ORIGINAL MENU");
+        string rm = LauncherForm.ArenaRemovalText("These folders go:", new[] { @"D:\Games\SSBU Arena" }, new[] { @"D:\Games\SSBU Arena\build\saves" },
+            Enumerable.Range(1, 12).Select(i => @"D:\Games\SSBU Arena\other" + i).ToArray());
+        Check(rm.Contains(@"D:\Games\SSBU Arena") && rm.Contains("Kept:") && rm.Contains(@"build\saves") && rm.Contains("not SSBU Arena's files")
+              && rm.Contains("other10") && !rm.Contains("other11") && rm.Contains("2 more") && LauncherForm.ArenaRemovalText(null, null, null, null) == "",
+            "remove: the folders that go, are kept and are left, at most 10 a list");
         Check(Ids("error-opensmash-data").Take(2).SequenceEqual(new[] { "arena:verify", "arena:retry" }) && Ids("error-opensmash-data").Contains("arena:details"),
             "15 (opensmash_files): VERIFY GAME FILES, RETRY, DETAILS");
         Check(((string)Call("ArenaErrorText", S("error-opensmash-data").ErrorName)!).StartsWith("OpenSmash's game data is damaged"), "15: its own sentence");
