@@ -67,6 +67,7 @@ static class ArenaChecks
             [0] = ("ok", ArenaOffer.Play), [2] = ("bad_arguments", ArenaOffer.None), [3] = ("busy", ArenaOffer.CloseArena), [4] = ("game_running", ArenaOffer.CloseGame),
             [10] = ("opensmash_not_found", ArenaOffer.FinishOpenSmashSetup), [11] = ("game_files_invalid", ArenaOffer.RepairOpenSmashFiles),
             [12] = ("game_version_unsupported", ArenaOffer.None), [13] = ("disk_space", ArenaOffer.FreeSpace), [14] = ("install_dir_invalid", ArenaOffer.OtherFolder),
+            [15] = ("opensmash_data_damaged", ArenaOffer.RepairOpenSmashFiles),
             [20] = ("download_failed", ArenaOffer.RetryLater), [21] = ("tools_failed", ArenaOffer.Retry), [30] = ("install_failed", ArenaOffer.Retry),
             [31] = ("build_failed", ArenaOffer.Retry), [40] = ("not_installed", ArenaOffer.Install), [41] = ("launch_failed", ArenaOffer.Retry),
             [60] = ("not_supported", ArenaOffer.Hide), [70] = ("internal_error", ArenaOffer.Retry),
@@ -75,12 +76,13 @@ static class ArenaChecks
             [53] = ("arena_menu", ArenaOffer.RepairFiles), [54] = ("game_code", ArenaOffer.RepairCode), [55] = ("shared_data", ArenaOffer.Setup),
             [56] = ("no_pass", ArenaOffer.NewTicket),
         };
-        check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 24 (17 of v1, 50-56 of v2)");
+        check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 25 (18 of v1 with 0.2.81's 15, 50-56 of v2)");
         foreach (var (c, (name, offer)) in want)
             check(ArenaCodes.Name(c) == name && ArenaCodes.Offer(c) == offer, "arena codes: " + c + " " + name + " " + offer);
         check(ArenaCodes.Name(57) == "internal_error" && ArenaCodes.Offer(57) == ArenaOffer.Retry, "arena codes: a later code: Retry");
         check(ArenaCodes.OfferFor(41, "repair-files") == ArenaOffer.RepairFiles && ArenaCodes.OfferFor(70, "settings") == ArenaOffer.OpenSettings
               && ArenaCodes.OfferFor(56, "ticket") == ArenaOffer.NewTicket && ArenaCodes.OfferFor(55, "setup") == ArenaOffer.Setup
+              && ArenaCodes.OfferFor(15, "opensmash_files") == ArenaOffer.RepairOpenSmashFiles && ArenaCodes.OfferFor(41, "opensmash_files") == ArenaOffer.RepairOpenSmashFiles
               && ArenaCodes.OfferFor(41, null) == ArenaOffer.Retry && ArenaCodes.OfferFor(13, "something-new") == ArenaOffer.FreeSpace, "arena codes: the error's action decides the offer");
     }
 

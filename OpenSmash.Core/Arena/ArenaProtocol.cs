@@ -33,7 +33,7 @@ namespace OpenSmash.Core.Arena
         CloseArena,            // busy: "Close SSBU Arena, then retry"
         CloseGame,             // game_running: "Close the game, then retry"
         FinishOpenSmashSetup,  // opensmash_not_found
-        RepairOpenSmashFiles,  // game_files_invalid: show msg, repair OpenSmash's game files
+        RepairOpenSmashFiles,  // game_files_invalid, opensmash_data_damaged (action "opensmash_files"): show msg, verify / dump OpenSmash's game files
         FreeSpace,             // disk_space: "Free N GB on X:"
         OtherFolder,           // install_dir_invalid: another folder (installDir of InstallAsync)
         Install,               // not_installed
@@ -52,7 +52,7 @@ namespace OpenSmash.Core.Arena
     public static class ArenaCodes
     {
         public const int Ok = 0, BadArguments = 2, Busy = 3, GameRunning = 4, OpenSmashNotFound = 10, GameFilesInvalid = 11,
-                         GameVersionUnsupported = 12, DiskSpace = 13, InstallDirInvalid = 14, DownloadFailed = 20, ToolsFailed = 21,
+                         GameVersionUnsupported = 12, DiskSpace = 13, InstallDirInvalid = 14, OpenSmashDataDamaged = 15, DownloadFailed = 20, ToolsFailed = 21,
                          InstallFailed = 30, BuildFailed = 31, NotInstalled = 40, LaunchFailed = 41, NotSupported = 60, Internal = 70,
                          // protocol 2, --play
                          OnlineSettings = 50, GameFiles = 51, Codecs = 52, ArenaMenu = 53, GameCode = 54, SharedData = 55, NoPass = 56;
@@ -63,6 +63,7 @@ namespace OpenSmash.Core.Arena
             [GameRunning] = ("game_running", ArenaOffer.CloseGame), [OpenSmashNotFound] = ("opensmash_not_found", ArenaOffer.FinishOpenSmashSetup),
             [GameFilesInvalid] = ("game_files_invalid", ArenaOffer.RepairOpenSmashFiles), [GameVersionUnsupported] = ("game_version_unsupported", ArenaOffer.None),
             [DiskSpace] = ("disk_space", ArenaOffer.FreeSpace), [InstallDirInvalid] = ("install_dir_invalid", ArenaOffer.OtherFolder),
+            [OpenSmashDataDamaged] = ("opensmash_data_damaged", ArenaOffer.RepairOpenSmashFiles),   // (0.2.81)
             [DownloadFailed] = ("download_failed", ArenaOffer.RetryLater), [ToolsFailed] = ("tools_failed", ArenaOffer.Retry),
             [InstallFailed] = ("install_failed", ArenaOffer.Retry), [BuildFailed] = ("build_failed", ArenaOffer.Retry),
             [NotInstalled] = ("not_installed", ArenaOffer.Install), [LaunchFailed] = ("launch_failed", ArenaOffer.Retry),
@@ -81,6 +82,7 @@ namespace OpenSmash.Core.Arena
             "repair-code" => ArenaOffer.RepairCode,
             "setup" => ArenaOffer.Setup,
             "ticket" => ArenaOffer.NewTicket,
+            "opensmash_files" => ArenaOffer.RepairOpenSmashFiles,   // (0.2.81, code 15: nothing SSBU Arena can repair)
             _ => Offer(code),
         };
 

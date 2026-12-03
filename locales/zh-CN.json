@@ -1087,6 +1087,7 @@
     "SSBU Arena's game is running. Close it, then retry.": "SSBU Arena 的游戏正在运行。请关闭后重试。",
     "SSBU Arena did not find a finished OpenSmash install. Finish OpenSmash's setup first.": "SSBU Arena 未找到已完成的 OpenSmash 安装。请先完成 OpenSmash 的设置。",
     "Some of OpenSmash's game files are missing or changed. Verify them, then retry.": "OpenSmash 的部分游戏文件缺失或已更改。请校验后重试。",
+    "OpenSmash's game data is damaged, so SSBU Arena cannot use it. Verify OpenSmash's game files (or dump the game again), then retry.": "OpenSmash 的游戏数据已损坏，SSBU Arena 无法使用。请校验 OpenSmash 的游戏文件（或重新转储游戏）后重试。",
     "SSBU Arena does not support this game version yet.": "SSBU Arena 暂不支持此游戏版本。",
     "There is not enough free space on the disk.": "磁盘可用空间不足。",
     "SSBU Arena cannot be installed in that folder. Choose another one.": "SSBU Arena 无法安装到该文件夹。请选择其他文件夹。",

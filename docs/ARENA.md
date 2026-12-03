@@ -336,7 +336,9 @@ One page of SSBU Arena's own window, for what OpenSmash does not draw itself: `s
 only that page's tab is shown (no Home, no PLAY, no other tabs, no settings button), no sign-in screen over it, no update
 check, the X closes it (never to the notification area). A ticket in the pipe (`--ticket-stdin`, 3 s) is taken as `--play`
 takes it. While it is open, `--os-status` says `launcher_open:true` and `--settings-set` answers 3 `busy` (the page writes its
-settings when it closes): read `--settings-get` again when the page process ends.
+settings when it closes): read `--settings-get` again when the page process ends. `--play`, `--action` and
+`--setup-from-opensmash` also answer 3 `busy` while a page is open (0.2.81; before, the Controls page's controllers' test, the game's
+exe with `--pad-live`, was taken for a running game: the page said "The game is running" and `--play` got 4).
 
 One line on standard output when the page opens:
 
@@ -428,13 +430,14 @@ the previous state and read again a moment later.
 |---|---|---|---|
 | 0 | `ok` | done | Play |
 | 2 | `bad_arguments` | a wrong command line (or, `--settings-set`, standard input that is not a JSON object) | (a bug on the calling side) |
-| 3 | `busy` | another SSBU Arena setup runs, SSBU Arena's window (launcher or a `--page`) is open, or a `--play` runs | "Close SSBU Arena, then retry" |
-| 4 | `game_running` | SSBU Arena's game is running | "Close the game, then retry" |
+| 3 | `busy` | another SSBU Arena setup runs, SSBU Arena's window (launcher or a `--page`) is open, or a `--play` runs (`msg` says which, since 0.2.81) | "Close SSBU Arena, then retry" |
+| 4 | `game_running` | SSBU Arena's game is running (the controllers' test of a `--page settings:controls` is not a game: that page gives 3, since 0.2.81) | "Close the game, then retry" |
 | 10 | `opensmash_not_found` | not an OpenSmash install, or its game files are not set up yet | "Finish OpenSmash's setup first" |
 | 11 | `game_files_invalid` | OpenSmash's game data cannot be shared (modded data, the encrypted "save disk space" mode, incomplete or wrong bytes) | show `msg`; repair OpenSmash's game files |
 | 12 | `game_version_unsupported` | the game update is not 13.0.2 / 13.0.4 / 13.0.5 | show `msg` |
 | 13 | `disk_space` | not enough free space (`need_gb`, `free_gb`, `drive`) | "Free N GB on X:" |
 | 14 | `install_dir_invalid` | the install folder cannot be used (`--uninstall`: the folder is refused) | show `msg`; another folder (`--install-dir`) |
+| 15 | `opensmash_data_damaged` | (0.2.81) OpenSmash's game data is damaged: read whole, its data.arc is not the one of its game update (`sha256`, `expected_sha256`, `game_version`), often with blocks OpenSmash's own installer could not confirm (`unverified_blocks`, `unverified_list` = its `dump\modules\romfs.unverified.txt`). SSBU Arena never uses it. `missing`: the own game files it looked for instead and did not find | `action:"opensmash_files"`: show `msg` and offer OpenSmash's own way to dump / check its game files again, or let the player give SSBU Arena their own game files; then **Retry** |
 | 20 | `download_failed` | GitHub did not answer, or a download did not match its SHA-256 | Retry later |
 | 21 | `tools_failed` | SSBU Arena's private Python could not be prepared (often an antivirus) | show `msg`; Retry |
 | 30 | `install_failed` | the setup (or a repair) stopped before the build | show `msg`; Retry (it resumes) |
@@ -455,7 +458,9 @@ the previous state and read again a moment later.
 
 Every v2 `error` line has `"action"`: what fixes it, or `null`. An `--action` name (`repair-files`, `repair-code`,
 `install-codecs`), or `settings` (SSBU Arena's settings: 3.4 / 3.8), `setup` (`--setup-from-opensmash`), `ticket` (a fresh
-lobby ticket). Example:
+lobby ticket), `opensmash_files` (0.2.81, code 15: OpenSmash's own game files are damaged; dump them again in OpenSmash or give
+SSBU Arena the player's own game files; nothing SSBU Arena can repair). Code 15 also comes from `--setup-from-opensmash` (a v1
+line, with `action` and the details added) and from `--action repair-files` / `repair-code`. Example:
 
 ```json
 {"v":2,"ev":"error","ok":false,"code":54,"error":"game_code","msg":"The game DLL was not built from the files of this version (...). Repair builds it again (minutes).","action":"repair-code"}

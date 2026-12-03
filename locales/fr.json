@@ -293,6 +293,7 @@
     "SSBU Arena's game is running. Close it, then retry.": "Le jeu de SSBU Arena est en cours d’exécution. Fermez-le, puis réessayez.",
     "SSBU Arena did not find a finished OpenSmash install. Finish OpenSmash's setup first.": "SSBU Arena n’a pas trouvé d’installation d’OpenSmash terminée. Terminez d’abord la configuration d’OpenSmash.",
     "Some of OpenSmash's game files are missing or changed. Verify them, then retry.": "Certains fichiers du jeu d’OpenSmash sont manquants ou modifiés. Vérifiez-les, puis réessayez.",
+    "OpenSmash's game data is damaged, so SSBU Arena cannot use it. Verify OpenSmash's game files (or dump the game again), then retry.": "Les données du jeu d’OpenSmash sont endommagées : SSBU Arena ne peut pas les utiliser. Vérifiez les fichiers du jeu d’OpenSmash (ou extrayez à nouveau le jeu), puis réessayez.",
     "SSBU Arena does not support this game version yet.": "SSBU Arena ne prend pas encore en charge cette version du jeu.",
     "There is not enough free space on the disk.": "Il n’y a pas assez d’espace libre sur le disque.",
     "SSBU Arena cannot be installed in that folder. Choose another one.": "SSBU Arena ne peut pas être installé dans ce dossier. Choisissez-en un autre.",
