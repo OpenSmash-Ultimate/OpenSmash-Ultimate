@@ -114,10 +114,26 @@ namespace OpenSmash.Launcher
             return true;
         }
 
+        /// <summary>OpenSmash's game (build\ssbu.exe of this folder) started by an earlier launcher: Play Vanilla and Host close
+        /// the launcher, so the next one has no _gameProcess for it. Read when PLAY is pressed (not at every paint).</summary>
+        bool OpenSmashGameRunningElsewhere()
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            string exe = Path.GetFullPath(Path.Combine(_repo, "build", "ssbu.exe"));
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName("ssbu"))
+            {
+                try { if (string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase)) return true; }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return false;
+        }
+
         void ArenaPlay(bool offline, bool originalMenu = false)
         {
             if (_arena == null) return;
             if (!ArenaCanPlay(out string why)) { _arenaNote = why; Invalidate(); return; }
+            if (OpenSmashGameRunningElsewhere()) { _arenaNote = "Close OpenSmash's game to play SSBU Arena."; Invalidate(); return; }
             _arenaLastOffline = offline;
             _arenaNote = "";
             var o = new ArenaPlayOptions
