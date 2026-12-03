@@ -167,6 +167,9 @@ namespace OpenSmash.Launcher
             finally { Interlocked.Exchange(ref s_inside, 0); }
         }
 
+        /// <summary>(PaintGuard) an error that was handled: written to launcher_crash.log only, no report, no message</summary>
+        internal static void Note(Exception ex, string thread) => Write(ex, thread);
+
         /// <summary>appends the error to launcher_crash.log (kept under 512 KB: the older half goes)</summary>
         static void Write(Exception? ex, string thread)
         {
