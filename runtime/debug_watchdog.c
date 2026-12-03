@@ -28,6 +28,18 @@ void kernel_thread_states(void (*line)(const char *text));
 void rt_report_path(char *path, size_t n, const char *kind, const char *ext);
 int rt_write_dump(const char *path, DWORD tid, EXCEPTION_POINTERS *e, DWORD wait_ms);
 
+/* (v0.5.7) The watchdog's clock, ms: on Windows QueryUnbiasedInterruptTime, which stands still while the PC sleeps or
+ * hibernates. GetTickCount64 does not: a game left open over a sleep had its first look after the wake see "no frame
+ * presented for" the whole sleep, and a freeze report went (crash reports: 2707 s, 27047 s, 53888 s, 256954 s from
+ * 0.5.4, 28/11 - 03/12). Linux's GetTickCount64 (CLOCK_MONOTONIC) already leaves a suspend out. */
+static U64 wd_now(void) {
+#ifdef _WIN32
+    ULONGLONG t = 0;
+    if (QueryUnbiasedInterruptTime(&t)) return t / 10000;   /* (100 ns units) */
+#endif
+    return GetTickCount64();
+}
+
 static volatile U64 last_present;
 static volatile U64 presented;
 static volatile LONG paused, started = -1, disarmed;
@@ -73,7 +85,7 @@ static DWORD WINAPI watchdog(void *unused) {
     U64 stalls = 0;
     for (;;) {
         Sleep(500);
-        U64 now = GetTickCount64(), len = 0;
+        U64 now = wd_now(), len = 0;
         if (disarmed) return 0;   /* (the game is closing: watchdog_disarm) */
         if (paused || IsDebuggerPresent()) continue;
         switch (freeze_schedule_tick(&s, now, last_present, &len)) {
@@ -91,7 +103,7 @@ static DWORD WINAPI watchdog(void *unused) {
 }
 
 void watchdog_present(void) {
-    last_present = GetTickCount64();
+    last_present = wd_now();
     presented++;
     if (started < 0) {   /* the first frame: start (once) */
         const char *v = getenv("SSBU_WATCHDOG");
@@ -113,7 +125,7 @@ void watchdog_present(void) {
  * does not offline; once something else started it (the rollback code's waits, online), its frames keep it quiet. */
 void watchdog_frame(void) {
     if (started <= 0) return;
-    last_present = GetTickCount64();
+    last_present = wd_now();
     presented++;
 }
 
@@ -125,7 +137,7 @@ void watchdog_frame(void) {
 void watchdog_disarm(void) {
     const char *v = getenv("SSBU_WATCHDOG_QUIT");
     if (v && *v == '0') return;
-    U64 since = GetTickCount64() - last_present;
+    U64 since = wd_now() - last_present;
     if (started > 0 && since > 2000) {   /* (a close of a game already frozen - the player gave up on it: its report is wanted) */
         fprintf(stderr, "[watchdog] stays on: no frame for %.1f s before the close\n", since / 1000.0);
         return;
@@ -136,5 +148,5 @@ void watchdog_disarm(void) {
 /* A dialog the game waits on (the software keyboard): not a freeze. */
 void watchdog_pause(int on) {
     InterlockedAdd(&paused, on ? 1 : -1);
-    if (!on) last_present = GetTickCount64();
+    if (!on) last_present = wd_now();
 }
