@@ -1,0 +1,7 @@
+{"v":2,"ev":"start","op":"play","arena":"0.2.80","pid":10744}
+{"v":2,"ev":"progress","phase":"check","title":"Checking the game files","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"progress","phase":"launch","title":"Starting SSBU Arena","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"play","state":"game_started","online":false,"pid":3576}
+{"v":2,"ev":"play","state":"game_exited","exit_code":-1}
+{"v":2,"ev":"crash_report","kind":"crash","send":true,"product":"arena","stamp":"20261203-102656","crash_file":"D:\\Games\\SSBU Arena\\build\\crash_reports\\20261203-102656-crash.txt","log_file":"D:\\Games\\SSBU Arena\\build\\crash_reports\\20261203-102656-game.log","exception":"=== 2026-10-19 16:05:22  HOST EXCEPTION 0xc0000005 at 00007FF85E499940 (ssbu_game_eh_o1.dll + 0x1f959940)","stack":"  f_710396c050\n","gpu":"AMD Radeon RX 6800 XT","version":"0.2.80","commit":"b5fd7f0210e27816f921e1aef21a78e5fbe233d3","windows":"10.0.26100.0","exit_code":-1}
+{"v":2,"ev":"done","ok":true,"code":0,"result":"played","exit_code":-1,"secs":26}

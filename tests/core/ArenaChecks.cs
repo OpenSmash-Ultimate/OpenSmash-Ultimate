@@ -40,6 +40,7 @@ static class ArenaChecks
         await ReleaseChecks(check);
         if (OperatingSystem.IsWindows()) await Processes(check);
         else check(new ArenaHandoff(Path.GetTempPath()).RefreshAsync().Result.Kind == ArenaStateKind.NotSupported, "arena: not Windows: Windows only");
+        await ArenaPlayChecks.Run(check);
     }
 
     // ---- the lines
@@ -69,11 +70,18 @@ static class ArenaChecks
             [20] = ("download_failed", ArenaOffer.RetryLater), [21] = ("tools_failed", ArenaOffer.Retry), [30] = ("install_failed", ArenaOffer.Retry),
             [31] = ("build_failed", ArenaOffer.Retry), [40] = ("not_installed", ArenaOffer.Install), [41] = ("launch_failed", ArenaOffer.Retry),
             [60] = ("not_supported", ArenaOffer.Hide), [70] = ("internal_error", ArenaOffer.Retry),
+            // protocol 2 (--play)
+            [50] = ("online_settings", ArenaOffer.OpenSettings), [51] = ("game_files", ArenaOffer.RepairFiles), [52] = ("codecs", ArenaOffer.InstallCodecs),
+            [53] = ("arena_menu", ArenaOffer.RepairFiles), [54] = ("game_code", ArenaOffer.RepairCode), [55] = ("shared_data", ArenaOffer.Setup),
+            [56] = ("no_pass", ArenaOffer.NewTicket),
         };
-        check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 17");
+        check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 24 (17 of v1, 50-56 of v2)");
         foreach (var (c, (name, offer)) in want)
             check(ArenaCodes.Name(c) == name && ArenaCodes.Offer(c) == offer, "arena codes: " + c + " " + name + " " + offer);
-        check(ArenaCodes.Name(55) == "internal_error" && ArenaCodes.Offer(55) == ArenaOffer.Retry, "arena codes: a later code: Retry");
+        check(ArenaCodes.Name(57) == "internal_error" && ArenaCodes.Offer(57) == ArenaOffer.Retry, "arena codes: a later code: Retry");
+        check(ArenaCodes.OfferFor(41, "repair-files") == ArenaOffer.RepairFiles && ArenaCodes.OfferFor(70, "settings") == ArenaOffer.OpenSettings
+              && ArenaCodes.OfferFor(56, "ticket") == ArenaOffer.NewTicket && ArenaCodes.OfferFor(55, "setup") == ArenaOffer.Setup
+              && ArenaCodes.OfferFor(41, null) == ArenaOffer.Retry && ArenaCodes.OfferFor(13, "something-new") == ArenaOffer.FreeSpace, "arena codes: the error's action decides the offer");
     }
 
     static ArenaRelease Rel(string v, bool required = false, int minProtocol = 0) =>
@@ -299,10 +307,11 @@ static class ArenaChecks
         {
             string st = Environment.GetEnvironmentVariable(FakeStatus);
             if (st == "none") { Console.WriteLine("{\"v\":1,\"ev\":\"status\",\"installed\":false,\"ready\":false,\"version\":\"0.2.80\"}"); return 40; }
-            string line = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(rec), "status.jsonl")).First(x => x.StartsWith("{"));
+            string line = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(rec), st == "v2" ? "status_v2.jsonl" : "status.jsonl")).First(x => x.StartsWith("{"));
             Console.WriteLine(Here(line).Replace("\"ready\":true", "\"ready\":" + (st == "not_ready" ? "false" : "true")));
             return 0;
         }
+        if (ArenaPlayChecks.Fake(args, Path.GetDirectoryName(rec), Here) is int v2) return v2;      // (--play, --settings-*, --action, --uninstall)
         if (!args.Contains("--setup-from-opensmash")) return 2;
         int i = Array.IndexOf(args, "--status-file");
         string status = i >= 0 ? args[i + 1] : null;

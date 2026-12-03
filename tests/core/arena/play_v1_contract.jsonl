@@ -1,0 +1,6 @@
+{"v":1,"ev":"play","state":"launcher","handoff":"pipe","version":"0.2.80"}
+{"v":1,"ev":"play","state":"launching"}
+{"v":1,"ev":"play","state":"game_started","online":true}
+{"v":1,"ev":"play","state":"game_exited","exit_code":0}
+{"v":1,"ev":"play","state":"forwarded"}
+{"v":1,"ev":"play","state":"gave_up"}

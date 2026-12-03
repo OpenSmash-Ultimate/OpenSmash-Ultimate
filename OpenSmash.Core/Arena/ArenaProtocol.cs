@@ -8,7 +8,12 @@
 //            shared_from, cleanup, secs
 //   error    ok:false, code, error, msg (an English sentence for the player), sometimes step, need_gb, free_gb, drive
 //   status   (--os-status) installed, ready, version, commit, install_dir, build_dir, exe, game_version, shared_from, cleanup,
-//            update_pending; protocol 2 adds protocol, commands (read here already, nothing of v2 is used yet)
+//            update_pending; protocol 2 adds protocol, min_protocol, commands, game_running, launcher_open, setup_running,
+//            play_running, settings_rev
+// Protocol 2 (SSBU Arena 0.2.81+, docs/ARENA.md) adds: error "action" (what fixes it) and codes 50-56 (--play); play
+// (state game_started / game_exited, online, pid, adopted, exit_code, hint, msg); info renewed / expires / expiring /
+// account_changed; crash_report (kind, send, product, stamp, crash_file, log_file, exception, stack, gpu, version, commit,
+// windows, exit_code); settings (--settings-get / --settings-set: ArenaSettings.cs reads Raw); page (state, page, handoff).
 // Unknown keys and unknown "ev" values are ignored (Arena adds them without changing "v"). Nothing here starts a process.
 using System;
 using System.Collections.Generic;
@@ -33,6 +38,14 @@ namespace OpenSmash.Core.Arena
         OtherFolder,           // install_dir_invalid: another folder (installDir of InstallAsync)
         Install,               // not_installed
         Hide,                  // not_supported (Wine / Proton / CrossOver): hide the card
+        // protocol 2 (--play's codes 50-56 and the "action" of its error lines)
+        OpenSettings,          // online_settings (action "settings"): SSBU Arena's settings (the Settings tab, or OpenPageAsync("settings:online"))
+        RepairFiles,           // game_files, arena_menu (action "repair-files"): RunActionAsync("repair-files"); arena_menu may also play with AllowOriginalMenu
+        InstallCodecs,         // codecs (action "install-codecs"): RunActionAsync("install-codecs")
+        RepairCode,            // game_code (action "repair-code"): RunActionAsync("repair-code")
+        Setup,                 // shared_data (action "setup"): InstallAsync() again (it links OpenSmash's game files again)
+        NewTicket,             // no_pass (action "ticket"): Play again (a fresh ticket; PlayAsync already retried once by itself)
+        SignIn,                // (OpenSmash's own) online play without an OpenSmash sign-in: "Sign in to play ranked" (or play offline)
     }
 
     /// <summary>the exit codes (also "code" and "error" of an error line)</summary>
@@ -40,7 +53,9 @@ namespace OpenSmash.Core.Arena
     {
         public const int Ok = 0, BadArguments = 2, Busy = 3, GameRunning = 4, OpenSmashNotFound = 10, GameFilesInvalid = 11,
                          GameVersionUnsupported = 12, DiskSpace = 13, InstallDirInvalid = 14, DownloadFailed = 20, ToolsFailed = 21,
-                         InstallFailed = 30, BuildFailed = 31, NotInstalled = 40, LaunchFailed = 41, NotSupported = 60, Internal = 70;
+                         InstallFailed = 30, BuildFailed = 31, NotInstalled = 40, LaunchFailed = 41, NotSupported = 60, Internal = 70,
+                         // protocol 2, --play
+                         OnlineSettings = 50, GameFiles = 51, Codecs = 52, ArenaMenu = 53, GameCode = 54, SharedData = 55, NoPass = 56;
 
         static readonly Dictionary<int, (string Name, ArenaOffer Offer)> Codes = new Dictionary<int, (string, ArenaOffer)>
         {
@@ -52,6 +67,21 @@ namespace OpenSmash.Core.Arena
             [InstallFailed] = ("install_failed", ArenaOffer.Retry), [BuildFailed] = ("build_failed", ArenaOffer.Retry),
             [NotInstalled] = ("not_installed", ArenaOffer.Install), [LaunchFailed] = ("launch_failed", ArenaOffer.Retry),
             [NotSupported] = ("not_supported", ArenaOffer.Hide), [Internal] = ("internal_error", ArenaOffer.Retry),
+            [OnlineSettings] = ("online_settings", ArenaOffer.OpenSettings), [GameFiles] = ("game_files", ArenaOffer.RepairFiles),
+            [Codecs] = ("codecs", ArenaOffer.InstallCodecs), [ArenaMenu] = ("arena_menu", ArenaOffer.RepairFiles),
+            [GameCode] = ("game_code", ArenaOffer.RepairCode), [SharedData] = ("shared_data", ArenaOffer.Setup), [NoPass] = ("no_pass", ArenaOffer.NewTicket),
+        };
+
+        /// <summary>what the card offers for an error line's "action" (protocol 2); null action: the code's offer</summary>
+        public static ArenaOffer OfferFor(int code, string action) => action switch
+        {
+            "settings" => ArenaOffer.OpenSettings,
+            "repair-files" => ArenaOffer.RepairFiles,
+            "install-codecs" => ArenaOffer.InstallCodecs,
+            "repair-code" => ArenaOffer.RepairCode,
+            "setup" => ArenaOffer.Setup,
+            "ticket" => ArenaOffer.NewTicket,
+            _ => Offer(code),
         };
 
         /// <summary>the code's name ("disk_space"); "internal_error" for a code the contract does not list</summary>
@@ -74,6 +104,16 @@ namespace OpenSmash.Core.Arena
         public int? Code, Pid, Protocol;
         public bool? Ok, Installed, Ready, UpdatePending;
         public string[] Commands;
+        // ---- protocol 2
+        /// <summary>error: what fixes it (repair-files, repair-code, install-codecs, settings, setup, ticket) or null</summary>
+        public string Action;
+        /// <summary>play / page: state (game_started, game_exited; v1 also launcher, sign_in, launching, gave_up, forwarded; page: open)</summary>
+        public string State, Hint, Page, Handoff, Kind, Product, Stamp, CrashFile, LogFile, Exception, Stack, Gpu, Windows, SettingsRev, Why, Rev;
+        public int? MinProtocol, ExitCode;
+        public long? Expires;
+        public bool? Online, Adopted, Renewed, Expiring, AccountChanged, Send, GameRunning, LauncherOpen, SetupRunning, PlayRunning;
+        /// <summary>error / info: problems (51), missing (52)</summary>
+        public string[] Problems, Missing;
 
         /// <summary>a line printed by SSBU-Arena.exe, or null when it is not one of the protocol's (empty, not JSON, no "ev")</summary>
         public static ArenaLine Parse(string line)
@@ -95,14 +135,26 @@ namespace OpenSmash.Core.Arena
                 l.Percent = Num(r, "percent"); l.EtaSeconds = Num(r, "eta_s"); l.Secs = Num(r, "secs"); l.NeedGb = Num(r, "need_gb"); l.FreeGb = Num(r, "free_gb");
                 l.Code = (int?)Num(r, "code"); l.Pid = (int?)Num(r, "pid"); l.Protocol = (int?)Num(r, "protocol");
                 l.Ok = Bool(r, "ok"); l.Installed = Bool(r, "installed"); l.Ready = Bool(r, "ready"); l.UpdatePending = Bool(r, "update_pending");
-                if (r.TryGetProperty("commands", out var c) && c.ValueKind == JsonValueKind.Array)
-                    l.Commands = c.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray();
+                l.Commands = Strs(r, "commands");
+                l.Action = Str(r, "action"); l.State = Str(r, "state"); l.Hint = Str(r, "hint"); l.Page = Str(r, "page"); l.Handoff = Str(r, "handoff");
+                l.Kind = Str(r, "kind"); l.Product = Str(r, "product"); l.Stamp = Str(r, "stamp"); l.CrashFile = Str(r, "crash_file"); l.LogFile = Str(r, "log_file");
+                l.Exception = Str(r, "exception"); l.Stack = Str(r, "stack"); l.Gpu = Str(r, "gpu"); l.Windows = Str(r, "windows");
+                l.SettingsRev = Str(r, "settings_rev"); l.Why = Str(r, "why"); l.Rev = Str(r, "rev");
+                l.MinProtocol = (int?)Num(r, "min_protocol"); l.ExitCode = (int?)Num(r, "exit_code"); l.Expires = (long?)Num(r, "expires");
+                l.Online = Bool(r, "online"); l.Adopted = Bool(r, "adopted"); l.Renewed = Bool(r, "renewed"); l.Expiring = Bool(r, "expiring");
+                l.AccountChanged = Bool(r, "account_changed"); l.Send = Bool(r, "send"); l.GameRunning = Bool(r, "game_running");
+                l.LauncherOpen = Bool(r, "launcher_open"); l.SetupRunning = Bool(r, "setup_running"); l.PlayRunning = Bool(r, "play_running");
+                l.Problems = Strs(r, "problems"); l.Missing = Strs(r, "missing");
                 return l;
             }
             catch (JsonException) { return null; }
         }
 
         static string Str(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        static string[] Strs(JsonElement e, string n) =>
+            e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Array
+                ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : null;
 
         static double? Num(JsonElement e, string n)
         {

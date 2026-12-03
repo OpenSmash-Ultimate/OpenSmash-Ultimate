@@ -14,9 +14,8 @@
 //   The player may keep playing OpenSmash meanwhile (below-normal priority). The task ends with the setup.
 // - UpdateAsync: the same with the install's own SSBU-Arena.exe (it first updates itself to the latest release).
 // - Cancel: the setup's whole process tree ended; it resumes at the next Install / Update.
-// Not here yet: Play() (SSBU Arena's protocol v2: --play --ticket-stdin, a second online-pass stream for Arena, the mastery
-// and avatar lines: ArenaPlay.cs) and SSBU Arena's settings (--settings-get / --settings-set: ArenaSettings.cs). Until then
-// SSBU Arena 0.2.80's --play-ranked (its own window presses PLAY) is the contract's way to start it.
+// Also (protocol 2, SSBU Arena 0.2.81+; docs/ARENA.md): PlayAsync (ArenaPlay.cs: --play --ticket-stdin, or 0.2.80's
+// --play-ranked), the settings, the actions, the pages and the uninstall (ArenaSettings.cs).
 // Never a ticket, token or password on a command line or in a log: nothing of the account goes through this file.
 using System;
 using System.Collections.Generic;
@@ -43,9 +42,11 @@ namespace OpenSmash.Core.Arena
         public bool? Windows;
         /// <summary>(tests) the client for GitHub</summary>
         public HttpClient Http;
+        /// <summary>(tests) a new ticket this often instead of at half the life of the last one</summary>
+        public TimeSpan? RenewEvery;
     }
 
-    public sealed class ArenaHandoff : IDisposable
+    public sealed partial class ArenaHandoff : IDisposable
     {
         public readonly string Root;
         readonly ArenaOptions opt;
@@ -81,8 +82,8 @@ namespace OpenSmash.Core.Arena
         }
 
         public ArenaState State { get { lock (gate) return state; } }
-        /// <summary>a setup runs (Install / Update / Refresh do nothing new then)</summary>
-        public bool Busy { get { lock (gate) return running != null || proc != null; } }
+        /// <summary>a setup, an action or a play runs (Install / Update / Play / Refresh do nothing new then)</summary>
+        public bool Busy { get { lock (gate) return running != null || proc != null || playing != null; } }
         bool Windows => opt.Windows ?? OperatingSystem.IsWindows();
 
         void Say(string s) { try { Log?.Invoke(s); } catch { } }
@@ -99,7 +100,7 @@ namespace OpenSmash.Core.Arena
             ArenaState old;
             lock (gate) { old = state; state = s; }
             if (!ReferenceEquals(old, s)) Raise(StateChanged, s);
-            if (s.Kind == ArenaStateKind.Installing && s.Progress != null && !ReferenceEquals(old.Progress, s.Progress)) Raise(Progress, s.Progress);
+            if ((s.Kind == ArenaStateKind.Installing || s.Kind == ArenaStateKind.Starting) && s.Progress != null && !ReferenceEquals(old.Progress, s.Progress)) Raise(Progress, s.Progress);
         }
 
         // ---- the look
@@ -153,16 +154,23 @@ namespace OpenSmash.Core.Arena
         /// <summary>brings the install to the latest release (minutes; the game is compiled again only when a release says so)</summary>
         public Task<ArenaState> UpdateAsync() => Start("update", null);
 
-        Task<ArenaState> Start(string op, string installDir)
+        Task<ArenaState> Start(string op, string installDir) => StartRun(() => RunAsync(op, installDir));
+
+        /// <summary>a setup-like run (a setup, an action, the uninstall): one at a time, never during a play</summary>
+        Task<ArenaState> StartRun(Func<Task<ArenaState>> body)
         {
             lock (gate)
             {
                 if (disposed) return Task.FromResult(state);
                 if (running != null) return running;
-                if (proc != null) return Task.FromResult(state);
+                if (proc != null || playing != null) return Task.FromResult(state);
                 cancelled = false;
                 stop = new CancellationTokenSource();
-                running = Task.Run(() => RunAsync(op, installDir));
+                running = Task.Run(async () =>
+                {
+                    try { return await body(); }
+                    finally { lock (gate) { running = null; proc = null; } }
+                });
                 return running;
             }
         }
@@ -234,11 +242,14 @@ namespace OpenSmash.Core.Arena
             return State;
         }
 
-        async Task<ArenaState> SetupAsync(string exe, string installDir)
+        Task<ArenaState> SetupAsync(string exe, string installDir) => RunToolAsync(exe, ArenaInstall.SetupArgs(Root, statusFile, installDir, opt.Setup));
+
+        /// <summary>SSBU-Arena.exe with args (a setup, an --action, --uninstall: each with --status-file) followed to its end;
+        /// its lines are the state (Installing while it runs)</summary>
+        async Task<ArenaState> RunToolAsync(string exe, List<string> args)
         {
             try { File.Delete(statusFile); } catch { }
             Directory.CreateDirectory(cache);
-            var args = ArenaInstall.SetupArgs(Root, statusFile, installDir, opt.Setup);
             Process p;
             try { p = Process.Start(ArenaInstall.StartInfo(exe, args, opt.Environment)); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is InvalidOperationException || e is IOException)
@@ -286,14 +297,17 @@ namespace OpenSmash.Core.Arena
             try { File.Delete(pidFile); } catch { }
             lock (gate) proc = null;
             if (cancelled) return await AfterCancelAsync();
+            string op = State.Operation ?? "install";
+            bool removed = op == "uninstall" && last?.Result == "removed";
             if (last?.Ev == "done" && exitCode is 0 or -1)
             {
-                ArenaInstall.Remember(rememberFile, last.InstallDir);
+                if (removed) try { File.Delete(rememberFile); } catch { }
+                else ArenaInstall.Remember(rememberFile, last.InstallDir);
                 var done = ArenaCard.Apply(State, last);
                 var look = await LookAsync(false, false, default);
-                if (look.Installed) { look.Result = last.Result; look.Operation = done.Operation; Set(look); }
+                if (look.Installed || removed) { look.Result = last.Result; look.Operation = done.Operation; Set(look); }
                 else Set(done);
-                Say("SSBU Arena: setup ended: " + last.Result + " (" + last.Secs + " s): " + State);
+                Say("SSBU Arena: " + op + " ended: " + last.Result + (last.Secs != null ? " (" + last.Secs + " s)" : "") + ": " + State);
                 return State;
             }
             if (last?.Ev == "error")
@@ -301,8 +315,10 @@ namespace OpenSmash.Core.Arena
                 Set(ArenaCard.Apply(State, last));
                 return State;
             }
-            return Fail(exitCode > 0 ? exitCode : ArenaCodes.Internal, "SSBU Arena's setup stopped without saying why (exit code " + exitCode + ")" +
-                        (State.InstallDir != null ? ": its log is " + Path.Combine(State.InstallDir, "build", "logs", "os_setup.log") : ""));
+            string log = op.StartsWith("action:", StringComparison.Ordinal) ? "os_action.log" : "os_setup.log";
+            return Fail(exitCode > 0 ? exitCode : ArenaCodes.Internal, "SSBU Arena's " + (op.StartsWith("action:", StringComparison.Ordinal) ? op.Substring(7) : op) +
+                        " stopped without saying why (exit code " + exitCode + ")" +
+                        (State.InstallDir != null ? ": its log is " + Path.Combine(State.InstallDir, "build", "logs", log) : ""));
         }
 
         async Task<ArenaState> AfterCancelAsync()
@@ -317,10 +333,12 @@ namespace OpenSmash.Core.Arena
             return s;
         }
 
-        /// <summary>ends the running setup (its whole process tree: the exe, its copy in the install folder, Python, the
-        /// compilers). The install resumes where it was at the next Install / Update.</summary>
+        /// <summary>ends the running setup or action (its whole process tree: the exe, its copy in the install folder, Python, the
+        /// compilers; the install resumes where it was at the next Install / Update), or a play still Starting (never a game
+        /// that runs: the player closes it)</summary>
         public void Cancel()
         {
+            if (CancelPlay()) return;      // (a play still Starting: ArenaPlay.cs; a game that runs is never ended from here)
             Process p;
             string dir;
             lock (gate)

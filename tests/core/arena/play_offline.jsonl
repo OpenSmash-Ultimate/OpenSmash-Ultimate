@@ -1,0 +1,25 @@
+{"v":2,"ev":"start","op":"play","arena":"0.2.80","pid":7252}
+{"v":2,"ev":"progress","phase":"check","title":"Checking the game files","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"progress","phase":"shaders","title":"Preparing the shaders","percent":0,"eta_s":null,"detail":null}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":10,"eta_s":729,"detail":"599 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":10.9,"eta_s":767,"detail":"2714 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":18.7,"eta_s":573,"detail":"6192 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":30.5,"eta_s":377,"detail":"11448 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":42,"eta_s":258,"detail":"16557 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":57,"eta_s":163,"detail":"23222 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":72,"eta_s":95,"detail":"29905 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":87.7,"eta_s":41,"detail":"36903 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":98.5,"eta_s":3,"detail":"41734 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"42381 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"43221 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"44138 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"45115 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"46055 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"46988 shaders"}
+{"v":2,"ev":"progress","phase":"shaders","title":"Compiling the shaders","percent":99,"eta_s":0,"detail":"47157 shaders"}
+{"v":2,"ev":"progress","phase":"ticket","title":"Preparing the profile icons","percent":null,"eta_s":null,"detail":"once, from your game files"}
+{"v":2,"ev":"progress","phase":"launch","title":"Starting SSBU Arena","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"play","state":"game_started","online":false,"pid":6416}
+{"v":2,"ev":"play","state":"game_exited","exit_code":-1}
+{"v":2,"ev":"crash_report","kind":"exit","send":true,"product":"arena","stamp":"20261203-102518","crash_file":"D:\\Games\\SSBU Arena\\build\\crash_reports\\20261203-102518-crash.txt","log_file":"D:\\Games\\SSBU Arena\\build\\crash_reports\\20261203-102518-game.log","exception":"=== 2026-12-03 11:25:18  GAME ENDED WITHOUT ITS CRASH HANDLER: exit code 0xFFFFFFFF","stack":null,"gpu":"AMD Radeon RX 6800 XT","version":"0.2.80","commit":"b5fd7f0210e27816f921e1aef21a78e5fbe233d3","windows":"10.0.26100.0","exit_code":-1}
+{"v":2,"ev":"done","ok":true,"code":0,"result":"played","exit_code":-1,"secs":420}

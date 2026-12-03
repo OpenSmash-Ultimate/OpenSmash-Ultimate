@@ -1,0 +1,7 @@
+{"v":2,"ev":"start","op":"uninstall","arena":"0.2.80","pid":2876}
+{"v":2,"ev":"progress","phase":"uninstall","title":"Measuring what would be removed","percent":0,"eta_s":null,"detail":null}
+{"v":2,"ev":"progress","phase":"uninstall","title":"Measuring what would be removed","percent":null,"eta_s":null,"detail":"2000 files"}
+{"v":2,"ev":"progress","phase":"uninstall","title":"Measuring what would be removed","percent":null,"eta_s":null,"detail":"4000 files"}
+{"v":2,"ev":"progress","phase":"uninstall","title":"Measuring what would be removed","percent":null,"eta_s":null,"detail":"6000 files"}
+{"v":2,"ev":"progress","phase":"uninstall","title":"Measuring what would be removed","percent":null,"eta_s":null,"detail":"8000 files"}
+{"v":2,"ev":"done","ok":true,"code":0,"result":"dry_run","remove":["D:\\Games\\SSBU Arena"],"files":8713,"gb":5.23,"kept":[],"install_path_file":false,"saves_outside":null}

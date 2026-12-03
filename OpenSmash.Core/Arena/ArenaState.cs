@@ -17,9 +17,56 @@ namespace OpenSmash.Core.Arena
         Error,             // the last setup ended with an error line: Message, Offer, Retry = the same Install / Update again
         UpdateAvailable,   // Installed < Latest (UpdateRequired: Play stays off): Update
         Ready,             // Play
-        // Starting and Playing: for Play() (SSBU Arena's protocol v2, --play): not set by anything yet
-        Starting,
-        Playing,
+        Starting,          // PlayAsync: before the game (Progress: check, relink, shaders, ticket, launch; Indeterminate when no percent)
+        Playing,           // PlayAsync: the game runs (Play: Online, GamePid; Play.Exited once it ended, until the run's last line)
+    }
+
+    /// <summary>a crash report SSBU Arena prepared after a game of --play (its crash_report line, protocol 2): cleaned files in
+    /// &lt;install&gt;\build\crash_reports, uploaded by OpenSmash with its own session</summary>
+    public sealed class ArenaCrashReport
+    {
+        /// <summary>crash (the game wrote a crash file) or exit (an abnormal exit code, no crash file)</summary>
+        public string Kind;
+        /// <summary>false: the player turned crash reports off (nothing written, nothing to upload)</summary>
+        public bool Send;
+        public string Product, Stamp, CrashFile, LogFile, Exception, Stack, Gpu, Version, Commit, Windows;
+        public int? ExitCode;
+
+        public static ArenaCrashReport From(ArenaLine l) => l == null ? null : new ArenaCrashReport
+        {
+            Kind = l.Kind, Send = l.Send == true, Product = l.Product ?? "arena", Stamp = l.Stamp, CrashFile = l.CrashFile, LogFile = l.LogFile,
+            Exception = l.Exception, Stack = l.Stack, Gpu = l.Gpu, Version = l.Version, Commit = l.Commit, Windows = l.Windows, ExitCode = l.ExitCode,
+        };
+
+        public override string ToString() => Kind + (Send ? "" : " (not sent: off)") + ": " + Exception;
+    }
+
+    /// <summary>the last (or the running) PlayAsync: never a ticket in here</summary>
+    public sealed class ArenaPlayInfo
+    {
+        /// <summary>"play" (protocol 2, no window) or "play-ranked" (protocol 1: SSBU Arena's window presses PLAY)</summary>
+        public string Mode;
+        public bool Online, Adopted, Exited, GaveUp, Forwarded, AccountChanged;
+        public int? GamePid, ExitCode;
+        /// <summary>game_exited's hint ("graphics": the driver could not load the shader translator) and its English sentence</summary>
+        public string Hint, HintMessage;
+        /// <summary>tickets written on the pipe after the first one, and how many SSBU Arena said reached the game</summary>
+        public int TicketsSent, Renewed;
+        /// <summary>the game's pass expires within 10 minutes and no newer one came (a renewal failed: the accounts server)</summary>
+        public bool Expiring;
+        public long? TicketExpires;
+        public ArenaCrashReport Crash;
+        /// <summary>the crash report uploaded (null: nothing to upload or not tried; false: tried, not sent: Log says why)</summary>
+        public bool? CrashSent;
+        public string Result;
+        public double? Secs;
+
+        internal ArenaPlayInfo Copy() => (ArenaPlayInfo)MemberwiseClone();
+
+        public override string ToString() =>
+            Mode + (Online ? " online" : " offline") + (GamePid != null ? " pid " + GamePid : "") + (Adopted ? " adopted" : "") +
+            (Exited ? " exited " + ExitCode : "") + (Hint != null ? " hint " + Hint : "") + (Renewed > 0 ? " renewed " + Renewed : "") +
+            (Crash != null ? " crash_report " + Crash.Kind + (CrashSent == true ? " sent" : CrashSent == false ? " not sent" : "") : "");
     }
 
     /// <summary>a running setup's progress (a progress line of SSBU-Arena.exe)</summary>
@@ -35,8 +82,10 @@ namespace OpenSmash.Core.Arena
         public double? EtaSeconds;
         /// <summary>e.g. "812/2216", or null</summary>
         public string Detail;
+        /// <summary>(Starting) the step has no percent (show a moving bar)</summary>
+        public bool Indeterminate;
 
-        public override string ToString() => $"{Phase} {Percent:0.#}% {Title}" + (EtaSeconds is double e ? $" ~{Math.Round(e / 60)} min" : "") + (Detail != null ? " " + Detail : "");
+        public override string ToString() => $"{Phase} " + (Indeterminate ? "" : $"{Percent:0.#}% ") + Title + (EtaSeconds is double e ? $" ~{Math.Round(e / 60)} min" : "") + (Detail != null ? " " + Detail : "");
     }
 
     /// <summary>one state of the card. A new object for every change (never changed once given out).</summary>
@@ -61,6 +110,20 @@ namespace OpenSmash.Core.Arena
         /// <summary>the hand-off protocol the install speaks (--os-status "protocol": 1 until SSBU Arena's v2)</summary>
         public int Protocol { get; internal set; } = 1;
         public string[] Commands { get; internal set; } = Array.Empty<string>();
+        /// <summary>the install has this protocol-2 command (play, settings-get, settings-set, action, page, uninstall)</summary>
+        public bool Has(string command) => Protocol >= 2 && Commands.Contains(command);
+        // ---- protocol 2's --os-status (as it was at the last look)
+        /// <summary>SSBU Arena's game of this install runs (PlayAsync online follows it: "adopted")</summary>
+        public bool GameRunning { get; internal set; }
+        /// <summary>SSBU Arena's own window (its launcher, or a page) is open: settings-set and actions answer busy</summary>
+        public bool LauncherOpen { get; internal set; }
+        public bool SetupRunning { get; internal set; }
+        public bool PlayRunning { get; internal set; }
+        /// <summary>changes whenever SSBU Arena's settings change: read the settings again only when it changed</summary>
+        public string SettingsRev { get; internal set; }
+
+        // ---- PlayAsync (Starting / Playing, and the last one's end)
+        public ArenaPlayInfo Play { get; internal set; }
 
         // ---- the latest release (at most one look at GitHub an hour)
         public ArenaRelease Latest { get; internal set; }
@@ -86,6 +149,10 @@ namespace OpenSmash.Core.Arena
         /// <summary>SSBU Arena's English sentence (the card's details)</summary>
         public string Message { get; internal set; }
         public ArenaOffer Offer { get; internal set; } = ArenaOffer.None;
+        /// <summary>(protocol 2) the error line's "action": repair-files, repair-code, install-codecs, settings, setup, ticket (or null)</summary>
+        public string ErrorAction { get; internal set; }
+        /// <summary>(51 game_files, 52 codecs) what is wrong, in English</summary>
+        public string[] Problems { get; internal set; }
         public string ErrorStep { get; internal set; }
         public double? NeedGb { get; internal set; }
         public double? FreeGb { get; internal set; }
@@ -103,8 +170,9 @@ namespace OpenSmash.Core.Arena
             string s = Kind.ToString();
             if (Version != null) s += " v" + Version;
             if (Latest != null && Kind == ArenaStateKind.UpdateAvailable) s += " -> " + Latest.Version + (UpdateRequired ? " (required)" : "");
-            if (Kind == ArenaStateKind.Installing && Progress != null) s += " " + Operation + ": " + Progress;
-            if (Kind == ArenaStateKind.Error) s += " " + ErrorCode + " " + ErrorName + " (" + Offer + "): " + Message;
+            if ((Kind == ArenaStateKind.Installing || Kind == ArenaStateKind.Starting) && Progress != null) s += " " + Operation + ": " + Progress;
+            if (Kind == ArenaStateKind.Playing && Play != null) s += " " + Play;
+            if (Kind == ArenaStateKind.Error) s += " " + ErrorCode + " " + ErrorName + " (" + Offer + (ErrorAction != null ? ", action " + ErrorAction : "") + "): " + Message;
             if (Result != null && Kind != ArenaStateKind.Installing) s += " [" + Result + "]";
             if (Cancelled) s += " [cancelled]";
             return s;
@@ -138,6 +206,8 @@ namespace OpenSmash.Core.Arena
             s.Commit = status.Commit; s.GameVersion = status.GameVersion; s.SharedFrom = status.SharedFrom;
             s.Protocol = status.Protocol ?? 1;
             s.Commands = status.Commands ?? Array.Empty<string>();
+            s.GameRunning = status.GameRunning == true; s.LauncherOpen = status.LauncherOpen == true;
+            s.SetupRunning = status.SetupRunning == true; s.PlayRunning = status.PlayRunning == true; s.SettingsRev = status.SettingsRev;
             Settle(s);
             return s;
         }
@@ -162,6 +232,91 @@ namespace OpenSmash.Core.Arena
         static void ClearError(ArenaState n)
         {
             n.ErrorCode = null; n.ErrorName = null; n.Message = null; n.Offer = ArenaOffer.None; n.ErrorStep = null; n.NeedGb = null; n.FreeGb = null; n.Drive = null;
+            n.ErrorAction = null; n.Problems = null;
+        }
+
+        /// <summary>a PlayAsync begins: Starting (the last play's end and error not kept)</summary>
+        public static ArenaState BeginPlay(ArenaState s, string mode, bool online)
+        {
+            var n = s.Copy();
+            n.Kind = ArenaStateKind.Starting; n.Operation = "play"; n.Result = null; n.Cancelled = false; ClearError(n);
+            n.Progress = new ArenaProgress { Phase = "prepare", Title = "Starting SSBU Arena", Indeterminate = true };
+            n.Play = new ArenaPlayInfo { Mode = mode, Online = online };
+            return n;
+        }
+
+        /// <summary>the state after one line of a running --play (protocol 2) or --play-ranked (protocol 1); a line that changes
+        /// nothing gives s back. done ends at Ready (ArenaHandoff then looks at the install again), error at Error.</summary>
+        public static ArenaState ApplyPlay(ArenaState s, ArenaLine l)
+        {
+            if (l == null) return s;
+            ArenaState n;
+            switch (l.Ev)
+            {
+                case "progress":
+                    if (s.Kind == ArenaStateKind.Playing) return s;
+                    n = s.Copy();
+                    n.Kind = ArenaStateKind.Starting;
+                    n.Progress = new ArenaProgress
+                    {
+                        Phase = l.Phase, Step = l.Step, Title = l.Title ?? n.Progress?.Title, Percent = Math.Max(0, Math.Min(100, l.Percent ?? 0)),
+                        EtaSeconds = l.EtaSeconds, Detail = l.Detail, Indeterminate = l.Percent == null,
+                    };
+                    return n;
+                case "play":
+                    n = s.Copy();
+                    n.Play = (s.Play ?? new ArenaPlayInfo()).Copy();
+                    switch (l.State)
+                    {
+                        case "game_started":
+                            n.Kind = ArenaStateKind.Playing; n.Progress = null;
+                            n.Play.Online = l.Online ?? n.Play.Online; n.Play.GamePid = l.Pid; n.Play.Adopted = l.Adopted == true; n.Play.Exited = false;
+                            break;
+                        case "game_exited":
+                            n.Play.Exited = true; n.Play.ExitCode = l.ExitCode; n.Play.Hint = l.Hint; n.Play.HintMessage = l.Hint != null ? l.Msg : null;
+                            if (n.Kind != ArenaStateKind.Playing) n.Kind = ArenaStateKind.Playing;
+                            if (n.Play.Mode == "play-ranked") n.Kind = ArenaStateKind.Ready;      // (v1: SSBU Arena's launcher stays, the card is free again)
+                            break;
+                        case "launcher": case "launching": case "sign_in":
+                            n.Kind = ArenaStateKind.Starting;
+                            n.Progress = new ArenaProgress
+                            {
+                                Phase = l.State, Indeterminate = true,
+                                Title = l.State == "launcher" ? "SSBU Arena's launcher is getting ready" : l.State == "sign_in" ? "Sign in in SSBU Arena's window" : "Starting SSBU Arena",
+                            };
+                            break;
+                        case "gave_up": n.Play.GaveUp = true; n.Kind = ArenaStateKind.Ready; n.Progress = null; break;
+                        case "forwarded": n.Play.Forwarded = true; n.Kind = ArenaStateKind.Ready; n.Progress = null; break;
+                        default: return s;
+                    }
+                    return n;
+                case "info":
+                    if (l.Renewed != true && l.Expiring != true && l.AccountChanged != true) return s;
+                    n = s.Copy();
+                    n.Play = (s.Play ?? new ArenaPlayInfo()).Copy();
+                    if (l.Renewed == true) { n.Play.Renewed++; n.Play.TicketExpires = l.Expires ?? n.Play.TicketExpires; n.Play.Expiring = false; }
+                    if (l.Expiring == true) n.Play.Expiring = true;
+                    if (l.AccountChanged == true) n.Play.AccountChanged = true;
+                    return n;
+                case "crash_report":
+                    n = s.Copy();
+                    n.Play = (s.Play ?? new ArenaPlayInfo()).Copy();
+                    n.Play.Crash = ArenaCrashReport.From(l);
+                    return n;
+                case "done":
+                    n = s.Copy();
+                    n.Play = (s.Play ?? new ArenaPlayInfo()).Copy();
+                    n.Play.Result = l.Result; n.Play.Secs = l.Secs; n.Play.ExitCode = l.ExitCode ?? n.Play.ExitCode;
+                    n.Kind = ArenaStateKind.Ready; n.Progress = null; n.Result = l.Result;
+                    return n;
+                case "error":
+                {
+                    n = Apply(s, l);
+                    n.Operation = "play"; n.Progress = null;
+                    return n;
+                }
+                default: return s;
+            }
         }
 
         /// <summary>the state after one line of a running setup (a line that changes nothing gives s back)</summary>
@@ -210,8 +365,9 @@ namespace OpenSmash.Core.Arena
                     var n = s.Copy();
                     int code = l.Code ?? ArenaCodes.Internal;
                     n.Kind = code == ArenaCodes.NotSupported ? ArenaStateKind.NotSupported : ArenaStateKind.Error;
-                    n.ErrorCode = code; n.ErrorName = l.Error ?? ArenaCodes.Name(code); n.Message = l.Msg; n.Offer = ArenaCodes.Offer(code);
+                    n.ErrorCode = code; n.ErrorName = l.Error ?? ArenaCodes.Name(code); n.Message = l.Msg; n.Offer = ArenaCodes.OfferFor(code, l.Action);
                     n.ErrorStep = l.Step; n.NeedGb = l.NeedGb; n.FreeGb = l.FreeGb; n.Drive = l.Drive;
+                    n.ErrorAction = l.Action; n.Problems = l.Problems ?? l.Missing;
                     return n;
                 }
                 case "status":
@@ -231,7 +387,7 @@ namespace OpenSmash.Core.Arena
             var n = s.Copy();
             n.Kind = code == ArenaCodes.NotSupported ? ArenaStateKind.NotSupported : ArenaStateKind.Error;
             n.ErrorCode = code; n.ErrorName = ArenaCodes.Name(code); n.Message = msg; n.Offer = ArenaCodes.Offer(code);
-            n.ErrorStep = null; n.NeedGb = null; n.FreeGb = null; n.Drive = null;
+            n.ErrorStep = null; n.NeedGb = null; n.FreeGb = null; n.Drive = null; n.ErrorAction = null; n.Problems = null;
             return n;
         }
 
