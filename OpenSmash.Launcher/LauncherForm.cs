@@ -2329,7 +2329,7 @@ namespace OpenSmash.Launcher
                 if (id != null && id.StartsWith("set:") && id.Contains(":opt:"))
                 {
                     var parts = id.Split(':');
-                    _dropdownHoverIndex = int.Parse(parts[3]);
+                    _dropdownHoverIndex = parts.Length > 3 && int.TryParse(parts[3], out int hoverIdx) ? hoverIdx : -1;
                 }
                 else if (id != null && id.StartsWith("modpick:opt:"))
                     _dropdownHoverIndex = int.Parse(id.Substring("modpick:opt:".Length));
@@ -2411,14 +2411,25 @@ namespace OpenSmash.Launcher
             }
             else if (e.Button == MouseButtons.Right && _view == "settings")
             {
-                string id = HitAt(e.X, e.Y);
-                if (id.StartsWith("set:"))
+                // A setting's row ("set:N") or its value box ("set:N:dd") steps back one value; an open list's options
+                // ("set:N:opt:V") and one-value rows (buttons: theme colors, SSBU Arena's actions) are left alone.
+                int idx = SettingRowIndex(HitAt(e.X, e.Y));
+                if (idx >= 0 && idx < _settings.Length && _settings[idx].Values.Length > 1)
                 {
-                    int idx = int.Parse(id.Substring(4));
                     CycleSetting(idx, -1);
                     Invalidate();
                 }
             }
+        }
+
+        /// <summary>The setting index of a settings row's hit id: "set:N" or "set:N:dd" -> N; anything else -> -1.
+        /// (A right click on a list's value box gave "set:N:dd" to int.Parse: the launcher closed.)</summary>
+        internal static int SettingRowIndex(string? id)
+        {
+            if (id == null || !id.StartsWith("set:", StringComparison.Ordinal)) return -1;
+            string rest = id.Substring(4);
+            if (rest.EndsWith(":dd", StringComparison.Ordinal)) rest = rest.Substring(0, rest.Length - 3);
+            return int.TryParse(rest, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int idx) ? idx : -1;
         }
 
         void OnMouseUp(object sender, MouseEventArgs e)
