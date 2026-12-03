@@ -234,6 +234,19 @@
     "SSBU Arena runs on Windows only.": "SSBU Arena solo funciona en Windows.",
     "SSBU ARENA SITE": "WEB DE SSBU ARENA",
     "Loading...": "Cargando...",
-    "Not available now.": "No disponible ahora."
+    "Not available now.": "No disponible ahora.",
+    "PLAY VANILLA": "JUGAR ORIGINAL",
+    "PLAY MODDED": "JUGAR CON MODS",
+    "COMPETITIVE": "COMPETITIVO",
+    "HOST / JOIN": "CREAR / UNIRSE",
+    "VANILLA": "ORIGINAL",
+    "FRIENDS": "AMIGOS",
+    "The game as it is: your mods stay off.": "El juego tal cual: tus mods quedan desactivados.",
+    "The game with your enabled mods.": "El juego con tus mods activados.",
+    "Ranked and tournament play. Opens SSBU Arena.": "Clasificatorias y torneos. Abre SSBU Arena.",
+    "Ranked and tournament play. Opens its download page.": "Clasificatorias y torneos. Abre su página de descarga.",
+    "Ranked and tournament play. Not available on this system yet.": "Clasificatorias y torneos. Aún no disponible en este sistema.",
+    "A private room by code, without mods.": "Sala privada con código, sin mods.",
+    "← →  SELECT     ENTER  CONFIRM     ESC  BACK": "← →  ELEGIR     ENTER  CONFIRMAR     ESC  VOLVER"
   }
 }

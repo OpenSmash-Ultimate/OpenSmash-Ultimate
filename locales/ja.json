@@ -234,6 +234,19 @@
     "SSBU Arena runs on Windows only.": "SSBU Arena は Windows 専用です。",
     "SSBU ARENA SITE": "SSBU ARENA サイト",
     "Loading...": "読み込み中...",
-    "Not available now.": "現在利用できません。"
+    "Not available now.": "現在利用できません。",
+    "PLAY VANILLA": "バニラでプレイ",
+    "PLAY MODDED": "MODありでプレイ",
+    "COMPETITIVE": "競技",
+    "HOST / JOIN": "ホスト / 参加",
+    "VANILLA": "バニラ",
+    "FRIENDS": "フレンド",
+    "The game as it is: your mods stay off.": "ゲームそのまま。MODは無効です。",
+    "The game with your enabled mods.": "有効にしたMODを使って起動します。",
+    "Ranked and tournament play. Opens SSBU Arena.": "ランクと大会向け。SSBU Arenaを開きます。",
+    "Ranked and tournament play. Opens its download page.": "ランクと大会向け。ダウンロードページを開きます。",
+    "Ranked and tournament play. Not available on this system yet.": "ランクと大会向け。このシステムではまだ利用できません。",
+    "A private room by code, without mods.": "コードで入るプライベートルーム（MODなし）。",
+    "← →  SELECT     ENTER  CONFIRM     ESC  BACK": "← →  選択     ENTER  決定     ESC  戻る"
   }
 }

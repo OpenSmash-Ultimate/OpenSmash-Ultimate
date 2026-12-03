@@ -10,6 +10,7 @@ public static class ProcessRunner
     {
         var info = command.StartInfo(capture: true);
         if (game) foreach (string name in Commands.ClearedGameVariables) info.Environment.Remove(name);
+        if (game && command.Environment != null) foreach (var entry in command.Environment) info.Environment[entry.Key] = entry.Value;
         if(environment!=null)foreach(var entry in environment)info.Environment[entry.Key]=entry.Value;
         using var process = new Process { StartInfo = info };
         if(logPath!=null)Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(logPath))!);

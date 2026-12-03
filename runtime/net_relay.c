@@ -283,21 +283,40 @@ static const char *no_ticket_hint(void) {
 #endif
 }
 
+/* online_name.txt (one is picked and kept there when it is missing), where SSBU_NET_NAME does not say a name. */
+static void name_from_file(void) {
+    char line[256];
+    if (getenv("SSBU_NET_NAME")) return;
+    if (!settings_line_read(config_path(CONFIG_ONLINE_NAME), line, sizeof line) || !line[0]) {
+        snprintf(line, sizeof line, "Player%04u", 1000 + (unsigned)(GetTickCount64() * 2654435761u >> 7) % 9000);
+        settings_line_write(config_path(CONFIG_ONLINE_NAME), line);
+        fprintf(stderr, "[net] online as %s (change it in the settings: Esc)\n", line);
+    }
+    snprintf(name, sizeof name, "%s", line);
+}
+
+/* The launcher's Host / Join (SSBU_PRIVATE_PLAY=host, or a host's room code to join): this start only, the saved
+ * settings stay as they are. It wins over SSBU_NET_RELAY and SSBU_NET_ROOM, which the macOS and Linux scripts set from
+ * those settings. 0: none of it, 1: Host, 2: Join. */
+static const char *private_target(void) {
+    const char *v = getenv("SSBU_PRIVATE_PLAY");
+    return v && *v ? v : NULL;
+}
+int net_private_play(void) {
+    const char *v = private_target();
+    return !v ? 0 : !_stricmp(v, "host") ? 1 : 2;
+}
+
 static void configure_from_files(void) {
     char line[256], host[256] = "", code[NAME_LEN + 1] = "";
     if (settings_line_read(config_path(CONFIG_ONLINE_SERVER), line, sizeof line)) sscanf(line, "%255s %32s", host, code);
     if (!host[0] || !_stricmp(host, "off")) return;
+    /* "host [room]": this game hosts a private room (the same as SSBU_NET_HOST) */
+    if (!_stricmp(host, "host")) { hosting = 1; snprintf(host, sizeof host, "127.0.0.1:%u", port); }
     if (means_public_lobby(host)) snprintf(host, sizeof host, "%s", PUBLIC_LOBBY);
     snprintf(relay_text, sizeof relay_text, "%s", host);
     if (code[0] && !getenv("SSBU_NET_ROOM")) { snprintf(room, sizeof room, "%s", code); room_named = 1; }
-    if (!getenv("SSBU_NET_NAME")) {
-        if (!settings_line_read(config_path(CONFIG_ONLINE_NAME), line, sizeof line) || !line[0]) {
-            snprintf(line, sizeof line, "Player%04u", 1000 + (unsigned)(GetTickCount64() * 2654435761u >> 7) % 9000);
-            settings_line_write(config_path(CONFIG_ONLINE_NAME), line);
-            fprintf(stderr, "[net] online as %s (change it in the settings: Esc)\n", line);
-        }
-        snprintf(name, sizeof name, "%s", line);
-    }
+    name_from_file();
     /* (v0.5.0: online_direct.txt does not turn direct paths on with a lobby server: they show the player's
      * address, so they are off there unless SSBU_NET_DIRECT=1 asks for them with another lobby. It is read for private
      * rooms, where they are on by default: net_start's "a private room") */
@@ -350,6 +369,7 @@ int net_rollback_default(void) {
      * 3-4 % at 120-150 ms, input delay from the measured trip up to 9 frames, 0 desyncs in pair runs (#254-#277); online_rollback.txt
      * "off" or the settings menu gives the game's own netcode) */
     if (settings_line_read(config_path(CONFIG_ONLINE_ROLLBACK), line, sizeof line) && !_strnicmp(line, "off", 3)) return v;
+    if (private_target()) return v = 1;
     /* (a private room started by Host/Join SSBU Netplay.bat: SSBU_NET_HOST or SSBU_NET_RELAY, no --online) */
     if (h && *h && strcmp(h, "0")) return v = 1;
     if (r && *r) return v = _stricmp(r, "off") != 0;
@@ -382,8 +402,10 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
     }
     const char *h = getenv("SSBU_NET_HOST"), *r = getenv("SSBU_NET_RELAY"), *v;
     hosting = h && *h && strcmp(h, "0");
+    if (private_target()) { r = private_target(); hosting = 0; }
+    if (r && !_stricmp(r, "host")) hosting = 1;   /* (the macOS and Linux launchers pass the file's first word) */
     if ((v = getenv("SSBU_NET_PORT")) && atoi(v) > 0 && atoi(v) < 65536) port = (u16)atoi(v);
-    if ((v = getenv("SSBU_NET_ROOM")) && *v) { snprintf(room, sizeof room, "%s", v); room_named = 1; }
+    if (!private_target() && (v = getenv("SSBU_NET_ROOM")) && *v) { snprintf(room, sizeof room, "%s", v); room_named = 1; }
     if ((v = getenv("SSBU_NET_NAME")) && *v) snprintf(name, sizeof name, "%s", v);
     if ((v = getenv("SSBU_NET_LOG"))) logging = atoi(v) > 0 ? atoi(v) : 1;
     if ((v = getenv("SSBU_NET_DIRECT"))) direct_ok = !strcmp(v, "1");
@@ -410,7 +432,8 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
         else if (_stricmp(r, "off")) snprintf(relay_text, sizeof relay_text, "%s", r);
     }
     else if (settings_online()) configure_from_files();
-    if (!hosting && relay_text[0] && _stricmp(relay_text, "lan")) discord_join_at_start();
+    if (net_private_play()) name_from_file();
+    else if (!hosting && relay_text[0] && _stricmp(relay_text, "lan")) discord_join_at_start();
     lan_mode = !hosting && !_stricmp(relay_text, "lan");
     /* (a private room: the host's own game is the relay, on the players' own network or at an address the host gave out
      * by hand, and This network (LAN) finds it by the host's beacons, which are only sent with direct connections on.
@@ -2949,6 +2972,36 @@ int net_peer_quality(NetPeerQ *out, int max) {
     return n;
 }
 
+/* A hosted room's code for friends: 0 not hosting or not known yet, 1 one for the internet (UPnP, else STUN),
+ * 2 only one for this network. */
+int net_share_code(char out[12]) {
+    start();
+    LONG u = upnp_state;
+    if (!configured || !hosting || relay_sock == INVALID_SOCKET || !u) return 0;
+    unsigned a, b, c, d;
+    const char *ip = u == 1 ? public_ip : u == 5 ? stun_ip : "";
+    if (sscanf(ip, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+        room_code_of(a << 24 | b << 16 | c << 8 | d, u == 5 ? stun_port : port, out);
+        return 1;
+    }
+    if (sscanf(lan_ip, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return 0;
+    room_code_of(a << 24 | b << 16 | c << 8 | d, port, out);
+    return 2;
+}
+
+/* How joining stands: NET_JOIN_* (net.h); why: a refusal's words, with what differs. */
+int net_join_state(char *why, size_t n) {
+    start();
+    if (n) why[0] = 0;
+    if (!configured) return NET_JOIN_TRYING;
+    if (joined) return NET_JOIN_JOINED;
+    if (reject_text[0]) {
+        snprintf(why, n, "%s%s%s", reject_text, reject_detail[0] ? "\n" : "", reject_detail);
+        return NET_JOIN_REFUSED;
+    }
+    return net_unreachable() ? NET_JOIN_UNREACHABLE : NET_JOIN_TRYING;
+}
+
 void net_status(char *out, size_t n) {
     start();
     if (net_backend) { net_backend->status(out,n); return; }
@@ -2978,7 +3031,7 @@ void net_status(char *out, size_t n) {
             snprintf(out + l, n - l, "\nYour router changes ports (symmetric NAT): relayed through the lobby. Turn on UPnP or NAT-PMP in the router for direct paths");
         return;
     }
-    char share[192] = "";
+    char share[192] = "", hosted[32] = "";
     if (hosting) {
         LONG u = upnp_state;
         if (u == 0) snprintf(share, sizeof share, "  | opening port %u on the router...", port);
@@ -2986,8 +3039,15 @@ void net_status(char *out, size_t n) {
         else if (u == 4) snprintf(share, sizeof share, "  | router behind another NAT: only same-network friends can join (%s:%u)", lan_ip, port);
         else if (u == 5) snprintf(share, sizeof share, "  | friends join %s:%u (STUN: if the router keeps the mapping)", stun_ip, stun_port);
         else snprintf(share, sizeof share, "  | UPnP %s: only same-network friends can join (%s:%u)", u == 2 ? "unavailable" : "refused", lan_ip, port);
+        unsigned a, b, c, d;
+        const char *ip = u == 1 ? public_ip : u == 5 ? stun_ip : "";
+        if (sscanf(ip, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {   /* (first: the menu's row is cut at 110 characters) */
+            char code[12];
+            room_code_of(a << 24 | b << 16 | c << 8 | d, u == 5 ? stun_port : port, code);
+            snprintf(hosted, sizeof hosted, "room code %s | ", code);
+        }
         if (lan_state == NET_LAN_ANNOUNCING) snprintf(share + strlen(share), sizeof share - strlen(share), "  | announced on this network");
     }
-    snprintf(out, n, "Netplay: room %s, %ld player%s, %s 10.13.%u.%u, ping %ld ms%s", room, (long)members, members == 1 ? "" : "s",
+    snprintf(out, n, "Netplay: %sroom %s, %ld player%s, %s 10.13.%u.%u, ping %ld ms%s", hosted, room, (long)members, members == 1 ? "" : "s",
              name, my_ip >> 8 & 255, my_ip & 255, (long)ping_ms, share);
 }
