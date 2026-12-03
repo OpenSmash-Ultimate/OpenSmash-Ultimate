@@ -79,6 +79,15 @@ try
         File.Delete(p.GameExecutable);
     }
     ChangeChecks.Tracker(root);
+    // (v0.5.7) a copy on main after the release (an older installer took main) is offered the release, as on Windows;
+    // main's channel and a git checkout keep "newer than main" up to date (stale_game 00183F10, 02-03/12)
+    Check(MainWindow.UpdateDecision("v0.5.6","behind",0,false)==("available","OpenSmash v0.5.6 is available: this copy is not the release's sources.",1),"update: a copy ahead of the release is offered the release");
+    Check(MainWindow.UpdateDecision("v0.5.6","diverged",3,false).State=="available","update: a copy on another line than the release is offered the release");
+    Check(MainWindow.UpdateDecision("v0.5.6","ahead",4,false)==("available","A newer version is on GitHub: 4 new commit(s).",4),"update: a newer release, as before");
+    Check(MainWindow.UpdateDecision("v0.5.6","identical",0,false).State=="uptodate","update: the release's own tree");
+    Check(MainWindow.UpdateDecision("main","behind",0,false).State=="uptodate","update: the main channel ahead of main: up to date, as before");
+    Check(MainWindow.UpdateDecision("v0.5.6","behind",0,true).State=="uptodate","update: a git checkout ahead of the release is left alone");
+    Check(MainWindow.UpdateDecision("main","diverged",2,false).State=="error","update: main's channel on another branch: error, as before");
     var project = new Project(root, Project.CurrentPlatform);
     Check(Project.AtLauncherLocation(root)==root,"launcher uses the project beside its executable");
     string empty=Path.Combine(root,"empty-launcher-folder");Directory.CreateDirectory(empty);

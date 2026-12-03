@@ -7,6 +7,7 @@ public sealed partial class MainWindow
 {
     bool _updateBusy;
     string _updateStatus="";
+    string? _releaseCommit;   // (v0.5.7: the release's commit the last check found, for the update step: OPENSMASH_UPDATE_COMMIT)
     const string UpdateApi="https://api.github.com/repos/OpenSmash-Ultimate/OpenSmash-Ultimate";
     async Task<JsonDocument> GitHub(string path)
     {
@@ -20,19 +21,23 @@ public sealed partial class MainWindow
         if(_closed||_updateBusy)return;
         _updateBusy=true;_updateStatus="checking";Surface.SetUpdateResult("checking","");
         string local="",head="",message="";int behind=0;
+        _releaseCommit=null;
         try
         {
             local=await LocalSourceCommit();
             if(!Regex.IsMatch(local,@"^[0-9a-fA-F]{40}$"))throw new InvalidOperationException("This copy does not name its source commit. Updates cannot be checked.");
-            using var latest=await GitHub("/commits/"+await UpdateRef());head=latest.RootElement.GetProperty("sha").GetString()??"";
+            string updateRef=await UpdateRef();
+            using var latest=await GitHub("/commits/"+updateRef);head=latest.RootElement.GetProperty("sha").GetString()??"";
+            var p=RequireProject();
+            bool gitCheckout=Directory.Exists(p.PathIn(".git"))||File.Exists(p.PathIn(".git"));
+            if(!gitCheckout&&!updateRef.Equals("main",StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(head,@"^[0-9a-fA-F]{40}$"))_releaseCommit=head.ToLowerInvariant();
             if(local.Equals(head,StringComparison.OrdinalIgnoreCase)){_updateStatus="uptodate";message="OpenSmash is up to date.";}
             else
             {
                 using var comparison=await GitHub("/compare/"+local+"..."+head);
                 string status=comparison.RootElement.GetProperty("status").GetString()??"";
                 behind=comparison.RootElement.TryGetProperty("ahead_by",out var count)?count.GetInt32():0;
-                _updateStatus=status=="ahead"?"available":status is "identical" or "behind"?"uptodate":"error";
-                message=status switch {"ahead"=>$"A newer version is on GitHub: {behind} new commit(s).","behind"=>"This copy is newer than GitHub's main branch.","identical"=>"OpenSmash is up to date.",_=>"This copy comes from a different branch. Update it with git."};
+                (_updateStatus,message,behind)=UpdateDecision(updateRef,status,behind,gitCheckout);
             }
         }
         catch(Exception error){_updateStatus="error";message=error.Message;}
@@ -42,6 +47,22 @@ public sealed partial class MainWindow
             string choice=await Surface.ShowUpdatePrompt();
             if(choice=="update"&&!_closed)await ApplyUpdate();
         }
+    }
+    /// <summary>(v0.5.7) what a check says, from GitHub's comparison of this copy with the update's ref (status, ahead_by).
+    /// On a release (updateRef a tag, not a git checkout) a copy that is not the release's commit - newer than it or from
+    /// another line - is "available", as the Windows launcher's release mode says (Updater.GameOutdated), and the update
+    /// step (tools/linux/install_linux.py update_ref, since 0.5.6) puts the release's sources in place. Before, such a copy
+    /// was "up to date" with no UPDATE button, while Play said the game was stale and to press Update: Linux and macOS
+    /// copies that an older installer had brought to main (bf59179, after 0.5.6) were stuck there (stale_game 00183F10,
+    /// 8 PCs, 02-03/12). main, or a git checkout: as before.</summary>
+    public static (string State,string Message,int Behind) UpdateDecision(string updateRef,string status,int ahead,bool gitCheckout)
+    {
+        bool release=!gitCheckout&&!updateRef.Equals("main",StringComparison.OrdinalIgnoreCase);
+        if(status=="ahead")return ("available",$"A newer version is on GitHub: {ahead} new commit(s).",ahead);
+        if(status=="identical")return ("uptodate","OpenSmash is up to date.",0);
+        if(release&&status is "behind" or "diverged")return ("available",$"OpenSmash {Uri.UnescapeDataString(updateRef)} is available: this copy is not the release's sources.",1);
+        if(status=="behind")return ("uptodate","This copy is newer than GitHub's main branch.",0);
+        return ("error","This copy comes from a different branch. Update it with git.",0);
     }
     // Update channel (issue #329, as tools/install_opensmash.ps1): the newest versioned release by default; main commit
     // by commit is opt-in for testers (OPENSMASH_UPDATE_CHANNEL=main, or "main" in tools/update_channel.txt). No release yet: main.
@@ -98,6 +119,9 @@ public sealed partial class MainWindow
             Command command=p.Platform==DesktopPlatform.Windows
                 ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,"-UpdateOnly"],p.Root)
                 :new("/bin/bash",[p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--update-only","--yes"],p.Root);
+            // (v0.5.7) the release the check found, as the Windows launcher hands it to its installer (s_updateCommit): the
+            // sources go to that commit whether this copy is behind or ahead of it
+            if(_releaseCommit!=null)command=command with {Environment=new Dictionary<string,string>{["OPENSMASH_UPDATE_COMMIT"]=_releaseCommit}};
             await RunUpdateStep(command,"source_update.log");
             ProjectLayout.Normalize(p.Root);
             string after=await LocalSourceCommit();
