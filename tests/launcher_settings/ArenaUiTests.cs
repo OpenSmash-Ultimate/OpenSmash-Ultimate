@@ -3,7 +3,7 @@
 // code has its sentence and its button; the tab is there only while SSBU Arena is installed (after Controllers), drawn from the
 // recorded schema without the three shared rows; the sliders' lists stay short; the six catalogs translate what the card says.
 // LAUNCHER_TEST_ARENA_SHOTS=<folder>: one picture per state of the card and of the tab (1280x720), for a review;
-// LAUNCHER_TEST_ARENA_SHOTS_LANGS=de,fr: the card's again in those languages.
+// LAUNCHER_TEST_ARENA_SHOTS_LANGS=de,fr: the card's again in those languages. LAUNCHER_TEST_PLAY_SHOTS=<folder>: the PLAY page.
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
@@ -171,8 +171,89 @@ static partial class Tests
             Check(missing.Count == 0, $"{Path.GetFileName(file)}: the card and the tab translated" + (missing.Count > 0 ? $" ({missing.Count} missing): " + string.Join(" | ", missing.Take(10)) : ""));
         }
 
+        PlayPageFits(form, states, Environment.GetEnvironmentVariable("LAUNCHER_TEST_PLAY_SHOTS"));
         string? shots = Environment.GetEnvironmentVariable("LAUNCHER_TEST_ARENA_SHOTS");
         if (!string.IsNullOrEmpty(shots)) ArenaShots(form, shots, states, rec);
+    }
+
+    /// <summary>the PLAY page above the status bar, without scrolling, at the default 1280x720 and at the smallest
+    /// window (854x480), with the RANKED card and without it (OPENSMASH_ARENA_CARD=0); the play cards taller than the
+    /// RANKED card. LAUNCHER_TEST_PLAY_SHOTS=<folder>: its pictures.</summary>
+    static void PlayPageFits(LauncherForm form, List<(string Name, ArenaState State)> states, string? outDir)
+    {
+        var type = typeof(LauncherForm);
+        void Set(string f, object? v) => type.GetField(f, Any)!.SetValue(form, v);
+        var oldSize = form.ClientSize; var oldLoc = form.Location; var oldStart = form.StartPosition;
+        string? oldCard = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_CARD");
+        Set("_built", true);
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-20000, -20000);
+        form.Show(); Application.DoEvents();
+        if (outDir != null) Directory.CreateDirectory(outDir);
+        RectangleF[] Paint(int w, int h, string? save)
+        {
+            form.ClientSize = new Size(w, h); Application.DoEvents();
+            Set("_view", "play");
+            type.GetField("_paintedView", Any)!.SetValue(form, "play");
+            type.GetField("_viewAt", Any)!.SetValue(form, -10d);
+            type.GetField("_shownAt", Any)!.SetValue(form, 0d);
+            type.GetField("_heroAt", Any)!.SetValue(form, -10d);
+            using (var warm = new Bitmap(w, h)) form.DrawToBitmap(warm, new Rectangle(0, 0, w, h));
+            Thread.Sleep(250); Application.DoEvents();
+            using var bmp = new Bitmap(w, h);
+            form.DrawToBitmap(bmp, new Rectangle(0, 0, w, h));
+            if (save != null && outDir != null) bmp.Save(Path.Combine(outDir, save));
+            var hits = (System.Collections.IList)type.GetField("_hits", Any)!.GetValue(form)!;
+            var list = new List<RectangleF>();
+            foreach (var o in hits)
+            {
+                var t = o.GetType();
+                string id = (string)t.GetField("Id")!.GetValue(o)!;
+                if (id.StartsWith("play:") || id.StartsWith("arena:"))
+                    list.Add(new RectangleF((float)t.GetField("X")!.GetValue(o)!, (float)t.GetField("Y")!.GetValue(o)!, (float)t.GetField("W")!.GetValue(o)!, (float)t.GetField("H")!.GetValue(o)!));
+            }
+            return list.ToArray();
+        }
+        void Show(string name) { Set("_arenaState", states.First(x => x.Name == name).State); Set("_arenaNote", ""); Set("_sel", 0); Set("_keys", false); }
+        try
+        {
+            foreach (var (w, h) in new[] { (1280, 720), (854, 480) })
+            {
+                float status = h - 40f * h / 720;
+                Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", null);
+                foreach (string st in new[] { "ready", "installing", "error-game-files", "playing", "error-arena-menu" })
+                {
+                    Show(st);
+                    string? pic = w == 1280 ? "play-" + st + ".png" : st == "ready" ? "play-ready-smallest-854x480.png" : null;
+                    var r = Paint(w, h, pic);
+                    // (while SSBU Arena's game runs the three are not live: only the RANKED card's area is there)
+                    var cards = r.Where(x => x.Width < w * 0.6f && x.Height > 100f * h / 720).ToList();
+                    Check(r.Length >= (st == "playing" ? 1 : 4) && r.All(x => x.Bottom <= status + 0.5f), $"play page {w}x{h}, {st}: the cards above the status bar");
+                    if (cards.Count > 0)
+                    {
+                        float top = cards.Min(x => x.Height), arena = r.First(x => x.Width > w * 0.6f).Height;
+                        Check(top > arena, $"play page {w}x{h}, {st}: the play cards taller than RANKED ({top:0} > {arena:0})");
+                    }
+                }
+                Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", "0");
+                var two = Paint(w, h, w == 1280 ? "play-no-arena.png" : "play-no-arena-smallest-854x480.png");
+                Check(two.Length == 3 && two.All(x => x.Bottom <= status + 0.5f), $"play page {w}x{h} without SSBU Arena: two columns above the status bar");
+            }
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", null);
+            if (outDir != null)
+            {   // German: the longest texts
+                string before = UiLocale.Preference;
+                UiLocale.Select("de");
+                foreach (string st in new[] { "ready", "installing" }) { Show(st); Paint(1280, 720, "de-play-" + st + ".png"); }
+                UiLocale.Select(before);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", oldCard);
+            form.Hide();
+            form.ClientSize = oldSize; form.StartPosition = oldStart; form.Location = oldLoc;
+        }
     }
 
     static void ArenaShots(LauncherForm form, string outDir, List<(string Name, ArenaState State)> states, string rec)

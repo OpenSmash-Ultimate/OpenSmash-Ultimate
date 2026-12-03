@@ -1065,7 +1065,7 @@ namespace OpenSmash.Launcher
         }
 
         void PaintCard(Graphics g, string id, float x, float y, float w, float h, int reveal, bool keyHot,
-            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false)
+            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false, string? number = null)
         {
             float s = _s;
             var st = PushReveal(g, reveal);
@@ -1098,6 +1098,14 @@ namespace OpenSmash.Launcher
             using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
 
             float pad = 24 * s;
+            if (number != null)
+            {   // a tall card (the PLAY page's): its number big and faint at the top right, the title big at the bottom
+                // with the description under it and the arrow at the bottom right
+                PaintTallCard(g, x, y, w, h, e, live, badge, badgeBg, badgeFg, title, desc, number);
+                if (live) AddHit(id, x, y, w, h);
+                PopFade(g, st);
+                return;
+            }
             Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
             float titlePx = 30 * s;
             float maxTitleW = w - pad - 44 * s;
@@ -1112,6 +1120,33 @@ namespace OpenSmash.Launcher
                 AddHit(id, x, y, w, h);
             }
             PopFade(g, st);
+        }
+
+        void PaintTallCard(Graphics g, float x, float y, float w, float h, float e, bool live,
+            string badge, Color badgeBg, Color badgeFg, string title, string desc, string number)
+        {
+            float s = _s, pad = 26 * s, cut = 22 * s;
+            Badge(g, badge, x + pad, y + 24 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
+            // the number: as the section's "01 / PLAY", faint, brighter on hover
+            Theme.Label(g, number, FD(84 * s), A(Theme.Mix(White(18), Theme.Fade(Theme.Accent, 0.35f), e)), x + pad, y + 26 * s, 64 * s, 0.5f * s,
+                StringAlignment.Far, w - pad - cut - 10 * s);
+            // a short red rule, then the title as big as fits, then the description (two lines)
+            float tw = w - pad * 2 - 36 * s;
+            float titlePx = 46 * s;
+            while (titlePx > 22 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > tw) titlePx -= 1 * s;
+            float titleY = y + h - 132 * s;
+            using (var b = new SolidBrush(A(Theme.Mix(Theme.Dim, Theme.Accent, Math.Max(e, badgeBg == Theme.Accent ? 1 : 0)))))
+                g.FillRectangle(b, x + pad, titleY - 14 * s, 28 * s + 20 * s * e, 3 * s);
+            Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, titleY, 40 * s, 0.3f * s);
+            string d = UiLocale.Text(desc);
+            float dpx = 15 * s;
+            while (dpx > 12 * s && g.MeasureString(d, FB(dpx), (int)Math.Max(1, tw)).Height > 46 * s) dpx -= 0.5f * s;
+            Theme.DrawWrapped(g, desc, FB(dpx), A(Theme.Muted), x + pad, y + h - 78 * s, tw, 48 * s);
+            if (live)
+            {
+                float ax = x + w - 46 * s + 6 * s * e;
+                DrawArrow(g, A(Theme.Mix(Theme.Dim, Theme.Accent, e)), ax, y + h - 56 * s);
+            }
         }
 
         // .road-item hover: a red wash that grows from the left

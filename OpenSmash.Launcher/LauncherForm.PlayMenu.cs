@@ -79,7 +79,9 @@ namespace OpenSmash.Launcher
         {
             float s = _s, x = Gutter * s, y = ContentTop * s;
             int cols = PlayColumns;
-            float gap = 18 * s, cw = (W - 2 * x - gap * (cols - 1)) / cols, ch = 160 * s;
+            // the play cards tall (the page's main choice), the RANKED card lower under them; without it two rows of two;
+            // all of it above the status bar at any size (everything is drawn from the height)
+            float gap = 18 * s, cw = (W - 2 * x - gap * (cols - 1)) / cols, ch = (cols > 2 ? 236 : 200) * s;
             PaintSectionHead(g, "01 / PLAY", "PLAY");
             var choices = PlayChoices;
             for (int i = 0; i < choices.Length; i++)
@@ -87,8 +89,8 @@ namespace OpenSmash.Launcher
                 string id = choices[i];
                 bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
                 if (id == "play:arena")
-                {   // (across the page, under the three, as tall as they are: LauncherForm.Arena.cs)
-                    float ay = y + 16 * s + ch + gap, ah = Math.Min(ch, H - StatusH * s - 12 * s - ay);
+                {   // (across the page, under the three and lower than they are: LauncherForm.Arena.cs)
+                    float ay = y + 16 * s + ch + gap, ah = Math.Min(156 * s, H - StatusH * s - 12 * s - ay);
                     PaintArenaCard(g, x, ay, W - 2 * x, ah, i, selected);
                     continue;
                 }
@@ -100,7 +102,7 @@ namespace OpenSmash.Launcher
                 };
                 bool live = !Busy;
                 PaintCard(g, live ? id : "", x + (i % cols) * (cw + gap), y + 16 * s + (i / cols) * (ch + gap), cw, ch, i, selected,
-                    badge, id == "play:mods" ? Theme.Accent : Color.Empty, Theme.Text, title, desc, wrap: cols > 2);
+                    badge, id == "play:mods" ? Theme.Accent : Color.Empty, Theme.Text, title, desc, wrap: cols > 2, number: (i + 1).ToString("00"));
             }
         }
     }
