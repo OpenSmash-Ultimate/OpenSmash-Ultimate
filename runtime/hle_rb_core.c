@@ -4089,7 +4089,8 @@ static void net_gone_show(int p) {   /* (once this game's fight runs on past the
     if (h) CloseHandle(h);
 }
 /* (this game cut off from the others in the fight - the host gone, or the host gave up on it: the game's own penalty
- * record for a disconnection is left as it is at the match's end, hle_online_delay.c penalty_settle) */
+ * record for a disconnection is left as it is at the match's end, hle_online_delay.c penalty_settle - with
+ * SSBU_NET_PENALTY=game only: by default the online ban is off and no record is kept) */
 int rb_online_self_cut(void) { return net_self_cut; }
 static void net_all_gone(const char *why) {   /* (a joiner without the host: every other player's pads came through it) */
     net_self_cut = 1;
@@ -4553,6 +4554,7 @@ static void savestates(Cpu *c, u64 frame) {
     if (net_mode == 2 && !S.in_fight && net_online && !online_match) online_here();
     if (net_mode == 2 && !S.in_fight) net_seed_global("menus");
     if (net_mode == 2 && !S.in_fight && frame % 30 == 0) { void online_penalty_watch(const char *where); online_penalty_watch("menus"); }   /* (hle_online_delay.c) */
+    if (net_mode == 2 && !S.in_fight) { void online_penalty_test(Cpu *c); online_penalty_test(c); }   /* (hle_online_delay.c: SSBU_NET_PENALTY_TEST) */
     /* (net mode, from a match set-up until the fight: each frame waits for the game's other threads to be at a
      * wait - loading done - up to SSBU_RB_NET_SETTLE_MS (default 500). The fighters' entrances begin once their
      * files are loaded, checked each frame, so the frame they began on followed each PC's disk: the slower PC
