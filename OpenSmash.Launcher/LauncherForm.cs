@@ -3429,14 +3429,14 @@ namespace OpenSmash.Launcher
             }
 
             string zipPath = Path.Combine(Path.GetTempPath(), $"setup_{Guid.NewGuid():N}.zip");
-            await File.WriteAllBytesAsync(zipPath, bytes);
             try
             {
+                await File.WriteAllBytesAsync(zipPath, bytes);
                 System.IO.Compression.ZipFile.ExtractToDirectory(zipPath, destDir, true);
             }
             finally
             {
-                File.Delete(zipPath);
+                try { File.Delete(zipPath); } catch { }   // (also a half-written zip; a failed delete doesn't hide the real error)
             }
         }
 
@@ -4656,10 +4656,10 @@ namespace OpenSmash.Launcher
             try
             {
                 // A stable profile keeps the HTTP cache (thumbnails, CDN assets) across
-                // launches; the old throwaway temp profile re-downloaded everything.
+                // launches; the old throwaway temp profile re-downloaded everything. (Under RecompLauncher: {data}\cache.)
                 string userDataFolder = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "OpenSmash", "WebView2");
+                    OpenSmash.Core.RecompLauncherData.CacheFolder() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSmash"),
+                    "WebView2");
                 Directory.CreateDirectory(userDataFolder);
 
                 var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);

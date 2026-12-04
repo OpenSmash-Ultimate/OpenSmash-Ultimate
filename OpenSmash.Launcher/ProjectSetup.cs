@@ -175,13 +175,8 @@ namespace OpenSmash.Launcher
             return IsProject(remembered) ? remembered : null;
         }
 
-        // %LOCALAPPDATA%\OpenSmash\project_folder.txt; OPENSMASH_SETTINGS_DIR moves it (tests).
-        static string RememberFile()
-        {
-            string? dir = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR");
-            if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSmash");
-            return Path.Combine(dir, "project_folder.txt");
-        }
+        // %LOCALAPPDATA%\OpenSmash\project_folder.txt; OPENSMASH_SETTINGS_DIR moves it (tests), RecompLauncher's {data} holds it.
+        static string RememberFile() => Path.Combine(OpenSmash.Core.RecompLauncherData.SettingsFolder() ?? "OpenSmash", "project_folder.txt");
 
         public static string Remembered()
         {

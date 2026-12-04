@@ -68,8 +68,13 @@ namespace OpenSmash.Launcher
             UiLocale.Initialize(repo);
             if (ProjectSetup.IsProject(repo)) SetupReports.Root = repo;
 
-            // Extract embedded resources (PowerShell scripts, icon) to a temp folder
-            string workDir = Path.Combine(Path.GetTempPath(), "OpenSmash_" + Guid.NewGuid().ToString("N")[..8]);
+            // Extract embedded resources (PowerShell scripts, icon) to a temp folder. Nothing removes it afterwards, so under
+            // RecompLauncher it goes in {data}\cache rather than %TEMP% (RecompLauncherData.cs), and the older ones there are
+            // deleted first. (Each start keeps its own name: on the first-start hand-off the closing launcher still has its
+            // emblem.png open, so a shared folder could not be emptied; its folder goes at the next start.)
+            string? cache = OpenSmash.Core.RecompLauncherData.CacheFolder();
+            if (cache != null) DeleteOldWorkDirs(cache);
+            string workDir = Path.Combine(cache ?? Path.GetTempPath(), "OpenSmash_" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(workDir);
             ExtractResources(workDir);
 
@@ -126,6 +131,18 @@ namespace OpenSmash.Launcher
         private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
 
         // ---------------------------------------------------------------------------
+        // Under RecompLauncher: the work folders earlier starts left in {data}\cache (one still in use stays until next time)
+        static void DeleteOldWorkDirs(string cache)
+        {
+            try
+            {
+                if (!Directory.Exists(cache)) return;
+                foreach (string dir in Directory.GetDirectories(cache, "OpenSmash_*"))
+                    try { Directory.Delete(dir, true); } catch { }
+            }
+            catch { }
+        }
+
         // Extract embedded resources to working directory
         static void ExtractResources(string workDir)
         {

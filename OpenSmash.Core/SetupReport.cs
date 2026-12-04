@@ -417,9 +417,10 @@ namespace OpenSmash.Core
             }
         }
 
-        /// <summary>where the codes sent are kept: the user's local application data (no install needed)</summary>
+        /// <summary>where the codes sent are kept: the user's local application data (no install needed); RecompLauncher's {data}</summary>
         public static string SentFile()
         {
+            if (RecompLauncherData.Folder() is { } data) return Path.Combine(data, "setup_reports_sent.txt");
             string dir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
             return Path.Combine(dir, "OpenSmash", "setup_reports_sent.txt");
