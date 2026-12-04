@@ -43,7 +43,7 @@ internal sealed class HostJoinForm : Form
             return b;
         }
 
-        rows.Controls.Add(Line("Both start the game without mods. Your mod list and settings stay as they are.", Theme.Muted));
+        rows.Controls.Add(Line("Both start the game with your enabled mods: the host and the joiner need the same ones. Your mod list and settings stay as they are.", Theme.Muted));
 
         rows.Controls.Add(Line("HOST", Theme.Text, 18, true, gap));
         rows.Controls.Add(Line("In the game: Local Wireless > Create a Room. The game copies your room code to give to friends.", Theme.Muted));

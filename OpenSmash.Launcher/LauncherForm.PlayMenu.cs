@@ -98,7 +98,7 @@ namespace OpenSmash.Launcher
                 {
                     "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods stay off."),
                     "play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),
-                    _ => ("FRIENDS", "HOST / JOIN", "A private room by code, without mods."),
+                    _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
                 };
                 bool live = !Busy;
                 PaintCard(g, live ? id : "", x + (i % cols) * (cw + gap), y + 16 * s + (i / cols) * (ch + gap), cw, ch, i, selected,
