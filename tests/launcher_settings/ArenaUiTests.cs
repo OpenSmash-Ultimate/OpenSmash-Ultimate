@@ -58,6 +58,7 @@ static partial class Tests
         list.Add(("playing", ArenaCard.ApplyPlay(starting, Line("{\"v\":2,\"ev\":\"play\",\"state\":\"game_started\",\"online\":true,\"pid\":4242}"))));
         list.Add(("error-game-files", ArenaCard.ApplyPlay(starting, Line("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":51,\"error\":\"game_files\",\"msg\":\"2 game files are missing or changed\",\"action\":\"repair-files\",\"problems\":[\"build\\\\romfs\\\\a.arc\",\"build\\\\ssbu.dll\"]}"))));
         list.Add(("error-arena-menu", ArenaCard.ApplyPlay(starting, Line("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":53,\"error\":\"arena_menu\",\"msg\":\"The Arena menu files are missing\",\"action\":\"repair-files\"}"))));
+        list.Add(("error-opensmash-data", ArenaCard.ApplyPlay(starting, Line("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":15,\"error\":\"opensmash_data_damaged\",\"msg\":\"OpenSmash's data.arc is not the one of its game update (13.0.5)\",\"action\":\"opensmash_files\"}"))));
         list.Add(("error-disk-space", ArenaCard.Apply(installing, Line("{\"v\":1,\"ev\":\"error\",\"ok\":false,\"code\":13,\"error\":\"disk_space\",\"msg\":\"Not enough free space on D:\",\"need_gb\":9,\"free_gb\":3.2,\"drive\":\"D:\\\\\"}"))));
         list.Add(("error-download", ArenaCard.Failed(ArenaCard.Begin(none, "install"), ArenaCodes.DownloadFailed, "GitHub did not answer (HTTP 503)")));
         var signIn = ArenaCard.Failed(ArenaCard.BeginPlay(ready, "play", true), ArenaCodes.NoPass, "Sign in to OpenSmash to play SSBU Arena online (or play offline)");
@@ -112,6 +113,14 @@ static partial class Tests
         Check(Ids("playing").Length == 0 && Ids("not-supported").Length == 0, "running, Windows only: no button");
         Check(Ids("error-game-files").Take(1).SequenceEqual(new[] { "arena:fix" }) && Ids("error-game-files").Contains("arena:logs"), "51: REPAIR, SEND LOGS");
         Check(Ids("error-arena-menu").Contains("arena:origmenu"), "53: PLAY WITH THE ORIGINAL MENU");
+        string rm = LauncherForm.ArenaRemovalText("These folders go:", new[] { @"D:\Games\SSBU Arena" }, new[] { @"D:\Games\SSBU Arena\build\saves" },
+            Enumerable.Range(1, 12).Select(i => @"D:\Games\SSBU Arena\other" + i).ToArray());
+        Check(rm.Contains(@"D:\Games\SSBU Arena") && rm.Contains("Kept:") && rm.Contains(@"build\saves") && rm.Contains("not SSBU Arena's files")
+              && rm.Contains("other10") && !rm.Contains("other11") && rm.Contains("2 more") && LauncherForm.ArenaRemovalText(null, null, null, null) == "",
+            "remove: the folders that go, are kept and are left, at most 10 a list");
+        Check(Ids("error-opensmash-data").Take(2).SequenceEqual(new[] { "arena:verify", "arena:retry" }) && Ids("error-opensmash-data").Contains("arena:details"),
+            "15 (opensmash_files): VERIFY GAME FILES, RETRY, DETAILS");
+        Check(((string)Call("ArenaErrorText", S("error-opensmash-data").ErrorName)!).StartsWith("OpenSmash's game data is damaged"), "15: its own sentence");
         Check(Ids("error-sign-in").Take(2).SequenceEqual(new[] { "arena:signin", "arena:offline" }), "online without an account: SIGN IN, PLAY OFFLINE");
         // OpenSmash's game running: SSBU Arena's PLAY off
         Set("_waitingForGame", true);

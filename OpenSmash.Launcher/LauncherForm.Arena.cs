@@ -385,6 +385,7 @@ namespace OpenSmash.Launcher
             "game_running" => "SSBU Arena's game is running. Close it, then retry.",
             "opensmash_not_found" => "SSBU Arena did not find a finished OpenSmash install. Finish OpenSmash's setup first.",
             "game_files_invalid" => "Some of OpenSmash's game files are missing or changed. Verify them, then retry.",
+            "opensmash_data_damaged" => "OpenSmash's game data is damaged, so SSBU Arena cannot use it. Verify OpenSmash's game files (or dump the game again), then retry.",
             "game_version_unsupported" => "SSBU Arena does not support this game version yet.",
             "disk_space" => "There is not enough free space on the disk.",
             "install_dir_invalid" => "SSBU Arena cannot be installed in that folder. Choose another one.",
