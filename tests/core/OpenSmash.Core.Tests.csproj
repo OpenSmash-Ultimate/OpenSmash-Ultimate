@@ -8,6 +8,10 @@
     <Version>0.5.0-test</Version>
   </PropertyGroup>
   <ItemGroup>
+    <!-- lines of real runs of SSBU-Arena.exe (ArenaChecks.cs) -->
+    <None Include="arena\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\OpenSmash.Core\OpenSmash.Core.csproj" />
   </ItemGroup>
 </Project>

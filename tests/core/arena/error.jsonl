@@ -1,0 +1,4 @@
+# SSBU-Arena.exe 0.2.80 --setup-from-opensmash with a folder that is not OpenSmash's (real run 03/12/2026 through ArenaHandoff; folders replaced)
+{"v":1,"ev":"start","op":"setup-from-opensmash","arena":"0.2.80","pid":3724}
+{"v":1,"ev":"progress","phase":"prepare","step":null,"title":"Checking OpenSmash Ultimate's game files","percent":1,"eta_s":null}
+{"v":1,"ev":"error","ok":false,"code":10,"error":"opensmash_not_found","msg":"D:\\Games\\Not OpenSmash is not an OpenSmash Ultimate install (no tools\\install_windowsmash.ps1 and dump\\modules)"}

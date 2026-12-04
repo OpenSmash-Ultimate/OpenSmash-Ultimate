@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SSBU Arena for the Ranked card: the one object the card talks to (no window here: the card is the launcher's).
+//   var arena = new ArenaHandoff(root);                 // made on the UI thread: its events come back on it
+//   arena.StateChanged += (_, s) => Show(s);            // s.Kind: NotInstalled, Installing, Ready, UpdateAvailable, Error...
+//   arena.Progress += (_, p) => Bar(p.Percent, p.Title, p.EtaSeconds);
+//   await arena.RefreshAsync();                         // when the page opens (and after a setup or the game's exit)
+//   _ = arena.InstallAsync();  _ = arena.UpdateAsync();  arena.Cancel();
+// What it does (the hand-off contract of SSBU Arena 0.2.80, protocol v1):
+// - RefreshAsync: the install of this PC (install_path.txt, then --os-status: about a second, so not in a loop) and the latest
+//   release (at most one look at GitHub an hour: ArenaReleases). A setup started by an earlier launcher that still runs is
+//   taken over (its pid in <cache>\setup.pid, its last line in the status file).
+// - InstallAsync: SSBU-Arena.exe of the latest release downloaded and checked (SHA-256), or the one of an install that is
+//   already there, run with --setup-from-opensmash "<OpenSmash folder>" --no-ui --status-file; its lines become the state.
+//   The player may keep playing OpenSmash meanwhile (below-normal priority). The task ends with the setup.
+// - UpdateAsync: the same with the install's own SSBU-Arena.exe (it first updates itself to the latest release).
+// - Cancel: the setup's whole process tree ended; it resumes at the next Install / Update.
+// Also (protocol 2, SSBU Arena 0.2.81+; docs/ARENA.md): PlayAsync (ArenaPlay.cs: --play --ticket-stdin, or 0.2.80's
+// --play-ranked), the settings, the actions, the pages and the uninstall (ArenaSettings.cs).
+// Never a ticket, token or password on a command line or in a log: nothing of the account goes through this file.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace OpenSmash.Core.Arena
+{
+    public sealed class ArenaOptions
+    {
+        /// <summary>where the downloaded exe, the release cache, the status file and the setup's pid are kept
+        /// (default &lt;OpenSmash folder&gt;\build\cache\arena)</summary>
+        public string CacheDir;
+        /// <summary>SSBU Arena's install_path.txt (default %LOCALAPPDATA%\SSBU Arena\install_path.txt)</summary>
+        public string InstallPathFile;
+        public ArenaSetupOptions Setup = new ArenaSetupOptions();
+        /// <summary>(tests) more environment for SSBU-Arena.exe</summary>
+        public IDictionary<string, string> Environment;
+        /// <summary>(tests) the platform; default: this PC's</summary>
+        public bool? Windows;
+        /// <summary>(tests) the client for GitHub</summary>
+        public HttpClient Http;
+        /// <summary>(tests) a new ticket this often instead of at half the life of the last one</summary>
+        public TimeSpan? RenewEvery;
+    }
+
+    public sealed partial class ArenaHandoff : IDisposable
+    {
+        public readonly string Root;
+        readonly ArenaOptions opt;
+        readonly SynchronizationContext ui;
+        readonly object gate = new object();
+        readonly string cache, statusFile, pidFile, rememberFile;
+        ArenaState state = new ArenaState();
+        Process proc;                 // the setup this object started, or the one it took over
+        bool cancelled, disposed;
+        Task<ArenaState> running;
+        Task sweep = Task.CompletedTask;      // (Cancel's: the process tree ended, then what still runs from the install folder)
+        CancellationTokenSource stop = new CancellationTokenSource();      // (the download before the setup)
+
+        /// <summary>the state changed (a new object each time). On the thread that made this object when it had a
+        /// SynchronizationContext (a WinForms / Avalonia UI thread), else on a worker thread.</summary>
+        public event EventHandler<ArenaState> StateChanged;
+        /// <summary>a running setup's progress (also in State.Progress), same thread rule</summary>
+        public event EventHandler<ArenaProgress> Progress;
+        /// <summary>every line SSBU-Arena.exe printed (details, a log); same thread rule</summary>
+        public event EventHandler<ArenaLine> Line;
+        /// <summary>for the launcher's log (any thread)</summary>
+        public Action<string> Log = _ => { };
+
+        public ArenaHandoff(string openSmashRoot, ArenaOptions options = null)
+        {
+            Root = Path.GetFullPath(openSmashRoot);
+            opt = options ?? new ArenaOptions();
+            ui = SynchronizationContext.Current;
+            cache = opt.CacheDir ?? Path.Combine(Root, "build", "cache", "arena");
+            statusFile = Path.Combine(cache, "setup_status.json");
+            pidFile = Path.Combine(cache, "setup.pid");
+            rememberFile = Path.Combine(cache, "install_dir.txt");
+        }
+
+        public ArenaState State { get { lock (gate) return state; } }
+        /// <summary>a setup, an action or a play runs (Install / Update / Play / Refresh do nothing new then)</summary>
+        public bool Busy { get { lock (gate) return running != null || proc != null || playing != null; } }
+        bool Windows => opt.Windows ?? OperatingSystem.IsWindows();
+
+        void Say(string s) { try { Log?.Invoke(s); } catch { } }
+
+        void Raise<T>(EventHandler<T> h, T arg)
+        {
+            if (h == null) return;
+            if (ui != null) ui.Post(_ => h(this, arg), null);
+            else try { h(this, arg); } catch (Exception e) { Say("SSBU Arena: an event handler failed: " + e.Message); }
+        }
+
+        void Set(ArenaState s)
+        {
+            ArenaState old;
+            lock (gate) { old = state; state = s; }
+            if (!ReferenceEquals(old, s)) Raise(StateChanged, s);
+            if ((s.Kind == ArenaStateKind.Installing || s.Kind == ArenaStateKind.Starting) && s.Progress != null && !ReferenceEquals(old.Progress, s.Progress)) Raise(Progress, s.Progress);
+        }
+
+        // ---- the look
+
+        /// <summary>the install of this PC and the latest release (the cached one when read less than an hour ago, unless
+        /// forceRelease). During a setup: the current state, nothing asked.</summary>
+        public async Task<ArenaState> RefreshAsync(bool checkRelease = true, bool forceRelease = false, CancellationToken cancel = default)
+        {
+            if (disposed) return State;
+            if (!Windows) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
+            if (Busy || TakeOver()) return State;
+            var s = await LookAsync(checkRelease, forceRelease, cancel);
+            if (!Busy) Set(s);
+            return State;
+        }
+
+        async Task<ArenaState> LookAsync(bool checkRelease, bool forceRelease, CancellationToken cancel)
+        {
+            ArenaRelease latest = null;
+            string relWhy = null;
+            if (checkRelease)
+            {
+                try { latest = await ArenaReleases.LatestAsync(cache, forceRelease, Say, opt.Http, cancel); }
+                catch (Exception e) when (!cancel.IsCancellationRequested) { relWhy = e.Message; latest = ArenaReleases.Cached(cache); Say("SSBU Arena release: " + relWhy); }
+            }
+            else latest = ArenaReleases.Cached(cache);
+            string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile);
+            SemVer ver = exe != null ? ArenaInstall.FileVersion(exe) : null;
+            ArenaLine status = null;
+            if (exe != null && ver != null && !(ver < ArenaCard.MinHandoff))
+            {
+                var (st, why) = await ArenaInstall.StatusAsync(exe, opt.Environment, cancel);
+                status = st;
+                if (st == null) Say("SSBU Arena: " + exe + " --os-status: " + why);
+            }
+            var s = ArenaCard.FromInstall(status, ver, exe, latest, true);
+            s.ReleaseError = relWhy;
+            var (dir, drive, free) = ArenaCard.Hint(Root);
+            s.HintDir = dir; s.HintDrive = drive; s.HintFreeGb = free;
+            var last = State;
+            if (last.Cancelled && s.Kind != ArenaStateKind.Ready) s.Cancelled = true;
+            return s;
+        }
+
+        // ---- install, update, cancel
+
+        /// <summary>installs SSBU Arena from this OpenSmash folder, or resumes / repairs the install there is (installDir: only
+        /// for a new install; default "SSBU Arena" beside the OpenSmash folder). Ends with the setup: the final state.</summary>
+        public Task<ArenaState> InstallAsync(string installDir = null) => Start("install", installDir);
+
+        /// <summary>brings the install to the latest release (minutes; the game is compiled again only when a release says so)</summary>
+        public Task<ArenaState> UpdateAsync() => Start("update", null);
+
+        Task<ArenaState> Start(string op, string installDir) => StartRun(() => RunAsync(op, installDir));
+
+        /// <summary>a setup-like run (a setup, an action, the uninstall): one at a time, never during a play</summary>
+        Task<ArenaState> StartRun(Func<Task<ArenaState>> body)
+        {
+            lock (gate)
+            {
+                if (disposed) return Task.FromResult(state);
+                if (running != null) return running;
+                if (proc != null || playing != null) return Task.FromResult(state);
+                cancelled = false;
+                stop = new CancellationTokenSource();
+                running = Task.Run(async () =>
+                {
+                    try { return await body(); }
+                    finally { lock (gate) { running = null; proc = null; } }
+                });
+                return running;
+            }
+        }
+
+        async Task<ArenaState> RunAsync(string op, string installDir)
+        {
+            try
+            {
+                if (!Windows) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
+                Set(ArenaCard.Begin(State, op, new ArenaProgress { Phase = "prepare", Title = "Looking for SSBU Arena", Percent = 0 }));
+                string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile);
+                SemVer ver = exe != null ? ArenaInstall.FileVersion(exe) : null;
+                if (exe == null || ver == null || ver < ArenaCard.MinHandoff)
+                {
+                    // a new install, or one too old for the hand-off: the latest release's exe (an old install is updated where it is)
+                    if (exe != null && installDir == null) installDir = Path.GetDirectoryName(exe);
+                    ArenaRelease r;
+                    try { r = await ArenaReleases.LatestAsync(cache, false, Say, opt.Http, stop.Token); }
+                    catch (Exception e)
+                    {
+                        if (cancelled) return await AfterCancelAsync();
+                        r = ArenaReleases.Cached(cache);
+                        if (r == null) return Fail(ArenaCodes.DownloadFailed, "SSBU Arena's release could not be read from GitHub: " + e.Message);
+                    }
+                    if (r == null) return Fail(ArenaCodes.DownloadFailed, "SSBU Arena has no release to install yet");
+                    if (cancelled) return await AfterCancelAsync();
+                    Set(Step(op, "download", "Downloading SSBU Arena " + r.Version, 0));
+                    double shown = 0;
+                    var pr = new System.Progress<double>(f =>
+                    {
+                        double pct = Math.Round(f * 2, 1);      // (the download is the first 2 % of the bar; a change shown every 0.5 %)
+                        if (pct - shown < 0.5 || !Busy || cancelled) return;
+                        shown = pct;
+                        Set(Step(op, "download", "Downloading SSBU Arena " + r.Version, pct));
+                    });
+                    try { exe = await ArenaReleases.DownloadExeAsync(r, cache, pr, opt.Http, stop.Token); }
+                    catch (Exception e) when (e is InvalidDataException || e is HttpRequestException || e is IOException || e is OperationCanceledException)
+                    {
+                        if (cancelled) return await AfterCancelAsync();
+                        return Fail(ArenaCodes.DownloadFailed, e is InvalidDataException ? e.Message : "SSBU Arena could not be downloaded: " + e.Message + ". Try again later.");
+                    }
+                    Say("SSBU Arena: " + Path.GetFileName(exe) + " " + r.Version + " downloaded and checked (SHA-256)");
+                }
+                if (cancelled) return await AfterCancelAsync();
+                return await SetupAsync(exe, installDir);
+            }
+            catch (Exception e)
+            {
+                Say("SSBU Arena: " + op + " failed: " + e);
+                return Fail(ArenaCodes.Internal, e.GetType().Name + ": " + e.Message);
+            }
+            finally
+            {
+                lock (gate) { running = null; proc = null; }
+            }
+        }
+
+        ArenaState Step(string op, string phase, string title, double percent)
+        {
+            var n = State.Kind == ArenaStateKind.Installing ? State.Copy() : ArenaCard.Begin(State, op);
+            n.Progress = new ArenaProgress { Phase = phase, Title = title, Percent = percent };
+            return n;
+        }
+
+        ArenaState Fail(int code, string msg)
+        {
+            Say("SSBU Arena: " + ArenaCodes.Name(code) + ": " + msg);
+            Set(ArenaCard.Failed(State, code, msg));
+            return State;
+        }
+
+        Task<ArenaState> SetupAsync(string exe, string installDir) => RunToolAsync(exe, ArenaInstall.SetupArgs(Root, statusFile, installDir, opt.Setup));
+
+        /// <summary>SSBU-Arena.exe with args (a setup, an --action, --uninstall: each with --status-file) followed to its end;
+        /// its lines are the state (Installing while it runs)</summary>
+        async Task<ArenaState> RunToolAsync(string exe, List<string> args)
+        {
+            try { File.Delete(statusFile); } catch { }
+            Directory.CreateDirectory(cache);
+            Process p;
+            try { p = Process.Start(ArenaInstall.StartInfo(exe, args, opt.Environment)); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is InvalidOperationException || e is IOException)
+            {
+                return Fail(ArenaCodes.Internal, "SSBU-Arena.exe did not start (" + e.Message + "): an antivirus may hold it");
+            }
+            lock (gate) proc = p;
+            Say("SSBU Arena: " + exe + " " + string.Join(" ", args.Select(a => a.Contains(' ') ? "\"" + a + "\"" : a)) + " (pid " + p.Id + ")");
+            try { File.WriteAllText(pidFile, p.Id + " " + p.StartTime.ToUniversalTime().Ticks + "\n"); } catch { }
+            ArenaLine last = null;
+            using (p)
+            {
+                p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Say("SSBU Arena (stderr): " + e.Data); };
+                p.BeginErrorReadLine();
+                string raw;
+                while ((raw = await p.StandardOutput.ReadLineAsync()) != null)
+                {
+                    var l = ArenaLine.Parse(raw);
+                    if (l == null) { if (raw.Trim() != "") Say("SSBU Arena: " + raw); continue; }
+                    last = l;
+                    Feed(l);
+                }
+                await p.WaitForExitAsync();
+                int code = -1;
+                try { code = p.ExitCode; } catch { }
+                return await EndAsync(last, code);
+            }
+        }
+
+        void Feed(ArenaLine l)
+        {
+            Raise(Line, l);
+            if (l.Ev == "info" || l.Ev == "error" || l.Ev == "done" || l.Ev == "start") Say("SSBU Arena: " + l.Raw);
+            // the install folder, as soon as SSBU Arena chose it: a setup cancelled or stopped is found again (Incomplete: Install resumes it)
+            if (l.Ev == "info" && l.InstallDir != null) ArenaInstall.Remember(rememberFile, l.InstallDir);
+            if (cancelled) return;
+            var n = ArenaCard.Apply(State, l);
+            if (l.Ev == "done" || l.Ev == "error") return;      // (EndAsync settles it with the exit code)
+            Set(n);
+        }
+
+        /// <summary>the setup ended: done -> the install asked again (--os-status); error -> the card's error; killed -> as before</summary>
+        async Task<ArenaState> EndAsync(ArenaLine last, int exitCode)
+        {
+            try { File.Delete(pidFile); } catch { }
+            lock (gate) proc = null;
+            if (cancelled) return await AfterCancelAsync();
+            string op = State.Operation ?? "install";
+            bool removed = op == "uninstall" && last?.Result == "removed";
+            if (last?.Ev == "done" && exitCode is 0 or -1)
+            {
+                if (removed) try { File.Delete(rememberFile); } catch { }
+                else ArenaInstall.Remember(rememberFile, last.InstallDir);
+                var done = ArenaCard.Apply(State, last);
+                var look = await LookAsync(false, false, default);
+                if (look.Installed || removed) { look.Result = last.Result; look.Operation = done.Operation; Set(look); }
+                else Set(done);
+                Say("SSBU Arena: " + op + " ended: " + last.Result + (last.Secs != null ? " (" + last.Secs + " s)" : "") + ": " + State);
+                return State;
+            }
+            if (last?.Ev == "error")
+            {
+                Set(ArenaCard.Apply(State, last));
+                return State;
+            }
+            string log = op.StartsWith("action:", StringComparison.Ordinal) ? "os_action.log" : "os_setup.log";
+            return Fail(exitCode > 0 ? exitCode : ArenaCodes.Internal, "SSBU Arena's " + (op.StartsWith("action:", StringComparison.Ordinal) ? op.Substring(7) : op) +
+                        " stopped without saying why (exit code " + exitCode + ")" +
+                        (State.InstallDir != null ? ": its log is " + Path.Combine(State.InstallDir, "build", "logs", log) : ""));
+        }
+
+        async Task<ArenaState> AfterCancelAsync()
+        {
+            Task sw;
+            lock (gate) { proc = null; sw = sweep; }
+            try { await sw; } catch { }      // (the cancel's sweep first: it would end the --os-status asked next)
+            var s = await LookAsync(false, false, default);
+            s.Cancelled = true;
+            Set(s);
+            Say("SSBU Arena: setup cancelled: " + s);
+            return s;
+        }
+
+        /// <summary>ends the running setup or action (its whole process tree: the exe, its copy in the install folder, Python, the
+        /// compilers; the install resumes where it was at the next Install / Update), or a play still Starting (never a game
+        /// that runs: the player closes it)</summary>
+        public void Cancel()
+        {
+            if (CancelPlay()) return;      // (a play still Starting: ArenaPlay.cs; a game that runs is never ended from here)
+            Process p;
+            string dir;
+            lock (gate)
+            {
+                if (running == null && proc == null) return;
+                cancelled = true;
+                p = proc;
+                dir = state.InstallDir;
+                try { stop.Cancel(); } catch { }
+            }
+            Say("SSBU Arena: cancel" + (p != null ? " (pid " + SafeId(p) + ")" : ""));
+            if (p != null)
+                lock (gate)
+                    sweep = Task.Run(() =>
+                    {
+                        try { p.Kill(true); } catch (Exception e) { Say("SSBU Arena: cancel: " + e.Message); }
+                        Leftovers(dir);
+                    });
+        }
+
+        static int SafeId(Process p) { try { return p.Id; } catch { return 0; } }
+
+        /// <summary>anything still running from the install folder after the tree was ended (a process whose parent had already
+        /// gone is not in the tree): only programs under that folder, never anything else</summary>
+        void Leftovers(string installDir)
+        {
+            if (string.IsNullOrEmpty(installDir) || !Windows) return;
+            string under = Path.GetFullPath(installDir).TrimEnd('\\') + "\\";
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    string f = p.MainModule?.FileName;
+                    if (f != null && f.StartsWith(under, StringComparison.OrdinalIgnoreCase)) { Say("SSBU Arena: cancel: ended " + f + " (pid " + p.Id + ")"); p.Kill(true); }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+
+        // ---- a setup started by an earlier launcher (closed and opened again meanwhile)
+
+        /// <summary>a setup of an earlier launcher still running: followed through its status file until it ends (Cancel ends it)</summary>
+        bool TakeOver()
+        {
+            Process p = null;
+            try
+            {
+                if (!File.Exists(pidFile)) return false;
+                var w = File.ReadAllText(pidFile).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                if (w.Length < 2 || !int.TryParse(w[0], out int pid) || !long.TryParse(w[1], out long ticks)) { File.Delete(pidFile); return false; }
+                p = Process.GetProcessById(pid);
+                if (p.HasExited || Math.Abs(p.StartTime.ToUniversalTime().Ticks - ticks) > TimeSpan.TicksPerSecond) { p.Dispose(); File.Delete(pidFile); return false; }
+            }
+            catch (Exception) { p?.Dispose(); try { File.Delete(pidFile); } catch { } return false; }
+            lock (gate)
+            {
+                if (running != null || proc != null) { p.Dispose(); return true; }
+                proc = p;
+                cancelled = false;
+                var s = ArenaCard.Begin(state, "install");
+                var l = ArenaInstall.ReadStatusFile(statusFile);
+                state = l != null ? ArenaCard.Apply(s, l) : s;
+                running = Task.Run(() => FollowAsync(p));
+            }
+            Say("SSBU Arena: a setup started earlier is still running (pid " + SafeId(p) + "): followed");
+            Raise(StateChanged, State);
+            return true;
+        }
+
+        async Task<ArenaState> FollowAsync(Process p)
+        {
+            try
+            {
+                string seen = null;
+                ArenaLine last = null;
+                while (true)
+                {
+                    bool exited;
+                    try { exited = p.HasExited; } catch { exited = true; }
+                    var l = ArenaInstall.ReadStatusFile(statusFile);
+                    if (l != null && l.Raw != seen) { seen = l.Raw; last = l; Feed(l); }
+                    if (exited) break;
+                    await Task.Delay(1000);
+                }
+                int code = -1;
+                try { code = p.ExitCode; } catch { }
+                return await EndAsync(last, code);
+            }
+            finally
+            {
+                p.Dispose();
+                lock (gate) { running = null; proc = null; }
+            }
+        }
+
+        /// <summary>stops following; a running setup goes on by itself (the next launcher takes it over)</summary>
+        public void Dispose()
+        {
+            disposed = true;
+        }
+    }
+}

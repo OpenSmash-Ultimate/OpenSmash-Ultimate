@@ -1,0 +1,3 @@
+{"v":2,"ev":"start","op":"delete-shaders","arena":"0.2.80","pid":3772}
+{"v":2,"ev":"progress","phase":"shaders","title":"Deleting the prepared shaders","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"done","ok":true,"code":0,"result":"deleted","msg":"Shaders deleted: the next PLAY prepares them again."}

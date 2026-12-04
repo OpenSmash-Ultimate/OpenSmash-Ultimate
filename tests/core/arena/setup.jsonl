@@ -1,0 +1,104 @@
+# SSBU-Arena.exe 0.2.80 --setup-from-opensmash run by ArenaHandoff.InstallAsync: resumes the install cancelled in setup_first_part.jsonl and builds it, 1119 s (real run 03/12/2026; folders replaced)
+{"v":1,"ev":"start","op":"setup-from-opensmash","arena":"0.2.80","pid":4572}
+{"v":1,"ev":"progress","phase":"prepare","step":null,"title":"Checking OpenSmash Ultimate's game files","percent":1,"eta_s":null}
+{"v":1,"ev":"info","msg":"install folder: D:\\Games\\SSBU Arena (the install this SSBU-Arena.exe belongs to)","install_dir":"D:\\Games\\SSBU Arena"}
+{"v":1,"ev":"progress","phase":"download","step":null,"title":"Checking the latest SSBU Arena release","percent":2,"eta_s":null}
+{"v":1,"ev":"progress","phase":"tools","step":null,"title":"Preparing the tools","percent":5,"eta_s":null}
+{"v":1,"ev":"progress","phase":"check","step":null,"title":"Checking OpenSmash Ultimate's game data","percent":8,"eta_s":null}
+{"v":1,"ev":"info","msg":"checking the install","priority":"low"}
+{"v":1,"ev":"progress","phase":"install","step":"update","title":"Update this program","percent":10,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"precheck","title":"Check this PC","percent":10,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"packages","title":"Python packages","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"inputs","title":"Find your game files","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"dump","title":"Prepare the game files","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"tools","title":"Build tools","percent":10.6,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"media","title":"Music and movies","percent":12.5,"eta_s":419,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"dlc","title":"Add-on contents (DLC)","percent":13.7,"eta_s":413,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"deps","title":"Check tools and game files","percent":13.7,"eta_s":412,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"stage","title":"Lay out the sources","percent":14,"eta_s":411,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"convert","title":"Convert the game code","percent":14.2,"eta_s":410,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"modules","title":"Script modules","percent":14.2,"eta_s":409,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"tables","title":"Tables","percent":14.2,"eta_s":408,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"lift","title":"Translate the game code","percent":14.2,"eta_s":408,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"sdk","title":"System library","percent":14.3,"eta_s":399,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":398,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":383,"detail":"0/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":368,"detail":"0/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":353,"detail":"0/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":338,"detail":"0/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":14.3,"eta_s":323,"detail":"0/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":15.6,"eta_s":308,"detail":"20/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.2,"eta_s":292,"detail":"30/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.8,"eta_s":3424,"detail":"40/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.8,"eta_s":3843,"detail":"40/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":17.4,"eta_s":3394,"detail":"50/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":18,"eta_s":3089,"detail":"60/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":18.7,"eta_s":2866,"detail":"70/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":19.3,"eta_s":2695,"detail":"80/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":20.5,"eta_s":2288,"detail":"100/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":21.1,"eta_s":2210,"detail":"110/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":21.8,"eta_s":2142,"detail":"120/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":22.4,"eta_s":2082,"detail":"130/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":23,"eta_s":2028,"detail":"140/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":23.6,"eta_s":1980,"detail":"150/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":24.2,"eta_s":1936,"detail":"160/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":24.8,"eta_s":1895,"detail":"170/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":25.5,"eta_s":1857,"detail":"180/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":26.1,"eta_s":1821,"detail":"190/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":26.7,"eta_s":1788,"detail":"200/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":26.7,"eta_s":1859,"detail":"200/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":27.3,"eta_s":1824,"detail":"210/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":27.9,"eta_s":1790,"detail":"220/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":28.5,"eta_s":1757,"detail":"230/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":29.2,"eta_s":1726,"detail":"240/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":29.2,"eta_s":1784,"detail":"240/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":29.8,"eta_s":1751,"detail":"250/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":30.4,"eta_s":1720,"detail":"260/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":31,"eta_s":1690,"detail":"270/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":31.6,"eta_s":1661,"detail":"280/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":32.3,"eta_s":1633,"detail":"290/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":32.9,"eta_s":1606,"detail":"300/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":32.9,"eta_s":1649,"detail":"300/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":33.5,"eta_s":1620,"detail":"310/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":34.1,"eta_s":1593,"detail":"320/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":34.7,"eta_s":1566,"detail":"330/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":35.3,"eta_s":1541,"detail":"340/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":36,"eta_s":1515,"detail":"350/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":36.6,"eta_s":1491,"detail":"360/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":37.2,"eta_s":1466,"detail":"370/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":37.8,"eta_s":1443,"detail":"380/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":38.4,"eta_s":1419,"detail":"390/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":39,"eta_s":1396,"detail":"400/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":39.7,"eta_s":1374,"detail":"410/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":39.7,"eta_s":1401,"detail":"410/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":40.3,"eta_s":1378,"detail":"420/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":41.5,"eta_s":1308,"detail":"440/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":42.1,"eta_s":1287,"detail":"450/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":42.7,"eta_s":1266,"detail":"460/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":44,"eta_s":1204,"detail":"480/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":45.8,"eta_s":1108,"detail":"510/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":47.1,"eta_s":1055,"detail":"530/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":48.9,"eta_s":972,"detail":"560/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":50.8,"eta_s":897,"detail":"590/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":52.6,"eta_s":827,"detail":"620/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":55.1,"eta_s":738,"detail":"660/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":57,"eta_s":680,"detail":"690/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":58.2,"eta_s":646,"detail":"710/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":60.7,"eta_s":573,"detail":"750/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":61.9,"eta_s":543,"detail":"770/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":64.4,"eta_s":478,"detail":"810/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":66.8,"eta_s":418,"detail":"850/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":71.2,"eta_s":319,"detail":"920/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":74.2,"eta_s":257,"detail":"970/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":78.6,"eta_s":176,"detail":"1040/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":82.9,"eta_s":104,"detail":"1110/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":84.7,"eta_s":75,"detail":"1140/1153"}
+{"v":1,"ev":"progress","phase":"build","step":"nro","title":"Check the script modules","percent":85.5,"eta_s":196,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"link","title":"Link the game","percent":85.9,"eta_s":191,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"rollback","title":"Remove the old build","percent":89.7,"eta_s":128,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"check","title":"Self-tests","percent":90.4,"eta_s":120,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":"menu","title":"SSBU Arena menu","percent":92.3,"eta_s":92,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":"files","title":"Record the files (for Check and repair)","percent":94.9,"eta_s":57,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":"unblock","title":"Unblock files","percent":98.7,"eta_s":4,"detail":null}
+{"v":1,"ev":"progress","phase":"finish","step":null,"title":"Finishing","percent":99.5,"eta_s":null}
+{"v":1,"ev":"done","ok":true,"code":0,"result":"repaired","percent":100,"install_dir":"D:\\Games\\SSBU Arena","exe":"D:\\Games\\SSBU Arena\\SSBU-Arena.exe","version":"0.2.80","game_version":"13.0.5","shared_from":"D:\\Games\\OpenSmash Ultimate","cleanup":"A","secs":1119}

@@ -1,0 +1,37 @@
+# SSBU-Arena.exe 0.2.80 --setup-from-opensmash, a new install from the release's exe (it copies itself into the install folder: a second start), cancelled after 150 s by ArenaHandoff.Cancel (real run 03/12/2026; folders replaced)
+{"v":1,"ev":"start","op":"setup-from-opensmash","arena":"0.2.80","pid":12596}
+{"v":1,"ev":"progress","phase":"prepare","step":null,"title":"Checking OpenSmash Ultimate's game files","percent":1,"eta_s":null}
+{"v":1,"ev":"info","msg":"install folder: D:\\Games\\SSBU Arena (--install-dir)","install_dir":"D:\\Games\\SSBU Arena"}
+{"v":1,"ev":"info","msg":"SSBU-Arena.exe copied into the install folder"}
+{"v":1,"ev":"start","op":"setup-from-opensmash","arena":"0.2.80","pid":12980}
+{"v":1,"ev":"progress","phase":"prepare","step":null,"title":"Checking OpenSmash Ultimate's game files","percent":1,"eta_s":null}
+{"v":1,"ev":"info","msg":"install folder: D:\\Games\\SSBU Arena (--install-dir)","install_dir":"D:\\Games\\SSBU Arena"}
+{"v":1,"ev":"progress","phase":"download","step":null,"title":"Checking the latest SSBU Arena release","percent":2,"eta_s":null}
+{"v":1,"ev":"progress","phase":"download","step":null,"title":"Downloading SSBU Arena 0.2.80","percent":3,"eta_s":null}
+{"v":1,"ev":"info","msg":"Downloading SSBU Arena 0.2.80..."}
+{"v":1,"ev":"info","msg":"Unpacking..."}
+{"v":1,"ev":"progress","phase":"tools","step":null,"title":"Preparing the tools","percent":5,"eta_s":null}
+{"v":1,"ev":"progress","phase":"check","step":null,"title":"Checking OpenSmash Ultimate's game data","percent":8,"eta_s":null}
+{"v":1,"ev":"info","msg":"installing","priority":"low"}
+{"v":1,"ev":"progress","phase":"install","step":"update","title":"Update this program","percent":10,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"precheck","title":"Check this PC","percent":10,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"packages","title":"Python packages","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"inputs","title":"Find your game files","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"dump","title":"Prepare the game files","percent":10.4,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"tools","title":"Build tools","percent":10.6,"eta_s":null,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"media","title":"Music and movies","percent":12.5,"eta_s":479,"detail":null}
+{"v":1,"ev":"progress","phase":"install","step":"dlc","title":"Add-on contents (DLC)","percent":13.7,"eta_s":413,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"deps","title":"Check tools and game files","percent":13.8,"eta_s":412,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"stage","title":"Lay out the sources","percent":14.1,"eta_s":411,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"convert","title":"Convert the game code","percent":14.3,"eta_s":410,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"modules","title":"Script modules","percent":14.5,"eta_s":409,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"tables","title":"Tables","percent":14.7,"eta_s":408,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"lift","title":"Translate the game code","percent":14.8,"eta_s":408,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"lift","title":"Translate the game code","percent":15.4,"eta_s":399,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"lift","title":"Translate the game code","percent":16.3,"eta_s":399,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"lift","title":"Translate the game code","percent":16.5,"eta_s":399,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"sdk","title":"System library","percent":16.6,"eta_s":1088,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.8,"eta_s":1086,"detail":null}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.8,"eta_s":1081,"detail":"0/1162"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.8,"eta_s":1066,"detail":"0/1162"}
+{"v":1,"ev":"progress","phase":"build","step":"compile","title":"Compile the game and the script modules","percent":16.8,"eta_s":1051,"detail":"0/1162"}

@@ -1,0 +1,11 @@
+{"v":2,"ev":"start","op":"play","arena":"0.2.80","pid":10180}
+{"v":2,"ev":"progress","phase":"check","title":"Checking the game files","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"progress","phase":"ticket","title":"Getting your online pass","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"progress","phase":"launch","title":"Starting SSBU Arena","percent":null,"eta_s":null,"detail":null}
+{"v":2,"ev":"play","state":"game_started","online":true,"pid":10948}
+{"v":2,"ev":"info","msg":"the online pass expires within 10 minutes: write a renewed ticket on the pipe","expiring":true}
+{"v":2,"ev":"info","msg":"online pass renewed","renewed":true,"expires":1796293883}
+{"v":2,"ev":"info","msg":"the online pass expires within 10 minutes: write a renewed ticket on the pipe","expiring":true}
+{"v":2,"ev":"play","state":"game_exited","exit_code":-1}
+{"v":2,"ev":"crash_report","kind":"exit","send":true,"product":"arena","stamp":"20261203-102931","crash_file":"D:\\Games\\SSBU Arena\\build\\crash_reports\\20261203-102931-crash.txt","log_file":"D:\\Games\\SSBU Arena\\build\\crash_reports\\20261203-102931-game.log","exception":"=== 2026-12-03 11:29:30  GAME ENDED WITHOUT ITS CRASH HANDLER: exit code 0xFFFFFFFF","stack":null,"gpu":"AMD Radeon RX 6800 XT","version":"0.2.80","commit":"b5fd7f0210e27816f921e1aef21a78e5fbe233d3","windows":"10.0.26100.0","exit_code":-1}
+{"v":2,"ev":"done","ok":true,"code":0,"result":"played","exit_code":-1,"secs":112}
