@@ -86,6 +86,11 @@ int display_present_sync(void);
 int display_pacing_vrr(void);
 /* `display` pacing on a monitor 60 does not divide (144, 165 Hz): Vulkan presents with mailbox there, FIFO without it. */
 int display_present_odd_rate(void);
+/* (#691) Vulkan without mailbox (AMD's, Intel's drivers on Windows): 1 when clock / display pacing should present with FIFO
+ * instead of immediate - a borderless or full-screen window (immediate tears there) on a monitor clearly faster than
+ * display.ini's frame_rate (FIFO then never queues frames up). SSBU_VK_TEARFREE=0: never. _hz: the monitor's rate looked at. */
+int display_fifo_tearfree(void);
+int display_fifo_tearfree_hz(void);
 /* The vsync thread: returns when the next refresh the game sees is due. */
 void display_wait_tick(void);
 /* frame_rate = 60 | 120 | 240 (display.ini, SSBU_FRAME_RATE; the settings menu changes it at once): how many times a
