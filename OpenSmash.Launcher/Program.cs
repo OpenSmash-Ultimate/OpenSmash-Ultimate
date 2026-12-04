@@ -19,8 +19,6 @@ namespace OpenSmash.Launcher
         {
             // Test entry points (ProjectSetup.RunHeadless): no window, no single-instance check.
             if (ProjectSetup.IsHeadless(args)) { Environment.ExitCode = ProjectSetup.RunHeadless(args); return; }
-            // Under RecompLauncher: temporary files in {data}\cache\temp, for this launcher and what it starts (RecompLauncherData.cs)
-            OpenSmash.Core.RecompLauncherData.UseOwnTemp();
 
             // The Play SSBU shortcut: the game straight away once it is built (the launcher waits, hidden, for it).
             if (args.Contains("--play", StringComparer.OrdinalIgnoreCase) && ProjectSetup.FindProject(AppContext.BaseDirectory) is string built

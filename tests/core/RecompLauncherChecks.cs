@@ -34,26 +34,19 @@ static class RecompLauncherChecks
         var both = Env("RECOMPLAUNCHER", "1", "RECOMPLAUNCHER_DATA", data, "OPENSMASH_SETTINGS_DIR", "elsewhere");
         check(RecompLauncherData.SettingsFolder(both) == "elsewhere" && RecompLauncherData.CacheRoot(both) == "elsewhere", "recomplauncher: OPENSMASH_SETTINGS_DIR still wins");
 
-        // the process's own: the setup reports' file, the fighter icons and temp follow the variables
-        string[] names = { "RECOMPLAUNCHER", "RECOMPLAUNCHER_DATA", "OPENSMASH_SETTINGS_DIR", Fighters.CacheVariable, "TEMP", "TMP", "TMPDIR" };
+        // the process's own: the setup reports' file and the fighter icons follow the variables
+        string[] names = { "RECOMPLAUNCHER", "RECOMPLAUNCHER_DATA", "OPENSMASH_SETTINGS_DIR", Fighters.CacheVariable };
         var was = new Dictionary<string, string>();
         foreach (string n in names) was[n] = Environment.GetEnvironmentVariable(n);
         try
         {
             foreach (string n in names) Environment.SetEnvironmentVariable(n, null);
-            foreach (string n in new[] { "TEMP", "TMP", "TMPDIR" }) Environment.SetEnvironmentVariable(n, was[n]);
-            check(RecompLauncherData.UseOwnTemp() == null && Environment.GetEnvironmentVariable("TEMP") == was["TEMP"], "recomplauncher: temp untouched without it");
             check(SetupReport.SentFile() == Path.Combine(local, "setup_reports_sent.txt"), "recomplauncher: setup reports' file where it was without it");
             Environment.SetEnvironmentVariable("RECOMPLAUNCHER", "1");
             Environment.SetEnvironmentVariable("RECOMPLAUNCHER_DATA", data);
             string full = Path.GetFullPath(data);
             check(SetupReport.SentFile() == Path.Combine(full, "setup_reports_sent.txt"), "recomplauncher: setup reports' file in {data}");
             check(Fighters.IconCacheDir() == Path.Combine(full, "cache", "fighter-icons"), "recomplauncher: fighter icons in {data}/cache");
-            string temp = RecompLauncherData.UseOwnTemp();
-            check(temp == Path.Combine(full, "cache", "temp") && Directory.Exists(temp), "recomplauncher: its temp folder made in {data}/cache");
-            check(Environment.GetEnvironmentVariable("TEMP") == temp && Environment.GetEnvironmentVariable("TMP") == temp && Environment.GetEnvironmentVariable("TMPDIR") == temp,
-                  "recomplauncher: TEMP, TMP and TMPDIR for what the launcher starts");
-            check(Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) == temp, "recomplauncher: Path.GetTempPath follows");
         }
         finally
         {

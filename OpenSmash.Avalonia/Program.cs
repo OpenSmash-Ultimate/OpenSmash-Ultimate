@@ -12,7 +12,6 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        Core.RecompLauncherData.UseOwnTemp();   // (under RecompLauncher: temporary files in {data}/cache/temp)
         if(args.Contains("--licenses")) { Core.LegalNotices.Open(); return; }
         if(args.Contains("--source-info")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(Core.BootstrapSource.Bundled())); return; }
         // (no window) --online-pass --project <folder>: a fresh lobby ticket in <folder>/build/cache/online_pass.txt from

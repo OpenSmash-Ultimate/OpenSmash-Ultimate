@@ -2,8 +2,9 @@
 // RecompLauncher (recomplauncher.json) starts OpenSmash.exe with RECOMPLAUNCHER=1 and RECOMPLAUNCHER_DATA, the game's {data}
 // folder, and moves, backs up and uninstalls only {install} and {data} (its docs/DEVELOPERS.md, "Where your game writes").
 // Under it, what the launchers keep per user (%LOCALAPPDATA%\OpenSmash, ~/.local/share/OpenSmash) goes in {data}, and their
-// caches and temporary files in {data}/cache. Without both variables nothing changes. The game's own files under {install}
-// (save, miis, build, dump) stay where they are. Nothing is moved or copied from the old places.
+// caches in {data}/cache. Temporary files removed after use stay in the system's temp folder (TEMP is left alone). Without
+// both variables nothing changes. The game's own files under {install} (save, miis, build, dump) stay where they are.
+// Nothing is moved or copied from the old places.
 using System;
 using System.IO;
 
@@ -50,15 +51,5 @@ namespace OpenSmash.Core
             return string.IsNullOrEmpty(local) ? null : Path.Combine(local, "OpenSmash");
         }
 
-        /// <summary>Under RecompLauncher: TEMP, TMP and TMPDIR point to {data}/cache/temp for this program and everything it starts
-        /// (Path.GetTempPath follows them). Returns that folder, or null when not under RecompLauncher (nothing changed).</summary>
-        public static string UseOwnTemp()
-        {
-            if (CacheFolder() is not { } cache) return null;
-            string temp = Path.Combine(cache, "temp");
-            try { Directory.CreateDirectory(temp); } catch { return null; }
-            foreach (string name in new[] { "TEMP", "TMP", "TMPDIR" }) Environment.SetEnvironmentVariable(name, temp);
-            return temp;
-        }
     }
 }
