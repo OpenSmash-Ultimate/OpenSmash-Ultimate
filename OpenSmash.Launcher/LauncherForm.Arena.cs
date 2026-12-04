@@ -62,8 +62,9 @@ namespace OpenSmash.Launcher
             _arenaState = s;
             ArenaLifecycle(s);
             ArenaTabUpdate(before, s);   // (LauncherForm.ArenaSettings.cs)
+            // (a cancelled install or update says nothing: the card's own line says it goes on where it stopped)
             if (before.Kind == ArenaStateKind.Installing && s.Kind != ArenaStateKind.Installing && s.Kind != ArenaStateKind.Error)
-                _arenaNote = ArenaResultNote(before.Operation, s.Result);
+                _arenaNote = s.Cancelled ? "" : ArenaResultNote(before.Operation, s.Result);
             if (_view is "play" or "settings") Invalidate();
         }
 
