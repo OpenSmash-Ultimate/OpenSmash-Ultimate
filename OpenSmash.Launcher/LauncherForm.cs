@@ -279,7 +279,7 @@ namespace OpenSmash.Launcher
             _fMono = NewFont("Consolas", 1);
 
             // Events
-            Paint += OnPaint;
+            Paint += PaintGuard.Wrap(OnPaint, "launcher");   // (a paint GDI+ refuses is skipped: PaintGuard.cs)
             MouseMove += OnMouseMove;
             MouseLeave += OnMouseLeave;
             MouseDown += OnMouseDown;

@@ -68,7 +68,7 @@ namespace OpenSmash.Launcher
             }
             catch { }
 
-            Paint += OnPaint;
+            Paint += PaintGuard.Wrap(OnPaint, "first run");   // (a paint GDI+ refuses is skipped: PaintGuard.cs)
             MouseMove += OnMouseMove;
             MouseLeave += (s, e) => { if (_hover != "") { _hover = ""; Cursor = Cursors.Default; Invalidate(); } };
             MouseDown += OnMouseDown;
@@ -222,6 +222,7 @@ namespace OpenSmash.Launcher
         {
             var g = e.Graphics;
             int W = ClientSize.Width, H = ClientSize.Height;
+            if (W <= 0 || H <= 0) return;   // (minimized: no 0x0 background bitmap, which GDI+ refuses; LauncherForm's own check)
             _s = H / 720f;
             _hits.Clear();
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
