@@ -7,7 +7,8 @@
 // without an icon, or a download that fails, is drawn as the name's initial by the launchers. OPENSMASH_FIGHTER_ICONS
 // names another base address (tests, a mirror).
 // Each icon downloaded is kept on disk, %LOCALAPPDATA%\OpenSmash\fighter-icons\<folder>.png (~/.local/share/OpenSmash on
-// Linux; OPENSMASH_SETTINGS_DIR moves the OpenSmash folder, as for project_folder.txt), and used from there for 30 days:
+// Linux; OPENSMASH_SETTINGS_DIR moves the OpenSmash folder, as for project_folder.txt; under RecompLauncher it is
+// {data}/cache/fighter-icons, RecompLauncherData.cs), and used from there for 30 days:
 // every launcher start downloaded them all again, and they are most of what ssbuarena.com serves (its host counts each
 // request). A folder that cannot be read or written is the memory alone, as before. OPENSMASH_ICON_CACHE=0: memory only.
 // (0.5.5) The icon pack: every icon comes from one zip, opensmash-fighter-icons.zip (<folder>/1.png entries), and nothing
@@ -132,14 +133,8 @@ namespace OpenSmash.Core
         {
             string v = Environment.GetEnvironmentVariable(CacheVariable)?.Trim();
             if (v == "0" || string.Equals(v, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(v, "false", StringComparison.OrdinalIgnoreCase)) return null;
-            string dir = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR");
-            if (string.IsNullOrEmpty(dir))
-            {
-                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (string.IsNullOrEmpty(local)) return null;
-                dir = Path.Combine(local, "OpenSmash");
-            }
-            return Path.Combine(dir, "fighter-icons");
+            string dir = RecompLauncherData.CacheRoot();   // (under RecompLauncher, {data}/cache)
+            return dir == null ? null : Path.Combine(dir, "fighter-icons");
         }
 
         // (a PNG and a sane size: nothing else is handed to the image decoders)
