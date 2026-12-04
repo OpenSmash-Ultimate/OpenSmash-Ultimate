@@ -12,7 +12,8 @@ public sealed partial class MainWindow
     CancellationTokenSource? _bootstrapCancel;
     bool _closeAfterBootstrap;
 
-    static string DefaultBootstrapParent() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games");
+    // (under RecompLauncher: its {data}, nothing outside the game's folder)
+    static string DefaultBootstrapParent() => RecompLauncherData.Folder() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games");
 
     async Task ChooseBootstrapParent()
     {
