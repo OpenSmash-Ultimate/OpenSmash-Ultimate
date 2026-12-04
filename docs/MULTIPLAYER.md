@@ -213,6 +213,17 @@ Private rooms always go through the host.
 
 One player hosts a room on their own PC; the others join it with the host's address. Agree on a room name first, for example `smash`.
 
+### From the launcher or the settings menu
+
+No batch files and no server. In the launcher, **PLAY → Host / Join** starts the game once without mods; your mods and settings stay as they are.
+
+- **Host:** open **Host / Join**, then press **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
+- **Friends:** open **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**.
+
+To host or join at every start instead, set **Play online in** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
+
+In the game's settings menu these are **Online → Play online in → host a room (this PC)** and **your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
+
 ### The host
 
 1. Double-click **`launchers\Host SSBU Netplay.bat`**.

@@ -99,12 +99,12 @@ else:
         check=Invoke(window,"CheckExternalChanges",false,false);Finish(check);Check(!surface.HasPrompt,"cancelled prompt is not repeated on every focus event");
         var playCheck=(Task<bool>)typeof(MainWindow).GetMethod("PrepareExternalChanges",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[true,false])!;
         PumpUntil(()=>surface.HasPrompt||playCheck.IsCompleted);Check(surface.HasPrompt,"Play rechecks a dismissed stale-plugin warning");surface.Activate("plugin_prompt:play");Finish(playCheck);Check(playCheck.Result,"Play anyway preserves original bypass choice");
-        surface.Activate("nav:mode-prev");Status("mod plugin needs linking");
+        surface.SetLaunchMode("vanilla");Status("mod plugin needs linking");
         playCheck=(Task<bool>)typeof(MainWindow).GetMethod("PrepareExternalChanges",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[true,false])!;
         Finish(playCheck);Check(playCheck.Result&&!surface.HasPrompt,"vanilla preflight ignores mod-only linking work");
         Status("game changed",vanilla:"runtime newer than game");
         playCheck=(Task<bool>)typeof(MainWindow).GetMethod("PrepareExternalChanges",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[true,false])!;
-        PumpUntil(()=>surface.HasPrompt||playCheck.IsCompleted);Check(surface.HasPrompt,"vanilla play still asks to rebuild an updated game");surface.Activate("plugin_prompt:cancel");Finish(playCheck);Check(!playCheck.Result,"cancel prevents starting stale vanilla game");surface.Activate("nav:mode-prev");
+        PumpUntil(()=>surface.HasPrompt||playCheck.IsCompleted);Check(surface.HasPrompt,"vanilla play still asks to rebuild an updated game");surface.Activate("plugin_prompt:cancel");Finish(playCheck);Check(!playCheck.Result,"cancel prevents starting stale vanilla game");surface.SetLaunchMode("mods");
         Status();Directory.CreateDirectory(p.PathIn("mods","offline-added"));File.WriteAllText(p.PathIn("fail-enable"),"");
         check=Invoke(window,"CheckExternalChanges",false,true);PumpUntil(()=>surface.HasPrompt||check.IsCompleted);Check(surface.HasPrompt,"reopening detects an offline-added mod");surface.Activate("newmods:build");Finish(check);
         Check(changes.Scan().Contains("offline-added"),"failed mod build is not acknowledged");surface.Activate("modal:yes");File.Delete(p.PathIn("fail-enable"));

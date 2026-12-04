@@ -18,6 +18,9 @@ static class ReferenceImages
         var a=expected.GetPixelSpan();var b=actual.GetPixelSpan();int differences=0,x0=int.MaxValue,y0=int.MaxValue,x1=-1,y1=-1;
         for(int y=0;y<expected.Height;y++)for(int x=0;x<expected.Width;x++)
         {
+            // The < > mode arrows are gone (the Play page chooses): the header's links and the home button row move.
+            if(reference!="build"&&x>=600&&x<1340&&y<72)continue;
+            if(reference=="home"&&x>=100&&x<1340&&y>=550&&y<620)continue;
             // Elapsed build-clock text is intentionally live; animation time is frozen.
             if(reference=="build"&&((x>=470&&x<530&&y>=188&&y<450)||(x>=1060&&x<1333&&y>=248&&y<279)))continue;
             // The appended Game tab is new. Keep comparing every existing tab and row.
