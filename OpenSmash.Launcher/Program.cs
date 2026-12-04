@@ -68,8 +68,9 @@ namespace OpenSmash.Launcher
             UiLocale.Initialize(repo);
             if (ProjectSetup.IsProject(repo)) SetupReports.Root = repo;
 
-            // Extract embedded resources (PowerShell scripts, icon) to a temp folder
-            string workDir = Path.Combine(Path.GetTempPath(), "OpenSmash_" + Guid.NewGuid().ToString("N")[..8]);
+            // Extract embedded resources (PowerShell scripts, icon) to a temp folder. Nothing removes it afterwards, so under
+            // RecompLauncher it goes in {data}\cache rather than %TEMP% (RecompLauncherData.cs).
+            string workDir = Path.Combine(OpenSmash.Core.RecompLauncherData.CacheFolder() ?? Path.GetTempPath(), "OpenSmash_" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(workDir);
             ExtractResources(workDir);
 

@@ -2,9 +2,9 @@
 // RecompLauncher (recomplauncher.json) starts OpenSmash.exe with RECOMPLAUNCHER=1 and RECOMPLAUNCHER_DATA, the game's {data}
 // folder, and moves, backs up and uninstalls only {install} and {data} (its docs/DEVELOPERS.md, "Where your game writes").
 // Under it, what the launchers keep per user (%LOCALAPPDATA%\OpenSmash, ~/.local/share/OpenSmash) goes in {data}, and their
-// caches in {data}/cache. Temporary files removed after use stay in the system's temp folder (TEMP is left alone). Without
-// both variables nothing changes. The game's own files under {install} (save, miis, build, dump) stay where they are.
-// Nothing is moved or copied from the old places.
+// caches, and the Windows launcher's work folder that nothing removes, in {data}/cache. Temporary files removed after use
+// stay in the system's temp folder (TEMP is left alone). Without both variables nothing changes. The game's own files under
+// {install} (save, miis, build, dump) stay where they are. Nothing is moved or copied from the old places.
 using System;
 using System.IO;
 

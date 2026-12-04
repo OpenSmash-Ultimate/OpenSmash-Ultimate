@@ -3429,14 +3429,14 @@ namespace OpenSmash.Launcher
             }
 
             string zipPath = Path.Combine(Path.GetTempPath(), $"setup_{Guid.NewGuid():N}.zip");
-            await File.WriteAllBytesAsync(zipPath, bytes);
             try
             {
+                await File.WriteAllBytesAsync(zipPath, bytes);
                 System.IO.Compression.ZipFile.ExtractToDirectory(zipPath, destDir, true);
             }
             finally
             {
-                File.Delete(zipPath);
+                try { File.Delete(zipPath); } catch { }   // (also a half-written zip; a failed delete doesn't hide the real error)
             }
         }
 

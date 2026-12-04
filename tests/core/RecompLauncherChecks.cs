@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Under RecompLauncher (RECOMPLAUNCHER=1 and RECOMPLAUNCHER_DATA) the launchers write only in the game's folder: per-user
-// files in {data}, caches and temporary files in {data}/cache (OpenSmash.Core RecompLauncherData.cs). Without it, as before.
+// Under RecompLauncher (RECOMPLAUNCHER=1 and RECOMPLAUNCHER_DATA) the launchers keep their files in the game's folder: per-user
+// files in {data}, caches in {data}/cache (OpenSmash.Core RecompLauncherData.cs); TEMP is left alone. Without it, as before.
 using System;
 using System.Collections.Generic;
 using System.IO;
