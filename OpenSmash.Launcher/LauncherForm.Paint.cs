@@ -2082,9 +2082,11 @@ namespace OpenSmash.Launcher
             Theme.Label(g, "UPDATE", hf, A(Theme.Accent), x + pad, listTop, 52 * s, hsp);
             float rule = x + pad + Theme.TextWidth(g, "UPDATE", hf, hsp) + 14 * s;
             if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
+            bool byRecompLauncher = OpenSmash.Core.Updater.ByRecompLauncher();   // (RECOMPLAUNCHER=1: no check, no Update, no rebuild here)
             string status; Color color;
-            switch (_updateState)
+            switch (byRecompLauncher ? "recomplauncher" : _updateState)
             {
+                case "recomplauncher": status = "RECOMPLAUNCHER"; color = Theme.Text; break;
                 case "checking": status = "CHECKING GITHUB\u2026"; color = Theme.Muted; break;
                 case "updating": status = "UPDATING OPENSMASH\u2026"; color = Theme.Accent; break;
                 case "available": status = _updateBehind == 1 ? "1 NEW COMMIT" : UiLocale.Interpolate($"{_updateBehind} NEW COMMITS"); color = Theme.Accent; break;
@@ -2094,7 +2096,7 @@ namespace OpenSmash.Launcher
             }
             Theme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
             float ty = listTop + 90 * s;
-            string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
+            string message = byRecompLauncher ? OpenSmash.Core.Updater.RecompLauncherLine : string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
             Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
             if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, ty + 70 * s, cwIn - pad * 2, 54 * s);
             // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too)
@@ -2105,6 +2107,7 @@ namespace OpenSmash.Launcher
                 string versions = UiLocale.Interpolate($"THIS COPY  {(_updateLocal.Length > 0 ? ShortCommit(_updateLocal) : "?")}   \u00B7   GITHUB  {(_updateHead.Length > 0 ? ShortCommit(_updateHead) : "?")}");
                 Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, listTop + ch - 88 * s, 16 * s, 12 * s * 0.08f);
             }
+            if (byRecompLauncher) { PopFade(g, st); return; }
             float bh = 44 * s, by = listTop + ch - bh - 28 * s;
             float wBuild = 220 * s, wApply = 150 * s, wCheck = 210 * s, gap = 12 * s;
             bool showApply = _updateState == "available" || _updateApplying;
