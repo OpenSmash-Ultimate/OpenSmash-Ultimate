@@ -17,6 +17,8 @@ public sealed partial class MainWindow
     }
     async Task CheckUpdates(bool atBoot=false)
     {
+        // (RECOMPLAUNCHER=1: RecompLauncher installs and switches OpenSmash's versions; GitHub is not asked)
+        if(Updater.ByRecompLauncher()){if(!_closed)Surface.SetUpdateResult("recomplauncher",Updater.RecompLauncherLine);return;}
         if(_closed||_updateBusy)return;
         _updateBusy=true;_updateStatus="checking";Surface.SetUpdateResult("checking","");
         string local="",head="",message="";int behind=0;
@@ -85,7 +87,7 @@ public sealed partial class MainWindow
     }
     async Task ApplyUpdate()
     {
-        if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;
+        if(_closed||_updateBusy||Updater.ByRecompLauncher()||Surface.OperationRunning||Surface.GameRunning)return;
         _updateBusy=true;Surface.SetOperationLabel("UPDATING OPENSMASH");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
         string failure="";bool restart=false,launcherReplaced=false;
         Exception? failureError=null;string stage="sources";   // (v0.5.5: the report's error and the step it stopped in)

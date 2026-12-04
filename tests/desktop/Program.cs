@@ -240,6 +240,20 @@ try
         if(tab==6)surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
         surface.Activate("tab:"+tab);Capture("launcher-settings-"+name);
     }
+    // (RECOMPLAUNCHER=1) RecompLauncher installs OpenSmash's versions: the Update page has no check, Update or rebuild then
+    string[] UpdateButtons()
+    {
+        surface.InvalidateVisual();
+        using(var frame=window.CaptureRenderedFrame()){}
+        var hits=(List<(string Id,System.Drawing.RectangleF R)>)typeof(OpenSmash.Visuals.ClassicSurface)
+            .GetField("_hits",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;
+        return hits.Select(hit=>hit.Id).Where(id=>id.StartsWith("update:")).ToArray();
+    }
+    surface.Activate("tab:5");
+    Check(UpdateButtons().Contains("update:check"),"Update page: CHECK FOR UPDATE without RecompLauncher, as before");
+    Environment.SetEnvironmentVariable("RECOMPLAUNCHER","1");
+    Check(UpdateButtons().Length==0,"Update page: no check, Update or rebuild under RecompLauncher");
+    Environment.SetEnvironmentVariable("RECOMPLAUNCHER",null);
     surface.Activate("tab:0");surface.Activate("set:0");surface.FrozenTime=16;
     var hover=(Dictionary<string,float>)surface.GetType().GetField("_hov",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;hover["set:0"]=1;hover["set:0:dd"]=1;
     Capture("launcher-settings-dropdown");surface.Activate("set:0");
