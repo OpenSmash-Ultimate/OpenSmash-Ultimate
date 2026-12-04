@@ -867,6 +867,14 @@ namespace OpenSmash.Launcher
 
         async Task CheckForUpdatesAsync(bool atBoot, bool allowDuringUpdate = false)
         {
+            if (OpenSmash.Core.Updater.ByRecompLauncher())
+            {   // (RECOMPLAUNCHER=1: RecompLauncher installs and switches OpenSmash's versions; GitHub is not asked)
+                _updateState = "recomplauncher";
+                _updateMessage = OpenSmash.Core.Updater.RecompLauncherLine;
+                _updateDetail = "";
+                Invalidate();
+                return;
+            }
             if (_updateChecking || (_updateApplying && !allowDuringUpdate)) return;
             _updateChecking = true;
             _updateCheckUnavailable = false;
@@ -1194,7 +1202,7 @@ namespace OpenSmash.Launcher
 
         async Task ApplyUpdateAsync()
         {
-            if (_updateApplying || _updateChecking) return;
+            if (_updateApplying || _updateChecking || OpenSmash.Core.Updater.ByRecompLauncher()) return;
             bool fromPrompt = _updatePrompt;
             if (fromPrompt && _updateDontShow) SaveUpdatePromptPreference(false);
             _updatePrompt = false;
@@ -3851,7 +3859,7 @@ namespace OpenSmash.Launcher
 
         void StartMaintenanceBuild()
         {
-            if (Busy) return;
+            if (Busy || OpenSmash.Core.Updater.ByRecompLauncher()) return;   // (rebuild-all.ps1 replaces OpenSmash.exe)
             if (_gameProcess != null && !_gameProcess.HasExited)
             {
                 MessageBox.Show("Close the game before building again.", "OpenSmash");

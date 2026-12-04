@@ -1042,6 +1042,9 @@ static class Program
         // (OPENSMASH_BUILD_STOPS_SHADERS) the launcher's game build stops its own Prepare Shaders first
         Check(Updater.BuildStopsShaders("") && Updater.BuildStopsShaders("1"), "build stops shaders: on by default");
         Check(!Updater.BuildStopsShaders("0") && !Updater.BuildStopsShaders(" 0 "), "build stops shaders: 0 = not, as before");
+        // (RECOMPLAUNCHER=1) RecompLauncher installs OpenSmash's versions: no update of the launcher's own; unset: as before
+        Check(Updater.ByRecompLauncher("1") && Updater.ByRecompLauncher(" 1 "), "RecompLauncher: 1 = its updates only");
+        Check(!Updater.ByRecompLauncher("") && !Updater.ByRecompLauncher("0") && !Updater.ByRecompLauncher("yes"), "RecompLauncher: unset or other = the launcher's updates, as before");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;

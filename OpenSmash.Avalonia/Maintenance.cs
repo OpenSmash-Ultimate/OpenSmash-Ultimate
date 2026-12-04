@@ -8,7 +8,7 @@ public sealed partial class MainWindow
     async Task RebuildAll()
     {
         if(Surface.GameRunning||Surface.RoomGameRunning){Surface.Alert("CLOSE THE GAME","Close the game before building again.");return;}
-        if(_updateBusy||Surface.OperationRunning||Surface.IsInstalling)return;
+        if(_updateBusy||Surface.OperationRunning||Surface.IsInstalling||Updater.ByRecompLauncher())return;   // (RECOMPLAUNCHER=1: it replaces the launcher)
         var p=RequireProject();
         string script=p.PathIn("tools",p.Platform==DesktopPlatform.Windows?"rebuild-all.ps1":"build_game.py");
         if(!File.Exists(script)){Surface.Alert("OPENSMASH","Build script not found: "+script);return;}

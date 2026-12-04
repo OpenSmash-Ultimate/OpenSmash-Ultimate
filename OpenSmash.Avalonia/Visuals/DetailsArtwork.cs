@@ -398,9 +398,11 @@ public sealed partial class ClassicSurface
             ArtworkTheme.Label(g, "UPDATE", hf, A(ArtworkTheme.Accent), x + pad, listTop, 52 * s, hsp);
             float rule = x + pad + ArtworkTheme.TextWidth(g, "UPDATE", hf, hsp) + 14 * s;
             if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
+            bool byRecompLauncher = OpenSmash.Core.Updater.ByRecompLauncher();   // (RECOMPLAUNCHER=1: no check, no Update, no rebuild here)
             string status; Color color;
-            switch (_updateState)
+            switch (byRecompLauncher ? "recomplauncher" : _updateState)
             {
+                case "recomplauncher": status = "RECOMPLAUNCHER"; color = ArtworkTheme.Text; break;
                 case "checking": status = "CHECKING GITHUB\u2026"; color = ArtworkTheme.Muted; break;
                 case "updating": status = "UPDATING OPENSMASH\u2026"; color = ArtworkTheme.Accent; break;
                 case "available": status = _updateBehind == 1 ? "1 NEW COMMIT" : $"{_updateBehind} NEW COMMITS"; color = ArtworkTheme.Accent; break;
@@ -410,7 +412,7 @@ public sealed partial class ClassicSurface
             }
             ArtworkTheme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
             float ty = listTop + 90 * s;
-            string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
+            string message = byRecompLauncher ? OpenSmash.Core.Updater.RecompLauncherLine : string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
             ArtworkTheme.DrawWrapped(g, message, FB(15 * s), A(ArtworkTheme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
             if (!string.IsNullOrEmpty(_updateDetail)) ArtworkTheme.DrawWrapped(g, _updateDetail, FB(13 * s), A(ArtworkTheme.Dim), x + pad, ty + 70 * s, cwIn - pad * 2, 54 * s);
             // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too)
@@ -421,6 +423,7 @@ public sealed partial class ClassicSurface
                 string versions = $"THIS COPY  {(_updateLocal.Length > 0 ? ShortCommit(_updateLocal) : "?")}   \u00B7   GITHUB  {(_updateHead.Length > 0 ? ShortCommit(_updateHead) : "?")}";
                 ArtworkTheme.Label(g, versions, vf, A(ArtworkTheme.Dim), x + pad, listTop + ch - 88 * s, 16 * s, 12 * s * 0.08f);
             }
+            if (byRecompLauncher) { PopFade(g, st); return; }
             float bh = 44 * s, by = listTop + ch - bh - 28 * s;
             float wApply = 150 * s, wCheck = 210 * s, wBuild = 220 * s;
             bool showApply = _updateState == "available" || _updateApplying;
