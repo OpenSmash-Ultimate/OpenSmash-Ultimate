@@ -561,6 +561,13 @@ static partial class Tests
         Check(ProjectSetup.ReleaseTagFromPath("/O/R/releases/tag/v1.0%2Bx") == "v1.0+x" && ProjectSetup.ReleaseTagFromPath("/O/R/releases") == null,
             "the tag of a releases/tag/ address");
 
+        Check(LauncherForm.SettingRowIndex("set:12") == 12 && LauncherForm.SettingRowIndex("set:3:dd") == 3,
+            "right click: a setting's row and its value box give the setting");
+        Check(LauncherForm.SettingRowIndex("set:3:opt:1") == -1 && LauncherForm.SettingRowIndex("set:") == -1
+            && LauncherForm.SettingRowIndex("set:x:dd") == -1 && LauncherForm.SettingRowIndex("tab:2") == -1
+            && LauncherForm.SettingRowIndex("") == -1 && LauncherForm.SettingRowIndex(null) == -1
+            && LauncherForm.SettingRowIndex("set:-1") == -1,
+            "right click: a list's option, another id or nothing is not a setting (no exception)");
         Check(LauncherForm.UpdateRefFor(new ProjectSetup.LatestRelease("v0.4.1", false, ""), out string name) == "v0.4.1" && name == "v0.4.1", "a tag is compared with");
         Check(LauncherForm.UpdateRefFor(new ProjectSetup.LatestRelease(null, true, ""), out name) == "main" && name == "main", "no release: main");
         bool threw = false;
