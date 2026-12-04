@@ -132,7 +132,8 @@ namespace OpenSmash.Launcher
 
         // While any of these run, Play is greyed out so two jobs cannot overlap.
         bool Busy => _yuzuPage?.IsBusy == true || _modsBusy || _setupModding || _pluginBuildUi || _loadOn || _startingPlay || _newModsBusy
-            || _updateApplying || _marketplaceInstalling.Count > 0 || _maintenanceBuildUi || _shaderClearing;
+            || _updateApplying || _marketplaceInstalling.Count > 0 || _maintenanceBuildUi || _shaderClearing
+            || ArenaPlayBusy;   // (SSBU Arena's PLAY: the two games never run together - LauncherForm.Arena.cs)
 
         bool _rebuildPrompt;
         bool _sharePrompt;
@@ -291,6 +292,7 @@ namespace OpenSmash.Launcher
                 CommitEdit();
                 PersistSettings();
                 CommunityStop();
+                ArenaClosing();   // (LauncherForm.Arena.cs: a PLAY of SSBU Arena still starting is stopped)
                 // Only kill the game if the launcher is closing without having
                 // launched it (Play sets _waitingForGame and lets it run on).
                 if (!_waitingForGame && _gameProcess != null && !_gameProcess.HasExited)
@@ -328,6 +330,7 @@ namespace OpenSmash.Launcher
                 OpenSmash.Core.OnlineSettings.EnsureLine(GameFolder.ConfigFile(_repo, "online_server.txt"));
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
+                ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -1195,6 +1198,13 @@ namespace OpenSmash.Launcher
         async Task ApplyUpdateAsync()
         {
             if (_updateApplying || _updateChecking) return;
+            if (ArenaPlayBusy || _arenaState.GameRunning || _arena?.Busy == true)
+            {   // (never while SSBU Arena runs or installs: its game and its setup use OpenSmash's files and this launcher)
+                _updatePrompt = false;
+                UiLocale.Message(_arena?.Busy == true && !ArenaPlayBusy ? "SSBU Arena is being set up. Update OpenSmash when it has finished."
+                    : "Close SSBU Arena's game first: OpenSmash updates after it.", "OpenSmash update");
+                return;
+            }
             bool fromPrompt = _updatePrompt;
             if (fromPrompt && _updateDontShow) SaveUpdatePromptPreference(false);
             _updatePrompt = false;
@@ -1963,6 +1973,7 @@ namespace OpenSmash.Launcher
                 scale.Labels = scale.Labels.Append(_iniValues["render_scale"]).ToArray();
             }
             LoadTheme();   // (launcher.ini [theme]: OpenSmash.Avalonia writes it too)
+            ArenaFillValues();   // (Settings > SSBU Arena's rows: LauncherForm.ArenaSettings.cs)
             if (_changed.Count > 0) PersistSettings();   // (the official lobby of an unset file, the stale values reset)
         }
 
@@ -2012,6 +2023,7 @@ namespace OpenSmash.Launcher
 
         bool SettingOn(Setting s)
         {
+            if (IsArenaKey(s.Key)) return ArenaRowOn(s);
             string lobby = _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official);
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
@@ -2038,6 +2050,15 @@ namespace OpenSmash.Launcher
         {
             if (_editingKey == null || _settingEdit == null || !_settingEdit.Visible) return;
             string typed = _settingEdit.Text.Trim();
+            if (IsArenaKey(_editingKey))
+            {   // (an SSBU Arena text row: sent to SSBU Arena, not written to OpenSmash's files)
+                string key = _editingKey;
+                _settingEdit.Visible = false;
+                _editingKey = null;
+                if (_iniValues.GetValueOrDefault(key, "") != typed) ArenaWrite(key, typed);
+                Invalidate();
+                return;
+            }
             if (_iniValues.GetValueOrDefault(_editingKey, "") != typed) _changed.Add(_editingKey);
             _iniValues[_editingKey] = typed;
             _settingEdit.Visible = false;
@@ -2070,6 +2091,7 @@ namespace OpenSmash.Launcher
         // A change is written as soon as it is made, and again when the window closes.
         void WriteSetting(string key, string value)
         {
+            if (IsArenaKey(key)) { ArenaWrite(key, value); return; }   // (Settings > SSBU Arena: LauncherForm.ArenaSettings.cs)
             if (key == "theme_preset") { ApplyThemePreset(value); return; }   // (launcher.ini [theme]: LauncherForm.Theme.cs)
             // Write only on a user change: closing after a game must not overwrite its language choice.
             if (key == "ui_language")
@@ -2103,6 +2125,7 @@ namespace OpenSmash.Launcher
                 _changed.Add("height");
             }
             PersistSettings();
+            if (OpenSmash.Core.Arena.ArenaShared.ArenaIdOf(key) != null) ArenaSharedChanged(key);   // (region, ping, crash reports: SSBU Arena's too)
         }
 
         bool _persisting;
@@ -2685,7 +2708,7 @@ namespace OpenSmash.Launcher
                     {
                         var set = GetVisibleSetting(_sel);
                         if (set != null && set.Key == "remap") OpenRemap();
-                        else if (set != null && ThemeAction(set)) { }
+                        else if (set != null && (ThemeAction(set) || ArenaSettingAction(set))) { }
                         else if (set != null && set.Text) BeginEdit(set);
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
                     }
@@ -2733,6 +2756,7 @@ namespace OpenSmash.Launcher
             if (ActivateVerifyHit(id)) return;
             if (ActivateDiscordHit(id)) return;
             if (ActivatePlayHit(id)) return;   // (LauncherForm.PlayMenu.cs)
+            if (ActivateArenaHit(id)) return;   // (LauncherForm.Arena.cs: the RANKED card's buttons)
             if (ActivateNavHit(id)) return;
             if (id.StartsWith("menu:"))
             {
@@ -2952,7 +2976,7 @@ namespace OpenSmash.Launcher
                     var set = _settings[idx];
                     if (set.Text) { BeginEdit(set); return; }
                     if (set.Key == "remap") { OpenRemap(); return; }
-                    if (ThemeAction(set)) return;
+                    if (ThemeAction(set) || ArenaSettingAction(set)) return;
                     if (set.Slider || set.Key == "pads" || !SettingOn(set)) return;
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -2964,7 +2988,7 @@ namespace OpenSmash.Launcher
                     if (!SettingOn(set)) return;
                     if (set.Key == "remap") { OpenRemap(); return; }
                     if (set.Key == "pads") { OpenPadsFile(); return; }
-                    if (ThemeAction(set)) return;
+                    if (ThemeAction(set) || ArenaSettingAction(set)) return;
                     if (set.Slider) return;
                     if (set.Text) { BeginEdit(set); return; }
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
@@ -4296,6 +4320,8 @@ namespace OpenSmash.Launcher
         {
             if (Busy) return;
             if (YuzuGameRunning()) { OpenYuzuRoom(); return; }
+            // (the two games never run together: SSBU Arena's game started by its own launcher too - LauncherForm.Arena.cs)
+            if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); _ = ArenaLook(force: true); return; }
             _startingPlay = true;
             Invalidate();
             try { await StartPlayCore(); }

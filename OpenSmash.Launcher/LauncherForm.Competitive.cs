@@ -16,8 +16,7 @@ namespace OpenSmash.Launcher
     // same account (OpenSmash itself has mastery points, no ranking). Its top 10 from the accounts service's public
     // ranked_board (OpenSmash.Core.RankedBoard; All / EU / NA East / SA), each row with the player's fighters (Max_Hamm's stock
     // icons as ssbuarena.com serves them: OpenSmash.Core.Fighters), name#tag, tier (its colour) and rating; the main
-    // button starts SSBU Arena when it is installed (its launcher writes %LOCALAPPDATA%\SSBU Arena\install_path.txt:
-    // OpenSmash.Core.ArenaEdition), else opens its download page; "Full leaderboard" opens ssbuarena.com's. An empty board
+    // button opens the Play page's RANKED card (LauncherForm.Arena.cs: SSBU Arena installed, updated and started from there); "Full leaderboard" opens ssbuarena.com's. An empty board
     // or no answer is said quietly; the page asks again every minute while it is shown.
     // Also here: the fighter icons the home's top mastery and the account card draw.
     public partial class LauncherForm
@@ -39,7 +38,6 @@ namespace OpenSmash.Launcher
             try
             {
                 int region = _rankedRegion;
-                _arenaExe = await Task.Run(() => ArenaEdition.Find());
                 var rows = await RankedBoard.TopAsync(_account, RankedBoard.Regions[region], 10);
                 if (region != _rankedRegion) return;   // (another region was picked meanwhile: its own answer follows)
                 _rankedFailed = rows == null;
@@ -56,8 +54,8 @@ namespace OpenSmash.Launcher
         {
             switch (id)
             {
-                case "comp:arena":
-                    Updater.Log(_repo, ArenaEdition.Open(url => OpenUrl(url)));
+                case "comp:arena":   // (the Play page's RANKED card installs, updates and starts SSBU Arena: LauncherForm.Arena.cs)
+                    ShowRankedCard();
                     return true;
                 case "comp:full":
                     OpenUrl(RankedBoard.LeaderboardPage);
@@ -146,7 +144,7 @@ namespace OpenSmash.Launcher
                 Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, cy + 52 * s, 26 * s, 0.3f * s);
                 Theme.DrawText(g, "Tournament rules, one rating per account, tiers from Bronze to Grandmaster. Same account as OpenSmash.",
                     FB(14 * s), A(Theme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
-                string label = _arenaExe != null ? "PLAY SSBU ARENA" : "GET SSBU ARENA";
+                string label = "PLAY RANKED";
                 Theme.ButtonAnimated(g, label, bx, cy + 16 * s, bw, 38 * s, s, primary: true, Hov("comp:arena", _hover == "comp:arena"), true, 13 * s, _alpha, press: Press("comp:arena"));
                 AddHit("comp:arena", bx, cy + 16 * s, bw, 38 * s);
                 Theme.ButtonAnimated(g, "FULL LEADERBOARD  →", bx, cy + 60 * s, bw, 32 * s, s, primary: false, Hov("comp:full", _hover == "comp:full"), true, 12 * s, _alpha, press: Press("comp:full"));

@@ -45,7 +45,6 @@ namespace OpenSmash.Launcher
         // (/mastery.json, summed over the regions; null with _topMasteryAsked: no lobby has it yet)
         List<OpenSmash.Core.MasteryRow>? _topMastery;
         bool _topMasteryAsked;
-        string? _arenaExe;
 
         void CommunityInit()
         {
@@ -292,8 +291,8 @@ namespace OpenSmash.Launcher
                     _discordOpen = !_discordOpen;
                     if (_discordOpen) _ = AccountMode ? AccountLoadGsp() : DiscordLoadGsp();
                     Invalidate(); return true;
-                case "community:arena":   // (mastery) SSBU Arena's launcher, or its download page
-                    OpenSmash.Core.Updater.Log(_repo, OpenSmash.Core.ArenaEdition.Open(url => OpenUrl(url)));
+                case "community:arena":   // (mastery) the Play page's RANKED card (LauncherForm.Arena.cs)
+                    ShowRankedCard();
                     return true;
                 case "community:board":
                     try { Process.Start(new ProcessStartInfo(CommunityFeed.SitePage) { UseShellExecute = true }); }
