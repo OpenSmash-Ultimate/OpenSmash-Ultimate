@@ -68,6 +68,26 @@ class UpdateTests(unittest.TestCase):
             self.assertTrue(il.step_update(a))
         self.assertEqual(got, [(local, release, '2026-12-01')])
 
+    def test_launcher_names_the_release_commit(self):
+        # (v0.5.7) the Linux/macOS launcher hands the release's commit over (OPENSMASH_UPDATE_COMMIT, as the Windows launcher
+        # does): a copy on main after the release (bf59179 after 0.5.6's 7930bdc) goes back to it
+        local, release = 'bf' * 20, '79' * 20
+        answers = {f'commits/{release}': ({'sha': release, 'commit': {'committer': {'date': '2026-12-01T11:00:00Z'}}}, None),
+                   f'compare/{local}...{release}': ({'status': 'behind', 'ahead_by': 0, 'commits': []}, None)}
+        api = lambda url: answers[url.split('OpenSmash-Ultimate/OpenSmash-Ultimate/', 1)[1]]
+        got, out = [], io.StringIO()
+        a = types.SimpleNamespace(no_update=False, dry_run=False)
+        with unittest.mock.patch.object(il, 'api', api), unittest.mock.patch.object(il, 'local_commit', lambda: local), \
+                unittest.mock.patch.object(il, 'update_from_zip', lambda *x: got.append(x) or True), \
+                unittest.mock.patch.object(il.os.path, 'isdir', lambda p: False), \
+                unittest.mock.patch.dict(il.os.environ, {'OPENSMASH_UPDATE_COMMIT': release.upper()}, clear=False), \
+                contextlib.redirect_stdout(out):
+            il.os.environ.pop('OPENSMASH_UPDATE_CHANNEL', None)
+            il.os.environ.pop('SSBU_LINUX_UPDATE_RELEASE', None)
+            self.assertTrue(il.step_update(a))
+        self.assertEqual(got, [(local, release, '2026-12-01')])
+        self.assertIn("putting the release's in place", out.getvalue())
+
     def test_removed_paths(self):
         old = ['a.py', 'tools/gone.py', 'tools/kept.py', '../outside', '/abs', 'c:/x', 'a/../b']
         self.assertEqual(il.removed_paths(old, ['a.py', 'tools/kept.py']), ['tools/gone.py'])
