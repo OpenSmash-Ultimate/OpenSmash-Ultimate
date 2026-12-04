@@ -51,7 +51,7 @@ namespace OpenSmash.Launcher
         // Remembered in build\launch_mode.txt.
         void SetLaunchMode(string mode)
         {
-            if (_privatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
+            if (_privatePlay != null) return;   // (Host / Join starts with the mods, and the choice stays)
             _launchMode = mode;
             try
             {
