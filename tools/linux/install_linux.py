@@ -475,6 +475,21 @@ def write_atomic(path, data):
     os.replace(tmp, path)
 
 
+def safe_zip_rel(rel):
+    """True when `rel` from an update ZIP stays strictly inside ROOT (no traversal, absolute or Windows paths)."""
+    if not rel or "\\" in rel or rel.startswith("/") or "\x00" in rel:
+        return False
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    root = os.path.realpath(ROOT)
+    target = os.path.realpath(os.path.join(root, rel))
+    try:
+        return os.path.commonpath([root, target]) == root and target != root
+    except ValueError:
+        return False
+
+
 def update_from_zip(old, new, new_date):
     """This folder's OpenSmash files replaced by those of commit `new` (GitHub's ZIP of it): only
     files whose content changed are written; the old commit's files the new one dropped are removed.
@@ -489,7 +504,17 @@ def update_from_zip(old, new, new_date):
         if len(tops) != 1 or f"{next(iter(tops))}/tools/recomp.py" not in names:
             raise Stop("The downloaded OpenSmash does not look complete; nothing was changed. Run this again.")
         top = next(iter(tops)) + "/"
-        files = {n[len(top):]: n for n in names if n.startswith(top) and n != top}
+        files = {}
+        for n in names:
+            if not n.startswith(top) or n == top:
+                continue
+            rel = n[len(top):]
+            if not safe_zip_rel(rel):
+                raise Stop(f"Refusing unsafe path in update archive: {rel!r}")
+            ftype = (z.getinfo(n).external_attr >> 16) & 0o170000
+            if ftype == 0o120000:
+                raise Stop(f"Refusing symlink in update archive: {rel!r}")
+            files[rel] = n
         tree, _err = api(f"{REPO_API}/git/trees/{old}?recursive=1")
         removed = []
         if tree and not tree.get("truncated"):

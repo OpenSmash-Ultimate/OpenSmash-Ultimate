@@ -375,8 +375,17 @@ def main(argv):
                 raise mods.Error("name the mod's folder")
             if CODE in argv[2:]:
                 raise mods.Error(f"{CODE_TITLE} are part of the game: turn them off instead")
+            mods_root = os.path.realpath(tree.mods)
+            targets = []
             for name in argv[2:]:
-                mods.remove_folder(os.path.join(tree.mods, name))
+                if not name or name in (".", "..") or "/" in name or "\\" in name or os.path.isabs(name):
+                    raise mods.Error(f"invalid mod folder name: {name!r}")
+                target = os.path.realpath(os.path.join(mods_root, name))
+                if os.path.commonpath([mods_root, target]) != mods_root or target == mods_root:
+                    raise mods.Error(f"invalid mod folder name: {name!r}")
+                targets.append(os.path.join(tree.mods, name))
+            for path in targets:
+                mods.remove_folder(path)
             tree.save(tree.load())
             mods.apply(tree, log)
             return result(True)

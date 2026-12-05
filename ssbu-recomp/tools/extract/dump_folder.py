@@ -29,10 +29,16 @@ def extract_exefs(nca, out_dir):
     strings = table[24 * count:]
     data = pfs + 16 + 24 * count + strings_size
     os.makedirs(out_dir, exist_ok=True)
+    out_real = os.path.realpath(out_dir)
     for i in range(count):
         off, size, name_off, _ = struct.unpack('<QQII', table[i * 24:i * 24 + 24])
         name = strings[name_off:strings.index(b'\0', name_off)].decode()
-        with open(os.path.join(out_dir, name), 'wb') as f:
+        if not name or name in ('.', '..') or '/' in name or '\\' in name or os.path.isabs(name):
+            raise ValueError('unsafe ExeFS entry name: %r' % (name,))
+        dest = os.path.realpath(os.path.join(out_real, name))
+        if os.path.commonpath([out_real, dest]) != out_real or dest == out_real:
+            raise ValueError('unsafe ExeFS entry path: %r' % (name,))
+        with open(dest, 'wb') as f:
             f.write(nca.read(sec, data + off, size))
         print('  exefs %10d  %s' % (size, name))
 
