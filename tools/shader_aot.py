@@ -459,9 +459,14 @@ def warm_shaders(cache, rewarm):
         except OSError as e:
             print(f"warm: not warmed: cannot start {os.path.relpath(exe, ROOT)}: {e}", flush=True)
             return False
+        tail = []
         try:
             for line in proc.stdout:
                 line = line.rstrip()
+                if line:
+                    tail.append(line)
+                    if len(tail) > 20:
+                        tail.pop(0)
                 # (DXVK's device setup logs at info level: keep the console to the warm progress,
                 # its warnings and errors, not a page for each of its threads' devices)
                 if line.startswith(("[warm]", "warm:", "[gfx]", "warn:", "err:")):
@@ -480,6 +485,10 @@ def warm_shaders(cache, rewarm):
             continue
         break
     if code:
+        if tail:
+            print("warm: last output before failure:", flush=True)
+            for l in tail[-10:]:
+                print("  " + l, flush=True)
         print(f"warm: not warmed (the warm pass stopped with code {code}); the compiled shaders are kept, "
               "and the game will make the driver's code as it first uses each shader", flush=True)
         return False
