@@ -479,9 +479,16 @@ static DWORD WINAPI stream_thread(void *arg) {
             changed();
             break;
         }
+        if (st->len + (u32)n > (16u << 20)) {
+            st->eof = 1;
+            ReleaseSRWLockExclusive(&stream_lock);
+            changed();
+            break;
+        }
         if (st->len + (u32)n > st->cap) {
             u32 cap = st->cap ? st->cap : 65536;
-            while (cap < st->len + (u32)n) cap *= 2;
+            while (cap < st->len + (u32)n && cap < (16u << 20)) cap *= 2;
+            if (cap > (16u << 20)) cap = 16u << 20;
             u8 *b = realloc(st->buf, cap);
             if (!b) { st->eof = 1; ReleaseSRWLockExclusive(&stream_lock); changed(); break; }
             st->buf = b;
