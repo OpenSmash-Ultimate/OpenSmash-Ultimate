@@ -223,6 +223,9 @@ BOOL SetThreadStackGuarantee(PULONG size);
 BOOL SwitchToThread(void);
 void Sleep(DWORD ms);
 DWORD WaitForSingleObject(HANDLE h, DWORD ms);
+/* Wait for all (all: yes) or the first (all: no) of n handles to be signaled, for ms (INFINITE:
+ * forever). The WAIT_* results are DXVK's (windows_base.h). */
+DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms);
 BOOL CloseHandle(HANDLE h);
 HANDLE CreateEventA(void *security, BOOL manual_reset, BOOL initial, const char *name);
 HANDLE CreateEventW(void *security, BOOL manual_reset, BOOL initial, const WCHAR *name);
@@ -283,6 +286,7 @@ static inline errno_t _get_timezone(long *seconds_west) { tzset(); *seconds_west
 #define MEM_RELEASE 0x00008000
 #define MEM_FREE 0x00010000
 #define MEM_PRIVATE 0x00020000
+#define MEM_TOP_DOWN 0x00100000
 #define MEM_WRITE_WATCH 0x00200000
 #define PAGE_NOACCESS 0x01
 #define PAGE_READONLY 0x02
@@ -415,6 +419,24 @@ const char *rt_unix_path(const char *path, char *buf, size_t n);
 int _mkdir(const char *path);
 errno_t rand_s(unsigned int *value);
 
+/* ---- intrinsics the runtime's MSVC-flavoured sources use (rollback) ----------------------- */
+#ifndef _WIN32
+#if defined(__x86_64__)
+static inline void rt_cpuid(int r[4], int leaf) {
+    __asm__ __volatile__("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf));
+}
+#endif
+#ifndef __cpuid
+#define __cpuid(regs, leaf) rt_cpuid((int *)(regs), (leaf))
+#endif
+static inline unsigned char _BitScanForward64(unsigned long *index, DWORD64 mask) {
+    if (!mask) return 0;
+    *index = (unsigned long)__builtin_ctzll(mask);
+    return 1;
+}
+static inline DWORD64 __popcnt64(DWORD64 v) { return (DWORD64)__builtin_popcountll(v); }
+#endif
+
 /* ---- the process -------------------------------------------------------------------------- */
 __attribute__((noreturn)) void ExitProcess(UINT code);
 HMODULE GetModuleHandleW(LPCWSTR name);
@@ -432,7 +454,101 @@ int rt_frame_walk(uint64_t pc, uint64_t lr, uint64_t fp, void **frames, int max)
 int rt_thread_frames(unsigned thread_id, void **frames, int max, uint64_t *pc, uint64_t *lr);
 const char *rt_exe_path(void);
 #endif
-typedef struct _EXCEPTION_POINTERS EXCEPTION_POINTERS, *PEXCEPTION_POINTERS;   /* (only pointed to: no SEH on Linux) */
+/* ---- context, the TEB, and exceptions -------------------------------------------------------- */
+/* The x64 CONTEXT the rollback (hle_rb_state.c) and the host's fault report use: the general-
+ * purpose registers, the instruction pointer, the control registers and the floating-point control
+ * word, with the segments. Only the fields the runtime touches, not the whole 0x480-byte Windows
+ * structure. The offsets are the real ones (ReactOS's _AMD64_CONTEXT): P1Home..P6Home at 0x00,
+ * ContextFlags 0x30, MxCsr 0x34, SegCs..SegSs 0x38-0x42, EFlags 0x44, six Dr fields 0x48-0x70
+ * (Dr4/Dr5 skipped), Rax 0x78 .. R15 0xF0, Rip 0xF8. */
+typedef struct CONTEXT {
+    ULONGLONG P1Home, P2Home, P3Home, P4Home, P5Home, P6Home;   /* 0x00-0x28 */
+    DWORD ContextFlags;                                          /* 0x30 */
+    DWORD MxCsr;                                                 /* 0x34 */
+    WORD SegCs, SegDs, SegEs, SegFs, SegGs, SegSs;               /* 0x38-0x42 */
+    DWORD EFlags;                                                /* 0x44 */
+    ULONGLONG Dr0, Dr1, Dr2, Dr3, Dr6, Dr7;                      /* 0x48-0x70 */
+    ULONGLONG Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi;            /* 0x78-0xB0 */
+    ULONGLONG R8, R9, R10, R11, R12, R13, R14, R15;              /* 0xB8-0xF0 */
+    ULONGLONG Rip;                                               /* 0xF8 */
+} CONTEXT, *PCONTEXT;
+
+#define CONTEXT_CONTROL         0x00000001
+#define CONTEXT_INTEGER         0x00000002
+#define CONTEXT_SEGMENTS        0x00000004
+#define CONTEXT_DEBUG_REGISTERS 0x00000008
+#define CONTEXT_FPU_STATE       0x00000010
+#define CONTEXT_ALL             0x0000003F
+#define CONTEXT_FULL            0x00100007   /* (what the runtime asks RtlCaptureContext for) */
+
+/* An exception's record and the pair a vectored handler gets. */
+typedef struct _EXCEPTION_RECORD {
+    DWORD ExceptionCode;
+    DWORD ExceptionFlags;
+    struct _EXCEPTION_RECORD *ExceptionRecord;
+    LPVOID ExceptionAddress;
+    DWORD NumberParameters;
+    ULONG_PTR ExceptionInformation[15];
+} EXCEPTION_RECORD, *PEXCEPTION_RECORD, *LPEXCEPTION_RECORD;
+
+typedef struct _EXCEPTION_POINTERS {
+    EXCEPTION_RECORD *ExceptionRecord;
+    CONTEXT *ContextRecord;
+} EXCEPTION_POINTERS, *PEXCEPTION_POINTERS;
+
+#define EXCEPTION_ACCESS_VIOLATION      0xC0000005
+#define EXCEPTION_IN_PAGE_ERROR         0xC0000006
+#define EXCEPTION_ILLEGAL_INSTRUCTION   0xC000001D
+#define EXCEPTION_INT_DIVIDE_BY_ZERO    0xC0000094
+#define EXCEPTION_STACK_OVERFLOW        0xC00000FD
+#define EXCEPTION_SINGLE_STEP           0x80000004
+#define EXCEPTION_CONTINUE_SEARCH       0
+#define EXCEPTION_CONTINUE_EXECUTION    -1
+#define EXCEPTION_EXECUTE_HANDLER       1
+
+/* The thread environment block: where this thread's stack starts (StackBase), as the rollback's
+ * stack_base() and gpu_vk_landing.c read it. NtCurrentTeb() returns it for the calling thread. */
+typedef struct _NT_TIB {
+    struct _NT_TIB *ExceptionList;   /* 0x00 */
+    LPVOID StackBase;                /* 0x08 */
+    LPVOID StackLimit;               /* 0x10 */
+    LPVOID SubSystemTib;             /* 0x18 */
+    union { LPVOID FiberData; ULONG Version; } u;   /* 0x20 */
+    LPVOID ArbitraryUserPointer;     /* 0x28 */
+    struct _NT_TIB *Self;            /* 0x30 */
+} NT_TIB, *PNT_TIB;
+void *NtCurrentTeb(void);
+
+/* A context's saved registers, as RtlCaptureContext fills them and RtlRestoreContext resumes
+ * from. Every call site passes NULL for the record. */
+void RtlCaptureContext(CONTEXT *ctx);
+void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *record);
+BOOL GetThreadContext(HANDLE thread, CONTEXT *ctx);
+
+/* The processors a thread / the process is pinned to (hle_rb_core.c rb_pin). */
+DWORD_PTR SetThreadAffinityMask(HANDLE thread, DWORD_PTR mask);
+BOOL GetProcessAffinityMask(HANDLE process, DWORD_PTR *process_affinity_mask, DWORD_PTR *system_affinity_mask);
+
+/* Vectored exception handlers (hle_rb_state.c sm_fault and gpu_vk.c gone_filter, for the
+ * shared-memory alias and the gone-page reports). */
+typedef LONG (CALLBACK *PVEH_FILTER)(EXCEPTION_POINTERS *);
+PVOID AddVectoredExceptionHandler(ULONG first, PVEH_FILTER handler);
+BOOL RemoveVectoredExceptionHandler(PVOID handle);
+
+/* ---- message boxes ------------------------------------------------------------------------------ */
+/* No window system here: they go to stderr (hle_rb_core.c's net_gone_box, hle_env.c's error
+ * dialog) and answer OK. */
+#define MB_OK                0x00000000
+#define MB_ICONWARNING       0x00000030
+#define MB_ICONERROR         0x00000010
+#define MB_ICONINFORMATION   0x00000040
+#define MB_ICONQUESTION      0x00000020
+#define MB_SETFOREGROUND     0x00010000
+#define MB_TOPMOST           0x00040000
+#define IDOK                 1
+#define IDCANCEL             2
+int MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type);
+int MessageBoxW(HWND owner, PCWSTR text, PCWSTR caption, UINT type);
 /* The game window's keyboard and focus, from the window system (runtime/linux/window.c;
  * macOS: runtime/macos/window.m). */
 #define VK_BACK 0x08
@@ -449,6 +565,8 @@ typedef struct _EXCEPTION_POINTERS EXCEPTION_POINTERS, *PEXCEPTION_POINTERS;   /
 #define VK_DOWN 0x28
 #define VK_F1 0x70
 #define VK_F6 0x75
+#define VK_F7 0x76
+#define VK_F8 0x77
 SHORT GetAsyncKeyState(int vk);
 HWND GetForegroundWindow(void);
 
