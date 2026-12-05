@@ -47,11 +47,12 @@ public sealed partial class MainWindow
             if (answer.never) try { Directory.CreateDirectory(Path.GetDirectoryName(quietFile)!); File.WriteAllText(quietFile, ""); } catch (IOException) { }
             break;
         }
-        Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
         try
         {
-            while (_checkingChanges && !_closed) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder)
-            if (!_closed) await Play();
+            while ((_checkingChanges || Surface.HasPrompt) && !_closed) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder, or under its prompts)
+            if (_closed) return;
+            Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);   // (set only now, so a plain Play queued during the wait does not start a room game)
+            await Play();
         }
         finally { Surface.PrivatePlay = null; Surface.InvalidateVisual(); }
     }

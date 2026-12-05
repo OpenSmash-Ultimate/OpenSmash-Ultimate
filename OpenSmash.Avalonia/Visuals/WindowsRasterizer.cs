@@ -31,11 +31,11 @@ static class WindowsRasterizer
         if(!Families.TryGetValue(name,out var family))Families[name]=family=Fonts.Value.Families.FirstOrDefault(f=>f.Name==name)??SystemFamily(name);
         return family;
     }
-    // (a PC without the face, and the bundled copy not accepted by GDI+: the system's monospace face, not a crash)
+    // (a PC without the face, and the bundled copy not accepted by GDI+: the system's monospace face (Cascadia) or sans-serif face, not a crash)
     static System.Drawing.FontFamily SystemFamily(string name)
     {
         try{return new System.Drawing.FontFamily(name);}
-        catch(ArgumentException){return System.Drawing.FontFamily.GenericMonospace;}
+        catch(ArgumentException){return name.StartsWith("Cascadia")?System.Drawing.FontFamily.GenericMonospace:System.Drawing.FontFamily.GenericSansSerif;}
     }
     public static int TextBoxHeight(float pixels)
     {using var font=new System.Drawing.Font("Segoe UI",pixels,System.Drawing.FontStyle.Regular,System.Drawing.GraphicsUnit.Pixel);return font.Height+7;}
