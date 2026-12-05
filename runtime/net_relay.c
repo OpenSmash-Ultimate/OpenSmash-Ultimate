@@ -2074,10 +2074,10 @@ static void send_join(void) {
     size_t build_len = strlen(build);
     memcpy(p + 12 + 2 * NAME_LEN, build, build_len < BUILD_LEN ? build_len : BUILD_LEN);
     int len = JOIN_SIZE;
-    if (join_without_mods()) {
-        /* (the launcher's "Join even if my mods differ": no 'W' 'S' tail, as a game before it sent none, so the host's
-         * game compares neither the mods nor the simulation version and lets this game in) */
-    } else if (proto == NET_PROTOCOL_V3) {   /* (then the simulation version and the mod set) */
+    /* (the launcher's "Join even if my mods differ": no 'W' 'S' tail, as a game before it sent none, so the host's game
+     * compares neither the mods nor the simulation version and lets this game in) */
+    if (join_without_mods()) len = JOIN_SIZE;
+    else if (proto == NET_PROTOCOL_V3) {   /* (then the simulation version and the mod set) */
         put32(p + JOIN_SIZE, SIM_VERSION);
         memcpy(p + JOIN_SIZE + 4, mod_set, (size_t)mod_set_len);
         len += 4 + mod_set_len;
