@@ -163,6 +163,14 @@ static uint32_t split_path(const char *guest, Mount **mount, char *rel) {
     if (m->kind == MK_FSA) return RESULT_UNSUPPORTED;      /* a guest file system: every entry point sends those to the fsa_* functions first */
     const char *rest = colon + 1;
     while (*rest == '/' || *rest == '\\') rest++;
+    for (const char *p = rest; *p; ) {
+        while (*p == '/' || *p == '\\') p++;
+        if (!*p) break;
+        const char *seg = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        if ((p - seg) == 2 && seg[0] == '.' && seg[1] == '.') return RESULT_UNSUPPORTED;
+        for (const char *q = seg; q < p; q++) if (*q == ':') return RESULT_UNSUPPORTED;
+    }
     snprintf(rel, MAX_PATH, "%s", rest);
     for (char *p = rel; *p; p++) if (*p == '/') *p = '\\';
     size_t len = strlen(rel);

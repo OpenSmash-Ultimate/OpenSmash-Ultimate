@@ -1557,7 +1557,10 @@ static void net_report(void) {
         fclose(o);
     }
     char hist[200] = ""; size_t k = 0;
-    for (int d = 1; d < 16; d++) if (net_depth[d]) k += snprintf(hist + k, sizeof hist - k, " %d:%lld", d, net_depth[d]);
+    for (int d = 1; d < 16; d++) if (net_depth[d] && k + 1 < sizeof hist) {
+        int wn = snprintf(hist + k, sizeof hist - k, " %d:%lld", d, net_depth[d]);
+        if (wn > 0) k += (size_t)wn < sizeof hist - k ? (size_t)wn : sizeof hist - k - 1;
+    }
     fprintf(stderr, "[rb] saves: %lld made, %lld left out (the other's next pad already there, or %lld of them: their logic frame's state already kept, %lld: "
             "a state a frame or so before kept, SSBU_RB_NET_SAVE_EVERY; %lld made all the same: "
             "a guest thread came or went)\n", net_saves_made, net_saves_skipped, net_saves_same, net_saves_sparse, net_saves_threads);

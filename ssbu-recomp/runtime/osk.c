@@ -415,7 +415,11 @@ int osk_run(const wchar_t *header, const wchar_t *guide, const wchar_t *initial,
     }
     InterlockedExchange(&g_on, 0);
     nvn_front_osk_redraw();                         /* the frame without the keyboard */
-    if (result) { wcsncpy(out, k.text, OSK_MAX + 1); out[OSK_MAX + 1] = 0; }
+    if (result) {
+        int cap = (max_len > 0 && max_len < OSK_MAX) ? max_len : OSK_MAX;
+        wcsncpy(out, k.text, (size_t)cap);
+        out[cap] = 0;
+    }
     printf("osk: closed: %s (%d characters)\n", result ? "OK" : "cancelled", k.len);
     fflush(stdout);
     return result;
