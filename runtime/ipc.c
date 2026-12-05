@@ -89,8 +89,15 @@ void ipc_push(Ipc *ipc, const void *data, u32 size) {
     ipc->out_size += size;
 }
 
-void ipc_copy_handle(Ipc *ipc, u32 handle) { kernel_copy_handle(handle); ipc->copy_out[ipc->ncopy_out++] = handle; }
-void ipc_object(Ipc *ipc, IpcObject *object) { ipc->objects_out[ipc->nobjects_out++] = object; }
+void ipc_copy_handle(Ipc *ipc, u32 handle) {
+    if (ipc->ncopy_out >= 8) rt_fatal("ipc: too many copy handles");
+    kernel_copy_handle(handle);
+    ipc->copy_out[ipc->ncopy_out++] = handle;
+}
+void ipc_object(Ipc *ipc, IpcObject *object) {
+    if (ipc->nobjects_out >= 8) rt_fatal("ipc: too many output objects");
+    ipc->objects_out[ipc->nobjects_out++] = object;
+}
 
 u64 ipc_out_buffer(Ipc *ipc, u32 i, u64 *size) {
     if (i < ipc->nb && ipc->b[i].addr) { *size = ipc->b[i].size; return ipc->b[i].addr; }
@@ -185,20 +192,23 @@ u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) {
     if (m[1] >> 31) {
         u32 sh = m[p++];
         if (sh & 1) p += 2;   /* process id */
-        ipc->ncopy_in = (sh >> 1) & 0xF;
-        ipc->nmove_in = (sh >> 5) & 0xF;
-        for (u32 i = 0; i < ipc->ncopy_in; i++) ipc->copy_in[i] = m[p++];
-        for (u32 i = 0; i < ipc->nmove_in; i++) ipc->move_in[i] = m[p++];
+        u32 ncopy = (sh >> 1) & 0xF, nmove = (sh >> 5) & 0xF;
+        ipc->ncopy_in = ncopy < 8 ? ncopy : 8;
+        ipc->nmove_in = nmove < 8 ? nmove : 8;
+        for (u32 i = 0; i < ncopy; i++, p++) if (i < 8) ipc->copy_in[i] = m[p];
+        for (u32 i = 0; i < nmove; i++, p++) if (i < 8) ipc->move_in[i] = m[p];
     }
     for (u32 i = 0; i < nx; i++, p += 2) {
-        ipc->x[i].addr = static_address(m[p], m[p + 1]);
-        ipc->x[i].size = m[p] >> 16;
+        if (i < 8) {
+            ipc->x[i].addr = static_address(m[p], m[p + 1]);
+            ipc->x[i].size = m[p] >> 16;
+        }
     }
-    ipc->nx = nx;
-    for (u32 i = 0; i < na; i++, p += 3) ipc->a[i] = buffer_desc(&m[p]);
-    ipc->na = na;
-    for (u32 i = 0; i < nb; i++, p += 3) ipc->b[i] = buffer_desc(&m[p]);
-    ipc->nb = nb;
+    ipc->nx = nx < 8 ? nx : 8;
+    for (u32 i = 0; i < na; i++, p += 3) if (i < 8) ipc->a[i] = buffer_desc(&m[p]);
+    ipc->na = na < 8 ? na : 8;
+    for (u32 i = 0; i < nb; i++, p += 3) if (i < 8) ipc->b[i] = buffer_desc(&m[p]);
+    ipc->nb = nb < 8 ? nb : 8;
     p += 3 * nw;
     u32 raw_start = p;
     if (c_flags >= 2) {
