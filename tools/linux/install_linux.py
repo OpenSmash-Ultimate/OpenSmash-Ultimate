@@ -543,6 +543,21 @@ def write_atomic(path, data):
     os.replace(tmp, path)
 
 
+def safe_zip_rel(rel):
+    """True when `rel` from an update ZIP stays strictly inside ROOT (no traversal, absolute or Windows paths)."""
+    if not rel or "\\" in rel or rel.startswith("/") or "\x00" in rel:
+        return False
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    root = os.path.realpath(ROOT)
+    target = os.path.realpath(os.path.join(root, rel))
+    try:
+        return os.path.commonpath([root, target]) == root and target != root
+    except ValueError:
+        return False
+
+
 def update_from_zip(old, new, new_date):
     """This folder's OpenSmash files replaced by those of commit `new` (GitHub's ZIP of it): only
     files whose content changed are written; the old commit's files the new one dropped are removed.
@@ -557,7 +572,14 @@ def update_from_zip(old, new, new_date):
         if len(tops) != 1 or f"{next(iter(tops))}/tools/recomp.py" not in names:
             raise Stop("The downloaded OpenSmash does not look complete; nothing was changed. Run this again.")
         top = next(iter(tops)) + "/"
-        files = {n[len(top):]: n for n in names if n.startswith(top) and n != top}
+        files = {}
+        for n in names:
+            rel = n[len(top):]
+            if not n.startswith(top) or not safe_zip_rel(rel):
+                raise Stop(f"The downloaded OpenSmash has a file with an unsafe path ({n!r}); nothing was changed.")
+            if (z.getinfo(n).external_attr >> 16) & 0o170000 == 0o120000:
+                raise Stop(f"The downloaded OpenSmash has a link in place of a file ({n!r}); nothing was changed.")
+            files[rel] = n
         import launcher_fetch
         said = files.get("tools/release_version.txt")
         if launcher_fetch.older_than_sources(ROOT, z.read(said).decode("utf-8", "replace") if said else None):

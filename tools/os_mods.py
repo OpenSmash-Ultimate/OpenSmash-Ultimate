@@ -544,8 +544,15 @@ def main(argv):
                 raise mods.Error("name the mod's folder")
             if CODE in argv[2:]:
                 raise mods.Error(f"{CODE_TITLE} are part of the game: turn them off instead")
+            targets = []
             for name in argv[2:]:
-                mods.remove_folder(os.path.join(tree.mods, name))
+                # (the name alone says that it is a folder of mods/: one that is a link to elsewhere is a mod too, and
+                # only the link is taken out, mods.remove_folder. Windows drops dots and spaces at a name's end)
+                if not name.strip(" .") or "/" in name or "\\" in name or os.path.splitdrive(name)[0]:
+                    raise mods.Error(f"invalid mod folder name: {name!r}")
+                targets.append(os.path.join(tree.mods, name))
+            for path in targets:
+                mods.remove_folder(path)
             tree.save(tree.load())
             mods.apply(tree, log)
             return result(True)
