@@ -150,8 +150,19 @@ def save(root, t):
     path = token_path(root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write(format_token(t))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(format_token(t))
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
     os.replace(tmp, path)
 
 
@@ -733,7 +744,7 @@ def hide_body(nsa):
     return json.dumps({"player": player, "t": now, "name": "", "discord": "", "sig": sign(nsa, "profile", player, now, "\n")}).encode()
 
 
-def set_shown(root, t, shown, where, send=_send):
+def set_shown(root, t, shown, where, send=_send, official_only=False):
     """Remembers the choice and tells the lobbies where: POST /gsp/link with the token's access token (the lobby verifies
     it with Discord), retried once with the NSA id as "key" when the lobby does not know this install yet. Without a
     token (or when the lobby refuses it) a hide is sent as the old profile call. How many lobbies took it."""
@@ -744,10 +755,11 @@ def set_shown(root, t, shown, where, send=_send):
     if not nsa:
         return 0
     token = (t or {}).get("access_token") or ""
+    official = {x.lower() for x in server_region.official_lobbies(root)} if (token and official_only) else None
     took = 0
     for lobby in where:
         ok = False
-        if token:
+        if token and (official is None or lobby.lower() in official):
             url = f"http://{lobby}/gsp/link"
             code, answer = send(url, link_body(nsa, token, shown))
             if code == 403 and answer.get("error") == "unknown player":
@@ -813,11 +825,11 @@ class Account:
 
     def sign_out(self):
         if shows_name(self.root):
-            set_shown(self.root, load(self.root), False, self.lobbies())
+            set_shown(self.root, load(self.root), False, self.lobbies(), official_only=True)
         sign_out(self.root)
 
     def set_shown(self, shown):
-        took = set_shown(self.root, current(self.root, self.client_id()), shown, self.lobbies())
+        took = set_shown(self.root, current(self.root, self.client_id()), shown, self.lobbies(), official_only=True)
         self.error = "Play online once first: then your name can be shown." if shown and not took and not nsa_id(self.root) else ""
         return {"ok": True, "lobbies": took}
 
@@ -881,7 +893,7 @@ class Account:
             return out
         if shows_name(self.root) and not self.told:   # (the name the lobbies show follows the account's: once a start)
             self.told = True
-            threading.Thread(target=set_shown, args=(self.root, t, True, self.lobbies()), daemon=True).start()
+            threading.Thread(target=set_shown, args=(self.root, t, True, self.lobbies()), kwargs={"official_only": True}, daemon=True).start()
         nsa = nsa_id(self.root)
         rank, fighter_ranks = ranks_in(self._board(), account_hash(t["user_id"]) if t.get("user_id") else "")
         out.update({"name": t.get("display_name") or t.get("username") or "", "avatar": avatar_url(t), "rank": rank,
