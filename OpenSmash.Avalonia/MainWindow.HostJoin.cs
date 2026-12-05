@@ -48,7 +48,11 @@ public sealed partial class MainWindow
             break;
         }
         Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
-        try { await Play(); }
+        try
+        {
+            while (_checkingChanges && !_closed) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder)
+            if (!_closed) await Play();
+        }
         finally { Surface.PrivatePlay = null; Surface.InvalidateVisual(); }
     }
 
