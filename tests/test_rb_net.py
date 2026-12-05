@@ -9,6 +9,7 @@ loopback, listening on 127.0.0.1 only (SSBU_RB_BIND) so that no firewall asks - 
 a game following the other to another port, strangers dropped, the host with several players.
 Built with clang-cl on Windows (as tests/test_kernel_waits.py builds waittest.c), rbnettest with clang
 elsewhere; skipped without one. Both from Piaka11's WindowSmash PR #103 (GPL-3.0).
+The wire format itself is pinned against the exact bytes in WireFormatTests (tools/dev/rbwiretest.c).
 R7, the link through the netplay relay (runtime/hle_rb_relay.c, SSBU_RB_NET=relay) through
 tools/dev/rbrelaytest.c (Windows): two of them, each the game's netplay client (runtime/net_relay.c)
 with the rollback link on it, trade real HELLO and PADS messages on loopback - in a private room
@@ -159,6 +160,26 @@ class GoneBeforeFirstPadTests(unittest.TestCase):
                                    "next match: known 0, after 0"])
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+@unittest.skipUnless(HAVE_CLANG, 'needs clang-cl on Windows (deps\\llvm, or Visual Studio\'s C++ Clang tools), or clang')
+class WireFormatTests(unittest.TestCase):
+    """The wire format itself (tools/dev/rbwiretest.c): sizes and field offsets, the exact little-endian
+    bytes of every message, and the round trips through them - whatever this PC's long is (Windows
+    x86-64's 4 bytes, the Linux port's 8), and no game."""
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp(prefix='rbwiretest ')
+        cls.exe = build(cls.dir, 'rbwiretest', ['tools/dev/rbwiretest.c', 'runtime/hle_rb_net.c'])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def test_the_wire(self):
+        r = subprocess.run([self.exe], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('wire test: PASS', r.stdout)
 
 
 @unittest.skipUnless(os.name == 'nt' and HAVE_CLANG, 'the link is winsock\'s: Windows, with clang-cl')

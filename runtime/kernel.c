@@ -616,13 +616,11 @@ int kernel_rb_online;
 int kernel_rb_switch(void) {
     const char *v = getenv("SSBU_RB");
     if (v && *v && *v != '0') return 1;
-#ifdef _WIN32
+    /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
+     * the write watch, as run-ahead does) */
     if (kernel_rb_wanted || kernel_rb_online) return 1;
     v = getenv("SSBU_RUNAHEAD");   /* (run-ahead needs the savestates) */
     return v && atoi(v) > 0;
-#else
-    return 0;
-#endif
 }
 
 int kernel_ring_frames(void) {

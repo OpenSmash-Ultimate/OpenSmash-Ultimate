@@ -444,4 +444,18 @@ void rb_map_report(void) {
     fprintf(stderr, "[rb] state map by owner: %lld blocks made, %lld freed; left out: %llu live blocks now (%lld made, %lld freed), %u sites known%s\n",
             n_alloc, n_free, out.n, n_out_alloc, n_out_free, nsites, out.full || all.full ? " (a block table was full: some blocks not tracked)" : "");
 }
+#else
+/* (Linux: the by-owner state map is not ported yet. No block is left out, so every call says "nothing",
+ * and the state saves and loads every page as with SSBU_RB_MAP=0 - correct by construction.) */
+#include "host.h"
+volatile long rb_map_gen;
+int rb_map_active(void) { return 0; }
+u64 rb_map_skip_pages(u64 *bits) { (void)bits; return 0; }
+void *rb_map_save(const void *oldest) { (void)oldest; return NULL; }
+void rb_map_load(const void *p) { (void)p; }
+void rb_map_free(void *p) { (void)p; }
+int rb_map_census_want(long long fight_save) { (void)fight_save; return 0; }
+void rb_map_census_page(u64 a, int steady, int written, int gpu, int left_out) { (void)a; (void)steady; (void)written; (void)gpu; (void)left_out; }
+void rb_map_census_end(void) {}
+void rb_map_report(void) {}
 #endif   /* _WIN32 */

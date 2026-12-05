@@ -18,7 +18,7 @@
  * M1 measures, per fight frame, at that point: the host stack pointer (a state that includes
  * the host stack above it needs it to be the same every frame), how long until every other
  * guest thread is asleep in kwait (kernel_rb_census), which threads were not, and the fibers. */
-#ifndef _WIN32
+#if 0
 /* Rollback netplay is written for Windows (its savestates copy Windows host stacks and fiber
  * blocks): elsewhere the switch is never on, and these stand-ins keep the other files and the
  * wraps (hle_rb_wraps.c) as they are with it off. */
@@ -61,7 +61,9 @@ int rb_mastery_take(MatchMastery *out, int me) { (void)me; memset(out, 0, sizeof
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#ifdef _WIN32
 #include <intrin.h>
+#endif
 #include <xmmintrin.h>
 #include <time.h>
 #include <stdarg.h>
@@ -756,7 +758,7 @@ static void fight_hash(Cpu *c, long long verify_frame) {
     fight_frame(c, &f);
     if (all) {
         if (!hash_out) {
-            hash_out = fopen("build\\rb_hash.txt", "w");
+            hash_out = fopen("build/rb_hash.txt", "w");
             fprintf(stderr, "[rb] fight hash: every fight frame, one line per fighter, in build\\rb_hash.txt; script random generators at %#llx\n", rng_base());
         }
         if (hash_out) {
@@ -1308,7 +1310,7 @@ static void net_wait_say(const char *what) {
         snprintf(s, sizeof s, "%s (%d of %d players here)", what, k, net_n);
     } else if (what) snprintf(s, sizeof s, "%s", what);
     gfx_set_status(s);
-    FILE *f = fopen("build\\rollback_status.txt", "w");
+    FILE *f = fopen("build/rollback_status.txt", "w");
     if (f) { fputs(s, f); fclose(f); }
 }
 /* (0.5.5) SSBU_RB_WAIT_NOTE (default on; 0: as 0.5.4): a fight frame that has waited 1 s for another player's pads
@@ -1548,8 +1550,8 @@ static int early_send_on(void); static long long early_sends, early_skipped;   /
 static void net_report(void) {
     char name[64];
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
-    if (net_mode == 2) snprintf(name, sizeof name, "build\\rb_net_%d.txt", net_local);
-    else snprintf(name, sizeof name, "build\\rb_loop_%d.txt", net_lag_hi);
+    if (net_mode == 2) snprintf(name, sizeof name, "build/rb_net_%d.txt", net_local);
+    else snprintf(name, sizeof name, "build/rb_loop_%d.txt", net_lag_hi);
     FILE *o = fopen(name, "w");
     long long n = 0;
     if (o) {
@@ -2150,9 +2152,17 @@ static void bn_catch(void) {
  * It places EVERY thread of the process (the GPU's, the driver's, audio, the window) and the copy threads on the other
  * L3 for the saves too; Arena places only its copy helpers, the task workers and the render threads, and moves the
  * copies to the other L3 only for loads. To be redone that way before it is tried again. */
+#ifdef _WIN32
 #include <tlhelp32.h>
+#endif
 void rb_copy_threads_mask(u64 mask);   /* (hle_rb_state.c) */
 static int pin_on; static u64 pin_m[3]; static DWORD pin_main;
+#ifndef _WIN32
+/* (Linux: /proc task enumeration and affinity are not wired to the placement yet; PIN is off by
+ * default. The copy threads still get their mask, which the Linux layer ignores.) */
+static int pin_topology(u64 m[3]) { (void)m; return 0; }
+static void pin_apply(u64 mm, u64 mc, u64 mo) { (void)mm; (void)mo; rb_copy_threads_mask(mc); }
+#else
 static int pin_topology(u64 m[3]) {
     DWORD len = 0;
     GetLogicalProcessorInformationEx(RelationAll, NULL, &len);
@@ -2195,6 +2205,8 @@ static void pin_apply(u64 mm, u64 mc, u64 mo) {
     }
     rb_copy_threads_mask(mc);
 }
+#endif   /* _WIN32 */
+
 static void rb_pin(int on) {
     if (on) {
         const char *e = getenv("SSBU_RB_PIN");
@@ -5308,7 +5320,11 @@ static int online_setup_try(u64 st) {
     int own = ld32(st + 0x78) == 0 && !ld8(st + 0x451) ? 0 : 1;   /* (player 1's panel is this game's own, or the network player's) */
     ips[1 - own] = seen[0];
     net_n = 2;
-    if (!rbl_relay_online(own, net_n, ips)) return 0;
+    if (!rbl_relay_online(own, net_n, ips)) {
+        fprintf(stderr, "[rb] online: %s: the rollback link could not take this match's players (the link is %s): the game's own netcode plays it\n",
+                what, rbl_relay ? "open" : "not open");
+        return 0;
+    }
     net_local = own; net_pending = 0;
     if (own == 0) rbl_players(net_n);
     fprintf(stderr, "[rb] online: %s (melee mode %u): this game is player %d; waiting for the other game's rollback (up to %.0f s)\n",
