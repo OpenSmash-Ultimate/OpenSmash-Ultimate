@@ -26,7 +26,7 @@
  *
  * Host state left out (M2 watches what that costs): GPU objects (caches follow the guest memory
  * through write-watch), audio queues, open files, nvmap handles, IPC sessions, the clock. */
-#if 1   /* (rollback netplay is written for Windows: hle_rb_core.c) */
+#if defined(_WIN32) || defined(__linux__)   /* (x86-64 only: macOS' arm64 program has the stand-ins) */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>

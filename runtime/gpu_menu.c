@@ -1480,9 +1480,11 @@ static void build(void)
             else
                 snprintf(r->value, sizeof r->value, ui_text("Auto"));
         }
+#if defined(_WIN32) || defined(__linux__)   /* (rollback netplay: hle_rb_core.c) */
         r = add(R_NET_ROLLBACK, K_CHOICE, W_RESTART, "Rollback netcode",
                 "On: Quickplay and Local Wireless room matches are played with rollback when the other player has it on too (your inputs answer at once). Off: the game's own netcode.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.rollback));
+#endif
         for (int i = 1; i < nrows; i++)
         {
             if (rows[i].id == R_NET_COPY_CODE)

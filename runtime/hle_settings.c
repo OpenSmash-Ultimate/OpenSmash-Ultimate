@@ -46,7 +46,7 @@ int settings_online(void) {
             if ((p == s || p[-1] == ' ' || p[-1] == '	' || p[-1] == '"') && (!p[8] || p[8] == ' ' || p[8] == '	' || p[8] == '"')) return 1;
             p += 8;
         }
-#else
+#elif defined(__linux__)
         /* (Linux: the launcher runs the game through run.sh, which sets SSBU_NET_RELAY; a direct
          * `ssbu ... --online` must see it here too, as the Windows build reads its command line) */
         char buf[8192];

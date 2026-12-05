@@ -18,10 +18,11 @@
  * M1 measures, per fight frame, at that point: the host stack pointer (a state that includes
  * the host stack above it needs it to be the same every frame), how long until every other
  * guest thread is asleep in kwait (kernel_rb_census), which threads were not, and the fibers. */
-#if 0
-/* Rollback netplay is written for Windows (its savestates copy Windows host stacks and fiber
- * blocks): elsewhere the switch is never on, and these stand-ins keep the other files and the
- * wraps (hle_rb_wraps.c) as they are with it off. */
+#if !defined(_WIN32) && !defined(__linux__)
+/* Rollback netplay's savestates copy x86-64 host stacks and the platform layer's fiber blocks:
+ * it is built for Windows and Linux only. Elsewhere (macOS' arm64 program) the switch is never
+ * on, and these stand-ins keep the other files and the wraps (hle_rb_wraps.c) as they are with
+ * it off. */
 #include <string.h>
 #include "host.h"
 #include "net_results.h"   /* (MatchMastery: rb_mastery_take) */
