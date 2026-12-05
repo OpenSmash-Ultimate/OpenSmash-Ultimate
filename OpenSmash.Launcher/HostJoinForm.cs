@@ -8,7 +8,9 @@ namespace OpenSmash.Launcher;
 internal sealed class HostJoinForm : Form
 {
     public bool Host { get; private set; }
+    public bool JoinWithDifferentMods => differ.Checked && !Host;
     public string Code => OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
+    readonly CheckBox differ = new() { Name = "join-differ", Text = "Join even if my mods differ", AutoSize = true };
     readonly TextBox code = new() { Name = "room-code", MaxLength = 16, CharacterCasing = CharacterCasing.Upper, PlaceholderText = "XXXXX-XXXXX" };
 
     public HostJoinForm(string lastCode, float scale)
@@ -43,7 +45,7 @@ internal sealed class HostJoinForm : Form
             return b;
         }
 
-        rows.Controls.Add(Line("Both start the game without mods. Your mod list and settings stay as they are.", Theme.Muted));
+        rows.Controls.Add(Line("Both sides may need the same mods. If yours differ, the match may desync. Your mod list and settings stay as they are.", Theme.Muted));
 
         rows.Controls.Add(Line("HOST", Theme.Text, 18, true, gap));
         rows.Controls.Add(Line("In the game: Local Wireless > Create a Room. The game copies your room code to give to friends.", Theme.Muted));
@@ -83,6 +85,10 @@ internal sealed class HostJoinForm : Form
         entry.Controls.Add(code);
         entry.Controls.Add(paste);
         rows.Controls.Add(entry);
+        differ.ForeColor = Theme.Text;
+        differ.Font = Theme.Body(15 * scale);
+        differ.Margin = new Padding(0, gap, 0, 0);
+        rows.Controls.Add(differ);
         var join = Big("join", "JOIN");
         join.Click += (_, _) =>
         {

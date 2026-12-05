@@ -42,8 +42,8 @@ public sealed partial class ClassicSurface : Control
     public bool Updates => _optUpdates;
     public bool AcceptLicense => _optLicense;
     public int Jobs => _jobs;
-    public string LaunchMode => PrivatePlay!=null?"vanilla":_launchMode;
-    /// <summary>this start's Host / Join (OpenSmash.Core.PrivatePlay.Environment): without mods, the saved settings kept</summary>
+    public string LaunchMode => PrivatePlay!=null?"mods":_launchMode;
+    /// <summary>this start's Host / Join (OpenSmash.Core.PrivatePlay.Environment): with the enabled mods, the saved settings kept</summary>
     internal Dictionary<string,string>? PrivatePlay;
     public string CurrentView => IsInstaller ? "installer:"+_view : _view;
     public string CurrentStep => _steps.FirstOrDefault(s=>s.State=="run")?.Title ?? "";

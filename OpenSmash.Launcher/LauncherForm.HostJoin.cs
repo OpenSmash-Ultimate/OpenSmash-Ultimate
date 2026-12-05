@@ -7,7 +7,7 @@ public partial class LauncherForm
     // This start's private play (OpenSmash.Core.PrivatePlay.Environment), or null: Play as the settings say.
     Dictionary<string, string>? _privatePlay;
 
-    // Host / Join: the game started once without mods, hosting a room or joining one by its code. Nothing saved
+    // Host / Join: the game started once with the enabled mods, hosting a room or joining one by its code. Nothing saved
     // changes but the last code typed (launcher.ini).
     async void StartHostJoin()
     {
@@ -24,7 +24,7 @@ public partial class LauncherForm
         }
         string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
         string code = IniValue(ini, "opensmash", "join_code") ?? "";
-        bool host;
+        bool host, differ = false;
         while (true)
         {
             using (var dialog = new HostJoinForm(code, DeviceDpi / 96f))
@@ -32,6 +32,7 @@ public partial class LauncherForm
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 host = dialog.Host;
                 if (!host) code = dialog.Code;
+                differ = dialog.JoinWithDifferentMods;
             }
             if (!host) try { SetIni(ini, "opensmash", "join_code", code); } catch { }
             _startingPlay = true;
@@ -47,8 +48,8 @@ public partial class LauncherForm
         }
 
         string mode = _launchMode;
-        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
-        _launchMode = "vanilla";   // (not written to launch_mode.txt: Play stays as it was)
+        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code, differ);
+        _launchMode = "mods";   // (not written to launch_mode.txt: Play stays as it was)
         _startingPlay = true;
         Invalidate();
         try { await StartPlayCore(); }
