@@ -46,7 +46,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:RELEASE_TAG
           gh release view $tag 2>$null; if ($LASTEXITCODE -ne 0) { if ($tag -match '^v\d+\.\d+\.\d+$') { gh release create $tag --title $tag --notes "OpenSmash $tag" --latest } else { gh release create $tag --title $tag --notes "OpenSmash $tag" --prerelease --latest=false } }
           gh release upload $tag OpenSmash.exe OpenSmash.exe.sha256 --clobber
