@@ -511,7 +511,7 @@ def copy_out(sec, off, size, dest, chunk=64 << 20):
 
 def aoc_cfg(root, keydir, out, app):
     """Write "<index> <title id> ..." for each AddOnContent package of one application, from
-    installed content (.nca files) and DLC packages (.nsp files) anywhere under `root`."""
+    installed content (.nca files) and packages (.nsp and .xci files) anywhere under `root`."""
     found = {}   # application id -> {index: line}
 
     def meta(nca):
@@ -538,7 +538,7 @@ def aoc_cfg(root, keydir, out, app):
             try:
                 if f.endswith(".nca"):
                     meta(Nca(path, keydir))
-                elif f.endswith(".nsp"):
+                elif f.lower().endswith((".nsp", ".xci")):   # (a game card dump can hold the DLC too)
                     for _name, nca in nsp_ncas(path, keydir, ".cnmt.nca"):
                         meta(nca)
             except SystemExit:   # content under a title key we lack: not metadata
