@@ -615,6 +615,56 @@ static void ll_release_held(int shown_now) {   /* (the vsync thread, at the rele
     if (any) kernel_signal_event(queue.buffer_event);
 }
 
+/* low_latency's hold vs. the game's refresh count.
+ *
+ * The game's frame end (FRAME_END) waits for a free buffer, then reads the refresh count and keeps it.
+ * The game's vsync thread adds one to that count on every refresh signal. At the next frame end,
+ * anything above kept + 1 is reported as dropped refreshes, and the game runs one extra logic frame
+ * for each.
+ *
+ * Without the hold, the frame end gets its buffer early and reads the count well before the signal.
+ * With the hold, the buffer and the signal used to be released together, so the two threads raced:
+ * if the vsync thread got there first, the frame end kept a count one too high and the next frame
+ * reported a drop that never happened. Offline that was about 1 frame end in 6, or ~70 logic frames
+ * a second.
+ *
+ * So after releasing the buffer, the signal now waits until that frame end has returned, the same
+ * order as without the hold. The wait is capped at 2 ms, so a frame end that isn't waiting on this
+ * buffer (a load, a late frame) can't hold the refresh back for long. */
+static SRWLOCK fe_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE fe_done = CONDITION_VARIABLE_INIT;
+static int fe_inside;   /* the game is inside its frame end */
+static u64 fe_gen;      /* frame ends finished so far */
+static void fe_before(Cpu *c, const u64 args[8], void *ctx) {
+    (void)c; (void)args; (void)ctx;
+    AcquireSRWLockExclusive(&fe_lock); fe_inside = 1; ReleaseSRWLockExclusive(&fe_lock);
+}
+static void fe_after(Cpu *c, const u64 args[8], void *ctx) {
+    (void)c; (void)args; (void)ctx;
+    AcquireSRWLockExclusive(&fe_lock); fe_inside = 0; fe_gen++; ReleaseSRWLockExclusive(&fe_lock);
+    WakeAllConditionVariable(&fe_done);
+}
+static u64 fe_gen_now(void) {
+    AcquireSRWLockShared(&fe_lock); u64 g = fe_gen; ReleaseSRWLockShared(&fe_lock);
+    return g;
+}
+static u64 fe_waits, fe_timeouts;
+static void fe_wait_past(u64 gen) {   /* vsync thread, right after the release */
+    ULONGLONG until = GetTickCount64() + 2;
+    AcquireSRWLockExclusive(&fe_lock);
+    if (fe_inside && fe_gen == gen) {   /* not inside: its next frame end reads the count after this signal anyway, as without the hold */
+        fe_waits++;
+        while (fe_gen == gen) {
+            ULONGLONG now = GetTickCount64();
+            if (now >= until || !SleepConditionVariableSRW(&fe_done, &fe_lock, (DWORD)(until - now), 0)) {
+                if (fe_gen == gen) fe_timeouts++;
+                break;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&fe_lock);
+}
+
 static void ll_wait_until(LONG64 at) {
     for (;;) {
         LONG64 left = at - qpc_now();
@@ -686,13 +736,18 @@ static DWORD WINAPI vsync_thread(LPVOID unused) {
         /* (d was worked out before the show: a miss seen now releases this refresh at once, as before) */
         ll_delayed = d > 0;
         if (d) { ll_wait_until(tick + d); ll_delayed_frames++; ll_delay_sum += d; }
-        if (hold) ll_release_held(oldest >= 0);
+        if (hold) {
+            u64 gen = fe_gen_now();   /* read before the release, so the frame end it lets finish counts after this */
+            ll_release_held(oldest >= 0);
+            fe_wait_past(gen);
+        }
         static u64 ll_said;
         if (display_low_latency() && !fast && GetTickCount64() - ll_said >= 60000) {
             if (ll_said) fprintf(stderr, "[display] low_latency: %lld frames started later than the refresh (%.1f ms on average), %lld missed it and turned it off for a second (%lld of them a picture not drawn yet)\n",
                                  (long long)ll_delayed_frames, ll_delayed_frames ? (double)ll_delay_sum * 1000 / ll_freq / (double)ll_delayed_frames : 0.0,
                                  (long long)ll_late_frames, (long long)ll_undrawn_frames);
             if (ll_said) gft_say();
+            if (ll_said) fprintf(stderr, "[display] low_latency: the refresh signal waited for the frame end %llu times (%llu hit the 2 ms limit)\n", (unsigned long long)fe_waits, (unsigned long long)fe_timeouts);
             ll_said = GetTickCount64();
         }
         queue_lock();
@@ -710,6 +765,8 @@ static void start(void) {
     InitializeConditionVariable(&queue.queued);
     queue.buffer_event = kernel_create_event();
     queue.vsync_event = kernel_create_event();
+    if (!frame_hook_add(FRAME_HOOK_END, 1000, fe_before, fe_after, NULL))   /* innermost, so its after runs right as the frame end returns */
+        fprintf(stderr, "[display] low_latency: no room for a frame-end hook, so the held refresh signal isn't ordered after the frame end\n");
     double speed = display_speed();
     speed_mode = speed != 1;
     report_draws = input_seq_on();
