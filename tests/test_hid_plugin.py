@@ -36,6 +36,8 @@ static u32 active_style=STYLE_FULLKEY;
 static int menu=0, remote=0;
 static volatile int input_gate;
 static u32 pad_style(u32 id) { return id==0 ? active_style : 0; }
+static int npad_style(u32 id,u32 style) { (void)id; (void)style; return active_style!=0; }
+static int pad_connected(u32 id) { (void)id; return pad.connected; }
 static int seq_player(u32 id) { (void)id; return 0; }
 static int pad_get(u32 id,PadState*p) { (void)id; *p=pad; return 1; }
 static int pad_background(void) { return 1; }
@@ -87,10 +89,10 @@ int main(void) {
     assert(c.x[0]==1 && g.buttons==5 && g.l[0]==100 && g.l[1]==-200 && g.r[0]==300 && g.r[1]==-400);
     assert(g.attributes==(ATTR_CONNECTED|ATTR_WIRED) && g.tl==1234 && g.tr==4321);
     for (int i=0x30;i<0x80;i++) assert(out[i]==0xa5);
-    /* asked as a Pro Controller while it is a GameCube one: not connected, zeros */
+    /* asked as a Pro Controller while it is a GameCube one: still connected (the NFC path) */
     memset(out,0xa5,sizeof out); c.x[0]=(u64)(uintptr_t)out; c.x[1]=1;
     hle_wrap__ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj(&c,orig);
-    for (int i=8;i<0x28;i++) assert(out[i]==0);
+    memcpy(&g,out,sizeof g); assert(g.buttons==5 && g.attributes==(ATTR_CONNECTED|ATTR_WIRED));
     for (int i=0x28;i<0x80;i++) assert(out[i]==0xa5);
     /* the menu holds the input: connected, nothing pressed; the other PC's player: not this PC's pad */
     active_style=STYLE_FULLKEY; menu=1;
