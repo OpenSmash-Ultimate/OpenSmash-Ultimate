@@ -130,6 +130,39 @@ class ContainerTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             nca.xci_files(bad)
 
+    def test_aoc_cfg_reads_dlc_in_an_xci(self):
+        # an "incl. all DLC" game card dump holds the DLC's metadata NCAs in its secure partition:
+        # aoc-cfg must list them as it does an .nsp's (it skipped .xci files, and the DLC stayed off)
+        app = 0x01006A800016E000
+        cnmt = bytearray(0x2C)
+        struct.pack_into('<QIB', cnmt, 0, app + 0x1000 + 7, 1 << 16, 0x82)   # AddOnContent 7, v1
+        struct.pack_into('<QI', cnmt, 0x20, app, 15 << 16)
+        pfs0 = partition([('AddOnContent_07.cnmt', bytes(cnmt))], False)
+
+        class Section:
+            index = 1
+            def read(self, off, size):
+                return pfs0[off:off + size]
+
+        class Meta:
+            content_type = 1
+            def section(self, i):
+                return Section()
+
+        path = self.write('game incl. dlc.xci', xci([('ee.cnmt.nca', b'META')]))
+        seen = []
+        def fake_ncas(p, keydir, suffix='.nca'):
+            seen.append(p)
+            return [('ee.cnmt.nca', Meta())]
+        real, nca.nsp_ncas = nca.nsp_ncas, fake_ncas
+        try:
+            out = self.dir / 'aoc.cfg'
+            nca.aoc_cfg(str(self.dir), str(self.dir), str(out), app)
+        finally:
+            nca.nsp_ncas = real
+        self.assertEqual(seen, [path])
+        self.assertEqual(out.read_text().splitlines()[1:], ['7 01006A800016F007 v1 needs application v15'])
+
     def test_decrypted_copy_needs_no_title_key(self):
         # the game from an eShop .nsp: its title key is in the NSP's ticket, which the copy
         # `decrypt` writes leaves behind; step 6 (romfs-cfg) and update.py then read that copy
