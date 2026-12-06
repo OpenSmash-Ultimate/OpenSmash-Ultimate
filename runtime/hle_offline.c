@@ -1,10 +1,10 @@
 /* Console features with no counterpart here: the album's videos, data delivery, friends,
- * amiibo, play reports, the shop, SSL - plus the two small library
+ * play reports, the shop, SSL - plus the two small library
  * pieces that unexpectedly consult a service (language codes, secure random bytes).
  *
  * Everything reports "nothing there" or "not available" through the API's normal failure
- * paths, so the game behaves as a console that is offline, with no amiibo reader and no
- * videos in its album (its screenshots: hle_album.c). */
+ * paths, so the game behaves as a console that is offline and has no videos in its album
+ * (its screenshots: hle_album.c). Amiibo are not offline: hle_nfp.c reads and writes dumps. */
 #define _CRT_SECURE_NO_WARNINGS
 #define _CRT_RAND_S
 #include <stdio.h>
@@ -103,40 +103,6 @@ HLE(_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistration
 HLE(_ZN2nn7friends14GetProfileListEPNS0_12AsyncContextEPNS0_7ProfileERKNS_7account3UidEPKNS5_23NetworkServiceAccountIdEi) FAIL
 HLE(_ZN2nn7friends16UpdateFriendInfoEPNS0_6FriendERKNS_7account3UidEPKNS3_23NetworkServiceAccountIdEi) FAIL
 
-/* ---- nn::nfp: no amiibo reader --------------------------------------------------- */
-HLE(_ZN2nn3nfp10InitializeEv) NOTHING
-HLE(_ZN2nn3nfp8FinalizeEv) NOTHING
-HLE(_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeE) FAIL
-HLE(_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp7RestoreERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE) FAIL
-/* the availability, activate and deactivate events exist and never fire */
-static void nfp_event(Cpu *c, u64 event) {
-    rt_callsym(c, "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb", 3, event, 0, 0);
-    c->x[0] = 0;
-}
-HLE(_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE) { nfp_event(c, c->x[0]); }
-HLE(_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE) { nfp_event(c, c->x[0]); }
-HLE(_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE) { nfp_event(c, c->x[0]); }
-HLE(_ZN2nn3nfp8GetStateEv) { c->x[0] = 1; }                                     /* initialized */
-HLE(_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii) { st32(c->x[1], 0); c->x[0] = RESULT(115, 64); }   /* no device */
-HLE(_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE) { c->x[0] = 5; }          /* unavailable */
-HLE(_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE) { st32(c->x[0], 0); c->x[0] = 0; }
-HLE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE) OK
-HLE(_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE) OK
-HLE(_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE) FAIL
-HLE(_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj) FAIL
-HLE(_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm) FAIL
-HLE(_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm) FAIL
-HLE(_ZN2nn3nfp23RecreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE) FAIL
-HLE(_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE) FAIL
-HLE(_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE) FAIL
-HLE(_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE) FAIL
-HLE(_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoERKS4_) FAIL
 
 /* ---- play reports, shop, profanity filter (local wireless: hle_net.c) ----------- */
 HLE(_ZN2nn5prepo10InitializeEv) NOTHING
