@@ -76,10 +76,10 @@ def apply(root, mods, log=print):
         return changed
     keep = _backup(root)
     with open(lua, encoding="utf-8", newline="") as f:
-        text = f.read()
+        text = f.read().replace("\r\n", "\n")   # (the marks are looked for with either line end: Windows' too)
     if text.startswith(OLD_MARK):   # (the earlier version's: from HDR's own again)
         with open(os.path.join(keep, "main_menu_layer_online.lua"), encoding="utf-8", newline="") as f:
-            text = f.read()
+            text = f.read().replace("\r\n", "\n")
         fresh = False
     else:
         fresh = True
