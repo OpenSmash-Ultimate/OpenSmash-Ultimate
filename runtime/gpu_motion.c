@@ -57,6 +57,13 @@ static int skel_on(void) { static int on = -1; if (on < 0) on = env_flag("SSBU_M
 static int hunt_on(void) { static int on = -1; if (on < 0) on = env_flag("SSBU_MOTION_HUNT", 0); return on; }
 static u64 game_skel_blends, gs_gap[10];   /* (launches drawn from a game skeleton, and its palettes' changes' spacing: the minute line) */
 static int draw_cut_on(void) { static int on = -1; if (on < 0) on = env_flag("SSBU_MOTION_DRAW_CUT", 1); return on; }
+/* (2026-12-07) A draw's buffer the game rewrites at every picture - an effect's, a particle's: the game moves those at every
+ * picture itself - with a few words beside them at the logic's pace, was read, compared and blended at every draw of every
+ * picture: on a stage full of particles some 170 thousand draws' buffers a second, 180 MB read, the drawing thread the
+ * picture's limit (~200 a second with 240 set; 240 with motion off). After FAST_RUN of its reads in a row changed so, it is
+ * drawn as the game's for FAST_SKIP pictures, then read again from scratch. SSBU_MOTION_FAST_SKIP=0: blended as before. */
+enum { FAST_RUN = 30, FAST_SKIP = 240 };
+static int fast_skip_on(void) { static int on = -1; if (on < 0) on = env_flag("SSBU_MOTION_FAST_SKIP", 1); return on; }
 
 enum { ENTRIES = 1 << 14, OCC = 1 << 14, MARKS = 64, MIN_SIZE = 48, MAX_SIZE = 0x10000, SWEEP_EVERY = 480, STALE = 240 };
 
@@ -77,6 +84,7 @@ typedef struct Entry {
     struct Rig *rig;         /* (a launch's: its skeleton, learned from its bones - rig_step) */
     u32 skip_to;             /* (a draw's: not read until this picture - live_skip below) */
     u16 live_run;            /* (pictures in a row it was left alone for changing faster than the logic) */
+    u16 fast_run;            /* (a draw's: pictures in a row it changed sooner than a logic frame, blending or not - fast_skip) */
     u8 ever_blended, resync; /* (a word of it ever blended; its history to be taken afresh at its next read) */
     const void *gs;          /* (a launch's: the game skeleton's inverse binds its palette was made with - hle_motion_src.c) */
 } Entry;
@@ -156,6 +164,7 @@ static int in_match;
  * buffer read) */
 static u32 phase_hits[4], logic_period = 1;
 static int logic_phase = -1;
+static u64 fast_skips;   /* (draws' buffers rewritten at every picture, drawn as the game's for a while: fast_skip_on) */
 static u64 block_ns[2], block_calls[2];   /* (the drawing thread's time in motion_block, draws' and launches': the minute line) */
 static u64 read_bytes;   /* (the buffers read a 10 s: the memory line) */
 static size_t rig_bytes(void);
@@ -227,6 +236,9 @@ static void picture_done(void) {
             fprintf(stderr, "[motion] the drawing thread's time in it: draws %.1f ms a second (%.2f us each), launches %.1f ms a second (%.2f us each)\n",
                     (double)block_ns[0] / 60e6, block_calls[0] ? (double)block_ns[0] / 1e3 / (double)block_calls[0] : 0,
                     (double)block_ns[1] / 60e6, block_calls[1] ? (double)block_ns[1] / 1e3 / (double)block_calls[1] : 0);
+            fprintf(stderr, "[motion]   draws' buffers rewritten at every picture, drawn as the game's for %u pictures: %llu times (SSBU_MOTION_FAST_SKIP=%d)\n",
+                    (unsigned)FAST_SKIP, (unsigned long long)fast_skips, fast_skip_on());
+            fast_skips = 0;
             block_ns[0] = block_ns[1] = block_calls[0] = block_calls[1] = 0;
             static int bank_lines = -1;   /* (SSBU_MOTION_STATS=1: a line for each launch buffer's bank and size) */
             if (bank_lines < 0) { const char *v = getenv("SSBU_MOTION_STATS"); bank_lines = v && *v == '1'; }
@@ -992,7 +1004,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         memcpy(e->last, scratch, size); memcpy(e->prev, scratch, size);
         for (u32 k = 0; k < n; k++) { e->at[k] = pic; e->fl[k] = W_FAST; }
         e->size = size; e->passes = 0; e->live = 1; e->cut = 0; e->moving = 0; e->slow_at = pic - 0x10000u; e->lay = 0; e->lay_tries = 0; e->dn = 0; e->dm_known = 0;
-        e->live_run = 0; e->ever_blended = 0; e->resync = 0; e->skip_to = pic; e->gs = NULL;
+        e->live_run = 0; e->fast_run = 0; e->ever_blended = 0; e->resync = 0; e->skip_to = pic; e->gs = NULL;
         ks[K_FRESH]++;
         return NULL;
     }
@@ -1094,6 +1106,9 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         }
         e->live = (float)(e->passes + 1) < per * 0.75f;   /* (the buffer changed again sooner than a logic frame lasts) */
         e->moving = (float)(e->passes + 1) <= per * 1.25f;  /* (and changed a logic frame before too: in motion, not a step from rest) */
+        if (!compute && e->live && e->ever_blended && fast_skip_on()) {   /* (one never blended: live_run's, below) */
+            if (++e->fast_run >= FAST_RUN) { e->fast_run = 0; e->skip_to = pic + FAST_SKIP; e->resync = 1; fast_skips++; }
+        } else e->fast_run = 0;
         /* (a launch with bones found: cut by its bones alone - the words beside them, jumping as they will, cut a third of one
          * fighter's 52-bone buffer whole, drawn at 60 for that frame with every bone in it a pose: the minute line's 0xd00) */
         /* (and any bone of it jumping cuts it whole: one bone drawn as the game's newest beside others blended tears the
@@ -1121,7 +1136,7 @@ static const void *motion_block_(int compute, u32 bank, u32 tex_bank, u64 va, u3
         e->passes = 0;
 #undef UNIT
         if (compute) { const void *motion_game_skel(const u32 *w, u32 n, const void *set); e->gs = motion_game_skel(last, n, e->gs); }
-    } else e->passes++;
+    } else { e->passes++; e->fast_run = 0; }
     /* (a skinned model's palette made from a game skeleton we know: every bone's world matrix blended about its own joint,
      * M and N made again - hle_motion_src.c. Before anything else here: none of the guesses below - layouts, learned
      * parents, jumps, words faster than the logic - is needed, and none cuts it.) */
