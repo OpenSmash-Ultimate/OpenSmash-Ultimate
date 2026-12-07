@@ -65,8 +65,8 @@ class Wiring(unittest.TestCase):
 
     def test_only_in_local_fights(self):
         core = src('hle_rb_core.c')
-        self.assertIn("return net_mode || ring_from >= 0 || ver_at >= 0 || bench_from >= 0 || auto_at >= 0;", core,
-                      'never with the net mode or the savestate tests')
+        self.assertIn("return net_mode == 1 || (net_mode == 2 && net_armed) || ring_from >= 0 || ver_at >= 0 || bench_from >= 0 || auto_at >= 0;", core,
+                      'never in a networked fight or with the savestate tests (an offline fight of an online start: yes)')
         self.assertIn('if (S.in_fight && (!S.idle || ra_engaged) && runahead_point(c, frame)) return;', core,
                       'only in a fight, and not in one that started with run-ahead off (it starts at the next fight)')
         self.assertIn('if (!S.idle && !ra_engaged && rb_idle()) {', core, 'turned off mid-fight: no savestate work from then on')

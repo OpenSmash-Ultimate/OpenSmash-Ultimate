@@ -1074,12 +1074,14 @@ static void build(void)
                 "and the effects move at your frame rate and the characters animate at the game's 60 - less of the processor's work.");
         snprintf(r->value, sizeof r->value, "%s", display_motion_fighters() ? "on" : "off");
         note_env(r, "SSBU_MOTION_FIGHTERS");
+#ifdef _WIN32   /* (rollback netplay is Windows' only: hle_rb_core.c) */
         r = add(R_ONLINE_HIGH_FPS, K_CHOICE, W_NOW, "High frame rate online",
                 "Rollback online matches at your frame rate instead of 60. Used only when every player in the match has it on "
                 "(checked as the match is set up); otherwise the match runs at 60 as usual. If your PC can't hold the rate for 5 "
                 "seconds in a fight, it steps down (240 to 120) for the rest of that fight. The game's logic stays at 60 for all.");
         snprintf(r->value, sizeof r->value, "%s", display_online_high_fps() ? "on" : "off");
         note_env(r, "SSBU_RB_HIGH_FPS");
+#endif
         r = add(R_LATENCY, K_CHOICE, W_NOW, "Frames queued ahead", "How many frames the graphics card may work ahead: 1 is the most responsive, 3 the smoothest on a busy PC. "
                 "Vulkan keeps 2 at least (with 1 the processor and the card wait for each other every frame).");
         snprintf(r->value, sizeof r->value, "%d", ds.latency);
@@ -1514,6 +1516,7 @@ static void build(void)
         mods_rows(!same);
         break;
     case P_EXP: /* (features still being tried: each is saved, and takes effect at the next start; docs/adr/0001) */
+#ifdef _WIN32   /* (frame preview runs on run-ahead's savestates: Windows' only, hle_rb_core.c) */
         {   int kernel_rb_switch(void);   /* (frame preview's savestates are set up when the game starts: from none, a restart) */
             r = add(R_FRAME_PREVIEW, K_CHOICE, kernel_rb_switch() || display_frame_preview() ? W_NOW : W_RESTART, "Frame preview",
                     "Offline fights, with the game started offline: the pictures between game frames drawn by the game itself, run "
@@ -1522,6 +1525,7 @@ static void build(void)
             snprintf(r->value, sizeof r->value, "%s", display_frame_preview() ? "on" : "off");
             note_env(r, "SSBU_FRAME_PREVIEW");
         }
+#endif
         r = add(R_UW_ONLINE, display_shape_locked() ? K_INFO : K_CHOICE, W_RESTART, "Ultrawide online",
                 "Experimental. Keeps your aspect ratio in online matches instead of 16:9. A mistake in this feature changes "
                 "the fight for you and your opponent, and can make the match go out of sync. Takes effect when the game starts again.");

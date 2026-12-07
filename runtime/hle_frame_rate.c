@@ -45,7 +45,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <intrin.h>
+#ifdef _WIN32
+#include <intrin.h>   /* (__rdtsc: the slow passes' busy time, below) */
+#endif
 
 #include "host.h"
 #include "frame_hooks.h"
@@ -190,6 +192,7 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
     last_ns = now;
     online_step_check(m, now);
     u64 busy_ns = 0;
+#ifdef _WIN32   /* (the thread's own cycles: Windows' QueryThreadCycleTime; elsewhere the slow passes are not counted) */
     {   static u64 cyc_last, tsc0, ns0;
         ULONG64 cyc = 0;
         QueryThreadCycleTime(GetCurrentThread(), &cyc);
@@ -199,6 +202,7 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
         if (cyc_last && tpn > 0) busy_ns = (u64)((double)(cyc - cyc_last) / tpn);
         cyc_last = cyc;
     }
+#endif
     /* (2026-12-06) The game's own logic frame counter (main + 0x52c5184, counting in fights) against the real clock: the
      * catch-ups below - the game's own for the refreshes it reports missed, and the refreshes made up for late passes -
      * together ran 61-73 logic frames a second at 200-235 pictures with 240 set (Hollow Bastion: jumps fast and short).

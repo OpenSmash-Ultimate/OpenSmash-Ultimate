@@ -19,6 +19,13 @@
 #include <math.h>
 
 #include "host.h"
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#elif !defined(_WIN32)
+#include <sys/uio.h>   /* (process_vm_readv: safe_read) */
+#include <unistd.h>
+#endif
 
 int motion_src_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_MOTION_SRC"); v = e && *e == '1'; } return v; }
 
@@ -87,8 +94,17 @@ static void mat_mul(const float *a, const float *b, float *m) {   /* (4x4 by col
 /* (the game's memory read so that a page it lets go of in the middle - a load maps and unmaps memory as it goes - is a
  * failed read here, not a crash: the finder's thread read a page the game had decommitted 64 ms before, 2026-12-04) */
 static int safe_read(u64 guest, void *dst, size_t n) {
+#if defined(_WIN32)
     SIZE_T got = 0;
     return ReadProcessMemory(GetCurrentProcess(), G2H(guest), dst, n, &got) && got == n;
+#elif defined(__APPLE__)
+    mach_vm_size_t got = 0;
+    return mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)(uintptr_t)G2H(guest), n, (mach_vm_address_t)(uintptr_t)dst,
+                                  &got) == KERN_SUCCESS && got == n;
+#else
+    struct iovec local = {dst, n}, remote = {G2H(guest), n};
+    return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)n;
+#endif
 }
 static int scan_skel(u64 base, u64 size, u64 span, u64 *found, int max) {
     enum { CHUNK = 0x10000, OVER = 0xd0 };
