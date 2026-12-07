@@ -264,6 +264,7 @@ static int vi_reacq = -1;   /* (rollback: the slot on screen when a catch-up's l
  * next buffer is the one after the last handed out: if it is not free yet (still shown or queued) the answer is "would
  * block" until it is - in a rollback's catch-up the lowest free one, which rb_dequeue_pick then sets to the first
  * pass's. The turn is part of the queue's savestate (vi_rb_save). */
+extern volatile int rt_frame_preview;   /* (hle_rb_core.c, SSBU_FRAME_PREVIEW) */
 static int vi_last_dq = -1;   /* (the slot handed out last; -1: none yet, or the buffers registered again) */
 static long long vi_order_waits, vi_order_moved, vi_order_loads, vi_order_fallbacks;
 static int vi_order_on(void) {
@@ -294,7 +295,10 @@ static int vi_turn_pick(u64 freemask, int lowest) {
             fprintf(stderr, "[display] buffer %d handed out in its turn, not %d, the lowest free (%lld times so far)\n", nx, lowest, vi_order_moved);
         return nx;
     }
-    if (rb_fast > 0) return lowest;
+    /* (frame preview: a picture kept queued through run-ahead's load has the turn's buffer, and the game's memory has it
+     * free - the turn would wait for it every frame (800000 waits, a picture every 22 ms). The lowest free one then: with
+     * none free the game still waits for the display) */
+    if (rb_fast > 0 || rt_frame_preview) return lowest;
     int st = queue.slots[nx].state, behind = 0;
     for (int i = 0; i < SLOTS; i++) behind |= queue.slots[i].state == QUEUED;
     if (st == QUEUED || (st == ACQUIRED && (behind || (ll_held >> nx & 1)))) {   /* (its turn's buffer still queued, shown, or held by low_latency: the game waits for it, as on the console) */
@@ -723,12 +727,16 @@ static void start(void) {
  * forgot stay dequeued (two loads left none free: DEQUEUE_BUFFER said "would block" for good) and
  * stale queued ones are shown between new frames. The registered buffers themselves don't change. */
 typedef struct ViSlot { int state; u64 queued_at, gpu_mark; } ViSlot;
+static u64 vi_save_deq;   /* (the slots DEQUEUED at the last save) */
+static long long vi_preview_kept, vi_preview_lost;
 void *vi_rb_save(void) {
     ViSlot *s = malloc(sizeof *s * (SLOTS + 1));   /* (+1: the turn, vi_last_dq) */
     if (!s) { fprintf(stderr, "[display] a savestate of the buffer queue: out of memory, a load will leave the queue as it is\n"); return NULL; }
     queue_lock();
     for (int i = 0; i < SLOTS; i++) { s[i].state = queue.slots[i].state; s[i].queued_at = queue.slots[i].queued_at; s[i].gpu_mark = queue.slots[i].gpu_mark; }
     s[SLOTS].state = vi_last_dq; s[SLOTS].queued_at = s[SLOTS].gpu_mark = 0;
+    vi_save_deq = 0;   /* (frame preview: the buffers the game holds at this save - the next load gives them back to it) */
+    for (int i = 0; i < SLOTS; i++) if (s[i].state == DEQUEUED) vi_save_deq |= 1ull << i;
     /* (low_latency's hold: a slot shown before and held until the release is free for the game - its memory has it
      * neither dequeued nor queued - so a load must not bring it back as on screen) */
     for (int i = 0; i < SLOTS; i++) if ((ll_held >> i & 1) && s[i].state == ACQUIRED) s[i].state = FREE;
@@ -748,7 +756,9 @@ int vi_ra_before_load(int wait_ms, double *waited_ms) {
     queue_lock();
     for (;;) {
         queued = 0;
-        for (int i = 0; i < SLOTS; i++) if (queue.slots[i].state == QUEUED) queued = 1;
+        /* (frame preview: only a picture in a buffer the save holds for the game must be taken before the load; the
+         * pictures after it stay queued through it, vi_rb_load, and are shown at their refreshes meanwhile) */
+        for (int i = 0; i < SLOTS; i++) if (queue.slots[i].state == QUEUED && (!rt_frame_preview || (vi_save_deq >> i & 1))) queued = 1;
         DWORD left = (DWORD)wait_ms - (DWORD)((qpc_now() - t0) * 1000 / f.QuadPart);
         if (!queued || wait_ms <= 0 || (LONG)left <= 0) break;
         queue_holder = 0;   /* (asleep, not holding it) */
@@ -784,6 +794,27 @@ void vi_rb_load(const void *p) {
     ll_held = 0;   /* (low_latency's hold: what it held is let go with the load's states; the release finds nothing to free) */
     if (rb_vi_catchup()) ll_rb_from = ll_release ? ll_release : qpc_now();   /* (low_latency: the catch-up timed from the release before it, ll_rb_kept) */
     vi_reacq = reacq_on && rb_vi_catchup() ? on_screen : -1;
+    if (rt_frame_preview && !rb_vi_catchup()) {
+        /* (SSBU_FRAME_PREVIEW, 2026-12-04: run-ahead's load after the in-between pictures. As the save had it, the
+         * pictures queued since would be dropped, so the load had to wait for every one to be shown: the cycle - the
+         * real frame, its save, the pictures, the load - then missed refreshes (a picture every 13 ms at 120). Now the
+         * buffers the save held for the game go back to it; every other buffer keeps its state now - a picture still
+         * queued is shown at its refresh, one on screen stays - and only what the game took since the save (its
+         * dequeued buffers) is free again. The game's memory has those buffers free: the queue does not hand one out
+         * while it is queued or shown (DEQUEUE_BUFFER).) */
+        for (int i = 0; i < SLOTS; i++) {
+            int now = queue.slots[i].state;
+            if (s[i].state == DEQUEUED) {
+                if (now == QUEUED) vi_preview_lost++;
+                queue.slots[i].state = DEQUEUED; queue.slots[i].queued_at = s[i].queued_at; queue.slots[i].gpu_mark = s[i].gpu_mark;
+            } else if (now == QUEUED || now == ACQUIRED) {
+                if (now == QUEUED) vi_preview_kept++;
+            } else queue.slots[i].state = FREE;
+            queue.slots[i].keep = 0;
+        }
+        if (vi_preview_kept && (vi_preview_kept == 1 || vi_preview_kept % 3600 == 0))
+            fprintf(stderr, "[display] frame preview: %lld pictures kept queued through a load, %lld lost\n", vi_preview_kept, vi_preview_lost);
+    } else
     for (int i = 0; i < SLOTS; i++) { queue.slots[i].state = s[i].state; queue.slots[i].queued_at = s[i].queued_at; queue.slots[i].gpu_mark = s[i].gpu_mark; queue.slots[i].keep = 0; }
     keep_pending = 0;
     if (ready_on > 0) { for (int i = 0; i < SLOTS; i++) ready_mark[i] = 1; ready_last_q = -1; }

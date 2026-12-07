@@ -233,7 +233,7 @@ enum {
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
-    R_FRAMERATE, R_MOTION,
+    R_FRAMERATE, R_MOTION, R_MOTION_FIGHTERS, R_FRAME_PREVIEW, R_ONLINE_HIGH_FPS,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
     R_MOD_FIRST = 200,    /* + the mod's place in mods.json (MENU_MODS at most) */
@@ -243,7 +243,7 @@ enum {
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
     R_ROOM_FIRST = 600    /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
 };
-_Static_assert(R_MOTION < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+_Static_assert(R_ONLINE_HIGH_FPS < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
 #define IS_REMAP(id) ((id) >= R_REMAP_FIRST && (id) < R_REMAP_FIRST + 16)
 
@@ -1059,7 +1059,7 @@ static void build(void)
                                                                                                                 : "clock");
         note_env(r, "SSBU_PACING");
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
-                "How many frames a second the game draws and reads the controllers: 60, 120 or 240. Its logic stays at 60, so it plays at "
+                "How many frames a second the game draws and reads the controllers: 60, 120, 240 or 360. Its logic stays at 60, so it plays at "
                 "its normal speed (240 keeps Steve's NIL timing as at 60). Online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
         snprintf(r->value, sizeof r->value, "%d", display_frame_rate());
         note_env(r, "SSBU_FRAME_RATE");
@@ -1069,6 +1069,17 @@ static void build(void)
                 "second at most. Extrapolate: no delay, may overshoot a little when something turns at once. Off: as the game draws it.");
         { int mo = display_motion(); snprintf(r->value, sizeof r->value, "%s", mo == 2 ? "extrapolate" : mo == 1 ? "interpolate" : "off"); }
         note_env(r, "SSBU_MOTION");
+        r = add(R_MOTION_FIGHTERS, K_CHOICE, W_NOW, "Characters' motion between frames",
+                "With Motion between frames on: the characters' own animation (their bones) blended too. Off: the camera, the stage "
+                "and the effects move at your frame rate and the characters animate at the game's 60 - less of the processor's work.");
+        snprintf(r->value, sizeof r->value, "%s", display_motion_fighters() ? "on" : "off");
+        note_env(r, "SSBU_MOTION_FIGHTERS");
+        r = add(R_ONLINE_HIGH_FPS, K_CHOICE, W_NOW, "High frame rate online",
+                "Rollback online matches at your frame rate instead of 60. Used only when every player in the match has it on "
+                "(checked as the match is set up); otherwise the match runs at 60 as usual. If your PC can't hold the rate for 5 "
+                "seconds in a fight, it steps down (240 to 120) for the rest of that fight. The game's logic stays at 60 for all.");
+        snprintf(r->value, sizeof r->value, "%s", display_online_high_fps() ? "on" : "off");
+        note_env(r, "SSBU_RB_HIGH_FPS");
         r = add(R_LATENCY, K_CHOICE, W_NOW, "Frames queued ahead", "How many frames the graphics card may work ahead: 1 is the most responsive, 3 the smoothest on a busy PC. "
                 "Vulkan keeps 2 at least (with 1 the processor and the card wait for each other every frame).");
         snprintf(r->value, sizeof r->value, "%d", ds.latency);
@@ -1503,6 +1514,14 @@ static void build(void)
         mods_rows(!same);
         break;
     case P_EXP: /* (features still being tried: each is saved, and takes effect at the next start; docs/adr/0001) */
+        {   int kernel_rb_switch(void);   /* (frame preview's savestates are set up when the game starts: from none, a restart) */
+            r = add(R_FRAME_PREVIEW, K_CHOICE, kernel_rb_switch() || display_frame_preview() ? W_NOW : W_RESTART, "Frame preview",
+                    "Offline fights, with the game started offline: the pictures between game frames drawn by the game itself, run "
+                    "ahead on a copy and thrown away - every pose the game's own, its timing untouched. Much more of the processor's "
+                    "work. Never in online matches.");
+            snprintf(r->value, sizeof r->value, "%s", display_frame_preview() ? "on" : "off");
+            note_env(r, "SSBU_FRAME_PREVIEW");
+        }
         r = add(R_UW_ONLINE, display_shape_locked() ? K_INFO : K_CHOICE, W_RESTART, "Ultrawide online",
                 "Experimental. Keeps your aspect ratio in online matches instead of 16:9. A mistake in this feature changes "
                 "the fight for you and your opponent, and can make the match go out of sync. Takes effect when the game starts again.");
@@ -1574,7 +1593,7 @@ static void build(void)
             {H, "Window"}, {R_WINDOW, 0}, {R_SIZE, 0},
             {H, "Picture"}, {R_SCALE, 0}, {R_ASPECT, 0}, {R_VIEW, 0}, {R_RENDERER, 0}, /* (#429: the renderer in sight, not behind the switch -
                                                                           * Direct3D 11 is the way out when Vulkan draws wrong on a card) */
-            {H, "Smoothness"}, {R_PACING, 0}, {R_FRAMERATE, 0}, {R_MOTION, 0},
+            {H, "Smoothness"}, {R_PACING, 0}, {R_FRAMERATE, 0}, {R_MOTION, 0}, {R_MOTION_FIGHTERS, 0}, {R_ONLINE_HIGH_FPS, 0},
             {H, "Advanced"}, {R_ADVANCED, 0}, /* (the switch, and under it the rows it shows) */
             {R_CURSOR, 0}, {R_TIMER, 0}, {R_LATENCY, 0}, {R_RUNAHEAD, 0}, {R_OVERLAY, 0}, {R_GPU, 0}};
         static unsigned char used[MENU_ROWS];
@@ -1773,11 +1792,29 @@ static void change(const Row *row, int dir)
     }
     case R_FRAMERATE:
     { /* 60, 120, 240: at once (the vsync thread takes it at its next refresh) */
-        static const int RATES[3] = {60, 120, 240};
-        int f = display_frame_rate(), i = cycle(f >= 240 ? 2 : f >= 120 ? 1 : 0, 3, dir);
+        static const int RATES[4] = {60, 120, 240, 360};
+        int f = display_frame_rate(), i = cycle(f >= 360 ? 3 : f >= 240 ? 2 : f >= 120 ? 1 : 0, 4, dir);
         display_set_frame_rate(RATES[i]);
         snprintf(v, sizeof v, "%d", RATES[i]);
         set_display("frame_rate", v);
+        break;
+    }
+    case R_FRAME_PREVIEW:
+    {   int on = cycle(display_frame_preview(), 2, dir);
+        display_set_frame_preview(on);
+        set_display("frame_preview", on ? "on" : "off");
+        break;
+    }
+    case R_MOTION_FIGHTERS:
+    {   int on = cycle(display_motion_fighters(), 2, dir);   /* (at once: gpu_motion.c asks at every buffer) */
+        display_set_motion_fighters(on);
+        set_display("motion_fighters", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_HIGH_FPS:
+    {   int on = cycle(display_online_high_fps(), 2, dir);
+        display_set_online_high_fps(on);
+        set_display("online_high_fps", on ? "on" : "off");
         break;
     }
     case R_MOTION:

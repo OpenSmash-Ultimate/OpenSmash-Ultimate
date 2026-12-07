@@ -2046,12 +2046,15 @@ static Resident *input_buffer(u64 va, u64 size) {
         b->used = ++tick;
         /* (asked every launch: asking once a submission, as resident_check does, drew the fighters pale again -
          * the CPU rewrites these inputs between launches of one submission) */
-        if (watch_written(g, size, &b->seen)) { resident_fill(b, 0, size); vk_stat_input_refills++; vk_stat_input_refill_bytes += size; }
+        if (watch_written(g, size, &b->seen)) {
+            resident_fill(b, 0, size); vk_stat_input_refills++; vk_stat_input_refill_bytes += size;
+            b->written = gfx_stat_presented;   /* (an input's: the picture the CPU last wrote it - motion blends those it writes) */
+        }
         return b;
     }
     b = lru;
     resident_drop(b);
-    Resident made = {va, size, g, 0, 0, ++tick, ((size + 15) & ~15ull) + 256, VK_NULL_HANDLE, {0}, 0};
+    Resident made = {va, size, g, 0, 0, ++tick, ((size + 15) & ~15ull) + 256, VK_NULL_HANDLE, {0}, gfx_stat_presented - 1000};
     made.buf = make_buffer(made.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &made.mem);
     if (!made.buf) return NULL;
     *b = made;
@@ -5934,6 +5937,22 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
         if (r && writes) r->written = gfx_stat_presented;
         if (r) resident_check(r);
         if (!r && learned && !writes && (r = input_buffer(va, size)) != NULL) {   /* only read: cached */
+            /* (motion: an input the CPU writes every logic frame - the fighters' bones, 2026-11-29: the draws read the
+             * skinning done for their own picture, yet fighters moved at 60 with every constant buffer blended - is
+             * blended as the constant buffers are; one it has not written lately - the meshes - stays the cached one) */
+            if (blend && size <= 0x10000 && gfx_stat_presented - r->written <= 8) {
+                const void *m = motion_block(1, 32 + k, 0xFF, va, (u32)size, read_gpu);
+                VkBuffer mb;
+                VkDeviceSize moff;
+                u32 mbytes = (size + 15) & ~15u;
+                u8 *mp = m ? arena(mbytes, ssbo_align, &mb, &moff) : NULL;
+                if (mp) {
+                    memcpy(mp, m, size);
+                    if (mbytes > size) memset(mp + size, 0, mbytes - size);
+                    sb[k] = (VkDescriptorBufferInfo){mb, moff, mbytes};
+                    continue;
+                }
+            }
             sb[k] = (VkDescriptorBufferInfo){r->buf, 0, (size + 3) & ~3ull};
             continue;
         }
