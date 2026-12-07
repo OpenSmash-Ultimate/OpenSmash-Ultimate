@@ -1154,7 +1154,23 @@ namespace OpenSmash.Launcher
             bool shadersStopped = StopShadersForBuild();   // (OPENSMASH_BUILD_STOPS_SHADERS)
             try
             {
+                var folders = new List<string>();
                 var built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine));
+                // (0.5.7's reports: the keys or the game files moved after the first build, and the update stopped on
+                // "Nobody can answer here". The build names the folder it still needs - build_game.py need_folder -: it is
+                // asked for here and the build runs again with it, twice at most: the keys, then the game files)
+                for (int ask = 0; ask < 2 && built.Code != 0; ask++)
+                {
+                    string? need = NeededFolder(built.Output);
+                    if (need == null) break;
+                    string? chosen = AskBuildFolder(need);
+                    if (chosen == null) break;
+                    folders.Add(need == "keys" ? "-Keys" : "-Game");
+                    folders.Add(chosen);
+                    SetLoad("REBUILDING THE GAME", -1);
+                    var args = folders.ToArray();
+                    built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine, args));
+                }
                 if (built.Code != 0) ReportRebuild(built.Code, built.Output);   // (v0.5.5: LauncherForm.SetupReports.cs)
                 return built;
             }
@@ -1163,6 +1179,29 @@ namespace OpenSmash.Launcher
                 ClearLoad();
                 if (shadersStopped) AskShadersIfNeeded();   // (carries on where it stopped)
             }
+        }
+
+        /// <summary>The folder the update's build stopped for ("game" or "keys": tools\build_game.py need_folder), or null.</summary>
+        internal static string? NeededFolder(string output)
+        {
+            var m = Regex.Matches(output ?? "", @"(?m)^\s*__OPENSMASH_NEED_FOLDER__ (game|keys)\s*$");
+            return m.Count > 0 ? m[m.Count - 1].Groups[1].Value : null;
+        }
+
+        string? AskBuildFolder(string need)
+        {
+            string what = need == "keys" ? "the folder with your keys (prod.keys and title.keys)" : "the folder with your game files (the game and its 13.0.5 update)";
+            var answer = MessageBox.Show(this, UiLocale.Text("The update's build needs " + what + ", and the folder used last time can no longer be read (moved or deleted?).\n\nChoose it now?"),
+                "OpenSmash update", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes) return null;
+            using var dialog = new FolderBrowserDialog { Description = UiLocale.Text("Choose " + what), UseDescriptionForTitle = true, ShowNewFolderButton = false };
+            if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.SelectedPath)) return null;
+            if (need == "keys" && !File.Exists(Path.Combine(dialog.SelectedPath, "prod.keys")))
+            {
+                MessageBox.Show(this, UiLocale.Text("There is no prod.keys in that folder."), "OpenSmash update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+            return dialog.SelectedPath;
         }
 
         void NoteGameBuildLine(string line)
@@ -1383,7 +1422,8 @@ namespace OpenSmash.Launcher
             File.Move(tmp, script, true);
         }
 
-        static (int Code, string Output) RunPowerShellUpdate(string script, string only = "-UpdateOnly", Action<string>? onLine = null)
+        static (int Code, string Output) RunPowerShellUpdate(string script, string only = "-UpdateOnly", Action<string>? onLine = null,
+            IReadOnlyList<string>? extra = null)
         {
             string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(script)!, ".."));
             var psi = new ProcessStartInfo
@@ -1404,6 +1444,7 @@ namespace OpenSmash.Launcher
             psi.ArgumentList.Add("-File");
             psi.ArgumentList.Add(script);
             psi.ArgumentList.Add(only);
+            if (extra != null) foreach (string arg in extra) psi.ArgumentList.Add(arg);
             if (s_followMain) psi.Environment["OPENSMASH_UPDATE_CHANNEL"] = "main";   // (the installer's Get-UpdateRef: the same channel as this launcher's)
             if (s_updateCommit != null) psi.Environment["OPENSMASH_UPDATE_COMMIT"] = s_updateCommit;   // (a release's commit: LauncherForm.Release.cs)
             if (s_releaseTag != null) psi.Environment["OPENSMASH_RELEASE_TAG"] = s_releaseTag;          // (its game DLL + prebuilt runtime)

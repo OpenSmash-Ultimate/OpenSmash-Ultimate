@@ -952,6 +952,27 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertEqual(got['d1'], 35)
         self.assertEqual(got['d2'], 0)
 
+    def test_update_disk_need(self):
+        # (0.5.7: the update's build asked the setup's 60 GB less dump\ and build\ even with the game set up already)
+        with tempfile.TemporaryDirectory() as top:
+            dump = Path(top) / 'dump'
+            (dump / 'exefs').mkdir(parents=True)
+            (dump / 'modules').mkdir()
+            for f in ('exefs/main', 'exefs/main.npdm', 'exefs/rtld', 'exefs/sdk', 'exefs/subsdk0', 'modules/romfs.cfg'):
+                (dump / f).write_bytes(b'')
+            before = ps(f"Test-GamePrepared '{top}'")
+            (dump / 'modules' / 'aoc.none').write_bytes(b'')
+            after = ps(f"Test-GamePrepared '{top}'")
+        self.assertEqual((before, after), (False, True))
+        got = ps("@{ trimmed = (Get-UpdateDiskNeedGb 45 0.2 22 $true); full = (Get-UpdateDiskNeedGb 60 17 30 $true); "
+                 "setup = (Get-UpdateDiskNeedGb 60 2 22 $false); fresh = (Get-UpdateDiskNeedGb 60 0 0 $true) }")
+        self.assertEqual(got['trimmed'], 13)   # (data read in place, generated C removed: the build folder back to 35 GB)
+        self.assertEqual(got['full'], 5)       # (never more than the setup's figure, 60 - 17 - 30 = 13)
+        self.assertEqual(got['setup'], 36)     # (not set up yet: as before)
+        self.assertEqual(got['fresh'], 35)
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)', installer)
+
     def test_venv_base(self):
         # deps\venv is made from 3.10 up to $PythonMinor (the tested one), never the Microsoft Store's Python
         store = 'C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_q\\python.exe'
