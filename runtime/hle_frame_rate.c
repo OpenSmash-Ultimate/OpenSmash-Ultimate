@@ -189,12 +189,14 @@ static void online_step_check(u32 m, u64 now) {
     bad = 0; grace_until = now + 3000000000ull;
 }
 
+volatile u32 rt_pass_no;   /* (the game's frame passes, counted at each one's end: hle_rb_core.c's rb_gc_step) */
 static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)ctx;
     u32 m = (u32)rt_refresh_mult;
     if (m > 1 && !checked()) return;   /* (not this game's: nothing rewritten; display_refresh_mult goes back to 1) */
     u64 now = rt_now_ns(), took = last_ns ? now - last_ns : 0, reported = 0;
     last_ns = now;
+    rt_pass_no++;
     online_step_check(m, now);
     u64 busy_ns = 0;
 #ifdef _WIN32   /* (the thread's own cycles: Windows' QueryThreadCycleTime; elsewhere the slow passes are not counted) */

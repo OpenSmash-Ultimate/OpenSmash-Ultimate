@@ -4820,8 +4820,26 @@ int rb_skipf(Cpu *c, int which) {
     skipf_n[which]++;
     return 1;
 }
+/* (2026-12-07) Above 60, the main loop's collector steps only in a pass that ran a logic frame - as at 60, where every
+ * pass runs one. The loop fills the time its frame has left with them, by the game's clock; at 240 it did so in all four
+ * passes of a logic frame: ~115 ms a second of the game's thread, which needed 4.3 ms a picture of the 4.17 that 240
+ * gives - a stage full of particles at 220-230 (~42 ms a second with this, the same stage near its 240). The collector
+ * also steps as the game allocates, so it keeps up as ever. SSBU_GC_EVERY_PICTURE=1: as before. */
+static int gc_logic_pass_only(void) {
+    static int every = -1;
+    if (every < 0) { const char *e = getenv("SSBU_GC_EVERY_PICTURE"); every = e && *e == '1'; }
+    extern volatile LONG rt_refresh_mult; extern volatile u32 rt_pass_no;
+    if (every || rt_refresh_mult <= 1) return 0;
+    static u32 lf_was, pass_ok;
+    u32 lf = ld32(0x71052c5184ull);   /* (the game's logic frame counter) */
+    if (lf != lf_was) { lf_was = lf; pass_ok = rt_pass_no; }   /* (the first step after a logic frame: its pass steps) */
+    return rt_pass_no != pass_ok;
+}
 void rb_gc_step(Cpu *c, GuestFn *orig) {
-    if (!rb_on || !S.in_fight || c->thread != rb_main_kthread || c->x[30] != 0x71037480c0ull) { orig(c); return; }
+    if (!rb_on || !S.in_fight || c->thread != rb_main_kthread || c->x[30] != 0x71037480c0ull) {
+        if (c->x[30] == 0x71037480c0ull && gc_logic_pass_only()) { c->x[20] = 0; return; }
+        orig(c); return;
+    }
     if (gc_rerun < 0) { const char *e = getenv("SSBU_RB_GC_RERUN"); gc_rerun = e && *e && *e != '0'; }   /* (none by default since v0.5.0, round 7; 1: as before) */
     int again = rb_fast > 0;
     if (again && !gc_rerun) { gc_skipped++; c->x[20] = 0; return; }
