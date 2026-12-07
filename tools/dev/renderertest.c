@@ -30,6 +30,8 @@ void *gfx_window_handle(void) { return NULL; }
 void *gfx_display_output(void) { return NULL; }
 int game_fight_on(void) { return 0; }
 int net_match_now(void) { return 0; }
+int rb_high_fps_net_on(void) { return 0; }   /* (hle_rb_core.c: High frame rate online, no net match here) */
+volatile LONG rt_online_cap;   /* (hle_frame_rate.c: its step-down, none here) */
 u64 rt_now_ns(void) { return 0; }
 
 int main(int argc, char **argv) {
