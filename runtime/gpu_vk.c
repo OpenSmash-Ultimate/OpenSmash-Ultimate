@@ -166,10 +166,15 @@ static void chunk_give(Chunk *c, VkDeviceSize off, VkDeviceSize size) {
 
 static u64 vk_allocs;   /* (vkAllocateMemory calls: SSBU_VK_GPU_TIME's lines) */
 /* Memory for an image or buffer: device local where there is some; host: memory the CPU writes (a->ptr). */
+static int dev_alloc_type(const VkMemoryRequirements *mr, Alloc *a, int host, int type);
 static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
     VkMemoryPropertyFlags want = host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     int type = memory_type(mr->memoryTypeBits, want);
     if (type < 0 && !host) type = memory_type(mr->memoryTypeBits, 0);
+    return dev_alloc_type(mr, a, host, type);
+}
+/* (the same in memory type `type`; host: the CPU must see it) */
+static int dev_alloc_type(const VkMemoryRequirements *mr, Alloc *a, int host, int type) {
     memset(a, 0, sizeof *a);
     if (type < 0) return 0;
     int mappable = (memory_props.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
@@ -507,9 +512,11 @@ static void ft_forget(Frame *f) { u32 slot = (u32)(f - frames); ft_written[slot]
 
 /* The frame's command buffer, begun the first time it is asked for (after the GPU is done with the
  * slot's previous work, whose graves, upload memory, views and descriptor sets are then taken back). */
+static void rec_drain(void);
 static VkCommandBuffer cmd(void) {
     Frame *f = &frames[frame_at];
     if (f->recording) return f->cmd;
+    rec_drain();   /* (a frame begun: nothing of the one before left to record) */
     if (f->submitted) {
         u64 t0 = rt_clock_ns();
         check(vkWaitForFences(device, 1, &f->done, VK_TRUE, UINT64_MAX), "waiting for a frame");
@@ -755,6 +762,7 @@ static u8 *slab_take(u32 size, VkBufferView *view, u32 *cap) {
 
 /* A descriptor set of the frame's pools (more pools as it needs them). */
 static VkDescriptorSet new_set(VkDescriptorSetLayout layout) {
+    rec_drain();   /* (the frame's pools are the recording thread's while it has draws: a set made elsewhere waits) */
     cmd();
     Frame *f = &frames[frame_at];
     for (;;) {
@@ -801,7 +809,9 @@ static void end_rendering(void) {
     gpu_time_point(c, "rendering", (u64)(uintptr_t)rp.images[0]);
     rp.active = 0;
 }
+static void rec_drain(void);
 static VkCommandBuffer outside(void) {
+    rec_drain();   /* (the recording thread's draws first: they come before this) */
     end_rendering();
     return cmd();
 }
@@ -1376,6 +1386,7 @@ static const char *capture_path(char *path, size_t size) {
 /* ---- frames shown ------------------------------------------------------------------------------- */
 static void submit(VkSemaphore wait, VkSemaphore signal) {
     Frame *f = &frames[frame_at];
+    rec_drain();
     end_rendering();
     if (!f->recording) cmd();
     gpu_time_mark(f, f->cmd, 1);
@@ -1768,7 +1779,11 @@ static void kept_drop(Kept *e) {
     memset(&e->mem, 0, sizeof e->mem);
 }
 /* (note_wrote) guest memory [lo, hi) written by the GPU's commands: kept buffers over it are stale */
+static void ks_written(u64 lo, u64 hi);
+static void inputs_written(u64 lo, u64 hi);
 static void kept_written(u64 lo, u64 hi) {
+    ks_written(lo, hi);
+    inputs_written(lo, hi);
     if (hi - lo > (1ull << 32)) return;   /* (somewhere unknown) */
     int any = 0;
     for (u64 b = lo >> 16; b <= (hi - 1) >> 16 && !any; b++) any = kept_blocks[KEPT_BLOCK(b)] != 0;
@@ -1839,6 +1854,214 @@ static VkBufferView kept_cb(u64 va, u32 size) {
     return view;
 }
 
+/* ---- kept vertex streams ------------------------------------------------------------------------------
+ * A stage's geometry is the same bytes picture after picture, but each submission copied every stream it drew
+ * into its upload memory again: some 10 MB a picture on a busy stage, 2 GB a second at 240 frames a second, the
+ * drawing thread's largest single cost. Streams of 4 KB or more in the write-watched alias area now stay on the
+ * card in buffers of their own, as the big constant buffers do (kept_cb), for as long as nothing writes them:
+ * - the CPU: the write watch, asked at a stream's first use in each submission (the 2 MB chunks around it, once a
+ *   submission for every stream there);
+ * - the GPU's own commands: note_wrote's writes (ks_written, exact by 64 KB block);
+ * - the system: files read straight into guest memory are stamped as written (watch_stamp, hle_fs.c);
+ * - and a check of its own: every KS_SAMPLE_EVERY pictures, a few places of each stream compared with guest
+ *   memory, so a write none of these saw is found within a fraction of a second (counted in the status line:
+ *   what the watch missed).
+ * A stream found written is compared with its copy first (the watch's pages are shared with data written each
+ * frame): the same bytes stay; changed ones are made again, and one that changes within KEPT_SETTLE pictures of
+ * being made (vertices the game writes each frame) is copied with the rest for a while instead. Kept in the
+ * card's CPU-visible memory where there is some. Off on AMD cards by default (#353: vertex streams read there
+ * came back empty); SSBU_VK_KEPT_STREAMS=0 turns it off, =1 on; SSBU_VK_KEPT_STREAMS_MB the room (default 384).
+ * (An earlier try, before the write watch's stamps were shared by its users, drew Donkey Kong pale with stale
+ * vertices at a fight's start: then a user taking the watch's news took it from the others.) */
+#define KS_SETS 2048
+#define KS_WAYS 4
+#define KS_MIN 0x1000u
+#define KS_MAX (64u << 20)
+#define KS_SAMPLES 16
+#define KS_SAMPLE_EVERY 16
+typedef struct KStream { u64 va, guest, seen, used, checked, made, paused_to, sampled; u32 size, bytes; int stale; VkBuffer buf; Alloc mem; VkBufferView view; u8 *shadow; } KStream;
+static KStream kstreams[KS_SETS * KS_WAYS];
+static u16 *ks_blocks;   /* (kept streams over each 64 KB block of the alias area: exact, not hashed) */
+static u64 ks_taken[ALIAS_SIZE >> 21];   /* (the submission each 2 MB chunk's write watch news was last taken in, +1) */
+static u64 ks_bytes, ks_budget, ks_live, ks_evicted_at;
+static u64 vk_stat_ks_made, vk_stat_ks_hits, vk_stat_ks_changed, vk_stat_ks_same, vk_stat_ks_sampled, vk_stat_ks_paused, vk_stat_ks_full,
+    vk_stat_ks_gpu, vk_stat_ks_unknown, vk_stat_ks_takes;
+static int ks_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("SSBU_VK_KEPT_STREAMS");
+        on = v && *v ? atoi(v) != 0 : limits_vendor != 0x1002;
+        const char *mb = getenv("SSBU_VK_KEPT_STREAMS_MB");
+        ks_budget = (u64)(mb && atoi(mb) > 0 ? atoi(mb) : 384) << 20;
+        if (on && !(ks_blocks = calloc(ALIAS_SIZE >> 16, sizeof *ks_blocks))) on = 0;
+        fprintf(stderr, "[vulkan] vertex streams: %s\n", on ? "kept on the card between pictures (SSBU_VK_KEPT_STREAMS=0: copied each submission)"
+                                                            : "copied each submission (SSBU_VK_KEPT_STREAMS=1: kept on the card)");
+    }
+    return on;
+}
+static void ks_blocks_add(const KStream *e, int d) {
+    for (u64 b = (e->guest - ALIAS_BASE) >> 16; b <= (e->guest + e->size - 1 - ALIAS_BASE) >> 16; b++) ks_blocks[b] += (u16)d;
+}
+static void ks_drop(KStream *e) {   /* (its key and history stay: the slot knows it was here) */
+    if (!e->buf) return;
+    ks_blocks_add(e, -1);
+    bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, e->view});
+    free(e->shadow);
+    e->shadow = NULL;
+    e->buf = VK_NULL_HANDLE;
+    e->view = VK_NULL_HANDLE;
+    memset(&e->mem, 0, sizeof e->mem);
+    ks_bytes -= e->bytes;
+    ks_live--;
+}
+/* (note_wrote, through kept_written) guest memory [lo, hi) written by the GPU's commands; [0, ~0): somewhere */
+static void ks_written(u64 lo, u64 hi) {
+    if (!ks_live) return;
+    if (hi - lo > (1ull << 32)) {   /* (somewhere not known: every stream compared with its copy at its next use) */
+        vk_stat_ks_unknown++;
+        for (u32 i = 0; i < KS_SETS * KS_WAYS; i++) if (kstreams[i].buf) kstreams[i].stale = 1;
+        return;
+    }
+    if (hi <= ALIAS_BASE || lo >= ALIAS_BASE + ALIAS_SIZE) return;
+    if (lo < ALIAS_BASE) lo = ALIAS_BASE;
+    if (hi > ALIAS_BASE + ALIAS_SIZE) hi = ALIAS_BASE + ALIAS_SIZE;
+    int any = 0;
+    for (u64 b = (lo - ALIAS_BASE) >> 16; b <= (hi - 1 - ALIAS_BASE) >> 16 && !any; b++) any = ks_blocks[b] != 0;
+    if (!any) return;
+    for (u32 i = 0; i < KS_SETS * KS_WAYS; i++)
+        if (kstreams[i].buf && kstreams[i].guest < hi && lo < kstreams[i].guest + kstreams[i].size) { kstreams[i].stale = 1; vk_stat_ks_gpu++; }
+}
+static void ks_unmapped(u64 lo, u64 hi, int by_va) {
+    if (!ks_live) return;
+    for (u32 i = 0; i < KS_SETS * KS_WAYS; i++) {
+        KStream *e = &kstreams[i];
+        u64 at = by_va ? e->va : e->guest;
+        if (e->buf && at < hi && lo < at + e->size) ks_drop(e);
+    }
+}
+/* Has the CPU written guest memory [g, g + size) since *seen? (as watch_written, the news taken a 2 MB chunk at a
+ * time, once a submission: a stage's streams lie side by side, and each question is a call into the system) */
+static int ks_cpu_wrote(u64 g, u32 size, u64 *seen) {
+    u64 c0 = (g - ALIAS_BASE) >> 21, c1 = (g + size - 1 - ALIAS_BASE) >> 21;
+    for (u64 c = c0; c <= c1;) {
+        if (ks_taken[c] == gpu_stat_batches + 1) { c++; continue; }
+        u64 e = c;
+        while (e <= c1 && ks_taken[e] != gpu_stat_batches + 1) ks_taken[e++] = gpu_stat_batches + 1;
+        watch_take(ALIAS_BASE + (c << 21), ALIAS_BASE + (e << 21));
+        vk_stat_ks_takes++;
+        c = e;
+    }
+    u64 now = watch_clock;   /* (read before looking: a stamp made meanwhile is newer, news next time) */
+    u64 lo = g & ~0xFFFull, hi = (g + size + 0xFFF) & ~0xFFFull;
+    int wrote = watch_next(lo, hi, *seen) < hi;
+    *seen = now;
+    return wrote;
+}
+/* KS_SAMPLES places of the stream, its copy against guest memory: 0 if one differs (or some is gone) */
+static int ks_samples_same(const KStream *e) {
+    for (u32 i = 0; i < KS_SAMPLES; i++) {
+        u32 o = (u32)(((u64)(e->size - 8) * i / (KS_SAMPLES - 1)) & ~7ull);
+        if (!guest_same(e->shadow + o, P(u8, e->guest) + o, 8)) return 0;
+    }
+    return 1;
+}
+/* Room for `bytes` more: streams not drawn for a second given up, oldest first (looked for once a picture) */
+static int ks_room(u32 bytes) {
+    if (ks_bytes + bytes <= ks_budget) return 1;
+    if (ks_evicted_at == gfx_stat_presented) return 0;
+    ks_evicted_at = gfx_stat_presented;
+    while (ks_bytes + bytes > ks_budget) {
+        KStream *old = NULL;
+        for (u32 i = 0; i < KS_SETS * KS_WAYS; i++)
+            if (kstreams[i].buf && gfx_stat_presented - kstreams[i].used > 240 && (!old || kstreams[i].used < old->used)) old = &kstreams[i];
+        if (!old) return 0;
+        ks_drop(old);
+    }
+    return 1;
+}
+/* The kept buffer for vertex stream [va, va + size), or NULL (then uploaded with the rest). */
+static VkBufferView kept_stream(u64 va, u64 size64) {
+    if (size64 < KS_MIN || size64 > KS_MAX || !ks_on()) return VK_NULL_HANDLE;
+    u32 size = (u32)size64;
+    u64 g = gpu_va_contig(va, size);
+    if (!g || !watched(g, size) || gone_in(P(void, g), size)) return VK_NULL_HANDLE;
+    KStream *set = &kstreams[((((va >> 4) * 0x9E3779B97F4A7C15ull) ^ size) >> 53 & (KS_SETS - 1)) * KS_WAYS], *e = NULL, *lru = &set[0];
+    for (u32 w = 0; w < KS_WAYS && !e; w++) {
+        if (set[w].va == va && set[w].size == size && set[w].guest == g) e = &set[w];
+        else if (set[w].used < lru->used) lru = &set[w];
+    }
+    if (e && e->buf && !e->stale && e->checked != gpu_stat_batches) {   /* first use in this submission: written since? */
+        e->checked = gpu_stat_batches;
+        if (ks_cpu_wrote(g, size, &e->seen)) e->stale = 1;
+        else if (gfx_stat_presented - e->sampled >= KS_SAMPLE_EVERY) {
+            e->sampled = gfx_stat_presented;
+            if (!ks_samples_same(e)) { e->stale = 1; vk_stat_ks_sampled++; }
+        }
+    }
+    if (e && e->buf && e->stale && e->shadow && guest_same(e->shadow, P(void, g), size)) { e->stale = 0; vk_stat_ks_same++; }   /* (written, the same bytes) */
+    if (e && e->buf && !e->stale) { e->used = gfx_stat_presented; vk_stat_ks_hits++; return e->view; }
+    if (e && e->buf) {   /* changed */
+        vk_stat_ks_changed++;
+        ks_drop(e);
+        if (gfx_stat_presented - e->made < KEPT_SETTLE) { e->paused_to = gfx_stat_presented + KEPT_PAUSE; vk_stat_ks_paused++; }
+    }
+    if (e && gfx_stat_presented < e->paused_to) { e->used = gfx_stat_presented; return VK_NULL_HANDLE; }
+    if (!e) {
+        if (lru->buf && lru->used == gfx_stat_presented) return VK_NULL_HANDLE;   /* (all four drawn in this picture: not pushed out) */
+        e = lru;
+        ks_drop(e);
+        memset(e, 0, sizeof *e);
+    }
+    u32 bytes = (size + 15) & ~15u;
+    if (bytes / 4 > limits.maxTexelBufferElements) return VK_NULL_HANDLE;
+    if (!ks_room(bytes)) { vk_stat_ks_full++; e->va = va; e->guest = g; e->size = size; e->used = gfx_stat_presented; e->paused_to = gfx_stat_presented + KEPT_PAUSE; return VK_NULL_HANDLE; }
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, bytes, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL};
+    VkBuffer buf;
+    if (vkCreateBuffer(device, &bci, NULL, &buf) != VK_SUCCESS) return VK_NULL_HANDLE;
+    VkMemoryRequirements mr;
+    vkGetBufferMemoryRequirements(device, buf, &mr);
+    Alloc mem;
+    /* (the card's memory the CPU can write, as the upload blocks use: the draws read it there, not across the bus) */
+    static int sysmem = -1;
+    if (sysmem < 0) { const char *v = getenv("SSBU_VK_SYSMEM"); sysmem = v && *v && atoi(v) != 0; }
+    int local = sysmem ? -1 : memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (!((local >= 0 && dev_alloc_type(&mr, &mem, 1, local)) || dev_alloc_in(&mr, &mem, 1)) || vkBindBufferMemory(device, buf, mem.mem, mem.off) != VK_SUCCESS) {
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        return VK_NULL_HANDLE;
+    }
+    e->va = va; e->guest = g; e->size = size; e->bytes = bytes; e->stale = 0; e->checked = gpu_stat_batches;
+    e->made = e->used = e->sampled = gfx_stat_presented;
+    ks_cpu_wrote(g, size, &e->seen);   /* (before reading: a write meanwhile is news next time) */
+    e->shadow = malloc(size);
+    if (!e->shadow || !guest_read(e->shadow, P(void, g), size)) {
+        free(e->shadow);
+        e->shadow = NULL;
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        e->paused_to = gfx_stat_presented + KEPT_PAUSE;
+        return VK_NULL_HANDLE;
+    }
+    memcpy(mem.ptr, e->shadow, size);
+    if (bytes > size) memset(mem.ptr + size, 0, bytes - size);
+    VkBufferViewCreateInfo vci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, buf, VK_FORMAT_R32_UINT, 0, bytes};
+    VkBufferView view;
+    if (vkCreateBufferView(device, &vci, NULL, &view) != VK_SUCCESS) {
+        free(e->shadow);
+        e->shadow = NULL;
+        bury_grave((Grave){VK_NULL_HANDLE, buf, VK_NULL_HANDLE, mem, VK_NULL_HANDLE});
+        e->paused_to = gfx_stat_presented + KEPT_PAUSE;
+        return VK_NULL_HANDLE;
+    }
+    e->buf = buf; e->mem = mem; e->view = view;
+    ks_blocks_add(e, 1);
+    ks_bytes += bytes;
+    ks_live++;
+    vk_stat_ks_made++;
+    vk_stat_upload_bytes += bytes;
+    return view;
+}
+
 /* Guest GPU memory [va, va + size) as a raw buffer for a shader: copied into the frame's upload memory
  * (the same range again in the same submission, unwritten since: the view made for it). */
 static u64 vk_stat_cb_copies[2], vk_stat_cb_bytes[2];
@@ -1898,6 +2121,125 @@ static VkBufferView upload(u64 va, u32 size) {
     if (!v) return upload_lost(padded, "vkCreateBufferView failed");
     *u = (Upload){va, g, frames[frame_at].serial, gpu_stat_batches, write_seq, src ? writes_over(g, size) : 0, size, src ? v : VK_NULL_HANDLE};
     return v;
+}
+
+/* ---- launches' constant buffers, kept between pictures -------------------------------------------------
+ * A skinning launch's constant buffers (its bones and matrices, some 35 KB) were copied into the frame's upload
+ * memory at every launch of every picture: with eight fighters, 13,000 launches a second, a sixth of the drawing
+ * thread - though a fighter's bones change once a logic frame, every fourth picture at 240. Each is now kept on the
+ * card, LCB_VERS copies of it side by side: at each launch guest memory is compared with what the card has (exact,
+ * byte for byte - the CPU writes these between launches of one submission, so the write watch, asked once a
+ * submission, would not do); the same bytes are the card's copy as it is, changed ones go into the next copy no frame
+ * still in flight reads (a frame that used it done: LCB_VERS covers a change at every picture), the copy before
+ * left as it was for the frames that read it. SSBU_VK_LAUNCH_CBS=0: copied at every launch, as before. */
+#define LCB_SETS 256
+#define LCB_WAYS 4
+#define LCB_VERS 4
+#define LCB_MIN 1024u
+typedef struct LCb { u64 va, guest, used, vser[LCB_VERS], batch, wseq; u32 size, stride, cur; VkBuffer buf; Alloc mem; VkBufferView view[LCB_VERS]; u8 *shadow; } LCb;
+static LCb lcbs[LCB_SETS * LCB_WAYS];
+static u64 vk_stat_lcb_same, vk_stat_lcb_changed, vk_stat_lcb_made, vk_stat_lcb_busy, vk_stat_lcb_bytes_saved;
+static int lcb_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *v = getenv("SSBU_VK_LAUNCH_CBS"); on = !(v && *v == '0'); }
+    return on;
+}
+static void lcb_drop(LCb *e) {
+    if (!e->buf) return;
+    for (u32 v = 0; v < LCB_VERS; v++) if (e->view[v]) bury_grave((Grave){VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, {0}, e->view[v]});
+    bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, VK_NULL_HANDLE});
+    free(e->shadow);
+    memset(e, 0, sizeof *e);
+}
+static void lcb_unmapped(u64 lo, u64 hi, int by_va) {
+    for (u32 i = 0; i < LCB_SETS * LCB_WAYS; i++) {
+        LCb *e = &lcbs[i];
+        u64 at = by_va ? e->va : e->guest;
+        if (e->buf && at < hi && lo < at + e->size) lcb_drop(e);
+    }
+}
+/* The card's copy of launch constant buffer [va, va + size) as it is in guest memory now, or NULL (then uploaded). */
+static VkBufferView launch_cb(u64 va, u32 size) {
+    if (size < LCB_MIN || !lcb_on()) return VK_NULL_HANDLE;
+    u64 g = gpu_va_contig(va, size);
+    if (!g || gone_in(P(void, g), size)) return VK_NULL_HANDLE;
+    cmd();
+    u64 serial = frames[frame_at].serial;
+    LCb *set = &lcbs[((((va >> 4) * 0x9E3779B97F4A7C15ull) ^ size) >> 56 & (LCB_SETS - 1)) * LCB_WAYS], *e = NULL, *lru = &set[0];
+    for (u32 w = 0; w < LCB_WAYS && !e; w++) {
+        if (set[w].buf && set[w].va == va && set[w].size == size && set[w].guest == g) e = &set[w];
+        else if (!set[w].buf || set[w].used < lru->used) lru = !lru->buf ? lru : &set[w];
+    }
+    if (e) {
+        e->used = ++tick;
+        /* (found as it is in this submission, unwritten by the GPU's commands since: not compared again - as upload() takes
+         * the same range again in a submission) */
+        if (e->batch == gpu_stat_batches && e->vser[e->cur] == serial && unwritten_since(e->wseq, g, size)) {
+            e->wseq = write_seq;
+            vk_stat_lcb_same++;
+            vk_stat_lcb_bytes_saved += size;
+            return e->view[e->cur];
+        }
+        e->batch = gpu_stat_batches; e->wseq = write_seq;
+        if (guest_same(e->shadow, P(void, g), size)) {
+            e->vser[e->cur] = serial;
+            vk_stat_lcb_same++;
+            vk_stat_lcb_bytes_saved += size;
+            return e->view[e->cur];
+        }
+        /* changed: into a copy no frame in flight reads (the frames nframes back and before are done: cmd() waited) */
+        u32 v = LCB_VERS;
+        for (u32 k = 1; k < LCB_VERS && v == LCB_VERS; k++) {
+            u32 c = (e->cur + k) % LCB_VERS;
+            if (!e->vser[c] || e->vser[c] + nframes <= serial) v = c;
+        }
+        if (v == LCB_VERS) { vk_stat_lcb_busy++; return VK_NULL_HANDLE; }
+        if (!guest_read(e->shadow, P(void, g), size)) { lcb_drop(e); return VK_NULL_HANDLE; }
+        memcpy(e->mem.ptr + (VkDeviceSize)v * e->stride, e->shadow, size);
+        e->cur = v;
+        e->vser[v] = serial;
+        vk_stat_lcb_changed++;
+        vk_stat_upload_bytes += size;
+        return e->view[v];
+    }
+    e = lru;
+    lcb_drop(e);
+    u32 bytes = (size + 15) & ~15u, stride = (u32)((bytes + texel_align - 1) / texel_align * texel_align);
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, (VkDeviceSize)stride * LCB_VERS, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
+                              VK_SHARING_MODE_EXCLUSIVE, 0, NULL};
+    VkBuffer buf;
+    if (vkCreateBuffer(device, &bci, NULL, &buf) != VK_SUCCESS) return VK_NULL_HANDLE;
+    VkMemoryRequirements mr;
+    vkGetBufferMemoryRequirements(device, buf, &mr);
+    Alloc mem;
+    static int sysmem = -1;
+    if (sysmem < 0) { const char *sv = getenv("SSBU_VK_SYSMEM"); sysmem = sv && *sv ? atoi(sv) != 0 : limits_vendor == 0x1002; }
+    int local = sysmem ? -1 : memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (!((local >= 0 && dev_alloc_type(&mr, &mem, 1, local)) || dev_alloc_in(&mr, &mem, 1)) || vkBindBufferMemory(device, buf, mem.mem, mem.off) != VK_SUCCESS) {
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        return VK_NULL_HANDLE;
+    }
+    u8 *shadow = malloc(size);
+    if (!shadow || !guest_read(shadow, P(void, g), size)) {
+        free(shadow);
+        dev_free(&mem);
+        vkDestroyBuffer(device, buf, NULL);
+        return VK_NULL_HANDLE;
+    }
+    memset(mem.ptr, 0, (size_t)stride * LCB_VERS);
+    memcpy(mem.ptr, shadow, size);
+    memset(e, 0, sizeof *e);
+    e->buf = buf; e->mem = mem; e->shadow = shadow; e->va = va; e->guest = g; e->size = size; e->stride = stride; e->used = ++tick;
+    for (u32 v = 0; v < LCB_VERS; v++) {
+        VkBufferViewCreateInfo vci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, buf, VK_FORMAT_R32_UINT, (VkDeviceSize)v * stride, bytes};
+        if (vkCreateBufferView(device, &vci, NULL, &e->view[v]) != VK_SUCCESS) { lcb_drop(e); return VK_NULL_HANDLE; }
+    }
+    e->vser[0] = serial;
+    e->batch = gpu_stat_batches; e->wseq = write_seq;
+    vk_stat_lcb_made++;
+    vk_stat_upload_bytes += size;
+    return e->view[0];
 }
 
 /* ---- resident regions: what compute launches write stays on the GPU (step 6) ------------------------
@@ -2033,7 +2375,14 @@ static VkBufferView resident_texels(Resident *r, u64 va, u64 size, u32 *skip) {
 /* Compute inputs (what a launch only reads: bind poses, skin weights): device buffers of guest memory, taken
  * again when the write watch says the CPU wrote them (gpu_d3d11.c's input buffers). */
 #define MAX_INPUTS 128
+#define INPUT_QUIET 60
+static u64 vk_stat_input_asks_saved;
 static Resident inputs[MAX_INPUTS];
+/* (kept_written: the GPU's commands wrote guest memory [lo, hi), [0, ~0) somewhere: the inputs there asked again at their next launch) */
+static void inputs_written(u64 lo, u64 hi) {
+    for (u32 i = 0; i < MAX_INPUTS; i++)
+        if (inputs[i].buf && inputs[i].guest < hi && lo < inputs[i].guest + inputs[i].size) inputs[i].asked = 0;
+}
 static Resident *input_buffer(u64 va, u64 size) {
     u64 g = gpu_va_to_guest(va);
     if (!g || !size || !watched(g, size) || gpu_va_to_guest(va + size - 1) != g + size - 1) return NULL;
@@ -2045,8 +2394,15 @@ static Resident *input_buffer(u64 va, u64 size) {
     if (b) {
         b->used = ++tick;
         /* (asked every launch: asking once a submission, as resident_check does, drew the fighters pale again -
-         * the CPU rewrites these inputs between launches of one submission) */
-        if (watch_written(g, size, &b->seen)) {
+         * the CPU rewrites these inputs between launches of one submission. But only those it writes: the meshes
+         * the skinning reads never change, and asking about them at every launch - a call into the system over
+         * their pages, thousands a second - was a fifth of the drawing thread with Mr. Game & Watch on a busy stage.
+         * An input the CPU has not written for INPUT_QUIET pictures is asked once a submission; one written since,
+         * every launch again.) */
+        int ask = gfx_stat_presented - b->written <= INPUT_QUIET || b->asked != gpu_stat_batches;
+        if (!ask) vk_stat_input_asks_saved++;
+        if (ask) b->asked = gpu_stat_batches;
+        if (ask && watch_written(g, size, &b->seen)) {
             resident_fill(b, 0, size); vk_stat_input_refills++; vk_stat_input_refill_bytes += size;
             b->written = gfx_stat_presented;   /* (an input's: the picture the CPU last wrote it - motion blends those it writes) */
         }
@@ -5321,6 +5677,197 @@ static VkDescriptorSet stage_set(VShader *s, const StageBinds *b, VkBuffer pbuf)
 }
 
 static u64 vk_ns_phase[8];   /* (time in a draw's parts: shaders, targets, state and pipeline, streams, resources, indices, sets, recording) */
+
+/* ---- the recording thread ------------------------------------------------------------------------------
+ * One thread did every part of every draw: what reads guest memory and the GPU's state (programs, targets, the
+ * pipeline, the streams, the constant buffers, the textures, the indices), then the Vulkan side - the descriptor
+ * sets written and the commands recorded - a quarter of its time on a busy stage at 240 frames a second, and the
+ * thread was the frame rate's limit (the card itself 1-1.5 ms a picture). Now the drawing thread does the first
+ * part and hands each draw to a thread of its own (a DrawRec, in a ring), which writes its sets and records it, in
+ * order, while the drawing thread goes on with the next. The recording thread owns the command buffer's draws and
+ * what they leave bound (rp, bound, the sets of a frame); everything else that records into the frame (clears,
+ * copies, uploads, launches, blits, presents: outside(), submit(), a frame begun, a set made elsewhere) waits for
+ * it to catch up first (rec_drain), so the commands stay in the order the game gave them. Nothing it does reads
+ * guest memory. SSBU_VK_RECORD_THREAD=0: one thread, as before (also with SSBU_VK_GPU_TIME, or SSBU_VK_MEMO off). */
+typedef struct DrawRec {
+    VShader *vs, *ps;
+    VkPipeline pipe;
+    VkBuffer pbuf;
+    u32 poff;
+    StageBinds vb, pb;
+    u32 ncolor, area_w, area_h, nsamp, count, first;
+    int samp_many, own_depth_read, writes_depth, has_stencil, indexed;
+    i32 voff;
+    VkImageView colors[8], depth;
+    VkImage images[9], samp[48];   /* (the attachments; the render targets it samples: the open rendering ends first if it has one) */
+    VkFormat zfmt;
+    VkViewport vp;
+    VkRect2D scissor;
+    u32 blend[4], stencil[6];
+    VkBuffer ibuf;
+    VkDeviceSize ioff;
+    VkIndexType itype;
+} DrawRec;
+#define RECS 1024
+static DrawRec *recs;
+static volatile u64 rec_head, rec_tail;   /* (draws handed over, and recorded) */
+static volatile LONG rec_sleeping;
+static HANDLE rec_event;
+static volatile DWORD rec_tid;
+static int rec_running;
+static u64 vk_stat_recorded, vk_stat_rec_skipped, vk_ns_rec_busy, vk_ns_rec_full, vk_ns_rec_drain, vk_stat_rec_drains, vk_stat_rec_fulls;
+static void draw_record(DrawRec *r);
+static DWORD WINAPI rec_main(void *arg) {
+    (void)arg;
+    rec_tid = GetCurrentThreadId();
+    u64 busy_from = 0;
+    for (;;) {
+        u64 t = rec_tail;
+        if (t != __atomic_load_n(&rec_head, __ATOMIC_ACQUIRE)) {
+            if (!busy_from) busy_from = rt_clock_ns();
+            draw_record(&recs[t % RECS]);
+            __atomic_store_n(&rec_tail, t + 1, __ATOMIC_RELEASE);
+            continue;
+        }
+        if (busy_from) { vk_ns_rec_busy += rt_clock_ns() - busy_from; busy_from = 0; }
+        /* (2026-12-06: 2000 pauses before it sleeps, not 20000 - a profile on Final Destination at 240 found this thread
+         * 97% busy, 77% of it here, spinning with nothing to record: a core kept at full load beside the game's thread,
+         * which shares its power and clock with it. SSBU_VK_REC_SPIN=<pauses> to try others) */
+        static u32 spin;
+        if (!spin) { const char *v = getenv("SSBU_VK_REC_SPIN"); spin = v && atoi(v) > 0 ? (u32)atoi(v) : 2000; }
+        for (u32 i = 0; i < spin && t == __atomic_load_n(&rec_head, __ATOMIC_ACQUIRE); i++) _mm_pause();
+        if (t != __atomic_load_n(&rec_head, __ATOMIC_ACQUIRE)) continue;
+        __atomic_store_n(&rec_sleeping, 1, __ATOMIC_SEQ_CST);
+        if (t == __atomic_load_n(&rec_head, __ATOMIC_SEQ_CST)) WaitForSingleObject(rec_event, 2);
+        __atomic_store_n(&rec_sleeping, 0, __ATOMIC_SEQ_CST);
+    }
+    return 0;
+}
+static int rec_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("SSBU_VK_RECORD_THREAD");
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        on = v && *v ? atoi(v) != 0 : si.dwNumberOfProcessors >= 4;
+        if (gpu_time_on() || memo_on() != 1) on = 0;
+        if (on) {
+            recs = calloc(RECS, sizeof *recs);
+            rec_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+            HANDLE h = recs && rec_event ? CreateThread(NULL, 1 << 20, rec_main, NULL, 0, NULL) : NULL;
+            if (h) {
+                SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL);
+                CloseHandle(h);
+                while (!rec_tid) SwitchToThread();
+                rec_running = 1;
+            } else on = 0;
+        }
+        fprintf(stderr, "[vulkan] draws: %s\n", on ? "their commands recorded by a thread of their own (SSBU_VK_RECORD_THREAD=0: one thread)"
+                                                  : "prepared and recorded on one thread (SSBU_VK_RECORD_THREAD=1: a recording thread)");
+    }
+    return on;
+}
+/* Every draw handed over recorded: before anything else records into the frame. (The recording thread itself never waits.) */
+static void rec_drain(void) {
+    if (!rec_running || GetCurrentThreadId() == rec_tid || rec_tail == __atomic_load_n(&rec_head, __ATOMIC_ACQUIRE)) return;
+    u64 t0 = rt_clock_ns();
+    for (u32 n = 0; __atomic_load_n(&rec_tail, __ATOMIC_ACQUIRE) != rec_head; n++) {
+        if (rec_sleeping) SetEvent(rec_event);
+        if (n > 2000) SwitchToThread(); else _mm_pause();
+    }
+    vk_ns_rec_drain += rt_clock_ns() - t0;
+    vk_stat_rec_drains++;
+}
+/* The next draw's record, to fill (waiting while the ring is full) */
+static DrawRec *rec_take(void) {
+    if (rec_head - __atomic_load_n(&rec_tail, __ATOMIC_ACQUIRE) >= RECS) {
+        u64 t0 = rt_clock_ns();
+        while (rec_head - __atomic_load_n(&rec_tail, __ATOMIC_ACQUIRE) >= RECS) { if (rec_sleeping) SetEvent(rec_event); _mm_pause(); }
+        vk_ns_rec_full += rt_clock_ns() - t0;
+        vk_stat_rec_fulls++;
+    }
+    return &recs[rec_head % RECS];
+}
+static void rec_push(void) {
+    __atomic_store_n(&rec_head, rec_head + 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&rec_sleeping, __ATOMIC_SEQ_CST)) SetEvent(rec_event);
+}
+/* A draw's Vulkan side: its descriptor sets, the rendering it goes into, its state and the draw itself. */
+static void draw_record(DrawRec *r) {
+    static u32 n;
+    int timing = (n++ & (TIMING_EVERY - 1)) == 0;
+    u64 tp = timing ? rt_clock_ns() : 0;
+    VkDescriptorSet sets[2] = {stage_set(r->vs, &r->vb, r->pbuf), r->ps ? stage_set(r->ps, &r->pb, r->pbuf) : VK_NULL_HANDLE};
+    if (!sets[0] || (r->ps && !sets[1])) { vk_stat_rec_skipped++; return; }
+    if (timing) { u64 tn = rt_clock_ns(); vk_ns_phase[6] += (tn - tp) * TIMING_EVERY; tp = tn; }
+    /* the rendering: the open one if it has these attachments (and holds nothing this draw samples), else a new one */
+    int ends = 0;
+    if (rp.active) {
+        ends = r->samp_many || (r->own_depth_read && rp.depth_written && rp.images[8] == r->images[8]);
+        for (u32 j = 0; j < r->nsamp && !ends; j++)
+            for (u32 i = 0; i < 9; i++) ends |= rp.images[i] == r->samp[j];
+    }
+    if (rp.active && (ends || rp.ncolor != r->ncolor || rp.depth != r->depth || memcmp(rp.color, r->colors, sizeof r->colors))) end_rendering();
+    VkCommandBuffer c = cmd();
+    if (!rp.active) {
+        VkRenderingAttachmentInfoKHR ca[8], da;
+        memset(ca, 0, sizeof ca);
+        for (u32 i = 0; i < r->ncolor; i++)
+            ca[i] = (VkRenderingAttachmentInfoKHR){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR, NULL, r->colors[i], VK_IMAGE_LAYOUT_GENERAL,
+                                                    VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
+                                                    VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
+        da = (VkRenderingAttachmentInfoKHR){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR, NULL, r->depth, VK_IMAGE_LAYOUT_GENERAL,
+                                             VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
+                                             VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
+        VkRenderingInfoKHR ri = {VK_STRUCTURE_TYPE_RENDERING_INFO_KHR, NULL, 0, {{0, 0}, {r->area_w, r->area_h}}, 1, 0, r->ncolor, ca,
+                                 r->depth ? &da : NULL, r->depth && r->has_stencil ? &da : NULL};
+        vkCmdBeginRenderingKHR(c, &ri);
+        rp.active = 1;
+        rp.ncolor = r->ncolor;
+        rp.depth = r->depth;
+        memcpy(rp.color, r->colors, sizeof r->colors);
+        memcpy(rp.images, r->images, sizeof rp.images);
+        rp.depth_written = 0;
+        vk_stat_passes++;
+    }
+    /* (state the command buffer already has is not set again: bound) */
+    if (bound.serial != frames[frame_at].serial) { memset(&bound, 0, sizeof bound); bound.serial = frames[frame_at].serial; }
+    if (bound.pipe != r->pipe) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, r->pipe); bound.pipe = r->pipe; }
+    uint32_t dyn_off[2] = {r->poff, r->poff};
+    if (!bound.have || !memo_on() || bound.sets[0] != sets[0] || bound.poff != r->poff || (r->ps && bound.sets[1] != sets[1])) {
+        vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, gfx_layout, 0, r->ps ? 2 : 1, sets, r->ps ? 2 : 1, dyn_off);
+        bound.sets[0] = sets[0];
+        bound.sets[1] = r->ps ? sets[1] : VK_NULL_HANDLE;   /* (with no pixel program the one bound before stays: not known as bound) */
+        bound.poff = r->poff;
+    } else vk_stat_binds_kept++;
+    if (!bound.have || memcmp(&bound.vp, &r->vp, sizeof r->vp)) { vkCmdSetViewport(c, 0, 1, &r->vp); bound.vp = r->vp; }
+    if (!bound.have || memcmp(&bound.scissor, &r->scissor, sizeof r->scissor)) { vkCmdSetScissor(c, 0, 1, &r->scissor); bound.scissor = r->scissor; }
+    if (!bound.have || memcmp(bound.blend, r->blend, sizeof r->blend)) {
+        float blend_const[4] = {f32_of(r->blend[0]), f32_of(r->blend[1]), f32_of(r->blend[2]), f32_of(r->blend[3])};
+        vkCmdSetBlendConstants(c, blend_const);
+        memcpy(bound.blend, r->blend, sizeof r->blend);
+    }
+    if (!bound.have || memcmp(bound.stencil, r->stencil, sizeof r->stencil)) {
+        vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_BIT, r->stencil[0]);
+        vkCmdSetStencilReference(c, VK_STENCIL_FACE_BACK_BIT, r->stencil[1]);
+        vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_BIT, r->stencil[2]);
+        vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_BACK_BIT, r->stencil[3]);
+        vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_BIT, r->stencil[4]);
+        vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_BACK_BIT, r->stencil[5]);
+        memcpy(bound.stencil, r->stencil, sizeof r->stencil);
+    }
+    bound.have = 1;
+    if (r->indexed) {
+        if (bound.ibuf != r->ibuf || bound.ioff != r->ioff || bound.itype != r->itype) {
+            vkCmdBindIndexBuffer(c, r->ibuf, r->ioff, r->itype);
+            bound.ibuf = r->ibuf; bound.ioff = r->ioff; bound.itype = r->itype;
+        }
+        vkCmdDrawIndexed(c, r->count, 1, 0, r->voff, 0);
+    } else vkCmdDraw(c, r->count, 1, r->first, 0);
+    if (r->writes_depth) rp.depth_written = 1;
+    if (timing) vk_ns_phase[7] += (rt_clock_ns() - tp) * TIMING_EVERY;
+    vk_stat_recorded++;
+}
 #define PHASE(k) do { if (vk_timing) { u64 tn_ = rt_clock_ns(); vk_ns_phase[k] += (tn_ - tp) * TIMING_EVERY; tp = tn_; } } while (0)
 static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexed);
 static void vk_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
@@ -5499,13 +6046,14 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
 
     PHASE(2);
     /* vertex streams: each attribute the shader reads gets its stream's data (t18 + n) */
-    StageBinds vb, pb;
-    /* (not cleared, 2.6 KB a draw: each binding a program declares is written below before it is read) */
+    /* (the draw's record: in the recording thread's ring, or here if there is none; not cleared, 2.6 KB a draw: each
+     * binding a program declares is written below before it is read) */
+    DrawRec here, *r = rec_on() ? rec_take() : &here;
     VkBufferView stream_view[32] = {0};
     u32 stream_skip[32] = {0};   /* (how far before the stream its view starts: added to its attributes' offsets) */
     for (u32 mask = vs->info.inputs; mask; mask &= mask - 1) {
         u32 n = (u32)__builtin_ctz(mask);
-        vb.vb[n] = VK_NULL_HANDLE;
+        r->vb.vb[n] = VK_NULL_HANDLE;
         u32 fmt = regs[M_VERTEX_ATTRIBUTE(n)], j = fmt & 0x1F;
         u32 st = regs[M_VERTEX_STREAM(j)];
         u64 start = (u64)regs[M_VERTEX_STREAM(j) + 1] << 32 | regs[M_VERTEX_STREAM(j) + 2];
@@ -5519,7 +6067,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         if (size > (64u << 20)) size = 64u << 20;
         u32 off = (fmt >> 7) & 0x3FFF;
         if (stream_view[j] && off + stream_skip[j] <= 0x3FFF) {   /* another attribute of the same stream */
-            vb.vb[n] = stream_view[j];
+            r->vb.vb[n] = stream_view[j];
             params.attr[n][0] = fmt + (stream_skip[j] << 7);
             continue;
         }
@@ -5530,7 +6078,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
             resident_check(res);
             VkBufferView v = resident_texels(res, start, size, &skip);
             if (v && off + skip <= 0x3FFF) {
-                vb.vb[n] = stream_view[j] = v;
+                r->vb.vb[n] = stream_view[j] = v;
                 stream_skip[j] = skip;
                 params.attr[n][0] = fmt + (skip << 7);
                 continue;
@@ -5539,7 +6087,8 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         stream_skip[j] = 0;
         /* (NOT a kept buffer, as the big constant buffers are: tried, 174 -> 41 GB uploaded in a run, and Donkey Kong
          * was drawn pale again at the fight's start - stale vertices; copied once a submission instead) */
-        vb.vb[n] = stream_view[j] = upload(start, (u32)size);
+        VkBufferView kv = kept_stream(start, size);
+        r->vb.vb[n] = stream_view[j] = kv ? kv : upload(start, (u32)size);
     }
     params.base[0] = regs[M_GLOBAL_BASE_VERTEX];
     params.base[1] = regs[M_GLOBAL_BASE_INSTANCE] + instance_counter;
@@ -5551,17 +6100,19 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         motion_draw(vs->hash, ps ? ps->hash : 0, indexed ? ib : vb0, indexed ? regs[M_DRAW_INDEX_COUNT] : regs[M_VERTEX_ARRAY_COUNT],
                     (u64)(uintptr_t)rts[0]);
     }
-    stage_resources(regs, cb, SHADER_VERTEX, vs, &params, &vb);
-    if (ps) stage_resources(regs, cb, SHADER_PIXEL, ps, &params, &pb);
+    stage_resources(regs, cb, SHADER_VERTEX, vs, &params, &r->vb);
+    if (ps) stage_resources(regs, cb, SHADER_PIXEL, ps, &params, &r->pb);
 
     /* a render target this draw also samples reads as nothing (Direct3D unbinds it); one an open rendering
      * wrote reads what it wrote (the rendering ends first). Except its own depth target, for a draw that
      * writes neither depth nor stencil (soft particles, the KO zooms' backgrounds: they fade by the scene
      * depth): it stays the attachment, read-only for the draw, in the GENERAL layout it always has here,
      * and is sampled too - after a rendering that wrote it has ended, so the writes are seen. */
-    int ends = 0, depth_read_only = !key.depth_write && !key.stencil_test, samples_own_depth = 0, samples_surface = 0, reads_wide = 0;
+    int depth_read_only = !key.depth_write && !key.stencil_test, samples_own_depth = 0, samples_surface = 0, reads_wide = 0;
+    r->nsamp = 0;
+    r->samp_many = r->own_depth_read = 0;
     for (int st = 0; st < 2; st++) {
-        StageBinds *b = st ? &pb : &vb;
+        StageBinds *b = st ? &r->pb : &r->vb;
         u32 ntex = st ? (ps ? ps->info.ntex : 0) : vs->info.ntex;
         for (u32 k = 0; k < ntex && k < 32; k++) {
             Surface *s = b->sampled[k];
@@ -5589,12 +6140,12 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
                 static int told;
                 if (!told++) fprintf(stderr, "[gfx] vulkan: a draw samples its own depth target, read-only (soft particles)\n");
                 samples_own_depth = 1;
-                ends |= rp.active && rp.depth_written && rp.images[8] == s->image;
+                r->own_depth_read = 1;   /* (the open rendering ends first if it wrote this depth: draw_record) */
                 continue;
             }
             if (own) { b->tex[k] = VK_NULL_HANDLE; continue; }
             samples_surface |= s->depth ? 2 : 1;
-            for (u32 i = 0; rp.active && i < 9; i++) ends |= rp.images[i] == s->image;
+            if (r->nsamp < sizeof r->samp / sizeof *r->samp) r->samp[r->nsamp++] = s->image; else r->samp_many = 1;
         }
     }
     {   /* A wider picture (gpu_aspect.c, as gpu_d3d11.c applies it): the squeeze, the 2D clip, a bubble's shift */
@@ -5685,61 +6236,23 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         last_poff = poff;
     }
     PHASE(5);
-    VkDescriptorSet sets[2] = {stage_set(vs, &vb, pbuf), ps ? stage_set(ps, &pb, pbuf) : VK_NULL_HANDLE};
-    if (!sets[0] || (ps && !sets[1])) { vk_stat_skip_other++; leave(); return; }
-
-    PHASE(6);
-    /* the rendering: the open one if it has these attachments, else a new one */
-    VkImageView colors[8] = {0}, depth = zs ? surface_attachment(zs) : VK_NULL_HANDLE;
-    for (u32 i = 0; i < ncolor; i++) colors[i] = rts[i] ? surface_attachment(rts[i]) : VK_NULL_HANDLE;
-    if (rp.active && (ends || rp.ncolor != ncolor || rp.depth != depth || memcmp(rp.color, colors, sizeof colors))) end_rendering();
-    VkCommandBuffer c = cmd();
-    int began = !rp.active;
-    if (!rp.active) {
-        VkRenderingAttachmentInfoKHR ca[8], da;
-        memset(ca, 0, sizeof ca);
-        for (u32 i = 0; i < ncolor; i++)
-            ca[i] = (VkRenderingAttachmentInfoKHR){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR, NULL, colors[i], VK_IMAGE_LAYOUT_GENERAL,
-                                                    VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
-                                                    VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
-        da = (VkRenderingAttachmentInfoKHR){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR, NULL, depth, VK_IMAGE_LAYOUT_GENERAL,
-                                             VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
-                                             VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfoKHR ri = {VK_STRUCTURE_TYPE_RENDERING_INFO_KHR, NULL, 0, {{0, 0}, {area_w, area_h}}, 1, 0, ncolor, ca,
-                                 depth ? &da : NULL, depth && has_stencil(zfmt) ? &da : NULL};
-        vkCmdBeginRenderingKHR(c, &ri);
-        rp.active = 1;
-        rp.ncolor = ncolor;
-        rp.depth = depth;
-        memcpy(rp.color, colors, sizeof colors);
-        memset(rp.images, 0, sizeof rp.images);
-        for (u32 i = 0; i < ncolor; i++) rp.images[i] = rts[i] ? rts[i]->image : VK_NULL_HANDLE;
-        rp.images[8] = zs ? zs->image : VK_NULL_HANDLE;
-        rp.depth_written = 0;
-        vk_stat_passes++;
+    /* (the draw's Vulkan side: draw_record, on the recording thread or here) */
+    r->vs = vs; r->ps = ps; r->pipe = pipe; r->pbuf = pbuf; r->poff = (u32)poff;
+    memset(r->colors, 0, sizeof r->colors);
+    memset(r->images, 0, sizeof r->images);
+    r->depth = zs ? surface_attachment(zs) : VK_NULL_HANDLE;
+    r->ncolor = ncolor;
+    for (u32 i = 0; i < ncolor; i++) {
+        r->colors[i] = rts[i] ? surface_attachment(rts[i]) : VK_NULL_HANDLE;
+        r->images[i] = rts[i] ? rts[i]->image : VK_NULL_HANDLE;
     }
-    /* (state the command buffer already has is not set again: bound) */
-    if (bound.serial != frames[frame_at].serial) { memset(&bound, 0, sizeof bound); bound.serial = frames[frame_at].serial; }
-    if (bound.pipe != pipe) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); bound.pipe = pipe; }
-    uint32_t dyn_off[2] = {(uint32_t)poff, (uint32_t)poff};
-    if (!bound.have || !memo_on() || bound.sets[0] != sets[0] || bound.poff != (u32)poff || (ps && bound.sets[1] != sets[1])) {
-        vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, gfx_layout, 0, ps ? 2 : 1, sets, ps ? 2 : 1, dyn_off);
-        bound.sets[0] = sets[0];
-        bound.sets[1] = ps ? sets[1] : VK_NULL_HANDLE;   /* (with no pixel program the one bound before stays: not known as bound) */
-        bound.poff = (u32)poff;
-    } else vk_stat_binds_kept++;
-    VkViewport vp = {vx, vy + vh, vw, -vh, zmin, zmax};
-    if (!bound.have || memcmp(&bound.vp, &vp, sizeof vp)) { vkCmdSetViewport(c, 0, 1, &vp); bound.vp = vp; }
-    if (!bound.have || memcmp(&bound.scissor, &scissor, sizeof scissor)) { vkCmdSetScissor(c, 0, 1, &scissor); bound.scissor = scissor; }
-    u32 blend_bits[4] = {regs[M_BLEND_CONST(0)], regs[M_BLEND_CONST(1)], regs[M_BLEND_CONST(2)], regs[M_BLEND_CONST(3)]};
-    if (!bound.have || memcmp(bound.blend, blend_bits, sizeof blend_bits)) {
-        float blend_const[4] = {f32_of(blend_bits[0]), f32_of(blend_bits[1]), f32_of(blend_bits[2]), f32_of(blend_bits[3])};
-        vkCmdSetBlendConstants(c, blend_const);
-        memcpy(bound.blend, blend_bits, sizeof blend_bits);
-    }
-    /* Stencil references and masks: Vulkan has a set for each face. Which is which as gpu_d3d11.c draws
-     * its two passes: WINDOW_ORIGIN.FLIP_Y gives the faces Direct3D (and here Vulkan) calls front the
-     * hardware's back state - when the back state differs; else the front's for both. */
+    r->images[8] = zs ? zs->image : VK_NULL_HANDLE;
+    r->zfmt = zfmt;
+    r->has_stencil = zs && has_stencil(zfmt);
+    r->area_w = area_w; r->area_h = area_h;
+    r->vp = (VkViewport){vx, vy + vh, vw, -vh, zmin, zmax};
+    r->scissor = scissor;
+    for (u32 i = 0; i < 4; i++) r->blend[i] = regs[M_BLEND_CONST(i)];
     u32 fref = regs[M_STENCIL_REF] & 0xFF, fwrite = regs[M_STENCIL_MASK] & 0xFF, fread = regs[M_STENCIL_FUNC_MASK] & 0xFF;
     u32 bref = regs[M_BACK_STENCIL_REF] & 0xFF, bwrite = regs[M_BACK_STENCIL_MASK] & 0xFF, bread = regs[M_BACK_STENCIL_FUNC_MASK] & 0xFF;
     int split = key.stencil_test && (regs[M_TWO_SIDED_STENCIL] & 1) && (bref != fref || bwrite != fwrite || bread != fread);
@@ -5747,46 +6260,35 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     int swap_faces = key.stencil_test && stencil_faces_swapped(regs);
     u32 stencil[6] = {swap_faces ? bref : fref, swap_faces ? fref : bref, swap_faces ? bwrite : fwrite, swap_faces ? fwrite : bwrite,
                       swap_faces ? bread : fread, swap_faces ? fread : bread};
-    if (!bound.have || memcmp(bound.stencil, stencil, sizeof stencil)) {
-        vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_BIT, stencil[0]);
-        vkCmdSetStencilReference(c, VK_STENCIL_FACE_BACK_BIT, stencil[1]);
-        vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_BIT, stencil[2]);
-        vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_BACK_BIT, stencil[3]);
-        vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_BIT, stencil[4]);
-        vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_BACK_BIT, stencil[5]);
-        memcpy(bound.stencil, stencil, sizeof stencil);
-    }
-    bound.have = 1;
-    if (indexed) {
-        VkIndexType itype = isz == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
-        if (bound.ibuf != ibuf || bound.ioff != ioff || bound.itype != itype) {
-            vkCmdBindIndexBuffer(c, ibuf, ioff, itype);
-            bound.ibuf = ibuf; bound.ioff = ioff; bound.itype = itype;
+    memcpy(r->stencil, stencil, sizeof stencil);
+    r->writes_depth = key.depth_write || key.stencil_test;
+    r->indexed = indexed;
+    r->ibuf = ibuf; r->ioff = ioff; r->itype = isz == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+    r->count = indexed ? regs[M_DRAW_INDEX_COUNT] : regs[M_VERTEX_ARRAY_COUNT];
+    r->voff = vs->glslang ? 0 : (int32_t)regs[M_GLOBAL_BASE_VERTEX];
+    r->first = vs->glslang ? 0 : regs[M_VERTEX_ARRAY_START];
+    if (r == &here) {
+        u64 r0 = vk_stat_recorded;
+        draw_record(r);
+        if (vk_stat_recorded == r0) { vk_stat_skip_other++; leave(); return; }
+        if (gpu_time_ms > 0) {
+            int n = snprintf(gpu_desc, GPU_DESC, "rendering %ux%u, %u colour (%d %ux%u) depth %d; blend %u/%u/%u depth test %u write %u;",
+                             area_w, area_h, ncolor, ncolor && rts[0] ? (int)rts[0]->storage : -1,
+                             ncolor && rts[0] ? rts[0]->hw : 0, ncolor && rts[0] ? rts[0]->hh : 0, zs ? (int)zs->storage : -1,
+                             key.blend[0][0], key.blend[0][2], key.blend[0][3], key.depth_test, key.depth_write);
+            for (int st = 0; st < 2; st++)
+                for (int k = 0; k < 4 && n > 0 && n < GPU_DESC; k++) {
+                    const Texture *t = draw_tex[st][k];
+                    if (t) n += snprintf(gpu_desc + n, GPU_DESC - n, " %s%d fmt %d %llu B %ux%u%s%s smp %x;", st ? "ps" : "vs", k, (int)t->format,
+                                         (unsigned long long)t->size, t->levels, t->layers, t->is3d ? " 3d" : "", t->cube ? " cube" : "", draw_tsc[st][k]);
+                }
+            gpu_more[0] = (u64)(uintptr_t)vs->name;
+            gpu_more[1] = (u64)r->count << 32 | (u64)(u32)topo << 24 | (u64)((u32)vw & 0xFFF) << 12 | ((u32)(vh < 0 ? -vh : vh) & 0xFFF);
+            gpu_time_point(cmd(), samples_own_depth ? "draw sampling its depth target, pixel program" : samples_surface & 2 ? "draw sampling a depth target, pixel program"
+                           : samples_surface ? "draw sampling a render target, pixel program" : ps ? "draw, pixel program" : "draw, vertex program",
+                           ps ? ps->hash : vs->hash);
         }
-        vkCmdDrawIndexed(c, regs[M_DRAW_INDEX_COUNT], 1, 0, vs->glslang ? 0 : (int32_t)regs[M_GLOBAL_BASE_VERTEX], 0);
-    } else vkCmdDraw(c, regs[M_VERTEX_ARRAY_COUNT], 1, vs->glslang ? 0 : regs[M_VERTEX_ARRAY_START], 0);
-    if (gpu_time_ms > 0) {
-        int n = snprintf(gpu_desc, GPU_DESC, "%s rendering %ux%u, %u colour (%d %ux%u) depth %d; blend %u/%u/%u depth test %u write %u;",
-                         began ? "new" : "open", area_w, area_h, ncolor, ncolor && rts[0] ? (int)rts[0]->storage : -1,
-                         ncolor && rts[0] ? rts[0]->hw : 0, ncolor && rts[0] ? rts[0]->hh : 0, zs ? (int)zs->storage : -1,
-                         key.blend[0][0], key.blend[0][2], key.blend[0][3], key.depth_test, key.depth_write);
-        for (int st = 0; st < 2; st++)
-            for (int k = 0; k < 4 && n > 0 && n < GPU_DESC; k++) {
-                const Texture *t = draw_tex[st][k];
-                if (t) n += snprintf(gpu_desc + n, GPU_DESC - n, " %s%d fmt %d %llu B %ux%u%s%s smp %x;", st ? "ps" : "vs", k, (int)t->format,
-                                     (unsigned long long)t->size, t->levels, t->layers, t->is3d ? " 3d" : "", t->cube ? " cube" : "", draw_tsc[st][k]);
-            }
-        gpu_more[0] = (u64)(uintptr_t)vs->name;
-        gpu_more[1] = (u64)(indexed ? regs[M_DRAW_INDEX_COUNT] : regs[M_VERTEX_ARRAY_COUNT]) << 32 | (u64)(u32)topo << 24 | (u64)((u32)vw & 0xFFF) << 12 | ((u32)(vh < 0 ? -vh : vh) & 0xFFF);
-    }
-    gpu_time_point(c, samples_own_depth ? "draw sampling its depth target, pixel program" : samples_surface & 2 ? "draw sampling a depth target, pixel program"
-                   : samples_surface ? "draw sampling a render target, pixel program" : ps ? "draw, pixel program" : "draw, vertex program",
-                   ps ? ps->hash : vs->hash);
-    if (key.depth_write || key.stencil_test) rp.depth_written = 1;
-    /* (Direct3D's SV_VertexID leaves out the base vertex and the first vertex - vkd3d-shader's SPIR-V reads it as
-     * VertexIndex - BaseVertex - while glslang's is VertexIndex: for its programs the draw gives no offset, as the
-     * vertices are pulled by the program, not by the input assembler, so the offset only ever showed in the index) */
-    PHASE(7);
+    } else rec_push();
     vk_stat_drawn++;
     leave();
 }
@@ -5817,6 +6319,8 @@ static void vk_guest_unmapped(u64 addr, u64 size) {
     enter();
     tex_gen++;
     residents_unmapped(addr, addr + size, 1);
+    ks_unmapped(addr, addr + size, 0);
+    lcb_unmapped(addr, addr + size, 0);
     for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++)
         if (kept[i].buf && kept[i].guest < addr + size && addr < kept[i].guest + kept[i].size) kept_drop(&kept[i]);
     for (u32 i = 0; i < ntextures; i++)
@@ -5829,6 +6333,8 @@ static void vk_gpu_unmapped(u64 va, u64 size) {
     tex_gen++;
     note_wrote(0, 0);   /* (what was uploaded by GPU address may have moved: nothing taken again unlooked) */
     residents_unmapped(va, va + size, 0);
+    ks_unmapped(va, va + size, 1);
+    lcb_unmapped(va, va + size, 1);
     for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++)
         if (kept[i].buf && kept[i].va < va + size && va < kept[i].va + kept[i].size) kept_drop(&kept[i]);
     note_wrote(0, 0);
@@ -5905,7 +6411,9 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
         u32 size = cb[b].size > 0x10000 ? 0x10000 : cb[b].size;
         if (size > cs->info.cbuf_extent[b]) size = cs->info.cbuf_extent[b];
         const void *m = blend ? motion_block(1, b, 0xFF, cb[b].address, size, read_gpu) : NULL;
-        cbv[b] = m ? upload_host(m, size) : upload(cb[b].address, size);
+        cbv[b] = m ? upload_host(m, size) : VK_NULL_HANDLE;
+        if (!cbv[b]) cbv[b] = launch_cb(cb[b].address, size);   /* (kept on the card between pictures) */
+        if (!cbv[b]) cbv[b] = upload(cb[b].address, size);
     }
     LAUNCH_PART(1);
     DrawParams params;
@@ -6526,9 +7034,9 @@ static void vk_status_lines(void) {
         if (vk_landing_status(said, sizeof said)) fputs(said, stderr);   /* (a landing past a stack top grew: SSBU_VK_STACK_LANDING) */
     }
     fprintf(stderr, "[status] vulkan launches' parts (s): program %.2f, constant buffers %.2f, storage buffers %.2f, set %.2f, recording %.2f, "
-                    "learning's read-back %.2f; compute inputs taken again %llu (%llu MB)\n",
+                    "learning's read-back %.2f; compute inputs taken again %llu (%llu MB), asked about once a submission %llu times\n",
             vk_ns_launch[0] / 1e9, vk_ns_launch[1] / 1e9, vk_ns_launch[2] / 1e9, vk_ns_launch[3] / 1e9, vk_ns_launch[4] / 1e9, vk_ns_launch[5] / 1e9,
-            vk_stat_input_refills, vk_stat_input_refill_bytes >> 20);
+            vk_stat_input_refills, vk_stat_input_refill_bytes >> 20, vk_stat_input_asks_saved);
     if (warm_nrecords)
         fprintf(stderr, "[status] vulkan warm start: %u pipelines and programs listed, %lld programs loaded (%llu taken by draws), %lld pipelines made (%llu drawn with), %ld left out%s\n",
                 warm_nrecords, (long long)vk_stat_warm_loaded, vk_stat_warm_taken, (long long)vk_stat_warm_pipelines, vk_stat_warm_used, (long)warm_left,
@@ -6542,6 +7050,20 @@ static void vk_status_lines(void) {
             vk_ns_phase[5] / 1e9, vk_ns_phase[6] / 1e9, vk_ns_phase[7] / 1e9, vk_ns_res[0] / 1e9, vk_ns_res[1] / 1e9, vk_ns_res[2] / 1e9, vk_stat_kept_made, vk_stat_kept_hits, vk_stat_kept_stale, vk_stat_cb_copies[0], vk_stat_cb_bytes[0] >> 20, vk_stat_cb_copies[1], vk_stat_cb_bytes[1] >> 20, vk_stat_cb_same, vk_stat_cb_compared, vk_stat_cb_unchanged, vk_stat_window_copies, vk_stat_window_hits,
             vk_stat_views_made, vk_stat_views_kept, vk_stat_sets_made, vk_stat_sets_kept, vk_stat_params_kept, vk_stat_binds_kept, vk_stat_index_reused,
             vk_stat_tex_memo, vk_stat_textures_1d, vk_stat_depth_textures, vk_stat_downscaled);
+    if (lcb_on())
+        fprintf(stderr, "[status] vulkan launches' constant buffers kept on the card: %llu made, %llu found the same (%llu MB not copied), "
+                        "%llu changed (into another copy), %llu changed with no copy free (copied as before)\n",
+                vk_stat_lcb_made, vk_stat_lcb_same, vk_stat_lcb_bytes_saved >> 20, vk_stat_lcb_changed, vk_stat_lcb_busy);
+    if (rec_running)
+        fprintf(stderr, "[status] vulkan recording thread: %llu draws recorded (%llu skipped), busy %.1f s; the drawing thread waited for it %.1f ms "
+                        "with its ring full (%llu times), %.1f ms for it to catch up before other commands (%llu times)\n",
+                vk_stat_recorded, vk_stat_rec_skipped, vk_ns_rec_busy / 1e9, vk_ns_rec_full / 1e6, vk_stat_rec_fulls, vk_ns_rec_drain / 1e6, vk_stat_rec_drains);
+    if (ks_on())
+        fprintf(stderr, "[status] vulkan kept vertex streams: %llu kept (%llu MB), %llu made, %llu used, %llu found changed (%llu written but the same), "
+                        "%llu changing too often (copied a while), %llu no room; %llu found written by the GPU's commands, %llu writes somewhere unknown; "
+                        "%llu missed by the write watch and found by the sample check; %llu write watch questions\n",
+                ks_live, ks_bytes >> 20, vk_stat_ks_made, vk_stat_ks_hits, vk_stat_ks_changed, vk_stat_ks_same, vk_stat_ks_paused, vk_stat_ks_full,
+                vk_stat_ks_gpu, vk_stat_ks_unknown, vk_stat_ks_sampled, vk_stat_ks_takes);
     if (slabs_on())
         fprintf(stderr, "[status] vulkan small uploads in fixed slots: %llu (their views: %llu made, kept since; SSBU_VK_SLABS=0 for the arena)\n",
                 vk_stat_slab_slots, vk_stat_slab_views);

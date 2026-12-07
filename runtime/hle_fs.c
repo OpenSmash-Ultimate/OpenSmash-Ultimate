@@ -65,6 +65,7 @@ typedef struct { u32 parent, sibling, child_dir, child_file, hash, name_len; cha
 typedef struct { u32 parent, sibling; u64 offset, size; u32 hash, name_len; char name[]; } RomFile;
 #define NONE 0xFFFFFFFFu
 
+void watch_stamp(const void *p, u64 n);   /* (gpu_watch.c) */
 void rb_guest_writing(void *p, u64 n);   /* (hle_rb_state.c: the rollback state map's read-only pages opened for the system's write) */
 static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
     u8 *p = buf;
@@ -75,6 +76,9 @@ static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
         o.OffsetHigh = (DWORD)(offset >> 32);
         DWORD chunk = size > (1u << 30) ? (1u << 30) : (DWORD)size, got = 0;
         if (!ReadFile(h, p, chunk, &got, &o) || !got) return 0;
+#ifndef __APPLE__
+        watch_stamp(p, got);   /* (the system wrote it: news for the renderer's kept copies, gpu_watch.h) */
+#endif
         p += got; offset += got; size -= got;
     }
     return 1;

@@ -199,10 +199,39 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
         if (cyc_last && tpn > 0) busy_ns = (u64)((double)(cyc - cyc_last) / tpn);
         cyc_last = cyc;
     }
+    /* (2026-12-06) The game's own logic frame counter (main + 0x52c5184, counting in fights) against the real clock: the
+     * catch-ups below - the game's own for the refreshes it reports missed, and the refreshes made up for late passes -
+     * together ran 61-73 logic frames a second at 200-235 pictures with 240 set (Hollow Bastion: jumps fast and short).
+     * While the counter moves, once it is more than a frame and a half ahead of 60 a second from where it was last
+     * anchored, neither catches up in this pass (what they had counted is kept, not thrown away); otherwise both work as
+     * before. (A quarter of a frame, the first try: the counter steps a whole frame at a time, so right after each logic
+     * frame it read ahead - the catch-ups' counts were dropped at most logic frames and 120 fell to ~98 on every stage.) Anchored again when it stalls (a pause, a menu, a
+     * load) or falls 6 frames behind (a hitch: not run back as a burst). */
+    int ahead_gate = 0;
+    static int brake = -1;   /* (SSBU_FR_BRAKE=0: none - the build before it, to compare) */
+    if (brake < 0) { const char *e = getenv("SSBU_FR_BRAKE"); brake = !(e && *e == '0');
+                     fprintf(stderr, "[frame rate] the brake on the game's frame counter: %s\n", brake ? "on" : "off (SSBU_FR_BRAKE=0)"); }
+    if (brake) {   static u32 lf_last; static u64 ref_ns, ref_lf, moved_ns;
+        u32 lf = ld32(0x71052c5184ull);
+        if (lf != lf_last) {
+            if (lf < lf_last || lf - lf_last > 8 || !ref_ns || now - moved_ns > 150000000ull) { ref_ns = now; ref_lf = lf; }
+            moved_ns = now; lf_last = lf;
+        }
+        int net_match_now(void);   /* (an online match: rollback keeps its own time - not governed here) */
+        if (m > 1 && ref_ns && now - moved_ns <= 150000000ull && !net_match_now()) {
+            double ahead = (double)(lf - (u32)ref_lf) - (double)(now - ref_ns) * 60e-9;
+            if (ahead < -6.0) { ref_ns = now; ref_lf = lf; ahead = 0; }
+            ahead_gate = ahead > 1.5;
+        }
+    }
     if (m > 1 && args[2]) reported = ld64(args[2]);
     if (m > 1 && args[2]) {   /* the missed refreshes in logic frames (as hle_rb_core.c reads the report: count at x2, result at x0) */
         u64 p1 = args[0], p3 = args[2], n = ld64(p3);
-        if (n) {
+        if (n && ahead_gate) {   /* (ahead of 60 a second: none caught up) */
+            missed += n; if (missed > m) missed = m;   /* (kept for later, at most a logic frame's worth) */
+            st64(p3, 0); reported = 0;
+            if (p1 && (ld32(p1) == 0xF0044007u || ld32(p1) == 0xF0044005u)) st32(p1, 0);
+        } else if (n) {
             missed += n;
             u64 frames = missed / m;
             missed %= m;
@@ -213,13 +242,19 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
     {   /* (2026-12-04, the motion research: the game's speed setting and how many logic frames it ran, every 2 s - at training's
          * 2/3 speed the fighters' palettes took a new pose every 2 pictures at 240, where a logic frame is every 6) */
         static u64 said_ns2, logic_n, passes_n;
+        static u32 lf_was; static u64 lf_at;   /* (2026-12-06: the game's own logic frame counter, main + 0x52c5184, against the real clock) */
         static u32 speed_was = 99;
         logic_n += ld32(0x710523d000ull); passes_n++;
         u32 sp = ld32(FR_SPEED);
         if (sp != speed_was || now - said_ns2 >= 2000000000ull) {
-            if (sp != speed_was || logic_n)
-                fprintf(stderr, "[frame rate] speed setting %u (its step %u): %llu logic frames in %llu passes\n", sp, sp < 16 ? ld32(FR_TABLE + 4ull * sp) : 0,
-                        (unsigned long long)logic_n, (unsigned long long)passes_n);
+            if (sp != speed_was || logic_n) {
+                u32 lf = ld32(0x71052c5184ull);
+                double secs = lf_at ? (now - lf_at) / 1e9 : 0;
+                fprintf(stderr, "[frame rate] speed setting %u (its step %u): %llu logic frames in %llu passes; the game's frame counter %d in %.2f s (%.1f a second)\n",
+                        sp, sp < 16 ? ld32(FR_TABLE + 4ull * sp) : 0, (unsigned long long)logic_n, (unsigned long long)passes_n,
+                        lf_at ? (int)(lf - lf_was) : 0, secs, secs > 0 ? (int)(lf - lf_was) / secs : 0.0);
+                lf_was = lf; lf_at = now;
+            }
             speed_was = sp; said_ns2 = now; logic_n = passes_n = 0;
         }
     }
@@ -261,7 +296,7 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
         late -= (double)reported;                   /* (what the report made up already is not made up twice) */
         if (late < 0) late = 0;
         if (late > 4.0 * m) late = 4.0 * m;        /* (a load or a stall: not run as a burst of logic frames afterwards) */
-        u32 k = (u32)late;
+        u32 k = ahead_gate ? 0 : (u32)late;        /* (ahead of 60 a second: nothing made up this pass, above) */
         if (k > m - 1) k = m - 1;                   /* (at most a whole 60 Hz frame a pass: one logic frame) */
         if (k) { refreshes += k; late -= k; made_up += k; slow_passes++; }
         if (r > 1.2 && busy_ns) { slow_n++; slow_wall += took; slow_busy += busy_ns; if (took > slow_max) slow_max = took; }
