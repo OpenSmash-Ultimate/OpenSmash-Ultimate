@@ -621,6 +621,50 @@ function Expand-Zip {
     [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dest)
 }
 
+function Expand-ZipShort {
+    <# (S5, 0.5.7: "could not find a part of the path ...\deps\update\extract\OpenSmash-Ultimate-<40 hex>\third_party\
+       vulkan-headers\...", past Windows' 260 characters) GitHub's ZIP of a commit, unpacked with its one top folder
+       (OpenSmash-Ultimate-<sha>, 59 characters) named $Top instead: its files are then only a few characters longer than
+       where they go in this folder. Returns the unpacked folder. #>
+    param([string]$Zip, [string]$Dest, [string]$Top = 's')
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $out = Join-Path $Dest $Top
+    New-Item -ItemType Directory -Path $out -Force | Out-Null
+    $full = [IO.Path]::GetFullPath($out).TrimEnd('\') + '\'
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        foreach ($e in $archive.Entries) {
+            $name = $e.FullName.Replace('\', '/')
+            $cut = $name.IndexOf('/')
+            if ($cut -lt 0) { continue }   # (the top folder itself, or a file beside it: GitHub's ZIP has none)
+            $rel = $name.Substring($cut + 1)
+            if (-not $rel) { continue }
+            $to = [IO.Path]::GetFullPath((Join-Path $out $rel.Replace('/', '\')))
+            if (-not $to.StartsWith($full, [StringComparison]::OrdinalIgnoreCase)) { throw "The downloaded ZIP names a file outside its folder ($name)." }
+            if ($rel.EndsWith('/')) { New-Item -ItemType Directory -Path $to -Force | Out-Null; continue }
+            $dir = Split-Path -Parent $to
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    return $out
+}
+
+function Invoke-WithRetry {
+    <# (S6, 0.5.7: tools\source_version.txt, a .zip.partial or a source file "in use" during the update - an antivirus
+       reading it, most often) The action, tried $Tries times a second apart; the last failure is thrown. #>
+    param([scriptblock]$Action, [int]$Tries = 3, [int]$PauseMs = 1000)
+    for ($i = 1; ; $i++) {
+        try { return (& $Action) }
+        catch {
+            if ($i -ge $Tries) { throw }
+            Start-Sleep -Milliseconds $PauseMs
+        }
+    }
+}
+
 function Get-Json {
     param([string]$Url)
     return Invoke-RestMethod -Uri $Url -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent; 'Accept' = 'application/vnd.github+json' }
@@ -774,13 +818,28 @@ function Update-FromZip {
        what they feed. Files of commit $Old that $New dropped are removed. Nothing else is touched:
        dump\, build\, save\, deps\, settings and the like are not in the ZIP. #>
     param([string]$Old, [string]$New, [string]$NewDate)
+    # (S6) one updater at a time: two (the launcher's and a setup window, or two launchers) wrote the same files and
+    # each found the other's in use. The lock is let go when this ends, however it ends.
+    $lockFile = Join-Path $Root 'deps\update.lock'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $lockFile) -Force | Out-Null
+    try { $lock = [IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch { throw 'Another OpenSmash update is running in this folder (deps\update.lock is held). Wait for it to finish, then run this again.' }
+    try { return (Update-FromZipLocked $Old $New $NewDate) }
+    finally { $lock.Dispose(); Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
+}
+
+function Update-FromZipLocked {
+    param([string]$Old, [string]$New, [string]$NewDate)
     $work = Join-Path $Root 'deps\update'
-    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    if (Test-Path -LiteralPath $work) { Invoke-WithRetry { Remove-Item -LiteralPath $work -Recurse -Force } }
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     $zip = Join-Path $work "OpenSmash-$New.zip"
-    Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))"
-    $extract = Join-Path $work 'extract'
-    Expand-Zip $zip $extract
+    Invoke-WithRetry { Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))" }
+    # (S5) into deps\update\x\s rather than deps\update\extract\OpenSmash-Ultimate-<sha>: 60 characters shorter.
+    # SSBU_UPDATE_LONG_EXTRACT=1: as 0.5.7.
+    $extract = Join-Path $work 'x'
+    if ($env:SSBU_UPDATE_LONG_EXTRACT -eq '1') { $extract = Join-Path $work 'extract'; Expand-Zip $zip $extract }
+    else { [void](Expand-ZipShort $zip $extract) }
     $top = @(Get-ChildItem -LiteralPath $extract -Directory)
     if ($top.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $top[0].FullName 'tools\recomp.py'))) {
         throw 'The downloaded OpenSmash does not look complete; nothing was changed. Run this again.'
@@ -816,8 +875,7 @@ function Update-FromZip {
             if ((Test-Path -LiteralPath $to -PathType Leaf) -and (Get-Sha256 $to) -eq (Get-Sha256 $from)) { continue }
             $dir = Split-Path -Parent $to
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            Copy-Item -LiteralPath $from -Destination $to -Force
-            (Get-Item -LiteralPath $to).LastWriteTime = $now
+            Invoke-WithRetry { Copy-Item -LiteralPath $from -Destination $to -Force; (Get-Item -LiteralPath $to).LastWriteTime = $now }
             $changed++
         } catch {
             throw "Could not replace $rel ($($_.Exception.Message)). Close the game and any window using this folder, then run this again."
@@ -829,8 +887,8 @@ function Update-FromZip {
         if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force; $gone++ }
     }
     # last: until this is written, a stopped update is simply done again next time
-    [IO.File]::WriteAllText((Join-Path $Root $SourceVersionFile), "$New $NewDate`n")
-    Remove-Item -LiteralPath $work -Recurse -Force
+    Invoke-WithRetry { [IO.File]::WriteAllText((Join-Path $Root $SourceVersionFile), "$New $NewDate`n") }
+    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Write-Warn "deps\update could not be removed yet ($($_.Exception.Message)): the next update removes it" }
     Write-Info "updated: $changed file(s) replaced, $gone removed; your game files, settings, save and builds are as they were"
     Write-Host "__OPENSMASH_SOURCE__ $New"   # (the launcher's proof that the update finished, without asking GitHub again)
     return $true

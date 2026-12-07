@@ -315,6 +315,26 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('STEPS: check', out)
             self.assertNotIn('msvc_deps', out.split('STEPS: ')[-1])
 
+    def test_update_zip_unpacked_short_and_retried(self):
+        # (S5: GitHub's 59-character top folder is named s; S6: a write in use is tried again)
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            z = os.path.join(tmp, 'a.zip')
+            with zipfile.ZipFile(z, 'w') as f:
+                f.writestr('OpenSmash-Ultimate-' + 'a' * 40 + '/', '')
+                f.writestr('OpenSmash-Ultimate-' + 'a' * 40 + '/tools/recomp.py', 'x')
+                f.writestr('OpenSmash-Ultimate-' + 'a' * 40 + '/third_party/vulkan-headers/include/v.h', 'y')
+            out = ps_text(f"$o = Expand-ZipShort '{z}' '{tmp}\\x'; $o; "
+                          "$global:n = 0; Invoke-WithRetry { $global:n++; if ($global:n -lt 3) { throw 'in use' }; 'TRIES ' + $global:n } -PauseMs 10; "
+                          "try { Invoke-WithRetry { throw 'still in use' } -Tries 2 -PauseMs 10 } catch { 'GAVE UP ' + $_.Exception.Message }")
+            self.assertTrue(Path(tmp, 'x', 's', 'tools', 'recomp.py').is_file(), out)
+            self.assertTrue(Path(tmp, 'x', 's', 'third_party', 'vulkan-headers', 'include', 'v.h').is_file())
+            self.assertEqual([p.name for p in Path(tmp, 'x').iterdir()], ['s'])
+        self.assertIn('TRIES 3', out)
+        self.assertIn('GAVE UP still in use', out)
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn("[IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')", installer)
+
     def test_update_game_build_skips_current_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
