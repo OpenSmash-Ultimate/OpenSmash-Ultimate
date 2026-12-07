@@ -519,6 +519,21 @@ def llvm_programs_missing(folder=None):
     return [p for p in LLVM_PROGRAMS if not os.path.isfile(os.path.join(folder, *p.split("/")))]
 
 
+def msvc_files_missing(record, folder=None):
+    """(F2B74FAB) The files a build needs that deps\\msvc lacks though its record is there: the C runtime's headers and
+    libraries and the Windows SDK's headers (check_msvc's list, without its link libraries). SSBU_MSVC_CHECK_FILES=0:
+    not looked at (as 0.5.7: the record alone said it was there)."""
+    if os.environ.get("SSBU_MSVC_CHECK_FILES") == "0":
+        return []
+    folder = folder or MSVC_DIR
+    vc = os.path.join(folder, "VC", "Tools", "MSVC", str(record.get("msvc") or "-"))
+    inc = os.path.join(folder, "Windows Kits", "10", "Include", str(record.get("sdk") or "-"))
+    missing = [h for h in NEEDED_HEADERS if not os.path.isfile(os.path.join(vc, *h.split("/")))]
+    missing += [lib for lib in ("libcmt.lib", "libvcruntime.lib", "oldnames.lib") if not os.path.isfile(os.path.join(vc, "lib", "x64", lib))]
+    missing += [h for h in NEEDED_SDK_HEADERS if not os.path.isfile(os.path.join(inc, *h.split("/")))]
+    return missing
+
+
 def install_llvm(keep_downloads=False):
     """deps\\llvm from the pinned release, unless it is there already. Returns its record."""
     record = read_record(LLVM_DIR)
@@ -819,9 +834,16 @@ def agree(accept=False):
     """Microsoft's license, before anything of Microsoft's is downloaded: (yes or no, the channel
     list's info). (True, None) when deps\\msvc is there already: nothing to download or ask.
     `accept` (--accept-license) answers yes without asking."""
-    if read_record(MSVC_DIR):
+    record = read_record(MSVC_DIR)
+    lost = msvc_files_missing(record) if record else []
+    if record and not lost:
         return True, None
     channel = read_channel()
+    if record:   # (accepted when deps\msvc was made: downloaded again without asking)
+        log(f"  deps\\msvc lacks {', '.join(lost[:6])}{' ...' if len(lost) > 6 else ''} (an antivirus may have removed it): "
+            "Microsoft's C runtime and Windows SDK are downloaded again (license terms accepted on "
+            f"{record.get('license_accepted') or 'an earlier setup'})")
+        return True, channel
     if accept:
         log(f"Microsoft's license terms ({channel['license']}): accepted (--accept-license)")
         return True, channel

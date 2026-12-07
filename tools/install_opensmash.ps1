@@ -1790,6 +1790,34 @@ function Step-StaleShaders {
     Invoke-Python @((Join-Path $Root 'tools\shader_aot.py'), '--forget-stale') | Out-Null
 }
 
+function Get-CompilerRepairEvidence {
+    <# What shows that the compiler without Visual Studio was set up in this folder (so Microsoft's license terms were
+       accepted here), or $null: deps\msvc's record, deps\llvm's, either folder, install.log's "Done ... in deps\llvm and
+       deps\msvc" line. #>
+    param([string]$Dir)
+    foreach ($f in @('deps\msvc\windowsmash.json', 'deps\llvm\windowsmash.json')) {
+        if (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf) { return $f }
+    }
+    foreach ($d in @('deps\msvc', 'deps\llvm')) {
+        if (Test-Path -LiteralPath (Join-Path $Dir $d) -PathType Container) { return $d }
+    }
+    $log = Join-Path $Dir 'install.log'
+    if ((Test-Path -LiteralPath $log -PathType Leaf) -and (Select-String -LiteralPath $log -SimpleMatch -Quiet -Pattern 'MB in deps\llvm and deps\msvc')) {
+        return 'install.log'
+    }
+    return $null
+}
+
+function Get-CompilerFilesMissing {
+    <# For the log: which of the files the compiler without Visual Studio is checked by are not there. #>
+    param([string]$Dir)
+    $out = @()
+    foreach ($f in @('deps\llvm\windowsmash.json', 'deps\llvm\bin\clang-cl.exe', 'deps\llvm\bin\lld-link.exe', 'deps\msvc\windowsmash.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf)) { $out += $f }
+    }
+    return $out
+}
+
 function Repair-CompilerForUpdate {
     <# (#639, #651) The update's build found the compiler not working, in installs that had built the game minutes
        before: deps\llvm's clang-cl.exe gone ("No compiler (clang-cl.exe) was found"; an antivirus that removed it, most
@@ -1801,12 +1829,22 @@ function Repair-CompilerForUpdate {
     param([string]$Output)
     if ($env:SSBU_UPDATE_COMPILER_REPAIR -eq '0') { return $false }
     if ($env:SSBU_CLANG) { return $false }   # (the player's own compiler: not ours to repair)
-    if (-not (Test-Path -LiteralPath (Join-Path $Root 'deps\msvc\windowsmash.json'))) { return $false }
+    # (F2B74FAB, 0.5.7: deps\msvc's record was gone too - removed with the folders by a build that found the compiler
+    # broken, or by an antivirus - so this did not run and the update stopped. Microsoft's terms were accepted here
+    # before when either folder's record, either folder, or install.log's "Done ... in deps\llvm and deps\msvc" is there:
+    # then they are not asked again. With none of them this PC builds with Visual Studio: not ours to repair.)
+    $why = Get-CompilerRepairEvidence $Root
+    if (-not $why) { return $false }
     Write-Warn 'the compiler in deps\llvm and deps\msvc did not pass the check: putting back what is missing (tools\msvc_deps.py install)'
     $first = $Output -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -First 1
     if ($first) { Write-Info $first.Trim() }
-    if ($DryRun) { Write-Would 'run tools\msvc_deps.py install'; return $false }
-    $code = Invoke-Python @((Join-Path $Root 'tools\msvc_deps.py'), 'install')
+    Write-Info "set up here before: $why"
+    $gone = @(Get-CompilerFilesMissing $Root)
+    if ($gone.Count -gt 0) { Write-Info ('missing: ' + (($gone | Select-Object -First 8) -join ', ')) }
+    $py = @((Join-Path $Root 'tools\msvc_deps.py'), 'install')
+    if ($why -ne 'deps\msvc\windowsmash.json') { $py += '--accept-license' }   # (accepted then; the record would say so)
+    if ($DryRun) { Write-Would "run tools\msvc_deps.py $($py[1..($py.Count - 1)] -join ' ')"; return $false }
+    $code = Invoke-Python $py
     if ($code -ne 0) { Write-Warn "tools\msvc_deps.py install stopped (code $code, see above)" }
     return $true
 }
