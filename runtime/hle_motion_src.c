@@ -386,6 +386,12 @@ static void request(const u32 *w, u32 count) {
     u64 now = rt_now_ns();
     if (count >= 512 || count < 8) return;   /* (a model of a few bones - a prop, an item, the UI's - is not a character: not looked for) */
     {   LONG f = req_fails[count];
+        /* (2026-12-07: a size looked for twice in vain is not looked for again this session. Each look reads the game's
+         * memory for ~3.5 s, and the backed-off looks went on through the fights: on a particle stage a 47 ms pause came
+         * as one ended, the drawing thread held up asking Windows for the written pages (watch_take_locked) while the
+         * look asked it for the memory - the owner's hitch log. In every log so far a size found was found at its first
+         * look; those never found - 82, 111, 154 bones - were looked for again and again for nothing.) */
+        if (f >= 2) return;
         if (now - req_last[count] < (3000000000ull << (f < 7 ? f : 7))) return; }
     if (InterlockedCompareExchange(&req_busy, 1, 0) != 0) return;
     req_last[count] = now;
