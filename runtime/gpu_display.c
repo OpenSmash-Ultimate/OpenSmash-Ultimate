@@ -75,6 +75,7 @@ static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (d
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
 static int cfg_frame_preview;      /* display.ini's frame_preview: 0 off, 1 on (display_frame_preview) */
 static int cfg_online_high_fps = 1;   /* display.ini's online_high_fps: 0 off, 1 on - the default (display_online_high_fps) */
+static int cfg_online_hold_rate;      /* display.ini's online_hold_rate: 1 never steps down online (display_online_hold_rate) */
 static int cfg_motion_fighters = 1;   /* display.ini's motion_fighters: the characters' own animation blended too (display_motion_fighters) */
 
 static const char DEFAULT_INI[] =
@@ -153,6 +154,9 @@ static const char DEFAULT_INI[] =
     ";   that cannot hold its rate for 5 s in a fight steps down (240 to 120) for the rest of it. Off: online at 60.\n"
     "frame_preview = off\n"
     "online_high_fps = on\n"
+    "; online_hold_rate = off | on (experimental): with High frame rate online, never step down in a fight that can't hold\n"
+    ";   the rate (the 5 s rule): only for a PC strong enough to hold frame_rate.\n"
+    "online_hold_rate = off\n"
     "; latency = 1-3: how many frames the graphics card may work ahead. Lower is more responsive.\n"
     ";   (the Vulkan renderer keeps 2 at least: with 1 the processor and the card wait for each other every frame)\n"
     "latency = 3\n"
@@ -340,6 +344,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
         else if (!_stricmp(key, "frame_preview")) cfg_frame_preview = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
         else if (!_stricmp(key, "online_high_fps")) cfg_online_high_fps = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "online_hold_rate")) cfg_online_hold_rate = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
         else if (!_stricmp(key, "motion_fighters")) cfg_motion_fighters = !(!_stricmp(value, "off") || !_stricmp(value, "0") || !_stricmp(value, "false"));
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
@@ -427,6 +432,9 @@ int display_frame_preview(void) { load(); return saved_frame_preview >= 0 ? (int
 void display_set_frame_preview(int on) { InterlockedExchange(&saved_frame_preview, on ? 1 : 0); }
 int display_online_high_fps(void) { load(); return saved_online_high_fps >= 0 ? (int)saved_online_high_fps : cfg_online_high_fps; }
 void display_set_online_high_fps(int on) { InterlockedExchange(&saved_online_high_fps, on ? 1 : 0); }
+static volatile LONG saved_online_hold_rate = -1;
+int display_online_hold_rate(void) { load(); return saved_online_hold_rate >= 0 ? (int)saved_online_hold_rate : cfg_online_hold_rate; }
+void display_set_online_hold_rate(int on) { InterlockedExchange(&saved_online_hold_rate, on ? 1 : 0); }
 void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 2 ? 2 : mode); }
 void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 360 ? 360 : fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
 int net_match_now(void);     /* (host.c: a networked match set up or under way) */

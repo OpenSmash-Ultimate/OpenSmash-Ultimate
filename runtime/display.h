@@ -112,6 +112,8 @@ int display_frame_preview(void);          /* (display.ini's frame_preview, SSBU_
 void display_set_frame_preview(int on);
 int display_online_high_fps(void);        /* (display.ini's online_high_fps, SSBU_RB_HIGH_FPS over it; from the next match) */
 void display_set_online_high_fps(int on);
+int display_online_hold_rate(void);       /* (display.ini's online_hold_rate: High frame rate online never steps down; at once) */
+void display_set_online_hold_rate(int on);
 /* SSBU_SPEED (test runs): 1 = normal; else the vsync thread gives one refresh per frame shown,
  * n x 60 a second (display_speed_tick waits for the next one's time), 0 = uncapped. */
 double display_speed(void);

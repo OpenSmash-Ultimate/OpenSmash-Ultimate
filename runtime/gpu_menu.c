@@ -233,7 +233,7 @@ enum {
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
-    R_FRAMERATE, R_MOTION, R_MOTION_FIGHTERS, R_FRAME_PREVIEW, R_ONLINE_HIGH_FPS,
+    R_FRAMERATE, R_MOTION, R_MOTION_FIGHTERS, R_FRAME_PREVIEW, R_ONLINE_HIGH_FPS, R_ONLINE_HOLD_RATE,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
     R_MOD_FIRST = 200,    /* + the mod's place in mods.json (MENU_MODS at most) */
@@ -243,7 +243,7 @@ enum {
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
     R_ROOM_FIRST = 600    /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
 };
-_Static_assert(R_ONLINE_HIGH_FPS < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+_Static_assert(R_ONLINE_HOLD_RATE < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
 #define IS_REMAP(id) ((id) >= R_REMAP_FIRST && (id) < R_REMAP_FIRST + 16)
 
@@ -1525,6 +1525,11 @@ static void build(void)
             snprintf(r->value, sizeof r->value, "%s", display_frame_preview() ? "on" : "off");
             note_env(r, "SSBU_FRAME_PREVIEW");
         }
+        r = add(R_ONLINE_HOLD_RATE, K_CHOICE, W_NOW, "Hold frame rate online",
+                "Only turn this on if your computer is strong enough for it. With High frame rate online, a fight that can't "
+                "hold your frame rate for 5 seconds normally steps down (240 to 120); on, it never does: your frame rate setting is "
+                "kept even when your PC can't keep up with it.");
+        snprintf(r->value, sizeof r->value, "%s", display_online_hold_rate() ? "on" : "off");
 #endif
         r = add(R_UW_ONLINE, display_shape_locked() ? K_INFO : K_CHOICE, W_RESTART, "Ultrawide online",
                 "Experimental. Keeps your aspect ratio in online matches instead of 16:9. A mistake in this feature changes "
@@ -1813,6 +1818,12 @@ static void change(const Row *row, int dir)
     {   int on = cycle(display_motion_fighters(), 2, dir);   /* (at once: gpu_motion.c asks at every buffer) */
         display_set_motion_fighters(on);
         set_display("motion_fighters", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_HOLD_RATE:
+    {   int on = cycle(display_online_hold_rate(), 2, dir);   /* (at once: hle_frame_rate.c asks at each step-down) */
+        display_set_online_hold_rate(on);
+        set_display("online_hold_rate", on ? "on" : "off");
         break;
     }
     case R_ONLINE_HIGH_FPS:

@@ -411,7 +411,7 @@ class Pages(MenuTest):
         m.type('6')
         self.assertEqual(m.labels(), ['Mods', 'ARCropolis code patches', 'No mod installed'])   # (the harness has no mods)
         m.type('7')
-        self.assertEqual(m.labels(), (['Frame preview'] if os.name == 'nt' else []) + ['Ultrawide online']
+        self.assertEqual(m.labels(), (['Frame preview', 'Hold frame rate online'] if os.name == 'nt' else []) + ['Ultrawide online']
                          + (['Open log folder'] if os.name == 'nt' else []))   # (frame preview's savestates, Explorer: Windows only)
         m.type('4')
         keys = (['F1, Cmd+1', 'F2, Cmd+2', 'F3, Cmd+3', 'Option+Return'] if sys.platform == 'darwin'

@@ -177,6 +177,11 @@ static void online_step_check(u32 m, u64 now) {
     if (now < grace_until) { bad = 0; return; }
     if (rate >= want * 0.95) { bad = 0; return; }
     if (++bad < 5) return;
+    {   int display_online_hold_rate(void);   /* (Settings > Experimental: never step down) */
+        if (display_online_hold_rate()) {
+            static int said;
+            if (!said++) fprintf(stderr, "[frame rate] online: %.0f pictures a second for 5 s, under the %u set: kept (Hold frame rate online)\n", rate, 60 * m);
+            bad = 0; return; } }
     LONG next = m >= 6 ? 4 : m >= 4 ? 2 : 1;
     InterlockedExchange(&rt_online_cap, next);
     fprintf(stderr, "[frame rate] online: %.0f pictures a second for 5 s, under the %u set: %ld for the rest of this fight (this game only)\n",
