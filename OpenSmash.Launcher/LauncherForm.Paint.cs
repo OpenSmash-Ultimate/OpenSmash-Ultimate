@@ -57,6 +57,7 @@ namespace OpenSmash.Launcher
             ["renderer"] = "Auto: Vulkan on AMD, NVIDIA and Intel cards, Direct3D 11 on others, and Direct3D 11 whenever Vulkan cannot start.",
             ["hide_cursor"] = "Hides the pointer over the game after 2 seconds without moving it.",
             ["overlay"] = "The frame rate in the corner. F1 shows or hides it while playing.",
+            ["hdr"] = "HewDraw Remix alone when you play with mods. Not installed: ticking it downloads and installs it.",
             ["theme_preset"] = "Built-in palettes and your saved themes. Manual color edits are kept as custom colors.",
             ["theme_save"] = "Save all three colors as a named preset. Existing names ask before replacement.",
             ["theme_accent"] = "Buttons and highlights. Click to open the color picker.",
@@ -1849,6 +1850,23 @@ namespace OpenSmash.Launcher
                     if (set.Slider)
                     {
                         if (inView) PaintVolume(g, ctlX, cy, ctlW, ctlH);
+                    }
+                    else if (set.Check)
+                    {   // (a checkbox - Settings > Mods > HDR: LauncherForm.Hdr.cs - the box at the right, its state beside it)
+                        bool ticked = _iniValues.GetValueOrDefault(set.Key, "off") == "on";
+                        float fh = Hov(id + ":dd", enabled && _hover == id + ":dd");
+                        float box = 24 * s, bx = ctlX + ctlW - box - 16 * s, by = cy + (ctlH - box) / 2;
+                        using (var p = Theme.Para(bx, by, box, box, 5 * s))
+                        {
+                            using (var b = new SolidBrush(A(ticked ? Theme.Accent : White(14 + (int)(14 * fh))))) g.FillPath(b, p);
+                            using (var pen = new Pen(A(ticked ? Theme.Accent : !enabled ? Theme.Dim : Theme.Mix(Theme.Line, White(170), fh)), Math.Max(1, 1.4f * s))) g.DrawPath(pen, p);
+                        }
+                        if (ticked)
+                            using (var pen = new Pen(A(Theme.Bg), Math.Max(1.6f, 2.4f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                                g.DrawLines(pen, new[] { new PointF(bx + box * 0.24f, by + box * 0.52f), new PointF(bx + box * 0.43f, by + box * 0.72f), new PointF(bx + box * 0.78f, by + box * 0.3f) });
+                        string state = !enabled ? "SETTING UP" : ticked ? "ON" : "OFF";
+                        float tw = Theme.TextWidth(g, state, valueFont, valueSpacing);
+                        Theme.Label(g, state, valueFont, A(!enabled ? Theme.Dim : ticked ? Theme.Text : Theme.Muted), bx - 14 * s - tw, cy, ctlH, valueSpacing);
                     }
                     else
                     {

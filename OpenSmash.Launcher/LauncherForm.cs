@@ -347,6 +347,7 @@ namespace OpenSmash.Launcher
                 new SettingTab { Name = "Audio", SettingKeys = new[] { "volume" } },
                 new SettingTab { Name = "Online", SettingKeys = new[] { "name", "lobby", "region", "code", "server", "direct", "net_ping", "reports", "setup_reports", "telemetry" } },   // ("direct": This network (LAN) only - the official lobbies are relay only)
                 new SettingTab { Name = "Controllers", SettingKeys = new[] { "keyboard_player", "background", "remap", "pads" } },
+                new SettingTab { Name = "Mods", SettingKeys = new[] { "hdr" } },   // (HDR: a checkbox, LauncherForm.Hdr.cs)
                 new SettingTab { Name = "Theme", SettingKeys = new[] { "theme_preset", "theme_accent", "theme_background", "theme_text", "theme_save", "theme_reset" } },   // (as OpenSmash.Avalonia's: LauncherForm.Theme.cs)
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
@@ -385,6 +386,8 @@ namespace OpenSmash.Launcher
                 new Setting { Key = "background", Label = "Controllers in the background", Values = new[] { "1", "0" }, Labels = new[] { "Work while another window is in front", "Only while the game is in front" } },
                 new Setting { Key = "remap", Label = "Remap a controller", Values = new[] { "open" }, Labels = new[] { "Press a button for each of the game's" } },
                 new Setting { Key = "pads", Label = "controllers.ini", Values = new[] { "open" }, Labels = new[] { "Open the file" } },
+                // (Settings > Mods: config\hdr.txt. Ticked, PLAY with mods plays HDR alone - ARCropolis' HDR workspace: LauncherForm.Hdr.cs)
+                new Setting { Key = "hdr", Label = "HDR (HewDraw Remix)", Values = new[] { "off", "on" }, Labels = new[] { "Off", "On" }, Check = true },
                 // (Settings > Theme: LauncherForm.Theme.cs - the preset list is filled there, the color rows show their hex)
                 new Setting { Key = "theme_preset", Label = "Color preset", Values = new[] { "custom" }, Labels = new[] { "Custom colors" } },
                 new Setting { Key = "theme_accent", Label = "Accent color", Values = new[] { "pick" }, Labels = new[] { "#FF3B30" } },
@@ -1950,6 +1953,7 @@ namespace OpenSmash.Launcher
             _iniValues["reports"] = FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt")) ? "off" : "on";
             _iniValues["telemetry"] = OpenSmash.Core.PerfReport.Enabled(_repo) ? "on" : "off";
             _iniValues["setup_reports"] = OpenSmash.Core.SetupReport.SettingOn(_repo) ? "on" : "off";
+            _iniValues["hdr"] = HdrSettingOn ? "on" : "off";   // (config\hdr.txt: LauncherForm.Hdr.cs)
             _saveDisk = OpenSmash.Core.DiskSpace.Saving(_repo);   // (Storage page: config\save_disk.txt)
             var gpu = _settings.First(s => s.Key == "gpu");
             if (!gpu.Values.Contains(_iniValues["gpu"]))
@@ -2024,6 +2028,7 @@ namespace OpenSmash.Launcher
         bool SettingOn(Setting s)
         {
             if (IsArenaKey(s.Key)) return ArenaRowOn(s);
+            if (s.Key == "hdr") return !_hdrBusy;   // (its download and workspace running: LauncherForm.Hdr.cs)
             string lobby = _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official);
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
@@ -2093,6 +2098,13 @@ namespace OpenSmash.Launcher
         {
             if (IsArenaKey(key)) { ArenaWrite(key, value); return; }   // (Settings > SSBU Arena: LauncherForm.ArenaSettings.cs)
             if (key == "theme_preset") { ApplyThemePreset(value); return; }   // (launcher.ini [theme]: LauncherForm.Theme.cs)
+            if (key == "hdr")   // (config\hdr.txt; on: installed first if it isn't, and its workspace made - LauncherForm.Hdr.cs)
+            {
+                _iniValues["hdr"] = HdrSettingOn ? "on" : "off";   // (shown as it is until the setup has run)
+                if (value == "on" && Busy) return;
+                _ = SetHdrSetting(value == "on");
+                return;
+            }
             // Write only on a user change: closing after a game must not overwrite its language choice.
             if (key == "ui_language")
             {
@@ -2721,6 +2733,7 @@ namespace OpenSmash.Launcher
                         if (set != null && set.Key == "remap") OpenRemap();
                         else if (set != null && (ThemeAction(set) || ArenaSettingAction(set))) { }
                         else if (set != null && set.Text) BeginEdit(set);
+                        else if (set != null && set.Check) { if (SettingOn(set)) CycleSetting(Array.IndexOf(_settings, set), 1); }
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
                     }
                     else if (_settingsTab < _settingsTabs.Length && _settingsTabs[_settingsTab].Name == "Advanced")
@@ -2988,6 +3001,7 @@ namespace OpenSmash.Launcher
                     if (set.Text) { BeginEdit(set); return; }
                     if (set.Key == "remap") { OpenRemap(); return; }
                     if (ThemeAction(set) || ArenaSettingAction(set)) return;
+                    if (set.Check) { if (SettingOn(set)) CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Slider || set.Key == "pads" || !SettingOn(set)) return;
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -3001,6 +3015,7 @@ namespace OpenSmash.Launcher
                     if (set.Key == "pads") { OpenPadsFile(); return; }
                     if (ThemeAction(set) || ArenaSettingAction(set)) return;
                     if (set.Slider) return;
+                    if (set.Check) { CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Text) { BeginEdit(set); return; }
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -3101,7 +3116,7 @@ namespace OpenSmash.Launcher
         void ToggleDropdown(int visibleIdx)
         {
             var setting = GetVisibleSetting(visibleIdx);
-            if (setting == null || setting.Text || setting.Slider || setting.Values.Length == 0) return;
+            if (setting == null || setting.Text || setting.Slider || setting.Check || setting.Values.Length == 0) return;
             if (_openDropdownKey == setting.Key)
                 CloseDropdown();
             else
@@ -4388,6 +4403,8 @@ namespace OpenSmash.Launcher
                 UiLocale.Message("The game is not built yet. Run the installer first.", "OpenSmash");
                 return;
             }
+            if (!await SwitchHdrMode()) return;   // (Settings > Mods > HDR: its workspace, or back from it - before the plugin check, which reads what's on)
+            await OfferHdrUpdate();   // (HDR on: a newer HDR prerelease offered, and installed before the plugin check)
             string unbuilt = await UnbuiltPluginChoice();
             if (unbuilt == "cancel") return;
             if (unbuilt == "build")
@@ -4449,7 +4466,9 @@ namespace OpenSmash.Launcher
                 return;
             }
             _waitingForGame = true;
-            if (_launchMode != "vanilla" && _gameProcess != null)
+            // (vanilla too, 2026-12-04: the launcher is what writes build\play.log - the game's output comes through its pipe -
+            // and closing it as a vanilla game started cut the log off at its first 77 KB, before any match)
+            if (_gameProcess != null)
             {
                 var proc = _gameProcess;
                 Hide();
@@ -5493,6 +5512,7 @@ namespace OpenSmash.Launcher
         public string[] Labels;
         public bool Text;
         public bool Slider;
+        public bool Check;   // (a checkbox: Values "off" / "on", a click or Enter flips it)
         public bool IsResolution = false; // when true, value is "WxH" from Values
     }
 
