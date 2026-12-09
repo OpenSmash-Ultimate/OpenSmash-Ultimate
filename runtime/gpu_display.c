@@ -1003,15 +1003,18 @@ int display_present_odd_rate(void) { load(); return cfg.pacing == PACING_DISPLAY
  * and a late one cannot hold back the ones after it, the queue is empty again at the next refresh. At a monitor no
  * faster than the game's frame rate (60 Hz at frame_rate 60) a frame late once would stay a refresh late from then on in
  * FIFO's queue, more input delay for good: immediate stays there, as before. The configured frame_rate is compared, not
- * the rate now, so an online match (60) does not make the swap chain again. SSBU_VK_TEARFREE=0: immediate as before. */
+ * the rate now, so an online match (60) does not make the swap chain again. SSBU_VK_TEARFREE=0: immediate as before;
+ * SSBU_VK_TEARFREE=2: FIFO at any monitor rate (a player who prefers no tearing to that refresh of delay). */
 static volatile LONG tf_hz;   /* (the window's monitor's rate in Hz, display_wait_tick's look; 0 unknown) */
 static int tearfree_fifo_wanted(int on, double speed, int vrr, int windowed, int hz, int frame_rate) {
-    if (!on || speed != 1 || vrr || windowed || hz <= 0 || frame_rate <= 0) return 0;
+    if (!on || speed != 1 || vrr || windowed) return 0;
+    if (on == 2) return 1;   /* (SSBU_VK_TEARFREE=2: FIFO at any monitor rate, 60 Hz too - #691 on a 4K 60 Hz screen; a late frame then keeps a refresh of delay) */
+    if (hz <= 0 || frame_rate <= 0) return 0;
     return hz * 100 >= frame_rate * 115;   /* (69 Hz and up for 60 frames a second) */
 }
 int display_fifo_tearfree(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("SSBU_VK_TEARFREE"); on = !(e && *e == '0'); }
+    if (on < 0) { const char *e = getenv("SSBU_VK_TEARFREE"); on = e && *e == '0' ? 0 : e && *e == '2' ? 2 : 1; }
     load();
 #ifdef _WIN32
     return tearfree_fifo_wanted(on, cfg.speed, cfg.pacing == PACING_VRR, current_mode == MODE_WINDOWED, (int)tf_hz, display_frame_rate());
