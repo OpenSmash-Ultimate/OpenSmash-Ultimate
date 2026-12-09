@@ -74,6 +74,7 @@ int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fig
 #include "runahead.h"
 #include "net_backend.h"
 #include "net_results.h"   /* (the lobby's count of matches played: online_report_match) */
+#include "mastery_tag.h"   /* (the results' tag shows mastery points: hle_mastery_tag.c) */
 
 void kernel_rb_census(const void *self, u32 *alive, u32 *waiting, u32 *sleeping, u64 *busy, u32 max, u32 *nbusy);
 void fiber_rb_census(u32 *live, u32 *running);
@@ -5076,6 +5077,7 @@ static void ms_fight_start(void) {
             k += (size_t)snprintf(fs + k, sizeof fs - k, "%s%s", i ? ", " : "", results_fighter_key(MS.chara[i], key, sizeof key) ? key : "?");
         }
         fprintf(stderr, "[rb] mastery: a match's first fight: %d players (%s), %d stocks each, time limit %u frames\n", MS.n, fs, MS.stock_start, MS.limit);
+        if (online_match) mastery_tag_match_start();   /* (the results' tag: the player's points before this match, hle_mastery_tag.c) */
     } else if (MS.in_match) MS.fight_sd = 1;
     for (int i = 0; i < MS_PLAYERS; i++) { MS.st[i] = -1; MS.out_lf[i] = 0; }
 }
@@ -5204,6 +5206,7 @@ static void online_report_match(void) {
     m.seconds = online_agreed_ms > 0 ? (int)((now_ms() - online_agreed_ms) / 1000.0) : 0;
     m.rollback = 1;
     rb_mastery_take(&m.mastery, net_local);   /* (OpenSmash mastery points: what this game saw of it) */
+    mastery_tag_match_over(&m);               /* (the results' tag: this match's points, hle_mastery_tag.c) */
     results_match_played(&m);
     online_reported = 1;
     fprintf(stderr, "[rb] online: the match goes to the lobby's count of matches played (id %016llx)\n", (unsigned long long)m.id);

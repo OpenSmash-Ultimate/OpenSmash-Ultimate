@@ -150,6 +150,8 @@ static void online_match_over(void) {
          * the human panel the game built as its own; nothing when that is not known) */
         int rb_mastery_take(MatchMastery *out, int me);
         rb_mastery_take(&m.mastery, -1);
+        void mastery_tag_match_over(const MatchPlayed *m);   /* (hle_mastery_tag.c: the results' tag) */
+        mastery_tag_match_over(&m);
     }
     results_match_played(&m);
     fprintf(stderr, "[net] online step: the match goes to the lobby's count of matches played (%d players, the game's own netcode)\n", n + 1);
