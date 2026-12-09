@@ -65,7 +65,7 @@ class ZeroedTests(unittest.TestCase):
 
     def test_named_by_the_linker(self):
         a, b = os.path.join(self.dir, 'nro', 'g0010.obj'), os.path.join(self.dir, 'g0011.obj')
-        out = (f"lld-link: error: unsupported relocation type 0x13 in {a.replace(os.sep, os.sep * 2)}\n"
+        out = (f"lld-link: error: unsupported relocation type 0x13 in {a.replace(chr(92), chr(92) * 2)}\n"
                f"lld-link: error: undefined symbol: f_7100000000\n>>> referenced by {b}\n")
         self.assertEqual(objcheck.named(out, [a, b]), [a])
         out = f"lld-link: error: {b}:  should not refer to special section 0\n"
