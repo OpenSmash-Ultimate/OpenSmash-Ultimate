@@ -26,6 +26,8 @@ The build extracts and compiles the 98 modules in the game archive's `prebuilt:/
 
 Without `aoc.cfg`, the game sees no DLC. **With `OpenSmash.exe`**, put your DLC `.nsp` files in the game folder you give it (loose, or in a folder named `dlc` there), next to the game and its 13.0.5 update, and run it: it makes `aoc.cfg` itself, and reads the DLC again each time it runs, so DLC added after the first build counts too. With an emulator's installed-content folder (yuzu's or Ryujinx's `registered`), install the DLC in the emulator and give that folder.
 
+**DLC you get after the install:** in the launcher, open **Settings → DLC** and press **ADD DLC FILES…** (your `.nsp` or `.nsz` files, or an `.xci` with the DLC in it) or **ADD A FOLDER…** (a folder of them, or an emulator's `registered` folder). The launcher uses the keys folder of the install (it asks for one if that folder is gone), checks that each file is an add-on content of Super Smash Bros. Ultimate, and adds it to `aoc.cfg`: the DLC already on stays on. Nothing is copied and nothing is built again: the game reads the list when it starts. The tab shows how many add-on contents are on. A later update that reads the game folder's DLC again adds to this list instead of replacing it (`nca.py aoc-cfg --merge`).
+
 To make `aoc.cfg` by hand from your own DLC files:
 
 1. Put your DLC `.nsp` files in a folder, for example `D:\MyDump\dlc`. (An installed-content folder, such as an emulator's `registered` folder, works too.)

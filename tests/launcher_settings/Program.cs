@@ -62,6 +62,7 @@ static partial class Tests
             GameClose();
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED card and Settings > SSBU Arena)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
+            DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
             string? sdl = Environment.GetEnvironmentVariable("LAUNCHER_TEST_SDL_DIR");
             if (!string.IsNullOrEmpty(sdl))
@@ -678,6 +679,24 @@ static partial class Tests
         for (int i = 0; i < hits.Count; i++)
             for (int j = i + 1; j < hits.Count; j++)
                 Check(!hits[i].R.IntersectsWith(hits[j].R), $"Storage: {hits[i].Id} and {hits[j].Id} do not overlap");
+        // (Settings > DLC, LauncherForm.Dlc.cs: none yet, then a made-up list of 99 and the answer of an add)
+        Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "DLC"));
+        Shot("settings-dlc-none.png", "settings");
+        Directory.CreateDirectory(Path.Combine(repo, "dump", "modules"));
+        File.WriteAllLines(Path.Combine(repo, "dump", "modules", "aoc.cfg"), new[] { "# add-on content of 01006A800016E000" }
+            .Concat(Enumerable.Range(1, 99).Select(i => $"{i} {0x01006A800016F000L + i:X16} v0 needs application v15")));
+        Set("_dlcText", "Turned on 98 more DLC packages (99 found). Start the game again if it is open.");
+        Shot("settings-dlc.png", "settings");
+        var dlcHits = ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>().Select(h =>
+        {
+            var ht = h.GetType();
+            float F(string n) => (float)(ht.GetField(n)?.GetValue(h) ?? ht.GetProperty(n)!.GetValue(h)!);
+            return (Id: (string)(ht.GetField("Id")?.GetValue(h) ?? ht.GetProperty("Id")!.GetValue(h)!), R: new System.Drawing.RectangleF(F("X"), F("Y"), F("W"), F("H")));
+        }).Where(h => h.Id.StartsWith("dlc:")).ToList();
+        Check(dlcHits.Select(h => h.Id).OrderBy(i => i).SequenceEqual(new[] { "dlc:files", "dlc:folder", "dlc:refresh" }), "DLC: its three buttons drawn");
+        for (int i = 0; i < dlcHits.Count; i++)
+            for (int j = i + 1; j < dlcHits.Count; j++)
+                Check(!dlcHits[i].R.IntersectsWith(dlcHits[j].R), $"DLC: {dlcHits[i].Id} and {dlcHits[j].Id} do not overlap");
         form.Close();
     }
 

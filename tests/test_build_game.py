@@ -143,15 +143,18 @@ class BuildStepsTests(unittest.TestCase):
         self.ns['build'](self.args)
         call = self.aoc_call()
         self.assertEqual(call[call.index('aoc-cfg') + 1], str(self.game / 'dlc'))
+        self.assertNotIn('--merge', call)   # (the first time: the list as the folder has it)
 
     def test_dlc_added_after_the_first_build(self):
-        # aoc.cfg made before; DLC added to the game folder since: with the game folder named, it is read again
+        # aoc.cfg made before; DLC added to the game folder since: with the game folder named, it is read again,
+        # added to the list (--merge): DLC the launcher's Settings > DLC added from another folder stays
         aoc = self.top / 'port' / 'dump' / 'modules' / 'aoc.cfg'
         aoc.write_text('# earlier DLC\n')
         (self.game / 'dlc').mkdir()
         self.ns['build'](self.args)
         call = self.aoc_call()
         self.assertEqual(call[call.index('aoc-cfg') + 1], str(self.game / 'dlc'))
+        self.assertIn('--merge', call)
         # no game folder named: as before, already done
         self.calls.clear()
         self.args.game = None

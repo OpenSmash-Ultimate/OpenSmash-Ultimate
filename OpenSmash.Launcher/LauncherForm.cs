@@ -349,6 +349,7 @@ namespace OpenSmash.Launcher
                 new SettingTab { Name = "Controllers", SettingKeys = new[] { "keyboard_player", "background", "remap", "pads" } },
                 new SettingTab { Name = "Theme", SettingKeys = new[] { "theme_preset", "theme_accent", "theme_background", "theme_text", "theme_save", "theme_reset" } },   // (as OpenSmash.Avalonia's: LauncherForm.Theme.cs)
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
+                new SettingTab { Name = "DLC", SettingKeys = Array.Empty<string>() },   // (LauncherForm.Dlc.cs: add DLC after the install)
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "Advanced", SettingKeys = Array.Empty<string>() },
             };
@@ -2909,6 +2910,7 @@ namespace OpenSmash.Launcher
             else if (id == "storage:save_disk") ToggleSaveDisk();
             else if (id == "storage:move") _ = StorageMoveAsync();
             else if (id == "storage:shaders") _ = RebuildShadersAsync();
+            else if (id.StartsWith("dlc:")) ActivateDlcHit(id);   // (Settings > DLC: LauncherForm.Dlc.cs)
             else if (id == "update:apply") _ = ApplyUpdateAsync();
             else if (id == "rebuild_prompt:cancel") { _rebuildPrompt = false; Invalidate(); }
             else if (id == "rebuild_prompt:refresh") { _rebuildPrompt = false; Invalidate(); _ = RefreshPlugins(); }

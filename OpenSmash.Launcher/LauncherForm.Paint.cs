@@ -1768,6 +1768,13 @@ namespace OpenSmash.Launcher
                 PaintStorageSettings(g, W, H, x, cw, listTop, viewH);
                 return;
             }
+            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == "DLC")
+            {
+                _settingsMaxScroll = 0;
+                _settingsScroll = 0;
+                PaintDlcSettings(g, W, H, x, cw, listTop, viewH);   // (LauncherForm.Dlc.cs)
+                return;
+            }
             if (tab < _settingsTabs.Length && string.Equals(_settingsTabs[tab].Name, "Update", StringComparison.OrdinalIgnoreCase))
             {
                 _settingsMaxScroll = 0;

@@ -16,5 +16,6 @@
     <Compile Include="SetupReportTests.cs" />
     <Compile Include="ArenaUiTests.cs" />
     <Compile Include="GameFolderTests.cs" />
+    <Compile Include="DlcTests.cs" />
   </ItemGroup>
 </Project>
