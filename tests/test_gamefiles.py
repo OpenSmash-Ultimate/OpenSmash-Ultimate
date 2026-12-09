@@ -147,6 +147,46 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(gamefiles.summary({'contents': [], 'unread': []}), ['No game files (.nca, .nsp or .xci) found here.'])
 
 
+class FolderProblemTests(unittest.TestCase):
+    RYU = 'C:\\Users\\x\\AppData\\Roaming\\Ryujinx\\bis\\user\\Contents\\registered'
+    EDEN = 'C:\\Users\\x\\AppData\\Roaming\\eden\\nand\\user\\Contents\\registered'
+
+    def test_emulator_store(self):
+        self.assertEqual(gamefiles.emulator_store(self.RYU), 'ryujinx')
+        self.assertEqual(gamefiles.emulator_store(self.EDEN + '\\'), 'yuzu')
+        self.assertEqual(gamefiles.emulator_store('C:\\Users\\x\\AppData\\Roaming\\citron\\sdmc\\Nintendo\\Contents\\registered'), 'yuzu')
+        self.assertIsNone(gamefiles.emulator_store('D:\\Games\\Smash'))
+        self.assertIsNone(gamefiles.emulator_store('C:\\Users\\x\\AppData\\Roaming\\eden\\nand\\system\\Contents\\registered'))
+
+    def test_no_game_files(self):
+        got = gamefiles.folder_problem({'folder': self.RYU, 'contents': [], 'unread': []}, None)
+        self.assertIn('there are no game files here', got)
+        self.assertIn('Ryujinx does not keep games in this folder', got)
+        got = gamefiles.folder_problem({'folder': 'D:\\Empty', 'contents': [], 'unread': []}, None)
+        self.assertNotIn('Ryujinx', got)
+        # files there but unreadable (keys): pick_program's own message stays
+        self.assertIsNone(gamefiles.folder_problem({'folder': 'D:\\X', 'contents': [], 'unread': ['a.nca: key']}, None))
+
+    def test_dlc_without_the_game(self):
+        dlc = [record('dlc1.nca', 'dlc', type='data'), record('dlc2.nca', 'dlc', type='meta')]
+        got = gamefiles.folder_problem({'folder': self.EDEN, 'contents': dlc, 'unread': []}, None)
+        self.assertIn("the game's DLC here, but not the game itself", got)
+        self.assertIn('copied next to it', got)
+
+    def test_update_without_the_game(self):
+        update = dict(record('update.nca', 'update', version=2031616), romfs='patch')
+        result = {'folder': self.EDEN, 'contents': [update], 'unread': []}
+        got = gamefiles.folder_problem(result, gamefiles.pick_program(result['contents']))
+        self.assertIn("the game's update here, but not the game itself", got)
+        base = record('base.nca', 'base', container='game.xci')
+        result = {'folder': self.EDEN, 'contents': [update, base], 'unread': []}
+        self.assertIsNone(gamefiles.folder_problem(result, gamefiles.pick_program(result['contents'])))
+
+    def test_a_usable_folder_has_no_problem(self):
+        result = {'folder': 'D:\\G', 'contents': [record('base.nca', 'base')], 'unread': []}
+        self.assertIsNone(gamefiles.folder_problem(result, result['contents'][0]))
+
+
 class FolderTests(unittest.TestCase):
     def test_list_ncas_files_folders_and_packages(self):
         with tempfile.TemporaryDirectory(prefix='gamefiles-test-') as tmp:
