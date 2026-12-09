@@ -406,6 +406,44 @@ class BuildStepsTests(unittest.TestCase):
         self.assertTrue(self.marker.is_file())
         self.assertFalse(self.fonts.exists())
 
+    def test_update_build_with_the_game_files_gone(self):
+        # (0.5.7: BuildAfterUpdate stopped on "There is no prod.keys in ..." or "no Program NCA" though dump\ was complete)
+        (self.top / 'port' / 'dump' / 'modules' / 'aoc.none').write_text('')
+        self.ns['NO_INPUT'] = True
+        asked = []
+        self.ns['ask_folder'] = lambda key, given, saved: asked.append(key) or given
+
+        def no_program(game, keys):
+            raise self.ns['Failed']('Looked for the game\'s program among the 0 game files in X: there is no Program NCA among them.')
+        for keys_there, find in ((False, self.ns['find_program']), (True, no_program)):
+            asked.clear()
+            self.logged.clear()
+            self.args.game, self.args.keys = str(self.game), str(self.top / 'keys')
+            (self.top / 'keys' / 'prod.keys').unlink(missing_ok=True)
+            if keys_there:
+                (self.top / 'keys' / 'prod.keys').write_text('')
+            self.ns['find_program'] = find
+            self.ns['build'](self.args)
+            self.assertEqual(asked, [], (keys_there, self.logged))
+            self.assertTrue(any('the game files are not read again' in m for m in self.logged), self.logged)
+            self.assertTrue(any('arc.py' in ' '.join(c) for c in self.calls))
+        # the game files readable: read for DLC as before, scanned once
+        scans = []
+        self.ns['find_program'] = lambda game, keys: scans.append(game) or (self.program['path'], BASE, self.program, {'contents': self.contents})
+        self.args.game, self.args.keys = str(self.game), str(self.top / 'keys')
+        self.ns['build'](self.args)
+        self.assertEqual(asked, ['game', 'keys'])
+        self.assertEqual(scans, [str(self.game)])
+        # not set up yet (no program copied out): the folders are needed, and asked for as before
+        asked.clear()
+        (self.exefs / 'sdk').unlink()
+        self.ns['extract_exefs'] = lambda rec, keys: (self.exefs / 'sdk').write_bytes(b'')
+        self.ns['check_program'] = lambda rec, game: None
+        self.ns['find_program'] = no_program
+        with self.assertRaises(self.ns['Failed']):
+            self.ns['build'](self.args)
+        self.assertEqual(asked, ['game', 'keys'])
+
     def test_no_game_and_no_firmware_no_keys(self):
         # the game files read already, the fonts not: without a firmware the keys are not needed either
         self.fonts_for_real()
@@ -594,6 +632,19 @@ class UnattendedFolderTests(unittest.TestCase):
         with self.assertRaises(self.ns['Failed']) as stop:   # (last time's folder is not there any more)
             self.ask('game', {'game': gone})
         self.assertIn('Nobody can answer here', str(stop.exception))
+
+    def test_the_launcher_is_told_which_folder(self):
+        # (0.5.7's update builds: the build names the folder it stops for, and the launcher asks for it)
+        self.ns['NO_INPUT'] = True
+        for saved, key in (({}, 'keys'), ({'game': str(self.top / 'gone')}, 'game')):
+            with mock.patch('sys.stdout', new_callable=io.StringIO) as out, self.assertRaises(self.ns['Failed']):
+                self.ask(key, saved)
+            self.assertIn(f'__OPENSMASH_NEED_FOLDER__ {key}\n', out.getvalue())
+        launcher = (ROOT / 'OpenSmash.Launcher/LauncherForm.cs').read_text(encoding='utf-8')
+        self.assertIn('__OPENSMASH_NEED_FOLDER__ (game|keys)', launcher)
+        installer = (ROOT / 'tools/install_opensmash.ps1').read_text(encoding='utf-8')
+        start = installer.index('function Get-UpdateBuildAnswers')
+        self.assertIn('if ($Keys) { $folders.Keys = $Keys }', installer[start:start + 1500])
 
     def test_no_terminal(self):
         # (no --no-input, but stdin is not a terminal (a pipe, as the launcher's), or there is none at all)

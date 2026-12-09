@@ -589,6 +589,29 @@ function Get-DiskNeedGb {
     return [math]::Max(0, $NeedGb - $AlreadyGb)
 }
 
+function Get-UpdateDiskNeedGb {
+    <# (-BuildAfterUpdate) The free space the build after an update needs. With the game set up already (dump\exefs,
+       dump\modules\romfs.cfg and the DLC step: nothing of the game's data is written again) that is the build folder
+       grown back to a full build's size at most ($BuildGb: the objects, and the generated C again where Save disk
+       space removed it), never more than the setup's own figure. 0.5.7 asked the setup's 60 GB (45 with the data in
+       place) less dump\ and build\, so a trimmed build or data read in place were asked for 20-40 GB they never use. #>
+    param([double]$SetupNeedGb, [double]$DumpGb, [double]$BuildFolderGb, [bool]$Prepared, [double]$BuildGb = 35)
+    $setup = Get-DiskNeedGb $SetupNeedGb ($DumpGb + $BuildFolderGb)
+    if (-not $Prepared) { return $setup }
+    return [math]::Min($setup, (Get-DiskNeedGb $BuildGb $BuildFolderGb))
+}
+
+function Test-GamePrepared {
+    <# The game files are set up in this folder (what build_game.py prepared() checks, by the files only): its build after
+       an update writes nothing of the game's data again. #>
+    param([string]$Dir)
+    $dump = Join-Path $Dir 'dump'
+    foreach ($f in @('exefs\main', 'exefs\main.npdm', 'exefs\rtld', 'exefs\sdk', 'exefs\subsdk0', 'modules\romfs.cfg')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $dump $f) -PathType Leaf)) { return $false }
+    }
+    return ((Test-Path -LiteralPath (Join-Path $dump 'modules\aoc.cfg')) -or (Test-Path -LiteralPath (Join-Path $dump 'modules\aoc.none')))
+}
+
 # ---- helpers ---------------------------------------------------------------------------------------
 function Write-Step { param([string]$Text) Write-Host ''; Write-Host $Text -ForegroundColor Cyan }
 function Write-Info { param([string]$Text) Write-Host "  $Text" }
@@ -961,12 +984,15 @@ function Step-CheckPc {
     if ($drive -match '^[A-Za-z]:') { $psDrive = Get-PSDrive -Name $drive.Substring(0, 1) -ErrorAction SilentlyContinue }
     if ($psDrive -and $null -ne $psDrive.Free) {
         $free = $psDrive.Free / 1GB
-        $already = 0
+        $held = @{ dump = 0.0; build = 0.0 }
         foreach ($d in @('dump', 'build')) {
             $p = Join-Path $Root $d
-            if (Test-Path -LiteralPath $p) { $already += [double](Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB }
+            if (Test-Path -LiteralPath $p) { $held[$d] = [double](Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB }
         }
-        $need = Get-DiskNeedGb $NeedDiskGb $already
+        $need = Get-DiskNeedGb $NeedDiskGb ($held.dump + $held.build)
+        if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_FULL -ne '1') {   # (SSBU_UPDATE_DISK_FULL=1: the setup's figure, as 0.5.7)
+            $need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)
+        }
         Write-Info ("{0:N1} GB free on {1}, {2:N1} GB still needed for the build" -f $free, $drive, $need)
         if ($free -lt $need) {
             throw ("Only {0:N1} GB are free on {1}, and the build still needs {2:N1} GB there: free at least {3:N1} GB more, or move OpenSmash to a drive with room." -f $free, $drive, $need, [Math]::Max(0.1, $need - $free))
@@ -1355,6 +1381,10 @@ function Get-UpdateBuildAnswers {
        already set up needs none of them, and build_game.py names the folder itself when a step still needs it.
        (It used to stop the update with "Open Setup", which the launcher has no way to open: issue #340.) #>
     $folders = Get-DetectedFolders
+    # (-Game / -Keys with -BuildAfterUpdate: the folder the launcher just asked for, the build having stopped for want
+    # of it - build_game.py's __OPENSMASH_NEED_FOLDER__ line)
+    if ($Game) { $folders.Game = $Game }
+    if ($Keys) { $folders.Keys = $Keys }
     $there = { param($p) if ($p -and (Test-Path -LiteralPath $p -PathType Container)) { $p } else { $null } }
     return @{ Game = (& $there $folders.Game); Keys = (& $there $folders.Keys); Firmware = (& $there $folders.Firmware) }
 }

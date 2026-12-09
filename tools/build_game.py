@@ -732,6 +732,39 @@ def unattended_hint(key):
             f"and give the folder (it is remembered in dump/build_folders.txt); or pass --{key} FOLDER.")
 
 
+NEED_FOLDER = "__OPENSMASH_NEED_FOLDER__"
+
+
+def need_folder(key):
+    """(--no-input) A line the launcher reads: the build stops for want of this folder (game, keys or firmware), so
+    the launcher asks for it and runs the build again with it, instead of the update ending on "Nobody can answer
+    here" (0.5.7's reports: the keys or the game files moved or deleted after the first build)."""
+    print(f"{NEED_FOLDER} {key}", flush=True)
+
+
+def usable_folders(game, keys, saved):
+    """(--no-input: the launcher's build after an update) The game is set up already - dump/exefs is 13.0.5's, and
+    romfs.cfg (with the files it reads) and the DLC step are done - so the game files are looked at only for DLC
+    added since the last build. A game or keys folder that can no longer be read (moved, deleted, emptied: 0.5.7's
+    "There is no prod.keys in ..." and "no Program NCA" after an update) is then left out with a note instead of
+    stopping the update. Returns (game, keys, find_program's answer or None)."""
+    if not game:
+        return None, keys, None
+    keys_dir = keys or saved.get("keys")
+    problem = FOLDERS["keys"][2](keys_dir) if keys_dir else "no keys folder is saved"
+    found = None
+    if not problem:
+        try:
+            found = find_program(game, keys_dir)
+        except Failed as e:
+            problem = str(e).split("\n")[0]
+    if problem:
+        log(f"  the game files are not read again ({problem}): not needed, the game is set up already "
+            "(dump\\exefs, dump\\modules). DLC added since the last build is turned on once the folders are there again")
+        return None, None, None
+    return game, keys_dir, found
+
+
 def ask_folder(key, given, saved):
     """A folder from the command line, or asked, with last time's answer as the default. The
     firmware's may be "none": None, no firmware. With nobody to answer (can_ask), last time's
@@ -743,6 +776,7 @@ def ask_folder(key, given, saved):
         # (as an Enter would: last time's folder, else the default when it is one - the firmware's "none" always is)
         problem = None if key == "firmware" or key in saved else check(os.path.expanduser(default))
         if problem:
+            need_folder(key)
             raise Failed(f"{label}: none was given and none is saved from last time ({problem})" + unattended_hint(key))
         given = default
     while True:
@@ -767,6 +801,8 @@ def ask_folder(key, given, saved):
                 f.writelines(f"{k}={v}\n" for k, v in saved.items() if k in FOLDERS)
             return saved[key]
         if given:
+            if NO_INPUT:
+                need_folder(key)
             raise Failed(problem + (unattended_hint(key) if unattended else ""))
         log(f"  {problem} Try again, or close this window to stop.")
 
@@ -1507,8 +1543,6 @@ def build(a):
         compiler.start()
 
     cfg, aoc, no_aoc = os.path.join(MODULES, "romfs.cfg"), os.path.join(MODULES, "aoc.cfg"), os.path.join(MODULES, "aoc.none")
-    if a.game and os.path.exists(no_aoc):   # (a game folder named now may have DLC that the last one hadn't)
-        os.remove(no_aoc)
     old = old_folder_version()   # (set up from another version before: set up again from 13.0.5's files)
     relocate_cfgs()   # (a moved or copied folder: its cfgs name dump/modules by the old path - SSBU_RELOCATE_CFG)
     exefs_done = not old and not [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(EXEFS, n))]
@@ -1517,6 +1551,14 @@ def build(a):
     os.makedirs(DUMP, exist_ok=True)
     saved = load_saved()
     game = keys = firmware = fonts_from = None
+    found = None   # (find_program's answer, once asked; the steps below read it, never set it)
+    # (the launcher's build after an update, with the game set up already: a folder that can no longer be read is
+    # left out rather than stopping the update - usable_folders. SSBU_UPDATE_NEEDS_GAME_FILES=1: as 0.5.7, it stops)
+    if (NO_INPUT and a.game and exefs_done and romfs_done and aoc_done()
+            and os.environ.get("SSBU_UPDATE_NEEDS_GAME_FILES", "").strip() != "1"):
+        a.game, a.keys, found = usable_folders(a.game, a.keys, saved)
+    if a.game and os.path.exists(no_aoc):   # (a game folder named now may have DLC that the last one hadn't)
+        os.remove(no_aoc)
     # (a game folder named on the command line is always looked at: it may hold another version now)
     if a.game or old or not (exefs_done and romfs_done and aoc_done()):
         if not a.game and os.environ.get("SSBU_SAY_WHY_GAME_FILES", "").strip() != "0":
@@ -1551,8 +1593,6 @@ def build(a):
             keys = ask_folder("keys", a.keys, saved)
     if not keys:
         log("  none needed: the steps that read them are done")
-
-    found = None   # (find_program's answer, once asked; the steps below read it, never set it)
 
     def the_program():
         nonlocal found

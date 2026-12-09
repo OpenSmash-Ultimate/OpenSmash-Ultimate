@@ -68,6 +68,19 @@ class PickProgramTests(unittest.TestCase):
         older = dict(record('base.nca', 'base'), data_version='11.0.0')
         self.assertEqual(gamefiles.pick_program([older, record('u12.nca', 'update', version=12 << 16)])['name'], 'u12.nca')
 
+    def test_13_0_5_beside_13_0_4_whose_title_version_is_unknown(self):
+        # (F17684EE: 13.0.4 and 13.0.5 in the game folder, one package without its title version: 13.0.5 is taken)
+        u135 = dict(record('u135.nca', 'update', container='sub\\13.0.5.nsp'), display_version='13.0.5')
+        u134 = record('u134.nca', 'update', version=30 << 16)
+        self.assertEqual(gamefiles.pick_program([u134, u135, record('base.nca', 'base')])['name'], 'u135.nca')
+        u134 = dict(record('u134.nca', 'update'), display_version='13.0.4')
+        self.assertEqual(gamefiles.pick_program([u134, u135])['name'], 'u135.nca')
+        u135 = record('u135.nca', 'update', version=2031616)
+        self.assertEqual(gamefiles.pick_program([u134, u135])['name'], 'u135.nca')
+        # a 13.0.5 dump merged into the base beside an old update that only names its version
+        merged = dict(record('merged.nca', 'base'), data_version='13.0.5')
+        self.assertEqual(gamefiles.pick_program([merged, u134])['name'], 'merged.nca')
+
     def test_several_updates_without_versions(self):
         with self.assertRaises(gamefiles.Error):
             gamefiles.pick_program([record('a.nca', 'update'), record('b.nca', 'update')])

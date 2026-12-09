@@ -276,12 +276,15 @@ def pick_program(contents, app=APP_ID):
                     + "), none of them Super Smash Bros. Ultimate's")
     updates = [c for c in programs if c["kind"] == "update"]
     merged = [c for c in programs if c["kind"] == "base" and c.get("data_version") == game_version.REQUIRED]
-    if updates and merged and all(c["version"] is not None and c["version"] != game_version.UPDATE_TITLE_VERSION
-                                  for c in updates):
+    # (what each update is, by its title version or, without one, its control data's display version: a 13.0.4 update
+    # beside the 13.0.5 one - in a subfolder, or a package whose metadata lost its title version - used to leave two
+    # candidates, or 13.0.4 alone in front, and the build stopped on the wrong one: F17684EE)
+    said = {id(c): game_version.program_version(c) for c in updates}
+    if updates and merged and all(said[id(c)] not in (None, game_version.REQUIRED) for c in updates):
         updates, programs = [], merged   # (a leftover older update next to a 13.0.5 dump)
     if updates:
         programs = updates
-        wanted = [c for c in updates if c["version"] == game_version.UPDATE_TITLE_VERSION]
+        wanted = [c for c in updates if said[id(c)] == game_version.REQUIRED]
         if len(updates) > 1 and wanted:
             programs = wanted
         elif len(updates) > 1 and all(c["version"] is not None for c in updates):
