@@ -55,6 +55,7 @@ static partial class Tests
             Profiles();
             Remap(Path.Combine(root, "remap"));
             Feed().GetAwaiter().GetResult();
+            NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
             Presence(Path.Combine(root, "presence"));
             ShaderRebuild(Path.Combine(root, "shaders"));
             UpdateChannel().GetAwaiter().GetResult();
@@ -75,6 +76,9 @@ static partial class Tests
             }
             string? render = Environment.GetEnvironmentVariable("LAUNCHER_TEST_RENDER");
             if (!string.IsNullOrEmpty(render)) Render(Path.Combine(root, "render"), render);
+            if (!string.IsNullOrEmpty(render)) NoticeRender(Path.Combine(root, "render-notice"), render);
+            string? noticeFile = Environment.GetEnvironmentVariable("LAUNCHER_TEST_NOTICE");
+            if (!string.IsNullOrEmpty(render) && !string.IsNullOrEmpty(noticeFile)) NoticeRender(Path.Combine(root, "render-notice-file"), render, noticeFile);
             using (var missing = new SdlPadSource(Path.Combine(root, "nowhere"), root))
                 Check(missing.Problem != "" && missing.Pads().Count == 0, "no SDL3.dll: a reason, no pads");
             Console.WriteLine($"{count} checks passed");
