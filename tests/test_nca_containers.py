@@ -163,6 +163,73 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(seen, [path])
         self.assertEqual(out.read_text().splitlines()[1:], ['7 01006A800016F007 v1 needs application v15'])
 
+    def aoc_meta(self, *packages):
+        """nsp_ncas stubbed: each package's file name -> the (index, version) of the AddOnContent
+        metadata it holds; returns the stub's undo and the files it was asked for."""
+        app = 0x01006A800016E000
+        by_name = dict(packages)
+
+        def meta_nca(index, version):
+            cnmt = bytearray(0x2C)
+            struct.pack_into('<QIB', cnmt, 0, app + 0x1000 + index, version << 16, 0x82)
+            struct.pack_into('<QI', cnmt, 0x20, app, 15 << 16)
+            pfs0 = partition([(f'AddOnContent_{index:02}.cnmt', bytes(cnmt))], False)
+
+            class Section:
+                def read(self, off, size):
+                    return pfs0[off:off + size]
+
+            class Meta:
+                content_type = 1
+                def section(self, i):
+                    return Section()
+            return Meta()
+
+        seen = []
+        def fake_ncas(p, keydir, suffix='.nca'):
+            seen.append(os.path.basename(p))
+            return [('x.cnmt.nca', meta_nca(*v)) for v in by_name.get(os.path.basename(p), [])]
+        real, nca.nsp_ncas = nca.nsp_ncas, fake_ncas
+        self.addCleanup(setattr, nca, 'nsp_ncas', real)
+        return seen
+
+    def test_aoc_cfg_merge_adds_picked_files(self):
+        # the launcher's Settings > DLC: package files picked one by one (an .nsp and an .nsz), added to
+        # the list already there; the one already listed keeps its newest version, nothing is dropped
+        seen = self.aoc_meta(('joker.nsp', [(7, 1)]), ('hero.nsz', [(8, 0)]), ('notes.txt', [(9, 0)]))
+        out = self.dir / 'modules' / 'aoc.cfg'
+        out.parent.mkdir()
+        out.write_text('# earlier\n3 01006A800016F003 v0 needs application v15\n7 01006A800016F007 v2 needs application v15\n12\n')
+        a = self.write('joker.nsp', b'x')
+        b = self.write('hero.nsz', b'x')
+        nca.aoc_cfg([str(a), str(b)], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertEqual(sorted(seen), ['hero.nsz', 'joker.nsp'])
+        self.assertEqual([l.split()[0] + ' ' + (l.split() + ['', '', ''])[2] for l in out.read_text().splitlines()[1:]],
+                         ['3 v0', '7 v2', '8 v0', '12 '])
+        self.assertFalse(Path(str(out) + '.tmp').exists())
+
+    def test_aoc_cfg_merge_without_dlc_changes_nothing(self):
+        # a file with no DLC of the game in it (the game itself, another game's DLC): the list stays as it was
+        self.aoc_meta(('game.nsp', []))
+        out = self.dir / 'aoc.cfg'
+        out.write_text('# earlier\n3 01006A800016F003 v0 needs application v15\n')
+        before = out.read_bytes()
+        nca.aoc_cfg([str(self.write('game.nsp', b'x'))], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertEqual(out.read_bytes(), before)
+        with self.assertRaises(SystemExit):   # (a path that is not there: an error, not "no DLC")
+            nca.aoc_cfg([str(self.dir / 'gone.nsp')], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+
+    def test_aoc_cfg_without_merge_writes_anew(self):
+        # the build's first step 7: only what the folder holds
+        self.aoc_meta(('hero.nsp', [(8, 0)]))
+        out = self.dir / 'aoc.cfg'
+        out.write_text('# earlier\n3 01006A800016F003 v0 needs application v15\n')
+        folder = self.dir / 'dlc'
+        folder.mkdir()
+        (folder / 'hero.nsp').write_bytes(b'x')
+        nca.aoc_cfg(str(folder), str(self.dir), str(out), 0x01006A800016E000)
+        self.assertEqual([l.split()[0] for l in out.read_text().splitlines()[1:]], ['8'])
+
     def test_decrypted_copy_needs_no_title_key(self):
         # the game from an eShop .nsp: its title key is in the NSP's ticket, which the copy
         # `decrypt` writes leaves behind; step 6 (romfs-cfg) and update.py then read that copy

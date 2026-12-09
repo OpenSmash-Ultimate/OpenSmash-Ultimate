@@ -1624,8 +1624,11 @@ def build(a):
             with open(no_aoc, "w", newline="\n") as f:   # (so that the game files are not asked for again for this)
                 f.write("no DLC was found in the game files; give --game to look again\n")
         else:
+            # (read again over an aoc.cfg already there: --merge keeps the DLC added since from another folder, by the
+            # launcher's Settings > DLC, and adds what the game folder holds)
             run([sys.executable, os.path.join("tools", "nca.py"), "aoc-cfg", dlc, "--keys", keys,
-                 "--out", os.path.join("dump", "modules", "aoc.cfg"), "--app", f"{title & ~0xFFF:016X}"],
+                 "--out", os.path.join("dump", "modules", "aoc.cfg"), "--app", f"{title & ~0xFFF:016X}"]
+                + (["--merge"] if again else []),
                 f"Could not read the DLC in {dlc} (see above).")
 
     log(shown("\n[8/9] Take out the fighters (dump\\nro)"))
