@@ -308,8 +308,19 @@ def link(objs, exe, options=()):
     if r.returncode:
         lines = (r.stdout + r.stderr).splitlines()
         errors = [l for l in lines if "error" in l.lower()] or lines   # (the third-party libraries' CRT warnings drown them)
-        raise RuntimeError("link failed\n" + "\n".join(errors)[:4000])
+        raise RuntimeError("link failed\n" + "\n".join(errors)[:4000] + _damaged_note(r.stdout + r.stderr, objs))
     return exe
+
+
+def _damaged_note(output, objs):
+    """After a failed link: the damaged objects removed (tools/objcheck.py), so the next build compiles them again;
+    the line that says so, or ""."""
+    import objcheck
+    try:
+        note = objcheck.remove(objcheck.damaged(output, objs))
+    except Exception as e:   # (never in the way of the link's own error)
+        return f"\n(the objects could not be checked for damage: {e})"
+    return "\n" + note if note else ""
 
 
 def library_command(rsp, dll):
@@ -330,5 +341,5 @@ def link_library(objs, dll):
     if r.returncode:
         lines = (r.stdout + r.stderr).splitlines()
         errors = [l for l in lines if "error" in l.lower()] or lines
-        raise RuntimeError("the game library's link failed\n" + "\n".join(errors)[:4000])
+        raise RuntimeError("the game library's link failed\n" + "\n".join(errors)[:4000] + _damaged_note(r.stdout + r.stderr, objs))
     return dll
