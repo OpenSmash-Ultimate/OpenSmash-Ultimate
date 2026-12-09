@@ -19,7 +19,16 @@ public static class ProcessRunner
         if (!process.Start()) throw new InvalidOperationException("The process could not start.");
         if(inputReady==null) process.StandardInput.Close();
         else {process.StandardInput.AutoFlush=true;inputReady(process.StandardInput);}
-        using var registration = cancellation.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
+        // (65530092, 0.5.7 on Linux: a child of the tree that is not ours to end - "Operation not permitted" - threw
+        // Win32Exception out of the cancellation and crashed the launcher; the process itself is then ended alone)
+        using var registration = cancellation.Register(() =>
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (Exception e) when (e is InvalidOperationException || e is System.ComponentModel.Win32Exception || e is AggregateException || e is NotSupportedException)
+            {
+                try { process.Kill(); } catch (Exception) { }
+            }
+        });
         async Task Read(StreamReader reader)
         {
             while (await reader.ReadLineAsync() is string text)

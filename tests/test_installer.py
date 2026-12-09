@@ -351,6 +351,24 @@ class InstallerDecisionTests(unittest.TestCase):
         installer = SCRIPT.read_text(encoding='utf-8')
         self.assertIn("[IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')", installer)
 
+    def test_missing_source_files_fetched_again_at_the_release(self):
+        # (16d7fa98, 7f801025: recomp.h gone after the update; at the release already, its files are fetched again)
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in ('runtime/gpu_shader_cache.h', 'tools/recomp.py', 'tools/build_game.py', 'tools/cc.py'):
+                os.makedirs(os.path.dirname(os.path.join(tmp, f)), exist_ok=True)
+                Path(tmp, f).write_text('x')
+            Path(tmp, 'tools', 'source_version.txt').write_text('a' * 40 + ' 2026-12-04\n')
+            out = ps_text(f"$Root = '{tmp}'; $NoUpdate = $false; $DryRun = $false; $env:OPENSMASH_UPDATE_COMMIT = '{'a' * 40}'; "
+                          "function Update-FromZip { param($Old, $New, $NewDate) 'REFETCH ' + $Old.Substring(0, 3) + ' ' + $New.Substring(0, 3); $true }; "
+                          "Step-Update")
+            self.assertIn('runtime\\recomp.h is missing', out)
+            self.assertIn('REFETCH aaa aaa', out)
+            Path(tmp, 'runtime', 'recomp.h').write_text('x')
+            out = ps_text(f"$Root = '{tmp}'; $NoUpdate = $false; $DryRun = $false; $env:OPENSMASH_UPDATE_COMMIT = '{'a' * 40}'; "
+                          "function Update-FromZip { 'REFETCH' }; Step-Update")
+            self.assertIn('at the release already', out)
+            self.assertNotIn('REFETCH', out)
+
     def test_update_game_build_skips_current_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))

@@ -917,6 +917,16 @@ function Update-FromZipLocked {
     return $true
 }
 
+function Get-MissingSourceFiles {
+    <# The files every build reads that this folder lacks (relative paths): a sign of sources not all in place. #>
+    param([string]$Dir)
+    $out = @()
+    foreach ($f in @('runtime\recomp.h', 'runtime\gpu_shader_cache.h', 'tools\recomp.py', 'tools\build_game.py', 'tools\cc.py')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf)) { $out += $f }
+    }
+    return $out
+}
+
 function Step-Update {
     <# Brings this folder to the newest commit of GitHub's branch. $true when files changed. #>
     Write-Step '[1/10] Get the newest OpenSmash'
@@ -937,6 +947,16 @@ function Step-Update {
     $release = [string]$env:OPENSMASH_UPDATE_COMMIT
     if ($release -match '^[0-9a-fA-F]{40}$') {
         $release = $release.ToLowerInvariant()
+        if ($release -eq $local -and -not $DryRun -and $env:SSBU_UPDATE_REFETCH_MISSING -ne '0') {
+            # (16d7fa98, 7f801025, 0.5.7: "'recomp.h' file not found" in the build after the update - a file of the sources
+            # gone, an antivirus or an update stopped before this version's files were all written: the release's files
+            # are fetched again, and only what is missing or differs is written. SSBU_UPDATE_REFETCH_MISSING=0: not.)
+            $lost = @(Get-MissingSourceFiles $Root)
+            if ($lost.Count -gt 0) {
+                Write-Warn "at the release already ($short), but $($lost -join ', ') is missing: its files are fetched again"
+                return (Update-FromZip $local $release (Get-Date).ToString('yyyy-MM-dd'))
+            }
+        }
         if ($release -eq $local) {
             Write-Info "at the release already ($short)"
             # (#599, #639) the launcher runs this when the release's game build is still pending (an earlier build that
