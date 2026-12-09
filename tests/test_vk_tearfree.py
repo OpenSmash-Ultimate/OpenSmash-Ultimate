@@ -63,6 +63,10 @@ class TearfreeFifoTests(unittest.TestCase):
             (1, 2.0, 0, 0, 165, 60, 0),   # SSBU_SPEED
             (0, 1.0, 0, 0, 165, 60, 0),   # SSBU_VK_TEARFREE=0
             (1, 1.0, 0, 0, 0, 60, 0),     # rate not known yet
+            (2, 1.0, 0, 0, 60, 60, 1),    # SSBU_VK_TEARFREE=2: FIFO at 60 Hz too
+            (2, 1.0, 0, 0, 0, 60, 1),     # ... rate not known yet
+            (2, 1.0, 0, 1, 60, 60, 0),    # ... but never windowed
+            (2, 1.0, 1, 0, 60, 60, 0),    # ... nor with vrr pacing
         ]
         checks = '\n'.join(
             f'    if (tearfree_fifo_wanted({on}, {speed}, {vrr}, {win}, {hz}, {rate}) != {want}) return {i + 1};'
