@@ -51,7 +51,7 @@ namespace OpenSmash.Launcher
         // Remembered in build\launch_mode.txt.
         void SetLaunchMode(string mode)
         {
-            if (_privatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
+            if (_privatePlay != null) return;   // (Host / Join starts with the mods, and the choice stays)
             _launchMode = mode;
             try
             {
@@ -98,7 +98,7 @@ namespace OpenSmash.Launcher
                 {
                     "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods stay off."),
                     "play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),
-                    _ => ("FRIENDS", "HOST / JOIN", "A private room by code, without mods."),
+                    _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
                 };
                 bool live = !Busy;
                 PaintCard(g, live ? id : "", x + (i % cols) * (cw + gap), y + 16 * s + (i / cols) * (ch + gap), cw, ch, i, selected,

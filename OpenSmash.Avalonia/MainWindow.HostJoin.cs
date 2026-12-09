@@ -10,7 +10,7 @@ using OpenSmash.Launcher;
 namespace OpenSmash;
 
 // The Host / Join card of the Play page (as OpenSmash.Launcher/LauncherForm.HostJoin.cs; only the Windows launcher's is tested by
-// hand): the game started once without mods, hosting a room or joining one by its code.
+// hand): the game started once with the enabled mods, hosting a room or joining one by its code.
 public sealed partial class MainWindow
 {
     IReadOnlyDictionary<string, string>? WithPrivatePlay(IReadOnlyDictionary<string, string>? ticket)
@@ -47,8 +47,13 @@ public sealed partial class MainWindow
             if (answer.never) try { Directory.CreateDirectory(Path.GetDirectoryName(quietFile)!); File.WriteAllText(quietFile, ""); } catch (IOException) { }
             break;
         }
-        Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
-        try { await Play(); }
+        try
+        {
+            while ((_checkingChanges || Surface.HasPrompt) && !_closed) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder, or under its prompts)
+            if (_closed) return;
+            Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);   // (set only now, so a plain Play queued during the wait does not start a room game)
+            await Play();
+        }
         finally { Surface.PrivatePlay = null; Surface.InvalidateVisual(); }
     }
 
@@ -108,7 +113,7 @@ public sealed partial class MainWindow
         window.Opened += (_, _) => { if (lastCode != "") { code.Focus(); code.SelectAll(); } };
         foreach (Control c in new Control[]
         {
-            Words("Both start the game without mods. Your mod list and settings stay as they are."),
+            Words("Both start the game with your enabled mods: the host and the joiner need the same ones. Your mod list and settings stay as they are."),
             Words("In the game: Local Wireless > Create a Room. The game copies your room code to give to friends."),
             Words("The code contains your internet address: share it only with people you trust."),
             host,
