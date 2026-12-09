@@ -1083,7 +1083,12 @@ namespace OpenSmash.Launcher
             // the error's own line: the installer's "ERROR: ..." (its catch), else the log's last error line when the
             // window only knows "It stopped (code N)" - the code is made of the first line, which must say what happened
             var tail = _log.Skip(Math.Max(0, _log.Count - 400)).ToList();
-            string? said = tail.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal))?.Substring(6).Trim();
+            // (of the failing step's lines: "ERROR: The build stopped (the message above says why)" gives way to the ERROR
+            // line before it, which says why - LauncherForm.PointsAbove; an earlier step's ERROR line is not taken)
+            int stepStart = tail.FindLastIndex(l => Regex.IsMatch(l, @"^\[\d+/\d+\] "));
+            var errors = tail.Skip(Math.Max(0, stepStart)).Where(l => l.StartsWith("ERROR:", StringComparison.Ordinal)).Select(l => l.Substring(6).Trim()).ToList();
+            string? said = errors.LastOrDefault(l => !LauncherForm.PointsAbove(l)) ?? errors.LastOrDefault()
+                           ?? tail.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal))?.Substring(6).Trim();
             if (string.IsNullOrEmpty(said) && _errMsg.StartsWith("It stopped (code", StringComparison.Ordinal)) said = LauncherForm.ErrorLine(string.Join("\n", tail));
             string error = !string.IsNullOrEmpty(said) && !_errMsg.Contains(said, StringComparison.Ordinal) ? said + "\n" + _errMsg : _errMsg;
             var f = new SetupFailure
