@@ -753,6 +753,9 @@ class InstallerDecisionTests(unittest.TestCase):
             local = 'b' * 40
             Path(root, 'tools').mkdir()
             Path(root, 'tools', 'source_version.txt').write_text(f'{local} 2026-11-27')
+            for f in ('runtime/recomp.h', 'runtime/gpu_shader_cache.h', 'tools/recomp.py', 'tools/build_game.py', 'tools/cc.py'):
+                os.makedirs(os.path.join(root, os.path.dirname(f)), exist_ok=True)
+                Path(root, f).write_text('x')   # (a complete copy: nothing missing to fetch again)
             base = (f"$env:OPENSMASH_UPDATE_COMMIT = '{local}'; $Root = '{root}'; "
                     "function Update-FromZip { 'ZIP' }; function Invoke-Api { 'API' }; ")
             out = ps_text(base + "'result=' + (Step-Update)")
