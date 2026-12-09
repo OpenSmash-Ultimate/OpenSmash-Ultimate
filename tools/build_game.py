@@ -1085,8 +1085,10 @@ def write_romfs_cfg(game, keys, the_program):
     elif state == "patch":   # an update: its data is a patch over the game's own, applied by update.py
         base = gamefiles.base_program(result["contents"], program)
         if not base:
+            hint = gamefiles.EMULATOR_HINT.get(gamefiles.emulator_store(game))
             raise Failed(f"{gamefiles.where(program)} is the game's update, whose data is a patch over the game's own: "
-                         f"OpenSmash also needs the game itself (its program .nca, or its .nsp) in {game}, next to it.")
+                         f"OpenSmash also needs the game itself (its program .nca, or its .nsp) in {game}, next to it."
+                         + (" " + hint if hint else ""))
         base_cfg = os.path.join("dump", "modules", "romfs_base.cfg")
         if base["romfs"] != "plain" and data_in_place():   # (the base read where it is: no decrypted copy of it)
             log(f"  {gamefiles.where(base)}: the game's own data read in place, decrypted as it is read (SSBU_DATA_IN_PLACE=1: "
