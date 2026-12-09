@@ -446,13 +446,17 @@ class CompilerDownload:
     @classmethod
     def ask(cls, broken=False):
         import msvc_deps
+        # (F2B74FAB, 0.5.7) the terms were accepted when deps\msvc was made (its record says when): set up afresh, they are
+        # not asked again. Asked again, a launcher's build - nobody to answer, or nobody seeing the question - stopped
+        # with deps\llvm and deps\msvc already removed, and the next update found no compiler and nothing to repair from.
+        accepted = bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
         if broken:   # (deps\llvm and deps\msvc there, but no good: set up afresh)
             log("  the compiler in deps\\llvm and deps\\msvc does not work: downloading it again")
             msvc_deps.remove()
         log("  getting a compiler that needs no Visual Studio: LLVM's clang from GitHub, and Microsoft's C runtime and")
         log("  Windows SDK from Microsoft's servers, into deps\\llvm and deps\\msvc (about 570 MB, while the game files are prepared)")
         try:
-            agreed = msvc_deps.agree()
+            agreed = msvc_deps.agree(accept=accepted)
         except msvc_deps.Failed as e:
             raise Failed(f"{e} Check the internet connection and run this again, or install Visual Studio (setup guide step 4).")
         if not agreed[0]:

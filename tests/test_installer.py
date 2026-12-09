@@ -315,6 +315,22 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('STEPS: check', out)
             self.assertNotIn('msvc_deps', out.split('STEPS: ')[-1])
 
+    def test_update_repairs_without_deps_msvc_record(self):
+        # (F2B74FAB: deps\msvc's record gone too; deps\llvm's record, a deps folder, or install.log's line shows the terms
+        # were accepted here: msvc_deps.py install --accept-license, and the missing files are named)
+        for name, make in (('llvm record', lambda t: (os.makedirs(os.path.join(t, 'deps', 'llvm')),
+                                                       Path(t, 'deps', 'llvm', 'windowsmash.json').write_text('{}'))),
+                           ('msvc folder', lambda t: os.makedirs(os.path.join(t, 'deps', 'msvc'))),
+                           ('install.log', lambda t: Path(t, 'install.log').write_text(
+                               'Done in 80 s: 551 MB in deps\\llvm and deps\\msvc (downloads: 570 MB).\n'))):
+            with tempfile.TemporaryDirectory() as tmp:
+                make(tmp)
+                mocks = self.UPDATE_MOCKS.replace("$Arguments[1]); 0 }", "($Arguments[1..($Arguments.Count - 1)] -join ' ')); 0 }")
+                out = ps_text(f"$Root = '{tmp}'; $global:fails = 1; " + mocks + self.UPDATE_RUN)
+            self.assertIn('STEPS: check,python:msvc_deps.py install --accept-license,check,build', out, name)
+            self.assertIn('missing: ', out, name)
+            self.assertIn('deps\\llvm\\bin\\clang-cl.exe', out, name)
+
     def test_update_game_build_skips_current_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))

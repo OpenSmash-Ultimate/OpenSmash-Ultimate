@@ -627,8 +627,11 @@ class CompilerDownloadTests(unittest.TestCase):
         self.deps.Failed = type('Failed', (Exception,), {})
         self.deps.log = print
         self.deps.answer, self.deps.result, self.deps.removed = (True, {'license': 'https://x/license'}), 0, False
-        self.deps.agree = lambda: self.deps.answer
+        self.deps.accepted = []
+        self.deps.agree = lambda accept=False: self.deps.accepted.append(accept) or self.deps.answer
         self.deps.remove = lambda: setattr(self.deps, 'removed', True)
+        self.deps.MSVC_DIR, self.deps.record = 'deps/msvc', None
+        self.deps.read_record = lambda folder: self.deps.record
 
         def install(agreed):
             self.deps.log('  deps\\llvm: LLVM 23.1.3, 326 files, 226 MB')
@@ -649,6 +652,21 @@ class CompilerDownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(self.ns['Failed'], 'No compiler'):
             self.ns['check_tools'](fetch=False)   # (--check: the installer decides what to get)
         self.assertIsNone(self.ns['check_tools'](fetch=False))   # a compiler that works: nothing to do
+
+    def test_broken_compiler_set_up_again_without_asking_the_terms_again(self):
+        # (F2B74FAB: a launcher's build removed deps\llvm and deps\msvc, then waited on the terms nobody saw, and stopped)
+        self.problems = ['clang-cl.exe could not build a test program.']
+        import cc
+        self.deps.record = {'license_accepted': '2026-12-01T10:00:00'}
+        with mock.patch.object(cc, 'WINSYSROOT', 'deps/msvc'):
+            self.assertIsNotNone(self.ns['check_tools']())
+        self.assertTrue(self.deps.removed)
+        self.assertEqual(self.deps.accepted, [True])
+        self.deps.record, self.deps.accepted = None, []
+        self.problems = ['No compiler (clang-cl.exe) was found.']
+        with mock.patch.object(cc, 'WINSYSROOT', None):
+            self.ns['check_tools']()
+        self.assertEqual(self.deps.accepted, [False])   # (never set up here: asked, as before)
 
     def test_downloaded(self):
         self.problems = ['No compiler (clang-cl.exe) was found.']
@@ -679,7 +697,7 @@ class CompilerDownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(self.ns['Failed'], "Microsoft's license terms were not accepted"):
             self.ns['CompilerDownload'].ask()
 
-        def offline():
+        def offline(accept=False):
             raise self.deps.Failed("Microsoft's Visual Studio channel list could not be read: no network.")
         self.deps.agree = offline
         with self.assertRaisesRegex(self.ns['Failed'], 'Check the internet connection'):
