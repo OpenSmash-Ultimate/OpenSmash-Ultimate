@@ -553,6 +553,7 @@ namespace OpenSmash.Launcher
             if (_rebuildPrompt) PaintRebuildPrompt(g, W, H);
             if (_sharePrompt) PaintSharePrompt(g, W, H);
             if (_checkModsPrompt) PaintCheckModsPrompt(g, W, H);
+            if (_noticePrompt) PaintNoticePrompt(g, W, H);   // (LauncherForm.Notices.cs)
         }
 
         // ---------------------------------------------------------------------------
