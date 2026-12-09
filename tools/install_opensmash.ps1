@@ -602,13 +602,21 @@ function Invoke-Download {
     $dir = Split-Path -Parent $Dest
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $partial = "$Dest.partial"
+    # Windows PowerShell 5.1's -OutFile takes its path as a wildcard pattern and has no literal form: a folder
+    # named with [ ] (as "Super Smash Bros. Ultimate [OpenSmash]") fails with "the specified file was not found"
+    # (#757), and escaping it does not help. Such a download goes to the temporary folder first.
+    $out = $partial
+    if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($partial)) {
+        $out = Join-Path ([IO.Path]::GetTempPath()) ('opensmash-' + [guid]::NewGuid().ToString('N') + '.partial')
+    }
     $old = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'   # (the progress bar makes Windows PowerShell's downloads very slow)
     try {
-        Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent }
+        Invoke-WebRequest -Uri $Url -OutFile $out -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent }
     } finally {
         $ProgressPreference = $old
     }
+    if ($out -ne $partial) { Move-Item -LiteralPath $out -Destination $partial -Force }
     Move-Item -LiteralPath $partial -Destination $Dest -Force
     Write-Info ("  {0:N1} MB" -f ((Get-Item -LiteralPath $Dest).Length / 1MB))
 }
