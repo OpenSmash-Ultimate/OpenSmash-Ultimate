@@ -1,4 +1,4 @@
-"""The Online results' tag shows mastery points (runtime/hle_mastery_tag.c, mastery_tag_core.c): the numbers, built and
+"""The Online results' tag shows mastery points (runtime/hle_mastery_tag.c, net_mastery_tag.c): the numbers, built and
 run from tools/dev/masterytagtest.c, and the wrap of the game's number function, read from the sources (only a build with
 the game runs it)."""
 from pathlib import Path
@@ -33,7 +33,7 @@ class TagNumbers(unittest.TestCase):
         try:
             exe = os.path.join(d, 'masterytagtest.exe')
             r = subprocess.run([cc.CLANG, '/nologo', '/O1', *cc.LINK_FLAGS, *cc.CFLAGS, str(ROOT / 'tools' / 'dev' / 'masterytagtest.c'),
-                                str(ROOT / 'runtime' / 'mastery_tag_core.c'), str(ROOT / 'runtime' / 'net_discord_core.c'),
+                                str(ROOT / 'runtime' / 'net_mastery_tag.c'), str(ROOT / 'runtime' / 'net_discord_core.c'),
                                 '/Fe' + exe, '/Fo' + d + os.sep, '/link', *cc.LINK_OPTIONS], capture_output=True, text=True, cwd=d)
             self.assertEqual(r.returncode, 0, 'masterytagtest.c did not build:\n' + r.stdout + r.stderr)
             r = subprocess.run([exe], capture_output=True, text=True, timeout=60, cwd=d)

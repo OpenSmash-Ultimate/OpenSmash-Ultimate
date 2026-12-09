@@ -1,4 +1,4 @@
-/* Offline checks of the Online results' tag with mastery points (runtime/mastery_tag_core.c): the points a match
+/* Offline checks of the Online results' tag with mastery points (runtime/net_mastery_tag.c): the points a match
  * should earn by the lobbies' formula and which tag shows them. tests/test_mastery_tag.py builds and runs it; exit code
  * 0 when every check passes. */
 #include <stdio.h>

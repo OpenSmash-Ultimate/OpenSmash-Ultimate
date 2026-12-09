@@ -1,5 +1,5 @@
 /* OpenSmash mastery points on the Online results' tag (the panel that showed the Global Smash Power): what it shows,
- * worked out without the game (mastery_tag_core.c, tests/test_mastery_tag.py), and the game's side
+ * worked out without the game (net_mastery_tag.c, tests/test_mastery_tag.py), and the game's side
  * (hle_mastery_tag.c: the panel's number function wrapped, the player's points asked of the lobbies). */
 #pragma once
 #include <stdint.h>

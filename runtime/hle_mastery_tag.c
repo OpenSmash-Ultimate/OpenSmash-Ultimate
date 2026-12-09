@@ -1,4 +1,4 @@
-/* OpenSmash mastery points on the Online results' tag, the game's side (mastery_tag.h; the numbers: mastery_tag_core.c).
+/* OpenSmash mastery points on the Online results' tag, the game's side (mastery_tag.h; the numbers: net_mastery_tag.c).
  *
  * The Online results show a tag per player with its Global Smash Power, before and after the match (the page a player
  * opens with A on the winner screen; SSBU Arena found it on 13.0.4 and it is at the same place in 13.0.5): the page,
