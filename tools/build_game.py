@@ -1440,6 +1440,31 @@ def program_holders_plan(processes, unattended, env=os.environ):
     return "close"
 
 
+def set_aside(path, shown_name, tries=3, pause=1.0, env=os.environ):
+    """(Windows) A program or library still held - the game, or an antivirus reading it - can be renamed though not
+    written: it becomes <name>.old, so the link writes a new one (0.5.7: 7 PCs whose build after the update stopped on
+    "permission denied" for build\\ssbu.exe or ssbu_game.dll). An older .old is removed first when it can be; tried
+    `tries` times. True when path is free now. SSBU_SET_ASIDE_PROGRAM=0: not tried, as 0.5.7."""
+    if LINUX or MACOS or env.get("SSBU_SET_ASIDE_PROGRAM", "").strip() == "0":
+        return False
+    old = path + ".old"
+    for i in range(tries):
+        try:
+            if os.path.exists(old):
+                try:
+                    os.remove(old)
+                except OSError:   # (the last one still held as well: a numbered name)
+                    old = f"{path}.{int(time.time())}.old"
+            os.replace(path, old)
+            log(f"  {shown_name} is held by another program: renamed to {os.path.basename(old)}, and a new one is built "
+                "(the old one is removed by a later build)")
+            return True
+        except OSError:
+            if i + 1 < tries:
+                time.sleep(pause)
+    return False
+
+
 def free_program(path, shown_name, wait=10.0, recheck=2.0):
     """The game's program at path is to be built over and cannot be written (in_use): what holds it is ended, waited
     for or named (program_holders_plan). Raises Failed when it stays held."""
@@ -1469,6 +1494,8 @@ def free_program(path, shown_name, wait=10.0, recheck=2.0):
     while in_use(path) and time.time() < end:
         time.sleep(0.5)
     if not in_use(path):
+        return
+    if plan in ("wait", "end") and set_aside(path, shown_name):   # (a game with its window open: closed by the player)
         return
     if plan == "wait":
         raise Failed(f"{shown_name} can't be written, though no game runs from it: another program holds it (most often "
@@ -1694,6 +1721,8 @@ def build(a):
     else:
         if in_use(EXE):
             free_program(EXE, exe)
+        if dll and in_use(game_library()):   # (the game's library: held the same way - an antivirus, a game not ended)
+            free_program(game_library(), os.path.relpath(game_library(), ROOT))
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             plugins_first(a.jobs)
         if not MACOS:

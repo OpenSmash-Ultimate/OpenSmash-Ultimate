@@ -945,6 +945,30 @@ class ProgramHoldersTests(unittest.TestCase):
             ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
         self.assertEqual(ended, [])
 
+    def test_held_program_set_aside(self):
+        # (0.5.7: 7 PCs whose update build stopped on "permission denied" for build\ssbu.exe or ssbu_game.dll, held by no
+        # game - an antivirus: renamed to .old, which Windows allows for a file in use, and built anew)
+        ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free4')['free_program'].__globals__
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, 'ssbu.exe')
+            Path(exe).write_bytes(b'new-held')
+            Path(exe + '.old').write_bytes(b'older')
+            ns.update(windows_game_processes=lambda path: [], in_use=lambda path: os.path.exists(path), LINUX=False, MACOS=False,
+                      NO_INPUT=True, log=lambda msg='': None)
+            ns['free_program'](exe, 'build\\ssbu.exe', wait=0, recheck=0)
+            self.assertFalse(os.path.exists(exe))
+            self.assertEqual(Path(exe + '.old').read_bytes(), b'new-held')
+            # a game with its window open: not set aside, the player closes it
+            Path(exe).write_bytes(b'running')
+            ns.update(windows_game_processes=lambda path: [(4246, True)])
+            with self.assertRaises(ns['Failed']):
+                ns['free_program'](exe, 'build\\ssbu.exe', wait=0, recheck=0)
+            self.assertTrue(os.path.exists(exe))
+            # switched off: as 0.5.7
+            self.assertFalse(ns['set_aside'](exe, 'build\\ssbu.exe', env={'SSBU_SET_ASIDE_PROGRAM': '0'}))
+        launcher = (ROOT / 'tools/build_game.py').read_text(encoding='utf-8')
+        self.assertIn('if dll and in_use(game_library()):', launcher)
+
     def test_window_seen_at_the_second_look_is_kept(self):
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free3')['free_program'].__globals__
         ended, looks = [], iter([[(4245, False)], [(4245, True)]])
