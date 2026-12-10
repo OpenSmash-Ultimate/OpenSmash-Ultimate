@@ -57,6 +57,51 @@ int main(void) {
     CHECK(quit_notice_drop_error(end + 15000, end, -0x3e1, 0) == 0);
     CHECK(quit_notice_drop_error(end + 15000, end, -0x3e0, 1) == 0);
     CHECK(quit_notice_drop_error(end + 121000, end, -0x3e1, 1) == 0);
+    /* (10/12 night) THE ORDER: the other game gone 0.4 s after the end, the station handler's -989 at 0.45 s (run qn_key_rb),
+     * the notice decided only at 3.4 s. The error is held, then dropped at the decision: never queued. */
+    {   double gone = end + 400, err = end + 450;
+        CHECK(STEP(gone, err) == QUIT_NOTICE_WAIT);                    /* not decided when the error comes */
+        CHECK(quit_notice_drop_error(err, 0, -0x3dd, 1) == 0);          /* (the rule alone let it through: the failure) */
+        CHECK(quit_notice_hold(err, end, 0, -0x3dd, 1, 300) == 1);      /* held */
+        int dropped = 0;
+        for (double t = err; t < err + 8000 && !dropped; t += 16) {   /* the game's frame ends; the watch decides meanwhile */
+            int d = STEP(gone, t), h = quit_notice_held(t, err, gone, d, 3000);
+            CHECK(h != QUIT_HELD_QUEUE);
+            if (h == QUIT_HELD_DROP) { dropped = 1; CHECK(t >= gone + 3000 && t < gone + 3100); }
+        }
+        CHECK(dropped);
+    }
+    /* the other game still up (the game queued -989 because the other closed its session): heard after the hold, queued */
+    {   double err = end + 450; int queued = 0;
+        CHECK(quit_notice_hold(err, end, 0, -0x3dd, 1, 300) == 1);
+        for (double t = err; t < err + 8000 && !queued; t += 16) {
+            int d = STEP(t - 50, t), h = quit_notice_held(t, err, t - 50, d, 3000);
+            CHECK(h != QUIT_HELD_DROP);
+            if (h == QUIT_HELD_QUEUE) { queued = 1; CHECK(t <= err + 600); }
+        }
+        CHECK(queued);
+    }
+    /* this game's own link: in doubt at the error, never held; lost after the hold, the notice waits and the error is queued */
+    CHECK(quit_notice_hold(end + 450, end, 0, -0x3dd, 1, 2600) == 0);
+    CHECK(quit_notice_hold(end + 450, end, 0, -0x3dd, 1, -1) == 0);
+    {   double gone = end + 400, err = end + 450; int queued = 0;
+        for (double t = err; t < err + 8000 && !queued; t += 16) {
+            int d = STEPL(gone, t, 9000), h = quit_notice_held(t, err, gone, d, 3000);
+            CHECK(h != QUIT_HELD_DROP);
+            if (h == QUIT_HELD_QUEUE) { queued = 1; CHECK(t > err + 6000); }
+        }
+        CHECK(queued);
+    }
+    /* given up (STOP) or a watch ended: queued; held only for those codes, those callers, in the window, before a decision */
+    CHECK(quit_notice_held(end + 1000, end + 450, end + 400, QUIT_NOTICE_STOP, 3000) == QUIT_HELD_QUEUE);
+    CHECK(quit_notice_held(end + 1000, end + 450, end + 400, QUIT_NOTICE_SHOW, 3000) == QUIT_HELD_DROP);
+    CHECK(quit_notice_hold(end + 450, end, 0, -0x3e0, 1, 300) == 0);
+    CHECK(quit_notice_hold(end + 450, end, 0, -0x3dd, 0, 300) == 0);
+    CHECK(quit_notice_hold(end + 450, end, 1, -0x3dd, 1, 300) == 0);
+    CHECK(quit_notice_hold(end + 450, 0, 0, -0x3dd, 1, 300) == 0);         /* (no watch: a mid-match quit, no notice armed) */
+    CHECK(quit_notice_hold(end - 100, end, 0, -0x3dd, 1, 300) == 0);       /* (before the fight's end) */
+    CHECK(quit_notice_hold(end + 20100, end, 0, -0x3dd, 1, 300) == 0);     /* (past the window) */
+    CHECK(quit_notice_hold(end + 19000, end, 0, -0x3e1, 1, 300) == 1);
     puts("ok");
     return 0;
 }
@@ -99,6 +144,21 @@ class QuitNoticeWiring(unittest.TestCase):
         self.assertIn('quit_notice_drop_error(now_ms(), gone, code, from_end)', hook)
         self.assertIn('getenv("SSBU_QUIT_NOERR")', hook)
         self.assertTrue(hook.rstrip().endswith('quit_errq_orig(c);'))
+        self.assertIn('quit_hold(c, gen, code)) return;', hook)
+
+    def test_held_error_back_on_the_game_thread(self):
+        """The hold: a held error goes back to the game's queue from the frame end (the game's thread), on a copy of its context."""
+        core = read('runtime/hle_rb_core.c')
+        fe = core[core.index('static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {'):]
+        fe = fe[:fe.index('\n}\n')]
+        self.assertIn('quit_held_tick(c);', fe)
+        self.assertLess(fe.index('quit_held_tick(c);'), fe.index('if (!rb_on'))
+        tick = core[core.index('static void quit_held_tick(Cpu *c) {'):]
+        tick = tick[:tick.index('\n}\n')]
+        self.assertIn('if (!quit_held_n) return;', tick.split('\n')[1])
+        self.assertIn('Cpu t = *c;', tick)
+        self.assertIn('quit_errq_orig(&t);', tick)
+        self.assertIn('quit_notice_held(now,', tick)
         self.assertIn('#define QUIT_ERRQ 0x710167ebf0ull', core)
         inst = core[core.index('static void quit_errq_install(void) {'):]
         self.assertLess(inst.index('getenv("SSBU_QUIT_NOERR")'), inst.index('rt_hook_function(QUIT_ERRQ'))

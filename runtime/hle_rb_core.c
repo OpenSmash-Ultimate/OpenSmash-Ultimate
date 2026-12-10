@@ -154,6 +154,7 @@ static double now_ms(void) {
 
 static void frame_end_before(Cpu *c, const u64 args[8], void *ctx);
 static void frame_end_after(Cpu *c, const u64 args[8], void *ctx);
+static void quit_held_tick(Cpu *c);   /* (the opponent-quit notice's held error: SSBU_QUIT_NOERR) */
 static void record_before(Cpu *c, const u64 args[8], void *ctx);
 static void record_after(Cpu *c, const u64 args[8], void *ctx);
 static int rb_by_default;   /* (rollback netplay on because the game was started online: net.h's net_rollback_default) */
@@ -4654,6 +4655,7 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)ctx;
     u64 p1 = args[0], p3 = args[2];   /* (as the game called it) */
     seg_fe_out = now_ms();
+    quit_held_tick(c);   /* (SSBU_QUIT_NOERR: an error held for the opponent-quit notice, below) */
     /* (net mode: outside fights too: the entrance and the countdown before "GO" run on logic frames as well,
      * and a slower PC caught up there with extra ones: two PCs began the fight a frame apart, animations and
      * an idle variant's random draw out of step (twopc3: Kazuya's wait motion at frame 63 on one PC, 64 on the
@@ -5299,6 +5301,7 @@ double net_heard_ago(u32 ip);   /* (hle_net.c, net.h) */
 double net_link_heard_ms(void);   /* (net_relay.c, net.h) */
 static double quit_env(const char *name, double otherwise) { const char *e = getenv(name); return e && *e ? atof(e) : otherwise; }
 static volatile LONG quit_decided;   /* (the watch under way: 0 looking, 1 decided - shown or given up) */
+static volatile LONG quit_verdict;   /* (... and how: QUIT_NOTICE_SHOW or QUIT_NOTICE_STOP) */
 static double quit_end_ms, quit_gone_end;   /* (its fight's end; that end once "Opponent disconnected" was shown, else 0) */
 static SRWLOCK quit_lock = SRWLOCK_INIT;
 /* one look (the watch's thread every 200 ms, and quit_errq_hook): QUIT_NOTICE_WAIT / SHOW / STOP; SHOW and STOP once */
@@ -5311,7 +5314,7 @@ static int quit_look(LONG gen, int from_error) {
     if (r == QUIT_NOTICE_WAIT) return r;
     AcquireSRWLockExclusive(&quit_lock);
     int first = quit_gen == gen && !quit_decided;
-    if (first) { quit_decided = 1; if (r == QUIT_NOTICE_SHOW) quit_gone_end = end; }
+    if (first) { quit_verdict = r; quit_decided = 1; if (r == QUIT_NOTICE_SHOW) quit_gone_end = end; }
     ReleaseSRWLockExclusive(&quit_lock);
     if (!first) return QUIT_NOTICE_STOP;
     if (r == QUIT_NOTICE_SHOW) {
@@ -5350,6 +5353,60 @@ static DWORD WINAPI quit_self(LPVOID arg) {   /* (TEST: SSBU_TEST_QUIT_AT_END) *
 #define QUIT_STATION_GONE_2 0x71016cfc44ull
 #define QUIT_STATION_GONE_3 0x71016cbc9cull
 static GuestFn *quit_errq_orig;
+/* (10/12 night) The hold (quit_notice.h quit_notice_hold): the station handler's error that comes before the notice is
+ * decided (~0.45 s after the fight's end, the other game already gone) is kept here, not queued; the game's thread looks at
+ * it at each frame end (quit_held_tick, from frame_end_after: the game's main thread, as the fight netcode that queued it)
+ * and drops it once "Opponent disconnected" is shown, or queues it then, as the game would have, when the notice is given
+ * up, the other game is heard again, its own link was in doubt or no decision came in time. No wait on the game's thread:
+ * a look at a count each frame while nothing is held. */
+#define QUIT_HELD_N 4
+typedef struct { u64 q, w2, w3; int code; double at; LONG gen; DWORD tid; } QuitHeld;
+static QuitHeld quit_held_e[QUIT_HELD_N];
+static volatile LONG quit_held_n;
+static int quit_hold(Cpu *c, LONG gen, int code) {
+    double now = now_ms(), link = net_link_heard_ms();
+    if (quit_gen != gen || !quit_notice_hold(now, quit_end_ms, quit_decided, code, 1, link)) return 0;
+    AcquireSRWLockExclusive(&quit_lock);
+    int k = quit_held_n, dup = 0;
+    for (int i = 0; i < k; i++) if (quit_held_e[i].code == code && quit_held_e[i].w3 == (c->x[3] & 0xff)) dup = 1;   /* (the queue takes a code and type once) */
+    if (!dup && k < QUIT_HELD_N) {
+        quit_held_e[k].q = c->x[0]; quit_held_e[k].code = code; quit_held_e[k].w2 = c->x[2] & 0xff; quit_held_e[k].w3 = c->x[3] & 0xff;
+        quit_held_e[k].at = now; quit_held_e[k].gen = gen; quit_held_e[k].tid = GetCurrentThreadId();
+        quit_held_n = k + 1;
+    }
+    ReleaseSRWLockExclusive(&quit_lock);
+    if (!dup && k >= QUIT_HELD_N) return 0;
+    fprintf(stderr, "[rb] quit notice: the game's connection error (code %d, w2 %u, w3 %u, from main+%#llx) %.2f s after the fight's end, before the notice is decided: held (this game's relay answered %.0f ms ago; thread %lu)\n",
+            code, (unsigned)(c->x[2] & 0xff), (unsigned)(c->x[3] & 0xff), (unsigned long long)(c->x[30] - 0x7100000000ull), (now - quit_end_ms) / 1000, link, (unsigned long)GetCurrentThreadId());
+    return 1;
+}
+static void quit_held_tick(Cpu *c) {   /* (the game's thread, each frame end) */
+    if (!quit_held_n) return;
+    double now = now_ms(), quiet = quit_env("SSBU_QUIT_NOTICE_S", 3) * 1000;
+    u32 ip = online_peer_ip;
+    double a = net_heard_ago(ip), b = rbl_relay_heard_ago(ip), ago = a < b ? a : b, last = ago < 1e11 ? now - ago : 0;
+    AcquireSRWLockExclusive(&quit_lock);
+    int n = quit_held_n, k = 0, m = 0, act[QUIT_HELD_N];
+    QuitHeld e[QUIT_HELD_N];
+    for (int i = 0; i < n; i++) {
+        int d = quit_held_e[i].gen != quit_gen ? QUIT_NOTICE_STOP : quit_decided ? (int)quit_verdict : QUIT_NOTICE_WAIT;
+        int r = quit_notice_held(now, quit_held_e[i].at, last, d, quiet);
+        if (r == QUIT_HELD_KEEP) quit_held_e[k++] = quit_held_e[i];
+        else { e[m] = quit_held_e[i]; act[m++] = r; }
+    }
+    quit_held_n = k;
+    ReleaseSRWLockExclusive(&quit_lock);
+    for (int j = 0; j < m; j++) {
+        const char *why = act[j] == QUIT_HELD_DROP ? "dropped: \"Opponent disconnected\" shown (SSBU_QUIT_NOERR)" : "queued now, as the game would have (the notice given up, the other game heard again, or no decision in time)";
+        fprintf(stderr, "[rb] quit notice: the held error (code %d, w2 %u, w3 %u, held %.2f s, thread %lu; this thread %lu): %s\n", e[j].code, (unsigned)e[j].w2, (unsigned)e[j].w3,
+                (now - e[j].at) / 1000, (unsigned long)e[j].tid, (unsigned long)GetCurrentThreadId(), why);
+        if (act[j] != QUIT_HELD_QUEUE || !quit_errq_orig) continue;
+        Cpu t = *c;   /* (a copy: the frame end's own registers stay as they are) */
+        t.x[0] = e[j].q; t.x[1] = (u64)(u32)e[j].code; t.x[2] = e[j].w2; t.x[3] = e[j].w3;
+        t.sp = (c->sp - 0x4000) & ~15ull; t.x[30] = 0;   /* (below the caller's frame) */
+        quit_errq_orig(&t);
+    }
+}
 static void quit_errq_hook(Cpu *c) {
     u64 lr = c->x[30]; int code = (int)(i32)(u32)c->x[1];
     int from_end = (lr >= QUIT_FIGHT_END_LO && lr < QUIT_FIGHT_END_HI) || lr == QUIT_STATION_GONE_1 || lr == QUIT_STATION_GONE_2 || lr == QUIT_STATION_GONE_3;
@@ -5364,6 +5421,7 @@ static void quit_errq_hook(Cpu *c) {
                     code, (unsigned)(c->x[2] & 0xff), (unsigned)(c->x[3] & 0xff));
             return;
         }
+        if (!(e && *e == '0') && quit_hold(c, gen, code)) return;   /* (held: the notice not decided yet; quit_held_tick) */
     }
     {   static LONG n; if (InterlockedIncrement(&n) <= 20) fprintf(stderr, "[rb] the game queues a network error: code %d, w2 %u, w3 %u, from main+%#llx%s\n", code,
                                                                 (unsigned)(c->x[2] & 0xff), (unsigned)(c->x[3] & 0xff), (unsigned long long)(lr - 0x7100000000ull), from_end ? " (its fight netcode's end)" : ""); }
