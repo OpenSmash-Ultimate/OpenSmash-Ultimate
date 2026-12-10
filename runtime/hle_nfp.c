@@ -308,7 +308,7 @@ static void nfp_derive_keys(const u8 *plain, u8 data[48], u8 tag[48]) {
 /* Decrypt a raw tag image. Returns 1 when both HMACs still verify (a dump edited after its last
  * signing will not, but it is still usable: the game may have written it with another tool). */
 static int nfp_unpack(const u8 *raw, u8 *plain) {
-    u8 inner[NFP_DUMP_SIZE], dk[48], tk[48], h[32];
+    u8 inner[NFP_DUMP_SIZE] = {0}, dk[48], tk[48], h[32];   /* (the tag map stops at 0x208) */
     nfp_tag_to_internal(raw, inner);
     memcpy(plain, inner, NFP_DUMP_SIZE);
     nfp_derive_keys(inner, dk, tk);
