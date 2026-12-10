@@ -232,6 +232,41 @@ class Nup(unittest.TestCase):
             _path, title, rec, _result = build_game.find_nup_program([str(path)])
         self.assertEqual((title, rec["kind"]), (APP, "base"))
 
+    def test_the_update_nup_is_remembered_for_the_next_build(self):
+        """--update is saved in build_folders.txt: a rebuild without it (the launcher's, rebuild-all.ps1) reads the
+        base .nup with its separate update .nup again; another game drops it; a moved update says so."""
+        import build_game
+        base = str(pack(self.dir / "base.nup", [BASE]))
+        update = str(pack(self.dir / "update.nup", [UPDATE[:3] + (nup.STANDALONE_UPDATE,) + UPDATE[4:]]))
+        saved_file = self.dir / "build_folders.txt"
+        old = build_game.SAVED
+        build_game.SAVED = str(saved_file)
+        try:
+            saved = {"game": base}
+            got = build_game.game_update(update, base, None, saved)   # (the setup: --update given)
+            build_game.save_update(got, build_game.game_nups(base, got), saved)
+            self.assertIn(f"update={update}", saved_file.read_text())
+
+            saved = build_game.load_saved()   # (the next build: no --update)
+            got = build_game.game_update(None, base, saved["game"], saved)
+            self.assertEqual(got, update)
+            with redirect_stdout(io.StringIO()):
+                _path, _title, rec, _result = build_game.find_nup_program(build_game.game_nups(base, got))
+            self.assertEqual(rec["kind"], "update")
+
+            whole = str(pack(self.dir / "game.nup", [BASE, UPDATE]))   # (another game: the saved update not used)
+            self.assertIsNone(build_game.game_update(None, whole, saved["game"], saved))
+            build_game.save_update(None, build_game.game_nups(whole), saved)
+            self.assertNotIn("update=", saved_file.read_text())
+
+            saved["update"] = str(self.dir / "moved" / "update.nup")   # (moved or deleted since)
+            with self.assertRaises(build_game.Failed) as e:
+                build_game.game_update(None, base, base, saved)
+            self.assertIn("update .nup is not at", str(e.exception))
+            self.assertIn("moved or deleted", str(e.exception))
+        finally:
+            build_game.SAVED = old
+
     def test_romfs_tables_are_linked(self):
         head, data_off, places = nup.romfs_tables({"a/x": 3, "a/y": 0, "b": 20, "a/c/z": 5})
         self.assertEqual(struct.unpack_from("<Q", head)[0], 0x50)

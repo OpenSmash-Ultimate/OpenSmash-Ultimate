@@ -749,7 +749,7 @@ def need_folder(key):
     print(f"{NEED_FOLDER} {key}", flush=True)
 
 
-def usable_folders(game, keys, saved):
+def usable_folders(game, keys, saved, update=None):
     """(--no-input: the launcher's build after an update) The game is set up already - dump/exefs is 13.0.5's, and
     romfs.cfg (with the files it reads) and the DLC step are done - so the game files are looked at only for DLC
     added since the last build. A game or keys folder that can no longer be read (moved, deleted, emptied: 0.5.7's
@@ -759,7 +759,7 @@ def usable_folders(game, keys, saved):
         return None, keys, None
     if game_nups(game):   # (a .nup needs no keys: read again as it is, or left out the same way)
         try:
-            return game, keys, find_nup_program(game_nups(game))
+            return game, keys, find_nup_program(game_nups(game, update))
         except Failed as e:
             log(f"  the game files are not read again ({str(e).splitlines()[0]}): not needed, the game is set up already")
             return None, keys, None
@@ -810,8 +810,7 @@ def ask_folder(key, given, saved):
         problem = check(answer)
         if not problem:
             saved[key] = os.path.abspath(answer)
-            with open(SAVED, "w", encoding="utf-8", newline="\n") as f:
-                f.writelines(f"{k}={v}\n" for k, v in saved.items() if k in FOLDERS)
+            write_saved(saved)
             return saved[key]
         if given:
             if NO_INPUT:
@@ -820,15 +819,50 @@ def ask_folder(key, given, saved):
         log(f"  {problem} Try again, or close this window to stop.")
 
 
+# (beside the folders: "update", the update's own .nup given with --update, for a game .nup that holds the game alone)
+SAVED_KEYS = (*FOLDERS, "update")
+
+
+def write_saved(saved):
+    with open(SAVED, "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{k}={v}\n" for k, v in saved.items() if k in SAVED_KEYS)
+
+
 def load_saved():
     saved = {}
     if os.path.exists(SAVED):
         with open(SAVED, encoding="utf-8") as f:
             for line in f:
                 key, _, value = line.strip().partition("=")
-                if key in FOLDERS and value:
+                if key in SAVED_KEYS and value:
                     saved[key] = value
     return saved
+
+
+def game_update(given, game, saved_game, saved):
+    """The update's .nup to read with the game: --update's, else last time's (dump/build_folders.txt) when the game is
+    last time's - so a rebuild with no --update (the launcher's build after an update, tools/rebuild-all.ps1) reads a
+    base .nup with its separate update .nup again. A game named now that is not last time's drops the saved one."""
+    if given:
+        return given
+    update = saved.get("update")
+    if not update or not game or not saved_game or os.path.normcase(os.path.abspath(game)) != os.path.normcase(saved_game):
+        return None
+    if not os.path.isfile(update):
+        raise Failed(f"The game's update .nup is not at {update} any more (it was moved or deleted). Put it back "
+                     "there, or run Setup again and choose it where it is now (--update here).")
+    return update
+
+
+def save_update(update, nups, saved):
+    """Remember the update's .nup for the next build (or forget it: a game of NCAs, or a .nup without one)."""
+    want = os.path.abspath(update) if update and nups else None
+    if saved.get("update") != want:
+        if want:
+            saved["update"] = want
+        else:
+            saved.pop("update", None)
+        write_saved(saved)
 
 
 def is_nup(path):
@@ -1649,13 +1683,19 @@ def build(a):
     log("\n[3/9] Your folders")
     os.makedirs(DUMP, exist_ok=True)
     saved = load_saved()
+    saved_game = saved.get("game")   # (before ask_folder: the saved update .nup goes with this game only)
     game = keys = firmware = fonts_from = None
     found = None   # (find_program's answer, once asked; the steps below read it, never set it)
     # (the launcher's build after an update, with the game set up already: a folder that can no longer be read is
     # left out rather than stopping the update - usable_folders. SSBU_UPDATE_NEEDS_GAME_FILES=1: as 0.5.7, it stops)
     if (NO_INPUT and a.game and exefs_done and romfs_done and aoc_done()
             and os.environ.get("SSBU_UPDATE_NEEDS_GAME_FILES", "").strip() != "1"):
-        a.game, a.keys, found = usable_folders(a.game, a.keys, saved)
+        try:
+            update = game_update(getattr(a, "update", None), a.game, saved_game, saved)
+        except Failed as e:
+            log(f"  {e}")
+            update = None
+        a.game, a.keys, found = usable_folders(a.game, a.keys, saved, update)
     if a.game and os.path.exists(no_aoc):   # (a game folder named now may have DLC that the last one hadn't)
         os.remove(no_aoc)
     # (a game folder named on the command line is always looked at: it may hold another version now)
@@ -1682,7 +1722,10 @@ def build(a):
             fonts_from = "open"
         else:
             fonts_from = "firmware"
-    nups = game_nups(game, getattr(a, "update", None)) if game else []   # (the game as a .nup: tools/nup.py, no keys)
+    update = game_update(getattr(a, "update", None), game, saved_game, saved) if game else None
+    nups = game_nups(game, update) if game else []   # (the game as a .nup: tools/nup.py, no keys)
+    if game:
+        save_update(update, nups, saved)
     if nups:
         log("  the game is a .nup (" + ", ".join(os.path.basename(p) for p in nups) + "): no keys needed for it")
     elif game:
@@ -1925,7 +1968,7 @@ def main():
     launcher = "Install OpenSmash.command" if MACOS else "OpenSmash.exe"
     ap = argparse.ArgumentParser(description=f"Build the game from your own files ({launcher}).")
     ap.add_argument("--game", help=f"the folder with the game's files, or a .nup (asked; default {FOLDERS['game'][1]})")
-    ap.add_argument("--update", help="a .nup with the game's 13.0.5 update, when the game's .nup holds the game alone")
+    ap.add_argument("--update", help="a .nup with the game's 13.0.5 update, when the game's .nup holds the game alone (remembered in dump/build_folders.txt for the next build with the same game)")
     ap.add_argument("--keys", help=f"the folder with prod.keys and title.keys (asked; default {FOLDERS['keys'][1]})")
     ap.add_argument("--firmware", help="the folder with the firmware's .nca files, for your console's own fonts "
                                        "(optional: asked; without one the game uses the open fonts of third_party/fonts_open)")
