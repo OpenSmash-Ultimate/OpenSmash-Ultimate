@@ -21,11 +21,27 @@ class RecompLauncherManifest(unittest.TestCase):
     def test_format_and_inputs(self):
         self.assertEqual(self.data["format"], 1)
         ids = {i["id"] for i in self.data["inputs"]}
-        self.assertEqual(ids, {"game", "prodkeys", "titlekeys"})
+        self.assertEqual(ids, {"game", "update", "prodkeys", "titlekeys"})
         for i in self.data["inputs"]:
             if "shared" in i:
                 self.assertEqual(i["role"], "key")
                 self.assertNotIn("formats", i)
+
+    def test_nup_first_and_keys_only_for_the_folder(self):
+        # (RecompLauncher's Recomp Standards: a .nup first, unencrypted, so it never asks for keys; the folder of
+        # .xci/.nsp/.nca files asks for them. A .nup with the game alone asks for the update's .nup)
+        inputs = {i["id"]: i for i in self.data["inputs"]}
+        game = inputs["game"]["formats"]
+        self.assertEqual(game[0], {"type": "file", "extensions": ["nup"], "requires": ["update"]})
+        self.assertEqual(game[1]["requires"], ["prodkeys", "titlekeys"])
+        self.assertTrue(inputs["game"]["label"].index(".nup") < inputs["game"]["label"].index(".xci"))
+        self.assertEqual(inputs["update"]["formats"], [{"type": "file", "extensions": ["nup"]}])
+        self.assertNotIn("optional", inputs["update"])
+        # (an input left out drops its whole argument: the flag and the path are one argument, -Name:value)
+        args = self.data["prepare"]["args"]
+        for name, input_id in (("GameUpdate", "update"), ("ProdKeys", "prodkeys"), ("TitleKeys", "titlekeys")):
+            self.assertIn(f"-{name}:{{input:{input_id}}}", args)
+            self.assertNotIn(f"-{name}", args)
 
     def test_programs_are_in_the_release(self):
         self.assertTrue((ROOT / self.data["prepare"]["program"][0]).is_file())
