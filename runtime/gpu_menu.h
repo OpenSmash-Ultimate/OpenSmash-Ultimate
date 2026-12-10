@@ -27,3 +27,4 @@ int menu_frame(int *overlay, int f3);
 void menu_draw(float w, float h);
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
+void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */

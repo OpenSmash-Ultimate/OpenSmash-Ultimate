@@ -4925,6 +4925,8 @@ int net_recent_peers(u32 *out, int max, u32 within_ms);   /* (net.h) */
 #define ONLINE_WAIT_MAX_MS 45000.0   /* (the wait while the other game's rollback is heard: online_setup) */
 #define ONLINE_HEARD_MS 3000.0
 static int online_match;   /* (the match set up now is an Online one played with rollback) */
+static u32 online_peer_ip;   /* (the other game's address, a 1-on-1 match's: the opponent-quit notice, quit_watch) */
+static volatile LONG quit_gen;   /* (its watch: a new one, or this game's results over, ends the one under way) */
 static int online_lw;      /* (... and a Local Wireless room's, not a Quickplay one: online_restore) */
 static double online_agreed_ms;   /* (when its handshake agreed: the match's length for the lobby's count) */
 static int online_reported;       /* (reported to the lobby: the Online step's "over" that follows is not reported again) */
@@ -5171,8 +5173,10 @@ int rb_online_match_reported(void) {
     online_reported = 0;
     return r;
 }
+static void quit_watch_arm(void);   /* (the opponent-quit notice, below) */
 static void online_restore(void) {
     if (!online_match) return;
+    quit_watch_arm();
     online_report_match();
     /* A Local Wireless room's match (#180): its results go on rollback's own set-up, every player local as in the fight.
      * With the room's set-up back (the other player a network player again) the results no longer matched the fight's
@@ -5231,6 +5235,7 @@ static void online_forget(const char *why) {
     if (!net_online) return;
     if (net_local >= 0 || online_match) fprintf(stderr, "[rb] online: %s: this game's number and players forgotten\n", why);
     rbl_relay_online_end();
+    InterlockedIncrement(&quit_gen);   /* (a watch of the opponent-quit notice under way ends: this game's results are over) */
     online_match = 0; online_reported = 0; online_agreed_ms = 0;
     net_local = -1; net_pending = 1; online_own_pad = -1;
     hs_agreed = 0; hs_seed = 0; hs_delay_ready = 0; net_delay = online_delay_set;
@@ -5271,6 +5276,69 @@ int net_match_on(void) {
  * talks to now - from the matchmaking on, through the loading - so a game whose set-up came first waits for this one's
  * (online_setup). Nothing goes out while this game talks to no other. */
 static double here_quiet_until;   /* (this game's set-up left the match to the game's own netcode: no HERE meanwhile) */
+/* (10/12) The opponent-quit notice. After a 1-on-1 Online or Local Wireless room match whose fight ended normally, the
+ * other game closing at or right after the last KO (a crash, its window closed, a rage quit) leaves the game's own
+ * results waiting for a player whose game is gone: in Quickplay the other card stays blank, then the game's own
+ * connection error; in a room, the room's connection error. Players took it for a fault of this game. Now: from the
+ * fight's end (online_restore) a thread of its own looks every 200 ms at when anything of the other game last came -
+ * its game's own traffic (hle_net.c net_heard_ago: Pia, local wireless) or rollback's messages (rbl_relay_heard_ago:
+ * the results' MENU, HERE) - and when it has been silent SSBU_QUIT_NOTICE_S seconds (default 3), the silence begun
+ * no later than SSBU_QUIT_NOTICE_LATE_S (default 20) after the fight's end, a message at the bottom of the picture for
+ * 15 s says the other game closed (quit_notice.h has the rules). A game silent before the end (the fight's own "Lost
+ * player" box) or heard past that window, this game's results over (online_forget) or 60 s: nothing. Read only: no
+ * state of the match or of the game is touched, nothing runs in the frame. SSBU_QUIT_NOTICE=0: no watch (as 0.5.8).
+ * TEST switch SSBU_TEST_QUIT_AT_END=<ms> (default off): this game ends itself that long after a match's fight is over
+ * (the other game of a pair is then the one the notice is for). */
+#include "quit_notice.h"
+void menu_toast_for(const char *text, unsigned ms);   /* (gpu_menu.c) */
+double net_heard_ago(u32 ip);   /* (hle_net.c, net.h) */
+static double quit_env(const char *name, double otherwise) { const char *e = getenv(name); return e && *e ? atof(e) : otherwise; }
+static DWORD WINAPI quit_watch(LPVOID arg) {
+    LONG gen = (LONG)(INT_PTR)arg;
+    u32 ip = online_peer_ip;
+    double end = now_ms(), quiet = quit_env("SSBU_QUIT_NOTICE_S", 3) * 1000, late = quit_env("SSBU_QUIT_NOTICE_LATE_S", 20) * 1000;
+    for (;;) {
+        if (quit_gen != gen) { fprintf(stderr, "[rb] quit notice: the watch ends (this game's results are over, or a new match)\n"); return 0; }
+        double now = now_ms(), a = net_heard_ago(ip), b = rbl_relay_heard_ago(ip), ago = a < b ? a : b;
+        double last = ago < 1e11 ? now - ago : 0;
+        int r = quit_notice_step(end, last, now, quiet, late, 10000, 60000);
+        if (r == QUIT_NOTICE_SHOW) {
+            fprintf(stderr, "[rb] quit notice: nothing from the other game for %.1f s (last heard %.1f s after the fight's end): its game closed or lost its connection: the notice shown\n",
+                    (now - last) / 1000, (last - end) / 1000);
+            menu_toast_for(QUIT_NOTICE_TEXT, 15000);
+            return 0;
+        }
+        if (r == QUIT_NOTICE_STOP) {
+            fprintf(stderr, "[rb] quit notice: no notice: the other game %s\n", last <= 0 || last < end - 10000 ? "was not heard in the 10 s before the fight's end"
+                                                                       : last > end + late ? "is still up after the match" : "was heard to the end of the watch");
+            return 0;
+        }
+        Sleep(200);
+    }
+}
+static DWORD WINAPI quit_self(LPVOID arg) {   /* (TEST: SSBU_TEST_QUIT_AT_END) */
+    Sleep((DWORD)(INT_PTR)arg);
+    fprintf(stderr, "[rb] quit notice: TEST: this game ends itself now (SSBU_TEST_QUIT_AT_END)\n");
+    fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+}
+static void quit_watch_arm(void) {
+    {   const char *t = getenv("SSBU_TEST_QUIT_AT_END");
+        if (t && *t) { HANDLE h = CreateThread(NULL, 0, quit_self, (LPVOID)(INT_PTR)atoi(t), 0, NULL); if (h) CloseHandle(h); } }
+    const char *e = getenv("SSBU_QUIT_NOTICE");
+    if (e && *e == '0') return;
+    LONG gen = InterlockedIncrement(&quit_gen);
+    int p = 1 - net_local;
+    if (net_n != 2 || net_local < 0 || net_local > 1 || !online_peer_ip) return;   /* (1-on-1 only) */
+    if (net_self_cut || (net_gone_after[p] && net_gone_shown[p])) {
+        fprintf(stderr, "[rb] quit notice: no watch: the other game was gone before this fight's end (its box said so)\n");
+        return;
+    }
+    HANDLE h = CreateThread(NULL, 0, quit_watch, (LPVOID)(INT_PTR)gen, 0, NULL);
+    if (h) CloseHandle(h);
+    fprintf(stderr, "[rb] quit notice: watching the other game's messages after the fight (SSBU_QUIT_NOTICE)\n");
+}
 static void online_here(void) {
     static double last;
     double t = now_ms();
@@ -5310,6 +5378,7 @@ static int online_setup_try(u64 st) {
     net_n = 2;
     if (!rbl_relay_online(own, net_n, ips)) return 0;
     net_local = own; net_pending = 0;
+    online_peer_ip = seen[0];   /* (the opponent-quit notice: quit_watch) */
     if (own == 0) rbl_players(net_n);
     fprintf(stderr, "[rb] online: %s (melee mode %u): this game is player %d; waiting for the other game's rollback (up to %.0f s)\n",
             what, mode, own + 1, ONLINE_WAIT_MS / 1000);

@@ -979,7 +979,34 @@ static void backend_socket_reset(void) {
     WakeAllConditionVariable(&activity);
 }
 
+/* (the opponent-quit notice, hle_rb_core.c quit_watch) when each address last sent this game anything - the game's own
+ * traffic (Pia, local wireless), from the relay, a direct path or a backend; a few addresses, the oldest makes room */
+#define HEARD_N 16
+static struct { u32 ip; u64 at; } heard[HEARD_N];
+static SRWLOCK heard_lock = SRWLOCK_INIT;
+static void heard_note(u32 ip) {
+    if (!ip || ip == LOOPBACK) return;
+    u64 t = now_ms_();
+    AcquireSRWLockExclusive(&heard_lock);
+    int k = -1, old = 0;
+    for (int i = 0; i < HEARD_N; i++) {
+        if (heard[i].ip == ip) { k = i; break; }
+        if (heard[i].at < heard[old].at) old = i;
+    }
+    if (k < 0) k = old;
+    heard[k].ip = ip; heard[k].at = t;
+    ReleaseSRWLockExclusive(&heard_lock);
+}
+double net_heard_ago(u32 ip) {
+    u64 at = 0;
+    AcquireSRWLockShared(&heard_lock);
+    for (int i = 0; i < HEARD_N; i++) if (ip && heard[i].ip == ip) at = heard[i].at;
+    ReleaseSRWLockShared(&heard_lock);
+    return at ? (double)(now_ms_() - at) : 1e12;
+}
+
 void vsock_deliver(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *data, u32 len) {
+    heard_note(src_ip);
     if (!net_backend && dst_port == LDN_PORT) {   /* (local wireless's own messages: from local wireless alone) */
         if (src_port == LDN_PORT) ldn_receive(src_ip, data, len);
         return;

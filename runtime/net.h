@@ -143,6 +143,8 @@ void ldn_list_end(u32 seq);
 void net_send(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *data, u32 len);
 /* (hle_net.c) A datagram for this player's sockets, from the relay, another player directly, or looped back. */
 void vsock_deliver(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *data, u32 len);
+/* (hle_net.c) ms since the address ip last sent this player a datagram (vsock_deliver), 1e12: never */
+double net_heard_ago(u32 ip);
 /* (hle_net.c) Whether this player is in a local wireless network now, the player at ip one of its
  * nodes: only then do that player's direct packets reach the game. */
 int ldn_in_network(u32 ip);
