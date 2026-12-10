@@ -161,9 +161,10 @@ static void names(void) {
     CHECK(!discord_fighter_key(-1) && !discord_fighter_key(86), "keys: not playable");
     int all = 0;
     for (int i = 0; discord_fighter_key_at(i); i++) all++;
-    CHECK(all == 86 + 12, "every key: %d", all);
+    CHECK(all == 86 + 14, "every key: %d", all);
     CHECK(discord_fighter_of_key("pzenigame") == 37 && discord_fighter_of_key("ptrainer") == 37 && discord_fighter_of_key("nana") == 16, "a fighter's parts");
     CHECK(discord_fighter_of_key("elight_first") == 83 && discord_fighter_of_key("trail") == 85 && discord_fighter_of_key("mario") == 0, "a fighter's parts (2)");
+    CHECK(discord_fighter_of_key("flame_first") == 83 && discord_fighter_of_key("light_first") == 83, "Pyra / Mythra as the records name them");
     CHECK(discord_fighter_of_key("nope") == -1 && discord_fighter_of_key("") == -1 && discord_fighter_of_key(NULL) == -1, "not a key");
 }
 
