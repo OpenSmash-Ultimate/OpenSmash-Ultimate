@@ -922,6 +922,8 @@ int net_protocol_wanted(void) { configure_backend(); return net_backend ? 0 : pr
 int net_protocol_spoken(void) { start(); return joined ? (int)proto : 0; }
 int net_unreachable(void) { start(); return net_backend ? net_backend->unreachable() : configured && !joined && now_ms() - unjoined_since > UNREACHABLE_MS; }
 int net_lobby(void) { start(); return joined && lobby; }
+/* (the opponent-quit notice, hle_rb_core.c) ms since the relay last answered this game, -1: not joined or another backend */
+double net_link_heard_ms(void) { u64 p = last_pong; return !net_backend && joined && p ? (double)(now_ms() - p) : -1; }
 
 /* ---- rollback messages (net.h's NET_RB_PORT; SSBU_RB_NET=relay, hle_rb_relay.c) --------------
  * DATA between the virtual port 7701 of two players, as any game datagram: straight to a player of

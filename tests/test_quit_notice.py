@@ -22,7 +22,8 @@ else:
 SOURCE = r'''#include <stdio.h>
 #include "quit_notice.h"
 #define CHECK(x) do { if (!(x)) { printf("failed: %s (line %d)\n", #x, __LINE__); return 1; } } while (0)
-#define STEP(last, now) quit_notice_step(end, last, now, 3000, 20000, 10000, 60000)
+#define STEPL(last, now, link) quit_notice_step(end, last, now, 3000, 20000, 10000, 60000, link)
+#define STEP(last, now) STEPL(last, now, 300)
 int main(void) {
     double end = 100000;
     /* the other game closed at the last KO, 1 s before this game's fight ended: shown once 3 s silent */
@@ -43,6 +44,18 @@ int main(void) {
     /* the watch ends a minute after the end */
     CHECK(STEP(end + 19000, end + 21000) == QUIT_NOTICE_WAIT);
     CHECK(STEP(end + 60000, end + 60100) == QUIT_NOTICE_STOP);
+    /* this game's own relay link in doubt (silent 2.6 s, or not joined): never "Opponent disconnected", waits, gives up at 60 s */
+    CHECK(STEPL(end - 1000, end + 4000, 2600) == QUIT_NOTICE_WAIT);
+    CHECK(STEPL(end - 1000, end + 4000, -1) == QUIT_NOTICE_WAIT);
+    CHECK(STEPL(end - 1000, end + 60100, 9000) == QUIT_NOTICE_STOP);
+    CHECK(STEPL(end - 1000, end + 9000, 400) == QUIT_NOTICE_SHOW);   /* (link back: shown) */
+    /* SSBU_QUIT_NOERR: the game's error from its fight netcode's end, only after the notice, only codes -0x3e1 / -0x3de */
+    CHECK(quit_notice_drop_error(end + 15000, end, -0x3e1, 1) == 1);
+    CHECK(quit_notice_drop_error(end + 15000, end, -0x3de, 1) == 1);
+    CHECK(quit_notice_drop_error(end + 15000, 0, -0x3e1, 1) == 0);
+    CHECK(quit_notice_drop_error(end + 15000, end, -0x3e1, 0) == 0);
+    CHECK(quit_notice_drop_error(end + 15000, end, -0x3e0, 1) == 0);
+    CHECK(quit_notice_drop_error(end + 121000, end, -0x3e1, 1) == 0);
     puts("ok");
     return 0;
 }
@@ -73,6 +86,23 @@ class QuitNoticeRules(unittest.TestCase):
 
 
 class QuitNoticeWiring(unittest.TestCase):
+    def test_text_only_opponent_disconnected(self):
+        self.assertIn('#define QUIT_NOTICE_TEXT "Opponent disconnected"\n', read('runtime/quit_notice.h'))
+
+    def test_error_hook_narrow(self):
+        """SSBU_QUIT_NOERR: the error queue hook drops only calls from the fight netcode's end, after the notice; else the original."""
+        core = read('runtime/hle_rb_core.c')
+        hook = core[core.index('static void quit_errq_hook(Cpu *c) {'):]
+        hook = hook[:hook.index('\n}\n')]
+        self.assertIn('lr >= QUIT_FIGHT_END_LO && lr < QUIT_FIGHT_END_HI', hook)
+        self.assertIn('quit_notice_drop_error(now_ms(), gone, code, from_end)', hook)
+        self.assertIn('getenv("SSBU_QUIT_NOERR")', hook)
+        self.assertTrue(hook.rstrip().endswith('quit_errq_orig(c);'))
+        self.assertIn('#define QUIT_ERRQ 0x710167ebf0ull', core)
+        inst = core[core.index('static void quit_errq_install(void) {'):]
+        self.assertLess(inst.index('getenv("SSBU_QUIT_NOERR")'), inst.index('rt_hook_function(QUIT_ERRQ'))
+        self.assertIn('double net_link_heard_ms(void);', read('runtime/net.h'))
+
     def test_switch_first(self):
         """SSBU_QUIT_NOTICE=0: the arm returns before any watch (only the test switch comes before it)."""
         core = read('runtime/hle_rb_core.c')
