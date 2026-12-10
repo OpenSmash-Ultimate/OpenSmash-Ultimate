@@ -283,6 +283,7 @@ int main(void) {
     if (!nfp_unpack(raw, out)) { puts("packed dump did not verify"); return 1; }
     for (int i = 0; i < NFP_DUMP_SIZE; i++) {
         if ((i >= 0x08 && i < 0x28) || (i >= 0x1b4 && i < 0x1d4)) continue;   /* the HMACs are recomputed */
+        if (i >= 0x208) continue;   /* NTAG config pages: the raw side keeps the original dump's */
         if (out[i] != plain[i]) { printf("plain differs at %#x: %02x != %02x\n", i, out[i], plain[i]); return 1; }
     }
     if (!nfp_verify_plain(out)) { puts("plain tag HMAC does not verify"); return 1; }
