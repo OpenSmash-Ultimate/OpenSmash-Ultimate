@@ -39,5 +39,32 @@ static int quit_notice_drop_error(double now, double gone_end, int code, int fro
     return now - gone_end <= QUIT_NOTICE_DROP_MS;
 }
 
+/* SSBU_QUIT_NOERR, the hold (10/12 night): the game's station handler queues its error AT ONCE when the other station is
+ * already gone, ~0.45 s after the fight's end (OpenSmash run qn_key_rb), long before 3 s of silence can decide the notice.
+ * Such an error (those callers, those codes), coming before the decision, within QUIT_HOLD_WINDOW_MS of the fight's end and
+ * with this game's own relay link alive, is held (1) instead of queued; else (0) it goes on as before. decided: the watch has
+ * decided (shown or given up) - then quit_notice_drop_error says. */
+#define QUIT_HOLD_WINDOW_MS 20000.0   /* (as the notice's late_ms: the silence must begin by then) */
+#define QUIT_HOLD_HEARD_MS 500.0      /* (the other game heard this long after the hold: it is up, the error goes back) */
+#define QUIT_HOLD_EXTRA_MS 3000.0     /* (not decided quiet_ms + this after the hold: queued after all) */
+static int quit_notice_hold(double now, double end, int decided, int code, int from_fight_end, double link_ago) {
+    if (end <= 0 || decided || !from_fight_end) return 0;
+    if (code != -0x3e1 && code != -0x3de && code != -0x3dd) return 0;
+    if (now < end || now - end > QUIT_HOLD_WINDOW_MS) return 0;
+    return link_ago >= 0 && link_ago <= QUIT_NOTICE_LINK_MS;   /* (this game's own link in doubt: its error is a real one) */
+}
+/* A held error, looked at on the game's thread: QUIT_HELD_KEEP (still held), QUIT_HELD_DROP (the notice was shown for its
+ * match: never queued), QUIT_HELD_QUEUE (queued now, as the game would have: the notice given up, the other game heard
+ * after the hold, or no decision in time). decision: the watch's (QUIT_NOTICE_WAIT / SHOW / STOP; STOP also for a watch
+ * ended); last: when the other game was last heard (<= 0 never). */
+enum { QUIT_HELD_KEEP = 0, QUIT_HELD_DROP = 1, QUIT_HELD_QUEUE = 2 };
+static int quit_notice_held(double now, double held_at, double last, int decision, double quiet_ms) {
+    if (decision == QUIT_NOTICE_SHOW) return QUIT_HELD_DROP;
+    if (decision == QUIT_NOTICE_STOP) return QUIT_HELD_QUEUE;
+    if (last > held_at + QUIT_HOLD_HEARD_MS) return QUIT_HELD_QUEUE;
+    if (now - held_at > quiet_ms + QUIT_HOLD_EXTRA_MS) return QUIT_HELD_QUEUE;
+    return QUIT_HELD_KEEP;
+}
+
 /* The message: only this, only when the other game really went (English: the source of the interface's catalogs, ui_text) */
 #define QUIT_NOTICE_TEXT "Opponent disconnected"
