@@ -216,7 +216,7 @@ One player hosts a room on their own PC; the others join it with the host's addr
 
 ### From the launcher or the settings menu
 
-No batch files and no server. In the launcher, **PLAY → Host / Join** starts the game once without mods; your mods and settings stay as they are.
+No batch files and no server. In the launcher, **PLAY → Host / Join** starts the game once with your enabled mods (the host and the joiner need the same mods, as in any room); your mod list and settings stay as they are.
 
 - **Host:** open **Host / Join**, then press **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
 - **Friends:** open **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**.

@@ -1083,7 +1083,12 @@ namespace OpenSmash.Launcher
             // the error's own line: the installer's "ERROR: ..." (its catch), else the log's last error line when the
             // window only knows "It stopped (code N)" - the code is made of the first line, which must say what happened
             var tail = _log.Skip(Math.Max(0, _log.Count - 400)).ToList();
-            string? said = tail.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal))?.Substring(6).Trim();
+            // (of the failing step's lines: "ERROR: The build stopped (the message above says why)" gives way to the ERROR
+            // line before it, which says why - LauncherForm.PointsAbove; an earlier step's ERROR line is not taken)
+            int stepStart = tail.FindLastIndex(l => Regex.IsMatch(l, @"^\[\d+/\d+\] "));
+            var errors = tail.Skip(Math.Max(0, stepStart)).Where(l => l.StartsWith("ERROR:", StringComparison.Ordinal)).Select(l => l.Substring(6).Trim()).ToList();
+            string? said = errors.LastOrDefault(l => !LauncherForm.PointsAbove(l)) ?? errors.LastOrDefault()
+                           ?? tail.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal))?.Substring(6).Trim();
             if (string.IsNullOrEmpty(said) && _errMsg.StartsWith("It stopped (code", StringComparison.Ordinal)) said = LauncherForm.ErrorLine(string.Join("\n", tail));
             string error = !string.IsNullOrEmpty(said) && !_errMsg.Contains(said, StringComparison.Ordinal) ? said + "\n" + _errMsg : _errMsg;
             var f = new SetupFailure
@@ -1407,10 +1412,101 @@ namespace OpenSmash.Launcher
             game.Add(Path.Combine(app, "Ryujinx", "bis", "user", "Contents", "registered"));
             game.Add(Path.Combine(app, "Ryujinx", "sdcard", "Nintendo", "Contents", "registered"));
             keys.Add(Path.Combine(home, ".switch"));
-            _gamePath = saved.TryGetValue("game", out string? sg) ? sg : game.FirstOrDefault(Directory.Exists) ?? "";
+            _gamePath = saved.TryGetValue("game", out string? sg) ? sg : PickGameFolder(EmulatorGameDirs(app), game);
             _keysPath = saved.TryGetValue("keys", out string? sk) ? sk : keys.FirstOrDefault(p => File.Exists(Path.Combine(p, "prod.keys"))) ?? "";
             _fwPath = saved.TryGetValue("firmware", out string? sf) ? sf : firmware.FirstOrDefault(p => Directory.Exists(p) && Directory.EnumerateFiles(p, "*.nca").Any()) ?? "";
             SetStatus("Folders found on this PC are filled in. Change any of them with Browse.", Theme.Muted);
+        }
+
+        // Ryujinx plays a game from where its file is (Config.json game_dirs) and never puts it in bis\user\Contents\registered,
+        // which exists on every PC Ryujinx ran on; yuzu and the forks list their game folders in qt-config.ini. The first
+        // existing folder used to be filled in, so a Ryujinx player's setup stopped at step 7 on an empty folder ("there is no
+        // Program NCA among them", reports E73C5777). Now: a folder with a file named for the game first, then an
+        // emulator's installed-content folder with content in it, then a game folder with game files, then as before.
+        internal static string PickGameFolder(IEnumerable<string> gameDirs, IEnumerable<string> installed)
+        {
+            var dirs = gameDirs.Where(SafeIsDir).ToList();
+            var nand = installed.Where(SafeIsDir).ToList();
+            return dirs.Concat(nand).FirstOrDefault(d => GameEntries(d).Any(NamedForTheGame))
+                ?? nand.FirstOrDefault(d => GameEntries(d).Any())
+                ?? dirs.FirstOrDefault(d => GameEntries(d).Any())
+                ?? nand.FirstOrDefault() ?? "";
+        }
+
+        static bool SafeIsDir(string p)
+        {
+            try { return !string.IsNullOrWhiteSpace(p) && Directory.Exists(p); } catch { return false; }
+        }
+
+        static bool NamedForTheGame(string name)
+        {
+            string n = name.ToLowerInvariant();
+            return n.Contains("01006a800016e") || n.Contains("smash");
+        }
+
+        static readonly string[] GameExtensions = { ".nsp", ".xci", ".nsz", ".xcz", ".nca" };
+
+        // The names of the game files in a folder and one level down (as tools/gamefiles.py reads them: files, or Ryujinx's
+        // <id>.nca folders), at most a few thousand entries looked at.
+        internal static IEnumerable<string> GameEntries(string folder, int depth = 2)
+        {
+            var found = new List<string>();
+            int budget = 4000;
+            void Walk(string d, int left)
+            {
+                IEnumerable<string> entries;
+                try { entries = Directory.EnumerateFileSystemEntries(d).ToList(); } catch { return; }
+                foreach (string e in entries)
+                {
+                    if (--budget < 0) return;
+                    string name = Path.GetFileName(e);
+                    bool dir;
+                    try { dir = Directory.Exists(e); } catch { continue; }
+                    if (GameExtensions.Any(x => name.EndsWith(x, StringComparison.OrdinalIgnoreCase))) found.Add(name);
+                    else if (dir && left > 1) Walk(e, left - 1);
+                }
+            }
+            Walk(folder, depth);
+            return found;
+        }
+
+        // Ryujinx's Config.json game_dirs; yuzu's and the forks' qt-config.ini Paths\gamedirs\N\path (tools/find_inputs.py's rule).
+        internal static List<string> EmulatorGameDirs(string appData)
+        {
+            var dirs = new List<string>();
+            try
+            {
+                string cfg = Path.Combine(appData, "Ryujinx", "Config.json");
+                if (File.Exists(cfg))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(cfg));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("game_dirs", out var gd)
+                        && gd.ValueKind == JsonValueKind.Array)
+                        foreach (var d in gd.EnumerateArray())
+                            if (d.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(d.GetString())) dirs.Add(d.GetString()!);
+                }
+            }
+            catch { }
+            var gamedir = new Regex(@"^Paths\\(?:gamedirs\\\d+\\path|romsPath)=(.*)$");
+            foreach (string name in new[] { "yuzu", "eden", "sudachi", "citron", "suyu" })
+            {
+                foreach (string ini in new[] { Path.Combine(appData, name, "config", "qt-config.ini"), Path.Combine(appData, name, "qt-config.ini") })
+                {
+                    try
+                    {
+                        if (!File.Exists(ini)) continue;
+                        foreach (string line in File.ReadLines(ini))
+                        {
+                            var m = gamedir.Match(line.Trim());
+                            string v = m.Success ? m.Groups[1].Value : "";
+                            if (v.Length > 0 && v != "SDMC" && v != "UserNAND" && v != "SysNAND" && !v.EndsWith("default"))
+                                dirs.Add(v.Replace('/', Path.DirectorySeparatorChar));
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         void CheckLocal()
@@ -1459,6 +1555,13 @@ namespace OpenSmash.Launcher
                 return (true, "romfs.bin found (the game data, used as it is).");
             var (py, pyArgs) = PythonExe();
             string script = Path.Combine(_repo, "tools", "gamefiles.py");
+            // (a first setup has no Python, or not its packages, yet, so the folder is not read here: at least a folder
+            // without a single game file is said now, not at the setup's step 7 after the downloads)
+            if (!GameEntries(folder).Any())
+                return (false, UiLocale.Text("Problem: there are no game files here (.nsp, .xci, .nsz or .nca).") + " "
+                    + UiLocale.Text(folder.IndexOf(@"\Ryujinx\", StringComparison.OrdinalIgnoreCase) >= 0
+                        ? "Ryujinx does not keep games in this folder: choose the folder with the game's .nsp or .xci (Ryujinx: Options > Settings > General > Game Directories)."
+                        : "Choose the folder with the game's .nsp or .xci and its 13.0.5 update."));
             if (py == null || !File.Exists(script))
                 return (true, "This folder will be read after Python is installed.");
             try

@@ -14,7 +14,7 @@ when nothing that goes into the game changed) and ends with "progress 1 Already 
 The folder with the game's files (the game, its 13.0.5 update, DLC), RecompLauncher's {input:game}.
 .PARAMETER ProdKeys
 .PARAMETER TitleKeys
-The keys RecompLauncher keeps (shared switch.prod-keys / switch.title-keys): files, or a folder holding both.
+The prod.keys and title.keys files the player picked for this game in RecompLauncher, or a folder holding both.
 .PARAMETER AcceptLicense
 The player ticked Microsoft's license terms for the C runtime and Windows SDK in RecompLauncher (the compiler download
 needs them; RecompLauncher never ticks it for the player).

@@ -41,6 +41,17 @@ static partial class Tests
                         "error: arcropolis/src/lib.c:12: 'x' undeclared\nthe build stopped (code 2); its last lines:\n  done\n";
         Check(LauncherForm.ErrorLine(output) == "the build stopped (code 2); its last lines:", "error line: the last line that says it failed: " + LauncherForm.ErrorLine(output));
         Check(LauncherForm.ErrorLine("one\ntwo\n") == "two" && LauncherForm.ErrorLine("") == "", "error line: else the last line");
+        // (0.5.8) the installer's closing line that only points above gives way to the reason before it
+        string rebuild = "[8/10] Build the game\n  looking at the game folder\n" +
+                         "ERROR: There is no prod.keys in <home>\\keys. Nobody can answer here, so the build stops.\n\n" +
+                         "ERROR: The build stopped (the message above says why). Fix that, then run OpenSmash.exe again: it carries on where it stopped.\n" +
+                         "At line:1 char:1\n+ FullyQualifiedErrorId : The game build failed (1).\n";
+        Check(LauncherForm.ErrorLine(rebuild).StartsWith("ERROR: There is no prod.keys", StringComparison.Ordinal),
+              "error line: the reason, not 'the message above says why': " + LauncherForm.ErrorLine(rebuild));
+        Check(LauncherForm.ErrorLine("ERROR: The build stopped (the message above says why). Fix that.\n").Contains("the message above says why"),
+              "error line: the closing line when nothing above says more");
+        Check(LauncherForm.PointsAbove("The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time")
+              && !LauncherForm.PointsAbove("Only 13,0 GB are free on F:\\, and the build still needs 28,0 GB there"), "error line: what points above");
         Check(LauncherForm.ErrorLine("Remove-Item : Access to the path is denied.\nok") == "Remove-Item : Access to the path is denied.", "error line: access denied");
 
         Check(SetupReports.Expected(new HttpRequestException("no host")) && SetupReports.Expected(new OperationCanceledException())

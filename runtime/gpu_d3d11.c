@@ -1354,8 +1354,9 @@ static u64 total_ram_bytes(void) {
 }
 
 static void prewarm_budget_default(u64 ram) {
-    if (on_dxvk()) {   /* (DXVK: a third of the PC's memory, for its whole-cache prewarm) */
-        if (ram / 3 > prewarm_budget) prewarm_budget = ram / 3;
+    if (on_dxvk()) {   /* (DXVK: quarter of RAM, capped at 2.5 GB, so prewarm covers menus + common fight + recent shaders without multi-GB bloat; SSBU_SHADER_PREWARM_MB overrides) */
+        if (ram / 4 > prewarm_budget) prewarm_budget = ram / 4;
+        if (prewarm_budget > (2560ull << 20)) prewarm_budget = 2560ull << 20;
         return;
     }
     if (ram / 8 > prewarm_budget) prewarm_budget = ram / 8;

@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "about": "Notices the launcher shows once at start (OpenSmash.Core/Notices.cs). Each: id (a new one for each new message: a-z 0-9 . _ -), title (80 characters at most), text (600 at most, \\n for a new line), and optionally button and url (https, our own sites only), from and until (UTC, ISO 8601). The launcher reads this file from the main branch.",
+  "notices": []
+}

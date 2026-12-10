@@ -589,6 +589,29 @@ function Get-DiskNeedGb {
     return [math]::Max(0, $NeedGb - $AlreadyGb)
 }
 
+function Get-UpdateDiskNeedGb {
+    <# (-BuildAfterUpdate) The free space the build after an update needs. With the game set up already (dump\exefs,
+       dump\modules\romfs.cfg and the DLC step: nothing of the game's data is written again) that is the build folder
+       grown back to a full build's size at most ($BuildGb: the objects, and the generated C again where Save disk
+       space removed it), never more than the setup's own figure. 0.5.7 asked the setup's 60 GB (45 with the data in
+       place) less dump\ and build\, so a trimmed build or data read in place were asked for 20-40 GB they never use. #>
+    param([double]$SetupNeedGb, [double]$DumpGb, [double]$BuildFolderGb, [bool]$Prepared, [double]$BuildGb = 35)
+    $setup = Get-DiskNeedGb $SetupNeedGb ($DumpGb + $BuildFolderGb)
+    if (-not $Prepared) { return $setup }
+    return [math]::Min($setup, (Get-DiskNeedGb $BuildGb $BuildFolderGb))
+}
+
+function Test-GamePrepared {
+    <# The game files are set up in this folder (what build_game.py prepared() checks, by the files only): its build after
+       an update writes nothing of the game's data again. #>
+    param([string]$Dir)
+    $dump = Join-Path $Dir 'dump'
+    foreach ($f in @('exefs\main', 'exefs\main.npdm', 'exefs\rtld', 'exefs\sdk', 'exefs\subsdk0', 'modules\romfs.cfg')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $dump $f) -PathType Leaf)) { return $false }
+    }
+    return ((Test-Path -LiteralPath (Join-Path $dump 'modules\aoc.cfg')) -or (Test-Path -LiteralPath (Join-Path $dump 'modules\aoc.none')))
+}
+
 # ---- helpers ---------------------------------------------------------------------------------------
 function Write-Step { param([string]$Text) Write-Host ''; Write-Host $Text -ForegroundColor Cyan }
 function Write-Info { param([string]$Text) Write-Host "  $Text" }
@@ -602,13 +625,21 @@ function Invoke-Download {
     $dir = Split-Path -Parent $Dest
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $partial = "$Dest.partial"
+    # Windows PowerShell 5.1's -OutFile takes its path as a wildcard pattern and has no literal form: a folder
+    # named with [ ] (as "Super Smash Bros. Ultimate [OpenSmash]") fails with "the specified file was not found"
+    # (#757), and escaping it does not help. Such a download goes to the temporary folder first.
+    $out = $partial
+    if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($partial)) {
+        $out = Join-Path ([IO.Path]::GetTempPath()) ('opensmash-' + [guid]::NewGuid().ToString('N') + '.partial')
+    }
     $old = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'   # (the progress bar makes Windows PowerShell's downloads very slow)
     try {
-        Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent }
+        Invoke-WebRequest -Uri $Url -OutFile $out -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent }
     } finally {
         $ProgressPreference = $old
     }
+    if ($out -ne $partial) { Move-Item -LiteralPath $out -Destination $partial -Force }
     Move-Item -LiteralPath $partial -Destination $Dest -Force
     Write-Info ("  {0:N1} MB" -f ((Get-Item -LiteralPath $Dest).Length / 1MB))
 }
@@ -619,6 +650,50 @@ function Expand-Zip {
     param([string]$Zip, [string]$Dest)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dest)
+}
+
+function Expand-ZipShort {
+    <# (S5, 0.5.7: "could not find a part of the path ...\deps\update\extract\OpenSmash-Ultimate-<40 hex>\third_party\
+       vulkan-headers\...", past Windows' 260 characters) GitHub's ZIP of a commit, unpacked with its one top folder
+       (OpenSmash-Ultimate-<sha>, 59 characters) named $Top instead: its files are then only a few characters longer than
+       where they go in this folder. Returns the unpacked folder. #>
+    param([string]$Zip, [string]$Dest, [string]$Top = 's')
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $out = Join-Path $Dest $Top
+    New-Item -ItemType Directory -Path $out -Force | Out-Null
+    $full = [IO.Path]::GetFullPath($out).TrimEnd('\') + '\'
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        foreach ($e in $archive.Entries) {
+            $name = $e.FullName.Replace('\', '/')
+            $cut = $name.IndexOf('/')
+            if ($cut -lt 0) { continue }   # (the top folder itself, or a file beside it: GitHub's ZIP has none)
+            $rel = $name.Substring($cut + 1)
+            if (-not $rel) { continue }
+            $to = [IO.Path]::GetFullPath((Join-Path $out $rel.Replace('/', '\')))
+            if (-not $to.StartsWith($full, [StringComparison]::OrdinalIgnoreCase)) { throw "The downloaded ZIP names a file outside its folder ($name)." }
+            if ($rel.EndsWith('/')) { New-Item -ItemType Directory -Path $to -Force | Out-Null; continue }
+            $dir = Split-Path -Parent $to
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    return $out
+}
+
+function Invoke-WithRetry {
+    <# (S6, 0.5.7: tools\source_version.txt, a .zip.partial or a source file "in use" during the update - an antivirus
+       reading it, most often) The action, tried $Tries times a second apart; the last failure is thrown. #>
+    param([scriptblock]$Action, [int]$Tries = 3, [int]$PauseMs = 1000)
+    for ($i = 1; ; $i++) {
+        try { return (& $Action) }
+        catch {
+            if ($i -ge $Tries) { throw }
+            Start-Sleep -Milliseconds $PauseMs
+        }
+    }
 }
 
 function Get-Json {
@@ -774,13 +849,28 @@ function Update-FromZip {
        what they feed. Files of commit $Old that $New dropped are removed. Nothing else is touched:
        dump\, build\, save\, deps\, settings and the like are not in the ZIP. #>
     param([string]$Old, [string]$New, [string]$NewDate)
+    # (S6) one updater at a time: two (the launcher's and a setup window, or two launchers) wrote the same files and
+    # each found the other's in use. The lock is let go when this ends, however it ends.
+    $lockFile = Join-Path $Root 'deps\update.lock'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $lockFile) -Force | Out-Null
+    try { $lock = [IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch { throw 'Another OpenSmash update is running in this folder (deps\update.lock is held). Wait for it to finish, then run this again.' }
+    try { return (Update-FromZipLocked $Old $New $NewDate) }
+    finally { $lock.Dispose(); Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
+}
+
+function Update-FromZipLocked {
+    param([string]$Old, [string]$New, [string]$NewDate)
     $work = Join-Path $Root 'deps\update'
-    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    if (Test-Path -LiteralPath $work) { Invoke-WithRetry { Remove-Item -LiteralPath $work -Recurse -Force } }
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     $zip = Join-Path $work "OpenSmash-$New.zip"
-    Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))"
-    $extract = Join-Path $work 'extract'
-    Expand-Zip $zip $extract
+    Invoke-WithRetry { Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))" }
+    # (S5) into deps\update\x\s rather than deps\update\extract\OpenSmash-Ultimate-<sha>: 60 characters shorter.
+    # SSBU_UPDATE_LONG_EXTRACT=1: as 0.5.7.
+    $extract = Join-Path $work 'x'
+    if ($env:SSBU_UPDATE_LONG_EXTRACT -eq '1') { $extract = Join-Path $work 'extract'; Expand-Zip $zip $extract }
+    else { [void](Expand-ZipShort $zip $extract) }
     $top = @(Get-ChildItem -LiteralPath $extract -Directory)
     if ($top.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $top[0].FullName 'tools\recomp.py'))) {
         throw 'The downloaded OpenSmash does not look complete; nothing was changed. Run this again.'
@@ -816,8 +906,7 @@ function Update-FromZip {
             if ((Test-Path -LiteralPath $to -PathType Leaf) -and (Get-Sha256 $to) -eq (Get-Sha256 $from)) { continue }
             $dir = Split-Path -Parent $to
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            Copy-Item -LiteralPath $from -Destination $to -Force
-            (Get-Item -LiteralPath $to).LastWriteTime = $now
+            Invoke-WithRetry { Copy-Item -LiteralPath $from -Destination $to -Force; (Get-Item -LiteralPath $to).LastWriteTime = $now }
             $changed++
         } catch {
             throw "Could not replace $rel ($($_.Exception.Message)). Close the game and any window using this folder, then run this again."
@@ -829,11 +918,21 @@ function Update-FromZip {
         if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force; $gone++ }
     }
     # last: until this is written, a stopped update is simply done again next time
-    [IO.File]::WriteAllText((Join-Path $Root $SourceVersionFile), "$New $NewDate`n")
-    Remove-Item -LiteralPath $work -Recurse -Force
+    Invoke-WithRetry { [IO.File]::WriteAllText((Join-Path $Root $SourceVersionFile), "$New $NewDate`n") }
+    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Write-Warn "deps\update could not be removed yet ($($_.Exception.Message)): the next update removes it" }
     Write-Info "updated: $changed file(s) replaced, $gone removed; your game files, settings, save and builds are as they were"
     Write-Host "__OPENSMASH_SOURCE__ $New"   # (the launcher's proof that the update finished, without asking GitHub again)
     return $true
+}
+
+function Get-MissingSourceFiles {
+    <# The files every build reads that this folder lacks (relative paths): a sign of sources not all in place. #>
+    param([string]$Dir)
+    $out = @()
+    foreach ($f in @('runtime\recomp.h', 'runtime\gpu_shader_cache.h', 'tools\recomp.py', 'tools\build_game.py', 'tools\cc.py')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf)) { $out += $f }
+    }
+    return $out
 }
 
 function Step-Update {
@@ -856,6 +955,16 @@ function Step-Update {
     $release = [string]$env:OPENSMASH_UPDATE_COMMIT
     if ($release -match '^[0-9a-fA-F]{40}$') {
         $release = $release.ToLowerInvariant()
+        if ($release -eq $local -and -not $DryRun -and $env:SSBU_UPDATE_REFETCH_MISSING -ne '0') {
+            # (16d7fa98, 7f801025, 0.5.7: "'recomp.h' file not found" in the build after the update - a file of the sources
+            # gone, an antivirus or an update stopped before this version's files were all written: the release's files
+            # are fetched again, and only what is missing or differs is written. SSBU_UPDATE_REFETCH_MISSING=0: not.)
+            $lost = @(Get-MissingSourceFiles $Root)
+            if ($lost.Count -gt 0) {
+                Write-Warn "at the release already ($short), but $($lost -join ', ') is missing: its files are fetched again"
+                return (Update-FromZip $local $release (Get-Date).ToString('yyyy-MM-dd'))
+            }
+        }
         if ($release -eq $local) {
             Write-Info "at the release already ($short)"
             # (#599, #639) the launcher runs this when the release's game build is still pending (an earlier build that
@@ -961,12 +1070,15 @@ function Step-CheckPc {
     if ($drive -match '^[A-Za-z]:') { $psDrive = Get-PSDrive -Name $drive.Substring(0, 1) -ErrorAction SilentlyContinue }
     if ($psDrive -and $null -ne $psDrive.Free) {
         $free = $psDrive.Free / 1GB
-        $already = 0
+        $held = @{ dump = 0.0; build = 0.0 }
         foreach ($d in @('dump', 'build')) {
             $p = Join-Path $Root $d
-            if (Test-Path -LiteralPath $p) { $already += [double](Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB }
+            if (Test-Path -LiteralPath $p) { $held[$d] = [double](Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB }
         }
-        $need = Get-DiskNeedGb $NeedDiskGb $already
+        $need = Get-DiskNeedGb $NeedDiskGb ($held.dump + $held.build)
+        if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_FULL -ne '1') {   # (SSBU_UPDATE_DISK_FULL=1: the setup's figure, as 0.5.7)
+            $need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)
+        }
         Write-Info ("{0:N1} GB free on {1}, {2:N1} GB still needed for the build" -f $free, $drive, $need)
         if ($free -lt $need) {
             throw ("Only {0:N1} GB are free on {1}, and the build still needs {2:N1} GB there: free at least {3:N1} GB more, or move OpenSmash to a drive with room." -f $free, $drive, $need, [Math]::Max(0.1, $need - $free))
@@ -1355,6 +1467,10 @@ function Get-UpdateBuildAnswers {
        already set up needs none of them, and build_game.py names the folder itself when a step still needs it.
        (It used to stop the update with "Open Setup", which the launcher has no way to open: issue #340.) #>
     $folders = Get-DetectedFolders
+    # (-Game / -Keys with -BuildAfterUpdate: the folder the launcher just asked for, the build having stopped for want
+    # of it - build_game.py's __OPENSMASH_NEED_FOLDER__ line)
+    if ($Game) { $folders.Game = $Game }
+    if ($Keys) { $folders.Keys = $Keys }
     $there = { param($p) if ($p -and (Test-Path -LiteralPath $p -PathType Container)) { $p } else { $null } }
     return @{ Game = (& $there $folders.Game); Keys = (& $there $folders.Keys); Firmware = (& $there $folders.Firmware) }
 }
@@ -1790,6 +1906,34 @@ function Step-StaleShaders {
     Invoke-Python @((Join-Path $Root 'tools\shader_aot.py'), '--forget-stale') | Out-Null
 }
 
+function Get-CompilerRepairEvidence {
+    <# What shows that the compiler without Visual Studio was set up in this folder (so Microsoft's license terms were
+       accepted here), or $null: deps\msvc's record, deps\llvm's, either folder, install.log's "Done ... in deps\llvm and
+       deps\msvc" line. #>
+    param([string]$Dir)
+    foreach ($f in @('deps\msvc\windowsmash.json', 'deps\llvm\windowsmash.json')) {
+        if (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf) { return $f }
+    }
+    foreach ($d in @('deps\msvc', 'deps\llvm')) {
+        if (Test-Path -LiteralPath (Join-Path $Dir $d) -PathType Container) { return $d }
+    }
+    $log = Join-Path $Dir 'install.log'
+    if ((Test-Path -LiteralPath $log -PathType Leaf) -and (Select-String -LiteralPath $log -SimpleMatch -Quiet -Pattern 'MB in deps\llvm and deps\msvc')) {
+        return 'install.log'
+    }
+    return $null
+}
+
+function Get-CompilerFilesMissing {
+    <# For the log: which of the files the compiler without Visual Studio is checked by are not there. #>
+    param([string]$Dir)
+    $out = @()
+    foreach ($f in @('deps\llvm\windowsmash.json', 'deps\llvm\bin\clang-cl.exe', 'deps\llvm\bin\lld-link.exe', 'deps\msvc\windowsmash.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf)) { $out += $f }
+    }
+    return $out
+}
+
 function Repair-CompilerForUpdate {
     <# (#639, #651) The update's build found the compiler not working, in installs that had built the game minutes
        before: deps\llvm's clang-cl.exe gone ("No compiler (clang-cl.exe) was found"; an antivirus that removed it, most
@@ -1801,12 +1945,22 @@ function Repair-CompilerForUpdate {
     param([string]$Output)
     if ($env:SSBU_UPDATE_COMPILER_REPAIR -eq '0') { return $false }
     if ($env:SSBU_CLANG) { return $false }   # (the player's own compiler: not ours to repair)
-    if (-not (Test-Path -LiteralPath (Join-Path $Root 'deps\msvc\windowsmash.json'))) { return $false }
+    # (F2B74FAB, 0.5.7: deps\msvc's record was gone too - removed with the folders by a build that found the compiler
+    # broken, or by an antivirus - so this did not run and the update stopped. Microsoft's terms were accepted here
+    # before when either folder's record, either folder, or install.log's "Done ... in deps\llvm and deps\msvc" is there:
+    # then they are not asked again. With none of them this PC builds with Visual Studio: not ours to repair.)
+    $why = Get-CompilerRepairEvidence $Root
+    if (-not $why) { return $false }
     Write-Warn 'the compiler in deps\llvm and deps\msvc did not pass the check: putting back what is missing (tools\msvc_deps.py install)'
     $first = $Output -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -First 1
     if ($first) { Write-Info $first.Trim() }
-    if ($DryRun) { Write-Would 'run tools\msvc_deps.py install'; return $false }
-    $code = Invoke-Python @((Join-Path $Root 'tools\msvc_deps.py'), 'install')
+    Write-Info "set up here before: $why"
+    $gone = @(Get-CompilerFilesMissing $Root)
+    if ($gone.Count -gt 0) { Write-Info ('missing: ' + (($gone | Select-Object -First 8) -join ', ')) }
+    $py = @((Join-Path $Root 'tools\msvc_deps.py'), 'install')
+    if ($why -ne 'deps\msvc\windowsmash.json') { $py += '--accept-license' }   # (accepted then; the record would say so)
+    if ($DryRun) { Write-Would "run tools\msvc_deps.py $($py[1..($py.Count - 1)] -join ' ')"; return $false }
+    $code = Invoke-Python $py
     if ($code -ne 0) { Write-Warn "tools\msvc_deps.py install stopped (code $code, see above)" }
     return $true
 }

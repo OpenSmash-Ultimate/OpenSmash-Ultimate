@@ -39,7 +39,7 @@ public sealed partial class ClassicSurface
     // Remembered in build/launch_mode.txt.
     internal void SetLaunchMode(string mode)
     {
-        if (PrivatePlay != null) return;   // (Host / Join starts without mods, and the choice stays)
+        if (PrivatePlay != null) return;   // (Host / Join starts with the mods, and the choice stays)
         _launchMode = mode;
         if (Project == null) return;
         try
@@ -85,7 +85,7 @@ public sealed partial class ClassicSurface
                     !ArenaSupported ? "Ranked and tournament play. Not available on this system yet."
                     : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."
                     : "Ranked and tournament play. Opens its download page."),
-                _ => ("FRIENDS", "HOST / JOIN", "A private room by code, without mods."),
+                _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
             };
             bool live = id == "play:arena" ? ArenaSupported : !Busy;
             bool selected = _keys && i == _sel && !_hover.StartsWith("play:");

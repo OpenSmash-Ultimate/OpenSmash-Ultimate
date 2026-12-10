@@ -315,6 +315,60 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('STEPS: check', out)
             self.assertNotIn('msvc_deps', out.split('STEPS: ')[-1])
 
+    def test_update_repairs_without_deps_msvc_record(self):
+        # (F2B74FAB: deps\msvc's record gone too; deps\llvm's record, a deps folder, or install.log's line shows the terms
+        # were accepted here: msvc_deps.py install --accept-license, and the missing files are named)
+        for name, make in (('llvm record', lambda t: (os.makedirs(os.path.join(t, 'deps', 'llvm')),
+                                                       Path(t, 'deps', 'llvm', 'windowsmash.json').write_text('{}'))),
+                           ('msvc folder', lambda t: os.makedirs(os.path.join(t, 'deps', 'msvc'))),
+                           ('install.log', lambda t: Path(t, 'install.log').write_text(
+                               'Done in 80 s: 551 MB in deps\\llvm and deps\\msvc (downloads: 570 MB).\n'))):
+            with tempfile.TemporaryDirectory() as tmp:
+                make(tmp)
+                mocks = self.UPDATE_MOCKS.replace("$Arguments[1]); 0 }", "($Arguments[1..($Arguments.Count - 1)] -join ' ')); 0 }")
+                out = ps_text(f"$Root = '{tmp}'; $global:fails = 1; " + mocks + self.UPDATE_RUN)
+            self.assertIn('STEPS: check,python:msvc_deps.py install --accept-license,check,build', out, name)
+            self.assertIn('missing: ', out, name)
+            self.assertIn('deps\\llvm\\bin\\clang-cl.exe', out, name)
+
+    def test_update_zip_unpacked_short_and_retried(self):
+        # (S5: GitHub's 59-character top folder is named s; S6: a write in use is tried again)
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            z = os.path.join(tmp, 'a.zip')
+            with zipfile.ZipFile(z, 'w') as f:
+                f.writestr('OpenSmash-Ultimate-' + 'a' * 40 + '/', '')
+                f.writestr('OpenSmash-Ultimate-' + 'a' * 40 + '/tools/recomp.py', 'x')
+                f.writestr('OpenSmash-Ultimate-' + 'a' * 40 + '/third_party/vulkan-headers/include/v.h', 'y')
+            out = ps_text(f"$o = Expand-ZipShort '{z}' '{tmp}\\x'; $o; "
+                          "$global:n = 0; Invoke-WithRetry { $global:n++; if ($global:n -lt 3) { throw 'in use' }; 'TRIES ' + $global:n } -PauseMs 10; "
+                          "try { Invoke-WithRetry { throw 'still in use' } -Tries 2 -PauseMs 10 } catch { 'GAVE UP ' + $_.Exception.Message }")
+            self.assertTrue(Path(tmp, 'x', 's', 'tools', 'recomp.py').is_file(), out)
+            self.assertTrue(Path(tmp, 'x', 's', 'third_party', 'vulkan-headers', 'include', 'v.h').is_file())
+            self.assertEqual([p.name for p in Path(tmp, 'x').iterdir()], ['s'])
+        self.assertIn('TRIES 3', out)
+        self.assertIn('GAVE UP still in use', out)
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn("[IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')", installer)
+
+    def test_missing_source_files_fetched_again_at_the_release(self):
+        # (16d7fa98, 7f801025: recomp.h gone after the update; at the release already, its files are fetched again)
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in ('runtime/gpu_shader_cache.h', 'tools/recomp.py', 'tools/build_game.py', 'tools/cc.py'):
+                os.makedirs(os.path.dirname(os.path.join(tmp, f)), exist_ok=True)
+                Path(tmp, f).write_text('x')
+            Path(tmp, 'tools', 'source_version.txt').write_text('a' * 40 + ' 2026-12-04\n')
+            out = ps_text(f"$Root = '{tmp}'; $NoUpdate = $false; $DryRun = $false; $env:OPENSMASH_UPDATE_COMMIT = '{'a' * 40}'; "
+                          "function Update-FromZip { param($Old, $New, $NewDate) 'REFETCH ' + $Old.Substring(0, 3) + ' ' + $New.Substring(0, 3); $true }; "
+                          "Step-Update")
+            self.assertIn('runtime\\recomp.h is missing', out)
+            self.assertIn('REFETCH aaa aaa', out)
+            Path(tmp, 'runtime', 'recomp.h').write_text('x')
+            out = ps_text(f"$Root = '{tmp}'; $NoUpdate = $false; $DryRun = $false; $env:OPENSMASH_UPDATE_COMMIT = '{'a' * 40}'; "
+                          "function Update-FromZip { 'REFETCH' }; Step-Update")
+            self.assertIn('at the release already', out)
+            self.assertNotIn('REFETCH', out)
+
     def test_update_game_build_skips_current_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
@@ -735,6 +789,9 @@ class InstallerDecisionTests(unittest.TestCase):
             local = 'b' * 40
             Path(root, 'tools').mkdir()
             Path(root, 'tools', 'source_version.txt').write_text(f'{local} 2026-11-27')
+            for f in ('runtime/recomp.h', 'runtime/gpu_shader_cache.h', 'tools/recomp.py', 'tools/build_game.py', 'tools/cc.py'):
+                os.makedirs(os.path.join(root, os.path.dirname(f)), exist_ok=True)
+                Path(root, f).write_text('x')   # (a complete copy: nothing missing to fetch again)
             base = (f"$env:OPENSMASH_UPDATE_COMMIT = '{local}'; $Root = '{root}'; "
                     "function Update-FromZip { 'ZIP' }; function Invoke-Api { 'API' }; ")
             out = ps_text(base + "'result=' + (Step-Update)")
@@ -951,6 +1008,27 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertEqual([got['v1'], got['v2'], got['v3'], got['v4'], got['v5']], [True, True, False, False, False])
         self.assertEqual(got['d1'], 35)
         self.assertEqual(got['d2'], 0)
+
+    def test_update_disk_need(self):
+        # (0.5.7: the update's build asked the setup's 60 GB less dump\ and build\ even with the game set up already)
+        with tempfile.TemporaryDirectory() as top:
+            dump = Path(top) / 'dump'
+            (dump / 'exefs').mkdir(parents=True)
+            (dump / 'modules').mkdir()
+            for f in ('exefs/main', 'exefs/main.npdm', 'exefs/rtld', 'exefs/sdk', 'exefs/subsdk0', 'modules/romfs.cfg'):
+                (dump / f).write_bytes(b'')
+            before = ps(f"Test-GamePrepared '{top}'")
+            (dump / 'modules' / 'aoc.none').write_bytes(b'')
+            after = ps(f"Test-GamePrepared '{top}'")
+        self.assertEqual((before, after), (False, True))
+        got = ps("@{ trimmed = (Get-UpdateDiskNeedGb 45 0.2 22 $true); full = (Get-UpdateDiskNeedGb 60 17 30 $true); "
+                 "setup = (Get-UpdateDiskNeedGb 60 2 22 $false); fresh = (Get-UpdateDiskNeedGb 60 0 0 $true) }")
+        self.assertEqual(got['trimmed'], 13)   # (data read in place, generated C removed: the build folder back to 35 GB)
+        self.assertEqual(got['full'], 5)       # (never more than the setup's figure, 60 - 17 - 30 = 13)
+        self.assertEqual(got['setup'], 36)     # (not set up yet: as before)
+        self.assertEqual(got['fresh'], 35)
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)', installer)
 
     def test_venv_base(self):
         # deps\venv is made from 3.10 up to $PythonMinor (the tested one), never the Microsoft Store's Python

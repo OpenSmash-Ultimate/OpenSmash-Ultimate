@@ -7,11 +7,12 @@ Usage:
   nca.py romfs-ls  <file.nca> --keys <dir>
   nca.py romfs-get <file.nca> --keys <dir> --out <dir> [--match <substr>] [--flat]
   nca.py romfs-cfg <file.nca> --keys <dir> --out <romfs.cfg> [--in-place]
-  nca.py aoc-cfg   <dir> --keys <dir> --out <aoc.cfg> [--app <title id>]
+  nca.py aoc-cfg   <dir or file>... --keys <dir> --out <aoc.cfg> [--app <title id>] [--merge]
 
 aoc-cfg lists the add-on content (DLC) in a folder, from the metadata of each package, for the
 runtime's nn::aoc: a registered-content folder (e.g. yuzu's nand/user/Contents/registered) or a
-folder of DLC .nsp files, or both.
+folder of DLC .nsp/.xci/.nsz files, or both; or package files named one by one. --merge adds them
+to the list --out already holds (the launcher's Settings > DLC) instead of writing it anew.
 
 The romfs-* commands also take a RomFS image on its own (a romfs.bin another tool wrote) or a
 romfs.cfg (the file the runtime reads, plain or layered - see RomfsImage) in place of the NCA;
@@ -509,9 +510,44 @@ def copy_out(sec, off, size, dest, chunk=64 << 20):
         print(file=sys.stderr)
 
 
-def aoc_cfg(root, keydir, out, app):
+AOC_PACKAGES = (".nsp", ".xci", ".nsz")   # (an .nsz keeps its metadata NCA plain: read in place as an .nsp's)
+
+
+def aoc_lines(path):
+    """{index: line} of an aoc.cfg already written (by aoc-cfg, or by hand: a bare index is a line too)."""
+    lines = {}
+    if not os.path.isfile(path):
+        return lines
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            words = line.split()
+            if not words or words[0].startswith("#"):
+                continue
+            try:
+                index = int(words[0])
+            except ValueError:
+                continue
+            if index > 0:
+                lines[index] = line if line.endswith("\n") else line + "\n"
+    return lines
+
+
+def aoc_version(line):
+    """The package version an aoc.cfg line names ("v<n>", its third word), -1 when it names none."""
+    words = line.split()
+    try:
+        return int(words[2][1:]) if len(words) > 2 and words[2].startswith("v") else -1
+    except ValueError:
+        return -1
+
+
+def aoc_cfg(root, keydir, out, app, merge=False):
     """Write "<index> <title id> ..." for each AddOnContent package of one application, from
-    installed content (.nca files) and DLC packages (.nsp files) anywhere under `root`."""
+    installed content (.nca files) and packages (.nsp and .xci files) anywhere under `root`.
+    `root` may be a list of folders and package files (the launcher's Settings > DLC hands the
+    files the player picked). With `merge`, the add-on contents `out` already lists stay (the
+    newest version of each wins), and when the files hold none of this application's, `out` is
+    left as it was ("no add-on content", said on stdout)."""
     found = {}   # application id -> {index: line}
 
     def meta(nca):
@@ -532,28 +568,51 @@ def aoc_cfg(root, keydir, out, app):
             if have is None or int(have.split()[2][1:]) < version >> 16:   # the newest version wins
                 found[owner][index] = line
 
-    for dp, _dirs, files in os.walk(root):
-        for f in files:
-            path = os.path.join(dp, f)
-            try:
-                if f.endswith(".nca"):
-                    meta(Nca(path, keydir))
-                elif f.endswith(".nsp"):
-                    for _name, nca in nsp_ncas(path, keydir, ".cnmt.nca"):
-                        meta(nca)
-            except SystemExit:   # content under a title key we lack: not metadata
-                continue
+    def look(path):
+        f = os.path.basename(path)
+        try:
+            if f.endswith(".nca"):
+                meta(Nca(path, keydir))
+            elif f.lower().endswith(AOC_PACKAGES):   # (a game card dump can hold the DLC too)
+                for _name, nca in nsp_ncas(path, keydir, ".cnmt.nca"):
+                    meta(nca)
+        except SystemExit:   # content under a title key we lack: not metadata
+            pass
+
+    roots = [root] if isinstance(root, str) else list(root)
+    for r in roots:
+        if os.path.isfile(r):   # (a package picked on its own)
+            look(r)
+            continue
+        if not os.path.isdir(r):
+            raise SystemExit(f"{r}: no such file or folder")
+        for dp, _dirs, files in os.walk(r):
+            for f in files:
+                look(os.path.join(dp, f))
     if app is None:
         if len(found) > 1:
             raise SystemExit("add-on content of several applications: pick one with --app " +
                              " ".join(f"{a:016X}" for a in found))
         app = next(iter(found), None)
-    entries = sorted(found.get(app, {}).items())
+    new = found.get(app, {})
+    if merge and not new:   # (not an error: build_game.py's step 7 reads an empty dlc folder again this way)
+        print(f"no add-on content (DLC) of {app or 0:016X} in {', '.join(roots)}: {out} not changed")
+        return
+    lines = aoc_lines(out) if merge else {}
+    before = len(lines)
+    for index, line in new.items():
+        if index not in lines or aoc_version(lines[index]) < aoc_version(line):
+            lines[index] = line
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    with open(out, "w", newline="\n") as f:
+    tmp = out + ".tmp"   # (written whole, then put in place: the game never reads half a list)
+    with open(tmp, "w", newline="\n") as f:
         f.write(f"# add-on content of {app or 0:016X}: <index> <title id> <version> (tools/nca.py aoc-cfg)\n")
-        f.writelines(line for _, line in entries)
-    print(f"wrote {out}: {len(entries)} add-on contents")
+        f.writelines(line for _, line in sorted(lines.items()))
+    os.replace(tmp, out)
+    if merge:
+        print(f"found {len(new)} add-on contents; wrote {out}: {len(lines)} add-on contents ({len(lines) - before} new)")
+    else:
+        print(f"wrote {out}: {len(lines)} add-on contents")
 
 
 def decrypt_nca(nca, out, chunk=64 << 20):
@@ -608,6 +667,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["info", "exefs", "romfs-ls", "romfs-get", "romfs-cfg", "aoc-cfg", "decrypt"])
     ap.add_argument("nca")
+    ap.add_argument("more", nargs="*", help="aoc-cfg: more folders or package files to read")
     ap.add_argument("--keys")
     ap.add_argument("--out")
     ap.add_argument("--match", default="")
@@ -616,12 +676,16 @@ def main():
     ap.add_argument("--inner", help="the NCA of that name inside the package (an .nsp or .xci) given in place of an NCA")
     ap.add_argument("--in-place", action="store_true",
                     help="romfs-cfg: an encrypted RomFS is read where it is, decrypted as it is read (romfs.crypt), instead of refused")
+    ap.add_argument("--merge", action="store_true",
+                    help="aoc-cfg: keep the add-on contents --out already lists and add the ones found (none found: --out unchanged)")
     a = ap.parse_args()
 
     if a.cmd == "aoc-cfg":
         if not (a.keys and a.out):
             raise SystemExit("aoc-cfg needs --keys <dir> and --out <aoc.cfg>")
-        return aoc_cfg(a.nca, a.keys, a.out, a.app)
+        return aoc_cfg([a.nca] + a.more, a.keys, a.out, a.app, a.merge)
+    if a.more:
+        raise SystemExit(f"{a.cmd} reads one file: {a.nca}")
     if a.inner:   # an NCA inside an NSP or XCI, read in place (with an NSP's own tickets)
         if not a.keys:
             raise SystemExit("--keys <dir> is needed to read an NCA")

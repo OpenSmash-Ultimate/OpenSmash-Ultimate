@@ -143,15 +143,18 @@ class BuildStepsTests(unittest.TestCase):
         self.ns['build'](self.args)
         call = self.aoc_call()
         self.assertEqual(call[call.index('aoc-cfg') + 1], str(self.game / 'dlc'))
+        self.assertNotIn('--merge', call)   # (the first time: the list as the folder has it)
 
     def test_dlc_added_after_the_first_build(self):
-        # aoc.cfg made before; DLC added to the game folder since: with the game folder named, it is read again
+        # aoc.cfg made before; DLC added to the game folder since: with the game folder named, it is read again,
+        # added to the list (--merge): DLC the launcher's Settings > DLC added from another folder stays
         aoc = self.top / 'port' / 'dump' / 'modules' / 'aoc.cfg'
         aoc.write_text('# earlier DLC\n')
         (self.game / 'dlc').mkdir()
         self.ns['build'](self.args)
         call = self.aoc_call()
         self.assertEqual(call[call.index('aoc-cfg') + 1], str(self.game / 'dlc'))
+        self.assertIn('--merge', call)
         # no game folder named: as before, already done
         self.calls.clear()
         self.args.game = None
@@ -406,6 +409,44 @@ class BuildStepsTests(unittest.TestCase):
         self.assertTrue(self.marker.is_file())
         self.assertFalse(self.fonts.exists())
 
+    def test_update_build_with_the_game_files_gone(self):
+        # (0.5.7: BuildAfterUpdate stopped on "There is no prod.keys in ..." or "no Program NCA" though dump\ was complete)
+        (self.top / 'port' / 'dump' / 'modules' / 'aoc.none').write_text('')
+        self.ns['NO_INPUT'] = True
+        asked = []
+        self.ns['ask_folder'] = lambda key, given, saved: asked.append(key) or given
+
+        def no_program(game, keys):
+            raise self.ns['Failed']('Looked for the game\'s program among the 0 game files in X: there is no Program NCA among them.')
+        for keys_there, find in ((False, self.ns['find_program']), (True, no_program)):
+            asked.clear()
+            self.logged.clear()
+            self.args.game, self.args.keys = str(self.game), str(self.top / 'keys')
+            (self.top / 'keys' / 'prod.keys').unlink(missing_ok=True)
+            if keys_there:
+                (self.top / 'keys' / 'prod.keys').write_text('')
+            self.ns['find_program'] = find
+            self.ns['build'](self.args)
+            self.assertEqual(asked, [], (keys_there, self.logged))
+            self.assertTrue(any('the game files are not read again' in m for m in self.logged), self.logged)
+            self.assertTrue(any('arc.py' in ' '.join(c) for c in self.calls))
+        # the game files readable: read for DLC as before, scanned once
+        scans = []
+        self.ns['find_program'] = lambda game, keys: scans.append(game) or (self.program['path'], BASE, self.program, {'contents': self.contents})
+        self.args.game, self.args.keys = str(self.game), str(self.top / 'keys')
+        self.ns['build'](self.args)
+        self.assertEqual(asked, ['game', 'keys'])
+        self.assertEqual(scans, [str(self.game)])
+        # not set up yet (no program copied out): the folders are needed, and asked for as before
+        asked.clear()
+        (self.exefs / 'sdk').unlink()
+        self.ns['extract_exefs'] = lambda rec, keys: (self.exefs / 'sdk').write_bytes(b'')
+        self.ns['check_program'] = lambda rec, game: None
+        self.ns['find_program'] = no_program
+        with self.assertRaises(self.ns['Failed']):
+            self.ns['build'](self.args)
+        self.assertEqual(asked, ['game', 'keys'])
+
     def test_no_game_and_no_firmware_no_keys(self):
         # the game files read already, the fonts not: without a firmware the keys are not needed either
         self.fonts_for_real()
@@ -595,6 +636,19 @@ class UnattendedFolderTests(unittest.TestCase):
             self.ask('game', {'game': gone})
         self.assertIn('Nobody can answer here', str(stop.exception))
 
+    def test_the_launcher_is_told_which_folder(self):
+        # (0.5.7's update builds: the build names the folder it stops for, and the launcher asks for it)
+        self.ns['NO_INPUT'] = True
+        for saved, key in (({}, 'keys'), ({'game': str(self.top / 'gone')}, 'game')):
+            with mock.patch('sys.stdout', new_callable=io.StringIO) as out, self.assertRaises(self.ns['Failed']):
+                self.ask(key, saved)
+            self.assertIn(f'__OPENSMASH_NEED_FOLDER__ {key}\n', out.getvalue())
+        launcher = (ROOT / 'OpenSmash.Launcher/LauncherForm.cs').read_text(encoding='utf-8')
+        self.assertIn('__OPENSMASH_NEED_FOLDER__ (game|keys)', launcher)
+        installer = (ROOT / 'tools/install_opensmash.ps1').read_text(encoding='utf-8')
+        start = installer.index('function Get-UpdateBuildAnswers')
+        self.assertIn('if ($Keys) { $folders.Keys = $Keys }', installer[start:start + 1500])
+
     def test_no_terminal(self):
         # (no --no-input, but stdin is not a terminal (a pipe, as the launcher's), or there is none at all)
         for stdin in (None, io.StringIO('')):
@@ -627,8 +681,11 @@ class CompilerDownloadTests(unittest.TestCase):
         self.deps.Failed = type('Failed', (Exception,), {})
         self.deps.log = print
         self.deps.answer, self.deps.result, self.deps.removed = (True, {'license': 'https://x/license'}), 0, False
-        self.deps.agree = lambda: self.deps.answer
+        self.deps.accepted = []
+        self.deps.agree = lambda accept=False: self.deps.accepted.append(accept) or self.deps.answer
         self.deps.remove = lambda: setattr(self.deps, 'removed', True)
+        self.deps.MSVC_DIR, self.deps.record = 'deps/msvc', None
+        self.deps.read_record = lambda folder: self.deps.record
 
         def install(agreed):
             self.deps.log('  deps\\llvm: LLVM 23.1.3, 326 files, 226 MB')
@@ -649,6 +706,21 @@ class CompilerDownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(self.ns['Failed'], 'No compiler'):
             self.ns['check_tools'](fetch=False)   # (--check: the installer decides what to get)
         self.assertIsNone(self.ns['check_tools'](fetch=False))   # a compiler that works: nothing to do
+
+    def test_broken_compiler_set_up_again_without_asking_the_terms_again(self):
+        # (F2B74FAB: a launcher's build removed deps\llvm and deps\msvc, then waited on the terms nobody saw, and stopped)
+        self.problems = ['clang-cl.exe could not build a test program.']
+        import cc
+        self.deps.record = {'license_accepted': '2026-12-01T10:00:00'}
+        with mock.patch.object(cc, 'WINSYSROOT', 'deps/msvc'):
+            self.assertIsNotNone(self.ns['check_tools']())
+        self.assertTrue(self.deps.removed)
+        self.assertEqual(self.deps.accepted, [True])
+        self.deps.record, self.deps.accepted = None, []
+        self.problems = ['No compiler (clang-cl.exe) was found.']
+        with mock.patch.object(cc, 'WINSYSROOT', None):
+            self.ns['check_tools']()
+        self.assertEqual(self.deps.accepted, [False])   # (never set up here: asked, as before)
 
     def test_downloaded(self):
         self.problems = ['No compiler (clang-cl.exe) was found.']
@@ -679,7 +751,7 @@ class CompilerDownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(self.ns['Failed'], "Microsoft's license terms were not accepted"):
             self.ns['CompilerDownload'].ask()
 
-        def offline():
+        def offline(accept=False):
             raise self.deps.Failed("Microsoft's Visual Studio channel list could not be read: no network.")
         self.deps.agree = offline
         with self.assertRaisesRegex(self.ns['Failed'], 'Check the internet connection'):
@@ -875,6 +947,30 @@ class ProgramHoldersTests(unittest.TestCase):
         with self.assertRaises(ns['Failed']):
             ns['free_program']('x', 'build\\ssbu.exe', wait=0, recheck=0)
         self.assertEqual(ended, [])
+
+    def test_held_program_set_aside(self):
+        # (0.5.7: 7 PCs whose update build stopped on "permission denied" for build\ssbu.exe or ssbu_game.dll, held by no
+        # game - an antivirus: renamed to .old, which Windows allows for a file in use, and built anew)
+        ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free4')['free_program'].__globals__
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, 'ssbu.exe')
+            Path(exe).write_bytes(b'new-held')
+            Path(exe + '.old').write_bytes(b'older')
+            ns.update(windows_game_processes=lambda path: [], in_use=lambda path: os.path.exists(path), LINUX=False, MACOS=False,
+                      NO_INPUT=True, log=lambda msg='': None)
+            ns['free_program'](exe, 'build\\ssbu.exe', wait=0, recheck=0)
+            self.assertFalse(os.path.exists(exe))
+            self.assertEqual(Path(exe + '.old').read_bytes(), b'new-held')
+            # a game with its window open: not set aside, the player closes it
+            Path(exe).write_bytes(b'running')
+            ns.update(windows_game_processes=lambda path: [(4246, True)])
+            with self.assertRaises(ns['Failed']):
+                ns['free_program'](exe, 'build\\ssbu.exe', wait=0, recheck=0)
+            self.assertTrue(os.path.exists(exe))
+            # switched off: as 0.5.7
+            self.assertFalse(ns['set_aside'](exe, 'build\\ssbu.exe', env={'SSBU_SET_ASIDE_PROGRAM': '0'}))
+        launcher = (ROOT / 'tools/build_game.py').read_text(encoding='utf-8')
+        self.assertIn('if dll and in_use(game_library()):', launcher)
 
     def test_window_seen_at_the_second_look_is_kept(self):
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_free3')['free_program'].__globals__

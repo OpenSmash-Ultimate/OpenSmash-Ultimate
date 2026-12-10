@@ -553,6 +553,7 @@ namespace OpenSmash.Launcher
             if (_rebuildPrompt) PaintRebuildPrompt(g, W, H);
             if (_sharePrompt) PaintSharePrompt(g, W, H);
             if (_checkModsPrompt) PaintCheckModsPrompt(g, W, H);
+            if (_noticePrompt) PaintNoticePrompt(g, W, H);   // (LauncherForm.Notices.cs)
         }
 
         // ---------------------------------------------------------------------------
@@ -1766,6 +1767,13 @@ namespace OpenSmash.Launcher
                 _settingsScroll = 0;
                 if (_storageText.Length == 0 && !_storageBusy) _ = StorageStatusAsync();
                 PaintStorageSettings(g, W, H, x, cw, listTop, viewH);
+                return;
+            }
+            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == "DLC")
+            {
+                _settingsMaxScroll = 0;
+                _settingsScroll = 0;
+                PaintDlcSettings(g, W, H, x, cw, listTop, viewH);   // (LauncherForm.Dlc.cs)
                 return;
             }
             if (tab < _settingsTabs.Length && string.Equals(_settingsTabs[tab].Name, "Update", StringComparison.OrdinalIgnoreCase))

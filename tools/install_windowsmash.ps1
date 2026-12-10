@@ -17,8 +17,11 @@ if (-not (Test-Path -LiteralPath $target)) {
     $ref = if ("$env:OPENSMASH_UPDATE_COMMIT" -match '^[0-9a-fA-F]{40}$') { $env:OPENSMASH_UPDATE_COMMIT } else { 'main' }
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ref/tools/install_opensmash.ps1" -OutFile "$target.new"
-        Move-Item -LiteralPath "$target.new" -Destination $target -Force
+        # (-OutFile takes a wildcard pattern: a folder named with [ ] gets the file through the temporary folder, #757)
+        $out = "$target.new"
+        if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($out)) { $out = Join-Path ([IO.Path]::GetTempPath()) ('opensmash-' + [guid]::NewGuid().ToString('N') + '.ps1') }
+        Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ref/tools/install_opensmash.ps1" -OutFile $out
+        Move-Item -LiteralPath $out -Destination $target -Force
     } catch {
         Write-Host "tools\install_opensmash.ps1 is missing and could not be downloaded ($($_.Exception.Message)). Download OpenSmash again."
         exit 1

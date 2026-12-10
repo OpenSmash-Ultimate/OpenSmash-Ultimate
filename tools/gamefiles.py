@@ -276,12 +276,15 @@ def pick_program(contents, app=APP_ID):
                     + "), none of them Super Smash Bros. Ultimate's")
     updates = [c for c in programs if c["kind"] == "update"]
     merged = [c for c in programs if c["kind"] == "base" and c.get("data_version") == game_version.REQUIRED]
-    if updates and merged and all(c["version"] is not None and c["version"] != game_version.UPDATE_TITLE_VERSION
-                                  for c in updates):
+    # (what each update is, by its title version or, without one, its control data's display version: a 13.0.4 update
+    # beside the 13.0.5 one - in a subfolder, or a package whose metadata lost its title version - used to leave two
+    # candidates, or 13.0.4 alone in front, and the build stopped on the wrong one: F17684EE)
+    said = {id(c): game_version.program_version(c) for c in updates}
+    if updates and merged and all(said[id(c)] not in (None, game_version.REQUIRED) for c in updates):
         updates, programs = [], merged   # (a leftover older update next to a 13.0.5 dump)
     if updates:
         programs = updates
-        wanted = [c for c in updates if c["version"] == game_version.UPDATE_TITLE_VERSION]
+        wanted = [c for c in updates if said[id(c)] == game_version.REQUIRED]
         if len(updates) > 1 and wanted:
             programs = wanted
         elif len(updates) > 1 and all(c["version"] is not None for c in updates):
@@ -308,6 +311,52 @@ def base_program(contents, program):
     bases = [c for c in contents if c["type"] == "program" and c["kind"] == "base" and c["app"] == program["app"]]
     bases.sort(key=lambda c: c["container"] is not None)
     return bases[0] if bases else None
+
+
+def emulator_store(folder):
+    """'ryujinx', 'yuzu' (yuzu and the forks with its layout: eden, citron, sudachi, suyu) or None: whether
+    the folder is an emulator's installed-content folder (nand\\user, sdmc\\Nintendo, Ryujinx's bis\\user or
+    sdcard\\Nintendo + \\Contents\\registered). The emulators keep there what was installed into them - an
+    update, DLC - while a game they play stays where its file is (their game folders)."""
+    parts = [p.lower() for p in os.path.normpath(os.path.abspath(folder)).replace("\\", "/").split("/") if p]
+    if len(parts) < 3 or parts[-2:] != ["contents", "registered"]:
+        return None
+    if "ryujinx" in parts:
+        return "ryujinx"
+    if parts[-3] in ("user", "nintendo"):
+        return "yuzu"
+    return None
+
+
+EMULATOR_HINT = {
+    "ryujinx": ("Ryujinx does not keep games in this folder: choose the folder with the game's .nsp or .xci and its "
+                "13.0.5 update (Ryujinx lists it under Options > Settings > General > Game Directories)."),
+    "yuzu": ("The emulator keeps only what was installed into it here (an update, DLC); the game itself stays where its "
+             "file is: choose the folder with the game's .nsp or .xci, with the 13.0.5 update's .nsp copied next to it."),
+}
+
+
+def folder_problem(result, program, app=APP_ID):
+    """Why the folder can't be built from, for a person, or None (then pick_program's choice and
+    game_version.scan_problem decide). Said here, by the installers' check of the folder, rather than by
+    the build after the compiler's download: a folder with no game files; one with the game's update or
+    DLC but not the game; an update whose data is a patch with no game (base) beside it - the build's
+    step 4 (write_romfs_cfg) needs both in the one folder."""
+    contents = result["contents"]
+    hint = EMULATOR_HINT.get(emulator_store(result.get("folder") or ""))
+    if not contents and not result.get("unread"):
+        return " ".join(["there are no game files here (.nsp, .xci, .nsz or .nca).", hint or
+                         "Choose the folder with the game's .nsp or .xci and its 13.0.5 update."])
+    ours = [c for c in contents if int(c["app"], 16) == app]
+    if ours and not any(c["type"] == "program" for c in ours):
+        what = "DLC" if all(c["kind"] == "dlc" for c in ours) else "files"
+        return " ".join([f"there are the game's {what} here, but not the game itself (its .nsp or .xci).",
+                         hint or "Put the game's .nsp or .xci and its 13.0.5 update in this folder."])
+    if program and program.get("romfs") == "patch" and not base_program(contents, program):
+        return " ".join(["there is the game's update here, but not the game itself (its .nsp or .xci, or its "
+                         "program .nca): OpenSmash needs both in one folder.",
+                         hint or "Copy the game's .nsp or .xci into this folder."])
+    return None
 
 
 def summary(result, app=APP_ID):
@@ -358,11 +407,11 @@ def main():
     result = scan(a.folder, a.keys, convert_nsz=a.convert_nsz)
     try:
         program = pick_program(result["contents"])
-        problem = game_version.scan_problem(program)
+        problem = folder_problem(result, program) or game_version.scan_problem(program)
         if problem:   # (the installer's window then says so, before the build starts)
             program = None
     except Error as e:
-        program, problem = None, str(e)
+        program, problem = None, folder_problem(result, None) or str(e)
     result["program"] = program
     result["problem"] = problem
     result["summary"] = summary(result)

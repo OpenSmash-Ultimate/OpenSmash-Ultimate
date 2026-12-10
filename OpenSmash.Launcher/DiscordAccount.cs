@@ -410,10 +410,11 @@ namespace OpenSmash.Launcher
             string nsa = NsaId(repo);
             if (nsa == "") return 0;
             string token = t?.Access ?? "";
+            var official = new HashSet<string>(PublicLobbies(repo), StringComparer.OrdinalIgnoreCase);
             var posts = Lobbies(repo).Select(async lobby =>
             {
                 bool ok = false;
-                if (token != "")
+                if (token != "" && official.Contains(lobby))
                 {
                     var (code, error) = await PostJson($"http://{lobby}/gsp/link", LinkBody(nsa, token, shown, false), cancel);
                     if (code == 403 && error == "unknown player")

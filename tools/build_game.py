@@ -446,13 +446,17 @@ class CompilerDownload:
     @classmethod
     def ask(cls, broken=False):
         import msvc_deps
+        # (F2B74FAB, 0.5.7) the terms were accepted when deps\msvc was made (its record says when): set up afresh, they are
+        # not asked again. Asked again, a launcher's build - nobody to answer, or nobody seeing the question - stopped
+        # with deps\llvm and deps\msvc already removed, and the next update found no compiler and nothing to repair from.
+        accepted = bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
         if broken:   # (deps\llvm and deps\msvc there, but no good: set up afresh)
             log("  the compiler in deps\\llvm and deps\\msvc does not work: downloading it again")
             msvc_deps.remove()
         log("  getting a compiler that needs no Visual Studio: LLVM's clang from GitHub, and Microsoft's C runtime and")
         log("  Windows SDK from Microsoft's servers, into deps\\llvm and deps\\msvc (about 570 MB, while the game files are prepared)")
         try:
-            agreed = msvc_deps.agree()
+            agreed = msvc_deps.agree(accept=accepted)
         except msvc_deps.Failed as e:
             raise Failed(f"{e} Check the internet connection and run this again, or install Visual Studio (setup guide step 4).")
         if not agreed[0]:
@@ -728,6 +732,39 @@ def unattended_hint(key):
             f"and give the folder (it is remembered in dump/build_folders.txt); or pass --{key} FOLDER.")
 
 
+NEED_FOLDER = "__OPENSMASH_NEED_FOLDER__"
+
+
+def need_folder(key):
+    """(--no-input) A line the launcher reads: the build stops for want of this folder (game, keys or firmware), so
+    the launcher asks for it and runs the build again with it, instead of the update ending on "Nobody can answer
+    here" (0.5.7's reports: the keys or the game files moved or deleted after the first build)."""
+    print(f"{NEED_FOLDER} {key}", flush=True)
+
+
+def usable_folders(game, keys, saved):
+    """(--no-input: the launcher's build after an update) The game is set up already - dump/exefs is 13.0.5's, and
+    romfs.cfg (with the files it reads) and the DLC step are done - so the game files are looked at only for DLC
+    added since the last build. A game or keys folder that can no longer be read (moved, deleted, emptied: 0.5.7's
+    "There is no prod.keys in ..." and "no Program NCA" after an update) is then left out with a note instead of
+    stopping the update. Returns (game, keys, find_program's answer or None)."""
+    if not game:
+        return None, keys, None
+    keys_dir = keys or saved.get("keys")
+    problem = FOLDERS["keys"][2](keys_dir) if keys_dir else "no keys folder is saved"
+    found = None
+    if not problem:
+        try:
+            found = find_program(game, keys_dir)
+        except Failed as e:
+            problem = str(e).split("\n")[0]
+    if problem:
+        log(f"  the game files are not read again ({problem}): not needed, the game is set up already "
+            "(dump\\exefs, dump\\modules). DLC added since the last build is turned on once the folders are there again")
+        return None, None, None
+    return game, keys_dir, found
+
+
 def ask_folder(key, given, saved):
     """A folder from the command line, or asked, with last time's answer as the default. The
     firmware's may be "none": None, no firmware. With nobody to answer (can_ask), last time's
@@ -739,6 +776,7 @@ def ask_folder(key, given, saved):
         # (as an Enter would: last time's folder, else the default when it is one - the firmware's "none" always is)
         problem = None if key == "firmware" or key in saved else check(os.path.expanduser(default))
         if problem:
+            need_folder(key)
             raise Failed(f"{label}: none was given and none is saved from last time ({problem})" + unattended_hint(key))
         given = default
     while True:
@@ -763,6 +801,8 @@ def ask_folder(key, given, saved):
                 f.writelines(f"{k}={v}\n" for k, v in saved.items() if k in FOLDERS)
             return saved[key]
         if given:
+            if NO_INPUT:
+                need_folder(key)
             raise Failed(problem + (unattended_hint(key) if unattended else ""))
         log(f"  {problem} Try again, or close this window to stop.")
 
@@ -1045,8 +1085,10 @@ def write_romfs_cfg(game, keys, the_program):
     elif state == "patch":   # an update: its data is a patch over the game's own, applied by update.py
         base = gamefiles.base_program(result["contents"], program)
         if not base:
+            hint = gamefiles.EMULATOR_HINT.get(gamefiles.emulator_store(game))
             raise Failed(f"{gamefiles.where(program)} is the game's update, whose data is a patch over the game's own: "
-                         f"OpenSmash also needs the game itself (its program .nca, or its .nsp) in {game}, next to it.")
+                         f"OpenSmash also needs the game itself (its program .nca, or its .nsp) in {game}, next to it."
+                         + (" " + hint if hint else ""))
         base_cfg = os.path.join("dump", "modules", "romfs_base.cfg")
         if base["romfs"] != "plain" and data_in_place():   # (the base read where it is: no decrypted copy of it)
             log(f"  {gamefiles.where(base)}: the game's own data read in place, decrypted as it is read (SSBU_DATA_IN_PLACE=1: "
@@ -1400,6 +1442,31 @@ def program_holders_plan(processes, unattended, env=os.environ):
     return "close"
 
 
+def set_aside(path, shown_name, tries=3, pause=1.0, env=os.environ):
+    """(Windows) A program or library still held - the game, or an antivirus reading it - can be renamed though not
+    written: it becomes <name>.old, so the link writes a new one (0.5.7: 7 PCs whose build after the update stopped on
+    "permission denied" for build\\ssbu.exe or ssbu_game.dll). An older .old is removed first when it can be; tried
+    `tries` times. True when path is free now. SSBU_SET_ASIDE_PROGRAM=0: not tried, as 0.5.7."""
+    if LINUX or MACOS or env.get("SSBU_SET_ASIDE_PROGRAM", "").strip() == "0":
+        return False
+    old = path + ".old"
+    for i in range(tries):
+        try:
+            if os.path.exists(old):
+                try:
+                    os.remove(old)
+                except OSError:   # (the last one still held as well: a numbered name)
+                    old = f"{path}.{int(time.time())}.old"
+            os.replace(path, old)
+            log(f"  {shown_name} is held by another program: renamed to {os.path.basename(old)}, and a new one is built "
+                "(the old one is removed by a later build)")
+            return True
+        except OSError:
+            if i + 1 < tries:
+                time.sleep(pause)
+    return False
+
+
 def free_program(path, shown_name, wait=10.0, recheck=2.0):
     """The game's program at path is to be built over and cannot be written (in_use): what holds it is ended, waited
     for or named (program_holders_plan). Raises Failed when it stays held."""
@@ -1429,6 +1496,8 @@ def free_program(path, shown_name, wait=10.0, recheck=2.0):
     while in_use(path) and time.time() < end:
         time.sleep(0.5)
     if not in_use(path):
+        return
+    if plan in ("wait", "end") and set_aside(path, shown_name):   # (a game with its window open: closed by the player)
         return
     if plan == "wait":
         raise Failed(f"{shown_name} can't be written, though no game runs from it: another program holds it (most often "
@@ -1503,8 +1572,6 @@ def build(a):
         compiler.start()
 
     cfg, aoc, no_aoc = os.path.join(MODULES, "romfs.cfg"), os.path.join(MODULES, "aoc.cfg"), os.path.join(MODULES, "aoc.none")
-    if a.game and os.path.exists(no_aoc):   # (a game folder named now may have DLC that the last one hadn't)
-        os.remove(no_aoc)
     old = old_folder_version()   # (set up from another version before: set up again from 13.0.5's files)
     relocate_cfgs()   # (a moved or copied folder: its cfgs name dump/modules by the old path - SSBU_RELOCATE_CFG)
     exefs_done = not old and not [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(EXEFS, n))]
@@ -1513,6 +1580,14 @@ def build(a):
     os.makedirs(DUMP, exist_ok=True)
     saved = load_saved()
     game = keys = firmware = fonts_from = None
+    found = None   # (find_program's answer, once asked; the steps below read it, never set it)
+    # (the launcher's build after an update, with the game set up already: a folder that can no longer be read is
+    # left out rather than stopping the update - usable_folders. SSBU_UPDATE_NEEDS_GAME_FILES=1: as 0.5.7, it stops)
+    if (NO_INPUT and a.game and exefs_done and romfs_done and aoc_done()
+            and os.environ.get("SSBU_UPDATE_NEEDS_GAME_FILES", "").strip() != "1"):
+        a.game, a.keys, found = usable_folders(a.game, a.keys, saved)
+    if a.game and os.path.exists(no_aoc):   # (a game folder named now may have DLC that the last one hadn't)
+        os.remove(no_aoc)
     # (a game folder named on the command line is always looked at: it may hold another version now)
     if a.game or old or not (exefs_done and romfs_done and aoc_done()):
         if not a.game and os.environ.get("SSBU_SAY_WHY_GAME_FILES", "").strip() != "0":
@@ -1547,8 +1622,6 @@ def build(a):
             keys = ask_folder("keys", a.keys, saved)
     if not keys:
         log("  none needed: the steps that read them are done")
-
-    found = None   # (find_program's answer, once asked; the steps below read it, never set it)
 
     def the_program():
         nonlocal found
@@ -1624,8 +1697,11 @@ def build(a):
             with open(no_aoc, "w", newline="\n") as f:   # (so that the game files are not asked for again for this)
                 f.write("no DLC was found in the game files; give --game to look again\n")
         else:
+            # (read again over an aoc.cfg already there: --merge keeps the DLC added since from another folder, by the
+            # launcher's Settings > DLC, and adds what the game folder holds)
             run([sys.executable, os.path.join("tools", "nca.py"), "aoc-cfg", dlc, "--keys", keys,
-                 "--out", os.path.join("dump", "modules", "aoc.cfg"), "--app", f"{title & ~0xFFF:016X}"],
+                 "--out", os.path.join("dump", "modules", "aoc.cfg"), "--app", f"{title & ~0xFFF:016X}"]
+                + (["--merge"] if again else []),
                 f"Could not read the DLC in {dlc} (see above).")
 
     log(shown("\n[8/9] Take out the fighters (dump\\nro)"))
@@ -1650,6 +1726,8 @@ def build(a):
     else:
         if in_use(EXE):
             free_program(EXE, exe)
+        if dll and in_use(game_library()):   # (the game's library: held the same way - an antivirus, a game not ended)
+            free_program(game_library(), os.path.relpath(game_library(), ROOT))
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             plugins_first(a.jobs)
         if not MACOS:

@@ -1081,11 +1081,11 @@ UINT GetWriteWatch(DWORD flags, PVOID base, SIZE_T size, PVOID *addresses, ULONG
     if (!a || !count) { last_error = ERROR_INVALID_PARAMETER; return 1; }
     ULONG_PTR cap = *count, n = 0;
     if (ww_mode == WW_SCAN) {
-        struct rt_page_region vec[64];
+        struct rt_page_region vec[1024];
         u64 at = lo;
         while (at < hi && n < cap) {
             u64 end;
-            long got = scan(at, hi, flags & WRITE_WATCH_FLAG_RESET, vec, 64, cap - n, &end);
+            long got = scan(at, hi, flags & WRITE_WATCH_FLAG_RESET, vec, 1024, cap - n, &end);
             if (got < 0) { last_error = rt_win32_error(errno); return 1; }
             for (long k = 0; k < got; k++)
                 for (u64 pg = vec[k].start; pg < vec[k].end && n < cap; pg += PAGE) addresses[n++] = (void *)(uintptr_t)pg;

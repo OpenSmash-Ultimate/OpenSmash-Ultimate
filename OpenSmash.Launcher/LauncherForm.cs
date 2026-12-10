@@ -331,6 +331,7 @@ namespace OpenSmash.Launcher
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
+                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: a notice from the team, shown once)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -349,6 +350,7 @@ namespace OpenSmash.Launcher
                 new SettingTab { Name = "Controllers", SettingKeys = new[] { "keyboard_player", "background", "remap", "pads" } },
                 new SettingTab { Name = "Theme", SettingKeys = new[] { "theme_preset", "theme_accent", "theme_background", "theme_text", "theme_save", "theme_reset" } },   // (as OpenSmash.Avalonia's: LauncherForm.Theme.cs)
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
+                new SettingTab { Name = "DLC", SettingKeys = Array.Empty<string>() },   // (LauncherForm.Dlc.cs: add DLC after the install)
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "Advanced", SettingKeys = Array.Empty<string>() },
             };
@@ -695,7 +697,7 @@ namespace OpenSmash.Launcher
                 _ = ApplyUpdateAsync();
                 return;
             }
-            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt) return;
+            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _noticePrompt) return;
             if (_newModsPending)
             {
                 _newModsPending = false;
@@ -711,7 +713,9 @@ namespace OpenSmash.Launcher
                 _updateDontShow = false;
                 PlayPopup();
                 Invalidate();
+                return;
             }
+            TryShowNotice();   // (last: a notice from the team, once - LauncherForm.Notices.cs)
         }
 
         static bool FileSaysOff(string f)
@@ -1154,7 +1158,23 @@ namespace OpenSmash.Launcher
             bool shadersStopped = StopShadersForBuild();   // (OPENSMASH_BUILD_STOPS_SHADERS)
             try
             {
+                var folders = new List<string>();
                 var built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine));
+                // (0.5.7's reports: the keys or the game files moved after the first build, and the update stopped on
+                // "Nobody can answer here". The build names the folder it still needs - build_game.py need_folder -: it is
+                // asked for here and the build runs again with it, twice at most: the keys, then the game files)
+                for (int ask = 0; ask < 2 && built.Code != 0; ask++)
+                {
+                    string? need = NeededFolder(built.Output);
+                    if (need == null) break;
+                    string? chosen = AskBuildFolder(need);
+                    if (chosen == null) break;
+                    folders.Add(need == "keys" ? "-Keys" : "-Game");
+                    folders.Add(chosen);
+                    SetLoad("REBUILDING THE GAME", -1);
+                    var args = folders.ToArray();
+                    built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine, args));
+                }
                 if (built.Code != 0) ReportRebuild(built.Code, built.Output);   // (v0.5.5: LauncherForm.SetupReports.cs)
                 return built;
             }
@@ -1163,6 +1183,29 @@ namespace OpenSmash.Launcher
                 ClearLoad();
                 if (shadersStopped) AskShadersIfNeeded();   // (carries on where it stopped)
             }
+        }
+
+        /// <summary>The folder the update's build stopped for ("game" or "keys": tools\build_game.py need_folder), or null.</summary>
+        internal static string? NeededFolder(string output)
+        {
+            var m = Regex.Matches(output ?? "", @"(?m)^\s*__OPENSMASH_NEED_FOLDER__ (game|keys)\s*$");
+            return m.Count > 0 ? m[m.Count - 1].Groups[1].Value : null;
+        }
+
+        string? AskBuildFolder(string need)
+        {
+            string what = need == "keys" ? "the folder with your keys (prod.keys and title.keys)" : "the folder with your game files (the game and its 13.0.5 update)";
+            var answer = MessageBox.Show(this, UiLocale.Text("The update's build needs " + what + ", and the folder used last time can no longer be read (moved or deleted?).\n\nChoose it now?"),
+                "OpenSmash update", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes) return null;
+            using var dialog = new FolderBrowserDialog { Description = UiLocale.Text("Choose " + what), UseDescriptionForTitle = true, ShowNewFolderButton = false };
+            if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.SelectedPath)) return null;
+            if (need == "keys" && !File.Exists(Path.Combine(dialog.SelectedPath, "prod.keys")))
+            {
+                MessageBox.Show(this, UiLocale.Text("There is no prod.keys in that folder."), "OpenSmash update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+            return dialog.SelectedPath;
         }
 
         void NoteGameBuildLine(string line)
@@ -1383,7 +1426,8 @@ namespace OpenSmash.Launcher
             File.Move(tmp, script, true);
         }
 
-        static (int Code, string Output) RunPowerShellUpdate(string script, string only = "-UpdateOnly", Action<string>? onLine = null)
+        static (int Code, string Output) RunPowerShellUpdate(string script, string only = "-UpdateOnly", Action<string>? onLine = null,
+            IReadOnlyList<string>? extra = null)
         {
             string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(script)!, ".."));
             var psi = new ProcessStartInfo
@@ -1404,6 +1448,7 @@ namespace OpenSmash.Launcher
             psi.ArgumentList.Add("-File");
             psi.ArgumentList.Add(script);
             psi.ArgumentList.Add(only);
+            if (extra != null) foreach (string arg in extra) psi.ArgumentList.Add(arg);
             if (s_followMain) psi.Environment["OPENSMASH_UPDATE_CHANNEL"] = "main";   // (the installer's Get-UpdateRef: the same channel as this launcher's)
             if (s_updateCommit != null) psi.Environment["OPENSMASH_UPDATE_COMMIT"] = s_updateCommit;   // (a release's commit: LauncherForm.Release.cs)
             if (s_releaseTag != null) psi.Environment["OPENSMASH_RELEASE_TAG"] = s_releaseTag;          // (its game DLL + prebuilt runtime)
@@ -2584,6 +2629,7 @@ namespace OpenSmash.Launcher
         {
             var nav = new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right };
             if (nav.Contains(e.KeyCode)) { _keys = true; _hover = ""; }
+            if (NoticeKey(e)) return;   // (a notice from the team on screen: LauncherForm.Notices.cs)
 
             if (_newModsPrompt)
             {
@@ -2761,6 +2807,7 @@ namespace OpenSmash.Launcher
         {
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:") && !id.StartsWith("modpick:"))
                 _openDropdownKey = null;
+            if (ActivateNoticeHit(id)) return;   // (LauncherForm.Notices.cs)
             if (ActivateCommunityHit(id)) return;
             if (ActivateCompetitiveHit(id)) return;   // (LauncherForm.Competitive.cs)
             if (ActivateReportHit(id)) return;
@@ -2818,15 +2865,11 @@ namespace OpenSmash.Launcher
             else if (id == "setup_again") _ = FetchPlugins(true);
             else if (id == "setup_add")
             {
-                using var d = new OpenFileDialog { Filter = "Plugin (*.nro)|*.nro|All files|*.*", Multiselect = true };
+                using var d = new FolderBrowserDialog { Description = "Add plugins from a folder" };
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                string folder = Path.Combine(_repo, "skyline", "plugins");
-                Directory.CreateDirectory(folder);
-                foreach (var src in d.FileNames)
-                {
-                    try { File.Copy(src, Path.Combine(folder, Path.GetFileName(src)), true); }
-                    catch (Exception ex) { UiLocale.Message(UiLocale.Interpolate($"Could not copy {Path.GetFileName(src)}: {ex.Message}"), "OpenSmash"); }
-                }
+                string[] picked = new[] { d.SelectedPath };
+                var result = OpenSmash.Core.PluginImport.Import(picked, Path.Combine(_repo, "skyline", "plugins"));
+                _setupLog += OpenSmash.Core.PluginImport.Summary(result) + "\n";
                 UpdateMods();
                 _ = PushInstalledState();
                 Invalidate();
@@ -2868,6 +2911,7 @@ namespace OpenSmash.Launcher
             else if (id == "storage:save_disk") ToggleSaveDisk();
             else if (id == "storage:move") _ = StorageMoveAsync();
             else if (id == "storage:shaders") _ = RebuildShadersAsync();
+            else if (id.StartsWith("dlc:")) ActivateDlcHit(id);   // (Settings > DLC: LauncherForm.Dlc.cs)
             else if (id == "update:apply") _ = ApplyUpdateAsync();
             else if (id == "rebuild_prompt:cancel") { _rebuildPrompt = false; Invalidate(); }
             else if (id == "rebuild_prompt:refresh") { _rebuildPrompt = false; Invalidate(); _ = RefreshPlugins(); }
@@ -4182,7 +4226,11 @@ namespace OpenSmash.Launcher
         {
             string marker = Path.Combine(_repo, "dump", "shadercache", "complete.txt");
             if (!File.Exists(marker)) return false;
-            string header = File.ReadAllText(Path.Combine(_repo, "runtime", "gpu_shader_cache.h"));
+            // (ab5cd31e, 0.5.7: the header gone - an update that stopped half-way, or an antivirus - crashed the launcher
+            // here: the shaders count as still to prepare, and the update or a file check puts the header back)
+            string header;
+            try { header = File.ReadAllText(Path.Combine(_repo, "runtime", "gpu_shader_cache.h")); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
             var ver = Regex.Match(header, @"#define SHADER_CACHE_VERSION (\d+)");
             if (!ver.Success) return false;
             string text = File.ReadAllText(marker);

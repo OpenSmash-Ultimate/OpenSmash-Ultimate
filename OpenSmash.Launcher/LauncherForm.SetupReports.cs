@@ -21,14 +21,23 @@ namespace OpenSmash.Launcher
 
         string ReportSuffix() => _reportLine.Length > 0 ? "\n\n" + _reportLine : "";
 
-        /// <summary>the most telling line of a step's output: its last error line, else its last line</summary>
+        /// <summary>the most telling line of a step's output: its last error line, else its last line. The installer's closing
+        /// lines that only point above ("The build stopped (the message above says why)", "The build failed (see above)")
+        /// give way to the error line before them, which says why: they made one report code of every cause (F17684EE,
+        /// BFDDE6B5: no game, no keys, a game window open, a full disk, ...).</summary>
         internal static string ErrorLine(string output)
         {
             var lines = (output ?? "").Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith("##ssbu ", StringComparison.Ordinal)).ToList();
-            string? hit = lines.LastOrDefault(l => Regex.IsMatch(l, @"\b(error|failed|fatal|cannot|could not|stopped|denied|in use)\b", RegexOptions.IgnoreCase)
-                                                   && !Regex.IsMatch(l, @"^(LOG percent|\[\d+/\d+\])"));
+            bool Telling(string l) => Regex.IsMatch(l, @"\b(error|failed|fatal|cannot|could not|stopped|denied|in use)\b", RegexOptions.IgnoreCase)
+                                      && !Regex.IsMatch(l, @"^(LOG percent|\[\d+/\d+\])");
+            string? hit = lines.LastOrDefault(l => Telling(l) && !PointsAbove(l)) ?? lines.LastOrDefault(Telling);
             return hit ?? lines.LastOrDefault() ?? "";
         }
+
+        /// <summary>a closing line that only says the reason is above it (see ErrorLine)</summary>
+        internal static bool PointsAbove(string line) =>
+            Regex.IsMatch(line, @"the message above says why|\(see above\)\.? If the PC ran out of memory|^(\+ FullyQualifiedErrorId : )?The game build failed \(\d+\)\.?$|^PS>|^>> |^\+ ",
+                          RegexOptions.IgnoreCase);
 
         /// <summary>sends a report of this window's (flow: update | rebuild | build | stale | game_start); its first line is
         /// _reportLine at once, its result _updateDetail later</summary>
