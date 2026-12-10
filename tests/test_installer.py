@@ -428,6 +428,38 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('(optional; none: the open fonts) [none]]' if found == '$null' else '[D:\\FW]]', out)
             self.assertIn('The firmware is optional', out)
 
+    def test_nup_game_needs_no_keys(self):
+        # -NoWizard -Game <a .nup, or a folder with one>: no keys asked for or checked (tools/nup.py reads it unencrypted),
+        # and -GameUpdate goes to the game's check with it; an .nsp is no .nup (by its first bytes, not its name)
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / 'game.nup'
+            game.write_bytes(b'NUP\x01' + bytes(124))
+            folder = Path(tmp) / 'folder'
+            (folder / 'sub').mkdir(parents=True)
+            (folder / 'sub' / 'Smash.nup').write_bytes(b'NUP\x01')
+            nsp = Path(tmp) / 'game.nsp'
+            nsp.write_bytes(b'PFS0')
+            (Path(tmp) / 'renamed.nup').write_bytes(b'PFS0')
+            got = ps(f"@{{ file = (Test-NupGame '{game}'); folder = (Test-NupGame '{folder}'); nsp = (Test-NupGame '{nsp}'); "
+                     f"renamed = (Test-NupGame '{Path(tmp) / 'renamed.nup'}'); none = (Test-NupGame '') }}")
+            self.assertEqual(got, {'file': True, 'folder': True, 'nsp': False, 'renamed': False, 'none': False})
+            mocks = ("function Test-GameFolder { param($Folder, $KeysFolder, $Update) "
+                     "@{ Ok = $true; Text = 'GAME keys=[' + $KeysFolder + '] update=[' + $Update + ']' } }; "
+                     "$NoWizard = $true; $DryRun = $true; $NoFirmware = $true; $OnlineName = 'Me'; ")
+            out = ps_text(mocks + f"$Game = '{game}'; $GameUpdate = 'U.nup'; $ScriptBound = @{{ Game = $Game }}; "
+                          "$r = Step-GameFiles; 'RESULT game=[' + $r.Game + '] keys=[' + $r.Keys + ']'")
+            self.assertIn('keys: not needed: the game is a .nup', out)
+            self.assertIn('GAME keys=[] update=[U.nup]', out)
+            self.assertIn(f'RESULT game=[{game}] keys=[]', out)
+            # (a folder of .nsp/.xci files still needs them, a file named .nup that isn't one too)
+            plain = Path(tmp) / 'plain'
+            plain.mkdir()
+            (plain / 'game.nsp').write_bytes(b'PFS0')
+            (plain / 'renamed.nup').write_bytes(b'PFS0')
+            out = ps_text(mocks + f"$Game = '{plain}'; $Keys = '{plain}'; $ScriptBound = @{{ Game = $Game; Keys = $Keys }}; "
+                          "$r = Step-GameFiles; 'RESULT'")
+            self.assertIn('There is no prod.keys here.', out)
+
     def test_avx2_by_processor_name(self):
         cases = {
             'Intel(R) Core(TM) i5-4590 CPU @ 3.30GHz': True,

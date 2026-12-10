@@ -48,6 +48,9 @@ def main_build_id(path):
 
 def needs(what, where=None):
     """The one message for a game that isn't 13.0.5: what was found, and what to do."""
+    if where and where.lower().endswith(".nup"):   # (the game as a .nup: tools/nup.py)
+        return (f"OpenSmash needs version {REQUIRED} of the game, and {what}. Make your .nup again with the game's "
+                f"{REQUIRED} update in it, or give the update's own .nup with it.")
     place = f"in {where}, next to the game" if where else "next to the game"
     return (f"OpenSmash needs version {REQUIRED} of the game, and {what}. Put the game's {REQUIRED} update "
             f"(an .nsp file) {place}.")
@@ -77,6 +80,11 @@ def scan_problem(program):
     version = program_version(program)   # (short: the installer's window has two lines for it)
     if version is None or version == REQUIRED:
         return None
+    if program.get("romfs") == "nup":   # (the game as a .nup: tools/nup.py)
+        what = "the game's update " + version if program.get("kind") == "update" else (
+            "an early release of the game" if version == EARLY else f"the game at {version}")
+        return (f"OpenSmash needs version {REQUIRED}, and this .nup holds {what}: make the .nup again with the "
+                f"{REQUIRED} update in it, or give the update's own .nup with it.")
     if program.get("kind") == "update":
         return (f"OpenSmash needs version {REQUIRED}, and this is the game's update {version}: put the {REQUIRED} "
                 "update (.nsp) in this folder instead.")

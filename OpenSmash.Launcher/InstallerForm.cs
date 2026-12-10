@@ -1444,7 +1444,25 @@ namespace OpenSmash.Launcher
             return n.Contains("01006a800016e") || n.Contains("smash");
         }
 
-        static readonly string[] GameExtensions = { ".nsp", ".xci", ".nsz", ".xcz", ".nca" };
+        static readonly string[] GameExtensions = { ".nsp", ".xci", ".nsz", ".xcz", ".nca", ".nup" };
+
+        // A .nup in the game folder (tools/nup.py): the game, its update and DLC unencrypted, so no keys are needed for it.
+        // (by its first bytes, NUP and the format's version 1, as tools/nup.py tells one: not by its name)
+        static bool HasNup(string folder)
+        {
+            if (!SafeIsDir(folder)) return false;
+            try
+            {
+                foreach (string f in Directory.EnumerateFiles(folder, "*.nup", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 1, IgnoreInaccessible = true }))
+                {
+                    var head = new byte[4];
+                    using (var s = File.OpenRead(f)) if (s.Read(head, 0, 4) != 4) continue;
+                    if (head[0] == (byte)'N' && head[1] == (byte)'U' && head[2] == (byte)'P' && head[3] == 1) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
 
         // The names of the game files in a folder and one level down (as tools/gamefiles.py reads them: files, or Ryujinx's
         // <id>.nca folders), at most a few thousand entries looked at.
@@ -1515,6 +1533,8 @@ namespace OpenSmash.Launcher
             else if (!File.Exists(Path.Combine(_keysPath, "prod.keys"))) { _keysOk = false; _keysStatus = "There is no prod.keys here."; }
             else if (!File.Exists(Path.Combine(_keysPath, "title.keys"))) { _keysOk = true; _keysStatus = "prod.keys found; no title.keys (needed for games bought from the eShop)."; }
             else { _keysOk = true; _keysStatus = "prod.keys and title.keys found."; }
+            // (still needed for a firmware's fonts, which are encrypted)
+            if (_keysOk != true && string.IsNullOrWhiteSpace(_fwPath) && HasNup(_gamePath)) { _keysOk = true; _keysStatus = "Not needed: your game is a .nup (unencrypted)."; }
 
             if (string.IsNullOrWhiteSpace(_fwPath)) { _fwOk = true; _fwStatus = "None: the game uses the open fonts, without Chinese, Japanese or Korean text. Your firmware gives your console's own fonts."; }
             else if (!Directory.Exists(_fwPath)) { _fwOk = false; _fwStatus = "Choose the folder with your firmware (a few hundred .nca files), or leave this empty."; }
@@ -1569,7 +1589,7 @@ namespace OpenSmash.Launcher
                 var psi = new ProcessStartInfo
                 {
                     FileName = py,
-                    Arguments = pyArgs + "\"" + script + "\" \"" + folder + "\" --keys \"" + keys + "\" --json",
+                    Arguments = pyArgs + "\"" + script + "\" \"" + folder + "\"" + (keys == "" ? "" : " --keys \"" + keys + "\"") + " --json",
                     WorkingDirectory = _repo,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,

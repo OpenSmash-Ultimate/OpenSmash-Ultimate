@@ -60,7 +60,10 @@ Say what each step would do and do nothing: no downloads, no installs, no wizard
 .PARAMETER Keys
 .PARAMETER Firmware
 The folders, instead of the wizard's auto-detection (the wizard still shows them unless -NoWizard).
-The firmware is optional.
+The firmware is optional. -Game can also be a .nup (tools\nup.py: the game with its update and DLC in one
+unencrypted file), or a folder holding one: then no keys are needed.
+.PARAMETER GameUpdate
+A .nup with the game's 13.0.5 update, for a -Game .nup that holds the game alone.
 .PARAMETER NoFirmware
 No firmware, over one found: the game uses the open fonts of third_party\fonts_open.
 .PARAMETER OnlineName
@@ -102,6 +105,7 @@ accepted, so the compiler download does not ask again.
 param(
     [switch]$DryRun,
     [string]$Game,
+    [string]$GameUpdate,
     [string]$Keys,
     [string]$Firmware,
     [switch]$NoFirmware,
@@ -1495,12 +1499,32 @@ function Test-FirmwareFolder {
     return @{ Ok = $true; Text = "$n .nca files (the game's fonts are taken out of them)." }
 }
 
+function Test-NupGame {
+    <# The game is a .nup (tools\nup.py: unencrypted, no keys needed): the file itself, or a .nup in the game folder. #>
+    param([string]$Path)
+    if (-not $Path) { return $false }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        try {
+            $f = [IO.File]::OpenRead($Path)
+            try { $b = New-Object byte[] 4; $n = $f.Read($b, 0, 4) } finally { $f.Dispose() }
+        } catch { return $false }
+        return ($n -eq 4 -and $b[0] -eq 0x4E -and $b[1] -eq 0x55 -and $b[2] -eq 0x50 -and $b[3] -eq 1)
+    }
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        return @(Get-ChildItem -LiteralPath $Path -Filter '*.nup' -File -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+                 Where-Object { Test-NupGame $_.FullName }).Count -gt 0
+    }
+    return $false
+}
+
 function Test-GameFolder {
-    <# What tools\gamefiles.py finds in the folder, with the keys. #>
-    param([string]$Folder, [string]$KeysFolder)
-    if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @{ Ok = $false; Text = 'Choose the folder with your game files.' } }
-    if (-not $KeysFolder -or -not (Test-Path -LiteralPath (Join-Path $KeysFolder 'prod.keys'))) { return @{ Ok = $false; Text = 'The keys folder is needed to read the game files.' } }
-    $r = Get-PythonOutput @((Join-Path $Root 'tools\gamefiles.py'), $Folder, '--keys', $KeysFolder, '--json')
+    <# What tools\gamefiles.py finds in the folder, with the keys (a .nup: without, and with its -GameUpdate .nup). #>
+    param([string]$Folder, [string]$KeysFolder, [string]$Update)
+    $nup = Test-NupGame $Folder
+    if (-not $Folder -or -not ($nup -or (Test-Path -LiteralPath $Folder -PathType Container))) { return @{ Ok = $false; Text = 'Choose the folder with your game files.' } }
+    if (-not $nup -and (-not $KeysFolder -or -not (Test-Path -LiteralPath (Join-Path $KeysFolder 'prod.keys')))) { return @{ Ok = $false; Text = 'The keys folder is needed to read the game files.' } }
+    $read = if ($nup) { @('--json') + $(if ($Update) { @('--update', $Update) } else { @() }) } else { @('--keys', $KeysFolder, '--json') }
+    $r = Get-PythonOutput (@((Join-Path $Root 'tools\gamefiles.py'), $Folder) + $read)
     try {
         $scan = $r.Output | ConvertFrom-Json
     } catch {
@@ -1724,12 +1748,15 @@ function Step-GameFiles {
     if (-not $default -and (Test-Path -LiteralPath $nameFile)) { $default = ([IO.File]::ReadAllText($nameFile)).Trim() }
     if (-not $default) { $default = 'Player' + (Get-Random -Minimum 1000 -Maximum 9999) }
     # The OpenSmash window already asked. -NoWizard with -Game and -Keys uses those answers and does not open this window or ask in the console.
-    if ($NoWizard -and $ScriptBound.ContainsKey('Game') -and $ScriptBound.ContainsKey('Keys')) {
+    # (a .nup game needs no keys: -Game alone; the keys are still needed for a firmware's fonts)
+    $nupGame = Test-NupGame $Game
+    if ($NoWizard -and $ScriptBound.ContainsKey('Game') -and ($ScriptBound.ContainsKey('Keys') -or $nupGame)) {
         $fw = if ($NoFirmware -or -not $Firmware) { '' } else { $Firmware }
+        $keysResult = if ($nupGame -and -not $fw) { @{ Ok = $true; Text = 'not needed: the game is a .nup (unencrypted)' } } else { Test-KeysFolder $Keys }
         foreach ($pair in @(
-            @{ Name = 'keys'; Result = (Test-KeysFolder $Keys) },
+            @{ Name = 'keys'; Result = $keysResult },
             @{ Name = 'firmware'; Result = (Test-FirmwareFolder $fw) },
-            @{ Name = 'game'; Result = (Test-GameFolder $Game $Keys) }
+            @{ Name = 'game'; Result = (Test-GameFolder $Game $Keys $GameUpdate) }
         )) {
             Write-Info "$($pair.Name): $($pair.Result.Text)"
             if (-not $pair.Result.Ok -and -not $DryRun) { throw $pair.Result.Text }
@@ -1832,6 +1859,7 @@ function Step-Build {
     Write-Step '[9/10] Build the game'
     $build = @((Join-Path $Root 'tools\build_game.py'))
     if ($Answers.Game) { $build += @('--game', $Answers.Game) }   # (none: the update's build, whose saved folder is gone)
+    if ($Answers.Game -and $GameUpdate) { $build += @('--update', $GameUpdate) }   # (a .nup with the update, beside the game's .nup)
     if ($Answers.Keys) { $build += @('--keys', $Answers.Keys) }
     if ($Answers.Firmware) { $build += @('--firmware', $Answers.Firmware) } else { $build += '--no-firmware' }   # (none: the open fonts)
     if ($Jobs) { $build += @('--jobs', "$Jobs") }

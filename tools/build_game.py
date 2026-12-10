@@ -3,7 +3,12 @@
 
 Usage:
   build_game.py [--game <dir>] [--keys <dir>] [--firmware <dir> | --no-firmware] [--jobs N] [--prepare-only]
+  build_game.py --game <file.nup> [--update <file.nup>] [--no-firmware] [--jobs N] [--prepare-only]
   build_game.py --check
+
+The game can also be a .nup (tools/nup.py), or a game folder holding one: the game with its update
+and DLC in one unencrypted file, so no keys are asked for. Steps 4, 6 and 7 then read it
+instead of NCAs; --update names a second .nup with the update, for a .nup with the game alone.
 
 It does the setup guide's steps (docs/BUILDING.md) one after the other and stops at the first
 that fails, saying why. A step whose result is already there is skipped, so running it again
@@ -685,7 +690,9 @@ def install_packages():
 
 FOLDERS = {
     "game": ("Folder with your game files", "~/MyDump" if LINUX or MACOS else r"D:\MyDump",
-             lambda p: None if os.path.isdir(p) else f"There is no folder {p}."),
+             lambda p: None if os.path.isdir(p) or is_nup(p) else
+             f"{p} is not a .nup package: choose the .nup, or the folder with your game files." if os.path.isfile(p)
+             else f"There is no folder {p}."),
     "keys": ("Folder with your keys", "~/MyKeys" if LINUX or MACOS else r"D:\MyKeys",
              lambda p: None if os.path.isfile(os.path.join(p, "prod.keys")) else f"There is no prod.keys in {p}."),
     # (optional: "none", the default without last time's answer, is no firmware: the open fonts)
@@ -750,6 +757,12 @@ def usable_folders(game, keys, saved):
     stopping the update. Returns (game, keys, find_program's answer or None)."""
     if not game:
         return None, keys, None
+    if game_nups(game):   # (a .nup needs no keys: read again as it is, or left out the same way)
+        try:
+            return game, keys, find_nup_program(game_nups(game))
+        except Failed as e:
+            log(f"  the game files are not read again ({str(e).splitlines()[0]}): not needed, the game is set up already")
+            return None, keys, None
     keys_dir = keys or saved.get("keys")
     problem = FOLDERS["keys"][2](keys_dir) if keys_dir else "no keys folder is saved"
     found = None
@@ -816,6 +829,40 @@ def load_saved():
                 if key in FOLDERS and value:
                     saved[key] = value
     return saved
+
+
+def is_nup(path):
+    import nup
+    return nup.is_nup(path)
+
+
+def game_nups(game, update=None):
+    """The .nup files the game is read from (tools/nup.py find): the game itself, or those in its folder, and the
+    update's (--update); [] for a game of NCAs and packages, read as before."""
+    import nup
+    try:
+        return nup.find(game, [update] if update else [])
+    except nup.Error as e:
+        raise Failed(str(e))
+
+
+def find_nup_program(nups):
+    """find_program's answer for .nup files: their packages as scan records (tools/nup.py scan), the same choice."""
+    import gamefiles
+    import nup
+    result = nup.scan(nups)
+    for line in gamefiles.summary(result):
+        log(f"  {line}")
+    if result["unread"]:
+        raise Failed(result["unread"][0].split(": ", 1)[-1])
+    try:
+        program = gamefiles.pick_program(result["contents"])
+    except gamefiles.Error as e:
+        raise Failed(f"Looked for the game's program in {', '.join(nups)}: {e}. A .nup of the game holds it "
+                     "(its exefs).")
+    title = int(program["title_id"], 16)
+    log(f"  program: {gamefiles.where(program)} (title id {title:016X})")
+    return program["path"], title, program, result
 
 
 def find_program(game, keys):
@@ -900,9 +947,12 @@ def upgrade_old_folder(old, game, program, keys):
         probe = os.path.join(DUMP, "exefs.probe")
         shutil.rmtree(probe, ignore_errors=True)
         try:
-            run([sys.executable, os.path.join("tools", "nca.py"), "exefs", *nca_ref(program), "--keys", keys,
-                 "--out", os.path.join("dump", "exefs.probe")],
-                f"Could not copy the program out of {gamefiles.where(program)} (see above).")
+            if program.get("romfs") == "nup":
+                nup_exefs(program, probe)
+            else:
+                run([sys.executable, os.path.join("tools", "nca.py"), "exefs", *nca_ref(program), "--keys", keys,
+                     "--out", os.path.join("dump", "exefs.probe")],
+                    f"Could not copy the program out of {gamefiles.where(program)} (see above).")
             problem = program_problem(program, game, os.path.join(probe, "main"))
         finally:
             shutil.rmtree(probe, ignore_errors=True)
@@ -923,12 +973,26 @@ def upgrade_old_folder(old, game, program, keys):
             f"over this folder's save{os.sep} before starting the game; then {tree}{os.sep} can be deleted.")
 
 
+def nup_exefs(rec, out):
+    """The ExeFS of a program record from a .nup (tools/nup.py) into the folder `out`: no keys."""
+    import gamefiles
+    import nup
+    try:
+        nup.extract_exefs(rec, out)
+    except (nup.Error, OSError) as e:
+        raise Failed(f"Could not copy the program out of {gamefiles.where(rec)}: {e}")
+
+
 def extract_exefs(rec, keys):
     import gamefiles
     partial = EXEFS + ".partial"
-    run([sys.executable, os.path.join("tools", "nca.py"), "exefs", *nca_ref(rec), "--keys", keys,
-         "--out", os.path.join("dump", "exefs.partial")],
-        f"Could not copy the program out of {gamefiles.where(rec)} (see above).")
+    if rec.get("romfs") == "nup":
+        shutil.rmtree(partial, ignore_errors=True)
+        nup_exefs(rec, partial)
+    else:
+        run([sys.executable, os.path.join("tools", "nca.py"), "exefs", *nca_ref(rec), "--keys", keys,
+             "--out", os.path.join("dump", "exefs.partial")],
+            f"Could not copy the program out of {gamefiles.where(rec)} (see above).")
     missing = [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(partial, n))]
     if missing:
         raise Failed(f"{gamefiles.where(rec)} has no {', '.join(missing)}: it is not the game's program.")
@@ -1068,7 +1132,13 @@ def write_romfs_cfg(game, keys, the_program):
         raise Failed(problem)
     cfg = os.path.join("dump", "modules", "romfs.cfg")
     state = program["romfs"]
-    if state == "plain":   # readable in place
+    if state == "nup":   # files in a .nup: an image pieced together over them, read in place (tools/nup.py)
+        import nup
+        try:
+            nup.write_romfs_cfg(result["nups"], program, os.path.join(MODULES, "romfs.cfg"), log=log)
+        except (nup.Error, OSError) as e:
+            raise Failed(f"The game data in {gamefiles.where(program)} can't be used: {e}")
+    elif state == "plain":   # readable in place
         run([sys.executable, os.path.join("tools", "nca.py"), "romfs-cfg", *nca_ref(program), "--keys", keys, "--out", cfg],
             f"The game data inside {gamefiles.where(program)} can't be read in place (see above). Put the game's data in "
             f"{game} as romfs.bin: unencrypted, with the 13.0.5 update applied (setup guide part 2).")
@@ -1612,7 +1682,10 @@ def build(a):
             fonts_from = "open"
         else:
             fonts_from = "firmware"
-    if game:
+    nups = game_nups(game, getattr(a, "update", None)) if game else []   # (the game as a .nup: tools/nup.py, no keys)
+    if nups:
+        log("  the game is a .nup (" + ", ".join(os.path.basename(p) for p in nups) + "): no keys needed for it")
+    elif game:
         keys = ask_folder("keys", a.keys, saved)
     if fonts_from == "firmware":
         firmware = ask_folder("firmware", a.firmware, saved)   # (None: none, the open fonts)
@@ -1620,12 +1693,12 @@ def build(a):
             fonts_from = "open"
         elif not keys:
             keys = ask_folder("keys", a.keys, saved)
-    if not keys:
+    if not keys and not nups:
         log("  none needed: the steps that read them are done")
 
     def the_program():
         nonlocal found
-        found = found or find_program(game, keys)
+        found = found or (find_nup_program(nups) if nups else find_program(game, keys))
         return found
 
     if old:
@@ -1689,8 +1762,15 @@ def build(a):
         log("  already done")
     else:
         _path, title, rec, result = the_program()
-        dlc = dlc_folder(game, rec, result["contents"])
-        if not dlc and again:
+        if nups:   # (the DLC packages in the .nup: their title ids are all the game needs)
+            dlc = game if any(c["kind"] == "dlc" and int(c["app"], 16) == title & ~0xFFF for c in result["contents"]) else None
+        else:
+            dlc = dlc_folder(game, rec, result["contents"])
+        if dlc and nups:
+            import nup
+            n = nup.write_aoc_cfg(result["contents"], title & ~0xFFF, aoc, merge=again)
+            log(shown(f"  {n} DLC in the .nup: turned on (dump\\modules\\aoc.cfg)"))
+        elif not dlc and again:
             log(f"  no DLC in {game}: dump\\modules\\aoc.cfg stays as it is")
         elif not dlc:
             log(f"  no dlc folder in {game}, and no DLC among its files: no DLC")
@@ -1844,7 +1924,8 @@ def build_mac_program(jobs, dll=False):
 def main():
     launcher = "Install OpenSmash.command" if MACOS else "OpenSmash.exe"
     ap = argparse.ArgumentParser(description=f"Build the game from your own files ({launcher}).")
-    ap.add_argument("--game", help=f"the folder with the game's files (asked; default {FOLDERS['game'][1]})")
+    ap.add_argument("--game", help=f"the folder with the game's files, or a .nup (asked; default {FOLDERS['game'][1]})")
+    ap.add_argument("--update", help="a .nup with the game's 13.0.5 update, when the game's .nup holds the game alone")
     ap.add_argument("--keys", help=f"the folder with prod.keys and title.keys (asked; default {FOLDERS['keys'][1]})")
     ap.add_argument("--firmware", help="the folder with the firmware's .nca files, for your console's own fonts "
                                        "(optional: asked; without one the game uses the open fonts of third_party/fonts_open)")
