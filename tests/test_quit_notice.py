@@ -52,6 +52,7 @@ int main(void) {
     /* SSBU_QUIT_NOERR: the game's error from its fight netcode's end, only after the notice, only codes -0x3e1 / -0x3de */
     CHECK(quit_notice_drop_error(end + 15000, end, -0x3e1, 1) == 1);
     CHECK(quit_notice_drop_error(end + 15000, end, -0x3de, 1) == 1);
+    CHECK(quit_notice_drop_error(end + 15000, end, -0x3dd, 1) == 1);
     CHECK(quit_notice_drop_error(end + 15000, 0, -0x3e1, 1) == 0);
     CHECK(quit_notice_drop_error(end + 15000, end, -0x3e1, 0) == 0);
     CHECK(quit_notice_drop_error(end + 15000, end, -0x3e0, 1) == 0);
@@ -94,7 +95,7 @@ class QuitNoticeWiring(unittest.TestCase):
         core = read('runtime/hle_rb_core.c')
         hook = core[core.index('static void quit_errq_hook(Cpu *c) {'):]
         hook = hook[:hook.index('\n}\n')]
-        self.assertIn('lr >= QUIT_FIGHT_END_LO && lr < QUIT_FIGHT_END_HI', hook)
+        self.assertIn('(lr >= QUIT_FIGHT_END_LO && lr < QUIT_FIGHT_END_HI) || lr == QUIT_STATION_GONE_1', hook)
         self.assertIn('quit_notice_drop_error(now_ms(), gone, code, from_end)', hook)
         self.assertIn('getenv("SSBU_QUIT_NOERR")', hook)
         self.assertTrue(hook.rstrip().endswith('quit_errq_orig(c);'))

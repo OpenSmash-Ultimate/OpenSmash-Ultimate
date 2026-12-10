@@ -5339,15 +5339,20 @@ static DWORD WINAPI quit_self(LPVOID arg) {   /* (TEST: SSBU_TEST_QUIT_AT_END) *
     return 0;
 }
 /* The game's network error queue (main+0x167ebf0 in 13.0.5 and 13.0.4: x0 the queue, w1 the code, w2, w3; the same code and
- * type are queued once) and the fight netcode's end that calls it (13.0.5 main+0x16cced0 .. +0x16cd5d4; 13.0.4 0x71016cd070 ..
- * 0x71016cd774, the instructions alike: found by comparing the two builds). */
+ * type are queued once) and where its fight netcode calls it when the other station is gone: its end (13.0.5 main+0x16cced0 ..
+ * +0x16cd5d4; 13.0.4 0x71016cd070 .. 0x71016cd774: -0x3e1 / -0x3de), its station handler (return addresses 13.0.5
+ * main+0x16cfc0c / +0x16cfc44; 13.0.4 0x71016cfdac / 0x71016cfde4: -0x3dd; Arena run dc3, the other game closed 0.4 s after the
+ * fight's end) and main+0x16cbc9c (13.0.4 0x71016cbe3c: -0x3dd). Found by comparing the two builds' instructions. */
 #define QUIT_ERRQ 0x710167ebf0ull
 #define QUIT_FIGHT_END_LO 0x71016cced0ull
 #define QUIT_FIGHT_END_HI 0x71016cd5d4ull
+#define QUIT_STATION_GONE_1 0x71016cfc0cull
+#define QUIT_STATION_GONE_2 0x71016cfc44ull
+#define QUIT_STATION_GONE_3 0x71016cbc9cull
 static GuestFn *quit_errq_orig;
 static void quit_errq_hook(Cpu *c) {
     u64 lr = c->x[30]; int code = (int)(i32)(u32)c->x[1];
-    int from_end = lr >= QUIT_FIGHT_END_LO && lr < QUIT_FIGHT_END_HI;
+    int from_end = (lr >= QUIT_FIGHT_END_LO && lr < QUIT_FIGHT_END_HI) || lr == QUIT_STATION_GONE_1 || lr == QUIT_STATION_GONE_2 || lr == QUIT_STATION_GONE_3;
     if (from_end) {
         const char *e = getenv("SSBU_QUIT_NOERR");
         LONG gen = quit_gen;

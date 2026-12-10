@@ -31,11 +31,11 @@ static int quit_notice_step(double end, double last, double now, double quiet_ms
 
 /* SSBU_QUIT_NOERR: the game's connection error after that end. The fight netcode's end (13.0.5 main+0x16cced0; 13.0.4
  * 0x71016cd070: the net object's state + 0x62 -> 6, its end reason's countdown over or the other station lost) queues it with
- * main+0x167ebf0 (codes -0x3e1 / -0x3de); that queue opens the game's "connection error" dialog. Dropped (1) only when it comes
+ * main+0x167ebf0 (codes -0x3e1 / -0x3de; its station handler, the other station gone: -0x3dd); that queue opens the game's "connection error" dialog. Dropped (1) only when it comes
  * from there, the notice was shown for this match's end (gone_end > 0) and at most QUIT_NOTICE_DROP_MS after it. */
 static int quit_notice_drop_error(double now, double gone_end, int code, int from_fight_end) {
     if (gone_end <= 0 || !from_fight_end) return 0;
-    if (code != -0x3e1 && code != -0x3de) return 0;
+    if (code != -0x3e1 && code != -0x3de && code != -0x3dd) return 0;
     return now - gone_end <= QUIT_NOTICE_DROP_MS;
 }
 
