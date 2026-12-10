@@ -26,6 +26,8 @@
  *                             found - unmounts, and checks that nothing but the save is left
  *                             (no working folder, journal or marker). SSBU_FS_CRASH_AT=n: ends
  *                             the process at the n-th step of that recovery
+ *   fstest <folder> nupgone   a romfs.cfg reading a .nup that is not there (moved or deleted after
+ *                             the setup): the plain message on stderr, exit 4
  *
  * Exit code 0 when every check passes. tests/test_fs_journal.py runs them all, the crash steps
  * one by one. */
@@ -654,6 +656,17 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[2], "old")) { make_old(); return 0; }
     if (!strcmp(argv[2], "new")) return make_new();
     if (!strcmp(argv[2], "verify")) return verify();
+    if (!strcmp(argv[2], "nupgone")) {   /* a game set up from a .nup, moved or deleted since: the plain message, exit 4 */
+        char cfg[700], text[1600];
+        snprintf(cfg, sizeof cfg, "%s/romfs.cfg", rt_data_dir);
+        snprintf(text, sizeof text, "layered\n%s/romfs_nup.layers\n%s/gone/game.nup\n", rt_data_dir, argv[1]);
+        HANDLE f = CreateFileA(cfg, GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) return 2;
+        write_all(f, text, strlen(text));
+        CloseHandle(f);
+        ready();
+        return 0;   /* (not reached: rom_open stops at the missing .nup) */
+    }
     if (strcmp(argv[2], "checks") || argc < 4) return 2;
     checks_all((DWORD)strtoul(argv[3], NULL, 10));
     printf("%d checks, %d failed\n", checks, failures);
