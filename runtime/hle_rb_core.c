@@ -55,6 +55,7 @@ int rb_sd_hold_now(void) { return 0; }        /* (hle_online_delay.c) */
 int rb_online_match_reported(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_online_self_cut(void) { return 0; }    /* (hle_online_delay.c) */
 int rb_mastery_take(MatchMastery *out, int me) { (void)me; memset(out, 0, sizeof *out); return 0; }   /* (hle_online_delay.c: no fight read here) */
+int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fight read here) */
 #else
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -310,11 +311,13 @@ static void dcd_pre_fight(int deferred);
 static void dcd_pre_drop(const char *why);
 static void ms_fight_start(void);   /* (OpenSmash mastery points: what this game saw of the match, below) */
 static void ms_fight_end(void);
+static void ms_gn_frame(void);
 static void ms_sample(void);
 static void safe_point(Cpu *c, uintptr_t sp) {
     S.points++;
     int on = fight_on();
     if (!on) {
+        if (!S.in_fight) ms_gn_frame();   /* (#686: a fight of the game's own netcode, read for its mastery) */
         if (S.in_fight) {
             ms_fight_end();   /* (before the match's report: online_restore) */
             int hold = sd_hold_begin(c);   /* (a tie: the match goes on with a sudden death, the same match's next fight) */
@@ -5022,6 +5025,7 @@ static struct {
     u32 out_lf[MS_PLAYERS];       /* the logic frame the last stock went, 0 still in */
     int end, left, stocks_end[MS_PLAYERS], place[MS_PLAYERS];
 } MS;
+static int ms_gn_ending;   /* (ms_fight_end of a fight of the game's own netcode: ms_gn_end, below) */
 static void ms_record(int idx, u64 st, u64 caller) {   /* (record_before: the panel as the game left it) */
     if (idx == 0 && caller == MATCH_SETUP_CALLER) MS.armed = 1;
     else if (idx == 0) MS.armed = MS.in_match = 0;   /* (another screen's records - the controls screen's test fight: no match's) */
@@ -5098,7 +5102,7 @@ static void ms_fight_end(void) {
     ms_places(place);
     if (!MS.fight_sd) {
         int gone = -1;
-        if (net_mode == 2) for (int p = 0; p < MS.n && p < RBN_PLAYERS; p++) if (net_gone_after[p] && net_gone_shown[p]) { gone = p; break; }
+        if (net_mode == 2 && !ms_gn_ending) for (int p = 0; p < MS.n && p < RBN_PLAYERS; p++) if (net_gone_after[p] && net_gone_shown[p]) { gone = p; break; }
         int timeout = MS.limit > 0 && lf + 2 >= MS.limit;
         /* (the time limit as the end: the logic frame at the fight's end was 4 to 99 frames short of the limit in the players'
          * logs - 8925..8996 of 9000, 10701..10796 of 10800 - so time-outs, and the sudden deaths after them, were said
@@ -5131,6 +5135,39 @@ static void ms_fight_end(void) {
         k += (size_t)snprintf(t + k, sizeof t - k, "%sP%d %d stocks (last at %u) place %d", i ? ", " : "", i + 1, MS.st[i], MS.out_lf[i], MS.place[i]);
     fprintf(stderr, "[rb] mastery: %s over at logic frame %u: %s; the match: end %s, left P%d (0 none)\n", MS.fight_sd ? "the sudden death" : "the fight",
             lf, t, END[MS.end], MS.left + 1);
+}
+/* (#686) An Online match rollback left to the game's own netcode (3 or more players, or the other game's rollback off):
+ * its fight read here too, as rollback's (ms_sample from the safe point; nothing written), from the fighters' flag on while
+ * the Online step plays the match (hle_online_delay.c online_gn_match_now) to its end; hle_online_delay.c's end of that
+ * match (the scene's, code 1) takes the result for its report. Rollback's net_gone_* say nothing of that match: not read.
+ * SSBU_NET_GAME_OVER=0: not read (as 0.5.8). */
+static int ms_gn;   /* (such a fight under way) */
+static void ms_gn_end(void) {
+    if (!ms_gn) return;
+    ms_gn = 0;
+    ms_gn_ending = 1;
+    ms_fight_end();
+    ms_gn_ending = 0;
+}
+static void ms_gn_frame(void) {
+    int online_gn_match_now(void);
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_NET_GAME_OVER"); on = !(e && *e == '0'); }
+    if (!on || net_mode != 2 || !net_online) return;
+    int f = !net_armed && online_gn_match_now() && fight_flag();
+    if (f && !ms_gn) {
+        ms_gn = 1;
+        fprintf(stderr, "[rb] mastery: a fight of the game's own netcode (an Online match left to it): read for its mastery\n");
+        ms_fight_start();
+    } else if (f) ms_sample();
+    else if (ms_gn) ms_gn_end();
+}
+/* (hle_online_delay.c, at the scene's end of such a match) the fight's end now if the flag is still on; -1 nothing read
+ * (no such fight, or no set-up seen), 1 decided or the time limit, 0 read and not decided (a team match, a fight cut off) */
+int rb_gn_fight_over(void) {
+    ms_gn_end();
+    if (!MS.ready) return -1;
+    return MS.end == MASTERY_END_NORMAL || MS.end == MASTERY_END_TIME;
 }
 /* The match's result for its report (net_results.h): me, this game's slot (-1: the one human panel the game built as
  * this game's own). 1 filled (and taken: one report a match), 0 nothing to say. */

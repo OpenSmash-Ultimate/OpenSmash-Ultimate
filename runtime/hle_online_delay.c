@@ -155,6 +155,50 @@ static void online_match_over(void) {
     fprintf(stderr, "[net] online step: the match goes to the lobby's count of matches played (%d players, the game's own netcode)\n", n + 1);
 }
 
+/* (#686) The end of a match the game's own netcode played. In the game, the Online melee scene ends its step itself when
+ * the match is done: main+0x15696e0 (and main+0x15687f0, the scene's exit) call main+0x16ce7c0 (step, 1) - "kind 2, code
+ * 1" in the line below. Code 1 comes from the scene only: each of the step's own network checks (stations apart, the
+ * 31 s quiet check, a station gone) asks code 2. And "over" (kind 1) is asked by main+0x16d5e50 only when the penalty
+ * evaluator, main+0x16acd30, names a penalty kind (its first non-zero count of +0x1c..+0x3c: a player idle, ...): 0 in a
+ * clean match. So a clean match of the game's own netcode never gets "over": the scene's code 1 is its normal end, and
+ * the game goes on as after any match (its results, the next search: #686, results and rematch on screen; the players'
+ * logs, the next Quickplay match right after; a Battle Arena of three, code 1 on all three games at the same logic
+ * frame). OpenSmash took only kind 1 as the end of a match played (online_match_over), so those matches - Quickplay of
+ * 3-4, Battle Arenas and rooms of 3 or more, a 1v1 with rollback off - never went to the lobby's count, nor gave mastery
+ * points (2026-12-09: 15 of 15 in the players' logs). Now that end counts as over when rollback did not play this match,
+ * the step was at its match state (4), the stations are not apart, the others' games were heard in the last 5 s, and the
+ * end is the scene's (code 1). Where this game read the fight (hle_rb_core.c, rollback on in the game), its mastery goes
+ * with it. The game's own end is left as it is. SSBU_NET_GAME_OVER=0: not counted, as 0.5.8. */
+static int gn_rb_played;   /* (rollback played this match: its step left out at state 4; cleared at the next set-up) */
+static int gn_match;       /* (the step at its match state, the game's own netcode playing the match) */
+int online_gn_match_now(void) { return gn_match; }   /* (hle_rb_core.c: the fight's reading for mastery) */
+static int gn_over_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_NET_GAME_OVER"); on = !(e && *e == '0'); }
+    return on;
+}
+static void gn_match_end(u64 self, u8 state) {
+    int rb_online_match_now(void);
+    int rb_gn_fight_over(void);   /* (hle_rb_core.c: -1 not read, 1 decided or the time limit, 0 not decided) */
+    if (!gn_over_on()) return;
+    u16 code = ld16(self + 0x64);
+    const char *no = code != 1 ? NULL : gn_rb_played || rb_online_match_now() > 0 ? "rollback played it"
+                   : state != 4 ? "not at the step's match state" : ld8(self + 0x5F) & 1 ? "the stations apart" : NULL;
+    u32 ips[9];
+    int heard = code == 1 && !no ? net_recent_peers(ips, 8, 5000) : 0;
+    if (code == 1 && !no && heard <= 0) no = "no other game heard in the last 5 s";
+    if (code != 1) return;
+    if (no) {
+        fprintf(stderr, "[net] online step: the scene's end of the match (code 1) not counted as over: %s\n", no);
+        return;
+    }
+    int fight = rb_gn_fight_over();
+    fprintf(stderr, "[net] online step: the game's own netcode's match ended by its scene (code 1: the match done; %d other game%s heard, "
+                    "the fight %s): counted as over\n", heard, heard == 1 ? "" : "s",
+            fight < 0 ? "not read here" : fight ? "decided or timed out" : "read, not decided");
+    online_match_over();
+}
+
 /* The game's online penalty (the "unsporting behaviour or disconnected ... temporarily banned" message): a list of
  * records kept by its online manager, main+0x52c4c58 -> +8 -> +0xa8 (P below): 100 of {i64 network time, u8 kind} at
  * P+0xd30, newest first. main+0x1705170 (P, kind, replace) drops the expired ones, then writes the record over the
@@ -440,6 +484,11 @@ HLE_WRAP(71016d7730) {
     }
     online_pads_local(self, 0);
     online_penalty_watch("online step");
+    {   /* (#686: which netcode plays this match - gn_match_end, below) */
+        int rb_online_match_now(void);
+        if (state < 4) gn_rb_played = 0;
+        gn_match = state == 4 && !gn_rb_played && rb_online_match_now() <= 0;
+    }
     {   /* (rollback's Online match: the step's own ends of the match. Its end asked is +0x63 - 1 over, main+0x16d5e50 when
          * main+0x16acd30 says so; 2 cut short, main+0x16ce7c0 - counted down at +0x66 to state 6, the step moving on to
          * state 5 at once. Those come from the game's own netcode, each game on its own and at its own logic frame, not
@@ -521,6 +570,7 @@ HLE_WRAP(71016d7730) {
             }
         } else if (!keep && rb_online_match_now() > 0 && ld8(self + 0x62) == 4) {
             played = 1; played_self = self; since = 0; late_moved = 0;
+            gn_rb_played = 1; gn_match = 0;
             if (asked) {
                 if (++undone <= 5 || undone % 600 == 0)
                     fprintf(stderr, "[net] rollback's Online match: the game's own end of the match taken back (kind %u: %s, code %u%s; logic frame %u; %ld so far)\n",
@@ -581,6 +631,7 @@ HLE_WRAP(71016d7730) {
                              "relay role %u, heard %u, quiet check %u/%u, last heard %llu, stations apart %u)\n",
                              end, end == 1 ? "over" : end == 2 ? "cut short" : "?", ld16(self + 0x64), ld16(self + 0x66), state, ld32(0x71052c5184ull),
                              ld8(self), ld16(self + 2), ld8(self + 0x3E), ld8(self + 0x3F), (unsigned long long)ld64(self + 0x98), ld8(self + 0x5F));
+            if (end == 2) gn_match_end(self, state);   /* (#686: the scene's end of a match the game's own netcode played) */
         }
         static long heard_log;
         if (verbose && ++heard_log % 600 == 0)
