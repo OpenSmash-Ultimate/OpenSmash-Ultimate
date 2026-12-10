@@ -29,6 +29,8 @@ import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nca, gamefiles: imported inside functions, under python -P too)
+
 MAGIC = b"NUP\x01"
 TOC_MAGIC = b"TOC\x01"
 HEADER = 0x80
