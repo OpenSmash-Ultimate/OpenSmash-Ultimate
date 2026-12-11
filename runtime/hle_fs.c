@@ -259,6 +259,25 @@ static int rom_read(u64 at, void *buf, u64 size) {
     return 1;
 }
 
+/* The game set up from a .nup (tools/nup.py) reads it in place: moved or deleted since, the player is told so plainly
+ * and the game stops (exit 4, as the wrong game version does) - not a crash report about a missing RomFS layer. */
+static int rom_is_nup(const char *path) {
+    size_t n = strlen(path);
+    return n > 4 && !_stricmp(path + n - 4, ".nup");
+}
+
+static void rom_nup_gone(const char *path) {
+    char text[1400];
+    snprintf(text, sizeof text, "Your game's .nup was moved or deleted: it is not at %s any more. Put it back there, "
+             "or run Setup again and choose it where it is now.", path);
+    fprintf(stderr, "[fs] %s\n", text);
+    fflush(stderr);
+#if defined(_WIN32) && !defined(FS_TEST)   /* (no box for a test to click away) */
+    MessageBoxA(NULL, text, "OpenSmash", MB_OK | MB_ICONERROR);
+#endif
+    ExitProcess(4);
+}
+
 static HANDLE rom_file_open(const char *path) {
     HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (h == INVALID_HANDLE_VALUE) {
@@ -274,6 +293,7 @@ static HANDLE rom_file_open(const char *path) {
             if (h != INVALID_HANDLE_VALUE) fprintf(stderr, "[fs] romfs.cfg names %s, which is not there: using %s (the folder was moved)\n", path, moved);
         }
     }
+    if (h == INVALID_HANDLE_VALUE && rom_is_nup(path)) rom_nup_gone(path);
     if (h == INVALID_HANDLE_VALUE) rt_fatal("cannot open the game's RomFS at %s (moved the folder to another PC? run the installer there once)", path);
     return h;
 }

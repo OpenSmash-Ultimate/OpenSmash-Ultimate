@@ -128,6 +128,8 @@ static class Program
             Directory.CreateDirectory(outside);
             string xci = Path.Combine(outside, "game.xci");
             File.WriteAllText(xci, "the game's own file");
+            string nupFile = Path.Combine(outside, "update.nup");
+            File.WriteAllText(nupFile, "the update's own .nup");
             Check(FileCheck.Check(root).Any(p => p.Repair == FileRepair.Setup), "file check: an empty folder is sent to the set-up");
             Put("dump/build_folders.txt", "game=" + outside + "\nkeys=k\n");
             foreach (string n in new[] { "main", "main.npdm", "rtld", "sdk", "subsdk0" }) Put("dump/exefs/" + n);
@@ -136,7 +138,7 @@ static class Program
             Put("dump/modules/romfs_patch.bin", "patch data");
             Put("dump/modules/romfs.layers", "layers");
             Put("dump/modules/arcropolis.reloc.bin");
-            Put("dump/modules/romfs.cfg", "layered\n" + Path.Combine(root, "dump", "modules", "romfs.layers") + "\n" + xci + "\n" + Path.Combine(root, "dump", "modules", "romfs_patch.bin") + "\n");
+            Put("dump/modules/romfs.cfg", "layered\n" + Path.Combine(root, "dump", "modules", "romfs.layers") + "\n" + xci + "\n" + nupFile + "\n" + Path.Combine(root, "dump", "modules", "romfs_patch.bin") + "\n");
             Put("dump/skyline/plugins.txt", "arcropolis\n");
             Put("dump/shadercache/complete.txt", "version 10\nspirv g1\n");
             Put("build/ssbu.exe", "MZ");
@@ -175,6 +177,12 @@ static class Program
             bad = FileCheck.Check(root);
             Check(bad.Count == 1 && bad[0].Repair == FileRepair.Setup && !bad[0].Remove && FileCheck.RemoveBroken(root, bad) == 0, "file check: the game's own file moved: " + FileCheck.Report(bad));
             File.Move(xci + ".moved", xci);
+            // a .nup the game reads in place, moved or deleted: said plainly, and the set-up
+            File.Move(nupFile, nupFile + ".moved");
+            bad = FileCheck.Check(root);
+            Check(bad.Count == 1 && bad[0].Repair == FileRepair.Setup && bad[0].What.StartsWith("your game's .nup was moved or deleted: it is not at " + nupFile)
+                  && FileCheck.RemoveBroken(root, bad) == 0, "file check: the game's .nup moved: " + FileCheck.Report(bad));
+            File.Move(nupFile + ".moved", nupFile);
             var fake = new[] { new FileProblem { Area = "x", What = "y", Path = Path.GetRelativePath(root, xci), Repair = FileRepair.Build, Remove = true } };
             Check(FileCheck.RemoveBroken(root, fake) == 0 && File.Exists(xci), "file check: a file outside dump is never removed");
             // the build, a plugin, the shaders

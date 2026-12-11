@@ -5,11 +5,24 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Super Smash Bros. Ultimate: a folder with the game (.xci, .nsp or .nca), its 13.0.5 update .nsp and any DLC .nsp",
+      "label": "Super Smash Bros. Ultimate: your game (.nup), or a folder with the game (.xci, .nsp or .nca), its 13.0.5 update .nsp and any DLC .nsp (with keys)",
       "role": "game",
       "formats": [
         {
-          "type": "folder"
+          "type": "file",
+          "extensions": [
+            "nup"
+          ],
+          "requires": [
+            "update"
+          ]
+        },
+        {
+          "type": "folder",
+          "requires": [
+            "prodkeys",
+            "titlekeys"
+          ]
         }
       ],
       "check": {
@@ -17,6 +30,19 @@
           "01006A800016E000"
         ]
       }
+    },
+    {
+      "id": "update",
+      "label": "The 13.0.5 update (.nup), if your game's .nup doesn't hold it",
+      "role": "update",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "nup"
+          ]
+        }
+      ]
     },
     {
       "id": "prodkeys",
@@ -53,10 +79,9 @@
     "args": [
       "-Game",
       "{input:game}",
-      "-ProdKeys",
-      "{input:prodkeys}",
-      "-TitleKeys",
-      "{input:titlekeys}"
+      "-GameUpdate:{input:update}",
+      "-ProdKeys:{input:prodkeys}",
+      "-TitleKeys:{input:titlekeys}"
     ],
     "options": [
       {

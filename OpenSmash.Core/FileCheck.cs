@@ -138,6 +138,8 @@ namespace OpenSmash.Core
                         if (line.Length < 3 || !Path.IsPathRooted(line)) continue;   // (a word such as "layered", an offset)
                         if (Size(line) > 0) continue;
                         if (Inside(root, line)) Add("Game data", Path.GetRelativePath(root, line) + " is missing", FileRepair.Build, Path.GetRelativePath(root, line).Replace('\\', '/'));
+                        else if (line.EndsWith(".nup", StringComparison.OrdinalIgnoreCase))
+                            Add("Game data", "your game's .nup was moved or deleted: it is not at " + line + " any more (put it back there, or run Setup again and choose it where it is now)", FileRepair.Setup);
                         else Add("Game data", "the game's own file is not where it was: " + line + " (the data is read from it in place)", FileRepair.Setup);
                     }
                 }
