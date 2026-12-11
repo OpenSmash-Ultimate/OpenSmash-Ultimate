@@ -1154,6 +1154,7 @@ namespace OpenSmash.Launcher
             string script = GameFolder.Installer(_repo);
             if (!File.Exists(script)) throw new FileNotFoundException("tools\\install_opensmash.ps1 is missing.");
             SetLoad("REBUILDING THE GAME", -1);
+            _gameBuildRecompiles = false;
             _reportLine = "";   // (the message after it names this rebuild's report, not an older one)
             bool shadersStopped = StopShadersForBuild();   // (OPENSMASH_BUILD_STOPS_SHADERS)
             try
@@ -1208,11 +1209,39 @@ namespace OpenSmash.Launcher
             return dialog.SelectedPath;
         }
 
+        // (0.5.10) An update that changes what the recompiler writes (0.5.10's mastery points in the game's own pages)
+        // writes the C of all 106 modules again and compiles it: about an hour, against seconds for an update of the
+        // runtime only. The label said "BUILDING THE GAME — 27%" and dropped the build's own estimate, so a long bar
+        // looked stuck. Now the label keeps the time left (tools\progress.py time_left: "about 22 min left") and, once
+        // the build says it writes the game's C again, it says the game is recompiled and the update's message how long
+        // that takes.
+        bool _gameBuildRecompiles;
+
+        internal const string RecompileMessage =
+            "This update recompiles the game: about an hour on most PCs. Leave OpenSmash open until it says the game is current.";
+
+        /// <summary>The build writes the game's C again (tools\progress.py: "(writing the C code: main, 1 of 106 modules)").</summary>
+        internal static bool GameBuildWritesC(string line) => line.Contains("(writing the C code: ", StringComparison.Ordinal);
+
+        /// <summary>The load label for a build line with a percent: what is built, the percent and the build's time left.</summary>
+        internal static string GameBuildLabel(int pct, string line, bool recompiles)
+        {
+            var left = Regex.Match(line ?? "", @"about (?:\d+ h )?\d+ min left");
+            return (recompiles ? "Recompiling the game" : "Building the game") + " — " + pct + "%" + (left.Success ? " · " + left.Value : "");
+        }
+
         void NoteGameBuildLine(string line)
         {
             if (string.IsNullOrWhiteSpace(line)) return;
             string detail = line.Trim();
             float progress = -1;
+            if (!_gameBuildRecompiles && GameBuildWritesC(detail))
+            {
+                _gameBuildRecompiles = true;
+                try { BeginInvoke(new Action(() => { if (_updateApplying) { _updateMessage = RecompileMessage; Invalidate(); } })); }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            }
             var percent = Regex.Match(detail, @"(?:^LOG percent (\d{1,3})$)|(?:\]\s+(\d{1,3})%)|(?: — (\d{1,3})%,)");
             if (percent.Success)
             {
@@ -1220,7 +1249,7 @@ namespace OpenSmash.Launcher
                 if (int.TryParse(value, out int pct))
                 {
                     progress = Math.Clamp(pct / 100f, 0f, 1f);
-                    detail = "Building the game — " + pct + "%";
+                    detail = GameBuildLabel(pct, detail, _gameBuildRecompiles);
                 }
             }
             if (detail.Length > 100) detail = detail.Substring(0, 100);
