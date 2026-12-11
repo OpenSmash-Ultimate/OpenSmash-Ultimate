@@ -1282,7 +1282,9 @@ namespace OpenSmash.Launcher
                 beforeLauncherFingerprint = ReleaseMode ? "" : await Task.Run(() => LauncherBuildInputsFingerprint(_repo));   // (a release brings its launcher built: no sources needed)
                 string script = GameFolder.Installer(_repo);
                 if (!File.Exists(script)) throw new FileNotFoundException("tools\\install_opensmash.ps1 is missing.");
-                if (!InstallerTakesUpdateOnly(File.ReadAllText(script))) await RefreshOldInstallerAsync(script);
+                string installer = File.ReadAllText(script);
+                if (!InstallerTakesUpdateOnly(installer)) await RefreshOldInstallerAsync(script);
+                else await RefreshInstallerWithoutShortUnpackAsync(script, installer);
                 var result = await Task.Run(() => RunPowerShellUpdate(script));
                 output = result.Output;
                 launcherSwapped = output.Contains("The launcher was updated too");   // (the installer put the latest release's OpenSmash.exe here)
@@ -1409,10 +1411,39 @@ namespace OpenSmash.Launcher
         internal static bool InstallerTakesUpdateOnly(string text) =>
             Regex.IsMatch(text, @"\[switch\]\s*\$UpdateOnly\b", RegexOptions.IgnoreCase);
 
+        // (0.5.7's installer: -UpdateOnly, but the long unpack path - 0.5.8's Expand-ZipShort - not yet)
+        internal static bool InstallerLacksShortUnpack(string text) =>
+            !Regex.IsMatch(text, @"function\s+Expand-ZipShort\b", RegexOptions.IgnoreCase);
+
+        // (0.5.7's installer unpacks the update into a path past Windows' 260 characters and stops there, every time:
+        // copies stayed on 0.5.7 with the 0.5.8 launcher. Replaced first by the one of the commit the update goes to,
+        // as RefreshOldInstallerAsync does; a git checkout is git's to update. Not reachable - offline, GitHub down:
+        // the old one runs, as before. True when it was replaced.)
+        async Task<bool> RefreshInstallerWithoutShortUnpackAsync(string script, string installer)
+        {
+            if (!InstallerLacksShortUnpack(installer) || IsGitCheckout(_repo)) return false;
+            try
+            {
+                await RefreshOldInstallerAsync(script);
+                OpenSmash.Core.Updater.Log(_repo, "update: the installer without Expand-ZipShort was replaced first");
+                return true;
+            }
+            catch (Exception e)
+            {
+                OpenSmash.Core.Updater.Log(_repo, "update: the old installer kept (" + e.Message + ")");
+                return false;
+            }
+        }
+
+        static bool IsGitCheckout(string repo)
+        {
+            string dotGit = Path.Combine(repo, ".git");
+            return Directory.Exists(dotGit) || File.Exists(dotGit);
+        }
+
         async Task RefreshOldInstallerAsync(string script)
         {
-            string dotGit = Path.Combine(_repo, ".git");
-            if (Directory.Exists(dotGit) || File.Exists(dotGit))   // (git refuses a checkout with a changed file: git updates it)
+            if (IsGitCheckout(_repo))   // (git refuses a checkout with a changed file: git updates it)
                 throw new InvalidOperationException("This folder is a git checkout from before WindowSmash became OpenSmash-Ultimate. Update it with git: "
                     + "git remote set-url origin https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate.git, git fetch origin, then git reset --hard origin/main "
                     + "(WindowSmash's last commits are not in OpenSmash-Ultimate, so git pull cannot fast-forward; files git does not track, such as your game files, builds and save, stay).");

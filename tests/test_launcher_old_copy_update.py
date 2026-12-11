@@ -26,6 +26,21 @@ class OldCopyUpdate(unittest.TestCase):
         self.assertIn('RefreshOldInstallerAsync(script)', apply)
         self.assertIn(r'\[switch\]\s*\$UpdateOnly\b', text)
 
+    def test_a_0_5_7_installer_is_replaced_before_it_runs(self):
+        # (0.5.7's installer unpacked the update past 260 characters: copies stayed on 0.5.7 with the 0.5.8 launcher.)
+        # An installer without Expand-ZipShort is replaced first, except in a git checkout; a failed fetch keeps it.
+        self.assertRegex((ROOT / 'tools' / 'install_opensmash.ps1').read_text(encoding='utf-8-sig'), r'function\s+Expand-ZipShort\b')
+        text = LAUNCHER.read_text(encoding='utf-8-sig')
+        self.assertIn(r'function\s+Expand-ZipShort\b', text)
+        apply = text[text.index('async Task ApplyUpdateAsync()'):]
+        apply = apply[:apply.index('RunPowerShellUpdate(script)')]
+        self.assertIn('else await RefreshInstallerWithoutShortUnpackAsync(script, installer);', apply)
+        fetch = text[text.index('async Task<bool> RefreshInstallerWithoutShortUnpackAsync('):]
+        fetch = fetch[:fetch.index('static bool IsGitCheckout(')]
+        self.assertIn('if (!InstallerLacksShortUnpack(installer) || IsGitCheckout(_repo)) return false;', fetch)
+        self.assertIn('await RefreshOldInstallerAsync(script);', fetch)
+        self.assertIn('catch (Exception e)', fetch)
+
     def test_a_folder_without_the_launcher_project_still_updates(self):
         # A WindowSmash copy has no OpenSmash.Launcher: the fingerprint Update takes before and after is then "", not
         # an exception that stopped the update before the installer ran; and "" on either side rebuilds nothing.
