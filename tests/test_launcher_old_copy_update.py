@@ -37,9 +37,25 @@ class OldCopyUpdate(unittest.TestCase):
         self.assertIn('else await RefreshInstallerWithoutShortUnpackAsync(script, installer);', apply)
         fetch = text[text.index('async Task<bool> RefreshInstallerWithoutShortUnpackAsync('):]
         fetch = fetch[:fetch.index('static bool IsGitCheckout(')]
-        self.assertIn('if (!InstallerLacksShortUnpack(installer) || IsGitCheckout(_repo)) return false;', fetch)
+        self.assertIn('if (!InstallerIsOutdated(installer) || IsGitCheckout(_repo)) return false;', fetch)
         self.assertIn('await RefreshOldInstallerAsync(script);', fetch)
         self.assertIn('catch (Exception e)', fetch)
+
+    def test_an_installer_below_the_launchers_revision_is_replaced_before_it_runs(self):
+        # (C3463E83, C0E454BC: the 0.5.9 launcher kept 0.5.8's installer - it has Expand-ZipShort - which unpacks and
+        # compares tests\, so an antivirus on tests\desktop\NativeWindowChecks.cs still stopped the update. Since 0.5.10
+        # an installer whose $InstallerRevision is below the launcher's MinInstallerRevision is replaced first too.)
+        installer = (ROOT / 'tools' / 'install_opensmash.ps1').read_text(encoding='utf-8-sig')
+        text = LAUNCHER.read_text(encoding='utf-8-sig')
+        have = re.search(r'^\s*\$InstallerRevision\s*=\s*(\d+)', installer, re.M | re.I)
+        need = re.search(r'internal const int MinInstallerRevision = (\d+);', text)
+        self.assertTrue(have and need)
+        self.assertGreaterEqual(int(have.group(1)), int(need.group(1)))   # (else every update replaces it again)
+        self.assertIn("$skip = @('tests/')", installer)
+        fetch = text[text.index('async Task<bool> RefreshInstallerWithoutShortUnpackAsync('):]
+        fetch = fetch[:fetch.index('static bool IsGitCheckout(')]
+        self.assertIn('if (!InstallerIsOutdated(installer) || IsGitCheckout(_repo)) return false;', fetch)
+        self.assertIn('InstallerLacksShortUnpack(text) || InstallerRevision(text) < MinInstallerRevision', text)
 
     def test_a_folder_without_the_launcher_project_still_updates(self):
         # A WindowSmash copy has no OpenSmash.Launcher: the fingerprint Update takes before and after is then "", not
