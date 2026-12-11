@@ -92,6 +92,11 @@
     X(TEX, "11000-----------") X(TEXS, "1101-00---------") X(TLD4, "110010----------") X(TLD4S, "11011111-0------") \
     X(TLDS, "1101-01---------") X(TXQ, "1101111101001---") \
     X(VOTE, "0101000011011---") X(VOTE_vtg, "0101000011100---") \
+    X(SHFL, "1110111100010---") X(FSWZADD, "0101000011111---") \
+    X(ICMP_reg, "010110110100----") X(ICMP_rc, "010100110100----") X(ICMP_cr, "010010110100----") X(ICMP_imm, "0011011-0100----") \
+    X(FCMP_reg, "010110111010----") X(FCMP_rc, "010100111010----") X(FCMP_cr, "010010111010----") X(FCMP_imm, "0011011-1010----") \
+    X(LEA_hi_reg, "0101101111011111") X(LEA_hi_cbuf, "000110----------") X(LEA_lo_reg, "0101101111010---") X(LEA_lo_cbuf, "010010111101----") \
+    X(LEA_lo_imm, "0011011-11010---") \
     X(XMAD_reg, "0101101100------") X(XMAD_rc, "010100010-------") X(XMAD_cr, "0100111---------") X(XMAD_imm, "0011011-00------")
 
 enum {
@@ -1454,6 +1459,80 @@ static void emit_insn(Ctx *c, const Insn *in) {
     case OP_TLDS: emit_tlds(c, in); break;
     case OP_DEPBAR: case OP_NOP: case OP_BAR: case OP_MEMBAR: case OP_VOTE_vtg: break;
     case OP_VOTE: set_u(c, d, "0xFFFFFFFFu"); break;
+    /* Compare and select. The third operand is compared with zero; where the comparison holds
+     * the result is register A, else the second operand. (b_u gives the second operand of every form,
+     * c_u the third: a register, or the constant buffer's word in the rc form.) */
+    case OP_ICMP_reg: case OP_ICMP_rc: case OP_ICMP_cr: case OP_ICMP_imm:
+        set_u(c, d, tmp("(%s ? %s : %s)", icompare(BITS(w, 49, 3), BITS(w, 48, 1), c_u(c, w, form), "0u"), R(c, ra), b_u(c, w, form)));
+        break;
+    case OP_FCMP_reg: case OP_FCMP_rc: case OP_FCMP_cr: case OP_FCMP_imm: {
+        const char *other = form == FORM_IMM ? tmp("0x%08xu", fimm20(w)) : b_u(c, w, form);   /* (the immediate: a float's upper bits) */
+        set_u(c, d, tmp("(%s ? %s : %s)", fcompare(BITS(w, 48, 4), tmp("asfloat(%s)", c_u(c, w, form)), "0.0f"), R(c, ra), other));
+        break;
+    }
+    /* LEA, the address arithmetic of a 64-bit pointer (a compute program walking a buffer). The low
+     * form adds the offset's low word, shifted, to the base; the high form adds the word above it of the same
+     * shifted 64-bit offset (registers A and C: its low and high words). */
+    case OP_LEA_lo_reg: case OP_LEA_lo_cbuf: case OP_LEA_lo_imm: {
+        u32 scale = BITS(w, 39, 5);
+        if (BITS(w, 46, 1)) { unsupported(c, in, "LEA with carry"); break; }
+        const char *off = BITS(w, 45, 1) ? tmp("(0u - %s)", R(c, ra)) : R(c, ra);
+        set_u(c, d, tmp("(%s + (%s << %uu))", b_u(c, w, form), off, scale));
+        break;
+    }
+    case OP_LEA_hi_reg: case OP_LEA_hi_cbuf: {
+        int cb = in->op == OP_LEA_hi_cbuf;
+        u32 scale = cb ? BITS(w, 51, 5) : BITS(w, 28, 5), neg = cb ? BITS(w, 57, 1) : BITS(w, 37, 1), x = cb ? BITS(w, 58, 1) : BITS(w, 38, 1);
+        if (x) { unsupported(c, in, "LEA with carry"); break; }
+        line(c, "{ uint lo_ = %s, hi_ = %s;", R(c, ra), R(c, BITS(w, 39, 8)));
+        if (neg) line(c, "  lo_ = 0u - lo_; hi_ = ~hi_ + (lo_ == 0u ? 1u : 0u);");
+        c->indent++;
+        set_u(c, d, tmp("(%s + %s)", b_u(c, w, form), scale ? tmp("((hi_ << %uu) | (lo_ >> %uu))", scale, 32 - scale) : "hi_"));
+        c->indent--;
+        line(c, "}");
+        break;
+    }
+    /* TXQ, a texture's size (a blur stepping in texels). Mode 1: width, height, depth, mip levels of
+     * the level in register A, the masked ones into successive registers. The instruction does not say what
+     * kind of texture it is: the kind of a slot the program already samples with this handle, else 2D. A
+     * render target drawn larger than the game's (render scale) answers with the game's size (tsc_). */
+    case OP_TXQ: {
+        u32 mode = BITS(w, 22, 6), mask = BITS(w, 31, 4), handle = BITS(w, 36, 13) * 4, type = TEX_2D;
+        if (mode != 1) { unsupported(c, in, "TXQ mode"); break; }
+        for (u32 i = 0; i < c->info->ntex; i++)
+            if (c->info->tex[i].handle_offset == handle && !c->info->tex[i].shadow) { type = c->info->tex[i].type; break; }
+        u32 k = texture_slot(c, handle, type, 0);
+        const char *lod = R(c, ra);
+        switch (type) {
+        case TEX_1D: line(c, "{ uint qw_, ql_, qh_ = 0u, qd_ = 0u; tex%u.GetDimensions(%s, qw_, ql_);", k, lod); break;
+        case TEX_2D: case TEX_CUBE: line(c, "{ uint qw_, qh_, ql_, qd_ = 0u; tex%u.GetDimensions(%s, qw_, qh_, ql_);", k, lod); break;
+        case TEX_ARRAY_2D: case TEX_3D: case TEX_ARRAY_CUBE: line(c, "{ uint qw_, qh_, qd_, ql_; tex%u.GetDimensions(%s, qw_, qh_, qd_, ql_);", k, lod); break;
+        default: unsupported(c, in, "TXQ texture kind"); return;
+        }
+        line(c, "  float qs_ = tsc_(%uu); qw_ = uint(float(qw_) / qs_ + 0.5f); qh_ = uint(float(qh_) / qs_ + 0.5f);", k);
+        c->indent++;
+        static const char *const part[4] = {"qw_", "qh_", "qd_", "ql_"};
+        u32 dst = d;
+        for (u32 i = 0; i < 4; i++)
+            if (mask & (1u << i)) { set_u(c, dst == RZ ? RZ : dst, part[i]); if (dst != RZ) dst++; }
+        c->indent--;
+        line(c, "}");
+        break;
+    }
+    /* Screen-space derivatives, which the console's shader compiler writes as a pair. SHFL
+     * reads a register's value in the neighbouring pixel of the 2x2 quad; FSWZADD then adds and
+     * subtracts the two by the pixel's place in the quad: swizzle 0x99 is the difference across x,
+     * 0xA5 across y. Here SHFL passes the value on and FSWZADD takes the host's own derivative of it,
+     * which is the same difference. */
+    case OP_SHFL: set_u(c, d, R(c, ra)); break;
+    case OP_FSWZADD: {
+        u32 swizzle = BITS(w, 28, 8);
+        const char *b = F(c, BITS(w, 20, 8));
+        if (swizzle == 0x99) set_f(c, d, tmp("ddx_fine(%s)", b));
+        else if (swizzle == 0xA5) set_f(c, d, tmp("ddy_fine(%s)", b));
+        else unsupported(c, in, "FSWZADD swizzle");
+        break;
+    }
     default: unsupported(c, in, "instruction"); break;
     }
 }
