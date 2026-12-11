@@ -2056,6 +2056,14 @@ void net_part_key(char *out, size_t n) {
     snprintf(out, n, "p1-%016llx", (unsigned long long)x);
 }
 
+/* The launcher's Host / Join with "Join even if my mods differ" (SSBU_JOIN_NO_MODS=1, a host's room code to join): the
+ * JOIN leaves out the mod set. A private room's relay (version 2) lets such a game in, as it does a game before the mod
+ * set; the mods that change how the game plays can then desync the match. */
+static int join_without_mods(void) {
+    const char *v = getenv("SSBU_JOIN_NO_MODS");
+    return v && *v == '1' && net_private_play() == 2 && proto == NET_PROTOCOL;
+}
+
 static void send_join(void) {
     u8 p[JOIN_V3_MAX + 2 + 4 + sizeof ticket + 4] = {0};
     mod_set_make();
@@ -2070,7 +2078,10 @@ static void send_join(void) {
     size_t build_len = strlen(build);
     memcpy(p + 12 + 2 * NAME_LEN, build, build_len < BUILD_LEN ? build_len : BUILD_LEN);
     int len = JOIN_SIZE;
-    if (proto == NET_PROTOCOL_V3) {   /* (then the simulation version and the mod set) */
+    /* (the launcher's "Join even if my mods differ": no 'W' 'S' tail, as a game before it sent none, so the host's game
+     * compares neither the mods nor the simulation version and lets this game in) */
+    if (join_without_mods()) len = JOIN_SIZE;
+    else if (proto == NET_PROTOCOL_V3) {   /* (then the simulation version and the mod set) */
         put32(p + JOIN_SIZE, SIM_VERSION);
         memcpy(p + JOIN_SIZE + 4, mod_set, (size_t)mod_set_len);
         len += 4 + mod_set_len;

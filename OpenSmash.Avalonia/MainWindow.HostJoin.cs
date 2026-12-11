@@ -28,12 +28,12 @@ public sealed partial class MainWindow
         // (the last code typed and the router warning: files of their own, launcher.ini being the settings page's)
         string codeFile = p.ConfigFile("join_code.txt"), quietFile = p.ConfigFile("upnp_warn_off.txt");
         string code = File.Exists(codeFile) ? File.ReadAllText(codeFile).Trim() : "";
-        bool host;
+        bool host, differ = false;
         while (true)
         {
             var chosen = await AskHostOrJoin(code);
             if (chosen == null) return;
-            (host, code) = chosen.Value;
+            (host, code, differ) = chosen.Value;
             if (!host)
             {
                 try { Directory.CreateDirectory(Path.GetDirectoryName(codeFile)!); File.WriteAllText(codeFile, code + "\n"); } catch (IOException) { }
@@ -51,7 +51,7 @@ public sealed partial class MainWindow
         {
             while ((_checkingChanges || Surface.HasPrompt) && !_closed) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder, or under its prompts)
             if (_closed) return;
-            Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);   // (set only now, so a plain Play queued during the wait does not start a room game)
+            Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code, differ);   // (set only now, so a plain Play queued during the wait does not start a room game)
             await Play();
         }
         finally { Surface.PrivatePlay = null; Surface.InvalidateVisual(); }
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
         Content = UiLocale.Text(text), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center
     };
 
-    async Task<(bool host, string code)?> AskHostOrJoin(string lastCode)
+    async Task<(bool host, string code, bool differ)?> AskHostOrJoin(string lastCode)
     {
         var rows = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
         var window = Box(rows);
@@ -78,11 +78,12 @@ public sealed partial class MainWindow
         var wrong = Words("");
         var host = Wide("HOST");
         var join = Wide("JOIN");
-        host.Click += (_, _) => window.Close(((bool, string)?)(true, code.Text ?? ""));
+        var differ = new CheckBox { Content = UiLocale.Text("Join even if my mods differ") };
+        host.Click += (_, _) => window.Close(((bool, string, bool)?)(true, code.Text ?? "", false));
         void Join()
         {
             string typed = OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
-            if (OpenSmash.Core.OnlineSettings.IsRoomCode(typed)) window.Close(((bool, string)?)(false, typed));
+            if (OpenSmash.Core.OnlineSettings.IsRoomCode(typed)) window.Close(((bool, string, bool)?)(false, typed, differ.IsChecked == true));
             else wrong.Text = UiLocale.Text("That is not a room code: it has 10 letters and digits, like XXXXX-XXXXX.");
         }
         join.Click += (_, _) => Join();
@@ -113,14 +114,14 @@ public sealed partial class MainWindow
         window.Opened += (_, _) => { if (lastCode != "") { code.Focus(); code.SelectAll(); } };
         foreach (Control c in new Control[]
         {
-            Words("Both start the game with your enabled mods: the host and the joiner need the same ones. Your mod list and settings stay as they are."),
+            Words("Both sides may need the same mods. If yours differ, the match may desync. Your mod list and settings stay as they are."),
             Words("In the game: Local Wireless > Create a Room. The game copies your room code to give to friends."),
             Words("The code contains your internet address: share it only with people you trust."),
             host,
             Words("Type or paste the host's room code. In the game: Local Wireless > Rooms List, then the host's room."),
-            entry, wrong, join
+            entry, differ, wrong, join
         }) rows.Children.Add(c);
-        return await window.ShowDialog<(bool, string)?>(this);
+        return await window.ShowDialog<(bool, string, bool)?>(this);
     }
 
     async Task<(bool go, bool never)> Warn(string text, string anyway, bool offerNever)

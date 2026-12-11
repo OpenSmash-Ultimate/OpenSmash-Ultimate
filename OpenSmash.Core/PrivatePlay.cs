@@ -21,10 +21,15 @@ namespace OpenSmash.Core
         const string Digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
         /// <summary>the environment of one game start: this start only, the saved settings stay as they are</summary>
-        public static Dictionary<string, string> Environment(bool host, string code) => new()
+        public static Dictionary<string, string> Environment(bool host, string code, bool joinWithDifferentMods = false)
         {
-            [Variable] = host ? "host" : (code ?? "").Replace(" ", ""),
-        };
+            var env = new Dictionary<string, string> { [Variable] = host ? "host" : (code ?? "").Replace(" ", "") };
+            // (a joiner only: its game leaves its mods out of the JOIN, runtime/net_relay.c's join_without_mods)
+            if (!host && joinWithDifferentMods) env[NoModsVariable] = "1";
+            return env;
+        }
+
+        public const string NoModsVariable = "SSBU_JOIN_NO_MODS";
 
         public const string Variable = "SSBU_PRIVATE_PLAY";
 
