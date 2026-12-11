@@ -71,5 +71,30 @@ class TagWrap(unittest.TestCase):
         self.assertIn('mastery_tag_match_over(&m);', src('hle_online_delay.c'))
 
 
+class SelectPanel(unittest.TestCase):
+    """runtime/hle_mastery_panel.c: the Online select's GSP panel (row 1 the mastery points, rows 2 and 3 ---)."""
+
+    def test_wrap(self):
+        import recomp
+        self.assertEqual(recomp.hle_wraps().get(0x7101a1c070), (16, 'c545c1a9089ca736'))
+
+    def test_rows(self):
+        p = src('hle_mastery_panel.c')
+        for a in ('0x7101a19c48ull', '0x7101a29264ull', '0x7101a292d8ull', '0x7101a29334ull'):
+            self.assertIn(a, p)
+        w = body(p, 'HLE_WRAP(7101a1c070) {')
+        self.assertIn('if (!row || !vals || !panel_on()) { f_7101a1c070_orig(c); return; }', w, 'every other caller: the game\'s own')
+        self.assertIn('else mine[0] = 0;', w, 'no points known, rows 2 and 3: ---')
+        self.assertIn('c->x[1] = (u64)(uintptr_t)mine;', w, 'the game\'s values are never written')
+        self.assertNotIn('st32(', w)
+
+    def test_switch(self):
+        self.assertIn('getenv("SSBU_MASTERY_PANEL")', src('hle_mastery_panel.c'))
+
+    def test_results_after_kept(self):
+        w = body(src('hle_mastery_tag.c'), 'HLE_WRAP(71017d1480) {')
+        self.assertIn('else if (after && panel && panel == last_panel) c->x[0] = last_before;', w, 'a tag not ours never moves')
+
+
 if __name__ == '__main__':
     unittest.main()

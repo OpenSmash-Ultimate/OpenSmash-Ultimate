@@ -111,6 +111,14 @@ HLE_WRAP(71017d1480) {
     u64 ret = c->x[30];
     if ((c->x[1] & 0xffff) != TAG_CATEGORY_FIGHTER || (ret != TAG_BEFORE_RET && ret != TAG_AFTER_RET) || !mastery_tag_on()) {
         f_71017d1480_orig(c);
+        if ((c->x[1] & 0xffff) == TAG_CATEGORY_FIGHTER) {   /* (the other places that ask a fighter's GSP: once each in the log) */
+            static u64 seen[24]; static int nseen;
+            int k = 0; while (k < nseen && seen[k] != ret) k++;
+            if (k == nseen && nseen < 24) {
+                seen[nseen++] = ret;
+                fprintf(stderr, "[mastery] a fighter's GSP asked from %llx: %u (kept)\n", (unsigned long long)ret, (u32)c->x[0]);
+            }
+        }
         return;
     }
     u64 panel = c->x[20];   /* (the page's object, kept in x20 across its calls) */
@@ -131,5 +139,10 @@ HLE_WRAP(71017d1480) {
                 slot + 1, key[0] ? key : "?", (u32)c->x[0], game_rating, mine ? "" : " - kept (not this game's player, or its points not known)");
         if (mine) fprintf(stderr, "[mastery] tag: shown as %u mastery points (%lld before, +%d)\n", shown, t.before, t.gained);
     }
+    /* a tag that is not this game's player's (the opponent's) or whose points are not known: its "after" number is its
+     * "before" one, so the game's Global Smash Power never moves (it went down after a win: the game's own estimate) */
+    static u64 last_panel; static u32 last_before;
     if (mine) c->x[0] = shown;
+    else if (after && panel && panel == last_panel) c->x[0] = last_before;
+    if (!after) { last_panel = panel; last_before = (u32)c->x[0]; }
 }
