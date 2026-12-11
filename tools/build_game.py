@@ -120,7 +120,11 @@ class Failed(Exception):
 
 
 def log(msg=""):
-    print(msg, flush=True)
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:   # (BFDDE6B5: a name the console's code page cannot write, a DLC file's: replaced)
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(str(msg).encode(enc, "replace").decode(enc), flush=True)
 
 
 def shown(path):
