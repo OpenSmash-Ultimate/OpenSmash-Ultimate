@@ -42,6 +42,7 @@ public sealed partial class MainWindow
     async Task CompileShaders(string priority)
     {
         if(_shaderCancel!=null||_closed)return;
+        if(OperatingSystem.IsMacOS())return;   // (Metal makes its own cache as it plays: nothing to prepare, #542)
         if(_project?.IsBuilt!=true){Surface.Alert("BUILD THE GAME FIRST","Finish installing the game before compiling shaders.");return;}
         var p=RequireProject();using var cancel=new CancellationTokenSource();_shaderCancel=cancel;Surface.ShaderActivity(true);
         try

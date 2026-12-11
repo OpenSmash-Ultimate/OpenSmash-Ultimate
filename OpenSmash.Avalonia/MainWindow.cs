@@ -234,7 +234,7 @@ public sealed partial class MainWindow : Window
             exit=await ProcessRunner.Run(Commands.Install(p,options),line=>Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line)),_installerCancel.Token,
                 logPath:p.PathIn("build","logs","installer_window.log"),inputReady:writer=>_installerInput=writer,
                 environment:Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall));
-            if(exit==0&&p.IsBuilt&&options.Shaders&&p.Platform!=DesktopPlatform.Windows)
+            if(exit==0&&p.IsBuilt&&options.Shaders&&p.Platform==DesktopPlatform.Linux)   // (macOS: Metal makes its own cache as it plays, #542)
             {
                 _installerInput=null;_shaderPriority=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Surface.ReceiveInstallLine("SHADER_PRIORITY?");string priority=await _shaderPriority.Task.WaitAsync(_installerCancel.Token);_shaderPriority=null;
