@@ -278,7 +278,10 @@ const char *net_region_lobby(void) {
     AcquireSRWLockExclusive(&region_lock);
     if (!region_lobby_now[0]) {
         int region = -1;
-        if (net_region_override(region_lobby_now, sizeof region_lobby_now)) region_overridden = 1;
+        if (net_region_override(region_lobby_now, sizeof region_lobby_now)) {   /* (2124-0300: a server set by hand, said) */
+            region_overridden = 1;
+            fprintf(stderr, "[net] lobby server set by hand: %s (SSBU_OFFICIAL_LOBBY or config/official_lobby.txt; no server region)\n", region_lobby_now);
+        }
         else if ((region = region_setting_read()) >= 0)
             fprintf(stderr, "[net] server region: %s (%s)\n", NET_REGIONS[region].label, NET_REGIONS[region].lobby);
         else {
