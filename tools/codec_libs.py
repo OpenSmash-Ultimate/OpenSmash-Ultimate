@@ -119,6 +119,14 @@ def archiver(clang):
     return None
 
 
+def write_archive_rsp(ar, rsp, objs):
+    """The archiver's response file (cc.write_response_file): UTF-8 for llvm-lib, which reads it as clang-cl does;
+    the ANSI code page for Microsoft's lib.exe."""
+    import cc
+    llvm = os.path.basename(ar[0]).lower().startswith("llvm-lib")
+    cc.write_response_file(rsp, objs, "utf-8" if llvm else None)
+
+
 def wanted(src, defines):
     """Whether a library's source is built with these defines: opus's AVX2 files only with its AVX2
     code (they use AVX2 intrinsics unguarded, which a compiler not told AVX2 refuses)."""
@@ -166,8 +174,7 @@ def build_lib(name, lib, root, folders, includes, defines, jobs, log, target):
     if not ar:
         raise RuntimeError("no llvm-lib.exe or lib.exe to make a static library with")
     rsp = lib + ".rsp"
-    with open(rsp, "w") as f:
-        f.write("\n".join(f'"{o}"' for o in objs))
+    write_archive_rsp(ar, rsp, objs)
     partial = lib + ".partial"
     r = subprocess.run([*ar, "/nologo", "/OUT:" + partial, "@" + rsp], capture_output=True, text=True)
     if r.returncode:

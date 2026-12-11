@@ -1972,13 +1972,33 @@ function Repair-CompilerForUpdate {
     return $true
 }
 
+function Test-SoftCompilerCheck {
+    <# (-BuildAfterUpdate) Whether a failed compiler check only warns: a release's update (OPENSMASH_RELEASE_TAG), whose
+       build takes the prebuilt runtime, with the game already built here (build\ssbu.exe and build\ssbu_game.dll). #>
+    if ($env:SSBU_UPDATE_COMPILER_CHECK -eq 'strict') { return $false }
+    if ([string]$env:OPENSMASH_RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { return $false }
+    if ($env:SSBU_PREBUILT_RUNTIME -eq '0') { return $false }
+    return ((Test-Path -LiteralPath (Join-Path $Root 'build\ssbu.exe') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu_game.dll') -PathType Leaf))
+}
+
 function Invoke-UpdateGameBuild {
     Write-Info 'Checking the game build after the source update'
     Step-CheckPc
     Step-Python
     $compiler = Test-Compiler
     if (-not $compiler.Ok -and (Repair-CompilerForUpdate $compiler.Output)) { $compiler = Test-Compiler }
-    if (-not $compiler.Ok) {
+    if (-not $compiler.Ok -and (Test-SoftCompilerCheck)) {
+        # (F2B74FAB, 0.5.9: a check that failed on a PC whose game this same compiler had built - a folder with a
+        # non-ASCII letter, whose test program's link stopped. A release's update takes its prebuilt runtime and keeps
+        # the game library, so it may compile nothing: the build goes on, and if it does need the compiler, its own
+        # error says why. SSBU_UPDATE_COMPILER_CHECK=strict: stops here, as 0.5.9.)
+        Write-Warn 'the compiler did not pass the check; the update takes the release''s prebuilt runtime, so the build goes on (it stops by itself if it needs the compiler):'
+        $first = $compiler.Output -split "`n" | Where-Object { $_ -match 'ERROR|error:' } | Select-Object -First 2
+        foreach ($line in $first) { Write-Info $line.Trim() }
+        $env:SSBU_COMPILER_CHECK_SOFT = '1'   # (build_game.py's own check: a warning too, no compiler download)
+    }
+    elseif (-not $compiler.Ok) {
         throw ("The game compiler is not ready. Open Setup to repair the compiler, then retry the update. If an antivirus " +
                "removed or locked files in this folder (deps\llvm, deps\msvc), add the OpenSmash folder as an exclusion first.`n" +
                $compiler.Output)

@@ -62,5 +62,23 @@ class StalenessTests(unittest.TestCase):
             self.assertFalse(codec_libs.is_current(str(lib), str(root), ('src',), ()))
 
 
+class ResponseFileTests(unittest.TestCase):
+    """(F2B74FAB) Response files in UTF-8 for clang-cl and llvm-lib: a folder with a letter outside ASCII, written in
+    the ANSI code page, made clang-cl stop ("No mapping for the Unicode character exists in the target multi-byte
+    code page")."""
+
+    def test_utf8_for_llvm(self):
+        import cc
+        with tempfile.TemporaryDirectory() as tmp:
+            objs = [os.path.join(tmp, 'Spi\u00e8le', 'a.obj'), os.path.join(tmp, '\u30b2\u30fc\u30e0', 'b.obj'),
+                    os.path.join(tmp, '\u0442\u0435\u0441\u0442', 'c.obj')]
+            rsp = os.path.join(tmp, 'x.rsp')
+            cc.write_response_file(rsp, objs)
+            self.assertEqual(Path(rsp).read_text(encoding='utf-8'), '\n'.join(f'"{o}"' for o in objs))
+            codec_libs.write_archive_rsp([os.path.join('C:\\llvm\\bin', 'llvm-lib.exe')], rsp, objs)
+            self.assertEqual(Path(rsp).read_text(encoding='utf-8'), '\n'.join(f'"{o}"' for o in objs))
+
+
+
 if __name__ == '__main__':
     unittest.main()
