@@ -331,6 +331,32 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('missing: ', out, name)
             self.assertIn('deps\\llvm\\bin\\clang-cl.exe', out, name)
 
+    def test_update_of_a_release_only_warns_when_the_compiler_check_fails(self):
+        # (F2B74FAB, 0.5.9: the check's link failed in a folder with a non-ASCII letter, on PCs where the same compiler
+        # had built the game. A release's update - prebuilt runtime, game library kept - goes on with a warning and tells
+        # build_game.py to do the same; SSBU_UPDATE_COMPILER_CHECK=strict, no game built here, or no release: stops.)
+        def run(env, built=('ssbu.exe', 'ssbu_game.dll')):
+            with tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, 'build'))
+                for name in built:
+                    Path(tmp, 'build', name).write_text('x')
+                return ps_text(f"$Root = '{tmp}'; $global:fails = 9; $env:SSBU_COMPILER_CHECK_SOFT = ''; {env}"
+                               + self.UPDATE_MOCKS.replace("function Step-Build { $global:steps.Add('build') }",
+                                                           "function Step-Build { $global:steps.Add('build:soft=' + $env:SSBU_COMPILER_CHECK_SOFT) }")
+                               + self.UPDATE_RUN)
+        release = "$env:OPENSMASH_RELEASE_TAG = 'v0.5.10'; "
+        out = run(release)
+        self.assertNotIn('ERROR: The game compiler', out)
+        self.assertIn('did not pass the check', out)
+        self.assertIn('No compiler (clang-cl.exe) was found', out)
+        self.assertIn('STEPS: check,build:soft=1', out)
+        for out in (run(release + "$env:SSBU_UPDATE_COMPILER_CHECK = 'strict'; "),
+                    run(release, built=('ssbu.exe',)),
+                    run(release + "$env:SSBU_PREBUILT_RUNTIME = '0'; "),
+                    run("$env:OPENSMASH_RELEASE_TAG = ''; ")):
+            self.assertIn('ERROR: The game compiler is not ready.', out)
+            self.assertNotIn(',build', out)
+
     def test_update_zip_unpacked_short_and_retried(self):
         # (S5: GitHub's 59-character top folder is named s; S6: a write in use is tried again)
         import zipfile

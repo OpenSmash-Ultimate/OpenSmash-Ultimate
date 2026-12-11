@@ -734,6 +734,20 @@ class CompilerDownloadTests(unittest.TestCase):
             self.ns['check_tools']()
         self.assertEqual(self.deps.accepted, [False])   # (never set up here: asked, as before)
 
+    def test_soft_check_after_a_release_update(self):
+        # (F2B74FAB: install_opensmash.ps1's Test-SoftCompilerCheck sets SSBU_COMPILER_CHECK_SOFT=1 after a release's
+        # update whose check failed: the build warns and goes on, nothing downloaded; with SSBU_CLANG it still stops)
+        self.problems = ['clang-cl.exe could not build a test program.']
+        with mock.patch.dict(os.environ, {'SSBU_COMPILER_CHECK_SOFT': '1'}):
+            os.environ.pop('SSBU_CLANG', None)
+            self.assertIsNone(self.ns['check_tools']())
+            self.assertTrue(any('compiler check failed; going on' in m for m in self.logged))
+            self.assertEqual(self.deps.accepted, [])
+            self.problems = ['clang-cl.exe could not build a test program.']
+            os.environ['SSBU_CLANG'] = 'C:\\x\\clang-cl.exe'
+            with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
+                self.ns['check_tools']()
+
     def test_downloaded(self):
         self.problems = ['No compiler (clang-cl.exe) was found.']
         import cc
