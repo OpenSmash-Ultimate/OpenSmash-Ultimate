@@ -64,6 +64,7 @@ static partial class Tests
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED card and Settings > SSBU Arena)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
+            UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
             string? sdl = Environment.GetEnvironmentVariable("LAUNCHER_TEST_SDL_DIR");
             if (!string.IsNullOrEmpty(sdl))
