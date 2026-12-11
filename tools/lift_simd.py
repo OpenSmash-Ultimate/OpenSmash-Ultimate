@@ -133,6 +133,8 @@ class SimdMixin:
             0x0C: f"{a} > {b} ? {a} : {b}",
             0x0D: f"{a} < {b} ? {a} : {b}",
             0x0E: f"{a} > {b} ? (u64){ua} - {ub} : (u64){ub} - {ua}",
+            0x01: f"rt_{'u' if u else 's'}qadd(c, {a}, {b}, {esize})",   # sqadd / uqadd
+            0x05: f"rt_{'u' if u else 's'}qsub(c, {a}, {b}, {esize})",   # sqsub / uqsub
             0x10: f"(u64){ua} {'-' if u else '+'} {ub}",
             0x11: f"{ua} == {ub} ? -1 : 0" if u else f"({ua} & {ub}) ? -1 : 0",
         }
@@ -206,6 +208,12 @@ class SimdMixin:
             if opcode == 0x12 and not u and size != 3:   # xtn / xtn2
                 m, wide = 64 // esize, UF[esize * 2]
                 return vset(rd, rn, rn, [(f"{uf}[{i + (m if q else 0)}]", f"a_.{wide}[{i}]") for i in range(m)], bool(q))
+            if opcode in (0x12, 0x14) and size != 3 and (opcode == 0x14 or u):
+                # sqxtun (0x12, u); sqxtn / uqxtn (0x14): a saturating narrow, the 2 forms into the upper half
+                m = 64 // esize
+                fn, src = (("rt_sqxtun", SF) if opcode == 0x12 else ("rt_uqxtn", UF) if u else ("rt_sqxtn", SF))
+                return vset(rd, rn, rn, [(f"{uf}[{i + (m if q else 0)}]", f"{fn}(c, a_.{src[esize * 2]}[{i}], {esize})")
+                                         for i in range(m)], bool(q))
             if opcode == 0x13 and u and size != 3:       # shll / shll2
                 m, wide = 64 // esize, UF[esize * 2]
                 return vset(rd, rn, rn, [(f"{wide}[{i}]", f"(u64)a_.{uf}[{i + (m if q else 0)}] << {esize}")
@@ -310,6 +318,14 @@ class SimdMixin:
         m, part = 64 // esize, (64 // esize if q else 0)
         xf, wide = (UF if u else SF)[esize], UF[esize * 2]
         cast = "(u64)" if u else "(u64)(i64)"
+        if opcode in (0x4, 0x6):
+            # addhn / subhn (u: raddhn / rsubhn, rounded): the high half of each wide lane's sum or
+            # difference; the 2 forms write the upper half and keep the lower
+            narrow = UF[esize]
+            rounding = f" + {hex(1 << (esize - 1))}ull" if u else ""
+            op = "+" if opcode == 0x4 else "-"
+            return vset(rd, rn, rm, [(f"{narrow}[{i + part}]", f"((u64)a_.{wide}[{i}] {op} (u64)b_.{wide}[{i}]{rounding}) >> {esize}")
+                                     for i in range(m)], bool(q))
 
         def lane(i):
             x, y = f"{cast}a_.{xf}[{i + part}]", f"{cast}b_.{xf}[{i + part}]"
