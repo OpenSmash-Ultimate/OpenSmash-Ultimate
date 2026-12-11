@@ -105,6 +105,16 @@ int display_frame_rate(void) { return frame_rate_saved; }
 void display_set_frame_rate(int fps) { frame_rate_saved = fps; }
 int display_motion(void) { return motion_saved; }
 void display_set_motion(int mode) { motion_saved = mode; }
+static int motion_fighters_saved = 1, frame_preview_saved, online_high_fps_saved = 1;   /* (the Smoothness and Experimental pages' rows: gpu_display.c) */
+int display_motion_fighters(void) { return motion_fighters_saved; }
+void display_set_motion_fighters(int on) { motion_fighters_saved = on; }
+int display_frame_preview(void) { return frame_preview_saved; }
+void display_set_frame_preview(int on) { frame_preview_saved = on; }
+int display_online_high_fps(void) { return online_high_fps_saved; }
+void display_set_online_high_fps(int on) { online_high_fps_saved = on; }
+static int online_hold_rate_saved;
+int display_online_hold_rate(void) { return online_hold_rate_saved; }
+void display_set_online_hold_rate(int on) { online_hold_rate_saved = on; }
 int kernel_rb_switch(void) { return 0; }
 void display_set_render_scale(float scale) { (void)scale; }
 void display_set_renderer(int renderer) { renderer_saved = renderer; }

@@ -42,6 +42,8 @@ void rb_pad(u32 id, u64 *buttons, i32 *lx, i32 *ly, i32 *rx, i32 *ry, i32 *lt, i
 }
 int rb_pad_sampling(u64 *sampling) { (void)sampling; return 0; }
 int rb_ra_predicting(void) { return 0; }
+volatile int rt_frame_preview;   /* (SSBU_FRAME_PREVIEW: Windows only) */
+int rb_preview_frame_end(void) { return 0; }
 void rb_guest_writing(void *p, u64 n) { (void)p; (void)n; }   /* (hle_rb_state.c's state map) */
 int rb_page_cold(const void *p) { (void)p; return 0; }
 int net_match_on(void) { return 0; }
@@ -166,7 +168,9 @@ __attribute__((constructor)) static void rb_init(void) {
     /* (run-ahead, display.ini's runahead = 1-3, needs the savestates, with the write watch on from the first module;
      * SSBU_RUNAHEAD, which kernel_rb_switch reads itself, wins, 0 included) */
     {   extern int kernel_rb_wanted; int display_runahead(void); const char *e = getenv("SSBU_RUNAHEAD");
-        if (!(e && *e) && display_runahead() > 0) kernel_rb_wanted = 1; }
+        if (!(e && *e) && display_runahead() > 0) kernel_rb_wanted = 1;
+        int display_frame_preview(void);
+        if (display_frame_preview()) kernel_rb_wanted = 1; }   /* (frame preview: run-ahead's savestates) */
     /* (rollback netplay on by default online: started with --online and a lobby or a room to play in, SSBU_RB not set,
      * online_rollback.txt not "off"; its net mode then the game's own matches, Quickplay and Local Wireless rooms:
      * SSBU_RB_NET=online's, below) */
@@ -644,6 +648,23 @@ void rb_pad(u32 id, u64 *buttons, i32 *lx, i32 *ly, i32 *rx, i32 *ry, i32 *lt, i
     }
 }
 
+/* (SSBU_RB_HIGH_FPS=1, experimental) frame_rate 120/240 in a rollback net match: several passes of the main loop a
+ * logic frame. Set on both PCs (one may be at 60): the pads are keyed by logic frame as at 60, the fight clock steps a
+ * logic frame at a time (kernel.c rb_clock_logic), a rollback's catch-up runs a whole logic frame a pass
+ * (hle_frame_rate.c frame_rate_whole_step) and the time sync decides once a logic frame. */
+int rb_high_fps_agreed(void);   /* (below, with the handshake: the setting on in every game of the match) */
+static int rb_high_fps_net(void) {
+    /* (outside a fight - the online room, a match's set-up - this game's own setting, as before the check: the room at the
+     * frame rate set. At a fight's start the handshake's answer, kept through the fight: on only if every game has it on.
+     * 2026-12-06: the agreement asked for outside fights too held the room at 60 - no hellos there yet) */
+    static int on = -1;
+    int display_online_high_fps(void);
+    if (!S.in_fight) { on = -1; return display_online_high_fps() && net_mode == 2; }
+    if (on < 0) on = rb_high_fps_agreed();
+    return on && net_mode == 2;
+}
+/* (gpu_display.c's frame rate in a net match: the same answer, kept through a fight) */
+int rb_high_fps_net_on(void) { return rb_high_fps_net(); }
 /* In a fight: the logic frame on from a base above every number given before (monotonic). */
 int rb_pad_sampling(u64 *sampling) {
     if (!rb_on) return 0;
@@ -651,7 +672,7 @@ int rb_pad_sampling(u64 *sampling) {
      * pads, so each read is a new sample - as the console's HID gives the game's 120/240 FPS mods - and the number only
      * goes up whichever way it is counted next) */
     {   extern volatile LONG rt_refresh_mult;
-        if (rt_refresh_mult > 1) { *sampling = (u64)InterlockedIncrement64(&rb_sampling); return 1; } }
+        if (rt_refresh_mult > 1 && net_mode != 2) { *sampling = (u64)InterlockedIncrement64(&rb_sampling); return 1; } }
     if (!S.in_fight) { *sampling = (u64)InterlockedIncrement64(&rb_sampling); return 1; }
     /* (offline, paused: on by one a frame, so the game sees each new press; never back after: the count stays) */
     if (net_mode != 2) rb_paused();
@@ -1401,7 +1422,9 @@ static u64 hs_join_id;                     /* (a joiner: its id) */
 static u64 hs_slot_id[RBN_PLAYERS];        /* (the host: each player's join id) */
 static double hs_heard_ms[RBN_PLAYERS];    /* (the host: when each player was last heard) */
 static int hs_agreed;
+static int hs_peer_high_fps[RBN_PLAYERS];   /* (each game's High frame rate online flag in its newest hello: rb_high_fps_agreed) */
 static void net_forget_player(int p) {      /* (the host: a slot given to another game) */
+    hs_peer_high_fps[p] = 0;
     hs_rtt_n[p] = 0; hs_rtt_min[p] = 0; hs_peer_t[p] = 0; hs_agreed_by[p] = 0; hs_slot_id[p] = 0;
     hs_agreed = 0;   /* (the newcomer must take the seed too) */
 }
@@ -1451,6 +1474,7 @@ static int net_hello_heard(const RbnHello *h) {
         if (rbl_accept(p) < 0) return 0;
     }
     if (net_local == 0) hs_heard_ms[p] = now_ms();
+    hs_peer_high_fps[p] = h->high_fps != 0;
     if (net_local != 0 && h->assign) net_take_number(h->assign - 1, h->players);
     u64 now = (u64)(rbl_last_arrival_ms() * 1000.0);
     if (h->t) { hs_peer_t[p] = h->t; hs_peer_t_at[p] = now; }
@@ -1462,6 +1486,35 @@ static int net_hello_heard(const RbnHello *h) {
         if (hs_rtt_n[p]++ < 3 || !(hs_rtt_n[p] % 3000))   /* (a wait at the set-up measures thousands: M7 logs fewer) */
             fprintf(stderr, "[rb] handshake: round trip to player %d %.1f ms (least so far %.1f, %d measured)\n", p + 1, rtt, hs_rtt_min[p], hs_rtt_n[p]);
     }
+    return 1;
+}
+/* High frame rate online (display.ini's online_high_fps), 2026-12-06: kept only when every game of the match has it on, so
+ * a match never runs with it on one side and off on the other. Each hello carries a flag (hle_rb_net.h): a player sends
+ * its own setting; the host sends its own AND every player's it has heard - the others talk to the host only (M7), so
+ * the host's flag is the room's. Here: this game's setting AND, on the host, every player's flag; on a player, the
+ * host's. Before every game has been heard from: off. Kept through a fight (rb_high_fps_net). */
+int rb_high_fps_agreed(void) {
+    int display_online_high_fps(void);
+    int mine = display_online_high_fps() != 0, all = mine && net_mode == 2 && net_local >= 0, off_by = -1;
+    if (all) {
+        if (net_local == 0) { for (int p = 1; p < net_n; p++) if (!hs_peer_high_fps[p]) { all = 0; off_by = p; break; } }
+        else if (!hs_peer_high_fps[0]) { all = 0; off_by = 0; }
+    }
+    static int said = -1;
+    if (mine && net_mode == 2 && all != said) {
+        if (all) fprintf(stderr, "[rb] High frame rate online: on - every game of the match has it on\n");
+        else if (off_by >= 0) fprintf(stderr, "[rb] High frame rate online: off for this match - %s\n",
+                                      off_by == 0 ? "the host's game, or a player's in the room, has it off" : "a player's game has it off");
+        said = all;
+    }
+    return all;
+}
+/* (net_hello_send) this game's flag in its hellos: a player's own setting; the host's the room's */
+static int net_hello_high_fps(void) {
+    int display_online_high_fps(void);
+    if (!display_online_high_fps()) return 0;
+    if (net_local != 0) return 1;
+    for (int p = 1; p < net_n; p++) if (!hs_peer_high_fps[p]) return 0;
     return 1;
 }
 /* the oldest frame any other player's pads are known up to (net mode); loop mode: player 2's */
@@ -2798,6 +2851,7 @@ static void net_step(Cpu *c, u64 frame) {
             rb_io_loaded();
             rb_load_anyframe = 0; lite_in_post = 1;
             logic_frame_loaded(); catch_total = pending_fast; rb_fast = pending_fast; catch_from = ld32(LOGIC_FRAME);
+            if (rb_high_fps_net() && pending_fast > 0) { extern void frame_rate_whole_step(void); frame_rate_whole_step(); }
             catch_depth = (int)pending_fast; catch_n = 0; catch_at[0] = now_ms(); catch_load_ms = catch_at[0] - ring_load_t0;
             if (bn_on_ > 0) bn_load += catch_load_ms;
             return;
@@ -2844,7 +2898,8 @@ static void net_step(Cpu *c, u64 frame) {
          * shown twice, a hitch the player saw, both games taking turns. SSBU_RB_TS=frames (or SSBU_RB_NET_HOLD=sleep):
          * whole frames, as before. */
         if (net_ts_frames < 0) { const char *e = getenv("SSBU_RB_TS"); net_ts_frames = e && !strcmp(e, "frames"); }
-        if (net_ts_frames || net_hold_sleep) {
+        if (rb_high_fps_net() && !lf_new) {}   /* (SSBU_RB_HIGH_FPS: the time sync decided at a logic frame's first pass only) */
+        else if (net_ts_frames || net_hold_sleep) {
             if (rbn_sync_wait(key + 1)) {
                 net_sync_waits++; pace_excused = 1;
                 if (net_hold_sleep) Sleep(16); else InterlockedIncrement(&rb_vsync_skip);
@@ -3117,6 +3172,7 @@ static void net_hello_send(void) {
             h.seed = hs_join_id;
         }
         if (net_local == 0 && hs_delay_ready) { h.input_delay = net_delay + 1; h.delay_how = net_delay_how; }
+        h.high_fps = net_hello_high_fps();
         u64 now = now_us();
         h.t = now;
         if (hs_peer_t[p]) { h.echo = hs_peer_t[p]; h.hold = (u32)(now - hs_peer_t_at[p]); }
@@ -4462,6 +4518,8 @@ static void savestates(Cpu *c, u64 frame) {
         /* (started online, net_rollback_default: SSBU_RB_NET=online's mode unless another is set - the game's own matches,
          * Quickplay and Local Wireless rooms, with rollback when both games have it; SSBU_RB_NET=off for none) */
         {   const char *rb = getenv("SSBU_RB");
+            if (e && *e && net_rollback_default())   /* (2026-12-06: a test switch left set on a PC silently overrode the setting) */
+                fprintf(stderr, "[rb] net mode: SSBU_RB_NET=%s is set and overrides Online > Rollback netcode (remove it for the setting's online rollback)\n", e);
             if (!(e && *e) && !(rb && *rb == '0') && net_rollback_default()) {
                 e = "online";
                 fprintf(stderr, "[rb] net mode: started online: Quickplay and Local Wireless room matches with rollback (SSBU_RB_NET=online's)\n");
@@ -4767,8 +4825,26 @@ int rb_skipf(Cpu *c, int which) {
     skipf_n[which]++;
     return 1;
 }
+/* (2026-12-07) Above 60, the main loop's collector steps only in a pass that ran a logic frame - as at 60, where every
+ * pass runs one. The loop fills the time its frame has left with them, by the game's clock; at 240 it did so in all four
+ * passes of a logic frame: ~115 ms a second of the game's thread, which needed 4.3 ms a picture of the 4.17 that 240
+ * gives - a stage full of particles at 220-230 (~42 ms a second with this, the same stage near its 240). The collector
+ * also steps as the game allocates, so it keeps up as ever. SSBU_GC_EVERY_PICTURE=1: as before. */
+static int gc_logic_pass_only(void) {
+    static int every = -1;
+    if (every < 0) { const char *e = getenv("SSBU_GC_EVERY_PICTURE"); every = e && *e == '1'; }
+    extern volatile LONG rt_refresh_mult; extern volatile u32 rt_pass_no;
+    if (every || rt_refresh_mult <= 1) return 0;
+    static u32 lf_was, pass_ok;
+    u32 lf = ld32(0x71052c5184ull);   /* (the game's logic frame counter) */
+    if (lf != lf_was) { lf_was = lf; pass_ok = rt_pass_no; }   /* (the first step after a logic frame: its pass steps) */
+    return rt_pass_no != pass_ok;
+}
 void rb_gc_step(Cpu *c, GuestFn *orig) {
-    if (!rb_on || !S.in_fight || c->thread != rb_main_kthread || c->x[30] != 0x71037480c0ull) { orig(c); return; }
+    if (!rb_on || !S.in_fight || c->thread != rb_main_kthread || c->x[30] != 0x71037480c0ull) {
+        if (c->x[30] == 0x71037480c0ull && gc_logic_pass_only()) { c->x[20] = 0; return; }
+        orig(c); return;
+    }
     if (gc_rerun < 0) { const char *e = getenv("SSBU_RB_GC_RERUN"); gc_rerun = e && *e && *e != '0'; }   /* (none by default since v0.5.0, round 7; 1: as before) */
     int again = rb_fast > 0;
     if (again && !gc_rerun) { gc_skipped++; c->x[20] = 0; return; }
@@ -5845,6 +5921,8 @@ __attribute__((noinline)) void rb_job_kick(Cpu *c, GuestFn *orig) {
         double census = fp_census_last;
         /* (net mode: from a match set-up, the entrance and countdown too: on real time there, the two PCs
          * began the fight with the fighters at different points of their entrances (twopc2-5)) */
+        {   extern volatile LONG64 rb_clock_logic;   /* (SSBU_RB_HIGH_FPS: the fight clock by logic frame) */
+            rb_clock_logic = rb_high_fps_net() ? (LONG64)ld32(LOGIC_FRAME) : -1; }
         if (clock_on) rb_clock_frame(S.in_fight || (net_countdown && net_early_on()), rt_now_ns());
         savestates(c, frame);
         /* (after a load this runs in the save's frame: the statics, not the locals of then, are now's) */
@@ -5892,7 +5970,16 @@ static long long ra_ended_ahead;
 static long long ra_unshown; static double ra_show_wait_ms;   /* (loads with the frame shown's picture still queued; time waited for it) */
 static u64 ra_last_buttons = ~0ull;
 
+/* SSBU_FRAME_PREVIEW=1 (2026-12-04, experimental, offline fights): the pictures between two logic frames drawn from the
+ * game's own state, stepped on a fraction of a frame - as at training's slow speeds, where the game steps faster and each
+ * step moves the world 1/divisor of a frame (hle_frame_rate.c, SSBU_FRAME_RATE_NATIVE) - but on a copy: run-ahead 1's
+ * schedule, R (the real logic frame, hidden) and its save, then frame_rate's pictures a logic frame shown, each but the
+ * last stepping the game 1/m of a frame (speed setting 4/8/11, the slow divisor m), then the load: the real game takes its
+ * 60 logic frames a second exactly as without it (frame-exact: Steve's NIL, frame data, input), and every picture is the
+ * game's own pose. With frame_rate 120: R + 2 pictures a logic frame. Its own pictures are predicted on the controls of R. */
+static int preview_on(void) { int display_frame_preview(void); return display_frame_preview(); }   /* (the settings' frame_preview, SSBU_FRAME_PREVIEW over it) */
 static int ra_frames(void) {
+    if (preview_on()) return 1;
     static int env = -2;
     if (env == -2) { const char *e = getenv("SSBU_RUNAHEAD"); env = e && *e ? atoi(e) : -1; }
     int display_runahead(void);
@@ -5945,7 +6032,7 @@ static void ra_next(Cpu *c, u32 key, int hide) {
             if (!win_n++) win_t0 = t;
             else if (win_n > 120) {
                 double mean = (t - win_t0) / (double)(win_n - 1);
-                if (mean > 18.5) {
+                if (mean > 18.5 / (ra.sub > 1 ? ra.sub : 1)) {   /* (frame preview: sub pictures shown a logic frame) */
                     ra_slow = 1;
                     fprintf(stderr, "[rb] run-ahead: a frame shown every %.1f ms over the last 2 s, too slow for 60 a second: off for the rest of this fight\n", mean);
                 }
@@ -6003,8 +6090,15 @@ static void ra_report(const char *why) {
 }
 static void ra_add(int k, double ms) { ra_ms[k] += ms; if (ms > ra_ms_max[k]) ra_ms_max[k] = ms; }
 
+enum { FRP_NONE, FRP_REAL, FRP_TICK, FRP_STILL, FRP_RESET };   /* (SSBU_FRAME_PREVIEW: below, preview_next) */
+extern volatile int rt_frame_preview; static volatile int frp_mode; static long long frp_ticks, frp_real, frp_skipped;
 static void ra_fight_over(void) {
     if (ra.phase == RA_AHEAD) ra_ended_ahead++;   /* (the predicted frames stay: the fight is over) */
+    if (rt_frame_preview) {   /* (the fight over, maybe mid-picture: the game's own at the next frame end) */
+        frp_mode = FRP_RESET;
+        fprintf(stderr, "[rb] frame preview: %lld real logic frames, %lld steps between them drawn, %lld left alone (training's speed)\n", frp_real, frp_ticks, frp_skipped);
+        frp_real = frp_ticks = frp_skipped = 0;
+    }
     if (ra.phase != RA_IDLE) InterlockedExchange(&rb_fast, 0);
     { extern volatile int gpu_hide_fast; gpu_hide_fast = 0; }
     ra_stop(&ra);
@@ -6015,7 +6109,9 @@ static void ra_fight_over(void) {
 }
 
 /* (savestates, at a fight's safe point) 1: run-ahead (or its trace) has this safe point. */
-static int ra_blocked(void) { return net_mode || ring_from >= 0 || ver_at >= 0 || bench_from >= 0 || auto_at >= 0; }
+/* (2026-12-04: net mode 2 - the launcher's online start, net_rollback_default - blocks only a networked fight, which net_step
+ * has before this is asked: an offline fight of such a start runs run-ahead too) */
+static int ra_blocked(void) { return net_mode == 1 || (net_mode == 2 && net_armed) || ring_from >= 0 || ver_at >= 0 || bench_from >= 0 || auto_at >= 0; }
 /* Nothing in this fight needs the savestates: run-ahead off (the settings menu's, read each time), no net mode, no test
  * mode, and SSBU_RB not asked for by hand (F7/F8 saves, the research switches). Unknown net mode (-1): not idle.
  * Run-ahead switched off as too slow (ra_slow) counts as off. */
@@ -6038,14 +6134,27 @@ static int ra_jobs_on(void);   /* (below) */
 void ra_set_up(void) {
     if (net_mode < 0) return;
     if (ring_from >= 0 ? net_mode != 0 : (ra_blocked() || !ra_frames())) return;
+    { int net_match_now(void); if (net_mode == 2 && net_match_now()) return; }   /* (a networked match: the net mode's own) */
     ra_pre = 1; ra_pre_frames = 0;
     ra_jobs_on();   /* (its hooks placed in the loading screen, not at the first fight frame) */
     sm_pre_reset();
 }
 extern double rb_park_quick_ms;   /* (hle_rb_state.c) */
+static int preview_on(void);
 int ra_pre_point(Cpu *c, u64 frame) {
+    /* (SSBU_FRAME_PREVIEW, 2026-12-05: training and other modes build no match set-up record, so ra_set_up never ran
+     * there and the fight's first save copied all of memory at GO! - 650 ms frozen. With frame preview the copy is
+     * kept fresh out of fights too, every RA_PRE_EVERY frames: its whole copy once, at the first menu frame, then only
+     * what changed - and a loading screen's saves are not seen) */
+    if (!ra_pre && preview_on() && net_mode >= 0 && !ra_blocked()) {
+        int net_match_now(void);
+        if (!(net_mode == 2 && net_match_now())) { ra_pre = 1; ra_pre_frames = 0; ra_jobs_on(); sm_pre_reset(); }
+    }
     if (!ra_pre) return 0;
-    if (ra_pre_frames > 1800) { ra_pre = 0; return 0; }   /* (a set-up left without a fight, or a long loading: 30 s, then no more) */
+    if (ra_pre_frames > 1800) {   /* (a set-up left without a fight, or a long loading: 30 s, then no more) */
+        if (!preview_on()) { ra_pre = 0; return 0; }
+        ra_pre_frames = 2;   /* (frame preview: on, its copy kept fresh) */
+    }
     void rb_ring_drop(void);
     sm_pre_step(ra_pre_frames + 1);   /* (the GO! hitch: the state map on in the entrances) */
     if (ra_pre_frames++ % RA_PRE_EVERY) return 1;
@@ -6132,6 +6241,73 @@ static void pv_hook(Cpu *c) {
     pv_orig(c);
 }
 
+/* (SSBU_FRAME_PREVIEW) the game's frame scheduler for the next segment. Decided here at the safe point, written at the
+ * next frame end (hle_frame_rate.c calls rb_preview_frame_end in place of its own step while rt_frame_preview): a pass
+ * runs safe point -> poll -> frame end -> the scheduler reads its step -> logic -> drawing, so a step written here would
+ * be overwritten by frame_rate's before it is read, and after a load the frame end still comes. R: a whole logic frame
+ * at the game's speed (step 60, slow divisor 1); a picture with another after it: one step of 1/sub of a frame (the speed
+ * setting whose step is 60 x sub, the slow divisor sub, step 60: one tick); the last picture: no logic frame (step 1).
+ * Every value is the game's memory: the load puts R's back. */
+#define FRP_STEP  0x710523d004ull
+#define FRP_SPEED 0x710593b444ull
+#define FRP_DIV   0x71052c5188ull
+#define FRP_WANT  0x71052c5189ull
+#define FRP_RATE  0x71052c5190ull
+#define FRP_GUARD 0x71053144d8ull
+volatile int rt_frame_preview;   /* (hle_frame_rate.c: the step is ours; gpu_motion.c: every picture the game's own) */
+static volatile int frp_mode, frp_sub;
+static long long frp_ticks, frp_real, frp_skipped;
+static void frp_slow(u8 div) { st8(FRP_DIV, div); st8(FRP_WANT, div); float r = 1.0f / div; u32 b; memcpy(&b, &r, 4); st32(FRP_RATE, b); }
+static void preview_next(void) {
+    extern volatile int rt_frame_native;
+    if (ra.sub <= 1 || ra.phase == RA_IDLE || !(ld8(FRP_GUARD) & 1)) {
+        if (rt_frame_preview && frp_mode != FRP_RESET) frp_mode = FRP_RESET;   /* (off: the game's own at the next frame end) */
+        return;
+    }
+    if (!rt_frame_preview) {
+        static int said;
+        if (!said++) fprintf(stderr, "[rb] frame preview: %d pictures a logic frame, the ones between drawn from the game stepped on 1/%d of a frame on a copy (SSBU_FRAME_PREVIEW)\n", ra.sub, ra.sub);
+    }
+    frp_sub = ra.sub;
+    frp_mode = ra.phase == RA_REAL ? FRP_REAL : ra.left > 1 ? FRP_TICK : FRP_STILL;
+    rt_frame_native = 1;   /* (gpu_motion.c: no blending of its own) */
+    rt_frame_preview = 1;
+}
+/* (hle_frame_rate.c's frame end, while rt_frame_preview) 1: the step written here; 0: frame_rate's own (preview off) */
+int rb_preview_frame_end(void) {
+    extern volatile int rt_frame_native;
+    int sub = frp_sub;
+    switch (frp_mode) {
+    case FRP_REAL: {
+        u32 sp = ld32(FRP_SPEED);
+        if (sp != 0 && sp != 4 && sp != 8 && sp != 11) { frp_skipped++; return 0; }   /* (training's own speed in use: frame_rate's) */
+        if (sp != 0) st32(FRP_SPEED, 0);   /* (a load refused left a picture's: R at the game's normal speed) */
+        frp_slow(1);
+        st32(FRP_STEP, 60);
+        frp_real++;
+        return 1; }
+    case FRP_TICK: {
+        u32 idx = sub == 2 ? 4 : sub == 4 ? 8 : 11, sp = ld32(FRP_SPEED);
+        if (sp != 0 && sp != idx) return 0;   /* (0 after R; at 240 the picture before's own) */
+        st32(FRP_SPEED, idx);
+        frp_slow((u8)sub);
+        st32(FRP_STEP, 60);
+        frp_ticks++;
+        return 1; }
+    case FRP_STILL:
+        st32(FRP_STEP, 1);
+        return 1;
+    case FRP_RESET: {
+        u32 sp = ld32(FRP_SPEED);
+        if (ld8(FRP_DIV) == sub && (sp == 4 || sp == 8 || sp == 11)) { st32(FRP_SPEED, 0); frp_slow(1); }   /* (ours still in the game: a load refused) */
+        frp_mode = FRP_NONE; rt_frame_preview = 0; rt_frame_native = 0;
+        return 0; }
+    default:
+        rt_frame_preview = 0;
+        return 0;
+    }
+}
+
 int runahead_point(Cpu *c, u64 frame) {
     static int blocked = -1;
     if (ra_pre) {
@@ -6139,15 +6315,18 @@ int runahead_point(Cpu *c, u64 frame) {
         ra_pre = 0; ra_pre_ok = ra_pre_skipped = 0;
     }
     if (blocked < 0) {
-        blocked = ra_blocked();
+        blocked = net_mode == 1 || ring_from >= 0 || ver_at >= 0 || bench_from >= 0 || auto_at >= 0;   /* (the test modes: fixed; a networked fight: below) */
         const char *t = getenv("SSBU_RA_TRACE");
         if (t && *t && !blocked) { ra_tf = fopen(t, "w"); if (!ra_tf) fprintf(stderr, "[rb] SSBU_RA_TRACE: cannot write %s\n", t); }
         if (ra_frames() || ra_tf)
             fprintf(stderr, "[rb] run-ahead: %d frame(s)%s%s\n", ra_frames(), blocked ? ": OFF, another test mode has the savestates" : "",
                     ra_tf ? "; the trace (SSBU_RA_TRACE) on" : "");
     }
-    if (blocked) return 0;
+    if (blocked || (net_mode == 2 && net_armed)) return 0;
     ra.n = ra_slow ? 0 : ra_frames();
+    {   extern volatile LONG rt_refresh_mult;
+        LONG m = rt_refresh_mult;
+        ra.sub = preview_on() && ra.n == 1 && (m == 2 || m == 4 || m == 6) ? (int)m : 1; }
     static int stats = -1;   /* (SSBU_RA_STATS=1: the frames shown timed without run-ahead too, to compare) */
     if (stats < 0) { const char *e = getenv("SSBU_RA_STATS"); stats = e && *e == '1'; }
     if (!ra.n && ra.phase == RA_IDLE && !ra_tf && !stats) {
@@ -6193,6 +6372,7 @@ int runahead_point(Cpu *c, u64 frame) {
             ra_jobs_loaded();
             ra_load_end_ms = t;
             ra_t_start = t;
+            preview_next();
             ra_next(c, ld32(LOGIC_FRAME), hide);
             return 1;
         }
@@ -6224,6 +6404,7 @@ int runahead_point(Cpu *c, u64 frame) {
         ra_trace(c, 'R', key);   /* (a normal frame's state, or R's start: real) */
         if (ra.phase == RA_REAL) ra_t_start = now_ms();
     }
+    preview_next();
     ra_next(c, key, hide);
     return 1;
 }

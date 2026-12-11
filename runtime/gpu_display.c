@@ -73,6 +73,10 @@ static struct {
 static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
+static int cfg_frame_preview;      /* display.ini's frame_preview: 0 off, 1 on (display_frame_preview) */
+static int cfg_online_high_fps = 1;   /* display.ini's online_high_fps: 0 off, 1 on - the default (display_online_high_fps) */
+static int cfg_online_hold_rate;      /* display.ini's online_hold_rate: 1 never steps down online (display_online_hold_rate) */
+static int cfg_motion_fighters = 1;   /* display.ini's motion_fighters: the characters' own animation blended too (display_motion_fighters) */
 
 static const char DEFAULT_INI[] =
     "; display.ini: the game's window and the pacing of its frames. Read when the game starts; the\n"
@@ -131,7 +135,7 @@ static const char DEFAULT_INI[] =
     ";   display: as clock (Linux has no wait for the monitor's refresh here).\n"
 #endif
     "pacing = clock\n"
-    "; frame_rate = 60 | 120 | 240: how many frames a second the game draws and reads the controllers.\n"
+    "; frame_rate = 60 | 120 | 240 | 360: how many frames a second the game draws and reads the controllers.\n"
     ";   Its logic stays at 60 frames a second (the game's own frame scheduler, set as Smash Ultimate's\n"
     ";   120/240 FPS mods set it), so it plays at its normal speed. Online matches always run at 60.\n"
     ";   The PC has to keep up: a frame it misses is a slowdown. Smoothest on a 120/240 Hz or VRR monitor.\n"
@@ -141,6 +145,18 @@ static const char DEFAULT_INI[] =
     ";   is the same). interpolate: smooth, each logic frame fully shown when a 60 frames a second picture would show it.\n"
     ";   extrapolate: no later than the game's own picture, guessing ahead (a slight overshoot when something turns at once).\n"
     "motion = off\n"
+    "; motion_fighters = on | off: with motion on, the characters' own animation (their bones) blended too, joint by joint.\n"
+    ";   off: the camera, the stage and the effects move at frame_rate and the characters animate at the game's 60.\n"
+    "motion_fighters = on\n"
+    "; frame_preview = off | on (experimental, offline fights, a game started offline): the pictures between logic frames\n"
+    ";   drawn by the game itself, run ahead on a copy (SSBU_FRAME_PREVIEW=1 was its switch).\n"
+    "; online_high_fps = on | off: frame_rate kept in rollback online matches when every player has it on (else 60); a PC\n"
+    ";   that cannot hold its rate for 5 s in a fight steps down (240 to 120) for the rest of it. Off: online at 60.\n"
+    "frame_preview = off\n"
+    "online_high_fps = on\n"
+    "; online_hold_rate = off | on (experimental): with High frame rate online, never step down in a fight that can't hold\n"
+    ";   the rate (the 5 s rule): only for a PC strong enough to hold frame_rate.\n"
+    "online_hold_rate = off\n"
     "; latency = 1-3: how many frames the graphics card may work ahead. Lower is more responsive.\n"
     ";   (the Vulkan renderer keeps 2 at least: with 1 the processor and the card wait for each other every frame)\n"
     "latency = 3\n"
@@ -229,11 +245,11 @@ static int parse_motion(const char *v, const char *where) {
     return 0;
 }
 
-/* frame_rate = 60 | 120 | 240 */
+/* frame_rate = 60 | 120 | 240 | 360 */
 static int parse_frame_rate(const char *v, const char *where) {
     int fps = atoi(v);
-    if (fps == 60 || fps == 120 || fps == 240) return fps;
-    fprintf(stderr, "[display] %s: frame_rate is 60, 120 or 240, not '%s': 60 it is\n", where, v);
+    if (fps == 60 || fps == 120 || fps == 240 || fps == 360) return fps;
+    fprintf(stderr, "[display] %s: frame_rate is 60, 120, 240 or 360, not '%s': 60 it is\n", where, v);
     return 60;
 }
 
@@ -326,6 +342,10 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "pacing")) parse_pacing(value);
         else if (!_stricmp(key, "frame_rate")) cfg_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
+        else if (!_stricmp(key, "frame_preview")) cfg_frame_preview = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "online_high_fps")) cfg_online_high_fps = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "online_hold_rate")) cfg_online_hold_rate = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "motion_fighters")) cfg_motion_fighters = !(!_stricmp(value, "off") || !_stricmp(value, "0") || !_stricmp(value, "false"));
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
         else if (!_stricmp(key, "runahead")) (void)value;   /* (ignored: run-ahead is off for everyone, issue #250; SSBU_RUNAHEAD only) */
@@ -364,6 +384,9 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if ((env = getenv("SSBU_PACING")) && *env) parse_pacing(env);
     if ((env = getenv("SSBU_FRAME_RATE")) && *env) cfg_frame_rate = parse_frame_rate(env, "SSBU_FRAME_RATE");
     if ((env = getenv("SSBU_MOTION")) && *env) cfg_motion = parse_motion(env, "SSBU_MOTION");
+    if ((env = getenv("SSBU_FRAME_PREVIEW")) && *env) cfg_frame_preview = *env == '1';   /* (the old test switches: over the settings when set) */
+    if ((env = getenv("SSBU_RB_HIGH_FPS")) && *env) cfg_online_high_fps = *env == '1';
+    if ((env = getenv("SSBU_MOTION_FIGHTERS")) && *env) cfg_motion_fighters = !(!_stricmp(env, "off") || *env == '0');
     if ((env = getenv("SSBU_LOW_LATENCY")) && *env) cfg.low_latency = atoi(env) != 0;
     if ((env = getenv("SSBU_WINDOW_SIZE")) && *env) sscanf(env, "%dx%d", &cfg.width, &cfg.height);
     if ((env = getenv("SSBU_RENDER_SCALE")) && *env) parse_render_scale(env);
@@ -401,8 +424,19 @@ static volatile LONG saved_frame_rate = -1;
 int display_frame_rate(void) { load(); return saved_frame_rate > 0 ? (int)saved_frame_rate : cfg_frame_rate; }
 static volatile LONG saved_motion = -1;
 int display_motion(void) { load(); return saved_motion >= 0 ? (int)saved_motion : cfg_motion; }
+static volatile LONG saved_motion_fighters = -1;
+int display_motion_fighters(void) { load(); return saved_motion_fighters >= 0 ? (int)saved_motion_fighters : cfg_motion_fighters; }
+void display_set_motion_fighters(int on) { InterlockedExchange(&saved_motion_fighters, on ? 1 : 0); }
+static volatile LONG saved_frame_preview = -1, saved_online_high_fps = -1;
+int display_frame_preview(void) { load(); return saved_frame_preview >= 0 ? (int)saved_frame_preview : cfg_frame_preview; }
+void display_set_frame_preview(int on) { InterlockedExchange(&saved_frame_preview, on ? 1 : 0); }
+int display_online_high_fps(void) { load(); return saved_online_high_fps >= 0 ? (int)saved_online_high_fps : cfg_online_high_fps; }
+void display_set_online_high_fps(int on) { InterlockedExchange(&saved_online_high_fps, on ? 1 : 0); }
+static volatile LONG saved_online_hold_rate = -1;
+int display_online_hold_rate(void) { load(); return saved_online_hold_rate >= 0 ? (int)saved_online_hold_rate : cfg_online_hold_rate; }
+void display_set_online_hold_rate(int on) { InterlockedExchange(&saved_online_hold_rate, on ? 1 : 0); }
 void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 2 ? 2 : mode); }
-void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
+void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 360 ? 360 : fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
 int net_match_now(void);     /* (host.c: a networked match set up or under way) */
 /* The refreshes the game sees in a 60 Hz frame now: frame_rate / 60, but 1 while a networked match is set up or under way
  * (both games count one main-loop pass a logic frame: rollback's safe points, its fixed clock, the delay netcode's
@@ -433,15 +467,29 @@ int display_movie_playing(void) {
 }
 int display_refresh_mult(void) {
     load();
-    int fps = display_frame_rate(), m = fps >= 240 ? 4 : fps >= 120 ? 2 : 1;
+    int fps = display_frame_rate(), m = fps >= 360 ? 6 : fps >= 240 ? 4 : fps >= 120 ? 2 : 1;
     if (m == 1 || display_frame_rate_refused) return 1;
 #ifndef _WIN32
     return 1;   /* (120/240 are Windows-only for now: net_match_now() does not see every networked match elsewhere) */
 #endif
     static int runahead = -1;
     if (runahead < 0) { const char *e = getenv("SSBU_RUNAHEAD"); runahead = e && *e ? atoi(e) > 0 : 0; }
-    if (cfg.speed != 1 || runahead) return 1;
+    if (cfg.speed != 1 || (runahead && !display_frame_preview())) return 1;   /* (frame preview: run-ahead 1's schedule at frame_rate's pictures, hle_rb_core.c) */
     static volatile int net_fight;   /* (a networked match seen: 60 until its fight is over, even if the match flag drops mid-fight) */
+    /* SSBU_RB_HIGH_FPS=1 (experimental, both PCs): frame_rate 120/240 kept in rollback net matches. The rollback keys
+     * pads, saves, hashes and the fight clock by logic frame then (hle_rb_core.c rb_high_fps_net), so a game at 120 and
+     * one at 60 run the same logic frames. Without it, a net match runs at 60 as before. */
+    /* (2026-12-06: the settings' online_high_fps only when every game of the match has it on - the handshake's flag,
+     * hle_rb_core.c rb_high_fps_agreed - and kept through a fight there) */
+    int rb_high_fps_net_on(void);
+    int rb_high = rb_high_fps_net_on();
+    if (rb_high && (net_match_now() || net_fight)) {
+        net_fight = 0;
+        if (display_movie_playing()) return 1;
+        extern volatile LONG rt_online_cap;   /* (hle_frame_rate.c: a fight that could not hold the rate stepped down) */
+        LONG cap = rt_online_cap;
+        return cap > 0 && cap < m ? cap : m;
+    }
     if (net_match_now()) { net_fight = 1; return 1; }
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
     if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
@@ -1054,7 +1102,7 @@ static int vblank_tick(int mult) {
         hz_now = hz;
         last = 0;
         told = 0;
-        per60 = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : 0;
+        per60 = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : hz >= 358 && hz <= 361 ? 6 : 0;
         int divisor = per60;
         static int logged_hz = -1;
         if (hz != logged_hz && output) {
@@ -1130,7 +1178,7 @@ static int monitor_hz(void) { return (int)refresh_hz; }
 static int vblank_tick(int mult) {
     static int logged_hz = -1, quiet;
     static ULONGLONG retry_at;
-    int hz = monitor_hz(), divisor = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : 0;
+    int hz = monitor_hz(), divisor = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : hz >= 358 && hz <= 361 ? 6 : 0;
     divisor = divisor && divisor % mult == 0 ? divisor / mult : 0;   /* (frame_rate 120/240: per tick of the game's) */
     if (hz != logged_hz) {
         logged_hz = hz;

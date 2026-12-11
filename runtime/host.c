@@ -2635,7 +2635,7 @@ int main(int argc, char **argv) {
     AddVectoredExceptionHandler(1, on_fault);
     int exit_report = exit_report_on();
     if (exit_report) { AddVectoredExceptionHandler(0, last_chance_first); SetUnhandledExceptionFilter(last_chance_unhandled); }
-    if (getenv("SSBU_DEBUG_CAMERA_HUNT")) { AddVectoredExceptionHandler(1, hunt_fault); frame_hook_add(FRAME_HOOK_END, 300, NULL, hunt_scan, NULL); }
+    if (getenv("SSBU_DEBUG_CAMERA_HUNT") || (getenv("SSBU_MOTION_HUNT") && *getenv("SSBU_MOTION_HUNT") == '1') || (getenv("SSBU_MOTION_SRC") && *getenv("SSBU_MOTION_SRC") == '1')) { AddVectoredExceptionHandler(1, hunt_fault); frame_hook_add(FRAME_HOOK_END, 300, NULL, hunt_scan, NULL); }
     dump_helper_start();
 #else
     install_signals();

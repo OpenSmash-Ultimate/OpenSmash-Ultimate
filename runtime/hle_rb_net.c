@@ -243,6 +243,7 @@ size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     b[6] = (uint8_t)(h->assign < 0 ? 0 : h->assign > RBN_PLAYERS ? 0 : h->assign);
     b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);
     put64(b + 8, h->seed); put64(b + 16, h->t); put64(b + 24, h->echo); put32(b + 32, h->hold);
+    b[36] = (uint8_t)(h->high_fps != 0);   /* (flags: 1 High frame rate online) */
     return RBN_HELLO_BYTES;
 }
 #define RBN_DELAY_MAX 8
@@ -298,6 +299,7 @@ int rbn_hello_parse(const uint8_t *b, size_t len, RbnHello *h) {
         h->input_delay = b[4]; h->players = b[5]; h->assign = b[6] <= RBN_PLAYERS ? b[6] : 0;
         h->delay_how = b[7] == 1 || b[7] == 2 ? b[7] : 0;
         h->t = get64(b + 16); h->echo = get64(b + 24); h->hold = get32(b + 32);
+        h->high_fps = b[36] & 1;
     }
     return 1;
 }
