@@ -715,18 +715,26 @@ void hitch_present(void) {
             top[s->role][j].waiting += s->waiting;
         }
         char text[2400], where[320];
-        int len = snprintf(text, sizeof text, "[hitch] frame %llu: %.1f ms; page faults +%llu; system CPU %.0f%%", frame, ms,
-                           faults - last_faults, total > last_total ? 100.0 * (1.0 - (double)(idle - last_idle) / (double)(total - last_total)) : 0.0);
+        size_t len = 0;
+        int wn = snprintf(text, sizeof text, "[hitch] frame %llu: %.1f ms; page faults +%llu; system CPU %.0f%%", frame, ms,
+                          faults - last_faults, total > last_total ? 100.0 * (1.0 - (double)(idle - last_idle) / (double)(total - last_total)) : 0.0);
+        if (wn > 0) len = (size_t)wn < sizeof text ? (size_t)wn : sizeof text - 1;
         for (int r = 0; r < ROLES; r++) {
             if (!total_role[r]) continue;
-            len += snprintf(text + len, sizeof text - len, "\n[hitch]   %s:", ROLE_NAMES[r]);
+            if (len + 1 < sizeof text) {
+                wn = snprintf(text + len, sizeof text - len, "\n[hitch]   %s:", ROLE_NAMES[r]);
+                if (wn > 0) len += (size_t)wn < sizeof text - len ? (size_t)wn : sizeof text - len - 1;
+            }
             for (int k = 0; k < 3; k++) {   /* the three biggest */
                 U32 best = 0, bn = 0;
                 for (U32 j = 0; j < ntop[r]; j++) if (top[r][j].n > bn) { bn = top[r][j].n; best = j; }
                 if (!bn) break;
                 describe_hitch(top[r][best].key, top[r][best].via, where, sizeof where);
                 double est = ms * bn / total_role[r];   /* the role's samples cover the frame */
-                len += snprintf(text + len, sizeof text - len, " %.1f ms %s%s;", est, where, top[r][best].waiting * 2 > top[r][best].n ? " (waiting)" : "");
+                if (len + 1 < sizeof text) {
+                    wn = snprintf(text + len, sizeof text - len, " %.1f ms %s%s;", est, where, top[r][best].waiting * 2 > top[r][best].n ? " (waiting)" : "");
+                    if (wn > 0) len += (size_t)wn < sizeof text - len ? (size_t)wn : sizeof text - len - 1;
+                }
                 if (k == 0) hitch_add_cause(top[r][best].key, top[r][best].via, (U32)r, est);
                 top[r][best].n = 0;
             }

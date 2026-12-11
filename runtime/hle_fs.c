@@ -541,8 +541,24 @@ static void mods_path(char *out, size_t n, const char *rest) {
     snprintf(out, n, "%s/../skyline/sd/ultimate/no-mod/%s", rt_data_dir, rest);
 }
 
+static int fs_rel_safe(const char *s) {
+    if (!s) return 0;
+    const char *p = s;
+    while (*p) {
+        while (*p == '/' || *p == '\\') p++;
+        if (!*p) break;
+        const char *seg = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        size_t len = (size_t)(p - seg);
+        if (len == 2 && seg[0] == '.' && seg[1] == '.') return 0;
+        if (strchr(seg, ':') && strchr(seg, ':') < p) return 0;
+    }
+    return 1;
+}
+
 static void host_path(char *out, size_t n, struct Mount *m, const char *rest) {
     while (*rest == '/') rest++;
+    if (!fs_rel_safe(rest)) { if (n) out[0] = 0; return; }
     if (!strcmp(m->name, "mods")) { mods_path(out, n, rest); return; }
     /* (Skyline plugins' SD card: its ultimate/mods is the mods folder, tools/mods.py's) */
     if (!strcmp(m->name, "sd") && !_strnicmp(rest, "ultimate/mods", 13) && (!rest[13] || rest[13] == '/')) {

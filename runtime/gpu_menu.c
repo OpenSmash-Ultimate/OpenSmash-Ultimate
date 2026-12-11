@@ -23,6 +23,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "host.h"
 #include "config_folder.h"
@@ -2355,14 +2359,20 @@ static void action(const Row *row)
             CloseHandle(pi.hProcess);
         }
 #else
-        char cmd[MAX_PATH + 64];
-#ifdef __APPLE__
-        snprintf(cmd, sizeof cmd, "open -t '%s' >/dev/null 2>&1 &", pad_ini_path()); /* (the default text editor) */
-#else
-        snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", pad_ini_path());
-#endif
-        if (system(cmd))
+        const char *ini = pad_ini_path();
+        pid_t pid = fork();
+        if (pid == 0)
         {
+            int devnull = open("/dev/null", O_RDWR);
+            if (devnull >= 0) { dup2(devnull, 1); dup2(devnull, 2); if (devnull > 2) close(devnull); }
+#ifdef __APPLE__
+            char *argv[] = {"open", "-t", (char *)ini, NULL};
+            execvp("open", argv);
+#else
+            char *argv[] = {"xdg-open", (char *)ini, NULL};
+            execvp("xdg-open", argv);
+#endif
+            _exit(127);
         }
 #endif
         menu_toast("controllers.ini opened in another window (changes there count at the next start)");
