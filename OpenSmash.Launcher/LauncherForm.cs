@@ -1210,7 +1210,8 @@ namespace OpenSmash.Launcher
         }
 
         // (0.5.10) An update that changes what the recompiler writes (0.5.10's mastery points in the game's own pages)
-        // writes the C of all 106 modules again and compiles it: about an hour, against seconds for an update of the
+        // writes the C of all 106 modules again and compiles what changed: about 10 minutes on a 6-core PC (the whole
+        // game, about 40, where the object cache cannot be used: a moved folder), against seconds for an update of the
         // runtime only. The label said "BUILDING THE GAME — 27%" and dropped the build's own estimate, so a long bar
         // looked stuck. Now the label keeps the time left (tools\progress.py time_left: "about 22 min left") and, once
         // the build says it writes the game's C again, it says the game is recompiled and the update's message how long
@@ -1218,7 +1219,7 @@ namespace OpenSmash.Launcher
         bool _gameBuildRecompiles;
 
         internal const string RecompileMessage =
-            "This update recompiles the game: about an hour on most PCs. Leave OpenSmash open until it says the game is current.";
+            "This update writes the game's code again and compiles what changed: about 10 minutes on a 6-core PC, longer on slower ones. Leave OpenSmash open until it says the game is current.";
 
         /// <summary>The build writes the game's C again (tools\progress.py: "(writing the C code: main, 1 of 106 modules)").</summary>
         internal static bool GameBuildWritesC(string line) => line.Contains("(writing the C code: ", StringComparison.Ordinal);

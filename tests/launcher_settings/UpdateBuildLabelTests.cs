@@ -1,5 +1,5 @@
 // The load label of the build after an update (LauncherForm.NoteGameBuildLine): the build's own time left is kept, and a
-// build that writes the game's C again says it recompiles the game (0.5.10: an update that takes about an hour).
+// build that writes the game's C again says it recompiles the game (0.5.10: an update that writes the game's C again).
 using OpenSmash.Launcher;
 
 static partial class Tests
@@ -16,6 +16,6 @@ static partial class Tests
         Check(LauncherForm.GameBuildLabel(6, longer, true) == "Recompiling the game — 6% · about 1 h 05 min left", "update build: hours kept");
         Check(LauncherForm.GameBuildLabel(97, runtime, false) == "Building the game — 97% · about 1 min left", "update build: a runtime-only build keeps its old words");
         Check(LauncherForm.GameBuildLabel(0, first, false) == "Building the game — 0%", "update build: no estimate yet, no time left");
-        Check(LauncherForm.RecompileMessage.Contains("about an hour"), "update build: the message says how long");
+        Check(LauncherForm.RecompileMessage.Contains("about 10 minutes"), "update build: the message says how long");
     }
 }
