@@ -77,7 +77,7 @@ HLE(_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE) { c->x[0] = R_UNAV
 /* signature: 5 words, sha256 257a3315f09364b5 */
 HLE_WRAP(7109199790) {
     u32 r = c->x[1] ? ld32(c->x[1]) : 0;
-    if (r && net_log() > 1) {
+    if (r && net_log()) {
         fprintf(stderr, "[net] error result %#x (module %u, description %u) recorded, from:\n", r, r & 0x1FF, r >> 9 & 0x1FFF);
         rt_backtrace();
     }
@@ -87,7 +87,7 @@ HLE_WRAP(7109199790) {
  * codes, which go nowhere near ErrorResultVariant) */
 /* signature: 16 words, sha256 e3cc6071822c8ffc */
 HLE_WRAP(71000b41f0) {
-    if (net_log() > 1) {
+    if (net_log()) {
         u32 r = c->x[1] ? ld32(c->x[1]) : 0;
         fprintf(stderr, "[net] pia job failed: result %u (%#x), from:\n", r, r);
         rt_backtrace();

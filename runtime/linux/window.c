@@ -270,3 +270,9 @@ void rt_window_loop(int every, void (*status)(void)) {
         }
     }
 }
+
+/* (gpu_window.h; hle_rb_core.c's net waits) the window title: the wait, or the game's own */
+void gfx_set_status(const char *text) {
+    if (!window) return;
+    SDL_SetWindowTitle(window, text && *text ? text : "Super Smash Bros. Ultimate (native)");
+}

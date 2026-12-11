@@ -476,6 +476,7 @@ static DWORD WINAPI stream_thread(void *arg) {
         if (n <= 0) {
             st->eof = 1;
             ReleaseSRWLockExclusive(&stream_lock);
+            if (net_log()) fprintf(stderr, "[online] stream %d to port %u: the lobby closed it (%s)\n", fd, dport, n < 0 ? "error" : "end of stream");
             changed();
             break;
         }

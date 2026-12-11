@@ -342,6 +342,50 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
     return got ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
 }
 
+/* The handles at once, as the kernel's waits and gpu_vk_landing.c's start wait do: poll the
+ * objects (none of them blocks on a signal), return the first ready one's index - or n-1 when all
+ * are ready and `all` says so - or WAIT_TIMEOUT when the deadline passes. Threads are signaled
+ * once finished and are not reset (join semantics); events auto-reset on consume (manual ones
+ * stay signaled); timers are ready when due and one-shot. Windows' MAXIMUM_WAIT_OBJECTS is 64. */
+DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) {
+    enum { MAX_OBJECTS = 64 };
+    if (!n || n > MAX_OBJECTS) { last_error = ERROR_INVALID_PARAMETER; return WAIT_FAILED; }
+    Obj *objs[MAX_OBJECTS];
+    u64 until = ms == INFINITE ? ~0ull : monotonic_ns() + (u64)ms * 1000000ull;
+    for (DWORD i = 0; i < n; i++) {
+        Obj *o = obj_of(hs[i], 0);
+        if (!o) { last_error = ERROR_INVALID_HANDLE; return WAIT_FAILED; }
+        objs[i] = o;
+    }
+    for (;;) {
+        int first = -1, all_ready = 1;
+        u64 now = monotonic_ns();
+        for (DWORD i = 0; i < n; i++) {
+            Obj *o = objs[i];
+            int got = 0;
+            pthread_mutex_lock(&o->m);
+            if (o->type == H_THREAD || o->type == H_EVENT) got = o->signaled;
+            else if (o->type == H_TIMER) got = o->armed && o->due_ns <= now;
+            pthread_mutex_unlock(&o->m);
+            if (got) { if (first < 0) first = (int)i; } else all_ready = 0;
+        }
+        if (all_ready || (!all && first >= 0)) {
+            DWORD pick = all ? n - 1 : (DWORD)first;   /* wait-all answers at n-1, as Windows */
+            for (DWORD i = 0; i < n; i++) {
+                if (!all && i != pick) continue;   /* one wait, one object consumed */
+                Obj *o = objs[i];
+                pthread_mutex_lock(&o->m);
+                if (o->type == H_EVENT && !o->manual) o->signaled = 0;
+                else if (o->type == H_TIMER) o->armed = 0;
+                pthread_mutex_unlock(&o->m);
+            }
+            return WAIT_OBJECT_0 + pick;
+        }
+        if (ms != INFINITE && monotonic_ns() >= until) return WAIT_TIMEOUT;
+        Sleep(1);
+    }
+}
+
 HANDLE CreateEventA(void *security, BOOL manual_reset, BOOL initial, const char *name) {
     (void)security; (void)name;
     Obj *o = new_obj(H_EVENT);
@@ -581,21 +625,30 @@ void Sleep(DWORD ms) {
 
 /* ---- fibers ------------------------------------------------------------------------------- */
 #ifndef __APPLE__   /* (macOS: runtime/macos/fiber.c and fiber_arm64.S) */
+/* A host fiber. The first 0x500 bytes are the block the rollback (hle_fiber.c) saves and restores
+ * whole, and the layout ssbu-recomp's rollback reads too: StackBase at +0x10 (where the stack
+ * starts, its highest address), StackLimit at +0x18, DeallocationStack at +0x20 (its lowest),
+ * and the CONTEXT at +0x30 - six general-purpose registers, the instruction pointer and the
+ * floating-point control word in it, with the saved stack pointer at +0x30+0x98 = +0xC8. What the
+ * block does not hold is private to this implementation: the start routine, GetFiberData's data
+ * and the stack this fiber runs on. */
 typedef struct Fiber {
-    void *sp;              /* the stack pointer it stopped at (while not running) */
+    u8 blk[0x500];
     void *param;           /* GetFiberData */
     LPFIBER_START_ROUTINE fn;
     void *stack;
     size_t stack_size;
 } Fiber;
+_Static_assert(sizeof(Fiber) >= 0x500, "the fiber block must be the first 0x500 bytes");
 static __thread Fiber *current_fiber;
 
 void rt_fiber_switch(void **save_sp, void *load_sp);
 void rt_fiber_trampoline(void);
 /* Save the callee-saved registers and the floating-point control words on this stack, switch
- * stacks, restore the other context's and return into it. A new fiber's stack is prepared to
- * "return" into the trampoline, which calls rt_fiber_entry(fiber in r12) and marks the end of
- * the stack for unwinders. */
+ * stacks, restore the other context's and return into it. Each argument is the address of the
+ * saved stack pointer in a fiber block (+0xC8), not the pointer itself. A new fiber's stack is
+ * prepared to "return" into the trampoline, which calls rt_fiber_entry(fiber in r12) and marks
+ * the end of the stack for unwinders. */
 __asm__(
     ".text\n"
     ".globl rt_fiber_switch\n"
@@ -611,7 +664,7 @@ __asm__(
     "    stmxcsr (%rsp)\n"
     "    fnstcw 4(%rsp)\n"
     "    movq %rsp, (%rdi)\n"
-    "    movq %rsi, %rsp\n"
+    "    movq (%rsi), %rsp\n"
     "    ldmxcsr (%rsp)\n"
     "    fldcw 4(%rsp)\n"
     "    addq $8, %rsp\n"
@@ -641,23 +694,38 @@ __attribute__((used)) void rt_fiber_entry(Fiber *f) {
 }
 
 LPVOID ConvertThreadToFiberEx(LPVOID param, DWORD flags) {
-    (void)flags;
+    (void)flags;   /* (the control words are saved and restored either way; see CreateFiberEx) */
     if (current_fiber) return current_fiber;
     Fiber *f = calloc(1, sizeof *f);
+    if (!f) { last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
     f->param = param;
+    /* The block: this thread's own stack, as the TEB says, and where it is now. The thread's
+     * frames below the current stack pointer are its own (saved with the thread, not here). */
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    char probe = 0;
+    void *now = &probe;   /* (a slot of this frame: near the stack pointer, never far above it) */
+    u8 *blk = f->blk;
+    *(u64 *)(blk + 0x10) = (u64)(uintptr_t)tib->StackBase;
+    *(u64 *)(blk + 0x18) = (u64)(uintptr_t)tib->StackLimit;
+    *(u64 *)(blk + 0x20) = (u64)(uintptr_t)tib->StackLimit;
+    CONTEXT *ctx = (CONTEXT *)(blk + 0x30);
+    ctx->ContextFlags = CONTEXT_FULL;
+    ctx->Rsp = (u64)(uintptr_t)now;
     current_fiber = f;
     return f;
 }
 LPVOID ConvertThreadToFiber(LPVOID param) { return ConvertThreadToFiberEx(param, 0); }
 
 LPVOID CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_ROUTINE fn, LPVOID param) {
-    (void)flags;
+    (void)flags;   /* (the control words are saved and restored either way: FIBER_FLAG_FLOAT_SWITCH
+                    is what hle_fiber.c passes, and it is the one that matters) */
     size_t size = reserve ? reserve : commit ? commit : (1u << 20);
     size = (size + 0xFFFF) & ~(size_t)0xFFFF;
     u8 *stack = mmap(NULL, size + 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
     if (stack == MAP_FAILED) { last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
     mprotect(stack, 0x10000, PROT_NONE);   /* a guard below */
     Fiber *f = calloc(1, sizeof *f);
+    if (!f) { munmap(stack, size + 0x10000); last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
     f->fn = fn;
     f->param = param;
     f->stack = stack;
@@ -673,7 +741,17 @@ LPVOID CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_R
     sp[4] = (u64)(uintptr_t)f;   /* r12 */
     sp[5] = 0; sp[6] = 0;
     sp[7] = (u64)(uintptr_t)rt_fiber_trampoline;
-    f->sp = sp;
+    /* The block the rollback saves and restores: where the stack is, and where the fiber's
+     * registers are (its Rsp: the frame it will load on its first SwitchToFiber, which leaves
+     * the control words at the top and "returns" into the trampoline). */
+    u8 *blk = f->blk;
+    *(u64 *)(blk + 0x10) = (u64)(uintptr_t)(stack + size + 0x10000);   /* StackBase: the top */
+    *(u64 *)(blk + 0x18) = (u64)(uintptr_t)(stack + 0x10000);          /* StackLimit: above the guard */
+    *(u64 *)(blk + 0x20) = (u64)(uintptr_t)stack;                      /* DeallocationStack: the bottom */
+    CONTEXT *ctx = (CONTEXT *)(blk + 0x30);
+    ctx->ContextFlags = CONTEXT_FULL;
+    ctx->MxCsr = mxcsr;
+    ctx->Rsp = (u64)(uintptr_t)sp;
     return f;
 }
 LPVOID CreateFiber(SIZE_T stack, LPFIBER_START_ROUTINE fn, LPVOID param) { return CreateFiberEx(stack, stack, 0, fn, param); }
@@ -682,7 +760,7 @@ void SwitchToFiber(LPVOID fiber) {
     Fiber *me = current_fiber, *next = fiber;
     if (!me || me == next) return;
     current_fiber = next;
-    rt_fiber_switch(&me->sp, next->sp);
+    rt_fiber_switch((void **)&me->blk[0xC8], (void **)&next->blk[0xC8]);
     /* resumed: possibly on another thread (whose switch set current_fiber) */
 }
 
@@ -766,8 +844,21 @@ void GetSystemTimeAsFileTime(FILETIME *t) {
 #define PAGE 4096ull
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
 typedef struct Reservation { u64 base, size; int watch; } Reservation;
-static Reservation reservations[256];
-static int nreservations;
+static Reservation *reservations;
+static int nreservations, reservations_cap;
+/* (the guest's regions, the savestates' chunks and undo records: the table outgrew a fixed 256 and a
+ * reservation that could not be recorded could not be committed into later - the rollback's undo
+ * records failed, dropping every older state) */
+static int reservation_add(u64 lo, u64 size, int watch) {
+    if (nreservations == reservations_cap) {
+        int cap = reservations_cap ? reservations_cap * 2 : 1024;
+        Reservation *n = realloc(reservations, sizeof *n * (size_t)cap);
+        if (!n) return 0;
+        reservations = n; reservations_cap = cap;
+    }
+    reservations[nreservations++] = (Reservation){lo, size, watch};
+    return 1;
+}
 
 static Reservation *reservation_of(u64 lo, u64 hi) {
     for (int i = 0; i < nreservations; i++)
@@ -801,7 +892,7 @@ LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD type, DWORD protect) {
         lo = (u64)(uintptr_t)p;
         hi = lo + bytes;
         pthread_mutex_lock(&mem_lock);
-        if (nreservations < 256) reservations[nreservations++] = (Reservation){lo, hi - lo, (type & MEM_WRITE_WATCH) != 0};
+        reservation_add(lo, hi - lo, (type & MEM_WRITE_WATCH) != 0);
         pthread_mutex_unlock(&mem_lock);
         if (type & MEM_WRITE_WATCH) {
             ww_register(lo, hi - lo);
@@ -925,7 +1016,10 @@ struct rt_pm_scan_arg {
 enum { WW_NONE, WW_SCAN, WW_PROTECT };
 static int ww_mode = -1;
 static int uffd = -1, pagemap = -1;
-static struct WatchArea { u64 base, size; u8 *committed, *dirty; } areas[4];   /* bitmaps: one bit a page */
+#define RT_WW_AREAS 512  /* (the guest image, each NRO module, heap, stack, TLS: more than the 64 this
+                          * used to hold; a run logged 46 ranges over 64 - 110 in all - which were then
+                          * never watched, and the rollback's saves missed every write to them) */
+static struct WatchArea { u64 base, size; u8 *committed, *dirty; } areas[RT_WW_AREAS];   /* bitmaps: one bit a page */
 static int nareas;
 
 static int bit(const u8 *map, u64 i) { return map[i >> 3] >> (i & 7) & 1; }
@@ -1012,7 +1106,7 @@ const char *rt_ww_mode(void) {
 
 static void ww_register(u64 base, u64 size) {
     ww_init();
-    if (nareas == 4) { fprintf(stderr, "[mem] too many write-watched areas\n"); return; }
+    if (nareas == RT_WW_AREAS) { fprintf(stderr, "[mem] too many write-watched areas\n"); return; }
     struct WatchArea *a = &areas[nareas];
     u64 pages = size / PAGE;
     a->committed = calloc(1, pages / 8 + 1);
@@ -1618,3 +1712,264 @@ BOOL IsDebuggerPresent(void) {
     return tracer != 0;
 }
 #endif
+
+/* ---- context, the TEB, vectored handlers, message boxes ------------------------------------------
+ * What the rollback (hle_rb_state.c, hle_rb_core.c) needs beyond the waits, threads and fibers
+ * above. macOS builds this file too: the captured contexts are x86-64's, the rest is portable. */
+
+/* This thread's stack bounds, as the TEB's (StackBase the top, StackLimit the bottom). Filled
+ * once per thread, on first use: Linux from pthread_getattr_np, macOS from the thread's stack
+ * address and size. gpu_vk_landing.c and hle_rb_state.c's stack_base() read them. */
+void *NtCurrentTeb(void) {
+    static __thread NT_TIB tib;
+    static __thread int filled;
+    static __thread void *thread_base, *thread_limit;
+    if (!filled) {
+        filled = 1;
+        memset(&tib, 0, sizeof tib);
+        tib.Self = &tib;
+#ifdef __APPLE__
+        void *top = pthread_get_stackaddr_np(pthread_self());
+        size_t size = pthread_get_stacksize_np(pthread_self());
+        thread_base = top;
+        thread_limit = (void *)((uintptr_t)top - size);
+#else
+        pthread_attr_t attr;
+        void *base = NULL;
+        size_t size = 0;
+        if (!pthread_getattr_np(pthread_self(), &attr)) {
+            pthread_attr_getstack(&attr, &base, &size);
+            pthread_attr_destroy(&attr);
+        }
+        if (base) {
+            thread_base = (void *)((uintptr_t)base + size);
+            thread_limit = base;
+        }
+#endif
+    }
+    /* (on a fiber, the TEB's stack is the fiber's, as Windows' switches it with the fiber: the
+     * rollback copies the stack from Rsp up to StackBase, and on a fiber that is its own stack) */
+#ifndef __APPLE__
+    if (current_fiber && *(u64 *)(current_fiber->blk + 0x10)) {
+        tib.StackBase = (void *)(uintptr_t)*(u64 *)(current_fiber->blk + 0x10);
+        tib.StackLimit = (void *)(uintptr_t)*(u64 *)(current_fiber->blk + 0x18);
+        return &tib;
+    }
+#endif
+    tib.StackBase = thread_base;
+    tib.StackLimit = thread_limit;
+    return &tib;
+}
+
+#if defined(__x86_64__)
+/* RtlCaptureContext and RtlRestoreContext, as ReactOS's amd64 versions do (sdk/lib/rtl/amd64/
+ * except_asm.S): capture fills the general-purpose registers, the instruction pointer (the
+ * return address), the caller's stack pointer, the flags, the control words and the segments;
+ * restore rebuilds a frame at the saved stack pointer and jumps to the saved instruction
+ * pointer - it never returns. Every caller passes no record. Clang's naked functions take
+ * single-% AT&T registers (no %%), and there is no prologue to undo. */
+__attribute__((naked)) void RtlCaptureContext(CONTEXT *ctx) {
+    __asm__ __volatile__(
+        "pushfq\n\t"
+        "movl $0x100007, 0x30(%rdi)\n\t"   /* ContextFlags = CONTEXT_FULL */
+        "movq %rax, 0x78(%rdi)\n\t"
+        "movq %rcx, 0x80(%rdi)\n\t"
+        "movq %rdx, 0x88(%rdi)\n\t"
+        "movq %rbx, 0x90(%rdi)\n\t"
+        "movq %rsi, 0xa8(%rdi)\n\t"
+        "movq 0x8(%rsp), %rax\n\t"        /* the return address */
+        "movq %rax, 0xf8(%rdi)\n\t"       /* Rip */
+        "leaq 0x10(%rsp), %rax\n\t"       /* the caller's rsp */
+        "movq %rax, 0x98(%rdi)\n\t"       /* Rsp */
+        "movl (%rsp), %eax\n\t"           /* eflags (the one just pushed) */
+        "movl %eax, 0x44(%rdi)\n\t"       /* EFlags */
+        "stmxcsr 0x34(%rdi)\n\t"          /* MxCsr */
+        "movq %rdi, 0xb0(%rdi)\n\t"       /* Rdi */
+        "movq %rbp, 0xa0(%rdi)\n\t"       /* Rbp */
+        "movq %r8, 0xb8(%rdi)\n\t"
+        "movq %r9, 0xc0(%rdi)\n\t"
+        "movq %r10, 0xc8(%rdi)\n\t"
+        "movq %r11, 0xd0(%rdi)\n\t"
+        "movq %r12, 0xd8(%rdi)\n\t"
+        "movq %r13, 0xe0(%rdi)\n\t"
+        "movq %r14, 0xe8(%rdi)\n\t"
+        "movq %r15, 0xf0(%rdi)\n\t"
+        "movw $0x33, 0x38(%rdi)\n\t"      /* SegCs (Linux's __USER_CS) */
+        "movw $0x2b, 0x42(%rdi)\n\t"      /* SegSs (Linux's __USER_DS) */
+        "addq $8, %rsp\n\t"
+        "ret\n\t"
+    );
+}
+
+/* (the record parameter is ignored: every caller passes none) */
+__attribute__((naked)) void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *record) {
+    __asm__ __volatile__(
+        "movq 0x98(%rdi), %rdx\n\t"       /* S = ctx->Rsp */
+        "movq 0x88(%rdi), %rax\n\t"       /* Rdx */
+        "movq %rax, -0x20(%rdx)\n\t"      /* [S-32] = Rdx */
+        "movl 0x44(%rdi), %eax\n\t"       /* EFlags (zero-extended) */
+        "movq %rax, -0x18(%rdx)\n\t"      /* [S-24] = EFlags */
+        "movq 0xf8(%rdi), %rax\n\t"       /* Rip */
+        "movq %rax, -0x10(%rdx)\n\t"      /* [S-16] = Rip */
+        /* the registers (rdi is still the context) */
+        "movq 0x90(%rdi), %rbx\n\t"
+        "movq 0xa8(%rdi), %rsi\n\t"       /* (overwrites the record parameter) */
+        "movq 0xa0(%rdi), %rbp\n\t"
+        "movq 0xb8(%rdi), %r8\n\t"
+        "movq 0xc0(%rdi), %r9\n\t"
+        "movq 0xc8(%rdi), %r10\n\t"
+        "movq 0xd0(%rdi), %r11\n\t"
+        "movq 0xd8(%rdi), %r12\n\t"
+        "movq 0xe0(%rdi), %r13\n\t"
+        "movq 0xe8(%rdi), %r14\n\t"
+        "movq 0xf0(%rdi), %r15\n\t"
+        "ldmxcsr 0x34(%rdi)\n\t"
+        "movq 0x78(%rdi), %rax\n\t"       /* Rax last (rax was scratch) */
+        "movq 0x80(%rdi), %rcx\n\t"       /* Rcx */
+        "movq 0xb0(%rdi), %rdi\n\t"       /* Rdi last (rdi was the context) */
+        "movq %rdx, %rsp\n\t"             /* rsp = S */
+        "subq $0x20, %rsp\n\t"            /* rsp = S-32 */
+        "popq %rdx\n\t"                   /* rdx = the restored Rdx */
+        "popfq\n\t"                       /* eflags = [S-24] */
+        "retq $8\n\t"                     /* rip = [S-16]; rsp = S */
+    );
+}
+#else
+/* (not x86-64: what can be said portably. The registers a suspended context holds cannot be
+ * reached from C here, and RtlRestoreContext cannot resume one: it says so and stops, as
+ * hle_rb_state.c's run_on_scratch expects a restore never to return.) */
+void RtlCaptureContext(CONTEXT *ctx) {
+    memset(ctx, 0, sizeof *ctx);
+    ctx->ContextFlags = CONTEXT_FULL;
+    ctx->Rsp = (ULONGLONG)(uintptr_t)__builtin_frame_address(0);
+    ctx->Rip = (ULONGLONG)(uintptr_t)__builtin_return_address(0);
+    ctx->Rdi = (ULONGLONG)(uintptr_t)ctx;   /* (the context is its first argument, as on x86-64) */
+}
+
+DECLSPEC_NORETURN void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *record) {
+    (void)ctx; (void)record;
+    fprintf(stderr, "RtlRestoreContext: not implemented on this architecture\n");
+    abort();
+}
+#endif
+
+/* The processors a thread is pinned to (hle_rb_core.c rb_pin's pin_apply). Linux has per-thread
+ * CPU sets; macOS has none - its QoS classes are the lever - so there it is a no-op that
+ * reports the mask it was given back, as if nothing changed. */
+DWORD_PTR SetThreadAffinityMask(HANDLE thread, DWORD_PTR mask) {
+#ifdef __APPLE__
+    (void)thread; (void)mask;
+    return (DWORD_PTR)-1;
+#else
+    pthread_t t;
+    if (thread == PSEUDO_THREAD) t = pthread_self();   /* (GetCurrentThread: the calling thread) */
+    else {
+        Obj *o = obj_of(thread, H_THREAD);
+        if (!o) { last_error = ERROR_INVALID_HANDLE; return 0; }
+        t = o->thread;
+    }
+    cpu_set_t set, was;
+    if (pthread_getaffinity_np(t, sizeof was, &was)) return 0;
+    CPU_ZERO(&set);
+    for (int i = 0; i < 64; i++) if (mask & (1ull << i)) CPU_SET(i, &set);
+    if (pthread_setaffinity_np(t, sizeof set, &set)) { last_error = ERROR_INVALID_PARAMETER; return 0; }
+    DWORD_PTR old = 0;
+    for (int i = 0; i < 64; i++) if (CPU_ISSET(i, &was)) old |= 1ull << i;
+    return old;   /* (Windows: the mask the thread had before) */
+#endif
+}
+
+/* The processors the process may use (rb_pin asks before it places threads, and hle_rb_core.c
+ * asks whether the process is limited at all): every online one, the process is not limited
+ * here. */
+BOOL GetProcessAffinityMask(HANDLE process, DWORD_PTR *process_affinity_mask, DWORD_PTR *system_affinity_mask) {
+    (void)process;
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    DWORD_PTR mask = 0;
+    for (long i = 0; i < n && i < 64; i++) mask |= 1ull << i;
+    if (process_affinity_mask) *process_affinity_mask = mask;
+    if (system_affinity_mask) *system_affinity_mask = mask;
+    return TRUE;
+}
+
+/* Vectored exception handlers: the handlers added, in the order they would be called (one
+ * added with first=1 before the ones added after it, as Windows does). The list is kept here;
+ * no signal dispatch walks it - on Linux the faults are reported by host.c's signal handler,
+ * and the handlers are for the rollback's own bookkeeping (hle_rb_state.c's sm_fault) and for
+ * the reports Windows runs through the kernel (host.c and gpu_vk_landing.c, Windows only). */
+typedef struct VehNode {
+    PVEH_FILTER fn;
+    struct VehNode *next;
+} VehNode;
+static pthread_mutex_t veh_lock = PTHREAD_MUTEX_INITIALIZER;
+static VehNode *veh_head, *veh_tail;
+
+PVOID AddVectoredExceptionHandler(ULONG first, PVEH_FILTER handler) {
+    if (!handler) return NULL;
+    VehNode *node = malloc(sizeof *node);
+    if (!node) return NULL;
+    node->fn = handler;
+    pthread_mutex_lock(&veh_lock);
+    node->next = first ? veh_head : NULL;   /* (first: before the ones added after it) */
+    if (first) veh_head = node;
+    else {
+        if (veh_tail) veh_tail->next = node;
+        else veh_head = node;
+        veh_tail = node;
+    }
+    pthread_mutex_unlock(&veh_lock);
+    return node;
+}
+
+BOOL RemoveVectoredExceptionHandler(PVOID handle) {
+    VehNode *node = handle;
+    if (!node) return FALSE;
+    pthread_mutex_lock(&veh_lock);
+    VehNode **link = &veh_head;
+    while (*link && *link != node) link = &(*link)->next;
+    if (!*link) { pthread_mutex_unlock(&veh_lock); return FALSE; }
+    *link = (*link)->next;
+    VehNode *last = NULL;
+    for (VehNode *v = veh_head; v; v = v->next) last = v;
+    veh_tail = last;
+    pthread_mutex_unlock(&veh_lock);
+    free(node);
+    return TRUE;
+}
+
+/* No window system here: the message goes to stderr (hle_env.c's error dialog, hle_rb_core.c's
+ * net_gone_box, host.c's fatal reports) and answers OK. */
+int MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type) {
+    (void)owner; (void)type;
+    if (caption && caption[0]) fprintf(stderr, "%s: %s\n", caption, text ? text : "");
+    else if (text) fprintf(stderr, "%s\n", text);
+    return IDOK;
+}
+
+/* One UTF-16 string as UTF-8 (a pair of halves for one code point above the BMP; a lone half
+ * is '?'), NUL-terminated, truncated at cap. */
+static size_t utf16_to_utf8(const WCHAR *s, char *out, size_t cap) {
+    size_t n = 0;
+    if (cap) out[0] = 0;
+    for (; *s && n + 4 < cap; ) {
+        u32 u = *s++;
+        if (u >= 0xD800 && u < 0xDC00 && *s >= 0xDC00 && *s <= 0xDFFF) u = 0x10000 + ((u - 0xD800) << 10) + (*s++ - 0xDC00);
+        else if (u >= 0xD800 && u < 0xE000) u = '?';
+        if (u < 0x80) out[n++] = (char)u;
+        else if (u < 0x800) { out[n++] = (char)(0xC0 | (u >> 6)); out[n++] = (char)(0x80 | (u & 0x3F)); }
+        else if (u < 0x10000) { out[n++] = (char)(0xE0 | (u >> 12)); out[n++] = (char)(0x80 | ((u >> 6) & 0x3F)); out[n++] = (char)(0x80 | (u & 0x3F)); }
+        else { out[n++] = (char)(0xF0 | (u >> 18)); out[n++] = (char)(0x80 | ((u >> 12) & 0x3F)); out[n++] = (char)(0x80 | ((u >> 6) & 0x3F)); out[n++] = (char)(0x80 | (u & 0x3F)); }
+    }
+    if (cap) out[n] = 0;
+    return n;
+}
+
+int MessageBoxW(HWND owner, PCWSTR text, PCWSTR caption, UINT type) {
+    (void)owner; (void)type;
+    char c[512], t[2048];
+    utf16_to_utf8(caption ? caption : L"", c, sizeof c);
+    utf16_to_utf8(text ? text : L"", t, sizeof t);
+    if (c[0]) fprintf(stderr, "%s: %s\n", c, t);
+    else fprintf(stderr, "%s\n", t);
+    return IDOK;
+}
