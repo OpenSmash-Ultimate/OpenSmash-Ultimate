@@ -314,6 +314,8 @@ static void configure_from_files(void) {
     /* "host [room]": this game hosts a private room (the same as SSBU_NET_HOST) */
     if (!_stricmp(host, "host")) { hosting = 1; snprintf(host, sizeof host, "127.0.0.1:%u", port); }
     if (means_public_lobby(host)) snprintf(host, sizeof host, "%s", PUBLIC_LOBBY);
+    else if (!hosting && _stricmp(host, "lan"))   /* (2124-0300 with no reason in the log: a server typed in by hand) */
+        fprintf(stderr, "[net] lobby server set by hand in online_server.txt: %s (not the official lobby; \"auto\" there is the official one)\n", host);
     snprintf(relay_text, sizeof relay_text, "%s", host);
     if (code[0] && !getenv("SSBU_NET_ROOM")) { snprintf(room, sizeof room, "%s", code); room_named = 1; }
     name_from_file();
@@ -2712,6 +2714,7 @@ static void lan_wait(void) {
     }
 }
 
+#define LOBBY_SILENT_MS 10000
 static DWORD WINAPI client_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"netplay client");
@@ -2724,10 +2727,17 @@ static DWORD WINAPI client_thread(LPVOID unused) {
         }
     reject_text[0] = 0;
     u64 last_join = 0, last_ping = 0, last_tick = 0, last_probe = 0, last_stats = now_ms();
+    u64 first_join = 0;   /* (once a start: a lobby that never answered a JOIN is said in the log, 2124-0300) */
+    int heard = 0, said_silent = 0;
     if (!direct_ok) fprintf(stderr, "[net] direct connections off (SSBU_NET_DIRECT=0): all through the relay\n");
     for (;;) {
         u64 t = now_ms();
-        if (!joined && t - last_join >= 500) { send_join(); last_join = t; }
+        if (!joined && t - last_join >= 500) { send_join(); last_join = t; if (!first_join) first_join = t; }
+        if (!heard && !said_silent && first_join && t - first_join >= LOBBY_SILENT_MS) {
+            said_silent = 1;
+            fprintf(stderr, "[net] the lobby %s has not answered in %d s (online_server.txt: \"auto\" is the official lobby; a firewall can block UDP)\n",
+                    relay_text, LOBBY_SILENT_MS / 1000);
+        }
         if (joined && t - last_ping >= 1000) {
             u8 p[PING_EXT_SIZE + 4];
             header(p, T_PING);
@@ -2786,6 +2796,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             if (buf[2] == proto && joined) direct_packet(buf, n, &from);
             continue;
         }
+        heard = 1;
         if (buf[2] != proto && buf[3] != T_REJECT) continue;   /* (a REJECT comes in the JOIN's version, or a relay's own) */
         switch (buf[3]) {
         case T_DATA:
