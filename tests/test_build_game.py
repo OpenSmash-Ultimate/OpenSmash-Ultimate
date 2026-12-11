@@ -54,6 +54,18 @@ class PickProgramTests(unittest.TestCase):
             pick_program([('a.nca', PROGRAM, UPDATE), ('b.nca', PROGRAM, UPDATE)])
 
 
+class LogEncodingTests(unittest.TestCase):
+    def test_a_name_the_code_page_cannot_write_does_not_stop_the_build(self):
+        # (BFDDE6B5: UnicodeEncodeError in log() on a cp1252 pipe, a DLC file's name)
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding='cp1252', errors='strict', newline='\n')
+        with mock.patch.object(sys, 'stdout', out):
+            BUILD['log']('dlc\\a\x84b š 中.nsp')
+            BUILD['log']('plain')
+        out.flush()
+        self.assertEqual(raw.getvalue().decode('cp1252'), 'dlc\\a?b š ?.nsp\nplain\n')
+
+
 class GameSourceTests(unittest.TestCase):
     def test_same_game(self):
         same_game, describe = BUILD['same_game'], BUILD['describe_identity']

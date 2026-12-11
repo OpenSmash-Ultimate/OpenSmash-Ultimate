@@ -1449,6 +1449,9 @@ namespace OpenSmash.Launcher
             psi.ArgumentList.Add(script);
             psi.ArgumentList.Add(only);
             if (extra != null) foreach (string arg in extra) psi.ArgumentList.Add(arg);
+            // (BFDDE6B5: a name the pipe's code page cannot write - a DLC file's, a user folder's - stopped build_game.py's
+            // log() with UnicodeEncodeError. The encoding stays; what it cannot write is replaced.)
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PYTHONIOENCODING"))) psi.Environment["PYTHONIOENCODING"] = ":replace";
             if (s_followMain) psi.Environment["OPENSMASH_UPDATE_CHANNEL"] = "main";   // (the installer's Get-UpdateRef: the same channel as this launcher's)
             if (s_updateCommit != null) psi.Environment["OPENSMASH_UPDATE_COMMIT"] = s_updateCommit;   // (a release's commit: LauncherForm.Release.cs)
             if (s_releaseTag != null) psi.Environment["OPENSMASH_RELEASE_TAG"] = s_releaseTag;          // (its game DLL + prebuilt runtime)
