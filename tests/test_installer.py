@@ -351,6 +351,30 @@ class InstallerDecisionTests(unittest.TestCase):
         installer = SCRIPT.read_text(encoding='utf-8')
         self.assertIn("[IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')", installer)
 
+    def test_update_zip_leaves_tests_out(self):
+        # (0.5.9: an antivirus quarantining tests\desktop\NativeWindowChecks.cs stopped the update) tests/ is not
+        # unpacked, and the old version's tests/ files are not removed either; SSBU_UPDATE_TESTS=1: as before
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            z = os.path.join(tmp, 'a.zip')
+            top = 'OpenSmash-Ultimate-' + 'a' * 40 + '/'
+            with zipfile.ZipFile(z, 'w') as f:
+                f.writestr(top + 'tools/recomp.py', 'x')
+                f.writestr(top + 'tests/desktop/NativeWindowChecks.cs', 'y')
+                f.writestr(top + 'tests_not/keep.txt', 'z')
+            ps_text(f"[void](Expand-ZipShort '{z}' '{tmp}\\x' -Skip @('tests/')); [void](Expand-ZipShort '{z}' '{tmp}\\y')")
+            self.assertTrue(Path(tmp, 'x', 's', 'tools', 'recomp.py').is_file())
+            self.assertTrue(Path(tmp, 'x', 's', 'tests_not', 'keep.txt').is_file())
+            self.assertFalse(Path(tmp, 'x', 's', 'tests').exists())
+            self.assertTrue(Path(tmp, 'y', 's', 'tests', 'desktop', 'NativeWindowChecks.cs').is_file())
+        installer = SCRIPT.read_text(encoding='utf-8')
+        body = installer[installer.index('function Update-FromZipLocked'):]
+        body = body[:body.index('$removed = Get-RemovedPaths')]
+        self.assertIn("$skip = @('tests/')", body)
+        self.assertIn("if ($env:SSBU_UPDATE_TESTS -eq '1') { $skip = @() }", body)
+        self.assertIn('Expand-ZipShort $zip $extract -Skip $skip', body)
+        self.assertIn('$p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase)', body)
+
     def test_missing_source_files_fetched_again_at_the_release(self):
         # (16d7fa98, 7f801025: recomp.h gone after the update; at the release already, its files are fetched again)
         with tempfile.TemporaryDirectory() as tmp:

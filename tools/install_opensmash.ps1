@@ -656,8 +656,8 @@ function Expand-ZipShort {
     <# (S5, 0.5.7: "could not find a part of the path ...\deps\update\extract\OpenSmash-Ultimate-<40 hex>\third_party\
        vulkan-headers\...", past Windows' 260 characters) GitHub's ZIP of a commit, unpacked with its one top folder
        (OpenSmash-Ultimate-<sha>, 59 characters) named $Top instead: its files are then only a few characters longer than
-       where they go in this folder. Returns the unpacked folder. #>
-    param([string]$Zip, [string]$Dest, [string]$Top = 's')
+       where they go in this folder. Returns the unpacked folder. $Skip: folders of the ZIP ('tests/') not unpacked. #>
+    param([string]$Zip, [string]$Dest, [string]$Top = 's', [string[]]$Skip = @())
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $out = Join-Path $Dest $Top
     New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -670,6 +670,7 @@ function Expand-ZipShort {
             if ($cut -lt 0) { continue }   # (the top folder itself, or a file beside it: GitHub's ZIP has none)
             $rel = $name.Substring($cut + 1)
             if (-not $rel) { continue }
+            if (@($Skip | Where-Object { $rel.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
             $to = [IO.Path]::GetFullPath((Join-Path $out $rel.Replace('/', '\')))
             if (-not $to.StartsWith($full, [StringComparison]::OrdinalIgnoreCase)) { throw "The downloaded ZIP names a file outside its folder ($name)." }
             if ($rel.EndsWith('/')) { New-Item -ItemType Directory -Path $to -Force | Out-Null; continue }
@@ -869,8 +870,13 @@ function Update-FromZipLocked {
     # (S5) into deps\update\x\s rather than deps\update\extract\OpenSmash-Ultimate-<sha>: 60 characters shorter.
     # SSBU_UPDATE_LONG_EXTRACT=1: as 0.5.7.
     $extract = Join-Path $work 'x'
-    if ($env:SSBU_UPDATE_LONG_EXTRACT -eq '1') { $extract = Join-Path $work 'extract'; Expand-Zip $zip $extract }
-    else { [void](Expand-ZipShort $zip $extract) }
+    # (0.5.9) tests\ is not unpacked: nothing a player's copy runs reads it (the build, the launcher, this update),
+    # and an antivirus quarantining tests\desktop\NativeWindowChecks.cs stopped the update. Its files already in the
+    # folder stay as they are. SSBU_UPDATE_TESTS=1: unpacked and updated as before.
+    $skip = @('tests/')
+    if ($env:SSBU_UPDATE_TESTS -eq '1') { $skip = @() }
+    if ($env:SSBU_UPDATE_LONG_EXTRACT -eq '1') { $extract = Join-Path $work 'extract'; Expand-Zip $zip $extract; $skip = @() }
+    else { [void](Expand-ZipShort $zip $extract -Skip $skip) }
     $top = @(Get-ChildItem -LiteralPath $extract -Directory)
     if ($top.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $top[0].FullName 'tools\recomp.py'))) {
         throw 'The downloaded OpenSmash does not look complete; nothing was changed. Run this again.'
@@ -880,7 +886,8 @@ function Update-FromZipLocked {
     $removed = @()
     $tree = Invoke-Api "$RepoApi/git/trees/$($Old)?recursive=1"
     if ($tree.Ok -and -not $tree.Data.truncated) {
-        $oldFiles = @($tree.Data.tree | Where-Object { $_.type -eq 'blob' } | ForEach-Object { $_.path })
+        $oldFiles = @($tree.Data.tree | Where-Object { $_.type -eq 'blob' } | ForEach-Object { $_.path } |
+            Where-Object { $p = $_; -not @($skip | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count })
         $removed = Get-RemovedPaths $oldFiles $newFiles
     } else {
         Write-Warn "the old version's file list could not be read: files the new version dropped stay"
