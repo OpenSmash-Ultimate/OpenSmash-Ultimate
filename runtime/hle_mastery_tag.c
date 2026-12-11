@@ -27,8 +27,9 @@
 
 #define TAG_BEFORE_RET 0x7101d5add4ull   /* (the page's "before" call's return address) */
 #define TAG_AFTER_RET  0x7101d5ae14ull   /* (its "after" one) */
-#define TAG_PANEL_SLOT 4                 /* (the page object: the player's slot, s32) */
-#define TAG_PANEL_CHARA 0x80             /* (its fighter's ui_chara, u64; the game compares it under 0xff0000ffffffffff) */
+#define TAG_TABLE 0x71052C5180ull         /* (the results table both calls index: x8 = its row of the player's slot, x10 = it) */
+#define TAG_ROW 0xb0ull                  /* (a row: one player) */
+#define TAG_SLOTS 8
 #define TAG_CATEGORY_FIGHTER 0x15
 
 int mastery_tag_on(void) {
@@ -80,7 +81,16 @@ void mastery_tag_match_over(const MatchPlayed *m) {
     tag.pending = 1; tag.me = x->me; tag.gained = gained;
     snprintf(tag.key, sizeof tag.key, "%s", x->p[x->me].fighter);
     int fetched = tag.fetched;
+    unsigned gen = tag.gen;
     ReleaseSRWLockExclusive(&tag_lock);
+    /* (a match of the game's own netcode - Quickplay of 3-4, a 1v1 with rollback off - has no rollback fight start, so no
+     * one asked the points before: asked now, the results page comes seconds later. Its estimate is 0 (the lobbies count
+     * only 2-player matches), so points the lobby may already have counted are not shown twice.) */
+    if (!fetched && InterlockedCompareExchange(&tag_fetching, 1, 0) == 0) {
+        HANDLE th = CreateThread(NULL, 0, tag_fetch, (LPVOID)(uintptr_t)gen, 0, NULL);
+        if (th) CloseHandle(th);
+        else InterlockedExchange(&tag_fetching, 0);
+    }
     fprintf(stderr, "[mastery] tag: this match, player %d (%s): +%d points by the lobbies' formula (mode %d, %d players, %d s)%s\n",
             x->me + 1, x->p[x->me].fighter, gained, m->mode, m->players, m->seconds, fetched ? "" : "; the points before not here yet");
 }
@@ -121,28 +131,31 @@ HLE_WRAP(71017d1480) {
         }
         return;
     }
-    u64 panel = c->x[20];   /* (the page's object, kept in x20 across its calls) */
+    /* The player's slot: both calls get it in x8 as the results table's row, 0x71052C5180 + slot * 0xb0 (x10 the table),
+     * when the page's slot (its object + 4) is 0..7; else x8 is the slot itself and the rating 0. NOT x20 (the page's
+     * object): the generated C keeps x19..x28 in its locals and never writes them to the context at a call, so c->x[20]
+     * there is a stale value - reading through it crashed both games on the page of a game-netcode match (11/12 test). */
+    u64 row = c->x[8];
+    int slot = c->x[10] == TAG_TABLE && row >= TAG_TABLE && (row - TAG_TABLE) % TAG_ROW == 0 && (row - TAG_TABLE) / TAG_ROW < TAG_SLOTS
+             ? (int)((row - TAG_TABLE) / TAG_ROW) : -1;
     int after = ret == TAG_AFTER_RET;
     u32 game_rating = (u32)c->x[2];
     f_71017d1480_orig(c);   /* (the game's own number, kept when the tag is not this game's player's) */
     MasteryTag t;
-    char key[24] = "";
-    int slot = panel ? (int)ld32(panel + TAG_PANEL_SLOT) : -1;
-    u64 chara = panel ? ld64(panel + TAG_PANEL_CHARA) & 0xff0000ffffffffffull : 0;
-    if (chara) results_fighter_key(chara, key, sizeof key);
     u32 shown;
-    int mine = tag_now(&t) && mastery_tag_panel(&t, slot, key, after, &shown);
+    /* (the fighter: the match's own, read by hle_rb_core.c - the page's object, with its ui_chara, is not reachable here) */
+    int mine = slot >= 0 && tag_now(&t) && mastery_tag_panel(&t, slot, t.key, after, &shown);
     static int said;
     if (said < 12) {
         said++;
-        fprintf(stderr, "[mastery] tag: the results' %s number of player %d (%s): the game's %u (rating %u)%s\n", after ? "after" : "before",
-                slot + 1, key[0] ? key : "?", (u32)c->x[0], game_rating, mine ? "" : " - kept (not this game's player, or its points not known)");
-        if (mine) fprintf(stderr, "[mastery] tag: shown as %u mastery points (%lld before, +%d)\n", shown, t.before, t.gained);
+        fprintf(stderr, "[mastery] tag: the results' %s number of player %d: the game's %u (rating %u)%s\n", after ? "after" : "before",
+                slot + 1, (u32)c->x[0], game_rating, mine ? "" : " - kept (not this game's player, or its points not known)");
+        if (mine) fprintf(stderr, "[mastery] tag: shown as %u mastery points (%s, %lld before, +%d)\n", shown, t.key, t.before, t.gained);
     }
     /* a tag that is not this game's player's (the opponent's) or whose points are not known: its "after" number is its
      * "before" one, so the game's Global Smash Power never moves (it went down after a win: the game's own estimate) */
-    static u64 last_panel; static u32 last_before;
+    static u32 last_before[TAG_SLOTS]; static unsigned char have_before[TAG_SLOTS];
     if (mine) c->x[0] = shown;
-    else if (after && panel && panel == last_panel) c->x[0] = last_before;
-    if (!after) { last_panel = panel; last_before = (u32)c->x[0]; }
+    else if (after && slot >= 0 && have_before[slot]) c->x[0] = last_before[slot];
+    if (!after && slot >= 0) { last_before[slot] = (u32)c->x[0]; have_before[slot] = 1; }
 }

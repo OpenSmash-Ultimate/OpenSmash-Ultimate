@@ -93,7 +93,17 @@ class SelectPanel(unittest.TestCase):
 
     def test_results_after_kept(self):
         w = body(src('hle_mastery_tag.c'), 'HLE_WRAP(71017d1480) {')
-        self.assertIn('else if (after && panel && panel == last_panel) c->x[0] = last_before;', w, 'a tag not ours never moves')
+        self.assertIn('else if (after && slot >= 0 && have_before[slot]) c->x[0] = last_before[slot];', w, 'a tag not ours never moves')
+
+    def test_results_slot_not_x20(self):
+        w = body(src('hle_mastery_tag.c'), 'HLE_WRAP(71017d1480) {')
+        self.assertNotIn('c->x[20]', w.replace('so c->x[20]', ''), 'x19..x28 are not in the context at a call: a stale value (crash, 11/12)')
+        self.assertIn('u64 row = c->x[8];', w)
+        self.assertIn('c->x[10] == TAG_TABLE', w)
+
+    def test_points_asked_at_a_game_netcode_end(self):
+        o = body(src('hle_mastery_tag.c'), 'void mastery_tag_match_over(const MatchPlayed *m) {')
+        self.assertIn('if (!fetched && InterlockedCompareExchange(&tag_fetching, 1, 0) == 0) {', o, 'no rollback fight start: asked at the end')
 
 
 if __name__ == '__main__':
