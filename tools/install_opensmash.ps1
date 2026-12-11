@@ -170,6 +170,9 @@ $TomlCheck = 'import sys, importlib.util as u; sys.exit(0 if sys.version_info >=
 # where updates come from: this repository's branch
 $RepoOwner = 'OpenSmash-Ultimate'
 $RepoName = 'OpenSmash-Ultimate'
+# How this installer updates a copy, as a number the launcher reads (LauncherForm.InstallerIsOutdated): one below its
+# MinInstallerRevision is replaced by the update's own before it runs. 1 (0.5.10): tests\ is left out of the update.
+$InstallerRevision = 1
 $UpdateBranch = 'main'
 # OpenSmash.exe built from main (.github/workflows/launcher-main.yml), with OpenSmash.exe.sha256 beside it: the
 # launcher a copy that follows main takes when it cannot rebuild its own (no .NET SDK). Without it such a copy kept the
@@ -916,6 +919,8 @@ function Update-FromZipLocked {
             Invoke-WithRetry { Copy-Item -LiteralPath $from -Destination $to -Force; (Get-Item -LiteralPath $to).LastWriteTime = $now }
             $changed++
         } catch {
+            # (tests\ - SSBU_UPDATE_TESTS=1 only - is never in the way of an update: nothing a player's copy runs reads it)
+            if ($rel.StartsWith('tests/', [StringComparison]::OrdinalIgnoreCase)) { Write-Warn "$rel was not replaced ($($_.Exception.Message))"; continue }
             throw "Could not replace $rel ($($_.Exception.Message)). Close the game and any window using this folder, then run this again."
         }
     }

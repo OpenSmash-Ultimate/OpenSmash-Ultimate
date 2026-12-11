@@ -1415,17 +1415,37 @@ namespace OpenSmash.Launcher
         internal static bool InstallerLacksShortUnpack(string text) =>
             !Regex.IsMatch(text, @"function\s+Expand-ZipShort\b", RegexOptions.IgnoreCase);
 
+        // The installer's own revision ($InstallerRevision in tools\install_opensmash.ps1; 0 when it names none, as up
+        // to 0.5.9's) and the one this launcher needs before it lets it run an update: 1 = the update leaves tests\ out.
+        // A fix to how the installer updates a copy raises both: the launcher then replaces an older one first, as for
+        // 0.5.7's, since a fix made in the installer otherwise only counts from the update after the one it came with.
+        internal const int MinInstallerRevision = 1;
+
+        internal static int InstallerRevision(string text)
+        {
+            var m = Regex.Match(text, @"^\s*\$InstallerRevision\s*=\s*(\d+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            return m.Success && int.TryParse(m.Groups[1].Value, out int n) ? n : 0;
+        }
+
+        // Whether the installer in place is older than this launcher needs: 0.5.7's (no Expand-ZipShort) or, since
+        // 0.5.10, any below MinInstallerRevision - 0.5.8's and 0.5.9's, which unpack and compare tests\ (C3463E83,
+        // C0E454BC: "Could not replace tests/desktop/NativeWindowChecks.cs (... denied)", an antivirus, with the
+        // 0.5.9 launcher, whose test only looked for Expand-ZipShort, which 0.5.8's installer has).
+        internal static bool InstallerIsOutdated(string text) =>
+            InstallerLacksShortUnpack(text) || InstallerRevision(text) < MinInstallerRevision;
+
         // (0.5.7's installer unpacks the update into a path past Windows' 260 characters and stops there, every time:
-        // copies stayed on 0.5.7 with the 0.5.8 launcher. Replaced first by the one of the commit the update goes to,
-        // as RefreshOldInstallerAsync does; a git checkout is git's to update. Not reachable - offline, GitHub down:
-        // the old one runs, as before. True when it was replaced.)
+        // copies stayed on 0.5.7 with the 0.5.8 launcher; 0.5.8's reads tests\ - see InstallerIsOutdated. Replaced
+        // first by the one of the commit the update goes to, as RefreshOldInstallerAsync does; a git checkout is git's
+        // to update. Not reachable - offline, GitHub down: the old one runs, as before. True when it was replaced.)
         async Task<bool> RefreshInstallerWithoutShortUnpackAsync(string script, string installer)
         {
-            if (!InstallerLacksShortUnpack(installer) || IsGitCheckout(_repo)) return false;
+            if (!InstallerIsOutdated(installer) || IsGitCheckout(_repo)) return false;
             try
             {
                 await RefreshOldInstallerAsync(script);
-                OpenSmash.Core.Updater.Log(_repo, "update: the installer without Expand-ZipShort was replaced first");
+                OpenSmash.Core.Updater.Log(_repo, "update: the older installer (revision " + InstallerRevision(installer)
+                    + (InstallerLacksShortUnpack(installer) ? ", without Expand-ZipShort" : "") + ") was replaced first");
                 return true;
             }
             catch (Exception e)
