@@ -103,8 +103,12 @@ namespace OpenSmash.Launcher
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.Transparent);
-            using (var bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, W, H);
+            g.Clear(Theme.Bg);   // (opaque to the edge pixels: the strip under it cleared without smoothing)
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.SmoothingMode = SmoothingMode.None;
+            using (var clear = new SolidBrush(Color.Transparent)) g.FillRectangle(clear, 0, H + 4, W, strip - 4);   // (4 rows of background first: the card's bottom edge is sampled with them)
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             var lit = new List<(string Label, float Px)>();
             if (_newsImages.TryGetValue(post.Id, out var img))
             {
