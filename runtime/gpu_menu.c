@@ -3025,6 +3025,7 @@ static ULONGLONG news_closing; /* (when Close was pressed: the window fades to b
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
 static int news_kb_y_held;          /* (the keyboard's Y last frame) */
 static u64 news_y_held;             /* (the same for Y on the main menu, while the window is closed too) */
+static float news_close_u0;         /* (a by-hand close: how far back along the mirrored slide it starts, 0..1; see news_slide) */
 static int news_by_hand;            /* opened by Y, not the start popup: each post shown is read (gpu_news.h news_ask_read) */
 #define NEWS_OUT_MS 250            /* the window to black */
 #define NEWS_BACK_MS 600           /* then the black to the game */
@@ -3038,6 +3039,8 @@ static void news_close_now(void)
 }
 
 static float news_in_alpha(void); /* (the black over the window as it fades in) */
+static float news_slide(void);
+static int news_close_done(void);
 
 /* Closed with a fade (the window keeps the input until it is gone). */
 static void news_close(void)
@@ -3045,6 +3048,7 @@ static void news_close(void)
     if (!news_closing)
     {
         news_close_a0 = news_in_alpha();
+        news_close_u0 = news_by_hand ? cbrtf(1 - news_slide()) : 0; /* (from where the window is now: no jump) */
         news_closing = GetTickCount64();
     }
 }
@@ -3253,7 +3257,7 @@ static int news_frame(u64 nb, int *toggle)
         return 0;
     if (news_closing)
     { /* (fading out: nothing pressed counts, the presses are let go) */
-        if (GetTickCount64() - news_closing >= NEWS_OUT_MS + NEWS_BACK_MS)
+        if (news_close_done())
             news_close_now();
         q_tail = q_head;
         InterlockedExchange(&mouse_moved, 0);
@@ -3681,18 +3685,33 @@ enum { NEWS_FROM_LEFT, NEWS_FROM_TOP };
 #define NEWS_SLIDE_FROM NEWS_FROM_LEFT
 #define NEWS_SLIDE_MS 300
 
-/* How far the slide has got, 0..1 (1: in place; always 1 for the start popup), eased out. */
+/* How far the slide has got, 0..1 (1: in place; always 1 for the start popup), eased out. Closing by hand, the mirror:
+ * the window slides back the way it came (eased in), from where it is, so the tab (riding its leading edge) ends at rest. */
 static float news_slide(void)
 {
     if (!news_by_hand)
         return 1;
+    if (news_closing)
+    {
+        float u = news_close_u0 + (float)(GetTickCount64() - news_closing) / NEWS_SLIDE_MS;
+        return u >= 1 ? 0 : 1 - u * u * u;
+    }
     float t = (float)(GetTickCount64() - news_opened) / NEWS_SLIDE_MS;
     if (t >= 1)
         return 1;
     t = 1 - t;
     return 1 - t * t * t;
 }
-static void news_tab_draw(float w, float h, float s);
+static void news_tab_draw(float w, float h, float s, float xoff, float yoff);
+
+/* The close is over: a by-hand window when it has slid out, the start popup when its fade and the black's are done. */
+static int news_close_done(void)
+{
+    ULONGLONG t = GetTickCount64() - news_closing;
+    if (news_by_hand)
+        return t >= (ULONGLONG)((1 - news_close_u0) * NEWS_SLIDE_MS);
+    return t >= NEWS_OUT_MS + NEWS_BACK_MS;
+}
 
 /* A slanted button's corners on the window (r: x, y, w, h, slant in the card's pixels), grown by `grow` screen pixels all
  * round: top left, top right, bottom right, bottom left. */
@@ -3728,6 +3747,8 @@ static float news_in_alpha(void)
 static void news_fade(float w, float h)
 {
     float a;
+    if (news_by_hand)
+        return; /* (it slides: no black) */
     if (news_closing)
     {
         a = (float)(GetTickCount64() - news_closing) / NEWS_OUT_MS;
@@ -3779,6 +3800,16 @@ static void news_buttons(const News *n, float hit[NEWS_ITEMS][7], int card, floa
     }
 }
 
+/* The NEWS tab as the drawer's handle: on the window's leading edge while it slides (by hand only), so it leaves the screen as
+ * the window covers it and comes back to rest as the window goes. Left: its left edge on the window's right edge. Top: the
+ * window's bottom edge carries it, down the tab's own column. */
+static void news_handle_draw(float w, float h, float s, float slide)
+{
+    if (!news_by_hand || slide >= 1 || !news_on_main_menu())
+        return;
+    news_tab_draw(w, h, s, NEWS_SLIDE_FROM == NEWS_FROM_LEFT ? slide * w : 0, NEWS_SLIDE_FROM == NEWS_FROM_TOP ? slide * h : 0);
+}
+
 static void news_draw(float w, float h, float s)
 {
     const News *n = news_now();
@@ -3790,13 +3821,11 @@ static void news_draw(float w, float h, float s)
     nhits = 0;
     draw_w = w;
     draw_h = h;
-    if (news_closing && GetTickCount64() - news_closing >= NEWS_OUT_MS)
+    if (news_closing && !news_by_hand && GetTickCount64() - news_closing >= NEWS_OUT_MS)
     { /* (closing, past black: the black fades to the game) */
         float a = 1 - (float)(GetTickCount64() - news_closing - NEWS_OUT_MS) / NEWS_BACK_MS;
         a = a < 0 ? 0 : a;
         ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * a * (3 - 2 * a) * 255)));
-        if (news_on_main_menu())
-            news_tab_draw(w, h, s); /* (the tab stays through the close) */
         return;
     }
     const NewsPost *p = &n->post[news_sel];
@@ -3829,8 +3858,7 @@ static void news_draw(float w, float h, float s)
         memcpy(hit, p->hit, sizeof hit);
         news_buttons(n, hit, 1, k);
         news_fade(w, h);
-        if (news_on_main_menu())
-            news_tab_draw(w, h, s);
+        news_handle_draw(w, h, s, slide);
         return;
     }
     /* no card: the same layout in the game's letters (k: the card's pixels to the window's) */
@@ -3890,8 +3918,7 @@ static void news_draw(float w, float h, float s)
         ovl_text(ox + fx * k, oy + (990 + 28 - 12) * k, 24 * k, MUTED, buf);
     }
     news_fade(w, h);
-    if (news_on_main_menu())
-        news_tab_draw(w, h, s);
+    news_handle_draw(w, h, s, slide);
 }
 
 /* ---- the NEWS tab on the game's main menu ----------------------------------------------- */
@@ -4006,14 +4033,14 @@ static void tab_glyph(float cx, float cy, float r, float s)
     }
 }
 
-static void news_tab_draw(float w, float h, float s)
+static void news_tab_draw(float w, float h, float s, float xoff, float yoff)
 {
     (void)w;
-    float tw = 48 * s, th = 200 * s, cut = 18 * s, y0 = (h - th) / 2;
-    float q[8] = {0, y0, tw, y0 + cut, tw, y0 + th - cut, 0, y0 + th};
+    float tw = 48 * s, th = 200 * s, cut = 18 * s, y0 = (h - th) / 2 + yoff;
+    float q[8] = {xoff, y0, xoff + tw, y0 + cut, xoff + tw, y0 + th - cut, xoff, y0 + th};
     ovl_quad(q, OVL_RGBA(14, 16, 24, 225));
-    ovl_rect(0, y0 + 2 * s, 4 * s, th - 4 * s, OVL_RGBA(225, 60, 60, 255));
-    float r = 16 * s, gy = y0 + th - 39 * s, cx = 4 * s + (tw - 4 * s) / 2;
+    ovl_rect(xoff, y0 + 2 * s, 4 * s, th - 4 * s, OVL_RGBA(225, 60, 60, 255));
+    float r = 16 * s, gy = y0 + th - 39 * s, cx = xoff + 4 * s + (tw - 4 * s) / 2;
     tab_glyph(cx, gy, r, s);
     float cap = 22 * s, base = gy - r - 12 * s, len = tab_word(0, 0, cap, 0, 0, 0);
     tab_word(cx - cap / 2, base, cap, 3.2f * s, OVL_RGBA(240, 240, 245, 255), 1);
@@ -4032,7 +4059,7 @@ void menu_draw(float w, float h)
         if (news_open_)
             news_draw(w, h, s);
         else if (news_tab_up())
-            news_tab_draw(w, h, s);
+            news_tab_draw(w, h, s, 0, 0);
         draw_toast(w, h, s);
         return;
     }
