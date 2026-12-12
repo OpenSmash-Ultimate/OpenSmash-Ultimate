@@ -44,6 +44,9 @@ namespace OpenSmash.Core
         public const string Variable = "OPENSMASH_NOTICES_URL";
         public const string NoticesFile = "notices/launcher.json";
         public const string SeenFile = "notices_seen.txt";
+        /// <summary>the posts the player opened on purpose (NEWS here, Y on the game's main menu: runtime/gpu_news.c), not just
+        /// shown by themselves (this page opening once, the game's start popup): the red lights stay until then</summary>
+        public const string ReadFile = "news_read.txt";
         public const int MaxTitle = 80, MaxSubtitle = 80, MaxText = 600, MaxButton = 32, MaxNotices = 20, MaxBytes = 64 * 1024;
         public const int MaxImageBytes = 512 * 1024, MaxImageSide = 2048;
 
@@ -180,13 +183,18 @@ namespace OpenSmash.Core
         }
 
         /// <summary>the id written as shown (before it is drawn: a launcher closed while it shows does not show it again)</summary>
-        public static void MarkSeen(string file, string id)
+        public static void MarkSeen(string file, string id) => Add(file, id, "# launcher notices already shown (OpenSmash.Core/Notices.cs): one id a line\n");
+
+        /// <summary>the id written as read (ReadFile; Seen reads that file too)</summary>
+        public static void MarkRead(string file, string id) => Add(file, id, "# news posts the player opened (OpenSmash.Core/Notices.cs ReadFile): one id a line\n");
+
+        static void Add(string file, string id, string head)
         {
             try
             {
                 if (Seen(file).Contains(id)) return;
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file)));
-                if (!File.Exists(file)) File.WriteAllText(file, "# launcher notices already shown (OpenSmash.Core/Notices.cs): one id a line\n");
+                if (!File.Exists(file)) File.WriteAllText(file, head);
                 File.AppendAllText(file, id + "\n");
             }
             catch (IOException) { }

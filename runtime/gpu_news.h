@@ -29,6 +29,16 @@ const News *news_now(void);
 /* config/notices_seen.txt, the launcher's (OpenSmash.Core/Notices.cs Seen / MarkSeen): a post shown once on its own. */
 int news_seen(const char *id);
 void news_mark_seen(const char *id);
+/* config/news_read.txt (Notices.cs ReadFile): the posts the player opened on purpose (Y on the main menu here, NEWS in the
+ * launcher; the start popup does not count). news_ask_read: from the vsync thread, written soon by the news thread. */
+int news_read(const char *id);
+void news_ask_read(const char *id);
+/* (for the vsync thread, kept by the news thread once the start popup has been) 1 while a post is not read yet; 1 while
+ * the game's main menu is up (Windows only: elsewhere 0). */
+int news_unread(void);
+int news_on_main_menu(void);
+/* (the vsync thread) n's first post not read yet, -1 none or not known yet */
+int news_first_unread(const News *n);
 
 /* Once, at the game's first frames (gpu_menu.c menu_frame): starts the start popup's thread, which waits
  * until the main menu is first up, or SSBU_NEWS_AT seconds when set (SSBU_NEWS=0: never), reads the posts and picks the first one not seen yet. */

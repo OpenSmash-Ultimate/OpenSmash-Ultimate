@@ -655,7 +655,7 @@ namespace OpenSmash.Launcher
                     using var b = new SolidBrush(A(Theme.Accent));
                     g.FillPolygon(b, new[] { new PointF(lx + 12 * s + k, uy), new PointF(lx + 12 * s + uw + k, uy), new PointF(lx + 12 * s + uw, uy + 2 * s), new PointF(lx + 12 * s, uy + 2 * s) });
                 }
-                if (id == "nav:news" && NewsUnseen)   // (a post not seen yet)
+                if (id == "nav:news" && NewsUnseen)   // (a post not read yet)
                 {
                     float d = 7 * s, pulse = 0.6f + 0.4f * (float)Math.Abs(Math.Sin(Now * 3));
                     using var b = new SolidBrush(A(Color.FromArgb((int)(255 * pulse), Theme.Accent)));

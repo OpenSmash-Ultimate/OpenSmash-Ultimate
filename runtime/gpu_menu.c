@@ -2432,6 +2432,9 @@ enum
     NB_PLUS = 512
 };
 
+static int glyph_slot = -1;  /* the pad pressed last, -1 none yet */
+static u32 glyph_held;       /* (a bit a slot with a button held) */
+
 /* Every pad's buttons as the menu's: the d-pad or left stick, A, B, L/ZL, R/ZR, Y, +. */
 static u64 pad_nav(int *combo, u32 *guide)
 {
@@ -2466,6 +2469,9 @@ static u64 pad_nav(int *combo, u32 *guide)
             nb |= NB_PLUS;
         if ((b & 1ull << 10) && (b & 1ull << 11))
             *combo = 1;
+        if (b && !(glyph_held >> s & 1))
+            glyph_slot = (int)s; /* (the pad pressed last: the NEWS tab shows its Y) */
+        glyph_held = b ? glyph_held | 1u << s : glyph_held & ~(1u << s);
         if (pads[s].connected && pads[s].raw & 1u << PAD_RAW_GUIDE_BIT)
             *guide = 1;
     }
@@ -3006,6 +3012,8 @@ static ULONGLONG news_opened;  /* (when the window came: it fades in from black)
 static float news_close_a0;     /* (the black over the window when Close was pressed: the fade to black starts from it) */
 static ULONGLONG news_closing; /* (when Close was pressed: the window fades to black, then the black to the game; 0: not closing) */
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
+static u64 news_y_held;             /* (the same for Y on the main menu, while the window is closed too) */
+static int news_by_hand;            /* opened by Y, not the start popup: each post shown is read (gpu_news.h news_ask_read) */
 #define NEWS_OUT_MS 250            /* the window to black */
 #define NEWS_BACK_MS 600           /* then the black to the game */
 
@@ -3071,6 +3079,8 @@ static void news_show(const News *n, int i)
         return;
     news_sel = i;
     news_cursor_fix(n);
+    if (news_by_hand)
+        news_ask_read(n->post[i].id);
 }
 
 static void news_activate(const News *n, int item)
@@ -3154,6 +3164,14 @@ static void news_pointer(LONG v, int moved)
         news_show(n, news_sel + 1);
 }
 
+/* The NEWS tab on the game's main menu (with posts, nothing else over it): Y opens the news (news_frame), menu_draw draws it. */
+static int news_tab_up(void)
+{
+    const News *n = news_now();
+    return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
+}
+int menu_tab_visible(void) { return news_tab_up(); }
+
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
  * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
 static int news_frame(u64 nb, int *toggle)
@@ -3173,10 +3191,29 @@ static int news_frame(u64 nb, int *toggle)
             news_cursor_fix(n);
             nhits = 0; /* (the settings menu's buttons are not this window's) */
             news_open_ = 1;
+            news_by_hand = 0; /* (the start popup: the posts are not read by it) */
             news_held = nb; /* (the press that opened it is not also a press in it) */
             news_opened = GetTickCount64();
             fprintf(stderr, "[news] open: \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
         }
+    }
+    int y_press = (nb & NB_Y) && !(news_y_held & NB_Y);
+    news_y_held = nb;
+    if (y_press && news_tab_up() && gfx_window_focused())
+    { /* Y on the main menu: the news, on the first post not read yet (else the newest), read as each is shown */
+        const News *n = news_now();
+        int u = news_first_unread(n);
+        news_sel = u >= 0 ? u : 0;
+        news_cur = NEWS_CLOSE; /* (Close first, like the start popup) */
+        news_cursor_fix(n);
+        nhits = 0;
+        news_open_ = 1;
+        news_by_hand = 1;
+        news_held = nb;
+        news_opened = GetTickCount64();
+        news_ask_read(n->post[news_sel].id);
+        fprintf(stderr, "[news] open (Y): \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
+        return 1;
     }
     if (!news_open_)
         return 0;
@@ -3216,6 +3253,8 @@ static int news_frame(u64 nb, int *toggle)
     for (u32 i = 0; i < sizeof MAP / sizeof *MAP && news_open_; i++)
         if (pressed & MAP[i].bit)
             news_press(MAP[i].ev);
+    if (pressed & NB_Y && news_open_)
+        news_close(); /* (Y again: closed) */
     return 1;
 }
 
@@ -3777,6 +3816,136 @@ static void news_draw(float w, float h, float s)
     news_fade(w, h);
 }
 
+/* ---- the NEWS tab on the game's main menu ----------------------------------------------- */
+/* A slim dark tab in the middle of the left edge, its right ends slanted (the launcher's look, after Rocket League's news
+ * tab), NEWS written up it, a red light blinking while a post is not read yet (gpu_news.h news_unread), and under it the
+ * button that opens the news: the game's Y as the pad pressed last shows it. */
+
+/* A line from (x0, y0) to (x1, y1), t thick, its ends grown by t / 2 (the strokes of a letter meet without gaps). */
+static void tab_stroke(float x0, float y0, float x1, float y1, float t, unsigned color)
+{
+    float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+    if (len <= 0)
+        return;
+    dx /= len;
+    dy /= len;
+    float h = t / 2, nx = -dy * h, ny = dx * h;
+    x0 -= dx * h, y0 -= dy * h, x1 += dx * h, y1 += dy * h;
+    float q[8] = {x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny};
+    ovl_quad(q, color);
+}
+
+static void tab_circle(float cx, float cy, float r, unsigned color)
+{
+    enum { N = 24 };
+    for (int i = 0; i < N; i += 2)
+    { /* (a fan of quads, two slices each) */
+        float a0 = 6.2831853f * (float)i / N, a1 = 6.2831853f * (float)(i + 1) / N, a2 = 6.2831853f * (float)(i + 2) / N;
+        float q[8] = {cx, cy, cx + r * cosf(a0), cy + r * sinf(a0), cx + r * cosf(a1), cy + r * sinf(a1), cx + r * cosf(a2), cy + r * sinf(a2)};
+        ovl_quad(q, color);
+    }
+}
+
+/* NEWS in strokes, read from the bottom up: letters `cap` high (across the screen, their tops to the left), starting at
+ * (x, y) - x the left of the letters, y the bottom of the first. Returns its length up the screen. */
+static float tab_word(float x, float y, float cap, float t, unsigned color, int draw)
+{
+    static const struct { float w; int n; float p[12][2]; } L[4] = {
+        {0.62f, 4, {{0, 1}, {0, 0}, {0.62f, 1}, {0.62f, 0}}},                                                                         /* N */
+        {0.52f, 4, {{0.52f, 0}, {0, 0}, {0, 1}, {0.52f, 1}}},                                                                         /* E */
+        {0.84f, 5, {{0, 0}, {0.2f, 1}, {0.42f, 0.3f}, {0.64f, 1}, {0.84f, 0}}},                                                         /* W */
+        {0.56f, 12, {{0.56f, 0.12f}, {0.46f, 0}, {0.1f, 0}, {0, 0.1f}, {0, 0.38f}, {0.1f, 0.48f}, {0.46f, 0.52f}, {0.56f, 0.62f}, {0.56f, 0.9f}, {0.46f, 1}, {0.1f, 1}, {0, 0.88f}}}, /* S */
+    };
+    float at = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        for (int i = 0; draw && i + 1 < L[k].n; i++)
+        { /* (letter x along the word = up the screen; letter y, its top 0 = across, to the left) */
+            float ax = x + L[k].p[i][1] * cap, ay = y - (at + L[k].p[i][0] * cap);
+            float bx = x + L[k].p[i + 1][1] * cap, by = y - (at + L[k].p[i + 1][0] * cap);
+            tab_stroke(ax, ay, bx, by, t, color);
+        }
+        if (k == 1 && draw)
+            tab_stroke(x + 0.5f * cap, y - at, x + 0.5f * cap, y - (at + 0.42f * cap), t, color); /* (E's middle bar) */
+        at += L[k].w * cap + (k < 3 ? 0.3f * cap : 0);
+    }
+    return at;
+}
+
+/* The game's Y, as the pad pressed last has it (the default layout is by position: the left face button on Xbox,
+ * Switch and PlayStation pads, the top one on a GameCube pad; an Xbox pad set to labels: its Y). */
+static void tab_glyph(float cx, float cy, float r, float s)
+{
+    int slot = glyph_slot >= 0 && pads[glyph_slot].connected ? glyph_slot : -1;
+    for (int i = 0; slot < 0 && i < PAD_SLOTS; i++)
+        if (pads[i].connected)
+            slot = i;
+    const unsigned DARK = OVL_RGBA(38, 40, 48, 255), WHITE = OVL_RGBA(240, 240, 245, 255);
+    float size = r * 1.35f;
+    if (slot < 0 && pad_keyboard_slot() >= 0)
+    { /* the keyboard: its key for Y, on a key cap */
+        char names[64] = "", key[16];
+        int i = pad_key_index("Y");
+        if (i >= 0)
+            pad_key_names(i, names, sizeof names);
+        snprintf(key, sizeof key, "%.*s", (int)strcspn(names, ","), names);
+        if (!key[0] || !_stricmp(key, "none"))
+            snprintf(key, sizeof key, "Y");
+        float ks = text_w(key, size) > 2.2f * r ? size * 0.7f : size, kw = text_w(key, ks) + 0.6f * r;
+        kw = kw < 2 * r ? 2 * r : kw;
+        ovl_rect(cx - kw / 2, cy - r, kw, 2 * r, OVL_RGBA(200, 202, 210, 255));
+        ovl_rect(cx - kw / 2, cy + r - 3 * s, kw, 3 * s, OVL_RGBA(120, 122, 132, 255));
+        ovl_text(cx - text_w(key, ks) / 2, cy - ks / 2 - 1.5f * s, ks, DARK, key);
+        return;
+    }
+    const PadInfo *p = slot >= 0 ? &pads[slot] : NULL;
+    const char *type = p ? p->type : "";
+    if (p && pad_is_gc(p))
+    { /* GameCube: the light grey Y */
+        tab_circle(cx, cy, r, OVL_RGBA(196, 198, 206, 255));
+        ovl_text(cx - text_w("Y", size) / 2, cy - size / 2, size, DARK, "Y");
+    }
+    else if (!_strnicmp(type, "ps", 2))
+    { /* PlayStation (always by position): the square */
+        tab_circle(cx, cy, r, DARK);
+        float a = r * 0.85f, t = 2.5f * s;
+        unsigned PINK = OVL_RGBA(236, 128, 196, 255);
+        ovl_rect(cx - a / 2, cy - a / 2, a, t, PINK);
+        ovl_rect(cx - a / 2, cy + a / 2 - t, a, t, PINK);
+        ovl_rect(cx - a / 2, cy - a / 2, t, a, PINK);
+        ovl_rect(cx + a / 2 - t, cy - a / 2, t, a, PINK);
+    }
+    else if (p && (p->xinput || !_strnicmp(type, "xbox", 4) || !_stricmp(type, "xinput")))
+    { /* Xbox: its X (blue) by position, its Y (yellow) by labels */
+        tab_circle(cx, cy, r, DARK);
+        const char *letter = p->layout == 1 ? "Y" : "X";
+        ovl_text(cx - text_w(letter, size) / 2, cy - size / 2, size, p->layout == 1 ? OVL_RGBA(250, 200, 40, 255) : OVL_RGBA(70, 140, 255, 255), letter);
+    }
+    else
+    { /* a Switch pad, or any other: Y */
+        tab_circle(cx, cy, r, DARK);
+        ovl_text(cx - text_w("Y", size) / 2, cy - size / 2, size, WHITE, "Y");
+    }
+}
+
+static void news_tab_draw(float w, float h, float s)
+{
+    (void)w;
+    float tw = 48 * s, th = 200 * s, cut = 18 * s, y0 = (h - th) / 2;
+    float q[8] = {0, y0, tw, y0 + cut, tw, y0 + th - cut, 0, y0 + th};
+    ovl_quad(q, OVL_RGBA(14, 16, 24, 225));
+    ovl_rect(0, y0 + 2 * s, 4 * s, th - 4 * s, OVL_RGBA(225, 60, 60, 255));
+    float r = 16 * s, gy = y0 + th - 39 * s, cx = 4 * s + (tw - 4 * s) / 2;
+    tab_glyph(cx, gy, r, s);
+    float cap = 22 * s, base = gy - r - 12 * s, len = tab_word(0, 0, cap, 0, 0, 0);
+    tab_word(cx - cap / 2, base, cap, 3.2f * s, OVL_RGBA(240, 240, 245, 255), 1);
+    if (news_unread())
+    { /* the light: blinking (a second and a fifth a beat) */
+        float t = (float)(GetTickCount64() % 1200) / 1200.0f, a = 0.25f + 0.75f * (0.5f + 0.5f * cosf(6.2831853f * t));
+        tab_circle(cx, base - len - 14 * s, 6 * s, OVL_RGBA(240, 50, 50, (unsigned)(255 * a)));
+    }
+}
+
 void menu_draw(float w, float h)
 {
     float s = h / 1080.0f;
@@ -3784,6 +3953,8 @@ void menu_draw(float w, float h)
     {
         if (news_open_)
             news_draw(w, h, s);
+        else if (news_tab_up())
+            news_tab_draw(w, h, s);
         draw_toast(w, h, s);
         return;
     }

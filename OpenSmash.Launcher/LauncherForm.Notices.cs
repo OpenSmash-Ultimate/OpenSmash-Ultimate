@@ -15,19 +15,32 @@ namespace OpenSmash.Launcher
     // The news (OpenSmash.Core/Notices.cs): posts from the OpenSmash team, read once at start from the repository's
     // notices/launcher.json, shown on the NEWS page of the header (HOME / MODS / COMPETITIVE / SETTINGS / NEWS): the chosen
     // post large (its picture behind, title, subtitle, text and at most one button to our own sites or a page of this
-    // launcher), the others as cards below. NEWS in the header carries a red dot while a post is not seen yet; a post's id is
-    // written to config\notices_seen.txt as it is shown.
+    // launcher), the others as cards below. NEWS in the header carries a red dot while a post is not read yet; a post's id is
+    // written to config\notices_seen.txt and config\news_read.txt as it is shown here (the page is only ever opened by the
+    // player). The game's start popup writes only the first, Y on the game's main menu both (runtime/gpu_news.c).
     public partial class LauncherForm
     {
         List<Notice> _news = new();
         HashSet<string> _newsSeen = new();
+        HashSet<string> _newsRead = new();   // (the red dots)
         readonly Dictionary<string, Image> _newsImages = new();   // (by id; a post without one is drawn without a picture)
         int _newsSel;
         double _newsSelAt;
 
         string NoticesSeenFile => GameFolder.ConfigFile(_repo, Notices.SeenFile);
+        string NewsReadFile => GameFolder.ConfigFile(_repo, Notices.ReadFile);
         Notice? NewsPost => _newsSel >= 0 && _newsSel < _news.Count ? _news[_newsSel] : null;
-        bool NewsUnseen => _news.Any(n => !_newsSeen.Contains(n.Id));
+        bool NewsUnseen => _news.Any(n => !_newsRead.Contains(n.Id));
+
+        // (back in front, after the game: Y there may have read some)
+        void NewsReadReload()
+        {
+            if (_news.Count == 0) return;
+            var read = Notices.Seen(NewsReadFile);
+            if (read.SetEquals(_newsRead)) return;
+            _newsRead = read;
+            Invalidate();
+        }
 
         async Task NoticesInitAsync()
         {
@@ -35,6 +48,7 @@ namespace OpenSmash.Launcher
             if (json == null || IsDisposed) return;
             var all = Notices.Parse(json);
             _newsSeen = Notices.Seen(NoticesSeenFile);
+            _newsRead = Notices.Seen(NewsReadFile);
             _news = Notices.Current(all, DateTime.UtcNow);
             if (_view == "news") NewsEnter();
             Invalidate();   // (the dot on NEWS in the header)
@@ -234,10 +248,10 @@ namespace OpenSmash.Launcher
             _rankedFlashAt = Now;
         }
 
-        // (GoView("news")) the first post not seen yet, else the newest
+        // (GoView("news")) the first post not read yet, else the newest
         void NewsEnter()
         {
-            int u = _news.FindIndex(n => !_newsSeen.Contains(n.Id));
+            int u = _news.FindIndex(n => !_newsRead.Contains(n.Id));
             _newsSelAt = 0;
             SelectNews(u >= 0 ? u : 0);
         }
@@ -249,7 +263,8 @@ namespace OpenSmash.Launcher
             if (i != _newsSel || _newsSelAt == 0) _newsSelAt = Now;
             _newsSel = i;
             string id = _news[i].Id;
-            if (_newsSeen.Add(id)) Notices.MarkSeen(NoticesSeenFile, id);   // (as it is shown: the dot goes)
+            if (_newsSeen.Add(id)) Notices.MarkSeen(NoticesSeenFile, id);
+            if (_newsRead.Add(id)) Notices.MarkRead(NewsReadFile, id);   // (as it is shown: the dot goes)
             Invalidate();
         }
 
@@ -481,7 +496,7 @@ namespace OpenSmash.Launcher
             using (var lg = new LinearGradientBrush(new RectangleF(x, y + h * 0.4f - 1, w, h * 0.6f + 2), Color.FromArgb(0, Theme.Bg), A(Color.FromArgb(230, Theme.Bg)), 90f))
                 g.FillRectangle(lg, x, y + h * 0.4f, w, h * 0.6f);
             Theme.DrawText(g, n.Title.ToUpperInvariant(), FM(11 * s, true), A(sel ? Theme.Text : Theme.Muted), x + 10 * s, y + h - 26 * s, w - 20 * s, 18 * s, localize: false);
-            if (!_newsSeen.Contains(n.Id))
+            if (!_newsRead.Contains(n.Id))
                 using (var b = new SolidBrush(A(Theme.Accent))) g.FillEllipse(b, x + w - 16 * s, y + 8 * s, 8 * s, 8 * s);
             g.Restore(cs);
             using (var pen = new Pen(A(sel ? Theme.Accent : Theme.Mix(Theme.Line, Theme.Text, hv * 0.5f)), Math.Max(1, (sel ? 2.5f : 1f) * s))) g.DrawPath(pen, p);

@@ -180,41 +180,105 @@ const News *news_load(void) {
 
 const News *news_now(void) { return published; }
 
-/* ---- seen ------------------------------------------------------------------------------ */
-/* Where the launcher keeps it (OpenSmash.Launcher/Program.cs GameFolder.ConfigFile): config/ once config/version.ini is there. */
-static const char *seen_path(void) {
+/* ---- seen and read ----------------------------------------------------------------------- */
+/* Where the launcher keeps them (OpenSmash.Launcher/Program.cs GameFolder.ConfigFile): config/ once config/version.ini is there. */
+static const char *list_path(const char *name, char *out, size_t size) {
     struct stat st;
-    return stat("config/version.ini", &st) == 0 ? "config/notices_seen.txt" : "notices_seen.txt";
+    snprintf(out, size, "%s%s", stat("config/version.ini", &st) == 0 ? "config/" : "", name);
+    return out;
 }
 
-int news_seen(const char *id) {
-    FILE *f = fopen(seen_path(), "rb");
+static int list_has(const char *name, const char *id) {
+    char path[64];
+    FILE *f = fopen(list_path(name, path, sizeof path), "rb");
     if (!f) return 0;
     char line[160];
-    int seen = 0;
-    while (!seen && fgets(line, sizeof line, f)) {
+    int has = 0;
+    while (!has && fgets(line, sizeof line, f)) {
         char *s = line, *e;
         while (*s == ' ' || *s == '\t') s++;
         if (*s == '#') continue;
         e = s + strlen(s);
         while (e > s && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
-        seen = !strcmp(s, id);
+        has = !strcmp(s, id);
     }
     fclose(f);
-    return seen;
+    return has;
 }
 
-void news_mark_seen(const char *id) {
-    if (!id[0] || news_seen(id)) return;
-    const char *path = seen_path();
+static void list_add(const char *name, const char *head, const char *id) {
+    if (!id[0] || list_has(name, id)) return;
+    char path[64];
+    list_path(name, path, sizeof path);
     struct stat st;
     int fresh = stat(path, &st) != 0;
     FILE *f = fopen(path, "ab");
     if (!f) return;
-    if (fresh) fputs("# launcher notices already shown (OpenSmash.Core/Notices.cs): one id a line\n", f);
+    if (fresh) fputs(head, f);
     fprintf(f, "%s\n", id);
     fclose(f);
 }
+
+int news_seen(const char *id) { return list_has("notices_seen.txt", id); }
+void news_mark_seen(const char *id) { list_add("notices_seen.txt", "# launcher notices already shown (OpenSmash.Core/Notices.cs): one id a line\n", id); }
+int news_read(const char *id) { return list_has("news_read.txt", id); }
+static void news_mark_read(const char *id) {
+    list_add("news_read.txt", "# news posts the player opened (OpenSmash.Core/Notices.cs ReadFile): one id a line\n", id);
+}
+
+/* The posts the player has opened, asked from the vsync thread (written by the news thread: files are not read there). */
+#define READ_ASKS 8
+static SRWLOCK read_lock = SRWLOCK_INIT;
+static char read_ask[READ_ASKS][72];
+static int read_asks;
+static volatile LONG unread_now, main_menu_now, read_wake;
+static const News *unread_of;   /* (the posts unread_mask is for: a bit a post not read yet) */
+static LONG unread_mask;
+
+void news_ask_read(const char *id) {
+    AcquireSRWLockExclusive(&read_lock);
+    int dup = 0;
+    for (int i = 0; i < read_asks; i++) dup |= !strcmp(read_ask[i], id);
+    if (!dup && read_asks < READ_ASKS) snprintf(read_ask[read_asks++], sizeof read_ask[0], "%s", id);
+    ReleaseSRWLockExclusive(&read_lock);
+    InterlockedExchange(&read_wake, 1);
+}
+
+/* (the news thread) the asks written, then whether a post is not read yet */
+static void read_update(void) {
+    char ids[READ_ASKS][72];
+    AcquireSRWLockExclusive(&read_lock);
+    int n = read_asks;
+    memcpy(ids, read_ask, sizeof ids);
+    read_asks = 0;
+    ReleaseSRWLockExclusive(&read_lock);
+    for (int i = 0; i < n; i++) {
+        news_mark_read(ids[i]);
+        fprintf(stderr, "[news] read: \"%s\"\n", ids[i]);
+    }
+    const News *news = news_load();
+    LONG mask = 0;
+    for (int i = 0; i < news->n && i < 31; i++)
+        if (!news_read(news->post[i].id)) mask |= 1L << i;
+    AcquireSRWLockExclusive(&read_lock);
+    unread_of = news;
+    unread_mask = mask;
+    ReleaseSRWLockExclusive(&read_lock);
+    InterlockedExchange(&unread_now, mask != 0);
+}
+
+int news_unread(void) { return unread_now; }
+
+int news_first_unread(const News *n) {
+    int first = -1;
+    AcquireSRWLockExclusive(&read_lock);
+    if (n && n == unread_of)
+        for (int i = 0; i < n->n && i < 31 && first < 0; i++)
+            if (unread_mask >> i & 1) first = i;
+    ReleaseSRWLockExclusive(&read_lock);
+    return first;
+}
+int news_on_main_menu(void) { return main_menu_now; }
 
 /* ---- the start popup -------------------------------------------------------------------- */
 /* Once a session, as the title screen is left (the press that leaves it), else when the main menu is first up. The game's current scene (game 13.0.5, found M127.6):
@@ -225,6 +289,7 @@ void news_mark_seen(const char *id) {
 static volatile LONG start_pick = -1;
 static void start_show(void) {
     const News *news = news_load();
+    read_update();
     for (int i = 0; i < news->n; i++)
         if (!news_seen(news->post[i].id)) {
             news_mark_seen(news->post[i].id);   /* (as it is shown: a game closed now does not show it again) */
@@ -251,6 +316,29 @@ static void scene_now(char name[32], u32 *hash) {
     name[31] = 0;
     for (int i = 0; i < 31 && name[i]; i++)
         if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
+}
+
+/* For the rest of the game, after the start popup: whether the main menu is up (the NEWS tab and Y, gpu_menu.c), and
+ * whether a post is not read yet (its light). The scene ten times a second; the files every two seconds, or at an ask. */
+static void main_menu_watch(void) {
+    char last[32] = "";
+    ULONGLONG files = 0;
+    for (;;) {
+        char name[32];
+        u32 hash;
+        scene_now(name, &hash);
+        if (strcmp(name, last)) {
+            fprintf(stderr, "[news] scene \"%s\"\n", name);
+            snprintf(last, sizeof last, "%s", name);
+        }
+        InterlockedExchange(&main_menu_now, hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene"));
+        ULONGLONG now = GetTickCount64();
+        if (InterlockedExchange(&read_wake, 0) || now - files >= 2000) {
+            files = now;
+            read_update();
+        }
+        Sleep(100);
+    }
 }
 #endif
 
@@ -280,6 +368,7 @@ static DWORD WINAPI start_thread(LPVOID arg) {
             Sleep(logged ? 1000 : title ? 20 : 100);   /* (often while the title is up: the popup comes with the press) */
         }
         start_show();
+        main_menu_watch();
         return 0;
     }
 #else
@@ -287,6 +376,9 @@ static DWORD WINAPI start_thread(LPVOID arg) {
 #endif
     Sleep(ms);
     start_show();
+#ifdef _WIN32
+    main_menu_watch();
+#endif
     return 0;
 }
 
