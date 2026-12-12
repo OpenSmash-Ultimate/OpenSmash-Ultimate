@@ -43,6 +43,22 @@ static partial class Tests
         var pages = Notices.Parse("{\"schema\":1,\"notices\":[{\"id\":\"a\",\"text\":\"t\",\"page\":\"ranked\"},{\"id\":\"b\",\"text\":\"t\",\"page\":\"format-disk\"}]}");
         Check(pages[0].Page == "ranked" && pages[0].HasLink && pages[0].Button == "Open", "page: a launcher page of the list, a button for it");
         Check(pages[1].Page == "" && !pages[1].HasLink, "page: one not in the list is ignored (the notice stays, OK only)");
+        // the news page's fields: a subtitle, and a picture next to the file (a plain PNG name under images/, nothing else)
+        var pics = Notices.Parse("""
+        {"schema": 1, "notices": [
+          {"id": "p1", "title": "T", "subtitle": "Sub\u0007title", "text": "t", "image": "images/ranked-on-arena.png"},
+          {"id": "p2", "text": "t", "image": "images/../launcher.png"},
+          {"id": "p3", "text": "t", "image": "images/a.jpg"},
+          {"id": "p4", "text": "t", "image": "https://example.com/a.png"},
+          {"id": "p5", "text": "t", "image": "launcher.png"},
+          {"id": "p6", "text": "t", "image": "images/sub/a.png"}
+        ]}
+        """);
+        Check(pics.Count == 6 && pics[0].Subtitle == "Subtitle" && pics[0].Image == "images/ranked-on-arena.png", "subtitle cleaned; a picture under images/ kept");
+        Check(pics.Skip(1).All(n => n.Image == ""), "a picture elsewhere, of another kind or in a folder: no picture, the notice kept");
+        Check(Notices.ImageSource("images/a.png", "https://raw.githubusercontent.com/x/y/main/notices/launcher.json") == "https://raw.githubusercontent.com/x/y/main/notices/images/a.png", "picture: next to the file on GitHub");
+        Check(Notices.ImageSource("images/../a.png", "https://raw.githubusercontent.com/x/y/main/notices/launcher.json") == "", "picture: a name that climbs out is refused");
+        Check(Notices.ImageSource("images/a.png", "http://example.com/notices/launcher.json") == "", "picture: not over plain http");
         Check(Notices.Parse("{\"schema\": 2, \"notices\": [{\"id\": \"a\", \"text\": \"b\"}]}").Count == 0, "another schema: nothing");
         Check(Notices.Parse("not json").Count == 0 && Notices.Parse("").Count == 0 && Notices.Parse("[]").Count == 0, "not the file: nothing");
         Check(Notices.Parse("{\"schema\":1,\"notices\":[{\"id\":\"a\",\"text\":\"" + new string('x', Notices.MaxBytes) + "\"}]}").Count == 0, "too big: nothing");
@@ -58,6 +74,7 @@ static partial class Tests
         Check(Notices.Next(all, Notices.Seen(seenFile), new DateTime(2099, 6, 1, 0, 0, 0, DateTimeKind.Utc))?.Id == "later", "'later' once its date came");
         Notices.MarkSeen(seenFile, "plain"); Notices.MarkSeen(seenFile, "long"); Notices.MarkSeen(seenFile, "later");
         Check(Notices.Next(all, Notices.Seen(seenFile), now) == null, "all seen: none");
+        Check(string.Join(",", Notices.Current(all, now).Select(n => n.Id)) == "ranked-on-arena,plain,long", "the news page: every notice inside its dates, seen or not, in the file's order");
 
         // the source: a local file for tests; only https otherwise; the repository's file parses (and is empty: nothing shown)
         string local = Path.Combine(root, "launcher.json");
@@ -65,6 +82,18 @@ static partial class Tests
         using (var http = new System.Net.Http.HttpClient(new Refuse()))
         {
             Check(Notices.Fetch(http, CancellationToken.None, local).GetAwaiter().GetResult() == json, "a local file read as the source");
+            Directory.CreateDirectory(Path.Combine(root, "images"));
+            byte[] Png(int w, int h) { var b = new byte[64]; new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52 }.CopyTo(b, 0);
+                b[16] = (byte)(w >> 24); b[17] = (byte)(w >> 16); b[18] = (byte)(w >> 8); b[19] = (byte)w; b[20] = (byte)(h >> 24); b[21] = (byte)(h >> 16); b[22] = (byte)(h >> 8); b[23] = (byte)h; return b; }
+            File.WriteAllBytes(Path.Combine(root, "images", "pic.png"), Png(960, 540));
+            File.WriteAllBytes(Path.Combine(root, "images", "huge.png"), Png(30000, 30000));
+            File.WriteAllBytes(Path.Combine(root, "images", "notpng.png"), new byte[] { 1, 2, 3 });
+            File.WriteAllBytes(Path.Combine(root, "images", "big.png"), new byte[Notices.MaxImageBytes + 1]);
+            Check(Notices.FetchImage(http, "images/pic.png", CancellationToken.None, local).GetAwaiter().GetResult()?.Length == 64, "picture: read next to a local file");
+            Check(Notices.FetchImage(http, "images/huge.png", CancellationToken.None, local).GetAwaiter().GetResult() == null, "picture: a header bigger than MaxImageSide, not decoded");
+            Check(Notices.FetchImage(http, "images/notpng.png", CancellationToken.None, local).GetAwaiter().GetResult() == null, "picture: not a PNG, refused");
+            Check(Notices.FetchImage(http, "images/big.png", CancellationToken.None, local).GetAwaiter().GetResult() == null, "picture: too big, not read");
+            Check(Notices.FetchImage(http, "images/a.png", CancellationToken.None, "https://raw.githubusercontent.com/x/y/main/notices/launcher.json").GetAwaiter().GetResult() == null, "picture: no network, nothing, no exception");
             Check(Notices.Fetch(http, CancellationToken.None, "http://example.com/notices.json").GetAwaiter().GetResult() == null, "plain http: not asked");
             Check(Notices.Fetch(http, CancellationToken.None, "https://raw.githubusercontent.com/x/y/main/notices/launcher.json").GetAwaiter().GetResult() == null, "no network: nothing, no exception");
         }
@@ -76,11 +105,23 @@ static partial class Tests
             if (File.Exists(Path.Combine(d.FullName, "notices", "launcher.json"))) shipped = Path.Combine(d.FullName, "notices", "launcher.json");
         Check(shipped != "", "notices/launcher.json is in the repository");
         if (shipped != "")
-            Check(Notices.Parse(File.ReadAllText(shipped)).Count == 0 && File.ReadAllText(shipped).Contains("\"schema\": 1"), "notices/launcher.json: the shipped file parses, no notice yet");
+        {
+            string text = File.ReadAllText(shipped);
+            var posts = Notices.Parse(text);
+            int raw = System.Text.Json.JsonDocument.Parse(text).RootElement.GetProperty("notices").GetArrayLength();
+            Check(text.Contains("\"schema\": 1") && posts.Count == raw, "notices/launcher.json: the shipped file parses, every notice kept");
+            foreach (var n in posts)
+            {
+                string pic = Notices.ImageSource(n.Image, shipped);
+                Check(n.Image.Length == 0 || (File.Exists(pic) && new FileInfo(pic).Length <= Notices.MaxImageBytes), $"notices/launcher.json: {n.Id}'s picture is in the repository, small enough");
+                Check(n.Title.Length > 0, $"notices/launcher.json: {n.Id} has a title");
+            }
+        }
     }
 
-    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws a made-up notice over the home page into notice.png; with
-    // LAUNCHER_TEST_NOTICE=<a notices file>, its first notice into notice-file.png, as a draft looks before it goes online)
+    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws made-up news: the news page into notice.png, the home page with its NEWS
+    // tab into notice-tab.png; with LAUNCHER_TEST_NOTICE=<a notices file>, its news page into notice-file.png (and its
+    // pictures, read next to the file), as a draft looks before it goes online)
     static void NoticeRender(string repo, string outDir, string? file = null)
     {
         Directory.CreateDirectory(repo);
@@ -88,13 +129,25 @@ static partial class Tests
         using var form = new LauncherForm(repo, repo, Path.Combine(repo, "build"), preview: true);
         var type = typeof(LauncherForm);
         var flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var notice = Notices.Parse(file != null ? File.ReadAllText(file) : """
-        {"schema": 1, "notices": [{"id": "test-notice", "title": "A test notice",
+        var news = Notices.Parse(file != null ? File.ReadAllText(file) : """
+        {"schema": 1, "notices": [{"id": "test-notice", "title": "A test notice", "subtitle": "With a subtitle",
           "text": "This is a made-up notice for the screenshot.\nIt has two paragraphs, and one link to one of our sites.",
-          "button": "Open the site", "url": "https://opensmashultimate.com/"}]}
-        """)[0];
-        type.GetField("_notice", flags)!.SetValue(form, notice);
-        type.GetField("_noticePrompt", flags)!.SetValue(form, true);
+          "button": "Open the site", "url": "https://opensmashultimate.com/"},
+          {"id": "second", "title": "An older post", "text": "Another post, as a card."},
+          {"id": "third", "title": "Older still", "text": "A third card."}]}
+        """);
+        type.GetField("_news", flags)!.SetValue(form, news);
+        if (file != null)
+        {
+            var images = (Dictionary<string, System.Drawing.Image>)type.GetField("_newsImages", flags)!.GetValue(form)!;
+            using var http = new System.Net.Http.HttpClient(new Refuse());
+            foreach (var n in news.Where(n => n.Image.Length > 0))
+            {
+                byte[]? bytes = Notices.FetchImage(http, n.Image, CancellationToken.None, file).GetAwaiter().GetResult();
+                Check(bytes != null, $"notice file: {n.Id}'s picture read");
+                if (bytes != null) images[n.Id] = new System.Drawing.Bitmap(new MemoryStream(bytes));
+            }
+        }
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new System.Drawing.Point(-20000, -20000);
         form.ClientSize = new System.Drawing.Size(1280, 720);
@@ -103,7 +156,25 @@ static partial class Tests
         type.GetField("_shownAt", flags)!.SetValue(form, 0d);
         type.GetField("_heroAt", flags)!.SetValue(form, -10d);
         using (var warm = new System.Drawing.Bitmap(1280, 720)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, 1280, 720));
-        type.GetField("_noticePromptAt", flags)!.SetValue(form, -10d);
+        List<string> Hits() => ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>()
+            .Select(h => (string)(h.GetType().GetField("Id")?.GetValue(h) ?? h.GetType().GetProperty("Id")!.GetValue(h)!)).ToList();
+        if (file == null)
+        {
+            Thread.Sleep(1200); Application.DoEvents();
+            type.GetField("_heroAt", flags)!.SetValue(form, -10d);   // (OnShown may have come in just now: the entrance done)
+            using (var bmp = new System.Drawing.Bitmap(1280, 720))
+            {
+                form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 1280, 720));
+                bmp.Save(Path.Combine(outDir, "notice-tab.png"));
+            }
+            Check(Hits().Contains("news:tab"), "news: the home page has its NEWS tab");
+            type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:tab" });
+            Check((bool)type.GetField("_newsOpen", flags)!.GetValue(form)!, "news: the tab opens the page");
+        }
+        else type.GetMethod("OpenNews", flags)!.Invoke(form, new object[] { 0 });
+        using (var warm = new System.Drawing.Bitmap(1280, 720)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, 1280, 720));
+        type.GetField("_newsOpenAt", flags)!.SetValue(form, -10d);
+        type.GetField("_newsSelAt", flags)!.SetValue(form, -10d);
         Thread.Sleep(1200); Application.DoEvents();
         using (var bmp = new System.Drawing.Bitmap(1280, 720))
         {
@@ -111,11 +182,12 @@ static partial class Tests
             bmp.Save(Path.Combine(outDir, file != null ? "notice-file.png" : "notice.png"));
         }
         if (file != null) { form.Close(); return; }
-        var hits = ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>()
-            .Select(h => (string)(h.GetType().GetField("Id")?.GetValue(h) ?? h.GetType().GetProperty("Id")!.GetValue(h)!)).ToList();
-        Check(hits.Contains("notice:ok") && hits.Contains("notice:open") && hits.Contains("notice:block"), "notice: OK, the link and the block drawn");
-        type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "notice:ok" });
-        Check(!(bool)type.GetField("_noticePrompt", flags)!.GetValue(form)!, "notice: OK closes it");
+        var hits = Hits();
+        Check(hits.Contains("news:close") && hits.Contains("news:open") && hits.Contains("news:block") && hits.Contains("news:card:2"), "news: CLOSE, the link, the cards and the block drawn");
+        type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:card:1" });
+        Check((int)type.GetField("_newsSel", flags)!.GetValue(form)! == 1, "news: a card chooses its post");
+        type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:close" });
+        Check(!(bool)type.GetField("_newsOpen", flags)!.GetValue(form)!, "news: CLOSE closes it");
         form.Close();
     }
 }

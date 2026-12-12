@@ -331,7 +331,7 @@ namespace OpenSmash.Launcher
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
-                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: a notice from the team, shown once)
+                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS tab of the home page)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -697,7 +697,7 @@ namespace OpenSmash.Launcher
                 _ = ApplyUpdateAsync();
                 return;
             }
-            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _noticePrompt) return;
+            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _newsOpen) return;
             if (_newModsPending)
             {
                 _newModsPending = false;
@@ -715,7 +715,7 @@ namespace OpenSmash.Launcher
                 Invalidate();
                 return;
             }
-            TryShowNotice();   // (last: a notice from the team, once - LauncherForm.Notices.cs)
+            TryShowNotice();   // (last: the news page, once on a post not seen yet - LauncherForm.Notices.cs)
         }
 
         static bool FileSaysOff(string f)
@@ -2663,7 +2663,7 @@ namespace OpenSmash.Launcher
         {
             var nav = new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right };
             if (nav.Contains(e.KeyCode)) { _keys = true; _hover = ""; }
-            if (NoticeKey(e)) return;   // (a notice from the team on screen: LauncherForm.Notices.cs)
+            if (NoticeKey(e)) return;   // (the news page on screen: LauncherForm.Notices.cs)
 
             if (_newModsPrompt)
             {

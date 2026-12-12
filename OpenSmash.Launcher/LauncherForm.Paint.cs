@@ -553,7 +553,7 @@ namespace OpenSmash.Launcher
             if (_rebuildPrompt) PaintRebuildPrompt(g, W, H);
             if (_sharePrompt) PaintSharePrompt(g, W, H);
             if (_checkModsPrompt) PaintCheckModsPrompt(g, W, H);
-            if (_noticePrompt) PaintNoticePrompt(g, W, H);   // (LauncherForm.Notices.cs)
+            if (_newsOpen) PaintNoticePrompt(g, W, H);   // (LauncherForm.Notices.cs: the news page)
         }
 
         // ---------------------------------------------------------------------------
@@ -928,6 +928,7 @@ namespace OpenSmash.Launcher
             }
 
             PaintCommunity(g, W, H);   // (LauncherForm.Community.cs)
+            PaintNewsTab(g, W, H);   // (LauncherForm.Notices.cs)
         }
 
         // M5 12h12 M12 5l7 7-7 7, the arrow of the site's GET IT button
