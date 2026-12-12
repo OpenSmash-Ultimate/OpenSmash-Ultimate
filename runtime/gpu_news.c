@@ -25,7 +25,7 @@ int bench_on(void);   /* (hle_bench.c: the character test bench) */
 
 #define NEWS_DIR "build/work/news/"
 #define NEWS_PIC_W 3840
-#define NEWS_PIC_H 2160
+#define NEWS_PIC_H (2160 + 256)   /* (the card and its strip of chosen buttons) */
 #define NEWS_FILE_MAX (256 * 1024)
 
 static SRWLOCK load_lock = SRWLOCK_INIT;
@@ -82,13 +82,26 @@ static void load_picture(NewsPost *p, const char *name) {
 
 static int post_ok(const NewsPost *p) { return p->id[0] && p->text[0]; }
 
-/* A "hit" line: one of the card's buttons ("close 156 990 194 56 13"). */
+/* (the card read) its buttons inside it, their chosen looks inside the picture under it; else no card */
+static void news_card_ok(NewsPost *p) {
+    if (!p->rgba) return;
+    if (p->view < 8 || p->view > p->h) p->hits = 0;
+    for (int i = 0; i < NEWS_ITEMS; i++) {
+        const float *v = p->hit[i];
+        if (p->hits >> i & 1 && (v[0] + v[2] > (float)p->w || v[1] + v[3] > (float)p->view || v[5] + v[2] > (float)p->w ||
+                                 v[6] < (float)p->view || v[6] + v[3] > (float)p->h))
+            p->hits &= ~(1u << i);
+    }
+}
+
+/* A "hit" line: one of the card's buttons and where it is chosen ("close 156 990 193.5 55.5 13.33 316 1088"); checked
+ * against the picture once it is read (news_card_ok). */
 static void set_hit(NewsPost *p, const char *value) {
     static const char *const names[NEWS_ITEMS] = {"act", "back", "fwd", "close"};
     char name[8];
-    float v[5];
-    if (sscanf(value, "%7s %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4]) != 6) return;
-    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[4] < 0 || v[4] > v[2] || v[0] + v[2] > NEWS_PIC_W || v[1] + v[3] > NEWS_PIC_H) return;
+    float v[7];
+    if (sscanf(value, "%7s %f %f %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) != 8) return;
+    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[4] < 0 || v[4] > v[2] || v[5] < 0 || v[6] < 0) return;
     for (int i = 0; i < NEWS_ITEMS; i++)
         if (!strcmp(name, names[i])) { memcpy(p->hit[i], v, sizeof v); p->hits |= 1u << i; }
 }
@@ -108,7 +121,7 @@ static News *parse(char *text) {
             *tab = 0;
             const char *key = line, *value = tab + 1;
             if (!strcmp(key, "id")) {
-                if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news->n++; }
+                if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news_card_ok(p); news->n++; }
                 p = NULL;
                 image[0] = 0;
                 if (news->n < NEWS_MAX) { p = &news->post[news->n]; memset(p, 0, sizeof *p); set(p->id, sizeof p->id, value); }
@@ -121,11 +134,12 @@ static News *parse(char *text) {
                 else if (!strcmp(key, "page")) { if (!strcmp(value, "ranked")) snprintf(p->page, sizeof p->page, "%s", value); }   /* (the launcher's pages the game may ask for) */
                 else if (!strcmp(key, "image")) snprintf(image, sizeof image, "%s", value);
                 else if (!strcmp(key, "hit")) set_hit(p, value);
+                else if (!strcmp(key, "view")) p->view = (unsigned)strtoul(value, NULL, 10);
             }
         }
         line = end ? end + 1 : NULL;
     }
-    if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news->n++; }
+    if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news_card_ok(p); news->n++; }
     for (int i = 0; i < news->n; i++)
         if (!news->post[i].url[0] && !news->post[i].page[0]) news->post[i].button[0] = 0;   /* (no link and no page: no button) */
         else if (!news->post[i].button[0]) snprintf(news->post[i].button, sizeof news->post[i].button, "Open");

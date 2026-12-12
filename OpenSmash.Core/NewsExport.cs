@@ -8,7 +8,9 @@
 //              game shows it pixel for pixel; MaxCardW x MaxCardH at most. Its width and height as
 //              little-endian u32, then width * height * 4 bytes RGBA (straight alpha). The first MaxCards posts have one.
 //              "hit" lines in news.txt (name x y w h cut, in the card's pixels; names act, close, back, fwd) say where its
-//              buttons are drawn: slanted, their top edge `cut` to the right of the bottom one.
+//              buttons are drawn: slanted, their top edge `cut` to the right of the bottom one; then where the same button
+//              chosen is in the picture (lit x, y). The card is "view" pixels high; under it, a strip of those chosen
+//              buttons (MaxStrip at most).
 // The game's letters are ASCII and a few others: common typographic punctuation is written as its ASCII look (Plain).
 // Only what the launcher already checked is written: the link only when SafeLink keeps it, the page only when it is one
 // of Notices.Pages. The game's button asks for the page when there is one (LauncherForm.Notices.cs NewsPageRequest), else
@@ -23,7 +25,7 @@ namespace OpenSmash.Core
 {
     public static class NewsExport
     {
-        public const int MaxCardW = 3840, MaxCardH = 2160, MaxCards = 3;
+        public const int MaxCardW = 3840, MaxCardH = 2160, MaxStrip = 256, MaxCards = 3;
 
         /// <summary>a card's size for a monitor of w x h pixels: the largest 16:9 that fits it, 1280 x 720 to MaxCardW x MaxCardH</summary>
         public static (int W, int H) CardSize(int w, int h)
@@ -35,9 +37,10 @@ namespace OpenSmash.Core
         public const string TextFile = "news.txt";
 
         /// <summary>a button drawn on a card: act (the post's), close, back, fwd (the post before / after)</summary>
-        public record Hit(string Name, float X, float Y, float W, float H, float Cut);
+        public record Hit(string Name, float X, float Y, float W, float H, float Cut, float LitX = 0, float LitY = 0);
         /// <summary>a post's card: CardW x CardH RGBA and where its buttons are</summary>
-        public record Card(int W, int H, byte[] Rgba, IReadOnlyList<Hit> Hits);
+        /// (H: the picture's height: View, then a strip with each button as it looks chosen, at its hit's LitX, LitY)
+        public record Card(int W, int H, byte[] Rgba, IReadOnlyList<Hit> Hits, int View);
 
         /// <summary>build\work\news of a build folder</summary>
         public static string Folder(string buildDir) => Path.Combine(buildDir, "work", "news");
@@ -109,8 +112,9 @@ namespace OpenSmash.Core
                 if (card(n) is Card c)
                 {
                     sb.Append("image\t").Append(ImageFile(n.Id)).Append('\n');
+                    sb.Append("view\t").Append(c.View).Append('\n');
                     foreach (var h in c.Hits)
-                        sb.Append(FormattableString.Invariant($"hit\t{h.Name} {h.X:0} {h.Y:0} {h.W:0} {h.H:0} {h.Cut:0}")).Append('\n');
+                        sb.Append(FormattableString.Invariant($"hit\t{h.Name} {h.X:0.##} {h.Y:0.##} {h.W:0.##} {h.H:0.##} {h.Cut:0.##} {h.LitX:0.##} {h.LitY:0.##}")).Append('\n');
                 }
             }
             return sb.ToString();
@@ -119,7 +123,7 @@ namespace OpenSmash.Core
         /// <summary>a picture file's bytes: w x h, then the pixels (RGBA, w * h * 4 bytes)</summary>
         public static byte[] Rgba(int w, int h, byte[] rgba)
         {
-            if (w < 1 || h < 1 || w > MaxCardW || h > MaxCardH || rgba == null || rgba.Length != w * h * 4)
+            if (w < 1 || h < 1 || w > MaxCardW || h > MaxCardH + MaxStrip || rgba == null || rgba.Length != w * h * 4)
                 throw new ArgumentException("a picture of the wrong size");
             var b = new byte[8 + rgba.Length];
             BitConverter.TryWriteBytes(b.AsSpan(0, 4), (uint)w);

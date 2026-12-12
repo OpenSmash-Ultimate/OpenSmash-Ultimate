@@ -22,9 +22,10 @@ void overlay_message(const char *text, float progress);
 typedef struct OverlayVertex { float x, y, u, v; unsigned color; } OverlayVertex;
 unsigned overlay_quads(unsigned w, unsigned h, int show, const char *detail, const OverlayVertex **verts);
 const unsigned char *overlay_coverage(unsigned *w, unsigned *h);
-/* The picture ovl_image asked for this frame (after overlay_quads): its 6 vertices (u, v 0..1, colour white), pixels
- * and version; 0 when none. */
-int overlay_image(OverlayVertex v[6], const unsigned char **rgba, unsigned *w, unsigned *h, unsigned *version);
+/* The picture ovl_image asked for this frame (after overlay_quads): its parts' vertices (6 each: u, v 0..1, colour
+ * white), pixels and version; returns the number of vertices, 0 when none. */
+#define OVL_IMAGE_PARTS 4
+unsigned overlay_image(OverlayVertex v[OVL_IMAGE_PARTS * 6], const unsigned char **rgba, unsigned *w, unsigned *h, unsigned *version);
 #endif
 
 /* For menu_draw, in the picture's pixels (0, 0 its top left): a rectangle, and a line of text
@@ -35,6 +36,8 @@ void ovl_rect(float x, float y, float w, float h, unsigned color);
 /* A four-cornered shape: its corners in order around it (x, y pairs: top left, top right, bottom right, bottom left). */
 void ovl_quad(const float p[8], unsigned color);
 float ovl_text(float x, float y, float size, unsigned color, const char *s);
-/* A picture (the news post's card, gpu_menu.c) in (x, y, dw x dh), under everything else drawn this frame; one a frame. rgba is
- * w x h RGBA bytes the caller keeps while it shows; version changes whenever the pixels do (the texture is made again). */
-void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float x, float y, float dw, float dh);
+/* A part of a picture (the news post's card, gpu_menu.c): its pixels (sx, sy, sw x sh) in (x, y, dw x dh), under everything
+ * else drawn this frame; one picture a frame, up to OVL_IMAGE_PARTS parts of it, drawn in order. rgba is w x h RGBA bytes
+ * (straight alpha) the caller keeps while it shows; version changes whenever the pixels do (the texture is made again). */
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
+               float dw, float dh);

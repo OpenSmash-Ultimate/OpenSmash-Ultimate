@@ -13,8 +13,9 @@ typedef struct NewsPost {
     char page[16];   /* a page of the launcher the button opens instead of the link ("ranked"), or "" */
     const unsigned char *rgba;   /* the post's card (w x h RGBA, straight alpha: the whole window as the launcher drew it), or NULL */
     unsigned w, h, version;      /* (version: different for each card read) */
-    float hit[NEWS_ITEMS][5];    /* where the card has each button: x, y, w, h and its slant (the top edge that much to the right), */
-    unsigned hits;               /* in the card's pixels; bit (1 << NEWS_ACT ...) set for each it has */
+    unsigned view;               /* the card's own height in the picture; under it, each button as it looks chosen */
+    float hit[NEWS_ITEMS][7];    /* where the card has each button: x, y, w, h, its slant (the top edge that much to the right), */
+    unsigned hits;               /* and where it is chosen (x, y), in the picture's pixels; bit (1 << NEWS_ACT ...) set for each it has */
 } NewsPost;
 
 typedef struct News { int n; NewsPost post[NEWS_MAX]; } News;

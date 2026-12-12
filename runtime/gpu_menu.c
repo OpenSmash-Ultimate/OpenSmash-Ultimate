@@ -3602,20 +3602,6 @@ static void news_para(const float *r, float grow, unsigned color)
     ovl_quad(p, color);
 }
 
-/* An outline around a slanted button: `gap` screen pixels out from it, `t` thick. */
-static void news_ring(const float *r, float gap, float t, unsigned color)
-{
-    float o[8], i[8];
-    news_corners(r, gap + t, o);
-    news_corners(r, gap, i);
-    for (int e = 0; e < 4; e++)
-    { /* (each side: its outer edge, then the inner one back) */
-        int a = e * 2, b = (e + 1) % 4 * 2;
-        float q[8] = {o[a], o[a + 1], o[b], o[b + 1], i[b], i[b + 1], i[a], i[a + 1]};
-        ovl_quad(q, color);
-    }
-}
-
 /* The window's fade from black as it comes: a moment black, then the post comes up. Closing: the post to black. */
 static void news_fade(float w, float h)
 {
@@ -3635,9 +3621,10 @@ static void news_fade(float w, float h)
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * 255)));
 }
 
-/* The buttons' pointer targets, and the chosen one marked: the post's own (white) dimmed as the launcher dims it under the
- * pointer, the others (outlined) lit. drawn: the buttons themselves are drawn too (no card: in the game's letters). */
-static void news_buttons(const News *n, float hit[NEWS_ITEMS][5], int drawn, float s)
+/* The buttons' pointer targets; each drawn outlined, the chosen one white with dark letters (the launcher's white
+ * button). Card: the card has them outlined, its strip has each chosen (hit[i][5], [6]): that part laid over it. No
+ * card: drawn here, in the game's letters. */
+static void news_buttons(const News *n, float hit[NEWS_ITEMS][7], int card, float s)
 {
     static const char *const LABEL[NEWS_ITEMS] = {"", "<  Previous", "Next  >", "Close"};
     const NewsPost *p = &n->post[news_sel];
@@ -3646,32 +3633,29 @@ static void news_buttons(const News *n, float hit[NEWS_ITEMS][5], int drawn, flo
         if (!news_has(n, i))
             continue;
         const float *r = hit[i];
-        hit_add(news_ox + r[0] * news_k, news_oy + r[1] * news_k, r[2] * news_k, r[3] * news_k, HIT_NEWS, i, 0);
+        float x = news_ox + r[0] * news_k, y = news_oy + r[1] * news_k, bw = r[2] * news_k, bh = r[3] * news_k;
+        hit_add(x, y, bw, bh, HIT_NEWS, i, 0);
         int on = news_cur == i;
-        if (drawn)
+        if (card)
         {
-            char buf[160];
-            if (i == NEWS_ACT)
-                snprintf(buf, sizeof buf, "%s%s", p->button, p->page[0] ? "" : "  (browser)");
-            else
-                snprintf(buf, sizeof buf, "%s", ui_text(LABEL[i]));
-            float size = (i == NEWS_ACT ? 26 : 24) * s, tw = (float)ui_text_columns(buf) * size / 2;
-            if (i == NEWS_ACT)
-                news_para(r, 0, OVL_RGBA(244, 244, 242, 255));
-            else
-            {
-                news_para(r, 0, OVL_RGBA(150, 150, 150, 255));
-                news_para(r, -3 * s, OVL_RGBA(9, 9, 9, 255));
-            }
-            ovl_text(news_ox + (r[0] + r[2] / 2) * news_k - tw / 2, news_oy + (r[1] + r[3] / 2) * news_k - size / 2, size,
-                     i == NEWS_ACT ? OVL_RGBA(5, 5, 5, 255) : OVL_RGBA(244, 244, 242, 255), buf);
+            if (on)
+                ovl_image(p->rgba, p->w, p->h, p->version, r[5], r[6], r[2], r[3], x, y, bw, bh);
+            continue;
         }
+        char buf[160];
+        if (i == NEWS_ACT)
+            snprintf(buf, sizeof buf, "%s%s", p->button, p->page[0] ? "" : "  (browser)");
+        else
+            snprintf(buf, sizeof buf, "%s", ui_text(LABEL[i]));
+        float size = (i == NEWS_ACT ? 26 : 24) * s, tw = (float)ui_text_columns(buf) * size / 2;
         if (on)
-        { /* (the chosen one: dimmed or lit as under the launcher's pointer, and a white outline round it) */
-            news_para(r, 0, i == NEWS_ACT ? OVL_RGBA(0, 0, 0, 90) : OVL_RGBA(255, 255, 255, 56));
-            float t = draw_h / 1080 * 4 > 2 ? draw_h / 1080 * 4 : 2; /* (4 pixels at 1080 lines) */
-            news_ring(r, t * 1.5f, t, OVL_RGBA(255, 255, 255, 255));
+            news_para(r, 0, OVL_RGBA(244, 244, 242, 255));
+        else
+        {
+            news_para(r, 0, OVL_RGBA(150, 150, 150, 255));
+            news_para(r, -3 * s, OVL_RGBA(9, 9, 9, 255));
         }
+        ovl_text(x + bw / 2 - tw / 2, y + bh / 2 - size / 2, size, on ? OVL_RGBA(5, 5, 5, 255) : OVL_RGBA(244, 244, 242, 255), buf);
     }
 }
 
@@ -3696,14 +3680,14 @@ static void news_draw(float w, float h, float s)
     const NewsPost *p = &n->post[news_sel];
     const unsigned BG = OVL_RGBA(5, 5, 5, 255);
     int card = news_card(p);
-    float cw = card ? (float)p->w : 1920, ch = card ? (float)p->h : 1080;
+    float cw = card ? (float)p->w : 1920, ch = card ? (float)p->view : 1080;
     news_k = w / cw < h / ch ? w / cw : h / ch;
     news_ox = (w - cw * news_k) / 2;
     news_oy = (h - ch * news_k) / 2;
     float k = news_k, ox = news_ox, oy = news_oy, sw = cw * k, sh = ch * k;
     if (card)
     { /* (the card has the background in it: the window's edges around it) */
-        ovl_image(p->rgba, p->w, p->h, p->version, ox, oy, sw, sh);
+        ovl_image(p->rgba, p->w, p->h, p->version, 0, 0, (float)p->w, (float)p->view, ox, oy, sw, sh);
         if (ox > 0)
         {
             ovl_rect(0, 0, ox, h, BG);
@@ -3714,9 +3698,9 @@ static void news_draw(float w, float h, float s)
             ovl_rect(ox, 0, sw, oy, BG);
             ovl_rect(ox, oy + sh, sw, h - oy - sh, BG);
         }
-        float hit[NEWS_ITEMS][5];
+        float hit[NEWS_ITEMS][7];
         memcpy(hit, p->hit, sizeof hit);
-        news_buttons(n, hit, 0, k);
+        news_buttons(n, hit, 1, k);
         news_fade(w, h);
         return;
     }
@@ -3753,7 +3737,7 @@ static void news_draw(float w, float h, float s)
         ovl_text(x, y, 26 * k, MUTED, buf);
         y += lines * line;
     }
-    float hit[NEWS_ITEMS][5] = {{0}};
+    float hit[NEWS_ITEMS][7] = {{0}};
     if (p->button[0])
     {
         snprintf(buf, sizeof buf, "%s%s", p->button, p->page[0] ? "" : "  (browser)");
@@ -3770,7 +3754,7 @@ static void news_draw(float w, float h, float s)
         r[0] = fx, r[1] = 990, r[2] = WID[i], r[3] = 56, r[4] = 13;
         fx += WID[i] + GAP[i];
     }
-    news_buttons(n, hit, 1, k);
+    news_buttons(n, hit, 0, k);
     if (n->n > 1)
     {
         snprintf(buf, sizeof buf, "%d / %d", news_sel + 1, n->n);

@@ -148,8 +148,9 @@ void ovl_quad(const float p[8], unsigned color) {
 }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
 /* (the news post's card: not drawn on this renderer yet, the post's words are: gpu_menu.c news_draw) */
-void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float x, float y, float dw, float dh) {
-    (void)rgba; (void)w; (void)h; (void)version; (void)x; (void)y; (void)dw; (void)dh;
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
+               float dw, float dh) {
+    (void)rgba; (void)w; (void)h; (void)version; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)dw; (void)dh;
 }
 
 static int lines_of(const char *s, int *widest) {

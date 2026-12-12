@@ -69,14 +69,14 @@ namespace OpenSmash.Launcher
                 try
                 {
                     var hits = new List<NewsExport.Hit>();
-                    using var bmp = NewsCard(posts[i], i, posts.Count, hits);
+                    using var bmp = NewsCard(posts[i], i, posts.Count, hits, out int view);
                     int w = bmp.Width, h = bmp.Height;
                     var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, bmp.PixelFormat);
                     try
                     {
                         var bgra = new byte[data.Stride * h];
                         Marshal.Copy(data.Scan0, bgra, 0, bgra.Length);
-                        cards[posts[i].Id] = new NewsExport.Card(w, h, NewsExport.FromBgra(bgra, w, h, data.Stride), hits);
+                        cards[posts[i].Id] = new NewsExport.Card(w, h, NewsExport.FromBgra(bgra, w, h, data.Stride), hits, view);
                     }
                     finally { bmp.UnlockBits(data); }
                 }
@@ -91,17 +91,21 @@ namespace OpenSmash.Launcher
         // faded into it, its words left, its button under them, CLOSE bottom left (with several posts: PREVIOUS, NEXT and
         // "2 / 3" beside it). The buttons are drawn as they look unchosen; hits gets where each is (the game marks the chosen
         // one and takes the pointer there).
-        Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits)
+        Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits, out int view)
         {
             // (the largest monitor's: the game may go full screen on any of them, and a smaller one scales it down)
             var (W, H) = Screen.AllScreens.Select(m => NewsExport.CardSize(m.Bounds.Width, m.Bounds.Height)).MaxBy(c => c.H);
             float s = H / 720f, left = 104 * s;
-            var bmp = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            int strip = (int)Math.Ceiling(46 * s) + 16;   // (under the card: each button chosen, NewsExport's "hit" lines)
+            view = H;
+            var bmp = new Bitmap(W, H + strip, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using var g = Graphics.FromImage(bmp);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.FromArgb(255, Theme.Bg));
+            g.Clear(Color.Transparent);
+            using (var bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, W, H);
+            var lit = new List<(string Label, float Px)>();
             if (_newsImages.TryGetValue(post.Id, out var img))
             {
                 float ix = W * 0.34f;
@@ -158,8 +162,9 @@ namespace OpenSmash.Launcher
                 float by = Math.Min(y + 28 * s, btnTop), bh = 46 * s;
                 string label = (post.Button.Length > 0 ? post.Button : "Open").ToUpperInvariant() + (page ? "" : "  ↗");
                 float bw = Math.Min(tw, Theme.TextWidth(g, label, FM(13 * s), 13 * s * 0.1f, localize: false) + 72 * s);
-                Theme.ButtonAnimated(g, label, left, by, bw, bh, s, true, 0, true, 13 * s);
+                Theme.ButtonAnimated(g, label, left, by, bw, bh, s, false, 0, true, 13 * s);
                 hits.Add(new NewsExport.Hit("act", left, by, bw, bh, Math.Min(12 * s, bh * 0.24f)));
+                lit.Add((label, 13 * s));
             }
 
             // the foot: CLOSE; with several posts PREVIOUS, NEXT and where this one is
@@ -168,6 +173,7 @@ namespace OpenSmash.Launcher
             {
                 Theme.ButtonAnimated(g, text, fx, fy, w, fh, s, false, 0, true, 12 * s);
                 hits.Add(new NewsExport.Hit(name, fx, fy, w, fh, Math.Min(12 * s, fh * 0.24f)));
+                lit.Add((text, 12 * s));
                 fx += w + 14 * s;
             }
             Ghost("close", "CLOSE", 129 * s);
@@ -177,6 +183,18 @@ namespace OpenSmash.Launcher
                 if (index > 0) Ghost("back", "‹  PREVIOUS", 150 * s); else fx += 150 * s + 14 * s;
                 if (index < count - 1) Ghost("fwd", "NEXT  ›", 116 * s); else fx += 116 * s + 14 * s;
                 Theme.Label(g, $"{index + 1} / {count}", FM(13 * s), Theme.Muted, fx + 6 * s, fy, fh, 13 * s * 0.2f);
+            }
+
+            // the strip under the card: each button as it looks chosen (white, dark letters), at the same fraction of a
+            // pixel as on the card so the game lays it over the card's exactly
+            float sx = 8;
+            for (int i = 0; i < hits.Count; i++)
+            {
+                var h = hits[i];
+                float x0 = MathF.Floor(sx) + (h.X - MathF.Floor(h.X)), y0 = H + 8 + (h.Y - MathF.Floor(h.Y));
+                Theme.ButtonAnimated(g, lit[i].Label, x0, y0, h.W, h.H, s, true, 0, true, lit[i].Px);
+                hits[i] = h with { LitX = x0, LitY = y0 };
+                sx = MathF.Ceiling(x0 + h.W) + 8;
             }
             return bmp;
         }
