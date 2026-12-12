@@ -8,7 +8,8 @@
  * NEWS_PIC_W x NEWS_PIC_H at most. The launcher writes them (OpenSmash.Core/NewsExport.cs); anything that breaks the
  * rules is left out (a post with no id or no text, a picture of the wrong size).
  *
- * Tests: SSBU_NEWS_AT=<seconds> moves the start popup (0.5 = at once), SSBU_NEWS=0 turns it off. */
+ * The start popup comes when the main menu is first up. Tests: SSBU_NEWS_AT=<seconds> shows it that long after the start
+ * instead (0.5 = at once), SSBU_NEWS=0 turns it off. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,10 +184,13 @@ void news_mark_seen(const char *id) {
 }
 
 /* ---- the start popup -------------------------------------------------------------------- */
+/* Once a session, when the main menu is first up. The game's current scene (game 13.0.5, found M127.6):
+ * q = [main+0x523cd78], X = [q+0x20], p = [X+0x60] (0 between scenes), a u32 hash at p+8 and the name at p+0x10 -
+ * the record the scenes' own handler reads as [[scene+0x78]+0x60] (main+0x22df530). Read from this thread with
+ * ReadProcessMemory: a pointer that is stale for a moment (it is, at scene changes) gives a failed read, not a fault,
+ * and the game's threads are not touched. */
 static volatile LONG start_pick = -1;
-static DWORD WINAPI start_thread(LPVOID arg) {
-    DWORD ms = (DWORD)(uintptr_t)arg;
-    Sleep(ms);
+static void start_show(void) {
     const News *news = news_load();
     for (int i = 0; i < news->n; i++)
         if (!news_seen(news->post[i].id)) {
@@ -195,6 +199,39 @@ static DWORD WINAPI start_thread(LPVOID arg) {
             InterlockedExchange(&start_pick, i);
             break;
         }
+}
+
+#ifdef _WIN32
+#define SCENE_ROOT 0x710523cd78ull
+#define MAIN_MENU_HASH 0x2f9a03cbu
+static int scene_read(u64 a, void *out, size_t n) {
+    SIZE_T got = 0;
+    return a && ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n;
+}
+static int at_main_menu(void) {
+    u64 q = 0, x = 0, p = 0;
+    u32 hash = 0;
+    char name[sizeof "MainMenuScene"];
+    if (!scene_read(SCENE_ROOT, &q, 8) || !scene_read(q + 0x20, &x, 8) || !scene_read(x + 0x60, &p, 8) ||
+        !scene_read(p + 8, &hash, 4) || hash != MAIN_MENU_HASH || !scene_read(p + 0x10, name, sizeof name)) return 0;
+    return !memcmp(name, "MainMenuScene", sizeof name);
+}
+#endif
+
+static DWORD WINAPI start_thread(LPVOID arg) {
+    DWORD ms = (DWORD)(uintptr_t)arg;
+#ifdef _WIN32
+    if (ms == (DWORD)-1) {   /* (no SSBU_NEWS_AT: at the main menu, once it has been up a second) */
+        for (int up = 0; up < 10; up = at_main_menu() ? up + 1 : 0) Sleep(100);
+        fprintf(stderr, "[news] the main menu is up\n");
+        start_show();
+        return 0;
+    }
+#else
+    if (ms == (DWORD)-1) ms = 8000;   /* (elsewhere: a while after the start) */
+#endif
+    Sleep(ms);
+    start_show();
     return 0;
 }
 
@@ -204,10 +241,14 @@ void news_start(void) {
     started = 1;
     const char *off = getenv("SSBU_NEWS"), *at = getenv("SSBU_NEWS_AT");
     if (off && !strcmp(off, "0")) return;
-    double s = at && *at ? atof(at) : 8.0;
-    if (s < 0) s = 0;
-    if (s > 600) s = 600;
-    HANDLE t = CreateThread(NULL, 0, start_thread, (LPVOID)(uintptr_t)(DWORD)(s * 1000), 0, NULL);
+    DWORD ms = (DWORD)-1;
+    if (at && *at) {
+        double s = atof(at);
+        if (s < 0) s = 0;
+        if (s > 600) s = 600;
+        ms = (DWORD)(s * 1000);
+    }
+    HANDLE t = CreateThread(NULL, 0, start_thread, (LPVOID)(uintptr_t)ms, 0, NULL);
     if (t) CloseHandle(t);
 }
 
