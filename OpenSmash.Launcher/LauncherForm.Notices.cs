@@ -87,7 +87,7 @@ namespace OpenSmash.Launcher
         }
 
         // A post as the game shows it over the game (runtime/gpu_menu.c news_draw): the NEWS page's look at
-        // the monitor's size (NewsExport.CardSize: the game shows it pixel for pixel), the page's background 90 % opaque (the game shows through), the post's picture on the right
+        // the monitor's size (NewsExport.CardSize: the game shows it pixel for pixel), the page's background (opaque: the game does not show through), the post's picture on the right
         // faded into it, its words left, its button under them, CLOSE bottom left (with several posts: PREVIOUS, NEXT and
         // "2 / 3" beside it). The buttons are drawn as they look unchosen; hits gets where each is (the game marks the chosen
         // one and takes the pointer there).
@@ -101,7 +101,7 @@ namespace OpenSmash.Launcher
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.FromArgb(230, Theme.Bg));
+            g.Clear(Color.FromArgb(255, Theme.Bg));
             if (_newsImages.TryGetValue(post.Id, out var img))
             {
                 float ix = W * 0.34f;

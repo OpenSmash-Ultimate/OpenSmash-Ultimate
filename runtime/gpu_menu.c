@@ -3002,14 +3002,25 @@ static int script_events(void)
 
 /* ---- the news window --------------------------------------------------------------------- */
 static int news_sel;
-static ULONGLONG news_opened; /* (when the window came: it fades in from black) */
+static ULONGLONG news_opened;  /* (when the window came: it fades in from black) */
+static ULONGLONG news_closing; /* (when Close was pressed: the window fades to black, then the black to the game; 0: not closing) */
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
+#define NEWS_OUT_MS 250            /* the window to black */
+#define NEWS_BACK_MS 600           /* then the black to the game */
 
-static void news_close(void)
+static void news_close_now(void)
 {
     news_open_ = 0;
+    news_closing = 0;
     releasing = 1; /* (the game gets input back once nothing is held) */
     fprintf(stderr, "[news] closed\n");
+}
+
+/* Closed with a fade (the window keeps the input until it is gone). */
+static void news_close(void)
+{
+    if (!news_closing)
+        news_closing = GetTickCount64();
 }
 
 /* The window's buttons, in the order the arrows go through them: the post's own (when it has one), the post before,
@@ -3080,6 +3091,8 @@ static void news_activate(const News *n, int item)
 
 static void news_press(int ev)
 {
+    if (news_closing)
+        return; /* (fading out) */
     const News *n = news_now();
     if (!n || !n->n)
     {
@@ -3116,6 +3129,8 @@ static void news_press(int ev)
  * through the posts. */
 static void news_pointer(LONG v, int moved)
 {
+    if (news_closing)
+        return; /* (fading out) */
     const News *n = news_now();
     if (!n || !n->n)
         return;
@@ -3160,6 +3175,16 @@ static int news_frame(u64 nb, int *toggle)
     }
     if (!news_open_)
         return 0;
+    if (news_closing)
+    { /* (fading out: nothing pressed counts, the presses are let go) */
+        if (GetTickCount64() - news_closing >= NEWS_OUT_MS + NEWS_BACK_MS)
+            news_close_now();
+        q_tail = q_head;
+        InterlockedExchange(&mouse_moved, 0);
+        *toggle = 0;
+        news_held = nb;
+        return 1;
+    }
     if (InterlockedExchange(&mouse_moved, 0))
         news_pointer(0, 1);
     while (q_tail != q_head)
@@ -3236,7 +3261,7 @@ int menu_frame(int *overlay, int f3)
     }
     int shot = script_events() || (f3 && open_);
     if (osk_state == 1 && news_open_)
-        news_close(); /* (the game's text box comes first) */
+        news_close_now(); /* (the game's text box comes first) */
     news_frame(nb, &toggle);
     if (osk_state == 1)
     { /* the game asked for text: the menu opens on the grid */
@@ -3591,9 +3616,16 @@ static void news_ring(const float *r, float gap, float t, unsigned color)
     }
 }
 
-/* The window's fade from black as it comes: a moment black, then the post comes up. */
+/* The window's fade from black as it comes: a moment black, then the post comes up. Closing: the post to black. */
 static void news_fade(float w, float h)
 {
+    if (news_closing)
+    {
+        float a = (float)(GetTickCount64() - news_closing) / NEWS_OUT_MS;
+        a = a > 1 ? 1 : a;
+        ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * a * (3 - 2 * a) * 255)));
+        return;
+    }
     ULONGLONG t = GetTickCount64() - news_opened;
     const ULONGLONG HOLD = 150, FADE = 650;
     if (t >= HOLD + FADE)
@@ -3654,8 +3686,15 @@ static void news_draw(float w, float h, float s)
     nhits = 0;
     draw_w = w;
     draw_h = h;
+    if (news_closing && GetTickCount64() - news_closing >= NEWS_OUT_MS)
+    { /* (closing, past black: the black fades to the game) */
+        float a = 1 - (float)(GetTickCount64() - news_closing - NEWS_OUT_MS) / NEWS_BACK_MS;
+        a = a < 0 ? 0 : a;
+        ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * a * (3 - 2 * a) * 255)));
+        return;
+    }
     const NewsPost *p = &n->post[news_sel];
-    const unsigned BG = OVL_RGBA(5, 5, 5, 230);
+    const unsigned BG = OVL_RGBA(5, 5, 5, 255);
     int card = news_card(p);
     float cw = card ? (float)p->w : 1920, ch = card ? (float)p->h : 1080;
     news_k = w / cw < h / ch ? w / cw : h / ch;

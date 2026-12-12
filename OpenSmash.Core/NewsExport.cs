@@ -4,7 +4,7 @@
 //   news.txt   UTF-8, one "key<TAB>value" line a field, an "id" line starts a post; keys id, title, subtitle, text, button,
 //              url, page (a launcher page the game's button asks the launcher for: Notices.Pages), image. In values a line break is written "\n" and a backslash "\\"; tabs become blanks.
 //   <id>.rgba  a post's card: the post as the game shows it, full screen (LauncherForm.Notices.cs NewsCard: its words,
-//              picture and buttons over the page's background, 90 % opaque), 16:9 at the monitor's size (CardSize), so the
+//              picture and buttons over the page's background, opaque), 16:9 at the monitor's size (CardSize), so the
 //              game shows it pixel for pixel; MaxCardW x MaxCardH at most. Its width and height as
 //              little-endian u32, then width * height * 4 bytes RGBA (straight alpha). The first MaxCards posts have one.
 //              "hit" lines in news.txt (name x y w h cut, in the card's pixels; names act, close, back, fwd) say where its
