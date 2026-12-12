@@ -137,7 +137,7 @@ namespace OpenSmash.Launcher
                 faded.Dispose();
             }
 
-            Theme.Label(g, "NEWS  ·  FROM THE OPENSMASH TEAM", FM(13 * s), Theme.Accent, left, 104 * s, 16 * s, 13 * s * 0.2f);
+            Theme.Label(g, "NEWS", FM(13 * s), Theme.Accent, left, 104 * s, 16 * s, 13 * s * 0.2f);
             float tw = 620 * s, y = 128 * s;
             Font titleF = FD(54 * s);
             string title = post.Title.ToUpperInvariant();
@@ -401,7 +401,7 @@ namespace OpenSmash.Launcher
                 float ex = x + bw + 18 * s;
                 using (var b = new SolidBrush(A(Theme.Accent)))
                     g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                Theme.Label(g, "NEWS  ·  FROM THE OPENSMASH TEAM", FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                Theme.Label(g, "NEWS", FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
                 PopFade(g, st);
             }
 

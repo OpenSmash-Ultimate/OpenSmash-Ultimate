@@ -4260,7 +4260,7 @@ static void news_draw(float w, float h, float s)
     const unsigned WHITE = OVL_RGBA(244, 244, 242, 255), MUTED = OVL_RGBA(180, 180, 176, 255), ACCENT = OVL_RGBA(255, 59, 48, 255);
     float x = ox + 156 * k, y = oy + 156 * k, tw = 930 * k;
     char buf[3200];
-    ovl_text(x, y, 22 * k, ACCENT, "NEWS  -  FROM THE OPENSMASH TEAM");
+    ovl_text(x, y, 22 * k, ACCENT, "NEWS");
     y += 50 * k;
     if (p->title[0])
     {
@@ -4317,8 +4317,10 @@ static void news_draw(float w, float h, float s)
  * game's Y as the pad pressed last shows it), NEWS, and a red light blinking while a post is not read yet
  * (gpu_news.h news_unread). NEWS and the pad letters are the launcher's pictures (in the post's card's strip), else the
  * game's letters. yoff: the drawer's bottom edge while it slides. */
-#define NEWS_BAR_W 948 /* the black bar over the tips line, 1080p units */
+#define NEWS_BAR_W 936 /* the black bar over the tips line, 1080p units */
 #define NEWS_BAR_H 95
+#define NEWS_ENTRY_WAIT_MS 400 /* coming onto the main menu: the tab waits, then slides down from above */
+#define NEWS_ENTRY_MS 300
 static void news_tab_draw(float w, float h, float s, float yoff)
 {
     (void)w;
@@ -4350,6 +4352,20 @@ static void news_tab_draw(float w, float h, float s, float yoff)
 void menu_draw(float w, float h)
 {
     float s = h / 1080.0f;
+    static int on_menu_was;
+    static ULONGLONG on_menu_since;
+    int on_menu = news_on_main_menu();
+    if (on_menu && !on_menu_was)
+        on_menu_since = GetTickCount64();
+    on_menu_was = on_menu;
+    float k = 1; /* the entry: 0 while the tab waits, then 0 to 1 as it slides in (smoothstep) */
+    if (on_menu)
+    {
+        ULONGLONG el = GetTickCount64() - on_menu_since;
+        float u = el <= NEWS_ENTRY_WAIT_MS ? 0 : (float)(el - NEWS_ENTRY_WAIT_MS) / NEWS_ENTRY_MS;
+        if (u < 1)
+            k = u * u * (3 - 2 * u);
+    }
     if (!open_)
     {
         if (news_tab_up() || (news_open_ && news_on_main_menu()))
@@ -4358,12 +4374,12 @@ void menu_draw(float w, float h)
             float top = !news_open_ || (news_closing && !news_by_hand && GetTickCount64() - news_closing >= NEWS_OUT_MS) ? 0
                         : news_by_hand ? news_slide() * h : h;
             if (top < NEWS_BAR_H * s)
-                ovl_rect(0, top, NEWS_BAR_W * s, NEWS_BAR_H * s - top, OVL_RGBA(0, 0, 0, 255));
+                ovl_rect(0, top, NEWS_BAR_W * s, NEWS_BAR_H * s - top, OVL_RGBA(0, 0, 0, (unsigned)(255 * k)));
         }
         if (news_open_)
             news_draw(w, h, s);
-        else if (news_tab_up())
-            news_tab_draw(w, h, s, 0);
+        else if (news_tab_up() && k > 0)
+            news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
         draw_toast(w, h, s);
         return;
     }
