@@ -35,7 +35,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
@@ -49,8 +49,10 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.tag || github.ref }}
       - id: v
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
+          tag="$RELEASE_TAG"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$(python3 tools/release/make_release.py version "$tag")" >> "$GITHUB_OUTPUT"
       - name: No game data in the history
@@ -60,6 +62,8 @@ jobs:
 
   runtime:
     needs: check
+    permissions:
+      contents: write
     uses: ./.github/workflows/runtime-release.yml
     with:
       ref: ${{ needs.check.outputs.tag }}   # (workflow_dispatch: the tag's commit, not the branch the run started from)
@@ -116,8 +120,10 @@ jobs:
         run: dotnet run --project tests/core -c Release
       - name: Build OpenSmash.exe
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
         run: |
-          dotnet publish OpenSmash.Launcher/OpenSmash.Launcher.csproj -c Release -o publish -p:Version=${{ needs.check.outputs.version }}
+          dotnet publish OpenSmash.Launcher/OpenSmash.Launcher.csproj -c Release -o publish "-p:Version=$env:RELEASE_VERSION"
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item publish/OpenSmash.exe dist/OpenSmash.exe
@@ -166,11 +172,15 @@ jobs:
           name: release-icons
           path: ${{ runner.temp }}/icons
       - name: Build the launcher (${{ matrix.rid }})
+        env:
+          BUILD_RID: ${{ matrix.rid }}
+          BUILD_ASSET: ${{ matrix.asset }}
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
         run: |
           icons=(); [ -f "$RUNNER_TEMP/icons/opensmash-fighter-icons.zip" ] && icons=(--icons "$RUNNER_TEMP/icons/opensmash-fighter-icons.zip")
-          python tools/publish_avalonia.py --rid ${{ matrix.rid }} --version ${{ needs.check.outputs.version }} --output-root "$RUNNER_TEMP/avalonia" "${icons[@]}"
+          python tools/publish_avalonia.py --rid "$BUILD_RID" --version "$RELEASE_VERSION" --output-root "$RUNNER_TEMP/avalonia" "${icons[@]}"
           mkdir -p dist
-          cp "$RUNNER_TEMP/avalonia/${{ matrix.rid }}.tar.gz" "dist/${{ matrix.asset }}"
+          cp "$RUNNER_TEMP/avalonia/$BUILD_RID.tar.gz" "dist/$BUILD_ASSET"
       - uses: actions/upload-artifact@v4
         with:
           name: release-launcher-${{ matrix.rid }}
@@ -178,6 +188,8 @@ jobs:
 
   draft:
     needs: [check, runtime, icons, launcher, launcher-unix]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -191,30 +203,39 @@ jobs:
         # (RecompLauncher installs OpenSmash from OpenSmash-<tag>-Windows-x64.zip: the project and this OpenSmash.exe.
         # A stable release without it is an update to OpenSmash.exe alone, which takes the project's files out of the
         # players' folders - v0.5.1. The tag's commit is the one checked out: HEAD.)
+        env:
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: |
-          case "${{ needs.check.outputs.version }}" in
+          case "$RELEASE_VERSION" in
             *-*) echo "a pre-release: no RecompLauncher zip" ;;
             *) icons=(); [ -f dist/opensmash-fighter-icons.zip ] && icons=(--icons dist/opensmash-fighter-icons.zip)
-               python3 tools/make_recomplauncher_zip.py --tag "${{ needs.check.outputs.tag }}" --rev HEAD --exe dist/OpenSmash.exe --out dist "${icons[@]}" ;;
+               python3 tools/make_recomplauncher_zip.py --tag "$RELEASE_TAG" --rev HEAD --exe dist/OpenSmash.exe --out dist "${icons[@]}" ;;
           esac
       - name: Manifest and audit
+        env:
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
+          OPENSMASH_LOBBY: ${{ vars.OPENSMASH_LOBBY }}
+          OPENSMASH_MIN_CLIENT_LEVEL: ${{ vars.OPENSMASH_MIN_CLIENT_LEVEL || 1 }}
         run: |
           rm -f dist/*.sha256
-          channel=stable; case "${{ needs.check.outputs.version }}" in *-*) channel=testing;; esac
-          lobby=(); [ -n "${{ vars.OPENSMASH_LOBBY }}" ] && lobby=(--lobby "${{ vars.OPENSMASH_LOBBY }}")
-          python3 tools/release/make_release.py manifest dist --version "${{ needs.check.outputs.version }}" \
+          channel=stable; case "$RELEASE_VERSION" in *-*) channel=testing;; esac
+          lobby=(); [ -n "$OPENSMASH_LOBBY" ] && lobby=(--lobby "$OPENSMASH_LOBBY")
+          python3 tools/release/make_release.py manifest dist --version "$RELEASE_VERSION" \
             --commit "$(git rev-parse HEAD)" --channel "$channel" "${lobby[@]}" \
-            --min-client-level "${{ vars.OPENSMASH_MIN_CLIENT_LEVEL || 1 }}"
+            --min-client-level "$OPENSMASH_MIN_CLIENT_LEVEL"
           echo "channel=$channel" >> "$GITHUB_ENV"
           # (the installers of 0.3.x take releases/latest/download/OpenSmash.exe with OpenSmash.exe.sha256 beside it)
           (cd dist && sha256sum OpenSmash.exe > OpenSmash.exe.sha256)
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
         run: |
-          tag="${{ needs.check.outputs.tag }}"
+          tag="$RELEASE_TAG"
           pre=(); [ "$channel" = testing ] && pre=(--prerelease)
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft "${pre[@]}" --verify-tag \
-            --title "OpenSmash ${{ needs.check.outputs.version }}" \
-            --notes "OpenSmash ${{ needs.check.outputs.version }}. Windows: download OpenSmash.exe only, it installs and updates everything else. Linux and macOS: the setup (install-opensmash.sh, Install OpenSmash.command) fetches its OpenSmash launcher from here itself." \
+            --title "OpenSmash $RELEASE_VERSION" \
+            --notes "OpenSmash $RELEASE_VERSION. Windows: download OpenSmash.exe only, it installs and updates everything else. Linux and macOS: the setup (install-opensmash.sh, Install OpenSmash.command) fetches its OpenSmash launcher from here itself." \
             dist/*

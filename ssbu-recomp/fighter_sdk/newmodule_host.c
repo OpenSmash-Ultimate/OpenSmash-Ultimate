@@ -88,6 +88,26 @@ static int nm_json_str(const char *js, const char *key, char *out, size_t n) {
 }
 static int nm_cmp_fighter(const void *a, const void *b) { return strcmp(((const NewMod *)a)->f.name, ((const NewMod *)b)->f.name); }
 
+static int nm_safe_name(const char *s) {
+    if (!s || !s[0] || strcmp(s, ".") == 0 || strcmp(s, "..") == 0) return 0;
+    for (const char *p = s; *p; p++)
+        if (*p == '/' || *p == '\\' || *p == ':' || (unsigned char)*p < 0x20) return 0;
+    return 1;
+}
+static int nm_safe_relpath(const char *s) {
+    if (!s || !s[0] || s[0] == '/' || s[0] == '\\') return 0;
+    const char *p = s;
+    while (*p) {
+        if (*p == ':' || (unsigned char)*p < 0x20) return 0;
+        const char *seg = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        size_t len = (size_t)(p - seg);
+        if (len == 2 && seg[0] == '.' && seg[1] == '.') return 0;
+        if (*p) p++;
+    }
+    return 1;
+}
+
 static void nm_scan(void) {
     static int done;
     if (done) return;
@@ -109,8 +129,10 @@ static void nm_scan(void) {
         char v[64];
         memset(nm, 0, sizeof *nm);
         if (!nm_json_str(js, "name", nm->f.name, sizeof nm->f.name) || !nm->f.name[0]) snprintf(nm->f.name, sizeof nm->f.name, "%.31s", fd.cFileName);
+        if (!nm_safe_name(nm->f.name)) { nm_log("[registry] %s: unsafe \"name\": skipped", path); continue; }
         if (!nm_json_str(js, "donor", nm->f.donor, sizeof nm->f.donor) || !nm->f.donor[0]) { nm_log("[registry] %s: no \"donor\": skipped", path); continue; }
         nm_json_str(js, "dll", nm->f.dll, sizeof nm->f.dll);
+        if (nm->f.dll[0] && !nm_safe_relpath(nm->f.dll)) { nm_log("[registry] %s: unsafe \"dll\" path: skipped", path); continue; }
         nm_json_str(js, "display_name", nm->display, sizeof nm->display);
         for (int q = 0; q < 63 && nm->display[q]; q++) nm->display16[q] = (uint8_t)nm->display[q];
         nm->f.own_name = !(nm_json_str(js, "own_name", v, sizeof v) && (v[0] == 'f' || v[0] == '0'));
