@@ -6,6 +6,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "host.h"
 #include "gpu_backend.h"
+#include "gpu_menu.h"
 #include <stdio.h>
 
 void watchdog_pause(int on);   /* debug_watchdog.c */
@@ -389,11 +390,16 @@ HLE(_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE) {
 }
 #endif
 
-/* The shop: unavailable offline. */
-HLE(_ZN2nn2ec19ShowShopProductListEPKNS0_5NsUidEiPKcRKNS_7account10UserHandleE) { c->x[0] = R_CANCELED; }
-HLE(_ZN2nn2ec22ShowShopProductDetailsENS0_5NsUidERKNS_7account10UserHandleE) { c->x[0] = R_CANCELED; }
-HLE(_ZN2nn2ec24ShowShopAddOnContentListENS_13ApplicationIdE) { c->x[0] = R_CANCELED; }
-HLE(_ZN2nn2ec24ShowShopAddOnContentListENS_13ApplicationIdERKNS_7account10UserHandleE) { c->x[0] = R_CANCELED; }
+/* The shop: there is none here. The main menu's shop button opens the OpenSmash news instead
+ * (gpu_menu.c menu_news_open: over the game, which carries on as if the shop was closed at once). */
+static void shop(const char *which) {
+    fprintf(stderr, "[applet] the game asked for the shop (%s): the news opens instead\n", which);
+    menu_news_open();
+}
+HLE(_ZN2nn2ec19ShowShopProductListEPKNS0_5NsUidEiPKcRKNS_7account10UserHandleE) { shop("product list"); c->x[0] = R_CANCELED; }
+HLE(_ZN2nn2ec22ShowShopProductDetailsENS0_5NsUidERKNS_7account10UserHandleE) { shop("product details"); c->x[0] = R_CANCELED; }
+HLE(_ZN2nn2ec24ShowShopAddOnContentListENS_13ApplicationIdE) { shop("add-on content"); c->x[0] = R_CANCELED; }
+HLE(_ZN2nn2ec24ShowShopAddOnContentListENS_13ApplicationIdERKNS_7account10UserHandleE) { shop("add-on content"); c->x[0] = R_CANCELED; }
 
 /* A friend's profile page. */
 HLE(_ZN2nn7friends18ShowUserDetailInfoERKNS_7account3UidERKNS1_23NetworkServiceAccountIdERKNS0_15InAppScreenNameESA_) { c->x[0] = 0; }

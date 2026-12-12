@@ -139,6 +139,10 @@ static float text(float x, float y, unsigned color, const char *s) { return text
 
 void ovl_rect(float x, float y, float w, float h, unsigned color) { rect(x, y, w, h, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
+/* (the news post's picture: not drawn on this renderer yet, the post's words are) */
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float x, float y, float dw, float dh) {
+    (void)rgba; (void)w; (void)h; (void)version; (void)x; (void)y; (void)dw; (void)dh;
+}
 
 static int lines_of(const char *s, int *widest) {
     int n = 1, w = 0, cur = 0;

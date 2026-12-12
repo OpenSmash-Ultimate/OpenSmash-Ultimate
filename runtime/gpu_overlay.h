@@ -22,6 +22,9 @@ void overlay_message(const char *text, float progress);
 typedef struct OverlayVertex { float x, y, u, v; unsigned color; } OverlayVertex;
 unsigned overlay_quads(unsigned w, unsigned h, int show, const char *detail, const OverlayVertex **verts);
 const unsigned char *overlay_coverage(unsigned *w, unsigned *h);
+/* The picture ovl_image asked for this frame (after overlay_quads): its 6 vertices (u, v 0..1, colour white), pixels
+ * and version; 0 when none. */
+int overlay_image(OverlayVertex v[6], const unsigned char **rgba, unsigned *w, unsigned *h, unsigned *version);
 #endif
 
 /* For menu_draw, in the picture's pixels (0, 0 its top left): a rectangle, and a line of text
@@ -30,3 +33,6 @@ const unsigned char *overlay_coverage(unsigned *w, unsigned *h);
 #define OVL_RGBA(r, g, b, a) ((unsigned)(r) | (unsigned)(g) << 8 | (unsigned)(b) << 16 | (unsigned)(a) << 24)
 void ovl_rect(float x, float y, float w, float h, unsigned color);
 float ovl_text(float x, float y, float size, unsigned color, const char *s);
+/* A picture (the news post's, gpu_menu.c) in (x, y, dw x dh), over everything else drawn this frame; one a frame. rgba is
+ * w x h RGBA bytes the caller keeps while it shows; version changes whenever the pixels do (the texture is made again). */
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float x, float y, float dw, float dh);

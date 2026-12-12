@@ -25,6 +25,10 @@ enum { MENU_SHOT = 1 };
 int menu_frame(int *overlay, int f3);
 /* (gpu_overlay.c) draws the menu or the message, in a w x h picture. */
 void menu_draw(float w, float h);
+/* The OpenSmash news (gpu_news.h), over the game like the menu: the game's shop button opens it (hle_applet.c; from any
+ * thread: reads the launcher's files there, shows them at the next present), and once a start the first post not seen
+ * yet. Enter / A: the post's link in the browser, Esc / B: close, Left / Right, L / R: the other posts. */
+void menu_news_open(void);
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
 void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */

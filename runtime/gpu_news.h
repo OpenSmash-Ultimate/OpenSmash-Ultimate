@@ -1,0 +1,35 @@
+/* The OpenSmash news in the game (gpu_news.c reads it, gpu_menu.c shows it): the posts the launcher wrote into
+ * build/work/news/ after it fetched them (OpenSmash.Core/NewsExport.cs has the format), read from those files only:
+ * the game asks no server. */
+#pragma once
+
+#define NEWS_MAX 20
+
+typedef struct NewsPost {
+    char id[72], title[256], subtitle[256], text[2400], button[96], url[320];   /* (UTF-8; url "" or a safe https link) */
+    const unsigned char *rgba;   /* the picture (w x h RGBA), or NULL */
+    unsigned w, h, version;      /* (version: different for each picture read) */
+} NewsPost;
+
+typedef struct News { int n; NewsPost post[NEWS_MAX]; } News;
+
+/* The posts as they are now (read again when the launcher's file changed), never NULL. Reads files: not on the vsync
+ * thread. What it returns stays valid for the rest of the game. */
+const News *news_load(void);
+/* The posts last read (NULL before the first news_load): for the vsync thread. */
+const News *news_now(void);
+
+/* config/notices_seen.txt, the launcher's (OpenSmash.Core/Notices.cs Seen / MarkSeen): a post shown once on its own. */
+int news_seen(const char *id);
+void news_mark_seen(const char *id);
+
+/* Once, at the game's first frames (gpu_menu.c menu_frame): starts the start popup's thread, which waits
+ * SSBU_NEWS_AT seconds (default 8; SSBU_NEWS=0: never), reads the posts and picks the first one not seen yet. */
+void news_start(void);
+/* That post's number, once (then -1); -1 while none. */
+int news_take_start(void);
+
+/* 1 when the link may be opened: https, URL characters only (no blanks or quotes), not too long. */
+int news_url_ok(const char *url);
+/* Opens it in the browser; 1 when that was started. */
+int news_open_url(const char *url);

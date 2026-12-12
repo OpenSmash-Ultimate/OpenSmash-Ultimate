@@ -28,6 +28,7 @@
 #include "config_folder.h"
 #include "display.h"
 #include "gpu_menu.h"
+#include "gpu_news.h"
 #include "audio.h"
 #include "gpu_overlay.h"
 #include "gpu_renderer.h"
@@ -49,8 +50,9 @@ int gfx_adapter_names(char names[][64], int max); /* (gpu_d3d11.c) the graphics 
 
 
 static volatile int open_, releasing;
+static volatile int news_open_;   /* the news window (below) */
 int menu_is_open(void) { return open_; }
-int menu_blocks_input(void) { return open_ || releasing; }
+int menu_blocks_input(void) { return open_ || news_open_ || releasing; }
 
 /* ---- messages ------------------------------------------------------------------------- */
 static SRWLOCK toast_lock = SRWLOCK_INIT;
@@ -143,7 +145,7 @@ static void private_play_notices(void)
 int menu_visible(void)
 {
     private_play_notices();
-    return open_ || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
+    return open_ || news_open_ || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
 static volatile LONG q[64], q_head, q_tail;
@@ -2906,6 +2908,7 @@ static void mouse_press(int v)
 }
 
 /* SSBU_MENU_AT / SSBU_MENU_KEYS (tests) */
+static void news_press(int ev);
 static int script_events(void)
 {
     static struct
@@ -2987,12 +2990,102 @@ static int script_events(void)
         else if (steps[i].ev == EV_CHAR)
             for (const char *c = steps[i].text; *c; c++)
                 event(EV_CHAR, (unsigned char)*c);
+        else if (news_open_)
+            news_press(steps[i].ev); /* (the news window is up: the keys are its) */
         else if (steps[i].ev == EV_ESC && !open_)
             open_menu();
         else
             event(steps[i].ev, 0);
     }
     return shot;
+}
+
+/* ---- the news window --------------------------------------------------------------------- */
+static volatile LONG news_ask = -1; /* a post to show (the shop button: 0, the newest), -1 none */
+static int news_sel;
+static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
+
+void menu_news_open(void)
+{
+    news_load(); /* (here, on the game's thread: files are read, not at the present) */
+    InterlockedExchange(&news_ask, 0);
+}
+
+static void news_close(void)
+{
+    news_open_ = 0;
+    releasing = 1; /* (the game gets input back once nothing is held) */
+    fprintf(stderr, "[news] closed\n");
+}
+
+static void news_press(int ev)
+{
+    const News *n = news_now();
+    if (!n || !n->n)
+    {
+        news_close();
+        return;
+    }
+    if (ev == EV_B || ev == EV_ESC)
+        news_close();
+    else if ((ev == EV_LEFT || ev == EV_PREV) && news_sel > 0)
+        news_sel--;
+    else if ((ev == EV_RIGHT || ev == EV_NEXT) && news_sel + 1 < n->n)
+        news_sel++;
+    else if (ev == EV_A || ev == EV_ENTER)
+    {
+        const NewsPost *p = &n->post[news_sel];
+        if (p->url[0])
+            toast_for(news_open_url(p->url) ? "Opened in your browser" : "Could not open the browser", 4000);
+    }
+}
+
+/* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
+ * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
+static int news_frame(u64 nb, int *toggle)
+{
+    news_start();
+    int start = open_ || news_open_ || osk_state ? -1 : news_take_start(); /* (kept while the menu or the text box is up) */
+    LONG ask = news_ask;
+    if (start >= 0 && ask < 0)
+        ask = start;
+    if (ask >= 0 && !open_ && !news_open_ && !osk_state)
+    {
+        InterlockedExchange(&news_ask, -1);
+        const News *n = news_now();
+        if (!n || !n->n)
+            toast_for("No news from OpenSmash right now", 4000);
+        else
+        {
+            news_sel = ask < n->n ? (int)ask : 0;
+            news_open_ = 1;
+            news_held = nb; /* (the press that opened it is not also a press in it) */
+            fprintf(stderr, "[news] open: \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
+        }
+    }
+    if (!news_open_)
+        return 0;
+    while (q_tail != q_head)
+    {
+        LONG v = q[q_tail & 63];
+        InterlockedIncrement(&q_tail);
+        static const int EV_OF[] = {0, EV_ESC, 0, 0, EV_LEFT, EV_RIGHT, EV_ENTER, 0, EV_NEXT, EV_PREV, 0, EV_PREV, EV_NEXT};
+        if (v > 0 && v < (LONG)(sizeof EV_OF / sizeof *EV_OF) && EV_OF[v] && news_open_)
+            news_press(EV_OF[v]);
+    }
+    if (*toggle)
+    { /* (the Home button: closes it, does not open the menu) */
+        *toggle = 0;
+        if (news_open_)
+            news_close();
+    }
+    u64 pressed = nb & ~news_held;
+    news_held = nb;
+    static const struct { u64 bit; int ev; } MAP[] = {{NB_A, EV_A}, {NB_B, EV_B}, {NB_LEFT, EV_LEFT}, {NB_RIGHT, EV_RIGHT}, {NB_L, EV_PREV}, {NB_R, EV_NEXT}};
+    for (u32 i = 0; i < sizeof MAP / sizeof *MAP && news_open_; i++)
+        if (pressed & MAP[i].bit)
+            news_press(MAP[i].ev);
+    return 1;
 }
 
 int menu_frame(int *overlay, int f3)
@@ -3041,6 +3134,9 @@ int menu_frame(int *overlay, int f3)
         combo_armed = 1;
     }
     int shot = script_events() || (f3 && open_);
+    if (osk_state == 1 && news_open_)
+        news_close(); /* (the game's text box comes first) */
+    news_frame(nb, &toggle);
     if (osk_state == 1)
     { /* the game asked for text: the menu opens on the grid */
         if (!open_)
@@ -3228,7 +3324,7 @@ int menu_frame(int *overlay, int f3)
         nav_held = nb;
         nhits = 0;
     }
-    if (releasing && !open_ && !nb && !keys_held())
+    if (releasing && !open_ && !news_open_ && !nb && !keys_held())
         releasing = 0;
     if (osk_scripted && (osk_state == 3 || osk_state == 4))
     { /* (SSBU_MENU_OSK's keyboard: nobody waits for it) */
@@ -3339,11 +3435,101 @@ static void foot_button(float x, float y, float bw, float bh, float s, int kind,
     ovl_text(x + (bw - text_w(text, size)) / 2, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), text);
 }
 
+/* `s` wrapped to cols columns, at most `lines` lines (the last one ending "..." when cut). Returns the lines. */
+static int news_wrap(const char *src, int cols, int lines, char *out, size_t size)
+{
+    ui_wrap(src, cols, out, size);
+    int n = 1;
+    for (char *p = out; *p; p++)
+        if (*p == '\n' && ++n > lines)
+        {
+            *p = 0;
+            n = lines;
+            size_t k = strlen(out);
+            if (k + 3 < size)
+                memcpy(out + k, "...", 4);
+            break;
+        }
+    return out[0] ? n : 0;
+}
+
+/* The news window: the post's words on the left, its picture on the right, the keys at the bottom. */
+static void news_draw(float w, float h, float s)
+{
+    const News *n = news_now();
+    if (!n || !n->n)
+        return;
+    if (news_sel >= n->n)
+        news_sel = n->n - 1;
+    const NewsPost *p = &n->post[news_sel];
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(160, 165, 180, 255), ACCENT = OVL_RGBA(225, 60, 60, 255);
+    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
+    float bw = w * 0.80f, bh = h * 0.74f, bx = (w - bw) / 2, by = (h - bh) / 2, pad = 44 * s;
+    box(bx, by, bw, bh, s);
+    float foot = 64 * s, top = by + pad, bottom = by + bh - foot;
+    /* the picture: the right part, as large as it fits, its proportions kept */
+    float lw = bw - 2 * pad;
+    if (p->rgba)
+    {
+        float aw = bw * 0.50f, ah = bottom - top - 8 * s, ax = bx + bw - pad - aw;
+        float k = aw / (float)p->w < ah / (float)p->h ? aw / (float)p->w : ah / (float)p->h;
+        float dw = (float)p->w * k, dh = (float)p->h * k;
+        ovl_image(p->rgba, p->w, p->h, p->version, ax + (aw - dw) / 2, top + (ah - dh) / 2, dw, dh);
+        lw = ax - 40 * s - (bx + pad);
+    }
+    float x = bx + pad, y = top;
+    char buf[3200];
+    ovl_rect(x, y + 6 * s, 34 * s, 4 * s, ACCENT);
+    ovl_text(x + 46 * s, y - 4 * s, 22 * s, ACCENT, "NEWS  -  FROM THE OPENSMASH TEAM");
+    y += 44 * s;
+    if (p->title[0])
+    {
+        int lines = news_wrap(p->title, (int)(lw / (22 * s)), 2, buf, sizeof buf);
+        ovl_text(x, y, 44 * s, WHITE, buf);
+        y += lines * 44 * s + 10 * s;
+    }
+    if (p->subtitle[0])
+    {
+        int lines = news_wrap(p->subtitle, (int)(lw / (15 * s)), 2, buf, sizeof buf);
+        ovl_text(x, y, 30 * s, GREY, buf);
+        y += lines * 30 * s + 18 * s;
+    }
+    float button_h = p->url[0] ? 56 * s + 24 * s : 0;
+    int room = (int)((bottom - button_h - y) / (30 * s));
+    if (room > 0)
+    {
+        int lines = news_wrap(p->text, (int)(lw / (13 * s)), room, buf, sizeof buf);
+        ovl_text(x, y, 26 * s, OVL_RGBA(215, 218, 228, 255), buf);
+        y += lines * 30 * s;
+    }
+    if (p->url[0])
+    {
+        snprintf(buf, sizeof buf, "A  %s", p->button);
+        float tw = (float)ui_text_columns(buf) * 13 * s, bwid = tw + 48 * s, by2 = y + 24 * s;
+        if (by2 > bottom - 56 * s)
+            by2 = bottom - 56 * s;
+        ovl_rect(x, by2, bwid, 56 * s, ACCENT);
+        ovl_text(x + 24 * s, by2 + 15 * s, 26 * s, WHITE, buf);
+    }
+    /* the keys */
+    char keys[200];
+    int k = 0;
+    if (p->url[0])
+        k += snprintf(keys + k, sizeof keys - k, "A / Enter: open    ");
+    k += snprintf(keys + k, sizeof keys - k, "B / Esc: close");
+    if (n->n > 1)
+        snprintf(keys + k, sizeof keys - k, "    L / R: other posts (%d/%d)", news_sel + 1, n->n);
+    ovl_rect(bx, bottom, bw, 1 * s + 1, OVL_RGBA(60, 66, 88, 255));
+    ovl_text(bx + pad, bottom + (foot - 24 * s) / 2, 24 * s, GREY, keys);
+}
+
 void menu_draw(float w, float h)
 {
     float s = h / 1080.0f;
     if (!open_)
     {
+        if (news_open_)
+            news_draw(w, h, s);
         draw_toast(w, h, s);
         return;
     }

@@ -1,0 +1,250 @@
+/* The OpenSmash news in the game (gpu_news.h): the launcher's files read, the seen list, the start popup's timing
+ * and the post's link opened in the browser.
+ *
+ * build/work/news/news.txt (UTF-8): one "key<TAB>value" line a field; an "id" line starts a post; keys id, title,
+ * subtitle, text, button, url, image (the picture's file name next to it). In values "\n" is a line break and "\\" a
+ * backslash. A picture (<id>.rgba) is its width and height as little-endian u32, then width * height * 4 bytes RGBA,
+ * NEWS_PIC_W x NEWS_PIC_H at most. The launcher writes them (OpenSmash.Core/NewsExport.cs); anything that breaks the
+ * rules is left out (a post with no id or no text, a picture of the wrong size).
+ *
+ * Tests: SSBU_NEWS_AT=<seconds> moves the start popup (0.5 = at once), SSBU_NEWS=0 turns it off. */
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "host.h"
+#include "gpu_news.h"
+
+#define NEWS_DIR "build/work/news/"
+#define NEWS_PIC_W 960
+#define NEWS_PIC_H 540
+#define NEWS_FILE_MAX (256 * 1024)
+
+static SRWLOCK load_lock = SRWLOCK_INIT;
+static const News *volatile published;
+static long long loaded_stamp = -1;
+static unsigned pic_versions;
+
+static void unescape(char *s) {
+    char *o = s;
+    for (; *s; s++) {
+        if (*s == '\\' && s[1] == 'n') { *o++ = '\n'; s++; }
+        else if (*s == '\\' && s[1] == '\\') { *o++ = '\\'; s++; }
+        else if ((unsigned char)*s >= 32 || *s == '\n') *o++ = *s;   /* (other control characters out) */
+    }
+    *o = 0;
+}
+
+static void set(char *field, size_t size, const char *value) {
+    snprintf(field, size, "%s", value);
+    unescape(field);
+}
+
+/* A picture's file name as the launcher writes it: a plain name (letters, digits, - _ .) ending in .rgba. */
+static int pic_name_ok(const char *s) {
+    size_t n = strlen(s);
+    if (n < 6 || n > 80 || strcmp(s + n - 5, ".rgba") || s[0] == '.') return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) return 0;
+    }
+    return 1;
+}
+
+static void load_picture(NewsPost *p, const char *name) {
+    if (!pic_name_ok(name)) return;
+    char path[160];
+    snprintf(path, sizeof path, NEWS_DIR "%s", name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    unsigned char hdr[8];
+    unsigned char *px = NULL;
+    if (fread(hdr, 1, 8, f) == 8) {
+        unsigned w = hdr[0] | hdr[1] << 8 | hdr[2] << 16 | (unsigned)hdr[3] << 24, h = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | (unsigned)hdr[7] << 24;
+        if (w >= 8 && h >= 8 && w <= NEWS_PIC_W && h <= NEWS_PIC_H && (px = malloc((size_t)w * h * 4))) {
+            if (fread(px, 1, (size_t)w * h * 4, f) == (size_t)w * h * 4) {
+                p->rgba = px; p->w = w; p->h = h; p->version = ++pic_versions;
+                px = NULL;
+            }
+        }
+    }
+    free(px);
+    fclose(f);
+}
+
+static int post_ok(const NewsPost *p) { return p->id[0] && p->text[0]; }
+
+static News *parse(char *text) {
+    News *news = calloc(1, sizeof *news);
+    if (!news) return NULL;
+    NewsPost *p = NULL;
+    char image[96] = "";
+    for (char *line = text; line && *line;) {
+        char *end = strchr(line, '\n');
+        if (end) *end = 0;
+        size_t len = strlen(line);
+        if (len && line[len - 1] == '\r') line[len - 1] = 0;
+        char *tab = strchr(line, '\t');
+        if (tab) {
+            *tab = 0;
+            const char *key = line, *value = tab + 1;
+            if (!strcmp(key, "id")) {
+                if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news->n++; }
+                p = NULL;
+                image[0] = 0;
+                if (news->n < NEWS_MAX) { p = &news->post[news->n]; memset(p, 0, sizeof *p); set(p->id, sizeof p->id, value); }
+            } else if (p) {
+                if (!strcmp(key, "title")) set(p->title, sizeof p->title, value);
+                else if (!strcmp(key, "subtitle")) set(p->subtitle, sizeof p->subtitle, value);
+                else if (!strcmp(key, "text")) set(p->text, sizeof p->text, value);
+                else if (!strcmp(key, "button")) set(p->button, sizeof p->button, value);
+                else if (!strcmp(key, "url")) { set(p->url, sizeof p->url, value); if (!news_url_ok(p->url)) p->url[0] = 0; }
+                else if (!strcmp(key, "image")) snprintf(image, sizeof image, "%s", value);
+            }
+        }
+        line = end ? end + 1 : NULL;
+    }
+    if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news->n++; }
+    for (int i = 0; i < news->n; i++)
+        if (!news->post[i].url[0]) news->post[i].button[0] = 0;   /* (no link: no button) */
+        else if (!news->post[i].button[0]) snprintf(news->post[i].button, sizeof news->post[i].button, "Open");
+    return news;
+}
+
+const News *news_load(void) {
+    static const News none;
+    AcquireSRWLockExclusive(&load_lock);
+    struct stat st;
+    long long stamp = stat(NEWS_DIR "news.txt", &st) == 0 ? (long long)st.st_mtime * 1000003 + (long long)st.st_size : -2;
+    if (stamp != loaded_stamp) {
+        loaded_stamp = stamp;
+        News *news = NULL;
+        FILE *f = stamp != -2 ? fopen(NEWS_DIR "news.txt", "rb") : NULL;
+        if (f) {
+            char *text = malloc(NEWS_FILE_MAX + 1);
+            if (text) {
+                size_t n = fread(text, 1, NEWS_FILE_MAX, f);
+                text[n] = 0;
+                news = parse(text);
+                free(text);
+            }
+            fclose(f);
+        }
+        /* (the posts read before stay where they are: the vsync thread may be drawing them) */
+        if (news) published = news;
+        else if (!published) published = &none;
+        fprintf(stderr, "[news] %d post%s read from " NEWS_DIR "news.txt%s\n", published->n, published->n == 1 ? "" : "s", f ? "" : " (no file)");
+    }
+    const News *now = published ? published : &none;
+    ReleaseSRWLockExclusive(&load_lock);
+    return now;
+}
+
+const News *news_now(void) { return published; }
+
+/* ---- seen ------------------------------------------------------------------------------ */
+/* Where the launcher keeps it (OpenSmash.Launcher/Program.cs GameFolder.ConfigFile): config/ once config/version.ini is there. */
+static const char *seen_path(void) {
+    struct stat st;
+    return stat("config/version.ini", &st) == 0 ? "config/notices_seen.txt" : "notices_seen.txt";
+}
+
+int news_seen(const char *id) {
+    FILE *f = fopen(seen_path(), "rb");
+    if (!f) return 0;
+    char line[160];
+    int seen = 0;
+    while (!seen && fgets(line, sizeof line, f)) {
+        char *s = line, *e;
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s == '#') continue;
+        e = s + strlen(s);
+        while (e > s && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+        seen = !strcmp(s, id);
+    }
+    fclose(f);
+    return seen;
+}
+
+void news_mark_seen(const char *id) {
+    if (!id[0] || news_seen(id)) return;
+    const char *path = seen_path();
+    struct stat st;
+    int fresh = stat(path, &st) != 0;
+    FILE *f = fopen(path, "ab");
+    if (!f) return;
+    if (fresh) fputs("# launcher notices already shown (OpenSmash.Core/Notices.cs): one id a line\n", f);
+    fprintf(f, "%s\n", id);
+    fclose(f);
+}
+
+/* ---- the start popup -------------------------------------------------------------------- */
+static volatile LONG start_pick = -1;
+static DWORD WINAPI start_thread(LPVOID arg) {
+    DWORD ms = (DWORD)(uintptr_t)arg;
+    Sleep(ms);
+    const News *news = news_load();
+    for (int i = 0; i < news->n; i++)
+        if (!news_seen(news->post[i].id)) {
+            news_mark_seen(news->post[i].id);   /* (as it is shown: a game closed now does not show it again) */
+            fprintf(stderr, "[news] not seen yet: \"%s\": shown\n", news->post[i].id);
+            InterlockedExchange(&start_pick, i);
+            break;
+        }
+    return 0;
+}
+
+void news_start(void) {
+    static int started;
+    if (started) return;
+    started = 1;
+    const char *off = getenv("SSBU_NEWS"), *at = getenv("SSBU_NEWS_AT");
+    if (off && !strcmp(off, "0")) return;
+    double s = at && *at ? atof(at) : 8.0;
+    if (s < 0) s = 0;
+    if (s > 600) s = 600;
+    HANDLE t = CreateThread(NULL, 0, start_thread, (LPVOID)(uintptr_t)(DWORD)(s * 1000), 0, NULL);
+    if (t) CloseHandle(t);
+}
+
+int news_take_start(void) { return start_pick < 0 ? -1 : (int)InterlockedExchange(&start_pick, -1); }
+
+/* ---- the link ---------------------------------------------------------------------------- */
+int news_url_ok(const char *url) {
+    size_t n = strlen(url);
+    if (n <= 8 || n >= 300 || strncmp(url, "https://", 8)) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = url[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) continue;
+        if (!strchr("-._~:/?#[]@!$&()*+,;=%", c)) return 0;   /* (no blank, quote, < > \ ^ ` { | } or control character) */
+    }
+    return 1;
+}
+
+int news_open_url(const char *url) {
+    if (!news_url_ok(url)) return 0;
+    fprintf(stderr, "[news] opening %s\n", url);
+#ifdef _WIN32
+    wchar_t cmd[340];
+    int k = _snwprintf(cmd, 340, L"explorer.exe \"");
+    for (const char *s = url; *s && k < 336; s++) cmd[k++] = (wchar_t)(unsigned char)*s;   /* (ASCII only: news_url_ok) */
+    cmd[k++] = L'"';
+    cmd[k] = 0;
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+#else
+    char cmd[400];
+#ifdef __APPLE__
+    snprintf(cmd, sizeof cmd, "open '%s' >/dev/null 2>&1 &", url);
+#else
+    snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", url);
+#endif
+    return system(cmd) == 0;
+#endif
+}
