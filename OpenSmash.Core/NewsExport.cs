@@ -3,8 +3,11 @@
 // reads files and asks no server.
 //   news.txt   UTF-8, one "key<TAB>value" line a field, an "id" line starts a post; keys id, title, subtitle, text, button,
 //              url, page (a launcher page the game's button asks the launcher for: Notices.Pages), image. In values a line break is written "\n" and a backslash "\\"; tabs become blanks.
-//   <id>.rgba  a post's picture: its width and height as little-endian u32, then width * height * 4 bytes RGBA,
-//              MaxW x MaxH at most (scaled down by the launcher to fit, its proportions kept).
+//   <id>.rgba  a post's card: the post as the game shows it, full screen (LauncherForm.Notices.cs NewsCard: its words,
+//              picture and buttons over the page's background, 90 % opaque), CardW x CardH. Its width and height as
+//              little-endian u32, then width * height * 4 bytes RGBA (straight alpha). The first MaxCards posts have one.
+//              "hit" lines in news.txt (name x y w h cut, in the card's pixels; names act, close, back, fwd) say where its
+//              buttons are drawn: slanted, their top edge `cut` to the right of the bottom one.
 // The game's letters are ASCII and a few others: common typographic punctuation is written as its ASCII look (Plain).
 // Only what the launcher already checked is written: the link only when SafeLink keeps it, the page only when it is one
 // of Notices.Pages. The game's button asks for the page when there is one (LauncherForm.Notices.cs NewsPageRequest), else
@@ -19,20 +22,16 @@ namespace OpenSmash.Core
 {
     public static class NewsExport
     {
-        public const int MaxW = 960, MaxH = 540;
+        public const int CardW = 1920, CardH = 1080, MaxCards = 6;
         public const string TextFile = "news.txt";
+
+        /// <summary>a button drawn on a card: act (the post's), close, back, fwd (the post before / after)</summary>
+        public record Hit(string Name, float X, float Y, float W, float H, float Cut);
+        /// <summary>a post's card: CardW x CardH RGBA and where its buttons are</summary>
+        public record Card(int W, int H, byte[] Rgba, IReadOnlyList<Hit> Hits);
 
         /// <summary>build\work\news of a build folder</summary>
         public static string Folder(string buildDir) => Path.Combine(buildDir, "work", "news");
-
-        /// <summary>the size a w x h picture is written at: itself when it fits MaxW x MaxH, else scaled down to fit</summary>
-        public static (int W, int H) Fit(int w, int h)
-        {
-            if (w <= 0 || h <= 0) return (0, 0);
-            if (w <= MaxW && h <= MaxH) return (Math.Max(8, w), Math.Max(8, h));   // (the game takes 8 px and up)
-            double k = Math.Min((double)MaxW / w, (double)MaxH / h);
-            return (Math.Max(8, (int)Math.Round(w * k)), Math.Max(8, (int)Math.Round(h * k)));
-        }
 
         /// <summary>typographic punctuation as the game's font has it (ASCII); the rest as it is</summary>
         public static string Plain(string s)
@@ -83,8 +82,8 @@ namespace OpenSmash.Core
         /// <summary>the picture's file name for a post (its id is a plain slug: Notices' IdPattern)</summary>
         public static string ImageFile(string id) => id + ".rgba";
 
-        /// <summary>news.txt's text for these posts; hasImage says which have a picture written</summary>
-        public static string Text(IEnumerable<Notice> posts, Func<Notice, bool> hasImage)
+        /// <summary>news.txt's text for these posts; card gives the card written for a post (null: none)</summary>
+        public static string Text(IEnumerable<Notice> posts, Func<Notice, Card?> card)
         {
             var sb = new StringBuilder();
             foreach (var n in posts)
@@ -98,7 +97,12 @@ namespace OpenSmash.Core
                 if (url.Length > 0) sb.Append("url\t").Append(url).Append('\n');
                 if (page.Length > 0) sb.Append("page\t").Append(page).Append('\n');
                 if ((url.Length > 0 || page.Length > 0) && n.Button.Length > 0) sb.Append("button\t").Append(Escape(n.Button)).Append('\n');
-                if (hasImage(n)) sb.Append("image\t").Append(ImageFile(n.Id)).Append('\n');
+                if (card(n) is Card c)
+                {
+                    sb.Append("image\t").Append(ImageFile(n.Id)).Append('\n');
+                    foreach (var h in c.Hits)
+                        sb.Append(FormattableString.Invariant($"hit\t{h.Name} {h.X:0} {h.Y:0} {h.W:0} {h.H:0} {h.Cut:0}")).Append('\n');
+                }
             }
             return sb.ToString();
         }
@@ -106,7 +110,7 @@ namespace OpenSmash.Core
         /// <summary>a picture file's bytes: w x h, then the pixels (RGBA, w * h * 4 bytes)</summary>
         public static byte[] Rgba(int w, int h, byte[] rgba)
         {
-            if (w < 1 || h < 1 || w > MaxW || h > MaxH || rgba == null || rgba.Length != w * h * 4)
+            if (w < 1 || h < 1 || w > CardW || h > CardH || rgba == null || rgba.Length != w * h * 4)
                 throw new ArgumentException("a picture of the wrong size");
             var b = new byte[8 + rgba.Length];
             BitConverter.TryWriteBytes(b.AsSpan(0, 4), (uint)w);
@@ -129,30 +133,30 @@ namespace OpenSmash.Core
             return o;
         }
 
-        /// <summary>Writes the posts and their pictures (by id: w, h, RGBA) into the folder: each file through a temporary
-        /// one, news.txt last; pictures of posts no longer there are removed. False when the folder cannot be written.</summary>
-        public static bool Write(string folder, IList<Notice> posts, IDictionary<string, (int W, int H, byte[] Rgba)> pictures)
+        /// <summary>Writes the posts and their cards (by id) into the folder: each file through a temporary one, news.txt
+        /// last; cards of posts no longer there are removed. False when the folder cannot be written.</summary>
+        public static bool Write(string folder, IList<Notice> posts, IDictionary<string, Card> cards)
         {
             try
             {
                 Directory.CreateDirectory(folder);
-                var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var written = new Dictionary<string, Card>(StringComparer.OrdinalIgnoreCase);
                 foreach (var n in posts)
                 {
-                    if (!pictures.TryGetValue(n.Id, out var p)) continue;
+                    if (!cards.TryGetValue(n.Id, out var p)) continue;
                     byte[] bytes;
                     try { bytes = Rgba(p.W, p.H, p.Rgba); }
                     catch (ArgumentException) { continue; }
                     string file = Path.Combine(folder, ImageFile(n.Id));
                     File.WriteAllBytes(file + ".tmp", bytes);
                     File.Move(file + ".tmp", file, true);
-                    written.Add(ImageFile(n.Id));
+                    written[ImageFile(n.Id)] = p;
                 }
                 foreach (string old in Directory.GetFiles(folder, "*.rgba"))
-                    if (!written.Contains(Path.GetFileName(old)))
+                    if (!written.ContainsKey(Path.GetFileName(old)))
                         try { File.Delete(old); } catch (IOException) { }
                 string text = Path.Combine(folder, TextFile);
-                File.WriteAllText(text + ".tmp", Text(posts, n => written.Contains(ImageFile(n.Id))), new UTF8Encoding(false));
+                File.WriteAllText(text + ".tmp", Text(posts, n => written.TryGetValue(ImageFile(n.Id), out var c) ? c : null), new UTF8Encoding(false));
                 File.Move(text + ".tmp", text, true);
                 return true;
             }

@@ -3,10 +3,11 @@
  *
  * build/work/news/news.txt (UTF-8): one "key<TAB>value" line a field; an "id" line starts a post; keys id, title,
  * subtitle, text, button, url, page (a launcher page the button opens instead of the link: "ranked"), image (the
- * picture's file name next to it). In values "\n" is a line break and "\\" a
- * backslash. A picture (<id>.rgba) is its width and height as little-endian u32, then width * height * 4 bytes RGBA,
- * NEWS_PIC_W x NEWS_PIC_H at most. The launcher writes them (OpenSmash.Core/NewsExport.cs); anything that breaks the
- * rules is left out (a post with no id or no text, a picture of the wrong size).
+ * post's card's file name next to it), hit (one of the card's buttons: "act|back|fwd|close x y w h slant", in its
+ * pixels). In values "\n" is a line break and "\\" a backslash. A card (<id>.rgba) is its width and height as
+ * little-endian u32, then width * height * 4 bytes RGBA, NEWS_PIC_W x NEWS_PIC_H at most. The launcher writes them
+ * (OpenSmash.Core/NewsExport.cs); anything that breaks the rules is left out (a post with no id or no text, a card of
+ * the wrong size, a button outside its card).
  *
  * The start popup comes when the main menu is first up. Tests: SSBU_NEWS_AT=<seconds> shows it that long after the start
  * instead (0.5 = at once), SSBU_NEWS=0 turns it off. */
@@ -23,8 +24,8 @@
 int bench_on(void);   /* (hle_bench.c: the character test bench) */
 
 #define NEWS_DIR "build/work/news/"
-#define NEWS_PIC_W 960
-#define NEWS_PIC_H 540
+#define NEWS_PIC_W 1920
+#define NEWS_PIC_H 1080
 #define NEWS_FILE_MAX (256 * 1024)
 
 static SRWLOCK load_lock = SRWLOCK_INIT;
@@ -81,6 +82,17 @@ static void load_picture(NewsPost *p, const char *name) {
 
 static int post_ok(const NewsPost *p) { return p->id[0] && p->text[0]; }
 
+/* A "hit" line: one of the card's buttons ("close 156 990 194 56 13"). */
+static void set_hit(NewsPost *p, const char *value) {
+    static const char *const names[NEWS_ITEMS] = {"act", "back", "fwd", "close"};
+    char name[8];
+    float v[5];
+    if (sscanf(value, "%7s %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4]) != 6) return;
+    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[4] < 0 || v[4] > v[2] || v[0] + v[2] > NEWS_PIC_W || v[1] + v[3] > NEWS_PIC_H) return;
+    for (int i = 0; i < NEWS_ITEMS; i++)
+        if (!strcmp(name, names[i])) { memcpy(p->hit[i], v, sizeof v); p->hits |= 1u << i; }
+}
+
 static News *parse(char *text) {
     News *news = calloc(1, sizeof *news);
     if (!news) return NULL;
@@ -108,6 +120,7 @@ static News *parse(char *text) {
                 else if (!strcmp(key, "url")) { set(p->url, sizeof p->url, value); if (!news_url_ok(p->url)) p->url[0] = 0; }
                 else if (!strcmp(key, "page")) { if (!strcmp(value, "ranked")) snprintf(p->page, sizeof p->page, "%s", value); }   /* (the launcher's pages the game may ask for) */
                 else if (!strcmp(key, "image")) snprintf(image, sizeof image, "%s", value);
+                else if (!strcmp(key, "hit")) set_hit(p, value);
             }
         }
         line = end ? end + 1 : NULL;

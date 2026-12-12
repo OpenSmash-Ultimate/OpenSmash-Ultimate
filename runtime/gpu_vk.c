@@ -6406,23 +6406,23 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
             float inv[4] = {1.0f / (float)fw, 1.0f / (float)fh, 0, 0};
             memcpy(k, inv, sizeof inv);
             uint32_t offs[2] = {(uint32_t)poff, (uint32_t)poff};
-            win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
-        }
-        /* ovl_image's picture (the news post's), over the quads */
-        OverlayVertex iv[6];
-        const unsigned char *rgba;
-        unsigned iw, ih, iver;
-        if (pset && overlay_image(iv, &rgba, &iw, &ih, &iver) && img_ready(c, rgba, iw, ih, iver)) {
-            VkDeviceSize ibytes = (sizeof iv + 15) & ~15ull;
-            u8 *ip = arena(ibytes, texel_align, &vbuf, &voff);
-            VkBufferView iraw = ip ? texel_view(vbuf, voff, ibytes) : VK_NULL_HANDLE;
-            VkDescriptorSet ivset = iraw ? win_set(pbuf, iraw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
-            VkDescriptorSet ipset = ivset ? win_set(pbuf, VK_NULL_HANDLE, img_view) : VK_NULL_HANDLE;
-            if (ipset) {
-                memcpy(ip, iv, sizeof iv);
-                uint32_t offs[2] = {(uint32_t)poff, (uint32_t)poff};
-                win_pass(c, win_unorm, img_pipe, ivset, ipset, offs, (float)fx, (float)fy, (float)fw, (float)fh, 6);
+            /* ovl_image's picture (the news post's card) first: the quads go over it */
+            OverlayVertex iv[6];
+            const unsigned char *rgba;
+            unsigned iw, ih, iver;
+            if (overlay_image(iv, &rgba, &iw, &ih, &iver) && img_ready(c, rgba, iw, ih, iver)) {
+                VkBuffer ibuf;
+                VkDeviceSize ioff, ibytes = (sizeof iv + 15) & ~15ull;
+                u8 *ip = arena(ibytes, texel_align, &ibuf, &ioff);
+                VkBufferView iraw = ip ? texel_view(ibuf, ioff, ibytes) : VK_NULL_HANDLE;
+                VkDescriptorSet ivset = iraw ? win_set(pbuf, iraw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
+                VkDescriptorSet ipset = ivset ? win_set(pbuf, VK_NULL_HANDLE, img_view) : VK_NULL_HANDLE;
+                if (ipset) {
+                    memcpy(ip, iv, sizeof iv);
+                    win_pass(c, win_unorm, img_pipe, ivset, ipset, offs, (float)fx, (float)fy, (float)fw, (float)fh, 6);
+                }
             }
+            win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
         }
     }
     return 1;

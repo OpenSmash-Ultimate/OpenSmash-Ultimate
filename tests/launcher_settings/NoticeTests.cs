@@ -8,28 +8,28 @@ using OpenSmash.Launcher;
 static partial class Tests
 {
     // The posts written for the game (OpenSmash.Core/NewsExport.cs, read by runtime/gpu_news.c): the text's format, the
-    // pictures' header and size, old pictures removed, a link elsewhere never written.
+    // cards' header, size and buttons, old cards removed, a link elsewhere never written.
     static void NewsExportChecks(string root)
     {
         string folder = Path.Combine(root, "work", "news");
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
         var a = new Notice { Id = "first-post", Title = "Ranked\tis here", Subtitle = "It’s — new…", Text = "Line one\nC:\\path", Url = "https://ssbuarena.com/", Button = "Open" };
         var b = new Notice { Id = "second", Text = "Only words", Url = "https://example.com/", Button = "Go", Page = "ranked" };
-        string text = NewsExport.Text(new[] { a, b }, n => n.Id == "first-post");
+        var hits = new[] { new NewsExport.Hit("act", 156, 606.4f, 300, 69, 16.6f), new NewsExport.Hit("close", 156, 990, 193.5f, 55.5f, 13.3f) };
+        var card = new NewsExport.Card(8, 8, new byte[8 * 8 * 4], hits);
+        string text = NewsExport.Text(new[] { a, b }, n => n.Id == "first-post" ? card : null);
         Check(text == "id\tfirst-post\ntitle\tRanked is here\nsubtitle\tIt's - new...\ntext\tLine one\\nC:\\\\path\n"
-                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nid\tsecond\ntext\tOnly words\npage\tranked\nbutton\tGo\n",
-              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out, the launcher page kept");
-        Check(!NewsExport.Text(new[] { new Notice { Id = "x", Text = "t", Page = "settings", Button = "Go" } }, _ => false).Contains("page"),
+                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nhit\tact 156 606 300 69 17\nhit\tclose 156 990 194 56 13\nid\tsecond\ntext\tOnly words\npage\tranked\nbutton\tGo\n",
+              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out, the launcher page kept; the card's buttons");
+        Check(!NewsExport.Text(new[] { new Notice { Id = "x", Text = "t", Page = "settings", Button = "Go" } }, _ => null).Contains("page"),
               "news export: a page the launcher does not know is not written (and no button)");
-        Check(NewsExport.Fit(1920, 1080) == (960, 540) && NewsExport.Fit(800, 600) == (720, 540) && NewsExport.Fit(640, 360) == (640, 360),
-              "news export: pictures scaled down to fit 960 x 540, kept when they fit");
         Check(NewsExport.FromBgra(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, 9, 10, 11, 12, 13, 14, 15, 16, 99, 99, 99, 99 }, 2, 2, 12)
                   .SequenceEqual(new byte[] { 3, 2, 1, 4, 7, 6, 5, 8, 11, 10, 9, 12, 15, 14, 13, 16 }), "news export: BGRA rows (with padding) to RGBA");
         var px = new byte[8 * 8 * 4];
         px[0] = 200;
         Directory.CreateDirectory(folder);
         File.WriteAllBytes(Path.Combine(folder, "gone.rgba"), new byte[] { 1 });
-        var pictures = new Dictionary<string, (int W, int H, byte[] Rgba)> { ["first-post"] = (8, 8, px), ["second"] = (8, 8, new byte[3]) };
+        var pictures = new Dictionary<string, NewsExport.Card> { ["first-post"] = new(8, 8, px, hits), ["second"] = new(8, 8, new byte[3], hits) };
         Check(NewsExport.Write(folder, new[] { a, b }, pictures), "news export: written");
         byte[] file = File.ReadAllBytes(Path.Combine(folder, "first-post.rgba"));
         Check(file.Length == 8 + 256 && BitConverter.ToUInt32(file, 0) == 8 && BitConverter.ToUInt32(file, 4) == 8 && file[8] == 200,
@@ -37,9 +37,9 @@ static partial class Tests
         Check(!File.Exists(Path.Combine(folder, "gone.rgba")) && !File.Exists(Path.Combine(folder, "second.rgba")),
               "news export: an old picture removed, one of the wrong size not written");
         string written = File.ReadAllText(Path.Combine(folder, "news.txt"));
-        Check(written.Contains("image\tfirst-post.rgba\n") && !written.Contains("second.rgba") && File.ReadAllBytes(Path.Combine(folder, "news.txt"))[0] == (byte)'i',
+        Check(written.Contains("image\tfirst-post.rgba\nhit\tact ") && !written.Contains("second.rgba") && File.ReadAllBytes(Path.Combine(folder, "news.txt"))[0] == (byte)'i',
               "news export: news.txt names only the pictures written, no byte order mark");
-        Check(NewsExport.Write(folder, new List<Notice>(), new Dictionary<string, (int, int, byte[])>()) && File.ReadAllText(Path.Combine(folder, "news.txt")) == ""
+        Check(NewsExport.Write(folder, new List<Notice>(), new Dictionary<string, NewsExport.Card>()) && File.ReadAllText(Path.Combine(folder, "news.txt")) == ""
               && Directory.GetFiles(folder, "*.rgba").Length == 0, "news export: no posts, an empty list and no pictures");
 
         // the game's request for a launcher page (runtime/gpu_news.c news_open_page): taken once, only a known page, not an old one

@@ -57,37 +57,127 @@ namespace OpenSmash.Launcher
             NewsExportWrite();
         }
 
-        // The posts for the game (OpenSmash.Core/NewsExport.cs): build\work\news\, each picture scaled to fit 960 x 540.
-        // Only after a fetch that worked (a failed one leaves the last files); no posts: an empty list.
+        // The posts for the game (OpenSmash.Core/NewsExport.cs): build\work\news\, each of the first NewsExport.MaxCards drawn
+        // as its full-screen card (NewsCard). Only after a fetch that worked (a failed one leaves the last files); no posts:
+        // an empty list.
         void NewsExportWrite()
         {
             var posts = _news.ToList();
-            var pictures = new Dictionary<string, (int, int, byte[])>();
-            foreach (var n in posts)
+            var cards = new Dictionary<string, NewsExport.Card>();
+            for (int i = 0; i < Math.Min(posts.Count, NewsExport.MaxCards); i++)
             {
-                if (!_newsImages.TryGetValue(n.Id, out var img)) continue;
                 try
                 {
-                    var (w, h) = NewsExport.Fit(img.Width, img.Height);
-                    using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                    using (var g = Graphics.FromImage(bmp))
-                    {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.DrawImage(img, 0, 0, w, h);
-                    }
+                    var hits = new List<NewsExport.Hit>();
+                    using var bmp = NewsCard(posts[i], i, posts.Count, hits);
+                    int w = bmp.Width, h = bmp.Height;
                     var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, bmp.PixelFormat);
                     try
                     {
                         var bgra = new byte[data.Stride * h];
                         Marshal.Copy(data.Scan0, bgra, 0, bgra.Length);
-                        pictures[n.Id] = (w, h, NewsExport.FromBgra(bgra, w, h, data.Stride));
+                        cards[posts[i].Id] = new NewsExport.Card(w, h, NewsExport.FromBgra(bgra, w, h, data.Stride), hits);
                     }
                     finally { bmp.UnlockBits(data); }
                 }
                 catch (Exception e) when (e is ArgumentException or OutOfMemoryException or ExternalException) { }
             }
             string folder = NewsExport.Folder(GameFolder.BuildDir(_repo));
-            Task.Run(() => NewsExport.Write(folder, posts, pictures));
+            Task.Run(() => NewsExport.Write(folder, posts, cards));
+        }
+
+        // A post as the game shows it over the game (runtime/gpu_menu.c news_draw): the NEWS page's look at
+        // NewsExport.CardW x CardH, the page's background 90 % opaque (the game shows through), the post's picture on the right
+        // faded into it, its words left, its button under them, CLOSE bottom left (with several posts: PREVIOUS, NEXT and
+        // "2 / 3" beside it). The buttons are drawn as they look unchosen; hits gets where each is (the game marks the chosen
+        // one and takes the pointer there).
+        Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits)
+        {
+            int W = NewsExport.CardW, H = NewsExport.CardH;
+            float s = H / 720f, left = 104 * s;
+            var bmp = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(bmp);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.Clear(Color.FromArgb(230, Theme.Bg));
+            if (_newsImages.TryGetValue(post.Id, out var img))
+            {
+                float ix = W * 0.34f;
+                var faded = NewsFadedBitmap(img, (int)(W - ix), H, false);
+                using var ia = new System.Drawing.Imaging.ImageAttributes();
+                ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.9f });
+                g.DrawImage(faded, new Rectangle((int)ix, 0, faded.Width, faded.Height), 0, 0, faded.Width, faded.Height, GraphicsUnit.Pixel, ia);
+                faded.Dispose();
+            }
+
+            Theme.Label(g, "NEWS  ·  FROM THE OPENSMASH TEAM", FM(13 * s), Theme.Accent, left, 104 * s, 16 * s, 13 * s * 0.2f);
+            float tw = 620 * s, y = 128 * s;
+            Font titleF = FD(54 * s);
+            string title = post.Title.ToUpperInvariant();
+            if (title.Length > 0)
+            {
+                var lines = new List<string>();
+                string line = "";
+                foreach (string word in title.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string tryLine = line.Length == 0 ? word : line + " " + word;
+                    if (line.Length > 0 && g.MeasureString(tryLine, titleF).Width > tw && lines.Count < 1) { lines.Add(line); line = word; }
+                    else line = tryLine;
+                }
+                lines.Add(line);
+                foreach (string l in lines)
+                {
+                    Theme.DrawText(g, l, titleF, Theme.Text, left - 3 * s, y, tw, 62 * s, localize: false);
+                    y += 62 * s;
+                }
+                y += 8 * s;
+            }
+            if (post.Subtitle.Length > 0)
+            {
+                Theme.DrawText(g, post.Subtitle.ToUpperInvariant(), FM(17 * s, true), Theme.Text, left, y, tw, 26 * s, localize: false);
+                y += 26 * s + 14 * s;
+            }
+            float btnTop = 480 * s, textW = 560 * s;
+            float textH = Math.Max(0, btnTop - 24 * s - y);
+            if (textH > 20 * s)
+            {
+                Font body = FB(15 * s);
+                textH = Math.Min(textH, g.MeasureString(post.Text, body, (int)textW).Height + 4 * s);
+                using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
+                using var b = new SolidBrush(Theme.Muted);
+                g.DrawString(post.Text, body, b, new RectangleF(left, y, textW, textH), sf);
+                y += textH;
+            }
+
+            // (as NewsExport.Text writes the button: a link we keep or one of Notices.Pages)
+            bool page = Array.IndexOf(Notices.Pages, post.Page) >= 0, link = Notices.SafeLink(post.Url).Length > 0;
+            if (page || link)
+            {
+                float by = Math.Min(y + 28 * s, btnTop), bh = 46 * s;
+                string label = (post.Button.Length > 0 ? post.Button : "Open").ToUpperInvariant() + (page ? "" : "  ↗");
+                float bw = Math.Min(tw, Theme.TextWidth(g, label, FM(13 * s), 13 * s * 0.1f, localize: false) + 72 * s);
+                Theme.ButtonAnimated(g, label, left, by, bw, bh, s, true, 0, true, 13 * s);
+                hits.Add(new NewsExport.Hit("act", left, by, bw, bh, Math.Min(12 * s, bh * 0.24f)));
+            }
+
+            // the foot: CLOSE; with several posts PREVIOUS, NEXT and where this one is
+            float fy = 660 * s, fh = 37 * s, fx = left;
+            void Ghost(string name, string text, float w)
+            {
+                Theme.ButtonAnimated(g, text, fx, fy, w, fh, s, false, 0, true, 12 * s);
+                hits.Add(new NewsExport.Hit(name, fx, fy, w, fh, Math.Min(12 * s, fh * 0.24f)));
+                fx += w + 14 * s;
+            }
+            Ghost("close", "CLOSE", 129 * s);
+            if (count > 1)
+            {
+                fx += 14 * s;
+                if (index > 0) Ghost("back", "‹  PREVIOUS", 150 * s); else fx += 150 * s + 14 * s;
+                if (index < count - 1) Ghost("fwd", "NEXT  ›", 116 * s); else fx += 116 * s + 14 * s;
+                Theme.Label(g, $"{index + 1} / {count}", FM(13 * s), Theme.Muted, fx + 6 * s, fy, fh, 13 * s * 0.2f);
+            }
+            return bmp;
         }
 
         // ---- the game's news button: a page of this launcher (NewsExport.TakePageRequest, runtime/gpu_news.c news_open_page)
@@ -309,6 +399,17 @@ namespace OpenSmash.Launcher
             w = Math.Max(1, w); h = Math.Max(1, h);
             string key = $"{id}:{w}x{h}:{cards}";
             if (_newsFaded != null && _newsFadedKey == key) return _newsFaded;
+            var bmp = NewsFadedBitmap(img, w, h, cards);
+            _newsFaded?.Dispose();
+            _newsFaded = bmp;
+            _newsFadedKey = key;
+            return bmp;
+        }
+
+        // (NewsFaded, made each time: the caller owns it)
+        Bitmap NewsFadedBitmap(Image img, int w, int h, bool cards)
+        {
+            w = Math.Max(1, w); h = Math.Max(1, h);
             var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
@@ -333,9 +434,6 @@ namespace OpenSmash.Launcher
                 }
             }
             finally { bmp.UnlockBits(data); }
-            _newsFaded?.Dispose();
-            _newsFaded = bmp;
-            _newsFadedKey = key;
             return bmp;
         }
 

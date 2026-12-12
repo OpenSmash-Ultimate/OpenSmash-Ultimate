@@ -234,6 +234,14 @@ static float text_sized(float x, float y, float size, unsigned color, const char
 static float text(float x, float y, unsigned color, const char *s) { return text_sized(x, y, TEXT_H, color, s); }
 
 void ovl_rect(float x, float y, float w, float h, unsigned color) { rect(x, y, w, h, color); }
+void ovl_quad(const float p[8], unsigned color) {
+    if (nverts + 6 > MAX_QUADS * 6) return;
+    float u = (float)((127 - 32) % COLS * CELL_W + CELL_W / 2) / ATLAS_W, v = (float)((127 - 32) / COLS * CELL_H + CELL_H / 2) / ATLAS_H;
+    Vertex a = {p[0], p[1], u, v, color}, b = {p[2], p[3], u, v, color}, c = {p[4], p[5], u, v, color}, d = {p[6], p[7], u, v, color};
+    Vertex *o = &verts[nverts];
+    o[0] = a; o[1] = b; o[2] = d; o[3] = d; o[4] = b; o[5] = c;
+    nverts += 6;
+}
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
 
 static int lines_of(const char *s, int *widest) {
@@ -526,7 +534,7 @@ static int image_ready(ID3D11Device *dev) {
     return 1;
 }
 
-/* Every queued quad, over the picture at (x0, y0), w x h; then ovl_image's picture. */
+/* ovl_image's picture, then every queued quad over it, over the game's picture at (x0, y0), w x h. */
 static void draw(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTargetView *rtv, unsigned x0, unsigned y0, unsigned w, unsigned h) {
     D3D11_MAPPED_SUBRESOURCE m;
     unsigned quads = nverts, pic = image_ready(dev) && nverts + 6 <= MAX_QUADS * 6;
@@ -551,15 +559,15 @@ static void draw(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTarget
     ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vbuf, &stride, &offset);
     ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(ctx, 0, 1, &cbuf);
-    ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
-    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &atlas);
     ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &sampler);
-    ID3D11DeviceContext_Draw(ctx, quads, 0);
     if (pic) {
         ID3D11DeviceContext_PSSetShader(ctx, ips, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &img_srv);
         ID3D11DeviceContext_Draw(ctx, 6, quads);
     }
+    ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &atlas);
+    ID3D11DeviceContext_Draw(ctx, quads, 0);
     ID3D11Buffer *none_buf = NULL;
     ID3D11ShaderResourceView *none_srv = NULL;
     ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &none_buf, &stride, &offset);

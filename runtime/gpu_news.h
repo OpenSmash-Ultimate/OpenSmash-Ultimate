@@ -5,11 +5,16 @@
 
 #define NEWS_MAX 20
 
+/* A post's buttons: its own (the link or the launcher page), the posts before / after, Close. */
+enum { NEWS_ACT, NEWS_BACK, NEWS_FWD, NEWS_CLOSE, NEWS_ITEMS };
+
 typedef struct NewsPost {
     char id[72], title[256], subtitle[256], text[2400], button[96], url[320];   /* (UTF-8; url "" or a safe https link) */
     char page[16];   /* a page of the launcher the button opens instead of the link ("ranked"), or "" */
-    const unsigned char *rgba;   /* the picture (w x h RGBA), or NULL */
-    unsigned w, h, version;      /* (version: different for each picture read) */
+    const unsigned char *rgba;   /* the post's card (w x h RGBA, straight alpha: the whole window as the launcher drew it), or NULL */
+    unsigned w, h, version;      /* (version: different for each card read) */
+    float hit[NEWS_ITEMS][5];    /* where the card has each button: x, y, w, h and its slant (the top edge that much to the right), */
+    unsigned hits;               /* in the card's pixels; bit (1 << NEWS_ACT ...) set for each it has */
 } NewsPost;
 
 typedef struct News { int n; NewsPost post[NEWS_MAX]; } News;

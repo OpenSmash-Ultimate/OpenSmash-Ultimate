@@ -3013,15 +3013,30 @@ static void news_close(void)
 
 /* The window's buttons, in the order the arrows go through them: the post's own (when it has one), the post before,
  * the post after (with more than one post) and Close. The cursor is on one of them; A / Enter or a click presses it. */
-enum { NEWS_ACT, NEWS_BACK, NEWS_FWD, NEWS_CLOSE, NEWS_ITEMS };
 static int news_cur;
+
+/* The post is shown as its card (the launcher's drawing of it, with its buttons), not in the game's letters. */
+static int news_card(const NewsPost *p)
+{
+#ifdef __APPLE__
+    (void)p;
+    return 0; /* (the Metal overlay draws no picture yet) */
+#else
+    return p->rgba && p->hits >> NEWS_CLOSE & 1;
+#endif
+}
 
 static int news_has(const News *n, int item)
 {
+    const NewsPost *p = &n->post[news_sel];
+    if (news_card(p) && !(p->hits >> item & 1))
+        return 0;
     if (item == NEWS_ACT)
-        return n->post[news_sel].button[0] != 0;
-    if (item == NEWS_BACK || item == NEWS_FWD)
-        return n->n > 1;
+        return p->button[0] != 0;
+    if (item == NEWS_BACK)
+        return news_sel > 0;
+    if (item == NEWS_FWD)
+        return news_sel < n->n - 1;
     return item == NEWS_CLOSE;
 }
 
@@ -3031,7 +3046,7 @@ static void news_cursor_fix(const News *n, int prefer_act)
     if (prefer_act && news_has(n, NEWS_ACT))
         news_cur = NEWS_ACT;
     else if (news_cur < 0 || news_cur >= NEWS_ITEMS || !news_has(n, news_cur))
-        news_cur = n->n > 1 ? NEWS_FWD : NEWS_CLOSE;
+        news_cur = news_has(n, NEWS_FWD) ? NEWS_FWD : news_has(n, NEWS_BACK) ? NEWS_BACK : NEWS_CLOSE;
 }
 
 static void news_show(const News *n, int i)
@@ -3537,27 +3552,54 @@ static int news_wrap(const char *src, int cols, int lines, char *out, size_t siz
     return out[0] ? n : 0;
 }
 
-/* The news window: the post's words on the left, its picture on the right, the keys at the bottom. */
-/* One of the news window's buttons (NEWS_ACT ...): a pointer target; the one the cursor is on brighter, with a white edge. */
-static void news_button(float x, float y, float bw, float bh, float s, int item, unsigned color, const char *text)
+/* The news window, full screen over the game (the launcher's NEWS page's look): the post's card as the launcher drew it
+ * (OpenSmash.Core/NewsExport.cs), else the same layout in the game's letters. Laid out in the card's pixels (1920 x 1080
+ * unless the card says otherwise), scaled to fit the window, the rest of the window as dark as the card's background. */
+static float news_k, news_ox, news_oy;
+
+/* A slanted button's shape (r: x, y, w, h, slant in the card's pixels), grown by `grow` screen pixels all round. */
+static void news_para(const float *r, float grow, unsigned color)
 {
-    hit_add(x, y, bw, bh, HIT_NEWS, item, 0);
-    int on = news_cur == item;
-    if (on)
+    float x = news_ox + r[0] * news_k - grow, y = news_oy + r[1] * news_k - grow, w = r[2] * news_k + 2 * grow, h = r[3] * news_k + 2 * grow,
+          cut = r[4] * news_k;
+    float p[8] = {x + cut, y, x + w, y, x + w - cut, y + h, x, y + h};
+    ovl_quad(p, color);
+}
+
+/* The buttons' pointer targets, and the chosen one marked: the post's own (white) dimmed as the launcher dims it under the
+ * pointer, the others (outlined) lit. drawn: the buttons themselves are drawn too (no card: in the game's letters). */
+static void news_buttons(const News *n, float hit[NEWS_ITEMS][5], int drawn, float s)
+{
+    static const char *const LABEL[NEWS_ITEMS] = {"", "<  Previous", "Next  >", "Close"};
+    const NewsPost *p = &n->post[news_sel];
+    for (int i = 0; i < NEWS_ITEMS; i++)
     {
-        float e = 3 * s + 1;
-        ovl_rect(x - e, y - e, bw + 2 * e, bh + 2 * e, OVL_RGBA(240, 240, 245, 255));
+        if (!news_has(n, i))
+            continue;
+        const float *r = hit[i];
+        hit_add(news_ox + r[0] * news_k, news_oy + r[1] * news_k, r[2] * news_k, r[3] * news_k, HIT_NEWS, i, 0);
+        int on = news_cur == i;
+        if (drawn)
+        {
+            char buf[160];
+            if (i == NEWS_ACT)
+                snprintf(buf, sizeof buf, "%s%s", p->button, p->page[0] ? "" : "  (browser)");
+            else
+                snprintf(buf, sizeof buf, "%s", ui_text(LABEL[i]));
+            float size = (i == NEWS_ACT ? 26 : 24) * s, tw = (float)ui_text_columns(buf) * size / 2;
+            if (i == NEWS_ACT)
+                news_para(r, 0, OVL_RGBA(244, 244, 242, 255));
+            else
+            {
+                news_para(r, 0, OVL_RGBA(150, 150, 150, 255));
+                news_para(r, -3 * s, OVL_RGBA(9, 9, 9, 255));
+            }
+            ovl_text(news_ox + (r[0] + r[2] / 2) * news_k - tw / 2, news_oy + (r[1] + r[3] / 2) * news_k - size / 2, size,
+                     i == NEWS_ACT ? OVL_RGBA(5, 5, 5, 255) : OVL_RGBA(244, 244, 242, 255), buf);
+        }
+        if (on)
+            news_para(r, 0, i == NEWS_ACT ? OVL_RGBA(0, 0, 0, 110) : OVL_RGBA(255, 255, 255, 56));
     }
-    unsigned c = color;
-    if (on)
-    { /* (each channel a quarter of the way to white) */
-        unsigned r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
-        c = OVL_RGBA(r + (255 - r) / 4, g + (255 - g) / 4, b + (255 - b) / 4, 255);
-    }
-    ovl_rect(x, y, bw, bh, c);
-    const char *t = item == NEWS_ACT ? text : ui_text(text); /* (the post's own words are not looked up) */
-    float size = bh > 50 * s ? 26 * s : 24 * s;
-    ovl_text(x + (bw - (float)ui_text_columns(t) * size / 2) / 2, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), t);
 }
 
 static void news_draw(float w, float h, float s)
@@ -3572,70 +3614,87 @@ static void news_draw(float w, float h, float s)
     draw_w = w;
     draw_h = h;
     const NewsPost *p = &n->post[news_sel];
-    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(160, 165, 180, 255), ACCENT = OVL_RGBA(225, 60, 60, 255);
-    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
-    float bw = w * 0.80f, bh = h * 0.74f, bx = (w - bw) / 2, by = (h - bh) / 2, pad = 44 * s;
-    box(bx, by, bw, bh, s);
-    float foot = 64 * s, top = by + pad, bottom = by + bh - foot;
-    /* the picture: the right part, as large as it fits, its proportions kept */
-    float lw = bw - 2 * pad;
-    if (p->rgba)
-    {
-        float aw = bw * 0.50f, ah = bottom - top - 8 * s, ax = bx + bw - pad - aw;
-        float k = aw / (float)p->w < ah / (float)p->h ? aw / (float)p->w : ah / (float)p->h;
-        float dw = (float)p->w * k, dh = (float)p->h * k;
-        ovl_image(p->rgba, p->w, p->h, p->version, ax + (aw - dw) / 2, top + (ah - dh) / 2, dw, dh);
-        lw = ax - 40 * s - (bx + pad);
+    const unsigned BG = OVL_RGBA(5, 5, 5, 230);
+    int card = news_card(p);
+    float cw = card ? (float)p->w : 1920, ch = card ? (float)p->h : 1080;
+    news_k = w / cw < h / ch ? w / cw : h / ch;
+    news_ox = (w - cw * news_k) / 2;
+    news_oy = (h - ch * news_k) / 2;
+    float k = news_k, ox = news_ox, oy = news_oy, sw = cw * k, sh = ch * k;
+    if (card)
+    { /* (the card has the background in it: the window's edges around it) */
+        ovl_image(p->rgba, p->w, p->h, p->version, ox, oy, sw, sh);
+        if (ox > 0)
+        {
+            ovl_rect(0, 0, ox, h, BG);
+            ovl_rect(ox + sw, 0, w - ox - sw, h, BG);
+        }
+        if (oy > 0)
+        {
+            ovl_rect(ox, 0, sw, oy, BG);
+            ovl_rect(ox, oy + sh, sw, h - oy - sh, BG);
+        }
+        float hit[NEWS_ITEMS][5];
+        memcpy(hit, p->hit, sizeof hit);
+        news_buttons(n, hit, 0, k);
+        return;
     }
-    float x = bx + pad, y = top;
+    /* no card: the same layout in the game's letters (k: the card's pixels to the window's) */
+    ovl_rect(0, 0, w, h, BG);
+    const unsigned WHITE = OVL_RGBA(244, 244, 242, 255), MUTED = OVL_RGBA(180, 180, 176, 255), ACCENT = OVL_RGBA(255, 59, 48, 255);
+    float x = ox + 156 * k, y = oy + 156 * k, tw = 930 * k;
     char buf[3200];
-    ovl_rect(x, y + 6 * s, 34 * s, 4 * s, ACCENT);
-    ovl_text(x + 46 * s, y - 4 * s, 22 * s, ACCENT, "NEWS  -  FROM THE OPENSMASH TEAM");
-    y += 44 * s;
+    ovl_text(x, y, 22 * k, ACCENT, "NEWS  -  FROM THE OPENSMASH TEAM");
+    y += 50 * k;
     if (p->title[0])
     {
-        int lines = news_wrap(p->title, (int)(lw / (22 * s)), 2, buf, sizeof buf);
-        ovl_text(x, y, 44 * s, WHITE, buf);
-        y += lines * 44 * s + 10 * s;
+        int lines = news_wrap(p->title, (int)(tw / (38 * k)), 2, buf, sizeof buf);
+        for (char *c = buf; *c; c++)
+            if (*c >= 'a' && *c <= 'z')
+                *c -= 32;
+        ovl_text(x, y, 76 * k, WHITE, buf);
+        y += lines * 86 * k + 16 * k;
     }
     if (p->subtitle[0])
     {
-        int lines = news_wrap(p->subtitle, (int)(lw / (15 * s)), 2, buf, sizeof buf);
-        ovl_text(x, y, 30 * s, GREY, buf);
-        y += lines * 30 * s + 18 * s;
+        int lines = news_wrap(p->subtitle, (int)(tw / (15 * k)), 2, buf, sizeof buf);
+        for (char *c = buf; *c; c++)
+            if (*c >= 'a' && *c <= 'z')
+                *c -= 32;
+        ovl_text(x, y, 30 * k, WHITE, buf);
+        y += lines * 34 * k + 22 * k;
     }
-    float button_h = p->button[0] ? 56 * s + 24 * s : 0;
-    int room = (int)((bottom - button_h - y) / (30 * s));
+    float bottom = oy + 690 * k, line = 34 * k;
+    int room = (int)((bottom - y) / line);
     if (room > 0)
     {
-        int lines = news_wrap(p->text, (int)(lw / (13 * s)), room, buf, sizeof buf);
-        ovl_text(x, y, 26 * s, OVL_RGBA(215, 218, 228, 255), buf);
-        y += lines * 30 * s;
+        int lines = news_wrap(p->text, (int)(840 * k / (13 * k)), room, buf, sizeof buf);
+        ovl_text(x, y, 26 * k, MUTED, buf);
+        y += lines * line;
     }
+    float hit[NEWS_ITEMS][5] = {{0}};
     if (p->button[0])
     {
         snprintf(buf, sizeof buf, "%s%s", p->button, p->page[0] ? "" : "  (browser)");
-        float tw = text_w(buf, 26 * s), bwid = tw + 48 * s, by2 = y + 24 * s;
-        if (by2 > bottom - 56 * s)
-            by2 = bottom - 56 * s;
-        news_button(x, by2, bwid, 56 * s, s, NEWS_ACT, ACCENT, buf);
+        float bw = (float)ui_text_columns(buf) * 13 + 108, by = (y - oy) / k + 42;
+        hit[NEWS_ACT][0] = 156, hit[NEWS_ACT][1] = by < 720 ? by : 720, hit[NEWS_ACT][2] = bw, hit[NEWS_ACT][3] = 69, hit[NEWS_ACT][4] = 17;
     }
-    /* the foot: the posts before / after, Close; the keys between */
-    ovl_rect(bx, bottom, bw, 1 * s + 1, OVL_RGBA(60, 66, 88, 255));
-    float fh = 44 * s, fy = bottom + (foot - fh) / 2, fx = bx + pad;
-    const unsigned BTN = OVL_RGBA(40, 45, 62, 255);
+    /* the foot: Close, then Previous, Next (their places kept when one is not there, as on the card) */
+    static const int FOOT[3] = {NEWS_CLOSE, NEWS_BACK, NEWS_FWD};
+    static const float WID[3] = {194, 225, 174}, GAP[3] = {42, 21, 21};
+    float fx = 156;
+    for (int i = 0; i < 3; i++)
+    {
+        float *r = hit[FOOT[i]];
+        r[0] = fx, r[1] = 990, r[2] = WID[i], r[3] = 56, r[4] = 13;
+        fx += WID[i] + GAP[i];
+    }
+    news_buttons(n, hit, 1, k);
     if (n->n > 1)
     {
-        float b1 = text_w("<  Previous", 24 * s) + 36 * s, b2 = text_w("Next  >", 24 * s) + 36 * s;
-        news_button(fx, fy, b1, fh, s, NEWS_BACK, BTN, "<  Previous");
-        fx += b1 + 12 * s;
-        news_button(fx, fy, b2, fh, s, NEWS_FWD, BTN, "Next  >");
-        fx += b2 + 20 * s;
         snprintf(buf, sizeof buf, "%d / %d", news_sel + 1, n->n);
-        ovl_text(fx, fy + (fh - 24 * s) / 2, 24 * s, GREY, buf);
+        ovl_text(ox + fx * k, oy + (990 + 28 - 12) * k, 24 * k, MUTED, buf);
     }
-    float cw = text_w("Close", 24 * s) + 36 * s, cx = bx + bw - pad - cw;
-    news_button(cx, fy, cw, fh, s, NEWS_CLOSE, BTN, "Close");
 }
 
 void menu_draw(float w, float h)

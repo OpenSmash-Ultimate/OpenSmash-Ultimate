@@ -32,7 +32,9 @@ int overlay_image(OverlayVertex v[6], const unsigned char **rgba, unsigned *w, u
  * Colours are 0xAABBGGRR (OVL_RGBA). ovl_text returns the y below the text. */
 #define OVL_RGBA(r, g, b, a) ((unsigned)(r) | (unsigned)(g) << 8 | (unsigned)(b) << 16 | (unsigned)(a) << 24)
 void ovl_rect(float x, float y, float w, float h, unsigned color);
+/* A four-cornered shape: its corners in order around it (x, y pairs: top left, top right, bottom right, bottom left). */
+void ovl_quad(const float p[8], unsigned color);
 float ovl_text(float x, float y, float size, unsigned color, const char *s);
-/* A picture (the news post's, gpu_menu.c) in (x, y, dw x dh), over everything else drawn this frame; one a frame. rgba is
+/* A picture (the news post's card, gpu_menu.c) in (x, y, dw x dh), under everything else drawn this frame; one a frame. rgba is
  * w x h RGBA bytes the caller keeps while it shows; version changes whenever the pixels do (the texture is made again). */
 void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float x, float y, float dw, float dh);
