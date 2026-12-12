@@ -4,7 +4,8 @@
  * build/work/news/news.txt (UTF-8): one "key<TAB>value" line a field; an "id" line starts a post; keys id, title,
  * subtitle, text, button, url, page (a launcher page the button opens instead of the link: "ranked"), image (the
  * post's card's file name next to it), hit (one of the card's buttons: "act|back|fwd|close x y w h slant", in its
- * pixels). In values "\n" is a line break and "\\" a backslash. A card (<id>.rgba) is its width and height as
+ * pixels; an older launcher's two more numbers are left), pic (a small picture in the strip under the card: "name x y w h",
+ * gpu_news.h NEWS_PIC_*). In values "\n" is a line break and "\\" a backslash. A card (<id>.rgba) is its width and height as
  * little-endian u32, then width * height * 4 bytes RGBA, NEWS_PIC_W x NEWS_PIC_H at most. The launcher writes them
  * (OpenSmash.Core/NewsExport.cs); anything that breaks the rules is left out (a post with no id or no text, a card of
  * the wrong size, a button outside its card).
@@ -26,7 +27,7 @@ int bench_on(void);   /* (hle_bench.c: the character test bench) */
 
 #define NEWS_DIR "build/work/news/"
 #define NEWS_PIC_W 3840
-#define NEWS_PIC_H (2160 + 256)   /* (the card and its strip of chosen buttons) */
+#define NEWS_PIC_H (2160 + 512)   /* (the card and its strip of small pictures) */
 #define NEWS_FILE_MAX (256 * 1024)
 
 static SRWLOCK load_lock = SRWLOCK_INIT;
@@ -83,30 +84,48 @@ static void load_picture(NewsPost *p, const char *name) {
 
 static int post_ok(const NewsPost *p) { return p->id[0] && p->text[0]; }
 
-/* (the card read) its buttons inside it, their chosen looks inside the picture under it; else no card */
+/* (the card read) its buttons inside it, its small pictures inside the strip under it; else not there */
 static void news_card_ok(NewsPost *p) {
     if (!p->rgba) return;
-    if (p->view < 8 || p->view > p->h) p->hits = 0;
+    if (p->view < 8 || p->view > p->h) p->hits = p->pics = 0;
     for (int i = 0; i < NEWS_ITEMS; i++) {
         const float *v = p->hit[i];
-        if (p->hits >> i & 1 && (v[0] + v[2] > (float)p->w || v[1] + v[3] > (float)p->view || v[5] + v[2] > (float)p->w ||
-                                 v[6] < (float)p->view || v[6] + v[3] > (float)p->h))
+        if (p->hits >> i & 1 && (v[0] + v[2] > (float)p->w || v[1] + v[3] > (float)p->view))
             p->hits &= ~(1u << i);
+    }
+    for (int i = 0; i < NEWS_PICS; i++) {
+        const float *v = p->pic[i];
+        if (p->pics >> i & 1 && (v[0] + v[2] > (float)p->w || v[1] < (float)p->view || v[1] + v[3] > (float)p->h))
+            p->pics &= ~(1u << i);
     }
 }
 
-/* A "hit" line: one of the card's buttons and where it is chosen ("close 156 990 193.5 55.5 13.33 316 1088"); checked
- * against the picture once it is read (news_card_ok). */
+/* A "hit" line: one of the card's buttons ("close 156 990 193.5 55.5 13.33"); checked against the picture once it is
+ * read (news_card_ok). */
 static void set_hit(NewsPost *p, const char *value) {
     static const char *const names[NEWS_ITEMS] = {"act", "back", "fwd", "close"};
     char name[8];
-    float v[7];
-    if (sscanf(value, "%7s %f %f %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) != 8) return;
-    for (int i = 0; i < 7; i++)
+    float v[5];
+    if (sscanf(value, "%7s %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4]) != 6) return;
+    for (int i = 0; i < 5; i++)
         if (!isfinite(v[i])) return;
-    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[4] < 0 || v[4] > v[2] || v[5] < 0 || v[6] < 0) return;
+    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[4] < 0 || v[4] > v[2]) return;
     for (int i = 0; i < NEWS_ITEMS; i++)
         if (!strcmp(name, names[i])) { memcpy(p->hit[i], v, sizeof v); p->hits |= 1u << i; }
+}
+
+/* A "pic" line: one of the strip's small pictures ("label.close 8 1448 96 31"); checked once the picture is read. */
+static void set_pic(NewsPost *p, const char *value) {
+    static const char *const names[NEWS_PICS] = {"label.act", "label.back", "label.fwd", "label.close", "sub.act", "sub.back", "sub.fwd",
+                                                 "sub.close", "page", "word.news", "letter.Y", "letter.X", "letter.A"};
+    char name[16];
+    float v[4];
+    if (sscanf(value, "%15s %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3]) != 5) return;
+    for (int i = 0; i < 4; i++)
+        if (!isfinite(v[i])) return;
+    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1) return;
+    for (int i = 0; i < NEWS_PICS; i++)
+        if (!strcmp(name, names[i])) { memcpy(p->pic[i], v, sizeof v); p->pics |= 1u << i; }
 }
 
 static News *parse(char *text) {
@@ -137,6 +156,7 @@ static News *parse(char *text) {
                 else if (!strcmp(key, "page")) { if (!strcmp(value, "ranked")) snprintf(p->page, sizeof p->page, "%s", value); }   /* (the launcher's pages the game may ask for) */
                 else if (!strcmp(key, "image")) snprintf(image, sizeof image, "%s", value);
                 else if (!strcmp(key, "hit")) set_hit(p, value);
+                else if (!strcmp(key, "pic")) set_pic(p, value);
                 else if (!strcmp(key, "view")) p->view = (unsigned)strtoul(value, NULL, 10);
             }
         }

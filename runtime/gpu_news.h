@@ -7,15 +7,21 @@
 
 /* A post's buttons: its own (the link or the launcher page), the posts before / after, Close. */
 enum { NEWS_ACT, NEWS_BACK, NEWS_FWD, NEWS_CLOSE, NEWS_ITEMS };
+/* The small pictures in the strip under a card (OpenSmash.Core/NewsExport.cs Pics), white on clear (the game colours them):
+ * each button's words (NEWS_PIC_LABEL + item) and second line (NEWS_PIC_SUB + item), the page number, the tab's NEWS
+ * (white, a dark edge: drawn as it is), the letters for the pad buttons' pictures. */
+enum { NEWS_PIC_LABEL = 0, NEWS_PIC_SUB = NEWS_ITEMS, NEWS_PIC_PAGE = 2 * NEWS_ITEMS, NEWS_PIC_WORD, NEWS_PIC_Y, NEWS_PIC_X, NEWS_PIC_A, NEWS_PICS };
 
 typedef struct NewsPost {
     char id[72], title[256], subtitle[256], text[2400], button[96], url[320];   /* (UTF-8; url "" or a safe https link) */
     char page[16];   /* a page of the launcher the button opens instead of the link ("ranked"), or "" */
     const unsigned char *rgba;   /* the post's card (w x h RGBA, straight alpha: the whole window as the launcher drew it), or NULL */
     unsigned w, h, version;      /* (version: different for each card read) */
-    unsigned view;               /* the card's own height in the picture; under it, each button as it looks chosen */
-    float hit[NEWS_ITEMS][7];    /* where the card has each button: x, y, w, h, its slant (the top edge that much to the right), */
-    unsigned hits;               /* and where it is chosen (x, y), in the picture's pixels; bit (1 << NEWS_ACT ...) set for each it has */
+    unsigned view;               /* the card's own height in the picture; under it, a strip of small pictures */
+    float hit[NEWS_ITEMS][5];    /* where the game draws each button on the card: x, y, w, h, its slant (the top edge that much to */
+    unsigned hits;               /* the right), in the card's pixels; bit (1 << NEWS_ACT ...) set for each it has */
+    float pic[NEWS_PICS][4];     /* the strip's pictures: x, y, w, h in the picture's pixels; bit (1 << NEWS_PIC_...) set for each */
+    unsigned pics;
 } NewsPost;
 
 typedef struct News { int n; NewsPost post[NEWS_MAX]; } News;

@@ -15,14 +15,15 @@ static partial class Tests
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
         var a = new Notice { Id = "first-post", Title = "Ranked\tis here", Subtitle = "It’s — new…", Text = "Line one\nC:\\path", Url = "https://ssbuarena.com/", Button = "Open" };
         var b = new Notice { Id = "second", Text = "Only words", Url = "https://example.com/", Button = "Go", Page = "ranked" };
-        var hits = new[] { new NewsExport.Hit("act", 156, 606.4f, 300, 69, 16.6f, 8, 1088.4f), new NewsExport.Hit("close", 156, 990, 193.5f, 55.5f, 13.333f, 316, 1088) };
-        var card = new NewsExport.Card(8, 8, new byte[8 * 8 * 4], hits, 1080);
+        var hits = new[] { new NewsExport.Hit("act", 156, 606.4f, 300, 69, 16.6f), new NewsExport.Hit("close", 156, 990, 193.5f, 55.5f, 13.333f) };
+        var strip = new[] { new NewsExport.Pic("label.close", 8, 1088, 80, 30), new NewsExport.Pic("other", 1, 2, 3, 4), new NewsExport.Pic("word.news", 96, 1088, 120, 50) };
+        var card = new NewsExport.Card(8, 8, new byte[8 * 8 * 4], hits, 1080, strip);
         Check(NewsExport.CardSize(2560, 1440) == (2560, 1440) && NewsExport.CardSize(1920, 1200) == (1920, 1080) && NewsExport.CardSize(3440, 1440) == (2560, 1440)
               && NewsExport.CardSize(7680, 4320) == (3840, 2160) && NewsExport.CardSize(800, 600) == (1280, 720), "news export: the card's size for a monitor");
         string text = NewsExport.Text(new[] { a, b }, n => n.Id == "first-post" ? card : null);
         Check(text == "id\tfirst-post\ntitle\tRanked is here\nsubtitle\tIt's - new...\ntext\tLine one\\nC:\\\\path\n"
-                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nview\t1080\nhit\tact 156 606.4 300 69 16.6 8 1088.4\nhit\tclose 156 990 193.5 55.5 13.33 316 1088\nid\tsecond\ntext\tOnly words\npage\tranked\nbutton\tGo\n",
-              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out, the launcher page kept; the card's buttons");
+                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nview\t1080\nhit\tact 156 606.4 300 69 16.6\nhit\tclose 156 990 193.5 55.5 13.33\npic\tlabel.close 8 1088 80 30\npic\tword.news 96 1088 120 50\nid\tsecond\ntext\tOnly words\npage\tranked\nbutton\tGo\n",
+              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out, the launcher page kept; the card's buttons and its strip's pictures (only names the game knows)");
         Check(!NewsExport.Text(new[] { new Notice { Id = "x", Text = "t", Page = "settings", Button = "Go" } }, _ => null).Contains("page"),
               "news export: a page the launcher does not know is not written (and no button)");
         Check(NewsExport.FromBgra(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, 9, 10, 11, 12, 13, 14, 15, 16, 99, 99, 99, 99 }, 2, 2, 12)

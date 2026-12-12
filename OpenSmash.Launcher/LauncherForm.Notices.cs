@@ -83,14 +83,15 @@ namespace OpenSmash.Launcher
                 try
                 {
                     var hits = new List<NewsExport.Hit>();
-                    using var bmp = NewsCard(posts[i], i, posts.Count, hits, out int view);
+                    var pics = new List<NewsExport.Pic>();
+                    using var bmp = NewsCard(posts[i], i, posts.Count, hits, pics, out int view);
                     int w = bmp.Width, h = bmp.Height;
                     var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, bmp.PixelFormat);
                     try
                     {
                         var bgra = new byte[data.Stride * h];
                         Marshal.Copy(data.Scan0, bgra, 0, bgra.Length);
-                        cards[posts[i].Id] = new NewsExport.Card(w, h, NewsExport.FromBgra(bgra, w, h, data.Stride), hits, view);
+                        cards[posts[i].Id] = new NewsExport.Card(w, h, NewsExport.FromBgra(bgra, w, h, data.Stride), hits, view, pics);
                     }
                     finally { bmp.UnlockBits(data); }
                 }
@@ -102,15 +103,18 @@ namespace OpenSmash.Launcher
 
         // A post as the game shows it over the game (runtime/gpu_menu.c news_draw): the NEWS page's look at
         // the monitor's size (NewsExport.CardSize: the game shows it pixel for pixel), the page's background (opaque: the game does not show through), the post's picture on the right
-        // faded into it, its words left, its button under them, CLOSE bottom left (with several posts: PREVIOUS, NEXT and
-        // "2 / 3" beside it). The buttons are drawn as they look unchosen; hits gets where each is (the game marks the chosen
-        // one and takes the pointer there).
-        Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits, out int view)
+        // faded into it, its words left, its button's place under them, CLOSE's bottom left (with several posts: PREVIOUS's
+        // and NEXT's beside it). The card has no buttons: the game draws them (runtime/gpu_menu.c news_buttons, animated), at
+        // the places hits gets; their words, the page number, the NEWS tab's word and the pad buttons' letters go in the
+        // strip under the card (NewsStripPictures, NewsStripPack), as pics says.
+        Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits, List<NewsExport.Pic> pics, out int view)
         {
             // (the largest monitor's: the game may go full screen on any of them, and a smaller one scales it down)
             var (W, H) = Screen.AllScreens.Select(m => NewsExport.CardSize(m.Bounds.Width, m.Bounds.Height)).MaxBy(c => c.H);
             float s = H / 720f, left = 104 * s;
-            int strip = (int)Math.Ceiling(46 * s) + 16;   // (under the card: each button chosen, NewsExport's "hit" lines)
+            bool page = Array.IndexOf(Notices.Pages, post.Page) >= 0, link = Notices.SafeLink(post.Url).Length > 0;
+            var small = NewsStripPictures(post, page, page || link, index, count, H / 1080f);
+            int strip = NewsStripPack(small, W, H, pics);
             view = H;
             var bmp = new Bitmap(W, H + strip, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using var g = Graphics.FromImage(bmp);
@@ -123,7 +127,6 @@ namespace OpenSmash.Launcher
             using (var clear = new SolidBrush(Color.Transparent)) g.FillRectangle(clear, 0, H + 4, W, strip - 4);   // (4 rows of background first: the card's bottom edge is sampled with them)
             g.CompositingMode = CompositingMode.SourceOver;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var lit = new List<(string Label, float Px)>();
             if (_newsImages.TryGetValue(post.Id, out var img))
             {
                 float ix = W * 0.34f;
@@ -173,48 +176,118 @@ namespace OpenSmash.Launcher
                 y += textH;
             }
 
-            // (as NewsExport.Text writes the button: a link we keep or one of Notices.Pages)
-            bool page = Array.IndexOf(Notices.Pages, post.Page) >= 0, link = Notices.SafeLink(post.Url).Length > 0;
+            // the post's button (as NewsExport.Text writes it: a link we keep or one of Notices.Pages): its place, as wide as
+            // its words, the chosen one's A picture and the icon on its right need
             if (page || link)
             {
                 float by = Math.Min(y + 28 * s, btnTop), bh = 46 * s;
-                string label = (post.Button.Length > 0 ? post.Button : "Open").ToUpperInvariant() + (page ? "" : "  ↗");
-                float bw = Math.Min(tw, Theme.TextWidth(g, label, FM(13 * s), 13 * s * 0.1f, localize: false) + 72 * s);
-                Theme.ButtonAnimated(g, label, left, by, bw, bh, s, false, 0, true, 13 * s);
+                float words = small.TryGetValue("label.act", out var lb) ? lb.Width : 0;
+                float bw = Math.Min(tw, words + 64 * s);   // (96 units: the words' margins, the slant and the icon)
                 hits.Add(new NewsExport.Hit("act", left, by, bw, bh, Math.Min(12 * s, bh * 0.24f)));
-                lit.Add((label, 13 * s));
             }
 
-            // the foot: CLOSE; with several posts PREVIOUS, NEXT and where this one is
+            // the foot: CLOSE's place; with several posts PREVIOUS's and NEXT's (their places kept when one is not there)
             float fy = 660 * s, fh = 37 * s, fx = left;
-            void Ghost(string name, string text, float w)
+            void Ghost(string name, float w)
             {
-                Theme.ButtonAnimated(g, text, fx, fy, w, fh, s, false, 0, true, 12 * s);
                 hits.Add(new NewsExport.Hit(name, fx, fy, w, fh, Math.Min(12 * s, fh * 0.24f)));
-                lit.Add((text, 12 * s));
                 fx += w + 14 * s;
             }
-            Ghost("close", "CLOSE", 129 * s);
+            Ghost("close", 129 * s);
             if (count > 1)
             {
                 fx += 14 * s;
-                if (index > 0) Ghost("back", "‹  PREVIOUS", 150 * s); else fx += 150 * s + 14 * s;
-                if (index < count - 1) Ghost("fwd", "NEXT  ›", 116 * s); else fx += 116 * s + 14 * s;
-                Theme.Label(g, $"{index + 1} / {count}", FM(13 * s), Theme.Muted, fx + 6 * s, fy, fh, 13 * s * 0.2f);
+                if (index > 0) Ghost("back", 150 * s); else fx += 150 * s + 14 * s;
+                if (index < count - 1) Ghost("fwd", 116 * s); else fx += 116 * s + 14 * s;
             }
 
-            // the strip under the card: each button as it looks chosen (white, dark letters), at the same fraction of a
-            // pixel as on the card so the game lays it over the card's exactly
-            float sx = 8;
-            for (int i = 0; i < hits.Count; i++)
-            {
-                var h = hits[i];
-                float x0 = MathF.Floor(sx) + (h.X - MathF.Floor(h.X)), y0 = H + 8 + (h.Y - MathF.Floor(h.Y));
-                Theme.ButtonAnimated(g, lit[i].Label, x0, y0, h.W, h.H, s, true, 0, true, lit[i].Px);
-                hits[i] = h with { LitX = x0, LitY = y0 };
-                sx = MathF.Ceiling(x0 + h.W) + 8;
-            }
+            // the strip under the card: the small pictures where NewsStripPack placed them (copied: their clear pixels too)
+            g.CompositingMode = CompositingMode.SourceCopy;
+            foreach (var q in pics)
+                if (small.TryGetValue(q.Name, out var pic))
+                    g.DrawImage(pic, new Rectangle(q.X, q.Y, q.W, q.H), 0, 0, q.W, q.H, GraphicsUnit.Pixel);
+            g.CompositingMode = CompositingMode.SourceOver;
+            foreach (var pic in small.Values) pic.Dispose();
             return bmp;
+        }
+
+        // The strip's small pictures (NewsExport.Pics), each cropped to its letters (a little clear round them): the sizes of the
+        // game's news (runtime/gpu_menu.c news_buttons, news_tab_top, pad_letter) in 1080p units times k (the card's pixels a
+        // unit). White on clear, the game colours them; the tab's NEWS white with a dark edge.
+        static Dictionary<string, Bitmap> NewsStripPictures(Notice post, bool page, bool button, int index, int count, float k)
+        {
+            var o = new Dictionary<string, Bitmap>();
+            void Add(string name, string text, string family, FontStyle style, float em, float edge = 0)
+            {
+                var pic = NewsInk(text, family, style, em * k, edge * k);
+                if (pic != null) o[name] = pic;
+            }
+            const string Semi = "Segoe UI Semibold", Black = "Segoe UI Black";
+            if (button)
+            {
+                Add("label.act", NewsExport.Plain(post.Button.Length > 0 ? post.Button : "Open").ToUpperInvariant(), Semi, FontStyle.Regular, 26);
+                Add("sub.act", page ? "opens in the launcher" : "opens in your browser", Semi, FontStyle.Regular, 15);
+            }
+            Add("label.close", "CLOSE", Semi, FontStyle.Regular, 24);
+            Add("sub.close", "back to the menu", Semi, FontStyle.Regular, 15);
+            if (count > 1)
+            {
+                if (index > 0) { Add("label.back", "PREVIOUS", Semi, FontStyle.Regular, 24); Add("sub.back", "older post", Semi, FontStyle.Regular, 15); }
+                if (index < count - 1) { Add("label.fwd", "NEXT", Semi, FontStyle.Regular, 24); Add("sub.fwd", "newer post", Semi, FontStyle.Regular, 15); }
+                Add("page", $"{index + 1} / {count}", Semi, FontStyle.Regular, 24);
+            }
+            Add("word.news", "NEWS", Black, FontStyle.Regular, 32 * 1.35f, 5 * 1.35f);
+            Add("letter.Y", "Y", Black, FontStyle.Regular, 16 * 1.35f * 1.15f);
+            Add("letter.X", "X", Black, FontStyle.Regular, 16 * 1.35f * 1.15f);
+            Add("letter.A", "A", Black, FontStyle.Regular, 13 * 1.15f);
+            return o;
+        }
+
+        // text's letters (em pixels high) on clear, cropped to them with 3 pixels round; edge: a dark rim that wide (round
+        // corners) under the white. Null when the font is not there and no other draws it.
+        static Bitmap? NewsInk(string text, string family, FontStyle style, float em, float edge)
+        {
+            FontFamily fam;
+            try { fam = new FontFamily(family); }
+            catch (ArgumentException) { fam = FontFamily.GenericSansSerif; style |= FontStyle.Bold; }
+            using (fam)
+            using (var path = new GraphicsPath())
+            {
+                path.AddString(text, fam, (int)style, em, new PointF(0, 0), StringFormat.GenericTypographic);
+                var b = path.GetBounds();
+                if (b.Width <= 0 || b.Height <= 0) return null;
+                float pad = 3 + edge / 2;
+                int w = (int)Math.Ceiling(b.Width + 2 * pad), h = (int)Math.Ceiling(b.Height + 2 * pad);
+                var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using var g = Graphics.FromImage(bmp);
+                var rim = Color.FromArgb(17, 17, 17);
+                g.Clear(Color.FromArgb(0, edge > 0 ? rim : Color.White));   // (clear in the colour at its edge: the game's smoothing blends no dark fringe in)
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TranslateTransform(pad - b.X, pad - b.Y);
+                if (edge > 0)
+                    using (var pen = new Pen(rim, edge) { LineJoin = LineJoin.Round })
+                        g.DrawPath(pen, path);
+                g.FillPath(Brushes.White, path);
+                return bmp;
+            }
+        }
+
+        // The small pictures placed in rows under the card (8 pixels apart, the card's last rows 8 above them); pics gets
+        // where each went. Returns the strip's height (at most NewsExport.MaxStrip: what does not fit is left out).
+        static int NewsStripPack(Dictionary<string, Bitmap> small, int W, int H, List<NewsExport.Pic> pics)
+        {
+            int x = 8, y = H + 8, row = 0, bottom = H;
+            foreach (string name in NewsExport.Pics)
+            {
+                if (!small.TryGetValue(name, out var pic)) continue;
+                if (x + pic.Width + 8 > W) { x = 8; y += row + 8; row = 0; }
+                if (pic.Width + 16 > W || y + pic.Height + 8 > H + NewsExport.MaxStrip) continue;
+                pics.Add(new NewsExport.Pic(name, x, y, pic.Width, pic.Height));
+                x += pic.Width + 8;
+                row = Math.Max(row, pic.Height);
+                bottom = Math.Max(bottom, y + pic.Height + 8);
+            }
+            return Math.Max(16, bottom - H);
         }
 
         // ---- the game's news button: a page of this launcher (NewsExport.TakePageRequest, runtime/gpu_news.c news_open_page)

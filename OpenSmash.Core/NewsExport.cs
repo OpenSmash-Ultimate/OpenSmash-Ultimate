@@ -8,9 +8,11 @@
 //              game shows it pixel for pixel; MaxCardW x MaxCardH at most. Its width and height as
 //              little-endian u32, then width * height * 4 bytes RGBA (straight alpha). The first MaxCards posts have one.
 //              "hit" lines in news.txt (name x y w h cut, in the card's pixels; names act, close, back, fwd) say where its
-//              buttons are drawn: slanted, their top edge `cut` to the right of the bottom one; then where the same button
-//              chosen is in the picture (lit x, y). The card is "view" pixels high; under it, a strip of those chosen
-//              buttons (MaxStrip at most).
+//              buttons go: slanted, their top edge `cut` to the right of the bottom one. The card has no buttons: the game
+//              draws them (and animates the chosen one). The card is "view" pixels high; under it, a strip (MaxStrip at
+//              most) of small pictures the game lays over its own drawing, white on clear (the game colours them) unless
+//              said: "pic" lines (name x y w h, in the picture's pixels; Pics has the names): each button's words and
+//              its second line, the page number, the NEWS tab's word (white with a dark edge) and the pad buttons' letters.
 // The game's letters are ASCII and a few others: common typographic punctuation is written as its ASCII look (Plain).
 // Only what the launcher already checked is written: the link only when SafeLink keeps it, the page only when it is one
 // of Notices.Pages. The game's button asks for the page when there is one (LauncherForm.Notices.cs NewsPageRequest), else
@@ -25,7 +27,7 @@ namespace OpenSmash.Core
 {
     public static class NewsExport
     {
-        public const int MaxCardW = 3840, MaxCardH = 2160, MaxStrip = 256, MaxCards = 3;
+        public const int MaxCardW = 3840, MaxCardH = 2160, MaxStrip = 512, MaxCards = 3;
 
         /// <summary>a card's size for a monitor of w x h pixels: the largest 16:9 that fits it, 1280 x 720 to MaxCardW x MaxCardH</summary>
         public static (int W, int H) CardSize(int w, int h)
@@ -37,10 +39,16 @@ namespace OpenSmash.Core
         public const string TextFile = "news.txt";
 
         /// <summary>a button drawn on a card: act (the post's), close, back, fwd (the post before / after)</summary>
-        public record Hit(string Name, float X, float Y, float W, float H, float Cut, float LitX = 0, float LitY = 0);
-        /// <summary>a post's card: CardW x CardH RGBA and where its buttons are</summary>
-        /// (H: the picture's height: View, then a strip with each button as it looks chosen, at its hit's LitX, LitY)
-        public record Card(int W, int H, byte[] Rgba, IReadOnlyList<Hit> Hits, int View);
+        public record Hit(string Name, float X, float Y, float W, float H, float Cut);
+        /// <summary>a small picture in the strip under the card (x, y, w, h in the picture's pixels): one of Pics</summary>
+        public record Pic(string Name, int X, int Y, int W, int H);
+        /// <summary>the strip's pictures: label.NAME / sub.NAME a button's words and second line (NAME a Hit's), page the
+        /// "1 / 2", word.news the tab's NEWS, letter.Y / letter.X (the tab's pad button) and letter.A (the chosen button's)</summary>
+        public static readonly string[] Pics = { "label.act", "label.back", "label.fwd", "label.close", "sub.act", "sub.back", "sub.fwd", "sub.close",
+                                                 "page", "word.news", "letter.Y", "letter.X", "letter.A" };
+        /// <summary>a post's card: CardW x CardH RGBA, where its buttons are and its strip's pictures</summary>
+        /// (H: the picture's height: View, then the strip)
+        public record Card(int W, int H, byte[] Rgba, IReadOnlyList<Hit> Hits, int View, IReadOnlyList<Pic>? Pictures = null);
 
         /// <summary>build\work\news of a build folder</summary>
         public static string Folder(string buildDir) => Path.Combine(buildDir, "work", "news");
@@ -114,7 +122,10 @@ namespace OpenSmash.Core
                     sb.Append("image\t").Append(ImageFile(n.Id)).Append('\n');
                     sb.Append("view\t").Append(c.View).Append('\n');
                     foreach (var h in c.Hits)
-                        sb.Append(FormattableString.Invariant($"hit\t{h.Name} {h.X:0.##} {h.Y:0.##} {h.W:0.##} {h.H:0.##} {h.Cut:0.##} {h.LitX:0.##} {h.LitY:0.##}")).Append('\n');
+                        sb.Append(FormattableString.Invariant($"hit\t{h.Name} {h.X:0.##} {h.Y:0.##} {h.W:0.##} {h.H:0.##} {h.Cut:0.##}")).Append('\n');
+                    foreach (var q in c.Pictures ?? Array.Empty<Pic>())
+                        if (Array.IndexOf(Pics, q.Name) >= 0)
+                            sb.Append(FormattableString.Invariant($"pic\t{q.Name} {q.X} {q.Y} {q.W} {q.H}")).Append('\n');
                 }
             }
             return sb.ToString();
