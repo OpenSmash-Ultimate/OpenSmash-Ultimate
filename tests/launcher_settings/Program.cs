@@ -65,6 +65,7 @@ static partial class Tests
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
             UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
+            ForcedUpdateChecks();   // (ForcedUpdateTests.cs: 0.6.0's start screen)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
             string? sdl = Environment.GetEnvironmentVariable("LAUNCHER_TEST_SDL_DIR");
             if (!string.IsNullOrEmpty(sdl))

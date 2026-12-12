@@ -42,7 +42,7 @@ public partial class LauncherForm
         if (_yuzuPage == null) return;
         var bounds = new Rectangle((int)(Gutter * _s), (int)(212 * _s), width - (int)(2 * Gutter * _s), (int)(450 * _s));
         if (_yuzuPage.Bounds != bounds) { _yuzuPage.Bounds = bounds; _yuzuPage.LayoutPage(_s); }
-        bool modal = _shaderPrompt || _pluginPrompt || _newModsPrompt || _updatePrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt;
+        bool modal = _shaderPrompt || _pluginPrompt || _newModsPrompt || BootScreenOn || _rebuildPrompt || _sharePrompt || _checkModsPrompt;
         _yuzuPage.Visible = !modal;
     }
 }

@@ -84,8 +84,8 @@ namespace OpenSmash.Launcher
         double _lastTick, _pendingDt;
         double _shownAt = -1, _heroAt, _viewAt, _promptAt, _ddAt;
         string _paintedView = "", _paintedDd;
-        bool _paintedPrompt, _paintedPluginPrompt, _paintedNewModsPrompt, _paintedUpdatePrompt, _paintedRebuildPrompt, _paintedSharePrompt, _paintedCheckModsPrompt;
-        double _pluginPromptAt, _newModsPromptAt, _updatePromptAt, _rebuildPromptAt, _sharePromptAt, _checkModsPromptAt;
+        bool _paintedPrompt, _paintedPluginPrompt, _paintedNewModsPrompt, _paintedRebuildPrompt, _paintedSharePrompt, _paintedCheckModsPrompt;
+        double _pluginPromptAt, _newModsPromptAt, _rebuildPromptAt, _sharePromptAt, _checkModsPromptAt;
         float _alpha = 1;                                        // multiplies every colour drawn through A()
         readonly Dictionary<string, float> _hov = new();         // hit id -> hover progress 0..1
         readonly HashSet<string> _hovOn = new();                 // hit ids hovered or selected this frame
@@ -504,7 +504,6 @@ namespace OpenSmash.Launcher
             if (_showSetupPrompt != _paintedPrompt) { _paintedPrompt = _showSetupPrompt; _promptAt = Now; }
             if (_pluginPrompt != _paintedPluginPrompt) { _paintedPluginPrompt = _pluginPrompt; _pluginPromptAt = Now; }
             if (_newModsPrompt != _paintedNewModsPrompt) { _paintedNewModsPrompt = _newModsPrompt; _newModsPromptAt = Now; }
-            if (_updatePrompt != _paintedUpdatePrompt) { _paintedUpdatePrompt = _updatePrompt; _updatePromptAt = Now; }
             if (_rebuildPrompt != _paintedRebuildPrompt) { _paintedRebuildPrompt = _rebuildPrompt; _rebuildPromptAt = Now; }
             if (_sharePrompt != _paintedSharePrompt) { _paintedSharePrompt = _sharePrompt; _sharePromptAt = Now; }
             if (_checkModsPrompt != _paintedCheckModsPrompt) { _paintedCheckModsPrompt = _checkModsPrompt; _checkModsPromptAt = Now; }
@@ -549,11 +548,11 @@ namespace OpenSmash.Launcher
             if (_shaderPrompt) PaintShaderPrompt(g, W, H);
             if (_pluginPrompt) PaintPluginPrompt(g, W, H);
             if (_newModsPrompt) PaintNewModsPrompt(g, W, H);
-            if (_updatePrompt) PaintUpdatePrompt(g, W, H);
             if (_rebuildPrompt) PaintRebuildPrompt(g, W, H);
             if (_sharePrompt) PaintSharePrompt(g, W, H);
             if (_checkModsPrompt) PaintCheckModsPrompt(g, W, H);
             if (_noticePrompt) PaintNoticePrompt(g, W, H);   // (LauncherForm.Notices.cs)
+            if (BootScreenOn) PaintBootScreen(g, W, H);   // (0.6.0: the forced update's start screen, over everything)
         }
 
         // ---------------------------------------------------------------------------
@@ -1961,53 +1960,6 @@ namespace OpenSmash.Launcher
             float xBuild = mx + (mw - wBuild) / 2;
             Theme.ButtonAnimated(g, build ? "BUILD PLUGIN" : "ADD MOD", xBuild, by, wBuild, bh, s, true, Hov("newmods:build", _hover == "newmods:build"), true, 13 * s, _alpha, press: Press("newmods:build"));
             AddHit("newmods:build", xBuild, by, wBuild, bh);
-            PopFade(g, st);
-        }
-
-        void PaintUpdatePrompt(Graphics g, int W, int H)
-        {
-            float s = _s, e = Theme.Ease(Clamp01((float)(Now - _updatePromptAt) / 0.4f));
-            using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
-            AddHit("update_prompt:block", 0, 0, W, H);
-            var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 360 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
-            using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
-            {
-                using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-                var cs = g.Save();
-                g.SetClip(p, CombineMode.Intersect);
-                using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, mx, my, mw, 4 * s);
-                g.Restore(cs);
-            }
-            float pad = 32 * s;
-            Theme.Label(g, "UPDATE DETECTED", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, _updateMessage, FB(16 * s), A(Theme.Text), mx + pad, my + 84 * s, mw - pad * 2, 60 * s);
-            if (!string.IsNullOrEmpty(_updateDetail))
-                Theme.DrawWrapped(g, _updateDetail, FB(13.5f * s), A(Theme.Muted), mx + pad, my + 150 * s, mw - pad * 2, 70 * s);
-            float bh = 46 * s, by = my + mh - bh - 28 * s;
-            float wUpdate = 170 * s, wLater = 170 * s;
-            float xUpdate = mx + mw - pad - wUpdate;
-            float xLater = xUpdate - 12 * s - wLater;
-            Theme.ButtonAnimated(g, "REMIND LATER", xLater, by, wLater, bh, s, false, Hov("update_prompt:later", _hover == "update_prompt:later"), true, 13 * s, _alpha, press: Press("update_prompt:later"));
-            AddHit("update_prompt:later", xLater, by, wLater, bh);
-            Theme.ButtonAnimated(g, "UPDATE", xUpdate, by, wUpdate, bh, s, true, Hov("update_prompt:update", _hover == "update_prompt:update"), !_updateApplying, 13 * s, _alpha, press: Press("update_prompt:update"));
-            if (!_updateApplying) AddHit("update_prompt:update", xUpdate, by, wUpdate, bh);
-            float cb = 18 * s, cbx = mx + pad, cby = by + (bh - cb) / 2;
-            using (var p = Theme.Para(cbx, cby, cb, cb, 4 * s))
-            {
-                using (var b = new SolidBrush(A(_updateDontShow ? Theme.Accent : White(10)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(_updateDontShow ? Theme.Accent : Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-            }
-            if (_updateDontShow)
-            {
-                using var pen = new Pen(A(Theme.Bg), Math.Max(1.6f, 2 * s)) { LineJoin = LineJoin.Miter };
-                g.DrawLines(pen, new[] { new PointF(cbx + cb * 0.22f, cby + cb * 0.52f), new PointF(cbx + cb * 0.43f, cby + cb * 0.74f), new PointF(cbx + cb * 0.80f, cby + cb * 0.28f) });
-            }
-            Font cf = FM(12 * s);
-            float csp = 12 * s * 0.10f;
-            Theme.Label(g, "DON'T SHOW THIS AGAIN", cf, A(_updateDontShow ? Theme.Text : Theme.Muted), cbx + cb + 10 * s, by, bh, csp);
-            AddHit("update_prompt:dont", cbx - 6 * s, by, cb + 10 * s + Theme.TextWidth(g, "DON'T SHOW THIS AGAIN", cf, csp) + 6 * s, bh);
             PopFade(g, st);
         }
 

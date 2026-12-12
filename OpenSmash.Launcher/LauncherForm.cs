@@ -120,7 +120,7 @@ namespace OpenSmash.Launcher
         readonly List<string> _newMods = new();
 
         // A newer commit on GitHub's main. Checked when the window opens and from the Update tab.
-        bool _updateChecking, _updateApplying, _updatePromptPending, _updatePrompt, _updateDontShow;
+        bool _updateChecking, _updateApplying, _updatePromptPending;
         string _updateState = "idle";   // idle, checking, uptodate, available, error, updating
         string _updateMessage = "";
         string _updateDetail = "";
@@ -289,6 +289,8 @@ namespace OpenSmash.Launcher
             FormClosing += (s, e) => 
             { 
                 if (_yuzuPage?.IsBusy == true) { e.Cancel = true; return; }
+                if (BootCloseRefused()) { e.Cancel = true; return; }   // (0.6.0: the start screen's update runs)
+                _bootChoice?.TrySetResult(false);
                 CommitEdit();
                 PersistSettings();
                 CommunityStop();
@@ -321,11 +323,17 @@ namespace OpenSmash.Launcher
             {
                 if (preview) return; // UI tests render without startup tasks or network access.
                 if (TryResumePendingLauncherBuild()) return;
+                // (0.6.0) a release copy: the forced update's start screen first (LauncherForm.ForcedUpdate.cs), the rest after it
+                if (ForcedUpdate)
+                {
+                    await BootUpdateAsync();
+                    if (IsDisposed || _closingForUpdate) return;
+                }
                 AskShadersIfNeeded();
                 _ = EnsureOwnPythonAsync();   // (not awaited: the launcher does not wait for pip, nor stop if it fails)
                 UpdateMods();
                 ScanForNewMods();
-                _ = CheckUpdatesAtBootAsync();
+                if (_updateState == "idle") _ = CheckUpdatesAtBootAsync();   // (the start screen made the check already)
                 // (an online_server.txt without a line: the official lobby, the default - OpenSmash.Core.OnlineSettings)
                 OpenSmash.Core.OnlineSettings.EnsureLine(GameFolder.ConfigFile(_repo, "online_server.txt"));
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
@@ -687,7 +695,7 @@ namespace OpenSmash.Launcher
         static bool s_afterSelfUpdate = Environment.GetCommandLineArgs().Contains("--updated", StringComparer.OrdinalIgnoreCase);
         void MaybeShowBootPrompts()
         {
-            if (_shownAt < 0 || Now - _shownAt < 0.8) return;
+            if (_shownAt < 0 || Now - _shownAt < 0.8 || BootScreenOn) return;
             if (_updatePromptPending && s_afterSelfUpdate && ReleaseMode && !_newModsPrompt && !_rebuildPrompt)
             {   // (v0.5.0: this launcher just replaced the older one in the middle of an update the player asked
                 //  for: the game's part goes on by itself, once, before any other question)
@@ -697,7 +705,7 @@ namespace OpenSmash.Launcher
                 _ = ApplyUpdateAsync();
                 return;
             }
-            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _noticePrompt) return;
+            if (_newModsPrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _noticePrompt) return;
             if (_newModsPending)
             {
                 _newModsPending = false;
@@ -706,15 +714,10 @@ namespace OpenSmash.Launcher
                 Invalidate();
                 return;
             }
-            if (_updatePromptPending)
-            {
-                _updatePromptPending = false;
-                _updatePrompt = true;
-                _updateDontShow = false;
-                PlayPopup();
-                Invalidate();
-                return;
-            }
+            // (0.6.0) no "update available" popup with "Remind later" / "Don't show this again" any more: a release copy updates
+            // on its start screen (LauncherForm.ForcedUpdate.cs); without it (the main channel, OPENSMASH_FORCED_UPDATE=0) the
+            // update is in Settings > Update.
+            _updatePromptPending = false;
             TryShowNotice();   // (last: a notice from the team, once - LauncherForm.Notices.cs)
         }
 
@@ -961,7 +964,7 @@ namespace OpenSmash.Launcher
             finally
             {
                 _updateChecking = false;
-                if (atBoot && _updateState == "available" && OpenSmash.Core.Updater.ResumeUpdate(s_afterSelfUpdate, ReleaseMode, UpdatePromptEnabled())) _updatePromptPending = true;
+                if (atBoot && _updateState == "available" && OpenSmash.Core.Updater.ResumeUpdate(s_afterSelfUpdate, ReleaseMode, false)) _updatePromptPending = true;
                 Invalidate();
             }
         }
@@ -1039,18 +1042,6 @@ namespace OpenSmash.Launcher
             }
             catch { }
             return "";
-        }
-
-        bool UpdatePromptEnabled()
-        {
-            try { string v = IniValue(GameFolder.ConfigFile(_repo, "launcher.ini"), "opensmash", "update_prompt"); return !string.Equals(v, "off", StringComparison.OrdinalIgnoreCase); }
-            catch { return true; }
-        }
-
-        void SaveUpdatePromptPreference(bool show)
-        {
-            try { SetIni(GameFolder.ConfigFile(_repo, "launcher.ini"), "opensmash", "update_prompt", show ? "on" : "off"); }
-            catch { }
         }
 
         // The launcher is rebuilt only where the .NET 8 SDK is (tools\build_launcher.ps1 needs it): most players have
@@ -1273,14 +1264,13 @@ namespace OpenSmash.Launcher
             if (_updateApplying || _updateChecking) return;
             if (ArenaPlayBusy || _arenaState.GameRunning || _arena?.Busy == true)
             {   // (never while SSBU Arena runs or installs: its game and its setup use OpenSmash's files and this launcher)
-                _updatePrompt = false;
-                UiLocale.Message(_arena?.Busy == true && !ArenaPlayBusy ? "SSBU Arena is being set up. Update OpenSmash when it has finished."
-                    : "Close SSBU Arena's game first: OpenSmash updates after it.", "OpenSmash update");
+                string busy = _arena?.Busy == true && !ArenaPlayBusy ? "SSBU Arena is being set up. Update OpenSmash when it has finished."
+                    : "Close SSBU Arena's game first: OpenSmash updates after it.";
+                _lastUpdateFailed = true; _lastUpdateWhy = busy;
+                if (!BootScreenOn) UiLocale.Message(busy, "OpenSmash update");
                 return;
             }
-            bool fromPrompt = _updatePrompt;
-            if (fromPrompt && _updateDontShow) SaveUpdatePromptPreference(false);
-            _updatePrompt = false;
+            _lastUpdateFailed = false; _lastUpdateWhy = "";
             _updateApplying = true;
             _updateState = "updating";
             _updateMessage = "Updating OpenSmash\u2026";
@@ -1302,7 +1292,7 @@ namespace OpenSmash.Launcher
                 if (ReleaseMode)   // (v0.5.0: the launcher first, by itself; then the sources to the release's commit)
                 {
                     if (_release == null) await CheckReleaseAsync();
-                    if (await SelfUpdateLauncherAsync()) { _updateApplying = false; Close(); return; }
+                    if (await SelfUpdateLauncherAsync()) { _updateApplying = false; _closingForUpdate = true; Close(); return; }
                     if (_release == null) throw new InvalidOperationException("No release to update to.");
                     s_updateCommit = _release.Commit;
                     s_releaseTag = _release.Tag;
@@ -1403,6 +1393,8 @@ namespace OpenSmash.Launcher
             }
 
             _updateApplying = false;
+            _lastUpdateFailed = why.Length > 0; _lastUpdateWhy = why;
+            bool quiet = BootScreenOn;   // (0.6.0: the start screen says it, no message box)
             if (why.Length > 0)
             {
                 if (output.Contains("changes of its own")) why = "This copy has local changes, so it cannot be updated automatically. Update it with git, or use a clean download.";
@@ -1410,7 +1402,7 @@ namespace OpenSmash.Launcher
                 _updateState = "error";
                 _updateMessage = UiLocale.Text("Update failed: ") + ShortError(why);
                 _updateDetail = _reportLine;
-                UiLocale.Message(UiLocale.Text("The update or rebuild could not be completed.\n\n") + why + ReportSuffix(), "OpenSmash");
+                if (!quiet) UiLocale.Message(UiLocale.Text("The update or rebuild could not be completed.\n\n") + why + ReportSuffix(), "OpenSmash");
             }
             else
             {
@@ -1422,13 +1414,18 @@ namespace OpenSmash.Launcher
                     // (GitHub not answering is not a failed update: what the updater did stays, and the next check tells)
                     _updateState = "error";
                     _updateMessage = UiLocale.Text("The updater finished, but GitHub could not confirm the version just now. ") + unverified;
-                    UiLocale.Message(UiLocale.Text("The updater finished. GitHub could not be asked which version is the latest just now, so the update could not be confirmed; check again later.\n\n") + unverified, "OpenSmash");
+                    if (!quiet) UiLocale.Message(UiLocale.Text("The updater finished. GitHub could not be asked which version is the latest just now, so the update could not be confirmed; check again later.\n\n") + unverified, "OpenSmash");
                 }
-                else UiLocale.Message(sourceChanged
+                else if (!quiet) UiLocale.Message(sourceChanged
                     ? "OpenSmash was updated. The game was rebuilt if its inputs changed."
                     : "OpenSmash is already up to date. No rebuild was needed.", "OpenSmash");
             }
-            if (launcherSwapped)
+            if (launcherSwapped && quiet && why.Length == 0)
+            {   // (0.6.0: the installer put the release's launcher here: it is started, as after a self-update)
+                OpenSmash.Core.Updater.Log(_repo, "the installer replaced the launcher: starting it");
+                try { OpenSmash.Core.Updater.StartUpdated("--updated"); _closingForUpdate = true; Close(); return; } catch { }
+            }
+            if (launcherSwapped && !_closingForUpdate)
                 UiLocale.Message("The launcher was updated too: close OpenSmash and open it again to use the new one.", "OpenSmash");
             PlayDone();
             Invalidate();
@@ -2721,16 +2718,10 @@ namespace OpenSmash.Launcher
                 return;
             }
 
-            if (_updatePrompt)
-            {
-                if (e.KeyCode == Keys.Escape)
-                {
-                    if (_updateDontShow) SaveUpdatePromptPreference(false);
-                    _updatePrompt = false;
-                    _updatePromptPending = false;
-                    Invalidate();
-                }
-                if (e.KeyCode == Keys.Enter && !_updateApplying) _ = ApplyUpdateAsync();
+            if (BootScreenOn)
+            {   // (0.6.0, the start screen: Enter = TRY AGAIN, Escape = CONTINUE when the update failed)
+                if (e.KeyCode == Keys.Enter) _bootChoice?.TrySetResult(true);
+                if (e.KeyCode == Keys.Escape) _bootChoice?.TrySetResult(false);
                 return;
             }
 
@@ -2891,6 +2882,7 @@ namespace OpenSmash.Launcher
         {
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:") && !id.StartsWith("modpick:"))
                 _openDropdownKey = null;
+            if (ActivateBootHit(id)) return;   // (0.6.0: the start screen takes every click: LauncherForm.ForcedUpdate.cs)
             if (ActivateNoticeHit(id)) return;   // (LauncherForm.Notices.cs)
             if (ActivateCommunityHit(id)) return;
             if (ActivateCompetitiveHit(id)) return;   // (LauncherForm.Competitive.cs)
@@ -2975,20 +2967,6 @@ namespace OpenSmash.Launcher
             else if (id == "plugin_prompt:block") { }
             else if (id == "newmods:build") _ = BuildNewModsAsync();
             else if (id == "newmods:block") { }
-            else if (id == "update_prompt:dont")
-            {
-                _updateDontShow = !_updateDontShow;
-                Invalidate();
-            }
-            else if (id == "update_prompt:update") _ = ApplyUpdateAsync();
-            else if (id == "update_prompt:later")
-            {
-                if (_updateDontShow) SaveUpdatePromptPreference(false);
-                _updatePrompt = false;
-                _updatePromptPending = false;
-                Invalidate();
-            }
-            else if (id == "update_prompt:block") { }
             else if (id == "update:check") _ = CheckForUpdatesAsync(false);
             else if (id == "update:build") StartMaintenanceBuild();
             else if (id == "storage:refresh") _ = StorageStatusAsync();

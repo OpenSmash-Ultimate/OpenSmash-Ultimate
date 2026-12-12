@@ -8,7 +8,14 @@
 //    "icons": {"file": "opensmash-fighter-icons.zip", "sha256": "..."}}     (0.5.5 on: the fighter icons, Fighters.cs)
 // Channels: "stable" = GitHub's latest release (never a pre-release); "testing" = the newest release, pre-releases too.
 // A developer's git checkout follows its own branch and is never changed (the installer's own updater does that).
+//    "game_build": "recompile", "game_build_minutes": 10      (0.6.0 on, optional: what the game's update from the release
+//                                                            before does - "none", "runtime" or "recompile" - and how long a
+//                                                            recompile takes on a 6-core PC; the start screen says it at once)
 // Tests: OPENSMASH_RELEASE_DIR=<folder> reads opensmash-release.json and its files from a folder instead of GitHub.
+// (0.6.0, as SSBU Arena #480) when GitHub's API does not answer (its limit of 60 requests an hour per address, its own trouble)
+// the latest release is asked of github.com's releases/latest page, whose redirect names the tag; opensmash-release.json is then
+// read from that release's download address. Tested with OPENSMASH_GITHUB_API=<base> and OPENSMASH_GITHUB_WEB=<base> (e.g.
+// http://127.0.0.1:9: nothing answers) in place of https://api.github.com / https://github.com.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -32,6 +39,10 @@ namespace OpenSmash.Core
         public SemVer Version;
         public bool PreRelease;
         public int MinClientLevel;
+        /// <summary>(0.6.0, optional) "none", "runtime" or "recompile": what the game's update from the release before does; null = not said</summary>
+        public string GameBuild;
+        /// <summary>(0.6.0, optional) minutes a recompile takes on a 6-core PC; 0 = not said</summary>
+        public int GameBuildMinutes;
         public Dictionary<string, ReleaseFile> Launcher = new Dictionary<string, ReleaseFile>();   // by platform: "windows-x64"...
         public Dictionary<string, ReleaseFile> Runtime = new Dictionary<string, ReleaseFile>();    // by platform and ISA
         /// <summary>the fighter icons' zip (0.5.5 on: Fighters.cs), or null</summary>
@@ -102,12 +113,47 @@ namespace OpenSmash.Core
                 r.Tag ??= "v" + r.Version; r.Page = local;
                 return r;
             }
-            string api = "https://api.github.com/repos/" + Repo;
-            if (channel == "stable")
+            LastCheckError = null;
+            string apiWhy;
+            try
             {
-                try { return await FromGitHubAsync(await GetJsonAsync(api + "/releases/latest", cancel), cancel); }
-                catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }   // (no release yet)
+                using var apiCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                apiCts.CancelAfter(TimeSpan.FromSeconds(ApiTimeoutSeconds));
+                return await FromApiAsync(channel, apiCts.Token);
             }
+            catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }   // (no release yet)
+            catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { apiWhy = Why(e); }
+            // (0.6.0) the API did not answer: github.com's releases/latest page, and once more after a moment (the newest
+            // stable release; the testing channel takes it too)
+            string webWhy = null;
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                try { return await FromPageAsync(cancel); }
+                catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { webWhy = Why(e); }
+                if (attempt == 1) await Task.Delay(PageRetryMs, cancel);
+            }
+            LastCheckError = "GitHub did not answer (API: " + apiWhy + "; github.com: " + webWhy + ")";
+            throw new HttpRequestException(LastCheckError);
+        }
+
+        /// <summary>(0.6.0) why the last LatestAsync found nothing (GitHub did not answer), for the log and the player; null = it answered</summary>
+        public static string LastCheckError;
+        public static int ApiTimeoutSeconds = 12, PageRetryMs = 2000;   // (tests: shorter)
+        static string ApiBase => (Env("OPENSMASH_GITHUB_API") ?? "https://api.github.com").TrimEnd('/');
+        static string WebBase => (Env("OPENSMASH_GITHUB_WEB") ?? "https://github.com").TrimEnd('/');
+
+        static string Why(Exception e)
+        {
+            if (e is HttpRequestException h && h.StatusCode is { } code)
+                return "HTTP " + (int)code + ((int)code == 403 || (int)code == 429 ? " (the request limit)" : "");
+            if (e is TaskCanceledException || e is OperationCanceledException) return "no answer in time";
+            return e.GetBaseException().Message;
+        }
+
+        static async Task<Release> FromApiAsync(string channel, CancellationToken cancel)
+        {
+            string api = ApiBase + "/repos/" + Repo;
+            if (channel == "stable") return await FromGitHubAsync(await GetJsonAsync(api + "/releases/latest", cancel), cancel);
             using var list = await GetJsonAsync(api + "/releases?per_page=15", cancel);
             Release best = null;
             foreach (var rel in list.RootElement.EnumerateArray())
@@ -118,6 +164,46 @@ namespace OpenSmash.Core
                 if (r != null && (best == null || r.Version > best.Version)) best = r;
             }
             return best;
+        }
+
+        static readonly Lazy<HttpClient> noRedirect = new Lazy<HttpClient>(() =>
+        {
+            var c = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("opensmash-launcher/" + Updater.Current);
+            return c;
+        });
+
+        /// <summary>the tag github.com's releases/latest redirects to ("…/releases/tag/v0.6.0"), or null (no release: "…/releases")</summary>
+        public static string TagOfRedirect(string location)
+        {
+            if (string.IsNullOrEmpty(location)) return null;
+            int k = location.IndexOf("/releases/tag/", StringComparison.Ordinal);
+            if (k < 0) return null;
+            string tag = Uri.UnescapeDataString(location.Substring(k + "/releases/tag/".Length).Split('?', '#')[0].TrimEnd('/'));
+            return tag.Length > 0 && tag.Length < 100 && tag.All(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_' || c == '+') ? tag : null;
+        }
+
+        /// <summary>(0.6.0) the latest release through github.com's pages, not the API</summary>
+        static async Task<Release> FromPageAsync(CancellationToken cancel)
+        {
+            string web = WebBase + "/" + Repo;
+            using var rq = new HttpRequestMessage(HttpMethod.Get, web + "/releases/latest");
+            using var rs = await noRedirect.Value.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, cancel);
+            int code = (int)rs.StatusCode;
+            if (code == 404) return null;
+            if (code < 300 || code >= 400) throw new HttpRequestException("github.com answered " + code, null, rs.StatusCode);
+            string location = rs.Headers.Location == null ? null
+                : (rs.Headers.Location.IsAbsoluteUri ? rs.Headers.Location.AbsoluteUri : new Uri(new Uri(web + "/"), rs.Headers.Location).AbsoluteUri);
+            string tag = TagOfRedirect(location);
+            if (tag == null) return null;      // (no release yet)
+            string dl = web + "/releases/download/" + Uri.EscapeDataString(tag) + "/";
+            byte[] json;
+            try { json = await GetAsync(dl + ManifestName, cancel); }
+            catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }   // (a release without the manifest)
+            var r = ParseManifest(System.Text.Encoding.UTF8.GetString(json), name => dl + Uri.EscapeDataString(name));
+            r.Tag = tag;
+            r.Page = web + "/releases/tag/" + Uri.EscapeDataString(tag);
+            return r;
         }
 
         static async Task<JsonDocument> GetJsonAsync(string url, CancellationToken cancel) =>
@@ -156,6 +242,8 @@ namespace OpenSmash.Core
                 Channel = Str(root, "channel") ?? "stable",
                 Lobby = Str(root, "lobby"),
                 MinClientLevel = root.TryGetProperty("min_client_level", out var m) && m.ValueKind == JsonValueKind.Number ? m.GetInt32() : 0,
+                GameBuild = Str(root, "game_build") is { } gb && (gb == "none" || gb == "runtime" || gb == "recompile") ? gb : null,
+                GameBuildMinutes = root.TryGetProperty("game_build_minutes", out var gm) && gm.ValueKind == JsonValueKind.Number && gm.TryGetInt32(out int gmi) && gmi > 0 && gmi < 1000 ? gmi : 0,
             };
             Files(root, "launcher", r.Launcher, url);
             Files(root, "runtime", r.Runtime, url);

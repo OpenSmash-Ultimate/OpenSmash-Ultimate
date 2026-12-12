@@ -16,6 +16,88 @@ static class Program
 {
     static int failed, passed;
 
+    // (0.6.0) a tiny HTTP server for the release check: path -> (status, location, body)
+    static (System.Net.Sockets.TcpListener, string) Serve(Func<string, (int, string, string)> answer)
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient c;
+                try { c = await l.AcceptTcpClientAsync(); } catch { return; }
+                _ = Task.Run(() =>
+                {
+                    using (c)
+                    {
+                        var s = c.GetStream();
+                        var rd = new StreamReader(s, Encoding.ASCII);
+                        string first = rd.ReadLine() ?? "";
+                        while (!string.IsNullOrEmpty(rd.ReadLine())) { }
+                        string path = first.Split(' ').Length > 1 ? first.Split(' ')[1] : "/";
+                        var (code, loc, body) = answer(path);
+                        byte[] b = Encoding.UTF8.GetBytes(body ?? "");
+                        string head = "HTTP/1.1 " + code + " X\r\nContent-Length: " + b.Length + "\r\nConnection: close\r\n" + (loc != null ? "Location: " + loc + "\r\n" : "") + "\r\n";
+                        s.Write(Encoding.ASCII.GetBytes(head)); s.Write(b); s.Flush();
+                    }
+                });
+            }
+        });
+        return (l, "http://127.0.0.1:" + ((IPEndPoint)l.LocalEndpoint).Port);
+    }
+
+    static async Task GitHubFallbackChecks(byte[] exe)
+    {
+        string commit = new string('c', 40), repo = Releases.Repo;
+        string man = "{\"schema\":1,\"version\":\"0.6.0\",\"commit\":\"" + commit + "\",\"channel\":\"stable\",\"game_build\":\"recompile\",\"game_build_minutes\":10," +
+                     "\"launcher\":{\"" + Releases.Platform + "\":{\"file\":\"OpenSmash.exe\",\"sha256\":\"" + Releases.Sha256(exe) + "\"}}}";
+        var parsed = Releases.ParseManifest(man, n => n);
+        Check(parsed.GameBuild == "recompile" && parsed.GameBuildMinutes == 10, "game_build and its minutes read");
+        var plain = Releases.ParseManifest(man.Replace("\"game_build\":\"recompile\",\"game_build_minutes\":10,", "\"game_build\":\"rebuild\","), n => n);
+        Check(plain.GameBuild == null && plain.GameBuildMinutes == 0, "game_build: an unknown kind or none at all is not said");
+        Check(Releases.TagOfRedirect("https://github.com/" + repo + "/releases/tag/v0.6.0") == "v0.6.0", "the tag of releases/latest's redirect");
+        Check(Releases.TagOfRedirect("https://github.com/" + repo + "/releases") == null && Releases.TagOfRedirect(null) == null, "no release: no tag");
+        Check(Releases.TagOfRedirect("https://github.com/" + repo + "/releases/tag/v0.6.0%2F..%2Fx") == null, "a tag with a path in it is refused");
+
+        int pageHits = 0; bool noRelease = false;
+        var (web, webBase) = Serve(path =>
+        {
+            if (path == "/" + repo + "/releases/latest") { pageHits++; return (302, noRelease ? "/" + repo + "/releases" : "/" + repo + "/releases/tag/v0.6.0", ""); }
+            if (path == "/" + repo + "/releases/download/v0.6.0/" + Releases.ManifestName) return (200, null, man);
+            return (404, null, "");
+        });
+        var (api, apiBase) = Serve(path => (403, null, "{\"message\":\"API rate limit exceeded\"}"));
+        int oldRetry = Releases.PageRetryMs;
+        Releases.PageRetryMs = 10;
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", apiBase);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", webBase);
+            var r = await Releases.LatestAsync("stable");
+            Check(r != null && r.Tag == "v0.6.0" && r.Commit == commit && r.GameBuild == "recompile", "API at its limit (403): the release through github.com's page");
+            Check(r != null && r.Launcher[Releases.Platform].Url == webBase + "/" + repo + "/releases/download/v0.6.0/OpenSmash.exe", "the page's release: files from its download address");
+            Check(Releases.LastCheckError == null, "the page answered: no error");
+            r = await Releases.LatestAsync("testing");
+            Check(r != null && r.Tag == "v0.6.0", "testing channel: the page's latest release too");
+            noRelease = true;
+            Check(await Releases.LatestAsync("stable") == null, "the page says no release: none");
+            noRelease = false;
+            web.Stop();
+            string why = "";
+            try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; }
+            Check(why.Contains("HTTP 403 (the request limit)") && Releases.LastCheckError != null, "neither answers: it throws, and says why (" + why + ")");
+        }
+        finally
+        {
+            Releases.PageRetryMs = oldRetry;
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", null);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", null);
+            try { web.Stop(); } catch { }
+            api.Stop();
+        }
+    }
+
     static void Check(bool ok, string what)
     {
         if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + what); }
@@ -357,6 +439,9 @@ static class Program
             try { await Releases.DownloadCheckedAsync(r.Launcher[Releases.Platform]); } catch (InvalidDataException) { refused = true; }
             Check(refused, "a wrong SHA-256 is refused");
             Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_DIR", null);
+
+            // ---- (0.6.0) game_build, and github.com's releases/latest page when the API does not answer
+            await GitHubFallbackChecks(exe);
 
             // ---- installed commit, channel, game outdated
             string root = Path.Combine(dir, "install");
