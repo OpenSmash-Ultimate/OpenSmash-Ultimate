@@ -56,6 +56,7 @@ static partial class Tests
             Remap(Path.Combine(root, "remap"));
             Feed().GetAwaiter().GetResult();
             NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
+            NewsExportChecks(Path.Combine(root, "news-export"));   // (NoticeTests.cs: the posts written for the game)
             Presence(Path.Combine(root, "presence"));
             ShaderRebuild(Path.Combine(root, "shaders"));
             UpdateChannel().GetAwaiter().GetResult();

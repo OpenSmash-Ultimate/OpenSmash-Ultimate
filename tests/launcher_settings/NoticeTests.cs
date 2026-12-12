@@ -7,6 +7,40 @@ using OpenSmash.Launcher;
 
 static partial class Tests
 {
+    // The posts written for the game (OpenSmash.Core/NewsExport.cs, read by runtime/gpu_news.c): the text's format, the
+    // pictures' header and size, old pictures removed, a link elsewhere never written.
+    static void NewsExportChecks(string root)
+    {
+        string folder = Path.Combine(root, "work", "news");
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        var a = new Notice { Id = "first-post", Title = "Ranked\tis here", Subtitle = "It’s — new…", Text = "Line one\nC:\\path", Url = "https://ssbuarena.com/", Button = "Open" };
+        var b = new Notice { Id = "second", Text = "Only words", Url = "https://example.com/", Button = "Go", Page = "ranked" };
+        string text = NewsExport.Text(new[] { a, b }, n => n.Id == "first-post");
+        Check(text == "id\tfirst-post\ntitle\tRanked is here\nsubtitle\tIt's - new...\ntext\tLine one\\nC:\\\\path\n"
+                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nid\tsecond\ntext\tOnly words\n",
+              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out");
+        Check(NewsExport.Fit(1920, 1080) == (960, 540) && NewsExport.Fit(800, 600) == (720, 540) && NewsExport.Fit(640, 360) == (640, 360),
+              "news export: pictures scaled down to fit 960 x 540, kept when they fit");
+        Check(NewsExport.FromBgra(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, 9, 10, 11, 12, 13, 14, 15, 16, 99, 99, 99, 99 }, 2, 2, 12)
+                  .SequenceEqual(new byte[] { 3, 2, 1, 4, 7, 6, 5, 8, 11, 10, 9, 12, 15, 14, 13, 16 }), "news export: BGRA rows (with padding) to RGBA");
+        var px = new byte[8 * 8 * 4];
+        px[0] = 200;
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "gone.rgba"), new byte[] { 1 });
+        var pictures = new Dictionary<string, (int W, int H, byte[] Rgba)> { ["first-post"] = (8, 8, px), ["second"] = (8, 8, new byte[3]) };
+        Check(NewsExport.Write(folder, new[] { a, b }, pictures), "news export: written");
+        byte[] file = File.ReadAllBytes(Path.Combine(folder, "first-post.rgba"));
+        Check(file.Length == 8 + 256 && BitConverter.ToUInt32(file, 0) == 8 && BitConverter.ToUInt32(file, 4) == 8 && file[8] == 200,
+              "news export: the picture's header (little-endian width, height) and pixels");
+        Check(!File.Exists(Path.Combine(folder, "gone.rgba")) && !File.Exists(Path.Combine(folder, "second.rgba")),
+              "news export: an old picture removed, one of the wrong size not written");
+        string written = File.ReadAllText(Path.Combine(folder, "news.txt"));
+        Check(written.Contains("image\tfirst-post.rgba\n") && !written.Contains("second.rgba") && File.ReadAllBytes(Path.Combine(folder, "news.txt"))[0] == (byte)'i',
+              "news export: news.txt names only the pictures written, no byte order mark");
+        Check(NewsExport.Write(folder, new List<Notice>(), new Dictionary<string, (int, int, byte[])>()) && File.ReadAllText(Path.Combine(folder, "news.txt")) == ""
+              && Directory.GetFiles(folder, "*.rgba").Length == 0, "news export: no posts, an empty list and no pictures");
+    }
+
     static void NoticeChecks(string root)
     {
         Directory.CreateDirectory(root);

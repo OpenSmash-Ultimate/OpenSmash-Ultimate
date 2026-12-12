@@ -54,6 +54,40 @@ namespace OpenSmash.Launcher
                 if (IsDisposed) return;
                 Invalidate();
             }
+            NewsExportWrite();
+        }
+
+        // The posts for the game (OpenSmash.Core/NewsExport.cs): build\work\news\, each picture scaled to fit 960 x 540.
+        // Only after a fetch that worked (a failed one leaves the last files); no posts: an empty list.
+        void NewsExportWrite()
+        {
+            var posts = _news.ToList();
+            var pictures = new Dictionary<string, (int, int, byte[])>();
+            foreach (var n in posts)
+            {
+                if (!_newsImages.TryGetValue(n.Id, out var img)) continue;
+                try
+                {
+                    var (w, h) = NewsExport.Fit(img.Width, img.Height);
+                    using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(img, 0, 0, w, h);
+                    }
+                    var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, bmp.PixelFormat);
+                    try
+                    {
+                        var bgra = new byte[data.Stride * h];
+                        Marshal.Copy(data.Scan0, bgra, 0, bgra.Length);
+                        pictures[n.Id] = (w, h, NewsExport.FromBgra(bgra, w, h, data.Stride));
+                    }
+                    finally { bmp.UnlockBits(data); }
+                }
+                catch (Exception e) when (e is ArgumentException or OutOfMemoryException or ExternalException) { }
+            }
+            string folder = NewsExport.Folder(GameFolder.BuildDir(_repo));
+            Task.Run(() => NewsExport.Write(folder, posts, pictures));
         }
 
         // (GoView("news")) the first post not seen yet, else the newest
