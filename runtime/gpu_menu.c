@@ -3003,6 +3003,7 @@ static int script_events(void)
 /* ---- the news window --------------------------------------------------------------------- */
 static int news_sel;
 static ULONGLONG news_opened;  /* (when the window came: it fades in from black) */
+static float news_close_a0;     /* (the black over the window when Close was pressed: the fade to black starts from it) */
 static ULONGLONG news_closing; /* (when Close was pressed: the window fades to black, then the black to the game; 0: not closing) */
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
 #define NEWS_OUT_MS 250            /* the window to black */
@@ -3016,11 +3017,16 @@ static void news_close_now(void)
     fprintf(stderr, "[news] closed\n");
 }
 
+static float news_in_alpha(void); /* (the black over the window as it fades in) */
+
 /* Closed with a fade (the window keeps the input until it is gone). */
 static void news_close(void)
 {
     if (!news_closing)
+    {
+        news_close_a0 = news_in_alpha();
         news_closing = GetTickCount64();
+    }
 }
 
 /* The window's buttons, in the order the arrows go through them: the post's own (when it has one), the post before,
@@ -3602,23 +3608,32 @@ static void news_para(const float *r, float grow, unsigned color)
     ovl_quad(p, color);
 }
 
-/* The window's fade from black as it comes: a moment black, then the post comes up. Closing: the post to black. */
-static void news_fade(float w, float h)
+static float news_in_alpha(void)
 {
-    if (news_closing)
-    {
-        float a = (float)(GetTickCount64() - news_closing) / NEWS_OUT_MS;
-        a = a > 1 ? 1 : a;
-        ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * a * (3 - 2 * a) * 255)));
-        return;
-    }
     ULONGLONG t = GetTickCount64() - news_opened;
     const ULONGLONG HOLD = 150, FADE = 650;
     if (t >= HOLD + FADE)
-        return;
+        return 0;
     float a = t <= HOLD ? 1 : 1 - (float)(t - HOLD) / FADE;
-    a = a * a * (3 - 2 * a); /* (eased) */
-    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * 255)));
+    return a * a * (3 - 2 * a); /* (eased) */
+}
+
+/* The window's fade from black as it comes: a moment black, then the post comes up. Closing: the post to black
+ * (from where the fade-in had got to, so it never brightens). */
+static void news_fade(float w, float h)
+{
+    float a;
+    if (news_closing)
+    {
+        a = (float)(GetTickCount64() - news_closing) / NEWS_OUT_MS;
+        a = a > 1 ? 1 : a;
+        a = a * a * (3 - 2 * a);
+        a = news_close_a0 + (1 - news_close_a0) * a;
+    }
+    else
+        a = news_in_alpha();
+    if (a > 0)
+        ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * 255)));
 }
 
 /* The buttons' pointer targets; each drawn outlined, the chosen one white with dark letters (the launcher's white
