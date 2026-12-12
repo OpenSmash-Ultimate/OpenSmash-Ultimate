@@ -156,6 +156,21 @@ namespace OpenSmash.Launcher
 
         bool _closingForUpdate;   // (a new launcher was started: this one closes)
 
+        /// <summary>a new launcher was started (--updated): this one ends so it gets the single-instance mutex (it waits 20 s for
+        /// it). Close() is posted to the message loop; the process ends after 3 s if it is still there. (12/12 test: right after the
+        /// running exe was replaced, Close() and Application.Exit() returned with the window open and no FormClosing - a WM_CLOSE
+        /// from outside closed it - and the new launcher gave up after its 20 s, leaving the old screen on. Nothing is lost here:
+        /// the start screen runs before the settings are read.)</summary>
+        void CloseForNewLauncher()
+        {
+            _closingForUpdate = true;
+            Updater.Log(_repo, "closing for the new launcher");
+            try { BeginInvoke(new Action(Close)); } catch { }
+            var t = new System.Windows.Forms.Timer { Interval = 3000 };
+            t.Tick += (s, e) => { t.Stop(); Updater.Log(_repo, "the window did not close by itself: the process ends for the new launcher"); Environment.Exit(0); };
+            t.Start();
+        }
+
         bool ActivateBootHit(string id)
         {
             if (!BootScreenOn) return false;
@@ -194,7 +209,7 @@ namespace OpenSmash.Launcher
         void PaintBootScreen(Graphics g, int W, int H)
         {
             float s = _s;
-            using (var b = new SolidBrush(Color.FromArgb(250, 8, 9, 12))) g.FillRectangle(b, 0, 0, W, H);
+            using (var b = new SolidBrush(Color.FromArgb(255, 8, 9, 12))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("boot:block", 0, 0, W, H);
 
             // the window's own buttons (close, minimize)

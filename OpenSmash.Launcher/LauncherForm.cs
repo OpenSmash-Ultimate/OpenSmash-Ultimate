@@ -1292,7 +1292,7 @@ namespace OpenSmash.Launcher
                 if (ReleaseMode)   // (v0.5.0: the launcher first, by itself; then the sources to the release's commit)
                 {
                     if (_release == null) await CheckReleaseAsync();
-                    if (await SelfUpdateLauncherAsync()) { _updateApplying = false; _closingForUpdate = true; Close(); return; }
+                    if (await SelfUpdateLauncherAsync()) { _updateApplying = false; CloseForNewLauncher(); return; }
                     if (_release == null) throw new InvalidOperationException("No release to update to.");
                     s_updateCommit = _release.Commit;
                     s_releaseTag = _release.Tag;
@@ -1423,7 +1423,7 @@ namespace OpenSmash.Launcher
             if (launcherSwapped && quiet && why.Length == 0)
             {   // (0.6.0: the installer put the release's launcher here: it is started, as after a self-update)
                 OpenSmash.Core.Updater.Log(_repo, "the installer replaced the launcher: starting it");
-                try { OpenSmash.Core.Updater.StartUpdated("--updated"); _closingForUpdate = true; Close(); return; } catch { }
+                try { OpenSmash.Core.Updater.StartUpdated("--updated"); CloseForNewLauncher(); return; } catch { }
             }
             if (launcherSwapped && !_closingForUpdate)
                 UiLocale.Message("The launcher was updated too: close OpenSmash and open it again to use the new one.", "OpenSmash");

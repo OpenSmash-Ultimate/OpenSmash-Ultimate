@@ -132,7 +132,7 @@ namespace OpenSmash.Core
                 catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { webWhy = Why(e); }
                 if (attempt == 1) await Task.Delay(PageRetryMs, cancel);
             }
-            LastCheckError = "GitHub did not answer (API: " + apiWhy + "; github.com: " + webWhy + ")";
+            LastCheckError = apiWhy == webWhy ? "GitHub did not answer: " + apiWhy : "GitHub did not answer (API: " + apiWhy + "; github.com: " + webWhy + ")";
             throw new HttpRequestException(LastCheckError);
         }
 
