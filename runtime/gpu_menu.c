@@ -2432,7 +2432,9 @@ enum
     NB_PLUS = 512
 };
 
-static int glyph_slot = -1;  /* the pad pressed last, -1 none yet */
+static int glyph_slot = -1;  /* the pad pressed last, -1 none yet, -2 the keyboard */
+static u64 kb_held;          /* (the keyboard's buttons last frame) */
+static u64 news_kb_y;        /* NB_Y when the keyboard's Y is down (for the news window's Y only) */
 static u32 glyph_held;       /* (a bit a slot with a button held) */
 
 /* Every pad's buttons as the menu's: the d-pad or left stick, A, B, L/ZL, R/ZR, Y, +. */
@@ -2470,7 +2472,14 @@ static u64 pad_nav(int *combo, u32 *guide)
         if ((b & 1ull << 10) && (b & 1ull << 11))
             *combo = 1;
         if (b && !(glyph_held >> s & 1))
+        {
             glyph_slot = (int)s; /* (the pad pressed last: the NEWS tab shows its Y) */
+            if (news_on_main_menu())
+            {
+                fprintf(stderr, "[news] pad press nb=0x%llx slot=%d raw buttons=0x%llx\n", (unsigned long long)nb, (int)s, (unsigned long long)b);
+                fflush(stderr);
+            }
+        }
         glyph_held = b ? glyph_held | 1u << s : glyph_held & ~(1u << s);
         if (pads[s].connected && pads[s].raw & 1u << PAD_RAW_GUIDE_BIT)
             *guide = 1;
@@ -2481,6 +2490,8 @@ static u64 pad_nav(int *combo, u32 *guide)
         nb &= ~(u64)NB_A; /* (A claims a player there; on the Back row it is the menu's again) */
     return nb;
 }
+
+static int menu_key_down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 static int keys_held(void)
 {
@@ -3012,6 +3023,7 @@ static ULONGLONG news_opened;  /* (when the window came: it fades in from black)
 static float news_close_a0;     /* (the black over the window when Close was pressed: the fade to black starts from it) */
 static ULONGLONG news_closing; /* (when Close was pressed: the window fades to black, then the black to the game; 0: not closing) */
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
+static int news_kb_y_held;          /* (the keyboard's Y last frame) */
 static u64 news_y_held;             /* (the same for Y on the main menu, while the window is closed too) */
 static int news_by_hand;            /* opened by Y, not the start popup: each post shown is read (gpu_news.h news_ask_read) */
 #define NEWS_OUT_MS 250            /* the window to black */
@@ -3022,7 +3034,7 @@ static void news_close_now(void)
     news_open_ = 0;
     news_closing = 0;
     releasing = 1; /* (the game gets input back once nothing is held) */
-    fprintf(stderr, "[news] closed\n");
+    fprintf(stderr, "[news] closed\n"); fflush(stderr);
 }
 
 static float news_in_alpha(void); /* (the black over the window as it fades in) */
@@ -3122,18 +3134,30 @@ static void news_press(int ev)
         news_show(n, news_sel - 1);
     else if (ev == EV_NEXT)
         news_show(n, news_sel + 1);
-    else if (ev == EV_LEFT || ev == EV_UP || ev == EV_RIGHT || ev == EV_DOWN)
-    { /* the cursor to the button before / after (round: Close goes on to the first) */
-        int d = ev == EV_LEFT || ev == EV_UP ? -1 : 1;
-        for (int k = 1; k < NEWS_ITEMS; k++)
-        {
-            int c = ((news_cur + d * k) % NEWS_ITEMS + NEWS_ITEMS) % NEWS_ITEMS;
-            if (news_has(n, c))
+    else if (ev == EV_LEFT || ev == EV_RIGHT)
+    { /* the foot row, left to right: Close, Previous, Next (no wrap; the post's own button has no sideways) */
+        static const int FOOT_ROW[3] = {NEWS_CLOSE, NEWS_BACK, NEWS_FWD};
+        int at = -1;
+        for (int i = 0; i < 3; i++)
+            if (FOOT_ROW[i] == news_cur)
+                at = i;
+        int d = ev == EV_LEFT ? -1 : 1;
+        for (int i = at + d; at >= 0 && i >= 0 && i < 3; i += d)
+            if (news_has(n, FOOT_ROW[i]))
             {
-                news_cur = c;
+                news_cur = FOOT_ROW[i];
                 break;
             }
-        }
+    }
+    else if (ev == EV_UP)
+    {
+        if (news_cur != NEWS_ACT && news_has(n, NEWS_ACT))
+            news_cur = NEWS_ACT;
+    }
+    else if (ev == EV_DOWN)
+    {
+        if (news_cur == NEWS_ACT)
+            news_cur = NEWS_CLOSE;
     }
     else if (ev == EV_A || ev == EV_ENTER)
         news_activate(n, news_cur);
@@ -3194,11 +3218,21 @@ static int news_frame(u64 nb, int *toggle)
             news_by_hand = 0; /* (the start popup: the posts are not read by it) */
             news_held = nb; /* (the press that opened it is not also a press in it) */
             news_opened = GetTickCount64();
-            fprintf(stderr, "[news] open: \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
+            fprintf(stderr, "[news] open: \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n); fflush(stderr);
         }
     }
-    int y_press = (nb & NB_Y) && !(news_y_held & NB_Y);
-    news_y_held = nb;
+    u64 ynb = nb | news_kb_y; /* (the keyboard's Y counts here only: its other keys come through the window's queue) */
+    int y_press = (ynb & NB_Y) && !(news_y_held & NB_Y);
+    int y_from_kb = y_press && !(nb & NB_Y);
+    int kb_y_press = news_kb_y && !news_kb_y_held;
+    news_kb_y_held = news_kb_y != 0;
+    news_y_held = ynb;
+    if (y_press)
+    {
+        fprintf(stderr, "[news] Y: tab_up=%d open_=%d news_open_=%d osk=%d posts=%d main_menu=%d focused=%d src=%s\n", news_tab_up(), open_, news_open_, (int)osk_state,
+                news_now() ? news_now()->n : -1, news_on_main_menu(), gfx_window_focused(), y_from_kb ? "keyboard" : "pad");
+        fflush(stderr);
+    }
     if (y_press && news_tab_up() && gfx_window_focused())
     { /* Y on the main menu: the news, on the first post not read yet (else the newest), read as each is shown */
         const News *n = news_now();
@@ -3212,7 +3246,7 @@ static int news_frame(u64 nb, int *toggle)
         news_held = nb;
         news_opened = GetTickCount64();
         news_ask_read(n->post[news_sel].id);
-        fprintf(stderr, "[news] open (Y): \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
+        fprintf(stderr, "[news] open (Y): \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n); fflush(stderr);
         return 1;
     }
     if (!news_open_)
@@ -3253,7 +3287,7 @@ static int news_frame(u64 nb, int *toggle)
     for (u32 i = 0; i < sizeof MAP / sizeof *MAP && news_open_; i++)
         if (pressed & MAP[i].bit)
             news_press(MAP[i].ev);
-    if (pressed & NB_Y && news_open_)
+    if ((pressed & NB_Y || kb_y_press) && news_open_)
         news_close(); /* (Y again: closed) */
     return 1;
 }
@@ -3306,6 +3340,19 @@ int menu_frame(int *overlay, int f3)
     int shot = script_events() || (f3 && open_);
     if (osk_state == 1 && news_open_)
         news_close_now(); /* (the game's text box comes first) */
+    news_kb_y = 0;
+    if (focused && pad_keyboard_slot() >= 0)
+    { /* the keyboard is no pad slot: its buttons, for the NEWS tab's glyph and its Y */
+        i32 klx, kly, krx, kry;
+        u64 kb = pad_keyboard_state(menu_key_down, &klx, &kly, &krx, &kry);
+        if (kb & ~kb_held)
+            glyph_slot = -2;
+        kb_held = kb;
+        if (kb & 1ull << 3)
+            news_kb_y = NB_Y;
+    }
+    else
+        kb_held = 0;
     news_frame(nb, &toggle);
     if (osk_state == 1)
     { /* the game asked for text: the menu opens on the grid */
@@ -3877,12 +3924,12 @@ static float tab_word(float x, float y, float cap, float t, unsigned color, int 
 static void tab_glyph(float cx, float cy, float r, float s)
 {
     int slot = glyph_slot >= 0 && pads[glyph_slot].connected ? glyph_slot : -1;
-    for (int i = 0; slot < 0 && i < PAD_SLOTS; i++)
+    for (int i = 0; slot < 0 && glyph_slot != -2 && i < PAD_SLOTS; i++)
         if (pads[i].connected)
             slot = i;
     const unsigned DARK = OVL_RGBA(38, 40, 48, 255), WHITE = OVL_RGBA(240, 240, 245, 255);
     float size = r * 1.35f;
-    if (slot < 0 && pad_keyboard_slot() >= 0)
+    if ((slot < 0 || glyph_slot == -2) && pad_keyboard_slot() >= 0)
     { /* the keyboard: its key for Y, on a key cap */
         char names[64] = "", key[16];
         int i = pad_key_index("Y");
