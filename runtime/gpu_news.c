@@ -267,7 +267,7 @@ static DWORD WINAPI start_thread(LPVOID arg) {
                 snprintf(last, sizeof last, "%s", name);
             }
             if (!strcmp(name, "TitleScene")) title = 1;
-            else if (title) { fprintf(stderr, "[news] the title screen is left\n"); break; }
+            else if (title && name[0]) { fprintf(stderr, "[news] the title screen is left\n"); break; }
             up = hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene") ? up + 1 : 0;
             if (up == 10) fprintf(stderr, "[news] the main menu is up\n");
             if (!logged && GetTickCount64() - t0 > 120000) {
