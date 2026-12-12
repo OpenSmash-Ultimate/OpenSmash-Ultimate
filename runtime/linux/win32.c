@@ -1911,7 +1911,7 @@ PVOID AddVectoredExceptionHandler(ULONG first, PVEH_FILTER handler) {
     node->fn = handler;
     pthread_mutex_lock(&veh_lock);
     node->next = first ? veh_head : NULL;   /* (first: before the ones added after it) */
-    if (first) veh_head = node;
+    if (first) { veh_head = node; if (!veh_tail) veh_tail = node; }   /* (the first one in an empty list is the tail too) */
     else {
         if (veh_tail) veh_tail->next = node;
         else veh_head = node;
