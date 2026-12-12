@@ -2,7 +2,8 @@
  * and the post's link opened in the browser.
  *
  * build/work/news/news.txt (UTF-8): one "key<TAB>value" line a field; an "id" line starts a post; keys id, title,
- * subtitle, text, button, url, image (the picture's file name next to it). In values "\n" is a line break and "\\" a
+ * subtitle, text, button, url, page (a launcher page the button opens instead of the link: "ranked"), image (the
+ * picture's file name next to it). In values "\n" is a line break and "\\" a
  * backslash. A picture (<id>.rgba) is its width and height as little-endian u32, then width * height * 4 bytes RGBA,
  * NEWS_PIC_W x NEWS_PIC_H at most. The launcher writes them (OpenSmash.Core/NewsExport.cs); anything that breaks the
  * rules is left out (a post with no id or no text, a picture of the wrong size).
@@ -101,6 +102,7 @@ static News *parse(char *text) {
                 else if (!strcmp(key, "text")) set(p->text, sizeof p->text, value);
                 else if (!strcmp(key, "button")) set(p->button, sizeof p->button, value);
                 else if (!strcmp(key, "url")) { set(p->url, sizeof p->url, value); if (!news_url_ok(p->url)) p->url[0] = 0; }
+                else if (!strcmp(key, "page")) { if (!strcmp(value, "ranked")) snprintf(p->page, sizeof p->page, "%s", value); }   /* (the launcher's pages the game may ask for) */
                 else if (!strcmp(key, "image")) snprintf(image, sizeof image, "%s", value);
             }
         }
@@ -108,7 +110,7 @@ static News *parse(char *text) {
     }
     if (p && post_ok(p)) { if (image[0]) load_picture(p, image); news->n++; }
     for (int i = 0; i < news->n; i++)
-        if (!news->post[i].url[0]) news->post[i].button[0] = 0;   /* (no link: no button) */
+        if (!news->post[i].url[0] && !news->post[i].page[0]) news->post[i].button[0] = 0;   /* (no link and no page: no button) */
         else if (!news->post[i].button[0]) snprintf(news->post[i].button, sizeof news->post[i].button, "Open");
     return news;
 }
@@ -246,5 +248,49 @@ int news_open_url(const char *url) {
     snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", url);
 #endif
     return system(cmd) == 0;
+#endif
+}
+
+/* ---- a page of the launcher -------------------------------------------------------------------- */
+int news_open_page(const char *page) {
+    if (strcmp(page, "ranked")) return 0;
+    FILE *f = fopen(NEWS_DIR "open_page.txt.tmp", "wb");
+    if (!f) return 0;
+    fprintf(f, "%s\n", page);
+    fclose(f);
+#ifdef _WIN32
+    if (!MoveFileExW(L"" NEWS_DIR "open_page.txt.tmp", L"" NEWS_DIR "open_page.txt", MOVEFILE_REPLACE_EXISTING)) return 0;
+    /* (the launcher may come in front of the game: this process is in front, so it can let it) */
+    AllowSetForegroundWindow(ASFW_ANY);
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\OpenSmashLauncher");   /* (OpenSmash.Launcher/Program.cs: one launcher) */
+    if (m) {
+        CloseHandle(m);
+        fprintf(stderr, "[news] launcher page \"%s\": asked the running launcher\n", page);
+        return 1;
+    }
+    wchar_t exe[MAX_PATH];
+    DWORD k = GetFullPathNameW(L"OpenSmash.exe", MAX_PATH, exe, NULL);   /* (the game runs in the launcher's folder) */
+    if (!k || k >= MAX_PATH || GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "[news] launcher page \"%s\": no launcher running and no OpenSmash.exe here\n", page);
+        return 0;
+    }
+    wchar_t cmd[MAX_PATH + 4];
+    _snwprintf(cmd, MAX_PATH + 3, L"\"%s\"", exe);
+    cmd[MAX_PATH + 3] = 0;
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, &pi) &&
+        !CreateProcessW(exe, cmd, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "[news] launcher page \"%s\": could not start OpenSmash.exe (%lu)\n", page, GetLastError());
+        return 0;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    fprintf(stderr, "[news] launcher page \"%s\": started OpenSmash.exe\n", page);
+    return 2;
+#else
+    if (rename(NEWS_DIR "open_page.txt.tmp", NEWS_DIR "open_page.txt")) return 0;
+    fprintf(stderr, "[news] launcher page \"%s\": asked (a running launcher only)\n", page);
+    return 1;
 #endif
 }

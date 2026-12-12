@@ -3,12 +3,13 @@
 // a start): the launcher's current posts (Notices.Current) written into build\work\news\ after it fetched them, so the game
 // reads files and asks no server.
 //   news.txt   UTF-8, one "key<TAB>value" line a field, an "id" line starts a post; keys id, title, subtitle, text, button,
-//              url, image. In values a line break is written "\n" and a backslash "\\"; tabs become blanks.
+//              url, page (a launcher page the game's button asks the launcher for: Notices.Pages), image. In values a line break is written "\n" and a backslash "\\"; tabs become blanks.
 //   <id>.rgba  a post's picture: its width and height as little-endian u32, then width * height * 4 bytes RGBA,
 //              MaxW x MaxH at most (scaled down by the launcher to fit, its proportions kept).
 // The game's letters are ASCII and a few others: common typographic punctuation is written as its ASCII look (Plain).
-// Only what the launcher already checked is written: the link only when SafeLink keeps it (a post with only a launcher
-// page has no link, so no button in the game). No current posts: an empty news.txt (the game then shows none). A failed
+// Only what the launcher already checked is written: the link only when SafeLink keeps it, the page only when it is one
+// of Notices.Pages. The game's button asks for the page when there is one (LauncherForm.Notices.cs NewsPageRequest), else
+// opens the link. No current posts: an empty news.txt (the game then shows none). A failed
 // fetch writes nothing, leaving the last files.
 using System;
 using System.Collections.Generic;
@@ -58,6 +59,28 @@ namespace OpenSmash.Core
         static string Escape(string s) =>
             Plain(s).Replace("\\", "\\\\").Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\\n").Replace("\t", " ");
 
+        /// <summary>the game's request for a launcher page (its news button: runtime/gpu_news.c news_open_page), in Folder</summary>
+        public const string PageRequestFile = "open_page.txt";
+
+        /// <summary>The page the game asked for (one of Notices.Pages), taken: the file is removed whatever it held. Null when
+        /// there is none, it is not a page we know, or it is older than a minute (a request no launcher took at the time is
+        /// not acted on at a later start).</summary>
+        public static string? TakePageRequest(string folder, DateTime nowUtc)
+        {
+            string file = Path.Combine(folder, PageRequestFile);
+            try
+            {
+                if (!File.Exists(file)) return null;
+                DateTime at = File.GetLastWriteTimeUtc(file);
+                string page = File.ReadAllText(file).Trim();
+                File.Delete(file);
+                if (nowUtc - at > TimeSpan.FromMinutes(1)) return null;
+                return Array.IndexOf(Notices.Pages, page) >= 0 ? page : null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
         /// <summary>the picture's file name for a post (its id is a plain slug: Notices' IdPattern)</summary>
         public static string ImageFile(string id) => id + ".rgba";
 
@@ -72,11 +95,10 @@ namespace OpenSmash.Core
                 if (n.Subtitle.Length > 0) sb.Append("subtitle\t").Append(Escape(n.Subtitle)).Append('\n');
                 sb.Append("text\t").Append(Escape(n.Text)).Append('\n');
                 string url = Notices.SafeLink(n.Url);
-                if (url.Length > 0)
-                {
-                    sb.Append("url\t").Append(url).Append('\n');
-                    if (n.Button.Length > 0) sb.Append("button\t").Append(Escape(n.Button)).Append('\n');
-                }
+                string page = Array.IndexOf(Notices.Pages, n.Page) >= 0 ? n.Page : "";
+                if (url.Length > 0) sb.Append("url\t").Append(url).Append('\n');
+                if (page.Length > 0) sb.Append("page\t").Append(page).Append('\n');
+                if ((url.Length > 0 || page.Length > 0) && n.Button.Length > 0) sb.Append("button\t").Append(Escape(n.Button)).Append('\n');
                 if (hasImage(n)) sb.Append("image\t").Append(ImageFile(n.Id)).Append('\n');
             }
             return sb.ToString();

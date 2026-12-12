@@ -90,6 +90,37 @@ namespace OpenSmash.Launcher
             Task.Run(() => NewsExport.Write(folder, posts, pictures));
         }
 
+        // ---- the game's news button: a page of this launcher (NewsExport.TakePageRequest, runtime/gpu_news.c news_open_page)
+        System.Windows.Forms.Timer? _newsPageTimer;
+        double _rankedFlashAt = -100;   // (Now when the game asked for the RANKED card: it flashes, LauncherForm.Arena.cs)
+        bool _shownForNews;             // shown over the game by its request: stays open when the game closes
+
+        /// <summary>looked for twice a second from the first tick (a launcher the game started: its request then)</summary>
+        void NewsPageWatchStart()
+        {
+            _newsPageTimer = new System.Windows.Forms.Timer { Interval = 500 };
+            _newsPageTimer.Tick += (_, _) => NewsPageRequest();
+            _newsPageTimer.Start();
+        }
+
+        void NewsPageRequest()
+        {
+            if (IsDisposed) return;
+            string? page = NewsExport.TakePageRequest(NewsExport.Folder(GameFolder.BuildDir(_repo)), DateTime.UtcNow);
+            if (page != "ranked") return;
+            Updater.Log(_repo, "news: the game asked for the RANKED card" + (_waitingForGame ? " (over the game)" : ""));
+            if (_waitingForGame) _shownForNews = true;   // (hidden while the game runs: back now, the game goes on)
+            ShowInTaskbar = true;
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            TopMost = true;   // (in front of the game's window: the game allowed it, AllowSetForegroundWindow)
+            TopMost = false;
+            Activate();
+            if (!CompetitiveOn) return;
+            ShowRankedCard();
+            _rankedFlashAt = Now;
+        }
+
         // (GoView("news")) the first post not seen yet, else the newest
         void NewsEnter()
         {

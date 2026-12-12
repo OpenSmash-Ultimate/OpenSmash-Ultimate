@@ -332,6 +332,7 @@ namespace OpenSmash.Launcher
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
                 _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS page of the header)
+            NewsPageWatchStart();     // (the same file: the game's news button asking for the RANKED card)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -4538,6 +4539,14 @@ namespace OpenSmash.Launcher
                 Hide();
                 ShowInTaskbar = false;
                 await GameFolder.Ended(proc);   // (and a game started again from its settings)
+                if (_shownForNews)
+                {   // (the game's news brought the launcher back on RANKED: it stays open for SSBU Arena)
+                    _shownForNews = false;
+                    _waitingForGame = false;
+                    OpenSmash.Core.Updater.Log(_repo, "news: the game closed; the launcher stays open (shown by the game's news)");
+                    Invalidate();
+                    return;
+                }
                 // (the report and the summary on their way: closing ends the launcher's process, and an upload with it)
                 await Task.WhenAny(_afterGame, Task.Delay(30000));
             }

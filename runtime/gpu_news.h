@@ -7,6 +7,7 @@
 
 typedef struct NewsPost {
     char id[72], title[256], subtitle[256], text[2400], button[96], url[320];   /* (UTF-8; url "" or a safe https link) */
+    char page[16];   /* a page of the launcher the button opens instead of the link ("ranked"), or "" */
     const unsigned char *rgba;   /* the picture (w x h RGBA), or NULL */
     unsigned w, h, version;      /* (version: different for each picture read) */
 } NewsPost;
@@ -33,3 +34,7 @@ int news_take_start(void);
 int news_url_ok(const char *url);
 /* Opens it in the browser; 1 when that was started. */
 int news_open_url(const char *url);
+/* Asks the launcher for one of its pages (a post's "page"): build/work/news/open_page.txt written, which a running
+ * launcher looks for while the game runs (it comes up over the game on that page); with none running, OpenSmash.exe
+ * next to build/ is started and reads it at its start. 1: a running launcher asked, 2: the launcher started, 0: neither. */
+int news_open_page(const char *page);

@@ -51,7 +51,7 @@ int gfx_adapter_names(char names[][64], int max); /* (gpu_d3d11.c) the graphics 
 
 static volatile int open_, releasing;
 static volatile int news_open_;   /* the news window (below) */
-int menu_is_open(void) { return open_; }
+int menu_is_open(void) { return open_ || news_open_; }   /* (the window's keys and pointer come here: the news window's too) */
 int menu_blocks_input(void) { return open_ || news_open_ || releasing; }
 
 /* ---- messages ------------------------------------------------------------------------- */
@@ -171,7 +171,7 @@ void menu_char(unsigned ch)
 static volatile LONG mouse_at = -1, mouse_moved;
 
 void menu_mouse_move(int x, int y, int w, int h) {
-    if (!open_ || w <= 0 || h <= 0) return;
+    if (!(open_ || news_open_) || w <= 0 || h <= 0) return;
     unsigned fx, fy, fw, fh;
     display_fit((unsigned)w, (unsigned)h, &fx, &fy, &fw, &fh);
     x -= (int)fx;
@@ -2642,7 +2642,7 @@ static void move_cursor(int dir)
 /* ---- the pointer ------------------------------------------------------------------------------ */
 /* What can be pointed at, as the last draw placed it (menu_draw notes it, so the layout has one home).
  * Same thread as the rest of the menu: menu_frame and menu_draw run at the present. */
-enum { HIT_PAGE = 1, HIT_ROW, HIT_GRID, HIT_YES, HIT_NO, HIT_RESTART, HIT_QUIT, HIT_PREV, HIT_NEXT };
+enum { HIT_PAGE = 1, HIT_ROW, HIT_GRID, HIT_YES, HIT_NO, HIT_RESTART, HIT_QUIT, HIT_PREV, HIT_NEXT, HIT_NEWS };
 typedef struct Hit
 {
     float x0, y0, x1, y1, value_x, value_mid;
@@ -3018,6 +3018,57 @@ static void news_close(void)
     fprintf(stderr, "[news] closed\n");
 }
 
+/* The window's buttons, in the order the arrows go through them: the post's own (when it has one), the post before,
+ * the post after (with more than one post) and Close. The cursor is on one of them; A / Enter or a click presses it. */
+enum { NEWS_ACT, NEWS_BACK, NEWS_FWD, NEWS_CLOSE, NEWS_ITEMS };
+static int news_cur;
+
+static int news_has(const News *n, int item)
+{
+    if (item == NEWS_ACT)
+        return n->post[news_sel].button[0] != 0;
+    if (item == NEWS_BACK || item == NEWS_FWD)
+        return n->n > 1;
+    return item == NEWS_CLOSE;
+}
+
+/* (a post just shown) the cursor on its button, else where it was when that is still there, else on Close */
+static void news_cursor_fix(const News *n, int prefer_act)
+{
+    if (prefer_act && news_has(n, NEWS_ACT))
+        news_cur = NEWS_ACT;
+    else if (news_cur < 0 || news_cur >= NEWS_ITEMS || !news_has(n, news_cur))
+        news_cur = n->n > 1 ? NEWS_FWD : NEWS_CLOSE;
+}
+
+static void news_show(const News *n, int i)
+{
+    if (i < 0 || i >= n->n || i == news_sel)
+        return;
+    news_sel = i;
+    news_cursor_fix(n, 0);
+}
+
+static void news_activate(const News *n, int item)
+{
+    const NewsPost *p = &n->post[news_sel];
+    switch (item)
+    {
+    case NEWS_ACT:
+        if (p->page[0])
+        { /* (a page of the launcher: it comes up over the game on it; the game stays) */
+            int r = news_open_page(p->page);
+            toast_for(r == 1 ? "The launcher is opening on Ranked" : r == 2 ? "Starting the launcher on Ranked" : "Could not reach the launcher: open it and go to Play > Ranked", 5000);
+        }
+        else if (p->url[0])
+            toast_for(news_open_url(p->url) ? "Opened in your browser" : "Could not open the browser", 4000);
+        break;
+    case NEWS_BACK: news_show(n, news_sel - 1); break;
+    case NEWS_FWD: news_show(n, news_sel + 1); break;
+    case NEWS_CLOSE: news_close(); break;
+    }
+}
+
 static void news_press(int ev)
 {
     const News *n = news_now();
@@ -3026,18 +3077,53 @@ static void news_press(int ev)
         news_close();
         return;
     }
+    if (news_sel >= n->n)
+        news_sel = n->n - 1;
+    news_cursor_fix(n, 0);
     if (ev == EV_B || ev == EV_ESC)
         news_close();
-    else if ((ev == EV_LEFT || ev == EV_PREV) && news_sel > 0)
-        news_sel--;
-    else if ((ev == EV_RIGHT || ev == EV_NEXT) && news_sel + 1 < n->n)
-        news_sel++;
-    else if (ev == EV_A || ev == EV_ENTER)
-    {
-        const NewsPost *p = &n->post[news_sel];
-        if (p->url[0])
-            toast_for(news_open_url(p->url) ? "Opened in your browser" : "Could not open the browser", 4000);
+    else if (ev == EV_PREV)
+        news_show(n, news_sel - 1);
+    else if (ev == EV_NEXT)
+        news_show(n, news_sel + 1);
+    else if (ev == EV_LEFT || ev == EV_UP || ev == EV_RIGHT || ev == EV_DOWN)
+    { /* the cursor to the button before / after (round: Close goes on to the first) */
+        int d = ev == EV_LEFT || ev == EV_UP ? -1 : 1;
+        for (int k = 1; k < NEWS_ITEMS; k++)
+        {
+            int c = ((news_cur + d * k) % NEWS_ITEMS + NEWS_ITEMS) % NEWS_ITEMS;
+            if (news_has(n, c))
+            {
+                news_cur = c;
+                break;
+            }
+        }
     }
+    else if (ev == EV_A || ev == EV_ENTER)
+        news_activate(n, news_cur);
+}
+
+/* The pointer: over a button puts the cursor there, a left click presses it, a right click closes, the wheel goes
+ * through the posts. */
+static void news_pointer(LONG v, int moved)
+{
+    const News *n = news_now();
+    if (!n || !n->n)
+        return;
+    const Hit *t = moved || v == MENU_MOUSE_LEFT ? hit_at(NULL) : NULL;
+    if (t && t->kind == HIT_NEWS && news_has(n, t->a))
+        news_cur = t->a;
+    if (v == MENU_MOUSE_LEFT && t && t->kind == HIT_NEWS && news_has(n, t->a))
+    {
+        nhits = 0; /* (the next draw places them again: a second click this frame must not land blind) */
+        news_activate(n, t->a);
+    }
+    else if (v == MENU_MOUSE_RIGHT)
+        news_close();
+    else if (v == MENU_WHEEL_UP)
+        news_show(n, news_sel - 1);
+    else if (v == MENU_WHEEL_DOWN)
+        news_show(n, news_sel + 1);
 }
 
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
@@ -3058,6 +3144,8 @@ static int news_frame(u64 nb, int *toggle)
         else
         {
             news_sel = ask < n->n ? (int)ask : 0;
+            news_cursor_fix(n, 1);
+            nhits = 0; /* (the settings menu's buttons are not this window's) */
             news_open_ = 1;
             news_held = nb; /* (the press that opened it is not also a press in it) */
             fprintf(stderr, "[news] open: \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
@@ -3065,12 +3153,18 @@ static int news_frame(u64 nb, int *toggle)
     }
     if (!news_open_)
         return 0;
+    if (InterlockedExchange(&mouse_moved, 0))
+        news_pointer(0, 1);
     while (q_tail != q_head)
     {
         LONG v = q[q_tail & 63];
         InterlockedIncrement(&q_tail);
-        static const int EV_OF[] = {0, EV_ESC, 0, 0, EV_LEFT, EV_RIGHT, EV_ENTER, 0, EV_NEXT, EV_PREV, 0, EV_PREV, EV_NEXT};
-        if (v > 0 && v < (LONG)(sizeof EV_OF / sizeof *EV_OF) && EV_OF[v] && news_open_)
+        static const int EV_OF[] = {0, EV_ESC, EV_UP, EV_DOWN, EV_LEFT, EV_RIGHT, EV_ENTER, 0, EV_NEXT, EV_PREV, 0, EV_PREV, EV_NEXT};
+        if (!news_open_)
+            continue;
+        if (v >= MENU_MOUSE_LEFT && v <= MENU_WHEEL_DOWN)
+            news_pointer(v, 0);
+        else if (v > 0 && v < (LONG)(sizeof EV_OF / sizeof *EV_OF) && EV_OF[v])
             news_press(EV_OF[v]);
     }
     if (*toggle)
@@ -3081,7 +3175,7 @@ static int news_frame(u64 nb, int *toggle)
     }
     u64 pressed = nb & ~news_held;
     news_held = nb;
-    static const struct { u64 bit; int ev; } MAP[] = {{NB_A, EV_A}, {NB_B, EV_B}, {NB_LEFT, EV_LEFT}, {NB_RIGHT, EV_RIGHT}, {NB_L, EV_PREV}, {NB_R, EV_NEXT}};
+    static const struct { u64 bit; int ev; } MAP[] = {{NB_A, EV_A}, {NB_B, EV_B}, {NB_LEFT, EV_LEFT}, {NB_RIGHT, EV_RIGHT}, {NB_UP, EV_UP}, {NB_DOWN, EV_DOWN}, {NB_L, EV_PREV}, {NB_R, EV_NEXT}};
     for (u32 i = 0; i < sizeof MAP / sizeof *MAP && news_open_; i++)
         if (pressed & MAP[i].bit)
             news_press(MAP[i].ev);
@@ -3454,6 +3548,28 @@ static int news_wrap(const char *src, int cols, int lines, char *out, size_t siz
 }
 
 /* The news window: the post's words on the left, its picture on the right, the keys at the bottom. */
+/* One of the news window's buttons (NEWS_ACT ...): a pointer target; the one the cursor is on brighter, with a white edge. */
+static void news_button(float x, float y, float bw, float bh, float s, int item, unsigned color, const char *text)
+{
+    hit_add(x, y, bw, bh, HIT_NEWS, item, 0);
+    int on = news_cur == item;
+    if (on)
+    {
+        float e = 3 * s + 1;
+        ovl_rect(x - e, y - e, bw + 2 * e, bh + 2 * e, OVL_RGBA(240, 240, 245, 255));
+    }
+    unsigned c = color;
+    if (on)
+    { /* (each channel a quarter of the way to white) */
+        unsigned r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
+        c = OVL_RGBA(r + (255 - r) / 4, g + (255 - g) / 4, b + (255 - b) / 4, 255);
+    }
+    ovl_rect(x, y, bw, bh, c);
+    const char *t = item == NEWS_ACT ? text : ui_text(text); /* (the post's own words are not looked up) */
+    float size = bh > 50 * s ? 26 * s : 24 * s;
+    ovl_text(x + (bw - (float)ui_text_columns(t) * size / 2) / 2, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), t);
+}
+
 static void news_draw(float w, float h, float s)
 {
     const News *n = news_now();
@@ -3461,6 +3577,10 @@ static void news_draw(float w, float h, float s)
         return;
     if (news_sel >= n->n)
         news_sel = n->n - 1;
+    news_cursor_fix(n, 0);
+    nhits = 0;
+    draw_w = w;
+    draw_h = h;
     const NewsPost *p = &n->post[news_sel];
     const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(160, 165, 180, 255), ACCENT = OVL_RGBA(225, 60, 60, 255);
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
@@ -3494,7 +3614,7 @@ static void news_draw(float w, float h, float s)
         ovl_text(x, y, 30 * s, GREY, buf);
         y += lines * 30 * s + 18 * s;
     }
-    float button_h = p->url[0] ? 56 * s + 24 * s : 0;
+    float button_h = p->button[0] ? 56 * s + 24 * s : 0;
     int room = (int)((bottom - button_h - y) / (30 * s));
     if (room > 0)
     {
@@ -3502,25 +3622,32 @@ static void news_draw(float w, float h, float s)
         ovl_text(x, y, 26 * s, OVL_RGBA(215, 218, 228, 255), buf);
         y += lines * 30 * s;
     }
-    if (p->url[0])
+    if (p->button[0])
     {
-        snprintf(buf, sizeof buf, "A  %s", p->button);
-        float tw = (float)ui_text_columns(buf) * 13 * s, bwid = tw + 48 * s, by2 = y + 24 * s;
+        snprintf(buf, sizeof buf, "%s%s", p->button, p->page[0] ? "" : "  (browser)");
+        float tw = text_w(buf, 26 * s), bwid = tw + 48 * s, by2 = y + 24 * s;
         if (by2 > bottom - 56 * s)
             by2 = bottom - 56 * s;
-        ovl_rect(x, by2, bwid, 56 * s, ACCENT);
-        ovl_text(x + 24 * s, by2 + 15 * s, 26 * s, WHITE, buf);
+        news_button(x, by2, bwid, 56 * s, s, NEWS_ACT, ACCENT, buf);
     }
-    /* the keys */
-    char keys[200];
-    int k = 0;
-    if (p->url[0])
-        k += snprintf(keys + k, sizeof keys - k, "A / Enter: open    ");
-    k += snprintf(keys + k, sizeof keys - k, "B / Esc: close");
-    if (n->n > 1)
-        snprintf(keys + k, sizeof keys - k, "    L / R: other posts (%d/%d)", news_sel + 1, n->n);
+    /* the foot: the posts before / after, Close; the keys between */
     ovl_rect(bx, bottom, bw, 1 * s + 1, OVL_RGBA(60, 66, 88, 255));
-    ovl_text(bx + pad, bottom + (foot - 24 * s) / 2, 24 * s, GREY, keys);
+    float fh = 44 * s, fy = bottom + (foot - fh) / 2, fx = bx + pad;
+    const unsigned BTN = OVL_RGBA(40, 45, 62, 255);
+    if (n->n > 1)
+    {
+        float b1 = text_w("<  Previous", 24 * s) + 36 * s, b2 = text_w("Next  >", 24 * s) + 36 * s;
+        news_button(fx, fy, b1, fh, s, NEWS_BACK, BTN, "<  Previous");
+        fx += b1 + 12 * s;
+        news_button(fx, fy, b2, fh, s, NEWS_FWD, BTN, "Next  >");
+        fx += b2 + 20 * s;
+        snprintf(buf, sizeof buf, "%d / %d", news_sel + 1, n->n);
+        ovl_text(fx, fy + (fh - 24 * s) / 2, 24 * s, GREY, buf);
+        fx += text_w(buf, 24 * s) + 28 * s;
+    }
+    float cw = text_w("Close", 24 * s) + 36 * s, cx = bx + bw - pad - cw;
+    ovl_text(fx, fy + (fh - 22 * s) / 2, 22 * s, OVL_RGBA(120, 126, 142, 255), ui_text("Arrows: move    Enter / A: press    Esc / B: close"));
+    news_button(cx, fy, cw, fh, s, NEWS_CLOSE, BTN, "Close");
 }
 
 void menu_draw(float w, float h)

@@ -17,8 +17,10 @@ static partial class Tests
         var b = new Notice { Id = "second", Text = "Only words", Url = "https://example.com/", Button = "Go", Page = "ranked" };
         string text = NewsExport.Text(new[] { a, b }, n => n.Id == "first-post");
         Check(text == "id\tfirst-post\ntitle\tRanked is here\nsubtitle\tIt's - new...\ntext\tLine one\\nC:\\\\path\n"
-                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nid\tsecond\ntext\tOnly words\n",
-              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out");
+                     + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nid\tsecond\ntext\tOnly words\npage\tranked\nbutton\tGo\n",
+              "news export: the text's lines, escapes and ASCII punctuation; a link elsewhere left out, the launcher page kept");
+        Check(!NewsExport.Text(new[] { new Notice { Id = "x", Text = "t", Page = "settings", Button = "Go" } }, _ => false).Contains("page"),
+              "news export: a page the launcher does not know is not written (and no button)");
         Check(NewsExport.Fit(1920, 1080) == (960, 540) && NewsExport.Fit(800, 600) == (720, 540) && NewsExport.Fit(640, 360) == (640, 360),
               "news export: pictures scaled down to fit 960 x 540, kept when they fit");
         Check(NewsExport.FromBgra(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, 9, 10, 11, 12, 13, 14, 15, 16, 99, 99, 99, 99 }, 2, 2, 12)
@@ -39,6 +41,16 @@ static partial class Tests
               "news export: news.txt names only the pictures written, no byte order mark");
         Check(NewsExport.Write(folder, new List<Notice>(), new Dictionary<string, (int, int, byte[])>()) && File.ReadAllText(Path.Combine(folder, "news.txt")) == ""
               && Directory.GetFiles(folder, "*.rgba").Length == 0, "news export: no posts, an empty list and no pictures");
+
+        // the game's request for a launcher page (runtime/gpu_news.c news_open_page): taken once, only a known page, not an old one
+        string req = Path.Combine(folder, NewsExport.PageRequestFile);
+        Check(NewsExport.TakePageRequest(folder, DateTime.UtcNow) == null, "news page request: none");
+        File.WriteAllText(req, "ranked\n");
+        Check(NewsExport.TakePageRequest(folder, DateTime.UtcNow) == "ranked" && !File.Exists(req), "news page request: taken and removed");
+        File.WriteAllText(req, "settings\n");
+        Check(NewsExport.TakePageRequest(folder, DateTime.UtcNow) == null && !File.Exists(req), "news page request: an unknown page dropped");
+        File.WriteAllText(req, "ranked\n");
+        Check(NewsExport.TakePageRequest(folder, DateTime.UtcNow.AddMinutes(5)) == null && !File.Exists(req), "news page request: an old one dropped");
     }
 
     static void NoticeChecks(string root)

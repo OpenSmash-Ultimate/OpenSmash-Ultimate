@@ -27,7 +27,9 @@ int menu_frame(int *overlay, int f3);
 void menu_draw(float w, float h);
 /* The OpenSmash news (gpu_news.h), over the game like the menu: the game's shop button opens it (hle_applet.c; from any
  * thread: reads the launcher's files there, shows them at the next present), and once a start the first post not seen
- * yet. Enter / A: the post's link in the browser, Esc / B: close, Left / Right, L / R: the other posts. */
+ * yet. Its buttons (the post's own, previous, next, Close) by the arrows / d-pad and Enter / A, or the pointer; the post's
+ * button asks the launcher for its page (gpu_news.h news_open_page), else opens its link in the browser. Esc / B / a right
+ * click: close; L / R, Tab, the wheel: the other posts. */
 void menu_news_open(void);
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
