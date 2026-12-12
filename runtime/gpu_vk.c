@@ -6392,24 +6392,21 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
     /* the overlay and the menu (gpu_overlay.c's quads), over the picture's place */
     const OverlayVertex *v;
     u32 nv = overlay_quads(fw, fh, show_overlay, detail, &v);
-    if (nv) {
-        VkBuffer vbuf, pbuf;
+    /* ovl_image's picture (the news post's card): drawn even with no quads (a 16:9 window has no bars once the fade ends) */
+    OverlayVertex iv[OVL_IMAGE_PARTS * 6];
+    const unsigned char *rgba;
+    unsigned iw, ih, iver, in = overlay_image(iv, &rgba, &iw, &ih, &iver);
+    if (nv || in) {
+        VkBuffer vbuf = VK_NULL_HANDLE, pbuf;
         VkDeviceSize voff, poff;
         VkDeviceSize vbytes = ((VkDeviceSize)nv * sizeof *v + 15) & ~15ull;
-        u8 *vp = arena(vbytes, texel_align, &vbuf, &voff);
-        float *k = vp ? (float *)arena(256, ubo_align, &pbuf, &poff) : NULL;
-        VkBufferView raw = k ? texel_view(vbuf, voff, vbytes) : VK_NULL_HANDLE;
-        VkDescriptorSet vset = raw ? win_set(pbuf, raw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
-        VkDescriptorSet pset = vset ? win_set(pbuf, VK_NULL_HANDLE, atlas_view) : VK_NULL_HANDLE;
-        if (pset) {
-            memcpy(vp, v, (size_t)nv * sizeof *v);
+        u8 *vp = nv ? arena(vbytes, texel_align, &vbuf, &voff) : NULL;
+        float *k = (vp || !nv) ? (float *)arena(256, ubo_align, &pbuf, &poff) : NULL;
+        if (k) {
             float inv[4] = {1.0f / (float)fw, 1.0f / (float)fh, 0, 0};
             memcpy(k, inv, sizeof inv);
             uint32_t offs[2] = {(uint32_t)poff, (uint32_t)poff};
-            /* ovl_image's picture (the news post's card) first: the quads go over it */
-            OverlayVertex iv[OVL_IMAGE_PARTS * 6];
-            const unsigned char *rgba;
-            unsigned iw, ih, iver, in = overlay_image(iv, &rgba, &iw, &ih, &iver);
+            /* the picture first: the quads go over it */
             if (in && img_ready(c, rgba, iw, ih, iver)) {
                 VkBuffer ibuf;
                 VkDeviceSize ioff, ibytes = ((VkDeviceSize)in * sizeof *iv + 15) & ~15ull;
@@ -6422,7 +6419,15 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
                     win_pass(c, win_unorm, img_pipe, ivset, ipset, offs, (float)fx, (float)fy, (float)fw, (float)fh, in);
                 }
             }
-            win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
+            if (nv) {
+                VkBufferView raw = texel_view(vbuf, voff, vbytes);
+                VkDescriptorSet vset = raw ? win_set(pbuf, raw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
+                VkDescriptorSet pset = vset ? win_set(pbuf, VK_NULL_HANDLE, atlas_view) : VK_NULL_HANDLE;
+                if (pset) {
+                    memcpy(vp, v, (size_t)nv * sizeof *v);
+                    win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
+                }
+            }
         }
     }
     return 1;
