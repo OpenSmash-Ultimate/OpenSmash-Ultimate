@@ -550,6 +550,47 @@ class Coff(unittest.TestCase):
         self.assertEqual(hook_inline_check.coff_code(relocations_overflowed(data)), ({'f'}, {'f': {'g'}}, set()))
 
 
+@unittest.skipUnless(CLANG and os.name != 'nt', 'needs clang')
+class NestedHookTests(unittest.TestCase):
+    def test_hook_on_an_installed_callback_updates_earlier_routes(self):
+        source = r'''
+#include <assert.h>
+#include "hookable.h"
+static void game(Cpu *c) { c->x[0] += 1; }
+static void first(Cpu *c) { c->x[0] += 10; }
+static GuestFn *original;
+static void second(Cpu *c) { original(c); c->x[0] += 100; }
+static void third(Cpu *c) { c->x[0] += 1000; }
+int main(void) {
+    GuestFn *a = game, *a_slot = game, *b = first, *c = second, *unrelated = first;
+    assert(rt_hook_install(&a_slot, b, &original) && original == game);
+    assert(rt_hook_route(1, 2, &a, &a_slot, b));
+    assert(rt_hook_route(4, 5, &unrelated, NULL, first));
+    original = b;
+    assert(rt_hook_route(2, 3, &b, NULL, c));
+    assert(a == second && a_slot == second && b == second && unrelated == first && original == first);
+    Cpu cpu = {0};
+    a(&cpu);
+    assert(cpu.x[0] == 110);
+    assert(rt_hook_route(3, 6, &c, NULL, third));
+    assert(a == third && a_slot == third && b == third && unrelated == first);
+    assert(rt_hook_route(1, 7, &a, NULL, game));
+    assert(rt_hook_route(2, 8, &b, NULL, first));
+    assert(a == game && b == first);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'nested.c'
+            exe = Path(tmp) / 'nested'
+            path.write_text(source)
+            r = subprocess.run([CLANG, '-std=c11', '-I', str(ROOT / 'runtime'), str(path),
+                                str(ROOT / 'runtime' / 'hle_hooks.c'), '-o', str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 # ---- run on an arm64 Mac ------------------------------------------------------------------
 HARNESS = r'''
 #include <mach/mach.h>
