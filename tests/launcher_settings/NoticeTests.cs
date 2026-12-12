@@ -119,8 +119,8 @@ static partial class Tests
         }
     }
 
-    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws made-up news: the news page into notice.png, the home page with its NEWS
-    // tab into notice-tab.png; with LAUNCHER_TEST_NOTICE=<a notices file>, its news page into notice-file.png (and its
+    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws made-up news: the NEWS page into notice.png, the home page with NEWS
+    // in its header into notice-tab.png; with LAUNCHER_TEST_NOTICE=<a notices file>, its news page into notice-file.png (and its
     // pictures, read next to the file), as a draft looks before it goes online)
     static void NoticeRender(string repo, string outDir, string? file = null)
     {
@@ -158,24 +158,30 @@ static partial class Tests
         using (var warm = new System.Drawing.Bitmap(1280, 720)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, 1280, 720));
         List<string> Hits() => ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>()
             .Select(h => (string)(h.GetType().GetField("Id")?.GetValue(h) ?? h.GetType().GetProperty("Id")!.GetValue(h)!)).ToList();
+        string View() => (string)type.GetField("_view", flags)!.GetValue(form)!;
         if (file == null)
         {
             Thread.Sleep(1200); Application.DoEvents();
             type.GetField("_heroAt", flags)!.SetValue(form, -10d);   // (OnShown may have come in just now: the entrance done)
+            using (var warm = new System.Drawing.Bitmap(1280, 720)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, 1280, 720));
+            Check(Hits().Contains("nav:news"), "news: the header has NEWS");
+            Check((bool)type.GetProperty("NewsUnseen", flags)!.GetValue(form)!, "news: an unseen post (the dot on NEWS)");
             using (var bmp = new System.Drawing.Bitmap(1280, 720))
             {
                 form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 1280, 720));
                 bmp.Save(Path.Combine(outDir, "notice-tab.png"));
             }
-            Check(Hits().Contains("news:tab"), "news: the home page has its NEWS tab");
-            type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:tab" });
-            Check((bool)type.GetField("_newsOpen", flags)!.GetValue(form)!, "news: the tab opens the page");
+            // (the keys a pad sends: PageDown steps right through the header's pages, to NEWS last)
+            var key = type.GetMethod("OnKeyDown", flags, new[] { typeof(KeyEventArgs) })!;
+            for (int i = 0; i < 6; i++) key.Invoke(form, new object[] { new KeyEventArgs(Keys.PageDown) });
+            Check(View() == "news", "news: PageDown (a pad's right shoulder) reaches NEWS");
         }
-        else type.GetMethod("OpenNews", flags)!.Invoke(form, new object[] { 0 });
+        else type.GetMethod("GoView", flags)!.Invoke(form, new object[] { "news", true });
+        Check(View() == "news", "news: the NEWS page shows");
         using (var warm = new System.Drawing.Bitmap(1280, 720)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, 1280, 720));
-        type.GetField("_newsOpenAt", flags)!.SetValue(form, -10d);
+        type.GetField("_viewAt", flags)!.SetValue(form, -10d);
         type.GetField("_newsSelAt", flags)!.SetValue(form, -10d);
-        Thread.Sleep(1200); Application.DoEvents();
+        Thread.Sleep(300); Application.DoEvents();
         using (var bmp = new System.Drawing.Bitmap(1280, 720))
         {
             form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 1280, 720));
@@ -183,11 +189,16 @@ static partial class Tests
         }
         if (file != null) { form.Close(); return; }
         var hits = Hits();
-        Check(hits.Contains("news:close") && hits.Contains("news:open") && hits.Contains("news:block") && hits.Contains("news:card:2"), "news: CLOSE, the link, the cards and the block drawn");
-        type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:card:1" });
-        Check((int)type.GetField("_newsSel", flags)!.GetValue(form)! == 1, "news: a card chooses its post");
-        type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:close" });
-        Check(!(bool)type.GetField("_newsOpen", flags)!.GetValue(form)!, "news: CLOSE closes it");
+        Check(hits.Contains("news:open") && hits.Contains("news:card:2") && hits.Contains("nav:back"), "news: the link, the cards and BACK drawn");
+        Check((bool)type.GetProperty("NewsUnseen", flags)!.GetValue(form)!, "news: the other posts still unseen");
+        var keyDown = type.GetMethod("OnKeyDown", flags, new[] { typeof(KeyEventArgs) })!;
+        keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Right) });
+        Check((int)type.GetField("_newsSel", flags)!.GetValue(form)! == 1, "news: Right chooses the next post");
+        type.GetMethod("ActivateHit", flags)!.Invoke(form, new object[] { "news:card:2" });
+        Check((int)type.GetField("_newsSel", flags)!.GetValue(form)! == 2, "news: a card chooses its post");
+        Check(!(bool)type.GetProperty("NewsUnseen", flags)!.GetValue(form)!, "news: all seen, the dot gone");
+        keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Escape) });
+        Check(View() != "news", "news: Esc goes back");
         form.Close();
     }
 }

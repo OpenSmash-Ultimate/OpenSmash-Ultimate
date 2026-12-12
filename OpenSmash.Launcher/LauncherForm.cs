@@ -331,7 +331,7 @@ namespace OpenSmash.Launcher
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
-                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS tab of the home page)
+                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS page of the header)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -697,7 +697,7 @@ namespace OpenSmash.Launcher
                 _ = ApplyUpdateAsync();
                 return;
             }
-            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _newsOpen) return;
+            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt) return;
             if (_newModsPending)
             {
                 _newModsPending = false;
@@ -715,7 +715,6 @@ namespace OpenSmash.Launcher
                 Invalidate();
                 return;
             }
-            TryShowNotice();   // (last: the news page, once on a post not seen yet - LauncherForm.Notices.cs)
         }
 
         static bool FileSaysOff(string f)
@@ -2343,6 +2342,7 @@ namespace OpenSmash.Launcher
             if (name == "mods" || name == "setup_modding") UpdateMods();
             if (name == "settings") { if (!_settingsLoaded) ReadSettings(); else ReloadSettingsIfChanged(); }
             if (name == "competitive") _ = RankedRefresh();   // (LauncherForm.Competitive.cs)
+            if (name == "news") NewsEnter();   // (LauncherForm.Notices.cs)
 
             // The marketplace caches what is installed (plugins, loaders, mods) so its
             // requirement chips stay accurate; refresh it whenever it is opened.
@@ -2663,7 +2663,6 @@ namespace OpenSmash.Launcher
         {
             var nav = new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right };
             if (nav.Contains(e.KeyCode)) { _keys = true; _hover = ""; }
-            if (NoticeKey(e)) return;   // (the news page on screen: LauncherForm.Notices.cs)
 
             if (_newModsPrompt)
             {
@@ -2727,7 +2726,9 @@ namespace OpenSmash.Launcher
                 if (e.KeyCode == Keys.Escape) { GoBack(); e.SuppressKeyPress = true; }
                 return;
             }
+            if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
             if (_view == "play") PlayKey(e);
+            else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)
             else if (_view == "home")
             {
                 if (e.KeyCode == Keys.Up) { _sel = (_sel + _menuItems.Length - 1) % _menuItems.Length; Invalidate(); }

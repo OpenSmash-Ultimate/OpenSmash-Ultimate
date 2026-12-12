@@ -13,19 +13,17 @@ using OpenSmash.Core;
 namespace OpenSmash.Launcher
 {
     // The news (OpenSmash.Core/Notices.cs): posts from the OpenSmash team, read once at start from the repository's
-    // notices/launcher.json. The home page has a NEWS tab on its right edge that opens the news page: the chosen post large
-    // (its picture behind, title, subtitle, text and at most one button to our own sites or a page of this launcher), the
-    // others as cards below. A post not seen yet opens the page by itself, once, when no other question is open; its id is
-    // written to config\notices_seen.txt as it is shown, and the tab carries a dot while a post is still unseen.
+    // notices/launcher.json, shown on the NEWS page of the header (HOME / MODS / COMPETITIVE / SETTINGS / NEWS): the chosen
+    // post large (its picture behind, title, subtitle, text and at most one button to our own sites or a page of this
+    // launcher), the others as cards below. NEWS in the header carries a red dot while a post is not seen yet; a post's id is
+    // written to config\notices_seen.txt as it is shown.
     public partial class LauncherForm
     {
         List<Notice> _news = new();
         HashSet<string> _newsSeen = new();
         readonly Dictionary<string, Image> _newsImages = new();   // (by id; a post without one is drawn without a picture)
-        Notice? _newsPending;
         int _newsSel;
-        bool _newsOpen;
-        double _newsOpenAt, _newsSelAt;
+        double _newsSelAt;
 
         string NoticesSeenFile => GameFolder.ConfigFile(_repo, Notices.SeenFile);
         Notice? NewsPost => _newsSel >= 0 && _newsSel < _news.Count ? _news[_newsSel] : null;
@@ -36,11 +34,10 @@ namespace OpenSmash.Launcher
             string? json = await Notices.Fetch(_httpClient, CancellationToken.None);
             if (json == null || IsDisposed) return;
             var all = Notices.Parse(json);
-            var now = DateTime.UtcNow;
             _newsSeen = Notices.Seen(NoticesSeenFile);
-            _news = Notices.Current(all, now);
-            _newsPending = Notices.Next(all, _newsSeen, now);
-            Invalidate();   // (the tab; MaybeShowBootPrompts opens the page at the next paint with no other question open)
+            _news = Notices.Current(all, DateTime.UtcNow);
+            if (_view == "news") NewsEnter();
+            Invalidate();   // (the dot on NEWS in the header)
             foreach (var n in _news.Where(n => n.Image.Length > 0).ToList())
             {
                 byte[]? bytes = await Notices.FetchImage(_httpClient, n.Image, CancellationToken.None);   // (a PNG of a checked size only)
@@ -59,25 +56,12 @@ namespace OpenSmash.Launcher
             }
         }
 
-        // (from MaybeShowBootPrompts, the other questions first)
-        bool TryShowNotice()
+        // (GoView("news")) the first post not seen yet, else the newest
+        void NewsEnter()
         {
-            if (_newsPending == null || _newsOpen) return false;
-            if (_newsSeen.Contains(_newsPending.Id)) { _newsPending = null; return false; }   // (already opened from the tab)
-            int i = _news.IndexOf(_newsPending);
-            _newsPending = null;
-            if (i < 0) return false;
-            OpenNews(i);
-            PlayPopup();
-            return true;
-        }
-
-        void OpenNews(int i)
-        {
-            if (_news.Count == 0) return;
-            if (!_newsOpen) _newsOpenAt = Now;   // (the fade-in, each time it opens)
-            _newsOpen = true;
-            SelectNews(i);
+            int u = _news.FindIndex(n => !_newsSeen.Contains(n.Id));
+            _newsSelAt = 0;
+            SelectNews(u >= 0 ? u : 0);
         }
 
         void SelectNews(int i)
@@ -87,7 +71,7 @@ namespace OpenSmash.Launcher
             if (i != _newsSel || _newsSelAt == 0) _newsSelAt = Now;
             _newsSel = i;
             string id = _news[i].Id;
-            if (_newsSeen.Add(id)) Notices.MarkSeen(NoticesSeenFile, id);   // (before it is drawn: closing the launcher now does not show it again)
+            if (_newsSeen.Add(id)) Notices.MarkSeen(NoticesSeenFile, id);   // (as it is shown: the dot goes)
             Invalidate();
         }
 
@@ -95,119 +79,92 @@ namespace OpenSmash.Launcher
         bool NoticeOpensPage => NewsPost != null && NewsPost.Page == "ranked" && CompetitiveOn;
         bool NoticeHasButton => NewsPost != null && (NoticeOpensPage || NewsPost.Url.Length > 0);
 
-        void CloseNews(bool open)
+        void OpenNewsButton()
         {
-            bool page = NoticeOpensPage;
-            string url = NewsPost?.Url ?? "";
-            _newsOpen = false;
-            if (open && page) ShowRankedCard();   // (LauncherForm.Arena.cs: the Play page, RANKED · SSBU ARENA)
-            else if (open && url.Length > 0) OpenUrl(url);   // (already checked: https, one of our sites)
-            Invalidate();
+            if (!NoticeHasButton) return;
+            if (NoticeOpensPage) ShowRankedCard();   // (LauncherForm.Arena.cs: the Play page, RANKED · SSBU ARENA)
+            else OpenUrl(NewsPost!.Url);   // (already checked: https, one of our sites)
         }
 
-        // Esc = close; Left / Right = the post before / after; Enter = the post's button when it has one, else close. The keys
-        // go nowhere else while the page shows.
-        bool NoticeKey(KeyEventArgs e)
+        // (the NEWS page) Left / Right = the post before / after; Enter = the post's button; Esc = back.
+        void NewsKey(KeyEventArgs e)
         {
-            if (!_newsOpen) return false;
-            if (e.KeyCode == Keys.Escape) CloseNews(false);
-            else if (e.KeyCode == Keys.Left) SelectNews(_newsSel - 1);
+            if (e.KeyCode == Keys.Left) SelectNews(_newsSel - 1);
             else if (e.KeyCode == Keys.Right) SelectNews(_newsSel + 1);
-            else if (e.KeyCode == Keys.Enter) CloseNews(NoticeHasButton);
-            return true;
+            else if (e.KeyCode == Keys.Enter) OpenNewsButton();
+            else if (e.KeyCode == Keys.Escape) GoBack();
         }
 
         bool ActivateNoticeHit(string id)
         {
-            if (id == "news:tab") { OpenNews(_news.FindIndex(n => !_newsSeen.Contains(n.Id)) is int u && u >= 0 ? u : 0); return true; }
             if (!id.StartsWith("news:")) return false;
-            if (id == "news:close") CloseNews(false);
-            else if (id == "news:open") CloseNews(true);
+            if (id == "news:open") OpenNewsButton();
             else if (id.StartsWith("news:card:") && int.TryParse(id.AsSpan(10), out int i)) SelectNews(i);
-            return true;   // (news:block, and anything else of the page: nothing behind it)
+            return true;
         }
 
         // ---------------------------------------------------------------------------
-        // The NEWS tab: the home page's right edge, as tall as its word, a dot while a post is unseen
-        void PaintNewsTab(Graphics g, int W, int H)
+        // The NEWS page: the chosen post large (its picture on the right, faded into the page), the others as cards below
+        void PaintNews(Graphics g, int W, int H)
         {
-            if (_news.Count == 0) return;
-            float s = _s, t = (float)(Now - _heroAt);
-            float w = 34 * s, h = 132 * s, x = W - w, y = H / 2f - h / 2;
-            var st = PushFade(g, Up(t, 1.4f), 0);
-            float hv = Hov("news:tab", _hover == "news:tab");
-            float cut = 12 * s;
-            using (var p = new GraphicsPath())
-            {
-                p.AddPolygon(new[] { new PointF(x + cut, y), new PointF(x + w + 1, y), new PointF(x + w + 1, y + h), new PointF(x + cut, y + h), new PointF(x, y + h - cut), new PointF(x, y + cut) });
-                using (var b = new SolidBrush(A(Theme.Mix(Color.FromArgb(220, Theme.Bg2), Color.FromArgb(235, Theme.Accent2), hv * 0.85f)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Mix(Theme.Line, Theme.Accent, hv)), Math.Max(1, s))) g.DrawPath(pen, p);
-            }
-            var vs = g.Save();
-            g.TranslateTransform(x + w / 2, y + h / 2);
-            g.RotateTransform(90);
-            Theme.Label(g, "NEWS", FD(19 * s), A(Theme.Text), -h / 2, -10 * s, 20 * s, 19 * s * 0.08f, StringAlignment.Center, h);
-            g.Restore(vs);
-            if (NewsUnseen)
-            {
-                float d = 8 * s, pulse = 0.6f + 0.4f * (float)Math.Abs(Math.Sin(Now * 3));
-                using var b = new SolidBrush(A(Color.FromArgb((int)(255 * pulse), Theme.Accent)));
-                g.FillEllipse(b, x + w / 2 - d / 2 + 2 * s, y + 10 * s, d, d);
-            }
-            AddHit("news:tab", x, y, w, h);
-            PopFade(g, st);
-        }
-
-        // ---------------------------------------------------------------------------
-        // The news page, over everything (as the questions are)
-        void PaintNoticePrompt(Graphics g, int W, int H)
-        {
-            var post = NewsPost;
-            if (post == null) return;
-            float s = _s, e = Theme.Ease(Clamp01((float)(Now - _newsOpenAt) / 0.35f));
+            float s = _s, t = (float)(Now - _viewAt), x = Gutter * s;
+            float e = Up(t, 0, 0.35f);
             float pe = Theme.Ease(Clamp01((float)(Now - _newsSelAt) / 0.45f));   // (a post just chosen fades in)
-            using (var b = new SolidBrush(Color.FromArgb((int)(255 * e), Theme.Bg))) g.FillRectangle(b, 0, 0, W, H);
-            AddHit("news:block", 0, 0, W, H);
-            var st = PushFade(g, e, 0);
+            float top = HeaderH * s + Math.Max(1, s), bottom = H - StatusH * s;
+            var post = NewsPost;
 
-            // the picture: the right part of the page, faded into the page on its left and at the bottom
-            if (_newsImages.TryGetValue(post.Id, out var img))
+            // the picture: the right part of the page, between the header and the status strip, its own alpha faded out
+            // toward its left edge (and its bottom, behind the cards) so the page's background shows through
+            if (post != null && _newsImages.TryGetValue(post.Id, out var img))
             {
-                float ix = W * 0.34f, iw = W - ix, ih = H;
-                float scale = Math.Max(iw / img.Width, ih / img.Height);
-                float dw = img.Width * scale, dh = img.Height * scale;
+                float ix = W * 0.34f, ih = bottom - top;
+                var faded = NewsFaded(post.Id, img, (int)(W - ix), (int)ih, _news.Count > 1);
+                using var ia = new System.Drawing.Imaging.ImageAttributes();
+                ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = _alpha * e * pe * 0.9f });
+                float dx = ix + 24 * s * (1 - pe);
                 var cs = g.Save();
-                g.SetClip(new RectangleF(ix, 0, iw, ih));
-                using (var ia = new System.Drawing.Imaging.ImageAttributes())
-                {
-                    ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = e * pe * 0.9f });
-                    float dx = ix + (iw - dw) / 2 + 24 * s * (1 - pe), dy = (ih - dh) / 2;
-                    g.DrawImage(img, new[] { new PointF(dx, dy), new PointF(dx + dw, dy), new PointF(dx, dy + dh) },
-                        new RectangleF(0, 0, img.Width, img.Height), GraphicsUnit.Pixel, ia);
-                }
+                g.SetClip(new RectangleF(ix, top, W - ix, ih));
+                g.DrawImage(faded, new Rectangle((int)dx, (int)top, faded.Width, faded.Height), 0, 0, faded.Width, faded.Height, GraphicsUnit.Pixel, ia);
                 g.Restore(cs);
-                using (var lg = new LinearGradientBrush(new RectangleF(ix - 1, 0, iw * 0.4f + 2, H), Color.FromArgb((int)(255 * e), Theme.Bg), Color.FromArgb(0, Theme.Bg), 0f))
-                    g.FillRectangle(lg, ix, 0, iw * 0.4f, H);
-                if (_news.Count > 1)   // (behind the cards)
-                using (var lg = new LinearGradientBrush(new RectangleF(0, H * 0.55f - 1, W, H * 0.45f + 2), Color.FromArgb(0, Theme.Bg), Color.FromArgb((int)(235 * e), Theme.Bg), 90f))
-                    g.FillRectangle(lg, ix, H * 0.55f, iw, H * 0.45f);
+            }
+
+            // BACK and the eyebrow, where the other pages have theirs
+            float left = x;
+            {
+                var st = PushFade(g, e, 24 * s);
+                float ey = 86 * s, eh = 16 * s, k = 2 * s * 0.577f;
+                float bw = 96 * s, bh = 32 * s, by = (HeaderH + 6) * s;
+                Theme.ButtonAnimated(g, "BACK", x, by, bw, bh, s, primary: false, Hov("nav:back", _hover == "nav:back"), true, 12 * s, _alpha, press: Press("nav:back"));
+                AddHit("nav:back", x, by, bw, bh);
+                float ex = x + bw + 18 * s;
+                using (var b = new SolidBrush(A(Theme.Accent)))
+                    g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
+                Theme.Label(g, "NEWS  ·  FROM THE OPENSMASH TEAM", FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                PopFade(g, st);
+            }
+
+            if (post == null)
+            {
+                var st = PushFade(g, e, 16 * s);
+                Theme.Label(g, "NO NEWS RIGHT NOW", FD(40 * s), A(Theme.Text), left, 150 * s, 50 * s, 0.4f * s);
+                Theme.DrawText(g, "Posts from the OpenSmash team show here: new features, events and where to play.", FB(15 * s), A(Theme.Muted), left, 210 * s, Math.Min(620 * s, W * 0.5f), 24 * s);
+                PopFade(g, st);
+                return;
             }
 
             // the post, left
-            float left = 104 * s, tw = Math.Min(620 * s, W * 0.5f);
+            float tw = Math.Min(620 * s, W * 0.5f);
             var ps = g.Save();
             g.TranslateTransform(-18 * s * (1 - pe), 0);
             float a0 = _alpha;
-            _alpha = a0 * pe;
-            float y = 104 * s;
-            Theme.Label(g, "NEWS  ·  FROM THE OPENSMASH TEAM", FM(12 * s), A(Theme.Accent), left, y, 18 * s, 12 * s * 0.16f);
-            y += 34 * s;
+            _alpha = a0 * e * pe;
+            float y = 128 * s;
             // (the post's own words: drawn as they are, not looked up for a translation)
             Font titleF = FD(54 * s);
             string title = post.Title.ToUpperInvariant();
             if (title.Length > 0)
             {
-                // (word-wrapped by hand, two lines at most: the second one ends in … when the rest does not fit)
+                // (word-wrapped by hand, two lines at most)
                 var lines = new List<string>();
                 string line = "";
                 foreach (string word in title.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -230,8 +187,8 @@ namespace OpenSmash.Launcher
                 Theme.DrawText(g, post.Subtitle.ToUpperInvariant(), FM(17 * s, true), A(Theme.Text), left, y, tw, 26 * s, localize: false);
                 y += 26 * s + 14 * s;
             }
-            float cardsTop = _news.Count > 1 ? 548 * s : H;
-            float btnTop = Math.Min(cardsTop - 46 * s - 40 * s, 480 * s);
+            float cardsTop = _news.Count > 1 ? bottom - 104 * s - 28 * s : bottom;
+            float btnTop = Math.Min(cardsTop - 46 * s - 28 * s, 480 * s);
             float textH = Math.Max(0, btnTop - 24 * s - y);
             if (textH > 20 * s)
             {
@@ -242,6 +199,7 @@ namespace OpenSmash.Launcher
                 g.DrawString(post.Text, body, b, new RectangleF(left, y, Math.Min(tw, 560 * s), textH), sf);
                 y += textH;
             }
+            float pa = _alpha;
             _alpha = a0;
             g.Restore(ps);
             if (NoticeHasButton)
@@ -249,13 +207,15 @@ namespace OpenSmash.Launcher
                 float by = Math.Min(y + 28 * s, btnTop), bh = 46 * s;
                 string label = post.Button.ToUpperInvariant() + (NoticeOpensPage ? "" : "  ↗");   // (the arrow: a web page)
                 float bw = Math.Min(tw, Theme.TextWidth(g, label, FM(13 * s), 13 * s * 0.1f, localize: false) + 72 * s);
-                Theme.ButtonAnimated(g, label, left, by, bw, bh, s, true, Hov("news:open", _hover == "news:open"), true, 13 * s, _alpha * pe, press: Press("news:open"));
+                // (the button looks chosen: Enter / the pad's confirm presses it)
+                Theme.ButtonAnimated(g, label, left, by, bw, bh, s, true, Hov("news:open", _hover == "news:open" || (_keys && _hover == "")), true, 13 * s, pa, press: Press("news:open"));
                 AddHit("news:open", left, by, bw, bh);
             }
 
             // the posts, as cards (only with more than one)
             if (_news.Count > 1)
             {
+                var st = PushFade(g, e, 16 * s);
                 float cw = 184 * s, ch = 104 * s, gap = 16 * s, cy = cardsTop;
                 int fit = Math.Max(1, (int)((W - left - 64 * s + gap) / (cw + gap)));
                 int first = Math.Clamp(_newsSel - fit / 2, 0, Math.Max(0, _news.Count - fit));
@@ -270,15 +230,48 @@ namespace OpenSmash.Launcher
                 }
                 if (first > 0) DrawChevron(g, left - 26 * s, cy + ch / 2, -1);
                 if (first + fit < _news.Count) DrawChevron(g, left + fit * (cw + gap) - gap + 14 * s, cy + ch / 2, 1);
+                PopFade(g, st);
             }
+        }
 
-            // CLOSE
+        Bitmap? _newsFaded;
+        string _newsFadedKey = "";
+
+        // The post's picture, cover-scaled to w x h, its alpha ramped from 0 at the left to full at 40 % of the width (and
+        // down to 8 % over the bottom 45 % when cards sit there). Made again only when the post or the size changes.
+        Bitmap NewsFaded(string id, Image img, int w, int h, bool cards)
+        {
+            w = Math.Max(1, w); h = Math.Max(1, h);
+            string key = $"{id}:{w}x{h}:{cards}";
+            if (_newsFaded != null && _newsFadedKey == key) return _newsFaded;
+            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
             {
-                float bw = 130 * s, bh = 38 * s, bx = left, by = H - bh - 22 * s;
-                Theme.ButtonAnimated(g, "CLOSE", bx, by, bw, bh, s, false, Hov("news:close", _hover == "news:close"), true, 12 * s, _alpha, press: Press("news:close"));
-                AddHit("news:close", bx, by, bw, bh);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                float scale = Math.Max((float)w / img.Width, (float)h / img.Height);
+                float dw = img.Width * scale, dh = img.Height * scale;
+                g.DrawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
             }
-            PopFade(g, st);
+            var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadWrite, bmp.PixelFormat);
+            try
+            {
+                var row = new byte[w * 4];
+                var colA = new float[w];
+                for (int x = 0; x < w; x++) colA[x] = Theme.Ease(Clamp01(x / (w * 0.4f)));
+                for (int y = 0; y < h; y++)
+                {
+                    float rowA = cards ? 1 - 0.92f * Theme.Ease(Clamp01((y - h * 0.55f) / (h * 0.45f))) : 1;
+                    IntPtr line = data.Scan0 + y * data.Stride;
+                    Marshal.Copy(line, row, 0, row.Length);
+                    for (int x = 0; x < w; x++) row[x * 4 + 3] = (byte)(row[x * 4 + 3] * colA[x] * rowA);
+                    Marshal.Copy(row, 0, line, row.Length);
+                }
+            }
+            finally { bmp.UnlockBits(data); }
+            _newsFaded?.Dispose();
+            _newsFaded = bmp;
+            _newsFadedKey = key;
+            return bmp;
         }
 
         void PaintNewsCard(Graphics g, Notice n, float x, float y, float w, float h, bool sel, float hv)

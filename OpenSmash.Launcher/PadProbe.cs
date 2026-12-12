@@ -129,6 +129,13 @@ namespace OpenSmash.Launcher
             return held;
         }
 
+        // The left stick, -32768..32767 each way (SDL: +y is down); (0, 0) for a pad not open.
+        public (int X, int Y) LeftStick(uint id)
+        {
+            if (!started || !opened.TryGetValue(id, out var gp)) return (0, 0);
+            return (axis!(gp, 0), axis!(gp, 1));   // (SDL_GAMEPAD_AXIS_LEFTX, LEFTY; read after Pressed's update)
+        }
+
         public void Dispose()
         {
             foreach (var gp in opened.Values) close?.Invoke(gp);
