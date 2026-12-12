@@ -146,6 +146,7 @@ void ovl_quad(const float p[8], unsigned color) {
     o[0] = a; o[1] = b; o[2] = d; o[3] = d; o[4] = b; o[5] = c;
     nverts += 6;
 }
+void ovl_quad_soft(const float p[8], unsigned color) { ovl_quad(p, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
 /* (the news post's card: not drawn on this renderer yet, the post's words are: gpu_menu.c news_draw) */
 void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,

@@ -130,11 +130,33 @@ namespace OpenSmash.Launcher
             if (_newsImages.TryGetValue(post.Id, out var img))
             {
                 float ix = W * 0.34f;
-                var faded = NewsFadedBitmap(img, (int)(W - ix), H, false);
-                using var ia = new System.Drawing.Imaging.ImageAttributes();
-                ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.9f });
-                g.DrawImage(faded, new Rectangle((int)ix, 0, faded.Width, faded.Height), 0, 0, faded.Width, faded.Height, GraphicsUnit.Pixel, ia);
-                faded.Dispose();
+                // (composited over the background in float with a small fixed dither: GDI+ quantizes twice and shows bands)
+                int pw = Math.Max(1, (int)(W - ix)), px0 = (int)ix;
+                using var pic = NewsScaledBitmap(img, pw, H);
+                var pd = pic.LockBits(new Rectangle(0, 0, pw, H), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                var cd = bmp.LockBits(new Rectangle(0, 0, W, H), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try
+                {
+                    var prow = new byte[pw * 4];
+                    var crow = new byte[W * 4];
+                    for (int py = 0; py < H; py++)
+                    {
+                        Marshal.Copy(pd.Scan0 + py * pd.Stride, prow, 0, prow.Length);
+                        Marshal.Copy(cd.Scan0 + py * cd.Stride, crow, 0, crow.Length);
+                        for (int x = 0; x < pw && px0 + x < W; x++)
+                        {
+                            float a = prow[x * 4 + 3] / 255f * Theme.Ease(Clamp01(x / (pw * 0.4f))) * 0.9f;
+                            int o = (px0 + x) * 4;
+                            // BGRA: blue 0, green 1, red 2 (the card's own pixel is the cleared background)
+                            crow[o]     = DitherByte(crow[o]     * (1 - a) + prow[x * 4]     * a, px0 + x, py, 0);
+                            crow[o + 1] = DitherByte(crow[o + 1] * (1 - a) + prow[x * 4 + 1] * a, px0 + x, py, 1);
+                            crow[o + 2] = DitherByte(crow[o + 2] * (1 - a) + prow[x * 4 + 2] * a, px0 + x, py, 2);
+                            crow[o + 3] = 255;
+                        }
+                        Marshal.Copy(crow, 0, cd.Scan0 + py * cd.Stride, crow.Length);
+                    }
+                }
+                finally { pic.UnlockBits(pd); bmp.UnlockBits(cd); }
             }
 
             Theme.Label(g, "NEWS", FM(13 * s), Theme.Accent, left, 104 * s, 16 * s, 13 * s * 0.2f);
@@ -513,18 +535,33 @@ namespace OpenSmash.Launcher
             return bmp;
         }
 
+        // A fixed (same every run) triangular dither of about +-1 level, from a hash of the pixel: rounds a float channel to a byte without bands.
+        static byte DitherByte(float v, int x, int y, int ch)
+        {
+            uint h = (uint)x * 73856093u ^ (uint)y * 19349663u ^ (uint)ch * 83492791u;
+            h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+            float n1 = (h & 0xFFFF) / 65536f, n2 = (h >> 16) / 65536f;
+            return (byte)Math.Clamp((int)Math.Floor(v + n1 + n2 - 0.5f), 0, 255);   // (the floor of v + triangular noise in (-0.5, 1.5): mean v)
+        }
+
+        // The post's picture, cover-scaled to w x h (its own alpha kept).
+        Bitmap NewsScaledBitmap(Image img, int w, int h)
+        {
+            w = Math.Max(1, w); h = Math.Max(1, h);
+            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(bmp);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            float scale = Math.Max((float)w / img.Width, (float)h / img.Height);
+            float dw = img.Width * scale, dh = img.Height * scale;
+            g.DrawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+            return bmp;
+        }
+
         // (NewsFaded, made each time: the caller owns it)
         Bitmap NewsFadedBitmap(Image img, int w, int h, bool cards)
         {
             w = Math.Max(1, w); h = Math.Max(1, h);
-            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                float scale = Math.Max((float)w / img.Width, (float)h / img.Height);
-                float dw = img.Width * scale, dh = img.Height * scale;
-                g.DrawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
-            }
+            var bmp = NewsScaledBitmap(img, w, h);
             var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadWrite, bmp.PixelFormat);
             try
             {
@@ -536,7 +573,7 @@ namespace OpenSmash.Launcher
                     float rowA = cards ? 1 - 0.92f * Theme.Ease(Clamp01((y - h * 0.55f) / (h * 0.45f))) : 1;
                     IntPtr line = data.Scan0 + y * data.Stride;
                     Marshal.Copy(line, row, 0, row.Length);
-                    for (int x = 0; x < w; x++) row[x * 4 + 3] = (byte)(row[x * 4 + 3] * colA[x] * rowA);
+                    for (int x = 0; x < w; x++) row[x * 4 + 3] = DitherByte(row[x * 4 + 3] * colA[x] * rowA, x, y, 3);
                     Marshal.Copy(row, 0, line, row.Length);
                 }
             }

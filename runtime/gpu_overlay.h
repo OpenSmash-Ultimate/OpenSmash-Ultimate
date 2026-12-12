@@ -37,6 +37,7 @@ unsigned overlay_image(OverlayVertex v[OVL_IMAGE_PARTS * 6], unsigned *under, co
 void ovl_rect(float x, float y, float w, float h, unsigned color);
 /* A four-cornered shape: its corners in order around it (x, y pairs: top left, top right, bottom right, bottom left). */
 void ovl_quad(const float p[8], unsigned color);
+void ovl_quad_soft(const float p[8], unsigned color); /* ovl_quad with a 1-pixel feather on slanted edges */
 float ovl_text(float x, float y, float size, unsigned color, const char *s);
 /* A part of a picture (the news post's card, gpu_menu.c): its pixels (sx, sy, sw x sh) in (x, y, dw x dh), under everything
  * else drawn this frame; one picture a frame, up to OVL_IMAGE_PARTS parts of it, drawn in order. rgba is w x h RGBA bytes

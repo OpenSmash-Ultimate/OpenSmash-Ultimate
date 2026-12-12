@@ -3760,7 +3760,7 @@ static void news_para(const float *r, float grow, unsigned color)
 {
     float p[8];
     news_corners(r, grow, p);
-    ovl_quad(p, color);
+    ovl_quad_soft(p, color);
 }
 
 static float news_in_alpha(void)
@@ -4317,9 +4317,10 @@ static void news_draw(float w, float h, float s)
  * game's Y as the pad pressed last shows it), NEWS, and a red light blinking while a post is not read yet
  * (gpu_news.h news_unread). NEWS and the pad letters are the launcher's pictures (in the post's card's strip), else the
  * game's letters. yoff: the drawer's bottom edge while it slides. */
-#define NEWS_BAR_W 936 /* the black bar over the tips line, 1080p units */
+#define NEWS_BAR_W 920 /* the black bar over the tips line, 1080p units */
 #define NEWS_BAR_H 95
 #define NEWS_ENTRY_WAIT_MS 400 /* coming onto the main menu: the tab waits, then slides down from above */
+#define NEWS_REENTRY_WAIT_MS 1400 /* later entries: the scene flips before the menu is on screen */
 #define NEWS_ENTRY_MS 300
 static void news_tab_draw(float w, float h, float s, float yoff)
 {
@@ -4328,7 +4329,7 @@ static void news_tab_draw(float w, float h, float s, float yoff)
     const NewsPost *pp = n && n->n ? &n->post[news_sel >= 0 && news_sel < n->n ? news_sel : 0] : NULL; /* (one picture a frame: the window's post's) */
     float S = 1.35f * s, tw = 200 * S, th = 48 * S, cut = 18 * S, x0 = 24 * S;
     float q[8] = {x0, yoff, x0 + tw, yoff, x0 + tw - cut, yoff + th, x0 + cut, yoff + th};
-    ovl_quad(q, OVL_RGBA(14, 16, 24, 225));
+    ovl_quad_soft(q, OVL_RGBA(14, 16, 24, 225));
     ovl_rect(x0 + 2 * S, yoff, tw - 4 * S, 4 * S, OVL_RGBA(225, 60, 60, 255));
     float r = 16 * S, cy = yoff + 4 * S + (th - 4 * S) / 2, gx = x0 + cut + 8 * S + r;
     float f = pp && pp->view ? s * 1080 / (float)pp->view : s; /* (screen pixels a picture pixel) */
@@ -4354,15 +4355,21 @@ void menu_draw(float w, float h)
     float s = h / 1080.0f;
     static int on_menu_was;
     static ULONGLONG on_menu_since;
+    static int entries, entry_wait = NEWS_ENTRY_WAIT_MS;
     int on_menu = news_on_main_menu();
     if (on_menu && !on_menu_was)
+    {
         on_menu_since = GetTickCount64();
+        entry_wait = entries++ ? NEWS_REENTRY_WAIT_MS : NEWS_ENTRY_WAIT_MS;
+        fprintf(stderr, "[news] tab entry %d, wait %d ms\n", entries, entry_wait);
+        fflush(stderr);
+    }
     on_menu_was = on_menu;
     float k = 1; /* the entry: 0 while the tab waits, then 0 to 1 as it slides in (smoothstep) */
     if (on_menu)
     {
         ULONGLONG el = GetTickCount64() - on_menu_since;
-        float u = el <= NEWS_ENTRY_WAIT_MS ? 0 : (float)(el - NEWS_ENTRY_WAIT_MS) / NEWS_ENTRY_MS;
+        float u = el <= (ULONGLONG)entry_wait ? 0 : (float)(el - entry_wait) / NEWS_ENTRY_MS;
         if (u < 1)
             k = u * u * (3 - 2 * u);
     }

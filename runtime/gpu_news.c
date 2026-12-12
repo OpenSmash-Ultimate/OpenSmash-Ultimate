@@ -348,7 +348,8 @@ static void main_menu_watch(void) {
         u32 hash;
         scene_now(name, &hash);
         if (strcmp(name, last)) {
-            fprintf(stderr, "[news] scene \"%s\"\n", name);
+            fprintf(stderr, "[news] scene \"%s\" at %llu ms\n", name, (unsigned long long)GetTickCount64());
+            fflush(stderr);
             snprintf(last, sizeof last, "%s", name);
         }
         InterlockedExchange(&main_menu_now, hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene"));
@@ -375,6 +376,7 @@ static DWORD WINAPI start_thread(LPVOID arg) {
             scene_now(name, &hash);
             if (strcmp(name, last)) {
                 fprintf(stderr, "[news] scene \"%s\" at %.1f s\n", name, (GetTickCount64() - t0) / 1000.0);
+                fflush(stderr);
                 snprintf(last, sizeof last, "%s", name);
             }
             if (!strcmp(name, "TitleScene")) title = 1;
