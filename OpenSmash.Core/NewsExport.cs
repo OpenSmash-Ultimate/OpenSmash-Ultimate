@@ -4,7 +4,8 @@
 //   news.txt   UTF-8, one "key<TAB>value" line a field, an "id" line starts a post; keys id, title, subtitle, text, button,
 //              url, page (a launcher page the game's button asks the launcher for: Notices.Pages), image. In values a line break is written "\n" and a backslash "\\"; tabs become blanks.
 //   <id>.rgba  a post's card: the post as the game shows it, full screen (LauncherForm.Notices.cs NewsCard: its words,
-//              picture and buttons over the page's background, 90 % opaque), CardW x CardH. Its width and height as
+//              picture and buttons over the page's background, 90 % opaque), 16:9 at the monitor's size (CardSize), so the
+//              game shows it pixel for pixel; MaxCardW x MaxCardH at most. Its width and height as
 //              little-endian u32, then width * height * 4 bytes RGBA (straight alpha). The first MaxCards posts have one.
 //              "hit" lines in news.txt (name x y w h cut, in the card's pixels; names act, close, back, fwd) say where its
 //              buttons are drawn: slanted, their top edge `cut` to the right of the bottom one.
@@ -22,7 +23,15 @@ namespace OpenSmash.Core
 {
     public static class NewsExport
     {
-        public const int CardW = 1920, CardH = 1080, MaxCards = 6;
+        public const int MaxCardW = 3840, MaxCardH = 2160, MaxCards = 3;
+
+        /// <summary>a card's size for a monitor of w x h pixels: the largest 16:9 that fits it, 1280 x 720 to MaxCardW x MaxCardH</summary>
+        public static (int W, int H) CardSize(int w, int h)
+        {
+            int ch = Math.Min(h, w * 9 / 16);
+            ch = Math.Clamp(ch, 720, MaxCardH);
+            return (ch * 16 / 9, ch);
+        }
         public const string TextFile = "news.txt";
 
         /// <summary>a button drawn on a card: act (the post's), close, back, fwd (the post before / after)</summary>
@@ -110,7 +119,7 @@ namespace OpenSmash.Core
         /// <summary>a picture file's bytes: w x h, then the pixels (RGBA, w * h * 4 bytes)</summary>
         public static byte[] Rgba(int w, int h, byte[] rgba)
         {
-            if (w < 1 || h < 1 || w > CardW || h > CardH || rgba == null || rgba.Length != w * h * 4)
+            if (w < 1 || h < 1 || w > MaxCardW || h > MaxCardH || rgba == null || rgba.Length != w * h * 4)
                 throw new ArgumentException("a picture of the wrong size");
             var b = new byte[8 + rgba.Length];
             BitConverter.TryWriteBytes(b.AsSpan(0, 4), (uint)w);

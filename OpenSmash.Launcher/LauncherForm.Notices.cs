@@ -87,13 +87,14 @@ namespace OpenSmash.Launcher
         }
 
         // A post as the game shows it over the game (runtime/gpu_menu.c news_draw): the NEWS page's look at
-        // NewsExport.CardW x CardH, the page's background 90 % opaque (the game shows through), the post's picture on the right
+        // the monitor's size (NewsExport.CardSize: the game shows it pixel for pixel), the page's background 90 % opaque (the game shows through), the post's picture on the right
         // faded into it, its words left, its button under them, CLOSE bottom left (with several posts: PREVIOUS, NEXT and
         // "2 / 3" beside it). The buttons are drawn as they look unchosen; hits gets where each is (the game marks the chosen
         // one and takes the pointer there).
         Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits)
         {
-            int W = NewsExport.CardW, H = NewsExport.CardH;
+            var screen = Screen.FromControl(this).Bounds;
+            var (W, H) = NewsExport.CardSize(screen.Width, screen.Height);
             float s = H / 720f, left = 104 * s;
             var bmp = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using var g = Graphics.FromImage(bmp);

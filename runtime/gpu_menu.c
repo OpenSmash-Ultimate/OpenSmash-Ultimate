@@ -3002,6 +3002,7 @@ static int script_events(void)
 
 /* ---- the news window --------------------------------------------------------------------- */
 static int news_sel;
+static ULONGLONG news_opened; /* (when the window came: it fades in from black) */
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
 
 static void news_close(void)
@@ -3153,6 +3154,7 @@ static int news_frame(u64 nb, int *toggle)
             nhits = 0; /* (the settings menu's buttons are not this window's) */
             news_open_ = 1;
             news_held = nb; /* (the press that opened it is not also a press in it) */
+            news_opened = GetTickCount64();
             fprintf(stderr, "[news] open: \"%s\" (%d of %d)\n", n->post[news_sel].id, news_sel + 1, n->n);
         }
     }
@@ -3553,17 +3555,52 @@ static int news_wrap(const char *src, int cols, int lines, char *out, size_t siz
 }
 
 /* The news window, full screen over the game (the launcher's NEWS page's look): the post's card as the launcher drew it
- * (OpenSmash.Core/NewsExport.cs), else the same layout in the game's letters. Laid out in the card's pixels (1920 x 1080
- * unless the card says otherwise), scaled to fit the window, the rest of the window as dark as the card's background. */
+ * (OpenSmash.Core/NewsExport.cs), else the same layout in the game's letters. Laid out in the card's pixels (16:9 at the
+ * monitor's size; without a card 1920 x 1080), scaled to fit the window, the rest of the window as dark as the card's
+ * background. */
 static float news_k, news_ox, news_oy;
 
-/* A slanted button's shape (r: x, y, w, h, slant in the card's pixels), grown by `grow` screen pixels all round. */
-static void news_para(const float *r, float grow, unsigned color)
+/* A slanted button's corners on the window (r: x, y, w, h, slant in the card's pixels), grown by `grow` screen pixels all
+ * round: top left, top right, bottom right, bottom left. */
+static void news_corners(const float *r, float grow, float p[8])
 {
     float x = news_ox + r[0] * news_k - grow, y = news_oy + r[1] * news_k - grow, w = r[2] * news_k + 2 * grow, h = r[3] * news_k + 2 * grow,
           cut = r[4] * news_k;
-    float p[8] = {x + cut, y, x + w, y, x + w - cut, y + h, x, y + h};
+    float c[8] = {x + cut, y, x + w, y, x + w - cut, y + h, x, y + h};
+    memcpy(p, c, sizeof c);
+}
+
+static void news_para(const float *r, float grow, unsigned color)
+{
+    float p[8];
+    news_corners(r, grow, p);
     ovl_quad(p, color);
+}
+
+/* An outline around a slanted button: `gap` screen pixels out from it, `t` thick. */
+static void news_ring(const float *r, float gap, float t, unsigned color)
+{
+    float o[8], i[8];
+    news_corners(r, gap + t, o);
+    news_corners(r, gap, i);
+    for (int e = 0; e < 4; e++)
+    { /* (each side: its outer edge, then the inner one back) */
+        int a = e * 2, b = (e + 1) % 4 * 2;
+        float q[8] = {o[a], o[a + 1], o[b], o[b + 1], i[b], i[b + 1], i[a], i[a + 1]};
+        ovl_quad(q, color);
+    }
+}
+
+/* The window's fade from black as it comes: a moment black, then the post comes up. */
+static void news_fade(float w, float h)
+{
+    ULONGLONG t = GetTickCount64() - news_opened;
+    const ULONGLONG HOLD = 150, FADE = 650;
+    if (t >= HOLD + FADE)
+        return;
+    float a = t <= HOLD ? 1 : 1 - (float)(t - HOLD) / FADE;
+    a = a * a * (3 - 2 * a); /* (eased) */
+    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * 255)));
 }
 
 /* The buttons' pointer targets, and the chosen one marked: the post's own (white) dimmed as the launcher dims it under the
@@ -3598,7 +3635,11 @@ static void news_buttons(const News *n, float hit[NEWS_ITEMS][5], int drawn, flo
                      i == NEWS_ACT ? OVL_RGBA(5, 5, 5, 255) : OVL_RGBA(244, 244, 242, 255), buf);
         }
         if (on)
-            news_para(r, 0, i == NEWS_ACT ? OVL_RGBA(0, 0, 0, 110) : OVL_RGBA(255, 255, 255, 56));
+        { /* (the chosen one: dimmed or lit as under the launcher's pointer, and a white outline round it) */
+            news_para(r, 0, i == NEWS_ACT ? OVL_RGBA(0, 0, 0, 90) : OVL_RGBA(255, 255, 255, 56));
+            float t = draw_h / 1080 * 4 > 2 ? draw_h / 1080 * 4 : 2; /* (4 pixels at 1080 lines) */
+            news_ring(r, t * 1.5f, t, OVL_RGBA(255, 255, 255, 255));
+        }
     }
 }
 
@@ -3637,6 +3678,7 @@ static void news_draw(float w, float h, float s)
         float hit[NEWS_ITEMS][5];
         memcpy(hit, p->hit, sizeof hit);
         news_buttons(n, hit, 0, k);
+        news_fade(w, h);
         return;
     }
     /* no card: the same layout in the game's letters (k: the card's pixels to the window's) */
@@ -3695,6 +3737,7 @@ static void news_draw(float w, float h, float s)
         snprintf(buf, sizeof buf, "%d / %d", news_sel + 1, n->n);
         ovl_text(ox + fx * k, oy + (990 + 28 - 12) * k, 24 * k, MUTED, buf);
     }
+    news_fade(w, h);
 }
 
 void menu_draw(float w, float h)

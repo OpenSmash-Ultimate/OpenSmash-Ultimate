@@ -17,6 +17,8 @@ static partial class Tests
         var b = new Notice { Id = "second", Text = "Only words", Url = "https://example.com/", Button = "Go", Page = "ranked" };
         var hits = new[] { new NewsExport.Hit("act", 156, 606.4f, 300, 69, 16.6f), new NewsExport.Hit("close", 156, 990, 193.5f, 55.5f, 13.3f) };
         var card = new NewsExport.Card(8, 8, new byte[8 * 8 * 4], hits);
+        Check(NewsExport.CardSize(2560, 1440) == (2560, 1440) && NewsExport.CardSize(1920, 1200) == (1920, 1080) && NewsExport.CardSize(3440, 1440) == (2560, 1440)
+              && NewsExport.CardSize(7680, 4320) == (3840, 2160) && NewsExport.CardSize(800, 600) == (1280, 720), "news export: the card's size for a monitor");
         string text = NewsExport.Text(new[] { a, b }, n => n.Id == "first-post" ? card : null);
         Check(text == "id\tfirst-post\ntitle\tRanked is here\nsubtitle\tIt's - new...\ntext\tLine one\\nC:\\\\path\n"
                      + "url\thttps://ssbuarena.com/\nbutton\tOpen\nimage\tfirst-post.rgba\nhit\tact 156 606 300 69 17\nhit\tclose 156 990 194 56 13\nid\tsecond\ntext\tOnly words\npage\tranked\nbutton\tGo\n",

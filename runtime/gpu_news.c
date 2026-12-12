@@ -24,8 +24,8 @@
 int bench_on(void);   /* (hle_bench.c: the character test bench) */
 
 #define NEWS_DIR "build/work/news/"
-#define NEWS_PIC_W 1920
-#define NEWS_PIC_H 1080
+#define NEWS_PIC_W 3840
+#define NEWS_PIC_H 2160
 #define NEWS_FILE_MAX (256 * 1024)
 
 static SRWLOCK load_lock = SRWLOCK_INIT;
@@ -200,7 +200,7 @@ void news_mark_seen(const char *id) {
 }
 
 /* ---- the start popup -------------------------------------------------------------------- */
-/* Once a session, when the main menu is first up. The game's current scene (game 13.0.5, found M127.6):
+/* Once a session, as the title screen is left (the press that leaves it), else when the main menu is first up. The game's current scene (game 13.0.5, found M127.6):
  * q = [main+0x523cd78], X = [q+0x20], p = [X+0x60] (0 between scenes), a u32 hash at p+8 and the name at p+0x10 -
  * the record the scenes' own handler reads as [[scene+0x78]+0x60] (main+0x22df530). Read from this thread with
  * ReadProcessMemory: a pointer that is stale for a moment (it is, at scene changes) gives a failed read, not a fault,
@@ -224,31 +224,44 @@ static int scene_read(u64 a, void *out, size_t n) {
     SIZE_T got = 0;
     return a && ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n;
 }
-static int at_main_menu(void) {
+/* The current scene's name ("" between scenes or when it cannot be read); its hash in *hash. */
+static void scene_now(char name[32], u32 *hash) {
     u64 q = 0, x = 0, p = 0;
-    u32 hash = 0;
-    char name[sizeof "MainMenuScene"];
-    if (!scene_read(SCENE_ROOT, &q, 8) || !scene_read(q + 0x20, &x, 8) || !scene_read(x + 0x60, &p, 8) ||
-        !scene_read(p + 8, &hash, 4) || hash != MAIN_MENU_HASH || !scene_read(p + 0x10, name, sizeof name)) return 0;
-    return !memcmp(name, "MainMenuScene", sizeof name);
+    name[0] = 0;
+    *hash = 0;
+    if (!scene_read(SCENE_ROOT, &q, 8) || !scene_read(q + 0x20, &x, 8) || !scene_read(x + 0x60, &p, 8) || !scene_read(p + 8, hash, 4) ||
+        !scene_read(p + 0x10, name, 31)) { name[0] = 0; return; }
+    name[31] = 0;
+    for (int i = 0; i < 31 && name[i]; i++)
+        if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
 }
 #endif
 
 static DWORD WINAPI start_thread(LPVOID arg) {
     DWORD ms = (DWORD)(uintptr_t)arg;
 #ifdef _WIN32
-    if (ms == (DWORD)-1) {   /* (no SSBU_NEWS_AT: at the main menu, once it has been up a second) */
+    if (ms == (DWORD)-1) {   /* (no SSBU_NEWS_AT: as the title screen is left, else at the main menu once it has been up a second) */
         ULONGLONG t0 = GetTickCount64();
-        int logged = 0;
+        int logged = 0, title = 0;
+        char last[32] = "";
         for (int up = 0; up < 10;) {
-            up = at_main_menu() ? up + 1 : 0;
+            char name[32];
+            u32 hash;
+            scene_now(name, &hash);
+            if (strcmp(name, last)) {
+                fprintf(stderr, "[news] scene \"%s\" at %.1f s\n", name, (GetTickCount64() - t0) / 1000.0);
+                snprintf(last, sizeof last, "%s", name);
+            }
+            if (!strcmp(name, "TitleScene")) title = 1;
+            else if (title) { fprintf(stderr, "[news] the title screen is left\n"); break; }
+            up = hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene") ? up + 1 : 0;
+            if (up == 10) fprintf(stderr, "[news] the main menu is up\n");
             if (!logged && GetTickCount64() - t0 > 120000) {
                 logged = 1;
                 fprintf(stderr, "[news] no main menu after 2 minutes; still waiting\n");
             }
-            Sleep(logged ? 1000 : 100);   /* (a second a look once it is clear this is not a normal start) */
+            Sleep(logged ? 1000 : title ? 20 : 100);   /* (often while the title is up: the popup comes with the press) */
         }
-        fprintf(stderr, "[news] the main menu is up\n");
         start_show();
         return 0;
     }
