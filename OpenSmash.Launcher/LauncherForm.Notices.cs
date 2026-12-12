@@ -93,8 +93,8 @@ namespace OpenSmash.Launcher
         // one and takes the pointer there).
         Bitmap NewsCard(Notice post, int index, int count, List<NewsExport.Hit> hits)
         {
-            var screen = Screen.FromControl(this).Bounds;
-            var (W, H) = NewsExport.CardSize(screen.Width, screen.Height);
+            // (the largest monitor's: the game may go full screen on any of them, and a smaller one scales it down)
+            var (W, H) = Screen.AllScreens.Select(m => NewsExport.CardSize(m.Bounds.Width, m.Bounds.Height)).MaxBy(c => c.H);
             float s = H / 720f, left = 104 * s;
             var bmp = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using var g = Graphics.FromImage(bmp);
