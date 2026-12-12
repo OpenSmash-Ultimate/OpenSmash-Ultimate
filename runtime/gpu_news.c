@@ -331,21 +331,6 @@ static int start_launcher(const char *page) {
     fprintf(stderr, "[news] launcher page \"%s\": started OpenSmash.exe\n", page);
     return 2;
 }
-
-/* The launcher that holds the mutex may be another install's, which never reads this folder's open_page.txt: a launcher of
- * this folder takes (deletes) the file within a moment, else this folder's launcher is started. Off the vsync thread. */
-static DWORD WINAPI page_check_thread(LPVOID arg) {
-    char page[32];
-    snprintf(page, sizeof page, "%s", (const char *)arg);
-    free(arg);
-    for (int i = 0; i < 20; i++) {
-        Sleep(100);
-        if (GetFileAttributesW(L"" NEWS_DIR "open_page.txt") == INVALID_FILE_ATTRIBUTES) return 0;
-    }
-    fprintf(stderr, "[news] launcher page \"%s\": not taken in 2 s (another install's launcher?)\n", page);
-    start_launcher(page);
-    return 0;
-}
 #endif
 
 int news_open_page(const char *page) {
@@ -361,11 +346,10 @@ int news_open_page(const char *page) {
     HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\OpenSmashLauncher");   /* (OpenSmash.Launcher/Program.cs: one launcher) */
     if (m) {
         CloseHandle(m);
+        /* (a launcher of another install would hold it too and not read this folder's file; one started from here would
+         * stop on the same mutex, so nothing better can be done than asking) */
         fprintf(stderr, "[news] launcher page \"%s\": asked the running launcher\n", page);
-        char *copy = _strdup(page);
-        HANDLE t = copy ? CreateThread(NULL, 0, page_check_thread, copy, 0, NULL) : NULL;
-        if (t) CloseHandle(t); else free(copy);
-        return 1;   /* (the toast says it is asked; the check above starts this folder's launcher if none takes it) */
+        return 1;
     }
     return start_launcher(page);
 #else
