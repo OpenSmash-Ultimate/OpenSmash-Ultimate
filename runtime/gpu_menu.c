@@ -3001,15 +3001,8 @@ static int script_events(void)
 }
 
 /* ---- the news window --------------------------------------------------------------------- */
-static volatile LONG news_ask = -1; /* a post to show (the shop button: 0, the newest), -1 none */
 static int news_sel;
 static u64 news_held;               /* the pad's buttons held at the last frame: only new presses count */
-
-void menu_news_open(void)
-{
-    news_load(); /* (here, on the game's thread: files are read, not at the present) */
-    InterlockedExchange(&news_ask, 0);
-}
 
 static void news_close(void)
 {
@@ -3132,12 +3125,9 @@ static int news_frame(u64 nb, int *toggle)
 {
     news_start();
     int start = open_ || news_open_ || osk_state ? -1 : news_take_start(); /* (kept while the menu or the text box is up) */
-    LONG ask = news_ask;
-    if (start >= 0 && ask < 0)
-        ask = start;
+    LONG ask = start;
     if (ask >= 0 && !open_ && !news_open_ && !osk_state)
     {
-        InterlockedExchange(&news_ask, -1);
         const News *n = news_now();
         if (!n || !n->n)
             toast_for("No news from OpenSmash right now", 4000);

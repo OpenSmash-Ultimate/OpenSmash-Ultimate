@@ -25,7 +25,7 @@ int news_seen(const char *id);
 void news_mark_seen(const char *id);
 
 /* Once, at the game's first frames (gpu_menu.c menu_frame): starts the start popup's thread, which waits
- * SSBU_NEWS_AT seconds (default 8; SSBU_NEWS=0: never), reads the posts and picks the first one not seen yet. */
+ * until the main menu is first up, or SSBU_NEWS_AT seconds when set (SSBU_NEWS=0: never), reads the posts and picks the first one not seen yet. */
 void news_start(void);
 /* That post's number, once (then -1); -1 while none. */
 int news_take_start(void);

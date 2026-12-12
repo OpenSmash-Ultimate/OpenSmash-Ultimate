@@ -18,6 +18,9 @@
 
 #include "host.h"
 #include "gpu_news.h"
+#include "input_seq.h"
+
+int bench_on(void);   /* (hle_bench.c: the character test bench) */
 
 #define NEWS_DIR "build/work/news/"
 #define NEWS_PIC_W 960
@@ -222,7 +225,16 @@ static DWORD WINAPI start_thread(LPVOID arg) {
     DWORD ms = (DWORD)(uintptr_t)arg;
 #ifdef _WIN32
     if (ms == (DWORD)-1) {   /* (no SSBU_NEWS_AT: at the main menu, once it has been up a second) */
-        for (int up = 0; up < 10; up = at_main_menu() ? up + 1 : 0) Sleep(100);
+        ULONGLONG t0 = GetTickCount64();
+        int logged = 0;
+        for (int up = 0; up < 10;) {
+            up = at_main_menu() ? up + 1 : 0;
+            if (!logged && GetTickCount64() - t0 > 120000) {
+                logged = 1;
+                fprintf(stderr, "[news] no main menu after 2 minutes; still waiting\n");
+            }
+            Sleep(logged ? 1000 : 100);   /* (a second a look once it is clear this is not a normal start) */
+        }
         fprintf(stderr, "[news] the main menu is up\n");
         start_show();
         return 0;
@@ -241,6 +253,8 @@ void news_start(void) {
     started = 1;
     const char *off = getenv("SSBU_NEWS"), *at = getenv("SSBU_NEWS_AT");
     if (off && !strcmp(off, "0")) return;
+    const char *scripted = getenv("SSBU_INPUT");
+    if ((scripted && *scripted) || bench_on() || input_seq_on()) return;   /* (the popup takes the scripted input: tests stall at the main menu) */
     DWORD ms = (DWORD)-1;
     if (at && *at) {
         double s = atof(at);
@@ -293,22 +307,9 @@ int news_open_url(const char *url) {
 }
 
 /* ---- a page of the launcher -------------------------------------------------------------------- */
-int news_open_page(const char *page) {
-    if (strcmp(page, "ranked")) return 0;
-    FILE *f = fopen(NEWS_DIR "open_page.txt.tmp", "wb");
-    if (!f) return 0;
-    fprintf(f, "%s\n", page);
-    fclose(f);
 #ifdef _WIN32
-    if (!MoveFileExW(L"" NEWS_DIR "open_page.txt.tmp", L"" NEWS_DIR "open_page.txt", MOVEFILE_REPLACE_EXISTING)) return 0;
-    /* (the launcher may come in front of the game: this process is in front, so it can let it) */
-    AllowSetForegroundWindow(ASFW_ANY);
-    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\OpenSmashLauncher");   /* (OpenSmash.Launcher/Program.cs: one launcher) */
-    if (m) {
-        CloseHandle(m);
-        fprintf(stderr, "[news] launcher page \"%s\": asked the running launcher\n", page);
-        return 1;
-    }
+/* This folder's OpenSmash.exe started (it reads open_page.txt at its start): 2, or 0 when it could not be. */
+static int start_launcher(const char *page) {
     wchar_t exe[MAX_PATH];
     DWORD k = GetFullPathNameW(L"OpenSmash.exe", MAX_PATH, exe, NULL);   /* (the game runs in the launcher's folder) */
     if (!k || k >= MAX_PATH || GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
@@ -329,6 +330,44 @@ int news_open_page(const char *page) {
     CloseHandle(pi.hProcess);
     fprintf(stderr, "[news] launcher page \"%s\": started OpenSmash.exe\n", page);
     return 2;
+}
+
+/* The launcher that holds the mutex may be another install's, which never reads this folder's open_page.txt: a launcher of
+ * this folder takes (deletes) the file within a moment, else this folder's launcher is started. Off the vsync thread. */
+static DWORD WINAPI page_check_thread(LPVOID arg) {
+    char page[32];
+    snprintf(page, sizeof page, "%s", (const char *)arg);
+    free(arg);
+    for (int i = 0; i < 20; i++) {
+        Sleep(100);
+        if (GetFileAttributesW(L"" NEWS_DIR "open_page.txt") == INVALID_FILE_ATTRIBUTES) return 0;
+    }
+    fprintf(stderr, "[news] launcher page \"%s\": not taken in 2 s (another install's launcher?)\n", page);
+    start_launcher(page);
+    return 0;
+}
+#endif
+
+int news_open_page(const char *page) {
+    if (strcmp(page, "ranked")) return 0;
+    FILE *f = fopen(NEWS_DIR "open_page.txt.tmp", "wb");
+    if (!f) return 0;
+    fprintf(f, "%s\n", page);
+    fclose(f);
+#ifdef _WIN32
+    if (!MoveFileExW(L"" NEWS_DIR "open_page.txt.tmp", L"" NEWS_DIR "open_page.txt", MOVEFILE_REPLACE_EXISTING)) return 0;
+    /* (the launcher may come in front of the game: this process is in front, so it can let it) */
+    AllowSetForegroundWindow(ASFW_ANY);
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\OpenSmashLauncher");   /* (OpenSmash.Launcher/Program.cs: one launcher) */
+    if (m) {
+        CloseHandle(m);
+        fprintf(stderr, "[news] launcher page \"%s\": asked the running launcher\n", page);
+        char *copy = _strdup(page);
+        HANDLE t = copy ? CreateThread(NULL, 0, page_check_thread, copy, 0, NULL) : NULL;
+        if (t) CloseHandle(t); else free(copy);
+        return 1;   /* (the toast says it is asked; the check above starts this folder's launcher if none takes it) */
+    }
+    return start_launcher(page);
 #else
     if (rename(NEWS_DIR "open_page.txt.tmp", NEWS_DIR "open_page.txt")) return 0;
     fprintf(stderr, "[news] launcher page \"%s\": asked (a running launcher only)\n", page);

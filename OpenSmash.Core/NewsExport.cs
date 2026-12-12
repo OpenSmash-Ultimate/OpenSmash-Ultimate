@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The news for the game (runtime/gpu_news.c reads it, runtime/gpu_menu.c shows it over the game: the shop button and once
-// a start): the launcher's current posts (Notices.Current) written into build\work\news\ after it fetched them, so the game
+// The news for the game (runtime/gpu_news.c reads it, runtime/gpu_menu.c shows it over the game: the start popup at the main menu): the launcher's current posts (Notices.Current) written into build\work\news\ after it fetched them, so the game
 // reads files and asks no server.
 //   news.txt   UTF-8, one "key<TAB>value" line a field, an "id" line starts a post; keys id, title, subtitle, text, button,
 //              url, page (a launcher page the game's button asks the launcher for: Notices.Pages), image. In values a line break is written "\n" and a backslash "\\"; tabs become blanks.
@@ -30,9 +29,9 @@ namespace OpenSmash.Core
         public static (int W, int H) Fit(int w, int h)
         {
             if (w <= 0 || h <= 0) return (0, 0);
-            if (w <= MaxW && h <= MaxH) return (w, h);
+            if (w <= MaxW && h <= MaxH) return (Math.Max(8, w), Math.Max(8, h));   // (the game takes 8 px and up)
             double k = Math.Min((double)MaxW / w, (double)MaxH / h);
-            return (Math.Max(1, (int)Math.Round(w * k)), Math.Max(1, (int)Math.Round(h * k)));
+            return (Math.Max(8, (int)Math.Round(w * k)), Math.Max(8, (int)Math.Round(h * k)));
         }
 
         /// <summary>typographic punctuation as the game's font has it (ASCII); the rest as it is</summary>
