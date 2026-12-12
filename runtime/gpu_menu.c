@@ -3643,10 +3643,8 @@ static void news_draw(float w, float h, float s)
         fx += b2 + 20 * s;
         snprintf(buf, sizeof buf, "%d / %d", news_sel + 1, n->n);
         ovl_text(fx, fy + (fh - 24 * s) / 2, 24 * s, GREY, buf);
-        fx += text_w(buf, 24 * s) + 28 * s;
     }
     float cw = text_w("Close", 24 * s) + 36 * s, cx = bx + bw - pad - cw;
-    ovl_text(fx, fy + (fh - 22 * s) / 2, 22 * s, OVL_RGBA(120, 126, 142, 255), ui_text("Arrows: move    Enter / A: press    Esc / B: close"));
     news_button(cx, fy, cw, fh, s, NEWS_CLOSE, BTN, "Close");
 }
 
