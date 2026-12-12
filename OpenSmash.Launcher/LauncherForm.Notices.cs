@@ -224,16 +224,12 @@ namespace OpenSmash.Launcher
             }
             const string Semi = "Segoe UI Semibold", Black = "Segoe UI Black";
             if (button)
-            {
                 Add("label.act", NewsExport.Plain(post.Button.Length > 0 ? post.Button : "Open").ToUpperInvariant(), Semi, FontStyle.Regular, 26);
-                Add("sub.act", page ? "opens in the launcher" : "opens in your browser", Semi, FontStyle.Regular, 15);
-            }
             Add("label.close", "CLOSE", Semi, FontStyle.Regular, 24);
-            Add("sub.close", "back to the menu", Semi, FontStyle.Regular, 15);
             if (count > 1)
             {
-                if (index > 0) { Add("label.back", "PREVIOUS", Semi, FontStyle.Regular, 24); Add("sub.back", "older post", Semi, FontStyle.Regular, 15); }
-                if (index < count - 1) { Add("label.fwd", "NEXT", Semi, FontStyle.Regular, 24); Add("sub.fwd", "newer post", Semi, FontStyle.Regular, 15); }
+                if (index > 0) Add("label.back", "PREVIOUS", Semi, FontStyle.Regular, 24);
+                if (index < count - 1) Add("label.fwd", "NEXT", Semi, FontStyle.Regular, 24);
                 Add("page", $"{index + 1} / {count}", Semi, FontStyle.Regular, 24);
             }
             Add("word.news", "NEWS", Black, FontStyle.Regular, 32 * 1.35f, 5 * 1.35f);

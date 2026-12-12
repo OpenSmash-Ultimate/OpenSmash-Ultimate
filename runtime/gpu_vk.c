@@ -6353,6 +6353,20 @@ static VkDescriptorSet win_set(VkBuffer pbuf, VkBufferView raw, VkImageView tex)
     return set;
 }
 
+/* Parts of ovl_image's picture (img_ready done): n vertices, over the picture's place. */
+static void img_pass(VkCommandBuffer c, VkBuffer pbuf, const uint32_t *offs, const OverlayVertex *iv, unsigned n, float x, float y, float w,
+                     float h) {
+    VkBuffer ibuf;
+    VkDeviceSize ioff, ibytes = ((VkDeviceSize)n * sizeof *iv + 15) & ~15ull;
+    u8 *ip = arena(ibytes, texel_align, &ibuf, &ioff);
+    VkBufferView iraw = ip ? texel_view(ibuf, ioff, ibytes) : VK_NULL_HANDLE;
+    VkDescriptorSet ivset = iraw ? win_set(pbuf, iraw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
+    VkDescriptorSet ipset = ivset ? win_set(pbuf, VK_NULL_HANDLE, img_view) : VK_NULL_HANDLE;
+    if (!ipset) return;
+    memcpy(ip, iv, (size_t)n * sizeof *iv);
+    win_pass(c, win_unorm, img_pipe, ivset, ipset, offs, x, y, w, h, n);
+}
+
 static u64 vk_stat_downscaled;
 /* The window's picture, recorded into c: 1 when the window's image holds it (to be copied into the swap
  * chain image), 0 when it cannot be made (then the plain blit). */
@@ -6392,10 +6406,11 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
     /* the overlay and the menu (gpu_overlay.c's quads), over the picture's place */
     const OverlayVertex *v;
     u32 nv = overlay_quads(fw, fh, show_overlay, detail, &v);
-    /* ovl_image's picture (the news post's card): drawn even with no quads (a 16:9 window has no bars once the fade ends) */
+    /* ovl_image's picture (the news post's card): drawn even with no quads (a 16:9 window has no bars once the fade ends);
+     * its parts under the quads, then the quads, then its parts over them (a button's words over its fill) */
     OverlayVertex iv[OVL_IMAGE_PARTS * 6];
     const unsigned char *rgba;
-    unsigned iw, ih, iver, in = overlay_image(iv, &rgba, &iw, &ih, &iver);
+    unsigned iw, ih, iver, iunder = 0, in = overlay_image(iv, &iunder, &rgba, &iw, &ih, &iver);
     if (nv || in) {
         VkBuffer vbuf = VK_NULL_HANDLE, pbuf;
         VkDeviceSize voff, poff;
@@ -6406,19 +6421,9 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
             float inv[4] = {1.0f / (float)fw, 1.0f / (float)fh, 0, 0};
             memcpy(k, inv, sizeof inv);
             uint32_t offs[2] = {(uint32_t)poff, (uint32_t)poff};
-            /* the picture first: the quads go over it */
-            if (in && img_ready(c, rgba, iw, ih, iver)) {
-                VkBuffer ibuf;
-                VkDeviceSize ioff, ibytes = ((VkDeviceSize)in * sizeof *iv + 15) & ~15ull;
-                u8 *ip = arena(ibytes, texel_align, &ibuf, &ioff);
-                VkBufferView iraw = ip ? texel_view(ibuf, ioff, ibytes) : VK_NULL_HANDLE;
-                VkDescriptorSet ivset = iraw ? win_set(pbuf, iraw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
-                VkDescriptorSet ipset = ivset ? win_set(pbuf, VK_NULL_HANDLE, img_view) : VK_NULL_HANDLE;
-                if (ipset) {
-                    memcpy(ip, iv, (size_t)in * sizeof *iv);
-                    win_pass(c, win_unorm, img_pipe, ivset, ipset, offs, (float)fx, (float)fy, (float)fw, (float)fh, in);
-                }
-            }
+            int pic = in && img_ready(c, rgba, iw, ih, iver);
+            if (pic && iunder)
+                img_pass(c, pbuf, offs, iv, iunder, (float)fx, (float)fy, (float)fw, (float)fh);
             if (nv) {
                 VkBufferView raw = texel_view(vbuf, voff, vbytes);
                 VkDescriptorSet vset = raw ? win_set(pbuf, raw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
@@ -6428,6 +6433,8 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
                     win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
                 }
             }
+            if (pic && in > iunder)
+                img_pass(c, pbuf, offs, iv + iunder, in - iunder, (float)fx, (float)fy, (float)fw, (float)fh);
         }
     }
     return 1;

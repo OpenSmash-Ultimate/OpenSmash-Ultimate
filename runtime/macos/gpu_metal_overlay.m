@@ -152,6 +152,11 @@ void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned versi
                float dw, float dh) {
     (void)rgba; (void)w; (void)h; (void)version; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)dw; (void)dh;
 }
+void ovl_image_tint(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x,
+                    float y, float dw, float dh, unsigned color, int over) {
+    (void)color; (void)over;
+    ovl_image(rgba, w, h, version, sx, sy, sw, sh, x, y, dw, dh);
+}
 
 static int lines_of(const char *s, int *widest) {
     int n = 1, w = 0, cur = 0;

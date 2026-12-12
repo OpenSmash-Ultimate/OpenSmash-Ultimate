@@ -23,9 +23,11 @@ typedef struct OverlayVertex { float x, y, u, v; unsigned color; } OverlayVertex
 unsigned overlay_quads(unsigned w, unsigned h, int show, const char *detail, const OverlayVertex **verts);
 const unsigned char *overlay_coverage(unsigned *w, unsigned *h);
 /* The picture ovl_image asked for this frame (after overlay_quads): its parts' vertices (6 each: u, v 0..1, colour
- * white), pixels and version; returns the number of vertices, 0 when none. */
-#define OVL_IMAGE_PARTS 4
-unsigned overlay_image(OverlayVertex v[OVL_IMAGE_PARTS * 6], const unsigned char **rgba, unsigned *w, unsigned *h, unsigned *version);
+ * the tint), pixels and version; returns the number of vertices, 0 when none. The first *under of them go under the
+ * quads, the rest over them. */
+#define OVL_IMAGE_PARTS 24
+unsigned overlay_image(OverlayVertex v[OVL_IMAGE_PARTS * 6], unsigned *under, const unsigned char **rgba, unsigned *w, unsigned *h,
+                       unsigned *version);
 #endif
 
 /* For menu_draw, in the picture's pixels (0, 0 its top left): a rectangle, and a line of text
@@ -41,3 +43,6 @@ float ovl_text(float x, float y, float size, unsigned color, const char *s);
  * (straight alpha) the caller keeps while it shows; version changes whenever the pixels do (the texture is made again). */
 void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
                float dw, float dh);
+/* The same, its pixels multiplied by color (0xAABBGGRR); over: drawn over the quads (in order) instead of under them. */
+void ovl_image_tint(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x,
+                    float y, float dw, float dh, unsigned color, int over);
