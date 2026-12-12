@@ -4812,7 +4812,11 @@ static u32 gfx_debug(void);
 /* (the render thread, in get_texture) a queued decode finished: swap the decoded copy in. The
  * buffers' ownership moves here with the state (see AsyncDecode); the texture keeps the BC one
  * if this failed, or if only the punch was wanted and no texel needed it (as the inline decode
- * did). Until then the BC texture draws, its clear margin as stored. */
+ * did). Until then the BC texture draws, its clear margin as stored. The old view and texture are
+ * buried, not released: the draw being bound may hold that view for an earlier slot (one texture
+ * sampled twice, as a pixel program's tex[0] and tex[2]), and when no earlier draw kept it bound,
+ * the release freed it before set_srvs handed it to DXVK (#738: a crash in PSSetShaderResources
+ * at a load, in about 2% of the rematches of a Linux test run). */
 static void apply_ready_decode(Texture *t) {
     AsyncDecode *dec = t->dec;
     if (InterlockedCompareExchange(&dec->state, AD_APPLIED, AD_READY) != AD_READY) return;
@@ -4846,8 +4850,8 @@ static void apply_ready_decode(Texture *t) {
             ID3D11Texture2D_Release(tex);
             tex = NULL;
         } else {
-            ID3D11ShaderResourceView_Release(t->srv);
-            ID3D11Texture2D_Release(t->tex);
+            bury(t->srv);   /* (may be in the draw's views still: see above) */
+            bury(t->tex);
             t->srv = srv;
             t->tex = tex;
         }
