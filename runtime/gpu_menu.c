@@ -3058,12 +3058,10 @@ static int news_has(const News *n, int item)
     return item == NEWS_CLOSE;
 }
 
-/* (a post just shown) the cursor on its button, else where it was when that is still there, else on Close */
-static void news_cursor_fix(const News *n, int prefer_act)
+/* (a post just shown) the cursor where it was when that is still there, else on paging, else on Close */
+static void news_cursor_fix(const News *n)
 {
-    if (prefer_act && news_has(n, NEWS_ACT))
-        news_cur = NEWS_ACT;
-    else if (news_cur < 0 || news_cur >= NEWS_ITEMS || !news_has(n, news_cur))
+    if (news_cur < 0 || news_cur >= NEWS_ITEMS || !news_has(n, news_cur))
         news_cur = news_has(n, NEWS_FWD) ? NEWS_FWD : news_has(n, NEWS_BACK) ? NEWS_BACK : NEWS_CLOSE;
 }
 
@@ -3072,7 +3070,7 @@ static void news_show(const News *n, int i)
     if (i < 0 || i >= n->n || i == news_sel)
         return;
     news_sel = i;
-    news_cursor_fix(n, 0);
+    news_cursor_fix(n);
 }
 
 static void news_activate(const News *n, int item)
@@ -3107,7 +3105,7 @@ static void news_press(int ev)
     }
     if (news_sel >= n->n)
         news_sel = n->n - 1;
-    news_cursor_fix(n, 0);
+    news_cursor_fix(n);
     if (ev == EV_B || ev == EV_ESC)
         news_close();
     else if (ev == EV_PREV)
@@ -3171,7 +3169,8 @@ static int news_frame(u64 nb, int *toggle)
         else
         {
             news_sel = ask < n->n ? (int)ask : 0;
-            news_cursor_fix(n, 1);
+            news_cur = NEWS_CLOSE; /* (Close first: mashing A past the popup must not open the post's page) */
+            news_cursor_fix(n);
             nhits = 0; /* (the settings menu's buttons are not this window's) */
             news_open_ = 1;
             news_held = nb; /* (the press that opened it is not also a press in it) */
@@ -3681,7 +3680,7 @@ static void news_draw(float w, float h, float s)
         return;
     if (news_sel >= n->n)
         news_sel = n->n - 1;
-    news_cursor_fix(n, 0);
+    news_cursor_fix(n);
     nhits = 0;
     draw_w = w;
     draw_h = h;
