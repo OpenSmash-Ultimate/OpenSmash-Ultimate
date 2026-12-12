@@ -7,12 +7,14 @@ namespace OpenSmash.Launcher
     // A controller drives the launcher as the keyboard does: the D-pad or left stick = the arrows, the bottom face button
     // (A on an Xbox pad) = Enter, the right one = Esc, the shoulder buttons = PageUp / PageDown (the header's pages). Read
     // through the game's own SDL3.dll (PadProbe.cs), only while this window is in front and not on the remap page (which
-    // reads the pad itself) or a page with text fields, and never while the game runs: the pads are let go as soon as the
+    // reads the pad itself) or a page with text fields, and never while the game runs or the launcher is busy (an update
+    // rewrites build\SDL3.dll): the pads are let go as soon as the
     // window goes to the back. A held direction repeats as a held key does.
     public partial class LauncherForm
     {
         SdlPadSource? _pad;
-        double _padTryAt = -100, _padListAt = -100;
+        double _padTryAt = -100, _padListAt = -100, _padFrontAt = -1;
+        bool _padPressing;   // (a key coming from the pad: B on HOME does not close the launcher)
         IReadOnlyList<PadDevice> _padList = Array.Empty<PadDevice>();
         readonly HashSet<Keys> _padHeld = new();
         Keys _padRepeatKey;
@@ -27,10 +29,11 @@ namespace OpenSmash.Launcher
 
         void PadTick()
         {
-            if (ActiveForm != this || GameOpen || _view == "remap" || _view == "yuzu" || _view == "mods_browser" || (_settingEdit?.Focused ?? false))
+            if (ActiveForm != this || OpenSmashGameRunning || Busy || _view == "remap" || _view == "yuzu" || _view == "mods_browser" || (_settingEdit?.Focused ?? false))
             {
                 _padHeld.Clear();
                 _padRepeatKey = Keys.None;
+                _padFrontAt = -1;
                 // (let go of the pads at once: SDL may hold a device - the GameCube adapter - so the game could not open it)
                 if (_pad != null) { PadDispose(); _padTryAt = -100; _padListAt = -100; _padList = Array.Empty<PadDevice>(); }
                 return;
@@ -38,6 +41,8 @@ namespace OpenSmash.Launcher
             double now = Now;
             if (_pad == null)
             {
+                if (_padFrontAt < 0) _padFrontAt = now;
+                if (now - _padFrontAt < 0.5) return;   // (just back in front: SDL's start waits a moment, the window first)
                 if (now - _padTryAt < 10) return;   // (no SDL3.dll yet: the game not built; asked again now and then)
                 _padTryAt = now;
                 var src = new SdlPadSource(_buildDir, _repo);
@@ -76,10 +81,10 @@ namespace OpenSmash.Launcher
         void PadPress(Keys key)
         {
             if (IsDisposed) return;
-            OnKeyDown(new KeyEventArgs(key));
+            _padPressing = true;
+            try { OnKeyDown(new KeyEventArgs(key)); }
+            finally { _padPressing = false; }
         }
-
-        bool GameOpen => (_gameProcess != null && !_gameProcess.HasExited) || _waitingForGame;
 
         void PadDispose()
         {

@@ -110,6 +110,7 @@ namespace OpenSmash.Launcher
             _animTimer?.Stop();
             _animTimer?.Dispose();
             PadDispose();
+            _newsFaded?.Dispose();
             base.OnFormClosed(e);
         }
 

@@ -2734,7 +2734,7 @@ namespace OpenSmash.Launcher
                 if (e.KeyCode == Keys.Up) { _sel = (_sel + _menuItems.Length - 1) % _menuItems.Length; Invalidate(); }
                 if (e.KeyCode == Keys.Down) { _sel = (_sel + 1) % _menuItems.Length; Invalidate(); }
                 if (e.KeyCode == Keys.Enter) ActivateHit($"menu:{_sel}");
-                if (e.KeyCode == Keys.Escape) Close();
+                if (e.KeyCode == Keys.Escape && !_padPressing) Close();   // (the pad's B backs out of pages, never quits)
             }
             else if (_view == "mods")
             {
