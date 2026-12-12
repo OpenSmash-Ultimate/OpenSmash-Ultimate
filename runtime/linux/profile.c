@@ -480,6 +480,10 @@ void profile_start(double seconds) {
     CloseHandle(CreateThread(NULL, 0, sampler, NULL, 0, NULL));
 }
 
+/* (hle_rb_core.c's SSBU_RB_PROFILE: sampling gated to the frames run again. Linux has no
+ * rb_fast flag on this side yet, so it samples the whole run, as profile_start does.) */
+void profile_start_gated(double seconds) { profile_start(seconds); }
+
 /* ---- thread dumps, for freeze reports (as debug_profile.c's) ------------------------------- */
 const char *rt_describe_host(U64 pc, char *buf, size_t n);   /* host.c: a recompiled function's guest place */
 
