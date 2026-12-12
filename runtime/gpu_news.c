@@ -12,6 +12,7 @@
  * The start popup comes when the main menu is first up. Tests: SSBU_NEWS_AT=<seconds> shows it that long after the start
  * instead (0.5 = at once), SSBU_NEWS=0 turns it off. */
 #define _CRT_SECURE_NO_WARNINGS
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +102,8 @@ static void set_hit(NewsPost *p, const char *value) {
     char name[8];
     float v[7];
     if (sscanf(value, "%7s %f %f %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) != 8) return;
+    for (int i = 0; i < 7; i++)
+        if (!isfinite(v[i])) return;
     if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[4] < 0 || v[4] > v[2] || v[5] < 0 || v[6] < 0) return;
     for (int i = 0; i < NEWS_ITEMS; i++)
         if (!strcmp(name, names[i])) { memcpy(p->hit[i], v, sizeof v); p->hits |= 1u << i; }
