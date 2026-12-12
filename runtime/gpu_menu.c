@@ -3676,6 +3676,24 @@ static int news_wrap(const char *src, int cols, int lines, char *out, size_t siz
  * background. */
 static float news_k, news_ox, news_oy;
 
+/* Opened by hand (Y), the window slides in from the tab. The side is one change: NEWS_SLIDE_FROM. */
+enum { NEWS_FROM_LEFT, NEWS_FROM_TOP };
+#define NEWS_SLIDE_FROM NEWS_FROM_LEFT
+#define NEWS_SLIDE_MS 300
+
+/* How far the slide has got, 0..1 (1: in place; always 1 for the start popup), eased out. */
+static float news_slide(void)
+{
+    if (!news_by_hand)
+        return 1;
+    float t = (float)(GetTickCount64() - news_opened) / NEWS_SLIDE_MS;
+    if (t >= 1)
+        return 1;
+    t = 1 - t;
+    return 1 - t * t * t;
+}
+static void news_tab_draw(float w, float h, float s);
+
 /* A slanted button's corners on the window (r: x, y, w, h, slant in the card's pixels), grown by `grow` screen pixels all
  * round: top left, top right, bottom right, bottom left. */
 static void news_corners(const float *r, float grow, float p[8])
@@ -3695,6 +3713,8 @@ static void news_para(const float *r, float grow, unsigned color)
 
 static float news_in_alpha(void)
 {
+    if (news_by_hand)
+        return 0; /* (slid in: no black) */
     ULONGLONG t = GetTickCount64() - news_opened;
     const ULONGLONG HOLD = 150, FADE = 650;
     if (t >= HOLD + FADE)
@@ -3775,37 +3795,46 @@ static void news_draw(float w, float h, float s)
         float a = 1 - (float)(GetTickCount64() - news_closing - NEWS_OUT_MS) / NEWS_BACK_MS;
         a = a < 0 ? 0 : a;
         ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, (unsigned)(a * a * (3 - 2 * a) * 255)));
+        if (news_on_main_menu())
+            news_tab_draw(w, h, s); /* (the tab stays through the close) */
         return;
     }
     const NewsPost *p = &n->post[news_sel];
+    float slide = news_slide();
     const unsigned BG = OVL_RGBA(5, 5, 5, 255);
     int card = news_card(p);
     float cw = card ? (float)p->w : 1920, ch = card ? (float)p->view : 1080;
     news_k = w / cw < h / ch ? w / cw : h / ch;
-    news_ox = (w - cw * news_k) / 2;
-    news_oy = (h - ch * news_k) / 2;
+    /* (the slide: the whole window offset; the backdrop behind it fades in instead) */
+    float dx = NEWS_SLIDE_FROM == NEWS_FROM_LEFT ? -(1 - slide) * w : 0, dy = NEWS_SLIDE_FROM == NEWS_FROM_TOP ? -(1 - slide) * h : 0;
+    news_ox = (w - cw * news_k) / 2 + dx;
+    news_oy = (h - ch * news_k) / 2 + dy;
     float k = news_k, ox = news_ox, oy = news_oy, sw = cw * k, sh = ch * k;
+    if (slide < 1)
+        ovl_rect(0, 0, w, h, OVL_RGBA(5, 5, 5, (unsigned)(slide * 255)));
     if (card)
     { /* (the card has the background in it: the window's edges around it) */
         ovl_image(p->rgba, p->w, p->h, p->version, 0, 0, (float)p->w, (float)p->view, ox, oy, sw, sh);
-        if (ox > 0)
+        if (ox - dx > 0)
         {
-            ovl_rect(0, 0, ox, h, BG);
-            ovl_rect(ox + sw, 0, w - ox - sw, h, BG);
+            ovl_rect(dx, dy, ox - dx, h, BG);
+            ovl_rect(ox + sw, dy, w - (ox - dx) - sw, h, BG);
         }
-        if (oy > 0)
+        if (oy - dy > 0)
         {
-            ovl_rect(ox, 0, sw, oy, BG);
-            ovl_rect(ox, oy + sh, sw, h - oy - sh, BG);
+            ovl_rect(ox, dy, sw, oy - dy, BG);
+            ovl_rect(ox, oy + sh, sw, h - (oy - dy) - sh, BG);
         }
         float hit[NEWS_ITEMS][7];
         memcpy(hit, p->hit, sizeof hit);
         news_buttons(n, hit, 1, k);
         news_fade(w, h);
+        if (news_on_main_menu())
+            news_tab_draw(w, h, s);
         return;
     }
     /* no card: the same layout in the game's letters (k: the card's pixels to the window's) */
-    ovl_rect(0, 0, w, h, BG);
+    ovl_rect(dx, dy, w, h, BG);
     const unsigned WHITE = OVL_RGBA(244, 244, 242, 255), MUTED = OVL_RGBA(180, 180, 176, 255), ACCENT = OVL_RGBA(255, 59, 48, 255);
     float x = ox + 156 * k, y = oy + 156 * k, tw = 930 * k;
     char buf[3200];
@@ -3861,6 +3890,8 @@ static void news_draw(float w, float h, float s)
         ovl_text(ox + fx * k, oy + (990 + 28 - 12) * k, 24 * k, MUTED, buf);
     }
     news_fade(w, h);
+    if (news_on_main_menu())
+        news_tab_draw(w, h, s);
 }
 
 /* ---- the NEWS tab on the game's main menu ----------------------------------------------- */
