@@ -35,6 +35,12 @@ namespace OpenSmash.Launcher
             var list = _mods.Where(m => m.Name != CodePatches).GroupBy(m => m.Name).Select(g => g.First())
                 .OrderBy(m => string.IsNullOrEmpty(m.Title) ? m.Name : m.Title, StringComparer.OrdinalIgnoreCase)
                 .Select(m => (m.Name, string.IsNullOrEmpty(m.Title) ? m.Name : m.Title, m.Plugin, false)).ToList();
+            // (0.6.0 e2e: HDR's three folders all say "HewDraw Remix": a title more than one mod has gets its folder beside it)
+            var shared = list.GroupBy(m => m.Item2, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < list.Count; i++)
+                if (shared.Contains(list[i].Item2) && !string.Equals(list[i].Item1, list[i].Item2, StringComparison.OrdinalIgnoreCase))
+                    list[i] = (list[i].Item1, list[i].Item2 + "  (" + list[i].Item1 + ")", list[i].Item3, list[i].Item4);
             if (p != null && _modsChecked)
                 foreach (var n in p.Mods.Where(n => list.All(x => x.Item1 != n))) list.Add((n, n, false, true));
             return list;
