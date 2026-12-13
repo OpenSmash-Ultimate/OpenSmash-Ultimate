@@ -69,11 +69,11 @@ It is **on by default**. The launcher (`OpenSmash.exe`, and the Linux and macOS 
 
 It never touches:
 
-- the DLC fighters, songs and outfits: the game unlocks those itself from the DLC you turned on, and announces them once (X skips them);
+- the DLC fighters, songs and outfits: the game unlocks those itself from the DLC you turned on, and announces them once, one screen per DLC fighter (press a button for each);
 - your name tags, controls, rule sets, settings, records, replays, spirits, gold, Mii fighters and profile icon;
 - online data and mastery points.
 
-**A brand-new save:** the game makes its save the first time it starts, so the first session still starts locked. The launcher completes the save at the next start.
+**A brand-new save:** the game makes its save the first time it starts, so the first session still starts locked. The launcher completes the save at the next start. On that start the game may still give you one spirit ("Congratulations!" and its picture), once.
 
 The complete save knows 13.0.5's save only. It checks that the game built here is 13.0.5 and that the save was last written by 13.0.5. Otherwise it changes nothing and writes why in the log. It also waits when the game was stopped while it saved: the game finishes that save at its next start.
 
