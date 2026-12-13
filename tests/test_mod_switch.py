@@ -121,6 +121,17 @@ class OsMods(unittest.TestCase):
         self.assertIs(self.state()['code_patches'], True)
         self.assertFalse(self.pending())   # (read at start: no apply)
 
+    def test_code_patches_shown_is_the_setting(self):
+        # (the launcher's row: auto reads ON while a mod is on, even right after a vanilla start ran none)
+        self.run_cmd('switch', 'Alpha', 'on')
+        self.assertFalse(os_mods.code_patches_on(self.tree))   # (no dump/skyline/mods.txt: the last start ran no mod)
+        self.assertTrue(os_mods.code_patches_shown(self.tree))
+        self.run_cmd('switch', '--all', 'off')
+        self.assertFalse(os_mods.code_patches_shown(self.tree))
+        self.run_cmd('switch', 'Alpha', 'on')
+        self.run_cmd('disable', os_mods.CODE)
+        self.assertFalse(os_mods.code_patches_shown(self.tree))   # (an explicit OFF stays OFF)
+
     def test_code_patches_not_removed(self):
         code, lines = self.run_cmd('remove', os_mods.CODE)
         self.assertEqual(code, 1)

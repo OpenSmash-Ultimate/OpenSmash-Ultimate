@@ -72,6 +72,17 @@ def code_patches_on(tree, state=None):
     return setting if isinstance(setting, bool) else mods_running(tree) > 0
 
 
+def code_patches_shown(tree, state=None):
+    """The launcher's switch for the code patches: mods.json's code_patches, else on while a mod is turned on (the next
+    start with mods runs it, so the game turns them on). Not the last start's state: a vanilla start runs no mod, and the
+    row read OFF after it while the setting was still auto (E2E 0.6.0, 13/12)."""
+    state = tree.load() if state is None else state
+    setting = state.get("code_patches")
+    if isinstance(setting, bool):
+        return setting
+    return any(isinstance(m, dict) and m.get("enabled") for m in (state.get("mods") or {}).values())
+
+
 def apply_pending(tree):
     """Ask the game for an apply when it next starts (runtime/hle_mod_switch.c mods_start)."""
     os.makedirs(tree.work, exist_ok=True)
@@ -291,7 +302,7 @@ def status(tree):
         data["hdr"] = hdr.status(tree)
     except Exception:
         data["hdr"] = {"installed": None, "on": False, "only": False}
-    data["mods"].append({"name": CODE, "title": CODE_TITLE, "enabled": code_patches_on(tree), "files": 0, "about": CODE_ABOUT,
+    data["mods"].append({"name": CODE, "title": CODE_TITLE, "enabled": code_patches_shown(tree), "files": 0, "about": CODE_ABOUT,
                          "online": "same", "code": "", "new_slots": False})
     print(json.dumps(data), flush=True)
     return 0
