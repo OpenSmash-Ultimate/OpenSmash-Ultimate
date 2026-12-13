@@ -913,7 +913,25 @@ def link_commands(tree, jobs, platform=None):
                 [sys.executable, os.path.join(HERE, "linux", "build_linux.py"), "--port", tree, "--out", out,
                  "--jobs", str(jobs), *dll]]
     return [[sys.executable, os.path.join(HERE, "recomp.py"), "all", exefs, "--out", os.path.join(tree, "build"),
-             "--jobs", str(jobs), "--tree", tree]]
+             "--jobs", str(jobs), "--tree", tree, *(["--game-dll"] if windows_game_dll(tree) else [])]]
+
+
+def windows_game_dll(tree):
+    """Whether the Windows game is built as a program and its game library (build/ssbu_game.dll, tools/game_dll.py: a
+    release install, v0.5.0 on): the library is there, or build/build_commit.txt names one (a plugin build of 0.5.x-0.5.10
+    linked without it, leaving one ~1 GB ssbu.exe and no library - linked as a library again here), or the launcher
+    names a release tag (OPENSMASH_RELEASE_TAG, as tools/install_opensmash.ps1's build). The plugin link keeps it so."""
+    import game_dll
+    build = os.path.join(tree, "build")
+    if os.path.exists(os.path.join(build, game_dll.DLL)):
+        return True
+    try:
+        with open(os.path.join(build, "build_commit.txt"), encoding="utf-8") as f:
+            if any(line.split()[:1] == ["library"] for line in f):
+                return True
+    except OSError:
+        pass
+    return bool(re.match(r"^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$", os.environ.get("OPENSMASH_RELEASE_TAG", "")))
 
 
 def probe(tree, log=print):
