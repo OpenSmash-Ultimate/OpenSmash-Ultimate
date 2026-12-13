@@ -59,7 +59,7 @@ Without it, the game keeps announcing things you unlocked: a new challenger, a f
 - the Challenges board cleared, 124 of 124 (its rewards counted as given);
 - every base-game song, known (no "new song" notice);
 - the Mii Fighter outfits that are not paid add-ons, the Vault's movies, and the "how to play" pages a mode shows the first time;
-- the milestones the game would add for these, marked as already shown.
+- the milestones and notices the game would add for these, marked as already shown.
 
 It is **on by default**. The launcher (`OpenSmash.exe`, and the Linux and macOS launcher) applies it **before each start of the game**, only while the game is closed. Once the save is complete, it changes nothing.
 
@@ -125,6 +125,7 @@ All in `system_data.bin` (13.0.5's layout). Only bits are set, never cleared, an
 | `0x1d0` / `0x5b45dc` | songs owned / songs known | every base-game song |
 | `0x20` / `0x54` | Mii hats / bodies | those that are not paid add-ons |
 | `0x30c` / `0x310` | Vault movies / "how to play" pages read | all |
+| `0x328` | notices already shown | bit 4: "Spirit Board with up to 4 players" |
 
 The lists of songs, outfits, movies and pages come from the game's own data: `python tools/complete_save_masks.py --check` reads them from your `data.arc` and compares them with the launcher's (`OpenSmash.Core/CompleteSave.cs`).
 

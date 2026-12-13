@@ -20,6 +20,9 @@
 //    known is announced as new).
 //  - Mii Fighter outfits not sold as add-ons (hats at HATS, bodies at BODIES), the Vault's movies (MOVIES), the
 //    "how to play" pages a mode shows the first time (HELP, marked read).
+//  - NOTICES (+0x328) bit 4: the "Well done! Spirit Board with up to 4 players" notice, as already shown. Found in the
+//    game (13.0.5, 2026-12-13): on a save completed without it the game showed that notice at the next start and, once
+//    it was dismissed, set this bit and nothing else of the 0x20 block; every played save sampled has it.
 // Never touched: the DLC entries, the profile icon (u16 at 0x424080), name tags, rule sets, settings, online data,
 // records, replays, spirits, gold, Mii fighters, the mastery points (kept by the lobby, not in the save) and the
 // game's GSP. The masks come from 13.0.5's own lists (tools/complete_save_masks.py prints them from your data.arc and
@@ -51,14 +54,14 @@ namespace OpenSmash.Core
         public const string BuildId1305 = "21450C647B8C5940ED5B68218EA128FD3C5D597D";
         public const int Size = 0x5B4AF8, Format = 0x1B, Version1305 = 0xD005;
         public const int Flags = 0x53FF40, BaseFighters = 74, Milestones = 0x54FED8, MilestonesReached = 0x5506A8;
-        public const int Challenges = 0x555BB8, ChallengeCount = 124, BgmOwned = 0x1D0, BgmKnown = 0x5B45DC, Hats = 0x20, Bodies = 0x54, Movies = 0x30C, Help = 0x310;
+        public const int Challenges = 0x555BB8, ChallengeCount = 124, BgmOwned = 0x1D0, BgmKnown = 0x5B45DC, Hats = 0x20, Bodies = 0x54, Movies = 0x30C, Help = 0x310, Notices = 0x328;
         public static readonly int[] Starters = { 0, 1, 2, 3, 5, 6, 7, 8 };     // Mario, Donkey Kong, Link, Samus, Yoshi, Kirby, Fox, Pikachu
         static readonly int[] FighterMilestones = new[] { 0 }.Concat(Enumerable.Range(2, 64)).ToArray();
         static readonly int[] BoardMilestones = { 133, 134 };
         const string BgmMask =
             "ffffffffdfffff7cfdfeffebffbfffffbfcbdf8984df7ffffffffffffffffdfffffffffffffffbfffffffffffffffbffffffffffffffa3ea3ff8fefff9ffffffffff0100000000000000" +
             "b0ffbafffeff0b3effff7f00ffffffffffffffffff01b0fffffffff3ff0f8e0ffef7fbe5bfaaaaaaaaaaaaca377f1d53eaff679ce37fffbeefffe5fe25f8f7dfff03";
-        const string HatsMask = "ffffffffffffffffff7f", BodiesMask = "ffffffffffffffffffffffff", MoviesMask = "ff01", HelpMask = "ffffffffffffff0f";
+        const string HatsMask = "ffffffffffffffffff7f", BodiesMask = "ffffffffffffffffffffffff", MoviesMask = "ff01", HelpMask = "ffffffffffffff0f", NoticesMask = "10";
 
         // ---- the setting
 
@@ -90,11 +93,11 @@ namespace OpenSmash.Core
         public sealed class Changes
         {
             public List<int> Fighters = new List<int>();
-            public int Milestones, Challenges, Songs, Known, Outfits, Movies, Help;
-            public int Total => Fighters.Count + Milestones + Challenges + Songs + Known + Outfits + Movies + Help;
+            public int Milestones, Challenges, Songs, Known, Outfits, Movies, Help, Notices;
+            public int Total => Fighters.Count + Milestones + Challenges + Songs + Known + Outfits + Movies + Help + Notices;
             public override string ToString() =>
                 $"{Fighters.Count} fighters unlocked, {Challenges} challenges cleared, {Songs} songs given ({Known} marked known), {Outfits} Mii outfits, " +
-                $"{Movies} movies, {Help} help pages read, {Milestones} milestones marked as already shown";
+                $"{Movies} movies, {Help} help pages read, {Milestones} milestones and {Notices} notices marked as already shown";
         }
 
         /// <summary>why d is not a save to change (null: it is one): size, header, version, the fighter table, the milestones</summary>
@@ -180,6 +183,7 @@ namespace OpenSmash.Core
             c.Outfits = Or(d, Hats, Hex(HatsMask)) + Or(d, Bodies, Hex(BodiesMask));
             c.Movies = Or(d, Movies, Hex(MoviesMask));
             c.Help = Or(d, Help, Hex(HelpMask));
+            c.Notices = Or(d, Notices, Hex(NoticesMask));
             return c;
         }
 

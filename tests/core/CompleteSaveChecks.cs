@@ -36,7 +36,7 @@ static class CompleteSaveChecks
     /// <summary>the byte ranges CompleteSave may change</summary>
     static readonly (int At, int Len)[] Owned =
     {
-        (CompleteSave.Hats, 10), (CompleteSave.Bodies, 12), (CompleteSave.BgmOwned, 164), (CompleteSave.Movies, 2), (CompleteSave.Help, 8),
+        (CompleteSave.Hats, 10), (CompleteSave.Bodies, 12), (CompleteSave.BgmOwned, 164), (CompleteSave.Movies, 2), (CompleteSave.Help, 8), (CompleteSave.Notices, 1),
         (CompleteSave.Flags, 8 * CompleteSave.BaseFighters), (CompleteSave.Milestones, 8 * 135), (CompleteSave.MilestonesReached, 17),
         (CompleteSave.Challenges, 47), (CompleteSave.BgmKnown, 164),
     };
@@ -75,7 +75,7 @@ static class CompleteSaveChecks
         var first = Fresh();
         var c = CompleteSave.CompleteIn(first, new DateTime(2026, 12, 13, 12, 0, 0));
         check(c.Fighters.Count == 66 && c.Fighters.Contains(4) && c.Fighters.Contains(73) && !c.Fighters.Contains(74), "complete save: 66 base-game fighters unlocked, none past 73");
-        check(c.Challenges == 124 && c.Songs == 876 - 4 && c.Known == 876 - 4 && c.Outfits == 79 + 96 && c.Movies == 9 && c.Help == 60 && c.Milestones == 64 + 2,
+        check(c.Challenges == 124 && c.Songs == 876 - 4 && c.Known == 876 - 4 && c.Outfits == 79 + 96 && c.Movies == 9 && c.Help == 60 && c.Milestones == 64 + 2 && c.Notices == 1,
               "complete save: the counts of 13.0.5's lists (" + c + ")");
         check((first[CompleteSave.BgmOwned + 4] & 0x20) != 0 && (first[CompleteSave.BgmKnown + 4] & 0x20) == 0,
               "complete save: a DLC song the game gave kept, not marked known by it");
