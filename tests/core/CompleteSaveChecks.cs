@@ -69,6 +69,32 @@ static class CompleteSaveChecks
         check(c2 != null && c2.Total == 0 && again.SequenceEqual(d), what + ": a second run changes nothing");
     }
 
+    /// <summary>(0.6.0) "Unlock all fighters" with the complete save off: only the fighters' part (tools/unlock_all.py)</summary>
+    static void UnlockOnly(Action<bool, string> check)
+    {
+        var d = Fresh();
+        var before = (byte[])d.Clone();
+        var c = CompleteSave.UnlockFightersIn(d, new DateTime(2026, 12, 13, 12, 0, 0));
+        check(c != null && c.FightersOnly && c.Fighters.Count == 66 && !c.Fighters.Contains(74) && c.Milestones == 64 && c.Challenges == 0 && c.Songs == 0,
+              "unlock fighters: 66 base-game fighters and the 64 fighter milestones, nothing else (" + c + ")");
+        check(Enumerable.Range(0, CompleteSave.BaseFighters).All(n => d[CompleteSave.Flags + 8 * n] == 1 && d[CompleteSave.Flags + 8 * n + 1] == 0),
+              "unlock fighters: every base-game fighter selectable, no challenger left");
+        check(Enumerable.Range(CompleteSave.Flags + 8 * CompleteSave.BaseFighters, 8 * 16).All(i => d[i] == before[i]), "unlock fighters: the DLC fighters untouched");
+        (int At, int Len)[] mine = { (CompleteSave.Flags, 8 * CompleteSave.BaseFighters), (CompleteSave.OldDarkSamus, 8), (CompleteSave.Milestones, 8 * 66), (CompleteSave.MilestonesReached, 9) };
+        var changed = Enumerable.Range(0, d.Length).Where(i => d[i] != before[i]).ToList();
+        check(changed.All(i => mine.Any(r => i >= r.At && i < r.At + r.Len)), "unlock fighters: only the fighter table and the fighter milestones change");
+        foreach (int m in new[] { 0, 2, 65 })
+            check(BitConverter.ToUInt64(d, CompleteSave.Milestones + 8 * m) >> 63 == 1 && (d[CompleteSave.MilestonesReached + m / 8] >> (m % 8) & 1) == 1, "unlock fighters: milestone " + m + " recorded and reached");
+        check(BitConverter.ToUInt64(d, CompleteSave.Milestones + 8 * 133) == 0, "unlock fighters: the board's milestones left to the complete save");
+        var again = (byte[])d.Clone();
+        check(CompleteSave.UnlockFightersIn(again, DateTime.Now).Total == 0 && again.SequenceEqual(d), "unlock fighters: a second run changes nothing");
+        var full = (byte[])d.Clone();
+        var cf = CompleteSave.CompleteIn(full, DateTime.Now);
+        check(cf.Fighters.Count == 0 && cf.Challenges == 124, "unlock fighters, then the complete save: the rest still completed");
+        var odd = Fresh(); BitConverter.GetBytes(0xD004).CopyTo(odd, 8);
+        check(CompleteSave.UnlockFightersIn(odd, DateTime.Now) == null, "unlock fighters: a save of another version left alone");
+    }
+
     public static void Run(Action<bool, string> check)
     {
         OnSave(check, Fresh(), "complete save (made-up fresh save)");
@@ -89,6 +115,7 @@ static class CompleteSaveChecks
         check(Enumerable.Range(3, 65).All(m => BitConverter.ToUInt64(oldTool, CompleteSave.Milestones + 8 * m) == BitConverter.ToUInt64(oldBefore, CompleteSave.Milestones + 8 * m)),
               "complete save: the old tool's records inside the table kept (only their bits set)");
         check(CompleteSave.CompleteIn(oldTool, DateTime.Now).Total == 0, "complete save: repaired once");
+        UnlockOnly(check);
         string real = Environment.GetEnvironmentVariable("OPENSMASH_TEST_REAL_SAVE");
         if (!string.IsNullOrEmpty(real) && File.Exists(real)) OnSave(check, File.ReadAllBytes(real), "complete save (" + Path.GetFileName(real) + ")");
 
@@ -104,10 +131,11 @@ static class CompleteSaveChecks
 
         // Apply on a made-up folder
         string root = Path.Combine(Path.GetTempPath(), "os-complete-save-" + Guid.NewGuid().ToString("N"));
-        string prevEnv = Environment.GetEnvironmentVariable(CompleteSave.EnvName);
+        string prevEnv = Environment.GetEnvironmentVariable(CompleteSave.EnvName), prevUnlock = Environment.GetEnvironmentVariable(CompleteSave.UnlockEnvName);
         try
         {
             Environment.SetEnvironmentVariable(CompleteSave.EnvName, null);
+            Environment.SetEnvironmentVariable(CompleteSave.UnlockEnvName, null);
             Directory.CreateDirectory(Path.Combine(root, "dump", "exefs"));
             var main = new byte[0x100];
             "NSO0"u8.ToArray().CopyTo(main, 0);
@@ -120,8 +148,29 @@ static class CompleteSaveChecks
             var save = Fresh();
             File.WriteAllBytes(file, save);
             check(CompleteSave.SettingOn(root) && CompleteSave.Enabled(root), "apply: on by default");
+            check(CompleteSave.UnlockSettingOn(root) && CompleteSave.UnlockEnabled(root), "apply: unlock all fighters on by default");
             CompleteSave.SetSetting(root, false);
-            check(!CompleteSave.Enabled(root) && CompleteSave.Apply(root) == "" && File.ReadAllBytes(file).SequenceEqual(save), "apply: off in the settings, nothing");
+            CompleteSave.SetUnlockSetting(root, false);
+            check(!CompleteSave.Enabled(root) && !CompleteSave.UnlockEnabled(root) && CompleteSave.Apply(root) == "" && File.ReadAllBytes(file).SequenceEqual(save),
+                  "apply: both off in the settings, nothing");
+            check(File.ReadAllText(Path.Combine(root, "config", CompleteSave.UnlockSettingFile)).Trim() == "off", "apply: unlock off written to config/unlock_fighters.txt");
+            Environment.SetEnvironmentVariable(CompleteSave.UnlockEnvName, "1");
+            check(CompleteSave.UnlockEnabled(root), "apply: SSBU_UNLOCK_FIGHTERS=1 wins over the setting");
+            Environment.SetEnvironmentVariable(CompleteSave.UnlockEnvName, null);
+            // the complete save off, unlock all fighters on: only the fighters, its own backup, logged
+            CompleteSave.SetUnlockSetting(root, true);
+            string unlocked = CompleteSave.Apply(root);
+            var afterUnlock = File.ReadAllBytes(file);
+            string[] ub = Directory.GetFiles(Path.Combine(root, "save_backups"), "*.before-unlock-*");
+            check(unlocked.StartsWith("unlock fighters: 66 fighters unlocked, 64 milestones") && ub.Length == 1 && File.ReadAllBytes(ub[0]).SequenceEqual(save),
+                  "apply: complete save off, unlock on: fighters only, a copy first (" + unlocked + ")");
+            check(Enumerable.Range(0, CompleteSave.BaseFighters).All(n => afterUnlock[CompleteSave.Flags + 8 * n] == 1) && afterUnlock[CompleteSave.Challenges] == save[CompleteSave.Challenges],
+                  "apply: unlock only: fighters unlocked, the board as it was");
+            check(File.ReadAllText(CompleteSave.LogFile(root)).Contains("unlock fighters: 66 fighters"), "apply: unlock logged");
+            check(CompleteSave.Apply(root) == "" && Directory.GetFiles(Path.Combine(root, "save_backups")).Length == 1, "apply: unlock again, nothing written");
+            CompleteSave.SetUnlockSetting(root, false);
+            File.WriteAllBytes(file, save);
+            Directory.Delete(Path.Combine(root, "save_backups"), true);
             Environment.SetEnvironmentVariable(CompleteSave.EnvName, "1");
             check(CompleteSave.Enabled(root), "apply: SSBU_COMPLETE_SAVE=1 wins over the setting");
             Environment.SetEnvironmentVariable(CompleteSave.EnvName, null);
@@ -154,6 +203,7 @@ static class CompleteSaveChecks
         finally
         {
             Environment.SetEnvironmentVariable(CompleteSave.EnvName, prevEnv);
+            Environment.SetEnvironmentVariable(CompleteSave.UnlockEnvName, prevUnlock);
             try { Directory.Delete(root, true); } catch { }
         }
     }

@@ -40,6 +40,12 @@
 // Else a copy first: save_backups/system_data.bin.before-complete-<time> (beside save/, as tools/unlock_all.py's), then
 // the new save written beside the old one and moved over it.
 // On by default; config/complete_save.txt "off" (Settings > Save) turns it off; SSBU_COMPLETE_SAVE=1 / 0 wins over both.
+// Unlock all fighters (Settings > Save, its own setting): with the complete save off, only the fighters' part (the same as
+// tools/unlock_all.py: the base-game fighters 0..73 selectable, no challenger left, the fighter milestones 0 and 2..65
+// marked as already shown, the old tool's misplaced record cleared). The DLC fighters stay the game's. Same rules as above
+// (game closed, lock free, backup save_backups/system_data.bin.before-unlock-<time>, nothing to do: nothing written).
+// On by default; config/unlock_fighters.txt "off" turns it off; SSBU_UNLOCK_FIGHTERS=1 / 0 wins. With the complete save
+// on the fighters are always unlocked (they are part of it).
 // A first start without a save: the game makes it; the next start completes it.
 using System;
 using System.Collections.Generic;
@@ -52,7 +58,7 @@ namespace OpenSmash.Core
 {
     public static class CompleteSave
     {
-        public const string SettingFile = "complete_save.txt", EnvName = "SSBU_COMPLETE_SAVE", User = "0123456789abcdeffedcba9876543210";
+        public const string SettingFile = "complete_save.txt", EnvName = "SSBU_COMPLETE_SAVE", UnlockSettingFile = "unlock_fighters.txt", UnlockEnvName = "SSBU_UNLOCK_FIGHTERS", User = "0123456789abcdeffedcba9876543210";
         /// <summary>the game version whose save layout this knows, by its main module's build id (tools/unlock_all.py's LAYOUTS)</summary>
         public const string BuildId1305 = "21450C647B8C5940ED5B68218EA128FD3C5D597D";
         public const int Size = 0x5B4AF8, Format = 0x1B, Version1305 = 0xD005;
@@ -69,25 +75,39 @@ namespace OpenSmash.Core
         // ---- the setting
 
         /// <summary>the player's choice (Settings > Save): on unless config/complete_save.txt says off</summary>
-        public static bool SettingOn(string root)
+        public static bool SettingOn(string root) => FileOn(root, SettingFile);
+
+        public static void SetSetting(string root, bool on) => WriteSetting(root, SettingFile, on);
+
+        /// <summary>SSBU_COMPLETE_SAVE=1 / 0 (also on / off), else the setting</summary>
+        public static bool Enabled(string root) => EnvOr(EnvName, () => SettingOn(root));
+
+        /// <summary>the player's choice "Unlock all fighters" (Settings > Save): on unless config/unlock_fighters.txt says off</summary>
+        public static bool UnlockSettingOn(string root) => FileOn(root, UnlockSettingFile);
+
+        public static void SetUnlockSetting(string root, bool on) => WriteSetting(root, UnlockSettingFile, on);
+
+        /// <summary>SSBU_UNLOCK_FIGHTERS=1 / 0 (also on / off), else the setting</summary>
+        public static bool UnlockEnabled(string root) => EnvOr(UnlockEnvName, () => UnlockSettingOn(root));
+
+        static bool FileOn(string root, string name)
         {
-            try { string f = Path.Combine(root, "config", SettingFile); return !(File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase)); }
+            try { string f = Path.Combine(root, "config", name); return !(File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase)); }
             catch { return true; }
         }
 
-        public static void SetSetting(string root, bool on)
+        static void WriteSetting(string root, string name, bool on)
         {
             Directory.CreateDirectory(Path.Combine(root, "config"));
-            File.WriteAllText(Path.Combine(root, "config", SettingFile), on ? "on\n" : "off\n");
+            File.WriteAllText(Path.Combine(root, "config", name), on ? "on\n" : "off\n");
         }
 
-        /// <summary>SSBU_COMPLETE_SAVE=1 / 0 (also on / off), else the setting</summary>
-        public static bool Enabled(string root)
+        static bool EnvOr(string name, Func<bool> setting)
         {
-            string e = (Environment.GetEnvironmentVariable(EnvName) ?? "").Trim().ToLowerInvariant();
+            string e = (Environment.GetEnvironmentVariable(name) ?? "").Trim().ToLowerInvariant();
             if (e is "1" or "on" or "true") return true;
             if (e is "0" or "off" or "false") return false;
-            return SettingOn(root);
+            return setting();
         }
 
         // ---- the save's bytes
@@ -98,8 +118,10 @@ namespace OpenSmash.Core
             public List<int> Fighters = new List<int>();
             public int Milestones, Challenges, Songs, Known, Outfits, Movies, Help, Notices, Repaired;
             public int Total => Fighters.Count + Milestones + Challenges + Songs + Known + Outfits + Movies + Help + Notices + Repaired;
-            public override string ToString() =>
-                $"{Fighters.Count} fighters unlocked, {Challenges} challenges cleared, {Songs} songs given ({Known} marked known), {Outfits} Mii outfits, " +
+            public bool FightersOnly;
+            public override string ToString() => FightersOnly
+                ? $"{Fighters.Count} fighters unlocked, {Milestones} milestones marked as already shown" + (Repaired > 0 ? ", the old unlock tool's misplaced record cleared" : "")
+                : $"{Fighters.Count} fighters unlocked, {Challenges} challenges cleared, {Songs} songs given ({Known} marked known), {Outfits} Mii outfits, " +
                 $"{Movies} movies, {Help} help pages read, {Milestones} milestones and {Notices} notices marked as already shown" +
                 (Repaired > 0 ? ", the old unlock tool's misplaced record cleared" : "");
         }
@@ -165,16 +187,7 @@ namespace OpenSmash.Core
         {
             if (NotKnown(d) != null) return null;
             var c = new Changes();
-            int order = Enumerable.Range(0, BaseFighters).Max(n => (int)d[Flags + 8 * n + 4]);
-            for (int n = 0; n < BaseFighters; n++)
-            {
-                int o = Flags + 8 * n;
-                if (d[o] == 1) continue;
-                if (d[o + 4] == 0 && order < 255) d[o + 4] = (byte)++order;
-                d[o] = 1;
-                d[o + 1] = d[o + 2] = d[o + 3] = 0;
-                c.Fighters.Add(n);
-            }
+            UnlockFighters(d, c);
             c.Milestones = MarkMilestones(d, FighterMilestones, MilestoneRecord(now, 4)) + MarkMilestones(d, BoardMilestones, MilestoneRecord(now, 2));
             var ch = new byte[(ChallengeCount * 3 + 7) / 8];
             for (int k = 0; k < ChallengeCount; k++) { ch[3 * k / 8] |= (byte)(1 << (3 * k % 8)); ch[(3 * k + 1) / 8] |= (byte)(1 << ((3 * k + 1) % 8)); }
@@ -188,9 +201,41 @@ namespace OpenSmash.Core
             c.Movies = Or(d, Movies, Hex(MoviesMask));
             c.Help = Or(d, Help, Hex(HelpMask));
             c.Notices = Or(d, Notices, Hex(NoticesMask));
-            ulong old = BitConverter.ToUInt64(d, OldDarkSamus);
-            if (old >> 63 == 1 && (old >> 48 & 0xFF) == 3) { Array.Clear(d, OldDarkSamus, 8); c.Repaired = 1; }
+            c.Repaired = RepairOldRecord(d);
             return c;
+        }
+
+        /// <summary>only the fighters' part of CompleteIn (tools/unlock_all.py): the base-game fighters selectable, the fighter
+        /// milestones marked, the old tool's record cleared; null when d is not a save to change (NotKnown)</summary>
+        public static Changes UnlockFightersIn(byte[] d, DateTime now)
+        {
+            if (NotKnown(d) != null) return null;
+            var c = new Changes { FightersOnly = true };
+            UnlockFighters(d, c);
+            c.Milestones = MarkMilestones(d, FighterMilestones, MilestoneRecord(now, 4));
+            c.Repaired = RepairOldRecord(d);
+            return c;
+        }
+
+        static int RepairOldRecord(byte[] d)
+        {
+            ulong old = BitConverter.ToUInt64(d, OldDarkSamus);
+            if (old >> 63 == 1 && (old >> 48 & 0xFF) == 3) { Array.Clear(d, OldDarkSamus, 8); return 1; }
+            return 0;
+        }
+
+        static void UnlockFighters(byte[] d, Changes c)
+        {
+            int order = Enumerable.Range(0, BaseFighters).Max(n => (int)d[Flags + 8 * n + 4]);
+            for (int n = 0; n < BaseFighters; n++)
+            {
+                int o = Flags + 8 * n;
+                if (d[o] == 1) continue;
+                if (d[o + 4] == 0 && order < 255) d[o + 4] = (byte)++order;
+                d[o] = 1;
+                d[o + 1] = d[o + 2] = d[o + 3] = 0;
+                c.Fighters.Add(n);
+            }
         }
 
         // ---- the save on disk
@@ -285,39 +330,41 @@ namespace OpenSmash.Core
             catch { }
         }
 
-        /// <summary>the complete save applied to root's save when it is on (Enabled) and allowed now (see the top of this file);
-        /// what was done, also written to build/complete_save.log ("" = nothing done). Never throws.</summary>
+        /// <summary>the complete save applied to root's save when it is on (Enabled), else the fighters unlocked when that is on
+        /// (UnlockEnabled), when allowed now (see the top of this file); what was done, also written to build/complete_save.log
+        /// ("" = nothing done). Never throws. force: the complete save whatever the settings say.</summary>
         public static string Apply(string root, bool force = false)
         {
             string said;
-            try { said = ApplyCore(root, force); }
+            try { said = ApplyCore(root, force || Enabled(root), !force && UnlockEnabled(root)); }
             catch (Exception e) { said = "complete save: not applied, " + e.GetType().Name + ": " + e.Message; }
             if (said != "") Log(root, said);
             return said;
         }
 
-        static string ApplyCore(string root, bool force)
+        static string ApplyCore(string root, bool complete, bool unlock)
         {
-            if (!force && !Enabled(root)) return "";
+            if (!complete && !unlock) return "";
+            string what = complete ? "complete save" : "unlock fighters";
             string file = SaveFile(root);
             if (!File.Exists(file)) return "";      // (the game makes its save at its first start; the next start completes it)
             string id = MainBuildId(root);
-            if (id != BuildId1305) return "complete save: not applied, the game built here is not 13.0.5 (main " + (id == "" ? "unreadable" : id.Substring(0, Math.Min(16, id.Length))) + ")";
-            if (File.Exists(SaveDir(root) + ".commit")) return "complete save: not applied, a save the game was writing is still to be finished (its next start does it)";
-            if (GameRunning(root)) return "complete save: not applied, the game is running";
+            if (id != BuildId1305) return what + ": not applied, the game built here is not 13.0.5 (main " + (id == "" ? "unreadable" : id.Substring(0, Math.Min(16, id.Length))) + ")";
+            if (File.Exists(SaveDir(root) + ".commit")) return what + ": not applied, a save the game was writing is still to be finished (its next start does it)";
+            if (GameRunning(root)) return what + ": not applied, the game is running";
             using (var held = LockSaves(root))
             {
-                if (held == null) return "complete save: not applied, the save is being written by another process";
-                if (File.Exists(SaveDir(root) + ".commit")) return "complete save: not applied, a save the game was writing is still to be finished";
+                if (held == null) return what + ": not applied, the save is being written by another process";
+                if (File.Exists(SaveDir(root) + ".commit")) return what + ": not applied, a save the game was writing is still to be finished";
                 byte[] d = File.ReadAllBytes(file);
                 string why = NotKnown(d);
-                if (why != null) return "complete save: not applied, " + why;
+                if (why != null) return what + ": not applied, " + why;
                 var before = (byte[])d.Clone();
-                var c = CompleteIn(d, DateTime.Now);
+                var c = complete ? CompleteIn(d, DateTime.Now) : UnlockFightersIn(d, DateTime.Now);
                 if (c == null || c.Total == 0) return "";
                 string backups = Path.Combine(root, "save_backups");
                 Directory.CreateDirectory(backups);
-                string backup = Path.Combine(backups, "system_data.bin.before-complete-" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                string backup = Path.Combine(backups, "system_data.bin.before-" + (complete ? "complete-" : "unlock-") + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
                 if (File.Exists(backup)) backup += "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
                 File.WriteAllBytes(backup, before);
                 string tmp = file + ".complete.tmp";
@@ -327,7 +374,7 @@ namespace OpenSmash.Core
                     f.Flush(true);
                 }
                 File.Move(tmp, file, true);
-                return "complete save: " + c + " (the save before it: " + backup + ")";
+                return what + ": " + c + " (the save before it: " + backup + ")";
             }
         }
     }

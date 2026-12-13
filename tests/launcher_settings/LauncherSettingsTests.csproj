@@ -21,5 +21,6 @@
     <Compile Include="UpdateBuildLabelTests.cs" />
     <Compile Include="ForcedUpdateTests.cs" />
     <Compile Include="PresetTests.cs" />
+    <Compile Include="SaveTabTests.cs" />
   </ItemGroup>
 </Project>
