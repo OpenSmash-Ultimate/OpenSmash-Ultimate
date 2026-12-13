@@ -423,7 +423,7 @@ namespace OpenSmash.Launcher
                 float ex = x + bw + 18 * s;
                 using (var b = new SolidBrush(A(Theme.Accent)))
                     g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                Theme.Label(g, "NEWS", FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                Theme.Label(g, SectionEyebrow("02 / NEWS"), FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
                 PopFade(g, st);
             }
 

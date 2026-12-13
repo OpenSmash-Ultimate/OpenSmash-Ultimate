@@ -890,8 +890,16 @@ namespace OpenSmash.Launcher
         }
 
         // ---------------------------------------------------------------------------
-        // Section heading: "02 / MODS" eyebrow and the big title, which slides in skewed
+        // Section heading: "03 / MODS" eyebrow and the big title, which slides in skewed
         // under a white bar that wipes across it (.big.reveal)
+        // "05 / SETTINGS": the number as is, the word through the catalog (a whole "NN / WORD" key wins when a catalog has one)
+        static string SectionEyebrow(string eyebrow)
+        {
+            string t = UiLocale.Text(eyebrow);
+            int i = eyebrow.IndexOf(" / ", StringComparison.Ordinal);
+            return t != eyebrow || i < 0 ? t : eyebrow.Substring(0, i + 3) + UiLocale.Text(eyebrow.Substring(i + 3));
+        }
+
         void PaintSectionHead(Graphics g, string eyebrow, string title)
         {
             float s = _s, t = (float)(Now - _viewAt), x = Gutter * s;
@@ -905,7 +913,7 @@ namespace OpenSmash.Launcher
                 float ex = x + bw + 18 * s;
                 using (var b = new SolidBrush(A(Theme.Accent)))
                     g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                Theme.Label(g, eyebrow, FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                Theme.Label(g, SectionEyebrow(eyebrow), FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
                 PopFade(g, st);
             }
 
@@ -1091,7 +1099,7 @@ namespace OpenSmash.Launcher
         void PaintMods(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
-            PaintSectionHead(g, "02 / MODS", "MODS");
+            PaintSectionHead(g, "03 / MODS", "MODS");
 
             float cardY = ContentTop * s, cardH = 136 * s, gap = 16 * s;   // (0.6.0: five cards, their text on two lines)
             int cards = ModActionCount;
@@ -1123,8 +1131,9 @@ namespace OpenSmash.Launcher
                 float sp = 11 * s * 0.16f;
                 int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
                 Theme.Label(g, $"INSTALLED  ({packages})", hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp);
-                // (a launch preset's set is on now: All my mods on the PLAY page brings this page's own back)
-                if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied)
+                // (a launch preset's set is on now: All my mods on the PLAY page brings this page's own back; only while the
+                // mods on are the preset's own: a mod turned on or off here by hand makes it a set of your own again)
+                if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied))
                     Theme.Label(g, UiLocale.Format("PRESET \"{0}\" IS ON  ·  ALL MY MODS BRINGS YOUR OWN BACK", applied.Name.ToUpperInvariant()), hf, A(Theme.Warn),
                         x + Theme.TextWidth(g, $"INSTALLED  ({packages})", hf, sp) + 24 * s, top - 26 * s, 20 * s, sp);
                 Theme.Label(g, "FILES", hf, A(Theme.Dim), 0, top - 26 * s, 20 * s, sp, StringAlignment.Far, sizeR);
@@ -1457,7 +1466,7 @@ namespace OpenSmash.Launcher
         void PaintModsBrowser(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s;
-            PaintSectionHead(g, "02 / MODS", "BROWSE MODS");
+            PaintSectionHead(g, "03 / MODS", "BROWSE MODS");
             {
                 var st = PushFade(g, Up((float)(Now - _viewAt), 0.4f), 16 * s);
                 Theme.Label(g, "POWERED BY GAMEBANANA", FM(12 * s), A(Theme.Dim), 0, SectionTitleTop * s + 14 * s, 20 * s, 12 * s * 0.16f, StringAlignment.Far, W - x);
@@ -1490,7 +1499,7 @@ namespace OpenSmash.Launcher
         void PaintSetupModding(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
-            PaintSectionHead(g, "02 / MODS", "PLUGINS");
+            PaintSectionHead(g, "03 / MODS", "PLUGINS");
 
             {
                 var st = PushReveal(g, 0);
@@ -1603,7 +1612,7 @@ namespace OpenSmash.Launcher
         void PaintSettings(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
-            PaintSectionHead(g, "03 / SETTINGS", "SETTINGS");
+            PaintSectionHead(g, "05 / SETTINGS", "SETTINGS");
 
             var vis = GetVisibleSettings();
             float headerH = 34 * s, rowH = 74 * s;
@@ -2012,13 +2021,14 @@ namespace OpenSmash.Launcher
             string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
             Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
             if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, ty + 70 * s, cwIn - pad * 2, 54 * s);
-            // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too)
-            Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FM(12 * s), A(Theme.Dim), x + pad, listTop + ch - 110 * s, 16 * s, 12 * s * 0.08f);
+            // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too. The two
+            // lines end 18 px over the buttons (by = ch - 72): they touched them before)
+            Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FM(12 * s), A(Theme.Dim), x + pad, listTop + ch - 128 * s, 16 * s, 12 * s * 0.08f);
             if (_updateLocal.Length > 0 || _updateHead.Length > 0)
             {
                 Font vf = FM(12 * s);
                 string versions = UiLocale.Interpolate($"THIS COPY  {(_updateLocal.Length > 0 ? ShortCommit(_updateLocal) : "?")}   \u00B7   GITHUB  {(_updateHead.Length > 0 ? ShortCommit(_updateHead) : "?")}");
-                Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, listTop + ch - 88 * s, 16 * s, 12 * s * 0.08f);
+                Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, listTop + ch - 106 * s, 16 * s, 12 * s * 0.08f);
             }
             float bh = 44 * s, by = listTop + ch - bh - 28 * s;
             float wBuild = 220 * s, wApply = 150 * s, wCheck = 210 * s, gap = 12 * s;

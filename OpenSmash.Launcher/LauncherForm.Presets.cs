@@ -43,6 +43,14 @@ namespace OpenSmash.Launcher
         /// <summary>the installed mods (folder -> on), without the code patches' switch</summary>
         Dictionary<string, bool> InstalledMods() => _mods.Where(m => m.Name != CodePatches).GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First().Enabled);
 
+        /// <summary>the mods on now are exactly the preset's (its mods no longer installed left out)</summary>
+        bool PresetIsOnNow(LaunchPreset p)
+        {
+            var installed = InstalledMods();
+            var want = new HashSet<string>(p.Mods.Where(installed.ContainsKey), StringComparer.Ordinal);
+            return want.SetEquals(installed.Where(kv => kv.Value).Select(kv => kv.Key));
+        }
+
         /// <summary>mods.json's own code_patches (null: absent, as the game decides)</summary>
         bool? CodePatchesSetting()
         {
