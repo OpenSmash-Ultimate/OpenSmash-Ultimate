@@ -69,7 +69,7 @@ public sealed partial class ClassicSurface
             while (titlePx > 18 * s && ArtworkTheme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
             ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, cy + 52 * s, 26 * s, 0.3f * s);
             // (ranked is per fighter since 20/11: each fighter has its own rating, tier and board place; the line shrinks to fit)
-            string blurb = "Tournament rules. Each fighter has its own rating and tier, Bronze to Grandmaster. Same account as OpenSmash.";
+            string blurb = "Tournament rules. Each fighter has its own rating and tier.";
             float blurbPx = 14 * s;
             while (blurbPx > 11 * s && ArtworkTheme.TextWidth(g, blurb, FB(blurbPx)) > maxTitleW) blurbPx -= 0.5f * s;
             ArtworkTheme.DrawText(g, blurb, FB(blurbPx), A(ArtworkTheme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
