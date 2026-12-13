@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 namespace OpenSmash.Launcher
 {
-    // The home page's right column: the player's Discord account (sign in, or their name, avatar, GSP and position),
+    // The PROFILE page's right column (0.6.0; the home page's before): the player's Discord account (sign in, or their name, avatar, GSP and position),
     // the lobby's players online now and open rooms, and the GSP leaderboard's top 10 with a link to the site's page
     // (CommunityFeed.cs). The lobby's own pages are asked again every minute; a lobby that does not answer shows as
     // offline, the last numbers kept. What comes from the accounts service (the top mastery, the region's players
@@ -172,7 +172,7 @@ namespace OpenSmash.Launcher
             }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { }
             finally { Interlocked.Exchange(ref _communityBusy, 0); }
-            if (_view == "home") Invalidate();
+            if (_view == "competitive") Invalidate();
         }
 
         // The accounts service's part (OpenSmash.Core.CommunityPoll): the region's players online and the top mastery,
@@ -202,7 +202,7 @@ namespace OpenSmash.Launcher
             }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { }
             finally { Interlocked.Exchange(ref _serviceBusy, 0); }
-            if (_view == "home") Invalidate();
+            if (_view == "competitive") Invalidate();
             if (_view == "competitive") _ = RankedRefresh();   // (the COMPETITIVE page's board, asked again with the rest while shown)
         }
 
@@ -238,7 +238,7 @@ namespace OpenSmash.Launcher
                 catch (Exception e) when (e is System.Net.Http.HttpRequestException or TaskCanceledException or ArgumentException
                                           or System.IO.IOException or OutOfMemoryException) { }
             }
-            if (_view == "home") Invalidate();
+            if (_view == "competitive") Invalidate();
         }
 
         // ---- Rich Presence: the launcher's, until the game starts ---------------------------------------------------
@@ -302,13 +302,13 @@ namespace OpenSmash.Launcher
             return false;
         }
 
-        // The column right of the hero, from the kicker's line down to above the chips.
-        void PaintCommunity(Graphics g, int W, int H)
+        // The PROFILE page's right column (0.6.0; the home page's before): the account, the players online now, the top
+        // mastery; from y down, w wide at the window's right.
+        void PaintCommunity(Graphics g, int W, int H, float y, float w)
         {
-            float s = _s, t = (float)(Now - _heroAt);
-            float w = 340 * s, x = W - 40 * s - w, y = 128 * s;
-            if (x < 860 * s) return;   // (a window too narrow for it)
-            var st = PushFade(g, Up(t, 1.3f), 24 * s);
+            float s = _s, t = (float)(Now - _viewAt);
+            float x = W - Gutter * s - w;
+            var st = PushFade(g, Up(t, 0.3f), 24 * s);
             void Panel(float py, float ph)
             {
                 using var p = Theme.Para(x, py, w, ph, 8 * s);

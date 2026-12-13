@@ -62,7 +62,8 @@ static partial class Tests
             UpdateChannel().GetAwaiter().GetResult();
             GameRestart(Path.Combine(root, "restart"));
             GameClose();
-            ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED card and Settings > SSBU Arena)
+            PresetStoreChecks(Path.Combine(root, "presets"));   // (PresetTests.cs: 0.6.0's launch presets, the file)
+            ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
             UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
@@ -632,7 +633,7 @@ static partial class Tests
         Check(OpenSmash.Core.CommunityPoll.Parse(null) == TimeSpan.FromMinutes(5), "the accounts service asked again every 5 minutes");
     }
 
-    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws the home page's column and the remap page off screen into PNGs)
+    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws the PROFILE page's column - the home page's before 0.6.0 - and the remap page off screen into PNGs)
     static void Render(string repo, string outDir)
     {
         Directory.CreateDirectory(repo);
@@ -660,12 +661,13 @@ static partial class Tests
             using var bmp = new System.Drawing.Bitmap(1280, 720); form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 1280, 720));
             bmp.Save(Path.Combine(outDir, name));
         }
-        // (the server region: Auto with a pick kept, as after a start; the home page says whose numbers these are)
+        // (the server region: Auto with a pick kept, as after a start; the PROFILE page says whose numbers these are)
         Directory.CreateDirectory(Path.Combine(repo, "config"));
         File.WriteAllText(Path.Combine(repo, "config", "server_region_auto.txt"), "eu 24 1700000000\n");
         File.WriteAllText(Path.Combine(repo, "online_server.txt"), "auto\n");
         type.GetMethod("RegionView", flags)!.Invoke(form, null);
-        Shot("home.png", "home");
+        Set("_view", "competitive");
+        Shot("profile.png", "competitive");
         type.GetMethod("ReadSettings", flags)!.Invoke(form, null);
         Set("_view", "settings");
         Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "Online"));

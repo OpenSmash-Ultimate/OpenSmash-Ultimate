@@ -77,7 +77,7 @@ namespace OpenSmash.Launcher
         readonly HashSet<string> _knownGroups = new();
         List<ModLine> _modLines = new();
         List<(string Name, string Version, bool Fetched, string Status, string Source)> _stdPlugins = new();
-        string _view = "home"; // home, mods, mods_browser, setup_modding, settings
+        string _view = "play"; // play (0.6.0: the first page), news, mods, mods_browser, setup_modding, presets, competitive (PROFILE), settings
         readonly Stack<string> _navBack = new();
         int _sel = 0;
         string _hover = "";
@@ -350,6 +350,8 @@ namespace OpenSmash.Launcher
             // Initial data
             RefreshInfo();
             LoadLaunchMode();
+            LoadLastMode();   // (LauncherForm.PlayMenu.cs: the card last played, marked)
+            PresetsReload();   // (LauncherForm.Presets.cs)
 
             _settingsTabs = new[]
             {
@@ -472,13 +474,12 @@ namespace OpenSmash.Launcher
             return SettingDefaults.Renderer(v);
         }
 
-        string RendererChip() => RendererAsked() switch { "vulkan" => "VULKAN RENDERER", "direct3d11" => "D3D11 RENDERER", _ => "AUTO RENDERER" };
 
         int _modsGen;
 
         void UpdateMods() { _ = RefreshMods(); }
 
-        Task RefreshMods()
+        Task<bool> RefreshMods()
         {
             var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int gen = System.Threading.Interlocked.Increment(ref _modsGen);
@@ -2369,9 +2370,10 @@ namespace OpenSmash.Launcher
         // View switching
         void GoView(string name, bool record = true)
         {
+            if (name == "home") name = "play";   // (0.6.0: no home page; PLAY is the first page)
             if (record && name != _view)
             {
-                if (name == "home") _navBack.Clear();
+                if (name == "play") _navBack.Clear();
                 else _navBack.Push(_view);
             }
             if (_view == "settings" && name != "settings") CommitEdit();
@@ -2392,6 +2394,8 @@ namespace OpenSmash.Launcher
             if (name == "settings") { if (!_settingsLoaded) ReadSettings(); else ReloadSettingsIfChanged(); }
             if (name == "competitive") _ = RankedRefresh();   // (LauncherForm.Competitive.cs)
             if (name == "news") NewsEnter();   // (LauncherForm.Notices.cs)
+            if (name == "play") PlayEnter();   // (LauncherForm.PlayMenu.cs)
+            if (name != "play") _presetsOpen = false;
 
             // The marketplace caches what is installed (plugins, loaders, mods) so its
             // requirement chips stay accurate; refresh it whenever it is opened.
@@ -2402,7 +2406,7 @@ namespace OpenSmash.Launcher
 
         void GoBack()
         {
-            string prev = _navBack.Count > 0 ? _navBack.Pop() : "home";
+            string prev = _navBack.Count > 0 ? _navBack.Pop() : "play";
             GoView(prev, record: false);
         }
 
@@ -2610,6 +2614,8 @@ namespace OpenSmash.Launcher
 
         void OnMouseWheel(object sender, MouseEventArgs e)
         {
+            if (_view == "play" && _presetsOpen) { PresetsWheel(e.Delta); return; }   // (LauncherForm.Presets.cs)
+            if (_view == "presets") { PresetEditorWheel(e.Delta); return; }
             if (_view == "mods")
             {
                 if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:"))
@@ -2772,13 +2778,7 @@ namespace OpenSmash.Launcher
             if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
             if (_view == "play") PlayKey(e);
             else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)
-            else if (_view == "home")
-            {
-                if (e.KeyCode == Keys.Up) { _sel = (_sel + _menuItems.Length - 1) % _menuItems.Length; Invalidate(); }
-                if (e.KeyCode == Keys.Down) { _sel = (_sel + 1) % _menuItems.Length; Invalidate(); }
-                if (e.KeyCode == Keys.Enter) ActivateHit($"menu:{_sel}");
-                if (e.KeyCode == Keys.Escape && !_padPressing) Close();   // (the pad's B backs out of pages, never quits)
-            }
+            else if (_view == "presets") PresetEditorKey(e);   // (LauncherForm.PresetEditor.cs)
             else if (_view == "mods")
             {
                 if (_showSetupPrompt)
@@ -2895,20 +2895,13 @@ namespace OpenSmash.Launcher
             if (ActivatePlayHit(id)) return;   // (LauncherForm.PlayMenu.cs)
             if (ActivateArenaHit(id)) return;   // (LauncherForm.Arena.cs: the RANKED card's buttons)
             if (ActivateNavHit(id)) return;
-            if (id.StartsWith("menu:"))
-            {
-                int i = int.Parse(id.Substring(5));
-                if (i == 0) OpenPlayPage();
-                else if (i == 1) GoView("mods");
-                else if (i == 2) GoView("settings");
-                else Close();
-            }
-            else if (id == "back") GoBack();
+            if (id == "back") GoBack();
             else if (id == "close") Close();
             else if (id == "act:browse") GoView("mods_browser");
             else if (id == "act:setup") GoView("setup_modding");
             else if (id == "act:check") _ = CheckMods();
             else if (id == "act:share") { _sharePrompt = true; PlayPopup(); Invalidate(); }
+            else if (id == "act:presets") OpenPresetEditor(_presetSel);   // (LauncherForm.PresetEditor.cs)
             else if (id == "act:build") _ = BuildPlugins();
             else if (id == "act:open" && Directory.Exists(_modsDir))
                 Process.Start("explorer.exe", $"\"{_modsDir}\"");
@@ -3001,7 +2994,7 @@ namespace OpenSmash.Launcher
             else if (id == "setup_prompt:cancel")
             {
                 _showSetupPrompt = false;
-                GoView("home");
+                GoView("play");
             }
             else if (id.StartsWith("modopen:"))
             {
@@ -3875,10 +3868,16 @@ namespace OpenSmash.Launcher
                     await Task.Run(() => OsMods(new[] { "vanilla" }));
                     _modsModded = false;
                 }
-                else if (!_modsModded && _mods.Any(m => m.Enabled))
+                else if (_presetNeedsApply || (!_modsModded && _mods.Any(m => m.Enabled)))
                 {
-                    SetLoad("APPLYING MODS", -1);
+                    // (a launch preset switched mods.json: applied here, whatever the last apply says, about 5 s with
+                    // ARCropolis; then the game's own apply at its start - os_mods.py switch's apply_pending - is not needed)
+                    SetLoad(_presetNeedsApply && _presetApplyLabel != "" ? _presetApplyLabel : "APPLYING MODS", -1);
                     await Task.Run(() => OsMods(new[] { "apply" }));
+                    if (_presetNeedsApply)
+                        try { File.Delete(Path.Combine(_repo, "dump", "mods", "apply_pending")); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    _presetNeedsApply = false;
+                    _presetApplyLabel = "";
                     _modsModded = true;
                 }
                 return true;
@@ -4440,7 +4439,8 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
-        async void StartPlay()
+        // prepare (0.6.0, LauncherForm.Presets.cs): the MODDED card's preset switched on first; false: no start.
+        async void StartPlay(Func<Task<bool>>? prepare = null)
         {
             if (Busy) return;
             if (YuzuGameRunning()) { OpenYuzuRoom(); return; }
@@ -4448,7 +4448,7 @@ namespace OpenSmash.Launcher
             if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); _ = ArenaLook(force: true); return; }
             _startingPlay = true;
             Invalidate();
-            try { await StartPlayCore(); }
+            try { if (prepare == null || await prepare()) await StartPlayCore(); }
             finally
             {
                 _startingPlay = false;

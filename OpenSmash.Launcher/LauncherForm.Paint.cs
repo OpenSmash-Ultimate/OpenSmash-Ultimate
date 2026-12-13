@@ -22,7 +22,6 @@ namespace OpenSmash.Launcher
 
         Bitmap _bg;
         float _s;
-        readonly string[] _menuItems = { "PLAY", "MODS", "SETTINGS", "QUIT" };
 
         Setting[] _settings;
         SettingTab[] _settingsTabs;
@@ -148,26 +147,15 @@ namespace OpenSmash.Launcher
                 ScrollSettings(_settingsScroll - Math.Sign(e.Delta) * _settingsRowH);
         }
 
-        // The home buttons sit in a row, so Left / Right move through them like Up / Down.
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            if (_view == "home" && (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right))
-            {
-                base.OnKeyDown(new KeyEventArgs(e.KeyCode == Keys.Left ? Keys.Up : Keys.Down));
-                return;
-            }
-            base.OnKeyDown(e);
-        }
+        // The header's pages, left to right (0.6.0: PLAY first, no HOME; PROFILE is the old COMPETITIVE page, always there);
+        // PageUp / PageDown (a pad's shoulder buttons) step through them.
+        static readonly (string Id, string Label)[] HeaderPages =
+            { ("nav:play", "PLAY"), ("nav:news", "NEWS"), ("nav:mods", "MODS"), ("nav:competitive", "PROFILE"), ("nav:settings", "SETTINGS") };
 
-        // The header's pages, left to right; PageUp / PageDown (a pad's shoulder buttons) step through them.
-        (string Id, string Label)[] HeaderPages => CompetitiveOn
-            ? new[] { ("nav:home", "HOME"), ("nav:mods", "MODS"), ("nav:competitive", "COMPETITIVE"), ("nav:settings", "SETTINGS"), ("nav:news", "NEWS") }
-            : new[] { ("nav:home", "HOME"), ("nav:mods", "MODS"), ("nav:settings", "SETTINGS"), ("nav:news", "NEWS") };
-
-        string HeaderPageOf(string view) => view switch
+        static string HeaderPageOf(string view) => view switch
         {
-            "home" => "nav:home", "competitive" => "nav:competitive", "news" => "nav:news",
-            "settings" or "yuzu" or "remap" => "nav:settings", "play" => "", _ => "nav:mods",
+            "play" or "home" => "nav:play", "competitive" => "nav:competitive", "news" => "nav:news",
+            "settings" or "yuzu" or "remap" => "nav:settings", _ => "nav:mods",
         };
 
         // (true: the key was PageUp / PageDown and moved the page)
@@ -187,14 +175,14 @@ namespace OpenSmash.Launcher
             switch (id)
             {
                 case "brand":
-                case "nav:home": GoView("home"); return true;
+                case "nav:home":
+                case "nav:play": OpenPlayPage(); return true;
                 case "nav:mods": GoView("mods"); return true;
                 case "nav:settings": GoView("settings"); return true;
                 case "nav:competitive": GoView("competitive"); return true;
                 case "nav:news": GoView("news"); return true;
                 case "nav:yuzu": OpenYuzuRoom(); return true;
                 case "nav:back": GoBack(); return true;
-                case "nav:play": OpenPlayPage(); return true;
                 case "min": WindowState = FormWindowState.Minimized; return true;
             }
             return false;
@@ -565,12 +553,13 @@ namespace OpenSmash.Launcher
                 case "play": PaintPlayPage(g, W, H); break;
                 case "remap": PaintRemap(g, W, H); break;
                 case "news": PaintNews(g, W, H); break;   // (LauncherForm.Notices.cs)
-                default: PaintHome(g, W, H); break;
+                case "presets": PaintPresetEditor(g, W, H); break;   // (LauncherForm.PresetEditor.cs)
+                default: PaintPlayPage(g, W, H); break;
             }
 
             PaintHeader(g, W, H);
             PaintDiscordCard(g, W, H);
-            if (_loadOn && _view != "mods") PaintLoad(g, W, H);
+            if (_loadOn && _view is not ("mods" or "play" or "presets")) PaintLoad(g, W, H);   // (PLAY: in the status strip, under the cards)
             PaintStatus(g, W, H);
             if (_view == "mods" && _showSetupPrompt) PaintSetupPrompt(g, W, H);
             if (_shaderPrompt) PaintShaderPrompt(g, W, H);
@@ -628,19 +617,14 @@ namespace OpenSmash.Launcher
                 g.DrawLine(pen, nx - a, cy, nx + a, cy);
             AddHit("min", nx - 17 * s, cy - 17 * s, 34 * s, 34 * s);
 
-            // Call to action: the PLAY page
+            // (0.6.0: no PLAY button here any more: PLAY is the first of the pages)
             var cf = FB(13 * s, true);
             float csp = 13 * s * 0.12f;
-            float cw = Theme.TextWidth(g, "PLAY", cf, csp) + 60 * s, chh = 38 * s;
-            float ctaX = nx - 30 * s - cw;
-            bool playEnabled = _built && !Busy;
-            Theme.ButtonAnimated(g, "PLAY", ctaX, cy - chh / 2, cw, chh, s, primary: true, Hov("nav:play", playEnabled && _hover == "nav:play"), playEnabled, 13 * s, _alpha, press: Press("nav:play"));
-            if (playEnabled) AddHit("nav:play", ctaX, cy - chh / 2, cw, chh);
 
             // Section links with the red skewed underline
-            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view == "settings" || _view == "yuzu" || _view == "remap" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : _view == "news" ? "nav:news" : "nav:mods";
-            float lx = ctaX - 8 * s;
-            // (right to left: NEWS - LauncherForm.Notices.cs - SETTINGS, COMPETITIVE - SSBU Arena's ranked, LauncherForm.Competitive.cs - MODS, HOME)
+            string active = HeaderPageOf(_view);
+            float lx = nx - 38 * s;
+            // (right to left: SETTINGS, PROFILE - LauncherForm.Competitive.cs - MODS, NEWS - LauncherForm.Notices.cs - PLAY)
             foreach (var (id, label) in HeaderPages.Reverse())
             {
                 float tw = Theme.TextWidth(g, label, cf, csp), bw = tw + 24 * s;
@@ -701,7 +685,7 @@ namespace OpenSmash.Launcher
                 PopFade(g, st);
                 return;
             }
-            if (_loadOn && _view == "mods")
+            if (_loadOn && _view is "mods" or "play" or "presets")
             {
                 PaintJobStrip(g, W, y, h, s,
                     string.IsNullOrEmpty(_loadLabel) ? "WORKING" : _loadLabel,
@@ -734,8 +718,8 @@ namespace OpenSmash.Launcher
 
             string hint = _view switch
             {
-                "home" => "\u2190 \u2192  SELECT     ENTER  CONFIRM",
-                "play" => "\u2190 \u2192  SELECT     ENTER  CONFIRM     ESC  BACK",
+                "play" => _presetsOpen ? "\u2191 \u2193  PRESET     ENTER  CHOOSE     ESC  CLOSE" : "ARROWS  MOVE     ENTER  CONFIRM",
+                "presets" => "ARROWS  MOVE     ENTER  TICK / CHANGE     ESC  BACK",
                 "mods" => "\u2191 \u2193  SELECT     DEL  REMOVE     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
@@ -871,95 +855,6 @@ namespace OpenSmash.Launcher
             }
         }
 
-        // ---------------------------------------------------------------------------
-        // Home: the site's hero
-        void PaintHome(Graphics g, int W, int H)
-        {
-            float s = _s, t = (float)(Now - _heroAt), left = 104 * s;
-
-            // .hero-vert
-            {
-                var st = PushFade(g, _shownAt < 0 ? 0 : Up((float)(Now - _shownAt), 0.2f), 0);
-                var vs = g.Save();
-                g.TranslateTransform(40 * s, H / 2f);
-                g.RotateTransform(-90);
-                Theme.Label(g, "NATIVE / PC / OPEN SOURCE", FM(12 * s), A(Theme.Dim), -300 * s, -8 * s, 16 * s, 6 * s, StringAlignment.Center, 600 * s);
-                g.Restore(vs);
-                PopFade(g, st);
-            }
-
-            // .kicker
-            {
-                var st = PushFade(g, Up(t, 0.2f), 24 * s);
-                float ky = 128 * s, kh = 16 * s;
-                bool lit = Now % 1.6 < 0.8;
-                using (var b = new SolidBrush(A(Color.FromArgb(lit ? 255 : 51, Theme.Accent))))
-                    g.FillPolygon(b, new[] { new PointF(left + 3 * s, ky + 4 * s), new PointF(left + 11 * s, ky + 4 * s), new PointF(left + 8 * s, ky + 12 * s), new PointF(left, ky + 12 * s) });
-                string kicker = UiLocale.Interpolate($"NATIVE RECOMPILATION  \u00B7  GAME {(_version != "" ? _version : "?")}  \u00B7  WINDOWS X64");
-                Theme.Label(g, kicker, FM(13 * s), A(Theme.Muted), left + 21 * s, ky, kh, 13 * s * 0.14f);
-                PopFade(g, st);
-            }
-
-            // .hero-title: each word rises out of its line with a skew
-            float px = 150 * s, capTop = 160 * s, step = 0.86f * px;
-            float openW = DrawHeroWord(g, "OPEN", left, capTop, px, t, 0.35f, Theme.Text, false);
-            DrawHeroWord(g, "SMASH", left + openW, capTop, px, t, 0.47f, Theme.Accent, false);
-            DrawHeroWord(g, "ULTIMATE", left + 110 * s, capTop + step, px, t, 0.60f, Theme.Text, true);
-
-            // .tagline
-            {
-                var st = PushFade(g, Up(t, 0.9f), 24 * s);
-                DrawRich(g, new[]
-                {
-                    ("Recompiled, not emulated. ", FB(19 * s, true), Theme.Text),
-                    ("Super Smash Bros. Ultimate as a real Windows program, built on this PC from your own copy.", FB(19 * s), Theme.Muted),
-                }, left, 420 * s, 600 * s, 30 * s);
-                PopFade(g, st);
-            }
-
-            // .cta-row: PLAY (the PLAY page), MODS, SETTINGS, QUIT
-            {
-                var st = PushFade(g, Up(t, 1.05f), 24 * s);
-                float bx = left, by = 494 * s, bh = 52 * s;
-                float[] widths = { 220, 140, 170, 115 };
-                bool playEnabled = _built && !Busy;
-                for (int i = 0; i < _menuItems.Length; i++)
-                {
-                    string id = $"menu:{i}";
-                    float bw = widths[i] * s;
-                    bool enabled = i == 0 ? playEnabled : true;
-                    float hv = Hov(id, enabled && (_hover == id || (_keys && _sel == i)));
-                    Theme.ButtonAnimated(g, _menuItems[i], bx, by, bw, bh, s, primary: i == 0, hv, enabled, 15 * s, _alpha,
-                        i == 0 ? DrawArrow : null, press: Press(id));
-                    if (enabled) AddHit(id, bx, by, bw, bh);
-                    bx += bw + 14 * s;
-                }
-                PopFade(g, st);
-            }
-
-            // .chips
-            {
-                var st = PushFade(g, Up(t, 1.2f), 24 * s);
-                float cx = left, cy = 576 * s, chh = 28 * s;
-                var f = FM(12 * s);
-                float sp = 12 * s * 0.06f;
-                foreach (string chip in new[] { RendererChip(), UiLocale.Format(_mods.Count == 1 ? "{0} MOD" : "{0} MODS", _mods.Count), UiLocale.Format(_plugins == 1 ? "{0} PLUGIN" : "{0} PLUGINS", _plugins), "F1  IN-GAME MENU" })
-                {
-                    float cw = Theme.TextWidth(g, chip, f, sp) + 26 * s;
-                    using (var p = Theme.Para(cx, cy, cw, chh, 6 * s))
-                    {
-                        using (var b = new SolidBrush(A(White(8)))) g.FillPath(b, p);
-                        using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-                    }
-                    Theme.Label(g, chip, f, A(Theme.Muted), cx, cy, chh, sp, StringAlignment.Center, cw);
-                    cx += cw + 8 * s;
-                }
-                PopFade(g, st);
-            }
-
-            PaintCommunity(g, W, H);   // (LauncherForm.Community.cs)
-        }
-
         // M5 12h12 M12 5l7 7-7 7, the arrow of the site's GET IT button
         void DrawArrow(Graphics g, Color c, float x, float cy)
         {
@@ -967,56 +862,6 @@ namespace OpenSmash.Launcher
             using var pen = new Pen(c, 2.5f * u) { LineJoin = LineJoin.Miter };
             g.DrawLine(pen, x + 0 * u, cy, x + 14 * u, cy);
             g.DrawLines(pen, new[] { new PointF(x + 7 * u, cy - 7 * u), new PointF(x + 14 * u, cy), new PointF(x + 7 * u, cy + 7 * u) });
-        }
-
-        float DrawHeroWord(Graphics g, string word, float x, float capTop, float px, float t, float delay, Color color, bool outline)
-        {
-            var path = TextPath(word, px, localize: false);
-            var b = path.GetBounds();
-            float e = Theme.Ease(Clamp01((t - delay) / 1f));
-            if (e > 0)
-            {
-                float lineTop = capTop - 0.06f * px, lineH = b.Height + 0.12f * px;
-                var st = g.Save();
-                g.SetClip(new RectangleF(x - 10 * _s, lineTop, Advance(g, word, px, localize: false) + 30 * _s, lineH), CombineMode.Intersect);
-                g.TranslateTransform(x, capTop - b.Top + lineH * 1.05f * (1 - e));
-                if (e < 1) g.MultiplyTransform(new Matrix(1, MathF.Tan(6 * MathF.PI / 180) * (1 - e), 0, 1, 0, 0));
-                if (outline)
-                {
-                    using var pen = new Pen(color, Math.Max(1.5f, 2.6f * _s)) { LineJoin = LineJoin.Miter };
-                    g.DrawPath(pen, path);
-                }
-                else
-                {
-                    using var br = new SolidBrush(color);
-                    g.FillPath(br, path);
-                }
-                g.Restore(st);
-            }
-            return Advance(g, word, px, localize: false);
-        }
-
-        // Word-wrapped runs of differently styled text (the tagline's bold lead-in).
-        void DrawRich(Graphics g, (string Text, Font Font, Color Color)[] runs, float x, float y, float maxW, float lineH)
-        {
-            float cx = x, cy = y;
-            foreach (var run in runs)
-            {
-                using var b = new SolidBrush(A(run.Color));
-                var (cap, top) = Theme.Caps(run.Font);
-                // CJK paragraphs have no spaces: allow a break at each wide character.
-                foreach (System.Text.RegularExpressions.Match part in System.Text.RegularExpressions.Regex.Matches(
-                    UiLocale.Text(run.Text), @"\r?\n|[\u2e80-\u9fff\uac00-\ud7af]|[^\s\u2e80-\u9fff\uac00-\ud7af]+[ \t]*|[ \t]+"))
-                {
-                    string piece = part.Value;
-                    if (piece.Contains('\n')) { cx = x; cy += lineH; continue; }
-                    float w = g.MeasureString(piece, run.Font, 100000, Theme.Typo).Width;
-                    float ink = g.MeasureString(piece.TrimEnd(), run.Font, 100000, Theme.Typo).Width;
-                    if (cx + ink > x + maxW && cx > x) { cx = x; cy += lineH; }
-                    g.DrawString(piece, run.Font, b, cx, cy + (lineH - cap) / 2 - top, Theme.Typo);
-                    cx += w;
-                }
-            }
         }
 
         // ---------------------------------------------------------------------------
@@ -1197,8 +1042,8 @@ namespace OpenSmash.Launcher
 
         // ---------------------------------------------------------------------------
         // Mods
-        int ModActionCount => 4;
-        static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share" };
+        int ModActionCount => 5;
+        static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
         float ModListTop => 368 * _s;
         float ModListView => Math.Max(68f, (ClientSize.Height - 118 * _s - ModListTop) / _s);
@@ -1233,6 +1078,9 @@ namespace OpenSmash.Launcher
                 "CHECK", Theme.Text, Theme.Bg, "CONFLICTS & UPDATES", "Files two mods both change, and newer versions on GameBanana.");
             PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
                 "SHARE", Theme.Text, Theme.Bg, "MOD LIST", "Save your mods as a list, or install a friend's list.");
+            // (0.6.0, LauncherForm.PresetEditor.cs: the MODDED card's launch presets)
+            PaintCard(g, "act:presets", x + 4 * (cardW + gap), cardY, cardW, cardH, 4, _keys && _sel == 4,
+                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods for the MODDED card's PLAY.");
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
@@ -1248,6 +1096,10 @@ namespace OpenSmash.Launcher
                 float sp = 11 * s * 0.16f;
                 int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
                 Theme.Label(g, $"INSTALLED  ({packages})", hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp);
+                // (a launch preset's set is on now: All my mods on the PLAY page brings this page's own back)
+                if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied)
+                    Theme.Label(g, UiLocale.Format("PRESET \"{0}\" IS ON  ·  ALL MY MODS BRINGS YOUR OWN BACK", applied.Name.ToUpperInvariant()), hf, A(Theme.Warn),
+                        x + Theme.TextWidth(g, $"INSTALLED  ({packages})", hf, sp) + 24 * s, top - 26 * s, 20 * s, sp);
                 Theme.Label(g, "FILES", hf, A(Theme.Dim), 0, top - 26 * s, 20 * s, sp, StringAlignment.Far, sizeR);
                 Theme.Label(g, "ON", hf, A(Theme.Dim), typeX, top - 26 * s, 20 * s, sp);
                 HLine(g, x, x + cw, top);
