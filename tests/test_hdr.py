@@ -374,6 +374,142 @@ class HdrOnly(unittest.TestCase):
         self.assertEqual((std / 'libarcropolis.nro').read_bytes(), b'\0ARCropolis v4.1.1\0')   # (ours back)
 
 
+class Stopped(BaseException):
+    """The launcher's Cancel (the process killed): nothing after it runs, no except clause catches it."""
+
+
+class HdrStoppedHalfWay(unittest.TestCase):
+    """An install over an HDR already there, stopped at the download, at the unpacking and during the folders'
+    swap (13/12: a Cancel there left mods/hdr and hdr-assets gone): the next HDR job or status finds either the HDR
+    from before or the new one whole, never half. A made-up package of a few files."""
+    def setUp(self):
+        import zipfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.tree = mods.Tree(str(self.root))
+        (self.root / 'skyline' / 'plugins').mkdir(parents=True)
+        (self.root / 'skyline' / 'plugins' / 'libarcropolis.nro').write_bytes(b'NRO')
+        old = self.root / 'old'
+        HdrOnly.package(self, old)
+        (old / 'ultimate' / 'mods' / 'hdr' / 'ui' / 'hdr_version.txt').write_text('v0.50.11\n')
+        hdr.install(self.tree, str(old), lambda s: None)
+        self.assertEqual(hdr.installed(self.tree), 'v0.50.11')
+        new = self.root / 'newpkg'
+        HdrOnly.package(self, new, hdr.PLUGIN_DIR.strip('/'))
+        for m in hdr.MODS:
+            (new / 'ultimate' / 'mods' / m / 'fighter' / 'x.bin').write_bytes(b'NEW ' + m.encode())
+        self.zip = self.root / 'switch-package.zip'
+        shutil.make_archive(str(self.zip.with_suffix('')), 'zip', new)
+        self.pin = {'version': 'v0.50.12', 'package': {'name': 'switch-package.zip', 'url': 'https://example/p.zip',
+                                                       'size': 1, 'sha256': '0' * 64}, 'deltas': []}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def files(self):
+        return {m: (self.root / 'mods' / m / 'fighter' / 'x.bin').read_bytes() if (self.root / 'mods' / m / 'fighter' / 'x.bin').is_file() else None
+                for m in hdr.MODS}
+
+    def old_whole(self):
+        self.assertEqual(self.files(), {m: m.encode() for m in hdr.MODS})
+        self.assertEqual(hdr.installed(self.tree), 'v0.50.11')
+        self.assertEqual(sorted(os.listdir(self.root / 'dump' / 'hdr' / 'plugins')), sorted(hdr.PLUGINS))
+        self.assertTrue((self.root / 'dump' / 'skyline' / 'sd' / 'ultimate' / 'stage-alts' / 'Hashes_all').is_file())
+        self.assertFalse(any(p.name.endswith(hdr.OLD) for p in (self.root / 'mods').iterdir()))
+        self.assertFalse(os.path.exists(hdr.journal_path(self.tree)))
+
+    def new_whole(self):
+        self.assertEqual(self.files(), {m: b'NEW ' + m.encode() for m in hdr.MODS})
+        self.assertEqual(hdr.installed(self.tree), 'v0.50.12')
+        self.assertFalse(any(p.name.endswith(hdr.OLD) for p in (self.root / 'mods').iterdir()))
+        self.assertFalse(os.path.exists(hdr.journal_path(self.tree)))
+
+    def fetch(self, info, target, progress=None, log=None, **k):
+        shutil.copyfile(self.zip, target)
+
+    def dead(self):
+        """The stopped process is gone: its id in the journal no longer runs."""
+        path = hdr.journal_path(self.tree)
+        if os.path.exists(path):
+            j = json.loads(Path(path).read_text())
+            j['pid'] = 0
+            Path(path).write_text(json.dumps(j))
+
+    def test_stopped_while_downloading(self):
+        def fetch(*a, **k):
+            raise Stopped()
+        with mock.patch.object(hdr, 'fetch_asset', fetch), self.assertRaises(Stopped):
+            hdr.download(self.tree, log=lambda s: None, pin=self.pin)
+        hdr.status(self.tree)
+        self.old_whole()
+
+    def test_stopped_while_unpacking(self):
+        real = __import__('zipfile').ZipFile.extract
+        calls = [0]
+
+        def extract(z, *a, **k):
+            calls[0] += 1
+            if calls[0] == 3:
+                raise Stopped()
+            return real(z, *a, **k)
+        with mock.patch.object(hdr, 'fetch_asset', self.fetch), mock.patch('zipfile.ZipFile.extract', extract), self.assertRaises(Stopped):
+            hdr.download(self.tree, log=lambda s: None, pin=self.pin)
+        hdr.status(self.tree)
+        self.old_whole()
+        with mock.patch.object(hdr, 'fetch_asset', self.fetch):   # (the next try installs it whole)
+            hdr.download(self.tree, log=lambda s: None, pin=self.pin)
+        self.new_whole()
+
+    def test_stopped_during_the_swap_at_every_step(self):
+        real = hdr._rename
+        steps = 2 * (len(hdr.MODS) + len(hdr.SD) + 1)
+        for stop in range(1, steps + 1):
+            with self.subTest(stop=stop):
+                n = [0]
+
+                def rename(src, dst, *a):
+                    n[0] += 1
+                    if n[0] == stop:
+                        raise Stopped()
+                    return real(src, dst, *a)
+                with mock.patch.object(hdr, 'fetch_asset', self.fetch), mock.patch.object(hdr, '_rename', rename), \
+                        self.assertRaises(Stopped):
+                    hdr.download(self.tree, log=lambda s: None, pin=self.pin)
+                self.assertTrue(os.path.exists(hdr.journal_path(self.tree)))
+                hdr.status(self.tree)   # (a status of the running job undoes nothing)
+                self.assertTrue(os.path.exists(hdr.journal_path(self.tree)))
+                self.dead()
+                hdr.status(self.tree)   # (the launcher's next look: the HDR from before back)
+                self.old_whole()
+
+    def test_stopped_after_the_swap_is_finished(self):
+        def finish(tree, journal, log=print):
+            raise Stopped()
+        with mock.patch.object(hdr, 'fetch_asset', self.fetch), mock.patch.object(hdr, '_finish', finish), \
+                self.assertRaises(Stopped):
+            hdr.download(self.tree, log=lambda s: None, pin=self.pin)
+        self.dead()
+        hdr.status(self.tree)
+        self.new_whole()
+
+    def test_a_fresh_install_stopped_in_the_swap_leaves_none(self):
+        hdr.remove(self.tree, lambda s: None)
+        n = [0]
+        real = hdr._rename
+
+        def rename(src, dst, *a):
+            n[0] += 1
+            if n[0] == 2:
+                raise Stopped()
+            return real(src, dst, *a)
+        with mock.patch.object(hdr, 'fetch_asset', self.fetch), mock.patch.object(hdr, '_rename', rename), self.assertRaises(Stopped):
+            hdr.download(self.tree, log=lambda s: None, pin=self.pin)
+        self.dead()
+        hdr.status(self.tree)
+        self.assertEqual(self.files(), {m: None for m in hdr.MODS})
+        self.assertIsNone(hdr.installed(self.tree))
+
+
 class HdrMotion(unittest.TestCase):
     """tools/hdr_motion.py: HDR's motion_patch.yaml applied to the game's motion lists ahead of time (on the
     console its plugin does it as the lists load; here that never ran, and HDR's new moves T-posed)."""

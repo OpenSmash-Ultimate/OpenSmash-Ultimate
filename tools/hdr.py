@@ -177,6 +177,8 @@ def quickplay(tree, log=print):
 
 
 def status(tree):
+    if os.path.isfile(journal_path(tree)) and not _job_running(tree):
+        recover(tree)
     state = tree.load()
     have = installed(tree)
     return {"installed": have, "release": VERSION, "size": SIZE, "installed_size": INSTALLED_SIZE, "mods": list(MODS),
@@ -198,6 +200,7 @@ def download(tree, progress=None, log=print, pin=None):
     pin = load_pin() if pin is None else pin
     info = pin["package"]
     os.makedirs(folder(tree), exist_ok=True)
+    recover(tree, log)
     target = os.path.join(folder(tree), "switch-package-" + re.sub(r"[^\w.-]", "_", pin["version"]) + ".zip")
     have = os.path.getsize(target) if os.path.exists(target) else 0
     free = shutil.disk_usage(folder(tree)).free
@@ -277,34 +280,194 @@ def install(tree, source, log=print):
     return status(tree)
 
 
-def place(tree, stage, record, log=print):
-    """dump/hdr/new's files where they go (a version there already: replaced), and installed.json."""
-    was_on = status(tree)["on"]
-    for m in MODS:   # (a version there already: replaced)
+# Replacing HDR's folders (place) is never left half done (13/12: a Cancel during the old rmtree-then-move left
+# mods/hdr and hdr-assets gone with installed.json still there). The package is unpacked and checked in dump/hdr/new
+# first; then each folder is swapped by renames (the one there to "<name>.hdr-old", the new one in its place) with a
+# journal, dump/hdr/replace.json, written before the first rename. A process stopped during the swap (killed, a crash)
+# is put right by recover() before any other HDR job and by status(): the folders before it back ("swap"), or, once
+# every new folder is in, the rest done ("finish"). The launcher's Cancel waits while the journal is there.
+JOURNAL = "replace.json"
+OLD = ".hdr-old"
+
+
+def journal_path(tree):
+    return os.path.join(folder(tree), JOURNAL)
+
+
+def _pid_alive(pid):
+    """Whether a process with this id runs (Windows: OpenProcess and its exit code; elsewhere signal 0)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)   # (PROCESS_QUERY_LIMITED_INFORMATION)
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # (STILL_ACTIVE)
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _job_running(tree):
+    """The journal's process (the one replacing HDR's folders) still runs: this one, or another (the launcher's job
+    while the MODS page reads the status): then nothing is undone under it."""
+    try:
+        with open(journal_path(tree), encoding="utf-8") as f:
+            return _pid_alive(json.load(f).get("pid"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _write_journal(tree, data):
+    data["pid"] = os.getpid()
+    tmp = journal_path(tree) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, journal_path(tree))
+
+
+def _rename(src, dst, tries=10):
+    """A folder renamed (same drive: one step); an antivirus or indexer holding a file a moment is waited for."""
+    for attempt in range(tries):
+        try:
+            os.replace(src, dst) if os.path.isfile(src) else os.rename(src, dst)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.3 * (attempt + 1))
+
+
+def _swap_items(tree, stage):
+    """(the new folder in stage, where it goes) for every folder place() swaps; an Error when the package lacks one."""
+    items = []
+    for m in MODS:
         src = os.path.join(stage, "ultimate", "mods", m)
         if not os.path.isdir(src):
             raise Error(f"HDR's package has no {m} folder: not the layout OpenSmash knows")
-        shutil.rmtree(os.path.join(tree.mods, m), ignore_errors=True)
-        shutil.move(src, os.path.join(tree.mods, m))
+        items.append((src, os.path.join(tree.mods, m)))
     sd = os.path.join(tree.root, "dump", "skyline", "sd")
     for p in SD:
-        dest = os.path.join(sd, *p.strip("/").split("/"))
-        shutil.rmtree(dest, ignore_errors=True)
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.move(os.path.join(stage, *p.strip("/").split("/")), dest)
-    keep = os.path.join(folder(tree), "plugins")
-    shutil.rmtree(keep, ignore_errors=True)
+        src = os.path.join(stage, *p.strip("/").split("/"))
+        if not os.path.isdir(src):
+            raise Error(f"HDR's package has no {p}: not the layout OpenSmash knows")
+        items.append((src, os.path.join(sd, *p.strip("/").split("/"))))
     found = next((os.path.join(stage, *d.strip("/").split("/")) for d in PLUGIN_DIRS
                   if all(os.path.isfile(os.path.join(stage, *d.strip("/").split("/"), p)) for p in PLUGINS)), None)
     if not found:
         raise Error("HDR's package has no " + " or ".join(PLUGINS) + ": not the layout OpenSmash knows")
-    shutil.move(found, keep)
-    shutil.rmtree(stage, ignore_errors=True)
+    items.append((found, os.path.join(folder(tree), "plugins")))
+    return items
+
+
+def place(tree, stage, record, log=print):
+    """dump/hdr/new's files where they go (a version there already: replaced), and installed.json. Checked whole
+    first, then swapped folder by folder with a journal (see JOURNAL): stopped at any point, recover() gives either
+    the HDR from before or the new one, never half of each."""
+    recover(tree, log)
+    was_on = status(tree)["on"]
+    items = _swap_items(tree, stage)
+    journal = {"phase": "swap", "record": record, "was_on": was_on, "stage": stage,
+               "items": [{"src": src, "dst": dst, "had": os.path.exists(dst)} for src, dst in items]}
+    for it in journal["items"]:   # (an old copy of an earlier stop that recover() did not see: gone)
+        shutil.rmtree(it["dst"] + OLD, ignore_errors=True)
+    _write_journal(tree, journal)
+    log("replacing HDR's folders")
+    for it in journal["items"]:
+        if it["had"]:
+            _rename(it["dst"], it["dst"] + OLD)
+        os.makedirs(os.path.dirname(it["dst"]), exist_ok=True)
+        _rename(it["src"], it["dst"])
+    journal["phase"] = "finish"
+    _write_journal(tree, journal)
+    _finish(tree, journal, log)
+
+
+def _finish(tree, journal, log=print):
+    """After every new folder is in: the old copies and the stage gone, the standard plugins, installed.json, the
+    menu files and the switch as before; then the journal is removed (each step can run again)."""
+    for it in journal["items"]:
+        shutil.rmtree(it["dst"] + OLD, ignore_errors=True)
+    if journal.get("stage"):
+        shutil.rmtree(journal["stage"], ignore_errors=True)
+    keep = os.path.join(folder(tree), "plugins")
     newer_standard(tree, keep, log)
     with open(os.path.join(folder(tree), "installed.json"), "w", encoding="utf-8") as f:
-        json.dump(record, f, indent=1)
+        json.dump(journal["record"], f, indent=1)
     quickplay(tree, log)
-    set_on(tree, was_on, log)
+    set_on(tree, journal.get("was_on", False), log)
+    os.remove(journal_path(tree))
+
+
+def _own_journal(tree):
+    try:
+        with open(journal_path(tree), encoding="utf-8") as f:
+            return json.load(f).get("pid") == os.getpid()
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def recover(tree, log=print):
+    """A replace of HDR's folders that was stopped (dump/hdr/replace.json there): undone while it was swapping (the
+    folders from before back, new ones taken out), finished once every new folder was in. Whether there was one."""
+    path = journal_path(tree)
+    if not os.path.isfile(path) or (_job_running(tree) and not _own_journal(tree)):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            journal = json.load(f)
+    except (OSError, ValueError):
+        journal = None
+    if not isinstance(journal, dict) or journal.get("phase") not in ("swap", "finish", "delta"):
+        os.remove(path)
+        return False
+    if journal["phase"] == "finish":
+        log("HDR's replace was stopped after its folders were in: finishing it")
+        _write_journal(tree, journal)   # (this process's now: the status() inside _finish leaves it alone)
+        _finish(tree, journal, log)
+        return True
+    if journal["phase"] == "delta":
+        # (a delta writes over the files in place: they are neither the old release nor the new one. installed.json
+        # says so, so the card offers the whole package, which replaces them all)
+        log("HDR's update was stopped while its files were written: the whole release is needed again")
+        try:
+            with open(os.path.join(folder(tree), "installed.json"), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            rec = {}
+        rec["version"] = "incomplete"
+        rec.pop("pin", None)
+        with open(os.path.join(folder(tree), "installed.json"), "w", encoding="utf-8") as f:
+            json.dump(rec, f, indent=1)
+        os.remove(path)
+        return True
+    log("HDR's replace was stopped half way: the HDR from before put back")
+    for it in reversed(journal.get("items") or []):
+        dst, old = it["dst"], it["dst"] + OLD
+        if it.get("had"):
+            if os.path.exists(old):   # (renamed away: the new one, if it got in, out; the old one back)
+                if os.path.exists(dst):
+                    shutil.rmtree(dst, ignore_errors=True)
+                _rename(old, dst)
+            # (else the rename away had not happened: the folder there is still the old one)
+        elif os.path.exists(dst):   # (nothing was there before: the new one out)
+            shutil.rmtree(dst, ignore_errors=True)
+    if journal.get("stage"):
+        shutil.rmtree(journal["stage"], ignore_errors=True)
+    os.remove(path)
+    return True
 
 
 # Where a standard plugin keeps its version (its name, then the version): how the package's copy is told newer or not
@@ -529,6 +692,7 @@ def make_workspace(tree, log=print):
 
 
 def remove(tree, log=print):
+    recover(tree, log)
     if tree.load().get("hdr_only"):
         set_only(tree, False, log)
     if installed(tree):
@@ -764,6 +928,7 @@ def update(tree, progress=None, log=print, pin=None):
     is the one the delta starts from, else the whole switch-package; each checked against the pin's size and SHA-256.
     An apply (and a build of its plugin) follows. Whether it was updated."""
     pin = load_pin() if pin is None else pin
+    recover(tree, log)
     c = check(tree, pin)
     if not c["newer"]:
         log(f"HewDraw Remix {c['installed']} is the version OpenSmash plays")
@@ -789,9 +954,11 @@ def update(tree, progress=None, log=print, pin=None):
     record = {"version": c["latest"], "updated": time.strftime("%Y-%m-%d %H:%M"), "from": c["asset"], "sha256": info["sha256"],
               "pin": pin["package"]["sha256"], "page": pin.get("page")}
     if delta:
+        _write_journal(tree, {"phase": "delta"})   # (stopped while writing: recover() asks for the whole release)
         apply_delta(tree, target, c["latest"], log, (lambda f: progress(f, 1)) if progress else None, deleted)
         with open(os.path.join(folder(tree), "installed.json"), "w", encoding="utf-8") as f:
             json.dump(record, f, indent=1)
+        os.remove(journal_path(tree))
     else:
         stage = unpack(tree, target, (lambda f: progress(f, 1)) if progress else None)
         place(tree, stage, record, log)

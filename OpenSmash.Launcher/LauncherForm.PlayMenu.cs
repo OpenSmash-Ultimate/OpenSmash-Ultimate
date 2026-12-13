@@ -700,6 +700,14 @@ namespace OpenSmash.Launcher
                     }
                     break;
                 }
+                case HdrPhase.Incomplete:
+                {   // (an install or update stopped half way, or its folders gone: tools/hdr.py puts a stopped one right first)
+                    Theme.DrawWrapped(g, "HDR is incomplete. Repair puts it right.", tf, A(Theme.Warn), ix, textY, iw, textH);
+                    float bw = ButtonWidth(g, "REPAIR", bpx, 110 * s);
+                    PaintButton(g, "hdr:retry", "REPAIR", x + w - pad - bw, goY, bw, goH, true, live, bpx);
+                    PaintLink(g, "play:hdr:about", "What is HDR?", ix, ly, lh);
+                    break;
+                }
                 case HdrPhase.Error:
                 {
                     string why = string.IsNullOrEmpty(hdr.Error) ? UiLocale.Text("HDR did not install.") : UiLocale.Format("HDR did not install: {0}", hdr.Error);

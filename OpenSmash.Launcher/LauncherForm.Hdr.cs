@@ -13,7 +13,7 @@ using OpenSmash.Core;
 namespace OpenSmash.Launcher
 {
     /// <summary>the HDR card's state (LauncherForm.HdrStatus)</summary>
-    enum HdrPhase { NotInstalled, Installing, Ready, UpdateAvailable, Error }
+    enum HdrPhase { NotInstalled, Installing, Ready, UpdateAvailable, Error, Incomplete }
 
     /// <summary>HdrStatus(): the phase, the installed and the pinned version, the download the card's button starts
     /// (bytes: the whole package, or the delta package of an update), the progress while installing, the last error</summary>
@@ -32,6 +32,9 @@ namespace OpenSmash.Launcher
     {
         string HdrPinPath => Path.Combine(_repo, "tools", "hdr_pin.json");
         string HdrInstalledPath => Path.Combine(_repo, "dump", "hdr", "installed.json");
+        /// <summary>tools/hdr.py's journal while it swaps HDR's folders (hdr.JOURNAL): Cancel waits for it to go; there with no
+        /// job running, or installed.json without HDR's folders, HDR is incomplete (the card offers REPAIR)</summary>
+        string HdrJournalPath => Path.Combine(_repo, "dump", "hdr", "replace.json");
         string ModsJsonPath => Path.Combine(_repo, "mods", "mods.json");
 
         /// <summary>this start is an HDR start (HdrPlay, HdrPrivateRoom): StartPlayCore makes HDR's workspace active,
@@ -62,6 +65,7 @@ namespace OpenSmash.Launcher
             HdrPhase phase;
             long bytes = 0;
             if (_hdrError != null) phase = HdrPhase.Error;
+            else if (File.Exists(HdrJournalPath) || (have == null && File.Exists(HdrInstalledPath))) phase = HdrPhase.Incomplete;
             else if (have == null) phase = HdrPhase.NotInstalled;
             else if (pin != null && !HdrIsPinned(have)) phase = HdrPhase.UpdateAvailable;
             else phase = HdrPhase.Ready;
@@ -194,7 +198,16 @@ namespace OpenSmash.Launcher
             if (_gameProcess != null && !_gameProcess.HasExited) { _hdrError = UiLocale.Text("Close the game first."); HdrStatusChanged(); return; }
             var before = HdrStatus();
             if (before.Phase == HdrPhase.Ready) return;
-            bool update = before.InstalledVersion != null;
+            if (before.Phase == HdrPhase.Incomplete && File.Exists(HdrJournalPath))
+            {   // (a replace that was stopped: tools/hdr.py puts it right - the HDR from before, or the new one finished -
+                // with no download; only what is still missing after it is downloaded)
+                try { await Task.Run(() => HdrRun(new[] { Path.Combine(_repo, "tools", "hdr.py"), "status" }, plainExit: true)); }
+                catch (Exception ex) { Updater.Log(_repo, "HDR: repair of a stopped replace: " + ex.Message); }
+                _hdrCached = null;
+                before = HdrStatus();
+                if (before.Phase == HdrPhase.Ready) { HdrStatusChanged(); return; }
+            }
+            bool update = before.InstalledVersion != null && before.Phase != HdrPhase.Incomplete;
             _hdrError = null;
             _hdrCancelled = false;
             _hdrPercent = 0;
@@ -234,9 +247,15 @@ namespace OpenSmash.Launcher
         /// <summary>The running HDR download / install stopped (its partial download is kept, the next try carries on).</summary>
         void HdrCancel()
         {
-            if (!_hdrBusy) return;
+            if (!_hdrBusy || _hdrCancelled) return;
             _hdrCancelled = true;
-            try { _hdrProcess?.Kill(entireProcessTree: true); } catch { }
+            // (while tools/hdr.py swaps HDR's folders - its journal there - it is let finish: a few seconds of renames;
+            // stopped there anyway, its next run puts it right, but never half way by our hand)
+            _ = Task.Run(async () =>
+            {
+                for (int i = 0; i < 1200 && File.Exists(HdrJournalPath); i++) await Task.Delay(250);
+                try { _hdrProcess?.Kill(entireProcessTree: true); } catch { }
+            });
         }
 
         /// <summary>HDR removed (tools/hdr.py remove): its mods, its stage plugins, its workspace; the standard plugins it
@@ -429,7 +448,7 @@ namespace OpenSmash.Launcher
             }
             if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); return false; }
             var st = HdrStatus();
-            if (st.Phase == HdrPhase.NotInstalled || (st.Phase == HdrPhase.Error && st.InstalledVersion == null))
+            if (st.Phase is HdrPhase.NotInstalled or HdrPhase.Incomplete || (st.Phase == HdrPhase.Error && st.InstalledVersion == null))
             {
                 await HdrInstallOrUpdateAsync();
                 if (HdrStatus().Phase != HdrPhase.Ready) return false;
