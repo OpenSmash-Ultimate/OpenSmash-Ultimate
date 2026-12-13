@@ -451,6 +451,16 @@ static class Program
             Check(!Updater.GameOutdated(r, root), "same commit: up to date");
             File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), new string('b', 40) + "\n");
             Check(Updater.GameOutdated(r, root), "another commit: outdated");
+            // (0.6.0) never back to an older version (the release 0.5.0)
+            Check(!Updater.GameOutdated(r, root, SemVer.Parse("0.6.0")) && Updater.NewerThanRelease(r, root, SemVer.Parse("0.6.0")),
+                  "a launcher newer than the release: no update back to it");
+            Check(Updater.GameOutdated(r, root, SemVer.Parse("0.5.0")) && !Updater.NewerThanRelease(r, root, SemVer.Parse("0.5.0")),
+                  "the release's own version on another commit: outdated, as before");
+            Check(Updater.GameOutdated(r, root, SemVer.Parse("0.4.9")), "an older launcher: outdated");
+            Check(!Updater.NewerThanRelease(r, root, new SemVer()), "a local build (0.0.0): goes by the commit");
+            Updater.SetChannel(root, "testing");
+            Check(Updater.GameOutdated(r, root, SemVer.Parse("0.6.0")), "testing channel: by the commit, as before");
+            Updater.SetChannel(root, "stable");
             Directory.CreateDirectory(Path.Combine(root, ".git"));
             Check(!Updater.GameOutdated(r, root), "a git checkout is never changed");
             Check(Updater.Channel(root) == "stable", "stable by default");

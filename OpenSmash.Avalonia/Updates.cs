@@ -37,7 +37,7 @@ public sealed partial class MainWindow
                 using var comparison=await GitHub("/compare/"+local+"..."+head);
                 string status=comparison.RootElement.GetProperty("status").GetString()??"";
                 behind=comparison.RootElement.TryGetProperty("ahead_by",out var count)?count.GetInt32():0;
-                (_updateStatus,message,behind)=UpdateDecision(updateRef,status,behind,gitCheckout);
+                (_updateStatus,message,behind)=UpdateDecision(updateRef,status,behind,gitCheckout,NewerThanTag(updateRef));
             }
         }
         catch(Exception error){_updateStatus="error";message=error.Message;}
@@ -59,15 +59,20 @@ public sealed partial class MainWindow
     /// was "up to date" with no UPDATE button, while Play said the game was stale and to press Update: Linux and macOS
     /// copies that an older installer had brought to main (bf59179, after 0.5.6) were stuck there (stale_game 00183F10,
     /// 8 PCs, 02-03/12). main, or a git checkout: as before.</summary>
-    public static (string State,string Message,int Behind) UpdateDecision(string updateRef,string status,int ahead,bool gitCheckout)
+    /// (0.6.0) newer: this launcher's version is above the release's tag - a build not released yet, or a release taken
+    /// back: never updated back to it (OpenSmash.Core Updater.NewerThanRelease, as the Windows launcher).
+    public static (string State,string Message,int Behind) UpdateDecision(string updateRef,string status,int ahead,bool gitCheckout,bool newer=false)
     {
         bool release=!gitCheckout&&!updateRef.Equals("main",StringComparison.OrdinalIgnoreCase);
+        if(release&&newer&&status is "behind" or "diverged")return ("uptodate","You have a newer build than the latest release.",0);
         if(status=="ahead")return ("available",$"A newer version is on GitHub: {ahead} new commit(s).",ahead);
         if(status=="identical")return ("uptodate","OpenSmash is up to date.",0);
         if(release&&status is "behind" or "diverged")return ("available",$"OpenSmash {Uri.UnescapeDataString(updateRef)} is available: this copy is not the release's sources.",1);
         if(status=="behind")return ("uptodate","This copy is newer than GitHub's main branch.",0);
         return ("error","This copy comes from a different branch. Update it with git.",0);
     }
+    /// <summary>(0.6.0) this launcher is newer than the release tag updateRef ("v0.5.9"); main or no version: false</summary>
+    public static bool NewerThanTag(string updateRef)=>SemVer.TryParse(Uri.UnescapeDataString(updateRef).TrimStart('v','V'),out var tag)&&Updater.Current>tag;
     // Update channel (issue #329, as tools/install_opensmash.ps1): the newest versioned release by default; main commit
     // by commit is opt-in for testers (OPENSMASH_UPDATE_CHANNEL=main, or "main" in tools/update_channel.txt). No release yet: main.
     async Task<string> UpdateRef()

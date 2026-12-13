@@ -85,7 +85,15 @@ namespace OpenSmash.Launcher
             Updater.Log(_repo, $"check ({channel}): release {_release.Version} {_release.Commit[..10]}, installed {(local.Length > 0 ? local[..Math.Min(10, local.Length)] : "?")}, " +
                                $"build {(built.Length > 0 ? built[..10] : "not recorded")}{(behind ? " (behind its sources: built again at Update)" : "")}, " +
                                $"launcher {Updater.Current}{(launcher ? " (older)" : "")}");
-            if (launcher || game)
+            if (Updater.NewerThanRelease(_release, _repo))
+            {   // (0.6.0) never back to an older version: played as it is, no forced update
+                Updater.Log(_repo, $"check ({channel}): launcher {Updater.Current} is newer than the release {_release.Version}: no update");
+                _updateState = "uptodate";
+                _updateBehind = 0;
+                _updateMessage = UiLocale.Interpolate($"You have a newer build than the latest release (OpenSmash {_release.Version}).");
+                _updateDetail = "launcher " + Updater.Current;
+            }
+            else if (launcher || game)
             {
                 _updateState = "available";
                 _updateBehind = 1;
