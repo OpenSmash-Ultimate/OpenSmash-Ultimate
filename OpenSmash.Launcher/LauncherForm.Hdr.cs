@@ -39,6 +39,7 @@ namespace OpenSmash.Launcher
         bool _hdrLaunch;
         volatile bool _hdrBusy;
         volatile int _hdrPercent;
+        (int From, int To) _hdrPercentSpan = (0, 100);   // (the part of the bar the running step fills)
         string? _hdrError;
         Process? _hdrProcess;
         bool _hdrCancelled;
@@ -159,9 +160,20 @@ namespace OpenSmash.Launcher
             HdrStatusChanged();
             try
             {
+                // the download (and unpacking) is the bar's first 60%; then HDR's plugins built into the game (its own,
+                // and its stage plugins: a few minutes), the rest - so the first GIOCA HDR starts at once
+                _hdrPercentSpan = (0, 60);
                 await Task.Run(() => HdrRun(new[] { Path.Combine(_repo, "tools", "os_mods.py"), update ? "hdr-update" : "hdr-download" }));
                 if (HdrInstalledVersion() == null) throw new InvalidOperationException(UiLocale.Text("HDR isn't there after the install."));
                 _modsModded = false;   // (HDR's files changed: the next start with mods applies)
+                _hdrPercentSpan = (60, 100);
+                _hdrPercent = 60;
+                try { await Task.Run(() => HdrRun(new[] { Path.Combine(_repo, "tools", "os_mods.py"), "build" })); }
+                catch (Exception ex) when (!_hdrCancelled)
+                {   // (HDR is installed: a build that stopped - its probe, say - is asked for again at GIOCA, StartPlayCore's
+                    // plugin check, so the card doesn't say the install failed)
+                    Updater.Log(_repo, "HDR: the plugin build after the install stopped: " + ex.Message);
+                }
             }
             catch (Exception ex)
             {
@@ -237,11 +249,18 @@ namespace OpenSmash.Launcher
             {
                 if (line == null) return;
                 lock (sb) sb.AppendLine(line);
+                // "LOG percent N" (hdr-download, hdr-update) or a build line's "... N%, about M min left" (os_mods.py build)
                 var pct = Regex.Match(line, @"^LOG percent (\d+)");
-                if (pct.Success && int.TryParse(pct.Groups[1].Value, out int n) && n != _hdrPercent)
+                if (!pct.Success) pct = Regex.Match(line, @"^LOG .*?(\d+)%");
+                if (pct.Success && int.TryParse(pct.Groups[1].Value, out int n))
                 {
-                    _hdrPercent = Math.Clamp(n, 0, 100);
-                    if (IsHandleCreated) BeginInvoke(new Action(Invalidate));
+                    var (from, to) = _hdrPercentSpan;
+                    int at = from + (to - from) * Math.Clamp(n, 0, 100) / 100;
+                    if (at > _hdrPercent)   // (never back: the build's steps each count from 0 again)
+                    {
+                        _hdrPercent = at;
+                        if (IsHandleCreated) BeginInvoke(new Action(Invalidate));
+                    }
                 }
             }
             p.OutputDataReceived += (_, e) => Take(e.Data);
