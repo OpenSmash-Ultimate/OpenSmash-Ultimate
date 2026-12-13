@@ -1761,6 +1761,23 @@ namespace OpenSmash.Launcher
                     {
                         if (inView) PaintVolume(g, ctlX, cy, ctlW, ctlH);
                     }
+                    else if (set.Check)
+                    {   // (a checkbox - Settings > Mods > HDR: LauncherForm.Hdr.cs - the box at the right, its state beside it)
+                        bool ticked = _iniValues.GetValueOrDefault(set.Key, "off") == "on";
+                        float fh = Hov(id + ":dd", enabled && _hover == id + ":dd");
+                        float box = 24 * s, bx = ctlX + ctlW - box - 16 * s, by = cy + (ctlH - box) / 2;
+                        using (var p = Theme.Para(bx, by, box, box, 5 * s))
+                        {
+                            using (var b = new SolidBrush(A(ticked ? Theme.Accent : White(14 + (int)(14 * fh))))) g.FillPath(b, p);
+                            using (var pen = new Pen(A(ticked ? Theme.Accent : !enabled ? Theme.Dim : Theme.Mix(Theme.Line, White(170), fh)), Math.Max(1, 1.4f * s))) g.DrawPath(pen, p);
+                        }
+                        if (ticked)
+                            using (var pen = new Pen(A(Theme.Bg), Math.Max(1.6f, 2.4f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                                g.DrawLines(pen, new[] { new PointF(bx + box * 0.24f, by + box * 0.52f), new PointF(bx + box * 0.43f, by + box * 0.72f), new PointF(bx + box * 0.78f, by + box * 0.3f) });
+                        string state = !enabled ? "SETTING UP" : ticked ? "ON" : "OFF";
+                        float tw = Theme.TextWidth(g, state, valueFont, valueSpacing);
+                        Theme.Label(g, state, valueFont, A(!enabled ? Theme.Dim : ticked ? Theme.Text : Theme.Muted), bx - 14 * s - tw, cy, ctlH, valueSpacing);
+                    }
                     else
                     {
                         float fh = Hov(id + ":dd", enabled && (_hover == id + ":dd" || isOpen));

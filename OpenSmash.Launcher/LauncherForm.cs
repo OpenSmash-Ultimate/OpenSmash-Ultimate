@@ -2893,6 +2893,7 @@ namespace OpenSmash.Launcher
                         if (set != null && set.Key == "remap") OpenRemap();
                         else if (set != null && (ThemeAction(set) || ArenaSettingAction(set))) { }
                         else if (set != null && set.Text) BeginEdit(set);
+                        else if (set != null && set.Check) { if (SettingOn(set)) CycleSetting(Array.IndexOf(_settings, set), 1); }
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
                     }
                     else if (_settingsTab < _settingsTabs.Length && _settingsTabs[_settingsTab].Name == "Advanced")
@@ -3138,6 +3139,7 @@ namespace OpenSmash.Launcher
                     if (set.Text) { BeginEdit(set); return; }
                     if (set.Key == "remap") { OpenRemap(); return; }
                     if (ThemeAction(set) || ArenaSettingAction(set)) return;
+                    if (set.Check) { if (SettingOn(set)) CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Slider || set.Key == "pads" || !SettingOn(set)) return;
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -3151,6 +3153,7 @@ namespace OpenSmash.Launcher
                     if (set.Key == "pads") { OpenPadsFile(); return; }
                     if (ThemeAction(set) || ArenaSettingAction(set)) return;
                     if (set.Slider) return;
+                    if (set.Check) { CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Text) { BeginEdit(set); return; }
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -3251,7 +3254,7 @@ namespace OpenSmash.Launcher
         void ToggleDropdown(int visibleIdx)
         {
             var setting = GetVisibleSetting(visibleIdx);
-            if (setting == null || setting.Text || setting.Slider || setting.Values.Length == 0) return;
+            if (setting == null || setting.Text || setting.Slider || setting.Check || setting.Values.Length == 0) return;
             if (_openDropdownKey == setting.Key)
                 CloseDropdown();
             else
@@ -4259,7 +4262,7 @@ namespace OpenSmash.Launcher
             // so one waiting, to be refreshed or not linked in yet is not (needs_build_vanilla).
             bool vanilla = _launchMode == "vanilla";
             await RefreshMods();
-            var waiting = vanilla ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")
+            var waiting = vanilla || _hdrLaunch ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")   // (HDR: the user's mods aren't loaded)
                 .Select(m => string.IsNullOrEmpty(m.Title) ? m.Name : m.Title)
                 .Distinct()
                 .ToList();
@@ -4555,6 +4558,9 @@ namespace OpenSmash.Launcher
                 UiLocale.Message("The game is not built yet. Run the installer first.", "OpenSmash");
                 return;
             }
+            // (the HDR card's start: ARCropolis' HDR workspace made active; every other start: the workspace from before HDR's
+            // back first, so nothing of HDR is in it - LauncherForm.Hdr.cs. Before the plugin check, which reads what's on)
+            if (!await (_hdrLaunch ? HdrEnterAsync() : HdrLeaveAsync())) return;
             string unbuilt = await UnbuiltPluginChoice();
             if (unbuilt == "cancel") return;
             if (unbuilt == "build")
@@ -4616,7 +4622,9 @@ namespace OpenSmash.Launcher
                 return;
             }
             _waitingForGame = true;
-            if (_launchMode != "vanilla" && _gameProcess != null)
+            // (vanilla too, 2026-12-04: the launcher is what writes build\play.log - the game's output comes through its pipe -
+            // and closing it as a vanilla game started cut the log off at its first 77 KB, before any match)
+            if (_gameProcess != null)
             {
                 var proc = _gameProcess;
                 Hide();
@@ -5668,6 +5676,7 @@ namespace OpenSmash.Launcher
         public string[] Labels;
         public bool Text;
         public bool Slider;
+        public bool Check;   // (a checkbox: Values "off" / "on", a click or Enter flips it)
         public bool IsResolution = false; // when true, value is "WxH" from Values
     }
 

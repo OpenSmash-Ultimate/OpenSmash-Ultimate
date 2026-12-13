@@ -13,7 +13,7 @@ namespace OpenSmash.Launcher
 {
     // The PLAY page (0.6.0, the launcher's first page): RANKED · SSBU ARENA as a big panel on the left (LauncherForm.Arena.cs
     // installs, updates and starts it), and three compact cards on the right: VANILLA, MODDED (a launch preset picked from
-    // its list: LauncherForm.Presets.cs) and HDR (LauncherForm.HdrStub.cs's contract). Each card's PLAY starts exactly what it
+    // its list: LauncherForm.Presets.cs) and HDR (LauncherForm.Hdr.cs). Each card's PLAY starts exactly what it
     // says, and "Private room" hosts or joins a room by code with that card's mods. Without SSBU Arena's card
     // (OPENSMASH_ARENA_CARD=0 or OPENSMASH_MASTERY_UI=0) VANILLA takes the big panel.
     // Keys and the pad (LauncherForm.Pad.cs): the arrows move between every button, link and the preset list on the page
@@ -106,10 +106,12 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        // (HDR, LauncherForm.Hdr.cs: Vanilla and Modded leave HDR's workspace - HdrRestoreNormalWorkspace's "hdr-only off" -
+        // without blocking the window: HdrLeaveAsync in StartPlayCore for every start that isn't HDR's, and for Modded also
+        // before the preset is switched on, so the preset's switches land in the normal workspace.)
         void PlayVanilla(bool room)
         {
             if (Busy) return;
-            HdrRestoreNormalWorkspace();
             SetLastMode("vanilla");
             if (room) StartHostJoin(withMods: false);
             else { _launchMode = "vanilla"; StartPlay(); }
@@ -118,11 +120,11 @@ namespace OpenSmash.Launcher
         void PlayModded(bool room)
         {
             if (Busy) return;
-            HdrRestoreNormalWorkspace();
             SetLastMode("mods");
             string preset = _presetSel;
-            if (room) StartHostJoin(withMods: true, prepare: () => PresetPrepare(preset));
-            else { _launchMode = "mods"; StartPlay(() => PresetPrepare(preset)); }
+            async Task<bool> prepare() => await HdrLeaveAsync() && await PresetPrepare(preset);
+            if (room) StartHostJoin(withMods: true, prepare: prepare);
+            else { _launchMode = "mods"; StartPlay(prepare); }
         }
 
         // ---- keys and pad ----------------------------------------------------------------------------------------------

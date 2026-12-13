@@ -10,7 +10,11 @@ public partial class LauncherForm
     // Host / Join: the game started once, hosting a room or joining one by its code: without mods (the VANILLA card's
     // Private room) or with the MODDED card's preset (prepare switches it on after the code is typed). Nothing saved changes
     // but the last code typed (launcher.ini) and, with mods, the preset's switches.
-    async void StartHostJoin(bool withMods = true, Func<Task<bool>>? prepare = null)
+    async void StartHostJoin(bool withMods = true, Func<Task<bool>>? prepare = null) => await StartHostJoinCore(hdr: false, withMods, prepare);
+
+    // hdr: the HDR card's private room (LauncherForm.Hdr.cs HdrPrivateRoom): HDR's workspace; else the one from before HDR's
+    // (StartPlayCore leaves HDR's workspace for every start that isn't HDR's).
+    async Task StartHostJoinCore(bool hdr, bool withMods = true, Func<Task<bool>>? prepare = null)
     {
         if (Busy) return;
         if (YuzuGameRunning() || (_gameProcess != null && !_gameProcess.HasExited))
@@ -49,13 +53,15 @@ public partial class LauncherForm
 
         string mode = _launchMode;
         _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
-        _launchMode = withMods ? "mods" : "vanilla";
+        _launchMode = hdr || withMods ? "mods" : "vanilla";   // (not written to launch_mode.txt: Play stays as it was)
+        _hdrLaunch = hdr;
         _startingPlay = true;
         Invalidate();
         try { if (prepare == null || await prepare()) await StartPlayCore(); }
         finally
         {
             _launchMode = mode;
+            _hdrLaunch = false;
             _privatePlay = null;
             _startingPlay = false;
             Invalidate();

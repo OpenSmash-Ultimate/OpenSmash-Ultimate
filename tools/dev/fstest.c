@@ -99,9 +99,47 @@ static int is(const char *text, const char *want) { return text && !strcmp(text,
 static const u64 UID[2] = {0x0123456789ABCDEFull, 0xFEDCBA9876543210ull};
 static char folder[512], save_root[600];
 
+/* Fake guest nn-fuse vtables for a single immutable file in arc:. */
+enum { ARC_OPEN = 1, ARC_TYPE, ARC_SIZE, ARC_READ, ARC_CLOSE, ARC_UNMOUNT };
+static u64 arc_fs_vtable[14] = { [1] = ARC_UNMOUNT, [10] = ARC_TYPE, [13] = ARC_OPEN };
+static u64 arc_file_vtable[7] = { [1] = ARC_CLOSE, [2] = ARC_READ, [6] = ARC_SIZE };
+static u64 arc_fs_object, arc_file_object;
+static int arc_closed, arc_unmounted;
+
+void rt_call(Cpu *c, u64 fn) {
+    static const char bytes[] = "motion";
+    u32 result = 0;
+    switch (fn) {
+    case ARC_OPEN:
+        if (strcmp(P(char, c->x[2]), "/motion_list.bin") || c->x[3] != OPEN_READ) result = R_PATH_NOT_FOUND;
+        else st64(c->x[1], G(&arc_file_object));
+        break;
+    case ARC_TYPE:
+        if (strcmp(P(char, c->x[2]), "/motion_list.bin")) result = R_PATH_NOT_FOUND;
+        else st32(c->x[1], FILE_ENTRY);
+        break;
+    case ARC_SIZE: st64(c->x[1], sizeof bytes - 1); break;
+    case ARC_READ: {
+        u64 at = c->x[2] < sizeof bytes - 1 ? c->x[2] : sizeof bytes - 1;
+        u64 n = sizeof bytes - 1 - at;
+        if (n > c->x[4]) n = c->x[4];
+        memcpy(P(void, c->x[3]), bytes + at, (size_t)n);
+        st64(c->x[1], n);
+        break;
+    }
+    case ARC_CLOSE: arc_closed++; break;
+    case ARC_UNMOUNT: arc_unmounted++; break;
+    default: rt_fatal("unexpected guest call");
+    }
+    c->x[0] = result;
+    c->x[3] = 0;    /* a caller-saved register; the shim has to keep its original arguments */
+}
+
 static u32 call(void (*fn)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3, u64 a4) {
     static Cpu c;
+    _Alignas(16) u8 scratch[32];
     memset(&c, 0, sizeof c);
+    c.sp = G(scratch + sizeof scratch);
     c.x[0] = a0; c.x[1] = a1; c.x[2] = a2; c.x[3] = a3; c.x[4] = a4;
     fn(&c);
     return (u32)c.x[0];
@@ -145,6 +183,28 @@ static const char *t_read(const char *path) {   /* the whole file, or NULL */
     const char *text = t_read_open(h);
     t_close(h);
     return text;
+}
+
+static void check_arc(void) {
+    const char *path = "arc:/motion_list.bin";
+    arc_fs_object = G(arc_fs_vtable);
+    arc_file_object = G(arc_file_vtable);
+    u64 owner = G(&arc_fs_object), h = 0;
+    CHECK(call(fsa_register, G("arc"), G(&owner), 0, 0, 0) == 0 && !owner, "arc: takes ownership on mount");
+    owner = G(&arc_fs_object);
+    CHECK(call(fsa_register, G("arc"), G(&owner), 0, 0, 0) == R_MOUNT_EXISTS && owner, "duplicate arc: leaves ownership with the caller");
+    CHECK(t_type(path) == FILE_ENTRY && t_open(path, OPEN_READ, &h) == 0, "arc: exposes the vanilla motion list");
+    CHECK(is(t_read_open(h), "motion"), "arc: returns the accessor's size and bytes");
+    char buf[4] = {0};
+    CHECK(call(hle__ZN2nn2fs8ReadFileENS0_10FileHandleElPvm, h, 3, G(buf), 3, 0) == 0 && is(buf, "ion"),
+          "arc: exact reads honor the offset");
+    CHECK(call(hle__ZN2nn2fs8ReadFileENS0_10FileHandleElPvm, h, 4, G(buf), 3, 0) == R_OUT_OF_RANGE, "arc: exact reads fail on EOF");
+    t_close(h);
+    CHECK(arc_closed == 1, "arc: close deletes the guest accessor once");
+    CHECK(t_open("arc:/missing", OPEN_READ, &h) == R_PATH_NOT_FOUND, "arc: preserves file-not-found results");
+    CHECK(t_open(path, OPEN_READ | OPEN_WRITE, &h) == R_UNSUPPORTED && t_create(path, 0) == R_UNSUPPORTED, "arc: is read-only");
+    unmount("arc");
+    CHECK(arc_unmounted == 1 && t_open(path, OPEN_READ, &h) == R_NOT_MOUNTED, "arc: unmount deletes the guest filesystem");
 }
 /* A folder's listing, sorted: "a.bin:8 d1/ ..." */
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -310,6 +370,7 @@ static void checks_all(DWORD live_pid) {
     /* the RomFS and the cache: no journal */
     CHECK(call(hle__ZN2nn2fs8MountRomEPKcPvm, G("rom"), 0, 0, 0, 0) == 0, "MountRom");
     CHECK(t_type("rom:/hello.txt") == 1 && t_read("rom:/hello.txt") && is(t_read("rom:/hello.txt"), "hello"), "a RomFS file");
+    check_arc();
     CHECK(t_open("rom:/hello.txt", OPEN_WRITE, &h) == R_UNSUPPORTED, "the RomFS opened for writing");
     CHECK(commit("rom") == 0, "Commit of the RomFS");
     {   /* rollback (SSBU_RB): a handle open at a savestate's mark and closed since is seen; one opened and closed after it is not */

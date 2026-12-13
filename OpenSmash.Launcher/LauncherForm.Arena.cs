@@ -155,7 +155,7 @@ namespace OpenSmash.Launcher
             if (OpenSmashGameRunningElsewhere()) { _arenaNote = "Close OpenSmash's game to play SSBU Arena."; Invalidate(); return; }
             _arenaLastOffline = offline;
             _arenaNote = "";
-            HdrRestoreNormalWorkspace();   // (LauncherForm.HdrStub.cs's contract: before every Vanilla / Modded / Ranked start)
+            HdrRestoreNormalWorkspace();   // (Ranked is always vanilla: nothing of HDR's workspace left on - LauncherForm.Hdr.cs)
             SetLastMode("arena");
             var o = new ArenaPlayOptions
             {
