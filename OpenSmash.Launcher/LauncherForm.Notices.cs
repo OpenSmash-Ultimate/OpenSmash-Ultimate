@@ -310,7 +310,7 @@ namespace OpenSmash.Launcher
 
         // ---- the game's news button: a page of this launcher (NewsExport.TakePageRequest, runtime/gpu_news.c news_open_page)
         System.Windows.Forms.Timer? _newsPageTimer;
-        double _rankedFlashAt = -100;   // (Now when the game asked for the RANKED card: it flashes, LauncherForm.Arena.cs)
+        double _rankedFlashAt = -100;   // (Now when a news post (game or NEWS page) opened the RANKED card: it flashes, LauncherForm.Arena.cs)
         bool _shownForNews;             // shown over the game by its request: stays open when the game closes
 
         /// <summary>looked for twice a second from the first tick (a launcher the game started: its request then)</summary>
@@ -366,7 +366,7 @@ namespace OpenSmash.Launcher
         void OpenNewsButton()
         {
             if (!NoticeHasButton) return;
-            if (NoticeOpensPage) ShowRankedCard();   // (LauncherForm.Arena.cs: the Play page, RANKED · SSBU ARENA)
+            if (NoticeOpensPage) { ShowRankedCard(); _rankedFlashAt = Now; }   // (LauncherForm.Arena.cs: the Play page, RANKED · SSBU ARENA; it flashes as from the game)
             else OpenUrl(NewsPost!.Url);   // (already checked: https, one of our sites)
         }
 
