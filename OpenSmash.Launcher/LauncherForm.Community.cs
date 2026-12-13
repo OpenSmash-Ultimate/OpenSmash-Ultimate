@@ -52,8 +52,10 @@ namespace OpenSmash.Launcher
             _ = RegionMeasure();   // (in the background: the launcher does not wait for it)
             _ = CommunityRefresh();
             _ = ServiceRefresh();   // (the first load, at once)
-            _communityTimer = new System.Windows.Forms.Timer { Interval = (int)CommunityFeed.Every.TotalMilliseconds };
-            _communityTimer.Tick += (_, _) => _ = CommunityRefresh();
+            // (0.6.0: the lobby's own pages every 5 minutes too, not every minute - CommunityFeed.Every stays for the
+            // Avalonia launcher - and neither is asked while the window is minimized or hidden or a game runs)
+            _communityTimer = new System.Windows.Forms.Timer { Interval = (int)LobbyEvery.TotalMilliseconds };
+            _communityTimer.Tick += (_, _) => { if (CommunityShown) _ = CommunityRefresh(); };   // (hidden: asked when shown again)
             _communityTimer.Start();
             _serviceTimer = new System.Windows.Forms.Timer { Interval = ServiceWaitMs() };
             _serviceTimer.Tick += (_, _) => { if (CommunityShown) _ = ServiceRefresh(); };   // (hidden: asked when shown again)
@@ -69,14 +71,20 @@ namespace OpenSmash.Launcher
 
         static int ServiceWaitMs() => (int)Math.Clamp(OpenSmash.Core.CommunityPoll.Next().TotalMilliseconds, 1000, int.MaxValue);
 
-        // the window is on screen: not minimized, not hidden (while the game runs)
-        bool CommunityShown => Visible && WindowState != FormWindowState.Minimized;
+        /// <summary>the lobby's own pages (status.json, leaderboard.json) asked again: every 5 minutes on Windows</summary>
+        internal static readonly TimeSpan LobbyEvery = TimeSpan.FromMinutes(5);
+        DateTime _communityAt = DateTime.MinValue;
+
+        // the window is on screen: not minimized, not hidden (while the game runs), and no game (OpenSmash's, SSBU Arena's) running
+        bool CommunityShown => Visible && WindowState != FormWindowState.Minimized
+                               && !(_gameProcess != null && !_gameProcess.HasExited) && !ArenaPlayBusy;
 
         // shown again: the accounts service asked at once when its last answer is older than the interval
         void CommunityShownAgain()
         {
             if (_serviceTimer == null || !CommunityShown) return;
             if (OpenSmash.Core.CommunityPoll.Due(_serviceAt, DateTime.UtcNow, OpenSmash.Core.CommunityPoll.Interval)) _ = ServiceRefresh();
+            if (DateTime.UtcNow - _communityAt >= LobbyEvery - TimeSpan.FromSeconds(5)) _ = CommunityRefresh();
         }
 
         // The server region (OpenSmash.Core.ServerRegion). With Auto, every region's lobby is asked at each launcher start
@@ -152,10 +160,11 @@ namespace OpenSmash.Launcher
             catch (Exception e) when (e is OpenSmash.Core.AccountException or System.Net.Http.HttpRequestException or TaskCanceledException or InvalidOperationException or System.IO.IOException) { return null; }
         }
 
-        // The lobby's own pages (status.json, leaderboard.json), every minute: not the accounts service.
+        // The lobby's own pages (status.json, leaderboard.json), every 5 minutes (LobbyEvery): not the accounts service.
         async Task CommunityRefresh()
         {
             if (Interlocked.Exchange(ref _communityBusy, 1) == 1) return;
+            _communityAt = DateTime.UtcNow;
             try
             {
                 var (status, board) = await CommunityFeed.Fetch(_httpClient, CancellationToken.None, _repo);
@@ -175,7 +184,7 @@ namespace OpenSmash.Launcher
             }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { }
             finally { Interlocked.Exchange(ref _communityBusy, 0); }
-            if (_view == "competitive") Invalidate();
+            if (_view is "competitive" or "play") Invalidate();
         }
 
         // The accounts service's part (OpenSmash.Core.CommunityPoll): the region's players online and the top mastery,
@@ -205,7 +214,7 @@ namespace OpenSmash.Launcher
             }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { }
             finally { Interlocked.Exchange(ref _serviceBusy, 0); }
-            if (_view == "competitive") Invalidate();
+            if (_view is "competitive" or "play") Invalidate();
             if (_view == "competitive") _ = RankedRefresh();   // (the COMPETITIVE page's board, asked again with the rest while shown)
         }
 
@@ -241,7 +250,7 @@ namespace OpenSmash.Launcher
                 catch (Exception e) when (e is System.Net.Http.HttpRequestException or TaskCanceledException or ArgumentException
                                           or System.IO.IOException or OutOfMemoryException) { }
             }
-            if (_view == "competitive") Invalidate();
+            if (_view is "competitive" or "play") Invalidate();
         }
 
         // ---- Rich Presence: the launcher's, until the game starts ---------------------------------------------------

@@ -137,6 +137,7 @@ namespace OpenSmash.Launcher
 
         bool _rebuildPrompt;
         bool _sharePrompt;
+        string _shareKeyHot = "";   // (the mod list box's button chosen with the arrows)
         bool _checkModsPrompt;
         string _checkModsText = "";
         List<(string gb, string file, string title)> _checkModsUpdates = new();
@@ -473,6 +474,8 @@ namespace OpenSmash.Launcher
             string v = _settingsLoaded ? _iniValues.GetValueOrDefault("renderer", "") : _rendererIni;
             return SettingDefaults.Renderer(v);
         }
+        // (the old home page's chip, 0.6.0: in the status strip on PLAY)
+        string RendererChip() => RendererAsked() switch { "vulkan" => "VULKAN RENDERER", "direct3d11" => "D3D11 RENDERER", _ => "AUTO RENDERER" };
 
 
         int _modsGen;
@@ -2371,6 +2374,7 @@ namespace OpenSmash.Launcher
         void GoView(string name, bool record = true)
         {
             if (name == "home") name = "play";   // (0.6.0: no home page; PLAY is the first page)
+            _modBar = -1;
             if (record && name != _view)
             {
                 if (name == "play") _navBack.Clear();
@@ -2741,8 +2745,23 @@ namespace OpenSmash.Launcher
 
             if (_sharePrompt)
             {
-                if (e.KeyCode == Keys.Escape) { _sharePrompt = false; Invalidate(); }
-                if (e.KeyCode == Keys.Enter) { _sharePrompt = false; Invalidate(); ShareModList(true); }
+                // (0.6.0: Left / Right pick CANCEL, SHARE MODS or INSTALL SHARED MODS; Enter alone still shares)
+                string[] sb = { "share_prompt:cancel", "share_prompt:share", "share_prompt:install" };
+                if (e.KeyCode is Keys.Left or Keys.Right)
+                {
+                    int i = Array.IndexOf(sb, _shareKeyHot);
+                    i = Math.Clamp((i < 0 ? 1 : i) + (e.KeyCode == Keys.Right ? 1 : -1), 0, sb.Length - 1);
+                    _shareKeyHot = _hover = sb[i];
+                    Invalidate();
+                }
+                if (e.KeyCode == Keys.Escape) { _sharePrompt = false; _shareKeyHot = ""; Invalidate(); }
+                if (e.KeyCode == Keys.Enter)
+                {
+                    string pick = _shareKeyHot;
+                    _shareKeyHot = "";
+                    if (Array.IndexOf(sb, pick) >= 0) ActivateHit(pick);
+                    else { _sharePrompt = false; Invalidate(); ShareModList(true); }
+                }
                 return;
             }
 
@@ -2777,6 +2796,7 @@ namespace OpenSmash.Launcher
             }
             if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
             if (_view == "play") PlayKey(e);
+            else if (_view is "competitive" or "setup_modding") ProfileKey(e);   // (MODS > PLUGINS too)   // (LauncherForm.PlayMenu.cs: PROFILE's controls by the arrows)
             else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)
             else if (_view == "presets") PresetEditorKey(e);   // (LauncherForm.PresetEditor.cs)
             else if (_view == "mods")
@@ -2803,10 +2823,38 @@ namespace OpenSmash.Launcher
                 else
                 {
                     int rows = ModActionCount + _modLines.Count;
+                    if (_modBar >= 0)
+                    {   // (0.6.0: the buttons under the list - OPEN FOLDER, ADD MOD, REMOVE, REFRESH, REBUILD PLUGINS - by the keys / pad)
+                        if (e.KeyCode == Keys.Left) { _modBar = Math.Max(0, _modBar - 1); Invalidate(); }
+                        if (e.KeyCode == Keys.Right) { _modBar = Math.Min(ModBarKeys.Length - 1, _modBar + 1); Invalidate(); }
+                        if (e.KeyCode == Keys.Up) { _modBar = -1; Invalidate(); }
+                        if (e.KeyCode == Keys.Enter) ActivateHit("act:" + ModBarKeys[_modBar]);
+                        if (e.KeyCode == Keys.Escape) GoBack();
+                        return;
+                    }
                     if (e.KeyCode == Keys.Up && _sel > 0) { _sel--; EnsureModVisible(); Invalidate(); }
                     if (e.KeyCode == Keys.Down && _sel < rows - 1) { _sel++; EnsureModVisible(); Invalidate(); }
-                    if (e.KeyCode == Keys.Delete && _sel >= ModActionCount) RemoveMod();
+                    else if (e.KeyCode == Keys.Down) { _modBar = 0; Invalidate(); return; }   // (past the last row: the buttons)
+                    if (e.KeyCode is Keys.Left or Keys.Right && _sel < ModActionCount)
+                    { _sel = Math.Clamp(_sel + (e.KeyCode == Keys.Right ? 1 : -1), 0, ModActionCount - 1); Invalidate(); }
+                    if (e.KeyCode == Keys.Delete && _sel >= ModActionCount)
+                    {
+                        // (0.6.0, the pad's X: a pad cannot answer Windows' Yes / No box, so the remove asks for a second X
+                        // on the same mod within 4 s instead - the status strip says so)
+                        if (!_padPressing) RemoveMod();
+                        else if (_padRemoveSel == _sel && Now - _padRemoveAt < 4) { _padRemoveSel = -1; RemoveMod(confirmed: true); }
+                        else { _padRemoveSel = _sel; _padRemoveAt = Now; Invalidate(); }
+                    }
+                    if (e.KeyCode != Keys.Delete && _padRemoveSel >= 0) { _padRemoveSel = -1; Invalidate(); }
                     if (e.KeyCode == Keys.Enter && _sel < ModActionCount) ActivateHit(ModActionId(_sel));
+                    else if (e.KeyCode == Keys.Enter && _sel - ModActionCount < _modLines.Count)
+                    {   // (0.6.0: a mod's row by the keys / pad: a group opens or closes, a colors pick opens its list, a mod
+                        // goes ON / OFF - what a click on its row and its switch do)
+                        int index = _sel - ModActionCount;
+                        var line = _modLines[index];
+                        if (line.Header || line.Pick) ActivateHit("modrow:" + _sel);
+                        else ActivateHit("modtoggle:" + index);
+                    }
                     if (e.KeyCode == Keys.Escape) GoBack();
                 }
             }
@@ -3642,15 +3690,21 @@ namespace OpenSmash.Launcher
             if (why.Length > 0) UiLocale.Message(why, "OpenSmash");
         }
 
-        void RemoveMod()
+        int _padRemoveSel = -1;     // (the pad's first X on a mod: its row, and when)
+        double _padRemoveAt;
+
+        void RemoveMod(bool confirmed = false)
         {
             // _sel indexes the whole mods view (action tiles first), so map it back.
             int index = _sel - ModActionCount;
             if (index < 0 || index >= _modLines.Count || _modsBusy) return;
             var line = _modLines[index];
             string label = line.Header || line.Pick ? line.Title + (line.Pick ? " and its colors" : " and its parts") : line.Title;
-            var r = UiLocale.Message(UiLocale.Format("Delete \"{0}\"?", label), "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (r != DialogResult.Yes) return;
+            if (!confirmed)
+            {
+                var r = UiLocale.Message(UiLocale.Format("Delete \"{0}\"?", label), "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (r != DialogResult.Yes) return;
+            }
             var args = new List<string> { "remove" };
             args.AddRange(line.Names);
             _modsBusy = true;

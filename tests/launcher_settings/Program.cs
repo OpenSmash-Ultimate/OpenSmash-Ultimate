@@ -629,7 +629,8 @@ static partial class Tests
         var serve = new Serve(); serve.Pages["/status.json"] = status; serve.Pages["/leaderboard.json"] = board;
         var up = await CommunityFeed.Fetch(new HttpClient(serve), CancellationToken.None);
         Check(up.Status?.Online == 5 && up.Board == board, "lobby up: both pages");
-        Check(CommunityFeed.Every == TimeSpan.FromSeconds(60), "the lobby's own pages asked again every 60 s");
+        Check(CommunityFeed.Every == TimeSpan.FromSeconds(60), "the lobby's own pages asked again every 60 s (the Avalonia launcher's)");
+        Check((TimeSpan)typeof(LauncherForm).GetField("LobbyEvery", Any)!.GetValue(null)! == TimeSpan.FromMinutes(5), "Windows: the lobby's own pages asked again every 5 minutes");
         Check(OpenSmash.Core.CommunityPoll.Parse(null) == TimeSpan.FromMinutes(5), "the accounts service asked again every 5 minutes");
     }
 

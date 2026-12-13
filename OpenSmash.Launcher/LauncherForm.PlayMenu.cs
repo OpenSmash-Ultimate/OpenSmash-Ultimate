@@ -127,6 +127,34 @@ namespace OpenSmash.Launcher
 
         // ---- keys and pad ----------------------------------------------------------------------------------------------
 
+        // (0.6.0) What the arrows / the pad's d-pad reach besides the page's own controls: the header (the pages, the
+        // account's SIGN IN, the window's close - the old home page's QUIT) and the status strip's links (VERIFY GAME
+        // FILES, REPORT A PROBLEM). On PROFILE every control drawn is reached this way (its own paint adds none).
+        void NavFocusables(int W, int H)
+        {
+            float s = _s, headerBottom = HeaderH * s, statusTop = H - StatusH * s;
+            bool all = _view is "competitive" or "setup_modding";   // (pages that add no focus of their own: every control drawn)
+            if (all) _playFocusables.Clear();
+            var have = new HashSet<string>(_playFocusables.Select(f => f.Id));
+            foreach (var h in _hits)
+            {
+                if (h.Id is "brand" or "min" or "modscroll" || h.Id.EndsWith(":block", StringComparison.Ordinal) || h.Id.EndsWith(":panel", StringComparison.Ordinal)) continue;
+                bool chrome = h.Y + h.H <= headerBottom + 1 || h.Y >= statusTop - 1;
+                if (!chrome && !all) continue;
+                if (h.W < 2 || h.H < 2 || !have.Add(h.Id)) continue;
+                _playFocusables.Add((h.Id, new RectangleF(h.X, h.Y, h.W, h.H)));
+            }
+            if (all && _keys && (_playFocus == "" || !have.Contains(_playFocus)))
+                _playFocus = have.Contains("comp:arena") ? "comp:arena" : have.Contains("setup_start") ? "setup_start" : _playFocusables.FirstOrDefault().Id ?? "";
+        }
+
+        /// <summary>PROFILE: the arrows over every control, Enter, Esc back</summary>
+        bool ProfileKey(KeyEventArgs e)
+        {
+            if (e.KeyCode is Keys.Escape or Keys.Back) { GoBack(); return true; }
+            return PlayKey(e);
+        }
+
         bool PlayKey(KeyEventArgs e)
         {
             if (_presetsOpen) return PresetsKey(e);
@@ -139,6 +167,7 @@ namespace OpenSmash.Launcher
                     _playFocus = _playFocusables.Any(f => f.Id == d) ? d : _playFocusables[0].Id;
                 }
                 else _playFocus = FocusStep(_playFocusables, _playFocus, e.KeyCode);
+                _hover = _playFocus;   // (the header's and PROFILE's controls light up on _hover)
             }
             else if (e.KeyCode == Keys.Enter)
             {
@@ -191,7 +220,8 @@ namespace OpenSmash.Launcher
         {
             float s = _s;
             _playFocusables.Clear();
-            float left = 84 * s, top = (HeaderH + 32) * s, bottom = H - StatusH * s - 26 * s;
+            float left = 84 * s, top = (HeaderH + 50) * s, bottom = H - StatusH * s - 26 * s;
+            PaintOnlineLine(g, left, (HeaderH + 14) * s, 24 * s);
             float aw = W - 2 * left, gap = 20 * s;
             float rw = Math.Max(300 * s, aw * 0.3615f), hw = aw - gap - rw;
             float h = bottom - top;
@@ -207,6 +237,29 @@ namespace OpenSmash.Launcher
                 _playFocus = _playFocusables.Any(f => f.Id == d) ? d : _playFocusables[0].Id;
             }
             if (_presetsOpen) PaintPresetList(g, W, H);   // (LauncherForm.Presets.cs: over the cards)
+        }
+
+        // ONLINE NOW · EU · 12 PLAYERS · 3 OPEN ROOMS, above the panels: what the PROFILE page's column shows (the home
+        // page's before), from the same answers (LauncherForm.Community.cs: every 5 minutes, only while the window is shown)
+        void PaintOnlineLine(Graphics g, float x, float y, float h)
+        {
+            float s = _s;
+            bool up = _lobby != null && !_lobbyDown;
+            Color dot = !_lobbyAsked ? Theme.Dim : up ? Theme.Ready : Theme.Bad;
+            float d = 8 * s;
+            using (var b = new SolidBrush(A(dot))) g.FillEllipse(b, x, y + (h - d) / 2, d, d);
+            string head = UiLocale.Text(!_lobbyAsked ? "ASKING THE LOBBY..." : !up ? "LOBBY OFFLINE" : "ONLINE NOW");
+            if (_regionLabel != "") head += "  ·  " + _regionLabel;
+            float tx = x + d + 10 * s;
+            tx += Theme.Label(g, head, FM(11.5f * s, true), A(Theme.Muted), tx, y, h, 11.5f * s * 0.12f);
+            if (_lobby != null)
+            {
+                string players = UiLocale.Format(_lobby.Online == 1 ? "{0} PLAYER" : "{0} PLAYERS", _lobby.Online.ToString(CultureInfo.InvariantCulture));
+                string rooms = UiLocale.Format(_lobby.OpenRooms == 1 ? "{0} OPEN ROOM" : "{0} OPEN ROOMS", _lobby.OpenRooms.ToString(CultureInfo.InvariantCulture));
+                tx += Theme.Label(g, "   ·   ", FM(11.5f * s, true), A(Theme.Dim), tx, y, h, 0);
+                tx += Theme.Label(g, players, FB(14 * s, true), A(up ? Theme.Text : Theme.Muted), tx, y, h);
+                Theme.Label(g, "  ·  " + rooms, FB(13 * s), A(Theme.Muted), tx, y, h);
+            }
         }
 
         /// <summary>the player's own row of the ranked board the launcher has (the COMPETITIVE / PROFILE page's top 10), or

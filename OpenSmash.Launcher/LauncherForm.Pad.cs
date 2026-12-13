@@ -25,6 +25,7 @@ namespace OpenSmash.Launcher
         {
             ("dpup", Keys.Up), ("dpdown", Keys.Down), ("dpleft", Keys.Left), ("dpright", Keys.Right),
             ("south", Keys.Enter), ("east", Keys.Escape), ("leftshoulder", Keys.PageUp), ("rightshoulder", Keys.PageDown),
+            ("west", Keys.Delete),   // (0.6.0: X on an Xbox pad, Y on a Switch one: MODS' remove, as the Delete key)
         };
 
         void PadTick()

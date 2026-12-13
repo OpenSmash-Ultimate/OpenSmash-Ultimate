@@ -561,6 +561,13 @@ namespace OpenSmash.Launcher
             PaintDiscordCard(g, W, H);
             if (_loadOn && _view is not ("mods" or "play" or "presets")) PaintLoad(g, W, H);   // (PLAY: in the status strip, under the cards)
             PaintStatus(g, W, H);
+            if (_view is "play" or "competitive" or "setup_modding") NavFocusables(W, H);
+            if (_keys && _view is "competitive" or "setup_modding" && _playFocusables.FirstOrDefault(f => f.Id == _playFocus) is { Id: not null } kf)
+            {   // (the arrows' control on these pages: a red outline, the hover look alone is too faint)
+                float o = 3 * _s;
+                using var pen = new Pen(A(Theme.Accent), Math.Max(1.5f, 2 * _s));
+                g.DrawRectangle(pen, kf.R.X - o, kf.R.Y - o, kf.R.Width + 2 * o, kf.R.Height + 2 * o);
+            }   // (LauncherForm.PlayMenu.cs: the header and the status links too)
             if (_view == "mods" && _showSetupPrompt) PaintSetupPrompt(g, W, H);
             if (_shaderPrompt) PaintShaderPrompt(g, W, H);
             if (_pluginPrompt) PaintPluginPrompt(g, W, H);
@@ -720,13 +727,15 @@ namespace OpenSmash.Launcher
             string info = _built
                 ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
                 : "RUN THE INSTALLER TO BUILD THE GAME";
+            if (_built && _view == "play") info += "  /  " + RendererChip() + "  /  F1  GAME MENU";   // (the old home page's chips)
             Theme.Label(g, info, FM(11 * s), A(Theme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);
 
             string hint = _view switch
             {
                 "play" => _presetsOpen ? "\u2191 \u2193  PRESET     ENTER  CHOOSE     ESC  CLOSE" : "ARROWS  MOVE     ENTER  CONFIRM",
                 "presets" => "ARROWS  MOVE     ENTER  TICK / CHANGE     ESC  BACK",
-                "mods" => "\u2191 \u2193  SELECT     DEL  REMOVE     ESC  BACK",
+                "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : _modBar >= 0 ? "\u2190 \u2192  BUTTONS     ENTER  CONFIRM     \u2191  BACK TO THE LIST     ESC  BACK" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
+                "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
                 "remap" => "SET  THEN PRESS THE PAD'S BUTTON     ESC  BACK",
@@ -991,14 +1000,14 @@ namespace OpenSmash.Launcher
             Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
             float titlePx = 30 * s;
             float maxTitleW = w - pad - 44 * s;
-            while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
+            while (titlePx > (wrap ? 15 : 18) * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
             Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
-            if (wrap) Theme.DrawWrapped(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 42 * s);   // (a narrow card: two lines)
+            if (wrap) Theme.DrawWrapped(g, desc, FB(13 * s), A(Theme.Muted), x + pad, y + 84 * s, w - pad * 2, h - 90 * s);   // (a narrow card: two lines)
             else Theme.DrawText(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
             if (live)
             {
                 float ax = x + w - 44 * s + 6 * s * e;
-                DrawArrow(g, A(Theme.Mix(Theme.Dim, Theme.Accent, e)), ax, y + h / 2 + 8 * s);
+                DrawArrow(g, A(Theme.Mix(Theme.Dim, Theme.Accent, e)), ax, wrap ? y + 66 * s : y + h / 2 + 8 * s);   // (wrapped: by the title, over the text)
                 AddHit(id, x, y, w, h);
             }
             PopFade(g, st);
@@ -1049,6 +1058,8 @@ namespace OpenSmash.Launcher
         // ---------------------------------------------------------------------------
         // Mods
         int ModActionCount => 5;
+        int _modBar = -1;   // (the keys on the buttons under the list: their index, -1: not there)
+        static readonly string[] ModBarKeys = { "open", "add", "remove", "refresh", "rebuild" };
         static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
         float ModListTop => 368 * _s;
@@ -1072,21 +1083,21 @@ namespace OpenSmash.Launcher
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "02 / MODS", "MODS");
 
-            float cardY = ContentTop * s, cardH = 128 * s, gap = 16 * s;
+            float cardY = ContentTop * s, cardH = 136 * s, gap = 16 * s;   // (0.6.0: five cards, their text on two lines)
             int cards = ModActionCount;
             float cardW = (cw - gap * (cards - 1)) / cards;
             PaintCard(g, "act:browse", x, cardY, cardW, cardH, 0, _keys && _sel == 0,
-                "GAMEBANANA", Theme.Text, Theme.Bg, "BROWSE MODS", "Find and install mods from GameBanana.");
+                "GAMEBANANA", Theme.Text, Theme.Bg, "BROWSE MODS", "Find and install mods from GameBanana.", wrap: true);
             PaintCard(g, "act:setup", x + (cardW + gap), cardY, cardW, cardH, 1, _keys && _sel == 1,
-                "PLUGINS", Theme.Text, Theme.Bg, "PLUGINS", "Community plugins movesets and new characters are built on.");
+                "PLUGINS", Theme.Text, Theme.Bg, "PLUGINS", "Community plugins movesets and new characters are built on.", wrap: true);
             // (TRLLZR's mod manager ideas, NOTICE.md: conflicts, updates, shared lists - tools/os_mods.py)
             PaintCard(g, "act:check", x + 2 * (cardW + gap), cardY, cardW, cardH, 2, _keys && _sel == 2,
-                "CHECK", Theme.Text, Theme.Bg, "CONFLICTS & UPDATES", "Files two mods both change, and newer versions on GameBanana.");
+                "CHECK", Theme.Text, Theme.Bg, "CONFLICTS & UPDATES", "Files two mods both change, and newer versions on GameBanana.", wrap: true);
             PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
-                "SHARE", Theme.Text, Theme.Bg, "MOD LIST", "Save your mods as a list, or install a friend's list.");
+                "SHARE", Theme.Text, Theme.Bg, "MOD LIST", "Save your mods as a list, or install a friend's list.", wrap: true);
             // (0.6.0, LauncherForm.PresetEditor.cs: the MODDED card's launch presets)
             PaintCard(g, "act:presets", x + 4 * (cardW + gap), cardY, cardW, cardH, 4, _keys && _sel == 4,
-                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods for the MODDED card's PLAY.");
+                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods for the MODDED card's PLAY.", wrap: true);
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
@@ -1307,13 +1318,17 @@ namespace OpenSmash.Launcher
                 float bx = x, by = H - 104 * s, bh = 38 * s;
                 var f = FB(12 * s, true);
                 bool busy = Busy;
+                int bi = -1;
                 foreach (var (key, label) in new[] { ("open", "OPEN FOLDER"), ("add", "ADD MOD"), ("remove", "REMOVE"), ("refresh", "REFRESH"), ("rebuild", "REBUILD PLUGINS") })
                 {
+                    bi++;
                     string id = $"act:{key}";
                     bool enabled = key == "open" || !busy;
                     if (key == "remove" && _sel < ModActionCount) enabled = false;
                     float bw = Theme.TextWidth(g, label, f, 1.2f * s) + 48 * s;
-                    Theme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary: false, Hov(id, enabled && _hover == id), enabled, 12 * s, _alpha, press: Press(id));
+                    bool keyHot = _keys && _modBar == bi;
+                    Theme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary: false, Hov(id, enabled && (_hover == id || keyHot)), enabled, 12 * s, _alpha, press: Press(id));
+                    if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
                     if (enabled) AddHit(id, bx, by, bw, bh);
                     bx += bw + 10 * s;
                 }
