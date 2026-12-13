@@ -11,10 +11,10 @@
  * the peer's address on another port is read, and taken only if it is valid.
  * M7, 3+ players: the host keeps one address per player (below).
  * R7: SSBU_RB_NET=relay opens the other link instead, through the netplay relay (hle_rb_relay.c, which
- * sets rbl_relay): every rbl_* call below then goes there, and this file's socket is not opened. */
-#ifndef _WIN32
-void rbl_upnp_close(void) {}   /* (gpu_d3d11.c on Linux: rollback netplay is written for Windows, hle_rb_core.c) */
-#else
+ * sets rbl_relay): every rbl_* call below then goes there, and this file's socket is not opened.
+ * Linux: the same link on POSIX UDP sockets; the waiting game's router is asked through
+ * runtime/linux/upnp.c (SSDP and SOAP) instead of Windows' UPnP NAT COM API, as net_relay.c does. */
+#ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #define COBJMACROS
 #include <winsock2.h>
@@ -25,9 +25,26 @@ void rbl_upnp_close(void) {}   /* (gpu_d3d11.c on Linux: rollback netplay is wri
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)   /* (mstcpip.h has it only for some Windows targets) */
 #endif
+#else
+/* (Linux: POSIX sockets, and the runtime's UPnP port mapping - runtime/linux/upnp.c - in place of
+ * Windows' UPnP NAT COM API; as runtime/net_relay.c does) */
+#include <sys/select.h>
+#include <fcntl.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+typedef int SOCKET;
+#define INVALID_SOCKET (-1)
+#define closesocket close
+#define WSAGetLastError() errno   /* (Linux: the error of the last failed call, where Windows has a WSA error) */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 #include "hle_rb_link.h"
 
 static SOCKET sock = INVALID_SOCKET;
@@ -62,11 +79,11 @@ static DWORD WINAPI rx_main(LPVOID unused) {
     while (!rx_stop) {
         fd_set r; FD_ZERO(&r); FD_SET(sock, &r);
         struct timeval tv = {0, 50000};   /* (to notice rx_stop) */
-        if (select(0, &r, NULL, NULL, &tv) <= 0) continue;
+        if (select((int)sock + 1, &r, NULL, NULL, &tv) <= 0) continue;   /* (Windows ignores the count; Linux needs one past the highest fd) */
         for (;;) {
             struct sockaddr_in from; int fl = sizeof from;
             int n = recvfrom(sock, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
-            if (n <= 0) break;   /* (WSAEWOULDBLOCK: all taken) */
+            if (n <= 0) break;   /* (EAGAIN/EWOULDBLOCK on the non-blocking socket: all taken; WSAEWOULDBLOCK on Windows) */
             double at = clock_ms();
             AcquireSRWLockExclusive(&q_lock);
             if (q_tail - q_head < QN) {
@@ -86,17 +103,25 @@ static void show(const struct sockaddr_in *a, char *s, size_t n) {
 }
 
 /* ---- M6: the waiting game asks its router to send its port here (UPnP) ---------------------------
- * Windows' own UPnP NAT API, as OpenSmash's netplay relay opens its port (runtime/net_relay.c): on a
- * thread of its own (finding the router takes seconds), the mapping UDP <port> -> this PC, and the router's
- * outside address, which is what the other player types. Said in the log and in build\rollback_address.txt
+ * The router's UPnP, as OpenSmash's netplay relay opens its port (runtime/net_relay.c): on a thread
+ * of its own (finding the router takes seconds), the mapping UDP <port> -> this PC, and the router's
+ * outside address, which is what the other player types. Said in the log and in rollback_address.txt.
+ * Windows' UPnP NAT COM API; on Linux, runtime/linux/upnp.c's SSDP and SOAP.
  * A mapping left by an earlier run is replaced; this one is removed at exit.
  * Off unless SSBU_RB_UPNP=1: by default the router is left alone (the port forwarded by hand). */
 static volatile LONG upnp_state;   /* 0 asking, 1 open, 2 no UPnP router, 3 refused, 4 open but the router is behind another NAT */
-static IStaticPortMappingCollection *upnp_maps;
 static int upnp_port;
 static char upnp_public[64], upnp_lan[64];
+#ifdef _WIN32
+static IStaticPortMappingCollection *upnp_maps;
 static const CLSID CLSID_UPnPNAT_ = {0xAE1E00AA, 0x3FD5, 0x403C, {0x8A, 0x27, 0x2B, 0xBD, 0xC3, 0x0C, 0xD0, 0xE1}};
 static const IID IID_IUPnPNAT_ = {0xB171C812, 0xCC76, 0x485A, {0x94, 0xD8, 0xB6, 0xB3, 0xA2, 0x79, 0x4E, 0x99}};
+#else
+/* (runtime/linux/upnp.c: the router's port mapping through SSDP and SOAP, as Windows' UPnP NAT API do;
+ * 1 mapped (public_ip filled when the router says), 2 no UPnP router, 3 the router refused) */
+int rt_upnp_add(uint16_t port, const char *lan_ip, const char *what, char *public_ip, size_t n);
+void rt_upnp_remove(void);
+#endif
 
 static void upnp_lan_address(void) {   /* the address this PC goes out on (no packet is sent) */
     SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -114,6 +139,7 @@ static int upnp_unreachable(const char *t) {
     if (sscanf(t, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return 0;
     return a == 10 || (a == 172 && (b & 0xF0) == 16) || (a == 192 && b == 168) || (a == 100 && (b & 0xC0) == 64) || a == 0;
 }
+#ifdef _WIN32
 static void upnp_remove(void) {
     if (!upnp_maps) return;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);   /* (the window's thread, at close: the mapping object lives in the multithreaded apartment) */
@@ -124,6 +150,13 @@ static void upnp_remove(void) {
     upnp_maps = NULL;
     fprintf(stderr, "[rb] link: UPnP: the router's UDP port %d mapping %s\n", upnp_port, SUCCEEDED(r) ? "removed" : "could not be removed (the next start replaces it)");
 }
+#else
+static void upnp_remove(void) {   /* (runtime/linux/upnp.c: DeletePortMapping, once; it forgets the mapping there) */
+    if (!upnp_port) return;
+    rt_upnp_remove();
+    fprintf(stderr, "[rb] link: UPnP: the router's UDP port %d mapping removed (the next start replaces it)\n", upnp_port);
+}
+#endif
 /* (gpu_d3d11.c, as the window closes: the game ends with ExitProcess, which runs no atexit) */
 void rbl_upnp_close(void) { upnp_remove(); }
 static void upnp_report(LONG state) {
@@ -142,9 +175,14 @@ static void upnp_report(LONG state) {
                  upnp_lan, state == 2 ? "has no UPnP (or it is off)" : "refused to open the port (one forwarded by hand already works)",
                  upnp_port, upnp_lan);
     fprintf(stderr, "[rb] link: UPnP: %s\n", line);
+#ifdef _WIN32
     FILE *f = fopen("build\\rollback_address.txt", "w");
+#else
+    FILE *f = fopen("build/rollback_address.txt", "w");
+#endif
     if (f) { fprintf(f, "%s\n", line); fclose(f); }
 }
+#ifdef _WIN32
 static DWORD WINAPI upnp_main(LPVOID unused) {
     (void)unused;
     upnp_lan_address();
@@ -181,6 +219,22 @@ static DWORD WINAPI upnp_main(LPVOID unused) {
     upnp_report(state);
     return 0;
 }
+#else
+static DWORD WINAPI upnp_main(LPVOID unused) {   /* (runtime/linux/upnp.c: the mapping, through the router's SSDP and SOAP, as net_relay.c's relay asks it) */
+    (void)unused;
+    upnp_lan_address();
+    char pub[64] = "";
+    LONG state = rt_upnp_add((uint16_t)upnp_port, upnp_lan, "SSBU rollback netplay", pub, sizeof pub);
+    if (state == 1) {
+        snprintf(upnp_public, sizeof upnp_public, "%s", pub);
+        atexit(upnp_remove);
+        state = upnp_unreachable(upnp_public) ? 4 : 1;   /* (the router's own outside address sits behind another NAT: friends elsewhere can't reach this PC through it) */
+    }
+    InterlockedExchange(&upnp_state, state);
+    upnp_report(state);
+    return 0;
+}
+#endif
 static void upnp_start(int port) {
     const char *e = getenv("SSBU_RB_UPNP");
     if (!e || *e != '1') {   /* (opt-in: a program that opens a router's port unasked is not what a player expects) */
@@ -205,23 +259,32 @@ void rbl_players(int n) { if (rbl_relay) rbl_relay->players(n); link_players = n
 /* 1: ready. local: this game's player (0: the host). host: the other game's address - the host's, or (the host, two
  * players at home) player 2's: "127.0.0.1" for two games on one PC, a name, "1.2.3.4:7702", or "*" (the host: wait). */
 int rbl_open(int local, int my_port, const char *host, int peer_port) {
+#ifdef _WIN32
     WSADATA w;
-    if (WSAStartup(MAKEWORD(2, 2), &w)) return 0;
+    if (WSAStartup(MAKEWORD(2, 2), &w)) return 0;   /* (Linux: no WSAStartup - the sockets are the kernel's) */
+#endif
     sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock == INVALID_SOCKET) return 0;
+#ifdef _WIN32
     u_long nb = 1;
     ioctlsocket(sock, FIONBIO, &nb);
     /* (a message to a port nobody has open yet - the other game still starting - comes back as an error on
      * the next recv, which stopped the reading there for the frame: told not to) */
     BOOL no = FALSE; DWORD got = 0;
     WSAIoctl(sock, SIO_UDP_CONNRESET, &no, sizeof no, NULL, 0, &got, NULL, NULL);
+#else
+    int flags = fcntl(sock, F_GETFL, 0);   /* (non-blocking, as FIONBIO: rx_main's select says when a message is there;
+     * Linux needs no SIO_UDP_CONNRESET - an unreachable port's ICMP comes back as ECONNREFUSED on a read,
+     * and rx_main stops that frame's reading there the same way) */
+    if (flags >= 0) fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+#endif
     /* (Windows' default receive buffer holds a few messages: while one game was busy running frames
      * again, the other's overflowed it, and it got 928 of some 2000 (net4): waits, and rollbacks as deep
      * as they go. 1 MB holds over 700 of the largest.) */
     int rcv = 1 << 20;
     setsockopt(sock, SOL_SOCKET, SO_RCVBUF, (const char *)&rcv, sizeof rcv);
     struct sockaddr_in me = {0};
-    me.sin_family = AF_INET; me.sin_port = htons((u_short)my_port); me.sin_addr.s_addr = htonl(INADDR_ANY);
+    me.sin_family = AF_INET; me.sin_port = htons((unsigned short)my_port); me.sin_addr.s_addr = htonl(INADDR_ANY);
     const char *bind_to = getenv("SSBU_RB_BIND");   /* (an address of this PC to listen on only: tools/dev/rblinktest.c's 127.0.0.1) */
     if (bind_to && *bind_to && inet_pton(AF_INET, bind_to, &me.sin_addr) != 1) me.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(sock, (struct sockaddr *)&me, sizeof me)) {
@@ -253,7 +316,7 @@ int rbl_open(int local, int my_port, const char *host, int peer_port) {
     }
     int k = is_host ? 1 : 0;   /* (the host given an address: player 2's; the others: the host's) */
     peers[k] = *(struct sockaddr_in *)res->ai_addr;
-    peers[k].sin_port = htons((u_short)peer_port);
+    peers[k].sin_port = htons((unsigned short)peer_port);
     freeaddrinfo(res);
     have[k] = 1;
     char t[64]; show(&peers[k], t, sizeof t);
@@ -372,5 +435,3 @@ void rbl_assign(int p) {
 }
 void rbl_stats(long long *s, long long *r, long long *e) { if (rbl_relay) { rbl_relay->stats(s, r, e); return; } *s = sent; *r = received; *e = send_errors; }
 long long rbl_dropped(void) { return rbl_relay ? rbl_relay->dropped() : dropped; }
-
-#endif   /* _WIN32 */
