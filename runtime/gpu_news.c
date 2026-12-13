@@ -320,13 +320,14 @@ static volatile LONG start_pick = -1;
 static void start_show(void) {
     const News *news = news_load();
     read_update();
+    int any = 0;   /* (a post not seen yet brings the popup, always on the first post: the others are a page away) */
     for (int i = 0; i < news->n; i++)
         if (!news_seen(news->post[i].id)) {
             news_mark_seen(news->post[i].id);   /* (as it is shown: a game closed now does not show it again) */
             fprintf(stderr, "[news] not seen yet: \"%s\": shown\n", news->post[i].id);
-            InterlockedExchange(&start_pick, i);
-            break;
+            any = 1;
         }
+    if (any) InterlockedExchange(&start_pick, 0);
 }
 
 #ifdef _WIN32
@@ -349,34 +350,134 @@ static void scene_now(char name[32], u32 *hash) {
 }
 
 /* Whether the main menu's top screen is up, not one of its sub-screens (Smash, Spirits, Games & More, Vault...): the
- * scene stays MainMenuScene in those. The menu background's camera is off centre in the sub-screens only (found M128.7/.8,
- * game 13.0.5): its object has a float at +0xc0, the same at +0x1c0 and negated at +0x1b4, 0 on the top screen. It is
- * one of the objects listed at b = [[S+0x88]+0x58] (S = [X+0x148] the scene object, its +0x78 is X): at b+0x3a0 on the
- * first visit, another slot (b+0x4a0 seen) after the title screen. So: off top when the b+0x3a0 object's float is not 0,
- * or any object b lists has that look with a float not 0. A chain that does not read (it is 0 for a moment as the menu
- * comes up) counts as the top screen: the tab rather than none. *v: the camera's float, 0 on top, NAN not read. */
-static int cam_look(u64 o, float *v) {
-    float f[3];
-    if (o < 0x6000000000ull || o >= 0x7000000000ull || (o & 0xf)) return 0;
-    if (!scene_read(o + 0xc0, &f[0], 4) || !scene_read(o + 0x1c0, &f[1], 4) || !scene_read(o + 0x1b4, &f[2], 4)) return 0;
-    if (!isfinite(f[0]) || fabsf(f[0]) < 0.01f || fabsf(f[0]) > 50 || f[0] != f[1] || fabsf(f[0] + f[2]) > 1e-6f) return 0;
-    *v = f[0];
-    return 1;
+ * scene stays MainMenuScene in those. b = [[S+0x88]+0x58] (S = [X+0x148] the scene object, its +0x78 is X) holds
+ * the menu's layout parts in 0x100-byte slots from b+0x100 (found M128.9/M128.10 by snapshots, game 13.0.5). The
+ * background camera's part is the one whose own scale (+0x48) is 9, 9; its 3x4 matrix is at +0x70. Its slot is not
+ * fixed: b+0x400 mostly, b+0x200 after some quick title -> menu -> Smash runs, so it is looked for; and after some quick
+ * title returns b is another layout without it (M128.11): then the part is searched for in memory at its top pose as
+ * the menu comes up, and kept for the visit while its scale stays 9, 9 (fresh: a new visit). On the top screen
+ * that matrix is always scale 9, no rotation, at (-323, 326, -11303.68), also after title-screen returns; turned or
+ * moved in every sub-screen and while it moves between them. (A float at +0xc0 of a camera object b lists only moves
+ * during the camera's move and is 0 again in the sub-screen: not a sign.) A chain that does not read, no such part, or
+ * a matrix without that look (scale 1..20, the length of its first row) counts as the top screen: the tab rather than none. *v: how far from the
+ * top pose (under 1 on top), NAN not read. */
+#define CAMERA_SCALE 0x4110000041100000ull   /* (9.0f, 9.0f) */
+
+/* The camera part elsewhere in the game's memory: 9, 9 parts whose matrix is at the top pose (its depth aside: it
+ * moves in as the menu comes up). Every match, not the first: a freed earlier copy keeps its look (freed memory is
+ * not cleared), so the live one is told apart later by its moving. How many (at most CAMERA_MAX) put in out.
+ * (~0.25 s: the news thread only.) */
+#define CAMERA_MAX 32
+static int camera_search(u64 out[CAMERA_MAX]) {
+    int n_out = 0;
+    static u8 buf[1 << 20];
+    u8 *base = P(u8, 0);
+    MEMORY_BASIC_INFORMATION mi;
+    for (u8 *a = base + 0x6000000000ull; a < base + 0x7000000000ull; a = (u8 *)mi.BaseAddress + mi.RegionSize) {
+        if (!VirtualQuery(a, &mi, sizeof mi)) break;
+        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(mi.Protect & (PAGE_READWRITE | PAGE_READONLY | PAGE_EXECUTE_READWRITE)))
+            continue;
+        for (size_t off = 0; off < mi.RegionSize; off += sizeof buf - 0x100) {   /* (overlapping: a part across two reads) */
+            size_t n = mi.RegionSize - off < sizeof buf ? mi.RegionSize - off : sizeof buf;
+            SIZE_T got = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), (u8 *)mi.BaseAddress + off, buf, n, &got)) continue;
+            for (size_t i = 0; i + 0x100 <= got; i += 0x10) {
+                u64 sc;
+                float m[12];
+                memcpy(&sc, buf + i + 0x48, 8);
+                if (sc != CAMERA_SCALE) continue;
+                memcpy(m, buf + i + 0x70, sizeof m);
+                if (fabsf(m[0] - 9) < 0.05f && fabsf(m[5] - 9) < 0.05f && fabsf(m[1]) < 0.05f && fabsf(m[4]) < 0.05f && fabsf(m[3] + 323) < 1 &&
+                    fabsf(m[7] - 326) < 1 && fabsf(m[10] - 1) < 0.05f) {
+                    u64 at = (u64)((u8 *)mi.BaseAddress + off + i - base);
+                    if (n_out && out[n_out - 1] == at) continue;   /* (the overlap seen twice) */
+                    out[n_out++] = at;
+                    if (n_out == CAMERA_MAX) return n_out;
+                }
+            }
+            if (n < sizeof buf) break;
+        }
+    }
+    return n_out;
 }
-static int menu_top_now(float *v) {
-    static u64 list[0x100];
-    u64 q = 0, X = 0, S = 0, back = 0, s88 = 0, b = 0, c = 0;
+
+/* How far a camera part's matrix (put in m) is from the top pose: under 1 on top, NAN when it does not read or has
+ * no camera look (scale 1..20, the length of its first row: the Vault turns it a quarter). */
+static float camera_off(u64 part, float m[12]) {
+    static const float top[12] = {9, 0, 0, -323, 0, 9, 0, 326, 0, 0, 1, -11303.68f};
+    static const float tol[12] = {0.05f, 0.05f, 0.05f, 1, 0.05f, 0.05f, 0.05f, 1, 0.05f, 0.05f, 0.05f, 1};
+    if (!scene_read(part + 0x70, m, 12 * sizeof(float))) return NAN;
+    float d = 0;
+    for (int i = 0; i < 12; i++) {
+        if (!isfinite(m[i])) return NAN;
+        d = fmaxf(d, fabsf(m[i] - top[i]) / tol[i]);
+    }
+    float sc = hypotf(m[0], m[1]);
+    return sc < 1 || sc > 20 ? NAN : d;
+}
+
+static int menu_top_now(float *v, int fresh) {
+    /* The parts camera_search found this visit, each with its matrix when found; live: the one seen moving (only the
+     * live camera moves: its depth eases in, it turns or slides off top), 0 until one has. */
+    static u64 cand[CAMERA_MAX], live;
+    static float first[CAMERA_MAX][12];
+    static int ncand, misses;
+    static ULONGLONG searched;   /* (when camera_search last ran; the wait before the next: 1 s for 4 misses, then doubled per miss up to 16 s) */
+    u64 q = 0, X = 0, S = 0, back = 0, s88 = 0, b = 0, part = 0, scale;
+    float m[12];
     *v = NAN;
-    if (!scene_read(SCENE_ROOT, &q, 8) || !scene_read(q + 0x20, &X, 8) || !scene_read(X + 0x148, &S, 8) || !scene_read(S + 0x78, &back, 8) ||
-        back != X || !scene_read(S + 0x88, &s88, 8) || !scene_read(s88 + 0x58, &b, 8) || !scene_read(b, list, sizeof list))
-        return 1;
-    *v = 0;
-    if (scene_read(b + 0x3a0, &c, 8) && scene_read(c + 0xc0, v, 4) && isfinite(*v) && fabsf(*v) >= 0.01f) return 0;
-    *v = 0;
-    for (int i = 0; i < 0x100; i++)
-        if (cam_look(list[i], v)) return 0;
-    *v = 0;
-    return 1;
+    if (fresh) ncand = 0, live = 0, searched = 0, misses = 0;
+    if (scene_read(SCENE_ROOT, &q, 8) && scene_read(q + 0x20, &X, 8) && scene_read(X + 0x148, &S, 8) && scene_read(S + 0x78, &back, 8) &&
+        back == X && scene_read(S + 0x88, &s88, 8) && scene_read(s88 + 0x58, &b, 8))
+        for (int k = 0; k < 7 && !part; k++)
+            if (scene_read(b + 0x100 + k * 0x100 + 0x48, &scale, 8) && scale == CAMERA_SCALE)
+                part = b + 0x100 + k * 0x100;
+    if (part) {
+        float d = camera_off(part, m);
+        if (isnan(d)) return 1;
+        *v = d;
+        return d < 1;
+    }
+    int k2 = 0;   /* (the found parts still 9, 9 stay) */
+    for (int k = 0; k < ncand; k++)
+        if (scene_read(cand[k] + 0x48, &scale, 8) && scale == CAMERA_SCALE) {
+            cand[k2] = cand[k];
+            memcpy(first[k2], first[k], sizeof first[k]);
+            k2++;
+        } else if (cand[k] == live)
+            live = 0;
+    ncand = k2;
+    ULONGLONG now = GetTickCount64(), wait = misses < 4 ? 1000 : misses < 8 ? 1000ull << (misses - 3) : 16000;
+    if (!live && (!searched || now - searched >= wait)) {   /* (until one moves: the live part may not exist at the first search) */
+        searched = now;
+        u64 got[CAMERA_MAX];
+        int n = camera_search(got), added = 0;
+        for (int k = 0; k < n && ncand < CAMERA_MAX; k++) {
+            int known = 0;
+            for (int j = 0; j < ncand; j++) known |= cand[j] == got[k];
+            if (!known && !isnan(camera_off(got[k], first[ncand]))) cand[ncand++] = got[k], added++;
+        }
+        fprintf(stderr, "[news] camera search: %d found, %d new, %d kept\n", n, added, ncand);
+        misses = added ? 0 : misses + 1;
+    }
+    if (!ncand) return 1;
+    /* With a live one: it alone. Before one has moved: the top screen when any found part is at the top pose (a
+     * freed copy caught mid-move would otherwise hold the tab off). */
+    float best = NAN;
+    for (int k = 0; k < ncand; k++) {
+        float d = camera_off(cand[k], m);
+        if (isnan(d)) continue;
+        for (int i = 0; i < 12 && !live; i++)
+            if (fabsf(m[i] - first[k][i]) > 0.01f) {
+                live = cand[k];
+                fprintf(stderr, "[news] camera search: part %d of %d moves: the live one\n", k + 1, ncand);
+            }
+        if (isnan(best) || d < best) best = d;
+    }
+    if (live) best = camera_off(live, m);
+    if (isnan(best)) return 1;
+    *v = best;
+    return best < 1;
 }
 
 /* For the rest of the game, after the start popup: whether the main menu is up (the NEWS tab and Y, gpu_menu.c), and
@@ -385,7 +486,7 @@ static void main_menu_watch(void) {
     char last[32] = "";
     ULONGLONG files = 0;
     float last_v = NAN;
-    int top_polls = 0, scene_was_on = 0;
+    int top_polls = 0, scene_was_on = 0, scene_on_prev = 0;
     for (;;) {
         char name[32];
         u32 hash;
@@ -397,14 +498,15 @@ static void main_menu_watch(void) {
         }
         int scene_on = hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene");
         float v = NAN;
-        int top = scene_on && menu_top_now(&v);
-        if (scene_on && (isnan(v) != isnan(last_v) || (!isnan(v) && (fabsf(v) < 0.01f) != (fabsf(last_v) < 0.01f)))) {
-            fprintf(stderr, "[news] menu camera %s%.3f at %llu ms\n", isnan(v) ? "not read " : "", isnan(v) ? 0.0 : v, (unsigned long long)GetTickCount64());
+        int top = scene_on && menu_top_now(&v, scene_on && !scene_on_prev);
+        scene_on_prev = scene_on;
+        if (scene_on && (isnan(v) != isnan(last_v) || (!isnan(v) && (v < 1) != (last_v < 1)))) {
+            fprintf(stderr, "[news] menu camera %s at %llu ms\n", isnan(v) ? "not read" : v < 1 ? "top" : "off top", (unsigned long long)GetTickCount64());
             fflush(stderr);
         }
         last_v = v;
         top_polls = top ? top_polls + 1 : 0;
-        LONG on = top_polls >= 2;   /* (held two polls: the camera passes through 0 on its way between screens) */
+        LONG on = top_polls >= 2;   /* (held two polls: a screen change starts with the camera still at the top pose) */
         if (on && !main_menu_now) {
             InterlockedExchange(&main_menu_back, scene_was_on);   /* (back from a sub-screen, the scene never left) */
             InterlockedExchange(&main_menu_since, (LONG)(u32)GetTickCount64());

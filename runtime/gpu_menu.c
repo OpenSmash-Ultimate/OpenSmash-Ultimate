@@ -2471,16 +2471,10 @@ static u64 pad_nav(int *combo, u32 *guide)
             nb |= NB_PLUS;
         if ((b & 1ull << 10) && (b & 1ull << 11))
             *combo = 1;
-        if (b && !(glyph_held >> s & 1))
-        {
-            glyph_slot = (int)s; /* (the pad pressed last: the NEWS tab shows its Y) */
-            if (news_on_main_menu())
-            {
-                fprintf(stderr, "[news] pad press nb=0x%llx slot=%d raw buttons=0x%llx\n", (unsigned long long)nb, (int)s, (unsigned long long)b);
-                fflush(stderr);
-            }
-        }
-        glyph_held = b ? glyph_held | 1u << s : glyph_held & ~(1u << s);
+        int used = b || p.lx > 16384 || p.lx < -16384 || p.ly > 16384 || p.ly < -16384; /* (a button or the left stick pushed) */
+        if (used && !(glyph_held >> s & 1))
+            glyph_slot = (int)s; /* (the pad used last: the NEWS tab shows its Y) */
+        glyph_held = used ? glyph_held | 1u << s : glyph_held & ~(1u << s);
         if (pads[s].connected && pads[s].raw & 1u << PAD_RAW_GUIDE_BIT)
             *guide = 1;
     }
@@ -3229,16 +3223,9 @@ static int news_frame(u64 nb, int *toggle)
     }
     u64 ynb = nb | news_kb_y; /* (the keyboard's Y counts here only: its other keys come through the window's queue) */
     int y_press = (ynb & NB_Y) && !(news_y_held & NB_Y);
-    int y_from_kb = y_press && !(nb & NB_Y);
     int kb_y_press = news_kb_y && !news_kb_y_held;
     news_kb_y_held = news_kb_y != 0;
     news_y_held = ynb;
-    if (y_press)
-    {
-        fprintf(stderr, "[news] Y: tab_up=%d open_=%d news_open_=%d osk=%d posts=%d main_menu=%d focused=%d src=%s\n", news_tab_up(), open_, news_open_, (int)osk_state,
-                news_now() ? news_now()->n : -1, news_on_main_menu(), gfx_window_focused(), y_from_kb ? "keyboard" : "pad");
-        fflush(stderr);
-    }
     if (y_press && news_tab_up() && gfx_window_focused())
     { /* Y on the main menu: the news, on the first post not read yet (else the newest), read as each is shown */
         const News *n = news_now();
@@ -3349,8 +3336,7 @@ int menu_frame(int *overlay, int f3)
     news_kb_y = 0;
     if (focused && pad_keyboard_slot() >= 0)
     { /* the keyboard is no pad slot: its buttons, for the NEWS tab's glyph and its Y */
-        i32 klx, kly, krx, kry;
-        u64 kb = pad_keyboard_state(menu_key_down, &klx, &kly, &krx, &kry);
+        u64 kb = pad_keyboard_buttons(menu_key_down); /* (not pad_keyboard_state: its ssf2 step is the game's) */
         if (kb & ~kb_held)
             glyph_slot = -2;
         kb_held = kb;
