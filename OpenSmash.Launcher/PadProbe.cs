@@ -38,7 +38,8 @@ namespace OpenSmash.Launcher
 
         [StructLayout(LayoutKind.Sequential)] struct Guid16 { public ulong Lo, Hi; }
 
-        readonly IntPtr lib;
+        IntPtr lib;
+        VoidFn? sdlQuit;
         readonly InitFn? init; readonly QuitFn? quit; readonly ListFn? list; readonly OpenFn? open; readonly PtrFn? close, free;
         readonly NameFn? name; readonly GuidFn? guid; readonly TypeFn? type; readonly TypeNameFn? typeName; readonly VoidFn? update;
         readonly ButtonFn? button; readonly AxisFn? axis;
@@ -71,8 +72,10 @@ namespace OpenSmash.Launcher
             }
             hint?.Invoke("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
             hint?.Invoke("SDL_NO_SIGNAL_HANDLERS", "1");
+            sdlQuit = F<VoidFn>("SDL_Quit");
             if (!init(SDL_INIT_GAMEPAD)) { Problem = "SDL could not start its controller support."; return; }
             started = true;
+            s_live++;
             events?.Invoke(false);   // (as the game: the state is read, not the event queue)
             string db = Path.Combine(repo, "gamecontrollerdb.txt");
             if (mappings != null && File.Exists(db)) mappings(db);
@@ -129,12 +132,27 @@ namespace OpenSmash.Launcher
             return held;
         }
 
+        // The left stick, -32768..32767 each way (SDL: +y is down); (0, 0) for a pad not open.
+        public (int X, int Y) LeftStick(uint id)
+        {
+            if (!started || !opened.TryGetValue(id, out var gp)) return (0, 0);
+            return (axis!(gp, 0), axis!(gp, 1));   // (SDL_GAMEPAD_AXIS_LEFTX, LEFTY; read after Pressed's update)
+        }
+
+        static int s_live;   // (sources open now, in this process: SDL_Quit only after the last one)
+
         public void Dispose()
         {
             foreach (var gp in opened.Values) close?.Invoke(gp);
             opened.Clear();
-            if (started) quit?.Invoke(SDL_INIT_GAMEPAD);
+            if (started)
+            {
+                quit?.Invoke(SDL_INIT_GAMEPAD);
+                if (--s_live == 0 && sdlQuit != null) sdlQuit();   // (no SDL thread left running once the DLL goes)
+            }
             started = false;
+            // (let go of build\SDL3.dll: an update rewrites it)
+            if (lib != IntPtr.Zero) { NativeLibrary.Free(lib); lib = IntPtr.Zero; }
         }
     }
 }

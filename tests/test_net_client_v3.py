@@ -48,7 +48,8 @@ else:
 
 SIM = int(re.search(r'#define SIM_VERSION (\d+)u', (ROOT / 'runtime' / 'sim_version.h').read_text()).group(1))
 V2_TAIL = b'WS' + struct.pack('>I', SIM) + b'\0'   # (a JOIN of version 2's end: this game's simulation version, a mod set of none)
-CV = b'CV' + struct.pack('>H', 1)   # (every JOIN's last block: the online level, runtime/net.h NET_CLIENT_LEVEL; lobbies before it ignore it)
+CLIENT_LEVEL = int(re.search(r'(?m)^#define NET_CLIENT_LEVEL (\d+)', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runtime', 'net.h')).read()).group(1))
+CV = b'CV' + struct.pack('>H', CLIENT_LEVEL)   # (every JOIN's last block: the online level, runtime/net.h NET_CLIENT_LEVEL; lobbies before it ignore it)
 LDN = R.LDN_PORT
 GAME = 12345
 BCAST = R.BROADCASTS[0]

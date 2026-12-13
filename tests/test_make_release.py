@@ -54,6 +54,19 @@ class Release(unittest.TestCase):
         with open(os.path.join(self.dist, "SHA256SUMS")) as f:
             self.assertEqual(len(f.read().splitlines()), 2)
 
+    def test_game_build(self):   # (0.6.0) optional: what the game's update does, said at once by the launcher
+        self.assertNotIn("game_build", M.manifest(self.dist, "v0.6.0", COMMIT))
+        m = M.manifest(self.dist, "v0.6.0", COMMIT, game_build="recompile:10")
+        self.assertEqual((m["game_build"], m["game_build_minutes"]), ("recompile", 10))
+        m = M.manifest(self.dist, "v0.6.0", COMMIT, game_build="runtime")
+        self.assertEqual(m["game_build"], "runtime")
+        self.assertNotIn("game_build_minutes", m)
+        for bad in ("rebuild", "recompile:0", "recompile:x", "recompile:1000", "none:5:5"):
+            with self.assertRaises(SystemExit):
+                M.manifest(self.dist, "v0.6.0", COMMIT, game_build=bad)
+        with open(os.path.join(HERE, "..", "tools", "release", "game_build.txt")) as f:   # (the workflow's)
+            M.game_build_arg(f.readline().strip())
+
     def tar(self, name, entries, link=None):
         import io
         import tarfile

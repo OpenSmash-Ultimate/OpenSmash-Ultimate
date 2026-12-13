@@ -103,7 +103,7 @@ namespace OpenSmash.Launcher
 
         static async Task<Release?> LatestReleaseAsync(string channel)
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));   // (0.6.0: the API 12 s, then github.com's page twice)
             return await Releases.LatestAsync(channel, cts.Token);
         }
 
@@ -127,7 +127,8 @@ namespace OpenSmash.Launcher
                 // (v0.5.5) reported on its own: a file in use, access denied (an antivirus), a download that failed its check
                 _reportLine = "";
                 ReportUpdate("launcher replacement: " + ex.Message, ex, "");
-                UiLocale.Message(UiLocale.Text("The new launcher could not be installed: ") + ex.Message + ReportSuffix(), "OpenSmash");
+                // (0.6.0, as SSBU Arena: on the start screen it is only written down, and the game's update goes on)
+                if (!BootScreenOn) UiLocale.Message(UiLocale.Text("The new launcher could not be installed: ") + ex.Message + ReportSuffix(), "OpenSmash");
                 return false;
             }
             finally { ClearLoad(); }
