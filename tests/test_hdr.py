@@ -476,6 +476,7 @@ class HdrStoppedHalfWay(unittest.TestCase):
                         self.assertRaises(Stopped):
                     hdr.download(self.tree, log=lambda s: None, pin=self.pin)
                 self.assertTrue(os.path.exists(hdr.journal_path(self.tree)))
+                self.assertFalse(any(n.endswith(hdr.OLD) for n in self.tree.load()['mods']))   # (never listed as a mod)
                 hdr.status(self.tree)   # (a status of the running job undoes nothing)
                 self.assertTrue(os.path.exists(hdr.journal_path(self.tree)))
                 self.dead()

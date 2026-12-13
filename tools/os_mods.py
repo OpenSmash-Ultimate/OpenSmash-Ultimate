@@ -255,6 +255,11 @@ def normalize_picks(tree, prefer=None):
 
 
 def status(tree):
+    try:   # (an HDR replace that was stopped half way put right first: tools/hdr.py JOURNAL)
+        if os.path.isfile(hdr.journal_path(tree)) and not hdr._job_running(tree):
+            hdr.recover(tree)
+    except Exception:
+        pass
     data = mods.listing(tree)
     cache = os.path.join(tree.root, "build", "work", "modthumbs")
     for m in data["mods"]:

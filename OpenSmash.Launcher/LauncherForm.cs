@@ -585,7 +585,8 @@ namespace OpenSmash.Launcher
                 if (!Directory.Exists(_modsDir)) return;
                 var present = Directory.GetDirectories(_modsDir)
                     .Select(Path.GetFileName)
-                    .Where(n => !string.IsNullOrEmpty(n) && !n!.StartsWith("."))
+                    .Where(n => !string.IsNullOrEmpty(n) && !n!.StartsWith(".")
+                        && !n.EndsWith(".hdr-old", StringComparison.OrdinalIgnoreCase))   // (tools/hdr.py's copy while it swaps HDR)
                     .Select(n => n!)
                     .ToList();
                 var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

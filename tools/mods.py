@@ -173,6 +173,7 @@ class Tree:
         state.setdefault("order", [])
         state.setdefault("mods", {})
         present = [n for n in sorted(os.listdir(self.mods)) if os.path.isdir(os.path.join(self.mods, n)) and not n.startswith(".")
+                   and not n.endswith(".hdr-old")   # (tools/hdr.py's copy from before while it swaps HDR's folders)
                    ] if os.path.isdir(self.mods) else []   # (.packs: the saved modpacks)
         state["order"] = [n for n in state["order"] if n in present] + [n for n in present if n not in state["order"]]
         for n in present:
