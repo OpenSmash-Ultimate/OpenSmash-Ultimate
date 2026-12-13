@@ -68,11 +68,18 @@ def form_of(d, roots):
     return best
 
 
-def ready(tree_root, roots):
+def form_any(d, roots, hdr_roots=()):
+    """form_of the user's folders, else of HDR's own (a player with no other mods, or HDR's first start: its cache
+    holds HDR's folders only)."""
+    return (form_of(d, roots) if roots else None) or (form_of(d, hdr_roots) if hdr_roots else None)
+
+
+def ready(tree_root, roots, hdr_roots=()):
     """Whether HDR's workspace can be kept for every ARCropolis settings folder: there is one, and its mod cache
-    holds these folders (the ones shown to it now, HDR's aside) under a spelling known here."""
+    holds these folders (the ones shown to it now, HDR's aside - or, failing those, HDR's own) under a spelling known
+    here."""
     dirs = config_dirs(tree_root)
-    return bool(dirs) and bool(roots) and all(form_of(d, roots) for d in dirs)
+    return bool(dirs) and all(form_any(d, roots, hdr_roots) for d in dirs)
 
 
 def config_dirs(tree_root):
@@ -149,7 +156,7 @@ def prepare(tree_root, hdr_folders, visible, hdr_in_play, log=print):
             lst[DEFAULT] = "presets"
             changed_list = True
         cache = set(_read_json(d, "mod_cache", []))
-        form = form_of(d, [r for r in visible if r not in hdr_folders])
+        form = form_any(d, [r for r in visible if r not in hdr_folders], list(hdr_folders))
         if not form:   # (none of the folders it saw last time: not the hashes it makes, so hands off)
             log(f"ARCropolis settings {d}: its mod cache has none of the mods folders' hashes as made here: left as it is")
             continue

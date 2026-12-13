@@ -117,8 +117,7 @@ class HdrSwitch(unittest.TestCase):
 
     def test_no_room_for_the_download(self):
         full = shutil._ntuple_diskusage(100, 100, 1 << 20)
-        with mock.patch.object(hdr.shutil, 'disk_usage', return_value=full), mock.patch.object(hdr, 'fetch') as fetch, \
-                mock.patch.object(hdr, 'releases', side_effect=hdr.Error('offline')):
+        with mock.patch.object(hdr.shutil, 'disk_usage', return_value=full), mock.patch.object(hdr, 'fetch_asset') as fetch:
             with self.assertRaises(hdr.Error) as e:
                 hdr.download(self.tree, None, lambda s: None)
         fetch.assert_not_called()
@@ -273,14 +272,56 @@ class HdrOnly(unittest.TestCase):
             hdr.set_only(self.tree, True, lambda s: None)
         self.assertFalse(hdr.set_only(self.tree, False, lambda s: None))
 
-    def test_only_needs_arcropolis_settings(self):
-        """No settings of ARCropolis' yet (the game never started with it): no workspace to switch, so not at all."""
+    def test_first_start_without_arcropolis_settings(self):
+        """No settings of ARCropolis' yet (the game never started with mods - the HDR card's first GIOCA): HDR mode's
+        first start shows ARCropolis HDR's folders alone, so its first start turns on HDR alone; going back (Play's
+        apply) shows the rest again and makes HDR's workspace of its own, HDR left out of Default."""
+        import arc_workspace as aw
+        import skyline
         self.package(self.root / 'pkg')
         hdr.install(self.tree, str(self.root / 'pkg'), lambda s: None)
-        with self.assertRaises(hdr.Error):
-            hdr.set_only(self.tree, True, lambda s: None)
-        self.assertFalse(hdr.status(self.tree)['only'])
-        self.assertFalse(hdr.set_only(self.tree, False, lambda s: None))
+        quiet = lambda s: None
+
+        def sync():
+            with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate'), \
+                    mock.patch.object(skyline, 'module_of', lambda p, src, r, pr: (os.path.basename(src),) * 2):
+                skyline.sync(str(self.root), quiet)
+        self.assertTrue(hdr.set_only(self.tree, True, quiet))   # (an apply is due: HDR's folders alone shown)
+        self.assertTrue(self.tree.load()['hdr_only'].get('first'))
+        sync()
+        shown = (self.root / 'dump' / 'skyline' / 'mods.txt').read_text().splitlines()
+        self.assertEqual(shown, list(hdr.MODS))   # (the user's own mods not shown this time)
+        # the game's first start: ARCropolis makes its settings, everything it sees turned on in Default
+        d = arc_config(self.root, shown=tuple(shown))
+        self.assertTrue(hdr.set_only(self.tree, True, quiet) is not None)   # (HDR again: "first" kept until Play's apply)
+        self.assertTrue(self.tree.load()['hdr_only'].get('first'))
+        self.assertTrue(hdr.set_only(self.tree, False, quiet))   # (back: an apply, which shows every folder again)
+        sync()
+        shown = (self.root / 'dump' / 'skyline' / 'mods.txt').read_text().splitlines()
+        self.assertTrue({'My Skin', 'Moveset'} <= set(shown) and set(hdr.MODS) <= set(shown))
+        self.assertEqual(json.loads((d / 'workspace_list').read_text()), {'Default': 'presets', 'HDR': 'hdr_preset'})
+        self.assertEqual(set(json.loads((d / 'hdr_preset').read_text())), {aw.mod_hash(m) for m in hdr.MODS})
+        self.assertEqual(set(json.loads((d / 'presets').read_text())), {aw.mod_hash(n) for n in ('My Skin', 'Moveset')})
+        self.assertEqual((d / 'workspace').read_text(), 'Default')
+        self.assertFalse(hdr.set_only(self.tree, True, quiet))   # (now the workspace: no apply)
+        self.assertNotIn('first', self.tree.load()['hdr_only'])
+        self.assertEqual((d / 'workspace').read_text(), 'HDR')
+        self.assertFalse(hdr.set_only(self.tree, False, quiet))
+        self.assertEqual((d / 'workspace').read_text(), 'Default')
+
+    def test_first_start_with_no_other_mods(self):
+        """A player with HDR and no mods of their own: ARCropolis' cache holds HDR's folders alone - enough to keep
+        the workspace (arc_workspace.form_any)."""
+        import arc_workspace as aw
+        for n in ('My Skin', 'Moveset', 'Off Skin'):
+            shutil.rmtree(self.root / 'mods' / n)
+        self.package(self.root / 'pkg')
+        hdr.install(self.tree, str(self.root / 'pkg'), lambda s: None)
+        d = arc_config(self.root, shown=tuple(hdr.MODS))
+        self.assertTrue(aw.ready(str(self.root), [], list(hdr.MODS)))
+        self.assertFalse(aw.ready(str(self.root), []))
+        hdr.set_only(self.tree, True, lambda s: None)
+        self.assertNotIn('first', self.tree.load()['hdr_only'])
 
     def test_hdr_mode_leaves_the_mods_own_plugins_out(self):
         """A mod's plugin with a name of its own runs whatever ARCropolis' workspace says (Mother Smash FX's: HDR's
@@ -607,30 +648,47 @@ class HdrUpdate(unittest.TestCase):
             z.writestr('deletions.json', json.dumps(['sd:/ultimate/mods/hdr/fighter/gone.bin', 'sd:/atmosphere/../../evil']))
         return path
 
-    def rels(self, assets=('to-beta.zip', 'switch-package.zip')):
-        mk = lambda n: {'url': 'https://example/' + n, 'size': 0, 'sha256': None}
-        return [{'tag': 'v0.50.11-prerelease', 'assets': {n: mk(n) for n in assets}},
-                {'tag': 'v0.50.10-prerelease', 'assets': {}}]
+    def pin(self, delta=True, deletions=False):
+        """A pin for v0.50.11 (tools/hdr_pin.json's layout), with a delta package over v0.50.10."""
+        mk = lambda n: {'name': n, 'url': 'https://example/' + n, 'size': 0, 'sha256': '0' * 64}
+        d = dict(mk('to-beta.zip'), **{'from': 'v0.50.10-prerelease'})
+        if deletions:
+            d['deletions'] = mk('deleted_files.json')
+        return {'version': 'v0.50.11-prerelease', 'package': mk('switch-package.zip'), 'deltas': [d] if delta else []}
 
     def test_check(self):
-        c = hdr.check(self.tree, self.rels())
+        c = hdr.check(self.tree, self.pin())
         self.assertTrue(c['newer'])
         self.assertTrue(c['delta'])
         self.assertEqual(c['asset'], 'to-beta.zip')
         (self.root / 'dump' / 'hdr' / 'installed.json').write_text(json.dumps({'version': 'v0.50.9-prerelease'}))
-        c = hdr.check(self.tree, self.rels())
-        self.assertFalse(c['delta'])   # (two releases behind: the whole package)
+        c = hdr.check(self.tree, self.pin())
+        self.assertFalse(c['delta'])   # (not the release the delta starts from: the whole package)
         self.assertEqual(c['asset'], 'switch-package.zip')
         (self.root / 'dump' / 'hdr' / 'installed.json').write_text(json.dumps({'version': 'v0.50.11-prerelease'}))
-        self.assertFalse(hdr.check(self.tree, self.rels())['newer'])
+        self.assertFalse(hdr.check(self.tree, self.pin())['newer'])
+
+    def test_check_offers_the_pin_also_when_the_install_is_newer(self):
+        """Everyone online plays the pinned HDR: a newer one installed (by hand, say) is brought back to it."""
+        (self.root / 'dump' / 'hdr' / 'installed.json').write_text(json.dumps({'version': 'v0.51.0'}))
+        c = hdr.check(self.tree, self.pin())
+        self.assertTrue(c['newer'])
+        self.assertFalse(c['delta'])
+
+    def test_the_pin_file_shipped(self):
+        pin = hdr.load_pin()
+        self.assertEqual(hdr.VERSION, pin['version'])
+        self.assertTrue(pin['package']['url'].startswith('https://github.com/HDR-Development/'))
+        self.assertEqual(len(pin['package']['sha256']), 64)
+        self.assertGreater(pin['package']['size'], 1 << 30)
 
     def test_update_with_the_upgrade_package(self):
         src = self.delta()
 
-        def fetch(info, target, progress=None, log=None):
+        def fetch(info, target, progress=None, log=None, **k):
             shutil.copyfile(src, target)
         with mock.patch.object(hdr, 'fetch_asset', fetch), mock.patch.object(hdr, 'bake_motion'):
-            self.assertTrue(hdr.update(self.tree, None, lambda s: None, self.rels()))
+            self.assertTrue(hdr.update(self.tree, None, lambda s: None, self.pin()))
         self.assertEqual((self.root / 'mods' / 'hdr' / 'fighter' / 'x.bin').read_bytes(), b'new')
         self.assertEqual((self.root / 'mods' / 'hdr-assets' / 'fighter' / 'x.bin').read_bytes(), b'old')   # (unchanged)
         self.assertTrue((self.root / 'mods' / 'hdr-stages' / 'fighter' / 'y.bin').is_file())
@@ -642,27 +700,45 @@ class HdrUpdate(unittest.TestCase):
         self.assertFalse(list((self.root / 'dump' / 'hdr').glob('update-*.zip')))
 
     def test_the_release_s_deleted_files_list(self):
-        """The release's deleted-files JSON (an asset beside to-beta.zip): those files removed from HDR's folders."""
+        """The release's deleted-files JSON (pinned beside the delta): those files removed from HDR's folders."""
         src = self.delta()
         (self.root / 'mods' / 'hdr-assets' / 'fighter' / 'old.nuanmb').write_bytes(b'old')
         listed = json.dumps({'deleted': ['sd:/ultimate/mods/hdr-assets/fighter/old.nuanmb', 'mods/../../escape.txt']})
-        rels = self.rels(('to-beta.zip', 'switch-package.zip', 'deleted_files.json'))
+
+        def fetch(info, target, progress=None, log=None, **k):
+            if info['name'] == 'deleted_files.json':
+                Path(target).write_text(listed)
+            else:
+                shutil.copyfile(src, target)
+        with mock.patch.object(hdr, 'fetch_asset', fetch), mock.patch.object(hdr, 'bake_motion'):
+            self.assertTrue(hdr.update(self.tree, None, lambda s: None, self.pin(deletions=True)))
+        self.assertFalse((self.root / 'mods' / 'hdr-assets' / 'fighter' / 'old.nuanmb').exists())
+        self.assertFalse((self.root / 'mods' / 'hdr' / 'fighter' / 'gone.bin').exists())   # (the zip's own list too)
+        self.assertTrue((self.root / 'mods' / 'hdr-assets' / 'fighter' / 'x.bin').exists())
+
+    def test_a_download_that_is_not_the_pinned_one_is_refused(self):
+        """fetch_asset: the right size but another SHA-256 - removed, tried again, then an error; nothing installed."""
+        body = b'PK\x05\x06' + b'\0' * 18   # (an empty zip)
 
         class Answer(io.BytesIO):
+            status = 200
+
             def __enter__(self):
                 return self
 
             def __exit__(self, *a):
                 return False
-
-        def fetch(info, target, progress=None, log=None):
-            shutil.copyfile(src, target)
-        with mock.patch.object(hdr, 'fetch_asset', fetch), mock.patch.object(hdr, 'bake_motion'), \
-                mock.patch.object(hdr.urllib.request, 'urlopen', lambda *a, **k: Answer(listed.encode())):
-            self.assertTrue(hdr.update(self.tree, None, lambda s: None, rels))
-        self.assertFalse((self.root / 'mods' / 'hdr-assets' / 'fighter' / 'old.nuanmb').exists())
-        self.assertFalse((self.root / 'mods' / 'hdr' / 'fighter' / 'gone.bin').exists())   # (the zip's own list too)
-        self.assertTrue((self.root / 'mods' / 'hdr-assets' / 'fighter' / 'x.bin').exists())
+        info = {'url': 'https://example/x.zip', 'size': len(body), 'sha256': '0' * 64}
+        target = self.root / 'x.zip'
+        with mock.patch.object(hdr.urllib.request, 'urlopen', lambda *a, **k: Answer(body)), mock.patch.object(hdr.time, 'sleep'):
+            with self.assertRaises(hdr.Error):
+                hdr.fetch_asset(info, str(target), None, lambda s: None, tries=2)
+        self.assertFalse(target.exists())
+        import hashlib
+        info['sha256'] = hashlib.sha256(body).hexdigest()
+        with mock.patch.object(hdr.urllib.request, 'urlopen', lambda *a, **k: Answer(body)):
+            hdr.fetch_asset(info, str(target), None, lambda s: None)
+        self.assertEqual(target.read_bytes(), body)
 
     def test_a_zip_without_hdr_s_files_changes_nothing(self):
         bad = self.root / 'bad.zip'
@@ -674,8 +750,8 @@ class HdrUpdate(unittest.TestCase):
 
 
 class HdrDownload(unittest.TestCase):
-    """hdr.download: HDR-PreReleases' newest switch-package, not the release pinned here."""
-    def test_the_newest_prerelease(self):
+    """hdr.download: the release pinned in tools/hdr_pin.json, not HDR's newest."""
+    def test_the_pinned_release(self):
         import zipfile
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
@@ -687,12 +763,15 @@ class HdrDownload(unittest.TestCase):
                 z.writestr('ultimate/stage-alts/Hashes_all', 'H')
                 for p in hdr.PLUGINS:
                     z.writestr(hdr.PLUGIN_DIR + p, b'NRO')
-            rels = [{'tag': 'v0.51.0-prerelease', 'assets': {'switch-package.zip': {'url': 'u', 'size': 10, 'sha256': None}}}]
+            pin = {'version': 'v0.51.0-prerelease', 'package': {'name': 'switch-package.zip', 'url': 'u', 'size': 10, 'sha256': 'a' * 64}}
+            got = []
 
-            def fetch(info, target, progress=None, log=None):
+            def fetch(info, target, progress=None, log=None, **k):
+                got.append(info)
                 shutil.copyfile(pkg, target)
-            with mock.patch.object(hdr, 'fetch_asset', fetch), mock.patch.object(hdr, 'fetch') as pinned:
-                st = hdr.download(tree, None, lambda s: None, rels)
-            pinned.assert_not_called()
+            with mock.patch.object(hdr, 'fetch_asset', fetch):
+                st = hdr.download(tree, None, lambda s: None, pin)
+            self.assertEqual(got, [pin['package']])
             self.assertEqual(st['installed'], 'v0.51.0-prerelease')
+            self.assertEqual(json.loads((root / 'dump' / 'hdr' / 'installed.json').read_text())['sha256'], 'a' * 64)
             self.assertTrue((root / 'mods' / 'hdr-stages' / 'fighter' / 'x.bin').is_file())

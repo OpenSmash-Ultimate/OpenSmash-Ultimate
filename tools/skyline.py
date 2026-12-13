@@ -475,7 +475,14 @@ def sync(tree, log=print, jobs=1):
     hdr = set(mods.hdr_seen(t)) | {mods.HDR_SHARES}
     others = [rel for n, rel in lines if n not in hdr]
     hdr_on = all(state["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
-    if mods.hdr_seen(t) and not hdr_on and not arc_workspace.ready(tree, others):
+    hdr_ready = arc_workspace.ready(tree, others, [rel for n, rel in lines if n in hdr]) if mods.hdr_seen(t) else False
+    if mods.hdr_seen(t) and mods.hdr_mode(state) and not hdr_ready:
+        # (HDR mode's first start - hdr.set_only "first": no ARCropolis settings yet, or none it can read here. Only
+        # HDR's folders shown, so ARCropolis' first start turns on HDR alone; the next apply shows the rest and makes
+        # HDR's workspace of its own, arc_workspace.prepare)
+        log("HDR mode, first start: ARCropolis is shown HDR's folders alone (it makes its settings at this start)")
+        lines = [(n, rel) for n, rel in lines if n in hdr]
+    elif mods.hdr_seen(t) and not hdr_on and not hdr_ready:
         # (no ARCropolis settings to keep HDR's workspace in yet, or a mod cache not read here: shown, HDR's folders
         # would be turned on with the user's mods. So only when switched on, as before)
         log("HDR's folders aren't shown to ARCropolis while it is off: no HDR workspace can be kept yet "

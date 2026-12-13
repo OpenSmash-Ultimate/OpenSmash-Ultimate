@@ -14,9 +14,11 @@
     os_mods.py conflicts               files more than one turned-on mod changes (RESULT: conflicts)
     os_mods.py updates                 installed GameBanana mods with a newer file (RESULT: updates)
     os_mods.py hdr-install <zip|folder>   HewDraw Remix from its switch-package, already downloaded (tools/hdr.py)
-    os_mods.py hdr-download            HewDraw Remix's newest prerelease, downloaded from GitHub and installed
-    os_mods.py hdr-check               a newer HDR prerelease than the one installed (RESULT: installed, latest, newer, size)
-    os_mods.py hdr-update              install it (RESULT: updated, version), then apply
+    os_mods.py hdr-download            HewDraw Remix at the version OpenSmash pins (tools/hdr_pin.json), downloaded
+                                       from HDR's GitHub page, checked (SHA-256) and installed
+    os_mods.py hdr-check               whether the installed HDR differs from the pinned one, no network (RESULT: installed,
+                                       latest = the pinned version, newer = an update is due, delta, size)
+    os_mods.py hdr-update              install the pinned version (RESULT: updated, version), then apply
     os_mods.py hdr-setup               ARCropolis' HDR workspace made (HDR's folders alone), not made the active one: the
                                        launcher's Settings > Mods > HDR turned on (applies first when HDR isn't shown yet)
     os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
@@ -374,7 +376,7 @@ def main(argv):
                     log(f"percent {pct}")
             st = hdr.download(tree, progress, log)
             return result(True, version=st["installed"])
-        if cmd == "hdr-check":   # (the launcher, HDR mode's start: a newer HDR to offer)
+        if cmd == "hdr-check":   # (the launcher: the pinned HDR to offer, tools/hdr_pin.json)
             try:
                 return result(True, **hdr.check(tree))
             except hdr.Error as e:   # (offline, say: nothing to offer, the game starts)

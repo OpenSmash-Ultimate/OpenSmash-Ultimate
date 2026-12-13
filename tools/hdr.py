@@ -4,14 +4,14 @@ as a switch the Mods app turns on and off - on, it is applied with the user's ow
 
 Usage:
   hdr.py status   [--tree <dir>]     installed or not, on or off
-  hdr.py download [--tree <dir>]     download HDR's newest prerelease and install it (turned off)
+  hdr.py download [--tree <dir>]     download the HDR release OpenSmash pins (tools/hdr_pin.json) and install it (turned off)
   hdr.py install <folder|zip> [--tree <dir>]   install it from a switch-package already downloaded
                                      (the zip, or a folder it was unpacked to: a newer prerelease, say)
   hdr.py on|off   [--tree <dir>]     turn it on or off (then apply, and build plugins if asked)
   hdr.py only on|off [--tree <dir>]  the launcher's HDR mode: ARCropolis' HDR workspace made active, or the one
                                      before it again
-  hdr.py check    [--tree <dir>]     whether HDR's releases have a newer prerelease than the one installed
-  hdr.py update   [--tree <dir>]     install it (its upgrade package over the release before it, else the whole package)
+  hdr.py check    [--tree <dir>]     whether the installed HDR differs from the pinned one (no network)
+  hdr.py update   [--tree <dir>]     install the pinned one (its delta package when it applies, else the whole package)
   hdr.py motion   [--tree <dir>]     write HDR's motion lists again (mods/hdr-motion: tools/hdr_motion.py), then apply
   hdr.py remove   [--tree <dir>]     delete it
   hdr.py quickplay on|off [--tree <dir>]  HDR's online pop-up's Smash starting Quickplay (tools/hdr_menu.py), or as HDR made it
@@ -57,10 +57,36 @@ import hdr_motion  # noqa: E402
 import mods  # noqa: E402
 import std_plugins  # noqa: E402
 
-VERSION = "v0.50.8"
-URL = "https://github.com/HDR-Development/HDR-PreReleases/releases/download/v0.50.8/switch-package.zip"
-SHA256 = "2504f4dd594d9276ec961ba981ca587b3a10d02970d9ebf140e957feb613c460"
-SIZE = 1504417945            # (the download; installed it takes about 3.1 GB)
+# The HDR release OpenSmash installs: tools/hdr_pin.json (version, package url/size/sha256, optional delta packages).
+# Pinned, not HDR's newest: online, two players' games match only with the same HDR, so every OpenSmash installs this
+# one, and an update of HDR comes with an update of OpenSmash (the pin changed: check() says so, update() installs it).
+PIN_FILE = os.path.join(HERE, "hdr_pin.json")
+
+
+def load_pin(path=PIN_FILE):
+    try:
+        with open(path, encoding="utf-8") as f:
+            pin = json.load(f)
+        pkg = pin["package"]
+        if not (pin.get("version") and pkg.get("url") and int(pkg.get("size") or 0) > 0 and len(pkg.get("sha256") or "") == 64):
+            raise ValueError("version, package url, size and sha256 are needed")
+        return pin
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise Error(f"OpenSmash's HDR version file (tools/hdr_pin.json) isn't readable ({e}): update OpenSmash") from None
+
+
+class Error(Exception):
+    pass
+
+
+try:
+    PIN = load_pin()
+except Error:   # (a broken pin file: download and check say so; status still works)
+    PIN = {"version": "", "package": {"name": "switch-package.zip", "url": "", "size": 0, "sha256": ""}, "deltas": []}
+VERSION = PIN["version"]
+URL = PIN["package"]["url"]
+SHA256 = PIN["package"]["sha256"]
+SIZE = int(PIN["package"]["size"])            # (the download; installed it takes about 3.1 GB)
 INSTALLED_SIZE = 3_300_000_000
 MODS = ("hdr", "hdr-assets", "hdr-stages")
 PLUGINS = ("libstage_config.nro", "libstage_alts.nro")
@@ -75,10 +101,6 @@ PLUGIN_DIRS = (PLUGIN_DIR, "skyline/plugins/")
 # HDR's motion_patch.yaml files applied ahead of time (tools/hdr_motion.py): a mods folder written here, right
 # after HDR's three in the order and on exactly when they are. Without it HDR's new moves T-pose
 MOTION = hdr_motion.FOLDER
-
-
-class Error(Exception):
-    pass
 
 
 def folder(tree):
@@ -170,84 +192,25 @@ def ssl_context():
         return ssl.create_default_context()
 
 
-def fetch(target, progress=None, log=print, tries=6):
-    """The package into `target`, carried on from where an earlier try stopped (a big download on a
-    slow or busy connection stops short), then checked."""
-    ctx = ssl_context()
-    for attempt in range(1, tries + 1):
-        have = os.path.getsize(target) if os.path.exists(target) else 0
-        if have < SIZE:
-            headers = {"User-Agent": "OpenSmash mod manager", **({"Range": f"bytes={have}-"} if have else {})}
-            try:
-                with urllib.request.urlopen(urllib.request.Request(URL, headers=headers), timeout=60, context=ctx) as r:
-                    resumed = have and r.status == 206
-                    done = have if resumed else 0
-                    with open(target, "ab" if resumed else "wb") as out:
-                        while chunk := r.read(1 << 20):
-                            out.write(chunk)
-                            done += len(chunk)
-                            if progress:
-                                progress(done * 0.9, SIZE)   # (the last tenth: unpacking)
-            except urllib.error.HTTPError as e:
-                if not (have and e.code == 416):
-                    raise Error(f"HDR didn't download (GitHub said {e.code} {e.reason}): try again later")
-            except (OSError, urllib.error.URLError) as e:
-                if attempt == tries:
-                    raise Error(f"HDR didn't download ({e}): try again - it carries on from where it stopped")
-                log(f"the download stopped ({e}); trying again ({attempt + 1} of {tries})")
-                time.sleep(3 * attempt)
-                continue
-        sha = hashlib.sha256()
-        with open(target, "rb") as f:
-            while chunk := f.read(1 << 22):
-                sha.update(chunk)
-        if sha.hexdigest() == SHA256:
-            return
-        os.remove(target)   # (not the release checked here: downloaded again from the start)
-        if attempt == tries:
-            raise Error("HDR's download isn't the release OpenSmash checked (its checksum differs): try again later")
-        log("the download isn't whole; downloading it again")
-
-
-def download(tree, progress=None, log=print, rels=None):
-    """Download HDR's newest prerelease (HDR-PreReleases' newest switch-package.zip) and install it, turned off. Its
-    releases page not answering: the release checked here (VERSION) instead."""
+def download(tree, progress=None, log=print, pin=None):
+    """Download the HDR release OpenSmash pins (tools/hdr_pin.json) from HDR's GitHub page, check its size and SHA-256,
+    and install it, turned off. A download stopped half way carries on at the next try."""
+    pin = load_pin() if pin is None else pin
+    info = pin["package"]
     os.makedirs(folder(tree), exist_ok=True)
-    try:
-        rels = releases() if rels is None else rels
-    except Error as e:
-        log(f"{e}: the release checked here, {VERSION}, instead")
-        rels = []
-    newest = next((r for r in rels if FULL_ASSET in r["assets"]), None)
-    if newest and version_key(newest["tag"]) != version_key(VERSION):
-        info = newest["assets"][FULL_ASSET]
-        target = os.path.join(folder(tree), "switch-package-" + re.sub(r"[^\w.-]", "_", newest["tag"]) + ".zip")
-        have = os.path.getsize(target) if os.path.exists(target) else 0
-        free = shutil.disk_usage(folder(tree)).free
-        if free < info["size"] - have + INSTALLED_SIZE + (1 << 30):
-            raise Error(f"not enough disk space for HDR: it needs about {(info['size'] - have + INSTALLED_SIZE) / (1 << 30):.1f} GB, "
-                        f"{free / (1 << 30):.1f} GB is free")
-        log(f"downloading HewDraw Remix {newest['tag']}, HDR's newest prerelease, from GitHub ({info['size'] / (1 << 30):.1f} GB)")
-        fetch_asset(info, target, progress, log)
-        log("unpacking")
-        stage = unpack(tree, target, (lambda f: progress(f, 1)) if progress else None)
-        place(tree, stage, {"version": newest["tag"], "sha256": info.get("sha256"), "when": time.strftime("%Y-%m-%d %H:%M")}, log)
-        os.remove(target)
-        log(f"HewDraw Remix {newest['tag']} installed")
-        return status(tree)
-    target = os.path.join(folder(tree), "switch-package.zip")
+    target = os.path.join(folder(tree), "switch-package-" + re.sub(r"[^\w.-]", "_", pin["version"]) + ".zip")
     have = os.path.getsize(target) if os.path.exists(target) else 0
     free = shutil.disk_usage(folder(tree)).free
-    if free < SIZE - have + INSTALLED_SIZE + (1 << 30):
-        raise Error(f"not enough disk space for HDR: it needs about {(SIZE - have + INSTALLED_SIZE) / (1 << 30):.1f} GB, "
+    if free < info["size"] - have + INSTALLED_SIZE + (1 << 30):
+        raise Error(f"not enough disk space for HDR: it needs about {(info['size'] - have + INSTALLED_SIZE) / (1 << 30):.1f} GB, "
                     f"{free / (1 << 30):.1f} GB is free")
-    log(f"downloading HewDraw Remix {VERSION} from HDR's releases on GitHub ({SIZE / (1 << 30):.1f} GB)")
-    fetch(target, progress, log)
+    log(f"downloading HewDraw Remix {pin['version']} from HDR's releases on GitHub ({info['size'] / (1 << 30):.1f} GB)")
+    fetch_asset(info, target, progress, log)
     log("unpacking")
-    stage = unpack(tree, target, progress)
-    place(tree, stage, {"version": VERSION, "sha256": SHA256, "when": time.strftime("%Y-%m-%d %H:%M")}, log)
+    stage = unpack(tree, target, (lambda f: progress(f, 1)) if progress else None)
+    place(tree, stage, {"version": pin["version"], "sha256": info["sha256"], "when": time.strftime("%Y-%m-%d %H:%M")}, log)
     os.remove(target)
-    log(f"HewDraw Remix {VERSION} installed")
+    log(f"HewDraw Remix {pin['version']} installed")
     return status(tree)
 
 
@@ -496,19 +459,25 @@ def set_only(tree, on, log=print):
     if isinstance(only, dict) and not only.get("workspace"):
         state = _restore_legacy(tree, state, log)
         need = True
+    first = isinstance(only, dict) and bool(only.get("first"))
     if on:
         if not installed(tree):
             raise Error("HDR isn't installed")
         shown = _shown(tree) or []
         hdr_roots = set(own_mods(tree)) | {mods.HDR_SHARES}
-        if not arc_workspace.ready(tree.root, [r for r in shown if r.split("/")[0] not in hdr_roots]):
-            raise Error("HDR mode is an ARCropolis workspace, and ARCropolis has no settings to keep one in yet (or ones "
-                        "OpenSmash can't read): start the game once with Play, then pick HDR")
+        if not arc_workspace.ready(tree.root, [r for r in shown if r.split("/")[0] not in hdr_roots],
+                                   [r for r in shown if r.split("/")[0] in hdr_roots] or sorted(hdr_roots)):
+            # (no ARCropolis settings yet - a player who never started with mods - or none it can read here: HDR mode's
+            # first start shows ARCropolis HDR's folders alone, skyline.sync, so it turns on HDR alone as it makes its
+            # settings. "first" stays until Play's apply has shown the rest again and HDR's workspace is made)
+            log("HDR mode, first start: ARCropolis has no settings to keep a workspace in yet - HDR's folders alone this time")
+            first = True
+            need = True
         need = bool(bake_motion(tree, log)) or need
         quickplay(tree, log)
         need = stage_plugins(tree) or need
         state = tree.load()
-        state["hdr_only"] = {"workspace": True, "mods": list(own_mods(tree))}
+        state["hdr_only"] = {"workspace": True, "mods": list(own_mods(tree)), **({"first": True} if first else {})}
         tree.save(state)
         need = _plugin_list(tree, log) or need
         shown = _shown(tree)
@@ -526,6 +495,8 @@ def set_only(tree, on, log=print):
         if isinstance(state.get("hdr_only"), dict):
             state.pop("hdr_only")
             tree.save(state)
+        if first:   # (after HDR mode's first start: the apply shows ARCropolis every folder again and makes HDR's workspace)
+            need = True
         need = _plugin_list(tree, log) or need
         arc_workspace.activate(tree.root, False, log)
         log("HDR mode: off - ARCropolis' workspace from before it")
@@ -580,11 +551,10 @@ def remove(tree, log=print):
     return status(tree)
 
 
-# ---- updates: HDR's newer prereleases, from its releases page ----
-RELEASES = "https://api.github.com/repos/HDR-Development/HDR-PreReleases/releases?per_page=10"
-# The release's upgrade package: the files that changed since the release before it, in the switch-package's layout,
-# a drop-in over an install of that release. Used only when the one installed is that release (else the full package)
-DELTA_ASSETS = ("to-beta.zip", "upgrade.zip")
+# ---- updates: the pinned release (tools/hdr_pin.json) changed with an update of OpenSmash ----
+# A delta package (pin "deltas": {"from", "name", "url", "size", "sha256", "deletions"?}): the files that changed since
+# the release "from", in the switch-package's layout, a drop-in over an install of that release. Used only when the
+# installed release is "from"; otherwise the whole package.
 FULL_ASSET = "switch-package.zip"
 
 
@@ -593,51 +563,28 @@ def version_key(v):
     return tuple(int(x) for x in re.findall(r"\d+", v or "")[:4])
 
 
-def releases(timeout=10):
-    """HDR's prereleases, the newest first: [{"tag", "assets": {name: {"url", "size", "sha256"}}}]."""
-    req = urllib.request.Request(RELEASES, headers={"User-Agent": "OpenSmash mod manager", "Accept": "application/vnd.github+json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
-            data = json.load(r)
-    except (OSError, ValueError, urllib.error.URLError) as e:
-        raise Error(f"HDR's releases couldn't be read ({e})") from None
-    out = []
-    for rel in data if isinstance(data, list) else []:
-        if rel.get("draft") or not rel.get("tag_name"):
-            continue
-        assets = {}
-        for a in rel.get("assets") or []:
-            digest = a.get("digest") or ""
-            assets[a.get("name", "")] = {"url": a.get("browser_download_url"), "size": int(a.get("size") or 0),
-                                         "sha256": digest[7:] if digest.startswith("sha256:") else None}
-        out.append({"tag": rel["tag_name"], "assets": assets})
-    out.sort(key=lambda r: version_key(r["tag"]), reverse=True)
-    return out
-
-
-def check(tree, rels=None):
-    """Whether HDR's releases have a newer version than the one installed: {"installed", "latest", "newer", "delta"
-    (the upgrade package applies), "asset", "size"}."""
+def check(tree, pin=None):
+    """Whether the installed HDR is the pinned one; no network (the pin ships with OpenSmash). {"installed", "latest"
+    (the pinned version), "newer" (it differs: an update to the pin is due - older or newer, everyone plays the pin),
+    "delta" (a delta package applies), "asset", "size"}."""
     have = installed(tree)
     if not have:
         raise Error("HDR isn't installed")
-    rels = releases() if rels is None else rels
-    if not rels:
-        raise Error("HDR's releases page lists no release")
-    latest = rels[0]
-    newer = bool(version_key(have)) and version_key(latest["tag"]) > version_key(have)
-    before = rels[1]["tag"] if len(rels) > 1 else None
-    delta = next((n for n in DELTA_ASSETS if n in latest["assets"]), None)
-    use_delta = bool(delta) and before is not None and version_key(before) == version_key(have)
-    asset = delta if use_delta else (FULL_ASSET if FULL_ASSET in latest["assets"] else None)
-    return {"installed": have, "latest": latest["tag"], "newer": newer and asset is not None, "delta": use_delta,
-            "asset": asset, "size": latest["assets"][asset]["size"] if asset else 0}
+    pin = load_pin() if pin is None else pin
+    differs = version_key(have) != version_key(pin["version"]) or not version_key(have)
+    delta = next((d for d in pin.get("deltas") or () if d.get("url") and version_key(d.get("from")) == version_key(have)
+                  and version_key(have)), None)
+    asset = delta or pin["package"]
+    return {"installed": have, "latest": pin["version"], "newer": differs, "delta": bool(delta),
+            "asset": asset.get("name") or FULL_ASSET, "size": int(asset.get("size") or 0)}
 
 
-def fetch_asset(info, target, progress=None, log=print, tries=6):
-    """A release's file into target, carried on from where an earlier try stopped; checked against its size and,
-    when GitHub gives one, its SHA-256."""
-    url, size, want = info["url"], info["size"], info.get("sha256")
+def fetch_asset(info, target, progress=None, log=print, tries=6, zip_only=True):
+    """A pinned file (tools/hdr_pin.json) into target, carried on from where an earlier try stopped; checked against
+    its size and SHA-256 - a file that isn't the one pinned is never installed."""
+    url, size, want = info["url"], int(info.get("size") or 0), info.get("sha256")
+    if not url or not want:
+        raise Error("OpenSmash's HDR version file names no download or checksum: update OpenSmash")
     ctx = ssl_context()
     for attempt in range(1, tries + 1):
         have = os.path.getsize(target) if os.path.exists(target) else 0
@@ -655,27 +602,28 @@ def fetch_asset(info, target, progress=None, log=print, tries=6):
                                 progress(done * 0.9, size)
             except urllib.error.HTTPError as e:
                 if not (have and e.code == 416):
-                    raise Error(f"HDR's update didn't download (GitHub said {e.code} {e.reason}): try again later")
+                    raise Error(f"HDR didn't download (GitHub said {e.code} {e.reason}): try again later")
             except (OSError, urllib.error.URLError) as e:
                 if attempt == tries:
-                    raise Error(f"HDR's update didn't download ({e}): try again - it carries on from where it stopped")
+                    raise Error(f"HDR didn't download ({e}): try again - it carries on from where it stopped")
                 log(f"the download stopped ({e}); trying again ({attempt + 1} of {tries})")
                 time.sleep(3 * attempt)
                 continue
         got = os.path.getsize(target)
         ok = not size or got == size
-        if ok and want:
+        if ok:
+            log("checking the download (SHA-256)")
             sha = hashlib.sha256()
             with open(target, "rb") as f:
                 while chunk := f.read(1 << 22):
                     sha.update(chunk)
-            ok = sha.hexdigest() == want
-        if ok and zipfile.is_zipfile(target):
+            ok = sha.hexdigest().lower() == want.lower()
+        if ok and (not zip_only or zipfile.is_zipfile(target)):
             return
         os.remove(target)
         if attempt == tries:
-            raise Error("HDR's update didn't download whole: try again later")
-        log("the download isn't whole; downloading it again")
+            raise Error("HDR's download isn't the release OpenSmash checked (its size or checksum differs): try again later")
+        log("the download isn't whole or isn't the one pinned; downloading it again")
 
 
 def _package_path(name):
@@ -803,17 +751,19 @@ def apply_delta(tree, package, tag, log=print, progress=None, deleted=()):
     return version
 
 
-def update(tree, progress=None, log=print, rels=None):
-    """HDR updated to its newest prerelease, if it is newer: the upgrade package when the installed release is the one
-    before it, else the whole switch-package. An apply (and a build of its plugin) follows. Whether it was updated."""
-    rels = releases() if rels is None else rels
-    c = check(tree, rels)
+def update(tree, progress=None, log=print, pin=None):
+    """HDR brought to the pinned release when the installed one differs: its delta package when the installed release
+    is the one the delta starts from, else the whole switch-package; each checked against the pin's size and SHA-256.
+    An apply (and a build of its plugin) follows. Whether it was updated."""
+    pin = load_pin() if pin is None else pin
+    c = check(tree, pin)
     if not c["newer"]:
-        log(f"HewDraw Remix {c['installed']} is the newest")
+        log(f"HewDraw Remix {c['installed']} is the version OpenSmash plays")
         return False
-    info = rels[0]["assets"][c["asset"]]
+    delta = next((d for d in pin.get("deltas") or () if c["delta"] and version_key(d.get("from")) == version_key(c["installed"])), None)
+    info = delta or pin["package"]
     free = shutil.disk_usage(folder(tree)).free
-    need = info["size"] + (INSTALLED_SIZE if not c["delta"] else info["size"] * 3) + (1 << 30)
+    need = info["size"] + (INSTALLED_SIZE if not delta else info["size"] * 3) + (1 << 30)
     if free < need:
         raise Error(f"not enough disk space for HDR's update: it needs about {need / (1 << 30):.1f} GB, "
                     f"{free / (1 << 30):.1f} GB is free")
@@ -821,17 +771,16 @@ def update(tree, progress=None, log=print, rels=None):
     log(f"updating HewDraw Remix {c['installed']} -> {c['latest']} ({c['asset']}, {info['size'] / (1 << 20):.0f} MB)")
     fetch_asset(info, target, progress, log)
     deleted = []
-    for name, a in rels[0]["assets"].items():   # (the release's deleted-files list: files gone from HDR since the one before)
-        if c["delta"] and DELETIONS.search(name) and a.get("url"):
-            try:
-                req = urllib.request.Request(a["url"], headers={"User-Agent": "OpenSmash mod manager"})
-                with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as r:
-                    deleted.append(r.read().decode("utf-8-sig", "replace"))
-            except (OSError, urllib.error.URLError) as e:
-                raise Error(f"HDR's deleted-files list ({name}) didn't download ({e}): try again later") from None
-    record = {"version": c["latest"], "updated": time.strftime("%Y-%m-%d %H:%M"), "from": c["asset"]}
-    if c["delta"]:
-        record["version"] = apply_delta(tree, target, c["latest"], log, (lambda f: progress(f, 1)) if progress else None, deleted)
+    gone = (delta or {}).get("deletions")
+    if gone and gone.get("url"):   # (the release's deleted-files list: files gone from HDR since the one before)
+        listed = target + ".deletions"
+        fetch_asset(gone, listed, None, log, zip_only=False)
+        with open(listed, encoding="utf-8-sig", errors="replace") as f:
+            deleted.append(f.read())
+        os.remove(listed)
+    record = {"version": c["latest"], "updated": time.strftime("%Y-%m-%d %H:%M"), "from": c["asset"], "sha256": info["sha256"]}
+    if delta:
+        apply_delta(tree, target, c["latest"], log, (lambda f: progress(f, 1)) if progress else None, deleted)
         with open(os.path.join(folder(tree), "installed.json"), "w", encoding="utf-8") as f:
             json.dump(record, f, indent=1)
     else:
