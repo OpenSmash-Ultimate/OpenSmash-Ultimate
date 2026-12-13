@@ -299,6 +299,16 @@ int news_first_unread(const News *n) {
     return first;
 }
 int news_on_main_menu(void) { return main_menu_now; }
+static volatile LONG main_menu_entries;
+static volatile LONG main_menu_since;   /* (GetTickCount64's low 32 bits: plain LONG interlocks everywhere) */
+static volatile LONG main_menu_back;
+int news_main_menu_entries(unsigned long long *since, int *back) {
+    LONG n = InterlockedExchangeAdd(&main_menu_entries, 0);
+    *back = InterlockedExchangeAdd(&main_menu_back, 0);
+    ULONGLONG now = GetTickCount64();
+    *since = now - (u32)((u32)now - (u32)InterlockedExchangeAdd(&main_menu_since, 0));
+    return n;
+}
 
 /* ---- the start popup -------------------------------------------------------------------- */
 /* Once a session, as the title screen is left (the press that leaves it), else when the main menu is first up. The game's current scene (game 13.0.5, found M127.6):
@@ -338,11 +348,44 @@ static void scene_now(char name[32], u32 *hash) {
         if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
 }
 
+/* Whether the main menu's top screen is up, not one of its sub-screens (Smash, Spirits, Games & More, Vault...): the
+ * scene stays MainMenuScene in those. The menu background's camera is off centre in the sub-screens only (found M128.7/.8,
+ * game 13.0.5): its object has a float at +0xc0, the same at +0x1c0 and negated at +0x1b4, 0 on the top screen. It is
+ * one of the objects listed at b = [[S+0x88]+0x58] (S = [X+0x148] the scene object, its +0x78 is X): at b+0x3a0 on the
+ * first visit, another slot (b+0x4a0 seen) after the title screen. So: off top when the b+0x3a0 object's float is not 0,
+ * or any object b lists has that look with a float not 0. A chain that does not read (it is 0 for a moment as the menu
+ * comes up) counts as the top screen: the tab rather than none. *v: the camera's float, 0 on top, NAN not read. */
+static int cam_look(u64 o, float *v) {
+    float f[3];
+    if (o < 0x6000000000ull || o >= 0x7000000000ull || (o & 0xf)) return 0;
+    if (!scene_read(o + 0xc0, &f[0], 4) || !scene_read(o + 0x1c0, &f[1], 4) || !scene_read(o + 0x1b4, &f[2], 4)) return 0;
+    if (!isfinite(f[0]) || fabsf(f[0]) < 0.01f || fabsf(f[0]) > 50 || f[0] != f[1] || fabsf(f[0] + f[2]) > 1e-6f) return 0;
+    *v = f[0];
+    return 1;
+}
+static int menu_top_now(float *v) {
+    static u64 list[0x100];
+    u64 q = 0, X = 0, S = 0, back = 0, s88 = 0, b = 0, c = 0;
+    *v = NAN;
+    if (!scene_read(SCENE_ROOT, &q, 8) || !scene_read(q + 0x20, &X, 8) || !scene_read(X + 0x148, &S, 8) || !scene_read(S + 0x78, &back, 8) ||
+        back != X || !scene_read(S + 0x88, &s88, 8) || !scene_read(s88 + 0x58, &b, 8) || !scene_read(b, list, sizeof list))
+        return 1;
+    *v = 0;
+    if (scene_read(b + 0x3a0, &c, 8) && scene_read(c + 0xc0, v, 4) && isfinite(*v) && fabsf(*v) >= 0.01f) return 0;
+    *v = 0;
+    for (int i = 0; i < 0x100; i++)
+        if (cam_look(list[i], v)) return 0;
+    *v = 0;
+    return 1;
+}
+
 /* For the rest of the game, after the start popup: whether the main menu is up (the NEWS tab and Y, gpu_menu.c), and
  * whether a post is not read yet (its light). The scene ten times a second; the files every two seconds, or at an ask. */
 static void main_menu_watch(void) {
     char last[32] = "";
     ULONGLONG files = 0;
+    float last_v = NAN;
+    int top_polls = 0, scene_was_on = 0;
     for (;;) {
         char name[32];
         u32 hash;
@@ -352,7 +395,24 @@ static void main_menu_watch(void) {
             fflush(stderr);
             snprintf(last, sizeof last, "%s", name);
         }
-        InterlockedExchange(&main_menu_now, hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene"));
+        int scene_on = hash == MAIN_MENU_HASH && !strcmp(name, "MainMenuScene");
+        float v = NAN;
+        int top = scene_on && menu_top_now(&v);
+        if (scene_on && (isnan(v) != isnan(last_v) || (!isnan(v) && (fabsf(v) < 0.01f) != (fabsf(last_v) < 0.01f)))) {
+            fprintf(stderr, "[news] menu camera %s%.3f at %llu ms\n", isnan(v) ? "not read " : "", isnan(v) ? 0.0 : v, (unsigned long long)GetTickCount64());
+            fflush(stderr);
+        }
+        last_v = v;
+        top_polls = top ? top_polls + 1 : 0;
+        LONG on = top_polls >= 2;   /* (held two polls: the camera passes through 0 on its way between screens) */
+        if (on && !main_menu_now) {
+            InterlockedExchange(&main_menu_back, scene_was_on);   /* (back from a sub-screen, the scene never left) */
+            InterlockedExchange(&main_menu_since, (LONG)(u32)GetTickCount64());
+            InterlockedIncrement(&main_menu_entries);
+        }
+        InterlockedExchange(&main_menu_now, on);
+        if (!scene_on) scene_was_on = 0;
+        else if (on) scene_was_on = 1;
         ULONGLONG now = GetTickCount64();
         if (InterlockedExchange(&read_wake, 0) || now - files >= 2000) {
             files = now;

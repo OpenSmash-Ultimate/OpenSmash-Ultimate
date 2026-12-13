@@ -43,6 +43,9 @@ void news_ask_read(const char *id);
  * the game's main menu is up (Windows only: elsewhere 0). */
 int news_unread(void);
 int news_on_main_menu(void);
+/* How many times the main menu's top screen has come up (0 not yet); *since: GetTickCount64 at the latest; *back: 1
+ * when that was a return from one of its sub-screens (the menu was on screen all along). */
+int news_main_menu_entries(unsigned long long *since, int *back);
 /* (the vsync thread) n's first post not read yet, -1 none or not known yet */
 int news_first_unread(const News *n);
 

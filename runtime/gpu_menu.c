@@ -4320,7 +4320,8 @@ static void news_draw(float w, float h, float s)
 #define NEWS_BAR_W 920 /* the black bar over the tips line, 1080p units */
 #define NEWS_BAR_H 95
 #define NEWS_ENTRY_WAIT_MS 400 /* coming onto the main menu: the tab waits, then slides down from above */
-#define NEWS_REENTRY_WAIT_MS 1400 /* later entries: the scene flips before the menu is on screen */
+#define NEWS_REENTRY_WAIT_MS 900 /* later entries: the scene flips before the menu is on screen */
+#define NEWS_BACK_WAIT_MS 100 /* back from a sub-screen: the menu is already on screen */
 #define NEWS_ENTRY_MS 300
 static void news_tab_draw(float w, float h, float s, float yoff)
 {
@@ -4353,18 +4354,21 @@ static void news_tab_draw(float w, float h, float s, float yoff)
 void menu_draw(float w, float h)
 {
     float s = h / 1080.0f;
-    static int on_menu_was;
+    static int entries_seen;
     static ULONGLONG on_menu_since;
-    static int entries, entry_wait = NEWS_ENTRY_WAIT_MS;
+    static int entry_wait = NEWS_ENTRY_WAIT_MS;
     int on_menu = news_on_main_menu();
-    if (on_menu && !on_menu_was)
+    unsigned long long since;
+    int back;
+    int entries = news_main_menu_entries(&since, &back); /* (counted by the news thread: this is not drawn on every screen) */
+    if (entries != entries_seen)
     {
-        on_menu_since = GetTickCount64();
-        entry_wait = entries++ ? NEWS_REENTRY_WAIT_MS : NEWS_ENTRY_WAIT_MS;
+        entries_seen = entries;
+        on_menu_since = since;
+        entry_wait = back ? NEWS_BACK_WAIT_MS : entries > 1 ? NEWS_REENTRY_WAIT_MS : NEWS_ENTRY_WAIT_MS;
         fprintf(stderr, "[news] tab entry %d, wait %d ms\n", entries, entry_wait);
         fflush(stderr);
     }
-    on_menu_was = on_menu;
     float k = 1; /* the entry: 0 while the tab waits, then 0 to 1 as it slides in (smoothstep) */
     if (on_menu)
     {
