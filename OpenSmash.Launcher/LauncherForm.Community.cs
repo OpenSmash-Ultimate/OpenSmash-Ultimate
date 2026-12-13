@@ -104,7 +104,10 @@ namespace OpenSmash.Launcher
             _regionOverride = OpenSmash.Core.OfficialLobby.Override(_repo) != null;
             _regionShown = SettingDefaults.RegionShown(_repo, OpenSmash.Core.ServerRegion.Auto);
             _regionLabel = OpenSmash.Core.ServerRegion.Current(_repo)?.Label.ToUpperInvariant() ?? "";
+            var (kept, ms) = OpenSmash.Core.ServerRegion.AutoPick(_repo);   // (the last measured time, when it is this region's)
+            _regionMs = kept != null && kept == OpenSmash.Core.ServerRegion.Current(_repo) ? ms : -1;
         }
+        int _regionMs = -1;
 
         // The region was changed in the settings: measured when it is Auto, and the home page asks the new lobby.
         async Task RegionChanged()

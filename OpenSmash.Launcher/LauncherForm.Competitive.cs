@@ -157,7 +157,7 @@ namespace OpenSmash.Launcher
             }
 
             // the list's head: the region filter and the columns
-            float top = cy + ch + 54 * s;
+            float top = cy + ch + 76 * s;
             float cPos = x + 34 * s, cIcons = x + 52 * s, iconSz = 30 * s, cName = cIcons + 3 * (iconSz + 6 * s) + 14 * s;
             bool compact = cw < 900 * s;
             float cRating = x + cw - 14 * s, cWl = cRating - (compact ? 86 : 120) * s, cTier = cWl - (compact ? 74 : 110) * s - (compact ? 140 : 190) * s;

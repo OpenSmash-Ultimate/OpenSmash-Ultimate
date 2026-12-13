@@ -669,6 +669,12 @@ namespace OpenSmash.Launcher
                 PopFade(g, st);
                 return;
             }
+            if (_loadOn && _presetApplyLabel != "" && _loadLabel == _presetApplyLabel)
+            {   // (a launch preset being applied: its line first, over the shaders' or a plugin build's, until the apply ends)
+                PaintJobStrip(g, W, y, h, s, _loadLabel, _loadProgress, "");
+                PopFade(g, st);
+                return;
+            }
             if (_shaderUi)
             {
                 PaintJobStrip(g, W, y, h, s,

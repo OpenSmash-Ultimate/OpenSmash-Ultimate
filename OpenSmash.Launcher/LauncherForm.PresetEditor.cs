@@ -196,7 +196,9 @@ namespace OpenSmash.Launcher
                     float bw = ButtonWidth(g, buttons[i].Label, bf, 96 * s);
                     bx -= bw;
                     bool primary = buttons[i].Id == "pe:default" && _presets.Default == cur.Id;
-                    Theme.ButtonAnimated(g, buttons[i].Label, bx, by, bw, bh, s, primary, Hov(buttons[i].Id, Hot(buttons[i].Id)), true, bf, _alpha, press: Press(buttons[i].Id));
+                    float bhv = Hov(buttons[i].Id, Hot(buttons[i].Id));
+                    Theme.ButtonAnimated(g, buttons[i].Label, bx, by, bw, bh, s, primary, 0, true, bf, _alpha, press: Press(buttons[i].Id));
+                    if (bhv > 0.01f) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), bhv);
                     AddHit(buttons[i].Id, bx, by, bw, bh);
                     AddFocus(buttons[i].Id, bx, by, bw, bh);
                     bx -= 10 * s;

@@ -261,8 +261,21 @@ namespace OpenSmash.Launcher
 
         void PaintButton(Graphics g, string id, string label, float x, float y, float w, float h, bool primary, bool on, float px)
         {
-            Theme.ButtonAnimated(g, label, x, y, w, h, _s, primary, Hov(id, on && PlayHot(id)), on, px, _alpha, press: on ? Press(id) : 0);
+            // (the focus - keys, pad or the pointer - is a red outline with a soft glow, not the grey of a dimmed button:
+            // a focused PLAY must not look off)
+            float hv = on ? Hov(id, PlayHot(id)) : 0;
+            Theme.ButtonAnimated(g, label, x, y, w, h, _s, primary, 0, on, px, _alpha, press: on ? Press(id) : 0);
+            if (hv > 0.01f) PaintFocusRing(g, x, y, w, h, Math.Min(12 * _s, h * 0.24f), hv);
             if (on) { AddHit(id, x, y, w, h); AddFocus(id, x, y, w, h); }
+        }
+
+        void PaintFocusRing(Graphics g, float x, float y, float w, float h, float cut, float hv)
+        {
+            float s = _s, e = Theme.Ease(hv), o = 4 * s;
+            float oc = cut * (h + 2 * o) / h;   // (the same slant, a little bigger)
+            using var path = Theme.Para(x - o, y - o, w + 2 * o, h + 2 * o, oc);
+            using (var glow = new Pen(A(Color.FromArgb((int)(70 * e), Theme.Accent)), 8 * s)) g.DrawPath(glow, path);
+            using (var pen = new Pen(A(Color.FromArgb((int)(255 * e), Theme.Accent)), Math.Max(1.5f, 2.5f * s))) g.DrawPath(pen, path);
         }
 
         float ButtonWidth(Graphics g, string label, float px, float min) => Math.Max(min, Theme.TextWidth(g, label, FM(px), px * 0.12f) + 44 * _s);
@@ -368,7 +381,19 @@ namespace OpenSmash.Launcher
                 PaintRankStats(g, mine, ix, textBottom - sh, iw, sh);
                 textBottom -= sh + 18 * s;
             }
-            float tw = Math.Min(iw, 560 * s);
+            if (a.Kind is not (ArenaStateKind.Installing or ArenaStateKind.Starting or ArenaStateKind.Playing))
+            {   // what is known already, no new data: the mode, the server region (and its last measured time), the version
+                float ih = 56 * s;
+                if (textBottom - ih - textTop > 70 * s)
+                {
+                    var cells = new List<(string Label, string Value, Color Color)> { ("MODE", "1V1 RANKED", Theme.Text) };
+                    if (_regionLabel != "") cells.Add(("SERVER", _regionMs >= 0 ? _regionLabel + "  ·  " + _regionMs.ToString(CultureInfo.InvariantCulture) + " MS" : _regionLabel, Theme.Text));
+                    cells.Add(("SSBU ARENA", a.Version != null ? "v" + a.Version : "NOT INSTALLED", a.Version != null ? Theme.Text : Theme.Muted));
+                    PaintCells(g, cells, ix, textBottom - ih, iw, ih, 20 * s);
+                    textBottom -= ih + 18 * s;
+                }
+            }
+            float tw = Math.Min(iw, 600 * s);
             if (a.Kind is ArenaStateKind.Installing or ArenaStateKind.Starting && p != null)
             {
                 string what = UiLocale.Text(ArenaPhaseText(p.Phase, a.Kind == ArenaStateKind.Starting));
@@ -400,7 +425,7 @@ namespace OpenSmash.Launcher
                 var parts = new List<(string, Color)>();
                 if (line != "") parts.Add((line, A(Theme.Mix(Theme.Muted, Theme.Text, 0.35f))));
                 if (m != "") parts.Add((m, A(_arenaNote != "" && m == _arenaNote ? Theme.Text : Theme.Muted)));
-                if (parts.Count > 0 && textBottom - textTop > 16 * s) ArenaTextBlock(g, parts, ix, textTop, tw, textBottom - textTop, 15 * s);
+                if (parts.Count > 0 && textBottom - textTop > 16 * s) ArenaTextBlock(g, parts, ix, textTop, tw, textBottom - textTop, 17 * s);
             }
             PopFade(g, st);
         }
@@ -408,24 +433,30 @@ namespace OpenSmash.Launcher
         // TIER · RATING · RANK, boxed, from the player's own row of the board
         void PaintRankStats(Graphics g, RankedRow r, float x, float y, float maxW, float h)
         {
-            float s = _s;
             var cells = new List<(string Label, string Value, Color Color)>
             {
                 ("TIER", r.Tier != "" ? r.Tier.ToUpperInvariant() : "UNRANKED", TierColor(r)),
                 ("RATING", RankedBoard.RatingShown(r), Theme.Text),
             };
             if (r.Rank > 0) cells.Add(("RANK", "#" + r.Rank.ToString(CultureInfo.InvariantCulture), Theme.Text));
+            PaintCells(g, cells, x, y, maxW, h, 28 * _s);
+        }
+
+        // boxed cells, a small label over a value (the rank stats; the info row)
+        void PaintCells(Graphics g, List<(string Label, string Value, Color Color)> cells, float x, float y, float maxW, float h, float valuePx)
+        {
+            float s = _s;
             var lf = FM(10.5f * s);
             float cx = x;
             var line = Theme.Mix(Theme.Bg2, Theme.Accent, 0.2f);
             foreach (var (label, value, color) in cells)
             {
-                float vw = Theme.TextWidth(g, value, FD(28 * s), 0.3f * s, localize: false);
+                float vw = Theme.TextWidth(g, value, FD(valuePx), 0.3f * s, localize: false);
                 float cw = Math.Max(vw, Theme.TextWidth(g, label, lf, 1.3f * s)) + 44 * s;
                 if (cx + cw > x + maxW) break;
                 using (var pen = new Pen(A(line), Math.Max(1, s))) g.DrawRectangle(pen, cx, y, cw, h);
                 Theme.Label(g, label, lf, A(Theme.Muted), cx + 22 * s, y + 10 * s, 14 * s, 1.3f * s);
-                Theme.Label(g, value, FD(28 * s), A(color), cx + 22 * s, y + 28 * s, 28 * s, 0.3f * s);
+                Theme.Label(g, value, FD(valuePx), A(color), cx + 22 * s, y + 28 * s, valuePx, 0.3f * s);
                 cx += cw;
             }
         }
@@ -507,7 +538,7 @@ namespace OpenSmash.Launcher
                         float hv = Hov(sid, PlayHot(sid) || _presetsOpen);
                         _presetSelRect = new RectangleF(ix, selY, iw, selH);
                         using (var b = new SolidBrush(A(Theme.Bg))) g.FillRectangle(b, _presetSelRect);
-                        using (var pen = new Pen(A(Theme.Mix(Theme.Mix(Theme.Bg2, Theme.Text, 0.4f), Theme.Text, hv)), Math.Max(1, s))) g.DrawRectangle(pen, ix, selY, iw, selH);
+                        using (var pen = new Pen(A(Theme.Mix(Theme.Mix(Theme.Bg2, Theme.Text, 0.4f), Theme.Accent, hv)), Math.Max(1, (1 + 1.5f * hv) * s))) g.DrawRectangle(pen, ix, selY, iw, selH);
                         var (name, count, _, missing) = PresetSummary(_presetSel);
                         string countText = missing > 0 ? UiLocale.Format("{0} MISSING", missing) : UiLocale.Format(count == 1 ? "{0} MOD" : "{0} MODS", count);
                         var cf = FM(10 * s);
