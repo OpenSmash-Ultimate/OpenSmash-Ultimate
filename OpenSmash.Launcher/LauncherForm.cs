@@ -352,6 +352,7 @@ namespace OpenSmash.Launcher
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "DLC", SettingKeys = Array.Empty<string>() },   // (LauncherForm.Dlc.cs: add DLC after the install)
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
+                new SettingTab { Name = "Save", SettingKeys = new[] { "complete_save" } },   // (0.6.0: OpenSmash.Core CompleteSave.cs)
                 new SettingTab { Name = "Advanced", SettingKeys = Array.Empty<string>() },
             };
 
@@ -383,6 +384,8 @@ namespace OpenSmash.Launcher
                 // (v0.5.5) a failed install, update or build, the launcher's own crash: OpenSmash.Core SetupReport.cs
                 new Setting { Key = "setup_reports", Label = "Send setup error reports", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
                 new Setting { Key = "telemetry", Label = "Send performance summaries", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
+                // (0.6.0) the save completed before each start: OpenSmash.Core CompleteSave.cs, config\complete_save.txt
+                new Setting { Key = "complete_save", Label = "Complete save", Values = new[] { "on", "off" }, Labels = new[] { "On: everything unlocked, no unlock announcements", "Off: unlock things by playing" } },
                 new Setting { Key = "keyboard_player", Label = "Keyboard plays as", Values = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "0" }, Labels = new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8", "Nobody (no keyboard)" } },
                 new Setting { Key = "background", Label = "Controllers in the background", Values = new[] { "1", "0" }, Labels = new[] { "Work while another window is in front", "Only while the game is in front" } },
                 new Setting { Key = "remap", Label = "Remap a controller", Values = new[] { "open" }, Labels = new[] { "Press a button for each of the game's" } },
@@ -2079,6 +2082,7 @@ namespace OpenSmash.Launcher
             _iniValues["reports"] = FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt")) ? "off" : "on";
             _iniValues["telemetry"] = OpenSmash.Core.PerfReport.Enabled(_repo) ? "on" : "off";
             _iniValues["setup_reports"] = OpenSmash.Core.SetupReport.SettingOn(_repo) ? "on" : "off";
+            _iniValues["complete_save"] = OpenSmash.Core.CompleteSave.SettingOn(_repo) ? "on" : "off";
             _saveDisk = OpenSmash.Core.DiskSpace.Saving(_repo);   // (Storage page: config\save_disk.txt)
             var gpu = _settings.First(s => s.Key == "gpu");
             if (!gpu.Values.Contains(_iniValues["gpu"]))
@@ -2322,6 +2326,7 @@ namespace OpenSmash.Launcher
                 }
                 if (_changed.Contains("telemetry")) OpenSmash.Core.PerfReport.SetEnabled(_repo, _iniValues.GetValueOrDefault("telemetry", "on") != "off");
                 if (_changed.Contains("setup_reports")) OpenSmash.Core.SetupReport.SetSetting(_repo, _iniValues.GetValueOrDefault("setup_reports", "on") != "off");
+                if (_changed.Contains("complete_save")) OpenSmash.Core.CompleteSave.SetSetting(_repo, _iniValues.GetValueOrDefault("complete_save", "on") != "off");
                 if (_changed.Contains("region"))
                 {
                     OpenSmash.Core.ServerRegion.SetSetting(_repo, _iniValues.GetValueOrDefault("region", "auto"));

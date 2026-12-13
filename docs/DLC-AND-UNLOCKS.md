@@ -6,12 +6,13 @@ Three separate things are involved:
 
 1. **Telling the game which DLC you own**, with a small list file called `aoc.cfg`.
 2. **Building the DLC fighters' code**, which the normal build does by itself.
-3. **Unlocking the base-game fighters** on your save, with `launchers\Unlock All Fighters.bat`.
+3. **Unlocking everything on your save.** The launcher does it by itself before each start (the [complete save](#the-complete-save)). `launchers\Unlock All Fighters.bat` still unlocks only the base-game fighters, by hand.
 
 ## Contents
 
 - [The DLC fighters in 13.0.5](#the-dlc-fighters-in-1305)
 - [Turn on your DLC](#turn-on-your-dlc)
+- [The complete save](#the-complete-save)
 - [Unlock every base-game fighter](#unlock-every-base-game-fighter)
 - [Other ways to run the unlock tool](#other-ways-to-run-the-unlock-tool)
 - [What the unlock tool changes](#what-the-unlock-tool-changes)
@@ -50,7 +51,36 @@ To make `aoc.cfg` by hand from your own DLC files:
 
 The next time the game starts, it may announce new fighters, stages, music or costumes. In multiplayer, every player should have the same DLC.
 
+## The complete save
+
+Without it, the game keeps announcing things you unlocked: a new challenger, a fighter who joined the battle, new songs, a milestone, a Challenges panel. The launcher's **complete save** gives your save all of that already given and already shown, so the game has nothing to announce:
+
+- every base-game fighter selectable, and no challenger waiting;
+- the Challenges board cleared, 124 of 124 (its rewards counted as given);
+- every base-game song, known (no "new song" notice);
+- the Mii Fighter outfits that are not paid add-ons, the Vault's movies, and the "how to play" pages a mode shows the first time;
+- the milestones the game would add for these, marked as already shown.
+
+It is **on by default**. The launcher (`OpenSmash.exe`, and the Linux and macOS launcher) applies it **before each start of the game**, only while the game is closed. Once the save is complete, it changes nothing.
+
+- **To turn it off:** in `OpenSmash.exe`, **Settings → Save → Complete save → Off**. The Linux and macOS launcher has no switch for it yet: write `off` in `config/complete_save.txt`. The environment variable `SSBU_COMPLETE_SAVE=0` turns it off too (`1` turns it on), whatever the setting says.
+- **What it did:** `build\complete_save.log`.
+- **Backup:** before it changes your save, it copies it to `save_backups\system_data.bin.before-complete-<date>`. To undo, close the game and copy that file back over `save\0123456789abcdeffedcba9876543210\save_data\system_data.bin`, then turn the complete save off.
+
+It never touches:
+
+- the DLC fighters, songs and outfits: the game unlocks those itself from the DLC you turned on, and announces them once (X skips them);
+- your name tags, controls, rule sets, settings, records, replays, spirits, gold, Mii fighters and profile icon;
+- online data and mastery points.
+
+**A brand-new save:** the game makes its save the first time it starts, so the first session still starts locked. The launcher completes the save at the next start.
+
+The complete save knows 13.0.5's save only. It checks that the game built here is 13.0.5 and that the save was last written by 13.0.5. Otherwise it changes nothing and writes why in the log. It also waits when the game was stopped while it saved: the game finishes that save at its next start.
+
 ## Unlock every base-game fighter
+
+With the [complete save](#the-complete-save) on (the default), you don't need this tool. It is for when the complete save is off and you want only the fighters.
+
 
 The game starts with only the original eight fighters unlocked. `launchers\Unlock All Fighters.bat` unlocks the rest of the base-game roster on your own save.
 
@@ -81,6 +111,22 @@ powershell -NoProfile -File tools/Unlock-All-Fighters.ps1 -DryRun
 - They check that the game built here is 13.0.5, from its program's build ID.
 - They know 13.0.5's `system_data.bin` layout, and change nothing for any other version.
 - They don't convert saves (13.0.5 upgrades an older save itself, [below](#1305s-save)) and don't install DLC. They never need anyone else's save.
+
+## What the complete save changes
+
+All in `system_data.bin` (13.0.5's layout). Only bits are set, never cleared, and only where they are missing:
+
+| Offset | What | Written |
+|---|---|---|
+| `0x53ff40` + 8 × fighter | fighter entries 0-73 | selectable, challenger state cleared, an encounter order when it has none |
+| `0x54fed8` + 8 × record | milestone records | 0, 2-65 (the ones the game adds once every fighter is unlocked) and 133-134 (the Challenges board's), dated now, where missing |
+| `0x5506a8` | one "already shown" bit per milestone | the same records |
+| `0x555bb8` | the Challenges board, 3 bits per challenge | "cleared" and "shown" for all 124 |
+| `0x1d0` / `0x5b45dc` | songs owned / songs known | every base-game song |
+| `0x20` / `0x54` | Mii hats / bodies | those that are not paid add-ons |
+| `0x30c` / `0x310` | Vault movies / "how to play" pages read | all |
+
+The lists of songs, outfits, movies and pages come from the game's own data: `python tools/complete_save_masks.py --check` reads them from your `data.arc` and compares them with the launcher's (`OpenSmash.Core/CompleteSave.cs`).
 
 ## What the unlock tool changes
 

@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// (0.6.0) The complete save: before the game starts, with the game closed, the save gets what the game gives along the way
+// already given AND already shown, so the game has nothing new to announce (no "new challenger", no "joined the battle",
+// no unlocked song or stage notice, no milestone, no Challenges board panel to reveal). SSBU Arena's launcher does the same
+// (tools/launcher/arena/BaseSave.cs, Ensure + FirstStartIn + Complete, on by default since its 0.2.47); this is its port.
+//
+// What is written, in system_data.bin (13.0.5: 0x5b4af8 bytes, format 0x1b at +4, +8 the version that last wrote it,
+// 0xd005). Only bits are SET (never cleared), only where missing:
+//  - Fighters: 8 bytes per fighter at FLAGS by save_no (ui_chara_db; 0 Mario ... 73 Mii Gunner): [0] 1 = selectable,
+//    [1..3] the challenger state (cleared), [4] the order the fighters were met (the next one when it has none, as
+//    tools/unlock_all.py). The DLC fighters (74 and up) are never touched: the game sets them from the add-on contents.
+//  - Milestones: dated records of 8 bytes at MILESTONES (bits 0-11 year, 12-15 month, 16-20 day, 21-25 hour, 26-31
+//    minute, 32-37 second, 48-55 how, 63 set) and a "reached" bit per record at MILESTONES_REACHED (what the game checks
+//    before it announces one). Records 0 (the first start) and 2..65 (the ones the game writes at the next start once
+//    every base-game fighter is unlocked, how 4) and 133, 134 (the Challenges board's "panels" milestones, how 2) are
+//    written dated now where missing, and their bits set. Their rewards (gold, hammers, a spirit) are not given.
+//  - Challenges (the board, 124 panels): 3 bits per challenge at CHALLENGES: +0 cleared, +1 shown (panel revealed and
+//    its reward given); +2 (a hammer's mark) left as it is.
+//  - Music: every base-game song (ui_bgm_db, not DLC) owned at BGM_OWNED and known at BGM_KNOWN (a song owned but not
+//    known is announced as new).
+//  - Mii Fighter outfits not sold as add-ons (hats at HATS, bodies at BODIES), the Vault's movies (MOVIES), the
+//    "how to play" pages a mode shows the first time (HELP, marked read).
+// Never touched: the DLC entries, the profile icon (u16 at 0x424080), name tags, rule sets, settings, online data,
+// records, replays, spirits, gold, Mii fighters, the mastery points (kept by the lobby, not in the save) and the
+// game's GSP. The masks come from 13.0.5's own lists (tools/complete_save_masks.py prints them from your data.arc and
+// --check compares them with these); the offsets were checked on 13.0.5's code: its save section table builder is the
+// same code as 13.0.4's, where SSBU Arena found them (SAVE_060_1312.md).
+//
+// When: Apply, before each start of the game (Windows launcher: GameFolder.StartGame; OpenSmash.Avalonia: GameLaunch),
+// only with the game closed (no live save/<user>.work.<pid> folder, no game process of this folder), no save commit
+// pending (save/<user>.commit: the game finishes it at its next start) and the save journal's lock free (runtime/hle_fs.c:
+// the named mutex Local\ssbu-save-journal on Windows, save/<user>.lock elsewhere). A save of another size, format or
+// version, or a game other than 13.0.5 (dump/exefs/main's build id), is left as it is. Nothing to do: nothing written.
+// Else a copy first: save_backups/system_data.bin.before-complete-<time> (beside save/, as tools/unlock_all.py's), then
+// the new save written beside the old one and moved over it.
+// On by default; config/complete_save.txt "off" (Settings > Save) turns it off; SSBU_COMPLETE_SAVE=1 / 0 wins over both.
+// A first start without a save: the game makes it; the next start completes it.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+
+namespace OpenSmash.Core
+{
+    public static class CompleteSave
+    {
+        public const string SettingFile = "complete_save.txt", EnvName = "SSBU_COMPLETE_SAVE", User = "0123456789abcdeffedcba9876543210";
+        /// <summary>the game version whose save layout this knows, by its main module's build id (tools/unlock_all.py's LAYOUTS)</summary>
+        public const string BuildId1305 = "21450C647B8C5940ED5B68218EA128FD3C5D597D";
+        public const int Size = 0x5B4AF8, Format = 0x1B, Version1305 = 0xD005;
+        public const int Flags = 0x53FF40, BaseFighters = 74, Milestones = 0x54FED8, MilestonesReached = 0x5506A8;
+        public const int Challenges = 0x555BB8, ChallengeCount = 124, BgmOwned = 0x1D0, BgmKnown = 0x5B45DC, Hats = 0x20, Bodies = 0x54, Movies = 0x30C, Help = 0x310;
+        public static readonly int[] Starters = { 0, 1, 2, 3, 5, 6, 7, 8 };     // Mario, Donkey Kong, Link, Samus, Yoshi, Kirby, Fox, Pikachu
+        static readonly int[] FighterMilestones = new[] { 0 }.Concat(Enumerable.Range(2, 64)).ToArray();
+        static readonly int[] BoardMilestones = { 133, 134 };
+        const string BgmMask =
+            "ffffffffdfffff7cfdfeffebffbfffffbfcbdf8984df7ffffffffffffffffdfffffffffffffffbfffffffffffffffbffffffffffffffa3ea3ff8fefff9ffffffffff0100000000000000" +
+            "b0ffbafffeff0b3effff7f00ffffffffffffffffff01b0fffffffff3ff0f8e0ffef7fbe5bfaaaaaaaaaaaaca377f1d53eaff679ce37fffbeefffe5fe25f8f7dfff03";
+        const string HatsMask = "ffffffffffffffffff7f", BodiesMask = "ffffffffffffffffffffffff", MoviesMask = "ff01", HelpMask = "ffffffffffffff0f";
+
+        // ---- the setting
+
+        /// <summary>the player's choice (Settings > Save): on unless config/complete_save.txt says off</summary>
+        public static bool SettingOn(string root)
+        {
+            try { string f = Path.Combine(root, "config", SettingFile); return !(File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase)); }
+            catch { return true; }
+        }
+
+        public static void SetSetting(string root, bool on)
+        {
+            Directory.CreateDirectory(Path.Combine(root, "config"));
+            File.WriteAllText(Path.Combine(root, "config", SettingFile), on ? "on\n" : "off\n");
+        }
+
+        /// <summary>SSBU_COMPLETE_SAVE=1 / 0 (also on / off), else the setting</summary>
+        public static bool Enabled(string root)
+        {
+            string e = (Environment.GetEnvironmentVariable(EnvName) ?? "").Trim().ToLowerInvariant();
+            if (e is "1" or "on" or "true") return true;
+            if (e is "0" or "off" or "false") return false;
+            return SettingOn(root);
+        }
+
+        // ---- the save's bytes
+
+        /// <summary>what CompleteIn changed (counts of bits or entries); Total 0: nothing</summary>
+        public sealed class Changes
+        {
+            public List<int> Fighters = new List<int>();
+            public int Milestones, Challenges, Songs, Known, Outfits, Movies, Help;
+            public int Total => Fighters.Count + Milestones + Challenges + Songs + Known + Outfits + Movies + Help;
+            public override string ToString() =>
+                $"{Fighters.Count} fighters unlocked, {Challenges} challenges cleared, {Songs} songs given ({Known} marked known), {Outfits} Mii outfits, " +
+                $"{Movies} movies, {Help} help pages read, {Milestones} milestones marked as already shown";
+        }
+
+        /// <summary>why d is not a save to change (null: it is one): size, header, version, the fighter table, the milestones</summary>
+        public static string NotKnown(byte[] d)
+        {
+            if (d.Length != Size || BitConverter.ToInt32(d, 0) != Size || BitConverter.ToInt32(d, 4) != Format)
+                return "not a system_data.bin of 13.0.5's layout (" + d.Length + " bytes)";
+            int version = BitConverter.ToInt32(d, 8);
+            if (version != Version1305) return "last written by another game version (0x" + version.ToString("x") + "): the game's next start updates it";
+            for (int n = 0; n < BaseFighters; n++)
+            {
+                int o = Flags + 8 * n;
+                if (d[o] > 1 || d[o + 5] != 0 || d[o + 6] != 0 || d[o + 7] != 0) return "the fighter table is not as expected";
+            }
+            if (Starters.Any(n => d[Flags + 8 * n] != 1)) return "a starter fighter is not selectable";
+            foreach (int m in FighterMilestones.Concat(BoardMilestones))
+            {
+                ulong r = BitConverter.ToUInt64(d, Milestones + 8 * m);
+                if (r != 0 && r >> 63 == 0) return "the milestone table is not as expected";
+            }
+            return null;
+        }
+
+        /// <summary>the dated record the game writes for a milestone</summary>
+        public static ulong MilestoneRecord(DateTime t, int how) =>
+            (ulong)(uint)t.Year | (ulong)(uint)t.Month << 12 | (ulong)(uint)t.Day << 16 | (ulong)(uint)t.Hour << 21 | (ulong)(uint)t.Minute << 26
+            | (ulong)(uint)t.Second << 32 | (ulong)(byte)how << 48 | 1UL << 63;
+
+        static byte[] Hex(string h) { var b = new byte[h.Length / 2]; for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(h.Substring(2 * i, 2), 16); return b; }
+
+        /// <summary>the bits of mask set at off; how many were not set</summary>
+        static int Or(byte[] d, int off, byte[] mask)
+        {
+            int n = 0;
+            for (int i = 0; i < mask.Length; i++)
+            {
+                int add = mask[i] & ~d[off + i];
+                if (add == 0) continue;
+                for (int b = add; b != 0; b &= b - 1) n++;
+                d[off + i] |= (byte)add;
+            }
+            return n;
+        }
+
+        static int MarkMilestones(byte[] d, IEnumerable<int> which, ulong record)
+        {
+            int n = 0;
+            foreach (int m in which)
+            {
+                bool reached = (d[MilestonesReached + m / 8] >> (m % 8) & 1) != 0, has = BitConverter.ToUInt64(d, Milestones + 8 * m) != 0;
+                if (reached && has) continue;
+                if (!has) Array.Copy(BitConverter.GetBytes(record), 0, d, Milestones + 8 * m, 8);
+                d[MilestonesReached + m / 8] |= (byte)(1 << (m % 8));
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>d completed in place (see the top of this file); null when d is not a save to change (NotKnown)</summary>
+        public static Changes CompleteIn(byte[] d, DateTime now)
+        {
+            if (NotKnown(d) != null) return null;
+            var c = new Changes();
+            int order = Enumerable.Range(0, BaseFighters).Max(n => (int)d[Flags + 8 * n + 4]);
+            for (int n = 0; n < BaseFighters; n++)
+            {
+                int o = Flags + 8 * n;
+                if (d[o] == 1) continue;
+                if (d[o + 4] == 0 && order < 255) d[o + 4] = (byte)++order;
+                d[o] = 1;
+                d[o + 1] = d[o + 2] = d[o + 3] = 0;
+                c.Fighters.Add(n);
+            }
+            c.Milestones = MarkMilestones(d, FighterMilestones, MilestoneRecord(now, 4)) + MarkMilestones(d, BoardMilestones, MilestoneRecord(now, 2));
+            var ch = new byte[(ChallengeCount * 3 + 7) / 8];
+            for (int k = 0; k < ChallengeCount; k++) { ch[3 * k / 8] |= (byte)(1 << (3 * k % 8)); ch[(3 * k + 1) / 8] |= (byte)(1 << ((3 * k + 1) % 8)); }
+            Func<int, bool> bit = b => (d[Challenges + b / 8] >> (b % 8) & 1) != 0;
+            c.Challenges = Enumerable.Range(0, ChallengeCount).Count(k => !bit(3 * k) || !bit(3 * k + 1));
+            Or(d, Challenges, ch);
+            byte[] bgm = Hex(BgmMask);
+            c.Songs = Or(d, BgmOwned, bgm);
+            c.Known = Or(d, BgmKnown, bgm);
+            c.Outfits = Or(d, Hats, Hex(HatsMask)) + Or(d, Bodies, Hex(BodiesMask));
+            c.Movies = Or(d, Movies, Hex(MoviesMask));
+            c.Help = Or(d, Help, Hex(HelpMask));
+            return c;
+        }
+
+        // ---- the save on disk
+
+        public static string SaveDir(string root) => Path.Combine(root, "save", User);
+        public static string SaveFile(string root) => Path.Combine(SaveDir(root), "save_data", "system_data.bin");
+        public static string LogFile(string root) => Path.Combine(root, "build", "complete_save.log");
+
+        /// <summary>dump/exefs/main's build id (the game version built here), "" when unreadable</summary>
+        public static string MainBuildId(string root)
+        {
+            try
+            {
+                var head = new byte[0x60];
+                using (var f = new FileStream(Path.Combine(root, "dump", "exefs", "main"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    if (f.Read(head, 0, head.Length) != head.Length || head[0] != 'N' || head[1] != 'S' || head[2] != 'O' || head[3] != '0') return "";
+                return BitConverter.ToString(head, 0x40, 0x20).Replace("-", "").TrimEnd('0');
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>a game of this folder runs: a live save/&lt;user&gt;.work.&lt;pid&gt; (the game's mounted save, runtime/hle_fs.c) or, on
+        /// Windows, an ssbu process started from this folder's build</summary>
+        public static bool GameRunning(string root)
+        {
+            try
+            {
+                string saves = Path.Combine(root, "save");
+                if (Directory.Exists(saves))
+                    foreach (string w in Directory.GetDirectories(saves, User + ".work.*"))
+                        if (int.TryParse(Path.GetExtension(w).TrimStart('.'), out int pid) && Alive(pid)) return true;
+            }
+            catch { }
+            if (OperatingSystem.IsWindows())
+            {
+                string build = Path.GetFullPath(Path.Combine(root, "build")) + Path.DirectorySeparatorChar;
+                foreach (string name in new[] { "ssbu", "ssbu_new" })
+                    foreach (var p in Process.GetProcessesByName(name))
+                    {
+                        try { if ((p.MainModule?.FileName ?? "").StartsWith(build, StringComparison.OrdinalIgnoreCase)) return true; }
+                        catch { }
+                        finally { p.Dispose(); }
+                    }
+            }
+            return false;
+        }
+
+        static bool Alive(int pid)
+        {
+            try { using var p = Process.GetProcessById(pid); return !p.HasExited; }
+            catch (ArgumentException) { return false; }
+            catch { return true; }      // (one we may not look at is running)
+        }
+
+        /// <summary>the save journal's lock (runtime/hle_fs.c lock_saves), null when another process holds it</summary>
+        static IDisposable LockSaves(string root)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var mx = new Mutex(false, @"Local\ssbu-save-journal");
+                bool got;
+                try { got = mx.WaitOne(3000); }
+                catch (AbandonedMutexException) { got = true; }     // (its holder died: ours now, as the game takes it)
+                if (got) return new Releaser(() => { mx.ReleaseMutex(); mx.Dispose(); });
+                mx.Dispose();
+                return null;
+            }
+            try
+            {
+                // (flock on save/<user>.lock: .NET takes an exclusive flock for FileShare.None on Linux and macOS)
+                var f = new FileStream(SaveDir(root) + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                return f;
+            }
+            catch (IOException) { return null; }
+        }
+
+        sealed class Releaser : IDisposable
+        {
+            readonly Action _a; public Releaser(Action a) { _a = a; }
+            public void Dispose() { try { _a(); } catch { } }
+        }
+
+        static void Log(string root, string s)
+        {
+            try
+            {
+                string f = LogFile(root);
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) File.Delete(f);
+                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        /// <summary>the complete save applied to root's save when it is on (Enabled) and allowed now (see the top of this file);
+        /// what was done, also written to build/complete_save.log ("" = nothing done). Never throws.</summary>
+        public static string Apply(string root, bool force = false)
+        {
+            string said;
+            try { said = ApplyCore(root, force); }
+            catch (Exception e) { said = "complete save: not applied, " + e.GetType().Name + ": " + e.Message; }
+            if (said != "") Log(root, said);
+            return said;
+        }
+
+        static string ApplyCore(string root, bool force)
+        {
+            if (!force && !Enabled(root)) return "";
+            string file = SaveFile(root);
+            if (!File.Exists(file)) return "";      // (the game makes its save at its first start; the next start completes it)
+            string id = MainBuildId(root);
+            if (id != BuildId1305) return "complete save: not applied, the game built here is not 13.0.5 (main " + (id == "" ? "unreadable" : id.Substring(0, Math.Min(16, id.Length))) + ")";
+            if (File.Exists(SaveDir(root) + ".commit")) return "complete save: not applied, a save the game was writing is still to be finished (its next start does it)";
+            if (GameRunning(root)) return "complete save: not applied, the game is running";
+            using (var held = LockSaves(root))
+            {
+                if (held == null) return "complete save: not applied, the save is being written by another process";
+                if (File.Exists(SaveDir(root) + ".commit")) return "complete save: not applied, a save the game was writing is still to be finished";
+                byte[] d = File.ReadAllBytes(file);
+                string why = NotKnown(d);
+                if (why != null) return "complete save: not applied, " + why;
+                var before = (byte[])d.Clone();
+                var c = CompleteIn(d, DateTime.Now);
+                if (c == null || c.Total == 0) return "";
+                string backups = Path.Combine(root, "save_backups");
+                Directory.CreateDirectory(backups);
+                string backup = Path.Combine(backups, "system_data.bin.before-complete-" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                if (File.Exists(backup)) backup += "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+                File.WriteAllBytes(backup, before);
+                string tmp = file + ".complete.tmp";
+                using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    f.Write(d, 0, d.Length);
+                    f.Flush(true);
+                }
+                File.Move(tmp, file, true);
+                return "complete save: " + c + " (the save before it: " + backup + ")";
+            }
+        }
+    }
+}
