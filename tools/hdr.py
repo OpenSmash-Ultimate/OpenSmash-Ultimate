@@ -208,7 +208,8 @@ def download(tree, progress=None, log=print, pin=None):
     fetch_asset(info, target, progress, log)
     log("unpacking")
     stage = unpack(tree, target, (lambda f: progress(f, 1)) if progress else None)
-    place(tree, stage, {"version": pin["version"], "sha256": info["sha256"], "when": time.strftime("%Y-%m-%d %H:%M")}, log)
+    place(tree, stage, {"version": pin["version"], "sha256": info["sha256"], "pin": info["sha256"], "page": pin.get("page"),
+                        "when": time.strftime("%Y-%m-%d %H:%M")}, log)
     os.remove(target)
     log(f"HewDraw Remix {pin['version']} installed")
     return status(tree)
@@ -572,6 +573,13 @@ def check(tree, pin=None):
         raise Error("HDR isn't installed")
     pin = load_pin() if pin is None else pin
     differs = version_key(have) != version_key(pin["version"]) or not version_key(have)
+    try:   # (the same number from another channel - HDR-PreReleases' v0.50.12 against HDR-Releases' -: its files differ, and
+        # online the mod set would: the pin's package checksum, kept at the install, tells them apart)
+        with open(os.path.join(folder(tree), "installed.json"), encoding="utf-8") as f:
+            was = json.load(f).get("pin")
+        differs = differs or (bool(was) and was.lower() != pin["package"]["sha256"].lower())
+    except (OSError, ValueError, AttributeError):
+        pass
     delta = next((d for d in pin.get("deltas") or () if d.get("url") and version_key(d.get("from")) == version_key(have)
                   and version_key(have)), None)
     asset = delta or pin["package"]
@@ -778,7 +786,8 @@ def update(tree, progress=None, log=print, pin=None):
         with open(listed, encoding="utf-8-sig", errors="replace") as f:
             deleted.append(f.read())
         os.remove(listed)
-    record = {"version": c["latest"], "updated": time.strftime("%Y-%m-%d %H:%M"), "from": c["asset"], "sha256": info["sha256"]}
+    record = {"version": c["latest"], "updated": time.strftime("%Y-%m-%d %H:%M"), "from": c["asset"], "sha256": info["sha256"],
+              "pin": pin["package"]["sha256"], "page": pin.get("page")}
     if delta:
         apply_delta(tree, target, c["latest"], log, (lambda f: progress(f, 1)) if progress else None, deleted)
         with open(os.path.join(folder(tree), "installed.json"), "w", encoding="utf-8") as f:

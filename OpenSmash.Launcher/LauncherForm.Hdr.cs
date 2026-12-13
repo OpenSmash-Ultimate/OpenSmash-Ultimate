@@ -47,6 +47,7 @@ namespace OpenSmash.Launcher
         HdrInfo? _hdrJobBase;   // (the state an install / update started from: its versions and size while it runs)
         DateTime _hdrCachedAt;
         (string Version, long Size, string? DeltaFrom, long DeltaSize)? _hdrPin;
+        string? _hdrPinSha;
 
         // ---- status: cheap, called while painting ----
 
@@ -62,9 +63,9 @@ namespace OpenSmash.Launcher
             long bytes = 0;
             if (_hdrError != null) phase = HdrPhase.Error;
             else if (have == null) phase = HdrPhase.NotInstalled;
-            else if (pin != null && !HdrSameVersion(have, pin.Value.Version)) phase = HdrPhase.UpdateAvailable;
+            else if (pin != null && !HdrIsPinned(have)) phase = HdrPhase.UpdateAvailable;
             else phase = HdrPhase.Ready;
-            if (pin != null && (have == null || !HdrSameVersion(have, pin.Value.Version)))
+            if (pin != null && (have == null || !HdrIsPinned(have)))
                 bytes = have != null && pin.Value.DeltaFrom != null && HdrSameVersion(have, pin.Value.DeltaFrom) ? pin.Value.DeltaSize : pin.Value.Size;
             _hdrCached = new HdrInfo(phase, have, pin?.Version, bytes, 0, _hdrError);
             _hdrCachedAt = DateTime.UtcNow;
@@ -87,6 +88,7 @@ namespace OpenSmash.Launcher
                 var root = doc.RootElement;
                 string version = root.GetProperty("version").GetString() ?? "";
                 long size = root.GetProperty("package").GetProperty("size").GetInt64();
+                _hdrPinSha = root.GetProperty("package").TryGetProperty("sha256", out var sha) ? sha.GetString() : null;
                 string? from = null;
                 long deltaSize = 0;
                 if (root.TryGetProperty("deltas", out var deltas) && deltas.ValueKind == JsonValueKind.Array)
@@ -115,6 +117,22 @@ namespace OpenSmash.Launcher
                 return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        }
+
+        /// <summary>The installed HDR is the pinned one (tools/hdr.py check): the same version number and, when the install
+        /// kept it (installed.json "pin"), the same package - HDR-PreReleases' v0.50.12 is not HDR-Releases' v0.50.12.</summary>
+        bool HdrIsPinned(string have)
+        {
+            var pin = HdrPinned();
+            if (pin == null || !HdrSameVersion(have, pin.Value.Version)) return false;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(HdrInstalledPath));
+                if (doc.RootElement.TryGetProperty("pin", out var p) && p.ValueKind == JsonValueKind.String && _hdrPinSha != null)
+                    return string.Equals(p.GetString(), _hdrPinSha, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+            return true;
         }
 
         /// <summary>as tools/hdr.py version_key: the first four numbers ("v0.50.12-beta" = "v0.50.12"); none: never the same</summary>

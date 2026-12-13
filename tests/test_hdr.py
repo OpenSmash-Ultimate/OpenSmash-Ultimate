@@ -675,10 +675,20 @@ class HdrUpdate(unittest.TestCase):
         self.assertTrue(c['newer'])
         self.assertFalse(c['delta'])
 
+    def test_the_same_number_from_another_channel_is_updated(self):
+        """installed.json keeps the pinned package's checksum: HDR-PreReleases' v0.50.11 against a pin of HDR-Releases'
+        v0.50.11 (same number, other files) is an update; the pin's own is not."""
+        pin = self.pin(delta=False)
+        (self.root / 'dump' / 'hdr' / 'installed.json').write_text(json.dumps({'version': 'v0.50.11-prerelease', 'pin': '1' * 64}))
+        self.assertTrue(hdr.check(self.tree, pin)['newer'])
+        (self.root / 'dump' / 'hdr' / 'installed.json').write_text(json.dumps({'version': 'v0.50.11', 'pin': '0' * 64}))
+        self.assertFalse(hdr.check(self.tree, pin)['newer'])
+
     def test_the_pin_file_shipped(self):
         pin = hdr.load_pin()
         self.assertEqual(hdr.VERSION, pin['version'])
-        self.assertTrue(pin['package']['url'].startswith('https://github.com/HDR-Development/'))
+        self.assertTrue(pin['package']['url'].startswith('https://github.com/HDR-Development/HDR-Releases/releases/download/'))   # (the stable release)
+        self.assertIn(pin['version'], pin['package']['url'])
         self.assertEqual(len(pin['package']['sha256']), 64)
         self.assertGreater(pin['package']['size'], 1 << 30)
 
@@ -773,5 +783,6 @@ class HdrDownload(unittest.TestCase):
                 st = hdr.download(tree, None, lambda s: None, pin)
             self.assertEqual(got, [pin['package']])
             self.assertEqual(st['installed'], 'v0.51.0-prerelease')
-            self.assertEqual(json.loads((root / 'dump' / 'hdr' / 'installed.json').read_text())['sha256'], 'a' * 64)
+            rec = json.loads((root / 'dump' / 'hdr' / 'installed.json').read_text())
+            self.assertEqual((rec['sha256'], rec['pin']), ('a' * 64, 'a' * 64))
             self.assertTrue((root / 'mods' / 'hdr-stages' / 'fighter' / 'x.bin').is_file())
