@@ -654,6 +654,13 @@ def play_vanilla(tree, log=print):
     os.makedirs(tree.work, exist_ok=True)
     with open(os.path.join(tree.work, "applied.json"), "w", encoding="utf-8") as f:
         json.dump({"mods": [], "files": 0, "skipped": {}, "arcropolis": arcropolis}, f)
+    # (0.6.0) an apply the settings menu or a preset asked for (os_mods.py switch: apply_pending) is not this start's:
+    # the game would run it at its start (runtime/hle_mod_switch.c mods_start) and play with the mods. The next
+    # Modded start applies them anyway (nothing applied after this).
+    try:
+        os.remove(os.path.join(tree.work, "apply_pending"))
+    except FileNotFoundError:
+        pass
     log("the game as it is (the mods stay on the list: Apply to game turns them back on)")
 
 

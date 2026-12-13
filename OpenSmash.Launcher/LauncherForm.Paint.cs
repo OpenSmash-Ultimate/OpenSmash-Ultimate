@@ -1754,7 +1754,9 @@ namespace OpenSmash.Launcher
 
                     float lx = x + 76 * s + shift;
                     Theme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? Theme.Text : Theme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    Theme.DrawText(g, SettingHelp(set), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
+                    // (a checkbox row's line runs up to its box: the list column is empty there)
+                    float helpR = set.Check ? ctlX + ctlW - 140 * s : ctlX;
+                    Theme.DrawText(g, SettingHelp(set), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, helpR - lx - 24 * s, 20 * s);
 
                     float cy = ry + (rowH - ctlH) / 2;
                     string val = ShownValue(set);

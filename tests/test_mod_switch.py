@@ -84,6 +84,19 @@ class OsMods(unittest.TestCase):
         self.assertEqual(self.state()['mods']['Alpha']['title'], 'The Alpha')   # (the rest kept)
         self.assertTrue(self.pending())
 
+    def test_vanilla_drops_a_pending_apply(self):
+        # (0.6.0) Vanilla after a switch: the game must not apply the mods at its start (hle_mod_switch.c mods_start)
+        self.run_cmd('switch', 'Beta', 'on')
+        self.assertTrue(self.pending())
+        os.makedirs(os.path.join(self.dir, 'dump', 'modules'))
+        with open(self.tree.cfg, 'w', encoding='utf-8') as f:
+            f.write('romfs.bin\n')
+        mods.play_vanilla(self.tree, log=lambda *a: None)
+        self.assertFalse(self.pending())
+        with open(os.path.join(self.dir, 'dump', 'mods', 'applied.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['mods'], [])
+        self.assertTrue(self.state()['mods']['Beta']['enabled'])   # (the list kept for the next Modded start)
+
     def test_switch_to_the_same_asks_nothing(self):
         self.run_cmd('switch', 'Alpha', 'on')
         self.assertFalse(self.pending())
