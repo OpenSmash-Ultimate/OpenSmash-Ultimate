@@ -88,7 +88,45 @@ namespace OpenSmash.Launcher
             var f = StaleGame.Failure(_repo, found);
             string first = SetupReports.FirstMessage(f);
             SetupReports.Send(f, this, null);
-            UiLocale.Message(this, found.Message + (first.Length > 0 ? "\n\n" + first : ""), "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            // (0.6.0 e2e: a MessageBox opened in the middle of the screen and could end up behind the launcher, PLAY greyed
+            // with nothing saying why. Now a window of the launcher's own, over it and centred on it, and the PLAY page's
+            // strip says what waits while it is open)
+            bool hadLoad = _loadOn; string oldLabel = _loadLabel; float oldProgress = _loadProgress;
+            SetLoad(UiLocale.Text("GAME NOT REBUILT  ·  READ THE MESSAGE OVER THE LAUNCHER"), -1);
+            Invalidate();
+            try { OwnedNotice(UiLocale.Text("OpenSmash"), UiLocale.Text(found.Message) + (first.Length > 0 ? "\n\n" + first : "")); }
+            finally
+            {
+                if (hadLoad) SetLoad(oldLabel, oldProgress); else ClearLoad();
+                Invalidate();
+            }
+        }
+
+        /// <summary>a message in a small window owned by the launcher: centred on it and always over it (modal)</summary>
+        void OwnedNotice(string title, string text)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (!Visible) Show();
+            Activate();
+            float k = DeviceDpi / 96f;
+            using var f = new Form
+            {
+                Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Bg2, ForeColor = Theme.Text,
+                Font = new Font("Segoe UI", 10f), AutoScaleMode = AutoScaleMode.None,
+            };
+            int w = (int)(460 * k), pad = (int)(18 * k);
+            var label = new Label { Text = text, AutoSize = true, MaximumSize = new Size(w - 2 * pad, 0), Left = pad, Top = pad, ForeColor = Theme.Text };
+            f.Controls.Add(label);
+            var size = label.GetPreferredSize(new Size(w - 2 * pad, 0));
+            int bh = (int)(30 * k), bw = (int)(84 * k);
+            var ok = new Button { Text = UiLocale.Text("OK"), DialogResult = DialogResult.OK, Width = bw, Height = bh, Left = w - pad - bw,
+                Top = pad + size.Height + pad, FlatStyle = FlatStyle.Flat, BackColor = Theme.Text, ForeColor = Theme.Bg };
+            f.Controls.Add(ok);
+            f.AcceptButton = ok; f.CancelButton = ok;
+            f.ClientSize = new Size(w, ok.Bottom + pad);
+            f.Shown += (_, _) => { f.Activate(); ok.Focus(); };
+            f.ShowDialog(this);
         }
 
         /// <summary>(Play) the game ended as it was starting: a game_start_error when it could not use its game library or wrote
