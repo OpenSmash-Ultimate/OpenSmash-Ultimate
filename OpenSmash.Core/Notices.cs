@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Notices: short messages from the OpenSmash team, the launcher's news, without a new release. The launcher lists them on
-// its news page (the NEWS tab of the home page) and opens that page by itself, once, on the first one not seen yet.
+// its NEWS page (a dot on the tab until read, config\news_read.txt); the game shows each new one once in its start popup.
 // They are read from one JSON file of the repository's main branch (NoticesFile, notices/launcher.json), served by GitHub as
 // plain text: changing a notice is a commit to main, reviewed as any other. The launcher asks for it once per start.
 //   {"schema": 1,
@@ -14,9 +14,9 @@
 // whole. "from"/"until" (optional, UTC) bound when it may be shown. "image" (optional) is a PNG next to the file, under
 // notices/images/ (ImagePattern: a plain name, no folder above), read from the same place as the file (ImageSource) and
 // drawn as a picture only (MaxImageBytes, MaxImageSide); a name that breaks the rule leaves the notice without a picture.
-// Each notice opens the news page once: its id goes into config\notices_seen.txt when it is shown, and it does not open the
-// page again (a new message needs a new id); it stays on the news page while inside its dates. One a start, the first one
-// not seen yet, in the file's order; the news page lists them in that order too (newest first, by the file's convention).
+// Each notice pops up once: its id goes into config\notices_seen.txt when it is shown (the game's start popup, or the NEWS
+// page), and it does not pop up again (a new message needs a new id); it stays on the NEWS page while inside its dates. The
+// NEWS page lists them in the file's order (newest first, by the file's convention).
 // Tests: OPENSMASH_NOTICES_URL=<https URL or a local file> reads the notices from there instead.
 using System;
 using System.Collections.Generic;
