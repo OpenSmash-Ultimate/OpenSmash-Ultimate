@@ -4,6 +4,7 @@
 #include "../../runtime/gpu_overlay.c"
 
 int menu_visible(void) { return 0; }
+int menu_tab_visible(void) { return 0; }
 int menu_blocks_input(void) { return 0; }
 void menu_draw(float w, float h) { (void)w; (void)h; }
 int game_fight_on(void) { return 0; }
