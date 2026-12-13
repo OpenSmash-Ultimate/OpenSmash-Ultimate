@@ -5394,7 +5394,11 @@ static DWORD WINAPI quit_self(LPVOID arg) {   /* (TEST: SSBU_TEST_QUIT_AT_END) *
     Sleep((DWORD)(INT_PTR)arg);
     fprintf(stderr, "[rb] quit notice: TEST: this game ends itself now (SSBU_TEST_QUIT_AT_END)\n");
     fflush(stderr);
+#ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), 0);
+#else
+    ExitProcess(0);   /* (Linux, #737: the shim has no TerminateProcess; its ExitProcess is fflush + _exit) */
+#endif
     return 0;
 }
 /* The game's network error queue (main+0x167ebf0 in 13.0.5 and 13.0.4: x0 the queue, w1 the code, w2, w3; the same code and
