@@ -9,12 +9,18 @@ Set-StrictMode -Version Latest
 
 try {
     # The OpenSmash folder (-Root: tests). The save layout is 13.0.5's, known by the main
-    # module's build id (the same table as tools/unlock_all.py).
+    # module's build id (the same table as tools/unlock_all.py; the offsets are OpenSmash.Core/CompleteSave.cs's).
+    # Before 0.6.0 this script wrote a record per fighter at 0x54FEA8 + 8 * save_no: the milestone table starts at
+    # 0x54FED8, so they landed 6 milestones early and Dark Samus's at 0x54FEC8, outside the table. Now it writes the
+    # milestones the game adds once every fighter is unlocked (0 and 2-65, how 4) with their "already shown" bits,
+    # and clears such an old record at 0x54FEC8 (how 3, bit 63: the game keeps 0 there).
     $Folder = if ($Root) { $Root } else { Split-Path -Parent $PSScriptRoot }
-    # build id = game version, save size, FLAGS, RECORDS
+    # build id = game version, save size, FLAGS, MILESTONES, REACHED
     $knownLayouts = @{
-        '21450C647B8C5940ED5B68218EA128FD3C5D597D' = @('13.0.5', 0x5B4AF8, 0x53FF40, 0x54FEA8)
+        '21450C647B8C5940ED5B68218EA128FD3C5D597D' = @('13.0.5', 0x5B4AF8, 0x53FF40, 0x54FED8, 0x5506A8)
     }
+    $fighterMilestones = @(0) + (2..65)
+    $oldDarkSamus = 0x54FEC8
     $knownVersions = ($knownLayouts.Values | ForEach-Object { $_[0] } | Sort-Object) -join ', '
     $mainPath = Join-Path $Folder 'dump\exefs\main'
     if (-not (Test-Path -LiteralPath $mainPath -PathType Leaf)) { throw "No game in $Folder (dump\exefs\main is missing)." }
@@ -26,7 +32,7 @@ try {
         $version = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -TotalCount 1) } else { 'unknown' }
         throw "That is game version $version; this tool knows the save layout of $knownVersions only, so it changes nothing."
     }
-    $version, $saveSize, $flagsOffset, $recordsOffset = $knownLayouts[$buildId]
+    $version, $saveSize, $flagsOffset, $milestonesOffset, $reachedOffset = $knownLayouts[$buildId]
     Write-Host ('Game version ' + $version + ': ' + $Folder)
     if (-not $SavePath) {
         $SavePath = Join-Path $Folder 'save\0123456789abcdeffedcba9876543210\save_data\system_data.bin'
@@ -72,39 +78,52 @@ try {
         if ($starters -contains $n -and $data[$offset] -ne 1) {
             throw 'Starter fighter flags are invalid. The save has not been changed.'
         }
-        [uint64]$oldRecord = [BitConverter]::ToUInt64($data, $recordsOffset + 8 * $n)
+        $order = [Math]::Max($order, [int]$data[$offset + 4])
+    }
+    foreach ($m in $fighterMilestones) {
+        [uint64]$oldRecord = [BitConverter]::ToUInt64($data, $milestonesOffset + 8 * $m)
         if ($oldRecord -ne 0 -and ($oldRecord -band $highBit) -eq 0) {
             throw 'Unsupported milestone table. The save has not been changed.'
         }
-        $order = [Math]::Max($order, [int]$data[$offset + 4])
     }
     $now = Get-Date
-    [uint64]$record = $highBit -bor ([uint64]3 -shl 48) -bor ([uint64]$now.Year) -bor ([uint64]$now.Month -shl 12) -bor ([uint64]$now.Day -shl 16) -bor ([uint64]$now.Hour -shl 21) -bor ([uint64]$now.Minute -shl 26) -bor ([uint64]$now.Second -shl 32)
+    [uint64]$record = $highBit -bor ([uint64]4 -shl 48) -bor ([uint64]$now.Year) -bor ([uint64]$now.Month -shl 12) -bor ([uint64]$now.Day -shl 16) -bor ([uint64]$now.Hour -shl 21) -bor ([uint64]$now.Minute -shl 26) -bor ([uint64]$now.Second -shl 32)
     $added = [System.Collections.Generic.List[string]]::new()
     for ($n = 0; $n -lt $fighterNames.Count; $n++) {
         $offset = $flagsOffset + 8 * $n
         if ($data[$offset] -eq 1) { continue }
-        if ($data[$offset + 4] -eq 0) {
+        if ($data[$offset + 4] -eq 0 -and $order -lt 255) {
             $order++
-            if ($order -gt 255) { throw 'Fighter encounter order exceeds the supported range.' }
             $data[$offset + 4] = [byte]$order
         }
         $data[$offset] = 1
         $data[$offset + 1] = 0
         $data[$offset + 2] = 0
         $data[$offset + 3] = 0
-        $recordOffset = $recordsOffset + 8 * $n
-        if ([BitConverter]::ToUInt64($data, $recordOffset) -eq 0) {
-            [BitConverter]::GetBytes($record).CopyTo($data, $recordOffset)
-        }
         $added.Add($fighterNames[$n])
     }
-    if ($added.Count -eq 0) {
+    $marked = 0
+    foreach ($m in $fighterMilestones) {
+        $at = $milestonesOffset + 8 * $m
+        $bitAt = $reachedOffset + [int][Math]::Floor($m / 8)
+        $has = [BitConverter]::ToUInt64($data, $at) -ne 0
+        $reached = (($data[$bitAt] -shr ($m % 8)) -band 1) -eq 1
+        if ($has -and $reached) { continue }
+        if (-not $has) { [BitConverter]::GetBytes($record).CopyTo($data, $at) }
+        $data[$bitAt] = [byte]($data[$bitAt] -bor (1 -shl ($m % 8)))
+        $marked++
+    }
+    [uint64]$old = [BitConverter]::ToUInt64($data, $oldDarkSamus)
+    $cleared = (($old -band $highBit) -ne 0) -and ((($old -shr 48) -band 0xFF) -eq 3)
+    if ($cleared) { [Array]::Clear($data, $oldDarkSamus, 8) }
+    if ($added.Count -eq 0 -and $marked -eq 0 -and -not $cleared) {
         Write-Host 'Every base-game fighter is already unlocked. DLC fighters are enabled by the update.'
         exit 0
     }
     Write-Host ('Fighters to unlock: ' + $added.Count)
-    Write-Host ($added -join ', ')
+    if ($added.Count -gt 0) { Write-Host ($added -join ', ') }
+    Write-Host ('Milestones marked as already shown: ' + $marked)
+    if ($cleared) { Write-Host 'The misplaced record an older version of this tool wrote is cleared.' }
     if ($DryRun) {
         Write-Host 'Dry run: no save or backup files were written.'
         exit 0
@@ -123,8 +142,7 @@ try {
     [System.IO.File]::Replace($temporary, $SavePath, $backup)
     Write-Host 'Unlocked. Your previous save is backed up at:'
     Write-Host $backup
-    Write-Host 'Start the game. On the milestone notices, press the in-game X button to skip them.'
-    Write-Host 'Keyboard: C is the in-game X button. Create Mii Fighters under Games and More if needed.'
+    Write-Host 'Start the game. Create Mii Fighters under Games and More if needed.'
 } catch {
     Write-Host ('ERROR: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
