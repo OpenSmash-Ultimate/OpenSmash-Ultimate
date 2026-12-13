@@ -4,6 +4,7 @@
  *            the 16.9 GB data.arc is served by positional reads with no extraction; or, with
  *            an update applied (tools/update.py), pieced together from several files by a
  *            layer map - the base's NCA and the update's own data
+ *   arc:     ARCropolis' read-only view of the original files inside data.arc
  *   save:    save data, a host folder per user (native-port/save/<user>), journaled as on the
  *            console: nothing the game writes reaches that folder before nn::fs::Commit, and a
  *            commit lands whole or not at all (see "the save data journal" below)
@@ -376,9 +377,10 @@ static int rom_lookup(const char *path, u32 *dir, u32 *file) {
 }
 
 /* ---- mounts and handles ---------------------------------------------------------- */
-typedef enum { M_ROM = 1, M_HOST, M_SAVE } MountKind;
+typedef enum { M_ROM = 1, M_HOST, M_SAVE, M_ARC } MountKind;
 static struct Mount {
     char name[32]; MountKind kind; char root[512];
+    u64 accessor;           /* arc: ARCropolis' guest nn-fuse IFileSystem */
     u32 id;                 /* tells this mount's handles from those of an earlier mount in the slot */
     char work[540];         /* save: the working folder (the journal, below) */
     char **tomb; int ntomb; /* save: paths deleted since the last commit */
@@ -392,6 +394,7 @@ typedef struct Handle {
     char texture_path[600];
     int system_save;          /* the game's system save (system_data.bin): its text language is the chosen one */
     u64 offset, size;         /* rom file: data offset in the RomFS image and length */
+    u64 accessor;             /* arc file: guest nn-fuse IFile */
     char **names; u8 *types; u64 *sizes; i64 count, next;   /* directory listing */
     size_t list_cap;
     int list_failed;
@@ -436,7 +439,7 @@ static void make_dirs(const char *path) {   /* every folder of the chain */
     CreateDirectoryA(tmp, NULL);
 }
 
-static u32 add_mount(const char *name, MountKind kind, const char *root, const char *work) {
+static u32 add_mount(const char *name, MountKind kind, const char *root, const char *work, u64 accessor) {
     static u32 serial;
     EnterCriticalSection(&lock);
     for (int i = 0; i < 16; i++)
@@ -448,6 +451,7 @@ static u32 add_mount(const char *name, MountKind kind, const char *root, const c
             snprintf(mounts[i].work, sizeof mounts[i].work, "%s", work ? work : "");
             mounts[i].tomb = NULL;
             mounts[i].ntomb = mounts[i].pending = 0;
+            mounts[i].accessor = accessor;
             mounts[i].id = ++serial;
             if (kind == M_HOST) make_dirs(root);
             __atomic_store_n(&mounts[i].kind, kind, __ATOMIC_RELEASE);   /* (last: find_mount looks without the lock) */
@@ -1347,7 +1351,7 @@ static u32 journal_mount(const char *name, const char *where) {
         }
         unlock_saves(l);
         if (r) fprintf(stderr, "[fs] cannot mount the save in %s (error %lu)\n", root, (unsigned long)GetLastError());
-        else r = add_mount(name, M_SAVE, root, work);
+        else r = add_mount(name, M_SAVE, root, work, 0);
     }
     LeaveCriticalSection(&jlock);
     return r;
@@ -1462,8 +1466,8 @@ void native_mods_load(void);             /* (hle_native_mods.c) */
 void fs_mount_sd(void) {
     char root[1024];
     snprintf(root, sizeof root, "%s/../skyline/sd", rt_data_dir);
-    add_mount("sd", M_HOST, root, NULL);
-    add_mount("mods", M_HOST, root, NULL);   /* (host_path: the mods' files) */
+    add_mount("sd", M_HOST, root, NULL, 0);
+    add_mount("mods", M_HOST, root, NULL, 0);   /* (host_path: the mods' files) */
 }
 int skyline_provides(const char *path);
 void select_screen_install(void);   /* (hle_select_screen.c) */
@@ -1475,14 +1479,14 @@ static void rb_map_install(void) {}
 /* (once the RomFS is there, Skyline's plugins load, as on the console) */
 HLE(_ZN2nn2fs8MountRomEPKcPvm) {
     ready();
-    u32 r = add_mount(P(char, c->x[0]), M_ROM, "", NULL);
+    u32 r = add_mount(P(char, c->x[0]), M_ROM, "", NULL, 0);
     if (!r) { select_screen_install(); skyline_load_plugins(c); native_mods_load(); rb_map_install(); }   /* (rb_map_install: hle_rb_map.c, the rollback state map's allocator hooks) */   /* (more select-screen tiles: hle_select_screen.c; the fighter SDK's hook.h mods: hle_native_mods.c) */
     c->x[0] = r;
 }
 HLE(_ZN2nn2fs17MountCacheStorageEPKc) {
     char root[512];
     ready();
-    c->x[0] = add_mount(P(char, c->x[0]), M_HOST, data_root(root, sizeof root, "cache"), NULL);
+    c->x[0] = add_mount(P(char, c->x[0]), M_HOST, data_root(root, sizeof root, "cache"), NULL, 0);
 }
 HLE(_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE) {
     char leaf[64], root[512];
@@ -1499,6 +1503,30 @@ HLE(_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE) {
     if (c->x[1]) st64(c->x[1], 64ull << 20);
     c->x[0] = 0;
 }
+/* ARCropolis' nn-fuse accessors use C++ vtable layout. Keep the vanilla
+ * data.arc lookup and decompression in ARCropolis; only adapt nn::fs calls.
+ * The scratch word is guest stack space, not a pointer into native memory. */
+enum { FUSE_DELETE = 1, FUSE_ENTRY_TYPE = 10, FUSE_OPEN_FILE = 13, FUSE_READ = 2, FUSE_SIZE = 6 };
+static u32 arc_call(Cpu *c, u64 self, unsigned slot, u64 a1, u64 a2, u64 a3, u64 a4, u64 *out) {
+    Cpu saved = *c;
+    if (out) {
+        c->sp -= 16;
+        st64(c->sp, 0);
+        a1 = c->sp;
+    }
+    c->x[0] = self;
+    c->x[1] = a1;
+    c->x[2] = a2;
+    c->x[3] = a3;
+    c->x[4] = a4;
+    c->x[5] = 0;    /* ReadOption */
+    rt_call(c, ld64(ld64(self) + 8ull * slot));
+    u32 r = (u32)c->x[0];
+    if (out) *out = ld64(saved.sp - 16);
+    *c = saved;
+    return r;
+}
+
 HLE(_ZN2nn2fs7UnmountEPKc) {   /* uncommitted changes to a save are discarded, as on the console */
     ready();
     const char *name = P(char, c->x[0]);
@@ -1510,16 +1538,17 @@ HLE(_ZN2nn2fs7UnmountEPKc) {   /* uncommitted changes to a save are discarded, a
         tomb_clear(m);
     }
     EnterCriticalSection(&lock);
-    for (int i = 0; i < 16; i++)
-        if (mounts[i].kind && !strcmp(mounts[i].name, name)) mounts[i].kind = 0;
+    u64 accessor = m && m->kind == M_ARC ? m->accessor : 0;
+    if (m) __atomic_store_n(&m->kind, 0, __ATOMIC_RELEASE);
     LeaveCriticalSection(&lock);
     LeaveCriticalSection(&jlock);
+    if (accessor) arc_call(c, accessor, FUSE_DELETE, 0, 0, 0, 0, NULL);
 }
 HLE(_ZN2nn2fs6CommitEPKc) {
     ready();
     EnterCriticalSection(&jlock);
     struct Mount *m = mount_named(P(char, c->x[0]));
-    c->x[0] = !m ? R_NOT_MOUNTED : m->kind == M_SAVE ? journal_commit(m) : 0;   /* (the cache is written directly, the RomFS never) */
+    c->x[0] = !m ? R_NOT_MOUNTED : m->kind == M_SAVE ? journal_commit(m) : m->kind == M_ARC ? R_UNSUPPORTED : 0;
     LeaveCriticalSection(&jlock);
 }
 
@@ -1534,6 +1563,9 @@ HLE(_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc) {
         if (skyline_provides(rest)) { /* a plugin provides this path as an empty file */ }
         else if (!rom_lookup(rest, &d, &f)) { c->x[0] = R_PATH_NOT_FOUND; return; }
         st32(c->x[0], f == NONE ? DIR_ENTRY : FILE_ENTRY);
+    } else if (m->kind == M_ARC) {
+        c->x[0] = *rest == '/' ? arc_call(c, m->accessor, FUSE_ENTRY_TYPE, c->x[0], H2G(rest), 0, 0, NULL) : R_PATH_NOT_FOUND;
+        return;
     } else if (m->kind == M_SAVE) {
         char rel[512], path[1024];
         EnterCriticalSection(&jlock);
@@ -1576,6 +1608,10 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
             h.offset = rom.data + rom_file(f)->offset;
             h.size = rom_file(f)->size;
         }
+    } else if (m->kind == M_ARC) {
+        if (mode != OPEN_READ || *rest != '/') { c->x[0] = mode != OPEN_READ ? R_UNSUPPORTED : R_PATH_NOT_FOUND; return; }
+        u32 r = arc_call(c, m->accessor, FUSE_OPEN_FILE, 0, H2G(rest), OPEN_READ, 0, &h.accessor);
+        if (r || !h.accessor) { c->x[0] = r ? r : R_HOST_FAILURE; return; }
     } else if (m->kind == M_SAVE) {
         const char *leaf = rest;
         for (const char *s = rest; *s; s++) if (*s == '/' || *s == '\\' || *s == ':') leaf = s + 1;
@@ -1599,7 +1635,11 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
             snprintf(h.texture_path, sizeof h.texture_path, "%s", path);
     }
     u64 v = new_handle(h);
-    if (!v) { if (h.host) CloseHandle(h.host); c->x[0] = R_TOO_MANY_HANDLES; return; }
+    if (!v) {
+        if (h.host) CloseHandle(h.host);
+        if (h.accessor) arc_call(c, h.accessor, FUSE_DELETE, 0, 0, 0, 0, NULL);
+        c->x[0] = R_TOO_MANY_HANDLES; return;
+    }
     st64(c->x[0], v);
     c->x[0] = 0;
 }
@@ -1648,12 +1688,22 @@ static u64 read_at(Handle *h, i64 offset, void *buf, u64 size) {
 HLE(_ZN2nn2fs8ReadFileENS0_10FileHandleElPvm) {   /* (handle, offset, buffer, size): all or nothing */
     Handle *h = get_handle(c->x[0]);
     if (!h) { c->x[0] = R_INVALID_HANDLE; return; }
+    if (h->accessor) {
+        u64 n;
+        u32 r = (i64)c->x[1] < 0 ? R_OUT_OF_RANGE : arc_call(c, h->accessor, FUSE_READ, 0, c->x[1], c->x[2], c->x[3], &n);
+        c->x[0] = r ? r : n == c->x[3] ? 0 : R_OUT_OF_RANGE;
+        return;
+    }
     u64 n = read_at(h, (i64)c->x[1], P(void, c->x[2]), c->x[3]);
     c->x[0] = n == c->x[3] ? 0 : R_OUT_OF_RANGE;
 }
 HLE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm) {  /* (read*, handle, offset, buffer, size) */
     Handle *h = get_handle(c->x[1]);
     if (!h) { c->x[0] = R_INVALID_HANDLE; return; }
+    if (h->accessor) {
+        c->x[0] = (i64)c->x[2] < 0 ? R_OUT_OF_RANGE : arc_call(c, h->accessor, FUSE_READ, c->x[0], c->x[2], c->x[3], c->x[4], NULL);
+        return;
+    }
     u64 n = read_at(h, (i64)c->x[2], P(void, c->x[3]), c->x[4]);
     if (n == ~0ull) { c->x[0] = R_OUT_OF_RANGE; return; }
     st64(c->x[0], n);
@@ -1672,6 +1722,10 @@ HLE(_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE) {   /* (hand
 HLE(_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE) {
     Handle *h = get_handle(c->x[1]);
     if (!h) { c->x[0] = R_INVALID_HANDLE; return; }
+    if (h->accessor) {
+        c->x[0] = arc_call(c, h->accessor, FUSE_SIZE, c->x[0], 0, 0, 0, NULL);
+        return;
+    }
     st64(c->x[0], file_size(h));
     c->x[0] = 0;
 }
@@ -1692,6 +1746,7 @@ HLE(_ZN2nn2fs9CloseFileENS0_10FileHandleE) {
     if (!h) return;
     int io = rb_close_barrier(c, h);
     if (h->host) CloseHandle(h->host);
+    if (h->accessor) arc_call(c, h->accessor, FUSE_DELETE, 0, 0, 0, 0, NULL);
     EnterCriticalSection(&lock);
     rb_closing(h);
     memset(h, 0, sizeof *h);
@@ -1702,7 +1757,7 @@ HLE(_ZN2nn2fs10CreateFileEPKcl) {   /* (path, size) */
     const char *rest;
     ready();
     struct Mount *m = find_mount(P(char, c->x[0]), &rest);
-    if (!m || m->kind == M_ROM) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
+    if (!m || m->kind == M_ROM || m->kind == M_ARC) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
     if (m->kind == M_SAVE) {
         EnterCriticalSection(&jlock);
         c->x[0] = save_create(m, rest, (i64)c->x[1], 0);
@@ -1724,7 +1779,7 @@ HLE(_ZN2nn2fs10DeleteFileEPKc) {
     const char *rest;
     ready();
     struct Mount *m = find_mount(P(char, c->x[0]), &rest);
-    if (!m || m->kind == M_ROM) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
+    if (!m || m->kind == M_ROM || m->kind == M_ARC) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
     if (m->kind == M_SAVE) {
         EnterCriticalSection(&jlock);
         c->x[0] = save_delete(m, rest, 0);
@@ -1739,7 +1794,7 @@ HLE(_ZN2nn2fs15CreateDirectoryEPKc) {
     const char *rest;
     ready();
     struct Mount *m = find_mount(P(char, c->x[0]), &rest);
-    if (!m || m->kind == M_ROM) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
+    if (!m || m->kind == M_ROM || m->kind == M_ARC) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
     if (m->kind == M_SAVE) {
         EnterCriticalSection(&jlock);
         c->x[0] = save_create(m, rest, 0, 1);
@@ -1767,7 +1822,7 @@ HLE(_ZN2nn2fs15DeleteDirectoryEPKc) {
     const char *rest;
     ready();
     struct Mount *m = find_mount(P(char, c->x[0]), &rest);
-    if (!m || m->kind == M_ROM) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
+    if (!m || m->kind == M_ROM || m->kind == M_ARC) { c->x[0] = m ? R_UNSUPPORTED : R_NOT_MOUNTED; return; }
     if (m->kind == M_SAVE) {
         EnterCriticalSection(&jlock);
         c->x[0] = save_delete(m, rest, 1);
@@ -1821,6 +1876,7 @@ HLE(_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci) {   /* (handle*, path,
     struct Mount *m = find_mount(P(char, c->x[1]), &rest);
     int mode = (int)c->x[2];
     if (!m) { c->x[0] = R_NOT_MOUNTED; return; }
+    if (m->kind == M_ARC) { c->x[0] = R_UNSUPPORTED; return; }
     Handle h = {0};
     h.kind = DIR_ENTRY;
     h.mount = m->id;
@@ -1955,7 +2011,18 @@ static void file_time_stamp(Cpu *c) {   /* (FileTimeStamp *, path) */
     memset(G2H(c->x[0]), 0, 32);
     c->x[0] = 0;
 }
-static void fsa_register(Cpu *c) {   /* (name, unique_ptr<IFileSystem>&&): a plugin's own file system - not served here */
+static void fsa_register(Cpu *c) {   /* (name, unique_ptr<IFileSystem>&&) */
+    if (!strcmp(P(char, c->x[0]), "arc")) {
+        ready();
+        u64 accessor = ld64(c->x[1]);
+        u32 r = accessor ? add_mount("arc", M_ARC, "", NULL, accessor) : R_HOST_FAILURE;
+        if (!r) {
+            st64(c->x[1], 0);   /* the mount now owns it */
+            fprintf(stderr, "[fs] ARCropolis' read-only arc: mounted\n");
+        }
+        c->x[0] = r;
+        return;
+    }
     fprintf(stderr, "[fs] a plugin registered a file system \"%s\": not served (the runtime's own mounts stay)\n", P(char, c->x[0]));
     void skyline_mods_mounted(void);   /* (hle_skyline.c: ARCropolis' mods: is up, its callbacks next) */
     if (!strcmp(P(char, c->x[0]), "mods")) skyline_mods_mounted();
