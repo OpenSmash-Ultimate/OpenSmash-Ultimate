@@ -314,6 +314,7 @@ namespace OpenSmash.Launcher
             // read again, so the page and the renderer chip show what the game will use.
             Activated += (s, e) =>
             {
+                NewsReadReload();
                 if (_settingsLoaded) { ReloadSettingsIfChanged(); return; }
                 string before = _rendererIni;
                 ReadRendererIni();
@@ -339,7 +340,8 @@ namespace OpenSmash.Launcher
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
-                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: a notice from the team, shown once)
+                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS page of the header)
+            NewsPageWatchStart();     // (the same file: the game's news button asking for the RANKED card)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -705,7 +707,7 @@ namespace OpenSmash.Launcher
                 _ = ApplyUpdateAsync();
                 return;
             }
-            if (_newModsPrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _noticePrompt) return;
+            if (_newModsPrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt) return;
             if (_newModsPending)
             {
                 _newModsPending = false;
@@ -718,7 +720,6 @@ namespace OpenSmash.Launcher
             // on its start screen (LauncherForm.ForcedUpdate.cs); without it (the main channel, OPENSMASH_FORCED_UPDATE=0) the
             // update is in Settings > Update.
             _updatePromptPending = false;
-            TryShowNotice();   // (last: a notice from the team, once - LauncherForm.Notices.cs)
         }
 
         static bool FileSaysOff(string f)
@@ -2390,6 +2391,7 @@ namespace OpenSmash.Launcher
             if (name == "mods" || name == "setup_modding") UpdateMods();
             if (name == "settings") { if (!_settingsLoaded) ReadSettings(); else ReloadSettingsIfChanged(); }
             if (name == "competitive") _ = RankedRefresh();   // (LauncherForm.Competitive.cs)
+            if (name == "news") NewsEnter();   // (LauncherForm.Notices.cs)
 
             // The marketplace caches what is installed (plugins, loaders, mods) so its
             // requirement chips stay accurate; refresh it whenever it is opened.
@@ -2710,7 +2712,6 @@ namespace OpenSmash.Launcher
         {
             var nav = new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right };
             if (nav.Contains(e.KeyCode)) { _keys = true; _hover = ""; }
-            if (NoticeKey(e)) return;   // (a notice from the team on screen: LauncherForm.Notices.cs)
 
             if (_newModsPrompt)
             {
@@ -2768,13 +2769,15 @@ namespace OpenSmash.Launcher
                 if (e.KeyCode == Keys.Escape) { GoBack(); e.SuppressKeyPress = true; }
                 return;
             }
+            if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
             if (_view == "play") PlayKey(e);
+            else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)
             else if (_view == "home")
             {
                 if (e.KeyCode == Keys.Up) { _sel = (_sel + _menuItems.Length - 1) % _menuItems.Length; Invalidate(); }
                 if (e.KeyCode == Keys.Down) { _sel = (_sel + 1) % _menuItems.Length; Invalidate(); }
                 if (e.KeyCode == Keys.Enter) ActivateHit($"menu:{_sel}");
-                if (e.KeyCode == Keys.Escape) Close();
+                if (e.KeyCode == Keys.Escape && !_padPressing) Close();   // (the pad's B backs out of pages, never quits)
             }
             else if (_view == "mods")
             {
@@ -4565,6 +4568,14 @@ namespace OpenSmash.Launcher
                 Hide();
                 ShowInTaskbar = false;
                 await GameFolder.Ended(proc);   // (and a game started again from its settings)
+                if (_shownForNews)
+                {   // (the game's news brought the launcher back on RANKED: it stays open for SSBU Arena)
+                    _shownForNews = false;
+                    _waitingForGame = false;
+                    OpenSmash.Core.Updater.Log(_repo, "news: the game closed; the launcher stays open (shown by the game's news)");
+                    Invalidate();
+                    return;
+                }
                 // (the report and the summary on their way: closing ends the launcher's process, and an upload with it)
                 await Task.WhenAny(_afterGame, Task.Delay(30000));
             }

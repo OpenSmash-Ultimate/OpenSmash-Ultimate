@@ -24,6 +24,7 @@ int pad_keyboard_slot(void);                              /* the keyboard's slot
  * PAD_KEY_MAX keys as Windows virtual-key codes. pad_keyboard_state reads them with down(vk). */
 enum { PAD_KEYS = 25, PAD_KEY_MAX = 4 };   /* (24: WALK, held to push the left stick part way) */
 u64 pad_keyboard_state(int (*down)(int vk), i32 *lx, i32 *ly, i32 *rx, i32 *ry);
+u64 pad_keyboard_buttons(int (*down)(int vk));            /* bit i: binding i held; no movement state (menus) */
 const char *pad_key_label(int i);                         /* "A", ..., "RSTICK_DOWN": the key in [keyboard] */
 int pad_key_index(const char *label);                     /* the other way round, -1 none */
 int pad_key_vks(int i, int vk[PAD_KEY_MAX]);              /* binding i's keys, how many */

@@ -6,6 +6,7 @@
 int menu_is_open(void);
 int menu_blocks_input(void);         /* open, or just closed and its keys or buttons still held */
 int menu_visible(void);              /* open, or a message showing */
+int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu: menu_draw draws it */
 
 /* The window's thread (Win32 window procedure, Linux's SDL loop): keys while the menu is open
  * (Esc also while it is closed), and typed characters (printable ASCII). */
@@ -25,6 +26,9 @@ enum { MENU_SHOT = 1 };
 int menu_frame(int *overlay, int f3);
 /* (gpu_overlay.c) draws the menu or the message, in a w x h picture. */
 void menu_draw(float w, float h);
+/* The OpenSmash news (gpu_news.h), over the game like the menu: the start popup at the main menu: the first post not seen yet. Its buttons (the post's own, previous, next, Close) by the arrows / d-pad and Enter / A, or the pointer; the post's
+ * button asks the launcher for its page (gpu_news.h news_open_page), else opens its link in the browser. Esc / B / a right
+ * click: close; L / R, Tab, the wheel: the other posts. */
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
 void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */

@@ -503,6 +503,13 @@ namespace OpenSmash.Launcher
                 using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, x, y, 4 * s, h);   // (the ranked card's red edge)
                 g.Restore(cs);
                 using (var pen = new Pen(A(Theme.Mix(Theme.Line, White(102), e)), Math.Max(1, s))) g.DrawPath(pen, path);
+                float ft = (float)(Now - _rankedFlashAt);
+                if (ft >= 0 && ft < 2.4f)
+                {   // (the game's news asked for this card, LauncherForm.Notices.cs: three red pulses over it and around it)
+                    float k = MathF.Pow(MathF.Sin(ft / 0.8f * MathF.PI), 2);
+                    using (var b = new SolidBrush(A(Color.FromArgb((int)(60 * k), Theme.Accent)))) g.FillPath(b, path);
+                    using (var pen = new Pen(A(Color.FromArgb((int)(255 * k), Theme.Accent)), Math.Max(2, 3 * s))) g.DrawPath(pen, path);
+                }
             }
             using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
             AddHit(id, x, y, w, h);

@@ -109,6 +109,8 @@ namespace OpenSmash.Launcher
         {
             _animTimer?.Stop();
             _animTimer?.Dispose();
+            PadDispose();
+            _newsFaded?.Dispose();
             base.OnFormClosed(e);
         }
 
@@ -157,6 +159,29 @@ namespace OpenSmash.Launcher
             base.OnKeyDown(e);
         }
 
+        // The header's pages, left to right; PageUp / PageDown (a pad's shoulder buttons) step through them.
+        (string Id, string Label)[] HeaderPages => CompetitiveOn
+            ? new[] { ("nav:home", "HOME"), ("nav:mods", "MODS"), ("nav:competitive", "COMPETITIVE"), ("nav:settings", "SETTINGS"), ("nav:news", "NEWS") }
+            : new[] { ("nav:home", "HOME"), ("nav:mods", "MODS"), ("nav:settings", "SETTINGS"), ("nav:news", "NEWS") };
+
+        string HeaderPageOf(string view) => view switch
+        {
+            "home" => "nav:home", "competitive" => "nav:competitive", "news" => "nav:news",
+            "settings" or "yuzu" or "remap" => "nav:settings", "play" => "", _ => "nav:mods",
+        };
+
+        // (true: the key was PageUp / PageDown and moved the page)
+        bool HeaderPageKey(Keys key)
+        {
+            if (key != Keys.PageUp && key != Keys.PageDown) return false;
+            if (_view == "yuzu" || _view == "remap" || _view == "mods_browser") return false;   // (pages with their own fields)
+            var pages = HeaderPages;
+            int i = Array.FindIndex(pages, p => p.Id == HeaderPageOf(_view));
+            int next = i < 0 ? (key == Keys.PageDown ? 0 : pages.Length - 1) : Math.Clamp(i + (key == Keys.PageDown ? 1 : -1), 0, pages.Length - 1);
+            if (next != i) ActivateNavHit(pages[next].Id);
+            return true;
+        }
+
         bool ActivateNavHit(string id)
         {
             switch (id)
@@ -166,6 +191,7 @@ namespace OpenSmash.Launcher
                 case "nav:mods": GoView("mods"); return true;
                 case "nav:settings": GoView("settings"); return true;
                 case "nav:competitive": GoView("competitive"); return true;
+                case "nav:news": GoView("news"); return true;
                 case "nav:yuzu": OpenYuzuRoom(); return true;
                 case "nav:back": GoBack(); return true;
                 case "nav:play": OpenPlayPage(); return true;
@@ -197,6 +223,7 @@ namespace OpenSmash.Launcher
             _ty += (_my - _ty) * k;
             StepField(dt * 60);
             MaybeShowBootPrompts();
+            PadTick();   // (LauncherForm.Pad.cs: a controller as the arrows / Enter / Esc / PageUp / PageDown)
 
             // The marketplace page covers everything below the heading; only that strip moves.
             if (_view == "mods_browser" && _marketplaceWebView != null && _marketplaceWebView.Visible)
@@ -537,6 +564,7 @@ namespace OpenSmash.Launcher
                 case "yuzu": PaintYuzuRoom(g, W, H); break;
                 case "play": PaintPlayPage(g, W, H); break;
                 case "remap": PaintRemap(g, W, H); break;
+                case "news": PaintNews(g, W, H); break;   // (LauncherForm.Notices.cs)
                 default: PaintHome(g, W, H); break;
             }
 
@@ -551,7 +579,6 @@ namespace OpenSmash.Launcher
             if (_rebuildPrompt) PaintRebuildPrompt(g, W, H);
             if (_sharePrompt) PaintSharePrompt(g, W, H);
             if (_checkModsPrompt) PaintCheckModsPrompt(g, W, H);
-            if (_noticePrompt) PaintNoticePrompt(g, W, H);   // (LauncherForm.Notices.cs)
             if (BootScreenOn) PaintBootScreen(g, W, H);   // (0.6.0: the forced update's start screen, over everything)
         }
 
@@ -611,13 +638,10 @@ namespace OpenSmash.Launcher
             if (playEnabled) AddHit("nav:play", ctaX, cy - chh / 2, cw, chh);
 
             // Section links with the red skewed underline
-            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view == "settings" || _view == "yuzu" || _view == "remap" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
+            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view == "settings" || _view == "yuzu" || _view == "remap" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : _view == "news" ? "nav:news" : "nav:mods";
             float lx = ctaX - 8 * s;
-            // (right to left: SETTINGS, COMPETITIVE - SSBU Arena's ranked, LauncherForm.Competitive.cs - MODS, HOME)
-            var links = CompetitiveOn
-                ? new[] { ("nav:settings", "SETTINGS"), ("nav:competitive", "COMPETITIVE"), ("nav:mods", "MODS"), ("nav:home", "HOME") }
-                : new[] { ("nav:settings", "SETTINGS"), ("nav:mods", "MODS"), ("nav:home", "HOME") };
-            foreach (var (id, label) in links)
+            // (right to left: NEWS - LauncherForm.Notices.cs - SETTINGS, COMPETITIVE - SSBU Arena's ranked, LauncherForm.Competitive.cs - MODS, HOME)
+            foreach (var (id, label) in HeaderPages.Reverse())
             {
                 float tw = Theme.TextWidth(g, label, cf, csp), bw = tw + 24 * s;
                 lx -= bw;
@@ -629,6 +653,12 @@ namespace OpenSmash.Launcher
                     float uy = cy + 13 * s, uw = tw * u, k = 2 * s * 0.577f;
                     using var b = new SolidBrush(A(Theme.Accent));
                     g.FillPolygon(b, new[] { new PointF(lx + 12 * s + k, uy), new PointF(lx + 12 * s + uw + k, uy), new PointF(lx + 12 * s + uw, uy + 2 * s), new PointF(lx + 12 * s, uy + 2 * s) });
+                }
+                if (id == "nav:news" && NewsUnseen)   // (a post not read yet)
+                {
+                    float d = 7 * s, pulse = 0.6f + 0.4f * (float)Math.Abs(Math.Sin(Now * 3));
+                    using var b = new SolidBrush(A(Color.FromArgb((int)(255 * pulse), Theme.Accent)));
+                    g.FillEllipse(b, lx + 12 * s + tw + 1 * s, cy - 13 * s, d, d);
                 }
                 AddHit(id, lx, cy - 18 * s, bw, 36 * s);
             }
@@ -710,6 +740,7 @@ namespace OpenSmash.Launcher
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
                 "remap" => "SET  THEN PRESS THE PAD'S BUTTON     ESC  BACK",
+                "news" => "\u2190 \u2192  POSTS     ENTER  OPEN     ESC  BACK",
                 _ => "ESC  BACK",
             };
             Theme.Label(g, hint, FM(11 * s), A(Theme.Dim), 0, y, h, sp, StringAlignment.Far, W - 40 * s);
