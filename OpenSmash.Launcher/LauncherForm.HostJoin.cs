@@ -9,7 +9,10 @@ public partial class LauncherForm
 
     // Host / Join: the game started once with the enabled mods, hosting a room or joining one by its code. Nothing saved
     // changes but the last code typed (launcher.ini).
-    async void StartHostJoin()
+    async void StartHostJoin() => await StartHostJoinCore(hdr: false);
+
+    // hdr: the HDR card's private room (LauncherForm.Hdr.cs HdrPrivateRoom): HDR's workspace; else the one from before HDR's.
+    async Task StartHostJoinCore(bool hdr)
     {
         if (Busy) return;
         if (YuzuGameRunning() || (_gameProcess != null && !_gameProcess.HasExited))
@@ -49,12 +52,14 @@ public partial class LauncherForm
         string mode = _launchMode;
         _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
         _launchMode = "mods";   // (not written to launch_mode.txt: Play stays as it was)
+        _hdrLaunch = hdr;
         _startingPlay = true;
         Invalidate();
         try { await StartPlayCore(); }
         finally
         {
             _launchMode = mode;
+            _hdrLaunch = false;
             _privatePlay = null;
             _startingPlay = false;
             Invalidate();

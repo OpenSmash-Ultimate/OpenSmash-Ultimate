@@ -1,81 +1,132 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using OpenSmash.Core;
 
 namespace OpenSmash.Launcher
 {
+    /// <summary>the HDR card's state (LauncherForm.HdrStatus)</summary>
+    enum HdrPhase { NotInstalled, Installing, Ready, UpdateAvailable, Error }
+
+    /// <summary>HdrStatus(): the phase, the installed and the pinned version, the download the card's button starts
+    /// (bytes: the whole package, or the delta package of an update), the progress while installing, the last error</summary>
+    sealed record HdrInfo(HdrPhase Phase, string? InstalledVersion, string? PinnedVersion, long DownloadBytes, int Percent, string? Error);
+
     // ---------------------------------------------------------------------------
-    // HDR (HewDraw Remix), Settings > Mods > "HDR (HewDraw Remix)": a checkbox, kept in config\hdr.txt (on / off).
-    // HDR changes every fighter, so it runs alone: while the box is ticked, PLAY with mods makes ARCropolis' "HDR"
-    // workspace (HDR's folders only: tools/hdr.py set_only, tools/arc_workspace.py) the active one, and with the box
-    // clear the workspace from before comes back. Every mod's switch and every plugin the game is built with stays as
-    // it is, so neither switches an apply or a build. Ticking it while HDR isn't installed downloads HDR's newest
-    // prerelease from GitHub and installs it, then makes the HDR workspace (os_mods.py hdr-setup) - there to pick in
-    // ARCropolis' own menu as well (ARCropolis > Workspaces).
+    // HDR (HewDraw Remix), the PLAY page's HDR card (0.6.0). HDR changes every fighter, so it runs alone: an ARCropolis
+    // workspace of its own (tools/hdr.py set_only, tools/arc_workspace.py; PR #751). HdrPlay makes that workspace the
+    // active one and starts the game; every other start (Vanilla, Modded, a private room without HDR, Ranked) puts the
+    // workspace from before back first (HdrRestoreNormalWorkspace, StartPlayCore), so nothing of HDR leaks into them.
+    // Every mod's switch and every plugin the game is built with stay as they are: no apply and no build to switch.
+    // The version is OpenSmash's, not HDR's newest: tools/hdr_pin.json (version, url, size, sha256), so every player
+    // online has the same HDR. It is downloaded from HDR's GitHub page (OpenSmash doesn't ship it) and checked against
+    // the pin; an update of HDR is offered only when the pin changes with an update of OpenSmash.
     public partial class LauncherForm
     {
+        string HdrPinPath => Path.Combine(_repo, "tools", "hdr_pin.json");
+        string HdrInstalledPath => Path.Combine(_repo, "dump", "hdr", "installed.json");
         string ModsJsonPath => Path.Combine(_repo, "mods", "mods.json");
-        string HdrSettingPath => Path.Combine(_repo, "config", "hdr.txt");
-        bool HdrInstalled => File.Exists(Path.Combine(_repo, "dump", "hdr", "installed.json")) && Directory.Exists(Path.Combine(_repo, "mods", "hdr"));
-        bool _hdrBusy;
 
-        bool HdrSettingOn
+        /// <summary>this start is an HDR start (HdrPlay, HdrPrivateRoom): StartPlayCore makes HDR's workspace active,
+        /// else it puts the one from before back</summary>
+        bool _hdrLaunch;
+        volatile bool _hdrBusy;
+        volatile int _hdrPercent;
+        string? _hdrError;
+        Process? _hdrProcess;
+        bool _hdrCancelled;
+        HdrInfo? _hdrCached;
+        HdrInfo? _hdrJobBase;   // (the state an install / update started from: its versions and size while it runs)
+        DateTime _hdrCachedAt;
+        (string Version, long Size, string? DeltaFrom, long DeltaSize)? _hdrPin;
+
+        // ---- status: cheap, called while painting ----
+
+        /// <summary>The HDR card's state. From a cache (files read again at most every 2 s, or after an HDR job): no
+        /// process started, no network.</summary>
+        HdrInfo HdrStatus()
         {
-            get
-            {
-                try { return File.Exists(HdrSettingPath) && File.ReadAllText(HdrSettingPath).Trim().Equals("on", StringComparison.OrdinalIgnoreCase); }
-                catch { return false; }
-            }
+            if (_hdrBusy) return new HdrInfo(HdrPhase.Installing, _hdrJobBase?.InstalledVersion, HdrPinned()?.Version, _hdrJobBase?.DownloadBytes ?? 0, _hdrPercent, null);
+            if (_hdrCached != null && (DateTime.UtcNow - _hdrCachedAt).TotalSeconds < 2) return _hdrCached;
+            var pin = HdrPinned();
+            string? have = HdrInstalledVersion();
+            HdrPhase phase;
+            long bytes = 0;
+            if (_hdrError != null) phase = HdrPhase.Error;
+            else if (have == null) phase = HdrPhase.NotInstalled;
+            else if (pin != null && !HdrSameVersion(have, pin.Value.Version)) phase = HdrPhase.UpdateAvailable;
+            else phase = HdrPhase.Ready;
+            if (pin != null && (have == null || !HdrSameVersion(have, pin.Value.Version)))
+                bytes = have != null && pin.Value.DeltaFrom != null && HdrSameVersion(have, pin.Value.DeltaFrom) ? pin.Value.DeltaSize : pin.Value.Size;
+            _hdrCached = new HdrInfo(phase, have, pin?.Version, bytes, 0, _hdrError);
+            _hdrCachedAt = DateTime.UtcNow;
+            return _hdrCached;
         }
 
-        void WriteHdrSetting(bool on)
+        void HdrStatusChanged()
+        {
+            _hdrCached = null;
+            if (IsHandleCreated) BeginInvoke(new Action(Invalidate));
+        }
+
+        /// <summary>tools/hdr_pin.json, read once (an update of OpenSmash restarts the launcher)</summary>
+        (string Version, long Size, string? DeltaFrom, long DeltaSize)? HdrPinned()
+        {
+            if (_hdrPin != null) return _hdrPin;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(HdrPinPath));
+                var root = doc.RootElement;
+                string version = root.GetProperty("version").GetString() ?? "";
+                long size = root.GetProperty("package").GetProperty("size").GetInt64();
+                string? from = null;
+                long deltaSize = 0;
+                if (root.TryGetProperty("deltas", out var deltas) && deltas.ValueKind == JsonValueKind.Array)
+                    foreach (var d in deltas.EnumerateArray())
+                    {   // (the first one: the card shows one size; hdr.py picks the delta matching the install)
+                        from = d.TryGetProperty("from", out var f) ? f.GetString() : null;
+                        deltaSize = d.TryGetProperty("size", out var s) && s.TryGetInt64(out long n) ? n : 0;
+                        break;
+                    }
+                if (version.Length == 0) return null;
+                _hdrPin = (version, size, from, deltaSize);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { }
+            return _hdrPin;
+        }
+
+        /// <summary>dump/hdr/installed.json's version, with HDR's three mods folders there (tools/hdr.py installed), or null</summary>
+        string? HdrInstalledVersion()
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(HdrSettingPath)!);
-                File.WriteAllText(HdrSettingPath, on ? "on\n" : "off\n");
+                if (!File.Exists(HdrInstalledPath)) return null;
+                foreach (var m in new[] { "hdr", "hdr-assets", "hdr-stages" })
+                    if (!Directory.Exists(Path.Combine(_repo, "mods", m))) return null;
+                using var doc = JsonDocument.Parse(File.ReadAllText(HdrInstalledPath));
+                return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                UiLocale.Message(UiLocale.Text("Could not save the HDR setting: ") + e.Message, "OpenSmash");
-            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
         }
 
-        // (the checkbox: WriteSetting("hdr", ...)) On: installed first when it isn't, then its workspace made. What the
-        // box shows is what config\hdr.txt says once this ends - off again when the install was cancelled or failed.
-        async Task SetHdrSetting(bool on)
+        /// <summary>as tools/hdr.py version_key: the first four numbers ("v0.50.12-beta" = "v0.50.12"); none: never the same</summary>
+        static bool HdrSameVersion(string a, string b)
         {
-            if (_hdrBusy) return;
-            _hdrBusy = true;
-            try
-            {
-                if (on)
-                {
-                    if (!HdrInstalled && !await InstallHdr()) { on = false; return; }
-                    SetLoad("MAKING THE HDR WORKSPACE", -1);
-                    await Task.Run(() => OsMods(new[] { "hdr-setup" }));
-                    _modsModded = true;   // (an apply, if one was due, ran with it)
-                }
-            }
-            catch (Exception ex)
-            {
-                UiLocale.Message(UiLocale.Text("HDR couldn't be set up: ") + ex.Message, "OpenSmash");
-                on = on && HdrInstalled;   // (installed but no workspace yet: kept on, made at PLAY)
-            }
-            finally
-            {
-                ClearLoad();
-                WriteHdrSetting(on);
-                _iniValues["hdr"] = on ? "on" : "off";
-                _hdrBusy = false;
-                Invalidate();
-            }
+            static string Key(string v) => string.Join(".", Regex.Matches(v ?? "", @"\d+").Take(4).Select(m => int.Parse(m.Value)));
+            string ka = Key(a);
+            return ka.Length > 0 && ka == Key(b);
         }
 
+        bool HdrInstalled => HdrInstalledVersion() != null;
+
+        /// <summary>mods.json's "hdr_only": the HDR workspace is the active one (tools/mods.py hdr_mode)</summary>
         bool HdrOnlyNow()
         {
             try
@@ -88,103 +139,245 @@ namespace OpenSmash.Launcher
             catch { return false; }
         }
 
-        // PLAY: ARCropolis' HDR workspace made the active one (the box ticked, PLAY with mods), or the one from before
-        // again (any other start). Before the plugin check, which reads what is on. False: don't start.
-        async Task<bool> SwitchHdrMode()
+        // ---- install, update, uninstall ----
+
+        /// <summary>HDR installed at the pinned version, or brought to it (its delta package when one applies). Progress:
+        /// HdrStatus().Percent; an error: HdrStatus().Phase == Error with the reason. HdrCancel stops it (the download
+        /// carries on from where it stopped next time).</summary>
+        async Task HdrInstallOrUpdateAsync()
         {
-            if (_privatePlay != null) return true;   // (Host / Join starts without mods: nothing switched)
-            bool want = _launchMode == "mods" && HdrSettingOn;
-            if (want && !HdrInstalled)
-            {
-                if (!await InstallHdr()) return false;
-            }
-            if (want == HdrOnlyNow()) return true;
+            if (_hdrBusy) return;
+            if (_gameProcess != null && !_gameProcess.HasExited) { _hdrError = UiLocale.Text("Close the game first."); HdrStatusChanged(); return; }
+            var before = HdrStatus();
+            if (before.Phase == HdrPhase.Ready) return;
+            bool update = before.InstalledVersion != null;
+            _hdrError = null;
+            _hdrCancelled = false;
+            _hdrPercent = 0;
+            _hdrJobBase = before;
+            _hdrBusy = true;
+            HdrStatusChanged();
             try
             {
-                SetLoad(want ? "PREPARING HDR" : "LEAVING HDR", -1);
-                await Task.Run(() => OsMods(new[] { "hdr-only", want ? "on" : "off" }));
-                _modsModded = true;   // (an ARCropolis workspace switched: nothing to apply; hdr-only applies when it must)
+                await Task.Run(() => HdrRun(new[] { Path.Combine(_repo, "tools", "os_mods.py"), update ? "hdr-update" : "hdr-download" }));
+                if (HdrInstalledVersion() == null) throw new InvalidOperationException(UiLocale.Text("HDR isn't there after the install."));
+                _modsModded = false;   // (HDR's files changed: the next start with mods applies)
+            }
+            catch (Exception ex)
+            {
+                if (!_hdrCancelled) _hdrError = ex.Message;
+                Updater.Log(_repo, "HDR: " + (update ? "update" : "install") + (_hdrCancelled ? " cancelled" : " failed: " + ex.Message));
+            }
+            finally
+            {
+                _hdrBusy = false;
+                _hdrProcess = null;
+                HdrStatusChanged();
+            }
+        }
+
+        /// <summary>The running HDR download / install stopped (its partial download is kept, the next try carries on).</summary>
+        void HdrCancel()
+        {
+            if (!_hdrBusy) return;
+            _hdrCancelled = true;
+            try { _hdrProcess?.Kill(entireProcessTree: true); } catch { }
+        }
+
+        /// <summary>HDR removed (tools/hdr.py remove): its mods, its stage plugins, its workspace; the standard plugins it
+        /// replaced put back. Then an apply, so the plugins' list and ARCropolis' folders are the ones without it.</summary>
+        async Task HdrUninstallAsync()
+        {
+            if (_hdrBusy || Busy) return;
+            if (_gameProcess != null && !_gameProcess.HasExited) { _hdrError = UiLocale.Text("Close the game first."); HdrStatusChanged(); return; }
+            _hdrJobBase = HdrStatus() with { DownloadBytes = 0 };
+            _hdrBusy = true;
+            _hdrPercent = 0;
+            _hdrError = null;
+            HdrStatusChanged();
+            try
+            {
+                await Task.Run(() =>
+                {
+                    HdrRun(new[] { Path.Combine(_repo, "tools", "hdr.py"), "remove" }, plainExit: true);
+                    HdrRun(new[] { Path.Combine(_repo, "tools", "os_mods.py"), "apply" });
+                });
+                _modsModded = true;
+            }
+            catch (Exception ex) { _hdrError = ex.Message; }
+            finally
+            {
+                _hdrBusy = false;
+                _hdrProcess = null;
+                HdrStatusChanged();
+            }
+        }
+
+        /// <summary>A python tool for HDR, its process kept for HdrCancel; "LOG percent N" lines are the progress.
+        /// plainExit: a tool without os_mods.py's RESULT line (hdr.py): its exit code and stderr say.</summary>
+        void HdrRun(string[] args, bool plainExit = false)
+        {
+            var sb = new StringBuilder();
+            var psi = new ProcessStartInfo
+            {
+                FileName = _pythonExe,
+                WorkingDirectory = _repo,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            foreach (string a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi) ?? throw new InvalidOperationException("python did not start");
+            _hdrProcess = p;
+            void Take(string? line)
+            {
+                if (line == null) return;
+                lock (sb) sb.AppendLine(line);
+                var pct = Regex.Match(line, @"^LOG percent (\d+)");
+                if (pct.Success && int.TryParse(pct.Groups[1].Value, out int n) && n != _hdrPercent)
+                {
+                    _hdrPercent = Math.Clamp(n, 0, 100);
+                    if (IsHandleCreated) BeginInvoke(new Action(Invalidate));
+                }
+            }
+            p.OutputDataReceived += (_, e) => Take(e.Data);
+            p.ErrorDataReceived += (_, e) => Take(e.Data);
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            p.WaitForExit();
+            string output;
+            lock (sb) output = sb.ToString();
+            if (_hdrCancelled) throw new OperationCanceledException();
+            if (plainExit)
+            {
+                if (p.ExitCode != 0)
+                {
+                    string why = output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("error: ")) ?? Tail(output);
+                    throw new InvalidOperationException(why.StartsWith("error: ") ? why.Substring(7) : why);
+                }
+                return;
+            }
+            ModManagerProcess.ValidateResult(p.ExitCode, output);
+        }
+
+        // ---- the workspace: HDR's, or the one from before ----
+
+        /// <summary>(StartPlayCore, an HDR start) ARCropolis' HDR workspace made the active one (os_mods.py hdr-only on:
+        /// an apply only the first time or after HDR's files changed). False: don't start.</summary>
+        async Task<bool> HdrEnterAsync()
+        {
+            if (!HdrInstalled)
+            {
+                UiLocale.Message("HDR (HewDraw Remix) isn't installed yet: install it from its card first.", "OpenSmash");
+                return false;
+            }
+            try
+            {
+                SetLoad("PREPARING HDR", -1);
+                await Task.Run(() => OsMods(new[] { "hdr-only", "on" }));
+                _modsModded = true;   // (an ARCropolis workspace switched: nothing to apply; hdr-only applied when it had to)
                 return true;
             }
             catch (Exception ex)
             {
-                UiLocale.Message(ex.Message, "OpenSmash");
+                UiLocale.Message(UiLocale.Text("HDR couldn't be prepared: ") + ex.Message, "OpenSmash");
                 return false;
             }
             finally { ClearLoad(); }
         }
 
-        // PLAY with HDR: HDR's releases page asked for a newer prerelease (tools/hdr.py check; offline or the page not
-        // answering: nothing, the game starts). Yes: its upgrade package over the release before it, or the whole
-        // package, then applied (os_mods.py hdr-update).
-        async Task OfferHdrUpdate()
+        /// <summary>(StartPlayCore, every start but HDR's) the workspace from before HDR's made active again. Nothing to do -
+        /// the usual case - costs one small file read. False: don't start (HDR's workspace could not be left).</summary>
+        async Task<bool> HdrLeaveAsync()
         {
-            if (_privatePlay != null || _launchMode != "mods" || !HdrSettingOn || !HdrInstalled) return;
-            JsonElement? found = null;
+            if (!HdrOnlyNow()) return true;
             try
             {
-                SetLoad("CHECKING FOR HDR UPDATES", -1);
-                await Task.Run(() =>
-                {
-                    RunPython(new[] { Path.Combine(_repo, "tools", "os_mods.py"), "hdr-check" }, out string output);
-                    found = OsModsResult(output);
-                });
-            }
-            catch { return; }
-            finally { ClearLoad(); }
-            if (found is not JsonElement r || !r.TryGetProperty("newer", out var newer) || newer.ValueKind != JsonValueKind.True) return;
-            string latest = r.TryGetProperty("latest", out var l) ? l.GetString() ?? "" : "";
-            string have = r.TryGetProperty("installed", out var h) ? h.GetString() ?? "" : "";
-            long size = r.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long n) ? n : 0;
-            bool delta = r.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.True;
-            string mb = size > 0 ? $"{size / (1024.0 * 1024.0):0} MB" : "";
-            var answer = UiLocale.Message(this,
-                UiLocale.Interpolate($"HDR {latest} is out (you have {have}).\n\n") +
-                (delta ? UiLocale.Interpolate($"Update now? Only the files that changed are downloaded ({mb}).")
-                       : UiLocale.Interpolate($"Update now? The whole package is downloaded ({mb}).")) +
-                UiLocale.Text("\n\nNo: play this version for now."),
-                "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-            if (answer != DialogResult.Yes) return;
-            try
-            {
-                SetLoad("UPDATING HDR", 0);
-                await Task.Run(() => OsMods(new[] { "hdr-update" }, line =>
-                {
-                    var pct = Regex.Match(line, @"^LOG percent (\d+)");
-                    if (pct.Success) SetLoad("UPDATING HDR", int.Parse(pct.Groups[1].Value) / 100f);
-                }));
+                SetLoad("LEAVING HDR", -1);
+                await Task.Run(() => OsMods(new[] { "hdr-only", "off" }));
+                _modsModded = true;
+                return true;
             }
             catch (Exception ex)
             {
-                UiLocale.Message(UiLocale.Text("HDR's update didn't go through: ") + ex.Message + UiLocale.Text("\n\nThe version you have starts."), "OpenSmash");
+                UiLocale.Message(UiLocale.Text("HDR's workspace couldn't be left: ") + ex.Message, "OpenSmash");
+                return false;
             }
             finally { ClearLoad(); }
         }
 
-        // HDR's newest prerelease from GitHub (HDR-PreReleases' switch-package.zip), downloaded and installed: asked
-        // first, it is about 1.5 GB. Whether HDR is installed afterwards.
-        async Task<bool> InstallHdr()
+        /// <summary>Back to the normal workspace (ARCropolis' from before HDR's, the plugins' list without HDR's). Safe and
+        /// fast before any start that isn't HDR's: without HDR's workspace active it only reads mods/mods.json. The starts
+        /// through StartPlayCore (Vanilla, Modded, Host / Join) do it themselves; Ranked (SSBU Arena) calls it.</summary>
+        void HdrRestoreNormalWorkspace()
         {
-            var answer = UiLocale.Message(this,
-                UiLocale.Text("HDR (HewDraw Remix) isn't installed yet.\n\n") +
-                UiLocale.Text("Download HDR's newest release from its GitHub page and install it now? It is about 1.5 GB.\n\n") +
-                UiLocale.Text("With HDR on, PLAY with mods plays HDR alone. Your other mods stay installed and come back when you turn HDR off."),
-                "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (answer != DialogResult.Yes) return false;
+            if (_hdrBusy || !HdrOnlyNow()) return;
             try
             {
-                SetLoad("DOWNLOADING HDR", 0);
-                await Task.Run(() => OsMods(new[] { "hdr-download" }, line =>
-                {
-                    var pct = Regex.Match(line, @"^LOG percent (\d+)");
-                    if (pct.Success) SetLoad("DOWNLOADING HDR", int.Parse(pct.Groups[1].Value) / 100f);
-                }));
+                Cursor = Cursors.WaitCursor;
+                OsMods(new[] { "hdr-only", "off" });
+                _modsModded = true;
             }
-            catch (Exception ex)
+            catch (Exception ex) { Updater.Log(_repo, "HDR: the normal workspace not put back: " + ex.Message); }
+            finally { Cursor = Cursors.Default; }
+        }
+
+        // ---- play ----
+
+        /// <summary>The HDR card's PLAY: HDR's workspace and the game started (the launch mode remembered for Play stays
+        /// as it is). The pinned HDR differing from the installed one: updated first, unless skipUpdate.</summary>
+        async void HdrPlay(bool skipUpdate)
+        {
+            if (Busy || _hdrBusy) return;
+            if (!await HdrReadyToStart(skipUpdate)) return;
+            string mode = _launchMode;
+            _launchMode = "mods";   // (not written to launch_mode.txt)
+            _hdrLaunch = true;
+            _startingPlay = true;
+            Invalidate();
+            try { await StartPlayCore(); }
+            finally
             {
-                UiLocale.Message(UiLocale.Text("HDR couldn't be downloaded: ") + ex.Message, "OpenSmash");
+                _launchMode = mode;
+                _hdrLaunch = false;
+                _startingPlay = false;
+                Invalidate();
             }
-            finally { ClearLoad(); }
+        }
+
+        /// <summary>The HDR card's private room: Host / Join by code (LauncherForm.HostJoin.cs) with HDR. Both players need
+        /// the same HDR - the pinned one - as the online mod set is HDR's.</summary>
+        async void HdrPrivateRoom()
+        {
+            if (Busy || _hdrBusy) return;
+            if (!await HdrReadyToStart(skipUpdate: false)) return;
+            await StartHostJoinCore(hdr: true);
+        }
+
+        async Task<bool> HdrReadyToStart(bool skipUpdate)
+        {
+            if (YuzuGameRunning() || (_gameProcess != null && !_gameProcess.HasExited))
+            {
+                UiLocale.Message("Close the game first.", "OpenSmash");
+                return false;
+            }
+            if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); return false; }
+            var st = HdrStatus();
+            if (st.Phase == HdrPhase.NotInstalled || (st.Phase == HdrPhase.Error && st.InstalledVersion == null))
+            {
+                await HdrInstallOrUpdateAsync();
+                if (HdrStatus().Phase != HdrPhase.Ready) return false;
+            }
+            else if (st.Phase == HdrPhase.UpdateAvailable && !skipUpdate)
+            {
+                await HdrInstallOrUpdateAsync();
+                if (HdrStatus().Phase != HdrPhase.Ready) return false;
+            }
+            if (_hdrError != null) { _hdrError = null; HdrStatusChanged(); }
             return HdrInstalled;
         }
     }
