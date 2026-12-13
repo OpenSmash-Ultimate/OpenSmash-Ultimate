@@ -119,6 +119,31 @@ namespace OpenSmash.Launcher
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
         }
 
+        /// <summary>The version the card shows: HDR's own label (mods/hdr/ui/hdr_version.txt, what the game's title shows:
+        /// "v0.50.12-beta") when it is the installed release's number, else installed.json's (the release tag, "v0.50.12").
+        /// The release on HDR-Releases is tagged without "-beta" while HDR's build calls itself beta: the card showed the tag
+        /// and the game the label (E2E 0.6.0, 13/12).</summary>
+        string? HdrShownVersion(string? installed)
+        {
+            if (installed == null) return null;
+            if (_hdrLabelFor == installed && (DateTime.UtcNow - _hdrLabelAt).TotalSeconds < 10) return _hdrLabel;
+            string shown = installed;
+            try
+            {
+                string file = Path.Combine(_repo, "mods", "hdr", "ui", "hdr_version.txt");
+                if (File.Exists(file))
+                {
+                    string label = (File.ReadLines(file).FirstOrDefault() ?? "").Trim().TrimStart('\uFEFF');
+                    if (label.Length is > 0 and <= 32 && HdrSameVersion(label, installed)) shown = label;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            (_hdrLabelFor, _hdrLabel, _hdrLabelAt) = (installed, shown, DateTime.UtcNow);
+            return shown;
+        }
+        string? _hdrLabelFor, _hdrLabel;
+        DateTime _hdrLabelAt;
+
         /// <summary>The installed HDR is the pinned one (tools/hdr.py check): the same version number and, when the install
         /// kept it (installed.json "pin"), the same package - HDR-PreReleases' v0.50.12 is not HDR-Releases' v0.50.12.</summary>
         bool HdrIsPinned(string have)

@@ -639,7 +639,8 @@ namespace OpenSmash.Launcher
             var hdr = HdrStatus();
             bool live = _built && !Busy;
             float bw0 = Badge(g, "HEWDRAW REMIX", ix, y + 16 * s, Color.Empty, Theme.Text, outline: true);
-            string ver = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable && hdr.InstalledVersion != null ? "v" + hdr.InstalledVersion.TrimStart('v', 'V') : "";
+            string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
+            string ver = shownVer != null ? "v" + shownVer.TrimStart('v', 'V') : "";
             if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + bw0 + 10 * s, y + 16 * s, 20 * s, 11 * s * 0.08f);
             CardTitle(g, "HDR", ix, y + 44 * s, iw);
             string size = hdr.DownloadBytes > 0 ? FormatSize(hdr.DownloadBytes) : "";
