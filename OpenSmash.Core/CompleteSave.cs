@@ -23,6 +23,9 @@
 //  - NOTICES (+0x328) bit 4: the "Well done! Spirit Board with up to 4 players" notice, as already shown. Found in the
 //    game (13.0.5, 2026-12-13): on a save completed without it the game showed that notice at the next start and, once
 //    it was dismissed, set this bit and nothing else of the 0x20 block; every played save sampled has it.
+//  - Repair: tools/unlock_all.py and Unlock-All-Fighters.ps1 before 0.6.0 wrote Dark Samus's "joined" record (how 3, bit
+//    63) at 0x54fec8, 8 bytes before the milestone table (they took 0x54fea8 for its start), which the game keeps 0:
+//    such a record there is cleared (OldDarkSamus). Their other records landed inside the table, as milestones 3-67.
 // Never touched: the DLC entries, the profile icon (u16 at 0x424080), name tags, rule sets, settings, online data,
 // records, replays, spirits, gold, Mii fighters, the mastery points (kept by the lobby, not in the save) and the
 // game's GSP. The masks come from 13.0.5's own lists (tools/complete_save_masks.py prints them from your data.arc and
@@ -53,7 +56,7 @@ namespace OpenSmash.Core
         /// <summary>the game version whose save layout this knows, by its main module's build id (tools/unlock_all.py's LAYOUTS)</summary>
         public const string BuildId1305 = "21450C647B8C5940ED5B68218EA128FD3C5D597D";
         public const int Size = 0x5B4AF8, Format = 0x1B, Version1305 = 0xD005;
-        public const int Flags = 0x53FF40, BaseFighters = 74, Milestones = 0x54FED8, MilestonesReached = 0x5506A8;
+        public const int Flags = 0x53FF40, BaseFighters = 74, Milestones = 0x54FED8, MilestonesReached = 0x5506A8, OldDarkSamus = 0x54FEC8;
         public const int Challenges = 0x555BB8, ChallengeCount = 124, BgmOwned = 0x1D0, BgmKnown = 0x5B45DC, Hats = 0x20, Bodies = 0x54, Movies = 0x30C, Help = 0x310, Notices = 0x328;
         public static readonly int[] Starters = { 0, 1, 2, 3, 5, 6, 7, 8 };     // Mario, Donkey Kong, Link, Samus, Yoshi, Kirby, Fox, Pikachu
         static readonly int[] FighterMilestones = new[] { 0 }.Concat(Enumerable.Range(2, 64)).ToArray();
@@ -93,11 +96,12 @@ namespace OpenSmash.Core
         public sealed class Changes
         {
             public List<int> Fighters = new List<int>();
-            public int Milestones, Challenges, Songs, Known, Outfits, Movies, Help, Notices;
-            public int Total => Fighters.Count + Milestones + Challenges + Songs + Known + Outfits + Movies + Help + Notices;
+            public int Milestones, Challenges, Songs, Known, Outfits, Movies, Help, Notices, Repaired;
+            public int Total => Fighters.Count + Milestones + Challenges + Songs + Known + Outfits + Movies + Help + Notices + Repaired;
             public override string ToString() =>
                 $"{Fighters.Count} fighters unlocked, {Challenges} challenges cleared, {Songs} songs given ({Known} marked known), {Outfits} Mii outfits, " +
-                $"{Movies} movies, {Help} help pages read, {Milestones} milestones and {Notices} notices marked as already shown";
+                $"{Movies} movies, {Help} help pages read, {Milestones} milestones and {Notices} notices marked as already shown" +
+                (Repaired > 0 ? ", the old unlock tool's misplaced record cleared" : "");
         }
 
         /// <summary>why d is not a save to change (null: it is one): size, header, version, the fighter table, the milestones</summary>
@@ -184,6 +188,8 @@ namespace OpenSmash.Core
             c.Movies = Or(d, Movies, Hex(MoviesMask));
             c.Help = Or(d, Help, Hex(HelpMask));
             c.Notices = Or(d, Notices, Hex(NoticesMask));
+            ulong old = BitConverter.ToUInt64(d, OldDarkSamus);
+            if (old >> 63 == 1 && (old >> 48 & 0xFF) == 3) { Array.Clear(d, OldDarkSamus, 8); c.Repaired = 1; }
             return c;
         }
 

@@ -131,7 +131,9 @@ The lists of songs, outfits, movies and pages come from the game's own data: `py
 
 ## What the unlock tool changes
 
-Each base-game fighter has a selection and challenger entry, and a separate "joined a battle" milestone. The tool sets the selection flag, clears a pending challenger, gives the fighter an encounter order if it has none, and fills in a missing milestone. Every byte outside those tables stays as it was.
+Each base-game fighter has a selection and challenger entry, and a separate "joined a battle" milestone. The tool sets the selection flag, clears a pending challenger, gives the fighter an encounter order if it has none, and marks milestones 0 and 2-65 as reached and already shown (dated now where missing), at the same offsets as the launcher's complete save (`0x53ff40`, `0x54fed8`, `0x5506a8`). Every byte outside those tables stays as it was.
+
+The tool before 0.6.0 put its milestone records 6 places early (`0x54fea8` + 8 × `save_no`), so Dark Samus's record landed at `0x54fec8`, just before the table. The tool and the launcher's complete save now clear that one record (dated, "how" 3) when they find it; the records the old tool wrote inside the table are kept.
 
 ### 13.0.5's save
 

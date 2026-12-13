@@ -37,7 +37,7 @@ static class CompleteSaveChecks
     static readonly (int At, int Len)[] Owned =
     {
         (CompleteSave.Hats, 10), (CompleteSave.Bodies, 12), (CompleteSave.BgmOwned, 164), (CompleteSave.Movies, 2), (CompleteSave.Help, 8), (CompleteSave.Notices, 1),
-        (CompleteSave.Flags, 8 * CompleteSave.BaseFighters), (CompleteSave.Milestones, 8 * 135), (CompleteSave.MilestonesReached, 17),
+        (CompleteSave.Flags, 8 * CompleteSave.BaseFighters), (CompleteSave.OldDarkSamus, 8), (CompleteSave.Milestones, 8 * 135), (CompleteSave.MilestonesReached, 17),
         (CompleteSave.Challenges, 47), (CompleteSave.BgmKnown, 164),
     };
 
@@ -51,7 +51,7 @@ static class CompleteSaveChecks
         if (c == null) return;
         var changed = Enumerable.Range(0, d.Length).Where(i => d[i] != before[i]).ToList();
         check(changed.All(InOwned), what + ": only its own fields change (first other: " + changed.Where(i => !InOwned(i)).Select(i => "0x" + i.ToString("x")).FirstOrDefault() + ")");
-        check(changed.All(i => (before[i] & ~d[i]) == 0 || (i >= CompleteSave.Flags && i < CompleteSave.Flags + 8 * CompleteSave.BaseFighters)),
+        check(changed.All(i => (before[i] & ~d[i]) == 0 || (i >= CompleteSave.Flags && i < CompleteSave.Flags + 8 * CompleteSave.BaseFighters) || (i >= CompleteSave.OldDarkSamus && i < CompleteSave.OldDarkSamus + 8)),
               what + ": bits only set (but the challenger state)");
         check(Enumerable.Range(0, CompleteSave.BaseFighters).All(n => d[CompleteSave.Flags + 8 * n] == 1 && d[CompleteSave.Flags + 8 * n + 1] == 0), what + ": every base-game fighter selectable, no challenger left");
         check(Enumerable.Range(CompleteSave.Flags + 8 * CompleteSave.BaseFighters, 8 * 16).All(i => d[i] == before[i]), what + ": the DLC fighters untouched");
@@ -79,6 +79,16 @@ static class CompleteSaveChecks
               "complete save: the counts of 13.0.5's lists (" + c + ")");
         check((first[CompleteSave.BgmOwned + 4] & 0x20) != 0 && (first[CompleteSave.BgmKnown + 4] & 0x20) == 0,
               "complete save: a DLC song the game gave kept, not marked known by it");
+        // a save the unlock tool before 0.6.0 wrote: its records at 0x54fea8 + 8 * save_no (how 3), Dark Samus's at 0x54fec8
+        var oldTool = Fresh();
+        ulong rec3 = CompleteSave.MilestoneRecord(new DateTime(2026, 11, 1, 9, 0, 0), 3);
+        foreach (int n in Enumerable.Range(0, 74).Except(CompleteSave.Starters)) { oldTool[CompleteSave.Flags + 8 * n] = 1; BitConverter.GetBytes(rec3).CopyTo(oldTool, 0x54FEA8 + 8 * n); }
+        var oldBefore = (byte[])oldTool.Clone();
+        var co = CompleteSave.CompleteIn(oldTool, new DateTime(2026, 12, 13, 12, 0, 0));
+        check(co.Repaired == 1 && Enumerable.Range(CompleteSave.OldDarkSamus, 8).All(i => oldTool[i] == 0), "complete save: the old tool's record before the table cleared");
+        check(Enumerable.Range(3, 65).All(m => BitConverter.ToUInt64(oldTool, CompleteSave.Milestones + 8 * m) == BitConverter.ToUInt64(oldBefore, CompleteSave.Milestones + 8 * m)),
+              "complete save: the old tool's records inside the table kept (only their bits set)");
+        check(CompleteSave.CompleteIn(oldTool, DateTime.Now).Total == 0, "complete save: repaired once");
         string real = Environment.GetEnvironmentVariable("OPENSMASH_TEST_REAL_SAVE");
         if (!string.IsNullOrEmpty(real) && File.Exists(real)) OnSave(check, File.ReadAllBytes(real), "complete save (" + Path.GetFileName(real) + ")");
 

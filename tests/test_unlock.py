@@ -14,7 +14,26 @@ SCRIPT = WORK.parent / 'tools/Unlock-All-Fighters.ps1'
 ORIGINAL = runpy.run_path(str(WORK.parent / 'tools/unlock_all.py'), run_name='unlock_reference')
 # The tools check the game version by its main module: 13.0.5's build ID.
 BUILD_ID = '21450C647B8C5940ED5B68218EA128FD3C5D597D'
-_VERSION, SAVE_SIZE, FLAGS, RECORDS = ORIGINAL['LAYOUTS'][BUILD_ID]
+_VERSION, SAVE_SIZE, FLAGS, MILESTONES, REACHED = ORIGINAL['LAYOUTS'][BUILD_ID]
+FIGHTER_MILESTONES = ORIGINAL['FIGHTER_MILESTONES']
+OLD_RECORDS = 0x54FEA8      # (where the tools before 0.6.0 put a record per fighter: 6 milestones early)
+OLD_DARK_SAMUS = OLD_RECORDS + 8 * 4
+CORE = (WORK.parent / 'OpenSmash.Core/CompleteSave.cs').read_text(encoding='utf-8')
+
+
+def old_tool(data):
+    """data as the unlock tool before 0.6.0 left it: every fighter selectable, a "joined" record (how 3) per
+    unlocked fighter at OLD_RECORDS + 8 * save_no"""
+    rec = 2026 | 11 << 12 | 1 << 16 | 9 << 21 | 3 << 48 | 1 << 63
+    for n in set(range(74)) - ORIGINAL['STARTERS']:
+        data[FLAGS + 8 * n] = 1
+        data[FLAGS + 8 * n + 1:FLAGS + 8 * n + 4] = b'\0\0\0'
+        struct.pack_into('<Q', data, OLD_RECORDS + 8 * n, rec)
+    return data
+
+
+def reached(data, m):
+    return data[REACHED + m // 8] >> (m % 8) & 1
 
 
 def write_main(tree, build_id):
@@ -40,6 +59,76 @@ def write_save(tree):
     data[FLAGS + 10 * 8 + 4] = 1
     save.write_bytes(data)
     return save, bytes(data)
+
+
+class SameLayoutAsCompleteSave(unittest.TestCase):
+    def test_offsets(self):
+        # (the tools and the launcher's complete save write the same tables)
+        for name, value in (('Flags', FLAGS), ('Milestones', MILESTONES), ('MilestonesReached', REACHED), ('OldDarkSamus', OLD_DARK_SAMUS)):
+            self.assertRegex(CORE, r'\b%s = 0x%X\b' % (name, value))
+        self.assertIn('new[] { 0 }.Concat(Enumerable.Range(2, 64))', CORE)
+        self.assertEqual(FIGHTER_MILESTONES, [0] + list(range(2, 66)))
+
+
+def py_unlock(root, save):
+    return subprocess.run([sys.executable, str(WORK.parent / 'tools/unlock_all.py'), '--root', str(root), '--save', str(save)],
+                          capture_output=True, text=True)
+
+
+class OldToolSaveTests(unittest.TestCase):
+    """A save the tool before 0.6.0 unlocked: run again, only its misplaced record (before the milestone table) is
+    cleared and the milestones get their "already shown" bits; its records inside the table stay.
+    OPENSMASH_TEST_REAL_SAVE=<a copy of such a save>: the same on that copy."""
+
+    def check(self, before):
+        temp = tempfile.TemporaryDirectory(prefix='unlock-test-', dir=WORK)
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        write_main(root, BUILD_ID)
+        saves = []
+        for tool in ('py', 'ps'):
+            save = root / tool / 'save/user/save_data/system_data.bin'
+            save.parent.mkdir(parents=True)
+            save.write_bytes(before)
+            if tool == 'py':
+                result = py_unlock(root, save)
+            elif PS.exists():
+                result = subprocess.run([str(PS), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+                                         f"function Get-Process {{ @() }}; & '{SCRIPT}' -Root '{root}' -SavePath '{save}'"], capture_output=True, text=True)
+            else:
+                continue
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            after = save.read_bytes()
+            changed = {i for i, (a, b) in enumerate(zip(before, after)) if a != b}
+            allowed = set(range(OLD_DARK_SAMUS, OLD_DARK_SAMUS + 8)) | set(range(REACHED, REACHED + 9))
+            for m in FIGHTER_MILESTONES:
+                if not struct.unpack_from('<Q', before, MILESTONES + 8 * m)[0]:
+                    allowed |= set(range(MILESTONES + 8 * m, MILESTONES + 8 * m + 8))
+            self.assertLessEqual(changed, allowed, tool)
+            self.assertEqual(after[OLD_DARK_SAMUS:OLD_DARK_SAMUS + 8], bytes(8), tool)
+            self.assertEqual(after[OLD_RECORDS:OLD_DARK_SAMUS], before[OLD_RECORDS:OLD_DARK_SAMUS], tool)
+            for m in FIGHTER_MILESTONES:
+                self.assertTrue(reached(after, m) and struct.unpack_from('<Q', after, MILESTONES + 8 * m)[0] >> 63, (tool, m))
+            saves.append(after)
+            again = py_unlock(root, save)
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertEqual(save.read_bytes(), after, tool)
+        if len(saves) == 2:
+            self.assertEqual([i for i in range(len(before)) if saves[0][i] != saves[1][i] and not (MILESTONES <= i < REACHED)], [],
+                             'python and PowerShell agree (but for the record dates)')
+
+    def test_made_up(self):
+        data = bytearray(SAVE_SIZE)
+        struct.pack_into('<I', data, 0, len(data))
+        for n in ORIGINAL['STARTERS']:
+            data[FLAGS + n * 8] = 1
+        self.check(bytes(old_tool(data)))
+
+    @unittest.skipUnless(os.environ.get('OPENSMASH_TEST_REAL_SAVE'), 'OPENSMASH_TEST_REAL_SAVE not set')
+    def test_real_copy(self):
+        before = Path(os.environ['OPENSMASH_TEST_REAL_SAVE']).read_bytes()
+        self.assertEqual(struct.unpack_from('<Q', before, OLD_DARK_SAMUS)[0] >> 48 & 0xFF, 3, 'not a save the old tool wrote')
+        self.check(before)
 
 
 @unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
@@ -69,21 +158,26 @@ class UnlockTests(unittest.TestCase):
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         data = self.save.read_bytes()
-        flags, records = FLAGS, RECORDS
+        flags = FLAGS
         changed = {i for i, (a, b) in enumerate(zip(self.before, data)) if a != b}
-        allowed = set()
+        allowed = set(range(REACHED, REACHED + 9))
         for n in range(len(ORIGINAL['FIGHTERS'])):
             allowed.update(range(flags + 8 * n, flags + 8 * n + 5))
-            allowed.update(range(records + 8 * n, records + 8 * n + 8))
             self.assertEqual(data[flags + 8 * n], 1)
+        for m in FIGHTER_MILESTONES:
+            allowed.update(range(MILESTONES + 8 * m, MILESTONES + 8 * m + 8))
         self.assertLessEqual(changed, allowed)
         self.assertEqual(data[flags + 10 * 8 + 1:flags + 10 * 8 + 4], b'\0\0\0')
         self.assertEqual(data[flags + 10 * 8 + 4], 1)
-        for n in set(range(len(ORIGINAL['FIGHTERS']))) - ORIGINAL['STARTERS']:
-            record = struct.unpack_from('<Q', data, records + 8 * n)[0]
+        self.assertEqual(data[OLD_RECORDS:MILESTONES], bytes(MILESTONES - OLD_RECORDS))   # (nothing before the table)
+        for m in FIGHTER_MILESTONES:
+            record = struct.unpack_from('<Q', data, MILESTONES + 8 * m)[0]
             self.assertTrue(record & (1 << 63))
-            self.assertEqual((record >> 48) & 255, 3)
+            self.assertEqual((record >> 48) & 255, 4)
             self.assertGreaterEqual(record & 4095, 2026)
+            self.assertTrue(reached(data, m))
+        self.assertEqual(struct.unpack_from('<Q', data, MILESTONES + 8 * 1)[0], 0)
+        self.assertEqual(struct.unpack_from('<Q', data, MILESTONES + 8 * 66)[0], 0)
         backups = list((self.root / 'save_backups').iterdir())
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_bytes(), self.before)
@@ -94,6 +188,7 @@ class UnlockTests(unittest.TestCase):
                                      '--save', str(reference)], capture_output=True, text=True)
         self.assertEqual(comparison.returncode, 0, comparison.stdout + comparison.stderr)
         self.assertEqual(reference.read_bytes()[flags:flags + 8 * 74], data[flags:flags + 8 * 74])
+        self.assertEqual(bytes(reference.read_bytes()[REACHED:REACHED + 9]), bytes(data[REACHED:REACHED + 9]))
         again = self.invoke()
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertEqual(self.save.read_bytes(), data)

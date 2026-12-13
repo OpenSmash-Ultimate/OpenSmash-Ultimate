@@ -7,22 +7,21 @@ Usage:
 The save is by default the one the game uses, save/<user>/save_data/system_data.bin. Where the
 tables are depends on the game version: the tool checks that the game is 13.0.5 (its main
 module's build id, LAYOUTS) and otherwise changes nothing rather than write at the wrong place.
-The save keeps two tables indexed by each fighter's save_no from ui_chara_db.prc (0 Mario ... 73 Mii Gunner,
-74-83 the DLC fighters, then 84 Kazuya (12.0.0) and 85 Sora (13.0.0): the game unlocks those
-itself when their add-on content is installed, so this tool leaves them alone):
-  FLAGS    8 bytes per fighter: [0] 1 = selectable, [1..3] challenger state (a challenger the
-           player lost to, still to be rematched), [4] the order fighters were first met.
-  RECORDS  the "joined the battle" milestone, 8 bytes: bits 0-11 year, 12-15 month, 16-20 day,
-           21-25 hour, 26-31 minute, 32-37 second, 48-55 how (3 for most), 63 set. The eight
-           starters have none.
-Each locked fighter gets what the game writes when one joins: the flag set, the challenger
-state cleared, the next order number, and a milestone dated now (the game then shows the
-"joined the battle!" milestones once at the next boot; X skips them). Found by comparing the
-save with the roster the game shows (2026-10-17, game version 11.0.0). 13.0.5 keeps the same
-layout (same save format 0x1b at offset 4; offset 8 is the version that last wrote the save,
-0xb000 / 0xd005): its game reads an 11.0.0 save as it is and writes Kazuya and Sora at FLAGS
-84-85, their milestones after the other DLC fighters' (2026-10-18).
-
+The save keeps two tables (the same offsets as the launcher's complete save, OpenSmash.Core/CompleteSave.cs),
+indexed as below:
+  FLAGS       8 bytes per fighter, by save_no from ui_chara_db.prc (0 Mario ... 73 Mii Gunner, 74-83 the DLC
+              fighters, then 84 Kazuya (12.0.0) and 85 Sora (13.0.0): the game unlocks those itself when their
+              add-on content is installed, so this tool leaves them alone): [0] 1 = selectable, [1..3] challenger
+              state (a challenger the player lost to, still to be rematched), [4] the order fighters were first met.
+  MILESTONES  the game's milestones, 8 bytes each: bits 0-11 year, 12-15 month, 16-20 day, 21-25 hour, 26-31
+              minute, 32-37 second, 48-55 how, 63 set; and REACHED, a bit per milestone: "already shown".
+Each locked fighter gets the flag set, the challenger state cleared and the next order number. Then the
+milestones the game itself adds once every base-game fighter is unlocked (0 and 2-65, how 4) are written dated
+now where missing, with their "already shown" bits, so the next start announces nothing (CompleteSave.cs's
+FighterMilestones).
+Before 0.6.0 this tool wrote a "joined the battle" record per fighter at 0x54fea8 + 8 * save_no: the milestone
+table starts at 0x54fed8 (the game's own save section table), so those landed 6 milestones early, and Dark
+Samus's at 0x54fec8, outside the table. Such a record there (how 3, bit 63; the game keeps 0 there) is cleared.
 A copy of the save is written first, to save_backups/ beside the save folder
 (system_data.bin.before-unlock-<time>); copy it back over system_data.bin to undo.
 Run it only while the game is closed: the game writes its save from memory. It changes nothing
@@ -39,10 +38,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAVE = os.path.join("save", "0123456789abcdeffedcba9876543210", "save_data", "system_data.bin")
 # the save layout, by the build id of the game's main module (tools/game_version.py's; this file
-# is copied into packages on its own): (game version, save size, FLAGS, RECORDS)
+# is copied into packages on its own): (game version, save size, FLAGS, MILESTONES, REACHED), as CompleteSave.cs
 LAYOUTS = {
-    "21450C647B8C5940ED5B68218EA128FD3C5D597D": ("13.0.5", 0x5B4AF8, 0x53FF40, 0x54FEA8),
+    "21450C647B8C5940ED5B68218EA128FD3C5D597D": ("13.0.5", 0x5B4AF8, 0x53FF40, 0x54FED8, 0x5506A8),
 }
+FIGHTER_MILESTONES = [0] + list(range(2, 66))   # (CompleteSave.cs)
+OLD_DARK_SAMUS = 0x54FEC8                        # (where the tool before 0.6.0 put Dark Samus's record)
 STARTERS = {0, 1, 2, 3, 5, 6, 7, 8}   # Mario, Donkey Kong, Link, Samus, Yoshi, Kirby, Fox, Pikachu
 FIGHTERS = ["Mario", "Donkey Kong", "Link", "Samus", "Dark Samus", "Yoshi", "Kirby", "Fox", "Pikachu", "Luigi",
             "Ness", "Captain Falcon", "Jigglypuff", "Peach", "Daisy", "Bowser", "Ice Climbers", "Sheik", "Zelda",
@@ -53,12 +54,43 @@ FIGHTERS = ["Mario", "Donkey Kong", "Link", "Samus", "Dark Samus", "Yoshi", "Kir
             "Greninja", "Palutena", "Pac-Man", "Robin", "Shulk", "Bowser Jr.", "Duck Hunt", "Ryu", "Ken", "Cloud",
             "Corrin", "Bayonetta", "Richter", "Inkling", "Ridley", "King K. Rool", "Simon", "Isabelle",
             "Incineroar", "Mii Brawler", "Mii Swordfighter", "Mii Gunner"]   # by save_no
-HOW = 3
+HOW = 4
 
 
-def record(t):
+def record(t, how=HOW):
     return (t.year | t.month << 12 | t.day << 16 | t.hour << 21 | t.minute << 26 | t.second << 32
-            | HOW << 48 | 1 << 63)
+            | how << 48 | 1 << 63)
+
+
+def unlock(data, now):
+    """data (a save of the known layout, checked) unlocked in place; (fighters unlocked, milestones marked, old
+    record cleared)"""
+    _v, _size, FLAGS, MILESTONES, REACHED = next(iter(LAYOUTS.values()))
+    flags = [data[FLAGS + 8 * n: FLAGS + 8 * n + 8] for n in range(len(FIGHTERS))]
+    order = max(f[4] for f in flags)
+    added = []
+    for n, name in enumerate(FIGHTERS):
+        if flags[n][0]:
+            continue
+        if not flags[n][4] and order < 255:
+            order += 1
+        data[FLAGS + 8 * n: FLAGS + 8 * n + 5] = bytes([1, 0, 0, 0, flags[n][4] or order])
+        added.append(name)
+    rec, marked = record(now), 0
+    for m in FIGHTER_MILESTONES:
+        has = struct.unpack_from("<Q", data, MILESTONES + 8 * m)[0] != 0
+        reached = data[REACHED + m // 8] >> (m % 8) & 1
+        if has and reached:
+            continue
+        if not has:
+            struct.pack_into("<Q", data, MILESTONES + 8 * m, rec)
+        data[REACHED + m // 8] |= 1 << (m % 8)
+        marked += 1
+    old = struct.unpack_from("<Q", data, OLD_DARK_SAMUS)[0]
+    cleared = bool(old >> 63 and (old >> 48) & 0xFF == 3)
+    if cleared:
+        struct.pack_into("<Q", data, OLD_DARK_SAMUS, 0)
+    return added, marked, cleared
 
 
 def main_build_id(root):
@@ -82,7 +114,7 @@ def main():
         version = open(vt).readline().strip() if os.path.exists(vt) else "unknown"
         raise SystemExit(f"{os.path.abspath(a.root)} has game version {version} (main {build_id[:16]}): this tool knows the save "
                          f"layout of {', '.join(v[0] for v in LAYOUTS.values())} only, so it changes nothing here")
-    version, SAVE_SIZE, FLAGS, RECORDS = LAYOUTS[build_id]
+    version, SAVE_SIZE, FLAGS, MILESTONES, _REACHED = LAYOUTS[build_id]
     a.save = a.save or os.path.join(a.root, SAVE)
     print(f"game version {version}: {a.save}")
     launcher = "launchers/Unlock All Fighters.command" if sys.platform == "darwin" else "Unlock All Fighters"
@@ -102,27 +134,17 @@ def main():
     flags = [data[FLAGS + 8 * n: FLAGS + 8 * n + 8] for n in range(len(FIGHTERS))]
     if any(flags[n][0] != 1 for n in STARTERS) or any(f[0] > 1 or any(f[5:]) for f in flags):
         raise SystemExit("the fighter table does not look as expected: this save's layout is not what this tool knows")
-    for n, name in enumerate(FIGHTERS):
-        old = struct.unpack_from("<Q", data, RECORDS + 8 * n)[0]
+    for m in FIGHTER_MILESTONES:
+        old = struct.unpack_from("<Q", data, MILESTONES + 8 * m)[0]
         if old and not old >> 63:
-            raise SystemExit(f"unexpected milestone {old:#x} for {name}: this save's layout is not what this tool knows")
+            raise SystemExit(f"unexpected milestone {old:#x}: this save's layout is not what this tool knows")
 
-    rec = record(datetime.datetime.now())
-    order = max(f[4] for f in flags)
-    added = []
-    for n, name in enumerate(FIGHTERS):
-        if flags[n][0]:
-            continue
-        if not flags[n][4]:
-            order += 1
-        data[FLAGS + 8 * n: FLAGS + 8 * n + 5] = bytes([1, 0, 0, 0, flags[n][4] or order])
-        if not struct.unpack_from("<Q", data, RECORDS + 8 * n)[0]:
-            struct.pack_into("<Q", data, RECORDS + 8 * n, rec)
-        added.append(name)
-    if not added:
+    added, marked, cleared = unlock(data, datetime.datetime.now())
+    if not added and not marked and not cleared:
         print("every fighter is already unlocked")
         return
-    print(f"{'would unlock' if a.dry_run else 'unlocking'} {len(added)}: {', '.join(added)}")
+    print(f"{'would unlock' if a.dry_run else 'unlocking'} {len(added)}: {', '.join(added) or '(none)'}"
+          f"; {marked} milestones marked as already shown" + ("; the old tool's misplaced record cleared" if cleared else ""))
     if a.dry_run:
         return
     # save/<user>/save_data/system_data.bin -> save_backups/ beside save/, out of the game's folders
