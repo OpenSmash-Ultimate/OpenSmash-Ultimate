@@ -135,7 +135,8 @@ static class Tests
                 launcher.Show(); Application.DoEvents();
                 var type = typeof(LauncherForm);
                 var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-                Check(!((string[])type.GetField("_menuItems", flags)!.GetValue(launcher)!).Contains("YUZU ROOM"), "room is absent from home buttons");
+                var menuItems = type.GetField("_menuItems", flags);   // (0.6.0: the PLAY page took the home's button list away)
+                Check(menuItems == null || !((string[])menuItems.GetValue(launcher)!).Contains("YUZU ROOM"), "room is absent from home buttons");
                 type.GetMethod("GoView", flags)!.Invoke(launcher, new object[] { "settings", true });
                 var tabs = (Array)type.GetField("_settingsTabs", flags)!.GetValue(launcher)!;
                 Check((string)tabs.GetValue(tabs.Length - 1)!.GetType().GetField("Name")!.GetValue(tabs.GetValue(tabs.Length - 1))! == "Advanced", "room lives under last settings tab");
