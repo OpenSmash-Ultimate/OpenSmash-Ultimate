@@ -398,9 +398,9 @@ namespace OpenSmash.Launcher
                 new Setting { Key = "setup_reports", Label = "Send setup error reports", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
                 new Setting { Key = "telemetry", Label = "Send performance summaries", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
                 // (0.6.0) the save completed before each start: OpenSmash.Core CompleteSave.cs, config\complete_save.txt
-                new Setting { Key = "complete_save", Label = "Complete save", Values = new[] { "on", "off" }, Labels = new[] { "On: everything unlocked, no unlock announcements", "Off: unlock things by playing" } },
+                new Setting { Key = "complete_save", Label = "Complete save", Values = new[] { "on", "off" }, Labels = new[] { "On: everything unlocked, no unlock announcements", "Off: unlock things by playing" }, Check = true },
                 // (0.6.0) the base-game fighters unlocked before each start, also with the complete save off (CompleteSave.cs, config\unlock_fighters.txt)
-                new Setting { Key = "unlock_fighters", Label = "Unlock all fighters", Values = new[] { "on", "off" }, Labels = new[] { "On: every base-game fighter selectable", "Off: unlock them by playing" } },
+                new Setting { Key = "unlock_fighters", Label = "Unlock all fighters", Values = new[] { "on", "off" }, Labels = new[] { "On: every base-game fighter selectable", "Off: unlock them by playing" }, Check = true },
                 new Setting { Key = "keyboard_player", Label = "Keyboard plays as", Values = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "0" }, Labels = new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8", "Nobody (no keyboard)" } },
                 new Setting { Key = "background", Label = "Controllers in the background", Values = new[] { "1", "0" }, Labels = new[] { "Work while another window is in front", "Only while the game is in front" } },
                 new Setting { Key = "remap", Label = "Remap a controller", Values = new[] { "open" }, Labels = new[] { "Press a button for each of the game's" } },

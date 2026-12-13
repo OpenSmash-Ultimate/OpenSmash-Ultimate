@@ -62,6 +62,9 @@ namespace OpenSmash.Launcher
             ["theme_background"] = "Click to open the color picker.",
             ["theme_text"] = "Pick a color readable against your background.",
             ["theme_reset"] = "Restore the original launcher colors.",
+            // (Settings > Save, 0.6.0: OpenSmash.Core CompleteSave.cs; written before each start, with the game closed, after a copy in save_backups)
+            ["complete_save"] = "Everything unlocked and already shown: no unlock announcements. Off: unlock things by playing.",
+            ["unlock_fighters"] = "Every base-game fighter selectable, also with Complete save off. DLC fighters stay as the game sets them.",
             ["ui_language"] = "The launcher and external menu share this language. The game language is set separately.",
             ["volume"] = "The game's whole sound (display.ini volume, the same setting as the in-game menu's Volume row). 100 is full. It applies the next time you press Play.",
             ["name"] = "What other players see. Leave it empty and the game picks one.",
