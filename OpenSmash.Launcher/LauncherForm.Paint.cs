@@ -685,6 +685,13 @@ namespace OpenSmash.Launcher
                 PopFade(g, st);
                 return;
             }
+            if (_shaderUi && _loadOn && !_pluginBuildUi && _view is "mods" or "play" or "presets" && !string.IsNullOrEmpty(_loadLabel))
+            {   // (0.6.0 e2e: a start - LEAVING HDR, PLAY WITHOUT MODS, STARTING THE GAME - over the background shaders' line,
+                // which pause while the game runs; else the strip said "Reading shader files" while PLAY was greyed)
+                PaintJobStrip(g, W, y, h, s, _loadLabel, _loadProgress, "");
+                PopFade(g, st);
+                return;
+            }
             if (_shaderUi)
             {
                 PaintJobStrip(g, W, y, h, s,
