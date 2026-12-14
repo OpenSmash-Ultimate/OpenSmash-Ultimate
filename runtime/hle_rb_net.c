@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "hle_rb_net.h"
+#include "hle_rb_autodelay.h"   /* (0.6.0: rbn_auto_v5_delay) */
 
 #define MASK (RBN_RING - 1)
 
@@ -243,6 +244,7 @@ size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     b[6] = (uint8_t)(h->assign < 0 ? 0 : h->assign > RBN_PLAYERS ? 0 : h->assign);
     b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);
     put64(b + 8, h->seed); put64(b + 16, h->t); put64(b + 24, h->echo); put32(b + 32, h->hold);
+    b[36] = (uint8_t)(h->cost >= 1 && h->cost <= 3 ? h->cost : 0);   /* (0.6.0: the Auto delay v5 cost + 1) */
     return RBN_HELLO_BYTES;
 }
 #define RBN_DELAY_MAX 8
@@ -289,6 +291,12 @@ int rbn_online_delay_for_rtt(double rtt_ms) {
     int d = (int)(one_way / (1000.0 / 60) + 0.5) - 2;
     return d < 2 ? 2 : d > RBN_ONLINE_DELAY_MAX ? RBN_ONLINE_DELAY_MAX : d;
 }
+int rbn_auto_v5_delay(long eff_us, int bump, int old) {
+    int d = rbad_v4_frames(eff_us, 1000) + (bump > 0 ? (bump > 2 ? 2 : bump) : 0);
+    if (d < 2) d = 2;
+    if (d > RBAD_V4_MAX) d = RBAD_V4_MAX;
+    return old > d ? old : d;
+}
 int rbn_hello_parse(const uint8_t *b, size_t len, RbnHello *h) {
     /* (a version 1 hello, 16 bytes, is read far enough to say which version the other game speaks) */
     if ((len != RBN_HELLO_BYTES && len != 16) || b[0] != RBN_MSG_HELLO || (b[1] >= RBN_PLAYERS && b[1] != 0xFF)) return 0;
@@ -298,6 +306,7 @@ int rbn_hello_parse(const uint8_t *b, size_t len, RbnHello *h) {
         h->input_delay = b[4]; h->players = b[5]; h->assign = b[6] <= RBN_PLAYERS ? b[6] : 0;
         h->delay_how = b[7] == 1 || b[7] == 2 ? b[7] : 0;
         h->t = get64(b + 16); h->echo = get64(b + 24); h->hold = get32(b + 32);
+        h->cost = b[36] >= 1 && b[36] <= 3 ? b[36] : 0;
     }
     return 1;
 }

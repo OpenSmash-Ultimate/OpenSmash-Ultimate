@@ -98,7 +98,10 @@ enum { RBN_MSG_HELLO = 2 };
  * host gives each joiner the lowest free player and says which in every hello to it: assign, byte 6, its player + 1.) */
 /* (the ping overlay, net_ping.h) how, byte 7: how player 1 chose the input delay it sends, NET_DELAY_* - 1 from the round
  * trip, 2 set by hand, 0 not said (an older game, which sends 0 there and reads nothing from it). Shown only. */
-typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how; } RbnHello;
+/* (0.6.0, Auto delay v5) cost, byte 36: what this game's own rollback cost adds to the Auto delay (hle_rb_autodelay.h
+ * rbad_v5_cost_frames, 0..2) + 1, so 0 = not said (an older game, which sends 0 there and reads nothing from it). A joiner says it
+ * in every hello; the host adds the largest of everyone's to the delay it picks. No version change: the byte was always 0. */
+typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost; } RbnHello;
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);
 /* The input delay for a round trip (ms), when it is left to the handshake (RB_DELAY=auto): 1 up to 50 ms,
  * one more for each 50 ms, at most 5. The rest of the trip the rollback covers (RBN_MAX_BACK frames). */
@@ -108,6 +111,10 @@ int rbn_delay_for_rtt(double rtt_ms);
  * game (docs/MULTIPLAYER.md): at ~110 ms round trip delay 2 rolls back 2-3 frames, re-run in 10-11 ms (a frame shown
  * stays under 16.7 ms), where delay 1 rolls back 3-5 in 17-20 ms (frames late) and the general rule's 4 adds 67 ms. */
 int rbn_online_delay_for_rtt(double rtt_ms);
+/* (0.6.0) Auto input delay v5, SSBU Arena's rule (hle_rb_autodelay.h): v4 for the covered round trip eff_us (rbad_v4_eff_us of the
+ * newest round trips' p50 and p90, microseconds) + bump frames for the rollback cost (0..2), at least 2, at most 7; never under
+ * old, the 0.5.x rule's delay (rbn_online_delay_for_rtt: above 7 only from ~259 ms) */
+int rbn_auto_v5_delay(long eff_us, int bump, int old);
 int rbn_hello_parse(const uint8_t *buf, size_t len, RbnHello *h);
 
 /* CHOICE, the match's set-up: a player's own fighter and colour, from the game that plays it; player 1's
