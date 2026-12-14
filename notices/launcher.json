@@ -1,5 +1,16 @@
 {
   "schema": 1,
-  "about": "The launcher's news (OpenSmash.Core/Notices.cs): listed on the news page (the NEWS tab of the home page), newest first, and each one opens that page once at start. Each: id (a new one for each new message: a-z 0-9 . _ -), title (80 characters at most), text (600 at most, \\n for a new line), and optionally subtitle (80 at most), image (a PNG under notices/images/, 960 x 540, 512 KB at most), button and url (https, our own sites only) or page (\"ranked\": the launcher's RANKED card), from and until (UTC, ISO 8601). The launcher reads this file from the main branch.",
-  "notices": []
+  "about": "The launcher's news (OpenSmash.Core/Notices.cs): listed on the launcher's NEWS page (a dot until read), newest first; the game shows each new one once in its start popup. Each: id (a new one for each new message: a-z 0-9 . _ -), title (80 characters at most), text (600 at most, \\n for a new line), and optionally subtitle (80 at most), image (a PNG under notices/images/, 1920 x 1080 (sharp on large screens in the game), 512 KB at most), button and url (https, our own sites only) or page (\"ranked\": the launcher's RANKED card), from and until (UTC, ISO 8601). The launcher reads this file from the main branch.",
+  "notices": [
+    {
+      "id": "ranked-on-arena",
+      "title": "Ranked 1v1 is on SSBU Arena",
+      "subtitle": "Competitive play with its own queue",
+      "text": "Ranked is here! SSBU Arena runs ranked 1v1 for Smash Ultimate on PC, with a matchmaking queue.",
+      "image": "images/ranked-on-arena.png",
+      "button": "Open SSBU Arena",
+      "url": "https://ssbuarena.com/",
+      "page": "ranked"
+    }
+  ]
 }
