@@ -671,7 +671,9 @@ namespace OpenSmash.Launcher
                 }
                 case HdrPhase.Ready:
                 {
-                    Theme.DrawWrapped(g, "HewDraw Remix, ready. Online in private rooms with HDR players.", tf, A(Theme.Muted), ix, textY, iw, textH);
+                    Theme.DrawWrapped(g, "HewDraw Remix, ready. Online in private rooms with HDR players.", tf, A(Theme.Muted), ix, textY, iw, Math.Max(16 * s, textH - 20 * s));
+                    // (Quickplay's queue: HDR's own lobby code in HDR mode - tools/hdr_queue.py, OpenSmash.Core.HdrQueue)
+                    if (textH >= 36 * s) Theme.Label(g, HdrQueueLine(), FB(11.5f * s, true), A(Theme.Text), ix, textY + textH - 18 * s, 18 * s);
                     float bw = ButtonWidth(g, "PLAY HDR", bpx, 110 * s);
                     PaintButton(g, "hdr:play", "PLAY HDR", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     if (live)

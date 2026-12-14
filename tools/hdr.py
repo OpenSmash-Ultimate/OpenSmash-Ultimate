@@ -14,7 +14,9 @@ Usage:
   hdr.py update   [--tree <dir>]     install the pinned one (its delta package when it applies, else the whole package)
   hdr.py motion   [--tree <dir>]     write HDR's motion lists again (mods/hdr-motion: tools/hdr_motion.py), then apply
   hdr.py remove   [--tree <dir>]     delete it
-  hdr.py quickplay on|off [--tree <dir>]  HDR's online pop-up's Smash starting Quickplay (tools/hdr_menu.py), or as HDR made it
+  hdr.py quickplay on|off [--tree <dir>]  HDR's online pop-up's Smash starting Quickplay (tools/hdr_menu.py) on HDR's own
+                                     lobby code in HDR mode (tools/hdr_queue.py: hdr1 NA, hdr2 EU, hdr3 SA), or as HDR made
+                                     it and no code. On unless turned off.
 
 The package is what a Switch's SD card takes. Of it: ultimate/mods/hdr, hdr-assets and hdr-stages go
 in as mods (by those names: HDR reads its own folders), first in the order so the user's mods win
@@ -54,6 +56,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hdr_motion  # noqa: E402
+import hdr_queue  # noqa: E402
 import mods  # noqa: E402
 import std_plugins  # noqa: E402
 
@@ -153,13 +156,14 @@ QUICKPLAY_SETTING = ("dump", "hdr", "quickplay.txt")
 
 
 def quickplay_wanted(tree):
-    """`hdr.py quickplay on` asked for it (dump/hdr/quickplay.txt "on"); off unless asked: the official lobby matches
-    Quickplay by build and lobby code, not by mods, so HDR's Quickplay meets games without HDR until it does."""
+    """On unless `hdr.py quickplay off` said otherwise (dump/hdr/quickplay.txt "off"). The official lobby matches
+    Quickplay by build and lobby code, not by mods (netplay version 2, the default), so HDR's Quickplay comes with HDR's
+    own lobby code: HDR mode sets it and takes it back (tools/hdr_queue.py; zigzagulouszagger's fix and convention)."""
     try:
         with open(os.path.join(tree.root, *QUICKPLAY_SETTING), encoding="utf-8") as f:
-            return f.read().strip().lower() == "on"
+            return f.read().strip().lower() != "off"
     except OSError:
-        return False
+        return True
 
 
 def quickplay(tree, log=print):
@@ -183,7 +187,8 @@ def status(tree):
     have = installed(tree)
     return {"installed": have, "release": VERSION, "size": SIZE, "installed_size": INSTALLED_SIZE, "mods": list(MODS),
             "on": bool(have) and all(state["mods"].get(m, {}).get("enabled") for m in MODS),
-            "only": bool(state.get("hdr_only"))}
+            "only": bool(state.get("hdr_only")),
+            "quickplay": quickplay_wanted(tree) and hdr_queue.state(tree.root)}   # (the card's line: tools/hdr_queue.py)
 
 
 def ssl_context():
@@ -639,6 +644,10 @@ def set_only(tree, on, log=print):
             need = True
         need = bool(bake_motion(tree, log)) or need
         quickplay(tree, log)
+        if quickplay_wanted(tree):   # (HDR's Quickplay on HDR's lobby code alone: tools/hdr_queue.py)
+            hdr_queue.enter(tree.root, log)
+        else:
+            hdr_queue.leave(tree.root, log)
         need = stage_plugins(tree) or need
         state = tree.load()
         state["hdr_only"] = {"workspace": True, "mods": list(own_mods(tree)), **({"first": True} if first else {})}
@@ -659,6 +668,7 @@ def set_only(tree, on, log=print):
         if isinstance(state.get("hdr_only"), dict):
             state.pop("hdr_only")
             tree.save(state)
+        hdr_queue.leave(tree.root, log)   # (the lobby from before HDR: no HDR queue code in Vanilla or Play)
         if first:   # (after HDR mode's first start: the apply shows ARCropolis every folder again and makes HDR's workspace)
             need = True
         need = _plugin_list(tree, log) or need
@@ -1004,8 +1014,11 @@ def main():
                 f.write(a.what + "\n")
             if a.what == "on":
                 hdr_menu.apply(tree.root, tree.mods)
+                if mods.hdr_mode(tree.load()):   # (in HDR mode now: its lobby code at once; else at the next HDR start)
+                    hdr_queue.enter(tree.root)
             else:
                 hdr_menu.restore(tree.root, tree.mods)
+                hdr_queue.leave(tree.root)
             out = status(tree)
         elif a.command in ("on", "off"):
             out = set_on(tree, a.command == "on")
