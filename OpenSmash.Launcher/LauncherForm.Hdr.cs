@@ -375,7 +375,7 @@ namespace OpenSmash.Launcher
         /// the usual case - costs one small file read. False: don't start (HDR's workspace could not be left).</summary>
         async Task<bool> HdrLeaveAsync()
         {
-            if (!HdrOnlyNow()) return true;
+            if (!HdrOnlyNow() && !HdrQueue.Set(_repo)) return true;   // (HDR's lobby code still set: taken back too)
             try
             {
                 SetLoad("LEAVING HDR", -1);
@@ -396,7 +396,7 @@ namespace OpenSmash.Launcher
         /// through StartPlayCore (Vanilla, Modded, Host / Join) do it themselves; Ranked (SSBU Arena) calls it.</summary>
         void HdrRestoreNormalWorkspace()
         {
-            if (_hdrBusy || !HdrOnlyNow()) return;
+            if (_hdrBusy || (!HdrOnlyNow() && !HdrQueue.Set(_repo))) return;
             try
             {
                 Cursor = Cursors.WaitCursor;
@@ -405,6 +405,22 @@ namespace OpenSmash.Launcher
             }
             catch (Exception ex) { Updater.Log(_repo, "HDR: the normal workspace not put back: " + ex.Message); }
             finally { Cursor = Cursors.Default; }
+        }
+
+        string? _hdrQueueLine;
+        DateTime _hdrQueueAt;
+
+        /// <summary>The HDR card's Quickplay line ("Quickplay: HDR queue (EU, code hdr2)"): HDR mode plays Quickplay on HDR's
+        /// own lobby code, hdr1 NA, hdr2 EU, hdr3 SA (zigzagulouszagger's convention; tools/hdr_queue.py sets it at HDR's
+        /// start and puts the lobby from before back at any other start). Files read again at most every 2 s.</summary>
+        string HdrQueueLine()
+        {
+            if (_hdrQueueLine == null || (DateTime.UtcNow - _hdrQueueAt).TotalSeconds >= 2)
+            {
+                _hdrQueueLine = HdrQueue.CardLine(_repo);
+                _hdrQueueAt = DateTime.UtcNow;
+            }
+            return _hdrQueueLine;
         }
 
         // ---- play ----

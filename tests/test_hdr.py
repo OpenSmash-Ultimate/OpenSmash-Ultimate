@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import hdr  # noqa: E402
 import hdr_menu  # noqa: E402
+import hdr_queue  # noqa: E402
 import mods  # noqa: E402
 
 
@@ -696,12 +697,16 @@ class HdrQuickplayMenu(unittest.TestCase):
             self.assertIn("SEQUENCE_ONLINE_MELEE_ANYONE", text)
             self.assertEqual((keep / "main_menu_layer_online.lua").read_text(encoding="utf-8"), self.SCRIPT)
 
-    def test_off_unless_asked(self):
+    def test_on_unless_turned_off(self):
+        """(0.6.0) on by default (HDR mode sets HDR's own lobby code with it: tools/hdr_queue.py); `quickplay off` keeps it off."""
         with tempfile.TemporaryDirectory() as root:
             tree, lua = self.tree(root, self.SCRIPT)
-            Path(root, *hdr.QUICKPLAY_SETTING).unlink()
+            Path(root, *hdr.QUICKPLAY_SETTING).write_text("off\n")
             self.assertFalse(hdr.quickplay(tree, lambda s: None))
             self.assertEqual(lua.read_text(encoding="utf-8"), self.SCRIPT)
+            Path(root, *hdr.QUICKPLAY_SETTING).unlink()
+            self.assertTrue(hdr.quickplay(tree, lambda s: None))
+            self.assertIn("SEQUENCE_ONLINE_MELEE_ANYONE", lua.read_text(encoding="utf-8"))
 
     def test_a_script_it_does_not_know_is_left_alone(self):
         with tempfile.TemporaryDirectory() as root:
@@ -710,6 +715,107 @@ class HdrQuickplayMenu(unittest.TestCase):
             self.assertFalse(hdr.quickplay(tree, said.append))
             self.assertEqual(lua.read_text(encoding="utf-8"), "local value = {}\n")
             self.assertTrue(said)
+
+class HdrQueue(unittest.TestCase):
+    """(0.6.0) tools/hdr_queue.py: HDR mode plays Quickplay on HDR's own lobby code (hdr1 NA, hdr2 EU, hdr3 SA: the
+    convention of HDR's community, zigzagulouszagger), and every other mode on the lobby from before."""
+    LOBBY = hdr_queue.OFFICIAL_LOBBY
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / 'config').mkdir()
+        (self.root / 'config' / 'version.ini').write_text('[v]\n')
+        self.server = self.root / 'config' / 'online_server.txt'
+        self.server.write_text('# the lobby\nauto\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def line(self):
+        return [x for x in self.server.read_text().splitlines() if x and not x.startswith('#')][0]
+
+    def region(self, auto=None, chosen=None):
+        if auto:
+            (self.root / 'config' / 'server_region_auto.txt').write_text(auto + ' 31 1765700000\n')
+        if chosen:
+            (self.root / 'config' / 'server_region.txt').write_text(chosen + '\n')
+
+    def test_codes_by_region(self):
+        self.assertEqual(hdr_queue.code(str(self.root)), 'hdr2')   # (nothing known: EU, the game's own fallback)
+        self.region(auto='na-east')
+        self.assertEqual(hdr_queue.code(str(self.root)), 'hdr1')
+        self.region(chosen='sa')   # (a region picked wins over Auto's last pick)
+        self.assertEqual(hdr_queue.code(str(self.root)), 'hdr3')
+
+    def test_enter_and_leave_put_the_line_back(self):
+        self.region(auto='eu')
+        st = hdr_queue.enter(str(self.root), lambda s: None)
+        self.assertEqual(self.line(), self.LOBBY + ' hdr2')
+        self.assertEqual(st, {'kind': 'queue', 'code': 'hdr2', 'region': 'eu'})
+        self.assertTrue(self.server.read_text().startswith('# the lobby\n'))   # (comments kept)
+        hdr_queue.enter(str(self.root), lambda s: None)   # (again: the same)
+        self.assertEqual(self.line(), self.LOBBY + ' hdr2')
+        self.assertTrue(hdr_queue.leave(str(self.root), lambda s: None))
+        self.assertEqual(self.line(), 'auto')
+        self.assertFalse((self.root / 'dump' / 'hdr' / 'queue.json').exists())
+        self.assertFalse(hdr_queue.leave(str(self.root), lambda s: None))   # (nothing to do)
+        self.assertEqual(self.line(), 'auto')
+
+    def test_a_region_changed_in_hdr_mode_gets_its_code(self):
+        self.region(chosen='eu')
+        hdr_queue.enter(str(self.root), lambda s: None)
+        self.region(chosen='na-east')
+        hdr_queue.enter(str(self.root), lambda s: None)
+        self.assertEqual(self.line(), self.LOBBY + ' hdr1')
+        hdr_queue.leave(str(self.root), lambda s: None)
+        self.assertEqual(self.line(), 'auto')
+
+    def test_the_players_own_choices_are_kept(self):
+        for line, kind in ((self.LOBBY + ' friends', 'own'), ('myserver.example:39420', 'none'), ('lan', 'none'), ('off', 'none')):
+            self.server.write_text(line + '\n')
+            st = hdr_queue.enter(str(self.root), lambda s: None)
+            self.assertEqual(self.line(), line)
+            self.assertEqual(st['kind'], kind)
+            self.assertFalse(hdr_queue.leave(str(self.root), lambda s: None))
+            self.assertEqual(self.line(), line)
+
+    def test_a_choice_made_in_hdr_mode_stays(self):
+        hdr_queue.enter(str(self.root), lambda s: None)
+        self.server.write_text(self.LOBBY + ' friends\n')   # (the game's settings menu, meanwhile)
+        self.assertFalse(hdr_queue.leave(str(self.root), lambda s: None))
+        self.assertEqual(self.line(), self.LOBBY + ' friends')
+        self.assertFalse((self.root / 'dump' / 'hdr' / 'queue.json').exists())
+
+    def test_the_port_folder_before_config_exists(self):
+        (self.root / 'config' / 'version.ini').unlink()
+        top = self.root / 'online_server.txt'
+        top.write_text('auto\n')
+        hdr_queue.enter(str(self.root), lambda s: None)
+        self.assertEqual(top.read_text().strip(), self.LOBBY + ' hdr2')
+        self.assertEqual(self.line(), 'auto')   # (config/'s is not the game's yet: untouched)
+        hdr_queue.leave(str(self.root), lambda s: None)
+        self.assertEqual(top.read_text().strip(), 'auto')
+
+    def test_hdr_mode_sets_it_and_every_other_mode_takes_it_back(self):
+        """hdr.set_only (os_mods.py hdr-only on|off: the HDR card's PLAY, and Vanilla / Play / Ranked after it)."""
+        tree = mods.Tree(str(self.root))
+        with mock.patch.object(hdr, 'installed', return_value='v0.50.12'), \
+                mock.patch.object(hdr, 'bake_motion', return_value=False), mock.patch.object(hdr, 'stage_plugins', return_value=False), \
+                mock.patch.object(hdr, 'quickplay'), mock.patch.object(hdr, '_plugin_list', return_value=False), \
+                mock.patch.object(hdr, '_shown', return_value=None), mock.patch('arc_workspace.ready', return_value=True), \
+                mock.patch('arc_workspace.activate', return_value=True), mock.patch('arc_workspace.active_is', return_value=True):
+            hdr.set_only(tree, True, lambda s: None)
+            self.assertEqual(self.line(), self.LOBBY + ' hdr2')
+            self.assertEqual(hdr.status(tree)['quickplay'], {'kind': 'queue', 'code': 'hdr2', 'region': 'eu'})
+            hdr.set_only(tree, False, lambda s: None)
+            self.assertEqual(self.line(), 'auto')   # (Vanilla / Play: the public queue, never HDR's)
+            Path(self.root, *hdr.QUICKPLAY_SETTING).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.root, *hdr.QUICKPLAY_SETTING).write_text('off\n')   # (`hdr.py quickplay off`: no code either)
+            hdr.set_only(tree, True, lambda s: None)
+            self.assertEqual(self.line(), 'auto')
+            self.assertFalse(hdr.status(tree)['quickplay'])
+
 
 class ArcWorkspace(unittest.TestCase):
     """tools/arc_workspace.py: the hashes as smash-arc's hash40, and the folder names as the runtime shows them."""
