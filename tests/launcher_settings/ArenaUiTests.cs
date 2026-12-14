@@ -139,15 +139,15 @@ static partial class Tests
         Set("_arenaSettings", RecordedSettings(rec));
         Call("ArenaRowsBuild");
         var keys = ArenaKeys();
-        Check(keys.Length == 1 + 35 + 1, $"rows: about + 35 of the schema (38 less the 3 shared) + remove: {keys.Length}");
+        Check(keys.Length == 1 + 34 + 1, $"rows: about + 34 of the schema (38 less the 3 shared, less the input delay) + remove: {keys.Length}");
         Check(!keys.Contains("arena:region") && !keys.Contains("arena:ping") && !keys.Contains("arena:crash_reports"), "the shared rows are not in the tab");
-        Check(Values("arena:input_delay").SequenceEqual(new[] { "auto", "1", "2", "3", "4", "5" }), "input delay: its six choices");
+        Check(!keys.Contains("arena:input_delay"), "the input delay is not in the tab (0.6.0: Auto only)");
         Check(Values("arena:volume").Length <= 22 && Values("arena:volume").Contains("100") && Values("arena:rumble_strength").Length <= 22, "sliders: short lists with the value");
         Check(Values("arena:fps").SequenceEqual(new[] { "on", "off" }), "a bool: On / Off");
         var iv = (Dictionary<string, string>)Get("_iniValues")!;
-        Check(iv["arena:input_delay"] == "auto" && iv["arena:volume"] == "100" && iv["arena:fps"] == "off" && iv["arena:complete_save"] == "on", "values from the schema");
+        Check(!iv.ContainsKey("arena:input_delay") && iv["arena:volume"] == "100" && iv["arena:fps"] == "off" && iv["arena:complete_save"] == "on", "values from the schema");
         Check((bool)Call("ArenaButtonRow", Row("arena:repair_files"))! && (bool)Call("ArenaButtonRow", Row("arena:controls"))! && !(bool)Call("ArenaButtonRow", Row("arena:window"))!, "actions and pages are buttons, choices lists");
-        Check(((string)Call("SettingHelp", Row("arena:input_delay"))!).StartsWith("ONLINE"), "a row's help says its group");
+        Check(((string)Call("SettingHelp", Row("arena:volume"))!).StartsWith("AUDIO"), "a row's help says its group");
         Check(((string)Call("SettingHelp", ((Array)Get("_settings")!).Cast<object>().First(s => (string)s.GetType().GetField("Key")!.GetValue(s)! == "net_ping"))!).StartsWith("ALSO SSBU ARENA"), "Online's ping row: also SSBU Arena");
         Show(S("not-installed"));
         Check(!TabNames().Contains("SSBU Arena") && !((Array)Get("_settings")!).Cast<object>().Any(s => ((string)s.GetType().GetField("Key")!.GetValue(s)!).StartsWith("arena:_cancel")), "removed: the tab goes");
@@ -336,10 +336,10 @@ static partial class Tests
             max = (float)type.GetField("_settingsMaxScroll", Any)!.GetValue(form)!;
             if ((page - 1) * 7 * 74 >= max) break;
         }
-        // the input delay's list open
+        // a list open (the window's)
         Set("_settingsScroll", 0f);
-        Set("_openDropdownKey", "arena:input_delay"); Set("_ddFirst", -1); Set("_dropdownHoverIndex", 3);
-        Shot("settings-arena-input-delay-list.png", "settings");
+        Set("_openDropdownKey", "arena:window"); Set("_ddFirst", -1); Set("_dropdownHoverIndex", 1);
+        Shot("settings-arena-window-list.png", "settings");
         Set("_openDropdownKey", null);
         // 0.2.80: only its own settings window
         Show(states.First(x => x.Name == "ready-0.2.80").State);

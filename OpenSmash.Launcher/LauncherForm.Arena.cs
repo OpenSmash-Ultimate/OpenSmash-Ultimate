@@ -163,7 +163,26 @@ namespace OpenSmash.Launcher
                 // (OpenSmash's "Send crash reports" is the same row as SSBU Arena's: off here, nothing is uploaded)
                 UploadCrash = !FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt")),
             };
-            _ = ArenaRun(() => _arena.PlayAsync(ArenaAccountNow(), o));
+            _ = ArenaRun(async () =>
+            {
+                await ArenaFixedBeforePlay();
+                return await _arena.PlayAsync(ArenaAccountNow(), o);
+            });
+        }
+
+        /// <summary>(0.6.0) before a start: SSBU Arena's input delay is auto (ArenaShared.Fixed). Its settings are read (about a
+        /// second) only when not known yet or not auto; a fixed value saved before is written back to auto. A failure does not
+        /// stop the start.</summary>
+        async Task ArenaFixedBeforePlay()
+        {
+            try
+            {
+                var set = _arenaSettings;
+                if (set != null && (set.NeedsUpdate || !set.Ok)) return;   // (0.2.80: no settings here)
+                if (set != null && ArenaShared.Fixed.All(f => set[f.ArenaId] is not { } row || row.ValueText == f.Value)) return;
+                await ArenaLoadSettings();   // (LauncherForm.ArenaSettings.cs: the shared rows and ArenaShared.Fixed written)
+            }
+            catch (Exception e) { Updater.Log(_repo, "SSBU Arena: settings before PLAY: " + e.Message); }
         }
 
         async Task ArenaRun(Func<Task<ArenaState>> run)
