@@ -1484,13 +1484,21 @@ static void build(void)
                 snprintf(r->value, sizeof r->value, ui_text("Auto"));
         }
 #if defined(_WIN32) || defined(__linux__)   /* (rollback netplay: hle_rb_core.c) */
-        r = add(R_NET_ROLLBACK, K_CHOICE, W_RESTART, "Rollback netcode",
-                "On: Quickplay and Local Wireless room matches are played with rollback when the other player has it on too (your inputs answer at once). Off: the game's own netcode.");
-        snprintf(r->value, sizeof r->value, "%s", on_off(net.rollback));
+        {   int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows; Linux only with SSBU_RB_LINUX=1, 0.6.1) */
+            if (kernel_rb_auto_allowed()) {
+                r = add(R_NET_ROLLBACK, K_CHOICE, W_RESTART, "Rollback netcode",
+                        "On: Quickplay and Local Wireless room matches are played with rollback when the other player has it on too (your inputs answer at once). Off: the game's own netcode.");
+                snprintf(r->value, sizeof r->value, "%s", on_off(net.rollback));
+            } else {   /* (Linux: off and not a choice, whatever online_rollback.txt says - kernel_rb_switch) */
+                r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",
+                        "Not available on Linux yet: matches use the game's own netcode. Rollback on Linux is being fixed.");
+                snprintf(r->value, sizeof r->value, "%s", on_off(0));
+            }
+        }
 #endif
         for (int i = 1; i < nrows; i++)
         {
-            if (rows[i].id == R_NET_COPY_CODE)
+            if (rows[i].id == R_NET_COPY_CODE || (rows[i].id == R_NET_ROLLBACK && rows[i].kind == K_INFO))
                 continue; /* (no setting: nothing overrides it) */
             if (launcher)
                 snprintf(rows[i].note, sizeof rows[i].note, "%s", launcher);

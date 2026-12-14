@@ -106,6 +106,7 @@ void display_set_frame_rate(int fps) { frame_rate_saved = fps; }
 int display_motion(void) { return motion_saved; }
 void display_set_motion(int mode) { motion_saved = mode; }
 int kernel_rb_switch(void) { return 0; }
+int kernel_rb_auto_allowed(void) { return 1; }   /* (kernel.c: rollback netplay by the Online setting; the toggle row, as on Windows) */
 void display_set_render_scale(float scale) { (void)scale; }
 void display_set_renderer(int renderer) { renderer_saved = renderer; }
 void display_set_gpu(const char *gpu) { (void)gpu; }

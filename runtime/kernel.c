@@ -613,17 +613,26 @@ int kernel_rb_wanted;   /* (hle_rb_core.c, before its first kernel_rb_switch: di
  * with a lobby or a room, net.h's net_rollback_default - and SSBU_RB not set; SSBU_RB=0 or online_rollback.txt "off"
  * leave it off. Offline nothing changes: no write watch, no savestates) */
 int kernel_rb_online;
+/* Whether this system's game may turn rollback netplay on by itself (the Online setting, --online's default, run-ahead):
+ * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
+ * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
+ * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
+ * Rollback netcode says so (gpu_menu.c). macOS: no (its program has the rollback stand-ins). */
+int kernel_rb_auto_allowed(void) {
+#if defined(_WIN32)
+    return 1;
+#elif defined(__linux__)
+    const char *l = getenv("SSBU_RB_LINUX");
+    return l && *l && *l != '0';
+#else
+    return 0;
+#endif
+}
 int kernel_rb_switch(void) {
     const char *v = getenv("SSBU_RB");
     if (v && *v && *v != '0') return 1;
 #if defined(_WIN32) || defined(__linux__)
-#ifdef __linux__
-    /* (0.6.1: on Linux only with SSBU_RB=1, as up to 0.5.9. 0.6.0 turned it on with the Online setting, and
-     * the first load of a fight crashed on Linux - a guest thread in thread_on_scratch's wait, hle_rb_state.c;
-     * CRASH_060_START_1412.md. SSBU_RB_LINUX=1 keeps 0.6.0's default for testing.) */
-    {   const char *l = getenv("SSBU_RB_LINUX");
-        if (!(l && *l && *l != '0')) return 0; }
-#endif
+    if (!kernel_rb_auto_allowed()) return 0;   /* (Linux without SSBU_RB_LINUX=1: the game's own netcode, as in 0.5.9) */
     /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
      * the write watch, as run-ahead does) */
     if (kernel_rb_wanted || kernel_rb_online) return 1;
