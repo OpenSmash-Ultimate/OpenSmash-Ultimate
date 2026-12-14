@@ -617,6 +617,13 @@ int kernel_rb_switch(void) {
     const char *v = getenv("SSBU_RB");
     if (v && *v && *v != '0') return 1;
 #if defined(_WIN32) || defined(__linux__)
+#ifdef __linux__
+    /* (0.6.1: on Linux only with SSBU_RB=1, as up to 0.5.9. 0.6.0 turned it on with the Online setting, and
+     * the first load of a fight crashed on Linux - a guest thread in thread_on_scratch's wait, hle_rb_state.c;
+     * CRASH_060_START_1412.md. SSBU_RB_LINUX=1 keeps 0.6.0's default for testing.) */
+    {   const char *l = getenv("SSBU_RB_LINUX");
+        if (!(l && *l && *l != '0')) return 0; }
+#endif
     /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
      * the write watch, as run-ahead does) */
     if (kernel_rb_wanted || kernel_rb_online) return 1;
