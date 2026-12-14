@@ -696,7 +696,8 @@ static int loadnt_on(void) {
 static int ph_on = -1;
 static u64 *ph_hash; static u32 *ph_tag; static u8 *ph_ok;   /* by alias page; ph_ok: by 2 MB chunk of the alias area, its entries committed */
 static u32 ph_seq = 2;   /* the sync under way (a hash confirmed by sync n is good at sync n + 1 only) */
-static long long ph_n[4];   /* pages found equal by hash, found different by hash, compared byte for byte (no hash yet), hashes set */
+static LONG64 ph_n[4];   /* pages found equal by hash, found different by hash, compared byte for byte (no hash yet), hashes set
+                           * (LONG64, as InterlockedAdd64 takes: Linux's is long, not long long - 0.6.1, new compilers' error) */
 __attribute__((target("aes,sse4.1"))) static u64 page_hash(const u8 *p) {
     const __m128i k = _mm_set_epi64x((long long)0x9e3779b97f4a7c15ull, (long long)0xbf58476d1ce4e5b9ull);
     __m128i a = _mm_set_epi64x(0x243f6a8885a308d3ll, 0x13198a2e03707344ll), b = _mm_set_epi64x((long long)0xa4093822299f31d0ull, 0x082efa98ec4e6c89ll);
@@ -2593,7 +2594,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
                 "[layout %.1f, alias stamps %.1f, alias pages %.1f, watched %.1f, (de)commits %.1f, compared %.1f, steady compared %.1f, streaks %.1f]%s; state map %llu hot pages (%llu steady; %lld became steady, %lld no longer), %llu calls; GPU memory: %llu hot asked, %llu steady, %llu copied%s; %lld pages made cold again (%lld changed meanwhile, left hot); GPU allocations %u, %lld found written by the CPU, %lld pages made read-only again, %lld left the left-out set\n", saves,
                 mstat.pages, mstat.pages >> 8, mstat.whole, mstat.whole_pages, prev && !barrier ? prev->undo.n : 0, mstat.ms,
                 mstat.t[0], mstat.t[1], mstat.t[2], mstat.t[3], mstat.t[4], mstat.t[5], mstat.t[6], mstat.t[7], barrier ? " (new memory runs: older states dropped)" : "", mstat.hot, mstat.steady, sm_promoted, sm_demoted, mstat.calls, mstat.g_hot, mstat.g_steady, mstat.g_copied, skip_gpu > 0 ? " (left out)" : "", sm_cooled, sm_cool_back, nal, al_found, gpu_reprotected, skip_left);
-        if (ph_on > 0) fprintf(stderr, "[rb] SAVE %lld: steady pages by their hash so far: %lld equal, %lld different, %lld compared byte for byte, %lld hashes set\n", saves, ph_n[0], ph_n[1], ph_n[2], ph_n[3]);
+        if (ph_on > 0) fprintf(stderr, "[rb] SAVE %lld: steady pages by their hash so far: %lld equal, %lld different, %lld compared byte for byte, %lld hashes set\n", saves, (long long)ph_n[0], (long long)ph_n[1], (long long)ph_n[2], (long long)ph_n[3]);
         fprintf(stderr, "[rb] SAVE %lld: %.1f ms (hold %.1f ms): guest memory %llu MB in %u regions; %u other threads (%llu KB of host stack), "
                 "main stack %llu KB (%#llx..%#llx, host thread %lu); %u switched-away fibers (%llu KB), %u more on stacks in use; %u setjmp records; "
                 "%d of %d states kept\n",
