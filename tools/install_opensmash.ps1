@@ -863,11 +863,37 @@ function Update-FromZip {
     finally { $lock.Dispose(); Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
 }
 
+function Get-UpdateWorkFolder {
+    <# (0.6.1) The update's own folder, empty: deps\update. When an earlier update's cannot be removed - an antivirus
+       holding or blocking a file in it (Defender, deps\update\x\s\ssbu-recomp\scripts\bootstrap.ps1, stopped every
+       update of one PC from 0.5.9 on) - a new deps\update-<n> instead of stopping the update. The deps\update-<n> of
+       earlier updates are removed when they can be, quietly (a later update tries again). #>
+    $deps = Join-Path $Root 'deps'
+    foreach ($left in @(Get-ChildItem -LiteralPath $deps -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^update-\d+$' })) {
+        try { Remove-Item -LiteralPath $left.FullName -Recurse -Force -ErrorAction Stop } catch { }
+    }
+    $work = Join-Path $deps 'update'
+    if (Test-Path -LiteralPath $work) {
+        try { Invoke-WithRetry { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop } }
+        catch {
+            $why = $_.Exception.Message
+            $fresh = $null
+            for ($n = 1; $n -le 50 -and -not $fresh; $n++) {
+                $try = Join-Path $deps "update-$n"
+                if (-not (Test-Path -LiteralPath $try)) { $fresh = $try }
+            }
+            if (-not $fresh) { throw }
+            Write-Warn "deps\update, left by an earlier update, could not be removed ($why): this update uses deps\$(Split-Path -Leaf $fresh). If an antivirus blocked a file in it, allow or restore it, then delete deps\update."
+            $work = $fresh
+        }
+    }
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    return $work
+}
+
 function Update-FromZipLocked {
     param([string]$Old, [string]$New, [string]$NewDate)
-    $work = Join-Path $Root 'deps\update'
-    if (Test-Path -LiteralPath $work) { Invoke-WithRetry { Remove-Item -LiteralPath $work -Recurse -Force } }
-    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $work = Get-UpdateWorkFolder
     $zip = Join-Path $work "OpenSmash-$New.zip"
     Invoke-WithRetry { Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))" }
     # (S5) into deps\update\x\s rather than deps\update\extract\OpenSmash-Ultimate-<sha>: 60 characters shorter.
@@ -931,7 +957,7 @@ function Update-FromZipLocked {
     }
     # last: until this is written, a stopped update is simply done again next time
     Invoke-WithRetry { [IO.File]::WriteAllText((Join-Path $Root $SourceVersionFile), "$New $NewDate`n") }
-    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Write-Warn "deps\update could not be removed yet ($($_.Exception.Message)): the next update removes it" }
+    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Write-Warn "deps\$(Split-Path -Leaf $work) could not be removed yet ($($_.Exception.Message)): the next update removes it" }
     Write-Info "updated: $changed file(s) replaced, $gone removed; your game files, settings, save and builds are as they were"
     Write-Host "__OPENSMASH_SOURCE__ $New"   # (the launcher's proof that the update finished, without asking GitHub again)
     return $true

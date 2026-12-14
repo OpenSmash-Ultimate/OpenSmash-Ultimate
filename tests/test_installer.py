@@ -401,6 +401,29 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertIn('Expand-ZipShort $zip $extract -Skip $skip', body)
         self.assertIn('$p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase)', body)
 
+    def test_update_uses_a_fresh_folder_when_the_old_one_is_stuck(self):
+        # (0.6.1: Defender blocked deps\update\x\s\ssbu-recomp\scripts\bootstrap.ps1 left by an earlier update, and
+        # removing deps\update stopped every update) a stuck deps\update: deps\update-1, and the update goes on
+        with tempfile.TemporaryDirectory() as tmp:
+            stuck = Path(tmp, 'deps', 'update', 'x', 's', 'scripts')
+            stuck.mkdir(parents=True)
+            Path(stuck, 'bootstrap.ps1').write_text('x')
+            Path(tmp, 'deps', 'update-3').mkdir()
+            Path(tmp, 'deps', 'update-3', 'old.txt').write_text('x')
+            held = str(Path(stuck, 'bootstrap.ps1'))
+            out = ps_text(f"$Root = '{tmp}'; function Write-Warn {{ param($m) Write-Host \"WARN $m\" }}; "
+                          f"$h = [IO.File]::Open('{held}', 'Open', 'Read', 'None'); "
+                          "try { 'WORK ' + (Get-UpdateWorkFolder) } finally { $h.Dispose() }")
+            self.assertIn('WORK ' + str(Path(tmp, 'deps', 'update-1')), out)
+            self.assertIn('this update uses deps\\update-1', out)
+            self.assertFalse(Path(tmp, 'deps', 'update-3').exists(), "an earlier update's fresh folder is removed")
+            self.assertTrue(Path(tmp, 'deps', 'update-1').is_dir())
+            # nothing in the way: deps\update, emptied, as before
+            out = ps_text(f"$Root = '{tmp}'; 'WORK ' + (Get-UpdateWorkFolder)")
+            self.assertIn('WORK ' + str(Path(tmp, 'deps', 'update')), out)
+            self.assertEqual(list(Path(tmp, 'deps', 'update').iterdir()), [])
+            self.assertFalse(Path(tmp, 'deps', 'update-1').exists())
+
     def test_missing_source_files_fetched_again_at_the_release(self):
         # (16d7fa98, 7f801025: recomp.h gone after the update; at the release already, its files are fetched again)
         with tempfile.TemporaryDirectory() as tmp:
