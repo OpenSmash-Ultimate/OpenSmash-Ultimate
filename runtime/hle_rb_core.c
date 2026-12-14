@@ -78,6 +78,7 @@ int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fig
 #include "net_backend.h"
 #include "net_results.h"   /* (the lobby's count of matches played: online_report_match) */
 #include "mastery_tag.h"   /* (the results' tag shows mastery points: hle_mastery_tag.c) */
+#include "hle_rb_autodelay.h"   /* (0.6.0: the Auto input delay rule, SSBU Arena's v5) */
 
 void kernel_rb_census(const void *self, u32 *alive, u32 *waiting, u32 *sleeping, u64 *busy, u32 max, u32 *nbusy);
 void fiber_rb_census(u32 *live, u32 *running);
@@ -316,6 +317,7 @@ static void dcd_pre_fight(int deferred);
 static void dcd_pre_drop(const char *why);
 static void ms_fight_start(void);   /* (OpenSmash mastery points: what this game saw of the match, below) */
 static void ms_fight_end(void);
+static void auto_cost_fight_end(void);   /* (0.6.0 Auto delay v5: this PC's rollback cost, below) */
 static void ms_gn_frame(void);
 static void ms_sample(void);
 static void safe_point(Cpu *c, uintptr_t sp) {
@@ -328,6 +330,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             int hold = sd_hold_begin(c);   /* (a tie: the match goes on with a sudden death, the same match's next fight) */
             summary(hold ? "fight over (a sudden death may follow)" : "fight over"); S.in_fight = 0; rb_pin(0); gc_skipf_summary();
             { void perf_rb_fight(int desyncs); perf_rb_fight(net_mode == 2 ? (int)net_desyncs : 0); }   /* (debug_perf_session.c) */
+            auto_cost_fight_end();   /* (0.6.0 Auto delay v5: the fight's catch-ups -> this PC's rollback cost for the next Auto pick) */
             if (!hold) online_restore();   /* (an Online match: the game's own set-up back for its results) */
             { void rb_state_map_fight(int on); rb_state_map_fight(0); }   /* (hle_rb_state.c: the alias area writable again) */
             ra_fight_over();   /* (before the catch-up's end below: run-ahead's hidden frame is not one) */
@@ -1052,6 +1055,57 @@ static int bn_on_ = -1;              /* (on: 1) */
 static long long bn_walk_from = -1;  /* (the fight frame from which player 1 walks off the stage) */
 static void bn_catch(void);
 void input_seq_mark(const char *what);   /* (hle_hid.c) */
+/* (0.6.0) Auto input delay v5, the same rule as SSBU Arena's (hle_rb_autodelay.h, AUTO_DELAY_V5_1412.md): the v4 rule on the
+ * newest round trips (RTT_eff = p90 + half of p90 - p50; round((RTT_eff / 2 + 3 ms) / 16.667 ms + 2)), plus 1 frame when this PC's
+ * rollbacks recently took 40 ms or more at the 99th percentile, plus 2 from 60 ms; at least 2, at most 7 - but never under the
+ * 0.5.x rule (rbn_online_delay_for_rtt), which gives 8-9 only from about 259 ms. Why: SSBU Arena's weekend telemetry (2,777
+ * rollback matches, 11-14/12): one frame under v4 rolls back more in every round-trip band, and a slow PC on a steady ping falls
+ * behind and spirals; its previous match's rollback cost predicts it. Here the cost is the catch-ups' time (perf_rb_catch: from the
+ * load to the end of the frames run again) of a fight with at least RBAD_V5_COST_MIN_TICKS catch-ups; the newest such fight's
+ * 99th percentile is kept in SSBU_RB_AUTO_COST_FILE (default build/rb_autodelay_cost.txt, "v5cost <ms> <age>") and forgotten after
+ * RBAD_V5_COST_KEEP fights without one. A joiner sends its frames (0..2) in its hellos (RbnHello.cost); the host adds the largest.
+ * SSBU_RB_AUTO_DELAY_V5=0: the 0.5.x rule exactly (the cost is still measured); SSBU_RB_AUTO_COST_MS=<ms>: that cost (tests). */
+static int auto_v5_on(void) {
+    static int on = -1; if (on < 0) { const char *e = getenv("SSBU_RB_AUTO_DELAY_V5"); on = !(e && e[0] == '0'); }
+    return on;
+}
+static double auto_v5_cost_ms = -1; static int auto_v5_age, auto_v5_loaded;
+static const char *auto_cost_path(void) { const char *p = getenv("SSBU_RB_AUTO_COST_FILE"); return p && *p ? p : "build/rb_autodelay_cost.txt"; }
+static double auto_v5_cost(void) {                      /* this PC's remembered rollback cost (ms, -1: none) */
+    const char *e = getenv("SSBU_RB_AUTO_COST_MS");
+    if (e && *e) return atof(e);
+    if (!auto_v5_loaded) {
+        auto_v5_loaded = 1;
+        FILE *f = fopen(auto_cost_path(), "rb");
+        if (f) { double c = -1; int a = 0; if (fscanf(f, "v5cost %lf %d", &c, &a) == 2 && c >= 0 && c < 100000 && a >= 0) { auto_v5_cost_ms = c; auto_v5_age = a; } fclose(f); }
+    }
+    return auto_v5_cost_ms;
+}
+static int auto_v5_bump(void) { return rbad_v5_cost_frames(auto_v5_cost()); }   /* (0..2 frames) */
+#define AUTO_CATCH_STEP 0.25                            /* ms a bucket */
+#define AUTO_CATCH_BUCKETS 1600                         /* to 400 ms; the last takes what is longer */
+static unsigned auto_catch_h[AUTO_CATCH_BUCKETS]; static long long auto_catch_n;
+static void auto_cost_catch(double ms) {                /* (catch_done) a catch-up of an online rollback fight */
+    if (net_mode != 2) return;
+    int b = (int)(ms / AUTO_CATCH_STEP);
+    auto_catch_h[b < 0 ? 0 : b >= AUTO_CATCH_BUCKETS ? AUTO_CATCH_BUCKETS - 1 : b]++; auto_catch_n++;
+}
+static void auto_cost_fight_end(void) {                 /* (a fight is over) its catch-ups' p99 -> the remembered cost, saved */
+    if (net_mode != 2) { memset(auto_catch_h, 0, sizeof auto_catch_h); auto_catch_n = 0; return; }
+    double p99 = -1;
+    if (auto_catch_n > 0) {
+        long long want = (long long)((double)auto_catch_n * 0.99), sum = 0;   /* (as debug_perf_session.c's pct) */
+        for (int i = 0; i < AUTO_CATCH_BUCKETS; i++) { sum += auto_catch_h[i]; if (sum > want) { p99 = (i + 0.5) * AUTO_CATCH_STEP; break; } }
+    }
+    auto_v5_cost();
+    double before = auto_v5_cost_ms; long long n = auto_catch_n;
+    rbad_v5_cost_update(&auto_v5_cost_ms, &auto_v5_age, p99, n);
+    FILE *f = fopen(auto_cost_path(), "wb");
+    if (f) { if (auto_v5_cost_ms >= 0) fprintf(f, "v5cost %.2f %d\n", auto_v5_cost_ms, auto_v5_age); fclose(f); }
+    fprintf(stderr, "[rb] input delay Auto v5: this PC's rollback cost: this fight p99 %.1f ms over %lld catch-ups; remembered %.1f -> %.1f ms (age %d) -> +%d frame(s) on the next Auto pick%s\n",
+            p99, n, before, auto_v5_cost_ms, auto_v5_age, rbad_v5_cost_frames(auto_v5_cost_ms), auto_v5_on() ? "" : " (v5 off: SSBU_RB_AUTO_DELAY_V5=0)");
+    memset(auto_catch_h, 0, sizeof auto_catch_h); auto_catch_n = 0;
+}
 static void catch_done(u32 key, double ms) {
     static double slow = -1;
     if (slow < 0) { const char *e = getenv("SSBU_RB_CATCH_SLOW"); slow = e && *e ? atof(e) : 25; }
@@ -1059,6 +1113,7 @@ static void catch_done(u32 key, double ms) {
     int d = catch_depth < 15 ? catch_depth : 15;
     catch_d_n[d]++; catch_d_ms[d] += ms; catch_d_load[d] += catch_load_ms;
     { void perf_rb_catch(int depth, double ms); perf_rb_catch(catch_depth, ms); }   /* (debug_perf_session.c: the session's summary) */
+    auto_cost_catch(ms);   /* (0.6.0 Auto delay v5) */
     if (catch_depth > 0 && ms > catch_load_ms) net_sp_cr += ((ms - catch_load_ms) / catch_depth - net_sp_cr) * 0.05;   /* (the saves' spacing) */
     if (ms > 1000.0 / 60) catch_over++;
     if (ms < slow || catch_lines >= 40) return;
@@ -1359,6 +1414,8 @@ static void net_hello_send(void);
 static int hs_delay_ready;                 /* (player 1: net_delay is chosen; player 2: taken from player 1) */
 static u64 hs_peer_t[RBN_PLAYERS], hs_peer_t_at[RBN_PLAYERS];   /* each player's newest hello clock, and when (our us) it came */
 static double hs_rtt_min[RBN_PLAYERS], hs_rtt_t0[RBN_PLAYERS]; static int hs_rtt_n[RBN_PLAYERS];   /* (the least: once n > 0) */
+static long hs_rtt_ring[RBN_PLAYERS][RBAD_V3_WINDOW]; static int hs_rtt_ring_n[RBN_PLAYERS];   /* (0.6.0 Auto v5: the newest round trips, us) */
+static int hs_peer_cost[RBN_PLAYERS];     /* (0.6.0, the host: each joiner's hello cost byte, RbnHello.cost; 0 = not said) */
 static int hs_agreed_by[RBN_PLAYERS];      /* (the host: which players have the seed) */
 static u64 now_us(void) { return (u64)(now_ms() * 1000.0); }
 /* (hle_hid.c) the other PC's player's controller slot, in net mode: connected here as a Pro Controller always */
@@ -1407,6 +1464,7 @@ static double hs_heard_ms[RBN_PLAYERS];    /* (the host: when each player was la
 static int hs_agreed;
 static void net_forget_player(int p) {      /* (the host: a slot given to another game) */
     hs_rtt_n[p] = 0; hs_rtt_min[p] = 0; hs_peer_t[p] = 0; hs_agreed_by[p] = 0; hs_slot_id[p] = 0;
+    hs_rtt_ring_n[p] = 0; hs_peer_cost[p] = 0;
     hs_agreed = 0;   /* (the newcomer must take the seed too) */
 }
 static int net_join(u64 id) {
@@ -1454,13 +1512,15 @@ static int net_hello_heard(const RbnHello *h) {
         if (net_local == 0 && p >= net_n) return 0;  /* (the host: a player past the count) */
         if (rbl_accept(p) < 0) return 0;
     }
-    if (net_local == 0) hs_heard_ms[p] = now_ms();
+    if (net_local == 0) { hs_heard_ms[p] = now_ms(); hs_peer_cost[p] = h->cost; }
     if (net_local != 0 && h->assign) net_take_number(h->assign - 1, h->players);
     u64 now = (u64)(rbl_last_arrival_ms() * 1000.0);
     if (h->t) { hs_peer_t[p] = h->t; hs_peer_t_at[p] = now; }
     if (h->echo && h->echo + h->hold <= now) {
         double rtt = (double)(now - h->echo - h->hold) / 1000.0;
         if (!hs_rtt_n[p] || rtt < hs_rtt_min[p]) hs_rtt_min[p] = rtt;
+        hs_rtt_ring[p][hs_rtt_ring_n[p]++ % RBAD_V3_WINDOW] = (long)(rtt * 1000.0 + 0.5);   /* (0.6.0 Auto v5) */
+        if (hs_rtt_ring_n[p] >= 2 * RBAD_V3_WINDOW) hs_rtt_ring_n[p] -= RBAD_V3_WINDOW;
         if (!hs_rtt_n[p]) hs_rtt_t0[p] = now_ms();
         net_ping_sample(&ping_hist[p], now_ms(), rtt);
         if (hs_rtt_n[p]++ < 3 || !(hs_rtt_n[p] % 3000))   /* (a wait at the set-up measures thousands: M7 logs fewer) */
@@ -3131,6 +3191,7 @@ static void net_hello_send(void) {
             h.seed = hs_join_id;
         }
         if (net_local == 0 && hs_delay_ready) { h.input_delay = net_delay + 1; h.delay_how = net_delay_how; }
+        if (auto_v5_on()) h.cost = 1 + auto_v5_bump();   /* (0.6.0 Auto v5: what this PC's rollback cost adds, for the host) */
         u64 now = now_us();
         h.t = now;
         if (hs_peer_t[p]) { h.echo = hs_peer_t[p]; h.hold = (u32)(now - hs_peer_t_at[p]); }
@@ -3183,7 +3244,25 @@ static void net_hello(int now) {
                 }
                 char t[200] = ""; size_t k = 0;
                 for (int p = 1; p < net_n; p++) k += snprintf(t + k, sizeof t - k, "%s player %d %.1f ms", p > 1 ? "," : "", p + 1, hs_rtt_min[p]);
-                fprintf(stderr, "[rb] handshake: round trips (the least of %d over 5 s or more):%s; the longest %.1f ms: input delay %d\n", HS_RTT_SAMPLES, t, worst, net_delay);
+                fprintf(stderr, "[rb] handshake: round trips (the least of %d over 5 s or more):%s; the longest %.1f ms: input delay %d%s\n", HS_RTT_SAMPLES, t, worst, net_delay,
+                        auto_v5_on() ? " by the 0.5.x rule (Auto v5 below)" : " (0.5.x rule: SSBU_RB_AUTO_DELAY_V5=0)");
+                if (auto_v5_on()) {   /* (0.6.0) Auto v5, SSBU Arena's rule (above auto_v5_on) */
+                    long eff_worst = 0; int bump = auto_v5_bump(), bump_own = bump; char u[240] = ""; size_t ku = 0;
+                    for (int p = 1; p < net_n; p++) {
+                        int kk = hs_rtt_ring_n[p] < RBAD_V3_WINDOW ? hs_rtt_ring_n[p] : RBAD_V3_WINDOW;
+                        long p90 = rbad_p90_us(hs_rtt_ring[p], kk), p50 = rbad_p50_us(hs_rtt_ring[p], kk);
+                        if (p90 < 0) p90 = (long)(hs_rtt_min[p] * 1000.0 + 0.5);
+                        long eff = rbad_v4_eff_us(p50, p90); if (eff > eff_worst) eff_worst = eff;
+                        int pc = hs_peer_cost[p] >= 1 ? hs_peer_cost[p] - 1 : -1; if (pc > bump) bump = pc;
+                        ku += snprintf(u + ku, sizeof u - ku, "%s player %d p50 %.1f p90 %.1f ms (%d), cost +%s", p > 1 ? ";" : "", p + 1, p50 / 1000.0, p90 / 1000.0, kk,
+                                       pc < 0 ? "? (an older game)" : pc == 0 ? "0" : pc == 1 ? "1" : "2");
+                        if (ku >= sizeof u) ku = sizeof u - 1;
+                    }
+                    int v4 = rbad_v4_frames(eff_worst, 1000), old = net_delay;
+                    net_delay = rbn_auto_v5_delay(eff_worst, bump, old);   /* (hle_rb_net.c: never under the 0.5.x rule, 8-9 from ~259 ms) */
+                    fprintf(stderr, "[rb] handshake: input delay Auto v5 (SSBU Arena's rule, SSBU_RB_AUTO_DELAY_V5=1):%s; covered %.1f ms -> v4 %d, + %d for the rollback cost (this PC +%d) -> %d (at most %d%s)\n",
+                            u, eff_worst / 1000.0, v4, bump, bump_own, net_delay, RBAD_V4_MAX, old > v4 + bump && old > RBAD_V4_MAX ? ", the 0.5.x rule's higher delay kept" : "");
+                }
                 net_delay_how = NET_DELAY_AUTO;
             } else { fprintf(stderr, "[rb] handshake: input delay %d (set)\n", net_delay); net_delay_how = NET_DELAY_FIXED; }
             hs_delay_ready = 1;
@@ -5298,6 +5377,7 @@ static void online_forget(const char *why) {
     hs_agreed = 0; hs_seed = 0; hs_delay_ready = 0; net_delay = online_delay_set;
     memset(hs_agreed_by, 0, sizeof hs_agreed_by); memset(hs_peer_t, 0, sizeof hs_peer_t); memset(hs_peer_t_at, 0, sizeof hs_peer_t_at);
     memset(hs_rtt_min, 0, sizeof hs_rtt_min); memset(hs_rtt_t0, 0, sizeof hs_rtt_t0); memset(hs_rtt_n, 0, sizeof hs_rtt_n);
+    memset(hs_rtt_ring_n, 0, sizeof hs_rtt_ring_n); memset(hs_peer_cost, 0, sizeof hs_peer_cost);
     for (int p = 0; p < RBN_PLAYERS; p++) net_ping_reset(&ping_hist[p]);
     net_delay_how = NET_DELAY_UNKNOWN;
     ch_have_mine = 0; memset(ch_have_peer, 0, sizeof ch_have_peer);

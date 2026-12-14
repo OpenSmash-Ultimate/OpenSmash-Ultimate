@@ -215,6 +215,17 @@ int main(int argc, char **argv) {
         rb_setenv("SSBU_RB_AUTO_DELAY_V2", "1");
         for (unsigned i = 0; i < sizeof v / sizeof *v; i++)
             if (rbn_online_delay_for_rtt(v[i].rtt) != v[i].d) { fprintf(stderr, "FAIL: online delay (V2) for %.1f ms is %d, not %d\n", v[i].rtt, rbn_online_delay_for_rtt(v[i].rtt), v[i].d); return 1; }
+        /* (0.6.0) Auto v5, SSBU Arena's rule: v4 of the covered round trip (46 ms -> 4, 87 -> 5, 132 -> 6, 144+ -> 7) + the rollback
+         * cost's 0..2 frames, at least 2, at most 7, never under the 0.5.x rule's delay (old) */
+        static const struct { long eff_us; int bump, old, d; } a[] = {{0, 0, 1, 2}, {5000, 0, 1, 2}, {10667, 0, 1, 3}, {46000, 0, 2, 4}, {60000, 0, 2, 4},
+            {87000, 0, 2, 5}, {110000, 0, 3, 5}, {132000, 0, 4, 6}, {144000, 0, 4, 7}, {400000, 0, 7, 7}, {46000, 1, 2, 5}, {46000, 2, 2, 6},
+            {46000, 3, 2, 6}, {132000, 2, 4, 7}, {5000, 2, 1, 4}, {300000, 0, 9, 9}, {270000, 2, 8, 8}, {60000, -1, 2, 4}};
+        for (unsigned i = 0; i < sizeof a / sizeof *a; i++)
+            if (rbn_auto_v5_delay(a[i].eff_us, a[i].bump, a[i].old) != a[i].d) { fprintf(stderr, "FAIL: Auto v5 for %ld us, +%d, 0.5.x %d is %d, not %d\n", a[i].eff_us, a[i].bump, a[i].old, rbn_auto_v5_delay(a[i].eff_us, a[i].bump, a[i].old), a[i].d); return 1; }
+        for (double rtt = 0; rtt <= 600; rtt += 0.5) {   /* (v5 never under the 0.5.x rule, for a steady ping: eff = the round trip) */
+            int old = rbn_online_delay_for_rtt(rtt), d = rbn_auto_v5_delay((long)(rtt * 1000), 0, old);
+            if (d < old || d < 2 || (d > 7 && d != old)) { fprintf(stderr, "FAIL: Auto v5 at %.1f ms: %d against the 0.5.x rule's %d\n", rtt, d, old); return 1; }
+        }
     }
     {   /* CHOICE: built and parsed back the same */
         RbnChoice c = {0, 3, 1, 1, 0xc100000000123456ull, {0}}, d;
