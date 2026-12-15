@@ -1,7 +1,8 @@
-"""The opponent-quit notice (runtime/quit_notice.h's rules; runtime/hle_rb_core.c quit_watch): after a 1-on-1 rollback
+"""The opponent-quit notice (runtime/quit_notice.h's rules and hle_rb_core.c's QUIT_NOTICE_062 block; runtime/hle_rb_core.c quit_watch): after a 1-on-1 rollback
 fight that ended normally, the other game silent for a few seconds, its silence begun at or soon after the end, gets a
 message; a game gone before the end, or still heard after the window, gets none. SSBU_QUIT_NOTICE=0 arms nothing. The
-header is built alone with clang (clang-cl on Windows); the wiring is read as text."""
+header is built alone with clang (clang-cl on Windows), with the 0.6.2 rules taken from hle_rb_core.c (kept out of the
+header so an update compiles only the changed runtime files); the wiring is read as text."""
 from pathlib import Path
 import os
 import shutil
@@ -21,6 +22,7 @@ else:
 
 SOURCE = r'''#include <stdio.h>
 #include "quit_notice.h"
+@@QUIT_NOTICE_062@@
 #define CHECK(x) do { if (!(x)) { printf("failed: %s (line %d)\n", #x, __LINE__); return 1; } } while (0)
 #define STEPL(last, now, link) quit_notice_step(end, last, now, 3000, 20000, 10000, 60000, link)
 #define STEP(last, now) STEPL(last, now, 300)
@@ -131,12 +133,19 @@ def read(rel):
     return (ROOT / rel).read_text(encoding='utf-8-sig')
 
 
+def block_062():
+    """hle_rb_core.c's 0.6.2 rules (armed_for, LATE_GN, room_end_drop), between its QUIT_NOTICE_062 markers."""
+    core = read('runtime/hle_rb_core.c')
+    a = core.index('/* QUIT_NOTICE_062 begin')
+    return core[a:core.index('/* QUIT_NOTICE_062 end */', a)]
+
+
 @unittest.skipUnless(HAVE_CLANG, 'needs clang-cl on Windows (deps\\llvm, or Visual Studio\'s C++ Clang tools), or clang')
 class QuitNoticeRules(unittest.TestCase):
     def test_rules(self):
         with tempfile.TemporaryDirectory(prefix='quitnotice ') as tmp:
             src = os.path.join(tmp, 'quitnotice.c')
-            Path(src).write_text(SOURCE)
+            Path(src).write_text(SOURCE.replace('@@QUIT_NOTICE_062@@', block_062()))
             if os.name == 'nt':
                 exe = os.path.join(tmp, 'quitnotice.exe')
                 cmd = [cc.CLANG, '/nologo', *cc.LINK_FLAGS, '/I', str(ROOT / 'runtime'), src, '/Fe' + exe, '/Fo' + tmp + os.sep,
@@ -153,6 +162,15 @@ class QuitNoticeRules(unittest.TestCase):
 class QuitNoticeWiring(unittest.TestCase):
     def test_text_only_opponent_disconnected(self):
         self.assertIn('#define QUIT_NOTICE_TEXT "Opponent disconnected"\n', read('runtime/quit_notice.h'))
+
+    def test_062_rules_after_the_header(self):
+        """(0.6.2) The 0.6.2 rules sit in hle_rb_core.c right after the header (none of them in it: no runtime header changed)."""
+        core = read('runtime/hle_rb_core.c')
+        self.assertLess(core.index('#include "quit_notice.h"'), core.index('/* QUIT_NOTICE_062 begin'))
+        b = block_062()
+        for name in ('static int quit_notice_armed_for(', '#define QUIT_NOTICE_LATE_GN_MS', 'static int quit_notice_room_end_drop('):
+            self.assertIn(name, b)
+            self.assertNotIn(name, read('runtime/quit_notice.h'))
 
     def test_error_hook_narrow(self):
         """SSBU_QUIT_NOERR: the error queue hook drops only calls from the fight netcode's end, after the notice; else the original."""

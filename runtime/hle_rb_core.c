@@ -5436,6 +5436,37 @@ static double here_quiet_until;   /* (this game's set-up left the match to the g
  * TEST switch SSBU_TEST_QUIT_AT_END=<ms> (default off): this game ends itself that long after a match's fight is over
  * (the other game of a pair is then the one the notice is for). */
 #include "quit_notice.h"
+/* QUIT_NOTICE_062 begin: the 0.6.2 rules, here and not in quit_notice.h (a changed runtime header would compile the whole
+ * runtime again on an update; tests/test_quit_notice.py builds this block with the header). */
+/* (0.6.2) Where the watch is armed at all: only a Quickplay (Online, melee mode 14) 1-on-1. In a Battle Arena (melee mode
+ * 20) and a Local Wireless room the match's own session ends a moment after the fight - both games go back to the room,
+ * whose traffic is not the match's - so both games fell silent to each other ~0.5 s after every normal end and BOTH
+ * showed "Opponent disconnected" (0.6.0 player logs, a 2-player Battle Arena: "nothing from the other game for 3.0 s,
+ * last heard 0.6 s after the fight's end" on each game, at the same match). Silence there says nothing of a quit.
+ * mode: the set-up's melee mode; room: a Local Wireless room's match. */
+#define QUIT_NOTICE_ONLINE_MELEE 14
+static int quit_notice_armed_for(int mode, int room) { return !room && mode == QUIT_NOTICE_ONLINE_MELEE; }
+
+/* (0.6.2) The silence of a fight of the game's own netcode (#686, no rollback): it must begin within this of the fight's
+ * end. Its results are not mirrored between the games, so the other game leaving its results first (its player pressed on)
+ * ended its session: a 0.6.0 Quickplay log shows the notice for a silence begun 11.5 s after the end, the other game up and
+ * this one already back on character select. A game closed at the last KO falls silent within ~0.5 s. */
+#define QUIT_NOTICE_LATE_GN_MS 5000.0
+
+/* (0.6.2) A Battle Arena's rollback 1-on-1: as the fight ends, each game's own netcode ends the match's session on its own
+ * clock (rollback ends the fight on each game at its own moment, ~a round trip apart), and the later game's station
+ * handler (13.0.5 main+0x16b3bc0: the other station left while this one's arena state is not yet 7 or 8) queues -984
+ * (-0x3d8) from main+0x16b3d18: the game's communication error, and it leaves the arena (0.6.0 logs: one game of the
+ * pair queued it 0.5 s after the fight's end and was back on the main menu 20 s after the results; the other, whose
+ * session ended first, queued nothing and stayed in the arena). Dropped (1) only from that caller, that code, within
+ * QUIT_ROOM_END_MS after such a fight's normal end (room_end > 0) and with this game's own relay link alive. */
+#define QUIT_ROOM_END_MS 10000.0
+static int quit_notice_room_end_drop(double now, double room_end, int code, int from_room_end, double link_ago) {
+    if (room_end <= 0 || !from_room_end || code != -0x3d8) return 0;
+    if (now < room_end || now - room_end > QUIT_ROOM_END_MS) return 0;
+    return link_ago >= 0 && link_ago <= QUIT_NOTICE_LINK_MS;
+}
+/* QUIT_NOTICE_062 end */
 void menu_toast_for(const char *text, unsigned ms);   /* (gpu_menu.c) */
 double net_heard_ago(u32 ip);   /* (hle_net.c, net.h) */
 double net_link_heard_ms(void);   /* (net_relay.c, net.h) */
@@ -5607,7 +5638,7 @@ static void quit_watch_arm(void) {
         return;
     }
     {   /* (0.6.2) Quickplay only: in a Battle Arena or a Local Wireless room both games fall silent to each other after every
-         * normal end (quit_notice.h quit_notice_armed_for). SSBU_QUIT_NOTICE_ROOMS=1: watched there too, as 0.6.0/0.6.1. */
+         * normal end (QUIT_NOTICE_062 quit_notice_armed_for). SSBU_QUIT_NOTICE_ROOMS=1: watched there too, as 0.6.0/0.6.1. */
         const char *r = getenv("SSBU_QUIT_NOTICE_ROOMS");
         if (!(r && *r == '1') && !quit_notice_armed_for(online_hdr[0], online_lw)) {
             if (!online_lw && online_hdr[0] == ARENA_MELEE) quit_room_end_ms = now_ms();   /* (its session's end error: quit_errq_hook) */
