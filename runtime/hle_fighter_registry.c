@@ -721,11 +721,21 @@ static void nm_h_fmt(Ctx *c, void *user) {
         if (nm) {
             nm->requests++;
             if (!rt_module_named(nm->donor_module, NULL, NULL)) {
-                c->x[4] = (u64)(uintptr_t)nm->f.donor;   /* the donor's image is a dependency: this request loads it */
+                /* the donor's image is a dependency: this request loads it. The donor's name goes to the guest's stack, below
+                 * its sp, and x4 is its GUEST address: nm->f.donor is host memory (g_nm), no guest address on macOS (RT_MEMBASE:
+                 * the guest's memory sits 1 TiB up), where the formatter would read it as one - the mastery panel's bus error.
+                 * The 64 bytes at sp (stack arguments the formatter may take past x7) are copied down with the new sp. */
+                u64 sp = c->sp, nlen = strlen(nm->f.donor) + 1;
+                u64 copy = (sp - 64 - ((nlen + 15) & ~15ull)) & ~15ull;
+                for (u64 i = 0; i < 64; i += 8) st64(copy + i, ld64(sp + i));
+                for (u64 i = 0; i < nlen; i++) st8(copy + 64 + i, (u8)nm->f.donor[i]);
+                c->x[4] = copy + 64;
                 nm->substituted++;
                 nm_log("[registry] module request lua2cpp_%s (request object %llx): answered by OUR module (no NRO of that name); its donor image %s is not loaded: "
                        "this request loads it", name, (unsigned long long)req, nm->donor_module);
+                c->sp = copy;
                 g_nm_o_fmt(c);
+                c->sp = sp;
                 return;
             }
             *P(u8, req + 0x132) = 1;   /* "loaded", as the worker writes it */
