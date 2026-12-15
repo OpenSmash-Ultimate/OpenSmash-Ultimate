@@ -85,8 +85,10 @@ class SelectPanel(unittest.TestCase):
         w = body(p, 'HLE_WRAP(7101a1c070) {')
         self.assertIn('if (!row || !vals || !panel_on()) { f_7101a1c070_orig(c); return; }', w, 'every other caller: the game\'s own')
         self.assertIn('else mine[0] = 0;', w, 'no points known, rows 2 and 3: ---')
-        self.assertIn('c->x[1] = (u64)(uintptr_t)mine;', w, 'the game\'s values are never written')
-        self.assertNotIn('st32(', w)
+        # (0.6.2, 8465940f) our copy goes to the guest's stack (macOS: no host pointer in x1); the game's values are never written
+        self.assertIn('c->x[1] = copy;', w, 'the game\'s values are never written')
+        self.assertNotIn('st32(vals', w)
+        self.assertIn('st32(copy + 4ull * (u64)i, mine[i])', w)
 
     def test_switch(self):
         self.assertIn('getenv("SSBU_MASTERY_PANEL")', src('hle_mastery_panel.c'))
