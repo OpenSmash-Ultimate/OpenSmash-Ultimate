@@ -470,6 +470,18 @@ static void game_lock_take(void) {
 }
 #endif
 
+#ifdef __linux__
+/* Any exit() once the renderer runs - the game's own, or Xlib's when the X server goes (a Game Mode session closing) -
+ * ends here, with the code it was given: the C++ libraries' destructors would otherwise run under DXVK's and the
+ * driver's threads ("terminate called after throwing an instance of 'std::system_error'"). What the game registered
+ * later (the lobby's goodbye, the router's port) has run by then; ExitProcess ends the same way. */
+static void exit_now(int code, void *unused) {
+    (void)unused;
+    fflush(NULL);
+    _exit(code);
+}
+#endif
+
 /* Direct3D 11 is DXVK's: always on Linux; on Windows when d3d11.dll is not the system's (the
  * DXVK test builds of tools/linux/wintest.py). */
 static int on_dxvk(void) {
@@ -927,6 +939,9 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
         if (t) CloseHandle(t); else prewarm_listed = 2;
     }
     else if (!prewarm) fprintf(stderr, "[gfx] prewarm: off (SSBU_SHADER_PREWARM=1 turns it on)\n");
+#ifdef __linux__
+    on_exit(exit_now, NULL);
+#endif
     ready = 1;
     fprintf(stderr, "[gfx] Direct3D 11 ready%s\n", compile_dev ? " (shaders compile on a device of their own first)" : "");
     if (nvidia) nv_cache_check(0);   /* (the driver's cache size against its setting, in the log: gpu_nvcache.c) */
