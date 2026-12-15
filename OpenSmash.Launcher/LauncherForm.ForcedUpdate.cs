@@ -187,7 +187,9 @@ namespace OpenSmash.Launcher
 
         void OpenUpdateLog()
         {
-            foreach (var f in new[] { Path.Combine(_repo, "build", "launcher_update.log"), Path.Combine(_repo, "build", "update_last.log") })
+            // (0.6.2, A014D85F) the updater's own output first (its error is there), then the installer's transcript, then
+            // the update check's lines
+            foreach (var f in new[] { UpdateOutputLog(_repo), Path.Combine(_repo, "install.log"), Path.Combine(_repo, "build", "launcher_update.log") })
             {
                 if (!File.Exists(f)) continue;
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(f) { UseShellExecute = true }); } catch { }

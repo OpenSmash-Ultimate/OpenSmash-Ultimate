@@ -1318,6 +1318,7 @@ namespace OpenSmash.Launcher
                 else await RefreshInstallerWithoutShortUnpackAsync(script, installer);
                 var result = await Task.Run(() => RunPowerShellUpdate(script));
                 output = result.Output;
+                SaveUpdateOutput(_repo, result.Code, output);   // (0.6.2, A014D85F: "OPEN THE LOG" had nothing of this)
                 launcherSwapped = output.Contains("The launcher was updated too");   // (the installer put the latest release's OpenSmash.exe here)
                 if (result.Code != 0) throw new InvalidOperationException(UiLocale.Text("The updater stopped (exit ") + result.Code + ").");
                 else await RunPythonStepAsync("UPDATING PYTHON PACKAGES");   // (an update can need a new package)
@@ -1513,6 +1514,24 @@ namespace OpenSmash.Launcher
             string tmp = script + ".new";
             await File.WriteAllBytesAsync(tmp, body);
             File.Move(tmp, script, true);
+        }
+
+        /// <summary>(0.6.2, A014D85F) The updater's whole output, kept in build\logs\source_update.log (the report sends
+        /// it; "OPEN THE LOG" opens it): "The updater stopped (exit 1)" came with build\launcher_update.log alone, which
+        /// holds the update check's lines and not the updater's error. Never a reason to stop.</summary>
+        internal static string UpdateOutputLog(string root) => Path.Combine(root, "build", "logs", "source_update.log");
+
+        internal static void SaveUpdateOutput(string root, int code, string output)
+        {
+            try
+            {
+                string path = UpdateOutputLog(root);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "# tools\\install_opensmash.ps1 -UpdateOnly, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                                        ", exit " + code + "\r\n" + (output ?? ""));
+                OpenSmash.Core.Updater.Log(root, "updater exit " + code + ": its output is in " + path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
         }
 
         static (int Code, string Output) RunPowerShellUpdate(string script, string only = "-UpdateOnly", Action<string>? onLine = null,
