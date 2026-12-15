@@ -375,7 +375,8 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertIn('TRIES 3', out)
         self.assertIn('GAVE UP still in use', out)
         installer = SCRIPT.read_text(encoding='utf-8')
-        self.assertIn("[IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')", installer)
+        self.assertIn("$lock = Open-UpdateLock $lockFile", installer)
+        self.assertIn("[IO.File]::Open($LockFile, 'OpenOrCreate', 'ReadWrite', 'Read')", installer)
 
     def test_update_zip_leaves_tests_out(self):
         # (0.5.9: an antivirus quarantining tests\desktop\NativeWindowChecks.cs stopped the update) tests/ is not
@@ -396,10 +397,119 @@ class InstallerDecisionTests(unittest.TestCase):
         installer = SCRIPT.read_text(encoding='utf-8')
         body = installer[installer.index('function Update-FromZipLocked'):]
         body = body[:body.index('$removed = Get-RemovedPaths')]
-        self.assertIn("$skip = @('tests/')", body)
-        self.assertIn("if ($env:SSBU_UPDATE_TESTS -eq '1') { $skip = @() }", body)
-        self.assertIn('Expand-ZipShort $zip $extract -Skip $skip', body)
+        self.assertIn("$skip = @('tests/', 'ssbu-recomp/scripts/bootstrap.ps1')", body)
+        self.assertIn("if ($env:SSBU_UPDATE_TESTS -eq '1') { $skip = @('ssbu-recomp/scripts/bootstrap.ps1') }", body)
+        self.assertIn('Expand-ZipShort $zip $extract -Skip $skip -Optional $optional', body)
         self.assertIn('$p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase)', body)
+
+    def test_update_zip_optional_file_blocked_only_warns(self):
+        # (0.6.2, U2: "ExtractToFile ... contains a virus" on ssbu-recomp/scripts/bootstrap.ps1) a file of an optional
+        # folder that cannot be written is left out with a warning; any other file still stops the unpack
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            z = os.path.join(tmp, 'a.zip')
+            top = 'OpenSmash-Ultimate-' + 'a' * 40 + '/'
+            with zipfile.ZipFile(z, 'w') as f:
+                f.writestr(top + 'tools/recomp.py', 'x')
+                f.writestr(top + 'ssbu-recomp/scripts/bootstrap.ps1', 'b')
+                f.writestr(top + 'ssbu-recomp/scripts/installer_window.ps1', 'w')
+                f.writestr(top + 'runtime/recomp.h', 'h')
+            for sub, held in (('x', 'ssbu-recomp/scripts/installer_window.ps1'), ('y', 'runtime/recomp.h')):
+                dest = Path(tmp, sub, 's', *held.split('/'))
+                dest.parent.mkdir(parents=True)
+                dest.write_text('old')
+                out = ps_text(f"function Write-Warn {{ param($m) Write-Host \"WARN $m\" }}; "
+                              f"$h = [IO.File]::Open('{dest}', 'Open', 'Read', 'None'); "
+                              f"try {{ [void](Expand-ZipShort '{z}' '{tmp}\\{sub}' -Skip @('ssbu-recomp/scripts/bootstrap.ps1') -Optional @('tests/', 'ssbu-recomp/scripts/')); 'UNPACKED' }} "
+                              "catch { 'STOPPED ' + $_.Exception.Message } finally { $h.Dispose() }")
+                if sub == 'x':
+                    self.assertIn('UNPACKED', out)
+                    self.assertIn('WARN ssbu-recomp/scripts/installer_window.ps1 was not unpacked', out)
+                    self.assertFalse(Path(tmp, 'x', 's', 'ssbu-recomp', 'scripts', 'bootstrap.ps1').exists())
+                    self.assertTrue(Path(tmp, 'x', 's', 'runtime', 'recomp.h').is_file())
+                else:
+                    self.assertIn('STOPPED', out)
+        got = ps("@{ a = (Test-OptionalUpdatePath 'ssbu-recomp/scripts/bootstrap.ps1' @('tests/', 'ssbu-recomp/scripts/')); "
+                 "b = (Test-OptionalUpdatePath 'ssbu-recomp\\scripts\\x.py' @('ssbu-recomp/scripts/')); "
+                 "c = (Test-OptionalUpdatePath 'tools/recomp.py' @('tests/', 'ssbu-recomp/scripts/')) }")
+        self.assertEqual(got, {'a': True, 'b': True, 'c': False})
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('if (Test-OptionalUpdatePath $rel $optional) { Write-Warn', installer)
+
+    def test_update_lock_left_behind(self):
+        # (0.6.2, U7: "update.lock is held" on 3 PCs) a read-only lock is made again; one held while no update runs is
+        # not waited for; one whose id is a live process stops the update, as before
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp, 'update.lock')
+            lock.write_text('')
+            os.chmod(lock, 0o444)
+            out = ps_text("function Write-Warn { param($m) Write-Host \"WARN $m\" }; "
+                          f"$l = Open-UpdateLock '{lock}' 1; if ($l) {{ 'OPEN'; $l.Dispose() }} else {{ 'NONE' }}")
+            self.assertIn('OPEN', out)
+            self.assertRegex(lock.read_text(), r'^\d+ \d{4}-')
+            # held by this same session, no id readable, no other updater: not waited for
+            out = ps_text("function Write-Warn { param($m) Write-Host \"WARN $m\" }; "
+                          "function Get-CimInstance { @() }; "
+                          f"$h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'None'); "
+                          f"try {{ $l = Open-UpdateLock '{lock}' 1; if ($l) {{ 'OPEN' }} else {{ 'NONE' }} }} finally {{ $h.Dispose() }}")
+            self.assertIn('NONE', out)
+            self.assertIn('WARN deps\\update.lock is left from an update that no longer runs', out)
+            # held, with the id of a live process (this test's own) in it: stops
+            lock.write_text(f'{os.getpid()} 2026-12-15T10:00:00Z\n')
+            out = ps_text(f"$h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'Read'); "
+                          f"try {{ $l = Open-UpdateLock '{lock}' 1; 'OPEN' }} catch {{ 'STOPPED ' + $_.Exception.Message }} finally {{ $h.Dispose() }}")
+            self.assertIn(f'STOPPED Another OpenSmash update is running in this folder (deps\\update.lock is held by process {os.getpid()})', out)
+            # the id of a process that is gone: not waited for
+            lock.write_text('999999 2026-12-15T10:00:00Z\n')
+            out = ps_text("function Write-Warn { param($m) Write-Host \"WARN $m\" }; "
+                          f"$h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'Read'); "
+                          f"try {{ $l = Open-UpdateLock '{lock}' 1; if ($l) {{ 'OPEN' }} else {{ 'NONE' }} }} finally {{ $h.Dispose() }}")
+            self.assertIn('NONE', out)
+
+    def test_update_build_frees_the_game_files(self):
+        # (0.6.2, U4: lld-link "permission denied" on build\ssbu.exe / ssbu_game.dll) a file in use is renamed to .old
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in ('ssbu.exe', 'ssbu_game.dll'):
+                Path(tmp, n).write_text(n)
+            Path(tmp, 'ssbu.exe.old').write_text('older')
+            dll = Path(tmp, 'ssbu_game.dll')
+            out = ps_text("function Write-Warn { param($m) Write-Host \"WARN $m\" }; "
+                          f"$h = [IO.File]::Open('{dll}', 'Open', 'Read', 'ReadWrite, Delete'); "
+                          f"try {{ Unlock-GameBuild '{tmp}' 1; 'FREE' }} catch {{ 'STOPPED ' + $_.Exception.Message }} finally {{ $h.Dispose() }}")
+            self.assertIn('FREE', out)
+            self.assertIn('WARN build\\ssbu_game.dll was in use', out)
+            self.assertFalse(dll.exists())
+            self.assertEqual(Path(tmp, 'ssbu_game.dll.old').read_text(), 'ssbu_game.dll')
+            self.assertEqual(Path(tmp, 'ssbu.exe').read_text(), 'ssbu.exe')   # (not in use: left as it is)
+            # what was renamed is removed at the next update, with deps\update-<n>
+            root = Path(tmp, 'root')
+            (root / 'build').mkdir(parents=True)
+            (root / 'build' / 'ssbu_game.dll.old').write_bytes(b'x' * 1000)
+            (root / 'build' / 'ssbu_game.dll').write_bytes(b'x')
+            (root / 'deps' / 'update-2').mkdir(parents=True)
+            (root / 'deps' / 'update-2' / 'f').write_bytes(b'x' * 1000)
+            got = ps(f"Remove-UpdateLeftovers '{root}'")
+            self.assertGreater(got, 0)
+            self.assertFalse((root / 'build' / 'ssbu_game.dll.old').exists())
+            self.assertFalse((root / 'deps' / 'update-2').exists())
+            self.assertTrue((root / 'build' / 'ssbu_game.dll').exists())
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn("if (-not $DryRun) { Unlock-GameBuild (Join-Path $Root 'build') }", installer)
+
+    def test_update_disk_verdict(self):
+        # (0.6.2, U5: updates stopped at 1-6 GB short of 17-26 GB) a small shortfall warns, a real one stops
+        got = ps("@{ ok = (Get-UpdateDiskVerdict 30 26); w1 = (Get-UpdateDiskVerdict 20.5 26); w2 = (Get-UpdateDiskVerdict 12 17); "
+                 "s1 = (Get-UpdateDiskVerdict 10 26); s2 = (Get-UpdateDiskVerdict 3 5); s3 = (Get-UpdateDiskVerdict 11 17) }")
+        self.assertEqual(got, {'ok': 'ok', 'w1': 'warn', 'w2': 'warn', 's1': 'stop', 's2': 'stop', 's3': 'stop'})
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn("if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_STRICT -ne '1') { $verdict = Get-UpdateDiskVerdict $free $need }", installer)
+
+    def test_smart_app_control_state(self):
+        # (0.6.2, U1) read from the registry: 0, 1, 2, or nothing
+        got = ps("@{ v = (Get-SmartAppControlState) }")
+        self.assertIn(got['v'], (None, 0, 1, 2))
+        installer = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn("if ((Get-SmartAppControlState) -eq 1) { Write-Warn $SmartAppControlAdvice }", installer)
 
     def test_update_uses_a_fresh_folder_when_the_old_one_is_stuck(self):
         # (0.6.1: Defender blocked deps\update\x\s\ssbu-recomp\scripts\bootstrap.ps1 left by an earlier update, and
