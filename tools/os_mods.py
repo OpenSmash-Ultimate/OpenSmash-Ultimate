@@ -21,6 +21,7 @@
     os_mods.py hdr-update              install the pinned version (RESULT: updated, version), then apply
     os_mods.py hdr-setup               ARCropolis' HDR workspace made (HDR's folders alone), not made the active one: the
                                        launcher's Settings > Mods > HDR turned on (applies first when HDR isn't shown yet)
+    os_mods.py hdr-ready               whether HDR's plugins are ready to start it (RESULT: ready, reason, fix "build")
     os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
                                        the active one, or the one before it again (tools/arc_workspace.py); the
                                        switches and plugins stay as they are (RESULT: changed: applied the first time)
@@ -105,6 +106,9 @@ def set_switches(tree, names, on):
             raise mods.Error(f"no mod called {name}")
         if on and isinstance(only, dict) and not only.get("workspace") and name not in (only.get("mods") or ()):   # (HDR only: mods.Tree.load keeps it off anyway)
             raise mods.Error(f"{name}: HDR mode runs HDR's mods only. Pick Play in the launcher to play with your mods")
+        if on and name in mods.hdr_seen(tree):   # (0.6.2: HDR is a profile of its own; mods.Tree.load turned it off again)
+            raise mods.Error("HewDraw Remix isn't one of your mods: it runs on its own with PLAY HDR (the HDR card), "
+                             "never with PLAY MODDED")
         changed |= bool(state["mods"][name].get("enabled")) != bool(on)
         state["mods"][name]["enabled"] = bool(on)
     tree.save(state)
@@ -335,12 +339,23 @@ def recomp_line_busy(line, root):
 
 
 def fetch_plugins(tree, every, log):
+    old = set(std_plugins.outdated(tree.root))   # (0.6.2: an older release - Smashline 1.6 - fetched again too)
     for name, plugin in std_plugins.PLUGINS.items():
         if plugin[5] != "runs":
             continue
         have = os.path.exists(os.path.join(std_plugins.folder(tree.root), name))
-        if every or not have:
-            std_plugins.fetch(tree.root, name, log)
+        if name in old:
+            log(f"{name}: an older release than OpenSmash's {plugin[0]}: fetching {plugin[0]}")
+        if every or not have or name in old:
+            try:
+                std_plugins.fetch(tree.root, name, log)
+            except SystemExit as e:   # (std_plugins.fetch says a refused download this way)
+                raise mods.Error(str(e)) from None
+            except OSError as e:
+                if name in old:
+                    raise mods.Error(f"{name} {plugin[0]} could not be downloaded ({e}): HDR needs it. "
+                                     "Check the connection and press UPDATE PLUGINS again") from None
+                raise
 
 
 def main(argv):
@@ -419,6 +434,9 @@ def main(argv):
                 mods.apply(tree, log)
                 hdr.make_workspace(tree, log)
             return result(True, version=hdr.installed(tree))
+        if cmd == "hdr-ready":   # (0.6.2, before every HDR start: its plugins ready, or why not - the launcher builds then)
+            why = hdr.plugins_reason(tree)
+            return result(True, ready=why is None, reason=(why or {}).get("reason", ""), fix=(why or {}).get("fix", ""))
         if cmd == "hdr-only":
             if len(argv) < 3 or argv[2] not in ("on", "off"):
                 raise mods.Error("hdr-only on|off")
@@ -491,6 +509,10 @@ def main(argv):
             code = skyline.build(tree.root, skyline.build_jobs(), log)
             if code:
                 raise mods.Error("the plugin build stopped")
+            try:   # (0.6.2: what this build could not clear isn't asked for again at every HDR start: hdr.plugins_reason)
+                hdr.note_build(tree)
+            except Exception as e:
+                log(f"HDR: its plugins' state not noted: {e}")
             return result(True)
         if cmd == "conflicts":   # (TRLLZR's mod manager ideas, NOTICE.md; mods.py does the work)
             found = mods.conflicts(tree)

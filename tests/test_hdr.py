@@ -259,14 +259,16 @@ class HdrOnly(unittest.TestCase):
         self.assertEqual(self.enabled(), {'My Skin', 'Moveset'})
         self.assertTrue(self.tree.load()['hdr_only']['workspace'])
 
-    def test_only_keeps_hdr_on_after_if_it_was(self):
+    def test_play_after_hdr_mode_has_no_hdr_even_if_it_was_on(self):
         arc_config(self.root)
         self.package(self.root / 'pkg')
         hdr.install(self.tree, str(self.root / 'pkg'), lambda s: None)
         hdr.set_on(self.tree, True, lambda s: None)   # (HDR with the user's mods, from the Mods app)
         hdr.set_only(self.tree, True, lambda s: None)
         hdr.set_only(self.tree, False, lambda s: None)
-        self.assertEqual(self.enabled(), {'My Skin', 'Moveset'} | set(hdr.MODS))
+        # (0.6.2: a start that isn't HDR's - PLAY MODDED, Vanilla - never has HDR: its switch among the mods goes off)
+        self.assertEqual(self.enabled(), {'My Skin', 'Moveset'})
+        self.assertNotIn('hdr_in_play', self.tree.load())
 
     def test_only_needs_hdr(self):
         with self.assertRaises(hdr.Error):
@@ -299,7 +301,9 @@ class HdrOnly(unittest.TestCase):
         self.assertTrue(hdr.set_only(self.tree, False, quiet))   # (back: an apply, which shows every folder again)
         sync()
         shown = (self.root / 'dump' / 'skyline' / 'mods.txt').read_text().splitlines()
-        self.assertTrue({'My Skin', 'Moveset'} <= set(shown) and set(hdr.MODS) <= set(shown))
+        self.assertEqual(set(shown), {'My Skin', 'Moveset'})   # (0.6.2: Play mounts no folder of HDR's)
+        every = (self.root / 'dump' / 'skyline' / 'mods_all.txt').read_text().splitlines()
+        self.assertTrue({'My Skin', 'Moveset'} <= set(every) and set(hdr.MODS) <= set(every))
         self.assertEqual(json.loads((d / 'workspace_list').read_text()), {'Default': 'presets', 'HDR': 'hdr_preset'})
         self.assertEqual(set(json.loads((d / 'hdr_preset').read_text())), {aw.mod_hash(m) for m in hdr.MODS})
         self.assertEqual(set(json.loads((d / 'presets').read_text())), {aw.mod_hash(n) for n in ('My Skin', 'Moveset')})
@@ -1029,3 +1033,179 @@ class HdrDownload(unittest.TestCase):
             rec = json.loads((root / 'dump' / 'hdr' / 'installed.json').read_text())
             self.assertEqual((rec['sha256'], rec['pin']), ('a' * 64, 'a' * 64))
             self.assertTrue((root / 'mods' / 'hdr-stages' / 'fighter' / 'x.bin').is_file())
+
+
+class Fix062(unittest.TestCase):
+    """(0.6.2, Discord 15/12) HDR a profile of its own: PLAY MODDED never mounts HDR's folders and HDR mode mounts them
+    alone (E3); netplay version 2 and HDR's queue code forced in HDR mode and put back after (E5); Smashline 1.x found and
+    fetched again, HDR's plugins checked before its start (E1, E2)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.quiet = lambda s: None
+        (self.root / 'config').mkdir()
+        (self.root / 'config' / 'version.ini').write_text('[v]\n')
+        for n in ('My Skin',) + hdr.MODS:
+            (self.root / 'mods' / n / 'fighter').mkdir(parents=True)
+        (self.root / 'dump' / 'hdr').mkdir(parents=True)
+        (self.root / 'dump' / 'hdr' / 'installed.json').write_text(json.dumps({'version': hdr.VERSION}))
+        (self.root / 'dump' / 'skyline').mkdir(parents=True)
+        self.tree = mods.Tree(str(self.root))
+        state = self.tree.load()
+        state['mods']['My Skin']['enabled'] = True
+        self.tree.save(state)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mounted(self):
+        return (self.root / 'dump' / 'skyline' / 'mods.txt').read_text().splitlines()
+
+    def test_play_never_mounts_hdr_and_hdr_mode_mounts_it_alone(self):
+        import skyline
+        every = ['hdr', 'hdr-assets', 'hdr-stages', 'My Skin', '.hdr-shares']
+        (self.root / 'mods' / '.hdr-shares').mkdir()
+        (self.root / 'dump' / 'skyline' / 'mods_all.txt').write_text(''.join(r + '\n' for r in every))
+        skyline.write_mods_list(str(self.root), self.quiet)
+        self.assertEqual(self.mounted(), ['My Skin'])
+        state = self.tree.load()
+        state['hdr_only'] = {'workspace': True}
+        self.tree.save(state)
+        skyline.write_mods_list(str(self.root), self.quiet)
+        self.assertEqual(self.mounted(), ['hdr', 'hdr-assets', 'hdr-stages', '.hdr-shares'])
+        state = self.tree.load()
+        state.pop('hdr_only')
+        self.tree.save(state)
+        skyline.write_mods_list(str(self.root), self.quiet)
+        self.assertEqual(self.mounted(), ['My Skin'])
+
+    def test_an_apply_from_before_loses_hdr_s_folders_in_play(self):
+        import skyline
+        (self.root / 'dump' / 'skyline' / 'mods.txt').write_text('hdr\nhdr-assets\nhdr-stages\nMy Skin\n')
+        self.assertEqual(skyline.write_mods_list(str(self.root), self.quiet), ['My Skin'])
+        self.assertEqual(self.mounted(), ['My Skin'])
+        for n in hdr.MODS:   # (the folders themselves stay: nothing deleted)
+            self.assertTrue((self.root / 'mods' / n).is_dir())
+
+    def test_hdr_mode_off_turns_the_old_hdr_with_mods_switch_off(self):
+        state = self.tree.load()
+        state['hdr_in_play'] = True
+        for m in hdr.MODS:
+            state['mods'][m]['enabled'] = True
+        state['hdr_only'] = {'workspace': True}
+        self.tree.save(state)
+        with mock.patch.object(hdr, '_plugin_list', return_value=False), mock.patch('arc_workspace.activate', return_value=False):
+            hdr.set_only(self.tree, False, self.quiet)
+        state = self.tree.load()
+        self.assertNotIn('hdr_in_play', state)
+        self.assertFalse(any(state['mods'][m]['enabled'] for m in hdr.MODS))
+        self.assertTrue(state['mods']['My Skin']['enabled'])
+
+    def test_the_mod_list_s_switch_says_hdr_is_play_hdr_s(self):
+        import os_mods
+        with self.assertRaises(mods.Error) as e:
+            os_mods.set_switches(self.tree, ['hdr'], True)
+        self.assertIn('PLAY HDR', str(e.exception))
+        os_mods.set_switches(self.tree, ['hdr'], False)   # (off: fine)
+
+    def test_netplay_version_2_in_hdr_mode_and_back(self):
+        proto = self.root / 'config' / 'online_protocol.txt'
+        proto.write_text('3\n')
+        self.assertTrue(hdr_queue.protocol_enter(str(self.root), self.quiet))
+        self.assertEqual(proto.read_text().strip(), '2')
+        self.assertTrue(hdr_queue.protocol_enter(str(self.root), self.quiet) is False)   # (again: already 2)
+        self.assertTrue(hdr_queue.protocol_leave(str(self.root), self.quiet))
+        self.assertEqual(proto.read_text(), '3\n')
+        self.assertFalse((self.root / 'dump' / 'hdr' / 'protocol.json').exists())
+        proto.unlink()   # (no file: version 2 is the game's default - nothing written)
+        self.assertFalse(hdr_queue.protocol_enter(str(self.root), self.quiet))
+        self.assertFalse(proto.exists())
+
+    def test_a_version_picked_in_hdr_mode_stays(self):
+        proto = self.root / 'config' / 'online_protocol.txt'
+        proto.write_text('3\n')
+        hdr_queue.protocol_enter(str(self.root), self.quiet)
+        proto.write_text('3\n')   # (the game's menu, meanwhile)
+        self.assertFalse(hdr_queue.protocol_leave(str(self.root), self.quiet))
+        self.assertEqual(proto.read_text(), '3\n')
+
+    def test_set_only_forces_and_restores_the_version(self):
+        proto = self.root / 'config' / 'online_protocol.txt'
+        proto.write_text('3\n')
+        with mock.patch.object(hdr, 'bake_motion', return_value=False), mock.patch.object(hdr, 'quickplay'), \
+                mock.patch.object(hdr, '_plugin_list', return_value=False), mock.patch('arc_workspace.ready', return_value=True), \
+                mock.patch('arc_workspace.activate', return_value=True), mock.patch('arc_workspace.active_is', return_value=True):
+            hdr.set_only(self.tree, True, self.quiet)
+            self.assertEqual(proto.read_text().strip(), '2')
+            hdr.set_only(self.tree, False, self.quiet)
+        self.assertEqual(proto.read_text(), '3\n')
+
+    def test_hdr_queue_without_a_lobby_file(self):
+        server = self.root / 'online_server.txt'   # (config/ has none: the port folder's, which isn't there either)
+        hdr_queue.enter(str(self.root), self.quiet)
+        self.assertEqual(server.read_text().strip(), hdr_queue.OFFICIAL_LOBBY + ' hdr2')
+        self.assertTrue(hdr_queue.leave(str(self.root), self.quiet))
+        self.assertFalse(server.exists())   # (the file it made, and only that, gone: the default again)
+
+    def smashline(self, data):
+        d = self.root / 'skyline' / 'plugins'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'libsmashline_plugin.nro').write_bytes(data)
+
+    def test_smashline_1_6_is_found_and_fetched_again(self):
+        import os_mods
+        import std_plugins
+        self.smashline(b'NRO0 smashline 1.6.8 smashline_replace_status')
+        self.assertEqual(std_plugins.outdated(str(self.root)), ['libsmashline_plugin.nro'])
+        self.assertEqual(hdr.plugins_reason(self.tree)['fix'], 'build')
+        got = []
+        with mock.patch.object(std_plugins, 'fetch', lambda root, name, log=None: got.append(name)):
+            os_mods.fetch_plugins(self.tree, False, self.quiet)
+        self.assertIn('libsmashline_plugin.nro', got)
+        self.smashline(b'NRO0 smashline_replace_fighter_vtable')
+        self.assertEqual(std_plugins.outdated(str(self.root)), [])
+
+    def test_a_failed_smashline_download_says_so(self):
+        import os_mods
+        import std_plugins
+        self.smashline(b'NRO0 old')
+
+        def fail(root, name, log=None):
+            if name == 'libsmashline_plugin.nro':
+                raise OSError('no network')
+        with mock.patch.object(std_plugins, 'fetch', fail):
+            with self.assertRaises(mods.Error) as e:
+                os_mods.fetch_plugins(self.tree, False, self.quiet)
+        self.assertIn('HDR needs it', str(e.exception))
+
+    def test_remove_does_not_put_an_old_smashline_back(self):
+        self.smashline(b'NRO0 smashline_replace_fighter_vtable')
+        kept = self.root / 'dump' / 'hdr' / 'replaced'
+        kept.mkdir(parents=True)
+        (kept / 'libsmashline_plugin.nro').write_bytes(b'NRO0 1.6')
+        hdr.remove(self.tree, self.quiet)
+        self.assertIn(b'smashline_replace_fighter_vtable', (self.root / 'skyline' / 'plugins' / 'libsmashline_plugin.nro').read_bytes())
+        for n in ('My Skin',):
+            self.assertTrue((self.root / 'mods' / n).is_dir())
+
+    def test_the_probe_names_smashline_2(self):
+        import skyline
+        log = self.root / 'probe.log'
+        log.write_text("[skyline] LookupSymbol smashline_replace_fighter_vtable: 0\n"
+                       "thread has panicked at 'Failed to lookup 'smashline_replace_fighter_vtable''\n")
+        msg = skyline.probe_failure(str(log), 3)
+        self.assertIn('Smashline 2.0', msg)
+        self.assertIn('code 3', msg)
+        log.write_text('something else\n')
+        self.assertEqual(skyline.probe_failure(str(log), 3), 'The plugin probe failed (code 3; dump/skyline/probe.log)')
+
+    def test_a_reason_a_build_left_is_not_built_again_each_start(self):
+        import skyline
+        self.smashline(b'NRO0 smashline_replace_fighter_vtable')
+        for p in hdr.PLUGINS:
+            (self.root / 'skyline' / 'plugins' / p).write_bytes(b'NRO')
+        with mock.patch.object(skyline, 'game_link_reason', return_value='a plugin hooks a function the game has no slot for'), \
+                mock.patch.object(skyline, 'program', return_value=str(self.root / 'mods' / 'My Skin')):
+            self.assertEqual(hdr.plugins_reason(self.tree)['fix'], 'build')
+            hdr.note_build(self.tree)   # (the build ran; the reason stayed)
+            self.assertIsNone(hdr.plugins_reason(self.tree))

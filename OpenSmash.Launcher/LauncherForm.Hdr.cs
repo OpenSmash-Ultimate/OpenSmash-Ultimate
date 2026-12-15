@@ -375,7 +375,7 @@ namespace OpenSmash.Launcher
         /// the usual case - costs one small file read. False: don't start (HDR's workspace could not be left).</summary>
         async Task<bool> HdrLeaveAsync()
         {
-            if (!HdrOnlyNow() && !HdrQueue.Set(_repo)) return true;   // (HDR's lobby code still set: taken back too)
+            if (!HdrOnlyNow() && !HdrQueue.Set(_repo) && !HdrLeftovers()) return true;   // (HDR's lobby code still set: taken back too)
             try
             {
                 SetLoad("LEAVING HDR", -1);
@@ -396,7 +396,7 @@ namespace OpenSmash.Launcher
         /// through StartPlayCore (Vanilla, Modded, Host / Join) do it themselves; Ranked (SSBU Arena) calls it.</summary>
         void HdrRestoreNormalWorkspace()
         {
-            if (_hdrBusy || (!HdrOnlyNow() && !HdrQueue.Set(_repo))) return;
+            if (_hdrBusy || (!HdrOnlyNow() && !HdrQueue.Set(_repo) && !HdrLeftovers())) return;
             try
             {
                 Cursor = Cursors.WaitCursor;
@@ -405,6 +405,100 @@ namespace OpenSmash.Launcher
             }
             catch (Exception ex) { Updater.Log(_repo, "HDR: the normal workspace not put back: " + ex.Message); }
             finally { Cursor = Cursors.Default; }
+        }
+
+        static readonly string[] HdrFolders = { "hdr", "hdr-assets", "hdr-stages", "hdr-motion", ".hdr-shares" };
+
+        /// <summary>(0.6.2) Something of HDR's that a start without HDR must not have, outside HDR mode: the netplay version
+        /// HDR set (dump/hdr/protocol.json), HDR switched on among the mods (mods.json "hdr_in_play": an install from
+        /// before, or the Mods app's switch), or HDR's folders in the list the game mounts (dump/skyline/mods.txt, an apply
+        /// from before 0.6.2). Then "hdr-only off" runs first, which takes them away (tools/hdr.py set_only). Cheap: three
+        /// small files.</summary>
+        bool HdrLeftovers()
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(_repo, "dump", "hdr", "protocol.json"))) return true;
+                if (!HdrInstalled) return false;
+                if (File.Exists(ModsJsonPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(ModsJsonPath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("hdr_in_play", out var p)
+                        && p.ValueKind == JsonValueKind.True) return true;
+                }
+                string listed = Path.Combine(_repo, "dump", "skyline", "mods.txt");
+                if (File.Exists(listed))
+                    foreach (string line in File.ReadLines(listed))
+                        if (HdrFolders.Contains(line.Trim().Split('/')[0], StringComparer.OrdinalIgnoreCase)) return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+            return false;
+        }
+
+        /// <summary>this HDR start's plugins were checked (and built when they had to be): StartPlayCore's plugin prompt,
+        /// with its PLAY ANYWAY, is not shown for it</summary>
+        bool _hdrPluginsChecked;
+
+        /// <summary>(0.6.2, StartPlayCore, an HDR start, in HDR mode) HDR's plugins checked before the game starts
+        /// (os_mods.py hdr-ready: Smashline 2.0 there, HDR's stage plugins and its own plugin built for this game, the
+        /// game linked with them) and, when not, built at once (os_mods.py build: Smashline 2.0 fetched again first) - not
+        /// a prompt after PLAY with a PLAY ANYWAY: HDR on plugins from before an update showed every stage crossed out and
+        /// went back to the menu (Discord 15/12, E1); on Smashline 1.6 it stopped as "plugin probe failed code 3" (E2).
+        /// False: don't start (the build failed: said, with why).</summary>
+        async Task<bool> HdrPluginsReadyAsync()
+        {
+            _hdrPluginsChecked = false;
+            string reason;
+            try
+            {
+                SetLoad("CHECKING HDR'S PLUGINS", -1);
+                var (known, ready, why) = await Task.Run(() =>
+                {
+                    int code = RunPython(new[] { Path.Combine(_repo, "tools", "os_mods.py"), "hdr-ready" }, out string output);
+                    string line = output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RESULT ")) ?? "";
+                    if (code != 0 || line.Length == 0) return (false, true, "");
+                    using var doc = JsonDocument.Parse(line.Substring("RESULT ".Length));
+                    var r = doc.RootElement;
+                    bool ok = !(r.TryGetProperty("ready", out var rd) && rd.ValueKind == JsonValueKind.False);
+                    string w = r.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.String ? rs.GetString() ?? "" : "";
+                    return (true, ok, w);
+                });
+                if (!known) return true;   // (the check itself did not run: StartPlayCore's plugin prompt still asks)
+                if (ready) { _hdrPluginsChecked = true; return true; }
+                reason = why;
+            }
+            catch (JsonException) { return true; }
+            finally { ClearLoad(); }
+            Updater.Log(_repo, "HDR: its plugins aren't ready (" + reason + "): updating them before the start");
+            _hdrError = null;
+            _hdrCancelled = false;
+            _hdrPercent = 0;
+            _hdrPercentSpan = (0, 100);
+            _hdrJobBase = HdrStatus();
+            _hdrBusy = true;
+            HdrStatusChanged();
+            try
+            {
+                SetLoad("UPDATING HDR'S PLUGINS", -1);
+                await Task.Run(() => HdrRun(new[] { Path.Combine(_repo, "tools", "os_mods.py"), "build" }));
+                _hdrPluginsChecked = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Updater.Log(_repo, "HDR: the plugin update before the start failed: " + ex.Message);
+                if (!_hdrCancelled)
+                    UiLocale.Message(UiLocale.Text("HDR's plugins couldn't be updated, so HDR wasn't started (it would show every stage crossed out or stop at once).\n\n")
+                        + reason + "\n\n" + ex.Message, "OpenSmash");
+                return false;
+            }
+            finally
+            {
+                ClearLoad();
+                _hdrBusy = false;
+                _hdrProcess = null;
+                HdrStatusChanged();
+            }
         }
 
         string? _hdrQueueLine;

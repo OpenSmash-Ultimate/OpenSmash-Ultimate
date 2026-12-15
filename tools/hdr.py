@@ -166,6 +166,14 @@ def quickplay_wanted(tree):
         return True
 
 
+def protocol_enter(root, log=print):
+    return hdr_queue.protocol_enter(root, log)
+
+
+def protocol_leave(root, log=print):
+    return hdr_queue.protocol_leave(root, log)
+
+
 def quickplay(tree, log=print):
     """HDR's online pop-up's Smash starting Quickplay (tools/hdr_menu.py) when it is wanted (quickplay_wanted), at HDR
     mode, an install and an update (an update brings HDR's own file back). A file it doesn't know: left as HDR made it,
@@ -558,6 +566,78 @@ def stage_plugins(tree):
     return copied
 
 
+def plugins_reason(tree, cached=True):
+    """(0.6.2) Why HDR can't start as it is - its plugins not ready - or None. Checked before every HDR start, and the
+    launcher's answer is to build them then (os_mods.py build), never a PLAY ANYWAY: HDR on plugins from before an update
+    showed every stage crossed out and went back to the menu (Discord 15/12, E1), and on Smashline 1.6 it stopped as
+    "plugin probe failed code 3" (E2). Returns {"reason", "fix": "build"|"refresh"} or None."""
+    import skyline
+    if not installed(tree):
+        return None
+    old = std_plugins.outdated(tree.root)
+    if old:
+        return {"reason": f"{old[0]} is an older release than OpenSmash's {std_plugins.PLUGINS[old[0]][0]}: HDR needs it",
+                "fix": "build"}
+    std = std_plugins.folder(tree.root)
+    for p in PLUGINS:
+        if os.path.isfile(os.path.join(folder(tree), "plugins", p)) and not os.path.isfile(os.path.join(std, p)):
+            return {"reason": f"HDR's stage plugin {p} isn't among the plugins yet", "fix": "build"}
+    ctx = skyline.cached_inlining_only() if cached else _nothing()
+    with ctx:
+        why = skyline.game_link_reason(tree.root)
+    if why and why != _left_after_build(tree):
+        return {"reason": why, "fix": "build"}
+    # (HDR's own plugin, mods/hdr/plugin.nro - not a walk of HDR's 3 GB of files: this runs at every HDR start)
+    own = [rel for rel in ("plugin.nro",) if os.path.isfile(os.path.join(tree.mods, "hdr", rel))]
+    for st in skyline.plugin_state(tree.root, "hdr", own):
+        if not st["built"]:
+            return {"reason": "HDR's plugin isn't translated for this game yet", "fix": "build"}
+    return None
+
+
+LEFT = "plugins_left.json"   # (dump/hdr: a link reason a build did not clear, with the program it left)
+
+
+def _program_time(tree):
+    import skyline
+    exe = skyline.program(tree.root)
+    return os.path.getmtime(exe) if exe else 0
+
+
+def _left_after_build(tree):
+    """The link reason the last build left as it was (a hook a user's mod asks for that the game has no slot for, say),
+    while the program is still the one that build made: not a reason to build again at every HDR start."""
+    try:
+        with open(os.path.join(folder(tree), LEFT), encoding="utf-8") as f:
+            left = json.load(f)
+        return left["reason"] if left.get("program") == _program_time(tree) else None
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return None
+
+
+def note_build(tree):
+    """After a plugin build (os_mods.py build): the link reason still there, if any, kept (_left_after_build)."""
+    import skyline
+    if not installed(tree):
+        return
+    path = os.path.join(folder(tree), LEFT)
+    with skyline.cached_inlining_only():
+        why = skyline.game_link_reason(tree.root)
+    if why:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"reason": why, "program": _program_time(tree)}, f)
+    elif os.path.exists(path):
+        os.remove(path)
+
+
+class _nothing:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
 def set_on(tree, on, log=print):
     """HDR's mods turned on or off (first in the order: the user's own win where both change a file),
     and its stage plugins put among the standard ones or taken out. Apply (and Build plugins, for a
@@ -598,12 +678,22 @@ def _restore_legacy(tree, state, log):
 
 
 def _shown(tree):
-    """The mods folders ARCropolis is shown now (dump/skyline/mods.txt's lines)."""
-    try:
-        with open(os.path.join(tree.root, "dump", "skyline", "mods.txt"), encoding="utf-8") as f:
-            return [ln.strip() for ln in f if ln.strip()]
-    except OSError:
-        return None
+    """The mods folders the last apply listed for ARCropolis (dump/skyline/mods_all.txt: every one, HDR's too - mods.txt
+    is only the mode's part of it, skyline.write_mods_list; an install from before 0.6.2 has mods.txt alone)."""
+    for name in ("mods_all.txt", "mods.txt"):
+        try:
+            with open(os.path.join(tree.root, "dump", "skyline", name), encoding="utf-8") as f:
+                return [ln.strip() for ln in f if ln.strip()]
+        except OSError:
+            continue
+    return None
+
+
+def _mods_list(tree, log):
+    """dump/skyline/mods.txt made the mode's (skyline.write_mods_list): HDR's folders alone in HDR mode, none of them
+    otherwise. Whether an apply is due to make it (no mods_all.txt yet: an apply from before 0.6.2)."""
+    import skyline
+    return skyline.write_mods_list(tree.root, log) is None and mods.hdr_mode(tree.load())
 
 
 def _plugin_list(tree, log):
@@ -653,6 +743,8 @@ def set_only(tree, on, log=print):
         state["hdr_only"] = {"workspace": True, "mods": list(own_mods(tree)), **({"first": True} if first else {})}
         tree.save(state)
         need = _plugin_list(tree, log) or need
+        need = _mods_list(tree, log) or need
+        protocol_enter(tree.root, log)   # (HDR's queue is on netplay version 2: tools/hdr_queue.py)
         shown = _shown(tree)
         need = need or shown is None or not all(m in {x.split("/")[0] for x in shown} for m in own_mods(tree))
         if not need:
@@ -668,7 +760,13 @@ def set_only(tree, on, log=print):
         if isinstance(state.get("hdr_only"), dict):
             state.pop("hdr_only")
             tree.save(state)
+        if state.get("hdr_in_play") and installed(tree):   # (0.6.2: PLAY MODDED never loads HDR - its own profile, PLAY HDR)
+            set_on(tree, False, log)
+            log("HDR switched off among the mods: it runs with PLAY HDR only, never with PLAY MODDED")
+            state = tree.load()
         hdr_queue.leave(tree.root, log)   # (the lobby from before HDR: no HDR queue code in Vanilla or Play)
+        protocol_leave(tree.root, log)    # (the netplay version from before HDR)
+        _mods_list(tree, log)
         if first:   # (after HDR mode's first start: the apply shows ARCropolis every folder again and makes HDR's workspace)
             need = True
         need = _plugin_list(tree, log) or need
@@ -717,6 +815,12 @@ def remove(tree, log=print):
             os.remove(dest)
     replaced = os.path.join(folder(tree), "replaced")   # (OpenSmash's standard plugins HDR's newer ones replaced)
     for name in (os.listdir(replaced) if os.path.isdir(replaced) else ()):
+        mark = std_plugins.REQUIRED_MARKS.get(name)
+        with open(os.path.join(replaced, name), "rb") as f:
+            old = bool(mark) and mark not in f.read()
+        if old:   # (0.6.2: a Smashline 1.x kept from before isn't put back over 2.0)
+            log(f"{name}: the copy kept from before HDR is an older release: the current one stays")
+            continue
         shutil.copyfile(os.path.join(replaced, name), os.path.join(std_plugins.folder(tree.root), name))
         log(f"{name}: OpenSmash's own put back")
     shutil.rmtree(os.path.join(tree.mods, mods.HDR_SHARES), ignore_errors=True)
