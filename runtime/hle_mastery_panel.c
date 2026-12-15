@@ -93,7 +93,7 @@ HLE_WRAP(7101a1c070) {
     u64 from = c->x[30], vals = c->x[1];
     int row = from == PANEL_ROW1_CURSOR || from == PANEL_ROW1_BUILD ? 1 : from == PANEL_ROW2_BUILD ? 2 : from == PANEL_ROW3_BUILD ? 3 : 0;
     if (!row || !vals || !panel_on()) { f_7101a1c070_orig(c); return; }
-    static u32 mine[8];                 /* (our copy of the values: the setter reads it during the call only; the UI thread) */
+    u32 mine[8];                        /* (our copy of the values: the setter reads it during the call only) */
     for (int i = 0; i < 8; i++) mine[i] = ld32(vals + 4ull * (u64)i);
     u64 chara = ld64(vals + 24);
     long long pts = 0;
@@ -112,6 +112,14 @@ HLE_WRAP(7101a1c070) {
         fprintf(stderr, "[mastery] select panel: row %d (fighter %016llx): the game's %u -> %s%lld\n", row, (unsigned long long)chara,
                 ld32(vals + 16), shown ? "" : "--- ", shown ? pts : 0);
     }
-    c->x[1] = (u64)(uintptr_t)mine;
+    /* The copy goes to the guest's stack, below its sp, and x1 is its GUEST address: a host pointer is no guest address
+     * on macOS (RT_MEMBASE: the guest's memory sits 1 TiB up), where the setter read the static copy's host address as
+     * a guest one and the Online select ended in a bus error at "reading address 0x14xxxxd0c" (0.6.0/0.6.1, with
+     * training_modpack or the CSK collection last in the backtrace: only the thread's outermost frame, not the cause). */
+    u64 sp = c->sp, copy = (sp - sizeof mine) & ~15ull;
+    for (int i = 0; i < 8; i++) st32(copy + 4ull * (u64)i, mine[i]);
+    c->sp = copy;
+    c->x[1] = copy;
     f_7101a1c070_orig(c);
+    c->sp = sp;
 }
