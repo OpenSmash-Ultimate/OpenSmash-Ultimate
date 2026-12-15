@@ -42,6 +42,12 @@ static U64 wd_now(void) {
 }
 
 static volatile U64 last_present;
+/* (0.6.2) What the game's thread is waiting in, as a hook of the runtime names it (watchdog_note): in the report */
+static const char *volatile main_note;
+static volatile U64 main_note_at;
+void watchdog_note(const char *what) {
+    if (what != main_note) { main_note_at = wd_now(); main_note = what; }
+}
 static volatile U64 presented;
 static volatile LONG paused, started = -1, disarmed;
 static FILE *report;
@@ -62,6 +68,9 @@ static void write_report(U64 since, int first) {
     else fprintf(report, "  present queue: free\n");
     fprintf(report, "  kernel: %s%lu\n  GPU channel: %s%lu\n\n", kernel_lock_owner() ? "held by thread " : "free ", (unsigned long)kernel_lock_owner(),
             nv_lock_owner() ? "held by thread " : "free ", (unsigned long)nv_lock_owner());
+    {   const char *note = main_note; U64 at = main_note_at;
+        if (note) fprintf(report, "The game's thread, as the runtime names it: %s (for %.1f s)\n\n", note, (wd_now() - at) / 1000.0);
+    }
     gfx_report_compiles(to_report);
     fprintf(report, "\nGuest threads:\n");
     kernel_thread_states(to_report);
@@ -75,6 +84,9 @@ static void write_report(U64 since, int first) {
     snprintf(text, sizeof text, "[watchdog] no frame presented for %.0f s: report in %s%s%s\n", since / 1000.0, path, dumped ? ", minidump " : "",
              dumped ? dump : "");
     fputs(text, stderr);
+    {   const char *note = main_note;
+        if (note) fprintf(stderr, "[watchdog] the game's thread, as the runtime names it: %s\n", note);
+    }
 }
 
 static DWORD WINAPI watchdog(void *unused) {

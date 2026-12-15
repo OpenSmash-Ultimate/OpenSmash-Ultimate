@@ -66,5 +66,34 @@ static int quit_notice_held(double now, double held_at, double last, int decisio
     return QUIT_HELD_KEEP;
 }
 
+/* (0.6.2) Where the watch is armed at all: only a Quickplay (Online, melee mode 14) 1-on-1. In a Battle Arena (melee mode
+ * 20) and a Local Wireless room the match's own session ends a moment after the fight - both games go back to the room,
+ * whose traffic is not the match's - so both games fell silent to each other ~0.5 s after every normal end and BOTH
+ * showed "Opponent disconnected" (0.6.0 player logs, a 2-player Battle Arena: "nothing from the other game for 3.0 s,
+ * last heard 0.6 s after the fight's end" on each game, at the same match). Silence there says nothing of a quit.
+ * mode: the set-up's melee mode; room: a Local Wireless room's match. */
+#define QUIT_NOTICE_ONLINE_MELEE 14
+static int quit_notice_armed_for(int mode, int room) { return !room && mode == QUIT_NOTICE_ONLINE_MELEE; }
+
+/* (0.6.2) The silence of a fight of the game's own netcode (#686, no rollback): it must begin within this of the fight's
+ * end. Its results are not mirrored between the games, so the other game leaving its results first (its player pressed on)
+ * ended its session: a 0.6.0 Quickplay log shows the notice for a silence begun 11.5 s after the end, the other game up and
+ * this one already back on character select. A game closed at the last KO falls silent within ~0.5 s. */
+#define QUIT_NOTICE_LATE_GN_MS 5000.0
+
+/* (0.6.2) A Battle Arena's rollback 1-on-1: as the fight ends, each game's own netcode ends the match's session on its own
+ * clock (rollback ends the fight on each game at its own moment, ~a round trip apart), and the later game's station
+ * handler (13.0.5 main+0x16b3bc0: the other station left while this one's arena state is not yet 7 or 8) queues -984
+ * (-0x3d8) from main+0x16b3d18: the game's communication error, and it leaves the arena (0.6.0 logs: one game of the
+ * pair queued it 0.5 s after the fight's end and was back on the main menu 20 s after the results; the other, whose
+ * session ended first, queued nothing and stayed in the arena). Dropped (1) only from that caller, that code, within
+ * QUIT_ROOM_END_MS after such a fight's normal end (room_end > 0) and with this game's own relay link alive. */
+#define QUIT_ROOM_END_MS 10000.0
+static int quit_notice_room_end_drop(double now, double room_end, int code, int from_room_end, double link_ago) {
+    if (room_end <= 0 || !from_room_end || code != -0x3d8) return 0;
+    if (now < room_end || now - room_end > QUIT_ROOM_END_MS) return 0;
+    return link_ago >= 0 && link_ago <= QUIT_NOTICE_LINK_MS;
+}
+
 /* The message: only this, only when the other game really went (English: the source of the interface's catalogs, ui_text) */
 #define QUIT_NOTICE_TEXT "Opponent disconnected"
