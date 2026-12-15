@@ -1311,7 +1311,15 @@ NOT_BUILT = ("tools/modmanager/", "tools/weblauncher/", "tools/app_window.py", "
              "tools/csk.py", "tools/miis.py", "tools/unlock_all.py", "tools/install_opensmash.ps1", "tools/install_windowsmash.ps1",
              "tools/update.py", "tools/arc.py", "tools/prc.py", "tools/msbt.py",
              "tools/skyline.py", "tools/shader_aot.py", "tools/find_python.bat", "tools/hdr.py", "tools/hdr_motion.py", "tools/hdr_menu.py",
-             "tools/arc_workspace.py")
+             "tools/arc_workspace.py", "tools/nro_repair.py")
+# (0.6.2) Another system's build files are not part of this one's program: 0.6.1 changed tools/linux/ only (and runtime
+# sources under #ifdef __linux__), and every Windows game was rebuilt for it. runtime/*.c stay: they build everywhere.
+if os.name == "nt":
+    NOT_BUILT += ("tools/linux/", "tools/mac/", "runtime/linux/", "runtime/macos/")
+elif sys.platform == "darwin":
+    NOT_BUILT += ("tools/linux/",)
+else:
+    NOT_BUILT += ("tools/mac/", "runtime/macos/")
 # (SSBU_UPDATE_GATE, on unless 0) Nor these: the commit the sources are at, which the installer's updater writes last,
 # so at EVERY update (tools/install_opensmash.ps1 Update-FromZip) - with it, an update that changed only the launcher
 # rebuilt: build_game.py's steps, the plugins built in again and their test boot (a minute or more) - and the
@@ -1358,6 +1366,12 @@ def needs_build(tree):
     why = build_commit.reason(tree, os.path.join(tree, "build", "ssbu.exe"))
     if why:
         return why
+    # (0.6.2, BFDDE6B5) a module dump/nro/bases.txt lists whose file is gone: the build takes it out again
+    # (tools/nro_repair.py), so "Verify files" and an update do not skip the build and leave it missing
+    import nro_repair
+    gone = nro_repair.missing(os.path.join(tree, "dump", "nro"))
+    if gone:
+        return f"dump/nro/{gone[0]}.nro is missing" + (f" (and {len(gone) - 1} more)" if len(gone) > 1 else "")
     for top in ("runtime", "tools"):
         for dp, dirs, files in os.walk(os.path.join(tree, top)):
             dirs[:] = [d for d in dirs if not d.startswith((".", "__pycache__"))]
