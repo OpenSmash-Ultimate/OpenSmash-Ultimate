@@ -51,7 +51,7 @@ class OldCopyUpdate(unittest.TestCase):
         need = re.search(r'internal const int MinInstallerRevision = (\d+);', text)
         self.assertTrue(have and need)
         self.assertGreaterEqual(int(have.group(1)), int(need.group(1)))   # (else every update replaces it again)
-        self.assertIn("$skip = @('tests/')", installer)
+        self.assertIn("$skip = @('tests/', 'ssbu-recomp/scripts/bootstrap.ps1')", installer)
         fetch = text[text.index('async Task<bool> RefreshInstallerWithoutShortUnpackAsync('):]
         fetch = fetch[:fetch.index('static bool IsGitCheckout(')]
         self.assertIn('if (!InstallerIsOutdated(installer) || IsGitCheckout(_repo)) return false;', fetch)

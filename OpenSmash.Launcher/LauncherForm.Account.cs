@@ -147,6 +147,14 @@ namespace OpenSmash.Launcher
             {
                 int? exit = await GameFolder.Ended(proc);   // (a crash without a report: one made from it, OpenSmash.Core ExitCodeReport.cs)
                 pass?.Dispose();
+                // (0.6.2, U1: exit code 0xC0E90002 - Smart App Control stopped the game, after its reputation check, with
+                // nothing in play.log: the player is told how to turn it off. The report from the exit code still goes.)
+                if (SmartAppControl.BlockedExit(exit))
+                {
+                    Updater.Log(_repo, "the game was stopped by Smart App Control (exit code 0xC0E90002)");
+                    try { BeginInvoke(new Action(() => UiLocale.Message(this, UiLocale.Text(SmartAppControl.Advice), "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning))); }
+                    catch (InvalidOperationException) { }
+                }
                 // (a crash in a mod's plugin: which mod, and the offer to turn it off - OpenSmash.Core CrashBlame.cs;
                 // signed in or not; OPENSMASH_CRASH_MOD_HINT=0: nothing, as before)
                 var hint = OpenSmash.Core.CrashBlame.Hint(_repo, started);
