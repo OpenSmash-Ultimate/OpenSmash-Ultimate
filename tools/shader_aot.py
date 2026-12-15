@@ -436,10 +436,48 @@ def jobs_for(priority, jobs):
 WARM_GAME_STARTED = 3   # (ssbu --warm-shaders' exit code when a game started: runtime/gpu_d3d11.c WARM_GAME_LOCK)
 
 
+WARM_CUT_SHORT = 4      # (its exit code when it was asked to stop: what it drew is in warm.done)
+WARM_TRIES = 3          # (passes that failed before the launcher no longer starts one by itself)
+
+
+def warm_state(cache, state=None):
+    """Linux: how the warm pass stands (<cache>/warm.state), which the launcher reads (Shaders.cs WarmPending):
+    "pending N" from its start until it has drawn everything (N passes failed), "done", "failed" after WARM_TRIES, or
+    "skipped" (--no-warm). complete.txt says only that the shaders are compiled: a pass that was cut short - the
+    launcher closed, the PC off - was never taken up again, and every driver compile was left to the matches.
+    With state: written. Returns the state's two words."""
+    path = os.path.join(cache, "warm.state")
+    if state:
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(state + "\n")
+        except OSError as e:
+            print(f"warm: {path} could not be written: {e}", flush=True)
+    try:
+        with open(path, encoding="utf-8") as f:
+            word, _, n = f.read().strip().partition(" ")
+            return word, int(n) if n.isdigit() else 0
+    except OSError:
+        return "", 0
+
+
+def warm_pass(cache, rewarm):
+    """warm_shaders, with warm.state around it."""
+    word, failed = warm_state(cache)
+    failed = failed if word == "pending" else 0
+    warm_state(cache, f"pending {failed}")
+    code = warm_shaders(cache, rewarm)
+    if code is None:   # (stopped: goes on at the next start)
+        return False
+    failed = 0 if code else failed + 1
+    warm_state(cache, "done" if code else "failed" if failed >= WARM_TRIES else f"pending {failed}")
+    return code
+
+
 def warm_shaders(cache, rewarm):
     """Linux: draw every shader of the cache once through DXVK (ssbu --warm-shaders). DXVK and the
     Vulkan driver then have each program's pipeline and GPU code before the game first uses it.
-    Its lines ([warm] ...) go to this console as they come; True when it warmed. While a game runs
+    Its lines ([warm] ...) go to this console as they come; True when it warmed, None when it was stopped. While a game runs
     (game_running) the pass waits, and a game that starts stops it (exit code WARM_GAME_STARTED):
     once the game has closed it carries on from what warm.done says was drawn."""
     exe = os.path.join(ROOT, "build-linux", "ssbu")
@@ -483,11 +521,14 @@ def warm_shaders(cache, rewarm):
             except subprocess.TimeoutExpired:
                 proc.kill()
             print("warm: stopped; the compiled shaders are kept", flush=True)
-            return False
+            return None
         if code == WARM_GAME_STARTED:
             rewarm = False   # (what it drew is in warm.done: the next pass carries on from there)
             continue
         break
+    if code == WARM_CUT_SHORT:
+        print("warm: stopped; the next run goes on from there", flush=True)
+        return None
     if code:
         if tail:
             print("warm: last output before failure:", flush=True)
@@ -512,6 +553,9 @@ def main():
     warm_args.add_argument("--rewarm", action="store_true",
                            help="draw every shader through the driver again, even ones warm.done has "
                                 "(a driver update does this by itself)")
+    warm_args.add_argument("--warm-only", action="store_true",
+                           help="Linux: only draw what the last warm pass left, nothing is compiled (the launcher, when "
+                                "that pass was cut short)")
     ap.add_argument("--files", nargs="+", help="loose .eff/.nushdb/.arc files or folders instead of data.arc")
     ap.add_argument("--tree", default=ROOT, help="with --files: the tree whose dump/shadercache gets the files")
     ap.add_argument("--warm", action="store_true", help="with --files: date their cache files now (the start's prewarm makes them)")
@@ -551,6 +595,8 @@ def main():
             PREP = None
             return 0
     try:
+        if a.warm_only and LINUX:
+            return 0 if warm_pass(cache, False) else 1
         return prepare(a, tree, cache, t0)
     finally:
         if PREP:
@@ -627,9 +673,10 @@ def prepare(a, tree, cache, t0):
         else:
             print("warm: on Windows the game draws the cache for AMD's driver when it closes", flush=True)
     elif a.no_warm:
+        warm_state(cache, "skipped")
         print("warm: skipped (--no-warm): the game makes the driver's pipeline and GPU code at first use", flush=True)
     else:
-        state = "warmed" if warm_shaders(cache, a.rewarm) else "not warmed"
+        state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
 

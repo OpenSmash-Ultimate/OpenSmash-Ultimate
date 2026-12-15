@@ -5,7 +5,18 @@ namespace OpenSmash;
 public sealed partial class MainWindow
 {
     CancellationTokenSource? _shaderCancel;
-    bool ShadersDone()
+    // Linux: the shaders are compiled, but the warm pass after it (tools/shader_aot.py warm_state: DXVK's and the driver's
+    // code, which a match's first draws otherwise wait for) was cut short: this launcher closed, or the PC turned off.
+    // An install from before warm.state has only warm.done, written when a pass had ended.
+    bool WarmPending()
+    {
+        if(!OperatingSystem.IsLinux())return false;
+        var p=RequireProject();string state=p.PathIn("dump","shadercache","warm.state");
+        try{return Core.ShaderWarm.Pending(File.Exists(state)?File.ReadAllText(state):null,File.Exists(p.PathIn("dump","shadercache","warm.done")));}
+        catch(IOException){return false;}
+    }
+    bool ShadersDone()=>ShadersCompiled()&&!WarmPending();
+    bool ShadersCompiled()
     {
         // macOS draws with Metal, which makes its own cache as it plays: tools/shader_aot.py prepares Direct3D 11 / Vulkan
         // programs (fxc on Windows, vkd3d-shader on Linux) and has nothing to do there (#542).
@@ -46,7 +57,7 @@ public sealed partial class MainWindow
         var p=RequireProject();using var cancel=new CancellationTokenSource();_shaderCancel=cancel;Surface.ShaderActivity(true);
         try
         {
-            int exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),
+            int exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority,..(ShadersCompiled()&&WarmPending()?new[]{"--warm-only"}:[])],p.Root),
                 line=>Dispatcher.UIThread.Post(()=>
                 {
                     if(!_closed&&ReferenceEquals(_shaderCancel,cancel))Surface.ShaderActivity(true,line);

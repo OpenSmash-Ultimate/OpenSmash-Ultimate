@@ -55,6 +55,9 @@ static class UpstreamChecks
         surface.ChangeSetting("renderer","auto");Check(File.ReadAllText(project.ConfigFile("display.ini")).Contains("renderer = auto"),"explicitly reselecting the cached renderer still saves the user's choice");
         Directory.CreateDirectory(project.PathIn("dump","shadercache"));File.WriteAllText(project.PathIn("runtime","gpu_shader_cache.h"),"#define SHADER_CACHE_VERSION 9");
         File.WriteAllText(project.PathIn("build","ssbu_glslang.dll"),"fixture");string marker=project.PathIn("dump","shadercache","complete.txt");File.WriteAllText(marker,"version 9\n");
+        Check(OpenSmash.Core.ShaderWarm.Pending("pending 1\n",true)&&OpenSmash.Core.ShaderWarm.Pending(null,false)&&!OpenSmash.Core.ShaderWarm.Pending(null,true)
+            &&!OpenSmash.Core.ShaderWarm.Pending("done\n",true)&&!OpenSmash.Core.ShaderWarm.Pending("failed\n",false),"a Linux warm pass that was cut short is taken up again, one that ended or keeps failing is not");
+        File.WriteAllText(project.PathIn("dump","shadercache","warm.state"),"done\n");
         surface.ChangeSetting("renderer","auto");bool Done()=>(bool)typeof(MainWindow).GetMethod("ShadersDone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null)!;
         if(OperatingSystem.IsMacOS())Check(Done(),"macOS needs no prepared shaders (Metal caches its own, #542)");
         else{Check(!Done(),"Vulkan-capable shader cache is unfinished until SPIR-V is recorded");Check(surface.ShadersPending(),"preload button remains available for unfinished shaders");File.AppendAllText(marker,"spirv fixture\n");Check(Done(),"complete SPIR-V marker satisfies shader readiness");Check(!surface.ShadersPending(),"preload button disappears when shaders are complete");File.WriteAllText(marker,"version 9\n");surface.ChangeSetting("renderer","direct3d11");Check(Done(),"explicit Direct3D does not demand a SPIR-V cache");
