@@ -1716,6 +1716,11 @@ def build(a):
     run([sys.executable, os.path.join("tools", "arc.py"), "nro"],
         "Could not read the fighters from the game data (see above). Check that the game data from step 6 is "
         "the game's, with your update applied.")
+    # (0.6.2, BFDDE6B5) fighters bases.txt lists whose file is gone: taken out again; a plugin copy gone: its row removed
+    import nro_repair
+    still = nro_repair.fix(ROOT, log=log)
+    if still:
+        raise Failed(nro_repair.message(still))
     write_version()
 
     exe = os.path.relpath(EXE, ROOT)

@@ -56,6 +56,24 @@ function Test-Private {
     } catch { return $false }
 }
 
+# (0.6.2, Code 21 "CommandNotFoundException") Expand-Archive is a module's (Microsoft.PowerShell.Archive), which a PC
+# can lack (an old or trimmed PowerShell, a PSModulePath another program rewrote): .NET's ZipFile instead.
+function Expand-ZipFile([string]$Zip, [string]$Dest) {
+    if (Get-Command Expand-Archive -ErrorAction SilentlyContinue) {
+        try { Expand-Archive -LiteralPath $Zip -DestinationPath $Dest -Force; return } catch [System.Management.Automation.CommandNotFoundException] { }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        foreach ($e in $archive.Entries) {
+            $to = [IO.Path]::GetFullPath((Join-Path $Dest $e.FullName))
+            if ($e.FullName.EndsWith('/')) { New-Item -ItemType Directory -Force $to | Out-Null; continue }
+            New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+        }
+    } finally { $archive.Dispose() }
+}
+
 function Install-Private {
     New-Item -ItemType Directory -Force $dl | Out-Null
     if (-not (Test-Path $pyExe)) {
@@ -63,7 +81,7 @@ function Install-Private {
         Get-Verified $embedUrl $zip $embedSha
         if (Test-Path $depsPy) { Remove-Item $depsPy -Recurse -Force }
         New-Item -ItemType Directory -Force $depsPy | Out-Null
-        Expand-Archive -LiteralPath $zip -DestinationPath $depsPy -Force
+        Expand-ZipFile $zip $depsPy
     }
     # enable site-packages: pythonXY._pth has "#import site"
     $pth = Get-ChildItem $depsPy -Filter 'python*._pth' | Select-Object -First 1
@@ -79,7 +97,7 @@ function Install-Private {
     New-Item -ItemType Directory -Force $site | Out-Null
     $zipCopy = Join-Path $dl 'pip-wheel.zip'
     Copy-Item $whl $zipCopy -Force
-    Expand-Archive -LiteralPath $zipCopy -DestinationPath $site -Force     # a wheel is a zip: unpacking it is installing pip
+    Expand-ZipFile $zipCopy $site     # a wheel is a zip: unpacking it is installing pip
     Remove-Item $zipCopy -Force
     # The embeddable Python ignores the script's folder in sys.path (its ._pth file makes it isolated), but our scripts
     # import their neighbours. A .pth line puts the running script's folder first, as a normal Python does.
@@ -146,7 +164,10 @@ try {
     $ok = Test-Private
     if (-not $ok) {
         try { Install-Private; $ok = $true }
-        catch { Write-Host "Private Python install failed: $($_.Exception.Message)"; Write-Host 'Trying a Python already on this PC instead ...' }
+        catch {
+            $missing = if ($_.Exception -is [System.Management.Automation.CommandNotFoundException]) { " (the command '$($_.CategoryInfo.TargetName)' does not exist on this PC; PowerShell $($PSVersionTable.PSVersion))" } else { '' }
+            Write-Host "Private Python install failed: $($_.Exception.Message)$missing"; Write-Host 'Trying a Python already on this PC instead ...'
+        }
     }
     if ($ok) {
         Set-Content -Path (Join-Path $repo 'build\python_path.txt') -Value $pyExe -Encoding ASCII
@@ -158,6 +179,8 @@ try {
         Start-Fallback
     }
 } catch {
-    Say "The installer could not start: $($_.Exception.Message)" 'OK' 'Error' | Out-Null
+    $missing = if ($_.Exception -is [System.Management.Automation.CommandNotFoundException]) { " (the command '$($_.CategoryInfo.TargetName)' does not exist on this PC; PowerShell $($PSVersionTable.PSVersion))" } else { '' }
+    Write-Host "The installer could not start: $($_.Exception.Message)$missing (line $($_.InvocationInfo.ScriptLineNumber))"
+    Say "The installer could not start: $($_.Exception.Message)$missing" 'OK' 'Error' | Out-Null
     exit 1
 }
