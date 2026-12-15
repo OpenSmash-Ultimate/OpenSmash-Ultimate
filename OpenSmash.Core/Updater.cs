@@ -155,6 +155,22 @@ namespace OpenSmash.Core
             Process.Start(new ProcessStartInfo(ExePath, args) { UseShellExecute = false });
         }
 
+        /// <summary>(0.6.2) the launcher of before the self-update back in place (ExePath.old), when the new one cannot be
+        /// started: Smart App Control refused it (Windows error 4551) and OpenSmash.exe stayed the blocked one, so every
+        /// later start failed too. The new one is kept as .new (CleanUp deletes it). true when the old one is back.</summary>
+        public static bool RestoreOld(string exe = null)
+        {
+            string me = exe ?? ExePath;
+            try
+            {
+                if (!File.Exists(me + ".old")) return false;
+                if (File.Exists(me)) File.Move(me, me + ".new", true);
+                File.Move(me + ".old", me);
+                return true;
+            }
+            catch { return false; }
+        }
+
         /// <summary>first start of a downloaded launcher: the release commit's sources unpacked into root (the installer then
         /// asks for the game files). Paths are checked: nothing outside root is written.</summary>
         public static async Task FirstInstallAsync(Release r, string root, Action<string> say, CancellationToken cancel = default, IProgress<double> progress = null)

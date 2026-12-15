@@ -149,6 +149,65 @@ static class Program
         }
     }
 
+    // ---- (0.6.2) Smart App Control, and the first start's moves (InstallGuards.cs)
+    static void InstallGuardChecks()
+    {
+        int sac = unchecked((int)0xC0E90002);
+        Check(SmartAppControl.BlockedExit(sac) && !SmartAppControl.BlockedExit(unchecked((int)0xC0000005)) && !SmartAppControl.BlockedExit(null), "sac: the exit code");
+        Check(ExitCodeReport.Describe(sac, true) == "exit code 0xC0E90002 (STATUS_SYSTEM_INTEGRITY_POLICY_VIOLATION)" && ExitCodeReport.Abnormal(sac, true), "sac: named and reported");
+        Check(ExitCodeReport.Text(sac, true, false, null).Contains("Smart App Control"), "sac: the report says what it is");
+        Check(SmartAppControl.Blocked(new System.ComponentModel.Win32Exception(4551)) && !SmartAppControl.Blocked(new System.ComponentModel.Win32Exception(5)), "sac: Win32Exception 4551");
+        Check(SmartAppControl.Blocked(new InvalidOperationException("x", new IOException("An Application Control policy has blocked this file."))), "sac: the message, inside");
+        Check(SmartAppControl.Mentions("PermissionError: [WinError 4551] An Application Control policy has blocked this file: 'clang-cl.exe'") && !SmartAppControl.Mentions("error 455") && !SmartAppControl.Mentions(null), "sac: in a log");
+        Check(SmartAppControl.On(1) && !SmartAppControl.On(0) && !SmartAppControl.On(2) && !SmartAppControl.On(null), "sac: on is 1 only");
+        int? state = SmartAppControl.State();
+        Check(!OperatingSystem.IsWindows() || state == null || state is 0 or 1 or 2, "sac: the registry read (" + state + ")");
+
+        string root = Path.Combine(Path.GetTempPath(), "os-core-moves-" + Guid.NewGuid().ToString("N"));
+        int attempts = InstallFiles.Attempts, wait = InstallFiles.FirstWaitMs;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "x", "a", "b"));
+            File.WriteAllText(Path.Combine(root, "x", "a", "b", "f.txt"), "one");
+            File.WriteAllText(Path.Combine(root, "x", "a", "g.txt"), "two");
+            Check(InstallFiles.Move(Path.Combine(root, "x", "a"), Path.Combine(root, "a")) == "moved" && File.ReadAllText(Path.Combine(root, "a", "b", "f.txt")) == "one", "move: a folder");
+            InstallFiles.Attempts = 3; InstallFiles.FirstWaitMs = 10;
+            if (OperatingSystem.IsWindows())
+            {
+                // a file in the folder held open without delete sharing (an antivirus scanning it): the move is refused, the copy works
+                Directory.CreateDirectory(Path.Combine(root, "y", "c"));
+                File.WriteAllText(Path.Combine(root, "y", "c", "held.txt"), "held");
+                string how;
+                using (new FileStream(Path.Combine(root, "y", "c", "held.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                    how = InstallFiles.Move(Path.Combine(root, "y", "c"), Path.Combine(root, "c"));
+                Check(how == "copied" && File.ReadAllText(Path.Combine(root, "c", "held.txt")) == "held", "move: refused, then copied (" + how + ")");
+                // a file held for a moment: moved on a later try
+                File.WriteAllText(Path.Combine(root, "late.txt"), "late");
+                var holder = new FileStream(Path.Combine(root, "late.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+                InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 100;
+                var free = Task.Run(async () => { await Task.Delay(150); holder.Dispose(); });
+                how = InstallFiles.Move(Path.Combine(root, "late.txt"), Path.Combine(root, "late2.txt"));
+                free.Wait();
+                Check(how.StartsWith("moved after") && File.Exists(Path.Combine(root, "late2.txt")), "move: tried again (" + how + ")");
+            }
+            Check(InstallFiles.CannotWrite(Path.Combine(root, "new", "deeper")) == null && !Directory.Exists(Path.Combine(root, "new")), "writable: a new folder, nothing left behind");
+            Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith(".opensmash-write-test")), "writable: the test file removed");
+            if (OperatingSystem.IsWindows())
+            {
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+                Check(InstallFiles.Protected(Path.Combine(pf, "OpenSmash")) && !InstallFiles.Protected(root), "writable: Program Files is protected");
+                string said = InstallFiles.CannotWrite(Path.Combine(pf, "OpenSmash-test-" + Guid.NewGuid().ToString("N")));
+                // (not administrator: refused with the sentence; an elevated test run can write there)
+                Check(said == null || (said.Contains("Program Files") && said.Contains("Choose a folder of your own")), "writable: Program Files refused plainly: " + said);
+            }
+        }
+        finally
+        {
+            InstallFiles.Attempts = attempts; InstallFiles.FirstWaitMs = wait;
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
     // ---- a crash without a report: one made from the game's exit code (ExitCodeReport.cs, CrashReport.Pending)
     static void ExitCodeChecks()
     {
@@ -1129,6 +1188,7 @@ static class Program
         finally { try { Directory.Delete(logDir, true); } catch { } }
 
         ExitCodeChecks();
+        InstallGuardChecks();
         FileChecks();
         BuildCommitChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)

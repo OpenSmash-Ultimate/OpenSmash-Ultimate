@@ -99,6 +99,7 @@ namespace OpenSmash.Launcher
         int _fallbackN;
         double _shownFrac;                    // the big percent: never backwards within a job
         string _errMsg = "", _errHint = "", _errAction = "", _doneMsg = "";
+        bool _sacAsked;   // (0.6.2: the Smart App Control warning was shown and the player chose to go on)
         bool? _doneOk;
         bool _stoppedByUser;                  // (v0.5.5: a stop the player asked for is not reported)
 
@@ -953,6 +954,14 @@ namespace OpenSmash.Launcher
                 Alert("TYPE A USERNAME", "Type a username before the build can start.");
                 return;
             }
+            // (0.6.2, U1) Smart App Control on: the game it builds cannot start, and the build's compiler can be blocked
+            // too (WinError 4551 after 40 minutes). Said before anything runs; the player may still go on.
+            if (!dry && !_sacAsked && SmartAppControl.On(SmartAppControl.State()))
+            {
+                Confirm("SMART APP CONTROL IS ON", SmartAppControl.Advice + "\n\nGo on anyway?", "GO ON ANYWAY",
+                    () => { _sacAsked = true; StartInstall(dry); });
+                return;
+            }
             string root = PsQuote(_repo);
             var cmd = new StringBuilder();
             cmd.Append("Get-ChildItem -LiteralPath '").Append(root).Append("' -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue; ");
@@ -1056,6 +1065,15 @@ namespace OpenSmash.Launcher
                     _errHint = _jobKind == "install"
                         ? "Fix the problem, then press Resume: finished steps are not repeated."
                         : "Fix the problem, then press Retry.";
+                // (0.6.2, U1) Smart App Control in the log (WinError 4551, "Application Control policy"): the fix said first
+                if (_log.Skip(Math.Max(0, _log.Count - 400)).Any(SmartAppControl.Mentions))
+                {
+                    Log(SmartAppControl.Advice);
+                    _errHint = "Smart App Control blocked a file: Windows Security > App & browser control > Smart App Control: Off, then Resume.";
+                }
+                // (0.6.2) where the whole log is, as a full path (players looked for "build\bootstrap.log" in the wrong folder)
+                Log(UiLocale.Text("Full log: ") + Path.GetFullPath(_logFile));
+                _errHint += " " + UiLocale.Text("Full log: ") + Path.GetFullPath(_logFile);
                 SetStatus("Stopped.", Theme.Bad);
                 if (!_stoppedByUser && !_jobDry) ReportStop(code);
             }

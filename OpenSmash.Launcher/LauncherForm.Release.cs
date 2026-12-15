@@ -126,7 +126,15 @@ namespace OpenSmash.Launcher
                 string atRoot = Path.Combine(_repo, "OpenSmash.exe");
                 await Updater.ReplaceLauncherAsync(_release, default, null, atRoot);
                 Updater.Log(_repo, "launcher replaced by " + _release.Version);
-                Updater.StartUpdated("--updated");
+                try { Updater.StartUpdated("--updated"); }
+                catch (Exception blocked) when (SmartAppControl.Blocked(blocked))
+                {
+                    // (0.6.2, U1: Smart App Control refused the new launcher, 4551; the old one, which Windows lets run, is put
+                    // back so OpenSmash still opens, and the player is told how to turn it off)
+                    bool back = Updater.RestoreOld();
+                    Updater.Log(_repo, "the new launcher was blocked by Smart App Control (" + blocked.Message + "); old one " + (back ? "put back" : "NOT put back"));
+                    throw new InvalidOperationException(blocked.Message + "\n\n" + SmartAppControl.Advice, blocked);
+                }
                 return true;
             }
             catch (Exception ex)

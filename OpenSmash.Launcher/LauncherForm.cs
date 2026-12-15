@@ -1413,6 +1413,10 @@ namespace OpenSmash.Launcher
                 _updateState = "error";
                 _updateMessage = UiLocale.Text("Update failed: ") + ShortError(why);
                 _updateDetail = _reportLine;
+                // (0.6.2) Smart App Control in the output (4551, 0xC0E90002): how to turn it off; and where the whole log is
+                if (OpenSmash.Core.SmartAppControl.Mentions(output) || (whyEx != null && OpenSmash.Core.SmartAppControl.Blocked(whyEx)))
+                    why += "\n\n" + UiLocale.Text(OpenSmash.Core.SmartAppControl.Advice);
+                why += UpdateLogLine();
                 if (!quiet) UiLocale.Message(UiLocale.Text("The update or rebuild could not be completed.\n\n") + why + ReportSuffix(), "OpenSmash");
             }
             else
@@ -1442,6 +1446,17 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        /// <summary>(0.6.2) "Full log: <path>" for an update's error: the installer's transcript (install.log, every mode
+        /// of tools\install_opensmash.ps1 writes it) and the launcher's own update log, as full paths, those that exist</summary>
+        string UpdateLogLine() => UpdateLogLine(_repo);
+
+        internal static string UpdateLogLine(string repo)
+        {
+            var logs = new[] { Path.Combine(repo, "install.log"), Path.Combine(repo, "build", "launcher_update.log") }
+                .Where(File.Exists).Select(Path.GetFullPath).ToList();
+            return logs.Count == 0 ? "" : "\n\n" + UiLocale.Text("Full log: ") + string.Join("\n", logs);
+        }
+
         // A copy from before WindowSmash became OpenSmash-Ultimate (2026-10-26) has an installer without -UpdateOnly, which
         // PowerShell refuses before it runs a line ("The updater stopped (exit 1)", #418). Its installer is replaced first by
         // the one of the commit the update goes to; that one then updates the rest of the folder as for any other copy (the
@@ -1457,7 +1472,7 @@ namespace OpenSmash.Launcher
         // to 0.5.9's) and the one this launcher needs before it lets it run an update: 1 = the update leaves tests\ out.
         // A fix to how the installer updates a copy raises both: the launcher then replaces an older one first, as for
         // 0.5.7's, since a fix made in the installer otherwise only counts from the update after the one it came with.
-        internal const int MinInstallerRevision = 1;
+        internal const int MinInstallerRevision = 2;   // (0.6.2: 2 = bootstrap.ps1 left out, optional files warn, a stale update.lock)
 
         internal static int InstallerRevision(string text)
         {
@@ -4623,6 +4638,10 @@ namespace OpenSmash.Launcher
             {
                 string log = Path.Combine(_buildDir, "play.log");
                 string why = File.Exists(log) ? Tail(File.ReadAllText(log)) : "The game exited before its window opened.";
+                int? startExit = null;
+                try { startExit = _gameProcess.ExitCode; } catch (InvalidOperationException) { }
+                // (0.6.2, U1: 0xC0E90002 - Smart App Control stopped it in the loader, play.log empty: say how to turn it off)
+                if (OpenSmash.Core.SmartAppControl.BlockedExit(startExit)) why = UiLocale.Text(OpenSmash.Core.SmartAppControl.Advice);
                 UiLocale.Message(UiLocale.Text("The game stopped as it was starting.\n\n") + why + ReportGameStart(_gameProcess), "OpenSmash");
                 return;
             }
@@ -4764,7 +4783,8 @@ namespace OpenSmash.Launcher
             }
             catch (Exception ex)
             {
-                UiLocale.Message(UiLocale.Text("Could not start the game.\n\n") + ex.Message, "OpenSmash-Ultimate");
+                UiLocale.Message(UiLocale.Text("Could not start the game.\n\n") + ex.Message
+                    + (OpenSmash.Core.SmartAppControl.Blocked(ex) ? "\n\n" + UiLocale.Text(OpenSmash.Core.SmartAppControl.Advice) : ""), "OpenSmash-Ultimate");
             }
             finally
             {

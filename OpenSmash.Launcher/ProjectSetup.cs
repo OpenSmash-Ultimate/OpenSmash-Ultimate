@@ -247,6 +247,8 @@ namespace OpenSmash.Launcher
             var kind = Inspect(folder);
             if (kind == FolderKind.Other) throw new IOException("This folder has other files in it, so OpenSmash was not put there. Choose an empty folder or a new one.");
             if (kind == FolderKind.Project) { Remember(folder); return; }
+            // (0.6.2, U3: C:\Program Files (x86) - "Access ... denied" after the whole download) checked before anything is fetched
+            if (OpenSmash.Core.InstallFiles.CannotWrite(folder) is string cannot) throw new UnauthorizedAccessException(cannot);
             bool made = kind == FolderKind.Missing;
             string work = Path.Combine(folder, WorkName);
             try
@@ -280,10 +282,12 @@ namespace OpenSmash.Launcher
                     ct.ThrowIfCancellationRequested();
                     string to = Path.Combine(folder, Path.GetFileName(from));
                     if (File.Exists(to) || Directory.Exists(to)) continue;   // (only this exe can be there: kept)
-                    if (Directory.Exists(from)) Directory.Move(from, to);
-                    else File.Move(from, to);
+                    // (0.6.2, U3: "Access to the path ... is denied" on 5 PCs - an antivirus scanning the files just
+                    // unpacked: tried again for about 10 s, then copied and the unpacked one deleted)
+                    OpenSmash.Core.InstallFiles.Move(from, to, null, ct);
                 }
-                Directory.Delete(work, true);
+                // (everything is in place: a work folder an antivirus still holds is left, the next start removes it)
+                try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
             catch
             {
