@@ -474,6 +474,8 @@ namespace OpenSmash.Launcher
                     string more = "";
                     if (OpenSmashGameRunning) more = "Close OpenSmash's game to play SSBU Arena.";
                     else if (s.Play?.Hint == "graphics") more = "SSBU Arena's game could not start its graphics: update the graphics driver.";
+                    // (SSBU Arena 0.2.90, SmartAppControl.cs) the game ended with 0xC0E90002: Windows' Smart App Control blocked it
+                    else if (s.Play?.Hint == "smart_app_control") more = "Windows Smart App Control blocked SSBU Arena's game. Windows Security > App & browser control > Smart App Control: Off.";
                     else if (s.Play?.Crash != null && s.Play.Crash.Kind == "crash") more = s.Play.CrashSent == true ? "The game closed with an error. The report was sent: thank you." : "The game closed with an error.";
                     else if (s.Protocol < 2) more = "This version opens SSBU Arena's own window first.";
                     else if (AccountMode && _account?.SignedIn != true) more = "Sign in to play online. Offline works without an account.";
