@@ -77,6 +77,10 @@ from progress import bar, time_left   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINUX = sys.platform.startswith("linux")   # (compiled with vkd3d-shader there, with fxc on Windows)
+# macOS draws with Metal, which makes its own cache as it plays (OpenSmash.Avalonia/Shaders.cs, #542): there is nothing
+# to prepare there, and the Windows branch below would look for clang-cl (the setup stopped at 99%, "No such file or
+# directory: 'clang-cl'"). main() says so and ends with 0, so the setup finishes.
+MACOS = sys.platform == "darwin"
 LOW40 = (1 << 40) - 1
 MAX_PROGRAM = 0x40000   # as the renderer reads
 
@@ -518,6 +522,9 @@ def main():
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
     a = ap.parse_args()
+    if MACOS:
+        print("macOS draws with Metal, which makes its shaders as the game plays: nothing to prepare ahead here", flush=True)
+        return 0
     if a.by_game:
         os.environ["SSBU_AOT_BY_GAME"] = "1"
     if a.forget_stale:
