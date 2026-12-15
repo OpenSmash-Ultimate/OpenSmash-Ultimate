@@ -5,6 +5,7 @@ version OpenSmash needs, 13.0.5 (tools/game_version.py scan_problem).
 
 Usage:
   gamefiles.py <folder> --keys <dir> [--json]
+  gamefiles.py <file.nup, or a folder with one> [--json]
 
 The folder can be the setup guide's (program.nca and friends: docs/BUILDING.md) or an
 emulator's installed-content folder - yuzu's nand\\user\\Contents\\registered, Ryujinx's
@@ -20,6 +21,10 @@ application's + 0x1000 + the DLC's index (Super Smash Bros. Ultimate: 01006A8000
 01006A800016E800, 01006A800016F001 and so on). Those are the metadata's (.cnmt); the NCAs of an
 update carry the application's title id in their own headers, so what an NCA is for comes from
 the metadata that lists it (apply_metadata), or from its data being a patch.
+
+A .nup (tools/nup.py: the game, its update and DLC in one unencrypted file) is read instead when
+it is given in place of the folder, or when the folder holds one: its packages are records of the
+same shape (romfs "nup"), and no keys are needed.
 """
 import argparse
 import json
@@ -375,7 +380,8 @@ def summary(result, app=APP_ID):
                                                         else "version unknown")
         where = f"{c['name']} in {c['container']}" if c["container"] else c["name"]
         state = {"plain": "readable in place", "encrypted": "encrypted, will be decrypted",
-                 "patch": "a patch over the base"}.get(c["romfs"], "no game data inside")
+                 "patch": "a patch over the base", "nup": "in a .nup, readable in place, no keys needed"}.get(
+                     c["romfs"], "no game data inside")
         lines.append(f"{what}: {version} - {where} ({state})")
     dlc = {c["title_id"] for c in ours if c["kind"] == "dlc"}
     if dlc:
@@ -396,15 +402,27 @@ def summary(result, app=APP_ID):
 
 def main():
     ap = argparse.ArgumentParser(description="What a folder of game files holds.")
-    ap.add_argument("folder")
-    ap.add_argument("--keys", required=True, help="folder with prod.keys and title.keys")
+    ap.add_argument("folder", help="the game folder, or a .nup")
+    ap.add_argument("--keys", help="folder with prod.keys and title.keys (not for a .nup)")
+    ap.add_argument("--update", help="a .nup with the update, read with the game's .nup")
     ap.add_argument("--json", action="store_true", help="the scan as JSON, with the program to build from under 'program'")
     ap.add_argument("--convert-nsz", action="store_true",
                     help="make each .nsz plain first (minutes) to read its program's data version; without it an .nsz is read in place")
     a = ap.parse_args()
-    if not os.path.isdir(a.folder):
+    import nup
+    try:
+        nups = nup.find(a.folder)
+        nups = nup.find(a.folder, [a.update]) if nups and a.update else nups
+    except nup.Error as e:
+        raise SystemExit(str(e))
+    if nups:   # (the game as a .nup: read instead of the folder's other files, with no keys)
+        result = nup.scan(nups)
+    elif not os.path.isdir(a.folder):
         raise SystemExit(f"there is no folder {a.folder}")
-    result = scan(a.folder, a.keys, convert_nsz=a.convert_nsz)
+    elif not a.keys:
+        raise SystemExit("--keys is needed to read the game files (a .nup needs none)")
+    else:
+        result = scan(a.folder, a.keys, convert_nsz=a.convert_nsz)
     try:
         program = pick_program(result["contents"])
         problem = folder_problem(result, program) or game_version.scan_problem(program)
