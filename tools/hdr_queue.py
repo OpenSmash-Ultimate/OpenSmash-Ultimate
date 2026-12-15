@@ -13,7 +13,12 @@ when it says the official lobby with no code, and keeps the line from before in 
 off: every start that isn't HDR's) puts that line back - only if online_server.txt still says what enter() wrote: a
 choice the player made meanwhile (the game's settings menu, the launcher's Settings > Online) is theirs and stays.
 A private code the player chose, a server of their own, the LAN or offline: left as they are (said by state()).
-`hdr.py quickplay off` (dump/hdr/quickplay.txt "off"): no queue code either."""
+`hdr.py quickplay off` (dump/hdr/quickplay.txt "off"): no queue code either.
+
+The netplay version (0.6.2): the HDR queue is a version 2 one, and a player whose settings say version 3 (the game's
+Online > Netplay version, online_protocol.txt) asked the lobby for another part and met nobody (Discord 15/12, E5).
+protocol_enter() (every HDR start, whatever quickplay says) writes "2" there when it says something else, keeping the
+file from before in dump/hdr/protocol.json; protocol_leave() puts it back, again only if the file still says "2"."""
 import json
 import os
 
@@ -133,7 +138,13 @@ def enter(root, log=print):
     lines, at = _read(path)
     want = OFFICIAL_LOBBY + " " + code(root)
     mark = _load_mark(root)
-    if lines is not None and at >= 0:
+    if lines is None or at < 0:   # (no file, or comments only: the game's default, the official lobby with no code)
+        if lines is None:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        _save_mark(root, {"before": "auto", "set": want, **({"created": True} if lines is None else {})})
+        _write(path, lines if lines is not None else [], at, want)
+        log(f"HDR Quickplay: the HDR queue (lobby code {code(root)}, {LABELS[region(root)]}); the lobby from before comes back after HDR")
+    elif lines is not None and at >= 0:
         line = lines[at].strip()
         words = line.split()
         if mark and line == mark["set"]:
@@ -160,7 +171,10 @@ def leave(root, log=print):
     back = False
     if lines is not None and at >= 0 and lines[at].strip() == mark["set"]:
         before = mark.get("before")
-        _write(path, lines, at, before if isinstance(before, str) and before.strip() else "auto")
+        if mark.get("created") and len([ln for ln in lines if ln.strip()]) == 1:
+            os.remove(path)   # (there was no file: none again - the game's default)
+        else:
+            _write(path, lines, at, before if isinstance(before, str) and before.strip() else "auto")
         back = True
         log("HDR Quickplay: the lobby from before HDR again (no HDR queue code)")
     _drop_mark(root)
@@ -181,3 +195,65 @@ def _drop_mark(root):
         os.remove(_mark(root))
     except OSError:
         pass
+
+
+PROTOCOL_MARK = ("dump", "hdr", "protocol.json")
+HDR_PROTOCOL = "2"   # (runtime/net.h NET_PROTOCOL: the version HDR's queue codes are on)
+
+
+def _protocol_mark(root):
+    return os.path.join(root, *PROTOCOL_MARK)
+
+
+def protocol_enter(root, log=print):
+    """HDR start: online_protocol.txt made to say version 2 when it says anything else (3), the file from before kept
+    in dump/hdr/protocol.json. No file, or "2" already: nothing to do (2 is the game's default). Whether it changed."""
+    path = config_file(root, "online_protocol.txt")
+    word = _first_word(path)
+    if not os.path.isfile(path) or word == HDR_PROTOCOL:
+        return False
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            before = f.read()
+    except OSError:
+        return False
+    mark = _protocol_mark(root)
+    os.makedirs(os.path.dirname(mark), exist_ok=True)
+    if not os.path.isfile(mark):   # (a mark there already: the file from before the first HDR start is the one to keep)
+        tmp = mark + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"path": path, "before": before}, f)
+        os.replace(tmp, mark)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(HDR_PROTOCOL + "\n")
+    os.replace(tmp, path)
+    log(f"HDR: netplay version 2 for HDR's queue (the settings said {word or 'something else'}; put back after HDR)")
+    return True
+
+
+def protocol_leave(root, log=print):
+    """Not an HDR start: online_protocol.txt from before HDR back, if it still says "2" (a version the player picked
+    meanwhile stays theirs). Whether it was put back."""
+    mark = _protocol_mark(root)
+    try:
+        with open(mark, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = None
+    if saved is None:
+        if os.path.exists(mark):
+            os.remove(mark)
+        return False
+    path = saved.get("path") if isinstance(saved, dict) else None
+    before = saved.get("before") if isinstance(saved, dict) else None
+    back = False
+    if isinstance(path, str) and isinstance(before, str) and _first_word(path) == HDR_PROTOCOL:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(before)
+        os.replace(tmp, path)
+        back = True
+        log("HDR: the netplay version from before HDR again")
+    os.remove(mark)
+    return back

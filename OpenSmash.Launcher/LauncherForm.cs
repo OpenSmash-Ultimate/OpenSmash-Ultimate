@@ -3575,9 +3575,11 @@ namespace OpenSmash.Launcher
             new("arcropolis", "ARCropolis", "Raytwo/ARCropolis", "4.1.1",
                 "https://github.com/Raytwo/ARCropolis/releases/download/v4.1.1/release.zip",
                 "08b98371f069bc54a326660bc828288c05dd9a4ac0e3c7c00aca557796e032c6", 16L << 20),
-            new("smashline", "Smashline", "HDR-Development/smashline", "1.6.8",
-                "https://github.com/HDR-Development/smashline/releases/download/v1.6.8/libsmashline_plugin.nro",
-                "a83636e565be0729271aa7c21817da9aa3b8b3e9b3abed7499c1eeae4cb57d5c", 8L << 20),
+            // (0.6.2: 2.0.0, tools/std_plugins.py's: a mod page's "install Smashline" put 1.6.8 over it, and HDR's plugin,
+            // built for 2.0, stopped the game - "plugin probe failed code 3", Discord 15/12)
+            new("smashline", "Smashline", "HDR-Development/smashline", "2.0.0",
+                "https://github.com/HDR-Development/smashline/releases/download/v2.0.0/libsmashline_plugin.nro",
+                "d57a437000d13a85192b79941880b4e3b671d0e4a0291951d426f0f6773e6b92", 8L << 20),
             new("nro_hook", "NRO Hook", "ultimate-research/nro-hook-plugin", "0.4.0",
                 "https://github.com/ultimate-research/nro-hook-plugin/releases/download/v0.4.0/libnro_hook.nro",
                 "ca7aec03aee49fea539dcb92569fea5bc5389f77377ba2a30e4d0b7ebd0255e6", 8L << 20),
@@ -4272,6 +4274,7 @@ namespace OpenSmash.Launcher
             // so one waiting, to be refreshed or not linked in yet is not (needs_build_vanilla).
             bool vanilla = _launchMode == "vanilla";
             await RefreshMods();
+            if (_hdrLaunch && _hdrPluginsChecked) return "play";   // (HdrPluginsReadyAsync checked HDR's and built them)
             var waiting = vanilla || _hdrLaunch ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")   // (HDR: the user's mods aren't loaded)
                 .Select(m => string.IsNullOrEmpty(m.Title) ? m.Name : m.Title)
                 .Distinct()
@@ -4320,6 +4323,8 @@ namespace OpenSmash.Launcher
                     parts.Add("A mod hooks the middle of a function. The game has to be updated once so that hook can run.");
                 else if (reason.StartsWith("the plugin "))
                     parts.Add(reason.Substring("the plugin ".Length).Replace(" isn't in the game", "") + UiLocale.Text(" was added. The game has to be updated once so that plugin can run."));
+                else if (reason.Contains("an older release"))
+                    parts.Add("Smashline (a community plugin) is an older release than OpenSmash's. HDR and new movesets need the current one: UPDATE PLUGINS fetches it and builds it in.");
                 else if (reason.Contains("isn't in the game") || reason.Contains("isn't fetched"))
                     parts.Add("A community plugin the mods rely on isn't in the game yet.");
                 else if (reason.Contains("patches.txt"))
@@ -4571,6 +4576,7 @@ namespace OpenSmash.Launcher
             // (the HDR card's start: ARCropolis' HDR workspace made active; every other start: the workspace from before HDR's
             // back first, so nothing of HDR is in it - LauncherForm.Hdr.cs. Before the plugin check, which reads what's on)
             if (!await (_hdrLaunch ? HdrEnterAsync() : HdrLeaveAsync())) return;
+            if (_hdrLaunch && !await HdrPluginsReadyAsync()) return;   // (0.6.2: HDR's plugins checked and updated first)
             string unbuilt = await UnbuiltPluginChoice();
             if (unbuilt == "cancel") return;
             if (unbuilt == "build")
@@ -4743,7 +4749,11 @@ namespace OpenSmash.Launcher
                 await Task.Run(EnsureOnlineFiles);
                 // Same start as Play SSBU.bat: build\ssbu.exe dump\modules --status 30 --online
                 string? pass = await AccountPassForGame();   // (v0.5.0: the lobby ticket, LauncherForm.Account.cs)
-                _gameProcess = GameFolder.StartGame(_repo, pass, _privatePlay);
+                // (0.6.2) PLAY HDR asks for netplay version 2 whatever the settings or the user's environment say: HDR's queue
+                // (hdr1/2/3) is a version 2 one, and a version 3 game met nobody there (Discord 15/12, E5; tools/hdr_queue.py
+                // protocol_enter writes online_protocol.txt for the game's own menu too)
+                var env = _hdrLaunch && _privatePlay == null ? new Dictionary<string, string> { ["SSBU_NET_PROTOCOL"] = "2" } : _privatePlay;
+                _gameProcess = GameFolder.StartGame(_repo, pass, env);
                 AccountWatchGame(_gameProcess);
                 _gameLaunched = true;
                 if (_gameProcess != null)
