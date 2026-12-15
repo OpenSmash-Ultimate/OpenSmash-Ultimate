@@ -386,8 +386,10 @@ def forget(jobs):
 
 
 def new_ladder():
-    """A build's compile ladder (tools/ladder.py), its compilers at the priority run() gives them."""
-    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1])
+    """A build's compile ladder (tools/ladder.py), its compilers at the priority run() gives them, and within the
+    memory budget the Windows build has: the files with very long functions take gigabytes each, and a few of them
+    at once put a 16 GB PC (a Steam Deck has 14.5 GB of it) into swap for hours. SSBU_COMPILE_MEMORY_MB=0: none."""
+    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1], memory=ladder.memory_setting())
 
 
 def compile_all(jobs, what, shown=None):
@@ -473,6 +475,9 @@ def link():
             if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
+    if HOST_LINUX:   # (the commit it is built from, for its log and reports, as tools/recomp.py's link does)
+        import build_commit
+        build_commit.record(exe)
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
     return library is None or link_library(library)
 
