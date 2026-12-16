@@ -25,10 +25,36 @@ static int ui_locale_match(const char *a, const char *b) {
     return (!*a || *a == '.' || *a == '@') && !*b;
 }
 
+static int ui_locale_has_subtag(const char *code, const char *tag) {
+    const char *p = code;
+    while (*p && *p != '.' && *p != '@') {
+        while (*p && *p != '-' && *p != '_' && *p != '.' && *p != '@') p++;
+        if (*p != '-' && *p != '_') break;
+        p++;
+        const char *a = p, *b = tag;
+        int ok = 1;
+        while (*a && *a != '-' && *a != '_' && *a != '.' && *a != '@' && *b) {
+            char x = *a++, y = *b++;
+            if (x >= 'A' && x <= 'Z') x += 32;
+            if (y >= 'A' && y <= 'Z') y += 32;
+            if (x != y) { ok = 0; break; }
+        }
+        if (ok && !*b && (!*a || *a == '-' || *a == '_' || *a == '.' || *a == '@')) return 1;
+    }
+    return 0;
+}
+
 static int ui_locale_pick(const char *code) {
     if (!code || !*code) return 0;
     for (unsigned i = 0; i < UI_CATALOG_COUNT; i++) if (ui_locale_match(code, ui_catalogs[i].code)) return (int)i;
-    /* Parent language fallback: zh-Hans/zh-SG -> zh-CN, en-GB -> en. */
+    /* Chinese script/region fallback: zh-Hant/zh-HK/zh-MO -> zh-TW, zh-Hans/zh-SG -> zh-CN. */
+    if ((code[0] == 'z' || code[0] == 'Z') && (code[1] == 'h' || code[1] == 'H') &&
+        (!code[2] || code[2] == '-' || code[2] == '_' || code[2] == '.' || code[2] == '@')) {
+        const char *zh = (ui_locale_has_subtag(code, "hant") || ui_locale_has_subtag(code, "tw") ||
+            ui_locale_has_subtag(code, "hk") || ui_locale_has_subtag(code, "mo")) ? "zh-TW" : "zh-CN";
+        for (unsigned i = 0; i < UI_CATALOG_COUNT; i++) if (ui_locale_match(zh, ui_catalogs[i].code)) return (int)i;
+    }
+    /* Parent language fallback: en-GB -> en, fr-CA -> fr, etc. */
     for (unsigned i = 0; i < UI_CATALOG_COUNT; i++) {
         size_t n = strcspn(ui_catalogs[i].code, "-");
         if (strlen(code) >= n && (!code[n] || code[n] == '-' || code[n] == '_' || code[n] == '.' || code[n] == '@')) {

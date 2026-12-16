@@ -98,7 +98,11 @@ static class SettingsChecks
         File.WriteAllText(file, "; retained comment\nlanguage = ja\nwindow = borderless\n");
         var window = new MainWindow([], root, enableBackgroundActions: false);
         var surface = window.Surface;
-        Check(UiLocale.Codes.Contains("zh-CN") && Field<string[]>(Setting(surface, "ui_language"), "Values").SequenceEqual(UiLocale.Codes), "language is selectable among the shared catalogs");
+        Check(UiLocale.Codes.Contains("zh-CN") && UiLocale.Codes.Contains("zh-TW") && Field<string[]>(Setting(surface, "ui_language"), "Values").SequenceEqual(UiLocale.Codes), "language is selectable among the shared catalogs");
+        Check(UiLocale.Resolve("zh-TW") == "zh-TW" && UiLocale.Resolve("zh-Hant") == "zh-TW" && UiLocale.Resolve("zh-Hant-TW") == "zh-TW" && UiLocale.Resolve("zh-HK") == "zh-TW" && UiLocale.Resolve("zh-MO") == "zh-TW", "Traditional Chinese aliases resolve to zh-TW");
+        Check(UiLocale.Resolve("zh-CN") == "zh-CN" && UiLocale.Resolve("zh-Hans") == "zh-CN" && UiLocale.Resolve("zh-SG") == "zh-CN", "Simplified Chinese aliases resolve to zh-CN");
+        surface.ChangeSetting("ui_language", "zh-TW");
+        Check(UiLocale.Language == "zh-TW" && UiLocale.Text("Settings") == "設定" && File.ReadAllText(file).Contains("ui_language = zh-TW"), "launcher setting switches to Traditional Chinese immediately");
         surface.ChangeSetting("ui_language", "zh-CN");
         string saved = File.ReadAllText(file);
         Check(UiLocale.Language == "zh-CN" && UiLocale.Text("Settings") != "Settings", "launcher setting switches the language immediately");

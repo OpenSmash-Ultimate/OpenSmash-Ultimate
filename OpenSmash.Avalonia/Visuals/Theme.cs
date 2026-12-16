@@ -53,7 +53,7 @@ namespace OpenSmash.Visuals
         static readonly Dictionary<(string, bool), FontFamily?> LocalFaces = new();
         static FontFamily? UiFontFamily(bool bold)
         {
-            string sample = UiLocale.Language switch { "zh-CN" => "中", "ja" => "あ", "ko" => "한", _ => "" };
+            string sample = UiLocale.Language switch { "zh-CN" => "中", "zh-TW" => "繁", "ja" => "あ", "ko" => "한", _ => "" };
             if (sample == "") return null;
             lock (LocalFaces)
             {

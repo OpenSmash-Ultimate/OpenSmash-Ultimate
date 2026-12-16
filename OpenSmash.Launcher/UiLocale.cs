@@ -37,7 +37,19 @@ public static class UiLocale
     {
         code = (code ?? "").Replace('_', '-').Split('.', '@')[0];
         var exact = catalogs.FirstOrDefault(c => c.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
-        return (exact ?? catalogs.FirstOrDefault(c => c.Code.Split('-')[0].Equals(code.Split('-')[0], StringComparison.OrdinalIgnoreCase)) ?? catalogs[0]).Code;
+        if (exact != null) return exact.Code;
+        string[] parts = code.Split('-', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length > 0 && parts[0].Equals("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            string preferred = parts.Skip(1).Any(p =>
+                p.Equals("Hant", StringComparison.OrdinalIgnoreCase) ||
+                p.Equals("TW", StringComparison.OrdinalIgnoreCase) ||
+                p.Equals("HK", StringComparison.OrdinalIgnoreCase) ||
+                p.Equals("MO", StringComparison.OrdinalIgnoreCase)) ? "zh-TW" : "zh-CN";
+            var chinese = catalogs.FirstOrDefault(c => c.Code.Equals(preferred, StringComparison.OrdinalIgnoreCase));
+            if (chinese != null) return chinese.Code;
+        }
+        return (catalogs.FirstOrDefault(c => parts.Length > 0 && c.Code.Split('-')[0].Equals(parts[0], StringComparison.OrdinalIgnoreCase)) ?? catalogs[0]).Code;
     }
 
     public static void Initialize(string repo)

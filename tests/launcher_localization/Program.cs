@@ -19,8 +19,12 @@ static class Tests
         string file = Path.Combine(repo, "display.ini");
         File.WriteAllText(file, "; retained comment\nui_language = en\nlanguage = ja\nwindow = borderless\n");
         UiLocale.Initialize(repo);
-        Check(UiLocale.Codes.Contains("en") && UiLocale.Codes.Contains("zh-CN"), "shared catalogs embedded");
-        Check(UiLocale.Resolve("ZH_hAnS.UTF-8") == "zh-CN" && UiLocale.Resolve("xx-XX") == "en", "locale aliases and fallback");
+        Check(UiLocale.Codes.Contains("en") && UiLocale.Codes.Contains("zh-CN") && UiLocale.Codes.Contains("zh-TW"), "shared catalogs embedded");
+        Check(UiLocale.Resolve("ZH_hAnS.UTF-8") == "zh-CN" && UiLocale.Resolve("zh-SG") == "zh-CN" && UiLocale.Resolve("zh") == "zh-CN" && UiLocale.Resolve("xx-XX") == "en", "locale aliases and fallback");
+        Check(UiLocale.Resolve("zh-TW") == "zh-TW" && UiLocale.Resolve("zh_TW.UTF-8") == "zh-TW" && UiLocale.Resolve("zh-Hant") == "zh-TW" && UiLocale.Resolve("zh-Hant-TW") == "zh-TW" && UiLocale.Resolve("zh-HK") == "zh-TW" && UiLocale.Resolve("zh_HK.UTF-8") == "zh-TW" && UiLocale.Resolve("zh-MO") == "zh-TW", "Traditional Chinese locale aliases");
+        UiLocale.Select("zh-TW");
+        Check(UiLocale.Text("Settings") == "設定" && UiLocale.Text("SETTINGS") == "設定", "Traditional Chinese and uppercase labels");
+        Check(UiLocale.Interpolate($"A newer version is on GitHub: {42} new commits.") == "GitHub 上有新版本：42 個新提交。", "Traditional Chinese dynamic placeholders");
         UiLocale.Select("zh-CN");
         Check(UiLocale.Text("Settings") == "设置" && UiLocale.Text("SETTINGS") == "设置", "Chinese and uppercase labels");
         Check(UiLocale.Text("New feature without a translation") == "New feature without a translation", "new messages fall back to English");
@@ -70,7 +74,7 @@ static class Tests
         File.WriteAllText(file, File.ReadAllText(file).Replace("ui_language = zh-CN", "ui_language = en"));
         Call("PersistSettings");
         Check(File.ReadAllText(file).Contains("ui_language = en"), "launcher does not overwrite a newer in-game language choice");
-        foreach (var (code, name) in new[] { ("ja", "日本語"), ("ko", "한국어"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch") })
+        foreach (var (code, name) in new[] { ("zh-TW", "繁體中文"), ("ja", "日本語"), ("ko", "한국어"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch") })
         {
             Check(UiLocale.Codes.Contains(code) && UiLocale.Names.Contains(name), code + " is selectable by native name");
             Check(UiLocale.Resolve(code.ToUpperInvariant() + "_XX.UTF-8") == code, code + " regional alias");
