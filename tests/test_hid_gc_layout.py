@@ -49,6 +49,7 @@ static int gfx_window_focused(void) { return 1; }
 static u64 scripted_buttons(i32*x,i32*y) { (void)x;(void)y;return 0; }
 static int keyboard_slot(void) { return -1; }
 static u64 keyboard_buttons(i32*x,i32*y,i32*z,i32*w) { (void)x;(void)y;(void)z;(void)w;return 0; }
+u64 cursor_mouse_buttons(void) { return 0; }   /* (hle_cursor_mouse.c: the mouse's A and B on the character select) */
 static int menu_blocks_input(void) { return 0; }
 static volatile int input_gate;
 static int input_seq_on(void) { return 0; }
@@ -63,6 +64,8 @@ static int bench_on(void) { return 0; }
 static int bench_pads(void) { return 0; }
 static u64 bench_buttons(i32*x,i32*y) { (void)x;(void)y;return 0; }
 void vi_lat_poll(u64 b) { (void)b; }   /* (ipc_vi.c's SSBU_LAT_TRACE: off) */
+u64 leave_popup_buttons(u32 id) { (void)id; return 0; }   /* (host.c's Leave online play answer: none) */
+void leave_popup_after(u32 id, u64 buttons) { (void)id; (void)buttons; }
 '''
         harness += source[begin:end]
         harness += r'''

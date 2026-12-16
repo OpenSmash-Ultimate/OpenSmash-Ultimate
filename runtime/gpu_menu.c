@@ -228,7 +228,7 @@ static const char *const PAGE_NAMES[PAGES] = {"Display", "Controllers", "Online"
 enum { K_INFO, K_CHOICE, K_ACTION, K_TEXT };
 enum { W_NONE, W_NOW, W_RESTART };
 enum {
-    R_NONE, R_WINDOW, R_PACING, R_LATENCY, R_CURSOR, R_OVERLAY, R_SIZE, R_SCALE, R_ASPECT, R_VIEW, R_TIMER, R_GPU,
+    R_NONE, R_WINDOW, R_PACING, R_LATENCY, R_CURSOR, R_MOUSE_CURSOR, R_MOUSE_LOCK, R_OVERLAY, R_SIZE, R_SCALE, R_ASPECT, R_VIEW, R_TIMER, R_GPU,
     R_PAD_LAYOUT, R_PAD_DEADZONE, R_PAD_RUMBLE, R_PAD_TRIGGER, R_PAD_DPAD, R_PAD_STICKTAUNT, R_PAD_REMAP, R_PAD_TEST, R_PAD_RESET,
     R_PAD_STICKS, R_PAD_RECAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
@@ -236,7 +236,7 @@ enum {
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
-    R_FRAMERATE, R_MOTION,
+    R_FRAMERATE, R_MOTION, R_MOTION_FIGHTERS, R_FRAME_PREVIEW, R_ONLINE_HIGH_FPS, R_ONLINE_HOLD_RATE, R_ONLINE_LEAVE,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
     R_MOD_FIRST = 200,    /* + the mod's place in mods.json (MENU_MODS at most) */
@@ -246,7 +246,10 @@ enum {
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
     R_ROOM_FIRST = 600    /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
 };
-_Static_assert(R_MOTION < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+_Static_assert(R_ONLINE_LEAVE < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+#ifdef _WIN32
+static void leave_online(const char *from); /* (below, with the pads: the Online page's row and - held) */
+#endif
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
 #define IS_REMAP(id) ((id) >= R_REMAP_FIRST && (id) < R_REMAP_FIRST + 16)
 
@@ -1062,7 +1065,7 @@ static void build(void)
                                                                                                                 : "clock");
         note_env(r, "SSBU_PACING");
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
-                "How many frames a second the game draws and reads the controllers: 60, 120 or 240. Its logic stays at 60, so it plays at "
+                "How many frames a second the game draws and reads the controllers: 60, 120, 240 or 360. Its logic stays at 60, so it plays at "
                 "its normal speed (240 keeps Steve's NIL timing as at 60). Online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
         snprintf(r->value, sizeof r->value, "%d", display_frame_rate());
         note_env(r, "SSBU_FRAME_RATE");
@@ -1072,6 +1075,19 @@ static void build(void)
                 "second at most. Extrapolate: no delay, may overshoot a little when something turns at once. Off: as the game draws it.");
         { int mo = display_motion(); snprintf(r->value, sizeof r->value, "%s", mo == 2 ? "extrapolate" : mo == 1 ? "interpolate" : "off"); }
         note_env(r, "SSBU_MOTION");
+        r = add(R_MOTION_FIGHTERS, K_CHOICE, W_NOW, "Characters' motion between frames",
+                "With Motion between frames on: the characters' own animation (their bones) blended too. Off: the camera, the stage "
+                "and the effects move at your frame rate and the characters animate at the game's 60 - less of the processor's work.");
+        snprintf(r->value, sizeof r->value, "%s", display_motion_fighters() ? "on" : "off");
+        note_env(r, "SSBU_MOTION_FIGHTERS");
+#ifdef _WIN32   /* (rollback netplay is Windows' only: hle_rb_core.c) */
+        r = add(R_ONLINE_HIGH_FPS, K_CHOICE, W_NOW, "High frame rate online",
+                "Online matches at your frame rate instead of 60, with rollback on or off and whatever the other players have set. "
+                "If your PC can't hold the rate for 5 seconds in a fight, it steps down (240 to 120) for the rest of that fight "
+                "(Experimental > Hold frame rate online keeps it). The game's logic stays at 60 for all.");
+        snprintf(r->value, sizeof r->value, "%s", display_online_high_fps() ? "on" : "off");
+        note_env(r, "SSBU_RB_HIGH_FPS");
+#endif
         r = add(R_LATENCY, K_CHOICE, W_NOW, "Frames queued ahead", "How many frames the graphics card may work ahead: 1 is the most responsive, 3 the smoothest on a busy PC. "
                 "Vulkan keeps 2 at least (with 1 the processor and the card wait for each other every frame).");
         snprintf(r->value, sizeof r->value, "%d", ds.latency);
@@ -1092,6 +1108,15 @@ static void build(void)
 #endif
         r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide the mouse pointer", "Hides the pointer over the game after 2 seconds without moving it.");
         snprintf(r->value, sizeof r->value, "%s", on_off(ds.hide_cursor));
+        r = add(R_MOUSE_CURSOR, K_CHOICE, W_NOW, "Mouse on the character select",
+                "The mouse moves player 1's hand on the character select: left click is A, right click B. The pointer is hidden "
+                "over the game there.");
+        snprintf(r->value, sizeof r->value, "%s", on_off(display_mouse_cursor()));
+        note_env(r, "SSBU_MOUSE_CURSOR");
+        r = add(R_MOUSE_LOCK, K_CHOICE, W_NOW, "Keep the mouse in the window",
+                "In full screen the pointer stays in the game's window while the game has the focus. The Windows key or "
+                "Alt+Tab lets it out; it is kept in again when the game is back in front.");
+        snprintf(r->value, sizeof r->value, "%s", on_off(display_mouse_lock()));
         r = add(R_OVERLAY, K_CHOICE, W_NOW, "Frame rate in the corner", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
         snprintf(r->value, sizeof r->value, "%s", on_off(overlay_on ? *overlay_on : ds.overlay));
         note_env(r, "SSBU_OVERLAY");
@@ -1473,7 +1498,7 @@ static void build(void)
                 "Private rooms and This network (LAN) only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.direct));
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
-                "The frames the game's own netcode waits before your inputs count online (Auto: its own choice, from the connection). Fewer frames answer sooner but stutter on a slow connection. Counts from the next match.");
+                "The frames online matches wait before your inputs count (Auto: chosen from the connection). With Rollback netcode: the match's delay when you host it, and asked of the host when you join (a host on Auto plays at it); at most 8. Fewer frames answer sooner but roll back more on a slow connection. Counts from the next match.");
         {
             int d = online_delay_setting(), a = online_delay_last_auto();
             if (d >= 0)
@@ -1508,12 +1533,42 @@ static void build(void)
         add_protocol_row(); /* (read with any lobby: no launcher's note) */
         if (restart_pending)
             add(R_RESTART, K_ACTION, W_NONE, "Restart now", "Starts the game again, with the changes. A match in progress is lost.");
+#ifdef _WIN32
+        else
+        {
+            /* (2026-12-11) The way out of an Online room the game keeps the player in - a Quickplay opponent who never connects
+             * leaves it at "Get Ready" with the pause menu shut: the game started again, at its title screen (the same as
+             * Restart the game; hle_rb_core.c online_room_now says when) */
+            int online_room_now(void);
+            if (online_room_now())
+                add(R_ONLINE_LEAVE, K_ACTION, W_NONE, "Leave online play",
+                    "Ends the game's connection to the online server, as a dropped connection would: the game shows its own error and "
+                    "goes back to its Online menu (choose Online again to play on). The way out of an online room that won't let you "
+                    "leave - an opponent who never connects keeps Quickplay at Get Ready, the pause menu shut. Holding - (Select) for 2 seconds "
+                    "does the same, and the game's connection error that follows is answered for you. A match in progress is lost.");
+        }
+#endif
         break;
     }
     case P_MODS:
         mods_rows(!same);
         break;
     case P_EXP: /* (features still being tried: each is saved, and takes effect at the next start; docs/adr/0001) */
+#ifdef _WIN32   /* (frame preview runs on run-ahead's savestates: Windows' only, hle_rb_core.c) */
+        {   int kernel_rb_switch(void);   /* (frame preview's savestates are set up when the game starts: from none, a restart) */
+            r = add(R_FRAME_PREVIEW, K_CHOICE, kernel_rb_switch() || display_frame_preview() ? W_NOW : W_RESTART, "Frame preview",
+                    "Offline fights, with the game started offline: the pictures between game frames drawn by the game itself, run "
+                    "ahead on a copy and thrown away - every pose the game's own, its timing untouched. Much more of the processor's "
+                    "work. Never in online matches.");
+            snprintf(r->value, sizeof r->value, "%s", display_frame_preview() ? "on" : "off");
+            note_env(r, "SSBU_FRAME_PREVIEW");
+        }
+        r = add(R_ONLINE_HOLD_RATE, K_CHOICE, W_NOW, "Hold frame rate online",
+                "Only turn this on if your computer is strong enough for it. With High frame rate online, a fight that can't "
+                "hold your frame rate for 5 seconds normally steps down (240 to 120); on, it never does: your frame rate setting is "
+                "kept even when your PC can't keep up with it.");
+        snprintf(r->value, sizeof r->value, "%s", display_online_hold_rate() ? "on" : "off");
+#endif
         r = add(R_UW_ONLINE, display_shape_locked() ? K_INFO : K_CHOICE, W_RESTART, "Ultrawide online",
                 "Experimental. Keeps your aspect ratio in online matches instead of 16:9. A mistake in this feature changes "
                 "the fight for you and your opponent, and can make the match go out of sync. Takes effect when the game starts again.");
@@ -1585,7 +1640,8 @@ static void build(void)
             {H, "Window"}, {R_WINDOW, 0}, {R_SIZE, 0},
             {H, "Picture"}, {R_SCALE, 0}, {R_ASPECT, 0}, {R_VIEW, 0}, {R_RENDERER, 0}, /* (#429: the renderer in sight, not behind the switch -
                                                                           * Direct3D 11 is the way out when Vulkan draws wrong on a card) */
-            {H, "Smoothness"}, {R_PACING, 0}, {R_FRAMERATE, 0}, {R_MOTION, 0},
+            {H, "Smoothness"}, {R_PACING, 0}, {R_FRAMERATE, 0}, {R_MOTION, 0}, {R_MOTION_FIGHTERS, 0}, {R_ONLINE_HIGH_FPS, 0},
+            {H, "Mouse"}, {R_MOUSE_CURSOR, 0}, {R_MOUSE_LOCK, 0},
             {H, "Advanced"}, {R_ADVANCED, 0}, /* (the switch, and under it the rows it shows) */
             {R_CURSOR, 0}, {R_TIMER, 0}, {R_LATENCY, 0}, {R_RUNAHEAD, 0}, {R_OVERLAY, 0}, {R_GPU, 0}};
         static unsigned char used[MENU_ROWS];
@@ -1784,11 +1840,35 @@ static void change(const Row *row, int dir)
     }
     case R_FRAMERATE:
     { /* 60, 120, 240: at once (the vsync thread takes it at its next refresh) */
-        static const int RATES[3] = {60, 120, 240};
-        int f = display_frame_rate(), i = cycle(f >= 240 ? 2 : f >= 120 ? 1 : 0, 3, dir);
+        static const int RATES[4] = {60, 120, 240, 360};
+        int f = display_frame_rate(), i = cycle(f >= 360 ? 3 : f >= 240 ? 2 : f >= 120 ? 1 : 0, 4, dir);
         display_set_frame_rate(RATES[i]);
         snprintf(v, sizeof v, "%d", RATES[i]);
         set_display("frame_rate", v);
+        break;
+    }
+    case R_FRAME_PREVIEW:
+    {   int on = cycle(display_frame_preview(), 2, dir);
+        display_set_frame_preview(on);
+        set_display("frame_preview", on ? "on" : "off");
+        break;
+    }
+    case R_MOTION_FIGHTERS:
+    {   int on = cycle(display_motion_fighters(), 2, dir);   /* (at once: gpu_motion.c asks at every buffer) */
+        display_set_motion_fighters(on);
+        set_display("motion_fighters", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_HOLD_RATE:
+    {   int on = cycle(display_online_hold_rate(), 2, dir);   /* (at once: hle_frame_rate.c asks at each step-down) */
+        display_set_online_hold_rate(on);
+        set_display("online_hold_rate", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_HIGH_FPS:
+    {   int on = cycle(display_online_high_fps(), 2, dir);
+        display_set_online_high_fps(on);
+        set_display("online_high_fps", on ? "on" : "off");
         break;
     }
     case R_MOTION:
@@ -1847,6 +1927,18 @@ static void change(const Row *row, int dir)
         display_set_hide_cursor(!ds.hide_cursor);
         set_display("hide_cursor", ds.hide_cursor ? "0" : "1");
         break;
+    case R_MOUSE_CURSOR: {
+        int on = !display_mouse_cursor();
+        display_set_mouse_cursor(on);
+        set_display("mouse_cursor", on ? "1" : "0");
+        break;
+    }
+    case R_MOUSE_LOCK: {
+        int on = !display_mouse_lock();
+        display_set_mouse_lock(on);
+        set_display("mouse_lock", on ? "1" : "0");
+        break;
+    }
     case R_OVERLAY:
         if (overlay_on)
             *overlay_on = !*overlay_on;
@@ -2220,6 +2312,11 @@ static void action(const Row *row)
             match_said_open = 0;
         }
         break;
+#ifdef _WIN32
+    case R_ONLINE_LEAVE:
+        leave_online("the Online page");
+        break;
+#endif
     case R_MATCH_CANCEL:
         menu_toast(match.state == NET_MATCH_MATCHED ? "You left the match" : "Search stopped");
         net_match_cancel();
@@ -2418,6 +2515,22 @@ static void action(const Row *row)
     }
 }
 
+#ifdef _WIN32
+/* (2026-12-11) Leave online play: the game's server connection ended (hle_online.c online_drop_server), and the game's own
+ * "A connection error has occurred." that follows answered for the player (host.c leave_popup_tick: A pressed once while
+ * that popup shows, for 20 s). From the Online page's row, or - held 2 s in Online play. */
+static void leave_online(const char *from)
+{
+    int online_drop_server(void), online_session_state(void);
+    void leave_popup_arm(void);
+    int st = online_session_state();
+    int n = online_drop_server();
+    leave_popup_arm();
+    fprintf(stderr, "[menu] leave online play (%s): the online session's state %d, %d connection%s ended\n", from, st, n, n == 1 ? "" : "s");
+    menu_toast(n ? "Leaving online play: back to the Online menu" : "Leaving online play: answering the game's popup");
+}
+#endif
+
 /* ---- pads and keys -------------------------------------------------------------------- */
 static u64 nav_held;
 static int nav_wait_release; /* after a control was taken for a button: until everything is let go */
@@ -2425,6 +2538,7 @@ static ULONGLONG nav_next;
 static ULONGLONG combo_since;
 static int combo_armed = 1;
 static u32 guide_held;
+static int minus_alone; /* (pad_nav: - held without +, on any pad: held 2 s in Online play, Leave online play) */
 
 enum
 {
@@ -2451,6 +2565,7 @@ static u64 pad_nav(int *combo, u32 *guide)
     u64 nb = 0;
     *combo = 0;
     *guide = 0;
+    minus_alone = 0;
     for (u32 s = 0; s < PAD_SLOTS; s++)
     {
         PadState p;
@@ -2479,6 +2594,8 @@ static u64 pad_nav(int *combo, u32 *guide)
             nb |= NB_PLUS;
         if ((b & 1ull << 10) && (b & 1ull << 11))
             *combo = 1;
+        else if (b & 1ull << 11)
+            minus_alone = 1;
         int used = b || p.lx > 16384 || p.lx < -16384 || p.ly > 16384 || p.ly < -16384; /* (a button or the left stick pushed) */
         if (used && !(glyph_held >> s & 1))
             glyph_slot = (int)s; /* (the pad used last: the NEWS tab shows its Y) */
@@ -2754,6 +2871,7 @@ static void event(int ev, unsigned ch)
                 fprintf(stderr, "[menu] quit\n");
                 { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */
                 gfx_closing();
+                { void pad_power_off(void); pad_power_off(); }   /* (Switch 1 controllers on Bluetooth: asleep) */
                 fflush(stderr);
                 ExitProcess(0);
             }
@@ -3338,6 +3456,28 @@ int menu_frame(int *overlay, int f3)
         combo_since = 0;
         combo_armed = 1;
     }
+#ifdef _WIN32
+    {   /* (2026-12-11) - held 2 s in Online play, the menu closed: Leave online play (an online room that won't let you leave) */
+        static ULONGLONG minus_since;
+        static int minus_armed = 1;
+        int online_room_now(void);
+        if (minus_alone && !open_ && minus_armed && (focused || pad_background()) && online_room_now())
+        {
+            if (!minus_since)
+                minus_since = now;
+            if (now - minus_since >= 2000)
+            {
+                minus_armed = 0;
+                leave_online("- held 2 s");
+            }
+        }
+        else if (!minus_alone)
+        {
+            minus_since = 0;
+            minus_armed = 1;
+        }
+    }
+#endif
     int shot = script_events() || (f3 && open_);
     if (osk_state == 1 && news_open_)
         news_close_now(); /* (the game's text box comes first) */

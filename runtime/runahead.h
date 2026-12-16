@@ -30,6 +30,8 @@ typedef struct RaSched {
     int n;                   /* frames ahead wanted (0: off); read at each start of a frame shown */
     int phase;               /* RA_IDLE: normal frames; RA_REAL: R runs; RA_AHEAD: P / S run, a load to come */
     int left;                /* (RA_AHEAD) segments until the load */
+    int sub;                 /* (SSBU_FRAME_PREVIEW, 2026-12-04) pictures shown a logic frame: S and sub - 1 more, each its
+                              * own segment shown, the ones before the last stepping the game 1/sub of a frame on (0, 1: S) */
     unsigned key0;           /* the logic frame R started from */
     unsigned last_key;
     int have_last;
@@ -51,7 +53,7 @@ static inline int ra_point(RaSched *s, unsigned key, int *hide) {
         break;
     case RA_AHEAD:
         if (--s->left <= 0) act = RA_LOAD;
-        else *hide = s->left > 1;
+        else *hide = s->left > (s->sub > 1 ? s->sub : 1);
         break;
     default:
         break;
@@ -65,8 +67,9 @@ static inline int ra_point(RaSched *s, unsigned key, int *hide) {
 static inline void ra_saved(RaSched *s, int ok, int *hide) {
     if (!ok) { s->phase = RA_IDLE; s->save_failed++; *hide = 0; return; }
     s->phase = RA_AHEAD;
-    s->left = s->n > 0 ? s->n : 1;
-    *hide = s->left > 1;
+    int shown = s->sub > 1 ? s->sub : 1;   /* (the segments shown after the save: S, and with sub its extra pictures) */
+    s->left = (s->n > 0 ? s->n : 1) + shown - 1;
+    *hide = s->left > shown;
 }
 
 /* Back at the save after RA_LOAD, the logic frame `key` restored: R again (or normal frames, run-ahead off). */

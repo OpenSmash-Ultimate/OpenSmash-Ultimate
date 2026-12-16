@@ -27,6 +27,11 @@ int display_hide_cursor(void);
 void display_note_size(unsigned w, unsigned h);   /* the window's inside changed (pixels) */
 void display_note_refresh(int hz);                /* the window's monitor refreshes hz times a second */
 #endif
+int display_mouse_cursor(void);         /* display.ini mouse_cursor: the mouse moves player 1's hand on the character select */
+void display_set_mouse_cursor(int on);
+int display_mouse_lock(void);           /* display.ini mouse_lock: full screen, the pointer kept in the window while it has the focus */
+void display_set_mouse_lock(int on);
+int display_fullscreen_now(void);       /* the window is full screen now (borderless or exclusive) */
 /* The renderer, at a present: the window's client size, when it changed since the last call. */
 int display_take_size(unsigned *w, unsigned *h);
 /* The picture's shape, width over height, as drawn now: 16:9 unless display.ini's aspect (SSBU_ASPECT)
@@ -105,7 +110,15 @@ int display_tick_mult(void);
 /* motion = off | interpolate | extrapolate (display.ini, SSBU_MOTION; the settings menu changes it at once): with
  * frame_rate above 60, the pictures between two logic frames drawn with the motion blended (gpu_motion.c). 0, 1, 2. */
 int display_motion(void);
+int display_motion_fighters(void);   /* (display.ini's motion_fighters: the characters' bones blended too) */
+void display_set_motion_fighters(int on);   /* (the settings menu: at once) */
 void display_set_motion(int mode);
+int display_frame_preview(void);          /* (display.ini's frame_preview, SSBU_FRAME_PREVIEW over it; the menu's at once) */
+void display_set_frame_preview(int on);
+int display_online_high_fps(void);        /* (display.ini's online_high_fps, SSBU_RB_HIGH_FPS over it; from the next match) */
+void display_set_online_high_fps(int on);
+int display_online_hold_rate(void);       /* (display.ini's online_hold_rate: High frame rate online never steps down; at once) */
+void display_set_online_hold_rate(int on);
 /* SSBU_SPEED (test runs): 1 = normal; else the vsync thread gives one refresh per frame shown,
  * n x 60 a second (display_speed_tick waits for the next one's time), 0 = uncapped. */
 double display_speed(void);

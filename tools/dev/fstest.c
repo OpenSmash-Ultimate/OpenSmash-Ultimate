@@ -73,6 +73,7 @@ int kernel_rb_switch(void) { return 0; }   /* (kernel.c: rollback's savestates, 
 int (*kernel_rb_io_enter)(void *kthread, const char *what);   /* (kernel.c: the rollback barrier's hooks, unset here) */
 void (*kernel_rb_io_leave)(int token);
 void rb_guest_writing(void *p, u64 n) { (void)p; (void)n; }   /* (hle_rb_state.c: the state map, off) */
+void watch_stamp(const void *p, u64 n) { (void)p; (void)n; }   /* (gpu_watch.c: no renderer here) */
 #ifdef _WIN32
 void rb_map_install(void) {}   /* (hle_rb_map.c: the rollback state map's allocator hooks, off) */
 #endif

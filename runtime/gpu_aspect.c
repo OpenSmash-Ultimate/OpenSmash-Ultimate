@@ -12,6 +12,9 @@
 
 int aspect_native(void);   /* (host.c: the game draws the 3D wide itself) */
 int hud_wide_on(void);     /* (host.c: in a fight's scene the HUD reaches the picture's edges) */
+int menu_two_find(u64 cb, float *l, float *r, float *l2, float *r2);   /* (host.c: a menu tile drawn in two pieces) */
+u64 gpu_va_to_guest(u64 va);
+void menu_two_miss(u64 cb);   /* (host.c: for the log) */
 int game_fight_on(void);   /* (hle_fight_test.c) */
 extern u64 gfx_stat_presented;   /* (the back end's: frames shown) */
 
@@ -36,7 +39,7 @@ void aspect_pick_next(void) {
 }
 
 void aspect_draw(const AspectDraw *d, AspectDecision *o) {
-    o->fix0 = 1.0f; o->clip = 0; o->shift = 0; o->shift_by = 0;
+    o->fix0 = 1.0f; o->clip = 0; o->shift = 0; o->shift_by = 0; o->extra = 0;
     if (d->wide <= 1.0f) return;
     /* On a widened target every draw is squeezed back to the game's 16:9 shape (x times 16:9 over the
      * aspect: 3D then keeps its proportions and shows more at the sides; the HUD sits in the middle 16:9,
@@ -77,6 +80,36 @@ void aspect_draw(const AspectDraw *d, AspectDecision *o) {
     o->clip = 1;
     o->clip_l = (int)floorf((cx + (l - cx) / d->wide) * d->rt_sx);
     o->clip_r = (int)ceilf((cx + (r - cx) / d->wide) * d->rt_sx);
+    /* A main-menu tile in two pieces (host.c, menu_two_find): its inner half as the game draws it - the curve by the
+     * middle picture exactly - and, drawn again, its outer half drawn out to the picture's edge, about the tile's middle
+     * C so the two meet on the same column of the image. The tile's draw is known by its constants (bank 3): where the
+     * game wrote them this frame for that picture. */
+    if (d->vcb3 && hud_wide_on()) {
+        float L2, R2, bl, br;
+        u64 g = gpu_va_to_guest(d->vcb3);
+        if (!menu_two_find(g, &bl, &br, &L2, &R2)) menu_two_miss(g);
+        else {
+            float C = (bl + br) / 2, k = 1;
+            int grow_left = L2 < bl - 1, grow_right = R2 > br + 1;
+            float host_c = (cx + C / d->wide) * d->rt_sx;
+            if (grow_left != grow_right) {
+                if (grow_left) {
+                    k = (C - L2) / (C - bl);
+                    if ((float)o->clip_l < host_c) o->clip_l = (int)floorf(host_c);
+                    o->extra_l = (int)floorf((cx + L2 / d->wide) * d->rt_sx);
+                    o->extra_r = (int)ceilf(host_c);
+                } else {
+                    k = (R2 - C) / (br - C);
+                    if ((float)o->clip_r > host_c) o->clip_r = (int)ceilf(host_c);
+                    o->extra_l = (int)floorf(host_c);
+                    o->extra_r = (int)ceilf((cx + R2 / d->wide) * d->rt_sx);
+                }
+                o->extra = k > 1.001f && k < 20;
+                o->extra_k = k;
+                o->extra_t = (1 - k) * C / (cx * d->wide);   /* (in the picture's -1..1 across) */
+            }
+        }
+    }
     /* A magnifying bubble at a side of the 16:9 view is moved out to the same side of the picture, as far
      * from its edge as it was from the 16:9 one (docs/ULTRAWIDE-CONTEXT.md). Known by its portrait - a
      * program of its own, the fighter's picture - and the two draws right after it at the same place (ring,

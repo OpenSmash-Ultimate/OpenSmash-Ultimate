@@ -657,6 +657,39 @@ int online_stream_error(i32 fd) {
     return err;
 }
 
+/* (2026-12-11, Settings > Online: Leave online play) The game's connections to the game server end, as a dropped network
+ * ends them: each stream reads its end (eof) and its socket to the lobby is shut, so the lobby's server takes this game out of
+ * its gathering and tells the others. The game handles that as any lost connection to the server - its own error, back to
+ * its Online menu - and connects again when Online is chosen again. For a Quickplay room the game keeps the player in when
+ * the next opponent never connects ("Get Ready" for good, the pause menu shut, its own error never shown). Returns how many
+ * connections it ended. */
+int online_drop_server(void) {
+    SOCKET shut[STREAMS];
+    int n = 0;
+    AcquireSRWLockExclusive(&stream_lock);
+    for (int i = 0; i < STREAMS; i++) {
+        Stream *st = &streams[i];
+        if (!st->fd || st->eof || st->state != S_OPEN) continue;
+        st->eof = 1;
+        if (st->s != INVALID_SOCKET) shut[n] = st->s; else shut[n] = INVALID_SOCKET;
+        n++;
+    }
+    ReleaseSRWLockExclusive(&stream_lock);
+    for (int i = 0; i < n; i++) if (shut[i] != INVALID_SOCKET) shutdown(shut[i], SD_BOTH);   /* (its thread's recv ends; closed with the game's close) */
+    fprintf(stderr, "[online] leave online play: %d connection%s to the game server ended (the game's own error and its Online menu next)\n", n, n == 1 ? "" : "s");
+    if (n) changed();
+    return n;
+}
+
+/* (hle_online_stages.c) The game is connected to the online server: a stream of its open (Online mode, its menus and
+ * matches). */
+int online_streams_open(void) {
+    int n = 0;
+    AcquireSRWLockShared(&stream_lock);
+    for (int i = 0; i < STREAMS; i++) n += streams[i].fd && streams[i].state == S_OPEN;
+    ReleaseSRWLockShared(&stream_lock);
+    return n;
+}
 void online_stream_close(i32 fd) {
     AcquireSRWLockExclusive(&stream_lock);
     Stream *st = stream_of(fd);

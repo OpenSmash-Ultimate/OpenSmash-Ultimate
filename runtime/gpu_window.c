@@ -81,6 +81,108 @@ static int menu_mouse(HWND h, UINT msg, WPARAM w, LPARAM l) {
     return 0;
 }
 
+/* Full screen (display.ini mouse_lock, the Display page's Mouse row): the pointer kept in the window while it has the
+ * focus - the Windows key or Alt+Tab takes the focus and lets it out; back in front, it is kept in again. Windowed: never. */
+static int mouse_clipped;
+static void mouse_lock(HWND h, int active) {
+    int want = active && display_mouse_lock() && display_fullscreen_now();
+    /* (the window's monitor, not its inside: while the window changes shape - into a fight - its inside can be a few
+     * pixels in the screen's middle, and the pointer was kept there, unable to move and so to undo it; owner, 2026-12-15) */
+    MONITORINFO mi = {sizeof mi};
+    if (want && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi) &&
+        mi.rcMonitor.right - mi.rcMonitor.left >= 200 && mi.rcMonitor.bottom - mi.rcMonitor.top >= 200) {
+        ClipCursor(&mi.rcMonitor);
+        mouse_clipped = 1;
+    } else if (mouse_clipped) {
+        ClipCursor(NULL);
+        mouse_clipped = 0;
+    }
+}
+
+/* The pointer on the character select (hle_cursor_mouse.c), while OpenSmash's menu is closed: the hand is the pointer
+ * there - the pointer hidden over the window (only there: it leaves the window, and the Windows key and other windows
+ * have it, as ever), its moves told in the layout's units (the window's pixels scaled to its 1080 high).
+ * The moves are the mouse's own (raw input, registered for this window the first time the pointer is over the select
+ * screen): the pointer stops at the screen's edge, the mouse does not - the hand goes on to the select screen's edges
+ * whatever the pointer's place. While the pointer is outside the window they are not the hand's. A mouse sending no
+ * raw moves (a remote desktop, a pen) moves it by the pointer's moves instead.
+ * A press only while the select screen is up (elsewhere a click is the window's as before), the pointer held for the
+ * window until the buttons are up; a release always counts. */
+void cursor_mouse_move(double dx, double dy);
+void cursor_mouse_button(int which, int down);
+int cursor_mouse_wants(void);
+static double layout_scale(HWND h) {
+    RECT c;
+    return GetClientRect(h, &c) && c.bottom - c.top > 0 ? 1080.0 / (double)(c.bottom - c.top) : 1.0;
+}
+static int pointer_inside(HWND h) {
+    POINT p;
+    RECT c;
+    if (GetCapture() == h) return 1;
+    if (!GetCursorPos(&p) || WindowFromPoint(p) != h || !ScreenToClient(h, &p) || !GetClientRect(h, &c)) return 0;
+    return PtInRect(&c, p);
+}
+static int cursor_mouse(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
+    static POINT last = {-100000, -100000};
+    static int tracking, raw_on, raw_seen;
+    (void)w;
+    if (menu_is_open() && msg != WM_LBUTTONUP && msg != WM_RBUTTONUP) { last.x = -100000; return 0; }
+    switch (msg) {
+    case WM_SETCURSOR:
+        if (LOWORD(l) != HTCLIENT || !cursor_mouse_wants()) return 0;
+        SetCursor(NULL);
+        *result = TRUE;
+        return 1;
+    case WM_INPUT: {   /* (the mouse's own moves; DefWindowProc still gets the message) */
+        RAWINPUT ri;
+        UINT size = sizeof ri;
+        if (GetRawInputData((HRAWINPUT)l, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1 || ri.header.dwType != RIM_TYPEMOUSE) return 0;
+        if (ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) return 0;   /* (absolute: the pointer's moves are used) */
+        raw_seen = 1;
+        if ((ri.data.mouse.lLastX || ri.data.mouse.lLastY) && cursor_mouse_wants() && pointer_inside(h)) {
+            double k = layout_scale(h);
+            cursor_mouse_move(ri.data.mouse.lLastX * k, ri.data.mouse.lLastY * k);
+        }
+        return 0; }
+    case WM_MOUSEMOVE: {
+        POINT p = {(short)LOWORD(l), (short)HIWORD(l)};
+        if (!cursor_mouse_wants()) { last.x = -100000; return 0; }
+        if (!raw_on) {   /* (once: the mouse's raw moves to this window while it is in front) */
+            RAWINPUTDEVICE d = {0x01, 0x02, 0, h};
+            raw_on = RegisterRawInputDevices(&d, 1, sizeof d) ? 1 : -1;
+            fprintf(stderr, "[mouse] the mouse's own moves: %s\n", raw_on > 0 ? "on" : "not given, the pointer's instead");
+        }
+        if (last.x != -100000 && !raw_seen) {
+            double k = layout_scale(h);
+            cursor_mouse_move((p.x - last.x) * k, (p.y - last.y) * k);
+        }
+        last = p;
+        SetCursor(NULL);
+        if (!tracking) {   /* (the pointer leaving the window: the next entry starts afresh) */
+            TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+            tracking = TrackMouseEvent(&t);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        tracking = 0;
+        last.x = -100000;
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+        if (!cursor_mouse_wants()) return 0;
+        cursor_mouse_button(msg == WM_RBUTTONDOWN, 1);
+        SetCapture(h);
+        return 1;
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+        cursor_mouse_button(msg == WM_RBUTTONUP, 0);
+        if (!(GetKeyState(VK_LBUTTON) & 0x8000) && !(GetKeyState(VK_RBUTTON) & 0x8000) && GetCapture() == h) ReleaseCapture();
+        return 0;
+    }
+    return 0;
+}
+
 /* (rollback netplay, hle_rb_core.c: what a match's set-up waits for, after the window's own title;
  * "" puts the title back. With a timeout: the window's thread never blocks the caller) */
 void gfx_set_status(const char *text) {
@@ -95,12 +197,16 @@ void gfx_set_status(const char *text) {
 void rbl_upnp_close(void);   /* (rollback netplay, hle_rb_link.c: the router's port mapping, if SSBU_RB_UPNP=1 made one; ExitProcess runs no atexit) */
 static LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     LRESULT result;
+    if (msg == WM_ACTIVATE) mouse_lock(h, LOWORD(w) != WA_INACTIVE);   /* (the Windows key, Alt+Tab: let out; back: kept in) */
+    if (msg == WM_KILLFOCUS) mouse_lock(h, 0);
+    if (msg == WM_MOUSEMOVE || msg == WM_SIZE || msg == WM_MOVE) mouse_lock(h, GetForegroundWindow() == h);   /* (a setting or the mode changed) */
     if (display_message(h, msg, w, l, &result)) return result;   /* size, full screen, pointer (gpu_display.c) */
-    if (msg == WM_CLOSE) { fprintf(stderr, "[gfx] window closed\n"); { void perf_session_write(int clean); perf_session_write(1); } gfx_closing(); rbl_upnp_close(); fflush(stderr); ExitProcess(0); }
+    if (msg == WM_CLOSE) { fprintf(stderr, "[gfx] window closed\n"); { void perf_session_write(int clean); perf_session_write(1); } gfx_closing(); rbl_upnp_close(); { void pad_power_off(void); pad_power_off(); } fflush(stderr); ExitProcess(0); }
     if (msg == WM_KEYDOWN && ((w >= VK_F1 && w <= VK_F6) || w == VK_F9) && !(l & (1 << 30))) InterlockedOr(&hotkeys, 1 << (w - VK_F1));
     if (menu_keys(msg, w, l)) return 0;
     if (msg == WM_MOUSEACTIVATE && LOWORD(l) == HTCLIENT && menu_is_open()) return MA_ACTIVATEANDEAT;   /* (the click that brings the window back isn't a press in the menu) */
     if (menu_mouse(h, msg, w, l)) return 0;
+    if (cursor_mouse(h, msg, w, l, &result)) return msg == WM_SETCURSOR ? result : 0;
     return DefWindowProcW(h, msg, w, l);
 }
 

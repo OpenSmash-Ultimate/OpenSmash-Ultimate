@@ -362,6 +362,10 @@ def generate(p, name, log, own_exports=False, jobs=1):
         recomp(p, "image", nro, "--out", img)
     if fresh_c:
         log(f"writing {name}'s C")
+        try:   # (the C as it was: made again the same, it keeps its date - c_newest)
+            before = (os.path.getmtime(table), hashlib.sha256(open(table, "rb").read()).digest())
+        except OSError:
+            before = None
         if own_exports:
             os.environ["SSBU_OWN_EXPORTS"] = "1"
         try:
@@ -369,6 +373,14 @@ def generate(p, name, log, own_exports=False, jobs=1):
         finally:
             os.environ.pop("SSBU_OWN_EXPORTS", None)
         os.utime(table)   # (made now: the same C as before is left as it was, dated then - c_stale goes by this)
+        try:
+            if before and hashlib.sha256(open(table, "rb").read()).digest() == before[1]:
+                os.utime(table, (before[0], before[0]))   # (the same C: its date as it was, so nothing looks unbuilt)
+                modcache_mark = os.path.join(out, "generator.txt")
+                import modcache
+                modcache.replace_file(modcache_mark, modcache.fingerprint("plugin C", legacy=False) + "\n")
+        except OSError:
+            pass
 
 
 SEED = os.path.join(HERE, "skyline_seed")   # (tools/skyline_seed: hooks.txt, patches.txt the standard plugins need, 13.0.5)
@@ -452,7 +464,17 @@ def sync(tree, log=print, jobs=1):
             names.append(name)
             owner[name] = mod
             log(f"{mod}: plugin {os.path.basename(source)} -> {name}")
-    prune_patches(p, set(names), log)
+    # (2026-12-11) The patches of every plugin still installed are kept, turned on or not: a patch is compiled in
+    # guarded (tools/recomp.py code_patches: it runs only while the plugin has written its words this run), so one of
+    # a plugin turned off is the game's own code. Dropping them when HDR was off made the next HDR match run without
+    # its code patches - a crash at its first match, the owner's log - and its words recorded again: the game linked
+    # again at every HDR switch. Only a plugin whose file is gone has its patches dropped. SSBU_PRUNE_OFF_PLUGINS=1:
+    # those of plugins turned off too, as before.
+    keep = set(names)
+    if os.environ.get("SSBU_PRUNE_OFF_PLUGINS") != "1":
+        keep |= {v.get("module") for v in record.values()
+                 if isinstance(v, dict) and v.get("module") and v.get("file") and os.path.exists(os.path.join(tree, v["file"]))}
+    prune_patches(p, keep, log)
     with open(p.record, "w", encoding="utf-8") as f:
         json.dump(record, f, indent=1)
     import mods
@@ -600,7 +622,11 @@ def write_list(tree, log=print):
     # they change stages (stage-alts' forms), and online the other player's game would not have them
     hdr_on = all(t.load()["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
     stage = {"stage_alts", "stage_config"} if keep and not hdr and not hdr_on else set()
-    names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage]
+    # (every installed mod is shown to ARCropolis and its plugins built - mods.every_mod_shown - so a turned-off mod's
+    # plugin with a name of its own, which the game would run itself, left out here: ARCropolis' preset keeps its files)
+    state_mods = t.load()["mods"]
+    off = {n for n, m in state_mods.items() if not m.get("enabled") and not (hdr and n in keep)} if mods.every_mod_shown(t) else set()
+    names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage and r[1] not in off]
     if stage & {r[0] for r in rows}:
         log("Play: HDR's stage plugins left out (they run in HDR mode, or with HDR switched on)")
     if hdr and len(names) < len(rows):
@@ -614,6 +640,39 @@ def write_list(tree, log=print):
     return names
 
 
+def c_newest(folder, after):
+    """(2026-12-07) The newest time a plugin's generated C (its g*.c) changed in a way its objects don't already have:
+    a file dated after `after` whose content is the one its object was compiled from (objcache.json's record of it)
+    counts by its object's date, not its own. Writing a plugin's C again (Apply, HDR's set-up, an update's recompiler)
+    leaves the same content dated now: every plugin then looked unbuilt - the game linked again and every moveset's
+    DLL made again (the owner, 2026-12-11: after turning HDR on, "all my mods need a rebuild"), though not one object
+    compiled anew. SSBU_PLUGIN_C_BY_DATE=1: by the C's own dates, as before."""
+    newest = 0.0
+    try:
+        names = [n for n in os.listdir(folder) if n.startswith("g") and n.endswith(".c")]
+    except OSError:
+        return float("inf")
+    record = None
+    for n in names:
+        c = os.path.join(folder, n)
+        t = os.path.getmtime(c)
+        if t > after and os.environ.get("SSBU_PLUGIN_C_BY_DATE") != "1":
+            obj = os.path.join(folder, n[:-2] + ".obj")
+            try:
+                if record is None:
+                    import objcache
+                    with open(os.path.join(folder, objcache.RECORD), encoding="utf-8") as f:
+                        record = json.load(f).get("objects") or {}
+                was = record.get(n[:-2] + ".obj") or {}
+                import objcache
+                if was.get("source") and os.path.isfile(obj) and objcache.sha(objcache.file_sha(c)[0])[:16] == was["source"]:
+                    t = os.path.getmtime(obj)   # (the same C its object was compiled from)
+            except (OSError, ValueError, AttributeError):
+                record = {}
+        newest = max(newest, t)
+    return newest
+
+
 def built_in(tree, name):
     """Whether the game's program has the plugin compiled in (its nro_table names it), from C the
     current recompiler made (an older one's can carry bugs fixed since), and compiled since (Apply
@@ -624,7 +683,7 @@ def built_in(tree, name):
     programs = [os.path.join(tree, "build-mac", "OpenSmash.app", "Contents", "MacOS", "ssbu"), os.path.join(tree, "build", "ssbu.exe"),
                 os.path.join(tree, "build-linux", "ssbu")]
     built = max((os.path.getmtime(x) for x in programs if os.path.exists(x)), default=0)
-    if os.path.getmtime(c) > built:
+    if os.path.getmtime(c) > built and c_newest(os.path.dirname(c), built) > built:   # (c_newest: the same C made again)
         return False
     for table in (os.path.join(tree, "build-mac", "gen", "nro_table.c"), os.path.join(tree, "build", "rt", "nro_table.c"),
                   os.path.join(tree, "build-linux", "gen", "nro_table.c")):
@@ -1156,7 +1215,7 @@ def dll_current(tree, name):
     nro = os.path.join(tree, "dump", "nro", name + ".nro")
     if not os.path.isfile(dll) or not os.path.isfile(table) or c_stale(table):
         return False
-    newest = max(os.path.getmtime(table), os.path.getmtime(nro) if os.path.isfile(nro) else 0)
+    newest = max(c_newest(folder, os.path.getmtime(dll)), os.path.getmtime(nro) if os.path.isfile(nro) else 0)   # (c_newest: the same C made again)
     try:
         for n in os.listdir(folder):
             if n.endswith(".obj"):

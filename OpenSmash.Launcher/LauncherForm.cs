@@ -256,9 +256,12 @@ namespace OpenSmash.Launcher
             catch { }
 
             ClientSize = Theme.WindowSize();
-            // Resizable from its edges and corners (WndProc below), kept 16:9 - everything is drawn from the height.
+            // Resizable from its edges and corners (WndProc below), to any shape: everything is drawn at the scale of
+            // a 1280 x 720 window that fits inside it (OnPaint), and what is left over goes to the pages' lists - a
+            // taller window shows more mods. The size is kept in launcher.ini for the next start.
             float minScale = Theme.MonitorScale(Screen.PrimaryScreen!);
             MinimumSize = new Size(Math.Min(ClientSize.Width, (int)(854 * minScale)), Math.Min(ClientSize.Height, (int)(480 * minScale)));
+            RestoreWindowSize(minScale);
             // Moved to a monitor with other scaling: take the size Windows suggests; the drawing follows the height.
             DpiChanged += (s, e) => { Bounds = e.SuggestedRectangle; Invalidate(); };
             // Borderless forms sometimes skip the taskbar until clicked; APPWINDOW forces the button.
@@ -294,6 +297,7 @@ namespace OpenSmash.Launcher
                 _bootChoice?.TrySetResult(false);
                 CommitEdit();
                 PersistSettings();
+                SaveWindowSize();
                 CommunityStop();
                 ArenaClosing();   // (LauncherForm.Arena.cs: a PLAY of SSBU Arena still starting is stopped)
                 // Only kill the game if the launcher is closing without having
@@ -560,6 +564,7 @@ namespace OpenSmash.Launcher
                     list.Add(new ModInfo
                     {
                         Name = name,
+                        Order = list.Count,
                         Title = title.Length > 0 ? title : name,
                         Enabled = !m.TryGetProperty("enabled", out var en) || en.ValueKind != JsonValueKind.False,
                         Author = GetString(m, "author"),
@@ -1655,6 +1660,8 @@ namespace OpenSmash.Launcher
                             list.Add(new ModInfo
                             {
                                 Name = name,
+                                Order = list.Count,
+                                Kind = GetString(m, "kind"),
                                 Title = GetString(m, "title"),
                                 Files = files,
                                 Plugin = plugin,
@@ -1723,11 +1730,71 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        // ---------------------------------------------------------------------------
+        // The installed list's order (the SORT menu above it), kept in launcher.ini [mods] sort.
+        static readonly string[] ModSorts = { "DATE INSTALLED", "PLUGIN BUILT IN", "TYPE", "NAME" };
+        static readonly string[] ModKinds = { "character", "moveset", "skin", "stage", "music", "ui", "effects", "assist", "code", "plugin_option", "other" };
+        int _modSort = -1;
+
+        int ModSort
+        {
+            get
+            {
+                if (_modSort < 0)
+                {
+                    _modSort = 0;
+                    try
+                    {
+                        string v = IniValue(GameFolder.ConfigFile(_repo, "launcher.ini"), "mods", "sort") ?? "";
+                        int i = Array.FindIndex(ModSorts, x => x.Replace(" ", "_").Equals(v, StringComparison.OrdinalIgnoreCase));
+                        if (i >= 0) _modSort = i;
+                    }
+                    catch { }
+                }
+                return _modSort;
+            }
+        }
+
+        void SetModSort(int i)
+        {
+            if (i < 0 || i >= ModSorts.Length) return;
+            _modSort = i;
+            _openDropdownKey = null;
+            try
+            {
+                string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
+                Directory.CreateDirectory(Path.GetDirectoryName(ini)!);
+                SetIni(ini, "mods", "sort", ModSorts[i].Replace(" ", "_").ToLowerInvariant());
+            }
+            catch { }
+            _modScroll = 0;
+            BuildModLines();
+            Invalidate();
+        }
+
+        // The mods in the chosen order (a pack's parts go where its first part does; ties keep the install order).
+        IEnumerable<ModInfo> SortedMods()
+        {
+            switch (ModSort)
+            {
+                case 1:   // the ones with a plugin (built into the game, or waiting to be) first
+                    return _mods.OrderBy(m => m.Plugin || !string.IsNullOrEmpty(m.Code) ? 0 : 1).ThenBy(m => m.Order);
+                case 2:
+                    return _mods.OrderBy(m => { int k = Array.IndexOf(ModKinds, m.Kind ?? ""); return k < 0 ? ModKinds.Length : k; })
+                                .ThenBy(m => m.Order);
+                case 3:
+                    return _mods.OrderBy(m => string.IsNullOrEmpty(m.GroupTitle) ? (string.IsNullOrEmpty(m.Title) ? m.Name : m.Title) : m.GroupTitle,
+                                         StringComparer.CurrentCultureIgnoreCase).ThenBy(m => m.Order);
+                default:
+                    return _mods.OrderBy(m => m.Order);
+            }
+        }
+
         void BuildModLines()
         {
             var lines = new List<ModLine>();
             var seen = new HashSet<string>();
-            foreach (var m in _mods)
+            foreach (var m in SortedMods())
             {
                 if (string.IsNullOrEmpty(m.Group))
                 {
@@ -2545,7 +2612,9 @@ namespace OpenSmash.Launcher
                 }
                 else if (id != null && id.StartsWith("modpick:opt:"))
                     _dropdownHoverIndex = int.Parse(id.Substring("modpick:opt:".Length));
-                else if (id == null || (!id.StartsWith("modpick:") && !(id.StartsWith("set:") && id.Contains(":opt:"))))
+                else if (id != null && id.StartsWith("modsort:opt:"))
+                    _dropdownHoverIndex = int.Parse(id.Substring("modsort:opt:".Length));
+                else if (id == null || (!id.StartsWith("modpick:") && !id.StartsWith("modsort:") && !(id.StartsWith("set:") && id.Contains(":opt:"))))
                     _dropdownHoverIndex = -1;
                 Invalidate();
             }
@@ -2570,6 +2639,11 @@ namespace OpenSmash.Launcher
             if (e.Button == MouseButtons.Left)
             {
                 string id = HitAt(e.X, e.Y);
+                if (_openDropdownKey == "modsort" && (string.IsNullOrEmpty(id) || !id.StartsWith("modsort:")))
+                {   // (a click anywhere else closes the SORT menu, and does what it would have done)
+                    _openDropdownKey = null;
+                    Invalidate();
+                }
                 if (!string.IsNullOrEmpty(id) && id != "setscroll" && id != "modscroll" && !id.StartsWith("vol:"))
                 {
                     if (_pressed != id) { _pressed = id; Invalidate(); }
@@ -2690,13 +2764,42 @@ namespace OpenSmash.Launcher
             }
         }
 
-        // The borderless window resizes from a thin band along its edges, and keeps 16:9 while it does.
+        // The window's size, kept in launcher.ini [window] in 96-DPI units (a monitor with other scaling gets it at its own).
+        void RestoreWindowSize(float scale)
+        {
+            try
+            {
+                string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
+                if (!int.TryParse(IniValue(ini, "window", "width"), out int w) || !int.TryParse(IniValue(ini, "window", "height"), out int h)) return;
+                var wa = Screen.PrimaryScreen!.WorkingArea;
+                w = Math.Clamp((int)(w * scale), MinimumSize.Width, wa.Width);
+                h = Math.Clamp((int)(h * scale), MinimumSize.Height, wa.Height);
+                ClientSize = new Size(w, h);
+            }
+            catch { }
+        }
+
+        void SaveWindowSize()
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            try
+            {
+                float scale = Math.Max(1f, DeviceDpi / 96f);
+                string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
+                Directory.CreateDirectory(Path.GetDirectoryName(ini)!);
+                SetIni(ini, "window", "width", ((int)Math.Round(ClientSize.Width / scale)).ToString());
+                SetIni(ini, "window", "height", ((int)Math.Round(ClientSize.Height / scale)).ToString());
+            }
+            catch { }
+        }
+
+        // The borderless window resizes from a thin band along its edges, to any shape.
         const int ResizeGripPx = 6;
         int ResizeGrip => Math.Max(4, (int)Math.Round(ResizeGripPx * Math.Max(1f, DeviceDpi / 96f)));
 
         protected override void WndProc(ref Message m)
         {
-            const int WM_NCHITTEST = 0x84, WM_SIZING = 0x214, HTCLIENT = 1;
+            const int WM_NCHITTEST = 0x84, HTCLIENT = 1;
             if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal)
             {
                 base.WndProc(ref m);
@@ -2707,20 +2810,6 @@ namespace OpenSmash.Launcher
                 bool l = p.X < grip, r = p.X >= w - grip, t = p.Y < grip, b = p.Y >= h - grip;
                 int hit = t && l ? 13 : t && r ? 14 : b && l ? 16 : b && r ? 17 : l ? 10 : r ? 11 : t ? 12 : b ? 15 : 0;
                 if (hit != 0) m.Result = (IntPtr)hit;
-                return;
-            }
-            if (m.Msg == WM_SIZING)
-            {
-                // wParam: the edge dragged (WMSZ_LEFT 1 .. WMSZ_BOTTOMRIGHT 8). The other dimension follows at 16:9.
-                var rc = Marshal.PtrToStructure<RECT>(m.LParam);
-                int edge = m.WParam.ToInt32();
-                int width = Math.Max(MinimumSize.Width, rc.Right - rc.Left), height = Math.Max(MinimumSize.Height, rc.Bottom - rc.Top);
-                if (edge is 3 or 6) width = (int)Math.Round(height * 16.0 / 9.0);   // (top, bottom: the height leads)
-                else height = (int)Math.Round(width * 9.0 / 16.0);                   // (sides and corners: the width leads)
-                if (edge is 1 or 4 or 7) rc.Left = rc.Right - width; else rc.Right = rc.Left + width;
-                if (edge is 3 or 4 or 5) rc.Top = rc.Bottom - height; else rc.Bottom = rc.Top + height;
-                Marshal.StructureToPtr(rc, m.LParam, false);
-                m.Result = (IntPtr)1;
                 return;
             }
             base.WndProc(ref m);
@@ -2854,6 +2943,13 @@ namespace OpenSmash.Launcher
                         return;
                     }
                 }
+                else if (_openDropdownKey == "modsort")
+                {
+                    if (e.KeyCode == Keys.Up) { _dropdownHoverIndex = Math.Max(0, _dropdownHoverIndex - 1); Invalidate(); }
+                    if (e.KeyCode == Keys.Down) { _dropdownHoverIndex = Math.Min(ModSorts.Length - 1, Math.Max(0, _dropdownHoverIndex) + 1); Invalidate(); }
+                    if (e.KeyCode == Keys.Enter && _dropdownHoverIndex >= 0) SetModSort(_dropdownHoverIndex);
+                    if (e.KeyCode == Keys.Escape) { _openDropdownKey = null; Invalidate(); }
+                }
                 else if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:"))
                 {
                     var line = _modLines.FirstOrDefault(l => l.Pick && "modpick:" + l.GroupKey == _openDropdownKey);
@@ -2979,6 +3075,8 @@ namespace OpenSmash.Launcher
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:") && !id.StartsWith("modpick:"))
                 _openDropdownKey = null;
             if (ActivateBootHit(id)) return;   // (0.6.0: the start screen takes every click: LauncherForm.ForcedUpdate.cs)
+            if (_openDropdownKey == "modsort" && !id.StartsWith("modsort:"))
+                _openDropdownKey = null;
             if (ActivateNoticeHit(id)) return;   // (LauncherForm.Notices.cs)
             if (ActivateCommunityHit(id)) return;
             if (ActivateCompetitiveHit(id)) return;   // (LauncherForm.Competitive.cs)
@@ -3101,6 +3199,14 @@ namespace OpenSmash.Launcher
                     Invalidate();
                 }
             }
+            else if (id == "modsort:dd")
+            {
+                _openDropdownKey = _openDropdownKey == "modsort" ? null : "modsort";
+                _dropdownHoverIndex = ModSort;
+                Invalidate();
+            }
+            else if (id.StartsWith("modsort:opt:"))
+                SetModSort(int.Parse(id.Substring("modsort:opt:".Length)));
             else if (id.StartsWith("modpick:opt:"))
             {
                 int vi = int.Parse(id.Substring("modpick:opt:".Length));
@@ -4033,6 +4139,7 @@ namespace OpenSmash.Launcher
 
         void RunModEnable(string[] args, bool turningOff)
         {
+            ShowSwitchNow(args);
             _modsBusy = true;
             _ = Task.Run(() =>
             {
@@ -4048,6 +4155,28 @@ namespace OpenSmash.Launcher
                     if (why.Length > 0) UiLocale.Message(why, "OpenSmash");
                 });
             });
+        }
+
+        // The switch drawn as it was asked at once: the full status that follows (every mod walked, its thumbnail,
+        // updates, plugins - some 20 s) only confirms it. A switch is ARCropolis' preset, written in a moment
+        // (tools/os_mods.py quick_switch), so the row no longer waits for the walk; a status already on its way is
+        // older than the click and is dropped (_modsGen), and the one after the switch puts right anything else.
+        void ShowSwitchNow(string[] args)
+        {
+            if (args.Length < 2 || (args[0] != "enable" && args[0] != "disable")) return;
+            bool on = args[0] == "enable";
+            System.Threading.Interlocked.Increment(ref _modsGen);
+            foreach (string name in args.Skip(1))
+            {
+                var m = _mods.FirstOrDefault(x => x.Name == name);
+                if (m == null) continue;
+                m.Enabled = on;
+                if (on && m.Pick && !string.IsNullOrEmpty(m.Group))   // (a color pack: one variant on at a time)
+                    foreach (var other in _mods)
+                        if (other != m && other.Pick && other.Group == m.Group) other.Enabled = false;
+            }
+            BuildModLines();
+            Invalidate();
         }
 
         async Task RefreshPlugins()
@@ -4307,12 +4436,19 @@ namespace OpenSmash.Launcher
             // (an update changed the runtime) is asked for as with mods. The mods' own plugins are not loaded then,
             // so one waiting, to be refreshed or not linked in yet is not (needs_build_vanilla).
             bool vanilla = _launchMode == "vanilla";
-            await RefreshMods();
             if (_hdrLaunch && _hdrPluginsChecked) return "play";   // (HdrPluginsReadyAsync checked HDR's and built them)
-            var waiting = vanilla || _hdrLaunch ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")   // (HDR: the user's mods aren't loaded)
-                .Select(m => string.IsNullOrEmpty(m.Title) ? m.Name : m.Title)
-                .Distinct()
-                .ToList();
+            // (2026-12-07: os_mods.py playcheck - the build reasons and the mods waiting, without reading every mod's folder
+            // for the list as status does: ~5 s of a 75-mod install at every Play. The list is refreshed as before elsewhere;
+            // a tools folder without playcheck: status, as before. HDR: the user's mods aren't loaded)
+            var waiting = await PlayCheck(vanilla || _hdrLaunch);
+            if (waiting == null)
+            {
+                await RefreshMods();
+                waiting = vanilla || _hdrLaunch ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")
+                    .Select(m => string.IsNullOrEmpty(m.Title) ? m.Name : m.Title)
+                    .Distinct()
+                    .ToList();
+            }
             string reason = vanilla ? _vanillaBuildReason : _pluginBuildReason;
             bool full = !string.IsNullOrEmpty(reason);
             if (vanilla && !full) return "play";
@@ -4328,6 +4464,36 @@ namespace OpenSmash.Launcher
             _pluginPrompt = false;
             Invalidate();
             return choice;
+        }
+
+        /// <summary>os_mods.py playcheck: the three build reasons set as status sets them, and the titles of the turned-on
+        /// mods whose plugin is not built in yet (none asked for without mods); null when it could not say</summary>
+        async Task<List<string>?> PlayCheck(bool vanilla)
+        {
+            try
+            {
+                var args = new List<string> { Path.Combine(_repo, "tools", "os_mods.py"), "playcheck" };
+                if (!vanilla) args.Add("--mods");
+                string output = "";
+                int code = await Task.Run(() => RunPython(args.ToArray(), out output));
+                string? json = output.Split('\n').LastOrDefault(l => l.TrimStart().StartsWith("{"));
+                if (code != 0 || json == null) return null;
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("error", out _) || !root.TryGetProperty("needs_build", out var nb)) return null;
+                _pluginBuildReason = nb.GetString() ?? "";
+                _vanillaBuildReason = root.TryGetProperty("needs_build_vanilla", out var nv) ? nv.GetString() ?? "" : _pluginBuildReason;
+                _pluginRefreshReason = root.TryGetProperty("needs_refresh", out var nr) ? nr.GetString() ?? "" : "";
+                var waiting = new List<string>();
+                if (root.TryGetProperty("waiting", out var w) && w.ValueKind == JsonValueKind.Array)
+                    foreach (var t in w.EnumerateArray())
+                        if (t.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(t.GetString())) waiting.Add(t.GetString()!);
+                return waiting.Distinct().ToList();
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+            {
+                return null;
+            }
         }
 
         static string PluginRefreshWhy(List<string> waiting, string reason)
@@ -5688,6 +5854,8 @@ namespace OpenSmash.Launcher
         public string Category = "";
         public string About = "";
         public string Online = "";
+        public string Kind = "";   // (tools/modmanager/describe.py kind: what Sort: type orders by)
+        public int Order;          // (mods.json's order: when it was installed)
         public bool NewSlots;
         public string Code = "";
         public bool Pick;

@@ -78,7 +78,9 @@ size_t rbn_build(uint8_t *buf, size_t cap, const RbnMsg *m);    /* bytes written
 int rbn_parse(const uint8_t *buf, size_t len, RbnMsg *m);       /* 1: a valid message */
 
 /* HELLO, the handshake before a match: type 2 | player u8 | version u8 | agreed u8 | delay u8 | players u8 | assign u8 | how u8 |
- * seed u64 | t u64 | echo u64 | hold u32 | 0 u32 (40 bytes).
+ * seed u64 | t u64 | echo u64 | hold u32 | flags u8 | 0 u8 x3 (40 bytes). flags 1 (2026-12-06): High frame rate online -
+ * from the host, on there and in every player's game it has heard; from a player, on in its own. An older game sends 0 there
+ * (off) and reads nothing from it.
  * Player 1's game proposes the match seed and the input delay; player 2's takes both and answers with the
  * seed (agreed 1); a seed of 0 is "here, nothing yet". M6 (version 2), the round trip: t is the sender's
  * clock (us) as it sent; echo the newest t it heard from the other, and hold how long ago (us) it heard
@@ -101,7 +103,10 @@ enum { RBN_MSG_HELLO = 2 };
 /* (0.6.0, Auto delay v5) cost, byte 36: what this game's own rollback cost adds to the Auto delay (hle_rb_autodelay.h
  * rbad_v5_cost_frames, 0..2) + 1, so 0 = not said (an older game, which sends 0 there and reads nothing from it). A joiner says it
  * in every hello; the host adds the largest of everyone's to the delay it picks. No version change: the byte was always 0. */
-typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost; } RbnHello;
+/* (High frame rate online) high_fps, byte 37: 1 when this game has it on; a fight uses it only when every game of the
+ * match has (an older game sends 0 there). want_delay, byte 38: a joiner's own input delay (Settings > Online > Input
+ * delay) + 1, 0 = Auto or not said (an older game); a host on Auto plays the match at the largest asked. */
+typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost, high_fps, want_delay; } RbnHello;
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);
 /* The input delay for a round trip (ms), when it is left to the handshake (RB_DELAY=auto): 1 up to 50 ms,
  * one more for each 50 ms, at most 5. The rest of the trip the rollback covers (RBN_MAX_BACK frames). */
