@@ -96,6 +96,10 @@ const char *display_ini_path(void) { return FILES[CONFIG_DISPLAY]; }
 void display_set_mode(int mode) { (void)mode; }
 void display_set_pacing(Pacing pacing) { (void)pacing; }
 void display_set_hide_cursor(int on) { (void)on; }
+int display_mouse_cursor(void) { return 1; }   /* (gpu_display.c: the Display page's Mouse rows) */
+void display_set_mouse_cursor(int on) { (void)on; }
+int display_mouse_lock(void) { return 1; }
+void display_set_mouse_lock(int on) { (void)on; }
 void display_set_latency(int frames) { (void)frames; }
 int display_runahead(void) { return 0; }                     /* (run-ahead: gpu_display.c, hle_rb_core.c) */
 int display_clipboard_copy(const char *text) { (void)text; return 0; }
@@ -105,6 +109,16 @@ int display_frame_rate(void) { return frame_rate_saved; }
 void display_set_frame_rate(int fps) { frame_rate_saved = fps; }
 int display_motion(void) { return motion_saved; }
 void display_set_motion(int mode) { motion_saved = mode; }
+static int motion_fighters_saved = 1, frame_preview_saved, online_high_fps_saved = 1;   /* (the Smoothness and Experimental pages' rows: gpu_display.c) */
+int display_motion_fighters(void) { return motion_fighters_saved; }
+void display_set_motion_fighters(int on) { motion_fighters_saved = on; }
+int display_frame_preview(void) { return frame_preview_saved; }
+void display_set_frame_preview(int on) { frame_preview_saved = on; }
+int display_online_high_fps(void) { return online_high_fps_saved; }
+void display_set_online_high_fps(int on) { online_high_fps_saved = on; }
+static int online_hold_rate_saved;
+int display_online_hold_rate(void) { return online_hold_rate_saved; }
+void display_set_online_hold_rate(int on) { online_hold_rate_saved = on; }
 int kernel_rb_switch(void) { return 0; }
 int kernel_rb_auto_allowed(void) { return 1; }   /* (kernel.c: rollback netplay by the Online setting; the toggle row, as on Windows) */
 void display_set_render_scale(float scale) { (void)scale; }
@@ -404,3 +418,8 @@ int main(int argc, char **argv) {
 
 /* (debug_perf_session.c, not linked here: the session summary's clean end, kernel.c svcExitProcess, gpu_menu.c Quit, hle_settings.c restart) */
 void perf_session_clean_exit(void) {}
+int online_room_now(void) { return 0; }   /* (hle_rb_core.c: the Online page's Leave online play) */
+void pad_power_off(void) {}   /* (hle_pad.c: Quit's Switch 1 controllers asleep) */
+int online_drop_server(void) { return 0; }
+int online_session_state(void) { return 0; }
+void leave_popup_arm(void) {}

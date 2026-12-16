@@ -49,6 +49,7 @@
 #include <SDL3/SDL_guid.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_version.h>
+#include <SDL3/SDL_hidapi.h>
 #elif defined SSBU_HAVE_SDL2
 #include <SDL.h>
 #include <dlfcn.h>
@@ -105,6 +106,7 @@ static struct {
     int background;
     int rumble;                   /* 0: no pad rumbles ([general] rumble) */
     int gc_switch;                /* 1: the GameCube adapter's sticks as the console scales them ([general] gc_switch) */
+    int switch1;                  /* Switch 1 controllers paired over Bluetooth by the game: 0 off, 1 on, 2 on and every device found logged ([general] switch1_bluetooth) */
     int switch2;                  /* Switch 2 controllers over Bluetooth: 0 off, 1 on, 2 on and every advertising device logged ([general] switch2_bluetooth) */
     char pin[PAD_SLOTS][96];
     char ignore[16][96];          /* [general] ignore = <GUID, name or type>: pads never used */
@@ -126,6 +128,7 @@ static void config_defaults(void) {
     cfg.background = 1;
     cfg.rumble = 1;
     cfg.gc_switch = 1;
+    cfg.switch1 = 0;   /* (opt-in: its inquiries take the radio's time for a few seconds, outside fights) */
     cfg.switch2 = 0;   /* (opt-in: its active Bluetooth scan runs for good, a cost with no such controller) */
     cfg.def.layout = cfg.def.style = cfg.def.deadzone = cfg.def.rumble = cfg.def.trigger = cfg.def.outer = cfg.def.invert = cfg.def.dpad_moves = cfg.def.stick_taunts = -1;
     memcpy(cfg.path, path, sizeof path);
@@ -159,6 +162,14 @@ static const char DEFAULT_INI[] =
     ";   each its own player (held sideways); L on the left one and R on the right one held 3 s join them again.\n"
     ";   HD rumble plays the game's own vibration. 0 (the default): Bluetooth left alone. 2: also logs every Bluetooth device it sees.\n"
     "switch2_bluetooth = 0\n"
+    "; switch1_bluetooth = 1: Switch 1 controllers (Pro Controller, Joy-Con) paired over Bluetooth by the game (Windows): press\n"
+    ";   the controller's Sync button outside a fight (the small button on its top, or on a Joy-Con's rail) - no pairing in\n"
+    ";   Windows' settings - and from then on a press of any button connects it. While on, the game looks for controllers\n"
+    ";   in pairing mode every few seconds outside fights, which can make Bluetooth headphones stutter there.\n"
+    ";   0 (the default): Bluetooth left alone. 2: also logs every Bluetooth device it finds.\n"
+    ";   Switch 1 Joy-Cons, paired by the game or not, play as Joy-Con 2s do above: two as one controller; SL + SR held\n"
+    ";   3 s on one splits them (each held sideways); L on the left one and R on the right one held 3 s join them again.\n"
+    "switch1_bluetooth = 0\n"
     "; ignore = <GUID, name or type>: a pad that is never used (one line each), e.g. a wheel or a second driver\n"
     ";          of the same controller.\n"
     "; ignore = 03000000efbe00006d04000000000000\n"
@@ -768,6 +779,7 @@ static void config_set(const char *section, const char *key, char *value, int li
     } else if (!_stricmp(section, "general") && !_stricmp(key, "background")) cfg.background = atoi(value) != 0;
     else if (!_stricmp(section, "general") && !_stricmp(key, "rumble")) cfg.rumble = atoi(value) != 0;
     else if (!_stricmp(section, "general") && !_stricmp(key, "gc_switch")) cfg.gc_switch = atoi(value) != 0;
+    else if (!_stricmp(section, "general") && !_stricmp(key, "switch1_bluetooth")) cfg.switch1 = atoi(value) < 0 ? 0 : atoi(value) > 2 ? 2 : atoi(value);
     else if (!_stricmp(section, "general") && !_stricmp(key, "switch2_bluetooth")) cfg.switch2 = atoi(value) < 0 ? 0 : atoi(value) > 2 ? 2 : atoi(value);
     else if (!_stricmp(section, "general") && !_stricmp(key, "ignore")) {
         if (cfg.nignore < (int)(sizeof cfg.ignore / sizeof *cfg.ignore)) snprintf(cfg.ignore[cfg.nignore++], sizeof cfg.ignore[0], "%s", value);
@@ -915,6 +927,11 @@ typedef struct Dev {
     i32 axis_lo[RA_COUNT], axis_hi[RA_COUNT];   /* the least and most each raw axis has read */
     int axes_seen;                /* axis_lo/hi hold a first read */
     volatile LONG axes_reset;     /* pad_reset_axes asked: they start over from the next read */
+    int jc;                       /* (SDL) a Switch 1 Joy-Con read on its own (jc_split_on): 1 left, 2 right, else 0 */
+    int jc_mate;                  /* (jc) the other Joy-Con of its pair: its devs[] index + 1, or 0 alone */
+    int jc_solo;                  /* (jc) split by its player: it does not join the next Joy-Con that comes */
+    int jc_hold, jc_hold_done;    /* (jc) the gesture held now (JC_SPLIT, JC_JOIN), and whether it acted */
+    ULONGLONG jc_since;           /* (jc) since when */
 } Dev;
 
 static Dev devs[16];
@@ -1539,9 +1556,154 @@ static void ble_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadIn
     X(SDL_GetGamepads) X(SDL_OpenGamepad) X(SDL_CloseGamepad) X(SDL_GamepadConnected) X(SDL_GetGamepadGUIDForID) \
     X(SDL_GUIDToString) X(SDL_GetGamepadSerial) X(SDL_GetGamepadPath) X(SDL_GetGamepadName) X(SDL_GetGamepadType) \
     X(SDL_GetGamepadStringForType) X(SDL_GetGamepadButton) X(SDL_GetGamepadAxis) X(SDL_GetGamepadButtonLabel) \
-    X(SDL_RumbleGamepad) X(SDL_SetGamepadPlayerIndex)
+    X(SDL_RumbleGamepad) X(SDL_SetGamepadPlayerIndex) X(SDL_hid_open_path) X(SDL_hid_write) X(SDL_hid_close)
 #define SDL_DECLARE(f) static __typeof__(f) *p_##f;
 SDL_FUNCS(SDL_DECLARE)
+
+/* ---- Switch 1 Joy-Cons, split and joined as Switch 2 ones are here (hle_padble.c's gestures) -----------------------
+ * SDL would join a left and a right Joy-Con into one pad for good (SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS) and turn a lone
+ * one sideways itself. Here SDL reads each Joy-Con on its own and upright (combining off, ..._VERTICAL_JOY_CONS on), and
+ * this file pairs them: a Joy-Con that comes while the other side's one is alone (and not split by its player) joins
+ * it, one player; SL and SR held 3 s on a Joy-Con of a pair split it, each a player of its own held sideways; L on a
+ * lone left one and R on a lone right one, both held 3 s, join them again. A pair plays as one pad (the left half's
+ * stick, D-pad, L, ZL, minus, capture; the right half's buttons, stick, R, ZR, plus, home), as the player the first
+ * Joy-Con had. SSBU_JOYCON_SPLIT=0 leaves the Joy-Cons to SDL, as before. (Not on macOS: SDL's Switch driver is off.) */
+enum { JC_NONE, JC_SPLIT, JC_JOIN };
+#define JC_HOLD_MS 3000
+static int jc_split_on(void) {
+#ifdef __APPLE__
+    return 0;
+#else
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_JOYCON_SPLIT"); on = !(e && *e == '0'); }
+    return on;
+#endif
+}
+static void sdl_raw(Dev *d, Raw *raw) {
+    memset(raw, 0, sizeof *raw);
+    for (int b = 0; b < RB_COUNT; b++)
+        if (p_SDL_GetGamepadButton(d->gp, (SDL_GamepadButton)b)) raw->buttons |= 1u << b;
+    for (int a = 0; a < RA_COUNT; a++) raw->axis[a] = p_SDL_GetGamepadAxis(d->gp, (SDL_GamepadAxis)a);
+}
+/* SDL's upright Joy-Cons (SDL_hidapi_switch.c): each half reports its controls where a Pro Controller has them, SL and SR
+ * as its side's two paddles. A pair is the two halves together, each side's controls from its own half. */
+#define RBB(b) (1u << (b))
+static const u32 JC_LEFT_BUTTONS = RBB(RB_DPAD_UP) | RBB(RB_DPAD_DOWN) | RBB(RB_DPAD_LEFT) | RBB(RB_DPAD_RIGHT) | RBB(RB_BACK) |
+                                   RBB(RB_LEFT_STICK) | RBB(RB_LEFT_SHOULDER) | RBB(RB_MISC1);
+static const u32 JC_RIGHT_BUTTONS = RBB(RB_SOUTH) | RBB(RB_EAST) | RBB(RB_WEST) | RBB(RB_NORTH) | RBB(RB_START) | RBB(RB_RIGHT_STICK) |
+                                    RBB(RB_GUIDE) | RBB(RB_RIGHT_SHOULDER);
+static void jc_pair_raw(const Raw *l, const Raw *r, Raw *out) {
+    Raw o = {0};
+    o.buttons = (l->buttons & JC_LEFT_BUTTONS) | (r->buttons & JC_RIGHT_BUTTONS);
+    o.axis[RA_LEFTX] = l->axis[RA_LEFTX]; o.axis[RA_LEFTY] = l->axis[RA_LEFTY]; o.axis[RA_LEFT_TRIGGER] = l->axis[RA_LEFT_TRIGGER];
+    o.axis[RA_RIGHTX] = r->axis[RA_RIGHTX]; o.axis[RA_RIGHTY] = r->axis[RA_RIGHTY]; o.axis[RA_RIGHT_TRIGGER] = r->axis[RA_RIGHT_TRIGGER];
+    *out = o;
+}
+/* A lone Joy-Con held sideways, its stick on the player's left (hle_padble.c's sideways(), in SDL's terms: +y down). The
+ * left one: its D-pad's down, left, right, up are A, B, X, Y; SL is L and SR is R; minus is plus; L and ZL are ZL. The
+ * right one: X, A, Y, B are A, B, X, Y; SL is L and SR is R; R and ZR are ZR; its stick is the left stick. SL is the
+ * paddle SDL lists second on the left Joy-Con and first on the right (report bits 0x20 and 0x10, SDL_hidapi_switch.c). */
+static void jc_sideways(int right, Raw *raw) {
+    Raw o = {0};
+    u32 b = raw->buttons;
+    int32_t x = right ? raw->axis[RA_RIGHTX] : raw->axis[RA_LEFTX], y = right ? raw->axis[RA_RIGHTY] : raw->axis[RA_LEFTY];
+    int32_t ox = right ? -y : y, oy = right ? x : -x;
+    o.axis[RA_LEFTX] = ox < -32768 ? -32768 : ox > 32767 ? 32767 : ox;
+    o.axis[RA_LEFTY] = oy < -32768 ? -32768 : oy > 32767 ? 32767 : oy;
+    if (!right) {
+        if (b & RBB(RB_DPAD_DOWN)) o.buttons |= RBB(RB_EAST);
+        if (b & RBB(RB_DPAD_LEFT)) o.buttons |= RBB(RB_SOUTH);
+        if (b & RBB(RB_DPAD_RIGHT)) o.buttons |= RBB(RB_NORTH);
+        if (b & RBB(RB_DPAD_UP)) o.buttons |= RBB(RB_WEST);
+        if (b & RBB(RB_LEFT_PADDLE2)) o.buttons |= RBB(RB_LEFT_SHOULDER);
+        if (b & RBB(RB_LEFT_PADDLE1)) o.buttons |= RBB(RB_RIGHT_SHOULDER);
+        if (b & RBB(RB_BACK)) o.buttons |= RBB(RB_START);
+        if (b & RBB(RB_LEFT_STICK)) o.buttons |= RBB(RB_LEFT_STICK);
+        if (b & RBB(RB_MISC1)) o.buttons |= RBB(RB_MISC1);
+        if ((b & RBB(RB_LEFT_SHOULDER)) || raw->axis[RA_LEFT_TRIGGER] > 16384) o.axis[RA_LEFT_TRIGGER] = 32767;
+    } else {
+        if (b & RBB(RB_NORTH)) o.buttons |= RBB(RB_EAST);
+        if (b & RBB(RB_EAST)) o.buttons |= RBB(RB_SOUTH);
+        if (b & RBB(RB_WEST)) o.buttons |= RBB(RB_NORTH);
+        if (b & RBB(RB_SOUTH)) o.buttons |= RBB(RB_WEST);
+        if (b & RBB(RB_RIGHT_PADDLE1)) o.buttons |= RBB(RB_LEFT_SHOULDER);
+        if (b & RBB(RB_RIGHT_PADDLE2)) o.buttons |= RBB(RB_RIGHT_SHOULDER);
+        if (b & RBB(RB_START)) o.buttons |= RBB(RB_START);
+        if (b & RBB(RB_RIGHT_STICK)) o.buttons |= RBB(RB_LEFT_STICK);
+        if (b & RBB(RB_GUIDE)) o.buttons |= RBB(RB_GUIDE);
+        if ((b & RBB(RB_RIGHT_SHOULDER)) || raw->axis[RA_RIGHT_TRIGGER] > 16384) o.axis[RA_RIGHT_TRIGGER] = 32767;
+    }
+    *raw = o;
+}
+/* Its half's gesture now: both paddles (SL and SR) in a pair; its L (left) or R (right), no paddle, when alone. */
+static int jc_gesture(Dev *d) {
+    Raw r;
+    sdl_raw(d, &r);
+    u32 rails = d->jc == 1 ? RBB(RB_LEFT_PADDLE1) | RBB(RB_LEFT_PADDLE2) : RBB(RB_RIGHT_PADDLE1) | RBB(RB_RIGHT_PADDLE2);
+    if (d->jc_mate) return (r.buttons & rails) == rails ? JC_SPLIT : JC_NONE;
+    u32 shoulder = d->jc == 1 ? RBB(RB_LEFT_SHOULDER) : RBB(RB_RIGHT_SHOULDER);
+    return (r.buttons & shoulder) && !(r.buttons & rails) ? JC_JOIN : JC_NONE;
+}
+/* 1 while gesture g has been held JC_HOLD_MS without a break */
+static int jc_held(Dev *d, int g, ULONGLONG now) {
+    if (g != d->jc_hold) { d->jc_hold = g; d->jc_since = now; d->jc_hold_done = 0; }
+    return g != JC_NONE && now - d->jc_since >= JC_HOLD_MS;
+}
+/* host (with a player) and guest (none from now on): one pair */
+static void jc_link(Dev *host, Dev *guest) {
+    host->jc_mate = (int)(guest - devs) + 1; guest->jc_mate = (int)(host - devs) + 1;
+    host->jc_solo = guest->jc_solo = 0;
+    guest->slot = -1;
+}
+/* A Joy-Con that came joins the other side's lone one that its player did not split: 1 when it did. */
+static int jc_join_lone(Dev *d) {
+    for (int i = 0; i < (int)(sizeof devs / sizeof *devs); i++) {
+        Dev *o = &devs[i];
+        if (o == d || !o->used || o->jc != 3 - d->jc || o->jc_mate || o->jc_solo || o->slot < 0) continue;
+        jc_link(o, d);
+        fprintf(stderr, "[input] player %d: Joy-Con (%c) joined its Joy-Con (%c): one player\n", o->slot + 1, d->jc == 1 ? 'L' : 'R',
+                o->jc == 1 ? 'L' : 'R');
+        return 1;
+    }
+    return 0;
+}
+/* d going: its pair's other half alone, with the pair's player */
+static void jc_leave(Dev *d) {
+    if (!d->jc || !d->jc_mate) return;
+    Dev *o = &devs[d->jc_mate - 1];
+    o->jc_mate = d->jc_mate = 0;
+    if (o->slot < 0 && d->slot >= 0) { o->slot = d->slot; d->slot = -1; p_SDL_SetGamepadPlayerIndex(o->gp, o->slot); }
+    fprintf(stderr, "[input] Joy-Con (%c) alone now: held sideways\n", o->jc == 1 ? 'L' : 'R');
+}
+static void jc_gestures(ULONGLONG now) {
+    if (!jc_split_on()) return;
+    for (int i = 0; i < (int)(sizeof devs / sizeof *devs); i++) {
+        Dev *d = &devs[i];
+        if (!d->used || !d->jc) continue;
+        int g = jc_gesture(d);
+        if (!jc_held(d, g, now) || d->jc_hold_done) continue;
+        if (g == JC_SPLIT && d->jc_mate) {
+            Dev *o = &devs[d->jc_mate - 1];
+            Dev *guest = d->slot < 0 ? d : o, *host = guest == d ? o : d;
+            d->jc_mate = o->jc_mate = 0;
+            d->jc_solo = o->jc_solo = 1;
+            d->jc_hold_done = 1;
+            if ((guest->slot = dev_assign(guest)) >= 0) { dev_remember(guest); p_SDL_SetGamepadPlayerIndex(guest->gp, guest->slot); }
+            fprintf(stderr, "[input] Joy-Con pair split: each is a player of its own, held sideways (players %d and %d)\n", host->slot + 1,
+                    guest->slot + 1);
+        } else if (g == JC_JOIN && !d->jc_mate) {
+            for (int k = 0; k < (int)(sizeof devs / sizeof *devs); k++) {
+                Dev *o = &devs[k];
+                if (o == d || !o->used || o->jc != 3 - d->jc || o->jc_mate || o->jc_hold != JC_JOIN || now - o->jc_since < JC_HOLD_MS) continue;
+                Dev *host = o->slot < 0 || (d->slot >= 0 && d->slot < o->slot) ? d : o, *guest = host == d ? o : d;
+                d->jc_hold_done = o->jc_hold_done = 1;
+                jc_link(host, guest);
+                fprintf(stderr, "[input] Joy-Cons joined: one player again (player %d)\n", host->slot + 1);
+                break;
+            }
+        }
+    }
+}
 
 static int sdl_start(void) {
     const char *backend = getenv("SSBU_PAD_BACKEND");
@@ -1567,6 +1729,10 @@ static int sdl_start(void) {
     if (usb_ignore) p_SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, usb_ignore);
     p_SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   /* we decide (background = ...) */
     p_SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "auto");       /* PlayStation pads change mode only for rumble */
+    if (jc_split_on()) {   /* (each Joy-Con on its own and upright: paired, split and turned here - jc_*) */
+        p_SDL_SetHint("SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS", "0");
+        p_SDL_SetHint("SDL_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS", "1");
+    }
 #ifdef __APPLE__
     p_SDL_SetHint("SDL_JOYSTICK_HIDAPI_SWITCH", "0");   /* SDL 3.4: its HIDAPI Switch driver stalls under rumble over Bluetooth (libsdl-org/SDL#9441); Apple's GameController backend reads Pro Controllers fine. An SDL_JOYSTICK_HIDAPI_SWITCH set by the player still wins (#364) */
 #endif
@@ -1609,9 +1775,12 @@ static void sdl_open(SDL_JoystickID id) {
     }
     dev_configure(d, labels);
     if (dev_ignored(d)) return;
+    d->jc = !jc_split_on() ? 0 : !strcmp(d->type, "joyconleft") ? 1 : !strcmp(d->type, "joyconright") ? 2 : 0;
+    if (d->jc && jc_join_lone(d)) return;
     d->slot = dev_assign(d);
     if (d->slot >= 0) { dev_remember(d); p_SDL_SetGamepadPlayerIndex(gp, d->slot); }
     log_connect(d);
+    if (d->jc) fprintf(stderr, "[input] Joy-Con (%c) alone: held sideways (connect the other Joy-Con to make a pair)\n", d->jc == 1 ? 'L' : 'R');
 }
 
 /* Pads that came and went (every 100 ms), then every pad's state. */
@@ -1619,6 +1788,7 @@ static void sdl_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadIn
     static ULONGLONG scanned;
     ULONGLONG now = GetTickCount64();
     p_SDL_UpdateGamepads();
+    jc_gestures(now);
     if (now - scanned >= 100) {
         scanned = now;
         int n = 0;
@@ -1630,6 +1800,7 @@ static void sdl_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadIn
             for (int k = 0; k < n && !present; k++) present = ids[k] == d->id;
             if (present && p_SDL_GamepadConnected(d->gp)) continue;
             if (d->slot >= 0) fprintf(stderr, "[input] player %d: \"%s\" disconnected\n", d->slot + 1, d->name);
+            jc_leave(d);
             p_SDL_CloseGamepad(d->gp);
             d->used = 0;
         }
@@ -1639,8 +1810,8 @@ static void sdl_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadIn
             if (!open) sdl_open(ids[k]);
         }
         for (int i = 0; i < (int)(sizeof devs / sizeof *devs); i++)   /* a player became free */
-            if (devs[i].used && !devs[i].usb && !devs[i].ble && devs[i].slot < 0 && (devs[i].slot = dev_assign(&devs[i])) >= 0) {
-                dev_remember(&devs[i]);
+            if (devs[i].used && !devs[i].usb && !devs[i].ble && devs[i].slot < 0 && !devs[i].jc_mate && (devs[i].slot = dev_assign(&devs[i])) >= 0) {
+                dev_remember(&devs[i]);   /* (not for a Joy-Con its pair's other half plays for: jc_mate) */
                 p_SDL_SetGamepadPlayerIndex(devs[i].gp, devs[i].slot);
                 log_connect(&devs[i]);
             }
@@ -1650,14 +1821,18 @@ static void sdl_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadIn
         Dev *d = &devs[i];
         if (!d->used || d->usb || d->ble || d->slot < 0) continue;
         Raw raw = {0};
-        for (int b = 0; b < RB_COUNT; b++)
-            if (p_SDL_GetGamepadButton(d->gp, (SDL_GamepadButton)b)) raw.buttons |= 1u << b;
-        for (int a = 0; a < RA_COUNT; a++) raw.axis[a] = p_SDL_GetGamepadAxis(d->gp, (SDL_GamepadAxis)a);
+        sdl_raw(d, &raw);
+        Dev *mate = d->jc && d->jc_mate ? &devs[d->jc_mate - 1] : NULL;
+        if (mate) { Raw other; sdl_raw(mate, &other); if (d->jc == 1) jc_pair_raw(&raw, &other, &raw); else jc_pair_raw(&other, &raw, &raw); }
+        else if (d->jc) jc_sideways(d->jc == 2, &raw);
         dev_state(d, &raw, &fresh[d->slot]);
         dev_info(d, &raw, &info[d->slot]);
-        snprintf(names[d->slot], sizeof names[d->slot], "%s", d->name);
+        snprintf(names[d->slot], sizeof names[d->slot], "%s", !d->jc ? d->name : mate ? "Joy-Con pair" : d->jc == 1 ? "Joy-Con (L), sideways" : "Joy-Con (R), sideways");
         u16 low, high;
-        if (rumble_due(d, now, &low, &high)) p_SDL_RumbleGamepad(d->gp, low, high, low || high ? 200 : 0);
+        if (rumble_due(d, now, &low, &high)) {
+            p_SDL_RumbleGamepad(d->gp, low, high, low || high ? 200 : 0);
+            if (mate) p_SDL_RumbleGamepad(mate->gp, low, high, low || high ? 200 : 0);
+        }
     }
 }
 #elif defined SSBU_HAVE_SDL2
@@ -1805,7 +1980,7 @@ static void config_reload(int sdl) {
     }
     for (int i = 0; i < n; i++) {
         Dev *d = order[i];
-        if (d->xinput >= 0) continue;
+        if (d->xinput >= 0 || (d->jc_mate && was[i] < 0)) continue;   /* (a Joy-Con its pair's other half plays for: still none) */
         d->slot = dev_assign(d);
         if (d->slot >= 0) dev_remember(d);
 #ifdef SSBU_HAVE_SDL3
@@ -1857,6 +2032,11 @@ static DWORD WINAPI input_thread(LPVOID unused) {
         int want = e && *e ? atoi(e) : cfg.switch2;
         ble_on = want > 0 && padble_start(want >= 2);
         if (want <= 0) fprintf(stderr, "[input] Switch 2 controllers over Bluetooth: off (controllers.ini switch2_bluetooth = 0)\n"); }
+    {   const char *e = getenv("SSBU_SWITCH1");   /* (over controllers.ini's switch1_bluetooth) */
+        int want = e && *e ? atoi(e) : cfg.switch1;
+        int padbt_start(int trace);   /* (hle_padbt.c) */
+        if (want > 0) padbt_start(want >= 2);
+        else fprintf(stderr, "[input] Switch 1 controllers paired over Bluetooth by the game: off (controllers.ini switch1_bluetooth = 0)\n"); }
     int sdl = sdl_start(), xinput = !sdl && xinput_start();
     if (!sdl && !xinput && !usb_ignore && !ble_on) { fprintf(stderr, "[input] no SDL and no XInput: keyboard only\n"); return 0; }
     for (;;) {
@@ -1887,6 +2067,7 @@ static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
             fprintf(stderr, "[input] warm-only start: no controller opened\n");
             return TRUE;
         } }
+    atexit(pad_power_off);   /* (the game's own end, exit(): kernel.c's svcExitProcess) */
     CloseHandle(CreateThread(NULL, 0, input_thread, NULL, 0, NULL));
     return TRUE;
 }
@@ -1894,6 +2075,36 @@ static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
 void pad_start(void) {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
     InitOnceExecuteOnce(&once, start_once, NULL, NULL);
+}
+
+/* The game closing (the window's X, the menu's Quit, the game's own end - not a restart): a Switch 1 Pro Controller or
+ * Joy-Con connected over Bluetooth is told to disconnect, as the console does when it sleeps - subcommand 0x06, Set HCI
+ * state 0x00: "disconnect, page scan" - and it goes to sleep until a button wakes it. (A Switch 2 controller's Bluetooth
+ * link is the game's own and ends with it; Windows keeps a Switch 1 one's, and the controller stays on, draining its
+ * battery, until Windows' idle timeout - if ever.) Through a second handle on its HID device (SDL_hid), which Windows
+ * shares with SDL's. Over USB nothing is sent. SSBU_PAD_SLEEP_ON_EXIT=0: left connected, as before. */
+void pad_power_off(void) {
+#if defined SSBU_HAVE_SDL3 && !defined __APPLE__
+    static volatile LONG done;
+    if (InterlockedExchange(&done, 1) || !p_SDL_hid_open_path) return;
+    const char *e = getenv("SSBU_PAD_SLEEP_ON_EXIT");
+    if (e && *e == '0') return;
+    for (int i = 0; i < (int)(sizeof devs / sizeof *devs); i++) {
+        Dev *d = &devs[i];
+        if (!d->used || d->usb || d->ble || d->xinput >= 0 || !*d->path) continue;
+        if (strcmp(d->type, "switchpro") && strcmp(d->type, "joyconleft") && strcmp(d->type, "joyconright") && strcmp(d->type, "joyconpair")) continue;
+        char low[sizeof d->path];
+        for (size_t k = 0; k < sizeof low; k++) low[k] = (char)tolower((unsigned char)d->path[k]);
+        if (!strstr(low, "00001124-0000-1000-8000-00805f9b34fb")) continue;   /* (Bluetooth HID's service: a USB one has none) */
+        SDL_hid_device *h = p_SDL_hid_open_path(d->path);
+        if (!h) { fprintf(stderr, "[input] \"%s\": could not be told to sleep (its HID device did not open)\n", d->name); continue; }
+        unsigned char r[49] = {0x01, 0x00, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, 0x06, 0x00};   /* (rumble neutral, then 0x06 0x00) */
+        int n = p_SDL_hid_write(h, r, sizeof r);
+        p_SDL_hid_close(h);
+        fprintf(stderr, "[input] \"%s\" told to disconnect and sleep%s\n", d->name, n < 0 ? " - the write failed" : "");
+    }
+    fflush(stderr);
+#endif
 }
 
 int pad_get(u32 slot, PadState *out) {

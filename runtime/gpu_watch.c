@@ -49,6 +49,23 @@ static void watch_take_locked(u64 lo, u64 hi) {
     }
 }
 
+void watch_stamp(const void *p, u64 n) {
+    u64 lo = (u64)(uintptr_t)p, hi = lo + n;
+    if (!n || hi <= ALIAS_BASE || lo >= ALIAS_BASE + ALIAS_SIZE) return;
+    if (lo < ALIAS_BASE) lo = ALIAS_BASE;
+    if (hi > ALIAS_BASE + ALIAS_SIZE) hi = ALIAS_BASE + ALIAS_SIZE;
+    AcquireSRWLockExclusive(&watch_lock);
+    u64 stamp = watch_clock + 1;   /* (the pages first, then the clock: one who reads the clock before looking sees them) */
+    for (u64 pg = (lo - ALIAS_BASE) >> 12; pg <= (hi - 1 - ALIAS_BASE) >> 12; pg++) {
+        WatchChunk **c = &watch_chunks[pg / WATCH_CHUNK];
+        if (!*c && !(*c = calloc(1, sizeof **c))) continue;
+        __atomic_store_n(&(*c)->page[pg % WATCH_CHUNK], stamp, __ATOMIC_RELAXED);
+        __atomic_store_n(&(*c)->newest, stamp, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&watch_clock, stamp, __ATOMIC_RELEASE);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+
 /* (rollback netplay, SSBU_RB) The savestate's own questions about the alias area, through the same
  * stamps, so the textures' news stays theirs: take the news for [lo, hi) and say the clock; the
  * first page in [p, hi) stamped after `seen`. */

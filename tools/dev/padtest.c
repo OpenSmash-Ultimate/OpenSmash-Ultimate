@@ -14,6 +14,7 @@ const char *config_path(enum ConfigFile file) { (void)file; return "controllers.
 int settings_ini_set(const char *path, const char *section, const char *key, const char *value) { (void)path; (void)section; (void)key; (void)value; return 0; }
 /* (hle_padble.c's, not built here: no Switch 2 controller over Bluetooth in a test) */
 int padble_start(int trace) { (void)trace; return 0; }
+int padbt_start(int trace) { (void)trace; return 0; }   /* (hle_padbt.c's, not built here) */
 void padble_poll(PadBleState out[PADBLE_PORTS]) { memset(out, 0, sizeof(PadBleState) * PADBLE_PORTS); }
 void padble_player(int port, int slot) { (void)port; (void)slot; }
 void padble_vibrate(int port, const float motors[2][4]) { (void)port; (void)motors; }

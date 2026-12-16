@@ -188,6 +188,50 @@ def quickplay(tree, log=print):
         return False
 
 
+ONLINE_STAGES = ("dump", "hdr", "online_stages.txt")
+PAGE = 39   # (HDR's stage select: 13 x 3 stages a page, its first square Random)
+PAGES = 2   # (pages 1 and 2; page 3's stages as the game has them are left out, too big or too wild for Quickplay)
+PAGE3_KEPT = ("Kart_CircuitFor", "Fox_Corneria", "Ice_Top", "BalloonFight",   # (HDR's own layouts for them: .lvd)
+              "Mario_PastX",   # (Mushroomy Kingdom: HDR's stage params) - zigzagulouszagger's choice, 2026-12-14
+              "Training", "ShamFight")   # (page 4's, but its settings stage: too blank to play on - the owner's, too)
+
+
+def online_stages(tree, on, log=print):
+    """Online, the random stage from HDR's first pages alone (the game reads ONLINE_STAGES: runtime/hle_online_stages.c):
+    at HDR mode, its stage list's first PAGES * PAGE selectable stages by display order, the Random ones left out, and
+    PAGE3_KEPT's from further on, written there as ui_stage_id hash40s; HDR mode off, the file goes. Offline nothing changes: every stage stays on the stage select
+    (unlike a mod that takes stages off it). HDR's stage list unreadable: no file, and said."""
+    path = os.path.join(tree.root, *ONLINE_STAGES)
+    if on:
+        import prc
+        try:
+            with open(os.path.join(tree.mods, "hdr-stages", "ui", "param", "database", "ui_stage_db.prc"), "rb") as f:
+                root = prc.read(f.read())
+            rows = []
+            for kind, entry in dict(root[1])[prc.hash40("db_root")][1]:
+                if kind == prc.STRUCT:
+                    e = {k: v[1] for k, v in entry}
+                    if e.get(prc.hash40("can_select")) and e.get(prc.hash40("disp_order"), -1) >= 0:
+                        rows.append((e[prc.hash40("disp_order")], e[prc.hash40("ui_stage_id")], e.get(prc.hash40("name_id"), "")))
+            rows.sort()
+            page = [(i, n) for k, (_o, i, n) in enumerate(rows)
+                    if (k < PAGES * PAGE or n in PAGE3_KEPT) and not str(n).startswith("Random")]
+            if not page:
+                raise prc.Error("no selectable stage")
+        except (OSError, KeyError, TypeError, prc.Error, struct_error) as e:
+            log(f"Online stages: HDR's stage list unreadable ({e}): the random stage online from every stage, as the game does")
+            on = False
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write("# HDR mode: online, the random stage from these alone (HDR's stage pages 1 and 2 and a few of pages 3 and 4's; "
+                        "tools/hdr.py online_stages)\n")
+                f.writelines(f"{i:#x} {n}\n" for i, n in page)
+            log(f"Online stages: the random stage from HDR's pages 1 and 2 and {len(PAGE3_KEPT)} of pages 3 and 4's ({len(page)} stages)")
+    if not on and os.path.isfile(path):
+        os.remove(path)
+
+
 def status(tree):
     if os.path.isfile(journal_path(tree)) and not _job_running(tree):
         recover(tree)
@@ -738,6 +782,7 @@ def set_only(tree, on, log=print):
             hdr_queue.enter(tree.root, log)
         else:
             hdr_queue.leave(tree.root, log)
+        online_stages(tree, True, log)
         need = stage_plugins(tree) or need
         state = tree.load()
         state["hdr_only"] = {"workspace": True, "mods": list(own_mods(tree)), **({"first": True} if first else {})}
@@ -767,6 +812,7 @@ def set_only(tree, on, log=print):
         hdr_queue.leave(tree.root, log)   # (the lobby from before HDR: no HDR queue code in Vanilla or Play)
         protocol_leave(tree.root, log)    # (the netplay version from before HDR)
         _mods_list(tree, log)
+        online_stages(tree, False, log)
         if first:   # (after HDR mode's first start: the apply shows ARCropolis every folder again and makes HDR's workspace)
             need = True
         need = _plugin_list(tree, log) or need

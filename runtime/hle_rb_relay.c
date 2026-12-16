@@ -74,12 +74,50 @@ static void seen_note(u32 ip, double at) {
     seen_ip[k].ip = ip; seen_ip[k].at = at;
     ReleaseSRWLockExclusive(&seen_lock);
 }
+/* (hle_rb_link.h RBL_ECHO_MSG) The ping of a fight the game's own netcode plays: each other game's answers to this
+ * game's ECHOs, by its address. Written on the netplay client's thread alone (sink); read by the render thread. */
+#include "net_ping.h"
+#define ECHO_N 8
+static struct { volatile u32 ip; NetPingHist h; } echo_of[ECHO_N];
+static unsigned echo_next;
+static volatile LONG64 echo_asked, echo_answers, echo_answered;   /* (sent; answers that came; the others' answered here) */
+static void echo_take(u32 src, const u8 *d, double at) {
+    if (d[5] == 'Q') {   /* (another game asks: its clock back at once) */
+        u8 r[RBL_ECHO_BYTES];
+        memcpy(r, d, RBL_ECHO_BYTES);
+        r[5] = 'R';
+        net_rb_send(src, r, RBL_ECHO_BYTES);
+        InterlockedIncrement64(&echo_answered);
+        return;
+    }
+    if (d[5] != 'R' || !src) return;
+    double t0;
+    memcpy(&t0, d + 6, sizeof t0);
+    int k = -1, free_ = -1;
+    for (int i = 0; i < ECHO_N; i++) {
+        if (echo_of[i].ip == src) { k = i; break; }
+        if (!echo_of[i].ip && free_ < 0) free_ = i;
+    }
+    if (k < 0) {
+        k = free_ >= 0 ? free_ : (int)(echo_next++ % ECHO_N);
+        echo_of[k].ip = 0;
+        net_ping_reset(&echo_of[k].h);
+        echo_of[k].ip = src;
+    } else if (echo_of[k].h.last_ms > 0 && at - echo_of[k].h.last_ms > NET_PING_STALE_MS) net_ping_reset(&echo_of[k].h);   /* (a match before: not this one's) */
+    net_ping_sample(&echo_of[k].h, at, at - t0);
+    InterlockedIncrement64(&echo_answers);
+}
+
 /* (the netplay client's thread) a message from the room, kept with when it came, as hle_rb_link.c's receive thread */
 static void sink(u32 src, const void *data, u32 len) {
     if (!open_now || !len || len > QBYTES) return;
     double at = clock_ms();
     if (len == RBL_HERE_BYTES && ((const u8 *)data)[0] == RBL_HERE_MSG && !memcmp((const u8 *)data + 1, "HERE", 4)) {
         if (((const u8 *)data)[5] == here_version) seen_note(src, at);   /* (another rollback version: not one to wait for) */
+        return;
+    }
+    if (len == RBL_ECHO_BYTES && ((const u8 *)data)[0] == RBL_ECHO_MSG && !memcmp((const u8 *)data + 1, "ECHO", 4)) {
+        echo_take(src, (const u8 *)data, at);   /* (the ping of a fight of the game's own netcode: not one of rollback's) */
         return;
     }
     seen_note(src, at);
@@ -276,6 +314,22 @@ void rbl_relay_here(u32 ip, int version) {
     if (rbl_relay != &ops || !online || !ip) return;
     u8 here[RBL_HERE_BYTES] = {RBL_HERE_MSG, 'H', 'E', 'R', 'E', (u8)version};
     net_rb_send(ip, here, RBL_HERE_BYTES);
+}
+void rbl_relay_echo(u32 ip) {
+    if (rbl_relay != &ops || !online || !ip || !open_now) return;
+    u8 m[RBL_ECHO_BYTES] = {RBL_ECHO_MSG, 'E', 'C', 'H', 'O', 'Q'};
+    double t = clock_ms();
+    memcpy(m + 6, &t, sizeof t);
+    net_rb_send(ip, m, RBL_ECHO_BYTES);
+    InterlockedIncrement64(&echo_asked);
+}
+int rbl_relay_echo_ms(u32 ip) {
+    if (!ip) return -1;
+    for (int i = 0; i < ECHO_N; i++) if (echo_of[i].ip == ip) return net_ping_shown(&echo_of[i].h, clock_ms());
+    return -1;
+}
+void rbl_relay_echo_counts(long long *asked, long long *answers, long long *answered) {
+    *asked = echo_asked; *answers = echo_answers; *answered = echo_answered;
 }
 double rbl_relay_heard_ago(u32 ip) {
     double at = 0;

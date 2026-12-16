@@ -282,6 +282,7 @@ static int penalty_session_state(void) {   /* (the online session's state; 2 whi
     u64 g = ld64(PENALTY_MGR), x = g ? ld64(g + 8) : 0, ss = x ? ld64(x + 0x88) : 0;
     return ss ? (int)ld32(ss + 0x74) : -2;
 }
+int online_session_state(void) { return penalty_session_state(); }   /* (gpu_menu.c's Leave online play: what it left) */
 static u64 penalty_match_k6;   /* (the time of the kind 6 record this online session added: penalty_settle replaces only it) */
 void online_penalty_watch(const char *where) {
     int on = penalty_log_on();
@@ -654,18 +655,33 @@ HLE_WRAP(71016d7730) {
          * "over" is asked in the results, above), and put back then. SSBU_RB_QUIET_CHECK=1: left on.) */
         int rb_online_match_now(void);
         static int keep = -1, marked;
-        static u64 marked_self;
+        static u64 marked_self, marked_heard, marked_ns;
         static u8 was;
         if (keep < 0) { const char *e = getenv("SSBU_RB_QUIET_CHECK"); keep = e && *e == '1'; }
         int now = rb_online_match_now() > 0;
         if (marked && (state > 4 || self != marked_self || (state < 4 && !now))) {   /* (kept through the results: "over" is asked there, below the fight) */
-            if (self == marked_self) st8(self + 0x3F, was);
+            /* (2026-12-11) Its clock renewed as it comes back. +0x98, when the other station was last heard (ns since boot,
+             * main+0x16cf7c4: now - +0x98 >= 31 s), was never renewed while the step was left out, so the check put back
+             * at the results found the whole fight's quiet and queued -989 at once (main+0x16cfc44: "A connection error
+             * has occurred.", 0.04 s after every rollback fight's end in the owner's logs; the popup never closed, and the
+             * other game, as it got the same, went silent). It is moved on by the time the check was off: the 31 s count
+             * from now, as if heard as the check came back. SSBU_RB_QUIET_RENEW=0: left as it was. */
+            static int renew = -1;
+            if (renew < 0) { const char *e = getenv("SSBU_RB_QUIET_RENEW"); renew = !(e && *e == '0'); }
+            if (self == marked_self) {
+                u64 heard = ld64(self + 0x98), moved = marked_heard + (rt_now_ns() - marked_ns);
+                if (renew && marked_heard && heard < moved) {
+                    st64(self + 0x98, moved);
+                    fprintf(stderr, "[net] online step: the quiet check's last heard renewed (%.1f s on, the time it was off)\n", (double)(moved - heard) / 1e9);
+                }
+                st8(self + 0x3F, was);
+            }
             marked = 0;
             fprintf(stderr, "[net] online step: the game's quiet check back (state %u)\n", state);
         }
         if (!keep && now && !ld8(self) && ld8(self + 0x63) == 0 && (state == 4 || (marked && state < 4))) {
             if (!marked) {
-                was = ld8(self + 0x3F); marked = 1; marked_self = self;
+                was = ld8(self + 0x3F); marked = 1; marked_self = self; marked_heard = ld64(self + 0x98); marked_ns = rt_now_ns();
                 fprintf(stderr, "[net] rollback's Online match: the game's 31 s quiet check off (armed %u, relay role %u)\n", ld8(self + 0x3E), ld8(self));
             }
             if (!ld8(self + 0x3F)) st8(self + 0x3F, 1);

@@ -750,6 +750,10 @@ void hitch_present(void) {
     if (hitch_ms < 0) {
         const char *v = getenv("SSBU_HITCH");
         hitch_ms = v ? atoi(v) : 0;
+        if (!v) {   /* (or build/hitch holding the milliseconds: no environment needed from the launcher) */
+            FILE *f = fopen("build/hitch", "rb");
+            if (f) { char b[16] = {0}; if (fread(b, 1, sizeof b - 1, f)) hitch_ms = atoi(b); fclose(f); }
+        }
         if (hitch_ms > 0) {
             fprintf(stderr, "[hitch] logging frames over %d ms\n", hitch_ms);
             CloseHandle(CreateThread(NULL, 0, symbols_main, NULL, 0, NULL));

@@ -175,6 +175,20 @@ static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg)
 HLE(A64InlineHook) {
     char a[96], b[96], s[96];
     u64 at = c->x[0], site = cave_site(at);
+    /* (2026-12-12) A plugin's hook where the game stores an Online match's input delay (main+0x16ccab8, 13.0.5: the
+     * delay chooser's last store, x19 -> the byte it chose; Latency Slider DE's set_online_latency, which HDR carries
+     * with its arena delay text) is not installed: with it the delay was the plugin's in every match - 4 whatever either
+     * player set, the owner found - over the game's own choice and Settings > Online's input delay
+     * (hle_online_delay.c). The plugin's text in the arena may stay; its delay does nothing. SSBU_PLUGIN_DELAY_HOOK=1:
+     * installed as before. */
+    if (at == MAIN_BASE + 0x16ccab8ull) {
+        const char *e = getenv("SSBU_PLUGIN_DELAY_HOOK");
+        if (!(e && *e == '1')) {
+            LOG("A64InlineHook at %s -> %s: not installed - a plugin's Online input delay (SSBU_PLUGIN_DELAY_HOOK=1 installs it)",
+                rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b));
+            return;
+        }
+    }
     LOG("A64InlineHook at %s -> %s%s%s", rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b),
         site ? ": a code cave, so at the call that branches to it, " : "", site ? rt_describe(site, s, sizeof s) : "");
     add_inline_hook(site ? site : at, c->x[1], NULL, 0);

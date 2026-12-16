@@ -42,5 +42,16 @@ void rbl_relay_report(void);   /* (the fight's report) which way the messages we
 #define RBL_HERE_BYTES 6   /* (type | "HERE" | rollback's message version, RBN_VERSION) */
 void rbl_relay_here(unsigned ip, int version);
 double rbl_relay_heard_ago(unsigned ip);
+/* (RBL_ONLINE) The ping overlay of a fight the game's own netcode plays: rollback's PADS acks are not there to time, so
+ * this game sends an ECHO message ('Q', with its own clock) to the other game every 250 ms during the fight, and a game
+ * of this build or later answers it at once ('R', the same clock back): the round trip is the answer's arrival less that
+ * clock. Neither queued nor counted as heard (rbl_relay_heard_ago: the set-up's wait and the quit notice are as before);
+ * an older build drops it as an unknown message, and gives no answer. rbl_relay_echo_ms: that game's ping as the
+ * overlay shows it (net_ping.h net_ping_shown), -1 none yet or none for 3 s. */
+#define RBL_ECHO_MSG 10
+#define RBL_ECHO_BYTES 14   /* (type | "ECHO" | 'Q' asked or 'R' answered | the asker's clock, ms, a double's 8 bytes) */
+void rbl_relay_echo(unsigned ip);
+int rbl_relay_echo_ms(unsigned ip);
+void rbl_relay_echo_counts(long long *asked, long long *answers, long long *answered);
 
 #endif

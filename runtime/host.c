@@ -619,6 +619,32 @@ static void stage_fit(u64 block) {
     stage_out_k = k; stage_out_dx = dx;
 }
 
+/* (2026-12-07) Another camera's drawing copy in a fight, with a perspective projection of the game's 16:9 shape (the y
+ * scale 16/9 of the x scale): widened for drawing as the fight camera's is. A stage drawing part of itself with a camera
+ * of its own - the fountain stage's waterfall at its edge and the fountain behind - had it drawn 16:9 across the wider
+ * picture: the waterfall twice the stage's width, the fountain off its place and sliding as the camera moved (owner,
+ * 32:9). The projection is the copy's +0xc0 (the fight camera's +0x290), its inverse +0x100 (+0x2d0); either matrix
+ * order. Each camera so widened is logged once. SSBU_ASPECT_OTHER_CAMERAS=0: left as they are. */
+static void other_camera_wide(u64 dst) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_ASPECT_OTHER_CAMERAS"); on = !(e && *e == '0'); }
+    if (!on) return;
+    float *pr = P(float, dst + 0xc0), *inv = P(float, dst + 0x100);
+    int col = pr[11] == -1.0f && pr[15] == 0, row = pr[14] == -1.0f && pr[15] == 0;
+    if (!(col || row) || pr[0] <= 0 || pr[5] <= 0 || pr[1] != 0 || pr[4] != 0) return;
+    if (fabsf(pr[5] / pr[0] - 16.0f / 9) > 1e-3f) return;   /* (16:9: y scale = x scale x 16/9. Widened already, or another shape: left alone) */
+    float wid = display_aspect() / (16.0f / 9);
+    pr[0] /= wid;
+    if (inv[0] != 0) inv[0] *= wid;
+    static u64 said[16]; static int nsaid;
+    int seen = 0;
+    for (int i = 0; i < nsaid; i++) seen |= said[i] == dst;
+    if (!seen && nsaid < 16) {
+        said[nsaid++] = dst;
+        fprintf(stderr, "[aspect] another camera's 16:9 projection widened for drawing: copy at %#llx (%s order, x scale %.4f, y %.4f)\n",
+                (unsigned long long)dst, col ? "column" : "row", pr[0] * wid, pr[5]);
+    }
+}
 static void wide_copy(Cpu *c) {
     u64 dst = c->x[0];
     copy_orig(c);
@@ -635,6 +661,7 @@ static void wide_copy(Cpu *c) {
             inv[0] = 1 / pr[0];
         }
     }
+    if (cam && dst != cam + 0x1d0 && view_on() && in_fight()) other_camera_wide(dst);
     if (!cam || dst != cam + 0x1d0) return;   /* (another camera's copy: the views' state is left alone, or the zoom
                                                 * was cleared each frame and a pause, which stops the shadow camera, kept 1) */
     if (!in_fight() || !view_on()) { wide_now[0] = wide_now[1] = wide_now[2] = 0; shadow_k = 1; return; }
@@ -789,18 +816,23 @@ int aspect_native(void) { return display_aspect() != 16.0f / 9; }   /* (the game
  * the renderer, which takes 16:9 for it between fights (display_aspect_take). */
 static volatile int net_match_seen;
 int net_match_on(void);   /* (hle_rb_core.c) */
-static volatile int hud_wide_seen;
+static volatile int hud_wide_seen, menu_wide_seen;
+static volatile u32 menu_frame;   /* (each frame's end: the menu rules' decisions, once a frame a pane) */
 static int hud_wide_now(void);   /* (below) */
+static int menu_wide_now(void);   /* (below) */
 static int hud_fought, hud_over;   /* (hud_wide_now's latch: this scene had its fight, and the fight is over) */
 static void net_match_watch(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
     net_match_seen = net_match_on();
     hud_wide_seen = hud_wide_now();   /* (first: a new scene clears the latch) */
+    menu_wide_seen = menu_wide_now();
+    menu_frame++;
     if (game_fight_on()) hud_fought = 1;
     else if (hud_fought && !line_on()) hud_over = 1;   /* (the KO's finish after GAME! is still the fight: the fighters' line runs) */
 }
-/* (for the renderer: the HUD's panels reach the picture's edges, so its 2D may too - gpu_d3d11.c's 2D clip) */
-int hud_wide_on(void) { return hud_wide_seen; }
+/* (for the renderer: the HUD's panels reach the picture's edges, so its 2D may too - gpu_d3d11.c's 2D clip; and the
+ * menus' backgrounds, menu_wide_now) */
+int hud_wide_on(void) { return hud_wide_seen || menu_wide_seen; }
 int net_match_now(void) { return net_match_seen; }
 static void wide_camera(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
@@ -953,10 +985,119 @@ static GuestFn *pane_place_orig, *pane_calc_orig;
  * (Pane::Calculate, f_7100058700, with x3 = 1 at a root: its whole tree recomputed), so a panel that never
  * changes takes the new shape at once. Only then: a fight's loading places everything fresh anyway. */
 static volatile u64 hud_again_until;
+/* The 2D at 120/240 (owner, 2026-12-15: the menus' 2D moved at 60 at 240, jerkily). nn::ui2d's panes are laid out by
+ * Pane::Calculate (f_7100058700, every class's Calculate ends in it) from each pane's own place - translate +0x30,
+ * rotate +0x3c (degrees), scale +0x48, size +0x50, alpha +0x59 - its matrix (+0x70) worked out again when it is marked
+ * (+0x58 bit 4) or its parent's was; the drawing then reads what Calculate made. The game's animations set those
+ * values in its logic frames, 60 a second, so the pictures between showed the same 2D. Here each pane's values at
+ * the last two logic frames are kept, and in the pictures between, while it is laid out again at every picture (seen
+ * here at the picture before too: else nothing is done, and nothing delayed), it is laid out from values between
+ * them - display.ini's motion as the 3D: interpolate shows prev + (last - prev) * k / n (k pictures since the change,
+ * n a logic frame's), extrapolate last + (last - prev) * k / n - and its own values put back after. Its children are
+ * laid out from its blended matrix as they are anyway, so they move with it, each blended once. A jump (a pane put
+ * somewhere new: 700 units, a turn past 120 degrees, a scale or size 3 times or flipped) is shown at once. Only with
+ * motion on above 60 a second (never online); a pane changing at every picture already (the mouse's hand) is left as
+ * it is. SSBU_MOTION_2D=0: off. */
+extern volatile LONG rt_refresh_mult;
+extern volatile float rt_passes_per_logic;
+enum { UI_N = 16384, UI_F = 11 };
+typedef struct { u64 pane; u32 seen, changed, live_to; u16 run; u8 has_prev, blended; float cur[UI_F], prev[UI_F]; } UiMo;
+static UiMo ui_mo[UI_N];
+static u64 ui_blends, ui_jumps, ui_said_ns, ui_calcs, ui_per_pass;
+static void ui_read(u64 p, float *v) {
+    memcpy(v, P(float, p + 0x30), 3 * 4);       /* (translate) */
+    memcpy(v + 3, P(float, p + 0x3c), 3 * 4);   /* (rotate) */
+    memcpy(v + 6, P(float, p + 0x48), 2 * 4);   /* (scale) */
+    memcpy(v + 8, P(float, p + 0x50), 2 * 4);   /* (size) */
+    v[10] = *P(u8, p + 0x59);                   /* (alpha) */
+}
+static void ui_write(u64 p, const float *v) {
+    memcpy(P(float, p + 0x30), v, 3 * 4);
+    memcpy(P(float, p + 0x3c), v + 3, 3 * 4);
+    memcpy(P(float, p + 0x48), v + 6, 2 * 4);
+    memcpy(P(float, p + 0x50), v + 8, 2 * 4);
+    float a = v[10] < 0 ? 0 : v[10] > 255 ? 255 : v[10];
+    *P(u8, p + 0x59) = (u8)(a + 0.5f);
+}
+static int ui_jump(const float *a, const float *b) {
+    for (int i = 0; i < 3; i++) if (fabsf(b[i] - a[i]) > 700) return 1;
+    for (int i = 3; i < 6; i++) { float d = fmodf(fabsf(b[i] - a[i]), 360); if (d > 120 && d < 240) return 1; }
+    for (int i = 6; i < 10; i++) {
+        float x = a[i], y = b[i];
+        if ((x < 0) != (y < 0) && x != 0 && y != 0) return 1;
+        x = fabsf(x); y = fabsf(y);
+        if (x > 1e-3f && y > 1e-3f && (x > 3 * y || y > 3 * x)) return 1;
+    }
+    return 0;
+}
+/* (before Calculate: the pane's own values; 1 when blended ones were put in, keep holding its own) */
+static int ui_motion_in(u64 pane, float *keep) {
+    static int on = -1;
+    if (on < 0) on = !(getenv("SSBU_MOTION_2D") && *getenv("SSBU_MOTION_2D") == '0');
+    float n = rt_passes_per_logic;
+    int mode = display_motion();
+    if (!on || rt_refresh_mult <= 1 || !mode || n < 1.5f) return 0;
+    u32 pass = menu_frame;
+    u32 h = (u32)((pane >> 4) * 2654435761u) & (UI_N - 1);
+    UiMo *e = NULL;
+    for (int k = 0; k < 8; k++) {
+        UiMo *s = &ui_mo[(h + k) & (UI_N - 1)];
+        if (s->pane == pane) { e = s; break; }
+        if (!e && (!s->pane || pass - s->seen > 600)) e = s;   /* (a free slot, or one no Calculate has seen for a while) */
+    }
+    if (!e) e = &ui_mo[h];
+    ui_read(pane, keep);
+    ui_calcs++;
+    u32 gap = pass - e->seen;
+    if (e->pane != pane || gap > (u32)(2 * n + 1)) {   /* (new here, or not laid out for a while: its history taken afresh) */
+        e->pane = pane; e->has_prev = 0; e->run = 0; e->blended = 0; e->changed = pass; e->live_to = pass;
+        memcpy(e->cur, keep, sizeof e->cur);
+    } else {
+        if (gap == 1) { if (e->run < 1000) e->run++; } else if (gap) e->run = 0;
+        if (memcmp(e->cur, keep, sizeof e->cur)) {
+            /* (changed again sooner than a logic frame: moved at every picture already - the mouse's hand, a pane the
+             * game animates per picture - left as it is until it has kept still for a logic frame) */
+            if (pass - e->changed + 0.5f < n) e->live_to = pass + (u32)(n + 0.5f);
+            if (ui_jump(e->cur, keep)) { e->has_prev = 0; ui_jumps++; }
+            else { memcpy(e->prev, e->cur, sizeof e->prev); e->has_prev = 1; }
+            memcpy(e->cur, keep, sizeof e->cur);
+            e->changed = pass;
+        }
+    }
+    e->seen = pass;
+    if (e->run) ui_per_pass++;
+    u64 now = rt_now_ns();
+    if (now - ui_said_ns > 10000000000ull) {
+        if (ui_said_ns)
+            printf("[motion] 2D: %llu panes' places blended in the last 10 s (%llu of %llu panes' layouts laid out again at every picture), %llu jumps shown at once\n",
+                   (unsigned long long)ui_blends, (unsigned long long)ui_per_pass, (unsigned long long)ui_calcs, (unsigned long long)ui_jumps);
+        ui_said_ns = now; ui_blends = ui_jumps = ui_calcs = ui_per_pass = 0;
+    }
+    u32 k = pass - e->changed;
+    int blend = e->has_prev && e->run >= 1 && k < n && (int32_t)(pass - e->live_to) >= 0;
+    if (!blend) {
+        if (e->blended) { *P(u8, pane + 0x58) |= 0x10; e->blended = 0; }   /* (its own place again, laid out afresh) */
+        return 0;
+    }
+    float a = k / n, v[UI_F];
+    for (int i = 0; i < UI_F; i++) {
+        float d = e->cur[i] - e->prev[i];
+        if (i >= 3 && i < 6) d = d - 360 * floorf((d + 180) / 360);   /* (a turn: the short way round) */
+        v[i] = mode == 2 ? e->cur[i] + d * a : e->prev[i] + d * a;
+    }
+    ui_write(pane, v);
+    *P(u8, pane + 0x58) |= 0x10;   /* (its matrix worked out again from them) */
+    e->blended = 1;
+    ui_blends++;
+    return 1;
+}
 static void pane_calc(Cpu *c) {
+    u64 pane = c->x[0];
+    float keep[UI_F];
+    int swapped = ui_motion_in(pane, keep);
     if (!*P(u64, c->x[0] + 0x18)) {
-        static float placed_for;   /* (0: no fight's scene) */
-        float now = *P(u64, 0x71052b8f00ull) ? display_aspect() : 0;
+        static float placed_for;   /* (0: no fight's scene, and the menus not wide) */
+        float now = *P(u64, 0x71052b8f00ull) || menu_wide_now() ? display_aspect() : 0;
         if (now != placed_for) {
             if (now && placed_for) hud_again_until = rt_now_ns() + 500000000ull;
             placed_for = now;
@@ -964,12 +1105,500 @@ static void pane_calc(Cpu *c) {
         if (rt_now_ns() < hud_again_until) c->x[3] |= 1;
     }
     pane_calc_orig(c);
+    if (swapped) {   /* (its own values back: the game's logic reads them; laid out again at the next picture) */
+        ui_write(pane, keep);
+        *P(u8, pane + 0x58) |= 0x10;
+    }
+}
+/* (2026-12-11) Leave online play's answer to the game's "A connection error has occurred.": for 20 s after it
+ * (leave_popup_arm, gpu_menu.c), A pressed (150 ms, hle_hid.c) while a popup shows - a popup known by its dimming,
+ * system/popup's set_bg_00 under anim_BG_00, visible (pane_place sees it each frame it is drawn). The first press 0.7 s
+ * after the popup came, then one every second while it stays, 6 at most: one press at 0.5 s left the popup up (owner,
+ * 2026-12-11). The press goes to every connected controller, not player 1's alone (the one answering may be any), and
+ * the log says which ones got it, whether the rollback layer took it back, and when the popup went. The panes a popup
+ * of another kind shows are logged meanwhile (their names, once), so one not recognised is told by the log. */
+#define LEAVE_PRESSES 6
+static volatile u64 leave_armed_ns, popup_seen_ns, popup_since_ns;
+static volatile u64 leave_press_until, leave_last_press;
+static volatile int leave_presses, leave_gone_said;
+static volatile LONG leave_got, leave_kept;   /* (this press: the controllers given A; those whose A got through) */
+static volatile LONG leave_reads[9];
+static volatile u64 leave_reads_at;
+void leave_popup_arm(void) {
+    leave_presses = 0; leave_press_until = 0; leave_last_press = 0; popup_since_ns = 0; popup_seen_ns = 0; leave_gone_said = 0;
+    leave_got = leave_kept = 0;
+    leave_reads_at = 0;
+    for (int i = 0; i < 9; i++) leave_reads[i] = 0;
+    leave_armed_ns = rt_now_ns();
+}
+static void leave_popup_pane(u64 pane, u64 parent, const char *name) {
+    if (!leave_armed_ns || rt_now_ns() - leave_armed_ns > 20000000000ull) return;
+    int visible = *P(u8, pane + 0x58) & 1;
+    const char *pn = parent ? P(char, parent + 0xb0) : "";
+    if (visible && !strcmp(name, "set_bg_00") && !strcmp(pn, "anim_BG_00")) {
+        u64 now = rt_now_ns();
+        if (!popup_since_ns || now - popup_seen_ns > 200000000ull) popup_since_ns = now;
+        popup_seen_ns = now;
+    }
+    if (visible && parent && (strstr(name, "popup") || strstr(name, "bg") || strstr(name, "BG") || strstr(name, "window") || strstr(name, "error"))) {
+        static char seen[2048];
+        char key[72];
+        snprintf(key, sizeof key, "|%.30s<%.30s|", name, pn);
+        if (!strstr(seen, key) && strlen(seen) + strlen(key) < sizeof seen) {
+            strcat(seen, key);
+            fprintf(stderr, "[leave] a pane shown after Leave online play: %s < %s\n", name, pn);
+        }
+    }
+}
+static void leave_press_said(void) {   /* (the last press's controllers, once it is over) */
+    LONG got = InterlockedExchange(&leave_got, 0), kept = InterlockedExchange(&leave_kept, 0);
+    if (!got) return;
+    char a[40] = "", b[40] = "";
+    for (int i = 0, k = 0, j = 0; i < 9; i++) {
+        if (got >> i & 1) k += snprintf(a + k, sizeof a - k, "%s%d", k ? " " : "", i == 8 ? 0 : i + 1);
+        if (!(kept >> i & 1) && got >> i & 1) j += snprintf(b + j, sizeof b - j, "%s%d", j ? " " : "", i == 8 ? 0 : i + 1);
+    }
+    fprintf(stderr, "[leave]   press %d went to controller%s %s (0: handheld)%s%s\n", leave_presses, strchr(a, ' ') ? "s" : "", a,
+            b[0] ? "; taken back by the rollback layer on " : "", b);
+}
+static int leave_slot(u32 id) { return id < 8 ? (int)id : id == 0x20 ? 8 : -1; }
+/* (hle_hid.c npad_state, each connected controller's state the game reads) the A press, while it lasts */
+static void leave_reads_tick(u64 now, int slot) {   /* (once a second while armed: how often the game read each controller) */
+    if (slot >= 0) InterlockedIncrement(&leave_reads[slot]);
+    if (!leave_reads_at) { leave_reads_at = now; return; }
+    if (now - leave_reads_at < 1000000000ull) return;
+    leave_reads_at = now;
+    char t[120] = "";
+    int k = 0;
+    for (int i = 0; i < 9; i++) {
+        LONG n = InterlockedExchange(&leave_reads[i], 0);
+        if (n) k += snprintf(t + k, sizeof t - k, "%s%d x%ld", k ? ", " : "", i == 8 ? 0 : i + 1, (long)n);
+    }
+    int popup = popup_seen_ns && now - popup_seen_ns < 200000000ull;
+    fprintf(stderr, "[leave] the game read controller%s %s in the last second (the popup %s)\n", strchr(t, ',') ? "s" : "", t[0] ? t : "none",
+            popup ? "showing" : "not showing");
+}
+u64 leave_popup_buttons(u32 id) {
+    u64 now = rt_now_ns();
+    if (!leave_armed_ns || now - leave_armed_ns > 20000000000ull) return 0;
+    int slot = leave_slot(id);
+    leave_reads_tick(now, slot);
+    if (leave_press_until && now < leave_press_until) {
+        if (slot >= 0) InterlockedOr(&leave_got, 1L << slot);
+        return 1ull;   /* (A) */
+    }
+    if (leave_press_until && now >= leave_press_until) { leave_press_until = 0; leave_press_said(); }
+    int popup = popup_seen_ns && now - popup_seen_ns < 200000000ull;
+    if (!popup) {
+        if (leave_presses && !leave_gone_said) {
+            leave_gone_said = 1;
+            fprintf(stderr, "[leave] the game's popup is gone (after %d press%s)\n", leave_presses, leave_presses == 1 ? "" : "es");
+        }
+        return 0;
+    }
+    leave_gone_said = 0;
+    if (leave_presses < LEAVE_PRESSES && now - popup_since_ns >= 700000000ull && (!leave_last_press || now - leave_last_press >= 1000000000ull)) {
+        leave_presses++;
+        leave_last_press = now;
+        leave_press_until = now + 150000000ull;
+        if (slot >= 0) InterlockedOr(&leave_got, 1L << slot);
+        fprintf(stderr, "[leave] the game's popup answered: A pressed (%d of %d at most; the popup up %.1f s)\n", leave_presses, LEAVE_PRESSES,
+                (double)(now - popup_since_ns) / 1e9);
+        return 1ull;
+    }
+    return 0;
+}
+/* (hle_hid.c, after the rollback layer's look at the pad) whether the A given above is still there */
+void leave_popup_after(u32 id, u64 buttons) {
+    int slot = leave_slot(id);
+    if (slot >= 0 && (buttons & 1ull) && (leave_got >> slot & 1)) InterlockedOr(&leave_kept, 1L << slot);
+}
+/* The menus on a wider picture (zigzagulouszagger, 2026-12-15): every button and its text stay where the 16:9 screen
+ * has them; the pictures behind them that reach the screen's left or right edge - the backgrounds, the main menu's
+ * tiles and their frames, the side bar's panel, the help bar - are stretched out to the picture's edge on that side
+ * (both sides for a full-screen one). A menu's pictures are images, so stretched they still fill their place; the
+ * buttons' icons and text are other panes, left alone. Out of the fights, but not on the character select and the
+ * stage select (their edge panels are portraits), nor while HDR runs (its menus are its own: left as they were).
+ * The 2D of such a menu then reaches the whole picture (hud_wide_on, the renderer's 2D clip), and a pane the game
+ * parks just past the screen's edge is parked as far past the picture's. SSBU_MENU_WIDE=0: menus in the 16:9 middle.
+ * nn::ui2d's classes, by their vtables (RTTI): Pane 0x7104f3f810, Picture 0x7104f3fa38, TextBox 0x7104f3fc60,
+ * Window 0x7104f3ff48. A pane's place in the screen: its parents' positions and scales (rotation left out: the tilted
+ * menus turn a few degrees), and where its parent-relative origin (+0x5b bits 4-5) puts it in its parent's box. */
+#define VT_PANE 0x7104f3f810ull
+#define VT_PICTURE 0x7104f3fa38ull
+#define VT_WINDOW 0x7104f3ff48ull
+#define MENU_EDGE 120.0f   /* (a picture this near the screen's edge reaches it) */
+static GuestFn *stage_select_orig;
+static volatile u64 stage_select_at;
+static void stage_select_update(Cpu *c) { stage_select_at = rt_now_ns(); stage_select_orig(c); }   /* (main+0x1b29cb0: its tokens' update) */
+int select_screen_up(void);   /* (hle_cursor_mouse.c) */
+u32 rt_module_count(void);
+u64 rt_module_base(u32 i);
+static int hdr_running(void) {   /* (HDR's plugin among the modules: ARCropolis loads it at the start) */
+    static int found;
+    static u64 looked;
+    if (found) return 1;
+    u64 now = rt_now_ns();
+    if (looked && now - looked < 2000000000ull) return 0;
+    looked = now;
+    char a[96];
+    for (u32 i = 0; i < rt_module_count(); i++)
+        if (!strncmp(rt_describe(rt_module_base(i), a, sizeof a), "hdr+", 4)) {
+            found = 1;
+            printf("[aspect] HDR runs: its menus keep 16:9\n");
+            return 1;
+        }
+    return 0;
+}
+static int menu_wide_now(void) {
+    static int env = -1;
+    if (env < 0) env = !(getenv("SSBU_MENU_WIDE") && *getenv("SSBU_MENU_WIDE") == '0');
+    u64 now = rt_now_ns();
+    return env && aspect_native() && display_aspect() > 16.0f / 9 + 0.01f && !*P(u64, 0x71052b8f00ull) && !select_screen_up() &&
+           now - stage_select_at > 250000000ull && !hdr_running();
+}
+/* where a child stands in its parent's box: its parent-relative origin (+0x5b bits 4-5: 1 the left edge, 2 the right) */
+static float rel_origin(u64 child, u64 parent) {
+    int h = *P(u8, child + 0x5b) >> 4 & 3;
+    float w = *P(float, parent + 0x50);
+    return h == 1 ? -w / 2 : h == 2 ? w / 2 : 0;
+}
+/* v, in the units of pane's parent, in the screen's */
+static float to_screen(u64 pane, float v) {
+    u64 c = pane;
+    for (int d = 0; d < 24; d++) {
+        u64 q = *P(u64, c + 0x18);
+        if (!q) break;
+        v = *P(float, q + 0x30) + *P(float, q + 0x48) * (v + rel_origin(c, q));
+        c = q;
+    }
+    return v;
+}
+static int screen_box(u64 pane, float *L, float *R) {
+    float l, r;
+    if (!pane_extent(pane, &l, &r, 0)) return 0;
+    float a = to_screen(pane, l), b = to_screen(pane, r);
+    *L = fminf(a, b);
+    *R = fmaxf(a, b);
+    return *R > *L;
+}
+static void menu_said(const char *what, u64 pane, float L, float R, float L2, float R2) {
+    static int n;
+    static char seen[16384];
+    char key[72];
+    const char *name = P(char, pane + 0xb0);
+    u64 parent = *P(u64, pane + 0x18);
+    snprintf(key, sizeof key, "|%.30s<%.30s|", name, parent ? P(char, parent + 0xb0) : "");
+    if (n >= 400 || strstr(seen, key) || strlen(seen) + strlen(key) >= sizeof seen) return;
+    strcat(seen, key);
+    n++;
+    char chain[160];
+    int k = 0;
+    for (u64 q = parent; q && k < (int)sizeof chain - 40; q = *P(u64, q + 0x18)) k += snprintf(chain + k, sizeof chain - k, " < %.24s", P(char, q + 0xb0));
+    printf("[menu-wide] %s %-24.24s %.0f..%.0f -> %.0f..%.0f%s\n", what, name, L, R, L2, R2, chain);
+}
+/* What the menu rules do with a pane (the owner's looks, 2026-12-15; the panes' names and places from build/menu_panes.txt:
+ * every pane but the plain grouping ones is of a class of the game's own, so they are told apart by name):
+ *   - DOCK: a screen-sized layer whose panes sit in the screen's right (or left) 260 px - the side bar (pic_00 >
+ *     all_anim, its labels just past the edge) - is moved whole to the picture's edge, and stays there while it opens;
+ *   - MOVE: a preview image against an edge (preview*, anim_preview: the Smash menu's art, Spirits' and Games & More's
+ *     pictures at the left) or a tile's circle part (circle*) is moved to the picture's edge on that side, at its own
+ *     size; and a text pane mostly past the screen's edge (txt, text: a menu's labels waiting off the screen) as far
+ *     past the picture's;
+ *   - STRETCH: a picture reaching the screen's left edge, or the right one or the side bar's place (240 px from it), is
+ *     stretched out by the picture's extra width on that side: a leaf (the tiles' frames, the backgrounds) or a mask_
+ *     (a main-menu tile's moving background under it, no text under it); text and icons (txt, text, icon, icn) never;
+ *   - PARK: a pane right under the screen parked past its edge is parked past the picture's.
+ * A pane under one these rules moved goes with it. Decided once a frame a pane (menu_kind_cached). */
+enum { MK_NONE, MK_PARK, MK_DOCK, MK_MOVE, MK_STRETCH };
+#define MENU_RIGHT 240.0f
+static int textish(const char *n) {
+    return strstr(n, "txt") || strstr(n, "text") || !strncmp(n, "icon", 4) || strstr(n, "icn") || strstr(n, "copyright");
+}
+static int text_under(u64 p, int depth, int *left) {   /* (a text pane anywhere under p) */
+    for (u64 node = *P(u64, p + 0x28); node != p + 0x20 && --*left > 0; node = *P(u64, node + 8)) {
+        u64 k = node - 8;
+        if (textish(P(char, k + 0xb0)) || (depth < 12 && text_under(k, depth + 1, left))) return 1;
+    }
+    return *left <= 0;   /* (too many to look at: taken as having text) */
+}
+static u64 docked[32][2];   /* (layers docked: the pane and its first child, so a layer made again at the same place is told) */
+static int in_preview(u64 pane) {   /* (a preview's own pieces: under set_preview_* or set_menu_preview_*, not a menu's _bg) */
+    u64 q = *P(u64, pane + 0x18);
+    for (int d = 0; q && d < 3; d++, q = *P(u64, q + 0x18)) {
+        const char *n = P(char, q + 0xb0);
+        size_t k = strlen(n);
+        if ((!strncmp(n, "set_preview", 11) || !strncmp(n, "set_menu_preview", 16)) && !(k > 3 && !strcmp(n + k - 3, "_bg"))) return 1;
+    }
+    return 0;
+}
+/* (240 px from the right edge only on the main menu's tiles - under its menu group or the cursor's crs_frame - where the
+ * side bar stands: elsewhere 120, as the left edge; the title screen's logo reaches 812) */
+static float right_margin(u64 parent) {
+    for (u64 q = parent; q; q = *P(u64, q + 0x18))
+        if (!strcmp(P(char, q + 0xb0), "menu") || !strcmp(P(char, q + 0xb0), "crs_frame")) return MENU_RIGHT;
+    return MENU_EDGE;
+}
+/* nn::ui2d's classes and the game's own (build/menu_panes.txt: the menus' pictures and text are classes of the game's,
+ * 0x7105240748, 0x71052400d8 for the tiles' masks, 0x7105241320 for text, made from nn::ui2d's): told by their 5th
+ * virtual function, nn::ui2d::Picture's (main+0x5eb80) or TextBox's (main+0x626f0), which they keep */
+static int is_picture(u64 p) { u64 vt = *P(u64, p); return vt && *P(u64, vt + 0x20) == 0x710005eb80ull; }
+static int is_text(u64 p) { u64 vt = *P(u64, p); return vt && *P(u64, vt + 0x20) == 0x71000626f0ull; }
+static int menu_kind(u64 pane, float *L, float *R) {
+    u64 parent = *P(u64, pane + 0x18);
+    if (!parent || !(*P(u8, pane + 0x58) & 1) || !screen_box(pane, L, R)) return MK_NONE;
+    const char *name = P(char, pane + 0xb0);
+    int leaf = *P(u64, pane + 0x28) == pane + 0x20;
+    u64 first = leaf ? 0 : *P(u64, pane + 0x28);
+    for (int i = 0; i < 32; i++)
+        if (docked[i][0] == pane) {
+            if (docked[i][1] == first) return MK_DOCK;
+            docked[i][0] = 0;
+        }
+    int preview = !strncmp(name, "preview", 7) || !strncmp(name, "anim_preview", 12);
+    if (*L >= 960 || *R <= -960) return screen_chain(parent) || preview || textish(name) ? MK_PARK : MK_NONE;
+    /* (a main-menu tile made for ultrawide by a menu mod - mods/Ultrawide Main Menu: its mask and frame 1920 wider, the
+     * outer end already at the 32:9 picture's edge - left as it is, not drawn out again, owner 2026-12-15) */
+    if ((!strncmp(name, "mask", 4) || !strcmp(name, "frame")) && (*L < -1400 || *R > 1400)) return MK_NONE;
+    for (u64 q = parent; q; q = *P(u64, q + 0x18)) {   /* (and what is in it: its moving background, which the mod widens) */
+        float ql, qr;
+        if (!strncmp(P(char, q + 0xb0), "mask", 4) && screen_box(q, &ql, &qr) && (ql < -1400 || qr > 1400)) return MK_NONE;
+    }
+    if (screen_chain(parent)) {   /* (right under the screen: a panel in the edge's band, or a screen-sized layer of one) */
+        float l = *L, r = *R;
+        if (!leaf && screen_like(pane) && fabsf(*P(float, pane + 0x30)) < 1) {
+            float lo = 1e9f, hi = -1e9f;
+            for (u64 node = *P(u64, pane + 0x28); node != pane + 0x20; node = *P(u64, node + 8)) {
+                float cl, cr;
+                if ((*P(u8, node - 8 + 0x58) & 1) && screen_box(node - 8, &cl, &cr)) { lo = fminf(lo, cl); hi = fmaxf(hi, cr); }
+            }
+            l = lo; r = hi;
+        }
+        if (l < r && (l >= 960 - 260 || r <= -960 + 260)) {
+            for (int i = 0; i < 32; i++)
+                if (!docked[i][0]) { docked[i][0] = pane; docked[i][1] = first; break; }
+            return MK_DOCK;
+        }
+    }
+    /* (the main menu's eShop/mods button and its cursor frame: at the right end of Online, by the side bar - moved whole,
+     * not drawn out across Online, owner 2026-12-15) */
+    if ((!strcmp(name, "eshop") || !strcmp(name, "eshop_frame")) && *L + *R > 0) return MK_MOVE;
+    int left = *L <= -960 + MENU_EDGE, right = *R >= 960 - right_margin(parent);
+    if (textish(name) || is_text(pane)) return fabsf((*L + *R) / 2) > 960 ? MK_MOVE : MK_NONE;
+    if (left == right && !(left && *P(u64, pane) != VT_PANE)) return MK_NONE;   /* (neither edge; both: a picture is stretched) */
+    if (left != right && (preview || in_preview(pane) || strstr(name, "circle"))) return MK_MOVE;   /* (an image, at its own size) */
+    if (!is_picture(pane) || *P(float, pane + 0x48) <= 0) return MK_NONE;   /* (only pictures drawn out: not text, hit boxes, groups) */
+    int budget = 400;
+    if (!(leaf || (!strncmp(name, "mask", 4) && !text_under(pane, 0, &budget)))) return MK_NONE;
+    return left != right && *R - *L <= 300 ? MK_MOVE : MK_STRETCH;   /* (a narrow piece against one edge: moved, not drawn out) */
+}
+static int menu_kind_cached(u64 pane, float *L, float *R) {
+    static struct { u64 pane; u32 frame; int kind; float l, r; } cache[8192];
+    u32 h = (u32)((pane >> 4) * 2654435761u) & 8191, f = menu_frame;
+    if (cache[h].pane == pane && cache[h].frame == f) { *L = cache[h].l; *R = cache[h].r; return cache[h].kind; }
+    int k = menu_kind(pane, L, R);
+    cache[h].pane = pane; cache[h].frame = f; cache[h].kind = k; cache[h].l = *L; cache[h].r = *R;
+    return k;
+}
+/* Each menu layout's tree, once, into build/menu_panes.txt (name, kind, shown, place in the screen): what the next round of
+ * the menu rules is decided from (on while they are new; SSBU_DEBUG_MENU_PANES=0 off) */
+static void menu_dump(u64 root) {
+    static int on = -1, roots;
+    static u64 done[64];
+    if (on < 0) on = !(getenv("SSBU_DEBUG_MENU_PANES") && *getenv("SSBU_DEBUG_MENU_PANES") == '0');
+    if (!on || roots >= 64) return;
+    for (int i = 0; i < roots; i++) if (done[i] == root) return;
+    done[roots++] = root;
+    FILE *f = fopen("build/menu_panes.txt", "a");
+    if (!f) return;
+    fprintf(f, "== layout root %#llx\n", (unsigned long long)root);
+    u64 stack[64]; int depth[64], sp = 0, lines = 0;
+    stack[sp] = root; depth[sp++] = 0;
+    while (sp && lines < 6000) {
+        u64 p = stack[--sp]; int d = depth[sp];
+        float L = 0, R = 0;
+        int have = *P(u64, p + 0x18) ? screen_box(p, &L, &R) : 0;
+        u64 vt = *P(u64, p);
+        const char *kind = vt == VT_PANE ? "pane" : vt == VT_PICTURE ? "pic" : vt == 0x7104f3fc60ull ? "text" : vt == VT_WINDOW ? "win" : "other";
+        fprintf(f, "%*s%s [%s %#llx%s] x %.0f size %.0f x %.0f scale %.2f origin %u", d * 2, "", P(char, p + 0xb0), kind, (unsigned long long)vt, (*P(u8, p + 0x58) & 1) ? "" : ", hidden",
+                *P(float, p + 0x30), *P(float, p + 0x50), *P(float, p + 0x54), *P(float, p + 0x48), *P(u8, p + 0x5b));
+        if (have) fprintf(f, " screen %.0f..%.0f", L, R);
+        fputc('\n', f);
+        lines++;
+        if (d >= 14) continue;
+        u64 kids[64]; int nk = 0;
+        for (u64 node = *P(u64, p + 0x28); node != p + 0x20 && nk < 64; node = *P(u64, node + 8)) kids[nk++] = node - 8;
+        for (int i = nk - 1; i >= 0 && sp < 64; i--) { stack[sp] = kids[i]; depth[sp++] = d + 1; }
+    }
+    fclose(f);
+}
+/* How a picture reaches the picture's edge (the owner, 2026-12-15: drawn out, the tiles' curved inner edges pulled away
+ * from the middle picture - each tile's fill and outline is one image, the curve part of it):
+ *   - SM_STRETCH: the whole image drawn out (backgrounds, bars: nothing shaped in them);
+ *   - SM_EXTEND: a main-menu tile's mask (its fill) keeps its image where it was, the curve against the middle exactly as
+ *     the game draws it, and only grows outward: its texture coordinates go on past the image's edge on that side, where
+ *     the game's clamped sampling repeats the image's last column - the tile's flat fill (pic_calc);
+ *   - SM_CROP: a tile's outline (frame, the cursor's crs/csr frames, high_light) keeps its image where it was, cut at the
+ *     screen's edge: its part past the 16:9 edge (its closing side) left out, so the fill runs on alone.
+ * SSBU_MENU_FILL / SSBU_MENU_OUTLINE = stretch, extend or crop: the tiles' fills and outlines another way. */
+enum { SM_STRETCH, SM_EXTEND, SM_CROP, SM_TWO };
+static int menu_mode_env(const char *name, int dflt) {
+    const char *e = getenv(name);
+    return !e ? dflt : !strcmp(e, "stretch") ? SM_STRETCH : !strcmp(e, "extend") ? SM_EXTEND : !strcmp(e, "crop") ? SM_CROP :
+           !strcmp(e, "two") ? SM_TWO : dflt;
+}
+static int stretch_mode(u64 pane) {
+    static int fill = -1, outline = -1;
+    /* (drawn out whole, the default again - the owner, 2026-12-15: the two-piece draw matched other pictures' draws too, the
+     * tiles' text drawn out with them, and the tiles still stopped short; the other ways stay for trying) */
+    if (fill < 0) { fill = menu_mode_env("SSBU_MENU_FILL", SM_STRETCH); outline = menu_mode_env("SSBU_MENU_OUTLINE", SM_STRETCH); }
+    const char *n = P(char, pane + 0xb0);
+    if (!strncmp(n, "mask", 4)) return fill;
+    if (!strcmp(n, "frame") || strstr(n, "crs") || strstr(n, "csr") || !strncmp(n, "high_light", 10)) return outline;
+    return SM_STRETCH;
+}
+/* SM_TWO (the default for the tiles, the owner's pick 2026-12-15): the tile drawn twice by the renderer - its inner half as
+ * the game draws it, its outer half again drawn out to the picture's edge (gpu_aspect.c). The pane is left as it is; each
+ * frame its Calculate says its box and where it reaches (pic_calc), and the renderer knows its draws by that box. */
+/* Known by its draw's constants: the memory they are written to (nn::ui2d::Material's: the draw info's constant buffer
+ * [+0xc8] -> +0x38, plus the material's offset +0x30 - main+0x53dc0), a new place each frame of the buffer's ring. */
+static struct { volatile u64 cb, at; volatile float l, r, l2, r2; } menu_two[1024];
+int menu_two_find(u64 cb, float *l, float *r, float *l2, float *r2) {
+    if (!cb) return 0;
+    u32 h = (u32)((cb >> 4) * 2654435761u) & 1023;
+    u64 now = rt_now_ns();
+    for (int k = 0; k < 16; k++, h = (h + 1) & 1023) {
+        if (menu_two[h].cb != cb) continue;
+        if (now - menu_two[h].at > 500000000ull) return 0;
+        *l = menu_two[h].l; *r = menu_two[h].r; *l2 = menu_two[h].l2; *r2 = menu_two[h].r2;
+        static volatile LONG said;
+        if (InterlockedIncrement(&said) <= 12)   /* (the renderer found it: the first few, for the log) */
+            fprintf(stderr, "[menu-wide] drawn in two pieces: the picture at %.0f..%.0f, out to %.0f..%.0f\n", *l, *r, *l2, *r2);
+        return 1;
+    }
+    return 0;
+}
+/* (the renderer's draws not found: a draw whose constants sit near a said picture's, for the log - an offset learned) */
+void menu_two_miss(u64 cb) {
+    static volatile LONG said, calls;
+    if (!cb || said >= 8 || (InterlockedIncrement(&calls) & 63)) return;   /* (one draw in 64 looked at) */
+    u64 now = rt_now_ns();
+    for (int i = 0; i < 1024; i++) {
+        u64 c = menu_two[i].cb;
+        if (!c || now - menu_two[i].at > 500000000ull || cb == c) continue;
+        if (cb + 0x10000 > c && cb < c + 0x10000 && InterlockedIncrement(&said) <= 8) {
+            fprintf(stderr, "[menu-wide] a draw's constants at %#llx, a two-piece picture's said at %#llx (%+lld)\n", (unsigned long long)cb,
+                    (unsigned long long)c, (long long)(cb - c));
+            return;
+        }
+    }
+}
+static void menu_two_say(u64 cb, float l, float r, float l2, float r2) {
+    if (!cb) return;
+    u32 h = (u32)((cb >> 4) * 2654435761u) & 1023;
+    u64 now = rt_now_ns();
+    for (int k = 0; k < 16; k++, h = (h + 1) & 1023)
+        if (menu_two[h].cb == cb || now - menu_two[h].at > 1000000000ull) break;
+    menu_two[h].cb = 0;
+    menu_two[h].l = l; menu_two[h].r = r; menu_two[h].l2 = l2; menu_two[h].r2 = r2;
+    menu_two[h].at = now;
+    menu_two[h].cb = cb;
+}
+static u64 picture_constants(u64 pane, u64 info) {   /* (the picture's draw constants, where Calculate writes them) */
+    u64 m = *P(u64, pane + 0xd8), b;
+    if (!m || !info || !(b = *P(u64, info + 0xc8)) || !(b = *P(u64, b + 0x38))) return 0;
+    return b + *P(u32, m + 0x30);
+}
+/* the box a stretched picture is given (in the screen's units), and how */
+static int stretch_target(u64 pane, float L, float R, float more, float *L2, float *R2) {
+    int left = L <= -960 + MENU_EDGE, right = R >= 960 - right_margin(*P(u64, pane + 0x18)), mode = stretch_mode(pane);
+    if (mode == SM_TWO && left && right) mode = SM_STRETCH;   /* (a full-width one: nothing shaped against the middle) */
+    if (mode == SM_CROP) { *L2 = left ? fmaxf(L, -960) : L; *R2 = right ? fminf(R, 960) : R; }
+    else { *L2 = left ? L - more : L; *R2 = right ? R + more : R; }
+    return mode;
+}
+static GuestFn *pic_calc_orig;
+/* nn::ui2d::Picture::Calculate (main+0x5efe0; the game's pictures and the tiles' masks end in it): it places the pane
+ * (CalculateGlobalMatrixSelf: menu_place gives a stretched one its box) and writes its draw's constants, the texture
+ * coordinates among them (+0xf1 how many sets, +0xf8 the sets: left-top, right-top, left-bottom, right-bottom, u v
+ * each). An extended or cropped picture's u are moved for that write, so the image keeps its place in the new box. */
+static void pic_calc(Cpu *c) {
+    u64 pane = c->x[0];
+    float g = display_aspect() / (16.0f / 9), L, R;
+    u64 tc = 0;
+    int n = 0;
+    float keep[8 * 8], L2 = 0, R2 = 0;
+    int two = 0;
+    if (g > 1.001f && *P(u64, pane + 0x18) && menu_wide_now() && menu_kind_cached(pane, &L, &R) == MK_STRETCH) {
+        int ok = 1;
+        for (u64 q = *P(u64, pane + 0x18); q && *P(u64, q + 0x18) && ok; q = *P(u64, q + 0x18)) {   /* (as menu_place: one moved above) */
+            float l, r;
+            ok = menu_kind_cached(q, &l, &r) == MK_NONE;
+        }
+        int mode = ok ? stretch_target(pane, L, R, 960 * (g - 1), &L2, &R2) : SM_STRETCH;
+        n = *P(u8, pane + 0xf1);
+        tc = *P(u64, pane + 0xf8);
+        float a = to_screen(pane, 1) - to_screen(pane, 0);
+        if (mode == SM_TWO && (L2 != L || R2 != R)) { two = 1; n = 0; }
+        else if (mode != SM_STRETCH && R > L && n > 0 && n <= 8 && tc && (L2 != L || R2 != R)) {
+            float el = (L - L2) / (R - L), er = (R2 - R) / (R - L);   /* (the left and right growth, in the image's widths) */
+            if (a < 0) { float t = el; el = er; er = t; }   /* (a mirrored parent: the screen's left is the image's right) */
+            float *u = P(float, tc);
+            memcpy(keep, u, (size_t)n * 32);
+            for (int k = 0; k < n; k++)
+                for (int row = 0; row < 2; row++) {   /* (the top pair, then the bottom pair) */
+                    float *lt = u + k * 8 + row * 4, *rt = lt + 2, ul = *lt, ur = *rt;
+                    *lt = ul - (ur - ul) * el;
+                    *rt = ur + (ur - ul) * er;
+                }
+        } else n = 0;
+    }
+    u64 info = c->x[1];
+    pic_calc_orig(c);
+    if (n) memcpy(P(float, tc), keep, (size_t)n * 32);
+    if (two) menu_two_say(picture_constants(pane, info), L, R, L2, R2);   /* (after: this frame's place for them) */
+}
+/* The menu rules for one pane, before the game works out its place: x, sx what was changed (put back after) */
+static void menu_place(u64 pane, float g, float **x, float *x0, float **sx, float *sx0) {
+    if (!*P(u64, pane + 0x18)) { menu_dump(pane); return; }
+    float L, R;
+    for (u64 q = *P(u64, pane + 0x18); q && *P(u64, q + 0x18); q = *P(u64, q + 0x18))   /* (a parent moved or stretched: this goes with it) */
+        if (menu_kind_cached(q, &L, &R) != MK_NONE) return;
+    int kind = menu_kind_cached(pane, &L, &R);
+    if (kind == MK_NONE) return;
+    float o = to_screen(pane, 0), a = to_screen(pane, 1) - o;   /* (the parent's units in the screen's) */
+    if (fabsf(a) < 1e-4f) return;
+    float more = 960 * (g - 1);
+    if (kind == MK_PARK || kind == MK_DOCK || kind == MK_MOVE) {
+        float d = (kind == MK_PARK ? L >= 960 : L + R > 0) ? more : -more;   /* (MOVE: textish(...) and the rest by their middle's side) */
+        *x = P(float, pane + 0x30);
+        *x0 = **x;
+        **x = *x0 + d / a;
+        menu_said(kind == MK_PARK ? "parked" : kind == MK_DOCK ? "docked" : "moved", pane, L, R, L + d, R + d);
+        return;
+    }
+    float L2, R2, l, r;
+    int mode = stretch_target(pane, L, R, more, &L2, &R2);
+    pane_extent(pane, &l, &r, 99);   /* (its own box: a mask's moving background under it is stretched with it) */
+    if (r - l < 1e-3f || (L2 == L && R2 == R)) return;
+    if (mode == SM_TWO) { menu_said("in two pieces", pane, L, R, L2, R2); return; }   /* (the renderer draws it: pic_calc says it) */
+    float l2 = (L2 - o) / a, r2 = (R2 - o) / a;
+    if (l2 > r2) { float t = l2; l2 = r2; r2 = t; }
+    *sx = P(float, pane + 0x48);
+    *sx0 = **sx;
+    *x = P(float, pane + 0x30);
+    *x0 = **x;
+    **sx = *sx0 * (r2 - l2) / (r - l);
+    int origin = *P(u8, pane + 0x5b) & 3;
+    **x = origin == 1 ? l2 : origin == 2 ? r2 : (l2 + r2) / 2;
+    menu_said(mode == SM_EXTEND ? "extended" : mode == SM_CROP ? "cropped" : "stretched", pane, L, R, L2, R2);
 }
 static void pane_place(Cpu *c) {
     u64 pane = c->x[0], parent = *P(u64, pane + 0x18);
     float *x = NULL, x0 = 0, *sx = NULL, sx0 = 0, g = display_aspect() / (16.0f / 9);
     int on = hud_wide_now();
     const char *name = P(char, pane + 0xb0);
+    leave_popup_pane(pane, parent, name);
     if (parent && !*P(u64, parent + 0x18) && !strcmp(name, "time") && *P(u64, 0x71052b8f00ull)) {
         /* The fight's timer (display.ini timer, the Display page's "Timer position"; any shape): placed by its own box
          * (256 px, its right edge its origin), which holds a two-digit minute too, so no time is ever cut off. Right is
@@ -1071,6 +1700,7 @@ static void pane_place(Cpu *c) {
             else if (right != left && !menu) *x = x0 + (right ? 1 : -1) * 960 * (g - 1);   /* (against one edge: against the picture's) */
         }
     }
+    if (!x && !sx && !on && g > 1.001f && menu_wide_now()) menu_place(pane, g, &x, &x0, &sx, &sx0);
     static int moved_log = -1;   /* SSBU_DEBUG_PANES_MOVED=1 (HUD research): each pane name the side, arrow or TIME! rules move, once, with its parents */
     if (moved_log < 0) moved_log = getenv("SSBU_DEBUG_PANES_MOVED") != NULL;
     if (moved_log && x && *x != x0) {
@@ -1109,6 +1739,12 @@ static void hook_hud_anchors(void) {
     if (calc) pane_calc_orig = rt_lookup(calc);
     if (!calc) orig = 0;
     printf("[aspect] the HUD's panels at the picture's edges: %s (main+0x589a0)\n", orig ? "on" : "NOT hooked");
+    u64 pc = rt_hook_function(0x710005efe0ull, rt_native(pic_calc, "menus' wide pictures: their image kept in place"));
+    if (pc) pic_calc_orig = rt_lookup(pc);
+    else printf("[aspect] nn::ui2d::Picture::Calculate not hooked: the menus' tiles are drawn out whole\n");
+    u64 sss = rt_hook_function(0x7101b29cb0ull, rt_native(stage_select_update, "the stage select seen (menus' wide 2D)"));
+    if (sss) stage_select_orig = rt_lookup(sss);
+    else printf("[aspect] the stage select's update not hooked: its pictures may be stretched too\n");
 }
 static void hook_hud_projection(void) {
     int n = 0;
@@ -2633,7 +3269,7 @@ int main(int argc, char **argv) {
     AddVectoredExceptionHandler(1, on_fault);
     int exit_report = exit_report_on();
     if (exit_report) { AddVectoredExceptionHandler(0, last_chance_first); SetUnhandledExceptionFilter(last_chance_unhandled); }
-    if (getenv("SSBU_DEBUG_CAMERA_HUNT")) { AddVectoredExceptionHandler(1, hunt_fault); frame_hook_add(FRAME_HOOK_END, 300, NULL, hunt_scan, NULL); }
+    if (getenv("SSBU_DEBUG_CAMERA_HUNT") || (getenv("SSBU_MOTION_HUNT") && *getenv("SSBU_MOTION_HUNT") == '1') || (getenv("SSBU_MOTION_SRC") && *getenv("SSBU_MOTION_SRC") == '1')) { AddVectoredExceptionHandler(1, hunt_fault); frame_hook_add(FRAME_HOOK_END, 300, NULL, hunt_scan, NULL); }
     dump_helper_start();
 #else
     install_signals();
