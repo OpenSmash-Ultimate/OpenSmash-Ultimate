@@ -1360,6 +1360,7 @@ int rbl_has_peer(int p);
  * waits for (the game window's title, and build\rollback_status.txt, which the Host/Join window shows, on top) and
  * keep the freeze watchdog quiet (a known wait, not a hang). NULL: the wait is over. */
 void watchdog_present(void);    /* debug_watchdog.c */
+void watchdog_pause(int on);    /* debug_watchdog.c */
 void gfx_set_status(const char *text);   /* gpu_d3d11.c */
 static void net_wait_say(const char *what) {
     static double last; static int shown;
@@ -3355,8 +3356,15 @@ static u64 tag_list[2]; static int tag_lists, tag_slots;   /* (the copies' first
 static struct { u64 at; u8 *was; } tag_kept[2 * RBN_PLAYERS]; static int tag_nkept;
 static u32 tag_mine_slot;                  /* (this game's player's tag: its slot + 1 here) */
 static u32 tag_given[RBN_PLAYERS];         /* (each player's panel + 0x214 this set-up, once worked out) */
-static int tag_slot_ok(u64 a) {
-    if (!readable(a, RBN_TAG_BYTES)) return 0;
+static int tag_slot_looks(u64 a);
+static int tag_slot_ok(u64 a) { return readable(a, RBN_TAG_BYTES) && tag_slot_looks(a); }
+/* (0.6.3) tag_find's search, inside a run it has already asked about ([lo, hi), committed and readable): the slot's
+ * looks alone, without one more VirtualQuery per slot (some 5 ms each over write-watched areas: a list's walk back and
+ * count asked ~120 of them). The same answer: the run's own query is stricter than readable()'s. */
+static int tag_slot_ok_in(u64 a, u64 lo, u64 hi) {
+    return a >= lo && a + RBN_TAG_BYTES <= hi && a + RBN_TAG_BYTES > a ? tag_slot_looks(a) : tag_slot_ok(a);
+}
+static int tag_slot_looks(u64 a) {
     u32 used = ld32(a), hash = ld32(a + 4), len = ld32(a + 8);
     /* (every slot, used or not, holds a control layout at + 0x24 - the default one when empty: blank memory doesn't) */
     int controls = 0;
@@ -3436,6 +3444,11 @@ static void tag_find(void) {
     u32 nr = kernel_rb_regions(reg, 16384); if (nr > 16384) nr = 16384;
     static const u8 head[12] = {0, 0, 0, 0, 0xc5, 0x9d, 0x1c, 0x81, 0, 0, 0, 0};
     double t0 = now_ms();
+    /* (0.6.3) The search takes 0.1-20 s on players' PCs (0.6.2: in 87 of 146 freeze reports, 75 PCs, the game's thread
+     * was here, the first online set-up of a session): a known wait, not a freeze - no freeze report and minidump
+     * written in the middle of it. SSBU_RB_TAG_WATCHDOG=1: watched as before. */
+    int wd_paused = !(getenv("SSBU_RB_TAG_WATCHDOG") && atoi(getenv("SSBU_RB_TAG_WATCHDOG")) == 1);
+    if (wd_paused) watchdog_pause(1);
     for (u32 r = 0; r < nr && nseen < 2; r++)
         for (u64 a = reg[r][0], end = reg[r][0] + reg[r][1]; a < end && nseen < 2;) {
             MEMORY_BASIC_INFORMATION mi;
@@ -3448,11 +3461,11 @@ static void tag_find(void) {
                 q = memchr(q, 0xc5, (size_t)(he - q));
                 if (!q || q + 8 > he) break;
                 if (memcmp(q - 4, head, 12)) continue;
-                u64 s = H2G(q - 4);
-                if (((s - H2G(lo)) & 3) || !tag_slot_ok(s)) continue;
-                while (s >= TAG_STRIDE && tag_slot_ok(s - TAG_STRIDE)) s -= TAG_STRIDE;
+                u64 s = H2G(q - 4), rlo = H2G(lo), rhi = run_end;
+                if (((s - rlo) & 3) || !tag_slot_ok_in(s, rlo, rhi)) continue;
+                while (s >= TAG_STRIDE && tag_slot_ok_in(s - TAG_STRIDE, rlo, rhi)) s -= TAG_STRIDE;
                 int n = 0;
-                while (n < TAG_MAX_SLOTS && tag_slot_ok(s + TAG_STRIDE * (u64)n)) n++;
+                while (n < TAG_MAX_SLOTS && tag_slot_ok_in(s + TAG_STRIDE * (u64)n, rlo, rhi)) n++;
                 /* (always 60 slots, and the list's end is sure: the no-name slot just before it can pass for an empty one - its
                  * first word is whatever the save holds - which would put every tag's number one off) */
                 if (n > TAG_SLOTS) { s += TAG_STRIDE * (u64)(n - TAG_SLOTS); n = TAG_SLOTS; }
@@ -3470,11 +3483,13 @@ static void tag_find(void) {
             u64 other = tag_line_up(seen[i], game);
             if (other) tag_list[tag_lists++] = other;
         }
+        if (wd_paused) { watchdog_pause(0); wd_paused = 0; }
         fprintf(stderr, "[rb] name tags: the game's list at %#llx (%d slots after its no-name controls, %d of the 61 with a control layout; "
                 "its flags %04x); the search found %d (%#llx, %#llx, %d slots): %d copies used (%#llx, %#llx), in %.0f ms\n",
                 (unsigned long long)game, TAG_SLOTS, layouts, flags, nseen, (unsigned long long)seen[0],
                 (unsigned long long)seen[1], seen_slots, tag_lists, (unsigned long long)tag_list[0], (unsigned long long)tag_list[1], now_ms() - t0);
     } else {
+        if (wd_paused) { watchdog_pause(0); wd_paused = 0; }
         for (int i = 0; i < nseen; i++) tag_list[i] = seen[i];
         tag_lists = nseen; tag_slots = seen_slots;
         fprintf(stderr, "[rb] name tags: %d copies of the list found (%#llx, %#llx), %d slots, in %.0f ms (the game's own list not readable)\n", tag_lists,
