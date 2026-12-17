@@ -7,6 +7,10 @@
 #include "host.h"
 #include "gpu_backend.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "gpu_menu.h"
+#include "hle_web_picks.h"
 
 void watchdog_pause(int on);   /* debug_watchdog.c */
 int menu_osk_run(const char *title, const char *guide, const char *initial, int min_len, int max_len, char *out, size_t cap);   /* gpu_menu.c */
@@ -14,8 +18,106 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
 #define R_CANCELED RESULT(162, 1)         /* "the user closed the applet" */
 #define R_SWKBD_CANCELED RESULT(159, 1)   /* nn::swkbd's own: what ShowKeyboard returns for "back" */
 
-/* Web pages: return at once, as if closed with the B button. */
-HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE) { c->x[0] = 0; }
+/* ---- offline web pages ----------------------------------------------------------------- */
+/* There is no browser. A page that is a list of switches - HDR's custom game modes (HewDraw Remix, utils/src/
+ * game_modes.rs: held R at the ruleset, or the d-pad at a Local Wireless room) - is shown as a page of the settings
+ * menu (gpu_menu.c menu_picks_run) instead, and answered with the URL the page itself would have gone to; every other
+ * page returns at once, as if closed with the B button.
+ *
+ * How it was found: skyline-web (github.com/skyline-rs/skyline-web, src/lib.rs into_page_args) writes a plugin's page
+ * to sd:/atmosphere/contents/<program id>/manual_html/html-document/<dir>.htdocs/ and passes "<dir>.htdocs/<page>" to
+ * ShowOfflineHtmlPageArg's constructor; the plugin reads the answer from GetLastUrl. HDR's page (ui/docs/gamemodes.html
+ * and toggles.js) lists each mode as toggle('<id>', ...) beside its <h2> name and textFocus('<help>'), the overhauls
+ * as { id: '', name: '', desc: '' } in toggles.js with maxModes beside them, and Play goes to
+ * http://localhost/<ids joined by '-'> (the overhaul first); B, its back button and "no modes" go to http://localhost/.
+ * HDR unwraps every id it reads, so an id the page lists but HDR does not know would crash it: the placeholder
+ * switches it ships ("TODO 4" ...) are left out.
+ * Inferred, not measured on a console: the page's path is found by looking for ".htdocs/" in the argument's storage
+ * (0x2000 bytes, as libnx's WebCommonConfig), and the return value is laid out as libnx's WebCommonReturnValue: the exit
+ * reason (u32, 3 = "last URL", WebExitReason_LastUrl) at 0, the last URL (0x1000 bytes) at 8 and its size at 0x1008.
+ * SSBU_WEB=<url> (tests): every offline page answered with that URL at once. */
+#define SSBU_PROGRAM_ID "01006A800016E000"
+
+static int web_page_path(u64 arg, char *out, size_t cap) {
+    enum { ARG_SIZE = 0x2000 };
+    static const char key[] = ".htdocs/";
+    for (u64 i = 0; i + sizeof key - 1 < ARG_SIZE; i++) {
+        size_t k = 0;
+        while (k < sizeof key - 1 && ld8(arg + i + k) == (u8)key[k]) k++;
+        if (k < sizeof key - 1) continue;
+        u64 start = i;
+        while (start > 0 && i - start < 200 && ld8(arg + start - 1) >= 0x21 && ld8(arg + start - 1) < 0x7f) start--;
+        size_t n = 0;
+        for (u64 a = start; n + 1 < cap && a < ARG_SIZE; a++, n++) {
+            u8 ch = ld8(arg + a);
+            if (ch < 0x21 || ch >= 0x7f) break;
+            out[n] = (char)ch;
+        }
+        out[n] = 0;
+        return n > sizeof key - 1 && !strstr(out, "..");
+    }
+    return 0;
+}
+
+static char *read_text_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *t = n > 0 && n < (8 << 20) ? (char *)malloc((size_t)n + 1) : NULL;
+    if (t && fread(t, 1, (size_t)n, f) == (size_t)n) t[n] = 0;
+    else { free(t); t = NULL; }
+    fclose(f);
+    return t;
+}
+
+static void web_answer(u64 ret, const char *url) {
+    if (!ret) return;
+    size_t n = strlen(url);
+    if (n > 0xFFF) n = 0xFFF;
+    st32(ret, 3);   /* (WebExitReason_LastUrl) */
+    for (size_t i = 0; i < n; i++) st8(ret + 8 + i, (u8)url[i]);
+    st8(ret + 8 + n, 0);
+    st64(ret + 0x1008, n + 1);
+}
+
+HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE) {
+    u64 ret = c->x[0], arg = c->x[1];
+    c->x[0] = 0;
+    const char *fixed = getenv("SSBU_WEB");
+    if (fixed && *fixed) {
+        fprintf(stderr, "[web] offline page answered with SSBU_WEB: %s\n", fixed);
+        web_answer(ret, fixed);
+        return;
+    }
+    char page[512];
+    if (!arg || !web_page_path(arg, page, sizeof page)) return;
+    char dir[900], path[1200];
+    snprintf(dir, sizeof dir, "%s/../skyline/sd/atmosphere/contents/" SSBU_PROGRAM_ID "/manual_html/html-document/%s",
+             rt_data_dir ? rt_data_dir : ".", page);
+    snprintf(path, sizeof path, "%s", dir);
+    char *slash = strrchr(dir, '/');
+    if (slash) slash[1] = 0;
+    char *html = read_text_file(path);
+    if (!html) { fprintf(stderr, "[web] offline page %s: not found, closed\n", page); return; }
+    snprintf(path, sizeof path, "%stoggles.js", dir);
+    char *js = read_text_file(path);
+    static WebPicks w;
+    int is_picks = web_picks_read(html, js, &w);
+    free(html);
+    free(js);
+    if (!is_picks) { fprintf(stderr, "[web] offline page %s: no browser here, closed\n", page); return; }
+    static int on[MENU_PICKS], cycle_at;   /* (the last answer: shown again next time, as the game's own page would not) */
+    watchdog_pause(1);
+    int ok = menu_picks_run(w.title, w.toggles, w.n, w.max_on, w.cycle, w.ncycle, on, &cycle_at);
+    watchdog_pause(0);
+    if (ok < 0) { fprintf(stderr, "[web] %s: no frame to draw it over, closed\n", w.title); return; }
+    char url[0x1000];
+    web_picks_url(&w, ok, on, cycle_at, url, sizeof url);
+    fprintf(stderr, "[web] %s: %s -> %s\n", w.title, ok ? "Play" : "backed out", url);
+    web_answer(ret, url);
+}
 HLE(_ZN2nn3web11ShowWebPageEPNS0_18WebPageReturnValueERKNS0_14ShowWebPageArgE) { c->x[0] = 0; }
 HLE(_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE) { c->x[0] = 0; }
 HLE(_ZN2nn3web16ShowYouTubeVideoEPNS0_18WebPageReturnValueERKNS0_19ShowYouTubeVideoArgE) { c->x[0] = 0; }

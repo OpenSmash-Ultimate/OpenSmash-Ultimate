@@ -219,6 +219,7 @@ enum
     P_CUSTOM,
     P_ASSIGN,
     P_CTRLS,
+    P_PICKS, /* the game's page of switches (menu_picks_run): no tab, L / R and the page keys do nothing there */
     PAGES = P_REMAP
 }; /* (the pad's buttons, the keyboard's keys, the pad's sticks: no key of their own) */
 #define SUB_PAGE(p) ((p) == P_REMAP || (p) == P_KEYS || (p) == P_STICKS || (p) == P_RUMBLE || (p) == P_INPUTS || (p) == P_CUSTOM || (p) == P_ASSIGN || (p) == P_CTRLS) /* (a page of the Controllers page's) */
@@ -244,7 +245,9 @@ enum {
     R_OSK = 500,          /* the game's own text box (menu_osk_run) */
     /* (after the ranges above) */
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
-    R_ROOM_FIRST = 600    /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
+    R_PICK_PLAY, R_PICK_CYCLE, /* (menu_picks_run's page) */
+    R_ROOM_FIRST = 600,   /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
+    R_PICK_FIRST = 700    /* + the switch's place on menu_picks_run's page (MENU_PICKS at most) */
 };
 _Static_assert(R_MOTION < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
@@ -282,7 +285,7 @@ static Row *add(int id, int kind, int when, const char *label, const char *help)
 }
 
 /* ---- state ---------------------------------------------------------------------------- */
-static int page, sel[P_CTRLS + 1], top[P_CTRLS + 1];
+static int page, sel[P_PICKS + 1], top[P_PICKS + 1];
 static int pad_slot = -1;           /* the pad the Controllers page sets up */
 static int confirm;                 /* a row asking yes or no */
 static int foot, foot_page;         /* the cursor on Restart game (1) or Quit game (2), under foot_page's rows */
@@ -327,6 +330,13 @@ static int built_page = -1; /* the page build() made last (-1: none since the me
 static volatile LONG osk_state;
 static char osk_title[160], osk_text[1024];
 static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK's, nobody waits for it) */
+/* The game's page of switches (menu_picks_run, hle_applet.c's web pages): asked from the game's thread, shown as the
+ * P_PICKS page and answered here, as the keyboard is. 0 none, 1 asked, 2 open, 3 Play, 4 backed out. */
+static volatile LONG picks_state;
+static char picks_title[160];
+static const MenuPick *picks_toggles, *picks_cycle;
+static int picks_n, picks_ncycle, picks_max, picks_cycle_at, picks_back_page;
+static int picks_on[MENU_PICKS];
 
 static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
 enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
@@ -469,6 +479,10 @@ static void close_menu(void)
         return;
     if (osk_state == 2)
         InterlockedExchange(&osk_state, 4); /* (the game's text box closed with the menu: cancelled) */
+    if (picks_state == 2)
+        InterlockedExchange(&picks_state, 4); /* (the game's page of switches closed with the menu: backed out) */
+    if (page == P_PICKS)
+        page = picks_back_page; /* (the menu opens on the page it was on before, next time) */
     confirm = editing = 0;
     capture_button = capture_key = -1;
     releasing = 1; /* (the game gets input back once nothing is held) */
@@ -1313,6 +1327,40 @@ static void build(void)
         }
         break;
     }
+    case P_PICKS:
+    {
+        int n_on = 0;
+        for (int k = 0; k < picks_n; k++)
+            n_on += picks_on[k] != 0;
+        r = add(R_PICK_PLAY, K_ACTION, W_NONE, "Play!", "Start with the modes switched on below. B or Esc: back, with none of them.");
+        if (n_on || (picks_ncycle && picks_cycle_at > 0))
+        {
+            char *v = r->value;
+            size_t room = sizeof r->value;
+            v[0] = 0;
+            if (picks_ncycle && picks_cycle_at > 0)
+                snprintf(v, room, "%s", picks_cycle[picks_cycle_at].label);
+            for (int k = 0; k < picks_n; k++)
+                if (picks_on[k])
+                {
+                    size_t len = strlen(v);
+                    snprintf(v + len, room - len, "%s%s", len ? ", " : "", picks_toggles[k].label);
+                }
+        }
+        else
+            snprintf(r->value, sizeof r->value, "%s", ui_text("no modes"));
+        if (picks_ncycle)
+        {
+            r = add(R_PICK_CYCLE, K_CHOICE, W_NONE, picks_cycle[0].label, picks_cycle[picks_cycle_at].help);
+            snprintf(r->value, sizeof r->value, "%s", picks_cycle_at > 0 ? picks_cycle[picks_cycle_at].label : ui_text("none"));
+        }
+        for (int k = 0; k < picks_n && k < MENU_PICKS; k++)
+        {
+            r = add(R_PICK_FIRST + k, K_CHOICE, W_NONE, picks_toggles[k].label, picks_toggles[k].help);
+            snprintf(r->value, sizeof r->value, "%s", on_off(picks_on[k]));
+        }
+        break;
+    }
     case P_RUMBLE:
     {
         r = add(R_RUMBLE_BACK, K_ACTION, W_NONE, "< Back", "Back to Customize controller.");
@@ -1754,6 +1802,26 @@ static void finish_edit(void)
 
 static void change(const Row *row, int dir)
 {
+    if (row->id == R_PICK_CYCLE && picks_ncycle > 0)
+    {
+        picks_cycle_at = (picks_cycle_at + (dir > 0 ? 1 : picks_ncycle - 1)) % picks_ncycle;
+        return;
+    }
+    if (row->id >= R_PICK_FIRST && row->id < R_PICK_FIRST + picks_n)
+    {
+        int k = row->id - R_PICK_FIRST, n_on = 0;
+        for (int i = 0; i < picks_n; i++)
+            n_on += picks_on[i] != 0;
+        if (!picks_on[k] && picks_max > 0 && n_on >= picks_max)
+        {
+            char t[120];
+            snprintf(t, sizeof t, ui_text("At most %d modes: switch one off first"), picks_max);
+            menu_toast(t);
+            return;
+        }
+        picks_on[k] = !picks_on[k];
+        return;
+    }
     if (row->id == R_MOD_CODE || (row->id >= R_MOD_FIRST && row->id < R_MOD_FIRST + nmenu_mods))
     {
         (void)dir;
@@ -2144,6 +2212,13 @@ static void do_reset(int what)
 
 static void action(const Row *row)
 {
+    if (row->id == R_PICK_PLAY)
+    {
+        if (picks_state == 2)
+            InterlockedExchange(&picks_state, 3);
+        close_menu();
+        return;
+    }
     PadInfo *pad = pad_slot >= 0 && pads[pad_slot].connected ? &pads[pad_slot] : NULL;
     switch (row->kind)
     {
@@ -2844,9 +2919,13 @@ static void event(int ev, unsigned ch)
         break;
     case EV_NEXT:
     case EV_PREV:
+        if (page == P_PICKS)
+            break; /* (the game's page: no other page until it is answered) */
         page = SUB_PAGE(page) ? P_PADS : cycle(page, PAGES, ev == EV_NEXT ? 1 : -1);
         break;
     case EV_CHAR:
+        if (page == P_PICKS && ch != ' ')
+            break;
         if (ch >= '1' && ch < '1' + PAGES)
             page = (int)(ch - '1');
         else if (ch == ' ' && row && selectable(row))
@@ -2890,7 +2969,8 @@ static void mouse_press(int v)
     switch (h.kind)
     {
     case HIT_PAGE:
-        page = h.a;
+        if (page != P_PICKS)
+            page = h.a;
         break;
     case HIT_PREV:
     case HIT_NEXT:
@@ -3354,6 +3434,20 @@ int menu_frame(int *overlay, int f3)
     else
         kb_held = 0;
     news_frame(nb, &toggle);
+    if (picks_state == 1 && !osk_state)
+    { /* the game asked for its page of switches: the menu opens on it */
+        if (news_open_)
+            news_close_now();
+        if (!open_)
+            open_menu();
+        if (page != P_PICKS)
+            picks_back_page = page;
+        page = P_PICKS;
+        sel[P_PICKS] = top[P_PICKS] = 0;
+        confirm = foot = editing = 0;
+        nav_held = nb;
+        InterlockedExchange(&picks_state, 2);
+    }
     if (osk_state == 1)
     { /* the game asked for text: the menu opens on the grid */
         if (!open_)
@@ -4396,7 +4490,7 @@ void menu_draw(float w, float h)
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
     float px = w * 0.06f, py = h * 0.06f, pw = w * 0.88f, ph = h * 0.88f;
     box(px, py, pw, ph, s);
-    ovl_text(px + 32 * s, py + 22 * s, 44 * s, WHITE, ui_text("Settings"));
+    ovl_text(px + 32 * s, py + 22 * s, 44 * s, WHITE, page == P_PICKS ? picks_title : ui_text("Settings"));
     char banner[600] = "";
     char status[512];
     net_status(status, sizeof status);
@@ -4419,7 +4513,7 @@ void menu_draw(float w, float h)
         const char *key = ui_text("Takes effect on next start");
         float ls = 22 * s, lw = text_w(key, ls), sq = 14 * s, lx0 = px + pw - 32 * s - lw - sq - 10 * s;
         const char *msg = have_toast ? t : banner;
-        if (!msg[0] || px + 300 * s + text_w(msg, 24 * s) + 24 * s < lx0)
+        if (page != P_PICKS && (!msg[0] || px + 300 * s + text_w(msg, 24 * s) + 24 * s < lx0))
         {
             ovl_rect(lx0, py + 40 * s, sq, sq, AMBER);
             ovl_text(lx0 + sq + 10 * s, py + 36 * s, ls, GREY, key);
@@ -4429,9 +4523,11 @@ void menu_draw(float w, float h)
     float tab_y = py + 92 * s, tab_h = 56 * s, icon = 56 * s;
     float lx = px + 32 * s, rx_icon = px + pw - 32 * s - icon;
     float tabs_x = lx + icon + 16 * s, tab_w = (rx_icon - 16 * s - tabs_x) / PAGES;
-    button_icon(lx, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_PREV, "L");
-    button_icon(rx_icon, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_NEXT, "R");
-    for (int i = 0; i < PAGES; i++)
+    if (page != P_PICKS) /* (the game's page of switches: no tabs, it is answered or backed out of) */
+        button_icon(lx, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_PREV, "L");
+    if (page != P_PICKS)
+        button_icon(rx_icon, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_NEXT, "R");
+    for (int i = 0; i < PAGES && page != P_PICKS; i++)
     {
         int on = page == i || (SUB_PAGE(page) && i == P_PADS);
         float x = tabs_x + (float)i * tab_w;
@@ -4583,6 +4679,7 @@ void menu_draw(float w, float h)
              page == P_REMAP    ? "Up/Down: choose   A/Enter: press a new control   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_KEYS   ? "Up/Down: choose   A/Enter: press a new key   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_INPUTS ? "The numbers update live   B/Backspace: back   Esc: close"
+             : page == P_PICKS  ? "Up/Down: choose   Left/Right, A/Enter: switch   A on Play!: start   B/Esc: back"
              : page == P_ASSIGN ? "A on a controller: its player (not on Back)   B/Backspace or A on Back: done   Esc: close"
              : page == P_STICKS || page == P_RUMBLE || page == P_CUSTOM || page == P_CTRLS ? "Up/Down: choose   Left/Right: change   A/Enter: select   B/Backspace: back   Esc: close"
                                 : "Up/Down: choose   Left/Right: change   A/Enter: select   L/R, Q/E or Tab: page   B/Esc: close"));
@@ -4704,5 +4801,37 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
     if (ok)
         snprintf(out, cap, "%s", osk_text);
     InterlockedExchange(&osk_state, 0);
+    return ok;
+}
+
+int menu_picks_run(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                   int *on, int *cycle_at)
+{
+    if (!gfx_present_again() || picks_state)
+        return -1;
+    snprintf(picks_title, sizeof picks_title, "%s", title && *title ? title : "Choose");
+    picks_toggles = toggles;
+    picks_n = ntoggles < MENU_PICKS ? ntoggles : MENU_PICKS;
+    picks_cycle = cycle;
+    picks_ncycle = ncycle;
+    picks_max = max_on;
+    picks_cycle_at = cycle_at && *cycle_at >= 0 && *cycle_at < ncycle ? *cycle_at : 0;
+    for (int k = 0; k < MENU_PICKS; k++)
+        picks_on[k] = k < picks_n && on ? on[k] != 0 : 0;
+    InterlockedExchange(&picks_state, 1);
+    while (picks_state == 1 || picks_state == 2)
+    {
+        gfx_present_again();
+        Sleep(16);
+    }
+    int ok = picks_state == 3;
+    if (ok)
+    {
+        for (int k = 0; k < picks_n && on; k++)
+            on[k] = picks_on[k];
+        if (cycle_at)
+            *cycle_at = picks_cycle_at;
+    }
+    InterlockedExchange(&picks_state, 0);
     return ok;
 }
