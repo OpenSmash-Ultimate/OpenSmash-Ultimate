@@ -85,6 +85,7 @@ try
     Check(MainWindow.UpdateDecision("v0.5.6","diverged",3,false).State=="available","update: a copy on another line than the release is offered the release");
     Check(MainWindow.UpdateDecision("v0.5.6","ahead",4,false)==("available","A newer version is on GitHub: 4 new commit(s).",4),"update: a newer release, as before");
     Check(MainWindow.UpdateDecision("v0.5.6","identical",0,false).State=="uptodate","update: the release's own tree");
+    Check(MainWindow.UpdateDecision("v0.5.6","behind",0,false,newer:true).State=="uptodate","update: a launcher newer than the release is never taken back to it");
     Check(MainWindow.UpdateDecision("main","behind",0,false).State=="uptodate","update: the main channel ahead of main: up to date, as before");
     Check(MainWindow.UpdateDecision("v0.5.6","behind",0,true).State=="uptodate","update: a git checkout ahead of the release is left alone");
     Check(MainWindow.UpdateDecision("main","diverged",2,false).State=="error","update: main's channel on another branch: error, as before");

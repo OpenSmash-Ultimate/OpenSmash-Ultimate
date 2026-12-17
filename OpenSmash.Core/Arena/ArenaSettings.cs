@@ -3,11 +3,12 @@
 // No window here: the Settings > SSBU Arena tab draws ArenaSettings (the schema SSBU Arena gives: groups, rows, types, choices,
 // ranges, English labels and help), so a setting SSBU Arena adds later shows up without an OpenSmash release.
 //   var s = await arena.GetSettingsAsync();                    // --settings-get: s.Groups[i].Items[j] (Type, Value, Choices...)
-//   var r = await arena.SetSettingsAsync(new Dictionary<string, object> { ["input_delay"] = "3" });   // --settings-set
+//   var r = await arena.SetSettingsAsync(new Dictionary<string, object> { ["ping"] = false });   // --settings-set
 //   r.Applied, r.Changed, r.Rejected (id + why), r.Applies (next_start / live), r.FollowUp (make-stages), r.Rev
 // The rows the two games share (ArenaShared: ONLY region, ping and crash reports, the user's decision of 03/12/2026) are one
 // row in OpenSmash's Online tab: OpenSmash writes its own setting with its own code, then SetSharedAsync writes SSBU Arena's.
 // Every other row of SSBU Arena is its own (window, size and volume too: each game's F1 menu rewrites its own file).
+// But its input delay (ArenaShared.Fixed, 0.6.0): Auto only, not shown; a fixed value saved before is written back to auto.
 //   await arena.RunActionAsync("repair-files");                // --action: Installing with Operation "action:repair-files"
 //   await arena.OpenPageAsync("settings:controls");            // --page ... --opensmash: SSBU Arena's window on that page only
 //   await arena.UninstallAsync(keepSaves: true);               // --uninstall [--keep-saves]
@@ -259,8 +260,20 @@ namespace OpenSmash.Core.Arena
                 if (v == null) continue;
                 if (!string.Equals(row.ValueText, v is bool b ? (b ? "true" : "false") : v.ToString(), StringComparison.Ordinal)) want[row.Id] = v;
             }
+            foreach (var (arenaId, value) in Fixed)
+            {
+                var row = arena.All.FirstOrDefault(i => i.Id == arenaId);
+                if (row == null || row.Locked != null || row.Type != ArenaSettingType.Choice || !row.Choices.Any(c => c.Value == value)) continue;
+                if (!string.Equals(row.ValueText, value, StringComparison.Ordinal)) want[row.Id] = value;
+            }
             return want;
         }
+
+        /// <summary>rows of SSBU Arena that OpenSmash keeps at one value and does not show (0.6.0: Auto is the only input delay,
+        /// a fixed one saved before is put back to auto when the settings are read, and before a ranked start from OpenSmash)</summary>
+        public static readonly (string ArenaId, string Value)[] Fixed = { ("input_delay", "auto") };
+
+        public static bool IsFixed(string arenaId) => Fixed.Any(f => f.ArenaId == arenaId);
     }
 
     /// <summary>the end of OpenPageAsync: the page was shown (its "page open" line), and how its process ended</summary>

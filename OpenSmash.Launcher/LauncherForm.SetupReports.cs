@@ -88,7 +88,95 @@ namespace OpenSmash.Launcher
             var f = StaleGame.Failure(_repo, found);
             string first = SetupReports.FirstMessage(f);
             SetupReports.Send(f, this, null);
-            UiLocale.Message(this, found.Message + (first.Length > 0 ? "\n\n" + first : ""), "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            // (0.6.0 e2e: a MessageBox opened in the middle of the screen and could end up behind the launcher, PLAY greyed
+            // with nothing saying why. Now a window of the launcher's own, over it and centred on it, and the PLAY page's
+            // strip says what waits while it is open)
+            bool hadLoad = _loadOn; string oldLabel = _loadLabel; float oldProgress = _loadProgress;
+            SetLoad(UiLocale.Text("GAME NOT REBUILT  ·  READ THE MESSAGE OVER THE LAUNCHER"), -1);
+            Invalidate();
+            try { OwnedNotice(UiLocale.Text("OpenSmash"), UiLocale.Text(found.Message) + (first.Length > 0 ? "\n\n" + first : "")); }
+            finally
+            {
+                if (hadLoad) SetLoad(oldLabel, oldProgress); else ClearLoad();
+                Invalidate();
+            }
+        }
+
+        /// <summary>a message in a small window owned by the launcher: centred on it, always over it (modal), drawn in the
+        /// launcher's look (dark, a red bar on top, a light OK); Enter, Esc, Space or a click on OK closes it</summary>
+        void OwnedNotice(string title, string text)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (!Visible) Show();
+            Activate();
+            using var f = new NoticeForm(title, text, DeviceDpi / 96f);
+            f.ShowDialog(this);
+        }
+
+        sealed class NoticeForm : Form
+        {
+            readonly string _title, _text;
+            readonly float _k;
+            Rectangle _ok;
+            bool _hot;
+
+            public NoticeForm(string title, string text, float k)
+            {
+                _title = title; _text = text; _k = k;
+                FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterParent;
+                ShowInTaskbar = false; KeyPreview = true; BackColor = Theme.Bg2; Text = title;
+                AutoScaleMode = AutoScaleMode.None;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                int w = (int)(480 * k), pad = (int)(26 * k);
+                using var font = new Font("Segoe UI", 14f * k, GraphicsUnit.Pixel);
+                Size measured;
+                using (var g = CreateGraphics())
+                    measured = Size.Ceiling(g.MeasureString(text, font, w - 2 * pad));
+                int textTop = (int)(64 * k), bh = (int)(36 * k), bw = (int)(110 * k);
+                _ok = new Rectangle(w - pad - bw, textTop + measured.Height + (int)(22 * k), bw, bh);
+                ClientSize = new Size(w, _ok.Bottom + pad);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                float k = _k, pad = 26 * k;
+                using (var b = new SolidBrush(Theme.Bg2)) g.FillRectangle(b, ClientRectangle);
+                using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 0, 0, ClientSize.Width, 4 * k);
+                using (var pen = new Pen(Theme.Line, Math.Max(1, k))) g.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+                using (var tf = new Font("Segoe UI Semibold", 12f * k, GraphicsUnit.Pixel))
+                using (var b = new SolidBrush(Theme.Accent))
+                    g.DrawString(_title.ToUpperInvariant(), tf, b, pad, 24 * k);
+                using (var font = new Font("Segoe UI", 14f * k, GraphicsUnit.Pixel))
+                using (var b = new SolidBrush(Theme.Text))
+                    g.DrawString(_text, font, b, new RectangleF(pad, 64 * k, ClientSize.Width - 2 * pad, _ok.Top - 64 * k));
+                using (var b = new SolidBrush(_hot ? Theme.Accent : Theme.Text)) g.FillRectangle(b, _ok);
+                using (var bf = new Font("Segoe UI Semibold", 13f * k, GraphicsUnit.Pixel))
+                using (var b = new SolidBrush(_hot ? Color.White : Theme.Bg))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(UiLocale.Text("OK"), bf, b, _ok, sf);
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                bool hot = _ok.Contains(e.Location);
+                if (hot != _hot) { _hot = hot; Invalidate(); }
+                Cursor = hot ? Cursors.Hand : Cursors.Default;
+            }
+
+            protected override void OnMouseClick(MouseEventArgs e)
+            {
+                if (_ok.Contains(e.Location)) { DialogResult = DialogResult.OK; Close(); }
+            }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode is Keys.Enter or Keys.Escape or Keys.Space) { DialogResult = DialogResult.OK; Close(); }
+            }
+
+            protected override void OnShown(EventArgs e) { base.OnShown(e); Activate(); }
         }
 
         /// <summary>(Play) the game ended as it was starting: a game_start_error when it could not use its game library or wrote

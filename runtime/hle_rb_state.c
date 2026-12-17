@@ -26,7 +26,7 @@
  *
  * Host state left out (M2 watches what that costs): GPU objects (caches follow the guest memory
  * through write-watch), audio queues, open files, nvmap handles, IPC sessions, the clock. */
-#ifdef _WIN32   /* (rollback netplay is written for Windows: hle_rb_core.c) */
+#if defined(_WIN32) || defined(__linux__)   /* (x86-64 only: macOS' arm64 program has the stand-ins) */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,7 +143,11 @@ static void run_on_scratch(const CONTEXT *like, u8 *scratch, void (*fn)(void *),
     u64 top = ((u64)(uintptr_t)(scratch + SCRATCH)) & ~15ull;
     c.Rsp = top - 0x38;
     c.Rip = (u64)(uintptr_t)fn;
+#ifdef _WIN32
     c.Rcx = (u64)(uintptr_t)arg;
+#else
+    c.Rdi = (u64)(uintptr_t)arg;   /* (System V: the first argument) */
+#endif
     c.ContextFlags = CONTEXT_FULL;
     RtlRestoreContext(&c, NULL);
 }
@@ -686,11 +690,14 @@ static int loadnt_on(void) {
  * present page against the shadow after each save and load. */
 #include <wmmintrin.h>
 #include <smmintrin.h>
+#ifdef _WIN32
 #include <intrin.h>
+#endif
 static int ph_on = -1;
 static u64 *ph_hash; static u32 *ph_tag; static u8 *ph_ok;   /* by alias page; ph_ok: by 2 MB chunk of the alias area, its entries committed */
 static u32 ph_seq = 2;   /* the sync under way (a hash confirmed by sync n is good at sync n + 1 only) */
-static long long ph_n[4];   /* pages found equal by hash, found different by hash, compared byte for byte (no hash yet), hashes set */
+static LONG64 ph_n[4];   /* pages found equal by hash, found different by hash, compared byte for byte (no hash yet), hashes set
+                           * (LONG64, as InterlockedAdd64 takes: Linux's is long, not long long - 0.6.1, new compilers' error) */
 __attribute__((target("aes,sse4.1"))) static u64 page_hash(const u8 *p) {
     const __m128i k = _mm_set_epi64x((long long)0x9e3779b97f4a7c15ull, (long long)0xbf58476d1ce4e5b9ull);
     __m128i a = _mm_set_epi64x(0x243f6a8885a308d3ll, 0x13198a2e03707344ll), b = _mm_set_epi64x((long long)0xa4093822299f31d0ull, 0x082efa98ec4e6c89ll);
@@ -1828,7 +1835,11 @@ static void sm_begin(u64 before) {
             if (!sm_hv) sm_hash_want = 0;
         }
         if (!sm_cold || !sm_hot || !sm_steady || !sm_wr || !sm_dirty || !sm_streak || !sm_same) { sm_want = 0; return; }
+#ifndef _WIN32
+        if (lazy_want < 0) lazy_want = 0;   /* (Linux: the lazy shadow needs the fault handler, see rb_state_map_fight) */
+#else
         if (lazy_want < 0) { const char *lz = getenv("SSBU_RB_LAZY_SHADOW"); lazy_want = !(lz && *lz == '0'); }
+#endif
         if (lazy_want) {
             sm_unc = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
             sm_lazy = sm_unc ? VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
@@ -1979,7 +1990,13 @@ static void sm_end(void) {
 }
 /* (hle_rb_core.c) A fight's savestates begin (1: the next save turns the state map on) or end (0: off now). */
 void rb_state_map_fight(int on) {
+#ifndef _WIN32
+    /* (Linux: no vectored exception handlers yet, and a cold page's write would fault past the
+     * blocking handler: the state map stays off unless someone asks for it explicitly) */
+    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = e && *e != '0'; }
+#else
     if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
+#endif
     sm_wanted_fight = on && sm_want;
     if (!on) sm_end();
 }
@@ -2226,7 +2243,7 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
  * whole per state. A save that finds memory runs the shadow did not have (new mappings) cannot
  * record their old content: the older states are dropped there (a barrier). */
 typedef struct Slot {
-    int have;
+    int have, freed;
     long long seq;                   /* the save's number */
     u32 tag;                         /* the caller's name for it (hle_rb_core.c: the logic frame) */
     void *kernel, *fibers, *setjmps, *vi, *audio, *ipc, *net, *map;
@@ -2275,12 +2292,15 @@ static u64 undo_beside(int age, int phase) {
 }
 
 static void slot_free(Slot *s) {
+    if (s->freed) fprintf(stderr, "[rb] DOUBLE slot_free: slot %d, have %d, head %d, count %d, size %d, net %p\n",
+                          (int)(s - ring), s->have, ring_head, ring_count, ring_size, s->net);
+    s->freed = 1;
     gdef_settle();
     for (u32 i = 0; i < s->nthr; i++) free(s->thr[i].stack);
     free(s->thr); s->thr = NULL; s->nthr = 0;
     free(s->fs); s->fs = NULL;
     free(s->kernel); fiber_rb_free(s->fibers); setjmp_rb_free(s->setjmps); free(s->vi); free(s->audio); free(s->net); ipc_rb_free(s->ipc); free(s->main_stack); rb_map_free(s->map);
-    s->kernel = s->fibers = s->setjmps = s->vi = s->audio = s->ipc = s->map = NULL; s->main_stack = NULL;
+    s->kernel = s->fibers = s->setjmps = s->vi = s->audio = s->ipc = s->map = NULL; s->main_stack = NULL; s->net = NULL;
     s->undo.n = 0;   /* (its buffers stay, for the next state in this slot) */
     s->have = 0;
 }
@@ -2486,6 +2506,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     if (ring_count == ring_size) { slot_free(slot_at(ring_count - 1)); ring_count--; }   /* (the oldest) */
     Slot *prev = ring_count ? slot_at(0) : NULL;
     Slot *s = &ring[ring_count ? (ring_head + 1) % ring_size : ring_head];
+    s->freed = 0;
     RtlCaptureContext(&s->main);
     if (rb_resumed) { rb_resumed = 0; finish_load(); return 2; }
     if (prev) prev->undo.n = 0;
@@ -2573,7 +2594,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
                 "[layout %.1f, alias stamps %.1f, alias pages %.1f, watched %.1f, (de)commits %.1f, compared %.1f, steady compared %.1f, streaks %.1f]%s; state map %llu hot pages (%llu steady; %lld became steady, %lld no longer), %llu calls; GPU memory: %llu hot asked, %llu steady, %llu copied%s; %lld pages made cold again (%lld changed meanwhile, left hot); GPU allocations %u, %lld found written by the CPU, %lld pages made read-only again, %lld left the left-out set\n", saves,
                 mstat.pages, mstat.pages >> 8, mstat.whole, mstat.whole_pages, prev && !barrier ? prev->undo.n : 0, mstat.ms,
                 mstat.t[0], mstat.t[1], mstat.t[2], mstat.t[3], mstat.t[4], mstat.t[5], mstat.t[6], mstat.t[7], barrier ? " (new memory runs: older states dropped)" : "", mstat.hot, mstat.steady, sm_promoted, sm_demoted, mstat.calls, mstat.g_hot, mstat.g_steady, mstat.g_copied, skip_gpu > 0 ? " (left out)" : "", sm_cooled, sm_cool_back, nal, al_found, gpu_reprotected, skip_left);
-        if (ph_on > 0) fprintf(stderr, "[rb] SAVE %lld: steady pages by their hash so far: %lld equal, %lld different, %lld compared byte for byte, %lld hashes set\n", saves, ph_n[0], ph_n[1], ph_n[2], ph_n[3]);
+        if (ph_on > 0) fprintf(stderr, "[rb] SAVE %lld: steady pages by their hash so far: %lld equal, %lld different, %lld compared byte for byte, %lld hashes set\n", saves, (long long)ph_n[0], (long long)ph_n[1], (long long)ph_n[2], (long long)ph_n[3]);
         fprintf(stderr, "[rb] SAVE %lld: %.1f ms (hold %.1f ms): guest memory %llu MB in %u regions; %u other threads (%llu KB of host stack), "
                 "main stack %llu KB (%#llx..%#llx, host thread %lu); %u switched-away fibers (%llu KB), %u more on stacks in use; %u setjmp records; "
                 "%d of %d states kept\n",
@@ -2853,7 +2874,7 @@ void rb_ref_compare(Cpu *c, long long round) {
     }
     /* every differing page, for reading: build\rb_verify_<round>.txt */
     char path[64];
-    snprintf(path, sizeof path, "build\\rb_verify_%lld.txt", round);
+    snprintf(path, sizeof path, "build/rb_verify_%lld.txt", round);
     FILE *f = fopen(path, "w");
     u64 pages[6] = {0}, diff[6] = {0}, diff_prev[6] = {0}, bytes[6] = {0}, left_out = 0, left_out_diff = 0;
     char first[6][160] = {{0}};

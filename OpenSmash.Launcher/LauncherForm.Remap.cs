@@ -30,11 +30,11 @@ public partial class LauncherForm
 
     void PaintRemap(Graphics g, int width, int height)
     {
-        PaintSectionHead(g, "03 / SETTINGS", "CONTROLLERS");
+        PaintSectionHead(g, "05 / SETTINGS", "CONTROLLERS");
         if (_remapPage == null) return;
         var bounds = new Rectangle((int)(Gutter * _s), (int)(212 * _s), width - (int)(2 * Gutter * _s), (int)(450 * _s));
         if (_remapPage.Bounds != bounds) { _remapPage.Bounds = bounds; _remapPage.LayoutPage(_s); }
-        bool modal = _shaderPrompt || _pluginPrompt || _newModsPrompt || _updatePrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt;
+        bool modal = _shaderPrompt || _pluginPrompt || _newModsPrompt || BootScreenOn || _rebuildPrompt || _sharePrompt || _checkModsPrompt;
         _remapPage.Visible = !modal;
     }
 }

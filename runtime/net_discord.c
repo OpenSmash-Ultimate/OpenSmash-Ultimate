@@ -469,10 +469,11 @@ static int ask_me(const char *nsa, const char *player) {
 /* (OpenSmash mastery points) GET /mastery/me with the ticket on each region's official lobby - the override's server
  * alone when there is one (net_region_override: a test lobby) - summed; 1: one answered at least. The ticket goes to
  * those lobbies only: it is a credential. */
-static int ask_mastery(void) {
+int discord_mastery_fetch(DiscordMastery *out) {   /* (net_discord.h; also the results' tag, hle_mastery_tag.c) */
     char ticket[400], head[640], one[256];
     wchar_t whead[640];
-    if (!lobby_ticket(ticket, sizeof ticket)) return 0;
+    memset(out, 0, sizeof *out);
+    if (!net_configured() || !lobby_ticket(ticket, sizeof ticket)) return 0;
     snprintf(head, sizeof head, "X-OpenSmash-Ticket: %s\r\n", ticket);
     if (!MultiByteToWideChar(CP_UTF8, 0, head, -1, whead, 640)) return 0;
     static const NetRegion regions[NET_REGION_COUNT] = {NET_REGION_TABLE};
@@ -480,16 +481,18 @@ static int ask_mastery(void) {
     int n = 0;
     if (net_region_override(one, sizeof one)) lobbies[n++] = one;
     else for (int i = 0; i < NET_REGION_COUNT; i++) lobbies[n++] = regions[i].lobby;
-    static DiscordMastery sum;   /* (this thread's alone) */
-    memset(&sum, 0, sizeof sum);
     for (int i = 0; i < n; i++) {
         wchar_t whost[256];
         int port = lobby_host(lobbies[i], whost);
         char *json = port ? http_get(whost, (INTERNET_PORT)port, 0, MASTERY_PATH, whead, 256 * 1024) : NULL;
-        if (json && !discord_mastery_add(json, &sum)) fprintf(stderr, "[discord] %s's /mastery/me: not an answer as known\n", lobbies[i]);
+        if (json && !discord_mastery_add(json, out)) fprintf(stderr, "[discord] %s's /mastery/me: not an answer as known\n", lobbies[i]);
         free(json);
     }
-    if (!sum.answers) return 0;
+    return out->answers > 0;
+}
+static int ask_mastery(void) {
+    static DiscordMastery sum;   /* (this thread's alone) */
+    if (!discord_mastery_fetch(&sum)) return 0;
     AcquireSRWLockExclusive(&lock);
     mastery = sum;
     mastery_at = GetTickCount64();
@@ -600,4 +603,5 @@ void discord_start(void) {}
 int discord_on(void) { return 0; }
 int discord_signed_in(void) { return 0; }
 void discord_note_room(int in_room, int players, int max_players, uint32_t host_ip) { (void)in_room; (void)players; (void)max_players; (void)host_ip; }
+int discord_mastery_fetch(DiscordMastery *out) { memset(out, 0, sizeof *out); return 0; }   /* (no mastery data off Windows: no rollback) */
 #endif

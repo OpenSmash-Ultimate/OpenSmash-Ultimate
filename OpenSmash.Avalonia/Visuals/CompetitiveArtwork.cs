@@ -68,8 +68,11 @@ public sealed partial class ClassicSurface
             float titlePx = 30 * s, maxTitleW = bx - x - pad - 24 * s;
             while (titlePx > 18 * s && ArtworkTheme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
             ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, cy + 52 * s, 26 * s, 0.3f * s);
-            ArtworkTheme.DrawText(g, "Tournament rules, one rating per account, tiers from Bronze to Grandmaster. Same account as OpenSmash.",
-                FB(14 * s), A(ArtworkTheme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
+            // (ranked is per fighter since 20/11: each fighter has its own rating, tier and board place; the line shrinks to fit)
+            string blurb = "Tournament rules. Each fighter has its own rating and tier.";
+            float blurbPx = 14 * s;
+            while (blurbPx > 11 * s && ArtworkTheme.TextWidth(g, blurb, FB(blurbPx)) > maxTitleW) blurbPx -= 0.5f * s;
+            ArtworkTheme.DrawText(g, blurb, FB(blurbPx), A(ArtworkTheme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
             bool windows = OperatingSystem.IsWindows();
             string label = c.ArenaExe != null ? "PLAY SSBU ARENA" : windows ? "GET SSBU ARENA" : "SSBU ARENA SITE";
             ArtworkTheme.ButtonAnimated(g, label, bx, cy + 16 * s, bw, 38 * s, s, primary: true, Hov("community:arena", _hover == "community:arena"), true, 13 * s, _alpha, press: Press("community:arena"));

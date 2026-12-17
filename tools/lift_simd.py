@@ -11,6 +11,14 @@ SF = {8: "ib", 16: "ih", 32: "is", 64: "id"}   # signed
 FF = {32: "f", 64: "g"}                        # floating point
 
 
+def sqdmulh(a, b, esize, rounding=False):
+    """sqdmulh / sqrdmulh of two signed lanes: the high half of the doubled product (rounded), saturated - only both
+    operands the lowest value overflow it. The lane's bits as u64."""
+    low, high = f"(i64){-(1 << (esize - 1))}", f"(i64){(1 << (esize - 1)) - 1}"
+    add = f" + ((i64)1 << {esize - 1})" if rounding else ""
+    return f"(u64)(((i64){a} == {low} && (i64){b} == {low}) ? {high} : ((i64){a} * (i64){b} * 2{add}) >> {esize})"
+
+
 def vop(rd, rn, rm, lanes, out, expr):
     """Same expression for every lane; lanes not written are zeroed."""
     return (f"{{ V128 a_ = c->v[{rn}], b_ = c->v[{rm}], d_ = c->v[{rd}], r_ = {{0}}; "
@@ -140,6 +148,14 @@ class SimdMixin:
             table[0x12] = f"(u64){ud} {'-' if u else '+'} (u64){ua} * {ub}"
             if not u:
                 table[0x13] = f"(u64){ua} * {ub}"
+            if not scalar:
+                # shadd / uhadd, srhadd / urhadd, shsub / uhsub: in 64 bits, no overflow; the shift is arithmetic
+                # (ARCropolis's WebP decoder, its mod manager's previews: uhadd and shadd, 2026-11-29)
+                table[0x00] = f"(u64)(((i64){a} + (i64){b}) >> 1)"
+                table[0x02] = f"(u64)(((i64){a} + (i64){b} + 1) >> 1)"
+                table[0x04] = f"(u64)(((i64){a} - (i64){b}) >> 1)"
+            if size in (1, 2) and not u:   # sqdmulh (QC not kept)
+                table[0x16] = sqdmulh(f"a_.{SF[esize]}[i_]", f"b_.{SF[esize]}[i_]", esize)
         if opcode not in table:
             raise Unsupported(f"simd: three-same integer opcode {opcode:#x}")
         return vop(rd, rn, rm, lanes, uf, table[opcode])
@@ -504,6 +520,9 @@ class SimdMixin:
         n = (64 << q) // esize
         a, d, e = f"a_.{uf}[i_]", f"d_.{uf}[i_]", f"b_.{uf}[{index}]"
         expr = {(8, 0): f"(u64){a} * {e}", (0, 1): f"(u64){d} + (u64){a} * {e}", (4, 1): f"(u64){d} - (u64){a} * {e}"}.get((opcode, u))
+        if (opcode, u) in ((0xC, 0), (0xD, 0)):   # sqdmulh / sqrdmulh by element (ARCropolis's WebP decoder; QC not kept)
+            sf = SF[esize]
+            expr = sqdmulh(f"a_.{sf}[i_]", f"b_.{sf}[{index}]", esize, rounding=opcode == 0xD)
         if expr is None:
             raise Unsupported(f"simd: indexed opcode {opcode:#x}")
         return vop(rd, rn, rm, n, uf, expr)

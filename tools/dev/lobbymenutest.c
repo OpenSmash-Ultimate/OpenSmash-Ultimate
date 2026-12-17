@@ -106,6 +106,7 @@ void display_set_frame_rate(int fps) { frame_rate_saved = fps; }
 int display_motion(void) { return motion_saved; }
 void display_set_motion(int mode) { motion_saved = mode; }
 int kernel_rb_switch(void) { return 0; }
+int kernel_rb_auto_allowed(void) { return 1; }   /* (kernel.c: rollback netplay by the Online setting; the toggle row, as on Windows) */
 void display_set_render_scale(float scale) { (void)scale; }
 void display_set_renderer(int renderer) { renderer_saved = renderer; }
 void display_set_gpu(const char *gpu) { (void)gpu; }
@@ -166,6 +167,8 @@ int pad_rumble_on(void) { return 1; }
 int pad_gc_switch(void) { return 1; }
 int pad_keyboard_slot(void) { return 0; }
 int pad_background(void) { return 0; }
+u64 pad_keyboard_buttons(int (*down)(int vk)) { (void)down; return 0; }   /* (the news window's keyboard Y: none here) */
+int pad_key_index(const char *label) { (void)label; return -1; }
 void vsock_deliver(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *data, u32 len) {
     (void)src_ip; (void)src_port; (void)dst_ip; (void)dst_port; (void)data; (void)len;
 }
@@ -182,6 +185,29 @@ float ovl_text(float x, float y, float size, unsigned color, const char *s) {
     if (drawing && ndrawn < (int)(sizeof drawn / sizeof *drawn)) snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", s);
     return y + size;
 }
+void ovl_quad(const float p[8], unsigned color) { (void)p; (void)color; }
+void ovl_quad_soft(const float p[8], unsigned color) { (void)p; (void)color; }
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
+               float dw, float dh) {
+    (void)rgba; (void)w; (void)h; (void)version; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)dw; (void)dh;
+}
+void ovl_image_tint(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x,
+                    float y, float dw, float dh, unsigned color, int over) {
+    (void)rgba; (void)w; (void)h; (void)version; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)dw; (void)dh;
+    (void)color; (void)over;
+}
+
+/* The game's news (gpu_news.c, not built here): no posts, no popup, never on the main menu. */
+void news_start(void) {}
+int news_take_start(void) { return -1; }
+const News *news_now(void) { return NULL; }
+int news_unread(void) { return 0; }
+int news_on_main_menu(void) { return 0; }
+int news_main_menu_entries(unsigned long long *since, int *back) { if (since) *since = 0; if (back) *back = 0; return 0; }
+int news_first_unread(const News *n) { (void)n; return -1; }
+void news_ask_read(const char *id) { (void)id; }
+int news_open_url(const char *url) { (void)url; return 0; }
+int news_open_page(const char *page) { (void)page; return 0; }
 
 /* ---- the commands ----------------------------------------------------------------------------- */
 static void say(const char *fmt, ...) {

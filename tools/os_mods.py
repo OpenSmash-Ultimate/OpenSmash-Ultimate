@@ -13,6 +13,18 @@
     os_mods.py build
     os_mods.py conflicts               files more than one turned-on mod changes (RESULT: conflicts)
     os_mods.py updates                 installed GameBanana mods with a newer file (RESULT: updates)
+    os_mods.py hdr-install <zip|folder>   HewDraw Remix from its switch-package, already downloaded (tools/hdr.py)
+    os_mods.py hdr-download            HewDraw Remix at the version OpenSmash pins (tools/hdr_pin.json), downloaded
+                                       from HDR's GitHub page, checked (SHA-256) and installed
+    os_mods.py hdr-check               whether the installed HDR differs from the pinned one, no network (RESULT: installed,
+                                       latest = the pinned version, newer = an update is due, delta, size)
+    os_mods.py hdr-update              install the pinned version (RESULT: updated, version), then apply
+    os_mods.py hdr-setup               ARCropolis' HDR workspace made (HDR's folders alone), not made the active one: the
+                                       launcher's Settings > Mods > HDR turned on (applies first when HDR isn't shown yet)
+    os_mods.py hdr-ready               whether HDR's plugins are ready to start it (RESULT: ready, reason, fix "build")
+    os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
+                                       the active one, or the one before it again (tools/arc_workspace.py); the
+                                       switches and plugins stay as they are (RESULT: changed: applied the first time)
     os_mods.py export-list <file>      the installed mods, to share (mods.py export-list)
     os_mods.py import-list <file>      install a shared list's mods from GameBanana (RESULT: installed,
                                        already, missing)
@@ -33,6 +45,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import hdr  # noqa: E402
 import mods  # noqa: E402
 import skyline  # noqa: E402
 import std_plugins  # noqa: E402
@@ -60,6 +73,17 @@ def code_patches_on(tree, state=None):
     return setting if isinstance(setting, bool) else mods_running(tree) > 0
 
 
+def code_patches_shown(tree, state=None):
+    """The launcher's switch for the code patches: mods.json's code_patches, else on while a mod is turned on (the next
+    start with mods runs it, so the game turns them on). Not the last start's state: a vanilla start runs no mod, and the
+    row read OFF after it while the setting was still auto (E2E 0.6.0, 13/12)."""
+    state = tree.load() if state is None else state
+    setting = state.get("code_patches")
+    if isinstance(setting, bool):
+        return setting
+    return any(isinstance(m, dict) and m.get("enabled") for m in (state.get("mods") or {}).values())
+
+
 def apply_pending(tree):
     """Ask the game for an apply when it next starts (runtime/hle_mod_switch.c mods_start)."""
     os.makedirs(tree.work, exist_ok=True)
@@ -73,12 +97,18 @@ def set_switches(tree, names, on):
     changed = False
     if list(names) == ["--all"]:   # (the settings menu's "Turn every mod off")
         names = list(state["mods"])
+    only = state.get("hdr_only")
     for name in names:
         if name == CODE:
             state["code_patches"] = bool(on)
             continue
         if name not in state["mods"]:
             raise mods.Error(f"no mod called {name}")
+        if on and isinstance(only, dict) and not only.get("workspace") and name not in (only.get("mods") or ()):   # (HDR only: mods.Tree.load keeps it off anyway)
+            raise mods.Error(f"{name}: HDR mode runs HDR's mods only. Pick Play in the launcher to play with your mods")
+        if on and name in mods.hdr_seen(tree):   # (0.6.2: HDR is a profile of its own; mods.Tree.load turned it off again)
+            raise mods.Error("HewDraw Remix isn't one of your mods: it runs on its own with PLAY HDR (the HDR card), "
+                             "never with PLAY MODDED")
         changed |= bool(state["mods"][name].get("enabled")) != bool(on)
         state["mods"][name]["enabled"] = bool(on)
     tree.save(state)
@@ -229,6 +259,11 @@ def normalize_picks(tree, prefer=None):
 
 
 def status(tree):
+    try:   # (an HDR replace that was stopped half way put right first: tools/hdr.py JOURNAL)
+        if os.path.isfile(hdr.journal_path(tree)) and not hdr._job_running(tree):
+            hdr.recover(tree)
+    except Exception:
+        pass
     data = mods.listing(tree)
     cache = os.path.join(tree.root, "build", "work", "modthumbs")
     for m in data["mods"]:
@@ -272,7 +307,11 @@ def status(tree):
                 "source": "custom",
             })
     data["plugins"] = plugins
-    data["mods"].append({"name": CODE, "title": CODE_TITLE, "enabled": code_patches_on(tree), "files": 0, "about": CODE_ABOUT,
+    try:
+        data["hdr"] = hdr.status(tree)
+    except Exception:
+        data["hdr"] = {"installed": None, "on": False, "only": False}
+    data["mods"].append({"name": CODE, "title": CODE_TITLE, "enabled": code_patches_shown(tree), "files": 0, "about": CODE_ABOUT,
                          "online": "same", "code": "", "new_slots": False})
     print(json.dumps(data), flush=True)
     return 0
@@ -300,12 +339,23 @@ def recomp_line_busy(line, root):
 
 
 def fetch_plugins(tree, every, log):
+    old = set(std_plugins.outdated(tree.root))   # (0.6.2: an older release - Smashline 1.6 - fetched again too)
     for name, plugin in std_plugins.PLUGINS.items():
         if plugin[5] != "runs":
             continue
         have = os.path.exists(os.path.join(std_plugins.folder(tree.root), name))
-        if every or not have:
-            std_plugins.fetch(tree.root, name, log)
+        if name in old:
+            log(f"{name}: an older release than OpenSmash's {plugin[0]}: fetching {plugin[0]}")
+        if every or not have or name in old:
+            try:
+                std_plugins.fetch(tree.root, name, log)
+            except SystemExit as e:   # (std_plugins.fetch says a refused download this way)
+                raise mods.Error(str(e)) from None
+            except OSError as e:
+                if name in old:
+                    raise mods.Error(f"{name} {plugin[0]} could not be downloaded ({e}): HDR needs it. "
+                                     "Check the connection and press UPDATE PLUGINS again") from None
+                raise
 
 
 def main(argv):
@@ -342,6 +392,61 @@ def main(argv):
         if cmd == "vanilla":
             mods.play_vanilla(tree, log)
             return result(True)
+        if cmd == "hdr-install":
+            if len(argv) < 3:
+                raise mods.Error("name HDR's switch-package: its zip, or the folder it was unpacked to")
+            st = hdr.install(tree, argv[2], log)
+            return result(True, version=st["installed"])
+        if cmd == "hdr-download":
+            last = [-1]
+
+            def progress(done, total=1):
+                pct = int(done * 100 / total) if total else 0
+                if pct != last[0]:
+                    last[0] = pct
+                    log(f"percent {pct}")
+            st = hdr.download(tree, progress, log)
+            return result(True, version=st["installed"])
+        if cmd == "hdr-check":   # (the launcher: the pinned HDR to offer, tools/hdr_pin.json)
+            try:
+                return result(True, **hdr.check(tree))
+            except hdr.Error as e:   # (offline, say: nothing to offer, the game starts)
+                return result(True, newer=False, reason=str(e))
+        if cmd == "hdr-update":
+            last = [-1]
+
+            def progress(done, total=1):
+                pct = int(done * 100 / total) if total else 0
+                if pct != last[0]:
+                    last[0] = pct
+                    log(f"percent {pct}")
+            updated = hdr.update(tree, progress, log)
+            if updated:
+                normalize_picks(tree)
+                mods.apply(tree, log)
+                if mods.hdr_mode(tree.load()):
+                    import arc_workspace
+                    arc_workspace.activate(tree.root, True, log)
+            return result(True, updated=updated, version=hdr.installed(tree))
+        if cmd == "hdr-setup":   # (the launcher's Settings > Mods > HDR turned on: its workspace made, not made active)
+            if hdr.make_workspace(tree, log):
+                normalize_picks(tree)
+                mods.apply(tree, log)
+                hdr.make_workspace(tree, log)
+            return result(True, version=hdr.installed(tree))
+        if cmd == "hdr-ready":   # (0.6.2, before every HDR start: its plugins ready, or why not - the launcher builds then)
+            why = hdr.plugins_reason(tree)
+            return result(True, ready=why is None, reason=(why or {}).get("reason", ""), fix=(why or {}).get("fix", ""))
+        if cmd == "hdr-only":
+            if len(argv) < 3 or argv[2] not in ("on", "off"):
+                raise mods.Error("hdr-only on|off")
+            changed = hdr.set_only(tree, argv[2] == "on", log)   # (ARCropolis' workspace switched: tools/arc_workspace.py)
+            if changed:   # (the first time, or HDR's files changed: shown to ARCropolis, then its workspace made active)
+                normalize_picks(tree)
+                mods.apply(tree, log)
+                import arc_workspace
+                arc_workspace.activate(tree.root, argv[2] == "on", log)
+            return result(True, changed=changed)
         if cmd == "install":
             if len(argv) < 3:
                 raise mods.Error("name the GameBanana mod")
@@ -404,6 +509,10 @@ def main(argv):
             code = skyline.build(tree.root, skyline.build_jobs(), log)
             if code:
                 raise mods.Error("the plugin build stopped")
+            try:   # (0.6.2: what this build could not clear isn't asked for again at every HDR start: hdr.plugins_reason)
+                hdr.note_build(tree)
+            except Exception as e:
+                log(f"HDR: its plugins' state not noted: {e}")
             return result(True)
         if cmd == "conflicts":   # (TRLLZR's mod manager ideas, NOTICE.md; mods.py does the work)
             found = mods.conflicts(tree)
@@ -428,7 +537,7 @@ def main(argv):
             mods.apply(tree, log)
             return result(True, **got)
         raise mods.Error(f"unknown command {cmd}")
-    except mods.Error as e:
+    except (mods.Error, hdr.Error) as e:
         if cmd == "status":
             print(json.dumps({"error": str(e)}), flush=True)
             return 1

@@ -215,6 +215,7 @@ namespace OpenSmash.Core.Arena
                     Say("SSBU Arena: " + Path.GetFileName(exe) + " " + r.Version + " downloaded and checked (SHA-256)");
                 }
                 if (cancelled) return await AfterCancelAsync();
+                seenDir = installDir;
                 return await SetupAsync(exe, installDir);
             }
             catch (Exception e)
@@ -279,12 +280,23 @@ namespace OpenSmash.Core.Arena
             }
         }
 
+        string seenDir;   // (the install folder SSBU Arena said it chose, for an error's log paths)
+
+        /// <summary>(0.6.2) SSBU Arena's relative log paths ("build\bootstrap.log", "build\logs\os_setup.log") in its
+        /// sentence made absolute with its install folder; the sentence as it was when the folder is not known</summary>
+        public static string WithFullLogPaths(string message, string installDir)
+        {
+            if (string.IsNullOrEmpty(message) || string.IsNullOrEmpty(installDir)) return message;
+            return System.Text.RegularExpressions.Regex.Replace(message, @"(?<![\\/:\w])build[\\/][\w\\/.-]*?\.log\b",
+                m => Path.Combine(installDir, m.Value.Replace('/', Path.DirectorySeparatorChar)));
+        }
+
         void Feed(ArenaLine l)
         {
             Raise(Line, l);
             if (l.Ev == "info" || l.Ev == "error" || l.Ev == "done" || l.Ev == "start") Say("SSBU Arena: " + l.Raw);
             // the install folder, as soon as SSBU Arena chose it: a setup cancelled or stopped is found again (Incomplete: Install resumes it)
-            if (l.Ev == "info" && l.InstallDir != null) ArenaInstall.Remember(rememberFile, l.InstallDir);
+            if (l.Ev == "info" && l.InstallDir != null) { ArenaInstall.Remember(rememberFile, l.InstallDir); seenDir = l.InstallDir; }
             if (cancelled) return;
             var n = ArenaCard.Apply(State, l);
             if (l.Ev == "done" || l.Ev == "error") return;      // (EndAsync settles it with the exit code)
@@ -317,7 +329,10 @@ namespace OpenSmash.Core.Arena
             }
             if (last?.Ev == "error")
             {
-                Set(ArenaCard.Apply(State, last));
+                var failed = ArenaCard.Apply(State, last);
+                // (0.6.2, Code 21: "See build\bootstrap.log" - the player looked in OpenSmash's build folder, not SSBU Arena's)
+                failed.Message = WithFullLogPaths(failed.Message, failed.InstallDir ?? last.InstallDir ?? seenDir);
+                Set(failed);
                 return State;
             }
             string log = op.StartsWith("action:", StringComparison.Ordinal) ? "os_action.log" : "os_setup.log";

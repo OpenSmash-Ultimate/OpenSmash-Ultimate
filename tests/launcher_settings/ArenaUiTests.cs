@@ -139,15 +139,15 @@ static partial class Tests
         Set("_arenaSettings", RecordedSettings(rec));
         Call("ArenaRowsBuild");
         var keys = ArenaKeys();
-        Check(keys.Length == 1 + 35 + 1, $"rows: about + 35 of the schema (38 less the 3 shared) + remove: {keys.Length}");
+        Check(keys.Length == 1 + 34 + 1, $"rows: about + 34 of the schema (38 less the 3 shared, less the input delay) + remove: {keys.Length}");
         Check(!keys.Contains("arena:region") && !keys.Contains("arena:ping") && !keys.Contains("arena:crash_reports"), "the shared rows are not in the tab");
-        Check(Values("arena:input_delay").SequenceEqual(new[] { "auto", "1", "2", "3", "4", "5" }), "input delay: its six choices");
+        Check(!keys.Contains("arena:input_delay"), "the input delay is not in the tab (0.6.0: Auto only)");
         Check(Values("arena:volume").Length <= 22 && Values("arena:volume").Contains("100") && Values("arena:rumble_strength").Length <= 22, "sliders: short lists with the value");
         Check(Values("arena:fps").SequenceEqual(new[] { "on", "off" }), "a bool: On / Off");
         var iv = (Dictionary<string, string>)Get("_iniValues")!;
-        Check(iv["arena:input_delay"] == "auto" && iv["arena:volume"] == "100" && iv["arena:fps"] == "off" && iv["arena:complete_save"] == "on", "values from the schema");
+        Check(!iv.ContainsKey("arena:input_delay") && iv["arena:volume"] == "100" && iv["arena:fps"] == "off" && iv["arena:complete_save"] == "on", "values from the schema");
         Check((bool)Call("ArenaButtonRow", Row("arena:repair_files"))! && (bool)Call("ArenaButtonRow", Row("arena:controls"))! && !(bool)Call("ArenaButtonRow", Row("arena:window"))!, "actions and pages are buttons, choices lists");
-        Check(((string)Call("SettingHelp", Row("arena:input_delay"))!).StartsWith("ONLINE"), "a row's help says its group");
+        Check(((string)Call("SettingHelp", Row("arena:volume"))!).StartsWith("AUDIO"), "a row's help says its group");
         Check(((string)Call("SettingHelp", ((Array)Get("_settings")!).Cast<object>().First(s => (string)s.GetType().GetField("Key")!.GetValue(s)! == "net_ping"))!).StartsWith("ALSO SSBU ARENA"), "Online's ping row: also SSBU Arena");
         Show(S("not-installed"));
         Check(!TabNames().Contains("SSBU Arena") && !((Array)Get("_settings")!).Cast<object>().Any(s => ((string)s.GetType().GetField("Key")!.GetValue(s)!).StartsWith("arena:_cancel")), "removed: the tab goes");
@@ -186,13 +186,15 @@ static partial class Tests
         if (!string.IsNullOrEmpty(shots)) ArenaShots(form, shots, states, rec);
     }
 
-    /// <summary>the PLAY page above the status bar, without scrolling, at the default 1280x720 and at the smallest
-    /// window (854x480), with the RANKED card and without it (OPENSMASH_ARENA_CARD=0); the play cards taller than the
-    /// RANKED card. LAUNCHER_TEST_PLAY_SHOTS=<folder>: its pictures.</summary>
+    /// <summary>the PLAY page (0.6.0, layout C: RANKED on the left, VANILLA / MODDED / HDR on the right) above the status bar,
+    /// without scrolling, at the default 1280x720 and at the smallest window (854x480), with SSBU Arena's panel and without it
+    /// (OPENSMASH_ARENA_CARD=0: VANILLA takes the panel); every control reached with the arrows (keys and pad); the MODDED
+    /// card's preset list. LAUNCHER_TEST_PLAY_SHOTS=<folder>: its pictures (PlayShots, PresetTests.cs).</summary>
     static void PlayPageFits(LauncherForm form, List<(string Name, ArenaState State)> states, string? outDir)
     {
         var type = typeof(LauncherForm);
         void Set(string f, object? v) => type.GetField(f, Any)!.SetValue(form, v);
+        object? Get(string f) => type.GetField(f, Any)!.GetValue(form);
         var oldSize = form.ClientSize; var oldLoc = form.Location; var oldStart = form.StartPosition;
         string? oldCard = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_CARD");
         Set("_built", true);
@@ -200,63 +202,51 @@ static partial class Tests
         form.Location = new Point(-20000, -20000);
         form.Show(); Application.DoEvents();
         if (outDir != null) Directory.CreateDirectory(outDir);
-        RectangleF[] Paint(int w, int h, string? save)
-        {
-            form.ClientSize = new Size(w, h); Application.DoEvents();
-            Set("_view", "play");
-            type.GetField("_paintedView", Any)!.SetValue(form, "play");
-            type.GetField("_viewAt", Any)!.SetValue(form, -10d);
-            type.GetField("_shownAt", Any)!.SetValue(form, 0d);
-            type.GetField("_heroAt", Any)!.SetValue(form, -10d);
-            using (var warm = new Bitmap(w, h)) form.DrawToBitmap(warm, new Rectangle(0, 0, w, h));
-            Thread.Sleep(250); Application.DoEvents();
-            using var bmp = new Bitmap(w, h);
-            form.DrawToBitmap(bmp, new Rectangle(0, 0, w, h));
-            if (save != null && outDir != null) bmp.Save(Path.Combine(outDir, save));
-            var hits = (System.Collections.IList)type.GetField("_hits", Any)!.GetValue(form)!;
-            var list = new List<RectangleF>();
-            foreach (var o in hits)
-            {
-                var t = o.GetType();
-                string id = (string)t.GetField("Id")!.GetValue(o)!;
-                if (id.StartsWith("play:") || id.StartsWith("arena:"))
-                    list.Add(new RectangleF((float)t.GetField("X")!.GetValue(o)!, (float)t.GetField("Y")!.GetValue(o)!, (float)t.GetField("W")!.GetValue(o)!, (float)t.GetField("H")!.GetValue(o)!));
-            }
-            return list.ToArray();
-        }
-        void Show(string name) { Set("_arenaState", states.First(x => x.Name == name).State); Set("_arenaNote", ""); Set("_sel", 0); Set("_keys", false); }
+        (string Id, RectangleF R)[] Paint(int w, int h, string? save) => PlayPaint(form, w, h, save == null || outDir == null ? null : Path.Combine(outDir, save));
+        void Show(string name) { Set("_arenaState", states.First(x => x.Name == name).State); Set("_arenaNote", ""); Set("_keys", false); Set("_playFocus", ""); }
         try
         {
             foreach (var (w, h) in new[] { (1280, 720), (854, 480) })
             {
-                float status = h - 40f * h / 720;
+                float status = h - 40f * h / 720, header = 64f * h / 720;
                 Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", null);
-                foreach (string st in new[] { "ready", "installing", "error-game-files", "playing", "error-arena-menu" })
+                foreach (string st in new[] { "ready", "not-installed", "installing", "update-available", "error-game-files", "error-sign-in", "playing" })
                 {
                     Show(st);
-                    string? pic = w == 1280 ? "play-" + st + ".png" : st == "ready" ? "play-ready-smallest-854x480.png" : null;
-                    var r = Paint(w, h, pic);
-                    // (while SSBU Arena's game runs the three are not live: only the RANKED card's area is there)
-                    var cards = r.Where(x => x.Width < w * 0.6f && x.Height > 100f * h / 720).ToList();
-                    Check(r.Length >= (st == "playing" ? 1 : 4) && r.All(x => x.Bottom <= status + 0.5f), $"play page {w}x{h}, {st}: the cards above the status bar");
-                    if (cards.Count > 0)
+                    var r = Paint(w, h, null).Where(x => x.Id.StartsWith("play:") || x.Id.StartsWith("arena:") || x.Id.StartsWith("hdr:")).ToArray();
+                    Check(r.All(x => x.R.Top >= header - 0.5f && x.R.Bottom <= status + 0.5f && x.R.Left >= 0 && x.R.Right <= w + 0.5f), $"play page {w}x{h}, {st}: every control between the header and the status bar");
+                    // (while SSBU Arena's game runs the PLAY buttons are off: the two games never run together)
+                    var want = st == "playing" ? new[] { "play:preset", "play:hdr:about" } : new[] { "play:vanilla", "play:mods", "play:preset", "hdr:install" };
+                    Check(want.All(id => r.Any(x => x.Id == id)), $"play page {w}x{h}, {st}: VANILLA, MODDED (and its preset box), HDR ({string.Join(" ", want.Where(id => r.All(x => x.Id != id)))})");
+                    bool arenaButton = ((System.Collections.IList)type.GetMethod("ArenaButtons", Any)!.Invoke(form, new object[] { states.First(x => x.Name == st).State })!).Count > 0;
+                    Check(!arenaButton || r.Any(x => x.Id.StartsWith("arena:")), $"play page {w}x{h}, {st}: RANKED's buttons");
+                    for (int i = 0; i < r.Length; i++)
+                        for (int j = i + 1; j < r.Length; j++)
+                            Check(!r[i].R.IntersectsWith(r[j].R) || r[i].Id == r[j].Id, $"play page {w}x{h}, {st}: {r[i].Id} and {r[j].Id} apart");
+                    // every control reached with the arrows from the first one
+                    var focus = ((List<(string Id, RectangleF R)>)Get("_playFocusables")!).ToList();
+                    var seen = new HashSet<string> { focus[0].Id };
+                    var todo = new Queue<string>(seen);
+                    var step = type.GetMethod("FocusStep", Any)!;
+                    while (todo.Count > 0)
                     {
-                        float top = cards.Min(x => x.Height), arena = r.First(x => x.Width > w * 0.6f).Height;
-                        Check(top > arena, $"play page {w}x{h}, {st}: the play cards taller than RANKED ({top:0} > {arena:0})");
+                        string at = todo.Dequeue();
+                        foreach (var k in new[] { Keys.Left, Keys.Right, Keys.Up, Keys.Down })
+                        {
+                            string next = (string)step.Invoke(null, new object[] { focus, at, k })!;
+                            if (seen.Add(next)) todo.Enqueue(next);
+                        }
                     }
+                    Check(seen.Count == focus.Count, $"play page {w}x{h}, {st}: the arrows reach all {focus.Count} controls ({string.Join(" ", focus.Select(f => f.Id).Except(seen))})");
                 }
                 Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", "0");
-                var two = Paint(w, h, w == 1280 ? "play-no-arena.png" : "play-no-arena-smallest-854x480.png");
-                Check(two.Length == 3 && two.All(x => x.Bottom <= status + 0.5f), $"play page {w}x{h} without SSBU Arena: two columns above the status bar");
+                Show("ready");
+                var two = Paint(w, h, null).Where(x => x.Id.StartsWith("play:") || x.Id.StartsWith("arena:") || x.Id.StartsWith("hdr:")).ToArray();
+                Check(two.Any(x => x.Id == "play:vanilla") && two.Any(x => x.Id == "play:mods") && !two.Any(x => x.Id.StartsWith("arena:")) && two.All(x => x.R.Bottom <= status + 0.5f),
+                    $"play page {w}x{h} without SSBU Arena: VANILLA in the panel, MODDED and HDR, above the status bar");
             }
             Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", null);
-            if (outDir != null)
-            {   // German: the longest texts
-                string before = UiLocale.Preference;
-                UiLocale.Select("de");
-                foreach (string st in new[] { "ready", "installing" }) { Show(st); Paint(1280, 720, "de-play-" + st + ".png"); }
-                UiLocale.Select(before);
-            }
+            PresetUi(form, states, outDir);   // (PresetTests.cs: the list, the keys in it, the editor; the pictures)
         }
         finally
         {
@@ -264,6 +254,32 @@ static partial class Tests
             form.Hide();
             form.ClientSize = oldSize; form.StartPosition = oldStart; form.Location = oldLoc;
         }
+    }
+
+    /// <summary>the page drawn at w x h (and saved to `save`): its hit areas</summary>
+    static (string Id, RectangleF R)[] PlayPaint(LauncherForm form, int w, int h, string? save, string view = "play")
+    {
+        var type = typeof(LauncherForm);
+        void Set(string f, object? v) => type.GetField(f, Any)!.SetValue(form, v);
+        if (form.ClientSize != new Size(w, h)) { form.ClientSize = new Size(w, h); Application.DoEvents(); }
+        Set("_view", view);
+        Set("_paintedView", view);
+        Set("_viewAt", -10d);
+        Set("_shownAt", 0d);
+        Set("_heroAt", -10d);
+        using (var warm = new Bitmap(w, h)) form.DrawToBitmap(warm, new Rectangle(0, 0, w, h));
+        Thread.Sleep(save != null ? 250 : 20); Application.DoEvents();
+        using var bmp = new Bitmap(w, h);
+        form.DrawToBitmap(bmp, new Rectangle(0, 0, w, h));
+        if (save != null) bmp.Save(save);
+        var hits = (System.Collections.IList)type.GetField("_hits", Any)!.GetValue(form)!;
+        var list = new List<(string, RectangleF)>();
+        foreach (var o in hits)
+        {
+            var t = o.GetType();
+            list.Add(((string)t.GetField("Id")!.GetValue(o)!, new RectangleF((float)t.GetField("X")!.GetValue(o)!, (float)t.GetField("Y")!.GetValue(o)!, (float)t.GetField("W")!.GetValue(o)!, (float)t.GetField("H")!.GetValue(o)!)));
+        }
+        return list.ToArray();
     }
 
     static void ArenaShots(LauncherForm form, string outDir, List<(string Name, ArenaState State)> states, string rec)
@@ -320,10 +336,10 @@ static partial class Tests
             max = (float)type.GetField("_settingsMaxScroll", Any)!.GetValue(form)!;
             if ((page - 1) * 7 * 74 >= max) break;
         }
-        // the input delay's list open
+        // a list open (the window's)
         Set("_settingsScroll", 0f);
-        Set("_openDropdownKey", "arena:input_delay"); Set("_ddFirst", -1); Set("_dropdownHoverIndex", 3);
-        Shot("settings-arena-input-delay-list.png", "settings");
+        Set("_openDropdownKey", "arena:window"); Set("_ddFirst", -1); Set("_dropdownHoverIndex", 1);
+        Shot("settings-arena-window-list.png", "settings");
         Set("_openDropdownKey", null);
         // 0.2.80: only its own settings window
         Show(states.First(x => x.Name == "ready-0.2.80").State);

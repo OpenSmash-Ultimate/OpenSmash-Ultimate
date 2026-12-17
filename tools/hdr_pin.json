@@ -1,0 +1,12 @@
+{
+ "_about": "The HewDraw Remix release OpenSmash installs (tools/hdr.py). Everyone online plays this one: change it only together with a release of OpenSmash, then every launcher offers the update. HDR is downloaded from HDR's own GitHub page and checked against size and sha256 here; OpenSmash does not ship it. deltas: smaller packages over an older install ({from, name, url, size, sha256, deletions?}), optional.",
+ "version": "v0.50.12",
+ "page": "https://github.com/HDR-Development/HDR-Releases/releases/tag/v0.50.12",
+ "package": {
+  "name": "switch-package.zip",
+  "url": "https://github.com/HDR-Development/HDR-Releases/releases/download/v0.50.12/switch-package.zip",
+  "size": 1395750546,
+  "sha256": "cb344d669538d1766524e0a694ec3b9a363aae4294196973f4b8c35f8784a4c6"
+ },
+ "deltas": []
+}

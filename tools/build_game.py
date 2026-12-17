@@ -120,7 +120,11 @@ class Failed(Exception):
 
 
 def log(msg=""):
-    print(msg, flush=True)
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:   # (BFDDE6B5: a name the console's code page cannot write, a DLC file's: replaced)
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(str(msg).encode(enc, "replace").decode(enc), flush=True)
 
 
 def shown(path):
@@ -377,6 +381,11 @@ def check_tools(fetch=True):
     problem = windows_compiler_problem(cc)
     if not problem:
         return None
+    if os.environ.get("SSBU_COMPILER_CHECK_SOFT") == "1" and not os.environ.get("SSBU_CLANG"):
+        # (the installer's, after a release's update whose check failed on a PC where this compiler built the game:
+        # install_opensmash.ps1 Test-SoftCompilerCheck. Nothing downloaded; a compile that fails says why.)
+        log(f"  the compiler check failed; going on, as the update's build may compile nothing: {problem.splitlines()[0]}")
+        return None
     if not fetch or os.environ.get("SSBU_CLANG"):
         raise Failed(problem)
     log(f"  {problem.splitlines()[0]}")
@@ -419,8 +428,7 @@ def windows_compiler_problem(cc):
                     "int main(void) { printf(\"%lu %d\\n\", GetCurrentProcessId(), D3DCompile != 0); return 0; }\n")
         r = subprocess.run([clang, "/c", *cc.CFLAGS, src, "/Fo" + obj], capture_output=True, text=True)
         if not r.returncode:
-            with open(rsp, "w") as f:
-                f.write(f'"{obj}"')
+            cc.write_response_file(rsp, [obj])
             r = subprocess.run(cc.link_command(rsp, exe), capture_output=True, text=True)
         if r.returncode:
             return f"{clang} could not build a test program. {fix}\n" + (r.stdout + r.stderr)[-2000:]
@@ -1708,6 +1716,11 @@ def build(a):
     run([sys.executable, os.path.join("tools", "arc.py"), "nro"],
         "Could not read the fighters from the game data (see above). Check that the game data from step 6 is "
         "the game's, with your update applied.")
+    # (0.6.2, BFDDE6B5) fighters bases.txt lists whose file is gone: taken out again; a plugin copy gone: its row removed
+    import nro_repair
+    still = nro_repair.fix(ROOT, log=log)
+    if still:
+        raise Failed(nro_repair.message(still))
     write_version()
 
     exe = os.path.relpath(EXE, ROOT)

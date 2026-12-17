@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Launch presets (0.6.0, the PLAY page's MODDED card): named sets of turned-on mods, plugin mods among them, and ARCropolis'
+// code patches switch. PLAY with a preset turns its mods on and every other mod off in mods/mods.json (tools/os_mods.py
+// switch, then one apply), then starts the game: the mods stay installed. "All my mods" (AllId) is the set the MODS page
+// had before a preset was first played: it is kept here (Base) and put back when "All my mods" is played again, so it
+// stays what Play Modded did before 0.6.0: Base is taken when a preset is played and none is kept yet, and given back (then
+// dropped) by All my mods. "applied": the preset whose set mods.json has now (for the MODS page's line), or null / AllId.
+// Stored in config/launch_presets.json:
+//   {"schema": 1, "default": "<id>" | null, "last": "<id>" | "all", "applied": "<id>" | "all" | null,
+//    "base": {"mods": ["<folder>", ...], "code_patches": true | false | null} | null,
+//    "presets": [{"id": "<id>", "name": "Skins pack", "mods": ["<folder>", ...], "code_patches": true | false | null}]}
+// code_patches null: as the game decides (on while a mod runs). A file of another schema, or one that does not read, is
+// left alone and the launcher starts without presets.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace OpenSmash.Core
+{
+    public sealed class LaunchPreset
+    {
+        public string Id = "";
+        public string Name = "";
+        public List<string> Mods = new List<string>();
+        public bool? CodePatches;
+    }
+
+    /// <summary>what turning a preset on changes in mods.json</summary>
+    public sealed class PresetSwitch
+    {
+        public List<string> TurnOn = new List<string>(), TurnOff = new List<string>();
+        public bool? CodePatches;      // (null: left as it is)
+        public List<string> Missing = new List<string>();   // the preset's mods no longer installed
+        public bool Changes => TurnOn.Count > 0 || TurnOff.Count > 0 || CodePatches != null;
+    }
+
+    public sealed class LaunchPresets
+    {
+        public const int Schema = 1;
+        public const string AllId = "all";
+        public const string FileName = "launch_presets.json";
+        public const int MaxPresets = 30, MaxName = 40;
+
+        public List<LaunchPreset> Presets = new List<LaunchPreset>();
+        public string Default;   // a preset's id, or null
+        public string Last;      // the entry last chosen on the MODDED card (AllId: All my mods), or null
+        public string Applied;   // whose set mods.json has now: a preset's id, or null / AllId (the MODS page's own)
+        public LaunchPreset Base;   // All my mods' set (Mods, CodePatches), kept while a preset is on; null: the MODS page's own
+
+        /// <summary>a file this launcher should not overwrite (another schema, or broken)</summary>
+        public bool Foreign;
+
+        public static string PathIn(string repo) => System.IO.Path.Combine(repo, "config", FileName);
+
+        public LaunchPreset Find(string id) => id == null ? null : Presets.FirstOrDefault(p => p.Id == id);
+
+        public static LaunchPresets Load(string repo)
+        {
+            var r = new LaunchPresets();
+            string path = PathIn(repo);
+            try
+            {
+                if (!File.Exists(path)) return r;
+                return Parse(File.ReadAllText(path)) ?? new LaunchPresets { Foreign = true };
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new LaunchPresets { Foreign = true }; }
+        }
+
+        public static LaunchPresets Parse(string json)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schema", out var sc) || sc.ValueKind != JsonValueKind.Number || sc.GetInt32() != Schema)
+                    return null;
+                var r = new LaunchPresets();
+                if (root.TryGetProperty("presets", out var ps) && ps.ValueKind == JsonValueKind.Array)
+                    foreach (var p in ps.EnumerateArray())
+                    {
+                        var one = ReadPreset(p);
+                        if (one != null && one.Id != AllId && r.Find(one.Id) == null && r.Presets.Count < MaxPresets) r.Presets.Add(one);
+                    }
+                r.Default = Str(root, "default");
+                if (r.Find(r.Default) == null) r.Default = null;
+                r.Last = Str(root, "last");
+                if (r.Last != AllId && r.Find(r.Last) == null) r.Last = null;
+                r.Applied = Str(root, "applied");
+                if (r.Applied != AllId && r.Find(r.Applied) == null) r.Applied = null;
+                if (root.TryGetProperty("base", out var b) && b.ValueKind == JsonValueKind.Object) r.Base = ReadPreset(b, needId: false);
+                return r;
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
+        }
+
+        static string Str(JsonElement o, string n) =>
+            o.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        static LaunchPreset ReadPreset(JsonElement p, bool needId = true)
+        {
+            if (p.ValueKind != JsonValueKind.Object) return null;
+            var one = new LaunchPreset { Id = Str(p, "id") ?? "", Name = CleanName(Str(p, "name")) };
+            if (needId && (one.Id == "" || one.Id.Length > 40)) return null;
+            if (needId && one.Name == "") one.Name = "Preset";
+            if (p.TryGetProperty("mods", out var ms) && ms.ValueKind == JsonValueKind.Array)
+                foreach (var m in ms.EnumerateArray())
+                    if (m.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(m.GetString()) && !one.Mods.Contains(m.GetString()))
+                        one.Mods.Add(m.GetString());
+            if (p.TryGetProperty("code_patches", out var cp) && (cp.ValueKind == JsonValueKind.True || cp.ValueKind == JsonValueKind.False))
+                one.CodePatches = cp.GetBoolean();
+            return one;
+        }
+
+        /// <summary>a name as shown: one line, no control characters, at most MaxName characters</summary>
+        public static string CleanName(string name)
+        {
+            string s = new string((name ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim();
+            return s.Length > MaxName ? s.Substring(0, MaxName).TrimEnd() : s;
+        }
+
+        public string ToJson()
+        {
+            using var ms = new MemoryStream();
+            using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                void Preset(LaunchPreset p, bool id)
+                {
+                    w.WriteStartObject();
+                    if (id) { w.WriteString("id", p.Id); w.WriteString("name", p.Name); }
+                    w.WriteStartArray("mods");
+                    foreach (var m in p.Mods) w.WriteStringValue(m);
+                    w.WriteEndArray();
+                    if (p.CodePatches is bool b) w.WriteBoolean("code_patches", b); else w.WriteNull("code_patches");
+                    w.WriteEndObject();
+                }
+                void Str(string n, string v) { if (v == null) w.WriteNull(n); else w.WriteString(n, v); }
+                w.WriteStartObject();
+                w.WriteNumber("schema", Schema);
+                Str("default", Default);
+                Str("last", Last);
+                Str("applied", Applied);
+                if (Base == null) w.WriteNull("base");
+                else { w.WritePropertyName("base"); Preset(Base, false); }
+                w.WriteStartArray("presets");
+                foreach (var p in Presets) Preset(p, true);
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        /// <summary>written whole (a temporary file, then moved over the old one); false when it could not be, or the file
+        /// is one this launcher does not read</summary>
+        public bool Save(string repo)
+        {
+            if (Foreign) return false;
+            string path = PathIn(repo);
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, ToJson());
+                File.Move(tmp, path, true);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>a new preset's id: short, unique</summary>
+        public string NewId()
+        {
+            for (int i = Presets.Count + 1; ; i++)
+            {
+                string id = "p" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (Find(id) == null) return id;
+            }
+        }
+
+        /// <summary>a name not taken yet: "Preset", "Preset 2"...</summary>
+        public string FreeName(string start)
+        {
+            string name = CleanName(start);
+            if (name == "") name = "Preset";
+            if (!Presets.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))) return name;
+            for (int i = 2; ; i++)
+            {
+                string n = CleanName(name + " " + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!Presets.Any(p => string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase))) return n;
+            }
+        }
+
+        public LaunchPreset Add(string name, IEnumerable<string> mods, bool? codePatches)
+        {
+            var p = new LaunchPreset { Id = NewId(), Name = FreeName(name), Mods = mods.Distinct().ToList(), CodePatches = codePatches };
+            Presets.Add(p);
+            return p;
+        }
+
+        public void Remove(string id)
+        {
+            Presets.RemoveAll(p => p.Id == id);
+            if (Default == id) Default = null;
+            if (Last == id) Last = null;
+            if (Applied == id) Applied = null;   // (its mods stay on until All my mods brings Base back)
+        }
+
+        /// <summary>the entry the MODDED card starts on: the default (★) when there is one, else the last played, else All my
+        /// mods</summary>
+        public string Selected => Find(Default) != null ? Default : Last != null && (Last == AllId || Find(Last) != null) ? Last : AllId;
+
+        /// <summary>what turning `want` on changes, from the installed mods (folder -> on). Missing: mods of `want` that are not
+        /// installed any more (then nothing should be switched).</summary>
+        public static PresetSwitch Diff(LaunchPreset want, IReadOnlyDictionary<string, bool> installed, bool? codePatchesNow)
+        {
+            var d = new PresetSwitch();
+            var on = new HashSet<string>(want.Mods, StringComparer.Ordinal);
+            foreach (var m in want.Mods) if (!installed.ContainsKey(m)) d.Missing.Add(m);
+            foreach (var kv in installed)
+            {
+                bool should = on.Contains(kv.Key);
+                if (should && !kv.Value) d.TurnOn.Add(kv.Key);
+                else if (!should && kv.Value) d.TurnOff.Add(kv.Key);
+            }
+            if (want.CodePatches != null && want.CodePatches != codePatchesNow) d.CodePatches = want.CodePatches;
+            d.TurnOn.Sort(StringComparer.Ordinal);
+            d.TurnOff.Sort(StringComparer.Ordinal);
+            return d;
+        }
+    }
+}

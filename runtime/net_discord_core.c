@@ -127,10 +127,14 @@ static const char *const KEYS[] = {
     "ken", "cloud", "kamui", "bayonetta", "richter", "inkling", "ridley", "krool", "simon", "shizue",
     "gaogaen", "miifighter", "miiswordsman", "miigunner", "packun", "jack", "brave", "buddy", "dolly", "master",
     "tantan", "pickel", "edge", "element", "demon", "trail"};
-/* (a fighter's other parts, as ui_chara_db names them: the Ice Climbers, the Pokemon Trainer's three, Pyra and Mythra) */
+/* (a fighter's other parts, as ui_chara_db names them: the Ice Climbers, the Pokemon Trainer's three, Pyra and Mythra.
+ * flame_first / light_first - no "e" - are the ids a match's records really hold for Pyra / Mythra: the players' logs,
+ * the handshake's ui_chara c1007314 3829f67e / c1007414 c6fc852a; with the eflame_* names alone no Pyra / Mythra match had
+ * a key, its mastery report a fighter "" the lobby refused - the other player's points with it) */
 static const struct { const char *key; int kind; } PARTS[] = {
     {"popo", 16}, {"nana", 16}, {"pzenigame", 37}, {"pfushigisou", 37}, {"plizardon", 37}, {"ptrainer_low", 37},
-    {"eflame", 83}, {"elight", 83}, {"eflame_first", 83}, {"eflame_only", 83}, {"elight_first", 83}, {"elight_only", 83}};
+    {"eflame", 83}, {"elight", 83}, {"eflame_first", 83}, {"eflame_only", 83}, {"elight_first", 83}, {"elight_only", 83},
+    {"flame_first", 83}, {"light_first", 83}};
 #define NKEYS ((int)(sizeof KEYS / sizeof *KEYS))
 #define NPARTS ((int)(sizeof PARTS / sizeof *PARTS))
 

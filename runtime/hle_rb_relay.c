@@ -22,7 +22,7 @@
  * the order is the lobby's (it hands addresses out in turn). Players of a lobby code who share no
  * room give their numbers instead (relay,0 / relay,1 ...; relay,-1: the host gives one, as the UDP
  * link's Host/Join). */
-#ifndef _WIN32
+#if 0
 typedef int hle_rb_relay_unused;   /* (rollback netplay is written for Windows: hle_rb_core.c) */
 #else
 #define _CRT_SECURE_NO_WARNINGS

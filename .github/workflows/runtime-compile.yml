@@ -108,3 +108,11 @@ jobs:
       # in a folder with a space in its name, as players' often are; the job's page says what was linked
       - name: Compile and link the runtime
         run: python tools/dev/runtime_compile_check.py --tree "${{ runner.temp }}/made-up game" ${{ matrix.dll && '--game-dll' || '' }}
+
+      # What clang 21+ and GCC 14+ refuse (incompatible pointer types, int-conversion, implicit function
+      # declarations) as errors, whatever this clang's default: a player's build only warns of them
+      # (build_linux.py's RUNTIME_LENIENT), so CI must not let them in (0.6.1: 0.6.0 failed to build on
+      # Steam Deck and CachyOS). tools/linux/strict_c_check.py
+      - name: Strict check of the Linux runtime (newer compilers' errors)
+        if: runner.os == 'Linux' && !matrix.dll && matrix.isa == 'avx2'
+        run: python tools/linux/strict_c_check.py

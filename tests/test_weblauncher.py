@@ -621,6 +621,27 @@ class LinuxMods(unittest.TestCase):
         self.assertEqual(len(win), 1)
         self.assertNotIn("--generate-only", win[0])
 
+    def test_plugin_link_on_windows_keeps_the_game_library(self):
+        """A release install's game is ssbu.exe + ssbu_game.dll: Build plugins linked one ~1 GB ssbu.exe without
+        --game-dll and the library went. Now the library is kept - also after such a build (build_commit.txt still
+        names a library) and for a release tag - and a build without one stays a single program."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"OPENSMASH_RELEASE_TAG": ""}):
+            build = os.path.join(t, "build")
+            os.makedirs(build)
+            link = lambda: skyline.link_commands(t, 4, platform="win32")[0]
+            self.assertNotIn("--game-dll", link())
+            open(os.path.join(build, "build_commit.txt"), "w").write("commit abc\nexe_at 1\n")
+            self.assertNotIn("--game-dll", link())
+            open(os.path.join(build, "build_commit.txt"), "w").write("commit abc\nlibrary abc\nlibrary_at 5\n")
+            self.assertIn("--game-dll", link())
+            os.remove(os.path.join(build, "build_commit.txt"))
+            open(os.path.join(build, "ssbu_game.dll"), "wb").close()
+            self.assertIn("--game-dll", link())
+            os.remove(os.path.join(build, "ssbu_game.dll"))
+            with mock.patch.dict(os.environ, {"OPENSMASH_RELEASE_TAG": "v0.6.0"}):
+                self.assertIn("--game-dll", link())
+
     def test_this_systems_program_first(self):
         self.assertTrue(skyline.programs("/t", "linux")[0].endswith(os.path.join("build-linux", "ssbu")))
         self.assertTrue(skyline.programs("/t", "darwin")[0].endswith(os.path.join("MacOS", "ssbu")))

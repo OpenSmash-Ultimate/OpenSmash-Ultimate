@@ -746,6 +746,20 @@ u64 pad_keyboard_state(int (*down)(int vk), i32 *lx, i32 *ly, i32 *rx, i32 *ry) 
     return buttons;
 }
 
+/* The keyboard's keys as held, for the overlay menus on the present thread: bit i = binding i (0-15 the console's
+ * buttons, 16-23 the stick directions, 24 WALK). No stick values and no ssf2 step, whose state (kbm) belongs to the
+ * game's pad polls. */
+u64 pad_keyboard_buttons(int (*down)(int vk)) {
+    u64 buttons = 0;
+    int alt = down(VK_MENU);
+    for (int i = 0; i < PAD_KEYS; i++)
+        for (int k = 0; k < cfg.nkb[i] && k < PAD_KEY_MAX; k++) {
+            int vk = cfg.kb[i][k];
+            if (vk && down(vk) && !(alt && vk == VK_RETURN)) { buttons |= 1ull << i; break; }
+        }
+    return buttons;
+}
+
 /* key = value of [section] (general, players, device ...), this file's own. */
 static void config_set(const char *section, const char *key, char *value, int line) {
     if (!_stricmp(section, "general") && !_stricmp(key, "keyboard_player")) {

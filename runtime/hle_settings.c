@@ -38,17 +38,29 @@ void settings_args(int argc, char **argv) {
 }
 
 int settings_online(void) {
-#ifdef _WIN32
     if (!args_seen) {   /* (asked before main read its arguments - hle_rb_core.c's constructor: rollback on by
                          * default online, net_rollback_default): --online as a word of the command line itself */
+#ifdef _WIN32
         const char *s = GetCommandLineA(), *p = s;
         while (s && (p = strstr(p, "--online")) != NULL) {
             if ((p == s || p[-1] == ' ' || p[-1] == '	' || p[-1] == '"') && (!p[8] || p[8] == ' ' || p[8] == '	' || p[8] == '"')) return 1;
             p += 8;
         }
+#elif defined(__linux__)
+        /* (Linux: the launcher runs the game through run.sh, which sets SSBU_NET_RELAY; a direct
+         * `ssbu ... --online` must see it here too, as the Windows build reads its command line) */
+        char buf[8192];
+        FILE *f = fopen("/proc/self/cmdline", "rb");
+        if (f) {
+            size_t n = fread(buf, 1, sizeof buf - 1, f);
+            fclose(f);
+            buf[n] = 0;
+            for (const char *p = buf; p < buf + n; p += strlen(p) + 1)
+                if (!strcmp(p, "--online")) return 1;
+        }
+#endif
         return 0;
     }
-#endif
     return online_files;
 }
 

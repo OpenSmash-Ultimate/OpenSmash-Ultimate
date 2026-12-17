@@ -18,5 +18,9 @@
     <Compile Include="ArenaUiTests.cs" />
     <Compile Include="GameFolderTests.cs" />
     <Compile Include="DlcTests.cs" />
+    <Compile Include="UpdateBuildLabelTests.cs" />
+    <Compile Include="ForcedUpdateTests.cs" />
+    <Compile Include="PresetTests.cs" />
+    <Compile Include="SaveTabTests.cs" />
   </ItemGroup>
 </Project>

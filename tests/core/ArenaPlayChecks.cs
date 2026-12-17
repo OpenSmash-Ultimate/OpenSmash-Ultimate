@@ -223,6 +223,13 @@ static class ArenaPlayChecks
         var p = ArenaShared.Pending(s, new Dictionary<string, string> { ["region"] = "eu", ["net_ping"] = "0", ["reports"] = "on", ["volume"] = "10" });
         check(p.Count == 2 && (string)p["region"] == "eu" && p["ping"] is false, "arena shared: what SSBU Arena needs to match OpenSmash: " + string.Join(", ", p.Select(kv => kv.Key + "=" + kv.Value)));
         check(ArenaShared.Pending(s, new Dictionary<string, string> { ["region"] = s["region"].ValueText, ["net_ping"] = "1", ["reports"] = "on" }).Count == 0, "arena shared: already the same: nothing");
+        // (0.6.0) the input delay: Auto only; a fixed one saved before goes back to auto, with the shared rows or alone
+        check(ArenaShared.IsFixed("input_delay") && !ArenaShared.IsFixed("volume") && ArenaShared.Fixed.Single() == ("input_delay", "auto"), "arena fixed: only the input delay, auto");
+        var fixedDelay = ArenaSettings.Parse(File.ReadAllLines(Path.Combine(Recordings, "settings.jsonl")).First(x => x.Contains("\"groups\"")));
+        fixedDelay["input_delay"].Value = "3";
+        var pf = ArenaShared.Pending(fixedDelay, new Dictionary<string, string> { ["region"] = s["region"].ValueText, ["net_ping"] = "1", ["reports"] = "on" });
+        check(pf.Count == 1 && (string)pf["input_delay"] == "auto", "arena fixed: a saved 3 frames goes back to auto: " + string.Join(", ", pf.Select(kv => kv.Key + "=" + kv.Value)));
+        check(ArenaShared.Pending(fixedDelay, new Dictionary<string, string>()).Count == 1, "arena fixed: also with no OpenSmash values");
         var locked = ArenaSettings.Parse("{\"v\":2,\"ev\":\"settings\",\"ok\":true,\"groups\":[{\"id\":\"online\",\"items\":[{\"id\":\"region\",\"type\":\"choice\",\"value\":\"auto\",\"locked\":\"by hand\",\"shared_with_opensmash\":\"region\"}]}]}");
         check(ArenaShared.Pending(locked, new Dictionary<string, string> { ["region"] = "eu" }).Count == 0, "arena shared: a locked region is left alone");
     }

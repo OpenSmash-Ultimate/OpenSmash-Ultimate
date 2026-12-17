@@ -3322,9 +3322,9 @@ static u64 table_hash(const ShaderInfo *info, CbufSource *src) {
 typedef struct ShaderSrc { const u8 *p; u32 size; int stage; u32 vs_outputs; const u32 *local; u32 shared; const CbufSource *src; int alpha_tested; } ShaderSrc;
 
 static char *shader_make_hlsl(const ShaderSrc *o, ShaderInfo *info) {
-    return o->stage == SHADER_COMPUTE ? shader_hlsl_cs(o->p, o->size, o->local, o->shared, info, read_cbuf_word, o->src)
-         : o->alpha_tested            ? shader_hlsl_alpha_tested(o->p, o->size, o->vs_outputs, info, read_cbuf_word, o->src)
-                                      : shader_hlsl_ex(o->p, o->size, o->stage, o->vs_outputs, info, read_cbuf_word, o->src);
+    return o->stage == SHADER_COMPUTE ? shader_hlsl_cs(o->p, o->size, o->local, o->shared, info, read_cbuf_word, (void *)o->src)
+         : o->alpha_tested            ? shader_hlsl_alpha_tested(o->p, o->size, o->vs_outputs, info, read_cbuf_word, (void *)o->src)
+                                      : shader_hlsl_ex(o->p, o->size, o->stage, o->vs_outputs, info, read_cbuf_word, (void *)o->src);
 }
 
 static Shader *touched(Shader *s, const ShaderSrc *o) {

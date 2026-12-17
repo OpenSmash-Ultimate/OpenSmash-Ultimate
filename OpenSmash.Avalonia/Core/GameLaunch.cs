@@ -18,6 +18,8 @@ public static partial class GameLaunch
         Action? ready, CancellationToken cancellation)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+        // (0.6.0) the save completed while the game is still closed (CompleteSave.cs; config/complete_save.txt, SSBU_COMPLETE_SAVE)
+        if (command.WorkingDirectory is { Length: > 0 } root) CompleteSave.Apply(root);
         if (nativeLog != null) { Directory.CreateDirectory(Path.GetDirectoryName(nativeLog)!); File.WriteAllText(nativeLog, ""); }
         using var child = OperatingSystem.IsWindows() ? StartWindows(command, logPath) : StartUnix(command, logPath);
         bool opened = false;

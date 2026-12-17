@@ -85,9 +85,18 @@ STANDARD = ("skyline", "plugins")   # (<tree>/skyline/plugins: the community plu
 
 
 def standard(tree):
-    """[(label, plugin file)] of the standard plugins (<tree>/skyline/plugins/*.nro), by name."""
+    """[(label, plugin file)] of the standard plugins (<tree>/skyline/plugins/*.nro), by name. HDR only (tools/hdr.py
+    set_only): only the ones it lists - the others stay built into the game, not loaded."""
     folder = os.path.join(tree, *STANDARD)
     names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".nro")) if os.path.isdir(folder) else []
+    try:
+        with open(os.path.join(tree, "mods", "mods.json"), encoding="utf-8") as f:
+            only = json.load(f).get("hdr_only")
+    except (OSError, ValueError, AttributeError):
+        only = None
+    if isinstance(only, dict) and only.get("plugins"):
+        keep = {n.lower() for n in only["plugins"]}
+        names = [n for n in names if n.lower() in keep]
     return [("(standard) " + n, os.path.join(folder, n)) for n in names]
 
 
@@ -99,9 +108,7 @@ def turned_on(tree):
     state = t.load()
     out = standard(tree)
     have = {os.path.basename(f).lower() for _n, f in out}
-    for name in state["order"]:
-        if not state["mods"].get(name, {}).get("enabled"):
-            continue
+    for name in mods.seen(t, state):   # (and HDR's, once installed: ARCropolis runs its plugin in HDR's workspace)
         for rel in mods.plugins(os.path.join(t.mods, name)):
             if os.path.basename(rel).lower() in NATIVE | have:
                 continue
@@ -424,6 +431,7 @@ def sync(tree, log=print, jobs=1):
             f.writelines(h + "\n" for h in missing)
     record = load_record(p)
     names = []
+    owner = {}   # (each plugin's mod: plugins_all.txt, write_list)
     direct = set()
     skip = set()   # (dump/skyline/skip.txt: plugins left out, by module name or mod-relative file - one that does not run yet)
     if os.path.exists(os.path.join(p.skyline, "skip.txt")):
@@ -442,6 +450,7 @@ def sync(tree, log=print, jobs=1):
             direct.add(name)
         if name not in names:
             names.append(name)
+            owner[name] = mod
             log(f"{mod}: plugin {os.path.basename(source)} -> {name}")
     prune_patches(p, set(names), log)
     with open(p.record, "w", encoding="utf-8") as f:
@@ -449,24 +458,34 @@ def sync(tree, log=print, jobs=1):
     import mods
     t = mods.Tree(tree)
     state = t.load()
-    with open(os.path.join(p.skyline, "mods.txt"), "w", encoding="utf-8", newline="\n") as f:   # (the runtime's mods: mount)
-        written = set()
-        for n in state["order"]:   # (each data root of a mod: a pack keeps its mods in subfolders)
-            if state["mods"].get(n, {}).get("enabled"):
-                folder = os.path.join(t.mods, n)
-                roots = []
-                for dp, dirs, _f in os.walk(folder):
-                    if any(d.lower() in mods.ROOTS for d in dirs):
-                        roots.append(dp)
-                    dirs[:] = [d for d in dirs if d.lower() not in mods.ROOTS]   # (not into a root's own data)
-                roots = roots or [folder]
-                for r in roots:   # (once each: a pack and its parts can name the same folder)
-                    rel = os.path.relpath(r, t.mods).replace(os.sep, "/")
-                    if rel not in written:
-                        written.add(rel)
-                        f.write(rel + "\n")
-        if os.path.isdir(os.path.join(t.mods, mods.CHARACTERS)):   # (the plugins' new characters: last, mods.characters_mod)
-            f.write(mods.CHARACTERS + "\n")
+    lines = []   # ([mods folder], data root): each data root of a mod (a pack keeps its mods in subfolders)
+    for n in mods.seen(t, state):   # (the turned-on mods, and HDR's once installed: arc_workspace.py picks between them)
+        folder = os.path.join(t.mods, n)
+        roots = []
+        for dp, dirs, _f in os.walk(folder):
+            if any(d.lower() in mods.ROOTS for d in dirs):
+                roots.append(dp)
+            dirs[:] = [d for d in dirs if d.lower() not in mods.ROOTS]   # (not into a root's own data)
+        for r in roots or [folder]:
+            lines.append((n, os.path.relpath(r, t.mods).replace(os.sep, "/")))
+    for extra in (mods.CHARACTERS, mods.HDR_SHARES):   # (the plugins' new characters, HDR's costumes' shares: last)
+        if os.path.isdir(os.path.join(t.mods, extra)):
+            lines.append((extra, extra))
+    written = []
+    for _n, rel in lines:
+        if rel not in written:   # (once each: a pack and its parts can name the same folder)
+            written.append(rel)
+    # (0.6.2) every folder, HDR's too, in mods_all.txt; mods.txt - what the game mounts - is the mode's part of it
+    # (write_mods_list): HDR's folders alone in HDR mode, none of them in Play. ARCropolis' workspaces stay as a second
+    # guard, but they no longer decide alone: an install whose ARCropolis settings could not be read here, or a preset
+    # changed in its own menu, loaded HDR with the user's mods in PLAY MODDED (Discord 15/12, E3)
+    _write_text(os.path.join(p.skyline, MODS_ALL), "".join(rel + "\n" for rel in written))
+    import arc_workspace
+    try:   # (ARCropolis' workspaces: HDR's folders in HDR's alone, the others' new mods turned on where they belong)
+        arc_workspace.update(t, written, state, log)
+    except Exception as e:
+        log(f"ARCropolis' workspaces: not updated: {e}")
+    write_mods_list(tree, log)
     try:
         import paramconfig
         paramconfig.write(t, log)
@@ -476,14 +495,122 @@ def sync(tree, log=print, jobs=1):
     # not chainload candidates and must stay in the direct-load list, in dependency order.
     if any(m == "(standard) libarcropolis.nro" for m, _s in turned_on(tree)):
         names = [n for n in names if n in direct]
+    with open(os.path.join(p.skyline, "plugins_all.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("".join(f"{n}\t{owner.get(n, '')}\n" for n in names))
+    write_list(tree, log)
+    missing = [n for n in names if not built_in(tree, n)]
+    if missing:
+        log("not in the game yet (build them: Mods app > Build plugins into the game, or tools/skyline.py build): " + ", ".join(missing))
+    return names
+
+
+MODS_ALL = "mods_all.txt"   # (dump/skyline: every mods folder sync lists, HDR's too; mods.txt is the mode's part)
+
+
+def _write_text(path, text):
+    old = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+    except OSError:
+        pass
+    if text != old:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+
+
+def hdr_line(rel, hdr):
+    """Whether a mods.txt line is one of HDR's folders (hdr: their names, and HDR's shares folder)."""
+    return rel.split("/")[0] in hdr
+
+
+def write_mods_list(tree, log=print):
+    """dump/skyline/mods.txt, the mods folders the game mounts (sd:/ultimate/mods as ARCropolis sees it), from
+    mods_all.txt (sync's): in the launcher's HDR mode HDR's folders alone; otherwise every one but HDR's - PLAY MODDED
+    and Vanilla never load HDR (0.6.2: HDR is a profile of its own, not a mod among the user's). The Mods app's own
+    "HDR with my mods" switch (hdr.py on: mods.json "hdr_in_play") is the one exception. Needs no build. The lines
+    written, or None without mods_all.txt (an install from before: Play's list is still cleaned of HDR's folders)."""
+    import mods
+    p = Paths(tree)
+    t = mods.Tree(tree)
+    state = t.load()
+    hdr = set(mods.hdr_seen(t)) | {mods.HDR_SHARES}
+    mode = mods.hdr_mode(state)
+    with_play = bool(state.get("hdr_in_play")) and not mode
+    listed = os.path.join(p.skyline, "mods.txt")
+    try:
+        with open(os.path.join(p.skyline, MODS_ALL), encoding="utf-8") as f:
+            every = [ln.strip() for ln in f if ln.strip()]
+    except OSError:
+        every = None
+    if every is None:
+        if mode or not mods.hdr_seen(t) or with_play or not os.path.exists(listed):
+            return None
+        with open(listed, encoding="utf-8") as f:   # (Play: HDR's folders out of the list there is)
+            every = [ln.strip() for ln in f if ln.strip()]
+        lines = [r for r in every if not hdr_line(r, hdr)]
+        if len(lines) != len(every):
+            _write_text(listed, "".join(r + "\n" for r in lines))
+            log("Play: HDR's folders taken out of the mods the game mounts (HDR runs with PLAY HDR only)")
+        return lines
+    if not mods.hdr_seen(t):
+        lines = [r for r in every if not hdr_line(r, hdr)]
+    elif mode:
+        lines = [r for r in every if hdr_line(r, hdr)]
+    elif with_play:
+        lines = every
+    else:
+        lines = [r for r in every if not hdr_line(r, hdr)]
+    _write_text(listed, "".join(r + "\n" for r in lines))
+    return lines
+
+
+# HDR mode's plugins the game runs itself: the ones HDR's own package brings (ARCropolis, Smashline, nro_hook, its
+# stage plugins) - with the CSK Collection, One Slot Effects, param_hook and the Training Modpack running too, HDR's
+# matches stopped in Smashline ("unreachable smashline script called") a few seconds in. More, a name a line:
+# dump/hdr/plugins_extra.txt
+HDR_PLUGINS = ("arcropolis", "nro_hook", "smashline", "stage_alts", "stage_config")
+
+
+def write_list(tree, log=print):
+    """dump/skyline/plugins.txt, the plugins the game runs itself (not ARCropolis' chainload), from plugins_all.txt
+    (sync's): all of them, but in the launcher's HDR mode (mods.hdr_mode) only HDR_PLUGINS and HDR's own - a mod's
+    plugin with a name of its own (not plugin.nro) runs whatever ARCropolis' workspace says, and community plugins
+    HDR doesn't ship with crash its matches. The game reads it as it starts, so this
+    needs no build. The names written, or None without plugins_all.txt."""
+    import mods
+    p = Paths(tree)
+    try:
+        with open(os.path.join(p.skyline, "plugins_all.txt"), encoding="utf-8") as f:
+            rows = [ln.rstrip("\n").split("\t") + [""] for ln in f if ln.strip()]
+    except OSError:
+        return None
+    t = mods.Tree(tree)
+    hdr = mods.hdr_mode(t.load())
+    keep = set(mods.hdr_seen(t))
+    allowed = set(HDR_PLUGINS)
+    try:
+        with open(os.path.join(tree, "dump", "hdr", "plugins_extra.txt"), encoding="utf-8") as f:
+            allowed |= {ln.split("#")[0].strip() for ln in f if ln.split("#")[0].strip()}
+    except OSError:
+        pass
+    # Play with HDR switched off: HDR's stage plugins (installed for good, so the game is built with them) left out -
+    # they change stages (stage-alts' forms), and online the other player's game would not have them
+    hdr_on = all(t.load()["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
+    stage = {"stage_alts", "stage_config"} if keep and not hdr and not hdr_on else set()
+    names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage]
+    if stage & {r[0] for r in rows}:
+        log("Play: HDR's stage plugins left out (they run in HDR mode, or with HDR switched on)")
+    if hdr and len(names) < len(rows):
+        log("HDR mode: plugins HDR doesn't ship with left out: " + ", ".join(r[0] for r in rows if r[0] not in names)
+            + " (more for HDR mode: dump/hdr/plugins_extra.txt)")
     text = "".join(f"{n}\n" for n in names)
     old = open(p.list, encoding="utf-8").read() if os.path.exists(p.list) else ""
     if text != old:
         with open(p.list, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-    missing = [n for n in names if not built_in(tree, n)]
-    if missing:
-        log("not in the game yet (build them: Mods app > Build plugins into the game, or tools/skyline.py build): " + ", ".join(missing))
     return names
 
 
@@ -837,7 +964,25 @@ def link_commands(tree, jobs, platform=None):
                 [sys.executable, os.path.join(HERE, "linux", "build_linux.py"), "--port", tree, "--out", out,
                  "--jobs", str(jobs), *dll]]
     return [[sys.executable, os.path.join(HERE, "recomp.py"), "all", exefs, "--out", os.path.join(tree, "build"),
-             "--jobs", str(jobs), "--tree", tree]]
+             "--jobs", str(jobs), "--tree", tree, *(["--game-dll"] if windows_game_dll(tree) else [])]]
+
+
+def windows_game_dll(tree):
+    """Whether the Windows game is built as a program and its game library (build/ssbu_game.dll, tools/game_dll.py: a
+    release install, v0.5.0 on): the library is there, or build/build_commit.txt names one (a plugin build of 0.5.x-0.5.10
+    linked without it, leaving one ~1 GB ssbu.exe and no library - linked as a library again here), or the launcher
+    names a release tag (OPENSMASH_RELEASE_TAG, as tools/install_opensmash.ps1's build). The plugin link keeps it so."""
+    import game_dll
+    build = os.path.join(tree, "build")
+    if os.path.exists(os.path.join(build, game_dll.DLL)):
+        return True
+    try:
+        with open(os.path.join(build, "build_commit.txt"), encoding="utf-8") as f:
+            if any(line.split()[:1] == ["library"] for line in f):
+                return True
+    except OSError:
+        pass
+    return bool(re.match(r"^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$", os.environ.get("OPENSMASH_RELEASE_TAG", "")))
 
 
 def probe(tree, log=print):
@@ -894,8 +1039,24 @@ def probe(tree, log=print):
         except subprocess.TimeoutExpired:
             raise RuntimeError("The plugin probe timed out (dump/skyline/probe.log)") from None
         if ran.returncode:
-            raise RuntimeError(f"The plugin probe failed (code {ran.returncode}; dump/skyline/probe.log)")
+            raise RuntimeError(probe_failure(probe_log, ran.returncode))
     return (entries(), outputs()) != before
+
+
+def probe_failure(probe_log, code):
+    """The probe's error for the player: what probe.log shows when it is a known case, else its code. (0.6.2) HDR's
+    plugin built for Smashline 2.0 on a game with Smashline 1.x stopped as "code 3" (Discord 15/12, E2)."""
+    try:
+        with open(probe_log, encoding="utf-8", errors="replace") as f:
+            text = f.read()[-400_000:]
+    except OSError:
+        text = ""
+    m = re.search(r"Failed to lookup '(smashline_\w+)'", text) or re.search(r"LookupSymbol (smashline_\w+): 0\b", text)
+    if m:
+        return (f"A plugin needs Smashline 2.0, and the game has an older Smashline ({m.group(1)} is missing). "
+                "Press UPDATE PLUGINS (or PLAY HDR again): OpenSmash fetches Smashline 2.0.0 and builds it in. "
+                f"(code {code}; dump/skyline/probe.log)")
+    return f"The plugin probe failed (code {code}; dump/skyline/probe.log)"
 
 
 def probe_and_apply(tree, log=print):
@@ -1152,6 +1313,8 @@ def game_link_reason(tree, mods=True):
     for name, plugin in std_plugins.PLUGINS.items():
         if plugin[5] == "runs" and not os.path.exists(os.path.join(std_plugins.folder(tree), name)):
             return f"{name} isn't fetched"
+    for name in std_plugins.outdated(tree):   # (0.6.2: Smashline 1.6 where 2.0 is OpenSmash's - HDR's plugin needs it)
+        return f"{name} {std_plugins.PLUGINS[name][0]} isn't fetched (an older release is there)"
     missing = unbuilt_standard(tree) or (unbuilt_mod_plugin(tree) if mods and os.name != "nt" else None)
     if missing:
         return missing
@@ -1216,7 +1379,16 @@ NOT_BUILT = ("tools/modmanager/", "tools/weblauncher/", "tools/app_window.py", "
              "tools/dev/", "tools/mods.py", "tools/os_mods.py", "tools/progress.py", "tools/std_plugins.py",
              "tools/csk.py", "tools/miis.py", "tools/unlock_all.py", "tools/install_opensmash.ps1", "tools/install_windowsmash.ps1",
              "tools/update.py", "tools/arc.py", "tools/prc.py", "tools/msbt.py",
-             "tools/skyline.py", "tools/shader_aot.py", "tools/find_python.bat")
+             "tools/skyline.py", "tools/shader_aot.py", "tools/find_python.bat", "tools/hdr.py", "tools/hdr_motion.py", "tools/hdr_menu.py",
+             "tools/arc_workspace.py", "tools/nro_repair.py")
+# (0.6.2) Another system's build files are not part of this one's program: 0.6.1 changed tools/linux/ only (and runtime
+# sources under #ifdef __linux__), and every Windows game was rebuilt for it. runtime/*.c stay: they build everywhere.
+if os.name == "nt":
+    NOT_BUILT += ("tools/linux/", "tools/mac/", "runtime/linux/", "runtime/macos/")
+elif sys.platform == "darwin":
+    NOT_BUILT += ("tools/linux/",)
+else:
+    NOT_BUILT += ("tools/mac/", "runtime/macos/")
 # (SSBU_UPDATE_GATE, on unless 0) Nor these: the commit the sources are at, which the installer's updater writes last,
 # so at EVERY update (tools/install_opensmash.ps1 Update-FromZip) - with it, an update that changed only the launcher
 # rebuilt: build_game.py's steps, the plugins built in again and their test boot (a minute or more) - and the
@@ -1263,6 +1435,12 @@ def needs_build(tree):
     why = build_commit.reason(tree, os.path.join(tree, "build", "ssbu.exe"))
     if why:
         return why
+    # (0.6.2, BFDDE6B5) a module dump/nro/bases.txt lists whose file is gone: the build takes it out again
+    # (tools/nro_repair.py), so "Verify files" and an update do not skip the build and leave it missing
+    import nro_repair
+    gone = nro_repair.missing(os.path.join(tree, "dump", "nro"))
+    if gone:
+        return f"dump/nro/{gone[0]}.nro is missing" + (f" (and {len(gone) - 1} more)" if len(gone) > 1 else "")
     for top in ("runtime", "tools"):
         for dp, dirs, files in os.walk(os.path.join(tree, top)):
             dirs[:] = [d for d in dirs if not d.startswith((".", "__pycache__"))]
@@ -1280,6 +1458,8 @@ def needs_build(tree):
     for name, plugin in std_plugins.PLUGINS.items():
         if plugin[5] == "runs" and not os.path.exists(os.path.join(std_plugins.folder(tree), name)):
             return f"{name} isn't fetched"
+    for name in std_plugins.outdated(tree):   # (0.6.2: Smashline 1.6 where 2.0 is OpenSmash's - HDR's plugin needs it)
+        return f"{name} {std_plugins.PLUGINS[name][0]} isn't fetched (an older release is there)"
     return plugin_refresh_reason(tree) or game_link_reason(tree)
 
 

@@ -1,5 +1,24 @@
 {
   "schema": 1,
-  "about": "Notices the launcher shows once at start (OpenSmash.Core/Notices.cs). Each: id (a new one for each new message: a-z 0-9 . _ -), title (80 characters at most), text (600 at most, \\n for a new line), and optionally button and url (https, our own sites only), from and until (UTC, ISO 8601). The launcher reads this file from the main branch.",
-  "notices": []
+  "about": "The launcher's news (OpenSmash.Core/Notices.cs): listed on the launcher's NEWS page (a dot until read), newest first; the game shows each new one once in its start popup. Each: id (a new one for each new message: a-z 0-9 . _ -), title (80 characters at most), text (600 at most, \\n for a new line), and optionally subtitle (80 at most), image (a PNG under notices/images/, 1920 x 1080 (sharp on large screens in the game), 512 KB at most), button and url (https, our own sites only) or page (\"ranked\": the launcher's RANKED card), from and until (UTC, ISO 8601). The launcher reads this file from the main branch.",
+  "notices": [
+    {
+      "id": "opensmash-0.6.0",
+      "title": "OpenSmash 0.6.0 is out",
+      "subtitle": "New PLAY page, HDR Quickplay, complete save",
+      "text": "A new PLAY page with presets.\nHDR from the launcher, with HDR Quickplay: an automatic hdr1/hdr2/hdr3 queue.\nA complete save, and Auto is now the only input delay.\nOnline needs 0.6.0: update before you play.",
+      "button": "Release notes",
+      "url": "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/tag/v0.6.0"
+    },
+    {
+      "id": "ranked-on-arena",
+      "title": "Ranked 1v1 is on SSBU Arena",
+      "subtitle": "Competitive play with its own queue",
+      "text": "Ranked is here! SSBU Arena runs ranked 1v1 for Smash Ultimate on PC, with a matchmaking queue.",
+      "image": "images/ranked-on-arena.png",
+      "button": "Open SSBU Arena",
+      "url": "https://ssbuarena.com/",
+      "page": "ranked"
+    }
+  ]
 }

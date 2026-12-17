@@ -84,6 +84,19 @@ class OsMods(unittest.TestCase):
         self.assertEqual(self.state()['mods']['Alpha']['title'], 'The Alpha')   # (the rest kept)
         self.assertTrue(self.pending())
 
+    def test_vanilla_drops_a_pending_apply(self):
+        # (0.6.0) Vanilla after a switch: the game must not apply the mods at its start (hle_mod_switch.c mods_start)
+        self.run_cmd('switch', 'Beta', 'on')
+        self.assertTrue(self.pending())
+        os.makedirs(os.path.join(self.dir, 'dump', 'modules'))
+        with open(self.tree.cfg, 'w', encoding='utf-8') as f:
+            f.write('romfs.bin\n')
+        mods.play_vanilla(self.tree, log=lambda *a: None)
+        self.assertFalse(self.pending())
+        with open(os.path.join(self.dir, 'dump', 'mods', 'applied.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['mods'], [])
+        self.assertTrue(self.state()['mods']['Beta']['enabled'])   # (the list kept for the next Modded start)
+
     def test_switch_to_the_same_asks_nothing(self):
         self.run_cmd('switch', 'Alpha', 'on')
         self.assertFalse(self.pending())
@@ -107,6 +120,17 @@ class OsMods(unittest.TestCase):
         self.run_cmd('switch', os_mods.CODE, 'on')   # (the menu's)
         self.assertIs(self.state()['code_patches'], True)
         self.assertFalse(self.pending())   # (read at start: no apply)
+
+    def test_code_patches_shown_is_the_setting(self):
+        # (the launcher's row: auto reads ON while a mod is on, even right after a vanilla start ran none)
+        self.run_cmd('switch', 'Alpha', 'on')
+        self.assertFalse(os_mods.code_patches_on(self.tree))   # (no dump/skyline/mods.txt: the last start ran no mod)
+        self.assertTrue(os_mods.code_patches_shown(self.tree))
+        self.run_cmd('switch', '--all', 'off')
+        self.assertFalse(os_mods.code_patches_shown(self.tree))
+        self.run_cmd('switch', 'Alpha', 'on')
+        self.run_cmd('disable', os_mods.CODE)
+        self.assertFalse(os_mods.code_patches_shown(self.tree))   # (an explicit OFF stays OFF)
 
     def test_code_patches_not_removed(self):
         code, lines = self.run_cmd('remove', os_mods.CODE)

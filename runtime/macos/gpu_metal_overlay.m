@@ -138,7 +138,26 @@ static float text_sized(float x, float y, float size, unsigned color, const char
 static float text(float x, float y, unsigned color, const char *s) { return text_sized(x, y, TEXT_H, color, s); }
 
 void ovl_rect(float x, float y, float w, float h, unsigned color) { rect(x, y, w, h, color); }
+void ovl_quad(const float p[8], unsigned color) {
+    if (nverts + 6 > MAX_QUADS * 6) return;
+    float u = (float)((127 - 32) % COLS * CELL_W + CELL_W / 2) / ATLAS_W, v = (float)((127 - 32) / COLS * CELL_H + CELL_H / 2) / ATLAS_H;
+    Vertex a = {p[0], p[1], u, v, color}, b = {p[2], p[3], u, v, color}, c = {p[4], p[5], u, v, color}, d = {p[6], p[7], u, v, color};
+    Vertex *o = &verts[nverts];
+    o[0] = a; o[1] = b; o[2] = d; o[3] = d; o[4] = b; o[5] = c;
+    nverts += 6;
+}
+void ovl_quad_soft(const float p[8], unsigned color) { ovl_quad(p, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
+/* (the news post's card: not drawn on this renderer yet, the post's words are: gpu_menu.c news_draw) */
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
+               float dw, float dh) {
+    (void)rgba; (void)w; (void)h; (void)version; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)dw; (void)dh;
+}
+void ovl_image_tint(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x,
+                    float y, float dw, float dh, unsigned color, int over) {
+    (void)color; (void)over;
+    ovl_image(rgba, w, h, version, sx, sy, sw, sh, x, y, dw, dh);
+}
 
 static int lines_of(const char *s, int *widest) {
     int n = 1, w = 0, cur = 0;
