@@ -362,8 +362,10 @@ def folder_problem(result, program, app=APP_ID):
         what = "another game's files" if len(others) == 1 else f"the files of {len(others)} other games"
         return " ".join([f"there are {what} here ({', '.join(others[:3])}), but not Super Smash Bros. Ultimate's "
                          f"({app:016X}).", hint or "Choose the folder with Super Smash Bros. Ultimate's .nsp or .xci and its 13.0.5 update."])
-    if program and program.get("incomplete"):
-        return (f"{where(program)} is incomplete: the file ends before the game's data does (a download or an "
+    cut = [c for c in ([program] + ([base_program(contents, program)] if program and program.get("romfs") == "patch" else []))
+           if c and c.get("incomplete")]   # (the program, and for an update's patch the base it is applied over)
+    if cut:
+        return (f"{where(cut[0])} is incomplete: the file ends before the game's data does (a download or an "
                 "unpacking cut short, or one part of a split archive). Get the whole file again.")
     if ours and not any(c["type"] == "program" for c in ours):
         what = "DLC" if all(c["kind"] == "dlc" for c in ours) else "files"

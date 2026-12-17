@@ -224,6 +224,10 @@ class FolderProblemTests(unittest.TestCase):
         cut = dict(record('prog.nca', 'base', container='Smash [01006A800016E000][v0].nsp'), incomplete=True)
         got = gamefiles.folder_problem({'folder': 'D:\\G', 'contents': [cut], 'unread': []}, cut)
         self.assertIn('prog.nca in Smash [01006A800016E000][v0].nsp is incomplete', got)
+        update = dict(record('update.nca', 'update', version=2031616), romfs='patch')
+        result = {'folder': 'D:\\G', 'contents': [update, cut], 'unread': []}
+        got = gamefiles.folder_problem(result, gamefiles.pick_program(result['contents']))
+        self.assertIn('prog.nca in Smash [01006A800016E000][v0].nsp is incomplete', got)
 
 
 class IncompleteTests(unittest.TestCase):
