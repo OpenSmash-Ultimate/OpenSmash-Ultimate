@@ -1262,6 +1262,7 @@ class InstallerPatternTests(unittest.TestCase):
         self.assertNotRegex(text, r"Join-Path \$Root '(display\.ini|controllers\.ini|launcher\.ini|online_name\.txt|online_direct\.txt)'")
 
 
+@unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
 class InstallerFolderArgumentTests(unittest.TestCase):
     """A folder with a space and a backslash at its end ("D:\\my games\\"): Windows PowerShell's quoting made it swallow
     the arguments after it, and the installer said gamefiles.py missed --keys."""
