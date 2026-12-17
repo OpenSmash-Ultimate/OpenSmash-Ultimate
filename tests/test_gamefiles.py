@@ -199,6 +199,62 @@ class FolderProblemTests(unittest.TestCase):
         result = {'folder': 'D:\\G', 'contents': [record('base.nca', 'base')], 'unread': []}
         self.assertIsNone(gamefiles.folder_problem(result, result['contents'][0]))
 
+    def test_another_game_alone_is_a_problem(self):
+        # (0.6.3) pick_program still takes it (the build tool's own use), the installers' check says it
+        other = [record('x.nca', 'base', app=OTHER, container='Other Game [0100000000010000][v0].nsp')]
+        result = {'folder': 'D:\\Downloads', 'contents': other, 'unread': []}
+        program = gamefiles.pick_program(other)
+        got = gamefiles.folder_problem(result, program)
+        self.assertIn("another game's files here (0100000000010000)", got)
+        self.assertIn('01006A800016E000', got)
+        old = os.environ.get('OPENSMASH_OTHER_GAME')
+        os.environ['OPENSMASH_OTHER_GAME'] = '1'
+        try:
+            self.assertIsNone(gamefiles.folder_problem(result, program))
+        finally:
+            if old is None:
+                os.environ.pop('OPENSMASH_OTHER_GAME', None)
+            else:
+                os.environ['OPENSMASH_OTHER_GAME'] = old
+        # beside the game's own files another game changes nothing
+        result = {'folder': 'D:\\G', 'contents': other + [record('base.nca', 'base')], 'unread': []}
+        self.assertIsNone(gamefiles.folder_problem(result, gamefiles.pick_program(result['contents'])))
+
+    def test_an_incomplete_program_is_a_problem(self):
+        cut = dict(record('prog.nca', 'base', container='Smash [01006A800016E000][v0].nsp'), incomplete=True)
+        got = gamefiles.folder_problem({'folder': 'D:\\G', 'contents': [cut], 'unread': []}, cut)
+        self.assertIn('prog.nca in Smash [01006A800016E000][v0].nsp is incomplete', got)
+
+
+class IncompleteTests(unittest.TestCase):
+    """describe_nca's "incomplete": the file ends before the NCA its header describes."""
+    def _nca(self, base, size, ncz=False):
+        nca = types.SimpleNamespace(content_type=3, title_id=APP, size=size, base=base)
+        if ncz:
+            nca.ncz = True
+        return nca
+
+    def test_sizes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, 'game.nsp')
+            with open(p, 'wb') as f:
+                f.write(bytes(0x3000))
+            self.assertFalse(gamefiles.describe_nca(self._nca(0x1000, 0x2000), p, 'a.nca', 'game.nsp')['incomplete'])
+            self.assertTrue(gamefiles.describe_nca(self._nca(0x1000, 0x2001), p, 'a.nca', 'game.nsp')['incomplete'])
+            self.assertFalse(gamefiles.describe_nca(self._nca(0x1000, 0x9000, ncz=True), p, 'a.nca', 'game.nsz')['incomplete'])
+            self.assertFalse(gamefiles.describe_nca(self._nca(0, 0x10), os.path.join(d, 'gone.nca'), 'gone.nca')['incomplete'])
+
+    def test_nca_py_says_the_file_ends(self):
+        import nca
+        short = types.SimpleNamespace(index=0, read=lambda off, size: b'')
+        with self.assertRaises(SystemExit) as e:
+            list(nca.pfs0_entries(short))
+        self.assertIn('incomplete', str(e.exception))
+        wrong = types.SimpleNamespace(index=0, read=lambda off, size: bytes(range(16)))
+        with self.assertRaises(SystemExit) as e:
+            list(nca.pfs0_entries(wrong))
+        self.assertIn('wrong key?', str(e.exception))
+
 
 class FolderTests(unittest.TestCase):
     def test_list_ncas_files_folders_and_packages(self):
