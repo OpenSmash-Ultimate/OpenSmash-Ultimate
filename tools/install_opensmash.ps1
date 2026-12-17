@@ -846,6 +846,16 @@ function Invoke-Python {
     return $LASTEXITCODE
 }
 
+function ConvertTo-FolderArgument {
+    <# A folder as it can be passed to a program. Windows PowerShell 5.1 puts quotes around an argument with a space and
+       does not double a backslash at its end: "D:\my games\" then swallows the arguments after it (gamefiles.py: "the
+       following arguments are required: --keys"). Without that backslash it is the same folder; a drive's root (D:\) has
+       no space and stays. #>
+    param([string]$Folder)
+    if ($Folder -match '\s' -and $Folder.EndsWith('\')) { return $Folder.TrimEnd('\') }
+    return $Folder
+}
+
 function Get-PythonOutput {
     <# Runs the chosen Python and returns what it printed (errors included), and the exit code. #>
     param([string[]]$Arguments)
@@ -1718,7 +1728,7 @@ function Test-GameFolder {
     param([string]$Folder, [string]$KeysFolder)
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @{ Ok = $false; Text = 'Choose the folder with your game files.' } }
     if (-not $KeysFolder -or -not (Test-Path -LiteralPath (Join-Path $KeysFolder 'prod.keys'))) { return @{ Ok = $false; Text = 'The keys folder is needed to read the game files.' } }
-    $r = Get-PythonOutput @((Join-Path $Root 'tools\gamefiles.py'), $Folder, '--keys', $KeysFolder, '--json')
+    $r = Get-PythonOutput @((Join-Path $Root 'tools\gamefiles.py'), (ConvertTo-FolderArgument $Folder), '--keys', (ConvertTo-FolderArgument $KeysFolder), '--json')
     try {
         $scan = $r.Output | ConvertFrom-Json
     } catch {
@@ -2049,9 +2059,9 @@ function Step-Build {
     param([hashtable]$Answers)
     Write-Step '[9/10] Build the game'
     $build = @((Join-Path $Root 'tools\build_game.py'))
-    if ($Answers.Game) { $build += @('--game', $Answers.Game) }   # (none: the update's build, whose saved folder is gone)
-    if ($Answers.Keys) { $build += @('--keys', $Answers.Keys) }
-    if ($Answers.Firmware) { $build += @('--firmware', $Answers.Firmware) } else { $build += '--no-firmware' }   # (none: the open fonts)
+    if ($Answers.Game) { $build += @('--game', (ConvertTo-FolderArgument $Answers.Game)) }   # (none: the update's build, whose saved folder is gone)
+    if ($Answers.Keys) { $build += @('--keys', (ConvertTo-FolderArgument $Answers.Keys)) }
+    if ($Answers.Firmware) { $build += @('--firmware', (ConvertTo-FolderArgument $Answers.Firmware)) } else { $build += '--no-firmware' }   # (none: the open fonts)
     if ($Jobs) { $build += @('--jobs', "$Jobs") }
     if ($SkipBuild) { $build += '--prepare-only' }
     # the standard Skyline plugins are fetched and listed BEFORE the game is built (build_game.py plugins_first), so main's

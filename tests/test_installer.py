@@ -1262,5 +1262,26 @@ class InstallerPatternTests(unittest.TestCase):
         self.assertNotRegex(text, r"Join-Path \$Root '(display\.ini|controllers\.ini|launcher\.ini|online_name\.txt|online_direct\.txt)'")
 
 
+class InstallerFolderArgumentTests(unittest.TestCase):
+    """A folder with a space and a backslash at its end ("D:\\my games\\"): Windows PowerShell's quoting made it swallow
+    the arguments after it, and the installer said gamefiles.py missed --keys."""
+
+    def test_the_backslash_goes_only_where_it_breaks_the_quoting(self):
+        for folder, want in (('D:\\my games\\', 'D:\\my games'), ('D:\\my games', 'D:\\my games'),
+                             ('D:\\games\\', 'D:\\games\\'), ('D:\\', 'D:\\'), ('', '')):
+            self.assertEqual(ps(f"@{{ r = (ConvertTo-FolderArgument '{folder}') }}")['r'], want)
+
+    def test_the_game_folder_is_read_with_spaces_and_backslashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game, keys = Path(tmp) / 'my games', Path(tmp) / 'my keys'
+            game.mkdir()
+            keys.mkdir()
+            (keys / 'prod.keys').write_text('')
+            python = sys.executable.replace("'", "''")
+            r = ps(f"$(& {{ $Script:Python = @('{python}'); Test-GameFolder '{game}\\' '{keys}\\' }})")
+            self.assertFalse(r['Ok'])
+            self.assertIn('there are no game files here', r['Text'])
+
+
 if __name__ == '__main__':
     unittest.main()
