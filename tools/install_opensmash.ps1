@@ -618,6 +618,18 @@ function Get-UpdateDiskVerdict {
     return 'stop'
 }
 
+function Get-FolderBytes {
+    <# (0.6.3) Bytes of every file under a folder. A plain loop, not Measure-Object: on some Windows builds (seen on
+       10.0.26300) "Measure-Object Length -Sum" gave back an object without Sum, and Set-StrictMode made that stop the setup
+       at "Check this PC" ("The property 'Sum' cannot be found"). A file whose size can't be read counts as 0. #>
+    param([string]$Path, [switch]$Force)
+    $sum = 0.0
+    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force:$Force -ErrorAction SilentlyContinue)) {
+        if ($null -ne $f -and $f.PSObject.Properties['Length']) { $sum += [double]$f.Length }
+    }
+    return $sum
+}
+
 function Remove-UpdateLeftovers {
     <# (0.6.2) Disk an earlier update left that nothing uses: build\ssbu.exe.old* and build\ssbu_game.dll.old* (renamed
        while in use: Unlock-GameBuild) and deps\update-<n> (Get-UpdateWorkFolder). GB given back. #>
@@ -629,7 +641,7 @@ function Remove-UpdateLeftovers {
     $deps = Join-Path $Dir 'deps'
     if (Test-Path -LiteralPath $deps) { $items += @(Get-ChildItem -LiteralPath $deps -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^update-\d+$' }) }
     foreach ($i in $items) {
-        $size = if ($i.PSIsContainer) { [double](Get-ChildItem -LiteralPath $i.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } else { [double]$i.Length }
+        $size = if ($i.PSIsContainer) { (Get-FolderBytes $i.FullName -Force) } else { [double]$i.Length }
         try { Remove-Item -LiteralPath $i.FullName -Recurse -Force -ErrorAction Stop; $freed += $size / 1GB } catch { }
     }
     return $freed
@@ -1292,7 +1304,7 @@ function Step-CheckPc {
         $held = @{ dump = 0.0; build = 0.0 }
         foreach ($d in @('dump', 'build')) {
             $p = Join-Path $Root $d
-            if (Test-Path -LiteralPath $p) { $held[$d] = [double](Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB }
+            if (Test-Path -LiteralPath $p) { $held[$d] = (Get-FolderBytes $p) / 1GB }
         }
         $need = Get-DiskNeedGb $NeedDiskGb ($held.dump + $held.build)
         if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_FULL -ne '1') {   # (SSBU_UPDATE_DISK_FULL=1: the setup's figure, as 0.5.7)
