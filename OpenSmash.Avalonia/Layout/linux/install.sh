@@ -10,6 +10,12 @@
 {
     cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." || exit 1
 
+    # An image-based system (Fedora Atomic, Universal Blue, SteamOS): in a container of its own, which it asks about first
+    if [ -f tools/linux/container.sh ]; then
+        . tools/linux/container.sh
+        container_setup "$PWD" "$(readlink -f "${BASH_SOURCE[0]}")" "$@"
+    fi
+
     # Python 3.10 or newer runs the rest
     find_python() {
         local p
@@ -25,7 +31,10 @@
     if [ -z "$py" ]; then
         echo "Setting up OpenSmash needs Python 3.10 or newer: installing it (sudo asks for your password)."
         if [ -e /run/ostree-booted ] && command -v rpm-ostree >/dev/null 2>&1; then   # (an image-based system)
-            sudo rpm-ostree install --idempotent --allow-inactive --apply-live python3
+            case " $* " in
+                *" --host-packages "*) sudo rpm-ostree install --idempotent --allow-inactive --apply-live python3;;
+                *) echo "Not added: this system comes as an image. Leave out --no-packages and SSBU_CONTAINER=0 to set OpenSmash up in a container.";;
+            esac
         elif command -v apt-get >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y python3 python3-venv
         elif command -v dnf >/dev/null 2>&1; then

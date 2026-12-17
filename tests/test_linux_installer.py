@@ -175,6 +175,59 @@ class SystemTests(unittest.TestCase):
         here = {'clang', 'lld'}
         self.assertEqual(il.still_missing(['clang', 'lld', 'bison', 'zenity'], lambda p: p in here), ['bison'])
 
+    def packages(self, have=(), os_release='ID=fedora\n', image=False, container=False, here=(), vendors=(), **options):
+        """step_packages with what build_tools found and the package names installed: the commands it ran."""
+        calls, done = [], set(here)
+        a = types.SimpleNamespace(**{'no_packages': False, 'dry_run': False, 'host_packages': False, **options})
+
+        def run(cmd, dry):
+            calls.append(cmd)
+            done.update(cmd)
+            return True
+        there = {'/run/ostree-booted': image, '/run/.containerenv': container}
+        with unittest.mock.patch.multiple(il, read_text=lambda path: os_release, installed=lambda m, p: p in done, sudo_run=run,
+                                          vulkan_ready=lambda: True, info=lambda text: None, step=lambda text: None,
+                                          read_only=lambda path='/usr': False, missing_headers=lambda m, exists: [],
+                                          build_tools=lambda: set(have), gpu_vendors=lambda: list(vendors)), \
+                unittest.mock.patch('shutil.which', return_value='/usr/bin/x'), \
+                unittest.mock.patch('os.path.exists', side_effect=lambda p: there.get(p, False)):
+            il.step_packages(a)
+        return calls
+
+    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font')
+
+    def test_what_is_there_under_another_name_is_not_installed(self):
+        self.assertEqual(self.packages(have=self.ALL), [])
+        self.assertEqual(self.packages(have=set(self.ALL) - {'opus'}), [['dnf', 'install', '-y', 'opus-devel']])
+        self.assertEqual(self.packages(have=self.ALL, os_release='ID=nixos\n'), [])   # (a distribution it does not know)
+        with self.assertRaises(il.Stop):
+            self.packages(have=set(self.ALL) - {'flex'}, os_release='ID=nixos\n')
+
+    def test_every_package_is_served_by_a_check(self):
+        names = {p for pkgs in il.SERVES.values() for p in pkgs}
+        for manager, pkgs in il.PACKAGES.items():
+            self.assertEqual(set(pkgs) - names, set(), manager)
+
+    def test_an_image_based_system_is_never_layered_by_itself(self):
+        with self.assertRaises(il.Stop) as stop:
+            self.packages(have={'python'}, image=True)
+        self.assertIn('container', str(stop.exception))
+        self.assertIn('--host-packages', str(stop.exception))
+        self.assertEqual(self.packages(have=set(self.ALL) - {'zenity'}, image=True), [])          # (only what it does without)
+        self.assertEqual(self.packages(have=self.ALL, image=True), [])
+        calls = self.packages(have=set(self.ALL) - {'flex'}, image=True, host_packages=True)      # (asked for)
+        self.assertEqual(calls, [['rpm-ostree', 'install', '--idempotent', '--allow-inactive', '--apply-live', 'flex']])
+
+    def test_a_containers_own_packages(self):
+        calls = self.packages(have=set(self.ALL) - {'vulkan'}, os_release='ID=arch\n', container=True, vendors=['0x1002'])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:4], ['pacman', '-Syu', '--needed', '--noconfirm'])
+        self.assertIn('vulkan-radeon', calls[0])
+        self.assertIn('libpulse', calls[0])
+        self.assertNotIn('clang', calls[0])
+        self.assertNotIn('vulkan-intel', calls[0])
+        self.assertIn('pulseaudio-libs', self.packages(have=self.ALL, container=True)[0])
+
     def test_headers_on_disk(self):
         # sdl2 installed as far as pacman knows, its headers not there (SteamOS leaves them out of its image)
         there = {'/usr/include/stdio.h', '/usr/include/linux/userfaultfd.h', '/usr/include/opus/opus.h',
@@ -212,11 +265,12 @@ class SystemTests(unittest.TestCase):
         with unittest.mock.patch.multiple(il, read_text=lambda path: 'ID=steamos\nID_LIKE=arch\n',
                                           installed=lambda m, p: True, sudo_run=run, vulkan_ready=lambda: True,
                                           info=lambda text: None, step=lambda text: None, read_only=lambda path='/usr': ro,
+                                          build_tools=set,
                                           missing_headers=lambda m, exists: [(h, by[m]) for h, by in il.HEADERS.items()
                                                                              if h in gone]), \
                 unittest.mock.patch('shutil.which', return_value='/usr/bin/pacman'), \
                 unittest.mock.patch('os.path.exists', return_value=False):
-            il.step_packages(types.SimpleNamespace(no_packages=no_packages, dry_run=False))
+            il.step_packages(types.SimpleNamespace(no_packages=no_packages, dry_run=False, host_packages=False))
         return calls
 
     def test_step_3_puts_headers_back(self):
@@ -229,6 +283,7 @@ class SystemTests(unittest.TestCase):
         with self.assertRaises(il.Stop) as stop:                    # read-only system folders: says so first
             self.step_3({'SDL2/SDL.h'}, ro=True)
         self.assertIn('steamos-readonly disable', str(stop.exception))
+        self.assertIn('container', str(stop.exception))
         with self.assertRaises(il.Stop) as stop:                    # --no-packages: names the package
             self.step_3({'opus/opus.h'}, no_packages=True)
         self.assertIn('opus/opus.h', str(stop.exception))

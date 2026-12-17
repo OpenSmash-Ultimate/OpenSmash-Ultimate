@@ -2656,6 +2656,8 @@ int main(int argc, char **argv) {
 #ifndef __APPLE__
     void gfx_nv_cache_early(void);   /* (gpu_d3d11.c, #638: NVIDIA's driver cache path before SDL loads the Vulkan driver) */
     gfx_nv_cache_early();
+    void gfx_mesa_cache_early(void);   /* (the same for Mesa's drivers) */
+    gfx_mesa_cache_early();
 #endif
     rt_window_init();   /* (SDL wants its window and events on the main thread, which then runs them) */
 #endif

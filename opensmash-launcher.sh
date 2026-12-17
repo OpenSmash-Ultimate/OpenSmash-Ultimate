@@ -14,6 +14,7 @@
 # from this folder with the .NET SDK, or the newest release's). The web launcher below is the fallback: with --web,
 # when OpenSmash-Launcher is not here, or when it stops at once (a missing system library: see build/launcher.log).
 root="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+[ -f "$root/tools/linux/container.sh" ] && . "$root/tools/linux/container.sh" && container_run "$root" bash "$root/opensmash-launcher.sh" "$@"   # (set up in a container: on in it)
 cd "$root" || exit 1
 mkdir -p build
 launcher="$root/OpenSmash-Launcher"

@@ -10,10 +10,16 @@ public sealed record Command(string Executable, IReadOnlyList<string> Arguments,
 
     public ProcessStartInfo StartInfo(bool capture = false)
     {
-        var info = new ProcessStartInfo(Executable) { WorkingDirectory = WorkingDirectory,
+        // (Linux: OpenSmash set up in a container, and this launcher started outside it: its Python, the build and the
+        // game go on in the container, tools/linux/container.sh, which starts them as they are when it is inside)
+        string container = Path.Combine(WorkingDirectory, "tools", "linux", "container.sh");
+        bool wrap = OperatingSystem.IsLinux() && File.Exists(Path.Combine(WorkingDirectory, "build", "container.txt")) && File.Exists(container)
+            && !File.Exists("/run/.containerenv");
+        var info = new ProcessStartInfo(wrap ? "/bin/bash" : Executable) { WorkingDirectory = WorkingDirectory,
             UseShellExecute = false, CreateNoWindow = capture,
             RedirectStandardOutput = capture, RedirectStandardError = capture,
             RedirectStandardInput = capture };
+        if (wrap) foreach (string argument in new[] { container, WorkingDirectory, Executable }) info.ArgumentList.Add(argument);
         foreach (string argument in Arguments) info.ArgumentList.Add(argument);
         info.Environment["PYTHONIOENCODING"] = "utf-8";
         info.Environment["PYTHONUNBUFFERED"] = "1";

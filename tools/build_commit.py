@@ -207,8 +207,8 @@ def reason(tree, exe=None, log=say):
         return None
     own = os.path.join(tree, "build", "ssbu.exe")
     exe = exe or own
-    # (only the tree's own Windows program: the sources' commit says nothing of another; Linux's and macOS's programs
-    # are not written into, their dates decide as before)
+    # (only the tree's own Windows program: the sources' commit says nothing of another. Linux's says its commit too
+    # (tools/linux/build_linux.py link), but its dates decide, as before; macOS's is not written into)
     if os.path.normcase(os.path.abspath(exe)) != os.path.normcase(os.path.abspath(own)) or not os.path.isfile(exe):
         return None
     now = source_commit(tree)

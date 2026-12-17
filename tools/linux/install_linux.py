@@ -96,6 +96,20 @@ PACKAGES = {
 # Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's)
 OPTIONAL = {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-tools", "zenity",
             "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"}
+# In a container (tools/linux/container.sh), also what a desktop has and a container's image has not: the window's and
+# the sound's libraries, which SDL and the launcher load as they start. And, where each card has a package of its own,
+# the graphics card's Vulkan driver (container_packages; NVIDIA's comes from the system: distrobox --nvidia, Toolbx)
+CONTAINER_PACKAGES = {
+    "dnf": ["libX11", "libXcursor", "libXext", "libXi", "libXrandr", "libXScrnSaver", "libICE", "libSM", "libxkbcommon",
+            "libwayland-client", "libwayland-cursor", "libwayland-egl", "mesa-libGL", "mesa-libEGL", "pulseaudio-libs", "pipewire-libs",
+            "alsa-lib", "systemd-libs", "libicu", "openssl-libs", "xdg-utils", "procps-ng"],
+    "pacman": ["libx11", "libxcursor", "libxext", "libxi", "libxrandr", "libxss", "libice", "libsm", "libxkbcommon", "wayland",
+               "mesa", "libpulse", "libpipewire", "alsa-lib", "icu", "openssl", "xdg-utils", "procps-ng"],
+    "apt": ["libx11-6", "libxcursor1", "libxext6", "libxi6", "libxrandr2", "libxss1", "libice6", "libsm6", "libxkbcommon0",
+            "libwayland-client0", "libwayland-cursor0", "libwayland-egl1", "libgl1", "libegl1", "libpulse0", "libpipewire-0.3-0",
+            "libasound2-plugins", "libicu-dev", "openssl", "xdg-utils", "procps"],
+}
+PACMAN_VULKAN = {"0x1002": "vulkan-radeon", "0x8086": "vulkan-intel"}
 INSTALL = {"apt": ["apt-get", "install", "-y"], "dnf": ["dnf", "install", "-y"],
            "pacman": ["pacman", "-S", "--needed", "--noconfirm"], "zypper": ["zypper", "--non-interactive", "install"],
            "rpm-ostree": ["rpm-ostree", "install", "--idempotent", "--allow-inactive"]}
@@ -708,6 +722,85 @@ def installed(manager, pkg):
     return False
 
 
+def in_container():
+    return any(os.path.exists(p) for p in ("/run/.containerenv", "/run/.toolboxenv", "/.dockerenv"))
+
+
+def container_packages(manager, vendors):
+    """What a container needs besides PACKAGES (CONTAINER_PACKAGES); vendors: the graphics cards' PCI vendors."""
+    own = [PACMAN_VULKAN[v] for v in dict.fromkeys(vendors) if v in PACMAN_VULKAN] if manager == "pacman" else []
+    return CONTAINER_PACKAGES.get(manager, []) + own
+
+
+def gpu_vendors():
+    return [(read_text(p) or "").strip() for p in sorted(glob.glob("/sys/class/drm/card*/device/vendor"))]
+
+
+def build_tools():
+    """What the build compiles with that is here already, whichever package (or none) it came from, as the names of
+    SERVES: asked by using it. A clang of another version or folder, a -devel package under another name, Homebrew's or
+    a container's own would otherwise be installed a second time. (SteamOS lists packages whose headers are not there:
+    those are not here either, and step_headers puts them back.)"""
+    have = {tool for tool in ("bison", "flex", "zenity") if shutil.which(tool)}
+    if shutil.which("kdialog"):
+        have.add("zenity")   # (either shows the password dialog)
+    if shutil.which("vulkaninfo"):
+        have.add("vulkaninfo")
+    if vulkan_ready():
+        have.add("vulkan")
+    if shutil.which("fc-match"):
+        have.add("fontconfig")
+        font = subprocess.run(["fc-match", "DejaVu Sans Mono"], capture_output=True, text=True).stdout
+        if "DejaVuSansMono" in font:
+            have.add("font")
+    if subprocess.run([sys.executable, "-c", "import venv, ensurepip"], capture_output=True).returncode == 0:
+        have.add("python")
+    here = os.path.dirname(os.path.abspath(__file__))
+    # (the folder toolchain.py picks, or its SystemExit when clang, ld.lld, llvm-ar and llvm-nm are not all there)
+    found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import toolchain; print(toolchain.CLANG)",
+                            here], capture_output=True, text=True)
+    clang = found.stdout.strip().splitlines()[-1] if found.returncode == 0 and found.stdout.strip() else None
+    if not clang:
+        return have
+    have.add("llvm")
+
+    def links(code, *libraries):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "t.cpp")
+            with open(src, "w") as f:
+                f.write(code + "\nint main() { return 0; }\n")
+            return subprocess.run([clang, "-x", "c++", src, "-fuse-ld=lld", "-o", os.path.join(tmp, "t"), "-lstdc++", *libraries],
+                                  capture_output=True).returncode == 0
+    for name, code, libraries in (("c++", "#include <stdio.h>\n#include <string>\n#include <mutex>", []),
+                                  ("sdl2", "#include <SDL2/SDL_version.h>", ["-l:libSDL2-2.0.so.0"]),
+                                  ("opus", "#include <opus/opus.h>", ["-lopus"]),
+                                  ("vpx", "#include <vpx/vpx_decoder.h>", ["-lvpx"])):
+        if links(code, *libraries):
+            have.add(name)
+    return have
+
+
+# The packages each of build_tools' names stands for
+SERVES = {
+    "llvm": {"clang", "lld", "llvm"}, "c++": {"g++", "gcc-c++", "gcc"}, "bison": {"bison"}, "flex": {"flex"},
+    "sdl2": {"libsdl2-dev", "SDL2-devel", "sdl2"}, "opus": {"libopus-dev", "opus-devel", "opus", "libopus-devel"},
+    "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"},
+    "vulkan": {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel"},
+    "vulkaninfo": {"vulkan-tools"}, "zenity": {"zenity"}, "python": {"python3-venv", "python3", "python"},
+    "fontconfig": {"fontconfig"}, "font": {"fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"},
+}
+
+
+def served(have):
+    """The packages that need not be installed, for what build_tools found."""
+    return {pkg for name in have for pkg in SERVES[name]}
+
+
+def build_ready(have):
+    """Whether what the build cannot do without is all there."""
+    return {"llvm", "c++", "bison", "flex", "sdl2", "opus", "vpx", "python"} <= set(have)
+
+
 def sudo_command(cmd, euid=None, tty=None, askpass=None):
     """cmd as root: as it is for root; through sudo, which asks for the password in the terminal - or, with no
     terminal (the launcher's setup page runs this), with sudo -A through SUDO_ASKPASS's program (a password
@@ -751,9 +844,9 @@ def layer_failed(needed):
     if os.environ.get("SSBU_LAYER_HINT") == "0":
         return text
     return (text + " If it says it could not depsolve, or that a package is \"filtered out by exclude filtering\" "
-            "(Bazzite and other images leave some of Fedora's packages out), this system can't take them: set up and "
-            "build inside a Fedora container where dnf works (toolbox or distrobox), and start the game from that "
-            "container too. docs/LINUX.md, \"Image-based systems\".")
+            "(Bazzite and other images leave some of Fedora's packages out), this system can't take them: run bash "
+            "install-opensmash.sh without --host-packages, which sets OpenSmash up in a container (toolbox or distrobox). "
+            "docs/LINUX.md, \"Image-based systems\".")
 
 
 def still_missing(wanted, is_installed):
@@ -786,8 +879,10 @@ def read_only(path="/usr"):
 
 def need_writable_system():
     if read_only():
-        raise Stop("The system's folders are read-only, so packages can't be added or put back. Make them writable "
-                   "(on SteamOS: sudo steamos-readonly disable), then run bash install-opensmash.sh again.")
+        raise Stop("The system's folders are read-only, so packages can't be added or put back. Run bash "
+                   "install-opensmash.sh in a terminal without --host-packages: it sets OpenSmash up in a container, which "
+                   "a system update leaves alone. To add them to the system all the same (SteamOS: sudo steamos-readonly "
+                   "disable; its next update removes them), make it writable and run this again with --host-packages.")
 
 
 def debian_cxx_headers(manager, dry):
@@ -854,6 +949,12 @@ def step_packages(a):
     fields = os_release(read_text("/etc/os-release"))
     manager = package_manager(fields, lambda tool: shutil.which(INSTALL[tool][0]) is not None,
                               image_based=os.path.exists("/run/ostree-booted"))
+    have = build_tools()
+    here = served(have)
+    if not manager and build_ready(have):
+        info(f"{fields.get('PRETTY_NAME', 'this distribution')}: what the build needs is there")
+        step_headers(None, a)
+        return
     if not manager:
         info(f"{fields.get('PRETTY_NAME', 'this distribution')}: no package list for it here. Install these (or what "
              "your distribution calls them) yourself, then run this again with --no-packages:")
@@ -862,14 +963,28 @@ def step_packages(a):
             raise Stop("Install the packages above, then run this again with --no-packages.")
         step_headers(None, a)
         return
-    wanted = PACKAGES[manager]
-    missing = [p for p in wanted if not installed(manager, p)]
+    wanted = list(PACKAGES[manager])
+    extra = [p for p in container_packages(manager, gpu_vendors()) if p not in wanted] if in_container() else []
+    optional = OPTIONAL | set(extra)
+    wanted += extra
+    missing = [p for p in wanted if p not in here and not installed(manager, p)]
+    other = [p for p in wanted if p in here and not installed(manager, p)]
+    if other:
+        info(f"there already, from another package or version, so not installed: {', '.join(other)}")
     if not missing:
-        info(f"installed ({manager}): {', '.join(wanted)}")
+        info(f"installed ({manager}): {', '.join(p for p in wanted if p not in other)}")
     elif a.no_packages:
         info(f"not installing (--no-packages); missing: {', '.join(missing)}")
+    elif manager == "rpm-ostree" and not a.host_packages:
+        needed = [p for p in missing if p not in OPTIONAL]
+        if needed:
+            raise Stop(f"missing: {', '.join(needed)}. This system comes as an image, and adding packages to it (rpm-ostree's "
+                       "layering) can hold back or break its updates, so it is not done by itself. Run bash install-opensmash.sh "
+                       "in a terminal: it sets OpenSmash up in a container, after asking. To layer them all the same, add "
+                       "--host-packages. docs/LINUX.md, \"Image-based systems\".")
+        info(f"not added to the system (an image-based one), and not needed for the build: {', '.join(missing)}")
     elif manager == "rpm-ostree":
-        info(f"adding {', '.join(missing)} to the system with rpm-ostree (an image-based system); sudo asks for your "
+        info(f"--host-packages: adding {', '.join(missing)} to the system with rpm-ostree (an image-based system); sudo asks for your "
              "password. This takes some minutes.")
         needed = [p for p in missing if p not in OPTIONAL]
         if not install_layered(missing, lambda cmd: sudo_run(cmd, a.dry_run)):
@@ -882,11 +997,13 @@ def step_packages(a):
             need_writable_system()
         if manager == "apt" and not sudo_run(["apt-get", "update"], a.dry_run):
             raise Stop("apt-get update failed (see above). Fix that, then run this again.")
-        if not sudo_run([*INSTALL[manager], *missing], a.dry_run):
+        # (a container's Arch may be months old, and pacman can't install from an old list: brought up to date with it)
+        install = ["pacman", "-Syu", "--needed", "--noconfirm"] if manager == "pacman" and in_container() else INSTALL[manager]
+        if not sudo_run([*install, *missing], a.dry_run):
             # (one name this distribution does not know fails them all: each on its own, to say which)
             info("installing them one at a time, to see which one fails")
             failed = [p for p in missing if not sudo_run([*INSTALL[manager], p], a.dry_run)]
-            needed = [p for p in failed if p not in OPTIONAL]
+            needed = [p for p in failed if p not in optional]
             if needed:
                 raise Stop(f"These packages could not be installed (see above): {', '.join(needed)}. Install them (or "
                            "what your distribution calls them) yourself, then run this again with --no-packages.")
@@ -895,7 +1012,7 @@ def step_packages(a):
     if manager == "apt" and not a.no_packages:
         debian_cxx_headers(manager, a.dry_run)
     if missing and not a.no_packages and not a.dry_run:   # (installed, as far as the package manager said: are they there?)
-        still = still_missing(wanted, lambda p: installed(manager, p))
+        still = still_missing([p for p in missing if p not in optional], lambda p: installed(manager, p))
         if still and manager == "rpm-ostree":
             raise Stop("The packages are added to the system for its next start (they could not be applied to the "
                        "running one): restart the PC, then run bash install-opensmash.sh again.")
@@ -1219,9 +1336,16 @@ def main(argv=None):
     ap.add_argument("--no-update", action="store_true", help="don't look for a newer OpenSmash")
     ap.add_argument("--update-only", action="store_true", help="only get the newest OpenSmash (the launcher's Update)")
     ap.add_argument("--no-packages", action="store_true", help="don't install packages from the distribution")
+    ap.add_argument("--container", action="store_true", help="on an image-based system (Fedora Atomic, Universal Blue, SteamOS): "
+                    "make OpenSmash's container without asking (tools/linux/container.sh)")
+    ap.add_argument("--host-packages", action="store_true", help="on an image-based system: add the packages to the system itself "
+                    "instead of a container (rpm-ostree's layering; can break the system's updates)")
+    ap.add_argument("--check-packages", action="store_true", help="only say, by the exit code, whether what the build needs is there")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)
+    if a.check_packages:
+        return 0 if build_ready(build_tools()) and not missing_headers(None, os.path.exists) else 1
     print("OpenSmash setup (Linux)")
     print(f"  {ROOT}")
     if a.dry_run:

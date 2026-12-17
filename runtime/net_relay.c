@@ -2837,7 +2837,19 @@ static DWORD WINAPI client_thread(LPVOID unused) {
                 reject_detail[0] = 0;
                 if (n >= REJECT_SIZE + 2 + BUILD_LEN + 5 && buf[REJECT_SIZE] == 'W' && buf[REJECT_SIZE + 1] == 'D')
                     refusal_detail(buf + REJECT_SIZE + 2, n - REJECT_SIZE - 2, reject_detail, sizeof reject_detail);
-                fprintf(stderr, "[net] the relay refused: %s%s%s\n", reject_text, reject_detail[0] ? "\n[net]   " : "", reject_detail);
+                {   /* (the same refusal comes every 2 s while the game keeps asking: said once, then every 10 minutes) */
+                    static char said[sizeof reject_text];
+                    static u64 said_at;
+                    static u32 again;
+                    if (!strcmp(said, reject_text) && now_ms() - said_at < 600000) again++;
+                    else {
+                        fprintf(stderr, "[net] the relay refused: %s%s%s\n", reject_text, reject_detail[0] ? "\n[net]   " : "", reject_detail);
+                        if (again && !strcmp(said, reject_text)) fprintf(stderr, "[net]   (and %u times more since it was last said)\n", again);
+                        memcpy(said, reject_text, sizeof said);
+                        said_at = now_ms();
+                        again = 0;
+                    }
+                }
                 Sleep(2000);
             }
             break;

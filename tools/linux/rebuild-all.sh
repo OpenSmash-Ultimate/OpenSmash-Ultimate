@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+if [ -f "$root/tools/linux/container.sh" ]; then . "$root/tools/linux/container.sh"; container_run "$root" bash "$root/tools/linux/rebuild-all.sh" "$@"; fi   # (set up in a container: on in it)
 cd "$root"
 
 py=""

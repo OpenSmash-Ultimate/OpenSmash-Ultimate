@@ -39,10 +39,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>      /* (the Vulkan ICD manifests, for warm.done's driver key) */
+#include <signal.h>
 #include <sys/file.h>  /* flock: one warm pass at a time */
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/uio.h>   /* process_vm_readv */
+#include "linux/dxvk_cache.h"   /* (DXVK's and Mesa's shader caches, kept between runs) */
 #include <unistd.h>
 #endif
 
@@ -468,6 +470,18 @@ static void game_lock_take(void) {
 }
 #endif
 
+#ifdef __linux__
+/* Any exit() once the renderer runs - the game's own, or Xlib's when the X server goes (a Game Mode session closing) -
+ * ends here, with the code it was given: the C++ libraries' destructors would otherwise run under DXVK's and the
+ * driver's threads ("terminate called after throwing an instance of 'std::system_error'"). What the game registered
+ * later (the lobby's goodbye, the router's port) has run by then; ExitProcess ends the same way. */
+static void exit_now(int code, void *unused) {
+    (void)unused;
+    fflush(NULL);
+    _exit(code);
+}
+#endif
+
 /* Direct3D 11 is DXVK's: always on Linux; on Windows when d3d11.dll is not the system's (the
  * DXVK test builds of tools/linux/wintest.py). */
 static int on_dxvk(void) {
@@ -581,6 +595,10 @@ void gfx_nv_cache_early(void) {
     if (e && !strcmp(e, "0")) return;
     nv_cache_vulkan_setup(cache_dir());
 }
+#endif
+#ifdef __linux__
+/* (host.c, before SDL makes the window, as above) Mesa's shader cache in the folder the warm pass filled */
+void gfx_mesa_cache_early(void) { mesa_cache_setup(0); }
 #endif
 
 /* The graphics cards' names, fastest first, without the software ones (the settings menu). */
@@ -747,6 +765,9 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
 #ifdef _WIN32
     chosen = pick_adapter(&warp);
 #endif
+#ifdef __linux__
+    dxvk_cache_open(15000);
+#endif
     HRESULT made = D3D11CreateDevice((IDXGIAdapter *)chosen, chosen ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
                                      NULL, flags | render_flags, levels, 2, D3D11_SDK_VERSION, &dev, NULL, &ctx);
     if (chosen) IDXGIAdapter1_Release(chosen);
@@ -808,7 +829,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
         if (ad.VendorId == 0x10005 || strstr(name, "llvmpipe") || strstr(name, "lavapipe"))
             fprintf(stderr, "[gfx] note: this is a software renderer (no Vulkan GPU driver found): expect a low frame rate\n");
     }
-    nvidia = 0;   /* (the compile device is for NVIDIA's Direct3D driver and DXVK's: see below) */
+    nvidia = 0;   /* (the compile device is for NVIDIA's Direct3D driver: see below) */
 #endif
     const char *cd = getenv("SSBU_COMPILE_DEVICE");
     /* A device of its own for the compiler threads' first make of a program (create_noted): the
@@ -817,8 +838,17 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
      * threads making programs on the render device queue behind one another - a first use's waits
      * stretched to 48 ms - and a slow one (RADV still compiling a layout its cache lacks) holds
      * the render device's lock besides. DXVK's shader cache is shared by its devices, and RADV's
-     * disk cache is too, so what the compile device makes, the render device's own make finds. */
-    if ((cd ? atoi(cd) : nvidia || on_dxvk()) &&
+     * disk cache is too, so what the compile device makes, the render device's own make finds.
+     * Not on Linux: DXVK 3.1.1 does not find there what another device made in the same run (its table is read at the
+     * start only), so each program was converted and its pipeline library compiled twice - 2,107 programs took 164
+     * CPU-seconds with the second device and 69 without (DXVK 3.1.1 on Windows, RX 6800 XT), and on a Steam Deck's
+     * 4 cores that work is what the first matches wait behind. SSBU_COMPILE_DEVICE=1 brings it back. */
+#ifdef _WIN32
+#define COMPILE_ON_OWN (nvidia || on_dxvk())
+#else
+#define COMPILE_ON_OWN nvidia
+#endif
+    if ((cd ? atoi(cd) : COMPILE_ON_OWN) &&
         FAILED(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, flags | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
                                  levels, 2, D3D11_SDK_VERSION, &compile_dev, NULL, NULL)))
         compile_dev = NULL;
@@ -909,6 +939,9 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
         if (t) CloseHandle(t); else prewarm_listed = 2;
     }
     else if (!prewarm) fprintf(stderr, "[gfx] prewarm: off (SSBU_SHADER_PREWARM=1 turns it on)\n");
+#ifdef __linux__
+    on_exit(exit_now, NULL);
+#endif
     ready = 1;
     fprintf(stderr, "[gfx] Direct3D 11 ready%s\n", compile_dev ? " (shaders compile on a device of their own first)" : "");
     if (nvidia) nv_cache_check(0);   /* (the driver's cache size against its setting, in the log: gpu_nvcache.c) */
@@ -1050,6 +1083,9 @@ typedef struct Shader {
     int cached;            /* an earlier run compiled it (its job is a load) */
     u64 asked_ms;          /* when a draw first asked for it (GetTickCount64), for the first-use log */
     struct Prewarm *prewarm;   /* a prewarm job (not a shader of the game yet): the entry it fills */
+#ifndef _WIN32
+    u32 waited_ms;         /* how long draws have waited for it so far (wait_cached_shader) */
+#endif
     int drawn;             /* a draw (or launch) has used it: its first one was timed (first_draw_done) */
     u64 used;              /* the frame (gfx_stat_presented) a draw last asked for it */
 } Shader;
@@ -1192,6 +1228,55 @@ static HRESULT create_on(ID3D11Device *d, int stage, const void *code, size_t si
                                   : ID3D11Device_CreateComputeShader(d, code, size, NULL, (ID3D11ComputeShader **)obj);
 }
 
+#ifndef _WIN32
+/* (Linux, on a compiler thread) a compute program launched once on a device of its own before the game gets it.
+ * DXVK compiles a compute program's pipeline when it is first launched, on the thread that records the rendering
+ * device's commands: every frame stood still behind it, up to 8 s for the skinning programs of a first match on a
+ * cold driver cache (#638; a Steam Deck's log has two such stalls, 10 and 14 s). Here the driver compiles it for this
+ * device, and keeps the code in its disk cache, where the rendering device's own make (create_noted, next) finds it.
+ * The launches asked for meanwhile are skipped, as they are while the program itself is still compiling.
+ * No code: only its device is made (prewarm_main, so that the first program does not wait for that).
+ * SSBU_COMPUTE_FIRST=0: not here (as v0.6.2). */
+static void compute_first_launch(const void *code, size_t size) {
+    static SRWLOCK one = SRWLOCK_INIT;   /* (one at a time: the device's context is not for several threads) */
+    static ID3D11Device *d;
+    static ID3D11DeviceContext *c;
+    static ID3D11Query *done;
+    static int off;
+    AcquireSRWLockExclusive(&one);
+    if (!off && !d) {
+        const char *e = getenv("SSBU_COMPUTE_FIRST");
+        D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+        D3D11_QUERY_DESC qd = {D3D11_QUERY_EVENT, 0};
+        IDXGIDevice *same = NULL;
+        IDXGIAdapter *adapter = NULL;
+        off = (e && !strcmp(e, "0")) || FAILED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&same)) ||
+              FAILED(IDXGIDevice_GetAdapter(same, &adapter)) ||
+              FAILED(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, levels, 2, D3D11_SDK_VERSION, &d, NULL, &c)) ||
+              FAILED(ID3D11Device_CreateQuery(d, &qd, &done));
+        if (adapter) IDXGIAdapter_Release(adapter);
+        if (same) IDXGIDevice_Release(same);
+    }
+    ID3D11ComputeShader *cs = NULL;
+    if (!off && code && SUCCEEDED(ID3D11Device_CreateComputeShader(d, code, size, NULL, &cs))) {
+        u64 t0 = GetTickCount64();
+        ID3D11DeviceContext_CSSetShader(c, cs, NULL, 0);
+        ID3D11DeviceContext_Dispatch(c, 1, 1, 1);   /* (nothing bound: it reads zeros and writes nowhere) */
+        ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
+        ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)done);
+        ID3D11DeviceContext_Flush(c);
+        while (ID3D11DeviceContext_GetData(c, (ID3D11Asynchronous *)done, NULL, 0, 0) == S_FALSE && GetTickCount64() - t0 < 30000) Sleep(1);
+        u64 ms = GetTickCount64() - t0;
+        if (ms > 50) {
+            Sleep(100);   /* (Mesa writes its disk cache on a thread of its own) */
+            fprintf(stderr, "[gfx] a compute program's driver code took %llu ms, made beside the game\n", (unsigned long long)ms);
+        }
+        ID3D11ComputeShader_Release(cs);
+    }
+    ReleaseSRWLockExclusive(&one);
+}
+#endif
+
 /* (on a compiler thread) the driver's compile of DXBC, noted for crash reports: on the compile
  * device, which compiles right here (its object is not needed: the rendering device finds the
  * GPU code in the driver's cache - measured 3.5 ms of its time a shader instead of 190 ms),
@@ -1202,6 +1287,9 @@ static int create_noted(struct Compiler *me, Shader *s, const void *code, size_t
     me->dxbc_size = size;
     me->step = STEP_DRIVER;
     void *warm = NULL;
+#ifndef _WIN32
+    if (s->stage == SHADER_COMPUTE) compute_first_launch(code, size);
+#endif
     /* (the compile device first even while the first frame waits, prewarm_gate: made on the game's device alone, NVIDIA's
      * driver left the work to its own threads, which then took 300-420 CPU-seconds every 30 s of play on 16 threads and
      * twice the late frames - measured 2026-11-10, a cold start) */
@@ -1866,6 +1954,9 @@ static void prewarm_gate(void) {
 static DWORD WINAPI prewarm_main(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"shader prewarm");
+#ifndef _WIN32
+    compute_first_launch(NULL, 0);
+#endif
     const char *mb = getenv("SSBU_SHADER_PREWARM_MB");
     u64 ram = total_ram_bytes();
     if (mb) prewarm_budget = strtoull(mb, NULL, 10) << 20;
@@ -2619,7 +2710,7 @@ typedef struct WarmRun {
     const char *dir;
     Found *files;
     u32 n;
-    u8 *done;   /* per file: drawn (or refused) by this run or an earlier one */
+    u8 *done;   /* per file: 1 drawn (or refused) by this run, 2 by an earlier one */
     IDXGIAdapter1 *adapter;
     volatile LONG next, drawn, finished, failed, slow, stop, devices, device_failures;
 } WarmRun;
@@ -2742,6 +2833,10 @@ static u64 warm_driver_key(void) {
     warm_driver_lib(&h, (const void *)D3D11CreateDevice);
     warm_driver_lib(&h, (const void *)CreateDXGIFactory1);
     warm_driver_icds(&h);
+#ifdef __linux__
+    const char *mesa = getenv("MESA_SHADER_CACHE_DIR");   /* (an empty folder needs everything drawn again: mesa_cache_setup) */
+    if (mesa && *mesa) h = (h ^ name_hash(mesa)) * 1099511628211ull;
+#endif
     return h;
 }
 
@@ -2751,13 +2846,17 @@ static u64 warm_exe_key(void) {
     return (u64)st.st_size * 1099511628211ull ^ ((u64)st.st_mtime << 32) ^ (u64)st.st_ino;
 }
 
-static DWORD WINAPI warm_worker(void *arg) {
-    WarmRun *r = arg;
+/* How many programs a device of the pass draws before it is let go for a new one. A device keeps every pipeline it
+ * made: some 200 MB a thousand programs (#638), 13 GB for the whole cache, which ended the pass on a PC with less
+ * memory, with nothing in warm.done. Letting the device go also waits for DXVK to write its shader cache. */
+#define WARM_DEVICE_SHADERS 2048
+
+/* (a worker) draws with one device; 1: there is more to draw, with the next one */
+static int warm_device(WarmRun *r) {
     D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     ID3D11Device *d = NULL;
     ID3D11DeviceContext *c = NULL;
-    SetThreadDescription(GetCurrentThread(), L"shader warm");
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    u32 here = 0;
     /* (SSBU_D3D_DEBUG: Direct3D's debug layer, a draw it refused counted as not drawn, its message on stderr) */
     UINT debug = getenv("SSBU_D3D_DEBUG") ? D3D11_CREATE_DEVICE_DEBUG : 0;
     UINT flags = D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS | debug;
@@ -2770,7 +2869,7 @@ static DWORD WINAPI warm_worker(void *arg) {
         if (InterlockedIncrement(&r->device_failures) == 1)
             fprintf(stderr, "[warm] cannot create a Direct3D 11 device (Vulkan): %#lx%s\n", (unsigned long)made,
                     debug ? " (tried with SSBU_D3D_DEBUG too)" : "");
-        return 1;
+        return 0;
     }
     InterlockedIncrement(&r->devices);
     ID3D11InfoQueue *iq = NULL;
@@ -2780,8 +2879,9 @@ static DWORD WINAPI warm_worker(void *arg) {
     QueryPerformanceFrequency(&freq);
     if (w && warmer_init(w, d, c)) {
         u32 pending = 0, drawn_pending = 0;   /* (done, and of those drawn, since the last wait) */
-        for (LONG i; !r->stop && (i = InterlockedIncrement(&r->next) - 1) < (LONG)r->n;) {
+        for (LONG i; !r->stop && here < WARM_DEVICE_SHADERS && (i = InterlockedIncrement(&r->next) - 1) < (LONG)r->n;) {
             if (r->done[i]) continue;   /* (an earlier run drew it) */
+            here++;
             r->done[i] = 1;
             u64 hash, tables;
             u32 vs_outputs;
@@ -2854,7 +2954,39 @@ static DWORD WINAPI warm_worker(void *arg) {
     if (iq) ID3D11InfoQueue_Release(iq);
     ID3D11DeviceContext_Release(c);
     ID3D11Device_Release(d);
+    return here >= WARM_DEVICE_SHADERS && !r->stop;
+}
+
+static DWORD WINAPI warm_worker(void *arg) {
+    SetThreadDescription(GetCurrentThread(), L"shader warm");
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    while (warm_device(arg)) {}
     return 0;
+}
+
+/* (Ctrl+C, or the launcher's Cancel) the pass stops as it does for a game: the programs being drawn finish, and
+ * warm.done gets what was drawn. Before, all of it was lost, and the kill cut DXVK's cache short (dxvk_cache.h). */
+static volatile sig_atomic_t warm_stop_asked;
+static void warm_stop_signal(int sig) { (void)sig; warm_stop_asked = 1; }
+
+/* What has been drawn so far, of the first `upto` files, for the next run (warm.done: head, then the names' hashes
+ * sorted). */
+static void warm_done_write(const WarmRun *r, WarmDone *head, const char *path, u32 upto) {
+    char tmp[1110];
+    u64 *names = malloc(sizeof *names * (r->n + 1));
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    FILE *f = names ? fopen(tmp, "wb") : NULL;
+    if (f) {
+        u32 k = 0;
+        for (u32 i = 0; i < r->n; i++)   /* (2: drawn by an earlier run) */
+            if (r->done[i] == 2 || (r->done[i] && i < upto)) names[k++] = name_hash(r->files[i].name);
+        qsort(names, k, sizeof *names, by_u64);
+        head->count = k;
+        int ok = fwrite(head, sizeof *head, 1, f) == 1 && fwrite(names, sizeof *names, k, f) == k;
+        ok &= !fclose(f);
+        if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
+    }
+    free(names);
 }
 
 int gfx_warm_shaders_main(const char *dir, const char *arg) {
@@ -2862,6 +2994,17 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
     if (lock == -2) { fprintf(stderr, "[warm] another warm pass is running in %s; skipping\n", dir); return 0; }
     if (lock < 0) fprintf(stderr, "[warm] cannot make %s/warm.lock (%s): going on without it\n", dir, strerror(errno));
     nv_cache_vulkan_setup(dir);   /* (NVIDIA: the GPU code it compiles goes where the game will read it, gpu_nvcache.c) */
+#ifdef __linux__
+    mesa_cache_setup(1);          /* (and Mesa's: the game uses the folder once this pass has made it) */
+    if (!dxvk_cache_open(15000)) {
+        fprintf(stderr, "[warm] not warmed now: what it made would not be kept\n");
+        if (lock >= 0) close(lock);
+        return 1;
+    }
+    signal(SIGTERM, warm_stop_signal);
+    signal(SIGINT, warm_stop_signal);
+    signal(SIGPIPE, warm_stop_signal);   /* (the launcher that reads these lines has gone: #638's code -13) */
+#endif
     int rewarm = (arg && !strcmp(arg, "rewarm")) || (getenv("SSBU_SHADER_WARM_ALL") && atoi(getenv("SSBU_SHADER_WARM_ALL")));
     /* the processor below what the user does, as the compile workers are (Prepare Shaders runs it; a game
      * that starts meanwhile stops it: game_running) */
@@ -2876,7 +3019,7 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
     memcpy(head.magic, WARM_DONE_MAGIC, sizeof head.magic);
     head.driver = warm_driver_key();
     head.exe = warm_exe_key();
-    char path[1100], tmp[1110];
+    char path[1100];
     WarmRun r;
     memset(&r, 0, sizeof r);
     r.dir = dir;
@@ -2910,7 +3053,7 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
         done_matches = 1;
         for (u32 i = 0; i < r.n; i++) {
             u64 k = name_hash(r.files[i].name);
-            if (bsearch(&k, names, had.count, sizeof *names, by_u64)) { r.done[i] = 1; before++; }
+            if (bsearch(&k, names, had.count, sizeof *names, by_u64)) { r.done[i] = 2; before++; }
         }
     }
     if (f) fclose(f);
@@ -2961,7 +3104,7 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
     /* No WaitForMultipleObjects here: wait on each thread in turn, checking the count meanwhile, so
      * the Prepare Shaders window keeps showing progress without a line for every shader. */
     u32 last = 0;
-    u64 next_ms = GetTickCount64() + 5000, waiting_since = 0, releasing_since = 0;
+    u64 next_ms = GetTickCount64() + 5000, waiting_since = 0, releasing_since = 0, keep_ms = GetTickCount64() + 60000;
     for (;;) {
         u32 live = 0;
         for (u32 i = 0; i < started; i++) {
@@ -2977,8 +3120,16 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
             InterlockedExchange(&r.stop, 1);
             fprintf(stderr, "[warm] a game started: stopping; the rest is drawn once it has closed\n");
         }
+        if (!r.stop && warm_stop_asked) {
+            InterlockedExchange(&r.stop, 1);
+            fprintf(stderr, "[warm] asked to stop: keeping what is drawn\n");
+        }
         LONG at = r.next;
         if (at > (LONG)r.n) at = (LONG)r.n;
+        if (GetTickCount64() >= keep_ms) {   /* (every minute, should the pass be killed: all but the batches being drawn) */
+            keep_ms = GetTickCount64() + 60000;
+            if (at > (LONG)(started * (WARM_BATCH + 1))) warm_done_write(&r, &head, path, (u32)at - started * (WARM_BATCH + 1));
+        }
         /* (only work whose batch has finished, not just been drawn; before: earlier runs) */
         LONG done = (LONG)before + r.finished;
         if (done > (LONG)r.n) done = (LONG)r.n;
@@ -3005,21 +3156,9 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
     }
     /* what has been drawn, for the next run */
     u32 ndone = 0;
-    for (u32 i = 0; i < r.n; i++) ndone += r.done[i];
-    names = malloc(sizeof *names * (ndone + 1));
-    snprintf(tmp, sizeof tmp, "%s.new", path);
-    if (names && ndone > before && (f = fopen(tmp, "wb"))) {
-        u32 k = 0;
-        for (u32 i = 0; i < r.n; i++)
-            if (r.done[i]) names[k++] = name_hash(r.files[i].name);
-        qsort(names, k, sizeof *names, by_u64);
-        head.count = k;
-        int ok = fwrite(&head, sizeof head, 1, f) == 1 && fwrite(names, sizeof *names, k, f) == k;
-        ok &= !fclose(f);
-        if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
-    }
-    free(names);
-    int no_device = r.device_failures && !r.devices;
+    for (u32 i = 0; i < r.n; i++) ndone += r.done[i] != 0;
+    if (ndone > before) warm_done_write(&r, &head, path, r.n);
+    int no_device = r.device_failures && (!r.devices || (ndone < r.n && !r.stop));
     snprintf(path, sizeof path, "%s/warm.log", dir);
     FILE *out = fopen(path, "w");
     if (out) {
@@ -3028,7 +3167,7 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
         u32 left = r.n - ndone;
         char rest[160];
         if (no_device) snprintf(rest, sizeof rest, "no Direct3D 11 device (Vulkan): the cache was not warmed");
-        else if (left) snprintf(rest, sizeof rest, "%u left for the next run%s", left, r.stop ? " (a game started)" : "");
+        else if (left) snprintf(rest, sizeof rest, "%u left for the next run%s", left, warm_stop_asked ? " (stopped)" : r.stop ? " (a game started)" : "");
         else snprintf(rest, sizeof rest, "all %u of the cache drawn", r.n);
         fprintf(out, "%04u-%02u-%02u %02u:%02u: %ld shaders drawn once on %s in %.1f s, %ld of them took over %.0f ms to create or draw, %ld not drawn; "
                      "%u drawn before; %s\n",
@@ -3045,7 +3184,7 @@ int gfx_warm_shaders_main(const char *dir, const char *arg) {
     free(r.files);
     if (r.adapter) IDXGIAdapter1_Release(r.adapter);
     if (lock >= 0) close(lock);
-    return no_device ? 1 : r.stop && ndone < r.n ? 3 : 0;   /* (3: a game started; Prepare Shaders carries on after it) */
+    return no_device ? 1 : warm_stop_asked && ndone < r.n ? 4 : r.stop && ndone < r.n ? 3 : 0;   /* (3: a game started; Prepare Shaders carries on after it) */
 }
 #endif
 
@@ -3187,6 +3326,36 @@ static void video_memory(u64 *local, u64 *shared) {
     if (a) IDXGIAdapter_Release(a);
     if (dd) IDXGIDevice_Release(dd);
 }
+#ifdef __linux__
+/* The processor time DXVK's own threads took since the last [status] line: its compilers (dxvk-shader) and the one
+ * that records the commands (dxvk-cs), which also waits for a pipeline that is not made yet. The first-draws line
+ * above can't show that work: a draw returns before DXVK has done any of it. */
+static void dxvk_threads_line(void) {
+    static double seen[2], seen_at;
+    double now[2] = {0, 0}, at = (double)rt_clock_ns() / 1e9, ticks = (double)sysconf(_SC_CLK_TCK);
+    glob_t g = {0};
+    if (glob("/proc/self/task/*/stat", 0, NULL, &g)) return;
+    for (size_t i = 0; i < g.gl_pathc; i++) {
+        FILE *f = fopen(g.gl_pathv[i], "r");
+        char line[512], *name, *end;
+        unsigned long user, sys;
+        size_t n = f ? fread(line, 1, sizeof line - 1, f) : 0;
+        if (f) fclose(f);
+        line[n] = 0;
+        if (!(name = strchr(line, '(')) || !(end = strrchr(line, ')'))) continue;
+        int kind = !strncmp(name + 1, "dxvk-shader", 11) ? 0 : !strncmp(name + 1, "dxvk-cs", 7) ? 1 : -1;
+        if (kind >= 0 && sscanf(end + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &sys) == 2)
+            now[kind] += (double)(user + sys) / ticks;
+    }
+    globfree(&g);
+    if (seen_at > 0)
+        fprintf(stderr, "[status] DXVK: its shader compilers took %.1f CPU-seconds and its command thread %.1f in the last %.0f s\n",
+                now[0] > seen[0] ? now[0] - seen[0] : 0.0, now[1] > seen[1] ? now[1] - seen[1] : 0.0, at - seen_at);
+    memcpy(seen, now, sizeof seen);
+    seen_at = at;
+}
+#endif
+
 void d3d11_status_lines(void) {
     if (!ready) return;
 #ifdef _WIN32
@@ -3205,6 +3374,10 @@ void d3d11_status_lines(void) {
     fprintf(stderr, "[status] first draws with a shader: %llu, %llu of them over 4 ms (%.0f ms in all); longest %.1f ms (%s)\n",
             gfx_stat_first_draws, gfx_stat_first_slow, first_slow_ms, first_longest_ms, first_longest);
     LeaveCriticalSection(&lock);
+#ifdef __linux__
+    dxvk_threads_line();
+    if (!pipeline_states) return;   /* (counted during the first start's settle only: no line of zeros otherwise) */
+#endif
     u64 last = pipeline_last_new;
     if (pipeline_last_slow > last) last = pipeline_last_slow;
     fprintf(stderr, "[status] pipeline states: %ld distinct draw states, %ld new over %.0f ms (longest %.1f ms); last new %.1f s ago\n",
@@ -3426,6 +3599,18 @@ static u64 fingerprint(int stage, const u8 *p, u32 size) {   /* 32 words spread 
     return h;
 }
 
+/* Between two looks at a program being made. Windows: the rest of the time slice. Linux: sched_yield gave the
+ * processor only to threads waiting on this very core, so the wait kept a core busy that the compiler threads
+ * could have had. */
+#ifdef _WIN32
+#define wait_pause() SwitchToThread()
+#else
+static void wait_pause(void) {
+    struct timespec t = {0, 100000};
+    nanosleep(&t, NULL);
+}
+#endif
+
 /* ---- first-use waits: how long the renderer waited for cached programs' objects (vs, ps, cs)
  * and unpacking textures (see unpack_texture) - what the [status] first-draws line does not
  * include. Several waits in one frame add up to the hitch a new move's first frame takes: bursts
@@ -3581,7 +3766,7 @@ static Shader *find_shader_ex(u64 g, int stage, u32 vs_outputs, const CbBinding 
      * draw is an effect missing the first time it is used (vertex and pixel programs too). */
     if (stage == SHADER_COMPUTE && s->cached) {
         u64 t0 = GetTickCount64();
-        for (u64 until = t0 + 250; s->state == 0 && GetTickCount64() < until;) SwitchToThread();
+        for (u64 until = t0 + 250; s->state == 0 && GetTickCount64() < until;) wait_pause();
         wait_logged(GetTickCount64() - t0, stage, s->name);
     }
     return s;
@@ -3610,7 +3795,16 @@ static void wait_cached_shader(Shader *s, int stage) {
     /* DXVK's loads measured well inside 50 ms; native Direct3D's (the first-use logs) reached
      * 140 ms on a cold disk, so give them upstream's 250 ms budget. */
     u64 until = t0 + (on_dxvk() ? 50 : 250);
-    for (; s->state == 0 && GetTickCount64() < until;) SwitchToThread();
+#ifndef _WIN32
+    /* (50 ms for the program, not for each draw that asks for it: one whose making took 429 ms held eight draws
+     * 50 ms each. After that its draws are skipped until it is ready, as a program's not in the cache are.) */
+    if (s->waited_ms >= 50) return;
+    until -= s->waited_ms;
+#endif
+    for (; s->state == 0 && GetTickCount64() < until;) wait_pause();
+#ifndef _WIN32
+    s->waited_ms += (u32)(GetTickCount64() - t0);
+#endif
     wait_logged(GetTickCount64() - t0, stage, s->name);
 }
 

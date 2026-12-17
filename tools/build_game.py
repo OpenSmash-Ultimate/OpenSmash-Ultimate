@@ -1748,12 +1748,12 @@ def build(a):
         jobs = gen_jobs = a.jobs
         if not jobs:
             gb = installed_ram_gb()
-            budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0" and not LINUX and not MACOS
+            budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0" and not MACOS
             jobs, gen_jobs = jobs_for_pc(gb, os.cpu_count(), budget) if gb else (4, 4)
             log(f"  {jobs} jobs at a time, for {gb:.0f} GB of RAM" + (f" and {os.cpu_count()} processor threads" if jobs != gen_jobs else "")
                 if gb else f"  {jobs} jobs at a time (the RAM size is unknown)")
         if LINUX:
-            build_linux_program(jobs, dll)
+            build_linux_program(jobs, dll, gen_jobs)
         elif MACOS:
             build_mac_program(jobs, dll)
         else:
@@ -1803,15 +1803,16 @@ def online_files(log):
     of.ensure(os.path.dirname(EXE), log=log)
 
 
-def build_linux_program(jobs, dll=False):
-    """build-linux/ssbu: the game's C generated into build/, then compiled and linked for Linux (dll: --game-dll)."""
+def build_linux_program(jobs, dll=False, gen_jobs=None):
+    """build-linux/ssbu: the game's C generated into build/ (gen_jobs processes, else jobs), then compiled and linked
+    for Linux (dll: --game-dll)."""
     retry = (f"If the PC ran out of memory, build with fewer jobs at a time: bash install-opensmash.sh --jobs "
              f"{max(1, jobs // 2)}")
     log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
     log("  the game's code, as C:")
     run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
-         "--jobs", str(jobs), "--generate-only"],
+         "--jobs", str(gen_jobs or jobs), "--generate-only"],
         "The game's code could not be turned into C (see above). " + retry)
     tc = linux_toolchain()
     import isa

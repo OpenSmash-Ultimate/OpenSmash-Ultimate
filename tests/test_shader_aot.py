@@ -190,6 +190,42 @@ class WarmShadersTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn('not warmed', self.printed(printed))
 
+    def test_a_stopped_pass_is_not_a_failed_one(self):
+        self.assertIsNone(self.warm(code=shader_aot.WARM_CUT_SHORT)[0])
+
+    def test_the_state_the_launcher_reads(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def run(result):
+                seen = []
+
+                def warm(cache, _rewarm):
+                    seen.append(shader_aot.warm_state(cache)[0])   # (what a kill would leave)
+                    return result
+                with mock.patch.object(shader_aot, 'warm_shaders', warm):
+                    shader_aot.warm_pass(d, False)
+                self.assertEqual(seen, ['pending'])
+                return shader_aot.warm_state(d)
+            self.assertEqual(shader_aot.warm_state(d), ('', 0))
+            self.assertEqual(run(None), ('pending', 0))
+            self.assertEqual(run(False), ('pending', 1))
+            self.assertEqual(run(None), ('pending', 1))
+            self.assertEqual(run(False), ('pending', 2))
+            self.assertEqual(run(False), ('failed', 0))      # (no more by itself)
+            self.assertEqual(run(True), ('done', 0))
+
+    def test_warm_only_compiles_nothing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(shader_aot, 'ROOT', d), \
+             mock.patch.object(shader_aot, 'LINUX', True), mock.patch.object(shader_aot, 'MACOS', False), \
+             mock.patch.object(shader_aot, 'share_on', return_value=False), \
+             mock.patch.object(shader_aot, 'apply_priority', return_value={}), \
+             mock.patch.object(shader_aot, 'prepare', side_effect=AssertionError('compiled')), \
+             mock.patch.object(shader_aot, 'warm_pass', return_value=True) as warm, \
+             mock.patch.object(sys, 'argv', ['shader_aot.py', '--warm-only']):
+            self.assertEqual(shader_aot.main(), 0)
+            self.assertEqual(warm.call_args.args, (os.path.join(d, 'dump', 'shadercache'), False))
+
 
 class RomfsImageReadErrorTests(unittest.TestCase):
     def test_the_error_names_its_file(self):
