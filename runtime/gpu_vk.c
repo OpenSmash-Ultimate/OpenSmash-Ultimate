@@ -2208,26 +2208,6 @@ static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
     return 0;
 }
 
-/* (the crash handler's report thread, from warm_crash_note: Win32 file calls and snprintf only) The one pipeline being
- * made when the driver's compiler crashed, added to vulkan_skip_auto.txt. With several being made the guilty one is not
- * known: nothing is written. */
-static void auto_skip_note(void) {
-    if (auto_skip_off != 0 || !auto_skip_path[0]) return;
-    int busy = 0;
-    u64 v = 0;
-    LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
-    for (LONG i = 0; i < n; i++)
-        if (making[i].busy) { busy++; v = making[i].sum ? making[i].sum : making[i].vs; }
-    if (busy != 1 || !v) return;
-    char text[40];
-    int len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)v);
-    HANDLE f = CreateFileA(auto_skip_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
-    DWORD put;
-    WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
-    CloseHandle(f);
-}
-
 static DWORD WINAPI maker_main(void *unused) {
     (void)unused;
     for (;;) {
@@ -4544,6 +4524,26 @@ static WarmShader *warm_ready(const WarmKey *k) {
 /* "<list>.warming": there while the warm threads work. One found at a start means the last warm start did not
  * finish - the driver crashed on a record, or the game was closed in those seconds - so the list is started
  * again rather than given to the driver once more: one start without warmed pipelines, not a crash at each. */
+/* (the crash handler's report thread, from warm_crash_note: Win32 file calls and snprintf only) The one pipeline being
+ * made when the driver's compiler crashed, added to vulkan_skip_auto.txt. With several being made the guilty one is not
+ * known: nothing is written. */
+static void auto_skip_note(void) {
+    if (auto_skip_off != 0 || !auto_skip_path[0]) return;
+    int busy = 0;
+    u64 v = 0;
+    LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
+    for (LONG i = 0; i < n; i++)
+        if (making[i].busy) { busy++; v = making[i].sum ? making[i].sum : making[i].vs; }
+    if (busy != 1 || !v) return;
+    char text[40];
+    int len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)v);
+    HANDLE f = CreateFileA(auto_skip_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD put;
+    WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
+    CloseHandle(f);
+}
+
 static char warm_marker[1200];
 #define WARM_RETRIES 3   /* (unfinished warm starts in a row before the list is started again) */
 static char warm_capped[1200];   /* "<list>.capped": this card's driver crashed in a warm start; its budget is WARM_CAPPED_MB */
