@@ -1,4 +1,4 @@
-"""The opponent-quit notice (runtime/quit_notice.h's rules and hle_rb_core.c's QUIT_NOTICE_062 block; runtime/hle_rb_core.c quit_watch): after a 1-on-1 rollback
+"""The opponent-quit notice (runtime/quit_notice.h's rules and hle_rb_core.c's QUIT_NOTICE_062 / QUIT_NOTICE_063 blocks; runtime/hle_rb_core.c quit_watch): after a 1-on-1 rollback
 fight that ended normally, the other game silent for a few seconds, its silence begun at or soon after the end, gets a
 message; a game gone before the end, or still heard after the window, gets none. SSBU_QUIT_NOTICE=0 arms nothing. The
 header is built alone with clang (clang-cl on Windows), with the 0.6.2 rules taken from hle_rb_core.c (kept out of the
@@ -23,6 +23,7 @@ else:
 SOURCE = r'''#include <stdio.h>
 #include "quit_notice.h"
 @@QUIT_NOTICE_062@@
+@@QUIT_NOTICE_063@@
 #define CHECK(x) do { if (!(x)) { printf("failed: %s (line %d)\n", #x, __LINE__); return 1; } } while (0)
 #define STEPL(last, now, link) quit_notice_step(end, last, now, 3000, 20000, 10000, 60000, link)
 #define STEP(last, now) STEPL(last, now, 300)
@@ -123,6 +124,54 @@ int main(void) {
     CHECK(quit_notice_room_end_drop(end - 100, end, -0x3d8, 1, 125) == 0);     /* (before the end: mid-fight) */
     CHECK(quit_notice_room_end_drop(end + 500, end, -0x3d8, 1, 2600) == 0);    /* (this game's own link in doubt: a real error) */
     CHECK(quit_notice_room_end_drop(end + 500, end, -0x3d8, 1, -1) == 0);
+    /* (0.6.3, SSBU_RB_QP_END_DROP) a Quickplay rollback match's end (0.6.2 player log, every rollback match): the station
+     * handler's -989 0.02-0.05 s after the end, held, the other game heard again ~0.5 s on and up in its results - 0.6.2 queued
+     * it ("Connection error", no rematch). Its LEFT at the same end frame: dropped, never queued. */
+    {   double err = end + 40; unsigned ef = 13677; int dropped = 0;
+        CHECK(quit_notice_hold(err, end, 0, -0x3dd, 1, 656) == 1);
+        for (double t = err; t < err + 8000 && !dropped; t += 16) {
+            double last = t - 50;
+            int d = STEP(last, t), h = quit_notice_held(t, err, last, d, 3000);
+            int r = quit_notice_qp_end(h, t, end, err, -0x3dd, 1, 1, ef, end + 80, ef, last, 300);
+            CHECK(r != QUIT_HELD_QUEUE);
+            if (r == QUIT_HELD_DROP) { dropped = 1; CHECK(h == QUIT_HELD_QUEUE && t > err + 500 && t <= err + 600); }
+        }
+        CHECK(dropped);
+        /* (0.6.2 behaviour, the switch at 0: the same match queued - the test above's "other game still up") */
+        CHECK(quit_notice_held(err + 560, err, err + 550, QUIT_NOTICE_WAIT, 3000) == QUIT_HELD_QUEUE);
+        /* its LEFT a little later (a high ping): held on, dropped once it comes */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3dd, 1, 1, ef, 0, 0, err + 590, 300) == QUIT_HELD_KEEP);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 900, end, err, -0x3dd, 1, 1, ef, err + 850, ef + 1, err + 890, 300) == QUIT_HELD_DROP);
+        /* ... never: queued after QUIT_QP_LEFT_WAIT_MS, as 0.6.2 */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 1499, end, err, -0x3dd, 1, 1, ef, 0, 0, err + 1490, 300) == QUIT_HELD_KEEP);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 1500, end, err, -0x3dd, 1, 1, ef, 0, 0, err + 1490, 300) == QUIT_HELD_QUEUE);
+        /* a LEFT of another fight (its frame far off, or from an earlier match): not this end */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 1600, end, err, -0x3dd, 1, 1, ef, end + 80, ef - 600, err + 1590, 300) == QUIT_HELD_QUEUE);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 1600, end, err, -0x3dd, 1, 1, ef, end - 2500, ef, err + 1590, 300) == QUIT_HELD_QUEUE);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3dd, 1, 1, ef + 30, end + 80, ef, err + 590, 300) == QUIT_HELD_DROP);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 1600, end, err, -0x3dd, 1, 1, ef + 31, end + 80, ef, err + 1590, 300) == QUIT_HELD_QUEUE);
+        /* a real disconnect: the other game silent after its LEFT - held (KEEP), then "Opponent disconnected" (DROP by the
+         * notice): the rule leaves both as they are, and never drops what the notice queues */
+        {   double gone = end + 100; int shown = 0;
+            for (double t = err; t < err + 8000 && !shown; t += 16) {
+                int d = STEP(gone, t), h = quit_notice_held(t, err, gone, d, 3000);
+                int r = quit_notice_qp_end(h, t, end, err, -0x3dd, 1, 1, ef, end + 80, ef, gone, 300);
+                CHECK(r == h && r != QUIT_HELD_QUEUE);
+                if (r == QUIT_HELD_DROP) { shown = 1; CHECK(d == QUIT_NOTICE_SHOW); }
+            }
+            CHECK(shown);
+        }
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 4000, end, err, -0x3dd, 1, 1, ef, end + 80, ef, end + 30, 300) == QUIT_HELD_QUEUE); /* (not heard after the error: the notice given up, its error queued) */
+        /* only then: a rollback end (not the game's own netcode, no watch), that code, the station handler, at the end, own link alive */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3dd, 1, 0, ef, end + 80, ef, err + 590, 300) == QUIT_HELD_QUEUE);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, 0, err, -0x3dd, 1, 1, ef, end + 80, ef, err + 590, 300) == QUIT_HELD_QUEUE);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3e1, 1, 1, ef, end + 80, ef, err + 590, 300) == QUIT_HELD_QUEUE);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3dd, 0, 1, ef, end + 80, ef, err + 590, 300) == QUIT_HELD_QUEUE);
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, end + 2700, end, end + 2100, -0x3dd, 1, 1, ef, end + 80, ef, end + 2690, 300) == QUIT_HELD_QUEUE);  /* (outside the end's window) */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, end + 600, end, end - 10, -0x3dd, 1, 1, ef, end + 80, ef, end + 590, 300) == QUIT_HELD_QUEUE);     /* (mid-fight) */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3dd, 1, 1, ef, end + 80, ef, err + 590, 2600) == QUIT_HELD_QUEUE);         /* (own link in doubt) */
+        CHECK(quit_notice_qp_end(QUIT_HELD_QUEUE, err + 600, end, err, -0x3dd, 1, 1, ef, end + 80, ef, err + 590, -1) == QUIT_HELD_QUEUE);
+    }
     puts("ok");
     return 0;
 }
@@ -140,12 +189,19 @@ def block_062():
     return core[a:core.index('/* QUIT_NOTICE_062 end */', a)]
 
 
+def block_063():
+    """hle_rb_core.c's 0.6.3 rule (qp_end: SSBU_RB_QP_END_DROP), between its QUIT_NOTICE_063 markers."""
+    core = read('runtime/hle_rb_core.c')
+    a = core.index('/* QUIT_NOTICE_063 begin')
+    return core[a:core.index('/* QUIT_NOTICE_063 end */', a)]
+
+
 @unittest.skipUnless(HAVE_CLANG, 'needs clang-cl on Windows (deps\\llvm, or Visual Studio\'s C++ Clang tools), or clang')
 class QuitNoticeRules(unittest.TestCase):
     def test_rules(self):
         with tempfile.TemporaryDirectory(prefix='quitnotice ') as tmp:
             src = os.path.join(tmp, 'quitnotice.c')
-            Path(src).write_text(SOURCE.replace('@@QUIT_NOTICE_062@@', block_062()))
+            Path(src).write_text(SOURCE.replace('@@QUIT_NOTICE_062@@', block_062()).replace('@@QUIT_NOTICE_063@@', block_063()))
             if os.name == 'nt':
                 exe = os.path.join(tmp, 'quitnotice.exe')
                 cmd = [cc.CLANG, '/nologo', *cc.LINK_FLAGS, '/I', str(ROOT / 'runtime'), src, '/Fe' + exe, '/Fo' + tmp + os.sep,
@@ -241,6 +297,37 @@ class QuitNoticeWiring(unittest.TestCase):
         forget = core[core.index('static void online_forget(const char *why) {'):]
         forget = forget[:forget.index('\n}\n')]
         self.assertIn('quit_room_end_ms = 0;', forget)
+
+    def test_qp_end_drop_wiring(self):
+        """(0.6.3) SSBU_RB_QP_END_DROP: applied on the held error at the frame end, after 0.6.2's rule, default on (0 = off);
+        armed only by the rollback end (quit_watch_arm), never by the game's own netcode's; the other game's LEFT noted
+        with its frame; the rule kept out of quit_notice.h."""
+        core = read('runtime/hle_rb_core.c')
+        self.assertLess(core.index('/* QUIT_NOTICE_062 end */'), core.index('/* QUIT_NOTICE_063 begin'))
+        self.assertIn('static int quit_notice_qp_end(', block_063())
+        self.assertNotIn('quit_notice_qp_end', read('runtime/quit_notice.h'))
+        tick = core[core.index('static void quit_held_tick(Cpu *c) {'):]
+        tick = tick[:tick.index('\n}\n')]
+        self.assertIn('getenv("SSBU_RB_QP_END_DROP")', tick)
+        self.assertIn("qp = !(q && *q == '0');", tick)
+        self.assertLess(tick.index('quit_notice_held(now,'), tick.index('quit_notice_qp_end(r,'))
+        self.assertIn('if (qp) {', tick)
+        self.assertIn('lr == QUIT_STATION_GONE_1 || lr == QUIT_STATION_GONE_2 || lr == QUIT_STATION_GONE_3', tick)
+        self.assertIn('same && quit_rb_end && net_n == 2', tick)
+        arm = core[core.index('static void quit_watch_arm(void) {'):]
+        arm = arm[:arm.index('\n}\n')]
+        self.assertIn('quit_rb_end = 0;', arm)
+        self.assertLess(arm.index('quit_notice_armed_for('), arm.index('quit_rb_end = 1;'))
+        self.assertLess(arm.index('quit_end_frame = ld32(LOGIC_FRAME);'), arm.index('CreateThread(NULL, 0, quit_watch,'))
+        gn = core[core.index('static void quit_watch_arm_gn(void) {'):]
+        gn = gn[:gn.index('\n}\n')]
+        self.assertIn('quit_rb_end = 0;', gn)
+        self.assertNotIn('quit_rb_end = 1;', gn)
+        left = core[core.index('static int net_left_take(const u8 *buf, int len) {'):]
+        left = left[:left.index('\n}\n')]
+        self.assertLess(left.index('net_left_heard_ms[l.player] = now_ms();'), left.index('if (!S.in_fight) {'))
+        hold = core[core.index('static int quit_hold(Cpu *c, LONG gen, int code) {'):]
+        self.assertIn('quit_held_e[k].lr = c->x[30];', hold[:hold.index('\n}\n')])
 
     def test_record_hook_named_for_the_watchdog(self):
         """(0.6.2) The match set-up's record hook names each wait for a freeze report (watchdog_note)."""
