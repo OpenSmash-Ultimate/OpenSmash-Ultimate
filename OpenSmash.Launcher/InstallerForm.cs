@@ -937,6 +937,13 @@ namespace OpenSmash.Launcher
             if (_keysOk != true) bad.Add("Keys");
             if (_fwOk != true) bad.Add("Firmware");
             if (_gameOk != true) bad.Add("Game files");
+            // (0.6.3) the game folder still being read (a large .nsp takes a while): not a folder to fix, and not a report
+            // (33 PCs sent "Game files: Checking…" on 0.6.2)
+            if (!dry && _gameOk == null && _gameStatus == "Checking…" && bad.Count == 1 && bad[0] == "Game files")
+            {
+                Alert("STILL READING YOUR GAME FILES", UiLocale.Text("The game folder is still being read: a large .nsp or .xci takes up to a minute.\n\nPress Install again when the line under Game files says what it found."));
+                return;
+            }
             if (!dry && bad.Count > 0)
             {
                 Alert("FIX THESE FOLDERS", UiLocale.Text("Please fix: ") + string.Join(", ", bad) + UiLocale.Text(".\n\nThe line under each folder says what is wrong. Press Check files after you change one."));
