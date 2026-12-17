@@ -284,7 +284,14 @@ namespace OpenSmash.Launcher
                     if (File.Exists(to) || Directory.Exists(to)) continue;   // (only this exe can be there: kept)
                     // (0.6.2, U3: "Access to the path ... is denied" on 5 PCs - an antivirus scanning the files just
                     // unpacked: tried again for about 10 s, then copied and the unpacked one deleted)
-                    OpenSmash.Core.InstallFiles.Move(from, to, null, ct);
+                    try { OpenSmash.Core.InstallFiles.Move(from, to, null, ct); }
+                    catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException)
+                                              && Path.GetFileName(from).Equals("tests", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // (0.6.3) tests\ is no part of a player's copy (the update's $optional, install_opensmash.ps1): an
+                        // antivirus holding one of its files (tests\desktop\NativeWindowChecks.cs, 11 PCs on 0.6.2) no
+                        // longer stops the first start. What was copied of it stays; the rest is simply not there.
+                    }
                 }
                 // (everything is in place: a work folder an antivirus still holds is left, the next start removes it)
                 try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
