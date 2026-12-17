@@ -2156,6 +2156,15 @@ static void making_end(void) { if (making_at >= 0 && making_at < MAKING_SLOTS) I
 /* SSBU_VK_SKIP_PIPE: record sums (up to 8 hex digits) and program hashes (more), as the crash reports name them. */
 static u64 skip_pipes[64];
 static int nskip_pipes = -1;
+/* (0.6.3) vulkan_skip_auto.txt in the shader cache's folder: the pipelines (record sums; a compute program's hash) the
+ * graphics driver's own shader compiler crashed the game on, one a line, written by warm_crash_note when exactly one
+ * was being made at the time. Later starts leave them out as SSBU_VK_SKIP_PIPE does: a draw that needs one is skipped
+ * (an effect may not show) rather than the same crash at the same moment again - NVIDIA's nvgpucomp64.dll on Kirby's
+ * flaming hammer, pipeline 831aa03d, every time on one PC. Deleting the file tries them again; SSBU_VK_AUTO_SKIP=0
+ * neither reads nor writes it. */
+static const char *cache_dir(void);
+static char auto_skip_path[1100];
+static int auto_skip_off = -1;
 static volatile LONG64 vk_stat_skip_listed;
 static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
     if (nskip_pipes < 0) {
@@ -2170,6 +2179,24 @@ static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
             p = end;
         }
         if (n) fprintf(stderr, "[vulkan] SSBU_VK_SKIP_PIPE: %d pipelines or programs are not given to the driver (draws that need them are skipped)\n", n);
+        const char *off = getenv("SSBU_VK_AUTO_SKIP");
+        auto_skip_off = off && !strcmp(off, "0");
+        if (!auto_skip_off) {
+            snprintf(auto_skip_path, sizeof auto_skip_path, "%s/vulkan_skip_auto.txt", cache_dir());
+            FILE *f = fopen(auto_skip_path, "r");
+            int took = 0;
+            if (f) {
+                char ln[64];
+                while (n < 64 && fgets(ln, sizeof ln, f)) {
+                    unsigned long long v = strtoull(ln, NULL, 16);
+                    if (v) { skip_pipes[n++] = v; took++; }
+                }
+                fclose(f);
+            }
+            if (took)
+                fprintf(stderr, "[vulkan] %d pipelines the graphics driver crashed on before are left out (draws that need them are skipped; "
+                                "delete %s to try them again, SSBU_VK_AUTO_SKIP=0 ignores it)\n", took, auto_skip_path);
+        }
         nskip_pipes = n;
     }
     for (int i = 0; i < nskip_pipes; i++)
@@ -2179,6 +2206,26 @@ static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
             return 1;
         }
     return 0;
+}
+
+/* (the crash handler's report thread, from warm_crash_note: Win32 file calls and snprintf only) The one pipeline being
+ * made when the driver's compiler crashed, added to vulkan_skip_auto.txt. With several being made the guilty one is not
+ * known: nothing is written. */
+static void auto_skip_note(void) {
+    if (auto_skip_off != 0 || !auto_skip_path[0]) return;
+    int busy = 0;
+    u64 v = 0;
+    LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
+    for (LONG i = 0; i < n; i++)
+        if (making[i].busy) { busy++; v = making[i].sum ? making[i].sum : making[i].vs; }
+    if (busy != 1 || !v) return;
+    char text[40];
+    int len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)v);
+    HANDLE f = CreateFileA(auto_skip_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD put;
+    WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
+    CloseHandle(f);
 }
 
 static DWORD WINAPI maker_main(void *unused) {
@@ -4516,6 +4563,7 @@ static void warm_crash_note(const char *module) {
     int match = 0;
     for (u32 i = 0; i < sizeof compilers / sizeof *compilers && !match; i++) match = !_stricmp(module, compilers[i]);
     if (!match) return;
+    auto_skip_note();   /* (the pipeline it crashed on, if one alone was being made: left out from the next start) */
     if (!warm_running || !warm_marker[0]) {   /* (outside the warm start: renderer = auto takes Direct3D 11 next time, lost_note) */
         char what[160];
         snprintf(what, sizeof what, "The graphics driver (%.60s) crashed the game outside the warm start", module);
