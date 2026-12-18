@@ -725,6 +725,31 @@ class PcModeSticks(MenuTest):
         self.assertEqual(m.row('Stick dead zone')['value'], '25%')
 
 
+    def test_calibrate(self):
+        m = self.sticks_page('3')
+        ini = lambda: (m.dir / 'controllers.ini').read_text(encoding='utf-8') if (m.dir / 'controllers.ini').exists() else ''
+        self.assertNotIn('Recalibrate sticks', m.labels())
+        m.go_to('Calibrate sticks')
+        m.key('ENTER')
+        self.assertIn('Let go of both sticks', m.draw())
+        m.key('ENTER')   # (nothing measured yet: nothing to save)
+        m.ok('cal ffff 7fff')
+        drawn = m.draw()
+        self.assertIn('Roll both sticks around their edge', drawn)
+        self.assertIn('A / Enter: save', drawn)
+        m.pad('DOWN')    # (the sticks and the d-pad do not move the menu behind it)
+        self.assertEqual(m.at()['label'], 'Calibrate sticks')
+        m.pad('B')       # (cancelled)
+        self.assertNotIn('Roll both sticks around their edge', m.draw())
+        self.assertNotIn('left_calibration = 1', ini())
+        m.key('ENTER')
+        m.ok('cal ffff 7fff')
+        m.pad('A')
+        self.assertIn('[device 0300]', ini())
+        self.assertIn('left_calibration = 100, -200, 30000, 31000, 29000, 32000', ini())
+        self.assertNotIn('right_calibration', ini().split('[device 0300]')[1])   # (not rolled all the way around)
+
+
 class Keyboard(MenuTest):
     """The game's software keyboard (an arena's name...) on the menu's text grid, the one its own names use:
     a pad or the keyboard types, the game's limits kept, the game waits for the answer."""

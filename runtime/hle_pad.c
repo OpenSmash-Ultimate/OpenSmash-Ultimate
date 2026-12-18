@@ -98,7 +98,10 @@ typedef struct DevCfg {
     int stick_taunts;             /* the left stick's four directions press the D-pad buttons (taunts); -1 unset */
     int dpad_moves;               /* the D-pad drives the left stick (and no longer presses its own buttons); -1 unset */
     Source map[16][MAXSRC]; u8 nmap[16], has_map[16];
+    i32 cal[2][PAD_CAL_N];        /* left_calibration, right_calibration (cal_apply) */
+    signed char has_cal[2];       /* 0 unset, 1 set, -1 none */
 } DevCfg;
+enum { CAL_OFF_CENTRE = 12000, CAL_REACH_LEAST = 9000, CAL_STILL = 3000 };   /* (a calibration's limits, of 32767) */
 
 static struct {
     int keyboard_slot;            /* -1: no keyboard */
@@ -219,6 +222,8 @@ static const char DEFAULT_INI[] =
     "; outer_zone = 50-100, percent of the stick's travel that already counts as fully pushed (worn or small\n"
     ";              sticks that never reach the edge). 100: only the very edge.\n"
     "outer_zone = 100\n"
+    "; left_calibration, right_calibration = a stick's centre and reach, in a pad's own section: Esc > Controllers >\n"
+    ";          Customize controller > Sticks > Calibrate sticks measures and writes them. none: as the pad reports it.\n"
     "; invert = the stick axes turned round, any of lx ly rx ry (or leftx lefty rightx righty; e.g. invert = ry).\n"
     ";          none: as the pad reports them.\n"
     "invert = none\n"
@@ -321,6 +326,15 @@ static void config_line(DevCfg *dc, const char *key, char *value, int line) {
             for (int a = 0; a < 4; a++) if (!_stricmp(t, AXES[a]) || !_stricmp(t, LONG[a])) { dc->invert |= 1 << a; known = 1; }
             if (!known) fprintf(stderr, "[input] controllers.ini line %d: invert takes lx, ly, rx, ry or none, not '%s'\n", line, t);
         }
+    }
+    else if (!_stricmp(key, "left_calibration") || !_stricmp(key, "right_calibration")) {
+        int k = !_stricmp(key, "right_calibration"), v[PAD_CAL_N], ok;
+        dc->has_cal[k] = !_stricmp(value, "none") ? -1 : 0;   /* (none: not a less exact section's either) */
+        if (dc->has_cal[k]) return;
+        ok = sscanf(value, "%d , %d , %d , %d , %d , %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == PAD_CAL_N;
+        for (int i = 0; i < PAD_CAL_N && ok; i++) ok = i < 2 ? abs(v[i]) <= CAL_OFF_CENTRE : v[i] >= CAL_REACH_LEAST && v[i] <= 65535;
+        if (ok) { memcpy(dc->cal[k], v, sizeof v); dc->has_cal[k] = 1; }
+        else fprintf(stderr, "[input] controllers.ini line %d: %s is the centre's x and y, then the reach left, right, up and down, not '%s'\n", line, key, value);
     }
     else if (!_stricmp(key, "rumble")) dc->rumble = atoi(value) < 0 ? 0 : atoi(value) > 100 ? 100 : atoi(value);
     else if (!_stricmp(key, "trigger_threshold")) dc->trigger = atoi(value) < 1 ? 1 : atoi(value) > 99 ? 99 : atoi(value);
@@ -915,6 +929,10 @@ typedef struct Dev {
     i32 axis_lo[RA_COUNT], axis_hi[RA_COUNT];   /* the least and most each raw axis has read */
     int axes_seen;                /* axis_lo/hi hold a first read */
     volatile LONG axes_reset;     /* pad_reset_axes asked: they start over from the next read */
+    i32 cal[2][PAD_CAL_N]; u8 has_cal[2];   /* each stick's calibration (dev_configure) */
+    char cal_unit[96];            /* the serial: or path: section that has one for this very unit, or "" */
+    volatile LONG cal_ask;        /* pad_cal_start 1, pad_cal_stop -1 */
+    struct Cal { int phase, n; ULONGLONG since; i32 lo[4], hi[4]; long long sum[4]; i32 cal[2][PAD_CAL_N]; u32 turn[2]; float far_[2][PAD_CAL_TURNS]; } cal_run;
 } Dev;
 
 static Dev devs[16];
@@ -1006,6 +1024,20 @@ static void dev_configure(Dev *d, const int labels[4]) {
         if (layers[l]->deadzone >= 0) d->deadzone = layers[l]->deadzone;
         if (layers[l]->rumble >= 0) d->rumble = layers[l]->rumble;
         if (layers[l]->trigger >= 0) d->trigger = layers[l]->trigger;
+    }
+    /* (a calibration is one unit's: where two pads share a GUID, the menu keeps it under the pad's serial number or port,
+     * as [players] names such a pad, and that one is the most exact) */
+    const DevCfg *unit = NULL;
+    for (int i = 0; i < cfg.ndev; i++) {
+        const DevCfg *c = &cfg.dev[i];
+        if ((!_strnicmp(c->match, "serial:", 7) || !_strnicmp(c->match, "path:", 5)) && (c->has_cal[0] || c->has_cal[1]) && dev_matches(d, c->match)) unit = c;
+    }
+    snprintf(d->cal_unit, sizeof d->cal_unit, "%s", unit ? unit->match : "");
+    d->has_cal[0] = d->has_cal[1] = 0;
+    for (int l = 0; l < 5; l++) {
+        const DevCfg *c = l < 4 ? layers[l] : unit;
+        for (int k = 0; k < 2 && c; k++)
+            if (c->has_cal[k]) { d->has_cal[k] = c->has_cal[k] > 0; memcpy(d->cal[k], c->cal[k], sizeof d->cal[k]); }
     }
     /* (issue #153: a GameCube stick's dashes came out uneven with no dead zone and the whole travel; testers measured
      * missed dashes 12 % -> 1 % with ssbu-recomp's 10 / 98. A GameCube pad gets those unless its own section sets them;
@@ -1149,7 +1181,59 @@ static i32 gc_press(i32 v, int pct) {
     return v >= thr ? (v > 0x27FF ? v : 0x2800) : (v > 0x27FF ? 0x27FF : v);
 }
 
+/* ---- a pad's own calibration (Esc > Controllers > Customize controller > Sticks) -------------------
+ * [device ...] left_calibration / right_calibration = centre x, centre y, reach left, right, up, down, in the pad's own
+ * numbers (+y down). Each half of an axis is scaled by its own reach, so a stick that rests off centre or stops short on one side
+ * still gives 0 let go and 32767 pushed all the way. What goes past the edge is cut to the circle by stick(). */
+static void cal_apply(const i32 c[PAD_CAL_N], i32 *x, i32 *y) {
+    double dx = *x - c[0], dy = *y - c[1];
+    *x = (i32)lround(dx * 32767.0 / c[dx < 0 ? 2 : 3]);
+    *y = (i32)lround(dy * 32767.0 / c[dy < 0 ? 4 : 5]);
+}
+
+/* One read while a calibration is measured, at time now (ms). */
+static void cal_measure(Dev *d, const Raw *raw, ULONGLONG now) {
+    struct Cal *c = &d->cal_run;
+    LONG ask = InterlockedExchange(&d->cal_ask, 0);
+    if (ask) { memset(c, 0, sizeof *c); c->phase = ask > 0 ? PAD_CAL_CENTRE : PAD_CAL_OFF; }
+    if (c->phase == PAD_CAL_CENTRE) {
+        int still = c->n > 0;
+        for (int a = 0; a < 4; a++) {
+            i32 v = raw->axis[a];
+            if (still && v < c->lo[a]) c->lo[a] = v;
+            if (still && v > c->hi[a]) c->hi[a] = v;
+            if (abs(v) > CAL_OFF_CENTRE || c->hi[a] - c->lo[a] > CAL_STILL) still = 0;
+        }
+        if (!still) {   /* (the first read, or a stick is held or moved: the second starts over) */
+            for (int a = 0; a < 4; a++) { c->lo[a] = c->hi[a] = raw->axis[a]; c->sum[a] = 0; }
+            c->n = 0;
+            c->since = now;
+        }
+        for (int a = 0; a < 4; a++) c->sum[a] += raw->axis[a];
+        c->n++;
+        if (now - c->since < 1000 || c->n < 20) return;
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < 2; i++) c->cal[k][i] = (i32)lround((double)c->sum[k * 2 + i] / c->n);
+        c->phase = PAD_CAL_REACH;
+    } else if (c->phase == PAD_CAL_REACH)
+        for (int k = 0; k < 2; k++) {
+            i32 x = raw->axis[k * 2] - c->cal[k][0], y = raw->axis[k * 2 + 1] - c->cal[k][1], *reach = &c->cal[k][2];
+            if (-x > reach[0]) reach[0] = -x;
+            if (x > reach[1]) reach[1] = x;
+            if (-y > reach[2]) reach[2] = -y;
+            if (y > reach[3]) reach[3] = y;
+            double r = hypot(x, y), most = 0;
+            int t = (int)lround(atan2(y, x) * PAD_CAL_TURNS / 6.283185307179586) & (PAD_CAL_TURNS - 1);
+            if (r > c->far_[k][t]) c->far_[k][t] = (float)r;
+            for (int i = 0; i < PAD_CAL_TURNS; i++) if (c->far_[k][i] > most) most = c->far_[k][i];
+            c->turn[k] = 0;   /* (pushed all the way: about as far as it ever went, so half pushes do not count once it has been to the edge) */
+            for (int i = 0; i < PAD_CAL_TURNS; i++)
+                if (c->far_[k][i] >= CAL_REACH_LEAST * 1.1 && c->far_[k][i] >= most * 0.7) c->turn[k] |= 1u << i;
+        }
+}
+
 static void dev_state(Dev *d, const Raw *raw, PadState *o) {
+    cal_measure(d, raw, GetTickCount64());
     if (!d->axes_seen || InterlockedExchange(&d->axes_reset, 0)) {
         memcpy(d->axis_lo, raw->axis, sizeof d->axis_lo);
         memcpy(d->axis_hi, raw->axis, sizeof d->axis_hi);
@@ -1174,6 +1258,8 @@ static void dev_state(Dev *d, const Raw *raw, PadState *o) {
             }
         }
     i32 ax[4] = {raw->axis[RA_LEFTX], raw->axis[RA_LEFTY], raw->axis[RA_RIGHTX], raw->axis[RA_RIGHTY]};
+    for (int k = 0; k < 2; k++)
+        if (d->has_cal[k] && !d->usb) cal_apply(d->cal[k], &ax[k * 2], &ax[k * 2 + 1]);   /* (usb: hle_padusb.c measures its own) */
     for (int a = 0; a < 4; a++)
         if (d->invert >> a & 1) ax[a] = ax[a] <= -32768 ? 32767 : -ax[a];
     /* (the console's own numbers need no zone of ours: the defaults of #153 stand aside for them, a zone the player set stays) */
@@ -1269,6 +1355,11 @@ static void dev_info(const Dev *d, const Raw *raw, PadInfo *o) {
     memcpy(o->axis, raw->axis, sizeof o->axis);
     memcpy(o->axis_lo, d->axis_lo, sizeof o->axis_lo);
     memcpy(o->axis_hi, d->axis_hi, sizeof o->axis_hi);
+    o->calibrated = d->usb ? 0 : d->has_cal[0] | d->has_cal[1] << 1;
+    snprintf(o->cal_section, sizeof o->cal_section, "%s", *d->cal_unit ? d->cal_unit : *o->pin ? o->pin : d->name);
+    o->cal_phase = d->cal_run.phase;
+    memcpy(o->cal_turn, d->cal_run.turn, sizeof o->cal_turn);
+    memcpy(o->cal, d->cal_run.cal, sizeof o->cal);
 }
 
 static void publish(const PadState fresh[PAD_SLOTS], const char names[PAD_SLOTS][48], const PadInfo info[PAD_SLOTS]) {
@@ -1836,6 +1927,13 @@ void pad_reset_axes(u32 slot) {
     for (int i = 0; i < (int)(sizeof devs / sizeof *devs); i++)
         if (devs[i].used && devs[i].slot == (int)slot) InterlockedExchange(&devs[i].axes_reset, 1);
 }
+
+static void cal_ask(u32 slot, LONG what) {
+    for (int i = 0; i < (int)(sizeof devs / sizeof *devs); i++)
+        if (devs[i].used && !devs[i].usb && devs[i].slot == (int)slot) InterlockedExchange(&devs[i].cal_ask, what);
+}
+void pad_cal_start(u32 slot) { cal_ask(slot, 1); }
+void pad_cal_stop(u32 slot) { cal_ask(slot, -1); }
 
 const char *pad_raw_name(int bit) {
     if (bit == PAD_RAW_LEFT_TRIGGER_BIT) return "lefttrigger";

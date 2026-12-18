@@ -49,6 +49,7 @@ int pad_describe(char *buf, int size);                    /* "1 DualSense, 2 Xbo
 enum { PAD_RAW_LEFT_TRIGGER_BIT = 30, PAD_RAW_RIGHT_TRIGGER_BIT = 31, PAD_RAW_GUIDE_BIT = 5 };
 #define PAD_RAW_LEFT_TRIGGER (1u << PAD_RAW_LEFT_TRIGGER_BIT)
 #define PAD_RAW_RIGHT_TRIGGER (1u << PAD_RAW_RIGHT_TRIGGER_BIT)
+enum { PAD_CAL_OFF, PAD_CAL_CENTRE, PAD_CAL_REACH, PAD_CAL_N = 6, PAD_CAL_TURNS = 16, PAD_CAL_FULL = (1 << PAD_CAL_TURNS) - 1 };
 typedef struct PadInfo {
     int connected, slot, xinput;
     char name[96], type[24], guid[40], section[96];
@@ -66,9 +67,19 @@ typedef struct PadInfo {
     int usb_port;              /* the GameCube-adapter port it is read over (0-3), -1 not one */
     i32 axis[6];               /* the device's own stick/trigger values, as last read (lx, ly, rx, ry, lt, rt) */
     i32 axis_lo[6], axis_hi[6];   /* the lowest and highest each has been since plugged in or reset */
+    int calibrated;            /* bit 0 the left stick, bit 1 the right: a calibration of the player's is in effect */
+    char cal_section[104];     /* the [device ...] name its calibration belongs in */
+    int cal_phase;             /* PAD_CAL_*: a calibration being measured (pad_cal_start) */
+    u32 cal_turn[2];           /* (PAD_CAL_REACH) the directions each stick has been pushed all the way in: bit 0 right, then clockwise */
+    i32 cal[2][PAD_CAL_N];     /* (PAD_CAL_REACH) what is measured so far, as controllers.ini's left_calibration has it */
 } PadInfo;
 int pad_info(u32 slot, PadInfo *out);                     /* returns out->connected */
 void pad_reset_axes(u32 slot);                            /* axis_lo/hi start over from the next read */
+/* Measures a pad's sticks (not a GameCube adapter's in Wii U mode, padusb_recalibrate): their centre once both have been
+ * still for a second, then how far each goes while it is rolled around its edge. PadInfo's cal_* follow it; nothing is
+ * changed by it: whoever asked writes the result to controllers.ini. */
+void pad_cal_start(u32 slot);
+void pad_cal_stop(u32 slot);
 const char *pad_raw_name(int bit);                        /* "south", ..., "lefttrigger" */
 const char *pad_button_name(int npad);                    /* "A", ..., "DOWN" */
 const char *pad_ini_path(void);

@@ -799,6 +799,72 @@ static void test_gc_pcmode(void) {
     CHECK(!dev_gc_pcmode(&nin), "Nintendo's own adapter is not a PC mode adapter");
 }
 
+/* One stick rolled around its edge: reach left, right, up, down from a centre, read every 10 ms. */
+static void roll(Dev *d, ULONGLONG *t, int k, int cx, int cy, int l, int r, int u, int dn, double part) {
+    for (int i = 0; i <= 128 * part; i++) {
+        double a = i * 6.283185307179586 / 128, x = cos(a), y = sin(a);
+        Raw raw = {0};
+        raw.axis[k * 2] = cx + (i32)(x * (x < 0 ? l : r));
+        raw.axis[k * 2 + 1] = cy + (i32)(y * (y < 0 ? u : dn));
+        cal_measure(d, &raw, *t += 10);
+    }
+}
+
+static void test_calibration(void) {
+    int labels[4] = {N_A, N_B, N_X, N_Y};
+    PadState o;
+    load_text("[device g]\nleft_calibration = 2000, -1000, 24000, 28000, 26000, 30000\nright_calibration = 1, 2, 3\n");
+    Dev d = make_dev("g", "", "", "Xbox", "xboxone");
+    dev_configure(&d, labels);
+    CHECK(d.has_cal[0] && !d.has_cal[1], "a whole line is taken, half a one is not");
+    static const struct { i32 x, y, lx, ly; } AT[] = {{2000, -1000, 0, 0}, {30000, -1000, 32767, 0}, {-22000, -1000, -32767, 0},
+        {2000, -27000, 0, 32767}, {2000, 29000, 0, -32767}, {16000, -1000, 16384, 0}};
+    for (u32 i = 0; i < sizeof AT / sizeof *AT; i++) {
+        Raw raw = {0, {AT[i].x, AT[i].y, 5000, 0, 0, 0}};
+        dev_state(&d, &raw, &o);
+        CHECK(abs(o.lx - AT[i].lx) < 2 && abs(o.ly - AT[i].ly) < 2, "calibrated %d / %d: %d / %d", AT[i].x, AT[i].y, o.lx, o.ly);
+        CHECK(o.rx == 5000, "the other stick is as it was: %d", o.rx);
+    }
+    Raw corner = {0, {32767, -32768, 0, 0, 0, 0}};
+    dev_state(&d, &corner, &o);
+    CHECK(hypot(o.lx, o.ly) < 32769, "past the edge stays in the circle");
+    /* measured: a stick that rests off centre and stops short, then written back gives the whole range */
+    Dev m = make_dev("g", "", "", "Xbox", "xboxone");
+    ULONGLONG t = 1000;
+    Raw held = {0, {30000, 0, 0, 0, 0, 0}}, rest = {0, {1500, -900, 300, 200, 0, 0}};
+    m.cal_ask = 1;
+    for (int i = 0; i < 300; i++) cal_measure(&m, &held, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_CENTRE, "a held stick is not a centre");
+    for (int i = 0; i < 99; i++) cal_measure(&m, &rest, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_CENTRE, "not yet a second");
+    for (int i = 0; i < 5; i++) cal_measure(&m, &rest, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_REACH && m.cal_run.cal[0][0] == 1500 && m.cal_run.cal[0][1] == -900 && m.cal_run.cal[1][0] == 300, "the centre");
+    roll(&m, &t, 0, 1500, -900, 12000, 13000, 12000, 13000, 0.5);
+    CHECK(m.cal_run.turn[0] != PAD_CAL_FULL, "half a turn is not all of it");
+    roll(&m, &t, 0, 1500, -900, 25000, 27000, 24000, 29000, 1);
+    CHECK(m.cal_run.turn[0] == PAD_CAL_FULL && !m.cal_run.turn[1], "the left stick all the way around, the right not touched: %x %x", m.cal_run.turn[0], m.cal_run.turn[1]);
+    const i32 *c = m.cal_run.cal[0];
+    CHECK(abs(c[2] - 25000) < 2 && abs(c[3] - 27000) < 2 && abs(c[4] - 24000) < 2 && abs(c[5] - 29000) < 2, "the reach: %d %d %d %d", c[2], c[3], c[4], c[5]);
+    m.cal_ask = -1;
+    cal_measure(&m, &rest, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_OFF, "stopped");
+    /* two pads with one GUID: the one named by its serial number has its own, "none" included */
+    load_text("[device g]\nleft_calibration = 0, 0, 20000, 20000, 20000, 20000\n[device serial:B]\nleft_calibration = none\n[device serial:C]\nleft_calibration = 0, 0, 10000, 10000, 10000, 10000\n");
+    Dev a = make_dev("g", "A", "", "Xbox", "xboxone"), b = make_dev("g", "B", "", "Xbox", "xboxone"), e = make_dev("g", "C", "", "Xbox", "xboxone");
+    dev_configure(&a, labels); dev_configure(&b, labels); dev_configure(&e, labels);
+    CHECK(a.has_cal[0] && a.cal[0][2] == 20000 && !b.has_cal[0] && e.has_cal[0] && e.cal[0][2] == 10000, "each unit its own calibration");
+    CHECK(!*a.cal_unit && !strcmp(b.cal_unit, "serial:B") && !strcmp(b.section, "g"), "other settings stay in the GUID's section");
+    /* a GameCube adapter in Wii U mode measures itself */
+    load_text("[device g]\nleft_calibration = 0, 0, 10000, 10000, 10000, 10000\n");
+    Dev u = make_dev("g", "", "", "Adapter", "gamecube");
+    u.usb = 1;
+    dev_configure(&u, labels);
+    Raw five = {0, {5000, 0, 0, 0, 0, 0}};
+    u.deadzone = 0; u.outer = 100;
+    dev_state(&u, &five, &o);
+    CHECK(o.lx == 5000, "no calibration of ours on it: %d", o.lx);
+}
+
 int main(void) {
     _putenv("SSBU_GC_SWITCH=");   /* (the file decides here, not an environment this was started in) */
     test_keyboard();
@@ -819,6 +885,7 @@ int main(void) {
     test_rumble();
     test_dpad_moves();
     test_stick_taunts();
+    test_calibration();
     test_device_sections();
     printf("%d of %d checks passed\n", checks - failures, checks);
     return failures != 0;
