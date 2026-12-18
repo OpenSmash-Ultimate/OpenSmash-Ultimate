@@ -2308,6 +2308,13 @@ static void print_status(void) {
     fiber_counts(&fiber_slots, &fibers_finalized, &fibers_made);
     fprintf(stderr, "[status] fibers: %llu started, %u host fibers (%u finalized, kept for the next ones)\n",
             (unsigned long long)fibers_made, fiber_slots, fibers_finalized);
+    {   /* (hle_fiber.c: with savestates on, host fibers started over in place instead of made anew) */
+        u64 reused, aside, taken; u32 waiting;
+        fiber_rb_reuse_counts(&reused, &aside, &taken, &waiting);
+        if (reused || aside)
+            fprintf(stderr, "[status] fibers with savestates on: %llu host fibers started over in place; %llu set aside by loads, %llu of them taken for new slots (%u waiting)\n",
+                    (unsigned long long)reused, (unsigned long long)aside, (unsigned long long)taken, waiting);
+    }
     kernel_map_status();
     kernel_dump_threads();
     fflush(stderr);

@@ -87,6 +87,7 @@ void *kernel_session_of(u32 handle);
 u32 kernel_create_event(void);                         /* a kernel event handle, for native code */
 void kernel_copy_handle(u32 handle);                   /* native code hands the guest that handle again */
 void fiber_counts(u32 *slots, u32 *finalized, u64 *made);   /* (hle_fiber.c) host fibers in use, spare; guest fibers started */
+void fiber_rb_reuse_counts(u64 *reused, u64 *aside, u64 *taken, u32 *waiting);   /* (hle_fiber.c) savestates on: host fibers started over, slots set aside by loads, taken again, waiting */
 
 /* ---- native system services (ipc.c) ----------------------------------------------- */
 void *ipc_connect(const char *port);                   /* a session on a named port, or NULL */
