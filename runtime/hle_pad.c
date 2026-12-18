@@ -1570,6 +1570,10 @@ static int sdl_start(void) {
 #ifdef __APPLE__
     p_SDL_SetHint("SDL_JOYSTICK_HIDAPI_SWITCH", "0");   /* SDL 3.4: its HIDAPI Switch driver stalls under rumble over Bluetooth (libsdl-org/SDL#9441); Apple's GameController backend reads Pro Controllers fine. An SDL_JOYSTICK_HIDAPI_SWITCH set by the player still wins (#364) */
 #endif
+#ifdef _WIN32
+    p_SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");   /* SDL's XInput driver stops at 4 Xbox pads; with RawInput and Windows.Gaming.Input 6 Xbox Series pads on one Xbox Wireless Adapter were players 1-6 (#805). An SDL_JOYSTICK_RAWINPUT or SDL_JOYSTICK_WGI set by the player still wins */
+    p_SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1");
+#endif
     if (!p_SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "[input] SDL_Init failed (%s): XInput pads only\n", p_SDL_GetError());
         return 0;
