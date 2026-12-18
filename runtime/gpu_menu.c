@@ -230,7 +230,7 @@ enum { W_NONE, W_NOW, W_RESTART };
 enum {
     R_NONE, R_WINDOW, R_PACING, R_LATENCY, R_CURSOR, R_OVERLAY, R_SIZE, R_SCALE, R_ASPECT, R_VIEW, R_TIMER, R_GPU,
     R_PAD_LAYOUT, R_PAD_DEADZONE, R_PAD_RUMBLE, R_PAD_TRIGGER, R_PAD_DPAD, R_PAD_STICKTAUNT, R_PAD_REMAP, R_PAD_TEST, R_PAD_RESET,
-    R_PAD_STICKS, R_PAD_RECAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
+    R_PAD_STICKS, R_PAD_RECAL, R_PAD_CAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
     R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
@@ -463,6 +463,7 @@ static void open_menu(void)
     fprintf(stderr, "[menu] open\n");
 }
 
+static void cal_close(void);
 static void close_menu(void)
 {
     if (!open_)
@@ -470,6 +471,7 @@ static void close_menu(void)
     if (osk_state == 2)
         InterlockedExchange(&osk_state, 4); /* (the game's text box closed with the menu: cancelled) */
     confirm = editing = 0;
+    cal_close();
     capture_button = capture_key = -1;
     releasing = 1; /* (the game gets input back once nothing is held) */
     open_ = 0;
@@ -517,6 +519,40 @@ static void load_pins(void)
 /* ---- the pages -------------------------------------------------------------------------- */
 static PadInfo pads[PAD_SLOTS];
 static int npads_connected;
+
+/* Calibrate sticks: the pad it measures (its slot + 1), 0 not open. */
+static int cal_open;
+static const PadInfo *cal_pad(void) { return cal_open && pads[cal_open - 1].connected ? &pads[cal_open - 1] : NULL; }
+/* The sticks rolled all the way around: bit 0 the left, bit 1 the right. */
+static int cal_done(const PadInfo *p) { return p->cal_phase != PAD_CAL_REACH ? 0 : (p->cal_turn[0] == PAD_CAL_FULL) | (p->cal_turn[1] == PAD_CAL_FULL) << 1; }
+static void cal_close(void)
+{
+    if (cal_open)
+        pad_cal_stop((u32)cal_open - 1);
+    cal_open = 0;
+}
+static const char *const CAL_KEYS[2] = {"left_calibration", "right_calibration"};
+static void cal_save(void)
+{
+    const PadInfo *p = cal_pad();
+    int done = p ? cal_done(p) : 0;
+    if (!done)
+        return;
+    char section[128];
+    snprintf(section, sizeof section, "device %s", p->cal_section);
+    for (int k = 0; k < 2; k++)
+        if (done >> k & 1)
+        { /* (a stick not rolled around keeps what it had) */
+            char v[96];
+            const i32 *c = p->cal[k];
+            snprintf(v, sizeof v, "%d, %d, %d, %d, %d, %d", c[0], c[1], c[2], c[3], c[4], c[5]);
+            settings_ini_set(pad_ini_path(), section, CAL_KEYS[k], v);
+            fprintf(stderr, "[menu] [%s] %s = %s\n", section, CAL_KEYS[k], v);
+        }
+    pad_reload();
+    cal_close();
+    menu_toast(done == 3 ? "Both sticks calibrated" : done == 1 ? "Left stick calibrated" : "Right stick calibrated");
+}
 
 static const char *on_off(int v) { return ui_text(v ? "on" : "off"); }
 
@@ -1300,6 +1336,11 @@ static void build(void)
                     "Measures the sticks' centre and reach again: let go of the sticks and triggers, then A or Enter. "
                     "(They are measured as the controller is plugged in, too.)");
         }
+        if (pad && pad->usb_port < 0)
+        {
+            r = add(R_PAD_CAL, K_ACTION, W_NOW, "Calibrate sticks", "Measures this controller's sticks: where they rest, and how far they go each way. For a stick that drifts or stops short of the edge.");
+            snprintf(r->value, sizeof r->value, "%s", ui_text(pad->calibrated == 3 ? "both sticks" : pad->calibrated == 1 ? "left stick" : pad->calibrated == 2 ? "right stick" : "none"));
+        }
         if (pad)
         {
             r = add(R_PAD_DEADZONE, K_CHOICE, W_NOW, "Stick dead zone", "How much of the sticks' travel around the centre is ignored: raise it if a worn stick drifts.");
@@ -1308,7 +1349,7 @@ static void build(void)
                 snprintf(r->value, sizeof r->value, "none (1:1 Switch)"); /* (the default 10 stands aside there; another value counts) */
             r = add(R_PAD_STICKTAUNT, K_CHOICE, W_NOW, "Stick taunts", "On: the left stick's four directions press the taunt buttons and the stick no longer moves (use with D-pad moves). Off: the stick is the stick.");
             snprintf(r->value, sizeof r->value, "%s", on_off(pad->stick_taunts));
-            add(R_STICKS_RESET, K_ACTION, W_NOW, "Reset sticks to defaults", "The dead zone and stick taunts of this controller back to their defaults (and, for a GameCube adapter, the stick scaling). Asks first.");
+            add(R_STICKS_RESET, K_ACTION, W_NOW, "Reset sticks to defaults", "The dead zone, calibration and stick taunts of this controller back to their defaults (and, for a GameCube adapter, the stick scaling). Asks first.");
             set_pad_notes(pad);
         }
         break;
@@ -2086,6 +2127,16 @@ static void change(const Row *row, int dir)
     changed(row->when);
 }
 
+/* (one pad of two with the same GUID: "none", or it would take the other's) */
+static void cal_reset(const PadInfo *pad)
+{
+    char section[128];
+    int unit = !strncmp(pad->cal_section, "serial:", 7) || !strncmp(pad->cal_section, "path:", 5);
+    snprintf(section, sizeof section, "device %s", pad->cal_section);
+    for (int k = 0; k < 2 && pad->usb_port < 0 && pad->calibrated; k++)
+        settings_ini_set(pad_ini_path(), section, CAL_KEYS[k], unit ? "none" : NULL);
+}
+
 /* The Controllers pages' resets, run after the player has said yes (the question: the confirm box). */
 static void do_reset(int what)
 {
@@ -2113,6 +2164,7 @@ static void do_reset(int what)
             return;
         settings_ini_set(pad_ini_path(), section, "deadzone", NULL);
         settings_ini_set(pad_ini_path(), section, "stick_taunts", NULL);
+        cal_reset(pad);
         if (pad->usb_port >= 0)
             settings_ini_set(pad_ini_path(), "general", "gc_switch", NULL);
         done = "Sticks reset to defaults";
@@ -2132,6 +2184,7 @@ static void do_reset(int what)
             settings_ini_set(pad_ini_path(), section, KEYS[i], NULL);
         for (int b = 0; b < 16; b++)
             settings_ini_set(pad_ini_path(), section, pad_button_name(b), NULL);
+        cal_reset(pad);
         done = "Controller reset to defaults";
         break;
     }
@@ -2296,6 +2349,13 @@ static void action(const Row *row)
             padusb_recalibrate(pad->usb_port);
             pad_reset_axes((u32)pad->slot);
             menu_toast("Recalibrating: keep the sticks and triggers still for a moment");
+        }
+        break;
+    case R_PAD_CAL:
+        if (pad && pad->slot >= 0)
+        {
+            cal_open = pad->slot + 1;
+            pad_cal_start((u32)pad->slot);
         }
         break;
     case R_REMAP_BACK:
@@ -2486,7 +2546,7 @@ static u64 pad_nav(int *combo, u32 *guide)
         if (pads[s].connected && pads[s].raw & 1u << PAD_RAW_GUIDE_BIT)
             *guide = 1;
     }
-    if (open_ && page == P_INPUTS)
+    if (open_ && (page == P_INPUTS || cal_open))
         nb &= ~(NB_UP | NB_DOWN | NB_LEFT | NB_RIGHT); /* (the sticks are being tested: they must not move the menu; B goes back) */
     if (open_ && page == P_ASSIGN && !(sel[page] < nrows && rows[sel[page]].id == R_ASSIGN_BACK))
         nb &= ~(u64)NB_A; /* (A claims a player there; on the Back row it is the menu's again) */
@@ -2762,6 +2822,14 @@ static void event(int ev, unsigned ch)
             confirm = 0;
         return;
     }
+    if (cal_open)
+    {
+        if (ev == EV_A || ev == EV_ENTER)
+            cal_save();
+        else if (ev == EV_B || ev == EV_BKSP || ev == EV_ESC)
+            cal_close();
+        return;
+    }
     if (editing)
     {
         int was = editing;
@@ -2861,7 +2929,7 @@ static void mouse_press(int v)
     int capturing = capture_key >= 0 || capture_button >= 0;
     if (v == MENU_WHEEL_UP || v == MENU_WHEEL_DOWN)
     {
-        if (!confirm && !editing && !capturing)
+        if (!confirm && !editing && !capturing && !cal_open)
         {
             if (view_fit > 0 && nrows > view_fit && !at_foot())
                 wheel_scroll(v == MENU_WHEEL_UP ? -1 : 1);
@@ -3360,6 +3428,7 @@ int menu_frame(int *overlay, int f3)
             open_menu();
         editing = R_OSK;
         confirm = foot = 0;
+        cal_close();
         grid_r = grid_c = 0;
         snprintf(edit_buf, sizeof edit_buf, "%s", osk_text);
         nav_held = nb;
@@ -3367,6 +3436,8 @@ int menu_frame(int *overlay, int f3)
     }
     if (open_)
         build();
+    if (cal_open && !cal_pad())
+        cal_close(); /* (unplugged) */
     if (InterlockedExchange(&mouse_moved, 0) && open_)
         mouse_hover();
     while (q_tail != q_head)
@@ -4599,7 +4670,7 @@ void menu_draw(float w, float h)
                                                     : "Reset controller to defaults?";
         const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
                          : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
-                         : confirm == R_STICKS_RESET ? "Dead zone and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
+                         : confirm == R_STICKS_RESET ? "Dead zone, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
                          : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
                          : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
                                                      : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";
@@ -4617,6 +4688,29 @@ void menu_draw(float w, float h)
         ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, wrapped2);
         mouse_button(bx + 24 * s, by + 128 * s + extra, text_w("A / Enter: yes", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: yes");
         mouse_button(bx + 300 * s, by + 128 * s + extra, text_w("B / Esc: no", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: no");
+    }
+    else if (cal_open)
+    { /* a stick's edge as 16 marks, lit where it has been pushed all the way, and the stick as it is now */
+        const PadInfo *pad = cal_pad();
+        int reach = pad && pad->cal_phase == PAD_CAL_REACH, done = pad ? cal_done(pad) : 0;
+        float bw = 900 * s, bh = 520 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
+        modal_box(w, h, bx, by, bw, bh, s);
+        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(reach ? "Roll both sticks around their edge" : "Let go of both sticks"));
+        for (int k = 0; k < 2 && pad; k++)
+        {
+            float cx = bx + bw * (k ? 0.72f : 0.28f), cy = by + 240 * s, r = 120 * s;
+            for (int i = 0; i < PAD_CAL_TURNS; i++)
+            {
+                float a = (float)i * 6.2831853f / PAD_CAL_TURNS, m = (reach && pad->cal_turn[k] >> i & 1 ? 22 : 14) * s;
+                ovl_rect(cx + cosf(a) * r - m / 2, cy + sinf(a) * r - m / 2, m, m, reach && pad->cal_turn[k] >> i & 1 ? OVL_RGBA(90, 210, 120, 255) : OVL_RGBA(78, 84, 110, 255));
+            }
+            float x = (float)(pad->axis[k * 2] - (reach ? pad->cal[k][0] : 0)) / 32767, y = (float)(pad->axis[k * 2 + 1] - (reach ? pad->cal[k][1] : 0)) / 32767, d = hypotf(x, y);
+            if (d > 1) { x /= d; y /= d; }
+            ovl_rect(cx + x * (r - 22 * s) - 11 * s, cy + y * (r - 22 * s) - 11 * s, 22 * s, 22 * s, done >> k & 1 ? OVL_RGBA(90, 210, 120, 255) : WHITE);
+        }
+        if (done)
+            mouse_button(bx + 24 * s, by + bh - 72 * s, text_w(ui_text("A / Enter: save"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: save");
+        mouse_button(bx + 300 * s, by + bh - 72 * s, text_w(ui_text("B / Esc: cancel"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: cancel");
     }
     else if (editing)
     {

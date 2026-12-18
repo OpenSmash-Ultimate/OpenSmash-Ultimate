@@ -133,11 +133,24 @@ int mods_switch_set(const char *name, int on) { (void)name; (void)on; return 0; 
 int mods_switch_state(char *msg, size_t n) { if (msg && n) msg[0] = 0; return MODS_SWITCH_IDLE; }
 int mods_running_count(void) { return 0; }
 int rt_code_patches_on(void) { return 0; }
+static int cal_phase, cal_turned[2];   /* (cal <left> <right>: the directions, in hex, as rolled by now) */
+void pad_cal_start(u32 slot) { (void)slot; cal_phase = PAD_CAL_CENTRE; }
+void pad_cal_stop(u32 slot) { (void)slot; cal_phase = PAD_CAL_OFF; }
 /* (no controllers; with LOBBYMENUTEST_PCPAD=1 (scaled) or 2 (a zone of its own), one GameCube adapter in PC mode as player 1) */
 int pad_info(u32 slot, PadInfo *out) {
     memset(out, 0, sizeof *out);
     const char *e = getenv("LOBBYMENUTEST_PCPAD");
     if (slot || !e || !*e) return 0;
+    if (*e == '3') {   /* an Xbox pad with sticks to calibrate */
+        out->connected = 1; out->usb_port = -1; out->cal_phase = cal_phase;
+        out->cal_turn[0] = cal_phase == PAD_CAL_REACH ? (u32)cal_turned[0] : 0; out->cal_turn[1] = cal_phase == PAD_CAL_REACH ? (u32)cal_turned[1] : 0;
+        static const i32 CAL[2][PAD_CAL_N] = {{100, -200, 30000, 31000, 29000, 32000}, {1, 2, 20000, 21000, 22000, 23000}};
+        memcpy(out->cal, CAL, sizeof CAL);
+        snprintf(out->name, sizeof out->name, "Xbox pad");
+        snprintf(out->guid, sizeof out->guid, "0300");
+        snprintf(out->cal_section, sizeof out->cal_section, "0300");
+        return 1;
+    }
     out->connected = 1; out->slot = 0; out->usb_port = -1; out->gc = 1; out->pc_mode = 1;
     out->dz_default = *e == '1'; out->pc_scaled = *e == '1';
     out->deadzone = *e == '1' ? 10 : 25;
@@ -385,6 +398,8 @@ int main(int argc, char **argv) {
             u64 end = GetTickCount64() + (u64)(secs * 1000);
             if (net_configured()) while (!net_local_ip() && GetTickCount64() < end) Sleep(20);
             say("net %d %d %d", net_protocol_wanted(), net_protocol_spoken(), net_lobby());
+        } else if (!strcmp(what, "cal") && sscanf(line, "cal %x %x", (unsigned *)&cal_turned[0], (unsigned *)&cal_turned[1]) == 2) {
+            cal_phase = PAD_CAL_REACH; frame(); say("ok");
         } else if (!strcmp(what, "pad") && sscanf(line, "pad %399s %d", arg, &n) >= 1) cmd_pad(arg, n);
         else if (!strcmp(what, "osk")) cmd_osk(line);
         else if (!strcmp(what, "oskstate")) {
