@@ -47,7 +47,7 @@ class CatalogTests(unittest.TestCase):
     def test_shipped_languages_cover_core_ui_and_glyphs(self):
         catalogs = dict(L.load_catalogs())
         glyphs = set(L.catalog_glyphs(L.load_catalogs()))
-        for code in ('de', 'es', 'fr', 'ja', 'ko', 'zh-CN'):
+        for code in ('de', 'es', 'fr', 'ja', 'ko', 'zh-CN', 'zh-TW'):
             with self.subTest(language=code):
                 messages = catalogs[code]['messages']
                 for source in ('Settings', 'Interface language', 'Game language', 'Display', 'Controllers', 'Volume', 'Restart the game'):
@@ -155,6 +155,25 @@ class MenuLocaleTests(unittest.TestCase):
         menu = self.menu('ZH_hAnS.UTF-8', files={'display.ini': 'ui_language = en\n'})
         self.assertIn('窗口模式', menu.labels())
         self.assertEqual(menu.file('display.ini'), 'ui_language = en')
+
+    def test_traditional_and_simplified_chinese_aliases(self):
+        catalogs = dict(L.load_catalogs())
+        zh_tw = catalogs['zh-TW']['messages']
+        zh_cn = catalogs['zh-CN']['messages']
+        for alias in ('zh-TW', 'zh-Hant', 'zh-Hant-TW', 'zh_HK.UTF-8', 'zh-MO'):
+            with self.subTest(alias=alias):
+                menu = self.menu(alias, files={'display.ini': 'ui_language = en\n'})
+                self.assertIn(zh_tw['Window'], menu.labels())
+                menu.type('4')
+                self.assertIn(zh_tw['Interface language'], menu.labels())
+                self.assertEqual(menu.file('display.ini'), 'ui_language = en')
+        for alias in ('zh-CN', 'zh-Hans', 'zh_SG.UTF-8'):
+            with self.subTest(alias=alias):
+                menu = self.menu(alias, files={'display.ini': 'ui_language = en\n'})
+                self.assertIn(zh_cn['Window'], menu.labels())
+                menu.type('4')
+                self.assertIn(zh_cn['Interface language'], menu.labels())
+                self.assertEqual(menu.file('display.ini'), 'ui_language = en')
 
     def test_each_added_language_and_regional_alias(self):
         for code in ('de', 'es', 'fr', 'ja', 'ko'):

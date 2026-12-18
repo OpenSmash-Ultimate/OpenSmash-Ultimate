@@ -2,8 +2,8 @@
 
 The Windows launcher (including setup and its embedded mod browser) and the current
 external game menu (`runtime/gpu_menu.c`) share the UTF-8 catalogs in `locales/`.
-English is the source and fallback language. Simplified Chinese, Japanese, Korean,
-Spanish, French and German catalogs are supplied; coverage is described below.
+English is the source and fallback language. Simplified Chinese, Traditional Chinese,
+Japanese, Korean, Spanish, French and German catalogs are supplied; coverage is described below.
 The staged `ssbu-recomp/` UI is a separate upstream implementation and is not the
 menu built by this project's runtime.
 
@@ -101,8 +101,8 @@ Add `locales/<code>.json` with a native display name and the translated messages
 
 Run the two commands above and rebuild. Both selectors discover the catalog
 automatically. Missing entries can be supplied later and fall back to English.
-Exact locale tags win, then a supported parent language (`zh-Hans` to `zh-CN`,
-`en-GB` to `en`), then English. Regional languages should use standard BCP 47
+Exact locale tags win, then Chinese script/region rules (`zh-Hant`, `zh-HK`, `zh-MO` to `zh-TW`;
+`zh-Hans`, `zh-SG` to `zh-CN`), then a supported parent language (`en-GB` to `en`), then English. Regional languages should use standard BCP 47
 language tags; underscores and POSIX `.UTF-8`/`@...` suffixes are accepted.
 
 ## Fonts and verification
@@ -136,13 +136,14 @@ validating a release, as required by `CONTRIBUTING.md`.
 
 ## Shipped languages and translation coverage
 
-The language selector includes English, 简体中文, 日本語, 한국어, Español, Français and Deutsch.
-Chinese has the broader initial catalog. Japanese, Korean, Spanish, French and German each
+The language selector includes English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français and Deutsch.
+Simplified Chinese and Traditional Chinese have the broader catalogs. Japanese, Korean, Spanish, French and German each
 start with more than 200 messages for navigation, common actions, display, audio, controllers,
 online options and language selection. Detailed setup instructions and uncommon errors
 that have no translation remain in English. These are initial AI-assisted translations,
 and native-speaker review is welcome; they are not claimed as complete translations.
 
-Both selectors discover all seven catalogs automatically. Region variants such as
-fr-CA, es-MX, de-AT, ja-JP and ko-KR use the matching parent language. UI language
+Both selectors discover all eight catalogs automatically. Region variants such as
+zh-Hant, zh-HK, zh-MO (to zh-TW), zh-Hans, zh-SG (to zh-CN), fr-CA, es-MX, de-AT,
+ja-JP and ko-KR use the matching catalog. UI language
 selection does not change the game's language, saved network values or mod titles.

@@ -87,6 +87,7 @@ namespace OpenSmash.Launcher
         static string? UiFontFamily => UiLocale.Language switch
         {
             "zh-CN" => Installed.Contains("Microsoft YaHei UI") ? "Microsoft YaHei UI" : "Segoe UI",
+            "zh-TW" => Installed.Contains("Microsoft JhengHei UI") ? "Microsoft JhengHei UI" : Installed.Contains("Microsoft YaHei UI") ? "Microsoft YaHei UI" : "Segoe UI",
             "ja" => Installed.Contains("Yu Gothic UI") ? "Yu Gothic UI" : "Segoe UI",
             "ko" => Installed.Contains("Malgun Gothic") ? "Malgun Gothic" : "Segoe UI",
             _ => null
