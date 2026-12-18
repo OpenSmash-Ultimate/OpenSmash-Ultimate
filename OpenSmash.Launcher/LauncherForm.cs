@@ -2298,6 +2298,7 @@ namespace OpenSmash.Launcher
                 _changed.Add("height");
             }
             PersistSettings();
+            if (key == "renderer") AskShadersIfNeeded();
             if (OpenSmash.Core.Arena.ArenaShared.ArenaIdOf(key) != null) ArenaSharedChanged(key);   // (region, ping, crash reports: SSBU Arena's too)
         }
 
@@ -4378,10 +4379,8 @@ namespace OpenSmash.Launcher
         void AskShadersIfNeeded()
         {
             if (!_built || ShadersDone()) return;
-            // The shaders are always prepared, in the background at low priority (tools/shader_aot.py: the Vulkan
-            // renderer's first, then the graphics driver's pipelines, then Direct3D 11's; it pauses while the game
-            // runs and carries on where it stopped), so no first match compiles them: asking let a player answer
-            // "later" and play with every shader made at its first draw. OPENSMASH_SHADERS_AUTO=0: asked, as before.
+            // The first run prepares both renderers. Later runs refresh the selected renderer
+            // at low priority. OPENSMASH_SHADERS_AUTO=0 keeps the manual prompt.
             if (Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO") != "0")
             {
                 StartShaders("low");
@@ -4392,19 +4391,29 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        string ShaderTarget()
+        {
+            string? forced = Environment.GetEnvironmentVariable("SSBU_RENDERER");
+            return ShaderCache.PreparationTarget(_repo, string.IsNullOrWhiteSpace(forced)
+                ? RendererAsked() : SettingDefaults.Renderer(forced));
+        }
+
         bool ShadersDone()
         {
             string marker = Path.Combine(_repo, "dump", "shadercache", "complete.txt");
             if (!File.Exists(marker)) return false;
             // (ab5cd31e, 0.5.7: the header gone - an update that stopped half-way, or an antivirus - crashed the launcher
             // here: the shaders count as still to prepare, and the update or a file check puts the header back)
-            string header;
-            try { header = File.ReadAllText(Path.Combine(_repo, "runtime", "gpu_shader_cache.h")); }
+            string header, text;
+            try
+            {
+                header = File.ReadAllText(Path.Combine(_repo, "runtime", "gpu_shader_cache.h"));
+                text = File.ReadAllText(marker);
+            }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
             var ver = Regex.Match(header, @"#define SHADER_CACHE_VERSION (\d+)");
             if (!ver.Success) return false;
-            string text = File.ReadAllText(marker);
-            if (!text.Contains("version " + ver.Groups[1].Value)) return false;
+            if (!Regex.IsMatch(text, @"(?m)^version " + ver.Groups[1].Value + @"\r?$")) return false;
             // Vulkan draws from SPIR-V, which a Prepare Shaders run without ssbu_glslang.dll (every run before
             // Vulkan was the default) did not make: without it each new shader and pipeline is made in play
             // (a minute of waits in a first session). Nor did a run before the SPIR-V version went up (#330: 1001 to 1002):
@@ -4413,14 +4422,7 @@ namespace OpenSmash.Launcher
             // a newer glslang's library part is not checked: the game makes those in play.
             var spv = Regex.Match(header, @"#define SHADER_CACHE_SPV_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)");
             string want = spv.Success ? "\nspirv g" + (int.Parse(ver.Groups[1].Value) * 100 + int.Parse(spv.Groups[1].Value)) + "." : "\nspirv ";
-            // Auto may fall back from Vulkan to Direct3D 11 (no Vulkan device, or one that fails): its programs must be this
-            // DXBC revision's too (#567 raised it), so only an explicit Vulkan asks for the SPIR-V alone.
-            string renderer = RendererAsked();
-            if (renderer != "direct3d11" && File.Exists(Path.Combine(_repo, "build", "ssbu_glslang.dll")))
-            {
-                if (!text.Contains(want)) return false;
-                if (renderer == "vulkan") return true;
-            }
+            if (ShaderTarget() == "vulkan") return text.Contains(want);
             var dxbc = Regex.Match(header, @"#define SHADER_CACHE_DXBC_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)");
             return !dxbc.Success || Regex.IsMatch(text, @"(?m)^dxbc v" + (int.Parse(ver.Groups[1].Value) * 100 + int.Parse(dxbc.Groups[1].Value)) + @"\r?$");
         }
@@ -4461,12 +4463,27 @@ namespace OpenSmash.Launcher
             psi.ArgumentList.Add(Path.Combine(_repo, "tools", "shader_aot.py"));
             psi.ArgumentList.Add("--priority");
             psi.ArgumentList.Add(priority);
+            string target = ShaderTarget();
+            psi.ArgumentList.Add("--renderer");
+            psi.ArgumentList.Add(target);
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (_, e) => { if (e.Data != null) try { BeginInvoke(() => NoteShaderLine(e.Data)); } catch (InvalidOperationException) { } };
             proc.ErrorDataReceived += (_, e) => { if (e.Data != null) try { BeginInvoke(() => NoteShaderLine(e.Data)); } catch (InvalidOperationException) { } };
             proc.Exited += (_, _) =>
             {
-                try { BeginInvoke(() => { _shaderUi = false; Invalidate(); }); } catch (InvalidOperationException) { }
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        if (_shaderProc != proc) return;
+                        _shaderUi = false;
+                        Invalidate();
+                        // A renderer switch during an update may have queued a different cache.
+                        if (proc.ExitCode == 0 && !_waitingForGame && !_loadOn && target != "both" && target != ShaderTarget())
+                            AskShadersIfNeeded();
+                    });
+                }
+                catch (InvalidOperationException) { }
             };
             try
             {

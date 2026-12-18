@@ -280,6 +280,33 @@ static Program *index_get(const Index *x, Program *prog, u64 hash, int stage) {
     }
 }
 
+/* Windows fxc v1001 -> v1002 changed only the clustered-light vertex flags.
+ * Never infer compatibility from adjacent version numbers. Reuse immutable
+ * bytecode under its new name without copying gigabytes or touching the original
+ * name. An interrupted upgrade can simply repeat the missing keys. */
+static int reuse_dxbc(const char *dir, const char *path, int stage, u64 hash, u32 mask, const char *hlsl) {
+#if defined(_WIN32) && SHADER_CACHE_DXBC_VERSION == 1002
+    if (shader_clustered_lighting(hlsl, stage)) return 0;
+    char old[1200];
+    int len = snprintf(old, sizeof old, "%s/v1001_%s_%016llx_%08x_0000000000000000.dxbc",
+                       dir, stage == SHADER_VERTEX ? "vs" : "ps", (unsigned long long)hash, mask);
+    if (len < 0 || len >= sizeof old) return 0;
+    HANDLE file = CreateFileA(old, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD header[8], bytes;
+    BY_HANDLE_FILE_INFORMATION info;
+    int valid = GetFileInformationByHandle(file, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        && !info.nFileSizeHigh && ReadFile(file, header, sizeof header, &bytes, NULL)
+        && bytes == sizeof header && !memcmp(header, "DXBC", 4) && header[6] == info.nFileSizeLow
+        && header[7] && header[7] <= (header[6] - sizeof header) / sizeof(DWORD);
+    CloseHandle(file);
+    return valid && CreateHardLinkA(path, old, NULL);
+#else
+    return 0;
+#endif
+}
+
 static int serve_keys(Program *prog, u32 total, const char *dir) {
     Index x = {0, 0, 1u << 16};
     while (x.cap < 2 * total) x.cap <<= 1;
@@ -323,6 +350,7 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
                 if (!hlsl) { count.translate_failed++; outcome = "untranslated"; }
                 else if (info.ntables) { count.tables++; outcome = "tables"; }
                 else if (spirv_only) outcome = "existing";   /* (its DXBC is the second pass's: only the SPIR-V below) */
+                else if (reuse_dxbc(dir, path, stage, file_hash, vs_outputs, hlsl)) outcome = "existing";
                 else outcome = compile_to(hlsl, name, stage, path) ? "compiled" : "failed";
                 free(hlsl);
             }
@@ -346,6 +374,10 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "--dxbc-version")) {
+        printf("%u\n", SHADER_CACHE_DXBC_VERSION);
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
         char why[300];
         if (!spirv_have_glslang(why, sizeof why)) { fprintf(stderr, "%s\n", why); return 3; }

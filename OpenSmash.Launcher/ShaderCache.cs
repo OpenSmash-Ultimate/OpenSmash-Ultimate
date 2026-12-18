@@ -31,6 +31,35 @@ namespace OpenSmash.Launcher
 
         public static string Folder(string repo) => Path.Combine(repo, "dump", "shadercache");
 
+        // An initial install (also a manual cache reset) prepares both back ends.
+        // On Auto, follow the last game that reached a renderer, including a fallback.
+        public static string PreparationTarget(string repo, string renderer)
+        {
+            if (!File.Exists(Path.Combine(Folder(repo), "complete.txt"))) return "both";
+            if (!File.Exists(Path.Combine(repo, "build", "ssbu_glslang.dll"))) return "direct3d11";
+            if (renderer != "auto") return renderer;
+            foreach (string name in new[] { "play.log", "play.prev.log" })
+            {
+                try
+                {
+                    using var log = File.Open(Path.Combine(repo, "build", name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    // A device loss during a match makes Auto fall back at the next launch.
+                    log.Position = Math.Max(0, log.Length - 4096);
+                    using var reader = new StreamReader(log);
+                    if (reader.ReadToEnd().Contains("VK_ERROR_DEVICE_LOST")) return "direct3d11";
+                    log.Position = 0;
+                    reader.DiscardBufferedData();
+                    while (log.Position < 256 * 1024 && reader.ReadLine() is string line)
+                    {
+                        if (line.Contains("[gfx] Direct3D 11 ready")) return "direct3d11";
+                        if (line.Contains("the Vulkan back end draws")) return "vulkan";
+                    }
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
+            return "vulkan";
+        }
+
         // The files and folders a rebuild removes, complete.txt first (so a rebuild cut short still reads as not done).
         public static List<string> RebuildTargets(string repo)
         {

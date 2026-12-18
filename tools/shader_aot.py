@@ -310,7 +310,13 @@ def build_tool(exe):
         sources.append(os.path.join(ROOT, "runtime", "gpu_spirv.c"))
         headers.append(os.path.join(ROOT, "runtime", "gpu_spirv.h"))
     if os.path.exists(exe) and os.path.getmtime(exe) > max(os.path.getmtime(p) for p in sources + headers):
-        return
+        # Updates can preserve source timestamps. An older executable would
+        # silently write the old names and mark the new revision complete.
+        if LINUX:
+            return
+        probe = subprocess.run([exe, "--dxbc-version"], capture_output=True, text=True)
+        if probe.returncode == 0 and probe.stdout.strip() == str(dxbc_version()):
+            return
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     if LINUX:
         build_tool_linux(exe, sources)
@@ -546,6 +552,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=0)
     ap.add_argument("--priority", choices=("low", "medium", "high"), default="low")
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--renderer", choices=("both", "direct3d11", "vulkan"), default="both",
+                    help="Windows launcher updates only: refresh one renderer after the first full preparation")
     ap.add_argument("--parts", action="store_true", help="split the keys between the processes by hash (the older way)")
     warm_args = ap.add_mutually_exclusive_group()
     warm_args.add_argument("--no-warm", action="store_true",
@@ -561,8 +569,7 @@ def main():
     ap.add_argument("--warm", action="store_true", help="with --files: date their cache files now (the start's prewarm makes them)")
     ap.add_argument("--no-spirv", action="store_true", help="leave out the Vulkan renderer's SPIR-V files (Windows makes them "
                     "when ssbu_glslang.dll is there; SSBU_AOT_SPIRV=0 does the same)")
-    ap.add_argument("--forget-stale", action="store_true", help="only remove complete.txt when its SPIR-V names are not "
-                    "the ones the built game reads, so that the launcher asks for Prepare Shaders again")
+    ap.add_argument("--forget-stale", action="store_true", help="invalidate only the stale Vulkan record in complete.txt")
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
     a = ap.parse_args()
@@ -606,10 +613,16 @@ def main():
 
 def prepare(a, tree, cache, t0):
     """main()'s whole-game preparation, with the lock held (PrepareLock) when the preparations are shared."""
+    wait_for_idle()
+    marker = os.path.join(cache, "complete.txt")
+    target = a.renderer if not (LINUX or a.by_game or a.parts or a.dry) and os.path.isfile(marker) else "both"
+    if target != "both":
+        print(f"updating the {target} shaders only", flush=True)
     arc = A.Arc(os.path.join(tree, "dump", "modules", "romfs.cfg"))
     read_errors = []
 
     def report(kind, done, total):
+        wait_for_idle()
         print(f"{kind} shader files: {done:,} of {total:,}", flush=True)
         if PREP and total:
             PREP.say("list", done * 100 // total)
@@ -629,17 +642,17 @@ def prepare(a, tree, cache, t0):
     work = os.path.join(tree, "dump", "aot")
     os.makedirs(work, exist_ok=True)
     pack = os.path.join(work, "programs.pack")
+    wait_for_idle()
     write_pack(programs, pack)
     exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     build_tool(exe)
     global SPIRV
-    SPIRV = spirv_names(exe)
+    SPIRV = None if target == "direct3d11" else spirv_names(exe)
+    if target == "vulkan" and not SPIRV:
+        raise SystemExit("Vulkan shader compiler unavailable; previous preparation kept")
     os.makedirs(cache, exist_ok=True)
-    marker = os.path.join(cache, "complete.txt")   # (the launcher: every shader compiled once)
-    # (a game's own preparation makes the Vulkan part alone, vulkan_part_only: what complete.txt says stays as it is)
-    if not a.dry and os.path.exists(marker) and not vulkan_part_only():
-        os.remove(marker)
-    if not a.dry:
+    # Keep the last successful revisions until the replacement pass completes.
+    if not a.dry and target != "direct3d11":
         forget_vulkan_ready(cache, SPIRV)
     if PREP and not SPIRV:
         PREP.say("rest")   # (no Vulkan shaders are made by this run: a game that starts does not wait for it)
@@ -648,7 +661,7 @@ def prepare(a, tree, cache, t0):
         if a.parts and not a.dry:
             ok = run_parts(exe, pack, cache, jobs)
         else:
-            ok = run_queue(exe, pack, cache, jobs, a.dry)
+            ok = run_queue(exe, pack, cache, jobs, a.dry, target)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
         return 1
     if ok is None:   # (vulkan_part_only: the game goes on; the launcher's Prepare Shaders makes the rest)
@@ -656,14 +669,15 @@ def prepare(a, tree, cache, t0):
               "and Direct3D 11's shaders are left to the launcher's Prepare Shaders", flush=True)
         return 0
     if not a.dry and ok:
-        with open(marker, "w", encoding="utf-8", newline="\n") as f:
-            f.write(marker_text(cache_version(), SPIRV, dxbc_version()))
+        publish_marker(marker, target, SPIRV)
         write_vulkan_ready(cache, SPIRV)
     state = "skipped"
     if a.dry:
         print("warm: skipped (--dry)", flush=True)
     elif not ok:
         print("warm: skipped: the compile did not finish", flush=True)
+    elif target == "vulkan":
+        state = "Vulkan only"
     elif not LINUX:
         why = d3d11_first_warm(tree)
         if why and start_driver_warm(cache):
@@ -795,6 +809,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs):
     popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()
+    wait_for_idle()
     totals = serve(exe, pack, cache, todo, jobs, {}, said_to_lock(Progress(sys.stdout, window=None)), popen=popen, paused=game_running)
     print(f"the Vulkan renderer's shaders: {totals['compiled']:,} made in {time.time() - t0:.0f} s"
           + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else ""), flush=True)
@@ -965,8 +980,9 @@ def pipeline_warm(cache, game=None, limit=3600.0):
     return False
 
 
-def run_queue(exe, pack, cache, jobs, dry):
+def run_queue(exe, pack, cache, jobs, dry, target="both"):
     """Discovery once, then the keys not cached yet through N workers pulling from one queue."""
+    wait_for_idle()
     print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
     keys, untranslated = discover(exe, pack, cache)
     known = {k.key for k in keys}
@@ -974,7 +990,7 @@ def run_queue(exe, pack, cache, jobs, dry):
     if drawn:
         print(f"{len(drawn):,} more keys the game compiled at a first draw ({DRAWN_KEYS})", flush=True)
     keys = keys + drawn
-    if spirv_first() and not dry:
+    if (spirv_first() or target == "vulkan") and not dry:
         made = run_spirv_pass(exe, pack, cache, keys, jobs)
         if made:
             write_vulkan_ready(cache, SPIRV)   # (a game started from here on does not prepare them again: gpu_vk.c)
@@ -982,8 +998,11 @@ def run_queue(exe, pack, cache, jobs, dry):
             PREP.say("rest")
         if vulkan_part_only():
             return None if made else False
-        if made:
-            pipeline_warm(cache)
+        if not made:
+            return False
+        pipeline_warm(cache)
+        if target == "vulkan":
+            return True
         if os.environ.get("SSBU_SHADER_VULKAN_ONLY") == "1":   # (for measuring the first pass alone: no DXBC pass)
             print("the Direct3D 11 pass is left out (SSBU_SHADER_VULKAN_ONLY=1)", flush=True)
             return False
@@ -1021,6 +1040,7 @@ def run_queue(exe, pack, cache, jobs, dry):
             show = Progress(sys.stdout, window=None)
             if SPIRV and not spirv_first():   # (one pass makes both files of a key: its progress is the Vulkan part's too)
                 show = said_to_lock(show)
+            wait_for_idle()
             totals.update(serve(exe, pack, cache, todo, jobs, times, show, save=save, paused=game_running))
         except KeyboardInterrupt:
             print("\n" + STOPPED)
@@ -1497,6 +1517,15 @@ def game_running(cache=None):
     return bool(h)
 
 
+def wait_for_idle():
+    """Pause discovery and worker startup too. A game waiting on us is exempt."""
+    if PREP and game_running():
+        print("paused: the game is running; the compile goes on when it closes", flush=True)
+        while game_running():
+            time.sleep(PAUSE_POLL)
+        print("the game has closed: the compile goes on", flush=True)
+
+
 def offer(worker, todo):
     """The queue's next key to the worker; False when the queue is empty or the worker is gone."""
     try:
@@ -1756,6 +1785,28 @@ def summary(totals):
     return text
 
 
+def write_marker(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def publish_marker(path, target, spirv):
+    """A single-renderer upgrade leaves the other revision exactly as old as it was."""
+    dxbc = dxbc_version()
+    if target != "both":
+        with open(path, encoding="utf-8") as f:
+            previous = f.read()
+        if target == "vulkan":
+            old = re.search(r"^dxbc v(\d+)$", previous, re.M)
+            dxbc = int(old.group(1)) if old else None
+        else:
+            old = re.search(r"^spirv (\S+)$", previous, re.M)
+            spirv = old.group(1) if old else None
+    write_marker(path, marker_text(cache_version(), spirv, dxbc))
+
+
 def marker_text(version, spirv, dxbc=None):
     """complete.txt: the cache's version, "dxbc v<version>" for the D3D11 HLSL revision, and "spirv <names>"
     when the Vulkan renderer's SPIR-V was made too (the launcher asks for Prepare Shaders again when a
@@ -1816,22 +1867,23 @@ def spirv_expected(root=ROOT, exact=None):
 
 
 def forget_stale_marker(root=ROOT, expected=None, log=print):
-    """complete.txt says the SPIR-V was made, under other names than the built game reads (SHADER_CACHE_SPV_VERSION or
-    glslang changed since): it is removed, so the launcher offers Prepare Shaders again, which makes only the files
-    missing. The launcher only looks for a "spirv" line (LauncherForm.cs ShadersDone): after #330's g1001 -> g1002
-    every prepared cache still counted, and every shader was made in play. install_opensmash.ps1 runs this after
-    each build, and when no build was needed. True when it was removed."""
+    """Invalidate a stale SPIR-V revision (including a changed glslang library).
+    Keep the independent DXBC record so a D3D11 launch can skip preparation."""
     marker = os.path.join(root, "dump", "shadercache", "complete.txt")
     try:
         with open(marker, encoding="utf-8") as f:
-            have = re.search(r"^spirv (\S+)$", f.read(), re.M)
+            text = f.read()
+            have = re.search(r"^spirv (\S+)$", text, re.M)
     except OSError:
         return False
     current = {expected} if expected else {spirv_expected(root, exact=False), spirv_expected(root, exact=True)}
     expected = expected or spirv_expected(root)
     if not have or not expected or have.group(1) in current:   # (either translation's names: an AMD card's are its own)
         return False
-    os.remove(marker)
+    if re.search(r"^dxbc v\d+$", text, re.M):
+        write_marker(marker, re.sub(r"^spirv .*\n?", "", text, flags=re.M))
+    else:
+        os.remove(marker)
     log(f"shaders: the prepared Vulkan shaders are {have.group(1)}, the game reads {expected}: "
         "OpenSmash offers Prepare Shaders again (only the missing files are made)")
     return True

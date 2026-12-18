@@ -106,6 +106,12 @@ static inline int shader_cache_unplayed(const char *path) {
     return utimes(path, t);
 }
 #else
+/* Both the compiler and the v1001 cache migration must agree on exactly which
+ * vertex programs need the new flags. */
+static inline int shader_clustered_lighting(const char *hlsl, int stage) {
+    return stage == SHADER_VERTEX && strstr(hlsl, "npc_") && strstr(hlsl, "cb14.Load") && strstr(hlsl, "cb15.Load");
+}
+
 /* fxc as the renderer runs it: dispatch-loop programs ("npc_") without fxc's optimiser (they
  * compile much faster, and the driver optimises the bytecode anyway). Not the vertex programs with
  * the clustered point-light loop (light grid cb15, lights cb14): with D3DCOMPILE_SKIP_OPTIMIZATION
@@ -115,7 +121,7 @@ static inline int shader_cache_unplayed(const char *path) {
 static inline HRESULT shader_cache_compile(const char *hlsl, const char *name, int stage, ID3DBlob **code, ID3DBlob **errors) {
     const char *target = stage == SHADER_VERTEX ? "vs_5_0" : stage == SHADER_PIXEL ? "ps_5_0" : "cs_5_0";
     UINT flags = !strstr(hlsl, "npc_") ? D3DCOMPILE_OPTIMIZATION_LEVEL1
-               : stage == SHADER_VERTEX && strstr(hlsl, "cb14.Load") && strstr(hlsl, "cb15.Load") ? D3DCOMPILE_OPTIMIZATION_LEVEL0
+               : shader_clustered_lighting(hlsl, stage) ? D3DCOMPILE_OPTIMIZATION_LEVEL0
                : D3DCOMPILE_SKIP_OPTIMIZATION;
     *code = *errors = NULL;
     HRESULT hr = D3DCompile(hlsl, strlen(hlsl), name, NULL, NULL, "main", target, flags, 0, code, errors);
