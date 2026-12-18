@@ -378,6 +378,9 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if (cfg.height < 180) cfg.height = 180;
     if (cfg.latency < 1) cfg.latency = 1;
     if (cfg.latency > 3) cfg.latency = 3;
+    /* Host / Join can cap the initial render queue without increasing a lower saved value. */
+    if ((env = getenv("SSBU_MAX_FRAME_LATENCY")) && env[0] >= '1' && env[0] <= '3' && !env[1] &&
+        cfg.latency > env[0] - '0') cfg.latency = env[0] - '0';
     cfg.loaded = 1;
     return TRUE;
 }

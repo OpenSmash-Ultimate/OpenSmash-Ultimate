@@ -147,7 +147,7 @@ With it, a Quickplay match is played with rollback netplay ([technical guide](TE
 
 - **Both players need it.** As the match is set up, the two games agree on rollback within 15 seconds; when the other game has it off (or is an older build), the match is played with the game's own netcode, as without it. A build from before rollback was on by default has it off unless its player turned it on with `SSBU_RB=1` and `SSBU_RB_NET=online`.
 - **Two players.** A Quickplay match of three or four players is played with the game's own netcode.
-- **Input delay:** chosen from the round trip the two games measure as the match is set up (the same on both). Auto is the only choice in the launcher (0.6.0); `SSBU_RB_NET=online,<frames>` sets it by hand, for tests only (the launcher never sets it).
+- **Input delay:** chosen from the round trip the two games measure as the match is set up (the same on both). The Windows launcher also offers a fixed delay when [hosting a private room](#private-room) using `SSBU_RB_NET=online,<frames>`.
 - **Ping on screen:** in the fight, left of the other player's stock icons: a signal icon of four bars and the round trip to that player's game in ms (green up to 60, yellow up to 120, red above), then the input delay in frames and how it was chosen, for example `48  2f auto` (`fixed`: set by hand). The round trip is the median of the last five quarter-second measurements, so one late packet is no spike; `--` when nothing has come from that player for 3 seconds. In a rollback fight of three or four players the pings are one row at the top, `P2 48   P3 60   2f auto`. **Settings -> Online -> Ping in online fights** in the launcher turns it off (`net_ping = 0` in `display.ini`); `SSBU_NET_PING=0` / `1` wins over it. It also hides the ping list shown in a room outside fights. Only rollback fights show it: a match played with the game's own netcode has no ping of its own to show, and rollback runs on Windows only.
 - **Desyncs and lost players:** both games compare a hash of the fight every few frames. If the other game stops answering for 8 seconds, or the two go out of sync, a box says so and the game writes `reports\rollback_<date>_<time>.txt` with its last rollback lines: send it with `play.log`.
 
@@ -220,6 +220,11 @@ No batch files and no server. In the launcher, **PLAY → Host / Join** starts t
 
 - **Host:** open **Host / Join**, then press **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
 - **Friends:** open **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**.
+
+The Windows launcher's **Host** section has two options for this session only. Joining ignores both.
+
+- **Input delay** defaults to Auto, leaving your usual rollback settings alone. Choosing 1 or 2 frames enables rollback for this launch. Both players need rollback for the fixed delay to apply. Check the in-fight ping display for `1f fixed` or `2f fixed`. If movement jumps at 1 frame, try 2 or Auto.
+- **Low latency display** enables low latency mode and starts the host's graphics queue at no more than two frames ahead. A one-frame setting stays at one. This does not change your friend's display settings.
 
 To host or join at every start instead, set **Play online in** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
 
