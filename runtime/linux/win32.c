@@ -486,8 +486,23 @@ void rt_thread_signal_stack(void) {
     if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
 }
 
+#ifndef __APPLE__
+/* (Linux) Where the frames of a thread CreateThread started end: just above thread_start's own. glibc puts a
+ * thread's descriptor and its static thread-locals (errno, every __thread variable, the restartable-sequences area
+ * the kernel writes) at the top of the thread's stack mapping, above the frames, and the stack pthread_getattr_np
+ * reports runs to the mapping's end, over them. NtCurrentTeb's StackBase stops here instead, where Windows' does: at
+ * the top of the stack proper. The rollback copies a parked thread's stack, and a switched-away fiber's, from its
+ * stack pointer up to StackBase (hle_rb_state.c, hle_fiber.c); up to the mapping's end, a load wrote those threads'
+ * descriptors and thread-locals back as they were at the save, under the threads (0.6.0's crash at a fight's first
+ * load, a guest thread in thread_on_scratch's wait). */
+static __thread uintptr_t thread_frames_top;
+#endif
+
 static void *thread_start(void *arg) {
     Obj *o = arg;
+#ifndef __APPLE__
+    thread_frames_top = (uintptr_t)__builtin_frame_address(0) + 16;   /* (above its saved frame pointer and return address) */
+#endif
     o->tid = self_tid();
     rt_thread_signal_stack();
     DWORD code = o->fn(o->param);
@@ -1718,8 +1733,9 @@ BOOL IsDebuggerPresent(void) {
  * above. macOS builds this file too: the captured contexts are x86-64's, the rest is portable. */
 
 /* This thread's stack bounds, as the TEB's (StackBase the top, StackLimit the bottom). Filled
- * once per thread, on first use: Linux from pthread_getattr_np, macOS from the thread's stack
- * address and size. gpu_vk_landing.c and hle_rb_state.c's stack_base() read them. */
+ * once per thread, on first use: Linux from pthread_getattr_np (the top, for a thread CreateThread
+ * started, where its frames end: thread_frames_top), macOS from the thread's stack address and
+ * size. gpu_vk_landing.c and hle_rb_state.c's stack_base() read them. */
 void *NtCurrentTeb(void) {
     static __thread NT_TIB tib;
     static __thread int filled;
@@ -1745,6 +1761,9 @@ void *NtCurrentTeb(void) {
             thread_base = (void *)((uintptr_t)base + size);
             thread_limit = base;
         }
+        /* (not glibc's thread descriptor and static thread-locals above the frames: see thread_frames_top) */
+        if (thread_frames_top > (uintptr_t)thread_limit && thread_frames_top < (uintptr_t)thread_base)
+            thread_base = (void *)thread_frames_top;
 #endif
     }
     /* (on a fiber, the TEB's stack is the fiber's, as Windows' switches it with the fiber: the
