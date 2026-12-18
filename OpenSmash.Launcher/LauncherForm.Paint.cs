@@ -1983,7 +1983,36 @@ namespace OpenSmash.Launcher
             bool canShaders = !_storageBusy && !Busy && !shadersRunning;
             if (wShaders >= 150 * s)   // (a narrow window: no room beside the other two)
             {
-                Theme.ButtonAnimated(g, shadersRunning ? "PREPARING SHADERS…" : "REBUILD SHADERS", xShaders, by, wShaders, bh, s, false, Hov("storage:shaders", canShaders && _hover == "storage:shaders"), canShaders, 12 * s, _alpha, press: Press("storage:shaders"));
+                bool offer = _missingFingerprints && !shadersRunning;
+                if (offer) wShaders -= 36 * s;
+                string label = shadersRunning ? "PREPARING SHADERS…" : offer ? "" : "REBUILD SHADERS";
+                float hover = Hov("storage:shaders", canShaders && _hover == "storage:shaders");
+                Theme.ButtonAnimated(g, label, xShaders, by, wShaders, bh, s, false, hover, canShaders, 12 * s, _alpha, press: Press("storage:shaders"));
+                if (offer)
+                {
+                    // Keep the existing footprint. The info hit area never starts a rebuild.
+                    float scale = Math.Min(s, wShaders / 176);
+                    float y = by - 2 * s * Theme.Ease(Math.Max(hover, Press("storage:shaders")));
+                    Color fg = A(canShaders ? Theme.Text : Theme.Dim);
+                    Theme.Label(g, "REBUILD SHADERS", FB(12 * scale, true), fg, xShaders, y + 4 * s, 19 * s, scale, StringAlignment.Center, wShaders);
+                    Theme.Label(g, "WITH FINGERPRINTING", FB(10 * scale, true), A(canShaders ? Theme.Accent : Theme.Dim),
+                        xShaders, y + 22 * s, 16 * s, scale * 0.8f, StringAlignment.Center, wShaders);
+                    float cx = xShaders + wShaders + 18 * s, cy = by + bh / 2;
+                    bool show = _hover == "storage:shaderinfo";
+                    Color ink = A(show ? Theme.Text : Theme.Accent);
+                    using (var pen = new Pen(ink, 1.5f * s)) g.DrawEllipse(pen, cx - 10 * s, cy - 10 * s, 20 * s, 20 * s);
+                    Theme.Label(g, "i", FB(14 * s, true), ink, cx - 10 * s, cy - 10 * s, 20 * s, 0, StringAlignment.Center, 20 * s);
+                    AddHit("storage:shaderinfo", cx - 16 * s, by, 32 * s, bh);
+                    if (show)
+                    {
+                        float tw = Math.Min(440 * s, cwIn - 2 * pad), th = 164 * s, ty = by - th - 8 * s;
+                        using var box = Theme.CutCorners(xShaders, ty, tw, th, 10 * s);
+                        using (var brush = new SolidBrush(A(Theme.Bg))) g.FillPath(brush, box);
+                        using (var pen = new Pen(A(Theme.Accent), s)) g.DrawPath(pen, box);
+                        Theme.Label(g, "OPTIONAL REBUILD", FB(12 * s, true), A(Theme.Text), xShaders + 16 * s, ty + 8 * s, 22 * s, s);
+                        Theme.DrawWrapped(g, FingerprintHelp, FB(14 * s), A(Theme.Text), xShaders + 16 * s, ty + 34 * s, tw - 32 * s, th - 40 * s);
+                    }
+                }
                 if (canShaders) AddHit("storage:shaders", xShaders, by, wShaders, bh);
             }
             PopFade(g, st);

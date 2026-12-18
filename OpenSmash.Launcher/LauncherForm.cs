@@ -332,6 +332,7 @@ namespace OpenSmash.Launcher
                     if (IsDisposed || _closingForUpdate) return;
                 }
                 AskShadersIfNeeded();
+                _ = CheckShaderFingerprintsAsync();
                 _ = EnsureOwnPythonAsync();   // (not awaited: the launcher does not wait for pip, nor stop if it fails)
                 UpdateMods();
                 ScanForNewMods();
@@ -1874,6 +1875,22 @@ namespace OpenSmash.Launcher
         }
 
         bool _shaderClearing;
+        bool _missingFingerprints;
+        int _fingerprintCheck;
+        const string FingerprintHelp = "Some shaders are missing fingerprints. Without them, an update may need to recompile every shader. "
+            + "Rebuilding now adds fingerprints so future updates can reuse compatible shaders. "
+            + "This one-time rebuild can take a long time on older PCs. You can skip it and keep playing.";
+
+        // Scan off the UI thread once at startup and again when the cache changes.
+        async Task CheckShaderFingerprintsAsync()
+        {
+            int check = ++_fingerprintCheck;
+            if (!_built || _shaderClearing || (_shaderProc != null && !_shaderProc.HasExited)) return;
+            bool missing = await Task.Run(() => ShaderCache.MissingFingerprints(_repo));
+            if (IsDisposed || check != _fingerprintCheck) return;
+            _missingFingerprints = missing;
+            Invalidate();
+        }
 
         // Settings > Storage > REBUILD SHADERS: this install's compiled shader caches removed (ShaderCache), then
         // Prepare Shaders again with its bar.
@@ -1885,8 +1902,11 @@ namespace OpenSmash.Launcher
             else if ((_gameProcess != null && !_gameProcess.HasExited) || YuzuGameRunning() || _waitingForGame) why = "Close the game before rebuilding the shaders.";
             else if (Busy || _storageBusy) why = "Wait for the current job to finish.";
             if (why.Length > 0) { UiLocale.Message(this, UiLocale.Text(why), "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (UiLocale.Message(this, UiLocale.Text("Rebuild the shaders?\n\nThis install's compiled shaders and graphics caches are deleted and Prepare Shaders compiles them all again. That takes a while, and the first start after it is slower while the graphics driver fills its cache again. Game files, saves and mods are not touched."),
-                                 "OpenSmash", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            string question = _missingFingerprints
+                ? UiLocale.Text("Rebuild shaders with fingerprinting?\n\nThis clears your shader and graphics caches and recompiles all shaders for both renderers. It can take a long time, and your next game start may be slower. Future updates can reuse compatible shaders.\n\nGame files, saves and mods stay untouched. Choose Cancel to keep your current cache.")
+                : UiLocale.Text("Rebuild the shaders?\n\nThis install's compiled shaders and graphics caches are deleted and Prepare Shaders compiles them all again. That takes a while, and the first start after it is slower while the graphics driver fills its cache again. Game files, saves and mods are not touched.");
+            if (UiLocale.Message(this, question, "OpenSmash", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            ++_fingerprintCheck;
             _shaderClearing = true;
             _shaderUi = true;
             _shaderFrac = 0;
@@ -1904,6 +1924,7 @@ namespace OpenSmash.Launcher
                                  "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            _missingFingerprints = false;
             StartShaders("medium");
         }
 
@@ -3059,7 +3080,8 @@ namespace OpenSmash.Launcher
             else if (id == "newmods:block") { }
             else if (id == "update:check") _ = CheckForUpdatesAsync(false);
             else if (id == "update:build") StartMaintenanceBuild();
-            else if (id == "storage:refresh") _ = StorageStatusAsync();
+            else if (id == "storage:refresh") { _ = StorageStatusAsync(); _ = CheckShaderFingerprintsAsync(); }
+            else if (id == "storage:shaderinfo") UiLocale.Message(this, UiLocale.Text(FingerprintHelp), "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Information);
             else if (id == "storage:save_disk") ToggleSaveDisk();
             else if (id == "storage:move") _ = StorageMoveAsync();
             else if (id == "storage:shaders") _ = RebuildShadersAsync();
@@ -4445,6 +4467,7 @@ namespace OpenSmash.Launcher
             if (_shaderProc != null && !_shaderProc.HasExited) return;
             _shaderUi = true;
             _shaderFrac = 0;
+            ++_fingerprintCheck;
             _shaderDetail = "Listing shader files";
             _shaderEta = "";
             var psi = new ProcessStartInfo
@@ -4481,6 +4504,7 @@ namespace OpenSmash.Launcher
                         // A renderer switch during an update may have queued a different cache.
                         if (proc.ExitCode == 0 && !_waitingForGame && !_loadOn && target != "both" && target != ShaderTarget())
                             AskShadersIfNeeded();
+                        _ = CheckShaderFingerprintsAsync();
                     });
                 }
                 catch (InvalidOperationException) { }
