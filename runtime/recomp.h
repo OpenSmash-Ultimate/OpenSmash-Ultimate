@@ -578,6 +578,50 @@ static inline u64 rt_sshl(i64 a, i8 sh, int esize) {
     if (sh <= -esize) return a < 0 ? ~0ull : 0;
     return sh >= 0 ? (u64)a << sh : (u64)(a >> -sh);
 }
+/* Saturating arithmetic: a result outside the lane's range is the nearest bound, and FPSR's
+ * cumulative saturation flag (QC, bit 27) is set. `bits`: the result lane's width. */
+#define RT_QC(c) ((c)->fpsr |= 1u << 27)
+static inline u64 rt_uqadd(Cpu *c, u64 a, u64 b, int bits) {
+    u64 max = bits == 64 ? ~0ull : (1ull << bits) - 1, r = a + b;
+    if (r < a || r > max) { RT_QC(c); return max; }
+    return r;
+}
+static inline u64 rt_uqsub(Cpu *c, u64 a, u64 b, int bits) {
+    (void)bits;
+    if (b > a) { RT_QC(c); return 0; }
+    return a - b;
+}
+static inline u64 rt_sqclamp(Cpu *c, i64 v, int bits) {   /* (bits < 64) */
+    i64 max = (i64)((1ull << (bits - 1)) - 1), min = -max - 1;
+    if (v > max) { RT_QC(c); return (u64)max; }
+    if (v < min) { RT_QC(c); return (u64)min; }
+    return (u64)v;
+}
+static inline u64 rt_sqadd(Cpu *c, i64 a, i64 b, int bits) {
+    i64 r;
+    if (bits < 64) return rt_sqclamp(c, a + b, bits);
+    if (__builtin_add_overflow(a, b, &r)) { RT_QC(c); return a < 0 ? 1ull << 63 : ~0ull >> 1; }
+    return (u64)r;
+}
+static inline u64 rt_sqsub(Cpu *c, i64 a, i64 b, int bits) {
+    i64 r;
+    if (bits < 64) return rt_sqclamp(c, a - b, bits);
+    if (__builtin_sub_overflow(a, b, &r)) { RT_QC(c); return a < 0 ? 1ull << 63 : ~0ull >> 1; }
+    return (u64)r;
+}
+/* Saturating narrows: a wide lane into one of `bits` (at most 32). */
+static inline u64 rt_sqxtn(Cpu *c, i64 v, int bits) { return rt_sqclamp(c, v, bits); }
+static inline u64 rt_uqxtn(Cpu *c, u64 v, int bits) {
+    u64 max = (1ull << bits) - 1;
+    if (v > max) { RT_QC(c); return max; }
+    return v;
+}
+static inline u64 rt_sqxtun(Cpu *c, i64 v, int bits) {   /* signed in, unsigned out */
+    u64 max = (1ull << bits) - 1;
+    if (v < 0) { RT_QC(c); return 0; }
+    if ((u64)v > max) { RT_QC(c); return max; }
+    return (u64)v;
+}
 
 static inline void rt_tbl(Cpu *c, int rd, int rn, int len, int rm, int q, int tbx) {
     u8 table[64];
