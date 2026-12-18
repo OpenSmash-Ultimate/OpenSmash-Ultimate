@@ -6,7 +6,12 @@
 int menu_is_open(void);
 int menu_blocks_input(void);         /* open, or just closed and its keys or buttons still held */
 int menu_visible(void);              /* open, or a message showing */
-int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu: menu_draw draws it */
+int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu, or menu_corner's button: menu_draw draws it */
+/* HDR's custom game modes at the character select: a button right of the screen's title, "Custom Modes" and the modes on
+ * ("" for none; NULL: no button), lit while a hand is on it. menu_corner_hit: whether a point is on it (from the middle of
+ * a 1920x1080 picture, y up, as the game's hands). */
+void menu_corner(const char *modes, int lit);
+int menu_corner_hit(float x, float y);
 
 /* The window's thread (Win32 window procedure, Linux's SDL loop): keys while the menu is open
  * (Esc also while it is closed), and typed characters (printable ASCII). */
@@ -32,3 +37,19 @@ void menu_draw(float w, float h);
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
 void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */
+
+/* A page of choices the game's thread asks for and waits on (hle_applet.c: a web page that is a list of switches,
+ * HDR's custom game modes): a Play row, one row cycling through cycle[] (left out when ncycle is 0) and a switch a
+ * toggle, at most max_on of them on. on[] and *cycle_at go in as the choices shown first and come back as picked.
+ * 1: Play, 0: backed out (B, Esc, the menu closed), -1: no frame to draw it over (the caller answers by itself). */
+typedef struct MenuPick { char id[32], label[64], help[320]; } MenuPick;
+enum { MENU_PICKS = 32 };
+int menu_picks_run(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                   int *on, int *cycle_at);
+/* The same page without the wait, over a game that goes on: menu_picks_open (1 if it opens; live: its first row says Done,
+ * and backing out changes nothing), then menu_picks_done until it is not -1 (1 Done with on and *cycle_at filled, 0 backed
+ * out). The lists must stay until then. menu_picks_busy: a page is asked for, open or not read yet. */
+int menu_picks_open(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                    const int *on, int cycle_at, int live);
+int menu_picks_done(int *on, int *cycle_at);
+int menu_picks_busy(void);

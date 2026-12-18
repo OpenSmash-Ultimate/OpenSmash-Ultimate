@@ -7,6 +7,10 @@
 #include "host.h"
 #include "gpu_backend.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "gpu_menu.h"
+#include "hle_web_picks.h"
 
 void watchdog_pause(int on);   /* debug_watchdog.c */
 int menu_osk_run(const char *title, const char *guide, const char *initial, int min_len, int max_len, char *out, size_t cap);   /* gpu_menu.c */
@@ -14,8 +18,239 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
 #define R_CANCELED RESULT(162, 1)         /* "the user closed the applet" */
 #define R_SWKBD_CANCELED RESULT(159, 1)   /* nn::swkbd's own: what ShowKeyboard returns for "back" */
 
-/* Web pages: return at once, as if closed with the B button. */
-HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE) { c->x[0] = 0; }
+/* ---- offline web pages ----------------------------------------------------------------- */
+/* There is no browser. A page that is a list of switches - HDR's custom game modes (HewDraw Remix, utils/src/
+ * game_modes.rs: held R at the ruleset, or the d-pad at a Local Wireless room) - is shown as a page of the settings
+ * menu (gpu_menu.c menu_picks_run) instead, and answered with the URL the page itself would have gone to; every other
+ * page returns at once, as if closed with the B button.
+ *
+ * How it was found: skyline-web (github.com/skyline-rs/skyline-web, src/lib.rs into_page_args) writes a plugin's page
+ * to sd:/atmosphere/contents/<program id>/manual_html/html-document/<dir>.htdocs/ and passes "<dir>.htdocs/<page>" to
+ * ShowOfflineHtmlPageArg's constructor; the plugin reads the answer from GetLastUrl. HDR's page (ui/docs/gamemodes.html
+ * and toggles.js) lists each mode as toggle('<id>', ...) beside its <h2> name and textFocus('<help>'), the overhauls
+ * as { id: '', name: '', desc: '' } in toggles.js with maxModes beside them, and Play goes to
+ * http://localhost/<ids joined by '-'> (the overhaul first); B, its back button and "no modes" go to http://localhost/.
+ * HDR unwraps every id it reads, so an id the page lists but HDR does not know would crash it: the placeholder
+ * switches it ships ("TODO 4" ...) are left out.
+ * Inferred, not measured on a console: the page's path is found by looking for ".htdocs/" in the argument's storage
+ * (0x2000 bytes, as libnx's WebCommonConfig), and the return value is laid out as libnx's WebCommonReturnValue: the exit
+ * reason (u32, 3 = "last URL", WebExitReason_LastUrl) at 0, the last URL (0x1000 bytes) at 8 and its size at 0x1008.
+ * SSBU_WEB=<url> (tests): every offline page answered with that URL at once. */
+#define SSBU_PROGRAM_ID "01006A800016E000"
+
+static WebPicks modes_page;                    /* the page read last, its switches as left last (shown again next time) */
+static int modes_on[MENU_PICKS], modes_cycle;
+static char modes_url[0x1000], modes_names[240]; /* the last answer, and what it switched on as the page names it */
+
+static int web_page_path(u64 arg, char *out, size_t cap) {
+    enum { ARG_SIZE = 0x2000 };
+    static const char key[] = ".htdocs/";
+    for (u64 i = 0; i + sizeof key - 1 < ARG_SIZE; i++) {
+        size_t k = 0;
+        while (k < sizeof key - 1 && ld8(arg + i + k) == (u8)key[k]) k++;
+        if (k < sizeof key - 1) continue;
+        u64 start = i;
+        while (start > 0 && i - start < 200 && ld8(arg + start - 1) >= 0x21 && ld8(arg + start - 1) < 0x7f) start--;
+        size_t n = 0;
+        for (u64 a = start; n + 1 < cap && a < ARG_SIZE; a++, n++) {
+            u8 ch = ld8(arg + a);
+            if (ch < 0x21 || ch >= 0x7f) break;
+            out[n] = (char)ch;
+        }
+        out[n] = 0;
+        return n > sizeof key - 1 && !strstr(out, "..");
+    }
+    return 0;
+}
+
+static char *read_text_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *t = n > 0 && n < (8 << 20) ? (char *)malloc((size_t)n + 1) : NULL;
+    if (t && fread(t, 1, (size_t)n, f) == (size_t)n) t[n] = 0;
+    else { free(t); t = NULL; }
+    fclose(f);
+    return t;
+}
+
+static void web_answer(u64 ret, const char *url) {
+    if (!ret) return;
+    size_t n = strlen(url);
+    if (n > 0xFFF) n = 0xFFF;
+    st32(ret, 3);   /* (WebExitReason_LastUrl) */
+    for (size_t i = 0; i < n; i++) st8(ret + 8 + i, (u8)url[i]);
+    st8(ret + 8 + n, 0);
+    st64(ret + 0x1008, n + 1);
+}
+
+/* ---- the modes at the character select: a button beside its title (gpu_menu.c menu_corner) that says which are on and
+ * opens the list. HDR opens its page there itself when Minus goes down (src/chara_select/player_port.rs, in its hook of the
+ * screen's own loop), so the button, pressed with the hand and A, presses Minus for it. The page is answered at once with
+ * the modes as they are and the list opens over the running game (an online room goes on); Done presses Minus once more,
+ * and that page is answered with what was picked. Every change is HDR's own code's.
+ * The screen's loop (main+0x1a2b570, once a frame while it is up) is hooked for its object: +0x16c the kind of match and
+ * +0x170 1 in Local Wireless, +0x250 the players (8 of {?, card}; a card's +0x390 is its controller, 8 the handheld's),
+ * as HDR names them, and +0xdf0 the players' hands, 0x130 bytes each, the fingertip at +0xe0 (x, y from the middle of a
+ * 1920x1080 picture, y up; found 2026-12-19 by memory snapshots while the stick moved, game 13.0.5). */
+#define CSS_LOOP 0x7101a2b570ull
+enum { ASK_NONE, ASK_LIST, ASK_SET };
+static u64 css_next;
+static volatile LONG css_running;              /* (inside the screen's loop: a page asked now is the character select's) */
+static volatile LONG css_seen, css_up;         /* GetTickCount of its last frame; 1 while it is up, for a match with modes */
+static volatile LONG css_hot;                  /* a bit for each controller whose hand is on the button */
+static volatile LONG modes_ask, modes_ask_at;  /* Minus is held for HDR until its page comes */
+static volatile LONG modes_listed;             /* the list is open over the character select */
+
+static int modes_are_on(Cpu *c) {              /* (HDR forgets them by itself: a ruleset picked without R, another kind of match) */
+    u64 fn = rt_symbol("hdr__game_modes__is_custom_mode");
+    Cpu at = *c;                               /* (the caller's registers stay as they are) */
+    if (!fn) return 0;
+    rt_call(&at, fn);
+    return at.x[0] & 1;
+}
+static const char *modes_now(Cpu *c) { return modes_url[0] && modes_are_on(c) ? modes_url : "http://localhost/"; }
+
+static void modes_answer(const WebPicks *w, int ok) {
+    web_picks_url(w, ok, modes_on, modes_cycle, modes_url, sizeof modes_url);
+    modes_names[0] = 0;
+    if (ok) web_picks_names(w, modes_on, modes_cycle, modes_names, sizeof modes_names);
+    fprintf(stderr, "[web] %s: %s -> %s\n", w->title, ok ? "Play" : "backed out", modes_url);
+}
+
+static void modes_press(int ask) {
+    InterlockedExchange(&modes_ask_at, (LONG)GetTickCount());
+    InterlockedExchange(&modes_ask, ask);
+}
+
+static int css_pad_bit(u32 id) { return id < 8 ? 1 << id : id == 0x20 || id == 8 ? 1 << 8 : 0; }
+
+static void css_loop(Cpu *c) {
+    u64 css = c->x[0];
+    u32 kind = ld32(css + 0x16c);
+    int has_modes = kind == 0 || kind == 0xb || kind == 0x13 || ld32(css + 0x170) == 1;   /* Smash, Training, an arena */
+    int hot = 0;
+    u64 hands = ld64(css + 0xdf0), players = ld64(css + 0x250), end = ld64(css + 0x258);
+    for (int i = 0; has_modes && hands && players && i < 8 && players + 0x10ull * i < end; i++) {
+        u64 hand = hands + 0x130ull * i, card = ld64(players + 0x10ull * i + 8);
+        if (!card || ld64(hand) != ld64(hands)) continue;
+        union { u32 u; float f; } x = {ld32(hand + 0xe0)}, y = {ld32(hand + 0xe4)};
+        if (menu_corner_hit(x.f, y.f)) hot |= css_pad_bit(ld32(card + 0x390));
+    }
+    InterlockedExchange(&css_hot, hot);
+    InterlockedExchange(&css_seen, (LONG)GetTickCount());
+    static int was_up, was_on = -1, was_hot, frame;
+    int up = css_up;
+    if (has_modes && (!up || !was_up || hot != was_hot || ++frame >= 15)) {
+        int on = modes_are_on(c);
+        if (on != was_on) fprintf(stderr, "[web] modes at the character select: %s\n", on ? modes_names : "none");
+        menu_corner(on ? modes_names : "", hot != 0);
+        was_on = on; was_hot = hot; frame = 0;
+    }
+    was_up = has_modes;
+    InterlockedExchange(&css_up, has_modes);
+    InterlockedExchange(&css_running, 1);
+    rt_call(c, css_next);
+    InterlockedExchange(&css_running, 0);
+}
+
+/* From the game's pad reads (hle_hid.c): the hook, put in once HDR is loaded, and what the list was left with. */
+void web_modes_poll(void) {
+    static volatile LONG last, hooked;
+    LONG now = (LONG)GetTickCount(), was = last;
+    if ((u32)(now - was) < 50 || InterlockedCompareExchange(&last, now, was) != was) return;
+    if (!hooked) {
+        static int skip;
+        if (skip++ % 20 || !rt_symbol("hdr__game_modes__is_custom_mode") || InterlockedExchange(&hooked, 1)) return;
+        css_next = rt_hook_function(CSS_LOOP, rt_native(css_loop, "the character select's loop"));
+        return;
+    }
+    if (css_up && now - css_seen > 500) {
+        InterlockedExchange(&css_up, 0);
+        InterlockedExchange(&css_hot, 0);
+        menu_corner(NULL, 0);
+    }
+    if (modes_listed) {
+        int ok = menu_picks_done(modes_on, &modes_cycle);
+        if (ok >= 0) {
+            InterlockedExchange(&modes_listed, 0);
+            if (ok) modes_press(ASK_SET);
+        }
+    }
+    LONG ask = modes_ask;
+    if (ask && now - modes_ask_at > 2000 && InterlockedCompareExchange(&modes_ask, ASK_NONE, ask) == ask) {
+        fprintf(stderr, "[web] modes at the character select: HDR did not ask for its page\n");
+        menu_toast(ask == ASK_SET ? "The modes did not change" : "Hold R while picking a ruleset to choose modes");
+    }
+}
+
+/* A controller's buttons on their way to the game: A with the hand on the button opens the list instead (held from the
+ * game until it is let go), and Minus goes down while HDR is to open its page. */
+void web_modes_pad(u32 id, u64 *buttons) {
+    enum { A = 1 << 0, MINUS = 1 << 11 };
+    static volatile LONG held, taken;
+    int bit = css_pad_bit(id);
+    if (!css_up && !taken) { if (!(*buttons & A)) InterlockedAnd(&held, ~bit); else InterlockedOr(&held, bit); return; }
+    if (!(*buttons & A)) { InterlockedAnd(&held, ~bit); InterlockedAnd(&taken, ~bit); }
+    else if (!(InterlockedOr(&held, bit) & bit) && css_up && (css_hot & bit)) {
+        InterlockedOr(&taken, bit);
+        if (!modes_ask && !modes_listed) modes_press(ASK_LIST);
+    }
+    if (taken & bit) *buttons &= ~(u64)A;
+    if (modes_ask) *buttons |= MINUS;
+}
+
+HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE) {
+    u64 ret = c->x[0], arg = c->x[1];
+    c->x[0] = 0;
+    const char *fixed = getenv("SSBU_WEB");
+    if (fixed && *fixed) {
+        fprintf(stderr, "[web] offline page answered with SSBU_WEB: %s\n", fixed);
+        web_answer(ret, fixed);
+        InterlockedExchange(&modes_ask, ASK_NONE);
+        return;
+    }
+    char page[512];
+    if (!arg || !web_page_path(arg, page, sizeof page)) return;
+    char dir[900], path[1200];
+    snprintf(dir, sizeof dir, "%s/../skyline/sd/atmosphere/contents/" SSBU_PROGRAM_ID "/manual_html/html-document/%s",
+             rt_data_dir ? rt_data_dir : ".", page);
+    snprintf(path, sizeof path, "%s", dir);
+    char *slash = strrchr(dir, '/');
+    if (slash) slash[1] = 0;
+    char *html = read_text_file(path);
+    if (!html) { fprintf(stderr, "[web] offline page %s: not found, closed\n", page); return; }
+    snprintf(path, sizeof path, "%stoggles.js", dir);
+    char *js = read_text_file(path);
+    if (css_running && menu_picks_busy()) {   /* (the list is open already) */
+        free(html);
+        free(js);
+        web_answer(ret, modes_now(c));
+        return;
+    }
+    WebPicks *w = &modes_page;
+    int is_picks = web_picks_read(html, js, w);
+    free(html);
+    free(js);
+    if (!is_picks) { fprintf(stderr, "[web] offline page %s: no browser here, closed\n", page); return; }
+    if (css_running) {
+        int set = modes_ask == ASK_SET;
+        if (set) modes_answer(w, 1);
+        else if (menu_picks_open(w->title, w->toggles, w->n, w->max_on, w->cycle, w->ncycle, modes_on, modes_cycle, 1))
+            InterlockedExchange(&modes_listed, 1);
+        InterlockedExchange(&modes_ask, ASK_NONE);
+        web_answer(ret, set ? modes_url : modes_now(c));
+        return;
+    }
+    watchdog_pause(1);
+    int ok = menu_picks_run(w->title, w->toggles, w->n, w->max_on, w->cycle, w->ncycle, modes_on, &modes_cycle);
+    watchdog_pause(0);
+    if (ok < 0) { fprintf(stderr, "[web] %s: no frame to draw it over, closed\n", w->title); return; }
+    modes_answer(w, ok);
+    web_answer(ret, modes_url);
+}
 HLE(_ZN2nn3web11ShowWebPageEPNS0_18WebPageReturnValueERKNS0_14ShowWebPageArgE) { c->x[0] = 0; }
 HLE(_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE) { c->x[0] = 0; }
 HLE(_ZN2nn3web16ShowYouTubeVideoEPNS0_18WebPageReturnValueERKNS0_19ShowYouTubeVideoArgE) { c->x[0] = 0; }

@@ -127,6 +127,18 @@ class Menu:
         ok, text = got[len('oskresult '):].split('|', 1)
         return int(ok), text
 
+    def picks(self, most=3, n=4, cycle=True):
+        """The game asks for its page of switches (as hle_applet.c's web pages ask), on a thread of its own."""
+        self.ok(f'picks {most} {n} {int(cycle)}')
+
+    def picks_result(self, wait=3.0):
+        """(1 Play / 0 backed out, the overhaul's place, '0'/'1' a switch), or None while the game still waits."""
+        got = self.ask(f'picksresult {wait}', wait + 10)
+        if got == 'picksresult pending':
+            return None
+        ok, at, ons = got.split()[1:]
+        return int(ok), int(at), ons
+
     def frames(self, secs):
         self.ok(f'frame {secs}')
 
@@ -785,6 +797,110 @@ class Keyboard(MenuTest):
         m.type('c')
         m.key('ENTER')
         self.assertEqual(m.osk_result(), (1, 'abc'))
+
+
+class Picks(MenuTest):
+    """The game's page of switches (HDR's custom game modes, hle_applet.c): a Play row, the overhaul row and a row a
+    switch, at most so many on, Play answering with what was picked and B or Esc backing out; the game waits for it."""
+    PAGE = 15   # (P_PICKS)
+
+    def test_pick_and_play(self):
+        m = self.menu()
+        m.picks(most=2, n=4)
+        is_open, page, sel, rows = m.page()
+        self.assertEqual((is_open, page, sel), (1, self.PAGE, 0))
+        self.assertEqual([r['label'] for r in rows], ['Play!', 'Overhaul', 'Mode 1', 'Mode 2', 'Mode 3', 'Mode 4'])
+        self.assertEqual(rows[0]['value'], 'no modes')
+        self.assertEqual(rows[2]['value'], 'off')
+        self.assertIn('Made-up Modes', m.draw())
+        m.pad('DOWN', 2)
+        m.pad('A')            # Mode 1 on
+        m.pad('DOWN')
+        m.pad('RIGHT')        # Mode 2 on
+        m.pad('DOWN')
+        m.pad('A')            # Mode 3: one too many
+        self.assertEqual(m.toast(), 'At most 2 modes: switch one off first')
+        self.assertEqual(m.row('Mode 3')['value'], 'off')
+        m.pad('UP', 3)
+        m.pad('RIGHT', 2)     # Overhaul: none, Big, Small
+        self.assertEqual(m.row('Overhaul')['value'], 'Small')
+        m.pad('LEFT')
+        self.assertEqual(m.row('Play!')['value'], 'Big, Mode 1, Mode 2')
+        m.pad('L')
+        m.pad('R')
+        self.assertEqual(m.page()[1], self.PAGE)   # (no other page until it is answered)
+        self.assertIsNone(m.picks_result(0.2))     # (the game still waits)
+        m.pad('UP')
+        m.pad('A')
+        self.assertEqual(m.picks_result(), (1, 1, '1100'))
+        self.assertEqual(m.page()[0], 0)   # (the menu closed with it)
+
+    def test_back_out(self):
+        m = self.menu()
+        m.picks(n=2, cycle=False)
+        self.assertEqual(m.labels(), ['Play!', 'Mode 1', 'Mode 2'])
+        m.pad('DOWN')
+        m.pad('A')
+        m.pad('B')
+        self.assertEqual(m.picks_result(), (0, 0, '00'))   # (backed out: what was picked is not handed back)
+        m.picks(n=2, cycle=False)
+        m.key('ESC')
+        self.assertEqual(m.picks_result()[0], 0)
+        self.assertEqual(m.page()[0], 0)
+
+    def test_corner(self):
+        """The character select's button: the modes on, drawn with the menu closed, and where a hand presses it."""
+        m = self.menu()
+        m.ok('corner -')
+        text = m.draw()
+        self.assertIn('Custom Modes', text)
+        self.assertNotIn('Custom Modes:', text)
+        self.assertEqual(m.ask('cornerhit 60 500'), 'cornerhit 1')
+        self.assertEqual(m.ask('cornerhit 500 500'), 'cornerhit 0')   # (right of it)
+        self.assertEqual(m.ask('cornerhit 60 400'), 'cornerhit 0')    # (under it)
+        self.assertEqual(m.ask('cornerhit 0 500'), 'cornerhit 0')     # (the title)
+        m.ok('corner Hitfalling, Airdashes')
+        self.assertIn('Custom Modes: Hitfalling, Airdashes', m.draw())
+        self.assertEqual(m.ask('cornerhit 500 500'), 'cornerhit 1')   # (as wide as its text)
+        m.key('ESC')
+        self.assertNotIn('Custom Modes', m.draw())
+        m.key('ESC')
+        m.ok('corner')
+        self.assertNotIn('Custom Modes', m.draw())
+        self.assertEqual(m.ask('cornerhit 60 500'), 'cornerhit 0')
+
+    def test_live(self):
+        """The list over a running game: nobody waits; Done hands the picks over, backing out changes nothing."""
+        m = self.menu()
+        m.ok('livepicks')
+        self.assertEqual(m.labels(), ['Done', 'Mode 1', 'Mode 2'])
+        self.assertEqual(m.ask('livepicks'), 'error')   # (one at a time)
+        m.pad('DOWN')
+        m.pad('A')
+        self.assertEqual(m.ask('livedone'), 'livedone -1 00')
+        m.pad('UP')
+        m.pad('A')
+        self.assertEqual(m.ask('livedone'), 'livedone 1 10')
+        m.ok('livepicks')
+        m.pad('B')
+        self.assertEqual(m.ask('livedone'), 'livedone 0 00')
+        m.picks(n=1, cycle=False)                       # (the page the game waits for is as before)
+        self.assertEqual(m.labels(), ['Play!', 'Mode 1'])
+        m.pad('B')
+        self.assertEqual(m.picks_result()[0], 0)
+
+    def test_page_before(self):
+        """The menu opens on the page it was on before, next time."""
+        m = self.menu()
+        m.key('ESC')
+        m.key('TAB')
+        self.assertEqual(m.page()[1], 1)
+        m.key('ESC')
+        m.picks()
+        m.pad('B')
+        self.assertEqual(m.picks_result()[0], 0)
+        m.key('ESC')
+        self.assertEqual(m.page()[:2], (1, 1))
 
 
 class Version(MenuTest):

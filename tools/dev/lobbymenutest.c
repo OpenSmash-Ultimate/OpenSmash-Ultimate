@@ -31,6 +31,15 @@
  *                  frames until the keyboard is open: "ok"
  *   oskstate       a frame, then "oskstate EDITING ROW COL|TEXT" (EDITING: 1 the game's text box is open)
  *   oskresult SECS wait for the game's answer: "oskresult OK|TEXT" (OK 1 typed, 0 cancelled; "oskresult pending")
+ *   picks MAX N CYCLE  the game asks for its page of switches (menu_picks_run, on a thread of its own, as hle_applet.c's
+ *                  web pages): N made-up switches "Mode 1".. (ids m1..), at most MAX on, and with CYCLE 1 an "Overhaul"
+ *                  row cycling none / Big / Small; frames until the page is open: "ok"
+ *   picksresult SECS wait for the answer: "picksresult OK CYCLE ONS" (OK 1 Play, 0 backed out; ONS a 0 or 1 a
+ *                  switch; "picksresult pending")
+ *   corner [MODES] the character select's button (menu_corner; "corner -": no modes on, none without MODES): "ok"
+ *   cornerhit X Y  whether a hand there is on it, as drawn last: "cornerhit 0|1"
+ *   livepicks      the same page over a running game (menu_picks_open, live), two modes: "ok"; livedone: "livedone
+ *                  OK ONS" once it is answered, "livedone -1" before
  *   quit           ends (net_relay.c's exit handler sends LEAVE)
  * Anything else: "error". */
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
@@ -310,6 +319,39 @@ static void cmd_osk(const char *line) {
     say(editing == R_OSK ? "ok" : "error");
 }
 
+/* The game's thread asking for its page of switches (hle_applet.c), as menu_picks_run is called there. */
+static struct { MenuPick toggles[MENU_PICKS], cycle[3]; int n, ncycle, most, on[MENU_PICKS], cycle_at, ok; volatile LONG done; } picks_ask;
+static DWORD WINAPI picks_thread(LPVOID p) {
+    (void)p;
+    picks_ask.ok = menu_picks_run("Made-up Modes", picks_ask.toggles, picks_ask.n, picks_ask.most, picks_ask.cycle, picks_ask.ncycle,
+                                  picks_ask.on, &picks_ask.cycle_at);
+    InterlockedExchange(&picks_ask.done, 1);
+    return 0;
+}
+
+static void cmd_picks(const char *line) {
+    int most = 0, n = 0, cycle = 0;
+    if (sscanf(line, "picks %d %d %d", &most, &n, &cycle) < 3 || n < 1 || n > MENU_PICKS) { say("error"); return; }
+    memset((void *)&picks_ask, 0, sizeof picks_ask);
+    for (int k = 0; k < n; k++) {
+        snprintf(picks_ask.toggles[k].id, sizeof picks_ask.toggles[k].id, "m%d", k + 1);
+        snprintf(picks_ask.toggles[k].label, sizeof picks_ask.toggles[k].label, "Mode %d", k + 1);
+        snprintf(picks_ask.toggles[k].help, sizeof picks_ask.toggles[k].help, "What mode %d does.", k + 1);
+    }
+    static const char *const CYCLE[3] = {"Overhaul", "Big", "Small"};
+    for (int k = 0; cycle && k < 3; k++) {
+        snprintf(picks_ask.cycle[k].label, sizeof picks_ask.cycle[k].label, "%s", CYCLE[k]);
+        snprintf(picks_ask.cycle[k].help, sizeof picks_ask.cycle[k].help, "%s help.", CYCLE[k]);
+    }
+    picks_ask.n = n;
+    picks_ask.ncycle = cycle ? 3 : 0;
+    picks_ask.most = most;
+    osk_frames = 1;
+    CloseHandle(CreateThread(NULL, 0, picks_thread, NULL, 0, NULL));
+    for (int i = 0; i < 300 && !(page == P_PICKS && picks_state == 2); i++) { frame(); Sleep(5); }
+    say(page == P_PICKS ? "ok" : "error");
+}
+
 static void cmd_pad(const char *names, int n) {
     static const struct { const char *name; u64 bit; } B[] = {{"A", 1ull << 0}, {"B", 1ull << 1}, {"X", 1ull << 2}, {"Y", 1ull << 3},
         {"L", 1ull << 6}, {"R", 1ull << 7}, {"PLUS", 1ull << 10}, {"MINUS", 1ull << 11}, {"LEFT", 1ull << 12}, {"UP", 1ull << 13},
@@ -395,6 +437,34 @@ int main(int argc, char **argv) {
             while (!osk_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
             if (osk_ask.done) say("oskresult %d|%s", osk_ask.ok, osk_ask.ok == 1 ? osk_ask.out : "");
             else say("oskresult pending");
+        } else if (!strcmp(what, "corner")) {
+            const char *modes = line[6] ? line + 7 : NULL;
+            menu_corner(modes && !strcmp(modes, "-") ? "" : modes, 0);
+            say("ok");
+        } else if (!strcmp(what, "cornerhit")) {
+            float x = 0, y = 0;
+            if (sscanf(line, "cornerhit %f %f", &x, &y) < 2) { say("error"); continue; }
+            say("cornerhit %d", menu_corner_hit(x, y));
+        } else if (!strcmp(what, "livepicks")) {
+            static const MenuPick two[2] = {{"m1", "Mode 1", "One."}, {"m2", "Mode 2", "Two."}};
+            int opened = menu_picks_open("Made-up Modes", two, 2, 0, NULL, 0, NULL, 0, 1);
+            frame();
+            say(opened ? "ok" : "error");
+        } else if (!strcmp(what, "livedone")) {
+            int on[MENU_PICKS] = {0};
+            frame();
+            int ok = menu_picks_done(on, NULL);
+            say("livedone %d %d%d", ok, on[0], on[1]);
+        }
+        else if (!strcmp(what, "picks")) cmd_picks(line);
+        else if (!strcmp(what, "picksresult") && sscanf(line, "picksresult %lf", &secs) == 1) {
+            u64 end = GetTickCount64() + (u64)(secs * 1000);
+            while (!picks_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
+            if (!picks_ask.done) { say("picksresult pending"); continue; }
+            char ons[MENU_PICKS + 1];
+            for (int k = 0; k < picks_ask.n; k++) ons[k] = picks_ask.on[k] ? '1' : '0';
+            ons[picks_ask.n] = 0;
+            say("picksresult %d %d %s", picks_ask.ok, picks_ask.cycle_at, ons);
         } else if (!strcmp(what, "quit")) break;
         else say("error");
     }
