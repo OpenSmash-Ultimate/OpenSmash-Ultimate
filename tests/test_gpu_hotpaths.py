@@ -145,6 +145,10 @@ int main(void) {
     if (shader_uses_pixels(prog, sizeof prog, SHADER_PIXEL) != 1) return 7;
     if (shader_uses_pixels(prog, sizeof prog, SHADER_VERTEX) != 0) return 8;
 
+    /* Texture names in HLSL must not depend on what else this worker translated. */
+    Ctx first = {0}, second = {0};
+    if (next_tex(&first) != 0 || next_tex(&first) != 1 || next_tex(&second) != 0) return 14;
+
     /* Short program <= 0x58 */
     u8 empty[0x58];
     init_sph(empty, sizeof empty, SHADER_VERTEX);

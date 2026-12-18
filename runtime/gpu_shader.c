@@ -234,7 +234,7 @@ typedef struct Ctx {
     int sb_words;                 /* compute storage buffers as structured buffers of words (vkd3d-shader) */
     int texel_bufs;               /* buffers only read as Buffer<uint>, indexed by word (glslang) */
     int exit_flag;                /* (glslang, in the dispatch loop) an exit leaves the loop and returns after it: emit_body */
-    u32 tex_counter;              /* MSL: texture results' names (HLSL's count on across programs) */
+    u32 tex_counter;              /* texture result names, local to this program */
 } Ctx;
 
 static void line(Ctx *c, const char *fmt, ...) {
@@ -471,11 +471,9 @@ static void store_seq(Ctx *c, const char *v, u32 mask, u32 d) {
 
 static const char *layer_of(Ctx *c, u32 r) { return tmp("(float)(%s & 0xFFFFu)", R(c, r)); }
 
-/* Names for texture results: in HLSL counted on from program to program (as they always were);
- * in MSL from 0 in each, so that a program's text - the key of Metal's own cache - is always
- * the same, and translating on several threads at once is safe. */
-static u32 tex_counter;
-static u32 next_tex(Ctx *c) { return c->msl ? c->tex_counter++ : tex_counter++; }
+/* Keep the compiler input identical whichever worker translates this program
+ * and whatever other programs it translated first. */
+static u32 next_tex(Ctx *c) { return c->tex_counter++; }
 
 static void emit_texs(Ctx *c, const Insn *in) {
     u64 w = in->w;

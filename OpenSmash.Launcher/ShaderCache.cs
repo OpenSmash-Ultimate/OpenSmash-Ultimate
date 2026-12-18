@@ -25,6 +25,7 @@ namespace OpenSmash.Launcher
         static readonly string[] Markers =
         {
             "complete.txt",        // Prepare Shaders finished (the launcher's ShadersDone)
+            "fingerprints.txt",     // compiler input and output hashes for cross-revision reuse
             "prepare_tries.txt",   // the game's own preparation attempts
             "warm.done", "prewarm-all.done", "warm.log", "warm.lock",   // D3D11 warm passes
         };

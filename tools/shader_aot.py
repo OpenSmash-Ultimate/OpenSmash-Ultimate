@@ -51,9 +51,10 @@ import argparse
 import collections
 import hashlib
 import os
-import re
-import struct
 import queue
+import re
+import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -314,8 +315,10 @@ def build_tool(exe):
         # silently write the old names and mark the new revision complete.
         if LINUX:
             return
-        probe = subprocess.run([exe, "--dxbc-version"], capture_output=True, text=True)
-        if probe.returncode == 0 and probe.stdout.strip() == str(dxbc_version()):
+        probe = subprocess.run([exe, "--cache-protocol"], capture_output=True, text=True)
+        with open(os.path.join(ROOT, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
+            spv = cache_version() * 100 + int(SPV_VERSION.search(f.read()).group(1))
+        if probe.returncode == 0 and probe.stdout.strip() == f"1 {dxbc_version()} {spv}":
             return
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     if LINUX:
@@ -806,7 +809,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs):
     jobs = max(1, min(jobs, len(todo)))
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
-    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), stdin=subprocess.PIPE,   # noqa: E731
+    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only", "--fingerprints"), stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()
     wait_for_idle()
@@ -1428,6 +1431,81 @@ def order(keys, times):
     return [k for _i, k in sorted(enumerate(keys), key=rank)]
 
 
+class Fingerprints:
+    """One record per shader variant and renderer. Only a matching compiler
+    input and matching bytecode can cross a cache revision automatically.
+    Without a record the worker may only use its v1001 migration rule."""
+    NAME = re.compile(r"(?:v\d+|g\d+\.[0-9a-f]{8})_((?:vs|ps)_[0-9a-f]{16}_[0-9a-f]{8}_0{16}\.(?:dxbc|spv))")
+    HASH = re.compile(r"[0-9a-f]{64}")
+
+    def __init__(self, cache):
+        self.cache = cache
+        self.path = os.path.join(cache, "fingerprints.txt")
+        self.entries = {}
+        self.changed = False
+        try:
+            with open(self.path, encoding="ascii", errors="replace") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) != 3:
+                        continue
+                    name, inputs, output = parts
+                    match = self.NAME.fullmatch(name)
+                    if match and self.HASH.fullmatch(inputs) and self.HASH.fullmatch(output):
+                        self.entries[match[1]] = (name, inputs, output)
+        except OSError:
+            pass
+
+    def digest(self, name):
+        path = os.path.join(self.cache, name)
+        try:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 64 << 20:
+                return None
+            with open(path, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            return None
+
+    def lookup(self, name, inputs):
+        match = self.NAME.fullmatch(name)
+        if not match or not self.HASH.fullmatch(inputs):
+            return "miss"
+        old = self.entries.get(match[1])
+        if old is None:
+            return "legacy"
+        source, previous, output = old
+        if inputs != previous or self.digest(source) != output:
+            return "miss"
+        try:
+            os.link(os.path.join(self.cache, source), os.path.join(self.cache, name))
+        except OSError:
+            return "miss"
+        self.entries[match[1]] = (name, inputs, output)
+        self.changed = True
+        return "hit"
+
+    def remember(self, name, inputs):
+        match = self.NAME.fullmatch(name)
+        if match and self.HASH.fullmatch(inputs):
+            output = self.digest(name)
+            if output:
+                self.entries[match[1]] = (name, inputs, output)
+                self.changed = True
+
+    def save(self):
+        if not self.changed:
+            return
+        # One saver. Workers replace whole rows and can mark the next snapshot
+        # dirty while this one is being written. An older index is safe to use.
+        self.changed = False
+        rows = self.entries.copy().values()
+        try:
+            write_marker(self.path, "".join(" ".join(row) + "\n" for row in rows))
+        except OSError as exc:
+            print(f"could not save shader fingerprints ({exc}), a later update may need to compile more", file=sys.stderr)
+
+
 class Worker:
     """One shaderaot --serve process: keys written to it, answers read back."""
     IN_FLIGHT = 1   # keys a worker holds at once: one. A second sent ahead would wait behind the first,
@@ -1435,8 +1513,9 @@ class Worker:
                     # waits 29 minutes); the pipe's round trip is well under a millisecond against an
                     # average compile of about 400 ms, so nothing is gained by it either.
 
-    def __init__(self, proc):
+    def __init__(self, proc, fingerprints=None):
         self.proc = proc
+        self.fingerprints = fingerprints
         self.pending = collections.deque()   # keys sent, not answered yet
         self.errors = []                     # compiler failures it reported (its stderr)
         self.drain = threading.Thread(target=self._drain_stderr, daemon=True)
@@ -1454,12 +1533,31 @@ class Worker:
 
     def receive(self):
         """(key, outcome, ms) of the next answer; None once the worker has stopped."""
+        # One key in flight. A combined pass can ask once per renderer.
+        pending = []
         while True:
             line = self.proc.stdout.readline()
             if not line:
                 return None
+            if line.startswith("lookup "):
+                request = line.split()
+                if len(request) != 3 or self.fingerprints is None:
+                    return None
+                _, name, inputs = request
+                result = self.fingerprints.lookup(name, inputs)
+                if result != "hit":
+                    pending.append((name, inputs))
+                try:
+                    self.proc.stdin.write(result + "\n")
+                    self.proc.stdin.flush()
+                except OSError:
+                    return None
+                continue
             got = parse_done_line(line)
             if got:
+                if got[1] in ("compiled", "existing"):
+                    for name, inputs in pending:
+                        self.fingerprints.remember(name, inputs)
                 return got
 
     def close(self):
@@ -1573,7 +1671,8 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
     no new key is sent, said once on `out` when it pauses and once when it goes on. Returns the
     outcomes counted."""
     out = out or sys.stdout
-    popen = popen or (lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    options = ["--serve", "--fingerprints"] if os.name == "nt" else ["--serve"]
+    popen = popen or (lambda: subprocess.Popen(tool_command(exe, pack, cache, *options), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority()))
     q = queue.Queue()
     for k in todo:
@@ -1595,6 +1694,19 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
 
     procs = [popen() for _ in range(jobs)]   # (all started before any thread: low_priority's preexec_fn)
     stop = threading.Event()
+    fingerprints = Fingerprints(cache) if os.name == "nt" else None
+    last_index = time.monotonic()
+
+    def checkpoint(last):
+        nonlocal last_index
+        if save:
+            with lock:
+                snapshot = dict(times)
+            save(snapshot, last)
+        # The index can be tens of MB. Limit rewrites on a long first install.
+        if fingerprints and (last or time.monotonic() - last_index >= 300):
+            fingerprints.save()
+            last_index = time.monotonic()
 
     def saving():   # (joined in the finally below, so that its last save is waited for, Ctrl+C or not)
         main = threading.main_thread()
@@ -1604,15 +1716,11 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
             # steps - and the save then waited one more round; a test of three saves in a second failed so, #567's CI)
             stop.wait(min(1.0, max(0.01, save_every - (time.monotonic() - last))))
             if not stop.is_set() and time.monotonic() - last >= save_every:
-                with lock:
-                    snapshot = dict(times)
-                save(snapshot, False)
+                checkpoint(False)
                 last = time.monotonic()
-        with lock:
-            snapshot = dict(times)
-        save(snapshot, True)
-    saver = threading.Thread(target=saving) if save else None
-    workers = [Worker(p) for p in procs]   # (each is given one key, and its next once that is answered: longest
+        checkpoint(True)
+    saver = threading.Thread(target=saving) if save or fingerprints else None
+    workers = [Worker(p, fingerprints) for p in procs]   # (each is given one key, and its next once that is answered: longest
                                            # first, so the longest compiles go to as many workers as there are)
     feeders = [threading.Thread(target=feed, args=(w, q, report, paused), daemon=True) for w in workers]
     was_paused = False
