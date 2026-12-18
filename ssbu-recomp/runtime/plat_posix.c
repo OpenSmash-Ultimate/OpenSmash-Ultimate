@@ -1843,7 +1843,8 @@ HMODULE LoadLibraryA(LPCSTR name) {
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (!strcasecmp(base, map[i].win)) { void *h = sys_dlopen(map[i].linux_); if (!h) t_lasterr = ERROR_FILE_NOT_FOUND; return h; }
     size_t n = strlen(b);
-    if (n > 4 && !strcasecmp(b + n - 4, ".dll")) strcpy(b + n - 4, PLAT_SO_EXT);     /* our own modules: x.dll -> x.so (.dylib) */
+    if (n > 4 && !strcasecmp(b + n - 4, ".dll") && (n - 4 + strlen(PLAT_SO_EXT) < sizeof b))
+        strcpy(b + n - 4, PLAT_SO_EXT);     /* our own modules: x.dll -> x.so (.dylib) */
     /* Windows looks next to the exe first; dlopen only does that for a path */
     if (b[0] != '/') snprintf(c, sizeof c, "%s/%s", exe_dir(), b); else snprintf(c, sizeof c, "%s", b);
     void *h = dlopen(c, RTLD_NOW | RTLD_LOCAL);
@@ -1866,7 +1867,8 @@ HMODULE GetModuleHandleA(LPCSTR name) {
     char b[PATH_MAX];
     P(name, b);
     size_t n = strlen(b);
-    if (n > 4 && !strcasecmp(b + n - 4, ".dll")) strcpy(b + n - 4, PLAT_SO_EXT);
+    if (n > 4 && !strcasecmp(b + n - 4, ".dll") && (n - 4 + strlen(PLAT_SO_EXT) < sizeof b))
+        strcpy(b + n - 4, PLAT_SO_EXT);
     return dlopen(b, RTLD_NOW | RTLD_NOLOAD);
 }
 BOOL GetModuleHandleExA(DWORD flags, LPCSTR name, HMODULE *out) {

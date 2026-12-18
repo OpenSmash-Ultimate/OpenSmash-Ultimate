@@ -987,18 +987,21 @@ static void ini_replace_section(const char *path, const char *header, const char
 static void write_device(const Dev *d, const DevCfg *c) {  /* [device GUID] with the mapping in c (map / axis / invert only; the rest is kept) */
     char head[80], body[4096], tmp[64];
     size_t o = 0;
+    int wn;
+    #define APPEND_BODY(...) do { if (o + 1 < sizeof body) { wn = snprintf(body + o, sizeof body - o, __VA_ARGS__); if (wn > 0) o += (size_t)wn < sizeof body - o ? (size_t)wn : sizeof body - o - 1; } } while (0)
     snprintf(head, sizeof head, "[device %s]", d->guid);
-    o += (size_t)snprintf(body + o, sizeof body - o, "name = %s\r\n", d->name);
+    APPEND_BODY("name = %s\r\n", d->name);
     for (int b = 0; b < 16; b++) if (c->nmap[b] >= 0) {
-        o += (size_t)snprintf(body + o, sizeof body - o, "map.%s = ", g_pro[b]);
-        if (!c->nmap[b]) o += (size_t)snprintf(body + o, sizeof body - o, "none");
-        for (int k = 0; k < c->nmap[b]; k++) { src_name(c->map[b][k], tmp, sizeof tmp); o += (size_t)snprintf(body + o, sizeof body - o, "%s%s", k ? ", " : "", tmp); }
-        o += (size_t)snprintf(body + o, sizeof body - o, "\r\n");
+        APPEND_BODY("map.%s = ", g_pro[b]);
+        if (!c->nmap[b]) APPEND_BODY("none");
+        for (int k = 0; k < c->nmap[b]; k++) { src_name(c->map[b][k], tmp, sizeof tmp); APPEND_BODY("%s%s", k ? ", " : "", tmp); }
+        APPEND_BODY("\r\n");
     }
     for (int i = 0; i < 4; i++) {
-        if (c->has_axis[i]) { src_name(c->axis[i], tmp, sizeof tmp); o += (size_t)snprintf(body + o, sizeof body - o, "axis.%s = %s\r\n", g_stk[i], tmp); }
-        if (c->inv[i]) o += (size_t)snprintf(body + o, sizeof body - o, "invert.%s = on\r\n", g_stk[i]);
+        if (c->has_axis[i]) { src_name(c->axis[i], tmp, sizeof tmp); APPEND_BODY("axis.%s = %s\r\n", g_stk[i], tmp); }
+        if (c->inv[i]) APPEND_BODY("invert.%s = on\r\n", g_stk[i]);
     }
+    #undef APPEND_BODY
     ini_replace_section(g_cfg.path, head, body);
 }
 static int wait_press(Dev *d, int seconds, Src *out) {     /* waits for release of everything, then for a new source; 1 = got one */

@@ -256,10 +256,12 @@ static int kbd_run_dialog(KbdDialog *k) {
     return (int)r;
 }
 #else
+#include <sys/wait.h>
+#include <unistd.h>
 /* Linux build: the desktop's own text prompt (kdialog, else zenity), run as a child process. No prompt program, or
  * closed without OK: cancelled. */
 static int kbd_run_dialog(KbdDialog *k) {
-    char info[1800], init[1600], cmd[4096], out[2048];
+    char info[1800], init[1600], out[2048];
     char hdr[600], sub[600], guide[600];
     WideCharToMultiByte(CP_UTF8, 0, k->header, -1, hdr, sizeof hdr, NULL, NULL);
     WideCharToMultiByte(CP_UTF8, 0, k->sub, -1, sub, sizeof sub, NULL, NULL);
@@ -267,21 +269,44 @@ static int kbd_run_dialog(KbdDialog *k) {
     WideCharToMultiByte(CP_UTF8, 0, k->initial, -1, init, sizeof init, NULL, NULL);
     snprintf(info, sizeof info, "%s%s%s%s%s", hdr, hdr[0] && sub[0] ? "\n" : "", sub, (hdr[0] || sub[0]) && guide[0] ? "\n" : "", guide);
     if (!info[0]) snprintf(info, sizeof info, "Enter text");
-    /* single quotes around each argument; a quote inside becomes '\'' */
-    char qi[3700], qt[3300];
-    char *d = qi; for (const char *p = info; *p && d < qi + sizeof qi - 6; p++) { if (*p == '\'') { memcpy(d, "'\\''", 4); d += 4; } else *d++ = *p; } *d = 0;
-    d = qt; for (const char *p = init; *p && d < qt + sizeof qt - 6; p++) { if (*p == '\'') { memcpy(d, "'\\''", 4); d += 4; } else *d++ = *p; } *d = 0;
     int kd = system("command -v kdialog >/dev/null 2>&1") == 0, zn = !kd && system("command -v zenity >/dev/null 2>&1") == 0;
-    if (kd) snprintf(cmd, sizeof cmd, "kdialog --title 'Software keyboard (SSBU native)' %s '%s' '%s'", k->password ? "--password" : "--inputbox", qi, k->password ? "" : qt);
-    else if (zn) snprintf(cmd, sizeof cmd, "zenity --entry --title='Software keyboard (SSBU native)' --text='%s' --entry-text='%s' %s", qi, qt, k->password ? "--hide-text" : "");
     if (kd || zn) for (;;) {
-        FILE *f = popen(cmd, "r");
-        if (!f) return 0;
-        size_t n = fread(out, 1, sizeof out - 1, f);
-        int st = pclose(f);
+        int fds[2];
+        if (pipe(fds) != 0) return 0;
+        pid_t pid = fork();
+        if (pid < 0) { close(fds[0]); close(fds[1]); return 0; }
+        if (pid == 0) {
+            close(fds[0]);
+            dup2(fds[1], 1);
+            close(fds[1]);
+            if (kd) {
+                char *argv[] = {"kdialog", "--title", "Software keyboard (SSBU native)",
+                                k->password ? "--password" : "--inputbox", info,
+                                k->password ? "" : init, NULL};
+                execvp("kdialog", argv);
+            } else {
+                char text_arg[1820], entry_arg[1620];
+                snprintf(text_arg, sizeof text_arg, "--text=%s", info);
+                snprintf(entry_arg, sizeof entry_arg, "--entry-text=%s", init);
+                char *argv[] = {"zenity", "--entry", "--title=Software keyboard (SSBU native)",
+                                text_arg, entry_arg, k->password ? "--hide-text" : NULL, NULL};
+                execvp("zenity", argv);
+            }
+            _exit(127);
+        }
+        close(fds[1]);
+        size_t n = 0;
+        while (n + 1 < sizeof out) {
+            ssize_t r = read(fds[0], out + n, sizeof out - 1 - n);
+            if (r <= 0) break;
+            n += (size_t)r;
+        }
+        close(fds[0]);
+        int st = 0;
+        if (waitpid(pid, &st, 0) < 0) return 0;
         out[n] = 0;
         if (n && out[n - 1] == '\n') out[--n] = 0;
-        if (st == -1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) return 0;      /* cancelled or closed */
+        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) return 0;      /* cancelled or closed */
         k->text[0] = 0;
         MultiByteToWideChar(CP_UTF8, 0, out, -1, k->text, SWKBD_MAX_CHARS + 1);
         k->text[SWKBD_MAX_CHARS] = 0;

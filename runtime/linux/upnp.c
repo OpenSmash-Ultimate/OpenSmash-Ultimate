@@ -133,6 +133,40 @@ static int soap(const char *action, const char *args, char *reply, size_t cap) {
     return http(control_host, control_port, request, reply, cap);
 }
 
+static int is_lan_ipv4(const char *host, struct in_addr *out) {
+    struct in_addr addr;
+    if (inet_pton(AF_INET, host, &addr) != 1) return 0;
+    uint32_t ip = ntohl(addr.s_addr);
+    int rfc1918 = ((ip >> 24) == 10u) ||
+                  (((ip >> 20) & 0xFFFu) == ((172u << 4) | 1u)) ||
+                  ((ip >> 16) == ((192u << 8) | 168u));
+    if (!rfc1918) return 0;
+    if (out) *out = addr;
+    return 1;
+}
+
+static void xml_escape(const char *src, char *dst, size_t cap) {
+    size_t o = 0;
+    if (!cap) return;
+    for (const char *p = src ? src : ""; *p && o + 1 < cap; p++) {
+        const char *rep = NULL;
+        if (*p == '&') rep = "&amp;";
+        else if (*p == '<') rep = "&lt;";
+        else if (*p == '>') rep = "&gt;";
+        else if (*p == '"') rep = "&quot;";
+        else if (*p == '\'') rep = "&apos;";
+        if (rep) {
+            size_t rl = strlen(rep);
+            if (o + rl >= cap) break;
+            memcpy(dst + o, rep, rl);
+            o += rl;
+        } else {
+            dst[o++] = *p;
+        }
+    }
+    dst[o] = 0;
+}
+
 /* Find the router's WAN connection service: 1 found. */
 static int discover(void) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -151,9 +185,12 @@ static int discover(void) {
         if (sendto(s, m, strlen(m), 0, (struct sockaddr *)&to, sizeof to) < 0) REFUSED("239.255.255.250");
     }
     char location[512] = "";
+    struct in_addr responder = {0};
     for (int tries = 0; tries < 8 && !location[0]; tries++) {
         char buf[2048];
-        ssize_t n = recv(s, buf, sizeof buf - 1, 0);
+        struct sockaddr_in from = {0};
+        socklen_t from_len = sizeof from;
+        ssize_t n = recvfrom(s, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &from_len);
         if (n <= 0) break;
         buf[n] = 0;
         const char *l = strcasestr(buf, "\nLOCATION:");
@@ -161,13 +198,15 @@ static int discover(void) {
         l += 10;
         while (*l == ' ') l++;
         size_t len = strcspn(l, "\r\n");
-        if (len < sizeof location) { memcpy(location, l, len); location[len] = 0; }
+        if (len < sizeof location) { memcpy(location, l, len); location[len] = 0; responder = from.sin_addr; }
     }
     close(s);
     if (!location[0]) return 0;
     char host[128], path[512], request[1024];
     u16 port;
+    struct in_addr loc_addr = {0};
     if (!parse_url(location, host, sizeof host, &port, path, sizeof path)) return 0;
+    if (!is_lan_ipv4(host, &loc_addr) || loc_addr.s_addr != responder.s_addr) return 0;
     snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n\r\n", path, host, port);
     static char desc[65536];
     if (http(host, port, request, desc, sizeof desc) != 200) return 0;
@@ -180,9 +219,20 @@ static int discover(void) {
         snprintf(service, sizeof service, "%s", services[i]);
         snprintf(control_host, sizeof control_host, "%s", host);
         control_port = port;
-        if (!strncasecmp(url, "http://", 7)) return parse_url(url, control_host, sizeof control_host, &control_port, control_path, sizeof control_path);
+        if (!strncasecmp(url, "http://", 7)) {
+            struct in_addr ctrl_addr = {0};
+            if (!parse_url(url, control_host, sizeof control_host, &control_port, control_path, sizeof control_path)) return 0;
+            return is_lan_ipv4(control_host, &ctrl_addr) && ctrl_addr.s_addr == responder.s_addr;
+        }
         char base[512];   /* relative to URLBase, else to where the description came from */
-        if (element(desc, "URLBase", base, sizeof base) && parse_url(base, control_host, sizeof control_host, &control_port, path, sizeof path)) {}
+        if (element(desc, "URLBase", base, sizeof base)) {
+            char bhost[128]; u16 bport = 0; struct in_addr baddr = {0};
+            if (parse_url(base, bhost, sizeof bhost, &bport, path, sizeof path) &&
+                is_lan_ipv4(bhost, &baddr) && baddr.s_addr == responder.s_addr) {
+                snprintf(control_host, sizeof control_host, "%s", bhost);
+                control_port = bport;
+            }
+        }
         snprintf(control_path, sizeof control_path, "%s%s", url[0] == '/' ? "" : "/", url);
         return 1;
     }
@@ -199,12 +249,14 @@ static void delete_mapping(u16 port) {
 int rt_upnp_add(u16 port, const char *lan_ip, const char *what, char *public_ip, size_t n) {
     if (!discover()) return 2;
     delete_mapping(port);   /* (a stale one from an earlier run) */
-    char args[1024], reply[8192];
+    char esc_ip[128], esc_what[256], args[1024], reply[8192];
+    xml_escape(lan_ip, esc_ip, sizeof esc_ip);
+    xml_escape(what, esc_what, sizeof esc_what);
     snprintf(args, sizeof args,
              "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>UDP</NewProtocol>"
              "<NewInternalPort>%u</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
              "<NewPortMappingDescription>%s</NewPortMappingDescription><NewLeaseDuration>0</NewLeaseDuration>",
-             port, port, lan_ip, what);
+             port, port, esc_ip, esc_what);
     if (soap("AddPortMapping", args, reply, sizeof reply) != 200) return 3;
     __atomic_store_n(&mapped_port, port, __ATOMIC_RELEASE);
     if (soap("GetExternalIPAddress", "", reply, sizeof reply) == 200) element(reply, "NewExternalIPAddress", public_ip, n);
