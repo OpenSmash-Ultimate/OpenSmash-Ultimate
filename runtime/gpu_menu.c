@@ -72,13 +72,23 @@ static void toast_for(const char *text, unsigned ms)
 void menu_toast(const char *text) { toast_for(text, 4000); }
 
 static char corner[240]; /* (menu_corner; toast_lock) */
-static volatile LONG corner_on;
-void menu_corner(const char *text)
+static volatile LONG corner_on, corner_lit, corner_w; /* (corner_w: its width as drawn last, in 1080p pixels) */
+#define CORNER_X 40 /* right of the character select's title, in the green strip (1080p pixels from the middle, and from the top) */
+#define CORNER_Y 10
+#define CORNER_H 58
+#define CORNER_MOST 880
+void menu_corner(const char *modes, int lit)
 {
     AcquireSRWLockExclusive(&toast_lock);
-    snprintf(corner, sizeof corner, "%s", text);
-    InterlockedExchange(&corner_on, corner[0] != 0);
+    snprintf(corner, sizeof corner, "%s%s%s", ui_text("Custom Modes"), modes && *modes ? ": " : "", modes ? modes : "");
+    InterlockedExchange(&corner_lit, lit);
+    InterlockedExchange(&corner_on, modes != NULL);
     ReleaseSRWLockExclusive(&toast_lock);
+}
+int menu_corner_hit(float x, float y)
+{
+    float top = 540 - y;
+    return corner_on && x >= CORNER_X && x <= CORNER_X + corner_w && top >= CORNER_Y && top <= CORNER_Y + CORNER_H;
 }
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
 
@@ -346,7 +356,7 @@ static volatile LONG picks_state;
 static char picks_title[160];
 static const MenuPick *picks_toggles, *picks_cycle;
 static int picks_n, picks_ncycle, picks_max, picks_cycle_at, picks_back_page;
-static int picks_on[MENU_PICKS];
+static int picks_on[MENU_PICKS], picks_live;
 
 static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
 enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
@@ -1342,7 +1352,8 @@ static void build(void)
         int n_on = 0;
         for (int k = 0; k < picks_n; k++)
             n_on += picks_on[k] != 0;
-        r = add(R_PICK_PLAY, K_ACTION, W_NONE, "Play!", "Start with the modes switched on below. B or Esc: back, with none of them.");
+        r = add(R_PICK_PLAY, K_ACTION, W_NONE, picks_live ? "Done" : "Play!",
+                picks_live ? "Use the modes switched on below. B or Esc: back, with nothing changed." : "Start with the modes switched on below. B or Esc: back, with none of them.");
         if (n_on || (picks_ncycle && picks_cycle_at > 0))
         {
             char *v = r->value;
@@ -3730,24 +3741,27 @@ static void draw_toast(float w, float h, float s)
     ovl_text(x + 24 * s, y + 14 * s, size, OVL_RGBA(240, 240, 240, 255), lines);
 }
 
-/* menu_corner's line: right-aligned in the character select's free strip, over its first row of fighters. */
+/* menu_corner's button: from the character select's title to the right, as wide as its text. */
 static void draw_corner(float w, float s)
 {
     char t[240];
+    if (!corner_on)
+        return;
     AcquireSRWLockExclusive(&toast_lock);
     snprintf(t, sizeof t, "%s", corner);
     ReleaseSRWLockExclusive(&toast_lock);
-    if (!t[0])
-        return;
-    float size = 30 * s, most = w * 0.45f, tw = text_w(t, size);
+    float size = 36 * s, pad = 26 * s, most = CORNER_MOST * s - 2 * pad, tw = text_w(t, size);
     if (tw > most)
     {
         size *= most / tw;
         tw = most;
     }
-    float x = w - 32 * s - tw, y = 48 * s, bh = 48 * s;
-    ovl_rect(x - 16 * s, y, tw + 32 * s, bh, OVL_RGBA(14, 16, 24, 225));
-    ovl_text(x, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), t);
+    float x = w / 2 + CORNER_X * s, y = CORNER_Y * s, bw = tw + 2 * pad, bh = CORNER_H * s;
+    int lit = corner_lit;
+    InterlockedExchange(&corner_w, (LONG)(bw / s + 0.5f));
+    ovl_rect(x, y, bw, bh, lit ? OVL_RGBA(225, 60, 60, 255) : OVL_RGBA(40, 45, 62, 255));
+    ovl_rect(x, y + bh - 4 * s, bw, 4 * s, lit ? OVL_RGBA(255, 150, 150, 255) : OVL_RGBA(78, 84, 110, 255));
+    ovl_text(x + pad, y + (bh - 4 * s - size) / 2, size, OVL_RGBA(240, 240, 245, 255), t);
 }
 
 static void mouse_button(float x, float y, float bw, float bh, float size, float s, int kind, unsigned color, const char *text)
@@ -4710,6 +4724,7 @@ void menu_draw(float w, float h)
              page == P_REMAP    ? "Up/Down: choose   A/Enter: press a new control   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_KEYS   ? "Up/Down: choose   A/Enter: press a new key   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_INPUTS ? "The numbers update live   B/Backspace: back   Esc: close"
+             : page == P_PICKS && picks_live ? "Up/Down: choose   Left/Right, A/Enter: switch   A on Done: use   B/Esc: back"
              : page == P_PICKS  ? "Up/Down: choose   Left/Right, A/Enter: switch   A on Play!: start   B/Esc: back"
              : page == P_ASSIGN ? "A on a controller: its player (not on Back)   B/Backspace or A on Back: done   Esc: close"
              : page == P_STICKS || page == P_RUMBLE || page == P_CUSTOM || page == P_CTRLS ? "Up/Down: choose   Left/Right: change   A/Enter: select   B/Backspace: back   Esc: close"
@@ -4835,26 +4850,31 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
     return ok;
 }
 
-int menu_picks_run(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
-                   int *on, int *cycle_at)
+int menu_picks_busy(void) { return picks_state != 0; }
+
+int menu_picks_open(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                    const int *on, int cycle_at, int live)
 {
-    if (!gfx_present_again() || picks_state)
-        return -1;
+    if (picks_state)
+        return 0;
     snprintf(picks_title, sizeof picks_title, "%s", title && *title ? title : "Choose");
     picks_toggles = toggles;
     picks_n = ntoggles < MENU_PICKS ? ntoggles : MENU_PICKS;
     picks_cycle = cycle;
     picks_ncycle = ncycle;
     picks_max = max_on;
-    picks_cycle_at = cycle_at && *cycle_at >= 0 && *cycle_at < ncycle ? *cycle_at : 0;
+    picks_live = live;
+    picks_cycle_at = cycle_at >= 0 && cycle_at < ncycle ? cycle_at : 0;
     for (int k = 0; k < MENU_PICKS; k++)
         picks_on[k] = k < picks_n && on ? on[k] != 0 : 0;
     InterlockedExchange(&picks_state, 1);
-    while (picks_state == 1 || picks_state == 2)
-    {
-        gfx_present_again();
-        Sleep(16);
-    }
+    return 1;
+}
+
+int menu_picks_done(int *on, int *cycle_at)
+{
+    if (picks_state == 1 || picks_state == 2)
+        return -1;
     int ok = picks_state == 3;
     if (ok)
     {
@@ -4864,5 +4884,19 @@ int menu_picks_run(const char *title, const MenuPick *toggles, int ntoggles, int
             *cycle_at = picks_cycle_at;
     }
     InterlockedExchange(&picks_state, 0);
+    return ok;
+}
+
+int menu_picks_run(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                   int *on, int *cycle_at)
+{
+    if (!gfx_present_again() || !menu_picks_open(title, toggles, ntoggles, max_on, cycle, ncycle, on, cycle_at ? *cycle_at : 0, 0))
+        return -1;
+    int ok;
+    while ((ok = menu_picks_done(on, cycle_at)) < 0)
+    {
+        gfx_present_again();
+        Sleep(16);
+    }
     return ok;
 }

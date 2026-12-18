@@ -36,7 +36,10 @@
  *                  row cycling none / Big / Small; frames until the page is open: "ok"
  *   picksresult SECS wait for the answer: "picksresult OK CYCLE ONS" (OK 1 Play, 0 backed out; ONS a 0 or 1 a
  *                  switch; "picksresult pending")
- *   corner [TEXT]  the line at the picture's top right (menu_corner; none without TEXT): "ok"
+ *   corner [MODES] the character select's button (menu_corner; "corner -": no modes on, none without MODES): "ok"
+ *   cornerhit X Y  whether a hand there is on it, as drawn last: "cornerhit 0|1"
+ *   livepicks      the same page over a running game (menu_picks_open, live), two modes: "ok"; livedone: "livedone
+ *                  OK ONS" once it is answered, "livedone -1" before
  *   quit           ends (net_relay.c's exit handler sends LEAVE)
  * Anything else: "error". */
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
@@ -434,7 +437,25 @@ int main(int argc, char **argv) {
             while (!osk_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
             if (osk_ask.done) say("oskresult %d|%s", osk_ask.ok, osk_ask.ok == 1 ? osk_ask.out : "");
             else say("oskresult pending");
-        } else if (!strcmp(what, "corner")) { menu_corner(line[6] ? line + 7 : ""); say("ok"); }
+        } else if (!strcmp(what, "corner")) {
+            const char *modes = line[6] ? line + 7 : NULL;
+            menu_corner(modes && !strcmp(modes, "-") ? "" : modes, 0);
+            say("ok");
+        } else if (!strcmp(what, "cornerhit")) {
+            float x = 0, y = 0;
+            if (sscanf(line, "cornerhit %f %f", &x, &y) < 2) { say("error"); continue; }
+            say("cornerhit %d", menu_corner_hit(x, y));
+        } else if (!strcmp(what, "livepicks")) {
+            static const MenuPick two[2] = {{"m1", "Mode 1", "One."}, {"m2", "Mode 2", "Two."}};
+            int opened = menu_picks_open("Made-up Modes", two, 2, 0, NULL, 0, NULL, 0, 1);
+            frame();
+            say(opened ? "ok" : "error");
+        } else if (!strcmp(what, "livedone")) {
+            int on[MENU_PICKS] = {0};
+            frame();
+            int ok = menu_picks_done(on, NULL);
+            say("livedone %d %d%d", ok, on[0], on[1]);
+        }
         else if (!strcmp(what, "picks")) cmd_picks(line);
         else if (!strcmp(what, "picksresult") && sscanf(line, "picksresult %lf", &secs) == 1) {
             u64 end = GetTickCount64() + (u64)(secs * 1000);

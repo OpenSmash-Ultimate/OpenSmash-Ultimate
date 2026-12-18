@@ -849,15 +849,45 @@ class Picks(MenuTest):
         self.assertEqual(m.page()[0], 0)
 
     def test_corner(self):
-        """The modes on at the character select: a line drawn with the menu closed, not over the open menu."""
+        """The character select's button: the modes on, drawn with the menu closed, and where a hand presses it."""
         m = self.menu()
+        m.ok('corner -')
+        text = m.draw()
+        self.assertIn('Custom Modes', text)
+        self.assertNotIn('Custom Modes:', text)
+        self.assertEqual(m.ask('cornerhit 60 500'), 'cornerhit 1')
+        self.assertEqual(m.ask('cornerhit 500 500'), 'cornerhit 0')   # (right of it)
+        self.assertEqual(m.ask('cornerhit 60 400'), 'cornerhit 0')    # (under it)
+        self.assertEqual(m.ask('cornerhit 0 500'), 'cornerhit 0')     # (the title)
         m.ok('corner Hitfalling, Airdashes')
-        self.assertIn('Hitfalling, Airdashes', m.draw())
+        self.assertIn('Custom Modes: Hitfalling, Airdashes', m.draw())
+        self.assertEqual(m.ask('cornerhit 500 500'), 'cornerhit 1')   # (as wide as its text)
         m.key('ESC')
-        self.assertNotIn('Hitfalling, Airdashes', m.draw())
+        self.assertNotIn('Custom Modes', m.draw())
         m.key('ESC')
         m.ok('corner')
-        self.assertNotIn('Hitfalling, Airdashes', m.draw())
+        self.assertNotIn('Custom Modes', m.draw())
+        self.assertEqual(m.ask('cornerhit 60 500'), 'cornerhit 0')
+
+    def test_live(self):
+        """The list over a running game: nobody waits; Done hands the picks over, backing out changes nothing."""
+        m = self.menu()
+        m.ok('livepicks')
+        self.assertEqual(m.labels(), ['Done', 'Mode 1', 'Mode 2'])
+        self.assertEqual(m.ask('livepicks'), 'error')   # (one at a time)
+        m.pad('DOWN')
+        m.pad('A')
+        self.assertEqual(m.ask('livedone'), 'livedone -1 00')
+        m.pad('UP')
+        m.pad('A')
+        self.assertEqual(m.ask('livedone'), 'livedone 1 10')
+        m.ok('livepicks')
+        m.pad('B')
+        self.assertEqual(m.ask('livedone'), 'livedone 0 00')
+        m.picks(n=1, cycle=False)                       # (the page the game waits for is as before)
+        self.assertEqual(m.labels(), ['Play!', 'Mode 1'])
+        m.pad('B')
+        self.assertEqual(m.picks_result()[0], 0)
 
     def test_page_before(self):
         """The menu opens on the page it was on before, next time."""

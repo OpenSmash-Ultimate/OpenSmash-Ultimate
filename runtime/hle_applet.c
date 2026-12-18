@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gpu_menu.h"
-#include "gpu_news.h"
 #include "hle_web_picks.h"
 
 void watchdog_pause(int on);   /* debug_watchdog.c */
@@ -39,9 +38,9 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
  * SSBU_WEB=<url> (tests): every offline page answered with that URL at once. */
 #define SSBU_PROGRAM_ID "01006A800016E000"
 
-static SRWLOCK modes_lock = SRWLOCK_INIT;
-static char modes_names[240];          /* (modes_lock) what was picked last, as the page names it */
-static volatile LONG modes_picked;
+static WebPicks modes_page;                    /* the page read last, its switches as left last (shown again next time) */
+static int modes_on[MENU_PICKS], modes_cycle;
+static char modes_url[0x1000], modes_names[240]; /* the last answer, and what it switched on as the page names it */
 
 static int web_page_path(u64 arg, char *out, size_t cap) {
     enum { ARG_SIZE = 0x2000 };
@@ -87,6 +86,122 @@ static void web_answer(u64 ret, const char *url) {
     st64(ret + 0x1008, n + 1);
 }
 
+/* ---- the modes at the character select: a button beside its title (gpu_menu.c menu_corner) that says which are on and
+ * opens the list. HDR opens its page there itself when Minus goes down (src/chara_select/player_port.rs, in its hook of the
+ * screen's own loop), so the button, pressed with the hand and A, presses Minus for it. The page is answered at once with
+ * the modes as they are and the list opens over the running game (an online room goes on); Done presses Minus once more,
+ * and that page is answered with what was picked. Every change is HDR's own code's.
+ * The screen's loop (main+0x1a2b570, once a frame while it is up) is hooked for its object: +0x16c the kind of match and
+ * +0x170 1 in Local Wireless, +0x250 the players (8 of {?, card}; a card's +0x390 is its controller, 8 the handheld's),
+ * as HDR names them, and +0xdf0 the players' hands, 0x130 bytes each, the fingertip at +0xe0 (x, y from the middle of a
+ * 1920x1080 picture, y up; found 2026-12-19 by memory snapshots while the stick moved, game 13.0.5). */
+#define CSS_LOOP 0x7101a2b570ull
+enum { ASK_NONE, ASK_LIST, ASK_SET };
+static u64 css_next;
+static volatile LONG css_running;              /* (inside the screen's loop: a page asked now is the character select's) */
+static volatile LONG css_seen, css_up;         /* GetTickCount of its last frame; 1 while it is up, for a match with modes */
+static volatile LONG css_hot;                  /* a bit for each controller whose hand is on the button */
+static volatile LONG modes_ask, modes_ask_at;  /* Minus is held for HDR until its page comes */
+static volatile LONG modes_listed;             /* the list is open over the character select */
+
+static int modes_are_on(Cpu *c) {              /* (HDR forgets them by itself: a ruleset picked without R, another kind of match) */
+    u64 fn = rt_symbol("hdr__game_modes__is_custom_mode");
+    Cpu at = *c;                               /* (the caller's registers stay as they are) */
+    if (!fn) return 0;
+    rt_call(&at, fn);
+    return at.x[0] & 1;
+}
+static const char *modes_now(Cpu *c) { return modes_url[0] && modes_are_on(c) ? modes_url : "http://localhost/"; }
+
+static void modes_answer(const WebPicks *w, int ok) {
+    web_picks_url(w, ok, modes_on, modes_cycle, modes_url, sizeof modes_url);
+    modes_names[0] = 0;
+    if (ok) web_picks_names(w, modes_on, modes_cycle, modes_names, sizeof modes_names);
+    fprintf(stderr, "[web] %s: %s -> %s\n", w->title, ok ? "Play" : "backed out", modes_url);
+}
+
+static void modes_press(int ask) {
+    InterlockedExchange(&modes_ask_at, (LONG)GetTickCount());
+    InterlockedExchange(&modes_ask, ask);
+}
+
+static int css_pad_bit(u32 id) { return id < 8 ? 1 << id : id == 0x20 || id == 8 ? 1 << 8 : 0; }
+
+static void css_loop(Cpu *c) {
+    u64 css = c->x[0];
+    u32 kind = ld32(css + 0x16c);
+    int has_modes = kind == 0 || kind == 0xb || kind == 0x13 || ld32(css + 0x170) == 1;   /* Smash, Training, an arena */
+    int hot = 0;
+    u64 hands = ld64(css + 0xdf0), players = ld64(css + 0x250), end = ld64(css + 0x258);
+    for (int i = 0; has_modes && hands && players && i < 8 && players + 0x10ull * i < end; i++) {
+        u64 hand = hands + 0x130ull * i, card = ld64(players + 0x10ull * i + 8);
+        if (!card || ld64(hand) != ld64(hands)) continue;
+        union { u32 u; float f; } x = {ld32(hand + 0xe0)}, y = {ld32(hand + 0xe4)};
+        if (menu_corner_hit(x.f, y.f)) hot |= css_pad_bit(ld32(card + 0x390));
+    }
+    InterlockedExchange(&css_hot, hot);
+    InterlockedExchange(&css_seen, (LONG)GetTickCount());
+    static int was_up, was_on = -1, was_hot, frame;
+    int up = css_up;
+    if (has_modes && (!up || !was_up || hot != was_hot || ++frame >= 15)) {
+        int on = modes_are_on(c);
+        if (on != was_on) fprintf(stderr, "[web] modes at the character select: %s\n", on ? modes_names : "none");
+        menu_corner(on ? modes_names : "", hot != 0);
+        was_on = on; was_hot = hot; frame = 0;
+    }
+    was_up = has_modes;
+    InterlockedExchange(&css_up, has_modes);
+    InterlockedExchange(&css_running, 1);
+    rt_call(c, css_next);
+    InterlockedExchange(&css_running, 0);
+}
+
+/* From the game's pad reads (hle_hid.c): the hook, put in once HDR is loaded, and what the list was left with. */
+void web_modes_poll(void) {
+    static volatile LONG last, hooked;
+    LONG now = (LONG)GetTickCount(), was = last;
+    if ((u32)(now - was) < 50 || InterlockedCompareExchange(&last, now, was) != was) return;
+    if (!hooked) {
+        static int skip;
+        if (skip++ % 20 || !rt_symbol("hdr__game_modes__is_custom_mode") || InterlockedExchange(&hooked, 1)) return;
+        css_next = rt_hook_function(CSS_LOOP, rt_native(css_loop, "the character select's loop"));
+        return;
+    }
+    if (css_up && now - css_seen > 500) {
+        InterlockedExchange(&css_up, 0);
+        InterlockedExchange(&css_hot, 0);
+        menu_corner(NULL, 0);
+    }
+    if (modes_listed) {
+        int ok = menu_picks_done(modes_on, &modes_cycle);
+        if (ok >= 0) {
+            InterlockedExchange(&modes_listed, 0);
+            if (ok) modes_press(ASK_SET);
+        }
+    }
+    LONG ask = modes_ask;
+    if (ask && now - modes_ask_at > 2000 && InterlockedCompareExchange(&modes_ask, ASK_NONE, ask) == ask) {
+        fprintf(stderr, "[web] modes at the character select: HDR did not ask for its page\n");
+        menu_toast(ask == ASK_SET ? "The modes did not change" : "Hold R while picking a ruleset to choose modes");
+    }
+}
+
+/* A controller's buttons on their way to the game: A with the hand on the button opens the list instead (held from the
+ * game until it is let go), and Minus goes down while HDR is to open its page. */
+void web_modes_pad(u32 id, u64 *buttons) {
+    enum { A = 1 << 0, MINUS = 1 << 11 };
+    static volatile LONG held, taken;
+    int bit = css_pad_bit(id);
+    if (!css_up && !taken) { if (!(*buttons & A)) InterlockedAnd(&held, ~bit); else InterlockedOr(&held, bit); return; }
+    if (!(*buttons & A)) { InterlockedAnd(&held, ~bit); InterlockedAnd(&taken, ~bit); }
+    else if (!(InterlockedOr(&held, bit) & bit) && css_up && (css_hot & bit)) {
+        InterlockedOr(&taken, bit);
+        if (!modes_ask && !modes_listed) modes_press(ASK_LIST);
+    }
+    if (taken & bit) *buttons &= ~(u64)A;
+    if (modes_ask) *buttons |= MINUS;
+}
+
 HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE) {
     u64 ret = c->x[0], arg = c->x[1];
     c->x[0] = 0;
@@ -94,6 +209,7 @@ HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22Sh
     if (fixed && *fixed) {
         fprintf(stderr, "[web] offline page answered with SSBU_WEB: %s\n", fixed);
         web_answer(ret, fixed);
+        InterlockedExchange(&modes_ask, ASK_NONE);
         return;
     }
     char page[512];
@@ -108,58 +224,32 @@ HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22Sh
     if (!html) { fprintf(stderr, "[web] offline page %s: not found, closed\n", page); return; }
     snprintf(path, sizeof path, "%stoggles.js", dir);
     char *js = read_text_file(path);
-    static WebPicks w;
-    int is_picks = web_picks_read(html, js, &w);
+    if (css_running && menu_picks_busy()) {   /* (the list is open already) */
+        free(html);
+        free(js);
+        web_answer(ret, modes_now(c));
+        return;
+    }
+    WebPicks *w = &modes_page;
+    int is_picks = web_picks_read(html, js, w);
     free(html);
     free(js);
     if (!is_picks) { fprintf(stderr, "[web] offline page %s: no browser here, closed\n", page); return; }
-    static int on[MENU_PICKS], cycle_at;   /* (the last answer: shown again next time, as the game's own page would not) */
-    watchdog_pause(1);
-    int ok = menu_picks_run(w.title, w.toggles, w.n, w.max_on, w.cycle, w.ncycle, on, &cycle_at);
-    watchdog_pause(0);
-    if (ok < 0) { fprintf(stderr, "[web] %s: no frame to draw it over, closed\n", w.title); return; }
-    char url[0x1000];
-    web_picks_url(&w, ok, on, cycle_at, url, sizeof url);
-    fprintf(stderr, "[web] %s: %s -> %s\n", w.title, ok ? "Play" : "backed out", url);
-    web_answer(ret, url);
-    char names[sizeof modes_names] = "";
-    if (ok) web_picks_names(&w, on, cycle_at, names, sizeof names);
-    AcquireSRWLockExclusive(&modes_lock);
-    memcpy(modes_names, names, sizeof names);
-    ReleaseSRWLockExclusive(&modes_lock);
-    InterlockedExchange(&modes_picked, names[0] != 0);
-    if (names[0] && news_scene_is("CharaSelectScene") < 0) menu_toast(names);   /* (no scene to go by here: said once) */
-}
-
-/* The modes on, kept at the character select's top right while they are (menu_corner). HDR forgets them by itself (a
- * ruleset picked without R, another kind of match), so it is asked: its plugin exports hdr__game_modes__is_custom_mode
- * (utils/src/game_modes.rs), which only reads its variable. From the game's own pad reads (hle_hid.c), four times a
- * second, and only once modes were picked. */
-void web_modes_poll(Cpu *c) {
-    static volatile LONG last, shown;
-    if (!modes_picked) {
-        if (shown && InterlockedExchange(&shown, 0)) menu_corner("");
+    if (css_running) {
+        int set = modes_ask == ASK_SET;
+        if (set) modes_answer(w, 1);
+        else if (menu_picks_open(w->title, w->toggles, w->n, w->max_on, w->cycle, w->ncycle, modes_on, modes_cycle, 1))
+            InterlockedExchange(&modes_listed, 1);
+        InterlockedExchange(&modes_ask, ASK_NONE);
+        web_answer(ret, set ? modes_url : modes_now(c));
         return;
     }
-    LONG now = (LONG)GetTickCount(), was = last;
-    if ((u32)(now - was) < 250 || InterlockedCompareExchange(&last, now, was) != was) return;
-    int show = news_scene_is("CharaSelectScene") == 1;
-    if (show) {
-        u64 fn = rt_symbol("hdr__game_modes__is_custom_mode");
-        Cpu at = *c;   /* (the caller's registers stay as they are) */
-        if (fn) rt_call(&at, fn);
-        show = fn && (at.x[0] & 1);
-    }
-    if (show == shown) return;
-    char names[sizeof modes_names] = "";
-    if (show) {
-        AcquireSRWLockExclusive(&modes_lock);
-        memcpy(names, modes_names, sizeof names);
-        ReleaseSRWLockExclusive(&modes_lock);
-    }
-    menu_corner(names);
-    InterlockedExchange(&shown, show);
-    fprintf(stderr, "[web] modes at the character select: %s\n", show ? names : "not shown");
+    watchdog_pause(1);
+    int ok = menu_picks_run(w->title, w->toggles, w->n, w->max_on, w->cycle, w->ncycle, modes_on, &modes_cycle);
+    watchdog_pause(0);
+    if (ok < 0) { fprintf(stderr, "[web] %s: no frame to draw it over, closed\n", w->title); return; }
+    modes_answer(w, ok);
+    web_answer(ret, modes_url);
 }
 HLE(_ZN2nn3web11ShowWebPageEPNS0_18WebPageReturnValueERKNS0_14ShowWebPageArgE) { c->x[0] = 0; }
 HLE(_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE) { c->x[0] = 0; }
