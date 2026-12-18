@@ -18,7 +18,7 @@
 #include "gpu_shader.h"
 
 /* Bump when the translator changes what it generates: older files are then ignored. */
-#define SHADER_CACHE_VERSION 10
+#define SHADER_CACHE_VERSION 11
 /* DXBC files' version: the translator's, and the Direct3D 11 HLSL dialect's own revision
  * (bump the last digits for a change to D3D11 HLSL alone, so SPIR-V and MSL keep their caches).
  * 1001: VERTEX_FETCH_COMPACT (gpu_shader.c). 1002: clustered-light vertex programs at fxc's optimisation level 0 (shader_cache_compile). */
