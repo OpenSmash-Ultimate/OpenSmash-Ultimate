@@ -39,7 +39,7 @@ _Static_assert(sizeof(GcState)==48,"GC size");
 static PadState pad;
 static u32 active_style=STYLE_GC;
 static int64_t sampling;
-static u32 pad_style(u32 id) { (void)id; return active_style; }
+static int npad_style(u32 id,u32 style) { (void)id; (void)style; return active_style!=0; }
 static int seq_player(u32 id) { (void)id; return 0; }
 static void seq_player_poll(u64*b,i32*x,i32*y) { (void)b;(void)x;(void)y; }
 static void seq2_player_poll(u64*b,i32*x,i32*y) { (void)b;(void)x;(void)y; }

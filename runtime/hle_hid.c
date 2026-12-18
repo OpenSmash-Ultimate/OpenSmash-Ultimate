@@ -2,10 +2,13 @@
  *
  * Players 1-8 are Pro Controllers ("full key" style) driven by the pads of hle_pad.c (any pad
  * SDL3 knows, or XInput pads without it); the console layout is positional by default, so the
- * Xbox A (bottom) is the console's B, and so on. A GameCube controller plays as one (the Gc style,
- * with its analog triggers and its motor), so the game uses its GameCube controls. The keyboard
- * adds to one player (player 1 unless controllers.ini says otherwise). Motion sensors report a
- * controller at rest; the touch screen reports no touches; rumble goes to the player's pad. */
+ * Xbox A (bottom) is the console's B, and so on. A GameCube controller still reads as a Pro
+ * Controller here, not as the Gc style: SSBU only offers its amiibo menu on NFC-capable pads, and
+ * a Gc-style slot is not one, so GetNpadStyleSet reports FullKey for every connected slot and
+ * GetNpadState<FullKey> reads Gc pads too. (The Gc state call still exists for anything that asks
+ * for it.) The keyboard adds to one player (player 1 unless controllers.ini says otherwise).
+ * Motion sensors report a controller at rest; the touch screen reports no touches; rumble goes to
+ * the player's pad. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 
@@ -254,11 +257,19 @@ static u64 keyboard_buttons(i32 *lx, i32 *ly, i32 *rx, i32 *ry) {
  * logic frame, and the sampling number follows the logic frame. */
 void rb_pad(u32 id, u64 *buttons, i32 *lx, i32 *ly, i32 *rx, i32 *ry, i32 *lt, i32 *rt);
 int rb_pad_sampling(u64 *sampling);
+/* A connected Gc pad answers the FullKey call as well: that is the style the game needs for NFC. */
+static int npad_style(u32 id, u32 style) {
+    u32 have = pad_style(id);
+    if (!style) return 0;
+    if (style == STYLE_FULLKEY) return pad_connected(id) && (have == STYLE_FULLKEY || have == STYLE_GC);
+    return have == style;
+}
+
 static void npad_state(u64 out, u32 id, u32 style) {
     u64 buttons = 0;
     i32 lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
     u32 attributes = 0;
-    if (style && pad_style(id) == style) {
+    if (npad_style(id, style)) {
         attributes = ATTR_CONNECTED | ATTR_WIRED;
         PadState p;
         u32 ph = rb_slot_phys(id);
@@ -313,7 +324,19 @@ HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj) { npad_state(c->x[0], 
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_11NpadGcStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_GC); }
 
-HLE(_ZN2nn3hid15GetNpadStyleSetERKj) { c->x[0] = pad_style(ld32(c->x[0])); }
+HLE(_ZN2nn3hid15GetNpadStyleSetERKj) {
+    u32 id = ld32(c->x[0]);
+    c->x[0] = pad_connected(id) ? STYLE_FULLKEY : 0;   /* (NFC-capable; see the comment at the top) */
+}
+/* NpadSystemProperties: plus/minus and the directional buttons exist on a Pro Controller. There
+ * is no NFC bit in this struct (NFC enablement is a hid:sys capability), so this only describes
+ * the buttons; nfp's reader does not need it. */
+HLE(_ZN2nn3hid23GetNpadSystemPropertiesEPNS0_20NpadSystemPropertiesERKj) {
+    /* (bits 11-15: ABXY and SL-SR oriented, plus/minus and the directional buttons exist;
+     *  bits 9-10 are the unsupported-button flags, not capabilities) */
+    st64(c->x[0], (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 15));
+    c->x[0] = 0;
+}
 HLE(_ZN2nn3hid19GetPlayerLedPatternERKj) {   /* the console's lights per player: 1, 12, 123, 1234, 14, 13, 134, 23 */
     static const u8 LEDS[8] = {0x1, 0x3, 0x7, 0xF, 0x9, 0x5, 0xD, 0x6};
     u32 id = ld32(c->x[0]);
@@ -494,7 +517,7 @@ static void npad_peek(u64 out, u32 id, u32 style, u32 size) {
     i32 lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
     u32 attributes = 0;
     memset(P(void, out), 0, size);
-    if (style && id < PAD_SLOTS && !rb_slot_remote(id) && pad_style(id) == style) {
+    if (style && id < PAD_SLOTS && !rb_slot_remote(id) && npad_style(id, style)) {
         attributes = ATTR_CONNECTED | ATTR_WIRED;
         PadState p;
         u32 ph = rb_slot_phys(id);
