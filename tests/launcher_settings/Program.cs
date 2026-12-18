@@ -38,6 +38,36 @@ static partial class Tests
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
+    static void HostDelay()
+    {
+        Dictionary<string, string> Start(bool host, int choice, bool graphics)
+        {
+            using var form = new HostJoinForm("12345-ABCDE", 1);
+            var delay = (ComboBox)form.Controls.Find("host-delay", true).Single();
+            var cap = (CheckBox)form.Controls.Find("host-graphics", true).Single();
+            Check(delay.SelectedIndex == 0 && !cap.Checked, "new private room starts with no overrides");
+            delay.SelectedIndex = choice;
+            cap.Checked = graphics;
+            var button = form.Controls.Find(host ? "host" : "join", true).Single();
+            typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(button, new object[] { EventArgs.Empty });
+            Check(form.DialogResult == DialogResult.OK && form.Host == host, "host/join action accepted");
+            return form.LaunchEnvironment();
+        }
+        var normal = Start(true, 0, false);
+        Check(normal.Count == 1 && normal["SSBU_PRIVATE_PLAY"] == "host", "default hosting unchanged");
+        var one = Start(true, 1, true);
+        Check(one["SSBU_RB"] == "1" && one["SSBU_RB_NET"] == "online,1" &&
+              one["SSBU_MAX_FRAME_LATENCY"] == "2" && one["SSBU_LOW_LATENCY"] == "1", "one frame with graphics cap");
+        var two = Start(true, 2, false);
+        Check(two.Count == 3 && two["SSBU_RB_NET"] == "online,2" && two["SSBU_RB"] == "1", "two frames, graphics unchanged");
+        var graphics = Start(true, 0, true);
+        Check(graphics.Count == 3 && graphics["SSBU_MAX_FRAME_LATENCY"] == "2" &&
+              !graphics.ContainsKey("SSBU_RB_NET"), "graphics only keeps automatic delay");
+        var join = Start(false, 1, true);
+        Check(join.Count == 1 && join["SSBU_PRIVATE_PLAY"] == "12345-ABCDE", "joining ignores both host options");
+    }
+
     [STAThread]
     static int Main()
     {
@@ -46,6 +76,7 @@ static partial class Tests
         Directory.CreateDirectory(root);
         try
         {
+            HostDelay();
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)

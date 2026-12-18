@@ -11,6 +11,26 @@ internal sealed class HostJoinForm : Form
     public string Code => OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
     readonly TextBox code = new() { Name = "room-code", MaxLength = 16, CharacterCasing = CharacterCasing.Upper, PlaceholderText = "XXXXX-XXXXX" };
 
+    readonly ComboBox delay = new() { Name = "host-delay", DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly CheckBox graphics = new() { Name = "host-graphics", AutoSize = true };
+
+    public Dictionary<string, string> LaunchEnvironment()
+    {
+        var env = OpenSmash.Core.PrivatePlay.Environment(Host, Code);
+        if (!Host) return env;
+        if (delay.SelectedIndex is 1 or 2)
+        {
+            env["SSBU_RB"] = "1";
+            env["SSBU_RB_NET"] = delay.SelectedIndex == 1 ? "online,1" : "online,2";
+        }
+        if (graphics.Checked)
+        {
+            env["SSBU_LOW_LATENCY"] = "1";
+            env["SSBU_MAX_FRAME_LATENCY"] = "2";
+        }
+        return env;
+    }
+
     public HostJoinForm(string lastCode, float scale)
     {
         Text = "Host / Join";
@@ -48,6 +68,23 @@ internal sealed class HostJoinForm : Form
         rows.Controls.Add(Line("HOST", Theme.Text, 18, true, gap));
         rows.Controls.Add(Line("In the game: Local Wireless > Create a Room. The game copies your room code to give to friends.", Theme.Muted));
         rows.Controls.Add(Line("The code contains your internet address: share it only with people you trust.", Theme.Warn));
+        delay.AccessibleName = UiLocale.Text("Host input delay");
+        delay.Items.AddRange(new object[] {
+            UiLocale.Text("Input delay: Auto (default)"),
+            UiLocale.Text("Rollback: 1 frame (16.7 ms)"),
+            UiLocale.Text("Rollback: 2 frames (33.3 ms)")
+        });
+        delay.SelectedIndex = 0;
+        delay.Width = width;
+        delay.Font = Theme.Body(15 * scale);
+        delay.Margin = new Padding(0, 0, 0, gap);
+        rows.Controls.Add(delay);
+        rows.Controls.Add(Line("Fixed delay enables rollback for this session. Fewer frames can cause stutter on uneven connections.", Theme.Muted));
+        graphics.Text = "Low latency display (at most 2 frames ahead)";
+        graphics.Font = Theme.Body(15 * scale);
+        graphics.MaximumSize = new Size(width, 0);
+        graphics.Margin = new Padding(0);
+        rows.Controls.Add(graphics);
         var host = Big("host", "HOST");
         host.Click += (_, _) => { Host = true; DialogResult = DialogResult.OK; };
         rows.Controls.Add(host);

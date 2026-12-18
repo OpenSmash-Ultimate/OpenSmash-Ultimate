@@ -30,12 +30,14 @@ public partial class LauncherForm
         string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
         string code = IniValue(ini, "opensmash", "join_code") ?? "";
         bool host;
+        Dictionary<string, string> session;
         while (true)
         {
             using (var dialog = new HostJoinForm(code, DeviceDpi / 96f))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 host = dialog.Host;
+                session = dialog.LaunchEnvironment();
                 if (!host) code = dialog.Code;
             }
             if (!host) try { SetIni(ini, "opensmash", "join_code", code); } catch { }
@@ -52,7 +54,7 @@ public partial class LauncherForm
         }
 
         string mode = _launchMode;
-        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
+        _privatePlay = session;
         _launchMode = hdr || withMods ? "mods" : "vanilla";   // (not written to launch_mode.txt: Play stays as it was)
         _hdrLaunch = hdr;
         _startingPlay = true;
