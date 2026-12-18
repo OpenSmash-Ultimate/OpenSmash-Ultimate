@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -397,6 +398,60 @@ class ServeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FingerprintTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name)
+        self.old = S.cache_file_name(VS, 1002)
+        self.new = S.cache_file_name(VS, 1005)
+        self.inputs = "a" * 64
+        self.index = S.Fingerprints(self.cache)
+        (self.cache / self.old).write_bytes(b"compiled")
+        self.index.remember(self.old, self.inputs)
+        self.index.save()
+
+    def test_reuse_across_skipped_revisions_and_separate_renderers(self):
+        vk = S.spirv_file_name(VS, "g1002.01100600")
+        (self.cache / vk).write_bytes(b"spirv")
+        self.index.remember(vk, "b" * 64)
+        self.index.save()
+        index = S.Fingerprints(self.cache)
+        self.assertEqual(index.lookup(self.new, self.inputs), "hit")
+        self.assertTrue((self.cache / self.new).samefile(self.cache / self.old))
+        self.assertEqual(index.lookup(vk.replace("1002", "1003"), "b" * 64), "hit")
+        index.save()
+        (self.cache / self.old).unlink()
+        self.assertEqual(S.Fingerprints(self.cache).lookup(S.cache_file_name(VS, 1006), self.inputs), "hit")
+
+    def test_changed_input_damaged_output_and_missing_file(self):
+        self.assertEqual(self.index.lookup(self.new, "b" * 64), "miss")
+        (self.cache / self.old).write_bytes(b"damaged!")
+        self.assertEqual(self.index.lookup(self.new, self.inputs), "miss")
+        (self.cache / self.old).unlink()
+        self.assertEqual(self.index.lookup(self.new, self.inputs), "miss")
+        self.assertFalse((self.cache / self.new).exists())
+
+    def test_no_hard_links_or_index(self):
+        with mock.patch.object(os, "link", side_effect=OSError):
+            self.assertEqual(self.index.lookup(self.new, self.inputs), "miss")
+        Path(self.index.path).write_text("bad row\n../" + self.old + " " + self.inputs + " " + "0" * 64)
+        self.assertEqual(S.Fingerprints(self.cache).lookup(self.new, self.inputs), "legacy")
+        self.assertEqual(self.index.lookup("../" + self.new, self.inputs), "miss")
+        self.assertFalse((self.cache / self.new).exists())
+
+    def test_worker_only_records_successful_outputs(self):
+        for status in ("failed", "compiled"):
+            proc = mock.Mock(stdin=io.StringIO(), stderr=io.StringIO(), stdout=io.StringIO(
+                f"lookup {self.new} {'b' * 64}\n" + f"done {VS.line} {status} 123\n"))
+            (self.cache / self.new).write_bytes(b"replacement")
+            worker = S.Worker(proc, self.index)
+            self.assertEqual(worker.receive(), (VS.key, status, 123))
+            worker.drain.join()
+            self.assertEqual(proc.stdin.getvalue(), "miss\n")
+            self.assertEqual(next(iter(self.index.entries.values()))[0], self.old if status == "failed" else self.new)
 
 
 class DrawnKeysTests(unittest.TestCase):

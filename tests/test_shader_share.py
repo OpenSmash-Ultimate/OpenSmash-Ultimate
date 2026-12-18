@@ -134,6 +134,40 @@ class MarkerTests(unittest.TestCase):
             self.assertEqual(os.listdir(d), [])
 
 
+class RendererUpdateTests(unittest.TestCase):
+    def test_renderer_updates_preserve_the_other_revision(self):
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d, "complete.txt")
+            marker.write_text("version 10\ndxbc v1001\nspirv g1001.01100600\n")
+            S.publish_marker(str(marker), "vulkan", "g1002.01100600")
+            self.assertEqual(marker.read_text(), "version 10\ndxbc v1001\nspirv g1002.01100600\n")
+            S.publish_marker(str(marker), "direct3d11", None)
+            self.assertEqual(marker.read_text(), S.marker_text(S.cache_version(), "g1002.01100600", S.dxbc_version()))
+
+    def test_glslang_update_preserves_dxbc(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "dump", "shadercache", "complete.txt")
+            path.parent.mkdir(parents=True)
+            path.write_text("version 10\ndxbc v1002\nspirv g1002.01100600\n")
+            self.assertTrue(S.forget_stale_marker(root, "g1002.01110000", log=lambda _: None))
+            self.assertEqual(path.read_text(), "version 10\ndxbc v1002\n")
+
+    def test_vulkan_only_never_queues_dxbc(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "SPIRV", "g1002.01100600"), \
+                mock.patch.object(S, "discover", return_value=([], 0)), mock.patch.object(S, "pipeline_warm"), \
+                mock.patch.object(S, "run_spirv_pass") as run, mock.patch.object(S, "cached_keys") as dxbc:
+            for success in (False, True):
+                run.return_value = success
+                self.assertEqual(S.run_queue("exe", "pack", d, 2, False, "vulkan"), success)
+                dxbc.assert_not_called()
+
+    def test_discovery_waits_for_play_to_finish(self):
+        with mock.patch.object(S, "PREP"), mock.patch.object(S, "game_running", side_effect=[True, True, False]), \
+                mock.patch.object(S.time, "sleep") as sleep:
+            S.wait_for_idle()
+            sleep.assert_called_once_with(S.PAUSE_POLL)
+
+
 class ByGameTests(unittest.TestCase):
     ENV = {"SSBU_AOT_BY_GAME": "1", "SSBU_SHADER_SHARE": "1", "SSBU_SHADER_SPIRV_FIRST": "1"}
 

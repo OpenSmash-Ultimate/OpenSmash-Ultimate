@@ -17,6 +17,8 @@
  *   compiled and answered on stdout with "done <key> <outcome> <ms>", outcome one of compiled,
  *   existing, tables, failed, untranslated, missing (not in the pack), until stdin ends. The
  *   last line on stderr says what it did, as in part mode.
+ *   --fingerprints (Windows, --serve): before compiling a missing file, send
+ *   "lookup <file> <sha256>" and wait for hit, miss or legacy from the queue.
  *   --spirv (Windows, ssbu_glslang.dll beside this program): each key's SPIR-V for the Vulkan
  *   back end too, made by glslang from the HLSL of its dialect as gpu_vk.c makes it at a first
  *   draw, in the same folder under gpu_shader_cache.h's shader_cache_file_spv name. A key is
@@ -160,9 +162,11 @@ static int compile_to(const char *hlsl, const char *name, int stage, const char 
         char tmp[1300];
         snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, process_id());
         FILE *f = fopen(tmp, "wb");
+        /* A short write must never become a trusted fingerprint. */
+        size_t size = code->lpVtbl->GetBufferSize(code);
+        size_t wrote = f ? fwrite(code->lpVtbl->GetBufferPointer(code), 1, size, f) : 0;
+        if (f && (fclose(f) || wrote != size)) { remove(tmp); f = NULL; }
         if (f) {
-            fwrite(code->lpVtbl->GetBufferPointer(code), 1, code->lpVtbl->GetBufferSize(code), f);
-            fclose(f);
             publish(tmp, path);
             count.compiled++;
             ok = 1;
@@ -175,6 +179,76 @@ static int compile_to(const char *hlsl, const char *name, int stage, const char 
     if (errors) errors->lpVtbl->Release(errors);
     return ok;
 }
+
+/* The worker sees the final compiler inputs. The queue owns the shared index
+ * and replies before sending another key. Plain --serve keeps its old protocol. */
+static int fingerprints;
+enum { MISS, HIT, LEGACY };
+#ifdef _WIN32
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+
+/* Hash the loaded compiler once per worker, including the Vulkan shim which
+ * chooses glslang's options. Missing compiler identity disables reuse. */
+static int compiler_digest(int vulkan, unsigned char digest[32]) {
+    static unsigned char saved[2][32];
+    static int ready[2];
+    if (ready[vulkan] < 0) return 0;
+    if (!ready[vulkan]) {
+        ready[vulkan] = -1;
+        HMODULE module = GetModuleHandleW(vulkan ? L"ssbu_glslang.dll" : L"d3dcompiler_47.dll");
+        wchar_t path[4096];
+        DWORD n = module ? GetModuleFileNameW(module, path, 4096) : 0;
+        if (!n || n >= 4096) return 0;
+        HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                  NULL, OPEN_EXISTING, 0, NULL);
+        if (file == INVALID_HANDLE_VALUE) return 0;
+        LARGE_INTEGER size;
+        if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= 256 * 1024 * 1024) {
+            DWORD bytes;
+            unsigned char *data = malloc(size.LowPart);
+            if (data && ReadFile(file, data, size.LowPart, &bytes, NULL) && bytes == size.LowPart
+                && BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, data, bytes, saved[vulkan], 32) == 0)
+                ready[vulkan] = 1;
+            free(data);
+        }
+        CloseHandle(file);
+    }
+    memcpy(digest, saved[vulkan], 32);
+    return ready[vulkan] == 1;
+}
+
+static int lookup(const char *path, const char *hlsl, int stage, int vulkan) {
+    if (!fingerprints) return LEGACY;
+    /* Version the input description separately from the cache filenames.
+     * A change to an untracked compiler option must change this schema. */
+    struct {
+        unsigned schema, vulkan, stage, flags;
+        char target[16];
+        unsigned char compiler[32], source[32];
+    } input = {1, vulkan, stage, 0};
+    if (!vulkan) {
+        input.flags = shader_cache_flags(hlsl, stage);
+        snprintf(input.target, sizeof input.target, "%s", shader_cache_target(stage));
+    }
+    unsigned char hash[32];
+    if (!compiler_digest(vulkan, input.compiler)
+        || BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)hlsl, (ULONG)strlen(hlsl), input.source, 32)
+        || BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)&input, sizeof input, hash, 32)) return MISS;
+    const char *base = strrchr(path, '/');
+    if (!base) return MISS;
+    printf("lookup %s ", base + 1);
+    for (unsigned i = 0; i < sizeof hash; i++) printf("%02x", hash[i]);
+    printf("\n");
+    fflush(stdout);
+    char answer[32];
+    if (!fgets(answer, sizeof answer, stdin)) return MISS;
+    if (!strcmp(answer, "hit\n")) return HIT;
+    return !strcmp(answer, "legacy\n") ? LEGACY : MISS;
+}
+#else
+static int lookup(const char *path, const char *hlsl, int stage, int vulkan) { return MISS; }
+#endif
 
 /* ---- --spirv: the Vulkan back end's file of a key ------------------------------------------------- */
 static int spirv_on;   /* --spirv, and glslang's library is there */
@@ -200,6 +274,7 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
                      : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, NULL, 0, &info, zero_cbuf, NULL);
     if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
     if (info.ntables) { free(hlsl); return SPV_TABLES; }   /* (its key depends on a draw's constant buffers) */
+    if (lookup(path, hlsl, stage, 1) == HIT) { free(hlsl); return SPV_EXISTING; }
     SpirvCode spv;
     err[0] = 0;
     int ok = spirv_from_hlsl(hlsl, stage, &spv, err, sizeof err);
@@ -280,6 +355,33 @@ static Program *index_get(const Index *x, Program *prog, u64 hash, int stage) {
     }
 }
 
+/* Windows fxc v1001 -> v1002 changed only the clustered-light vertex flags.
+ * Never infer compatibility from adjacent version numbers. Reuse immutable
+ * bytecode under its new name without copying gigabytes or touching the original
+ * name. An interrupted upgrade can simply repeat the missing keys. */
+static int reuse_dxbc(const char *dir, const char *path, int stage, u64 hash, u32 mask, const char *hlsl) {
+#if defined(_WIN32) && SHADER_CACHE_DXBC_VERSION == 1002
+    if (shader_clustered_lighting(hlsl, stage)) return 0;
+    char old[1200];
+    int len = snprintf(old, sizeof old, "%s/v1001_%s_%016llx_%08x_0000000000000000.dxbc",
+                       dir, stage == SHADER_VERTEX ? "vs" : "ps", (unsigned long long)hash, mask);
+    if (len < 0 || len >= sizeof old) return 0;
+    HANDLE file = CreateFileA(old, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD header[8], bytes;
+    BY_HANDLE_FILE_INFORMATION info;
+    int valid = GetFileInformationByHandle(file, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        && !info.nFileSizeHigh && ReadFile(file, header, sizeof header, &bytes, NULL)
+        && bytes == sizeof header && !memcmp(header, "DXBC", 4) && header[6] == info.nFileSizeLow
+        && header[7] && header[7] <= (header[6] - sizeof header) / sizeof(DWORD);
+    CloseHandle(file);
+    return valid && CreateHardLinkA(path, old, NULL);
+#else
+    return 0;
+#endif
+}
+
 static int serve_keys(Program *prog, u32 total, const char *dir) {
     Index x = {0, 0, 1u << 16};
     while (x.cap < 2 * total) x.cap <<= 1;
@@ -323,7 +425,12 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
                 if (!hlsl) { count.translate_failed++; outcome = "untranslated"; }
                 else if (info.ntables) { count.tables++; outcome = "tables"; }
                 else if (spirv_only) outcome = "existing";   /* (its DXBC is the second pass's: only the SPIR-V below) */
-                else outcome = compile_to(hlsl, name, stage, path) ? "compiled" : "failed";
+                else {
+                    int reuse = lookup(path, hlsl, stage, 0);
+                    if (reuse == HIT || (reuse == LEGACY && reuse_dxbc(dir, path, stage, file_hash, vs_outputs, hlsl)))
+                        outcome = "existing";
+                    else outcome = compile_to(hlsl, name, stage, path) ? "compiled" : "failed";
+                }
                 free(hlsl);
             }
             /* (the Vulkan back end's file too; a key is "existing" when nothing was left to make) */
@@ -346,6 +453,14 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "--cache-protocol")) {
+        printf("1 %u %u\n", SHADER_CACHE_DXBC_VERSION, SHADER_CACHE_SPV_VERSION);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--dxbc-version")) {
+        printf("%u\n", SHADER_CACHE_DXBC_VERSION);
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
         char why[300];
         if (!spirv_have_glslang(why, sizeof why)) { fprintf(stderr, "%s\n", why); return 3; }
@@ -361,6 +476,7 @@ int main(int argc, char **argv) {
     for (int a = 3; a < argc; a++) {
         if (!strcmp(argv[a], "--dry")) dry = 1;
         else if (!strcmp(argv[a], "--serve")) serve = 1;
+        else if (!strcmp(argv[a], "--fingerprints")) fingerprints = 1;
         else if (!strcmp(argv[a], "--spirv")) spirv = 1;
         else if (!strcmp(argv[a], "--spirv-only")) spirv = spirv_only = 1;
         else if (argv[a][0] != '-' && positional < 2) {   /* <part> <parts> */

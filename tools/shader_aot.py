@@ -51,9 +51,10 @@ import argparse
 import collections
 import hashlib
 import os
-import re
-import struct
 import queue
+import re
+import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -310,7 +311,15 @@ def build_tool(exe):
         sources.append(os.path.join(ROOT, "runtime", "gpu_spirv.c"))
         headers.append(os.path.join(ROOT, "runtime", "gpu_spirv.h"))
     if os.path.exists(exe) and os.path.getmtime(exe) > max(os.path.getmtime(p) for p in sources + headers):
-        return
+        # Updates can preserve source timestamps. An older executable would
+        # silently write the old names and mark the new revision complete.
+        if LINUX:
+            return
+        probe = subprocess.run([exe, "--cache-protocol"], capture_output=True, text=True)
+        with open(os.path.join(ROOT, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
+            spv = cache_version() * 100 + int(SPV_VERSION.search(f.read()).group(1))
+        if probe.returncode == 0 and probe.stdout.strip() == f"1 {dxbc_version()} {spv}":
+            return
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     if LINUX:
         build_tool_linux(exe, sources)
@@ -546,6 +555,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=0)
     ap.add_argument("--priority", choices=("low", "medium", "high"), default="low")
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--renderer", choices=("both", "direct3d11", "vulkan"), default="both",
+                    help="Windows launcher updates only: refresh one renderer after the first full preparation")
     ap.add_argument("--parts", action="store_true", help="split the keys between the processes by hash (the older way)")
     warm_args = ap.add_mutually_exclusive_group()
     warm_args.add_argument("--no-warm", action="store_true",
@@ -561,8 +572,7 @@ def main():
     ap.add_argument("--warm", action="store_true", help="with --files: date their cache files now (the start's prewarm makes them)")
     ap.add_argument("--no-spirv", action="store_true", help="leave out the Vulkan renderer's SPIR-V files (Windows makes them "
                     "when ssbu_glslang.dll is there; SSBU_AOT_SPIRV=0 does the same)")
-    ap.add_argument("--forget-stale", action="store_true", help="only remove complete.txt when its SPIR-V names are not "
-                    "the ones the built game reads, so that the launcher asks for Prepare Shaders again")
+    ap.add_argument("--forget-stale", action="store_true", help="invalidate only the stale Vulkan record in complete.txt")
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
     a = ap.parse_args()
@@ -606,10 +616,16 @@ def main():
 
 def prepare(a, tree, cache, t0):
     """main()'s whole-game preparation, with the lock held (PrepareLock) when the preparations are shared."""
+    wait_for_idle()
+    marker = os.path.join(cache, "complete.txt")
+    target = a.renderer if not (LINUX or a.by_game or a.parts or a.dry) and os.path.isfile(marker) else "both"
+    if target != "both":
+        print(f"updating the {target} shaders only", flush=True)
     arc = A.Arc(os.path.join(tree, "dump", "modules", "romfs.cfg"))
     read_errors = []
 
     def report(kind, done, total):
+        wait_for_idle()
         print(f"{kind} shader files: {done:,} of {total:,}", flush=True)
         if PREP and total:
             PREP.say("list", done * 100 // total)
@@ -629,17 +645,17 @@ def prepare(a, tree, cache, t0):
     work = os.path.join(tree, "dump", "aot")
     os.makedirs(work, exist_ok=True)
     pack = os.path.join(work, "programs.pack")
+    wait_for_idle()
     write_pack(programs, pack)
     exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     build_tool(exe)
     global SPIRV
-    SPIRV = spirv_names(exe)
+    SPIRV = None if target == "direct3d11" else spirv_names(exe)
+    if target == "vulkan" and not SPIRV:
+        raise SystemExit("Vulkan shader compiler unavailable; previous preparation kept")
     os.makedirs(cache, exist_ok=True)
-    marker = os.path.join(cache, "complete.txt")   # (the launcher: every shader compiled once)
-    # (a game's own preparation makes the Vulkan part alone, vulkan_part_only: what complete.txt says stays as it is)
-    if not a.dry and os.path.exists(marker) and not vulkan_part_only():
-        os.remove(marker)
-    if not a.dry:
+    # Keep the last successful revisions until the replacement pass completes.
+    if not a.dry and target != "direct3d11":
         forget_vulkan_ready(cache, SPIRV)
     if PREP and not SPIRV:
         PREP.say("rest")   # (no Vulkan shaders are made by this run: a game that starts does not wait for it)
@@ -648,7 +664,7 @@ def prepare(a, tree, cache, t0):
         if a.parts and not a.dry:
             ok = run_parts(exe, pack, cache, jobs)
         else:
-            ok = run_queue(exe, pack, cache, jobs, a.dry)
+            ok = run_queue(exe, pack, cache, jobs, a.dry, target)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
         return 1
     if ok is None:   # (vulkan_part_only: the game goes on; the launcher's Prepare Shaders makes the rest)
@@ -656,14 +672,15 @@ def prepare(a, tree, cache, t0):
               "and Direct3D 11's shaders are left to the launcher's Prepare Shaders", flush=True)
         return 0
     if not a.dry and ok:
-        with open(marker, "w", encoding="utf-8", newline="\n") as f:
-            f.write(marker_text(cache_version(), SPIRV, dxbc_version()))
+        publish_marker(marker, target, SPIRV)
         write_vulkan_ready(cache, SPIRV)
     state = "skipped"
     if a.dry:
         print("warm: skipped (--dry)", flush=True)
     elif not ok:
         print("warm: skipped: the compile did not finish", flush=True)
+    elif target == "vulkan":
+        state = "Vulkan only"
     elif not LINUX:
         why = d3d11_first_warm(tree)
         if why and start_driver_warm(cache):
@@ -792,9 +809,10 @@ def run_spirv_pass(exe, pack, cache, keys, jobs):
     jobs = max(1, min(jobs, len(todo)))
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
-    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), stdin=subprocess.PIPE,   # noqa: E731
+    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only", "--fingerprints"), stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()
+    wait_for_idle()
     totals = serve(exe, pack, cache, todo, jobs, {}, said_to_lock(Progress(sys.stdout, window=None)), popen=popen, paused=game_running)
     print(f"the Vulkan renderer's shaders: {totals['compiled']:,} made in {time.time() - t0:.0f} s"
           + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else ""), flush=True)
@@ -965,8 +983,9 @@ def pipeline_warm(cache, game=None, limit=3600.0):
     return False
 
 
-def run_queue(exe, pack, cache, jobs, dry):
+def run_queue(exe, pack, cache, jobs, dry, target="both"):
     """Discovery once, then the keys not cached yet through N workers pulling from one queue."""
+    wait_for_idle()
     print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
     keys, untranslated = discover(exe, pack, cache)
     known = {k.key for k in keys}
@@ -974,7 +993,7 @@ def run_queue(exe, pack, cache, jobs, dry):
     if drawn:
         print(f"{len(drawn):,} more keys the game compiled at a first draw ({DRAWN_KEYS})", flush=True)
     keys = keys + drawn
-    if spirv_first() and not dry:
+    if (spirv_first() or target == "vulkan") and not dry:
         made = run_spirv_pass(exe, pack, cache, keys, jobs)
         if made:
             write_vulkan_ready(cache, SPIRV)   # (a game started from here on does not prepare them again: gpu_vk.c)
@@ -982,8 +1001,11 @@ def run_queue(exe, pack, cache, jobs, dry):
             PREP.say("rest")
         if vulkan_part_only():
             return None if made else False
-        if made:
-            pipeline_warm(cache)
+        if not made:
+            return False
+        pipeline_warm(cache)
+        if target == "vulkan":
+            return True
         if os.environ.get("SSBU_SHADER_VULKAN_ONLY") == "1":   # (for measuring the first pass alone: no DXBC pass)
             print("the Direct3D 11 pass is left out (SSBU_SHADER_VULKAN_ONLY=1)", flush=True)
             return False
@@ -1021,6 +1043,7 @@ def run_queue(exe, pack, cache, jobs, dry):
             show = Progress(sys.stdout, window=None)
             if SPIRV and not spirv_first():   # (one pass makes both files of a key: its progress is the Vulkan part's too)
                 show = said_to_lock(show)
+            wait_for_idle()
             totals.update(serve(exe, pack, cache, todo, jobs, times, show, save=save, paused=game_running))
         except KeyboardInterrupt:
             print("\n" + STOPPED)
@@ -1408,6 +1431,81 @@ def order(keys, times):
     return [k for _i, k in sorted(enumerate(keys), key=rank)]
 
 
+class Fingerprints:
+    """One record per shader variant and renderer. Only a matching compiler
+    input and matching bytecode can cross a cache revision automatically.
+    Without a record the worker may only use its v1001 migration rule."""
+    NAME = re.compile(r"(?:v\d+|g\d+\.[0-9a-f]{8})_((?:vs|ps)_[0-9a-f]{16}_[0-9a-f]{8}_0{16}\.(?:dxbc|spv))")
+    HASH = re.compile(r"[0-9a-f]{64}")
+
+    def __init__(self, cache):
+        self.cache = cache
+        self.path = os.path.join(cache, "fingerprints.txt")
+        self.entries = {}
+        self.changed = False
+        try:
+            with open(self.path, encoding="ascii", errors="replace") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) != 3:
+                        continue
+                    name, inputs, output = parts
+                    match = self.NAME.fullmatch(name)
+                    if match and self.HASH.fullmatch(inputs) and self.HASH.fullmatch(output):
+                        self.entries[match[1]] = (name, inputs, output)
+        except OSError:
+            pass
+
+    def digest(self, name):
+        path = os.path.join(self.cache, name)
+        try:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 64 << 20:
+                return None
+            with open(path, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            return None
+
+    def lookup(self, name, inputs):
+        match = self.NAME.fullmatch(name)
+        if not match or not self.HASH.fullmatch(inputs):
+            return "miss"
+        old = self.entries.get(match[1])
+        if old is None:
+            return "legacy"
+        source, previous, output = old
+        if inputs != previous or self.digest(source) != output:
+            return "miss"
+        try:
+            os.link(os.path.join(self.cache, source), os.path.join(self.cache, name))
+        except OSError:
+            return "miss"
+        self.entries[match[1]] = (name, inputs, output)
+        self.changed = True
+        return "hit"
+
+    def remember(self, name, inputs):
+        match = self.NAME.fullmatch(name)
+        if match and self.HASH.fullmatch(inputs):
+            output = self.digest(name)
+            if output:
+                self.entries[match[1]] = (name, inputs, output)
+                self.changed = True
+
+    def save(self):
+        if not self.changed:
+            return
+        # One saver. Workers replace whole rows and can mark the next snapshot
+        # dirty while this one is being written. An older index is safe to use.
+        self.changed = False
+        rows = self.entries.copy().values()
+        try:
+            write_marker(self.path, "".join(" ".join(row) + "\n" for row in rows))
+        except OSError as exc:
+            print(f"could not save shader fingerprints ({exc}), a later update may need to compile more", file=sys.stderr)
+
+
 class Worker:
     """One shaderaot --serve process: keys written to it, answers read back."""
     IN_FLIGHT = 1   # keys a worker holds at once: one. A second sent ahead would wait behind the first,
@@ -1415,8 +1513,9 @@ class Worker:
                     # waits 29 minutes); the pipe's round trip is well under a millisecond against an
                     # average compile of about 400 ms, so nothing is gained by it either.
 
-    def __init__(self, proc):
+    def __init__(self, proc, fingerprints=None):
         self.proc = proc
+        self.fingerprints = fingerprints
         self.pending = collections.deque()   # keys sent, not answered yet
         self.errors = []                     # compiler failures it reported (its stderr)
         self.drain = threading.Thread(target=self._drain_stderr, daemon=True)
@@ -1434,12 +1533,31 @@ class Worker:
 
     def receive(self):
         """(key, outcome, ms) of the next answer; None once the worker has stopped."""
+        # One key in flight. A combined pass can ask once per renderer.
+        pending = []
         while True:
             line = self.proc.stdout.readline()
             if not line:
                 return None
+            if line.startswith("lookup "):
+                request = line.split()
+                if len(request) != 3 or self.fingerprints is None:
+                    return None
+                _, name, inputs = request
+                result = self.fingerprints.lookup(name, inputs)
+                if result != "hit":
+                    pending.append((name, inputs))
+                try:
+                    self.proc.stdin.write(result + "\n")
+                    self.proc.stdin.flush()
+                except OSError:
+                    return None
+                continue
             got = parse_done_line(line)
             if got:
+                if got[1] in ("compiled", "existing"):
+                    for name, inputs in pending:
+                        self.fingerprints.remember(name, inputs)
                 return got
 
     def close(self):
@@ -1497,6 +1615,15 @@ def game_running(cache=None):
     return bool(h)
 
 
+def wait_for_idle():
+    """Pause discovery and worker startup too. A game waiting on us is exempt."""
+    if PREP and game_running():
+        print("paused: the game is running; the compile goes on when it closes", flush=True)
+        while game_running():
+            time.sleep(PAUSE_POLL)
+        print("the game has closed: the compile goes on", flush=True)
+
+
 def offer(worker, todo):
     """The queue's next key to the worker; False when the queue is empty or the worker is gone."""
     try:
@@ -1544,7 +1671,8 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
     no new key is sent, said once on `out` when it pauses and once when it goes on. Returns the
     outcomes counted."""
     out = out or sys.stdout
-    popen = popen or (lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    options = ["--serve", "--fingerprints"] if os.name == "nt" else ["--serve"]
+    popen = popen or (lambda: subprocess.Popen(tool_command(exe, pack, cache, *options), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority()))
     q = queue.Queue()
     for k in todo:
@@ -1566,6 +1694,19 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
 
     procs = [popen() for _ in range(jobs)]   # (all started before any thread: low_priority's preexec_fn)
     stop = threading.Event()
+    fingerprints = Fingerprints(cache) if os.name == "nt" else None
+    last_index = time.monotonic()
+
+    def checkpoint(last):
+        nonlocal last_index
+        if save:
+            with lock:
+                snapshot = dict(times)
+            save(snapshot, last)
+        # The index can be tens of MB. Limit rewrites on a long first install.
+        if fingerprints and (last or time.monotonic() - last_index >= 300):
+            fingerprints.save()
+            last_index = time.monotonic()
 
     def saving():   # (joined in the finally below, so that its last save is waited for, Ctrl+C or not)
         main = threading.main_thread()
@@ -1575,15 +1716,11 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
             # steps - and the save then waited one more round; a test of three saves in a second failed so, #567's CI)
             stop.wait(min(1.0, max(0.01, save_every - (time.monotonic() - last))))
             if not stop.is_set() and time.monotonic() - last >= save_every:
-                with lock:
-                    snapshot = dict(times)
-                save(snapshot, False)
+                checkpoint(False)
                 last = time.monotonic()
-        with lock:
-            snapshot = dict(times)
-        save(snapshot, True)
-    saver = threading.Thread(target=saving) if save else None
-    workers = [Worker(p) for p in procs]   # (each is given one key, and its next once that is answered: longest
+        checkpoint(True)
+    saver = threading.Thread(target=saving) if save or fingerprints else None
+    workers = [Worker(p, fingerprints) for p in procs]   # (each is given one key, and its next once that is answered: longest
                                            # first, so the longest compiles go to as many workers as there are)
     feeders = [threading.Thread(target=feed, args=(w, q, report, paused), daemon=True) for w in workers]
     was_paused = False
@@ -1756,6 +1893,28 @@ def summary(totals):
     return text
 
 
+def write_marker(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def publish_marker(path, target, spirv):
+    """A single-renderer upgrade leaves the other revision exactly as old as it was."""
+    dxbc = dxbc_version()
+    if target != "both":
+        with open(path, encoding="utf-8") as f:
+            previous = f.read()
+        if target == "vulkan":
+            old = re.search(r"^dxbc v(\d+)$", previous, re.M)
+            dxbc = int(old.group(1)) if old else None
+        else:
+            old = re.search(r"^spirv (\S+)$", previous, re.M)
+            spirv = old.group(1) if old else None
+    write_marker(path, marker_text(cache_version(), spirv, dxbc))
+
+
 def marker_text(version, spirv, dxbc=None):
     """complete.txt: the cache's version, "dxbc v<version>" for the D3D11 HLSL revision, and "spirv <names>"
     when the Vulkan renderer's SPIR-V was made too (the launcher asks for Prepare Shaders again when a
@@ -1816,22 +1975,23 @@ def spirv_expected(root=ROOT, exact=None):
 
 
 def forget_stale_marker(root=ROOT, expected=None, log=print):
-    """complete.txt says the SPIR-V was made, under other names than the built game reads (SHADER_CACHE_SPV_VERSION or
-    glslang changed since): it is removed, so the launcher offers Prepare Shaders again, which makes only the files
-    missing. The launcher only looks for a "spirv" line (LauncherForm.cs ShadersDone): after #330's g1001 -> g1002
-    every prepared cache still counted, and every shader was made in play. install_opensmash.ps1 runs this after
-    each build, and when no build was needed. True when it was removed."""
+    """Invalidate a stale SPIR-V revision (including a changed glslang library).
+    Keep the independent DXBC record so a D3D11 launch can skip preparation."""
     marker = os.path.join(root, "dump", "shadercache", "complete.txt")
     try:
         with open(marker, encoding="utf-8") as f:
-            have = re.search(r"^spirv (\S+)$", f.read(), re.M)
+            text = f.read()
+            have = re.search(r"^spirv (\S+)$", text, re.M)
     except OSError:
         return False
     current = {expected} if expected else {spirv_expected(root, exact=False), spirv_expected(root, exact=True)}
     expected = expected or spirv_expected(root)
     if not have or not expected or have.group(1) in current:   # (either translation's names: an AMD card's are its own)
         return False
-    os.remove(marker)
+    if re.search(r"^dxbc v\d+$", text, re.M):
+        write_marker(marker, re.sub(r"^spirv .*\n?", "", text, flags=re.M))
+    else:
+        os.remove(marker)
     log(f"shaders: the prepared Vulkan shaders are {have.group(1)}, the game reads {expected}: "
         "OpenSmash offers Prepare Shaders again (only the missing files are made)")
     return True

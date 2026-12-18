@@ -59,6 +59,7 @@ static partial class Tests
             NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
             NewsExportChecks(Path.Combine(root, "news-export"));   // (NoticeTests.cs: the posts written for the game)
             Presence(Path.Combine(root, "presence"));
+            ShaderFingerprintCoverage(Path.Combine(root, "fingerprints"));
             ShaderRebuild(Path.Combine(root, "shaders"));
             UpdateChannel().GetAwaiter().GetResult();
             GameRestart(Path.Combine(root, "restart"));
@@ -93,6 +94,33 @@ static partial class Tests
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 
+    static void ShaderFingerprintCoverage(string repo)
+    {
+        string dir = ShaderCache.Folder(repo);
+        string marker = Path.Combine(dir, "complete.txt"), index = Path.Combine(dir, "fingerprints.txt");
+        const string dx = "v1002_vs_0123456789abcdef_00000000_0000000000000000.dxbc";
+        const string vk = "g1002.01100600_ps_0123456789abcdef_000000ff_0000000000000000.spv";
+        string Row(string name) => name + " " + new string('a', 64) + " " + new string('b', 64) + "\n";
+        bool Missing() => ShaderCache.MissingFingerprints(repo);
+        Check(!Missing(), "fresh install has no fingerprint prompt");
+        Directory.CreateDirectory(dir);
+        foreach (string name in new[] { dx, vk, dx.Replace("v1002", "v1001"), vk.Replace("01100600", "01100500"),
+                                       dx.Replace("_vs_", "_cs_"), vk.Replace("0000.spv", "1234.spv") })
+            File.WriteAllText(Path.Combine(dir, name), "shader");
+        Check(!Missing(), "no fingerprint prompt during first preparation");
+        File.WriteAllText(marker, "version 10\ndxbc v1002\nspirv g1002.01100600\n");
+        Check(Missing(), "existing cache needs fingerprints");
+        File.WriteAllText(index, Row(dx) + vk + " incomplete\n");
+        Check(Missing(), "partial or malformed fingerprint records do not count");
+        File.WriteAllText(index, Row(vk));
+        Check(Missing(), "Vulkan coverage alone does not hide missing Direct3D records");
+        File.WriteAllText(index, Row(dx) + Row(vk));
+        Check(!Missing(), "only the prepared revisions and shader types count");
+        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow.AddDays(-1));
+        File.Delete(index);
+        Check(!Missing(), "new files created in play do not prompt another full rebuild");
+    }
+
     // Settings > Storage > REBUILD SHADERS: which files of dump\shadercache go (ShaderCache.RebuildTargets), and that the
     // game's other files, a file the list does not know and drawn_keys.txt stay.
     static void ShaderRebuild(string repo)
@@ -103,7 +131,7 @@ static partial class Tests
         File.WriteAllText(Path.Combine(dir, "nvidia", "GLCache", "38af177a636d64eb6428bd306291f7a8", "x.bin"), "x");
         string[] gone =
         {
-            "complete.txt", "prepare_tries.txt", "warm.done", "prewarm-all.done", "warm.log", "warm.lock",
+            "complete.txt", "fingerprints.txt", "prepare_tries.txt", "warm.done", "prewarm-all.done", "warm.log", "warm.lock",
             "v10_vs_0123456789abcdef_000003ff_0000000000000000.dxbc",
             "v9_PS_0123456789abcdef_0000003f_0000000000000000.dxbc",
             "g1002.01100600_ps_4e9c6d74942d892b_00000007_0000000000000000.spv",
@@ -679,17 +707,24 @@ static partial class Tests
         Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "Storage"));
         Set("_storageText", "dump: 17.2 GB on C:\\OpenSmash\\dump. build: 30.4 GB on C:\\OpenSmash\\build. A long status line, as the real one can be, wraps here.");
         Shot("settings-storage.png", "settings");
+        Set("_missingFingerprints", true);
+        Shot("settings-fingerprints.png", "settings");
+        Set("_hover", "storage:shaderinfo");
+        Shot("settings-fingerprint-help.png", "settings");
         var hits = ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>().Select(h =>
         {
             var ht = h.GetType();
             float F(string n) => (float)(ht.GetField(n)?.GetValue(h) ?? ht.GetProperty(n)!.GetValue(h)!);
             return (Id: (string)(ht.GetField("Id")?.GetValue(h) ?? ht.GetProperty("Id")!.GetValue(h)!), R: new System.Drawing.RectangleF(F("X"), F("Y"), F("W"), F("H")));
         }).Where(h => h.Id.StartsWith("storage:")).ToList();
+        Check(hits.Any(h => h.Id == "storage:shaderinfo"), "Storage shows fingerprint help separately from the rebuild");
         Console.WriteLine("Storage hits: " + string.Join("; ", hits.Select(h => $"{h.Id} {h.R.X:0},{h.R.Y:0} {h.R.Width:0}x{h.R.Height:0}")));
         Check(hits.Any(h => h.Id == "storage:save_disk") && hits.Any(h => h.Id == "storage:shaders"), "Storage: Save disk space and REBUILD SHADERS both drawn");
         for (int i = 0; i < hits.Count; i++)
             for (int j = i + 1; j < hits.Count; j++)
                 Check(!hits[i].R.IntersectsWith(hits[j].R), $"Storage: {hits[i].Id} and {hits[j].Id} do not overlap");
+        Set("_hover", "");
+        Set("_missingFingerprints", false);
         // (Settings > DLC, LauncherForm.Dlc.cs: none yet, then a made-up list of 99 and the answer of an add)
         Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "DLC"));
         Shot("settings-dlc-none.png", "settings");
