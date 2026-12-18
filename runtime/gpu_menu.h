@@ -6,7 +6,8 @@
 int menu_is_open(void);
 int menu_blocks_input(void);         /* open, or just closed and its keys or buttons still held */
 int menu_visible(void);              /* open, or a message showing */
-int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu: menu_draw draws it */
+int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu, or menu_corner's line: menu_draw draws it */
+void menu_corner(const char *text);  /* a line kept at the picture's top right ("": none): the modes on, at the character select */
 
 /* The window's thread (Win32 window procedure, Linux's SDL loop): keys while the menu is open
  * (Esc also while it is closed), and typed characters (printable ASCII). */

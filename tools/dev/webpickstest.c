@@ -6,7 +6,7 @@
  *
  *   webpickstest PAGE SCRIPT|- [PLAY CYCLE ON...]
  * prints "picks OK N NCYCLE MAX|TITLE", then "toggle ID|LABEL|HELP" a switch and "cycle ID|LABEL|HELP" an overhaul;
- * with PLAY (1 Play, 0 backed out), CYCLE (the overhaul's place) and the places of the switches on, "url URL".
+ * with PLAY (1 Play, 0 backed out), CYCLE (the overhaul's place) and the places of the switches on, "url URL" and "names NAMES".
  * Made-up pages only. */
 #define _CRT_SECURE_NO_WARNINGS
 #include "../../runtime/hle_web_picks.h"
@@ -45,6 +45,8 @@ int main(int argc, char **argv) {
         char url[0x1000];
         web_picks_url(&w, atoi(argv[3]), on, atoi(argv[4]), url, sizeof url);
         printf("url %s\n", url);
+        web_picks_names(&w, on, atoi(argv[4]), url, sizeof url);
+        printf("names %s\n", url);
     }
     free(html);
     free(js);

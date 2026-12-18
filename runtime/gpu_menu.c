@@ -70,6 +70,16 @@ static void toast_for(const char *text, unsigned ms)
 }
 
 void menu_toast(const char *text) { toast_for(text, 4000); }
+
+static char corner[240]; /* (menu_corner; toast_lock) */
+static volatile LONG corner_on;
+void menu_corner(const char *text)
+{
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(corner, sizeof corner, "%s", text);
+    InterlockedExchange(&corner_on, corner[0] != 0);
+    ReleaseSRWLockExclusive(&toast_lock);
+}
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
 
 static void copy_room_code(void)
@@ -3282,7 +3292,7 @@ static int news_tab_up(void)
     const News *n = news_now();
     return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
 }
-int menu_tab_visible(void) { return news_tab_up(); }
+int menu_tab_visible(void) { return news_tab_up() || corner_on; }
 
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
  * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
@@ -3718,6 +3728,26 @@ static void draw_toast(float w, float h, float s)
     float x = (w - tw) / 2, y = h - th - 40 * s;
     box(x, y, tw, th, s);
     ovl_text(x + 24 * s, y + 14 * s, size, OVL_RGBA(240, 240, 240, 255), lines);
+}
+
+/* menu_corner's line: right-aligned in the character select's free strip, over its first row of fighters. */
+static void draw_corner(float w, float s)
+{
+    char t[240];
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(t, sizeof t, "%s", corner);
+    ReleaseSRWLockExclusive(&toast_lock);
+    if (!t[0])
+        return;
+    float size = 30 * s, most = w * 0.45f, tw = text_w(t, size);
+    if (tw > most)
+    {
+        size *= most / tw;
+        tw = most;
+    }
+    float x = w - 32 * s - tw, y = 48 * s, bh = 48 * s;
+    ovl_rect(x - 16 * s, y, tw + 32 * s, bh, OVL_RGBA(14, 16, 24, 225));
+    ovl_text(x, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), t);
 }
 
 static void mouse_button(float x, float y, float bw, float bh, float size, float s, int kind, unsigned color, const char *text)
@@ -4479,6 +4509,7 @@ void menu_draw(float w, float h)
             news_draw(w, h, s);
         else if (news_tab_up() && k > 0)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
+        draw_corner(w, s);
         draw_toast(w, h, s);
         return;
     }

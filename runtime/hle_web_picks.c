@@ -94,3 +94,13 @@ size_t web_picks_url(const WebPicks *w, int play, const int *on, int cycle_at, c
         if (on && on[k]) len += (size_t)snprintf(url + len, cap - len, "%s%s", len > sizeof base - 1 ? "-" : "", w->toggles[k].id);
     return len;
 }
+
+size_t web_picks_names(const WebPicks *w, const int *on, int cycle_at, char *out, size_t cap) {
+    if (!cap) return 0;
+    size_t len = 0;
+    out[0] = 0;
+    if (w->ncycle && cycle_at > 0 && cycle_at < w->ncycle) len = (size_t)snprintf(out, cap, "%s", w->cycle[cycle_at].label);
+    for (int k = 0; k < w->n && len < cap; k++)
+        if (on && on[k]) len += (size_t)snprintf(out + len, cap - len, "%s%s", len ? ", " : "", w->toggles[k].label);
+    return len < cap ? len : cap - 1;
+}

@@ -848,6 +848,17 @@ class Picks(MenuTest):
         self.assertEqual(m.picks_result()[0], 0)
         self.assertEqual(m.page()[0], 0)
 
+    def test_corner(self):
+        """The modes on at the character select: a line drawn with the menu closed, not over the open menu."""
+        m = self.menu()
+        m.ok('corner Hitfalling, Airdashes')
+        self.assertIn('Hitfalling, Airdashes', m.draw())
+        m.key('ESC')
+        self.assertNotIn('Hitfalling, Airdashes', m.draw())
+        m.key('ESC')
+        m.ok('corner')
+        self.assertNotIn('Hitfalling, Airdashes', m.draw())
+
     def test_page_before(self):
         """The menu opens on the page it was on before, next time."""
         m = self.menu()

@@ -16,3 +16,5 @@ int web_picks_read(const char *html, const char *js, WebPicks *w);
 /* The URL the page goes to: "http://localhost/" with, after Play (play 1), the overhaul's id (cycle_at above 0) and
  * the ids of the switches on, joined by '-'. Its length. */
 size_t web_picks_url(const WebPicks *w, int play, const int *on, int cycle_at, char *url, size_t cap);
+/* What is on, as the page names it: "Smash 64, Hitfalling" (the overhaul first), "" for none. Its length. */
+size_t web_picks_names(const WebPicks *w, const int *on, int cycle_at, char *out, size_t cap);

@@ -306,7 +306,8 @@ static void npad_state(u64 out, u32 id, u32 style) {
     }
 }
 
-HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_FULLKEY); }
+void web_modes_poll(Cpu *c);   /* (hle_applet.c) */
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_FULLKEY); web_modes_poll(c); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }

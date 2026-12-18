@@ -85,7 +85,8 @@ class WebPicksTests(unittest.TestCase):
         toggles = [ln[len('toggle '):].split('|') for ln in lines if ln.startswith('toggle ')]
         cycle = [ln[len('cycle '):].split('|') for ln in lines if ln.startswith('cycle ')]
         url = next((ln[len('url '):] for ln in lines if ln.startswith('url ')), None)
-        return dict(ok=ok, n=n, ncycle=ncycle, most=most, title=title, toggles=toggles, cycle=cycle, url=url)
+        names = next((ln[len('names '):] for ln in lines if ln.startswith('names ')), None)
+        return dict(ok=ok, n=n, ncycle=ncycle, most=most, title=title, toggles=toggles, cycle=cycle, url=url, names=names)
 
     def test_switches(self):
         """Each switch's id, name and help; the placeholders (an id or a name that starts with "todo") and a repeated
@@ -129,6 +130,12 @@ class WebPicksTests(unittest.TestCase):
         self.assertEqual(self.read(None, None, 1, 1)['url'], 'http://localhost/big')
         self.assertEqual(self.read(None, None, 1, 0)['url'], 'http://localhost/')
         self.assertEqual(self.read(None, None, 0, 2, 0, 1)['url'], 'http://localhost/')
+
+    def test_names(self):
+        """What the character select shows: the overhaul, then the switches on, by the names the page gives them."""
+        self.assertEqual(self.read(None, None, 1, 0, 0, 2)['names'], 'Alpha Mode, Delta')
+        self.assertEqual(self.read(None, None, 1, 2, 1)['names'], 'Small Mode, Beta')
+        self.assertEqual(self.read(None, None, 1, 0)['names'], '')
 
 
 if __name__ == '__main__':

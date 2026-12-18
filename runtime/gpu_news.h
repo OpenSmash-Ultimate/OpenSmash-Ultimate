@@ -43,6 +43,9 @@ void news_ask_read(const char *id);
  * the game's main menu is up (Windows only: elsewhere 0). */
 int news_unread(void);
 int news_on_main_menu(void);
+/* Whether the game's current scene has that name ("CharaSelectScene"), read now, from any thread (Windows only:
+ * elsewhere -1, not known). */
+int news_scene_is(const char *name);
 /* How many times the main menu's top screen has come up (0 not yet); *since: GetTickCount64 at the latest; *back: 1
  * when that was a return from one of its sub-screens (the menu was on screen all along). */
 int news_main_menu_entries(unsigned long long *since, int *back);

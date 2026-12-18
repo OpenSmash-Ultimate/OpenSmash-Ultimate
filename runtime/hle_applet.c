@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gpu_menu.h"
+#include "gpu_news.h"
 #include "hle_web_picks.h"
 
 void watchdog_pause(int on);   /* debug_watchdog.c */
@@ -37,6 +38,10 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
  * reason (u32, 3 = "last URL", WebExitReason_LastUrl) at 0, the last URL (0x1000 bytes) at 8 and its size at 0x1008.
  * SSBU_WEB=<url> (tests): every offline page answered with that URL at once. */
 #define SSBU_PROGRAM_ID "01006A800016E000"
+
+static SRWLOCK modes_lock = SRWLOCK_INIT;
+static char modes_names[240];          /* (modes_lock) what was picked last, as the page names it */
+static volatile LONG modes_picked;
 
 static int web_page_path(u64 arg, char *out, size_t cap) {
     enum { ARG_SIZE = 0x2000 };
@@ -117,6 +122,44 @@ HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22Sh
     web_picks_url(&w, ok, on, cycle_at, url, sizeof url);
     fprintf(stderr, "[web] %s: %s -> %s\n", w.title, ok ? "Play" : "backed out", url);
     web_answer(ret, url);
+    char names[sizeof modes_names] = "";
+    if (ok) web_picks_names(&w, on, cycle_at, names, sizeof names);
+    AcquireSRWLockExclusive(&modes_lock);
+    memcpy(modes_names, names, sizeof names);
+    ReleaseSRWLockExclusive(&modes_lock);
+    InterlockedExchange(&modes_picked, names[0] != 0);
+    if (names[0] && news_scene_is("CharaSelectScene") < 0) menu_toast(names);   /* (no scene to go by here: said once) */
+}
+
+/* The modes on, kept at the character select's top right while they are (menu_corner). HDR forgets them by itself (a
+ * ruleset picked without R, another kind of match), so it is asked: its plugin exports hdr__game_modes__is_custom_mode
+ * (utils/src/game_modes.rs), which only reads its variable. From the game's own pad reads (hle_hid.c), four times a
+ * second, and only once modes were picked. */
+void web_modes_poll(Cpu *c) {
+    static volatile LONG last, shown;
+    if (!modes_picked) {
+        if (shown && InterlockedExchange(&shown, 0)) menu_corner("");
+        return;
+    }
+    LONG now = (LONG)GetTickCount(), was = last;
+    if ((u32)(now - was) < 250 || InterlockedCompareExchange(&last, now, was) != was) return;
+    int show = news_scene_is("CharaSelectScene") == 1;
+    if (show) {
+        u64 fn = rt_symbol("hdr__game_modes__is_custom_mode");
+        Cpu at = *c;   /* (the caller's registers stay as they are) */
+        if (fn) rt_call(&at, fn);
+        show = fn && (at.x[0] & 1);
+    }
+    if (show == shown) return;
+    char names[sizeof modes_names] = "";
+    if (show) {
+        AcquireSRWLockExclusive(&modes_lock);
+        memcpy(names, modes_names, sizeof names);
+        ReleaseSRWLockExclusive(&modes_lock);
+    }
+    menu_corner(names);
+    InterlockedExchange(&shown, show);
+    fprintf(stderr, "[web] modes at the character select: %s\n", show ? names : "not shown");
 }
 HLE(_ZN2nn3web11ShowWebPageEPNS0_18WebPageReturnValueERKNS0_14ShowWebPageArgE) { c->x[0] = 0; }
 HLE(_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE) { c->x[0] = 0; }

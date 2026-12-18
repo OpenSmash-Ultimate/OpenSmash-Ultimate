@@ -349,6 +349,13 @@ static void scene_now(char name[32], u32 *hash) {
         if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
 }
 
+int news_scene_is(const char *want) {
+    char name[32];
+    u32 hash;
+    scene_now(name, &hash);
+    return !strcmp(name, want);
+}
+
 /* Whether the main menu's top screen is up, not one of its sub-screens (Smash, Spirits, Games & More, Vault...): the
  * scene stays MainMenuScene in those. b = [[S+0x88]+0x58] (S = [X+0x148] the scene object, its +0x78 is X) holds
  * the menu's layout parts in 0x100-byte slots from b+0x100 (found M128.9/M128.10 by snapshots, game 13.0.5). The
@@ -523,6 +530,8 @@ static void main_menu_watch(void) {
         Sleep(100);
     }
 }
+#else
+int news_scene_is(const char *want) { (void)want; return -1; }
 #endif
 
 static DWORD WINAPI start_thread(LPVOID arg) {

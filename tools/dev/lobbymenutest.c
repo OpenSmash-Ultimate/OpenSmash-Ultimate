@@ -36,6 +36,7 @@
  *                  row cycling none / Big / Small; frames until the page is open: "ok"
  *   picksresult SECS wait for the answer: "picksresult OK CYCLE ONS" (OK 1 Play, 0 backed out; ONS a 0 or 1 a
  *                  switch; "picksresult pending")
+ *   corner [TEXT]  the line at the picture's top right (menu_corner; none without TEXT): "ok"
  *   quit           ends (net_relay.c's exit handler sends LEAVE)
  * Anything else: "error". */
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
@@ -433,7 +434,8 @@ int main(int argc, char **argv) {
             while (!osk_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
             if (osk_ask.done) say("oskresult %d|%s", osk_ask.ok, osk_ask.ok == 1 ? osk_ask.out : "");
             else say("oskresult pending");
-        } else if (!strcmp(what, "picks")) cmd_picks(line);
+        } else if (!strcmp(what, "corner")) { menu_corner(line[6] ? line + 7 : ""); say("ok"); }
+        else if (!strcmp(what, "picks")) cmd_picks(line);
         else if (!strcmp(what, "picksresult") && sscanf(line, "picksresult %lf", &secs) == 1) {
             u64 end = GetTickCount64() + (u64)(secs * 1000);
             while (!picks_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
