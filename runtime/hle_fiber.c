@@ -53,6 +53,29 @@ static u32 reclaim_from;   /* slots before reclaim looks: 1024 (SSBU_FIBER_RECLA
 static SRWLOCK lock = SRWLOCK_INIT;
 static __declspec(thread) Fib *left;   /* what this thread last switched away from: not running once the switch is done */
 volatile int rb_keep_fibers;   /* (rollback netplay, SSBU_RB: hle_rb_state.c sets it once a savestate exists) host fibers are never deleted */
+/* HOST FIBERS WITH SAVESTATES ON, USED AGAIN (Linux). A savestate holds each fiber's record with its host fiber, and a
+ * load writes a switched-away fiber's block and host stack back where they were: so once a state exists
+ * (rb_keep_fibers) a host fiber was never deleted. But a slot used again got a NEW host fiber each time and left the
+ * old one behind, and so did every slot made after a save that a load then forgot: the game starts a fiber every few
+ * frames (script coroutines: ~0.36 a frame in a Mario mirror match), each with a 64 MB stack mapping, some 6 KB of it
+ * resident, a page of page tables and two memory areas in the kernel. Nothing clears rb_keep_fibers, so they pile up
+ * for the life of the process: through a long fight, and fight after fight.
+ * Now a slot keeps ITS host fiber for good while savestates are on: used again, the fiber is started over in place
+ * (rt_fiber_reuse: same block, same stack), which is all a state needs - its block and stack bytes go back to the
+ * same addresses at a load, whatever ran there since. And the fibers of slots made since the save a load goes back to
+ * (never running at a load: fiber_rb_check) wait in `pool` for the next new slots, record, registers and host fiber
+ * alike; no state kept after that load knows them (the states newer than the loaded one are dropped, the older ones
+ * have no more slots than it). Elsewhere (Windows: no way to start a fiber over) as before. */
+#ifdef __linux__
+int rt_fiber_reuse(LPVOID fiber, LPFIBER_START_ROUTINE fn, LPVOID param);   /* (linux/win32.c) */
+#define FIBER_REUSE 1
+#else
+static int rt_fiber_reuse(LPVOID fiber, LPFIBER_START_ROUTINE fn, LPVOID param) { (void)fiber; (void)fn; (void)param; return 0; }
+#define FIBER_REUSE 0
+#endif
+static struct Fib *pool[MAX_FIBERS];   /* (lock) made since a save that was loaded: for the next new slots */
+static u32 npool;
+static u64 reused_hosts, pooled, pool_taken;   /* (lock; the status line) */
 
 static Fib *by_token(u64 token) {
     if ((token & 0xFFFF000000000000ull) != TOKEN_TAG) return NULL;
@@ -83,6 +106,13 @@ void fiber_counts(u32 *slots, u32 *finalized, u64 *made) {
     *slots = fib_count;
     *finalized = nspare;
     *made = started;
+    ReleaseSRWLockShared(&lock);
+}
+
+/* (savestates on) host fibers started over in place, fibers a load set aside, and those of them taken for new slots */
+void fiber_rb_reuse_counts(u64 *reused, u64 *aside, u64 *taken, u32 *waiting) {
+    AcquireSRWLockShared(&lock);
+    *reused = reused_hosts; *aside = pooled; *taken = pool_taken; *waiting = npool;
     ReleaseSRWLockShared(&lock);
 }
 
@@ -195,6 +225,16 @@ void fiber_rb_load(const void *p, const u64 *live, u32 nlive, u32 *skipped) {
             memcpy((void *)(uintptr_t)v->rsp, v->stack, v->n);
         }
     }
+    /* (the slots made since the save: the state has none of them, and the next new slot would overwrite their
+     * entries - record, registers and host fiber left behind at every load. None runs (fiber_rb_check); one a thread
+     * was made of (guest 0) is that thread's own and stays as it is) */
+    for (u32 i = s->fib_count; FIBER_REUSE && i < fib_count; i++) {
+        Fib *f = fibs[i];
+        if (!f || !f->guest || !f->host || f->running || npool == MAX_FIBERS) continue;
+        fibs[i] = NULL;
+        pool[npool++] = f;
+        pooled++;
+    }
     fib_count = s->fib_count; nspare = s->nspare; started = s->started; reclaim_at = s->reclaim_at; reclaimed = s->reclaimed;
     memcpy(spare, s->spare, sizeof *spare * nspare);
     ReleaseSRWLockExclusive(&lock);
@@ -297,12 +337,25 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         }
         started++;
     }
+    LPVOID again = NULL;   /* (savestates on) the slot's own host fiber, to start over in place */
+    if (fresh && !next && npool) {   /* a new slot: one a load set aside, with its registers and its host fiber */
+        if (fib_count == MAX_FIBERS) rt_fatal("too many fibers");
+        next = pool[--npool];
+        pool_taken++;
+        next->token = TOKEN_TAG | fib_count;   /* (as new_fib names a new slot) */
+        next->finalized = 0; next->spare_on_leave = 0; next->running = 0;
+        fibs[fib_count++] = next;
+        again = next->host;
+    } else if (fresh && next && rb_keep_fibers && FIBER_REUSE) again = next->host;
+    if (again) reused_hosts++;
     if (next) next->running++;
     ReleaseSRWLockExclusive(&lock);
     if (fresh) {
         Cpu *n;
         if (next) {
-            if (!rb_keep_fibers) DeleteFiber(next->host);   /* (SSBU_RB: a savestate may need it again; kept, leaked) */
+            /* (SSBU_RB: a savestate may need the host fiber again - its block and its stack, where they are: never
+             * deleted. Started over in place where that can be done, above; else kept and left behind, as before) */
+            if (!rb_keep_fibers && !again) DeleteFiber(next->host);
             n = next->cpu;
         } else {
             n = _aligned_malloc(sizeof *n, 64);
@@ -314,7 +367,8 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         for (int q = 8; q <= 15; q++) memcpy(&n->v[q], P(void, target + 0x70 + 16ull * (q - 8)), 16);
         n->sp = target + FRAME;
         next->guest = load - CONTEXT;
-        next->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
+        if (again && rt_fiber_reuse(again, fiber_main, next)) next->host = again;
+        else next->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
         if (!next->host) rt_fatal("cannot create a host fiber (error %lu)", (unsigned long)GetLastError());
     } else {
         next->cpu->x[0] = 0;   /* what the frame of a suspended context holds in x0 */

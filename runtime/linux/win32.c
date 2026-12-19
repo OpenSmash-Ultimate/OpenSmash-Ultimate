@@ -716,20 +716,14 @@ LPVOID ConvertThreadToFiberEx(LPVOID param, DWORD flags) {
 }
 LPVOID ConvertThreadToFiber(LPVOID param) { return ConvertThreadToFiberEx(param, 0); }
 
-LPVOID CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_ROUTINE fn, LPVOID param) {
-    (void)flags;   /* (the control words are saved and restored either way: FIBER_FLAG_FLOAT_SWITCH
-                    is what hle_fiber.c passes, and it is the one that matters) */
-    size_t size = reserve ? reserve : commit ? commit : (1u << 20);
-    size = (size + 0xFFFF) & ~(size_t)0xFFFF;
-    u8 *stack = mmap(NULL, size + 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
-    if (stack == MAP_FAILED) { last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
-    mprotect(stack, 0x10000, PROT_NONE);   /* a guard below */
-    Fiber *f = calloc(1, sizeof *f);
-    if (!f) { munmap(stack, size + 0x10000); last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
+/* A fiber on its stack (f->stack, f->stack_size: the guard included) as one never run: its start routine, its data,
+ * and the block and stack top its first SwitchToFiber loads. */
+static void fiber_prepare(Fiber *f, LPFIBER_START_ROUTINE fn, LPVOID param) {
+    u8 *stack = f->stack;
+    size_t size = f->stack_size - 0x10000;
+    memset(f->blk, 0, sizeof f->blk);
     f->fn = fn;
     f->param = param;
-    f->stack = stack;
-    f->stack_size = size + 0x10000;
     u64 *sp = (u64 *)(((uintptr_t)(stack + size + 0x10000) - 128) & ~(uintptr_t)15);
     sp -= 8;   /* control words, r15, r14, r13, r12, rbx, rbp, return address: 16-aligned after the ret */
     u32 mxcsr = 0x1F80;
@@ -752,9 +746,35 @@ LPVOID CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_R
     ctx->ContextFlags = CONTEXT_FULL;
     ctx->MxCsr = mxcsr;
     ctx->Rsp = (u64)(uintptr_t)sp;
+}
+
+LPVOID CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_ROUTINE fn, LPVOID param) {
+    (void)flags;   /* (the control words are saved and restored either way: FIBER_FLAG_FLOAT_SWITCH
+                    is what hle_fiber.c passes, and it is the one that matters) */
+    size_t size = reserve ? reserve : commit ? commit : (1u << 20);
+    size = (size + 0xFFFF) & ~(size_t)0xFFFF;
+    u8 *stack = mmap(NULL, size + 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (stack == MAP_FAILED) { last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
+    mprotect(stack, 0x10000, PROT_NONE);   /* a guard below */
+    Fiber *f = calloc(1, sizeof *f);
+    if (!f) { munmap(stack, size + 0x10000); last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
+    f->stack = stack;
+    f->stack_size = size + 0x10000;
+    fiber_prepare(f, fn, param);
     return f;
 }
 LPVOID CreateFiber(SIZE_T stack, LPFIBER_START_ROUTINE fn, LPVOID param) { return CreateFiberEx(stack, stack, 0, fn, param); }
+
+/* (hle_fiber.c, with rollback's savestates on) A fiber CreateFiberEx made and nothing runs on or will switch to
+ * again, made a new one in place: the same block and the same stack, started over, as CreateFiberEx would leave a
+ * new one - no mapping made or given back. A savestate that holds this fiber as it was still finds its block and its
+ * stack where they were, and a load writes both back. 0: not one of CreateFiberEx's, or the one this thread is on. */
+int rt_fiber_reuse(LPVOID fiber, LPFIBER_START_ROUTINE fn, LPVOID param) {
+    Fiber *f = fiber;
+    if (!f || !f->stack || f == current_fiber) return 0;
+    fiber_prepare(f, fn, param);
+    return 1;
+}
 
 void SwitchToFiber(LPVOID fiber) {
     Fiber *me = current_fiber, *next = fiber;
