@@ -1794,8 +1794,11 @@ def build(a):
     if not LINUX and not MACOS and os.path.isfile(EXE):
         # (SSBU_COMPACT, or "Save disk space": the objects and the compiler stored compressed by Windows, tools/compact.py;
         # never a reason to fail a build that worked; the shaders are done by tools/shader_aot.py when it finishes)
-        import compact
-        compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
+        try:
+            import compact
+            compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
+        except Exception as e:   # (an update cut short that left tools/compact.py out, say: the build still worked)
+            log(f"  (nothing compressed: {e})")
     # (Discord's files: tools/online_files.py)
     online_files(log)
     if LINUX:

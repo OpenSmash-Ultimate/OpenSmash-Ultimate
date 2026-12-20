@@ -682,10 +682,13 @@ def prepare(a, tree, cache, t0):
     else:
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
     if not a.dry and ok and not LINUX and not game_running(cache):
-        import compact   # (SSBU_COMPACT, or "Save disk space": the shader files stored compressed by Windows)
-        if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
-            drop_unused_translation(cache, SPIRV)
-        compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True))
+        try:   # (SSBU_COMPACT, or "Save disk space": the shader files stored compressed by Windows; never fails the run)
+            if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
+                drop_unused_translation(cache, SPIRV)
+            import compact
+            compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True))
+        except Exception as e:
+            print(f"  (nothing compressed: {e})", flush=True)
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
 
@@ -1094,8 +1097,11 @@ def drop_unused_on(tree):
     value = os.environ.get("SSBU_SHADER_DROP_UNUSED")
     if value is not None:
         return value.strip() == "1"
-    import compact
-    return compact.save_disk_on(tree)
+    try:
+        with open(os.path.join(tree, "config", "save_disk.txt"), encoding="utf-8") as f:
+            return f.read().strip().lower().startswith("on")
+    except OSError:
+        return False
 
 
 def drop_unused_translation(cache, spirv, log=None):
