@@ -763,7 +763,7 @@ def usable_folders(game, keys, saved):
     found = None
     if not problem:
         try:
-            found = find_program(game, keys_dir)
+            found = find_program(game, keys_dir, quick=True)   # (set up already: no plain copy of an .nsz for this)
         except Failed as e:
             problem = str(e).split("\n")[0]
     if problem:
@@ -826,12 +826,15 @@ def load_saved():
     return saved
 
 
-def find_program(game, keys):
+def find_program(game, keys, quick=False):
     """(path, title id, record, scan) of the program to build from, among the game folder's
     files (tools/gamefiles.py: the guide's folder, an emulator's installed-content folder, update
-    and DLC .nsp packages)."""
+    and DLC .nsp packages). quick: an .nsz is read as it is, without its plain copy (dump/nsz, about 4 GB and
+    minutes) - for a folder set up already, where only which game it is and its DLC are looked at
+    (SSBU_NSZ_QUICK_LOOK=0: the copy is made, as 0.6.3)."""
     import gamefiles
-    result = gamefiles.scan(game, keys)
+    quick = quick and os.environ.get("SSBU_NSZ_QUICK_LOOK", "1").strip() != "0"
+    result = gamefiles.scan(game, keys, convert_nsz=not quick)
     contents, unread = result["contents"], result["unread"]
     for line in gamefiles.summary(result):
         log(f"  {line}")
@@ -1634,7 +1637,8 @@ def build(a):
 
     def the_program():
         nonlocal found
-        found = found or find_program(game, keys)
+        # (the program and data set up already: only which game it is and its DLC are read - no plain .nsz copy)
+        found = found or find_program(game, keys, quick=exefs_done and romfs_done and not old)
         return found
 
     if old:

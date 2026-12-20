@@ -117,7 +117,7 @@ class BuildStepsTests(unittest.TestCase):
             SAVED=str(dump / 'build_folders.txt'), SOURCE=str(dump / 'game_source.txt'), EXE=str(top / 'port' / 'build' / 'ssbu.exe'),
             log=lambda msg='': self.logged.append(msg), check_tools=lambda: None, install_packages=lambda: None,
             ask_folder=lambda key, given, saved: folders[key],
-            find_program=lambda game, keys: (self.program['path'], BASE, self.program, {'contents': self.contents}),
+            find_program=lambda game, keys, quick=False: (self.program['path'], BASE, self.program, {'contents': self.contents}),
             romfs_cfg_ok=lambda cfg: True, missing_fonts=lambda folder: [], check_same_game=lambda rec: None,
             check_game_data=lambda cfg, game: None,
             run=lambda args, failure: self.calls.append([str(a) for a in args]))
@@ -428,7 +428,7 @@ class BuildStepsTests(unittest.TestCase):
         asked = []
         self.ns['ask_folder'] = lambda key, given, saved: asked.append(key) or given
 
-        def no_program(game, keys):
+        def no_program(game, keys, quick=False):
             raise self.ns['Failed']('Looked for the game\'s program among the 0 game files in X: there is no Program NCA among them.')
         for keys_there, find in ((False, self.ns['find_program']), (True, no_program)):
             asked.clear()
@@ -444,7 +444,7 @@ class BuildStepsTests(unittest.TestCase):
             self.assertTrue(any('arc.py' in ' '.join(c) for c in self.calls))
         # the game files readable: read for DLC as before, scanned once
         scans = []
-        self.ns['find_program'] = lambda game, keys: scans.append(game) or (self.program['path'], BASE, self.program, {'contents': self.contents})
+        self.ns['find_program'] = lambda game, keys, quick=False: scans.append(game) or (self.program['path'], BASE, self.program, {'contents': self.contents})
         self.args.game, self.args.keys = str(self.game), str(self.top / 'keys')
         self.ns['build'](self.args)
         self.assertEqual(asked, ['game', 'keys'])
