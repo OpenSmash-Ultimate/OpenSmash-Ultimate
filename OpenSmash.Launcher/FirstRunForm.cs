@@ -100,7 +100,7 @@ namespace OpenSmash.Launcher
 
         void Browse()
         {
-            using var dlg = new FolderBrowserDialog { Description = "Where OpenSmash goes (about 60 GB free for the build)", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            using var dlg = new FolderBrowserDialog { Description = "Where OpenSmash goes (about 20 GB free for the build, about 8 GB once installed)", UseDescriptionForTitle = true, ShowNewFolderButton = true };
             string? start = Directory.Exists(_target) ? _target : Path.GetDirectoryName(_target);
             if (start != null && Directory.Exists(start)) dlg.SelectedPath = start;
             if (dlg.ShowDialog(this) == DialogResult.OK) _target = dlg.SelectedPath;
@@ -329,7 +329,7 @@ namespace OpenSmash.Launcher
             using (var f = Theme.Display(16 * s))
                 Theme.Label(g, "OPENSMASH FOLDER", f, Theme.Text, left + 14 * s, y + 8 * s, 18 * s, 0.16f * s);
             using (var f = Theme.Body(11.5f * s))
-                Theme.DrawText(g, "The project, then the unpacked game and the build: about 60 GB free. Not the Desktop or Documents.", f, Theme.Muted, left + 14 * s, y + 28 * s, leftW - 28 * s, 16 * s);
+                Theme.DrawText(g, "The project, the game's data and the build: about 20 GB free (about 8 GB once installed). Not the Desktop or Documents.", f, Theme.Muted, left + 14 * s, y + 28 * s, leftW - 28 * s, 16 * s);
             float bw = 78 * s, bh = 26 * s, bx = left + leftW - 12 * s - bw;
             using (var f = Theme.Body(12.5f * s))
                 Theme.DrawPath(g, _target, f, Theme.Text, left + 14 * s, y + 46 * s, bx - left - 22 * s, 22 * s);

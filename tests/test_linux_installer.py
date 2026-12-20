@@ -470,7 +470,7 @@ class BuildOnLinuxTests(unittest.TestCase):
             install_packages=lambda: None, ask_folder=lambda key, given, saved: str(top),
             romfs_cfg_ok=lambda cfg: True, check_game_data=lambda cfg, game: None, missing_fonts=lambda folder: [],
             check_same_game=lambda rec: None,
-            find_program=lambda game, keys: ('p', 0x01006A800016E000, {}, {'contents': []}),
+            find_program=lambda game, keys, quick=False: ('p', 0x01006A800016E000, {}, {'contents': []}),
             installed_ram_gb=lambda: 8.0, linux_toolchain=lambda: fake_tc,
             run=lambda args, failure: self.calls.append([str(a) for a in args]))
         (dump / 'modules' / 'aoc.cfg').write_text('')
@@ -533,7 +533,8 @@ class BuildOnLinuxTests(unittest.TestCase):
 
     def test_check_ready(self):
         modules = Path(self.ns['MODULES'])
-        with unittest.mock.patch.object(sys, 'argv', ['build_game.py', '--check-ready']):
+        # (patch.dict: main() applies "Save disk space", on by default since 0.6.4, to os.environ - not left for the next tests)
+        with unittest.mock.patch.object(sys, 'argv', ['build_game.py', '--check-ready']), unittest.mock.patch.dict(os.environ):
             self.assertEqual(self.ns['main'](), 0)
             (modules / 'aoc.cfg').unlink()
             self.assertEqual(self.ns['main'](), 1)

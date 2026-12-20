@@ -149,7 +149,7 @@ namespace OpenSmash.Launcher
             AddField("prodkeys", "PROD.KEYS", "REQUIRED", "Your console keys: needed to read package files.");
             AddField("firmware", "FIRMWARE", "OPTIONAL", "Only the fonts change. With your firmware: the console's own fonts, Chinese / Japanese / Korean text included. Without: open-source fonts (same game, Asian characters missing).");
             AddField("dlc", "DLC", "OPTIONAL", "Extra packages (costumes, fighters, spirits). Not needed to run: they only unlock their content.");
-            AddField("buildloc", "INSTALL TO", "ABOUT 25 GB", "Where the unpacked game and the build go. Choose a folder on a drive with enough free space.");
+            AddField("buildloc", "INSTALL TO", "ABOUT 20 GB", "Where the game's data and the build go: about 20 GB free while it installs, about 8 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
             _f["buildloc"].Value = buildDir;
 
             Text = "OpenSmash-Ultimate";
@@ -274,20 +274,29 @@ namespace OpenSmash.Launcher
             catch { return null; }
         }
 
-        // The same sum as precheck.py check_disk.
+        // Save disk space (on by default in a new install since 0.6.4, OpenSmash.Core DiskSpace): the game's data read from
+        // the game's own file, so no unpacked copy - only the update applied over it and the modules (measured: 4.6 GB);
+        // the build's peak is its C and objects before the trim and the compression (measured 10.5 GB with the compiler).
+        // A fresh install of 0.6.4 measured 18.1 GB at its peak (with the .nsz's plain copy, now given back before the
+        // compile) and about 8 GB once done.
+        const double SlimBuildGb = 11.0, SlimDataGb = 5.0;
+
+        // The same sum as precheck.py check_disk (Save disk space off), or the measured one (on).
         (double Gb, string Text) GetNeedGB()
         {
             string loc = GetChosenBuild(), b = Val("base");
-            double n = _buildGb;
-            var parts = new List<string> { $"build {_buildGb:N0} GB" };
+            bool slim = OpenSmash.Core.DiskSpace.Saving(loc);
+            double buildGb = slim ? SlimBuildGb : _buildGb, dumpGb = slim ? SlimDataGb : _dumpGb;
+            double n = buildGb;
+            var parts = new List<string> { $"build {buildGb:N0} GB" };
             bool haveDump = IsDir(b) || File.Exists(Path.Combine(loc, "dump", "romfs", "data.arc"));
             if (!haveDump)
             {
-                n += _dumpGb; parts.Add(UiLocale.Interpolate($"unpacked game {_dumpGb:N0} GB"));
+                n += dumpGb; parts.Add(slim ? UiLocale.Interpolate($"game data {dumpGb:N0} GB (read from your game file)") : UiLocale.Interpolate($"unpacked game {dumpGb:N0} GB"));
                 double t = 0;
                 foreach (var p in new[] { b, Val("update") })
                     if (p.EndsWith(".nsz", StringComparison.OrdinalIgnoreCase) && IsFile(p)) t += new FileInfo(p).Length;
-                if (t > 0)
+                if (t > 0 && !slim)   // (Save disk space: the plain copy goes before the build, whose peak is larger)
                 {
                     double tg = Math.Round(t * 1.25 / 1073741824.0, 1);
                     n += tg; parts.Add(UiLocale.Interpolate($"{tg:N0} GB for a while to decompress the .nsz"));

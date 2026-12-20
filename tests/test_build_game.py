@@ -607,7 +607,8 @@ class FirmwareQuestionTests(unittest.TestCase):
         given = []
         self.ns['build'] = given.append
         for argv, firmware in (([], None), (['--no-firmware'], ''), (['--firmware', 'F'], 'F')):
-            with mock.patch.object(sys, 'argv', ['build_game.py', *argv]):
+            # (patch.dict: main() applies "Save disk space", on by default since 0.6.4, to os.environ - not left for the next tests)
+            with mock.patch.object(sys, 'argv', ['build_game.py', *argv]), mock.patch.dict(os.environ):
                 self.assertEqual(self.ns['main'](), 0)
             self.assertEqual(given[-1].firmware, firmware)
 
@@ -672,7 +673,7 @@ class UnattendedFolderTests(unittest.TestCase):
     def test_flag_parsed_and_passed_by_the_launcher_build(self):
         given = []
         self.ns['build'] = given.append
-        with mock.patch.object(sys, 'argv', ['build_game.py', '--no-input']):
+        with mock.patch.object(sys, 'argv', ['build_game.py', '--no-input']), mock.patch.dict(os.environ):
             self.assertEqual(self.ns['main'](), 0)
         self.assertTrue(self.ns['NO_INPUT'])
         script = (ROOT / 'tools/rebuild-all.ps1').read_text(encoding='utf-8')

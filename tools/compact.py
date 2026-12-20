@@ -9,15 +9,17 @@ Usage:
   c        the generated C, where it is kept (build\\**\\*.c, about 6 GB; SSBU_TRIM=c removes it instead)
   shaders  the prepared shaders (dump\\shadercache\\*.spv, *.dxbc and dump\\aot\\programs.pack, 5-9 GB)
   deps     the compiler (deps\\llvm, deps\\msvc): read only while a build runs
-  dll      the game library and plugins (build\\*.dll, build\\plugins\\*.dll): left out of "all", measured only
-           (each page of the game is decompressed as it is first read)
+  dll      the game library and plugins (build\\*.dll, build\\plugins\\*.dll): left out of "all"; with "Save disk
+           space" (0.6.4, measured: no cost at a cold start, the game's memory the same)
 
 The files keep their content, size, dates and names: every program reads them as before, Windows decompresses
 what is read. A file written again (an update's new object, a shader made again) is written plain, and the next
 run compresses it; files already compressed are skipped, so a run after an update only does the new ones.
 Nothing is ever removed. Windows only (NTFS; elsewhere nothing is done). tools/build_game.py runs this after a
 build that worked (obj, c, deps, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
-SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders); with "Save disk space" on and SSBU_COMPACT not set, those three.
+SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,dll); with "Save disk space" on and SSBU_COMPACT not set, those four
+(0.6.4: dll too - measured with the standby list emptied, a Ryzen 5 3600 with a SATA SSD: the first frame 10.3 s
+against 10.1-10.2 s plain, the first match the same, the game's memory the same; 0.73 GB less).
 Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: lzx (default), xpress16k, xpress8k, xpress4k.
 SSBU_COMPACT_JOBS: how many compact.exe processes run at once (default half the processors, at most 8).
 "Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py)."""
@@ -29,6 +31,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)   # (tools/save_disk.py, under any Python: the installer's embeddable one keeps this folder off)
 
 WHAT = ("obj", "c", "shaders", "deps", "dll")
 ALL = ("obj", "c", "shaders", "deps")            # ("all": not dll, which costs at each start)
@@ -194,12 +197,11 @@ def wanted(value):
     return what & set(WHAT)
 
 
-SAVE_DISK = "obj,deps,shaders"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
+SAVE_DISK = "obj,deps,shaders,dll"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
 
 
 def save_disk_on(tree):
     """The launcher's "Save disk space" (config/save_disk.txt; on with no file in a new install: tools/save_disk.py)."""
-    sys.path.insert(0, HERE)
     import save_disk
     return save_disk.saving(tree)
 

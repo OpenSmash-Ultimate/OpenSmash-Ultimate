@@ -1725,6 +1725,16 @@ def build(a):
     if still:
         raise Failed(nro_repair.message(still))
     write_version()
+    if not LINUX and not MACOS and "nsp" in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
+        # (0.6.4) the plain copy of an .nsz (dump\nsz, about 3.7 GB) is not read by the build: given back now, before
+        # the compile, instead of after it - the install's peak is that much lower. Never a reason to fail the build.
+        try:
+            import trim
+            freed, count, why = trim.trim_nsp(ROOT)
+            if count:
+                log(f"  the plain copy of the compressed package given back before the build: {freed / 2**30:.1f} GB")
+        except Exception as e:
+            log(f"  (the plain package copy stays until after the build: {e})")
 
     exe = os.path.relpath(EXE, ROOT)
     if MACOS:   # (the app the program is in)

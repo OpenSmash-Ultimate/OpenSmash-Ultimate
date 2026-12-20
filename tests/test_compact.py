@@ -33,12 +33,12 @@ class CompactSettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SSBU_COMPACT", None)
             with tree() as d:   # (0.6.4: on by default in a new install)
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "dll"})
             with tree("off\n") as d:
                 self.assertEqual(C.setting(d), set())
             with tree("on\n") as d:
                 self.assertEqual(C.setting(d), C.wanted(C.SAVE_DISK))
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "dll"})
                 os.environ["SSBU_COMPACT"] = ""
                 self.assertEqual(C.setting(d), set())
                 os.environ["SSBU_COMPACT"] = "obj"
