@@ -5,10 +5,19 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import build_game as B  # noqa: E402
+
+
+def modules(root, crypt):
+    m = os.path.join(root, "dump", "modules")
+    os.makedirs(m, exist_ok=True)
+    Path(m, "romfs.cfg").write_text("layered\n", encoding="utf-8")
+    if crypt:
+        Path(m, "romfs.crypt").write_text("x\t0\t16\t0\t" + "0" * 32 + "\t" + "0" * 16 + "\n", encoding="utf-8")
 
 
 def tree(text):
@@ -20,13 +29,41 @@ def tree(text):
 
 
 class SaveDiskTests(unittest.TestCase):
-    def test_off_without_the_file_and_when_it_says_off(self):
-        for text in (None, "off\n", "", "no\n"):
+    def test_off_when_it_says_off(self):
+        for text in ("off\n", "", "no\n"):
             with tree(text) as d:
                 env = {}
                 self.assertFalse(B.save_disk_setting(d))
                 self.assertEqual(B.save_disk_apply(d, env), {})
                 self.assertEqual(env, {})
+
+    def test_on_by_default_in_a_new_install(self):
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("OPENSMASH_SAVE_DISK_DEFAULT", None)
+            with tree(None) as d:
+                self.assertTrue(B.save_disk_setting(d))
+                self.assertFalse(os.path.exists(os.path.join(d, "config", "save_disk.txt")))   # (nothing written)
+                # (data read in place already: romfs.cfg with romfs.crypt - on too)
+                modules(d, crypt=True)
+                self.assertTrue(B.save_disk_setting(d))
+            with tree(None) as d, mock.patch.dict(os.environ, {"OPENSMASH_SAVE_DISK_DEFAULT": "off"}):
+                self.assertFalse(B.save_disk_setting(d))
+
+    def test_an_older_install_with_a_data_copy_stays_off(self):
+        # (0.6.3 with Save disk off: romfs.cfg, no romfs.crypt - kept as it is, and "off" written for every later reader)
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("OPENSMASH_SAVE_DISK_DEFAULT", None)
+            with tree(None) as d:
+                modules(d, crypt=False)
+                env = {}
+                self.assertFalse(B.save_disk_setting(d))
+                self.assertEqual(Path(d, "config", "save_disk.txt").read_text(encoding="utf-8"), "off\n")
+                self.assertEqual(B.save_disk_apply(d, env), {})
+                import compact
+                self.assertEqual(compact.setting(d), set())
+            with tree("on\n") as d:   # (turned on by its player: on, data copy or not)
+                modules(d, crypt=False)
+                self.assertTrue(B.save_disk_setting(d))
 
     def test_on_is_data_in_place_and_the_trim(self):
         for text in ("on\n", "ON \r\n", "on"):
@@ -59,6 +96,10 @@ class SaveDiskTests(unittest.TestCase):
         self.assertIn("$env:SSBU_TRIM = 'c,nsp,map,img'", ps1)
         self.assertIn("$env:SSBU_DATA_IN_PLACE = '1'", ps1)
         self.assertIn("$env:SSBU_LINK_MAP = '0'", ps1)
+        self.assertIn("Test-SaveDisk", ps1)                  # (the same default rule: tools/save_disk.py)
+        self.assertIn("'romfs.crypt'", ps1)
+        self.assertIn("OPENSMASH_SAVE_DISK_DEFAULT", ps1)
+        self.assertIn('"romfs.crypt"', core)
         self.assertIn('SettingFile = "save_disk.txt"', core)
         self.assertIn('TrimWhat = "c,nsp,map,img"', core)
 

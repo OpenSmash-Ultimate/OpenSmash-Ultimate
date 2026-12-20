@@ -18,7 +18,9 @@ run compresses it; files already compressed are skipped, so a run after an updat
 Nothing is ever removed. Windows only (NTFS; elsewhere nothing is done). tools/build_game.py runs this after a
 build that worked (obj, c, deps, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
 SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders); with "Save disk space" on and SSBU_COMPACT not set, those three.
-Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: lzx (default), xpress16k, xpress8k, xpress4k."""
+Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: lzx (default), xpress16k, xpress8k, xpress4k.
+SSBU_COMPACT_JOBS: how many compact.exe processes run at once (default half the processors, at most 8).
+"Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py)."""
 import fnmatch
 import os
 import subprocess
@@ -102,25 +104,68 @@ def sizes(files):
     return logical, disk
 
 
-def compress(files, algo=DEFAULT_ALGO):
-    """compact.exe on files, in batches under the command line's limit; files already compressed are skipped by
-    compact itself. Errors on single files (one in use, say) are ignored: they stay as they were."""
-    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
+BATCH_CHARS = 24000   # (compact.exe's command line, well under Windows' 32,767)
+BATCH_FILES = 400     # (small batches, so the processes share a folder of 65,000 shader files evenly)
+
+
+def jobs():
+    """SSBU_COMPACT_JOBS, else half the processors (at least 1, at most 8): LZX is one processor's work per
+    compact.exe, so the batches run in that many processes at once, below normal priority (measured: 65,000 shader
+    files, 3.9 GB, 401 s in one process)."""
+    try:
+        n = int(os.environ.get("SSBU_COMPACT_JOBS", "0"))
+    except ValueError:
+        n = 0
+    if n <= 0:
+        n = min(8, max(1, (os.cpu_count() or 2) // 2))
+    return n
+
+
+def batches(files):
+    """[(folder, [names])]: files of at least MIN_SIZE, by folder, in batches under BATCH_CHARS and BATCH_FILES."""
     by_dir = {}
     for p in files:
-        if os.path.getsize(p) >= MIN_SIZE:
-            by_dir.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
+        try:
+            if os.path.getsize(p) >= MIN_SIZE:
+                by_dir.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
+        except OSError:
+            continue
+    out = []
     for folder, names in by_dir.items():
         batch, length = [], 0
-        for n in names + [None]:
-            if n is not None and length + len(n) + 3 < 24000:
-                batch.append(n)
-                length += len(n) + 3
-                continue
-            if batch:
-                subprocess.run([exe, "/C", f"/EXE:{algo}", "/I", "/Q", *batch], cwd=folder,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            batch, length = ([n], len(n) + 3) if n is not None else ([], 0)
+        for n in names:
+            if batch and (length + len(n) + 3 >= BATCH_CHARS or len(batch) >= BATCH_FILES):
+                out.append((folder, batch))
+                batch, length = [], 0
+            batch.append(n)
+            length += len(n) + 3
+        if batch:
+            out.append((folder, batch))
+    return out
+
+
+def compress(files, algo=DEFAULT_ALGO, workers=None):
+    """compact.exe on files, in batches run by `workers` processes at once (jobs()); files already compressed are
+    skipped by compact itself. Errors on single files (one in use, say) are ignored: they stay as they were."""
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
+    work = batches(files)
+    if not work:
+        return
+    flags = 0x00004000 if sys.platform == "win32" else 0   # (BELOW_NORMAL_PRIORITY_CLASS: the PC stays usable)
+
+    def one(item):
+        folder, names = item
+        subprocess.run([exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], cwd=folder,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+
+    workers = max(1, min(workers or jobs(), len(work)))
+    if workers == 1:
+        for item in work:
+            one(item)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(one, work))
 
 
 def compact(tree, what, dry=False, algo=DEFAULT_ALGO, log=print):
@@ -153,12 +198,10 @@ SAVE_DISK = "obj,deps,shaders"   # (what "Save disk space" compresses when SSBU_
 
 
 def save_disk_on(tree):
-    """The launcher's "Save disk space" (config/save_disk.txt "on"; tools/build_game.py save_disk_setting)."""
-    try:
-        with open(os.path.join(tree, "config", "save_disk.txt"), encoding="utf-8") as f:
-            return f.read().strip().lower().startswith("on")
-    except OSError:
-        return False
+    """The launcher's "Save disk space" (config/save_disk.txt; on with no file in a new install: tools/save_disk.py)."""
+    sys.path.insert(0, HERE)
+    import save_disk
+    return save_disk.saving(tree)
 
 
 def setting(tree):

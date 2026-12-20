@@ -1130,12 +1130,10 @@ SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK
 
 def save_disk_setting(root=ROOT):
     """The launcher's "Save disk space" (Settings > Storage; OpenSmash.Core DiskSpace.cs): config/save_disk.txt
-    says "on". Off when the file is missing."""
-    try:
-        with open(os.path.join(root, SAVE_DISK_FILE), encoding="utf-8") as f:
-            return f.read().strip().lower().startswith("on")
-    except OSError:
-        return False
+    says "on". With no file: on (the default since 0.6.4), except an install whose data was set up as a decrypted copy
+    before, which stays off (tools/save_disk.py)."""
+    import save_disk
+    return save_disk.saving(root)
 
 
 def save_disk_apply(root=ROOT, env=None):

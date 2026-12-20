@@ -32,8 +32,8 @@ class CompactSettingTests(unittest.TestCase):
     def test_save_disk_sets_it_and_by_hand_wins(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SSBU_COMPACT", None)
-            with tree() as d:
-                self.assertEqual(C.setting(d), set())
+            with tree() as d:   # (0.6.4: on by default in a new install)
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders"})
             with tree("off\n") as d:
                 self.assertEqual(C.setting(d), set())
             with tree("on\n") as d:
@@ -43,6 +43,28 @@ class CompactSettingTests(unittest.TestCase):
                 self.assertEqual(C.setting(d), set())
                 os.environ["SSBU_COMPACT"] = "obj"
                 self.assertEqual(C.setting(d), {"obj"})
+
+    def test_batches_are_small_and_by_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = []
+            for sub in ("a", "b"):
+                os.makedirs(os.path.join(d, sub))
+                for i in range(C.BATCH_FILES + 5):
+                    p = os.path.join(d, sub, f"f{i:04}.spv")
+                    with open(p, "wb") as f:
+                        f.write(b"x" * (C.MIN_SIZE if i else 10))   # (the first is too small to be worth it)
+                    files.append(p)
+            out = C.batches(files)
+            self.assertEqual(len(out), 4)
+            self.assertTrue(all(len(names) <= C.BATCH_FILES for _f, names in out))
+            self.assertEqual(sum(len(n) for _f, n in out), 2 * (C.BATCH_FILES + 4))
+            self.assertEqual({f for f, _n in out}, {os.path.join(d, "a"), os.path.join(d, "b")})
+
+    def test_jobs(self):
+        with mock.patch.dict(os.environ, {"SSBU_COMPACT_JOBS": "3"}):
+            self.assertEqual(C.jobs(), 3)
+        with mock.patch.dict(os.environ, {"SSBU_COMPACT_JOBS": "x"}):
+            self.assertTrue(1 <= C.jobs() <= 8)
 
     def test_targets_name_what_the_docstring_says(self):
         for name in C.WHAT:

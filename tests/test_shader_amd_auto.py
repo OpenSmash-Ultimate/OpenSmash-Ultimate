@@ -71,10 +71,13 @@ class DropUnusedTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}):
             os.environ.pop("SSBU_SHADER_DROP_UNUSED", None)
             with tempfile.TemporaryDirectory() as d:
-                self.assertFalse(S.drop_unused_on(d))
+                self.assertTrue(S.drop_unused_on(d))   # (0.6.4: Save disk space on by default in a new install)
                 os.makedirs(os.path.join(d, "config"))
+                Path(d, "config", "save_disk.txt").write_text("off\n", encoding="utf-8")
+                self.assertFalse(S.drop_unused_on(d))
                 Path(d, "config", "save_disk.txt").write_text("on\n", encoding="utf-8")
                 self.assertTrue(S.drop_unused_on(d))
+
 
 
 if __name__ == "__main__":

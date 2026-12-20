@@ -1097,11 +1097,8 @@ def drop_unused_on(tree):
     value = os.environ.get("SSBU_SHADER_DROP_UNUSED")
     if value is not None:
         return value.strip() == "1"
-    try:
-        with open(os.path.join(tree, "config", "save_disk.txt"), encoding="utf-8") as f:
-            return f.read().strip().lower().startswith("on")
-    except OSError:
-        return False
+    import save_disk   # (config/save_disk.txt; on with no file in a new install)
+    return save_disk.saving(tree)
 
 
 def drop_unused_translation(cache, spirv, log=None):
