@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The game's own file that the game data is read from in place ("Save disk space", on by default since 0.6.4): the
+// .xci / .nsp / .nca the player set up from. dump\modules\romfs.crypt names it (with the bytes of it that are encrypted),
+// as do romfs.cfg, romfs_base.cfg and romfs_vanilla.cfg (tools/nca.py romfs-cfg --in-place, runtime/hle_fs.c). If the
+// player moves, renames or deletes that file, or its drive is not connected, the game cannot read its data. The launcher
+// then says so before a game starts and in Verify game files, and offers to pick where the file is now: Relink rewrites
+// those lines to the new place - nothing is downloaded, set up or built again.
+// A file picked is taken only when it holds the same game data: the RomFS header the install reads from it (romfs_base.cfg
+// or romfs.cfg's offset, decrypted with romfs.crypt's key) must be one, and the file must reach as far as romfs.crypt
+// says. The files rewritten are kept as they were beside them (<name>.before-relink, the first time).
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+
+namespace OpenSmash.Core
+{
+    public static class GameSource
+    {
+        public const string CryptName = "romfs.crypt";
+        static readonly string[] Cfgs = { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg" };
+
+        static string Modules(string root) => Path.Combine(root, "dump", "modules");
+
+        static bool Inside(string root, string path)
+        {
+            try
+            {
+                string a = Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar, b = Path.GetFullPath(path);
+                return b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        }
+
+        static bool Same(string a, string b)
+        {
+            try { return string.Equals(Path.GetFullPath(a.Trim()), Path.GetFullPath(b.Trim()), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        }
+
+        sealed record CryptLine(string File, long From, long To, long Nca, byte[] Key, byte[] Counter);
+
+        static List<CryptLine> ReadCrypt(string root)
+        {
+            var list = new List<CryptLine>();
+            try
+            {
+                foreach (string line in File.ReadAllLines(Path.Combine(Modules(root), CryptName)))
+                {
+                    var p = line.Split('\t');
+                    if (p.Length != 6 || p[4].Length != 32 || p[5].Length != 16) continue;
+                    if (!long.TryParse(p[1], NumberStyles.None, CultureInfo.InvariantCulture, out long from)
+                        || !long.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out long to)
+                        || !long.TryParse(p[3], NumberStyles.None, CultureInfo.InvariantCulture, out long nca)) continue;
+                    try { list.Add(new CryptLine(p[0], from, to, nca, Convert.FromHexString(p[4]), Convert.FromHexString(p[5]))); }
+                    catch (FormatException) { }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return list;
+        }
+
+        /// <summary>the game's own files the data is read from in place: the files romfs.crypt names (distinct, in its order).
+        /// Empty when the data is a copy of the installer's own (no romfs.crypt).</summary>
+        public static List<string> Sources(string root)
+        {
+            var out_ = new List<string>();
+            foreach (var c in ReadCrypt(root))
+                if (!out_.Any(p => Same(p, c.File))) out_.Add(c.File);
+            return out_;
+        }
+
+        /// <summary>the in-place sources that are not there now (moved, renamed, deleted, or on a drive not connected)</summary>
+        public static List<string> Missing(string root) => Sources(root).Where(p => !File.Exists(p)).ToList();
+
+        /// <summary>(cfg line) the RomFS image's offset in `file` by romfs_base.cfg or a one-image romfs.cfg ("file\noffset");
+        /// -1 when no cfg says</summary>
+        static long ImageOffset(string root, string file)
+        {
+            foreach (string name in new[] { "romfs_base.cfg", "romfs.cfg" })
+                try
+                {
+                    var lines = File.ReadAllLines(Path.Combine(Modules(root), name)).Select(l => l.Trim()).Where(l => l != "").ToArray();
+                    if (lines.Length >= 2 && lines[0] != "layered" && Same(lines[0], file)
+                        && long.TryParse(lines[1], NumberStyles.None, CultureInfo.InvariantCulture, out long off)) return off;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            return -1;
+        }
+
+        /// <summary>16 bytes of `f` at `pos` decrypted as runtime/hle_fs.c does (AES-128-CTR, the counter's first 8 bytes
+        /// then the block number of pos - nca, big-endian)</summary>
+        static byte[] Decrypt16(FileStream f, CryptLine c, long pos)
+        {
+            var data = new byte[16];
+            f.Position = pos;
+            int got = 0;
+            while (got < 16) { int n = f.Read(data, got, 16 - got); if (n <= 0) throw new EndOfStreamException(); got += n; }
+            ulong block = (ulong)(pos - c.Nca) >> 4;
+            var iv = new byte[16];
+            Array.Copy(c.Counter, iv, 8);
+            for (int i = 0; i < 8; i++) iv[8 + i] = (byte)(block >> (56 - 8 * i));
+            using var aes = Aes.Create();
+            aes.Key = c.Key;
+            var stream = aes.EncryptEcb(iv, PaddingMode.None);
+            for (int i = 0; i < 16; i++) data[i] ^= stream[i];
+            return data;
+        }
+
+        /// <summary>'' when `candidate` can stand for `old` (the same game data), else why not, in words</summary>
+        public static string Fits(string root, string old, string candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate)) return "that file is not there";
+            if (Inside(Path.Combine(root, "dump"), candidate)) return "that file is one of the install's own, not the game's";
+            var lines = ReadCrypt(root).Where(c => Same(c.File, old)).ToList();
+            if (lines.Count == 0) return "the install does not read " + old;
+            long length = new FileInfo(candidate).Length, need = lines.Max(c => c.To);
+            if (length < need) return "that file is smaller than the game's data the install reads (" + length.ToString("N0", CultureInfo.InvariantCulture)
+                                       + " bytes, at least " + need.ToString("N0", CultureInfo.InvariantCulture) + " needed): another file, or a copy cut short";
+            long image = ImageOffset(root, old);
+            var at = image >= 0 ? lines.FirstOrDefault(c => image >= c.From && image + 16 <= c.To) : null;
+            try
+            {
+                using var f = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (at != null)
+                {
+                    // (a RomFS image starts with its header's size, 0x50, as a 64-bit number)
+                    var head = Decrypt16(f, at, image);
+                    if (BitConverter.ToUInt64(head, 0) != 0x50) return "that file does not hold the same game data (another dump, version or game)";
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return "that file could not be read: " + e.Message; }
+            return "";
+        }
+
+        static void Rewrite(string path, Func<string, string> map)
+        {
+            if (!File.Exists(path)) return;
+            string text = File.ReadAllText(path);
+            string nl = text.Contains("\r\n") ? "\r\n" : "\n";
+            var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+            bool trailing = lines.Count > 0 && lines[^1] == "";
+            if (trailing) lines.RemoveAt(lines.Count - 1);
+            var changed = lines.Select(map).ToList();
+            if (changed.SequenceEqual(lines)) return;
+            string keep = path + ".before-relink";
+            if (!File.Exists(keep)) File.Copy(path, keep);
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, string.Join(nl, changed) + (trailing ? nl : ""));
+            File.Move(tmp, path, true);
+        }
+
+        /// <summary>every line naming `old` (the cfgs, romfs.crypt, and build_folders.txt's game folder when it was old's)
+        /// pointed at `candidate`; the caller checked it with Fits first. Throws on a write that fails.</summary>
+        public static void Relink(string root, string old, string candidate)
+        {
+            string full = Path.GetFullPath(candidate);
+            foreach (string name in Cfgs)
+                Rewrite(Path.Combine(Modules(root), name), l => l.Trim().Length > 2 && Same(l, old) ? full : l);
+            Rewrite(Path.Combine(Modules(root), CryptName), l =>
+            {
+                int tab = l.IndexOf('\t');
+                return tab > 0 && Same(l.Substring(0, tab), old) ? full + l.Substring(tab) : l;
+            });
+            // (the set-up's record: a repair or a set-up again then looks in the folder the file is in now)
+            string folders = Path.Combine(root, "dump", "build_folders.txt");
+            string oldDir = Path.GetDirectoryName(old) ?? "";
+            Rewrite(folders, l => l.StartsWith("game=", StringComparison.OrdinalIgnoreCase) && oldDir != "" && Same(l.Substring(5), oldDir)
+                                  ? "game=" + Path.GetDirectoryName(full) : l);
+        }
+
+        /// <summary>what the player is told when the source is missing</summary>
+        public static string MissingText(IReadOnlyList<string> missing) =>
+            "OpenSmash reads the game's data straight from your game file (Save disk space), and it is not where it was:\n\n"
+            + string.Join("\n", missing.Select(m => "  " + m))
+            + "\n\nIt was moved, renamed or deleted, or its drive is not connected. Pick where the file is now and the game plays as before: "
+            + "nothing is downloaded or built again. (Without the file, run the set-up again with your game files.)";
+    }
+}

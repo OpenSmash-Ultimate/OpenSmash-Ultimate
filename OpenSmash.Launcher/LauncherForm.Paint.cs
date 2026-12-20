@@ -1964,12 +1964,12 @@ namespace OpenSmash.Launcher
             bool can = !_storageBusy;
             {
                 // Save disk space: one switch (config\save_disk.txt, OpenSmash.Core DiskSpace.cs), read by the installer and
-                // every update's build. Off by default.
+                // every update's build. On by default in a new install since 0.6.4 (an older install with a data copy: off).
                 if (!_settingsLoaded) ReadSettings();
                 float sy = by - saveH, wSw = 110 * s, hSw = 38 * s, xSw = x + cwIn - pad - wSw;
                 HLine(g, x + pad, x + cwIn - pad, sy);
                 Theme.DrawText(g, "Save disk space", FB(15 * s), A(Theme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
-                Theme.DrawWrapped(g, "About 14 GB less: the game data is read from your game files, which must stay where they are. Counts from the next set-up or update.",
+                Theme.DrawWrapped(g, "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.",
                     FB(12 * s), A(Theme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
                 Theme.ButtonAnimated(g, _saveDisk ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, _saveDisk, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
                 AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);

@@ -336,6 +336,8 @@ namespace OpenSmash.Launcher
                     await BootUpdateAsync();
                     if (IsDisposed || _closingForUpdate) return;
                 }
+                // (0.6.4, Save disk space by default: the game file the data is read from moved or gone - said now, and asked for)
+                if (GameFolder.IsBuilt(_repo)) GameSourceReady(atStart: true);
                 AskShadersIfNeeded();
                 _ = EnsureOwnPythonAsync();   // (not awaited: the launcher does not wait for pip, nor stop if it fails)
                 UpdateMods();
@@ -2309,7 +2311,8 @@ namespace OpenSmash.Launcher
         bool _persisting;
 
         // "Save disk space" (Settings > Storage): config\save_disk.txt, which the installer and tools\build_game.py read
-        // at every build (OpenSmash.Core DiskSpace.cs). Off by default; written at once, like the other switches.
+        // at every build (OpenSmash.Core DiskSpace.cs). On by default in a new install since 0.6.4; written at once, like
+        // the other switches.
         bool _saveDisk;
 
         void ToggleSaveDisk()
@@ -4795,6 +4798,7 @@ namespace OpenSmash.Launcher
                     UiLocale.Message("The game isn't built here yet.", "OpenSmash");
                     return;
                 }
+                if (!GameSourceReady()) return;   // (the game file the data is read from is not there: LauncherForm.GameSource.cs)
                 SetLoad("STARTING THE GAME", -1);
                 await Task.Run(EnsureOnlineFiles);
                 // Same start as Play SSBU.bat: build\ssbu.exe dump\modules --status 30 --online

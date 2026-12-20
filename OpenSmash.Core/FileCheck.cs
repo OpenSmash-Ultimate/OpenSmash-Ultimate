@@ -13,7 +13,9 @@
 //     (dump\skyline\plugins.txt), and whether the shaders are prepared (dump\shadercache\complete.txt).
 // Each problem says how it is repaired: Build (the installer's build step, which makes again only what is missing:
 // tools\install_opensmash.ps1 -BuildAfterUpdate), Plugins (the plugins built in again), Shaders (Prepare Shaders),
-// Setup (the game files are not where they were: the set-up asks for them again), or None (a note).
+// Setup (the game files are not where they were: the set-up asks for them again), Relink (the game's own file the data is
+// read from in place was moved: the player picks where it is now, OpenSmash.Core GameSource.cs - nothing is made again;
+// the problem's Path is that file's old full path), or None (a note).
 // A repair removes only files of the installer's own that were found broken (RemoveBroken), never one outside dump\.
 // OPENSMASH_FILE_CHECK=0: the launcher does not show the button.
 using System;
@@ -23,7 +25,7 @@ using System.Linq;
 
 namespace OpenSmash.Core
 {
-    public enum FileRepair { None, Build, Plugins, Shaders, Setup }
+    public enum FileRepair { None, Build, Plugins, Shaders, Setup, Relink }
 
     public sealed class FileProblem
     {
@@ -152,6 +154,7 @@ namespace OpenSmash.Core
 
             // the game data: romfs.cfg and each file it reads
             string cfg = Path.Combine(dump, "modules", "romfs.cfg");
+            var sources = GameSource.Sources(root);   // (Save disk space: the game's own file, read in place)
             if (Size(cfg) <= 0) Add("Game data", "dump\\modules\\romfs.cfg is missing", FileRepair.Build, "dump/modules/romfs.cfg");
             else
                 try
@@ -162,6 +165,11 @@ namespace OpenSmash.Core
                         if (line.Length < 3 || !Path.IsPathRooted(line)) continue;   // (a word such as "layered", an offset)
                         if (Size(line) > 0) continue;
                         if (Inside(root, line)) Add("Game data", Path.GetRelativePath(root, line) + " is missing", FileRepair.Build, Path.GetRelativePath(root, line).Replace('\\', '/'));
+                        else if (sources.Any(s => string.Equals(Path.GetFullPath(s), Path.GetFullPath(line), StringComparison.OrdinalIgnoreCase)))
+                        {
+                            if (!bad.Any(b => b.Repair == FileRepair.Relink && string.Equals(b.Path, line, StringComparison.OrdinalIgnoreCase)))
+                                Add("Game data", "the game file the data is read from is not where it was: " + line + " (moved, renamed or deleted, or its drive is not connected): pick where it is now", FileRepair.Relink, line);
+                        }
                         else Add("Game data", "the game's own file is not where it was: " + line + " (the data is read from it in place)", FileRepair.Setup);
                     }
                 }
@@ -238,10 +246,10 @@ namespace OpenSmash.Core
             return n;
         }
 
-        /// <summary>what the repairs come to, in the order they are done: Setup first (nothing else can work without the
-        /// game files), then Build, Plugins, Shaders</summary>
+        /// <summary>what the repairs come to, in the order they are done: Relink and Setup first (nothing else can work
+        /// without the game files), then Build, Plugins, Shaders</summary>
         public static FileRepair[] Repairs(IEnumerable<FileProblem> problems) =>
-            new[] { FileRepair.Setup, FileRepair.Build, FileRepair.Plugins, FileRepair.Shaders }.Where(r => problems.Any(p => p.Repair == r)).ToArray();
+            new[] { FileRepair.Relink, FileRepair.Setup, FileRepair.Build, FileRepair.Plugins, FileRepair.Shaders }.Where(r => problems.Any(p => p.Repair == r)).ToArray();
 
         /// <summary>the report shown: one line a problem (at most max), or that the install is whole</summary>
         public static string Report(IReadOnlyList<FileProblem> problems, int max = 10)

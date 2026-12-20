@@ -2,7 +2,8 @@
 // The status strip's "Verify game files" (OpenSmash.Core.FileCheck; SSBU Arena's "Check and repair"): the install is
 // checked - nothing is changed - and the result is said. With problems, a repair is offered: only what is broken is made
 // again, by the step that makes it (the installer's build step, the plugins' build, Prepare Shaders); the set-up is
-// named when the game files themselves are not where they were. OPENSMASH_FILE_CHECK=0: no button.
+// named when the game files themselves are not where they were; the game file the data is read from in place, moved, is
+// asked for (LauncherForm.GameSource.cs). OPENSMASH_FILE_CHECK=0: no button.
 using OpenSmash.Core;
 
 namespace OpenSmash.Launcher;
@@ -47,6 +48,19 @@ public partial class LauncherForm
                 return;
             }
             string report = FileCheck.Report(bad);
+            if (repairs.Contains(FileRepair.Relink))
+            {
+                // (Save disk space: the game file the data is read from moved - picked again, nothing made again)
+                bool found = GameSourceReady();
+                bad = await Task.Run(() => FileCheck.Check(_repo));
+                repairs = FileCheck.Repairs(bad);
+                if (bad.Count == 0 || !found)
+                {
+                    UiLocale.Message(bad.Count == 0 ? "Repaired. " + FileCheck.Report(bad) : "Still to look at:\n" + FileCheck.Report(bad), "Verify game files");
+                    return;
+                }
+                report = FileCheck.Report(bad);
+            }
             if (repairs.Contains(FileRepair.Setup))
             {
                 UiLocale.Message(report + "\n\nThe game files are needed again: run the set-up (Settings > Set up and build) and pick your game folder. Nothing was changed.", "Verify game files");

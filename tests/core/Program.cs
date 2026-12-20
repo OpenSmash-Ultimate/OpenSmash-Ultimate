@@ -1083,10 +1083,19 @@ static class Program
         Check(!PerfReport.Enabled(troot), "performance summaries: off in the settings");
         Directory.Delete(troot, true);
 
-        // "Save disk space" (DiskSpace.cs): config\save_disk.txt, off by default; tools/build_game.py reads the same file
+        // "Save disk space" (DiskSpace.cs): config\save_disk.txt, on by default since 0.6.4 (tools/save_disk.py's rule);
+        // tools/build_game.py reads the same file
         string droot = Path.Combine(Path.GetTempPath(), "os-core-disk-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(droot);
-        Check(!DiskSpace.Saving(droot), "save disk space: off by default (no file)");
+        Check(DiskSpace.Saving(droot) && !File.Exists(Path.Combine(droot, "config", "save_disk.txt")), "save disk space: on by default in a new install (no file, nothing written)");
+        Directory.CreateDirectory(Path.Combine(droot, "dump", "modules"));
+        File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.cfg"), "layered\n");
+        Check(!DiskSpace.Saving(droot) && File.ReadAllText(Path.Combine(droot, "config", "save_disk.txt")) == "off\n",
+              "save disk space: an older install with a data copy (romfs.cfg, no romfs.crypt) stays off, and off is written");
+        File.Delete(Path.Combine(droot, "config", "save_disk.txt"));
+        File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.crypt"), "x\n");
+        Check(DiskSpace.Saving(droot), "save disk space: data read in place already: on");
+        Directory.Delete(Path.Combine(droot, "dump"), true);
         DiskSpace.SetSaving(droot, true);
         Check(DiskSpace.Saving(droot) && File.ReadAllText(Path.Combine(droot, "config", "save_disk.txt")) == "on\n", "save disk space: on is written to config\\save_disk.txt");
         DiskSpace.SetSaving(droot, false);
@@ -1095,6 +1104,78 @@ static class Program
         Check(DiskSpace.Saving(droot), "save disk space: read whatever the case and line ending");
         Check(DiskSpace.DataInPlace == "SSBU_DATA_IN_PLACE" && DiskSpace.Trim == "SSBU_TRIM" && DiskSpace.TrimWhat == "c,nsp,map,img", "save disk space: the build's own switches");
         Directory.Delete(droot, true);
+
+        // the game file the data is read from in place, moved (GameSource.cs): found missing, a wrong file refused, the
+        // right one relinked (the cfgs, romfs.crypt and build_folders.txt pointed at it), Verify's Relink repair
+        {
+            string groot = Path.Combine(Path.GetTempPath(), "os-core-src-" + Guid.NewGuid().ToString("N"));
+            string inst = Path.Combine(groot, "inst"), games = Path.Combine(groot, "games"), moved = Path.Combine(groot, "moved");
+            string mods = Path.Combine(inst, "dump", "modules");
+            Directory.CreateDirectory(mods); Directory.CreateDirectory(games); Directory.CreateDirectory(moved);
+            string xci = Path.Combine(games, "Game.xci");
+            var srcRnd = new Random(7);
+            var key = new byte[16]; var ctr = new byte[8]; srcRnd.NextBytes(key); srcRnd.NextBytes(ctr);
+            var data = new byte[8192]; srcRnd.NextBytes(data);
+            long nca = 1024, image = 4096;
+            // (the RomFS header's first 8 bytes, 0x50, encrypted as runtime/hle_fs.c reads them: AES-128-CTR)
+            var iv = new byte[16]; Array.Copy(ctr, iv, 8);
+            ulong block = (ulong)(image - nca) >> 4;
+            for (int i = 0; i < 8; i++) iv[8 + i] = (byte)(block >> (56 - 8 * i));
+            using (var aes = System.Security.Cryptography.Aes.Create())
+            {
+                aes.Key = key;
+                var ks = aes.EncryptEcb(iv, System.Security.Cryptography.PaddingMode.None);
+                var plain = new byte[16]; BitConverter.GetBytes(0x50UL).CopyTo(plain, 0);
+                for (int i = 0; i < 16; i++) data[image + i] = (byte)(plain[i] ^ ks[i]);
+            }
+            File.WriteAllBytes(xci, data);
+            File.WriteAllText(Path.Combine(mods, "romfs.cfg"), "layered\n" + Path.Combine(mods, "romfs.layers") + "\n" + xci + "\n" + Path.Combine(mods, "romfs_patch.bin") + "\n");
+            File.WriteAllText(Path.Combine(mods, "romfs_base.cfg"), xci + "\n" + image + "\n");
+            File.WriteAllText(Path.Combine(mods, "romfs.crypt"), xci + "\t" + nca + "\t8192\t" + nca + "\t" + Convert.ToHexString(key).ToLowerInvariant() + "\t" + Convert.ToHexString(ctr).ToLowerInvariant() + "\n");
+            File.WriteAllText(Path.Combine(mods, "romfs.layers"), "x");
+            File.WriteAllText(Path.Combine(mods, "romfs_patch.bin"), "x");
+            File.WriteAllText(Path.Combine(inst, "dump", "build_folders.txt"), "game=" + games + "\nkeys=k\n");
+            Check(GameSource.Sources(inst).Count == 1 && GameSource.Missing(inst).Count == 0, "game source: the game file read in place, there");
+            Check(!FileCheck.Check(inst).Any(p => p.Repair == FileRepair.Relink), "game source: no relink while it is there");
+            string to = Path.Combine(moved, "Renamed.xci");
+            File.Move(xci, to);
+            Check(GameSource.Missing(inst).SequenceEqual(new[] { xci }), "game source: moved, found missing");
+            var gone = FileCheck.Check(inst).Where(p => p.Repair == FileRepair.Relink).ToList();
+            Check(gone.Count == 1 && gone[0].Path == xci && FileCheck.Repairs(FileCheck.Check(inst)).First() == FileRepair.Relink, "file check: the moved game file is a Relink repair, first: " + FileCheck.Report(FileCheck.Check(inst)));
+            string otherXci = Path.Combine(moved, "Other.xci"), small = Path.Combine(moved, "Small.xci");
+            var junk = new byte[8192]; srcRnd.NextBytes(junk); File.WriteAllBytes(otherXci, junk);
+            File.WriteAllBytes(small, new byte[100]);
+            Check(GameSource.Fits(inst, xci, otherXci).Contains("same game data"), "game source: another file of the same size is refused: " + GameSource.Fits(inst, xci, otherXci));
+            Check(GameSource.Fits(inst, xci, small).Contains("smaller"), "game source: a file cut short is refused");
+            Check(GameSource.Fits(inst, xci, Path.Combine(mods, "romfs.layers")) != "", "game source: one of the install's own files is refused");
+            Check(GameSource.Fits(inst, xci, to) == "", "game source: the moved file fits: " + GameSource.Fits(inst, xci, to));
+            GameSource.Relink(inst, xci, to);
+            Check(GameSource.Missing(inst).Count == 0 && File.ReadAllText(Path.Combine(mods, "romfs.crypt")).StartsWith(to + "\t" + nca + "\t")
+                  && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg")).SequenceEqual(new[] { to, image.ToString() })
+                  && File.ReadAllLines(Path.Combine(mods, "romfs.cfg"))[2] == to
+                  && File.ReadAllText(Path.Combine(inst, "dump", "build_folders.txt")).StartsWith("game=" + moved + "\n")
+                  && File.Exists(Path.Combine(mods, "romfs.crypt.before-relink")), "game source: relinked, every line pointed at the new place");
+            Check(!FileCheck.Check(inst).Any(p => p.Area == "Game data"), "file check: the game data whole again after the relink");
+            Directory.Delete(groot, true);
+        }
+
+        // Prepare Shaders' Direct3D 11 part, only once the game drew with it here (ShaderParts.cs, tools/shader_aot.py dxbc_skip)
+        {
+            string sroot = Path.Combine(Path.GetTempPath(), "os-core-sp-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(sroot, "build")); Directory.CreateDirectory(Path.Combine(sroot, "dump", "shadercache"));
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: nothing drawn yet: Vulkan's alone");
+            File.WriteAllText(Path.Combine(sroot, "build", "play.log"), "[gfx] Vulkan ready\n");
+            File.WriteAllText(Path.Combine(sroot, "build", "play.prev.log"), "[gfx] Direct3D 11 ready\n");
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: the newest log drew with Vulkan");
+            File.WriteAllText(Path.Combine(sroot, "build", "play.log"), "x\n[gfx] Direct3D 11 ready\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: the last game fell back to Direct3D 11");
+            File.Delete(Path.Combine(sroot, "build", "play.log")); File.Delete(Path.Combine(sroot, "build", "play.prev.log"));
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), "strikes 1\n");
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: one strike: still Vulkan");
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), "strikes 2\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: auto gave Vulkan up");
+            Directory.Delete(sroot, true);
+        }
 
         // the players online of a region (OnlineCount.cs): the accounts service's lobby_status row, fresh rows only
         var at = new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero);
