@@ -486,7 +486,11 @@ void rt_thread_signal_stack(void) {
     if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
 }
 
+/* Just above thread_start's frame: the highest address this thread's own code uses (rt_rb_stack_base). */
+static __thread uintptr_t thread_start_frame;
+
 static void *thread_start(void *arg) {
+    thread_start_frame = (uintptr_t)__builtin_frame_address(0) + 16;   /* (its saved frame pointer and return address too) */
     Obj *o = arg;
     o->tid = self_tid();
     rt_thread_signal_stack();
@@ -641,6 +645,7 @@ typedef struct Fiber {
 } Fiber;
 _Static_assert(sizeof(Fiber) >= 0x500, "the fiber block must be the first 0x500 bytes");
 static __thread Fiber *current_fiber;
+void *rt_rb_stack_base(void);   /* (below, with NtCurrentTeb) */
 
 void rt_fiber_switch(void **save_sp, void *load_sp);
 void rt_fiber_trampoline(void);
@@ -705,7 +710,7 @@ LPVOID ConvertThreadToFiberEx(LPVOID param, DWORD flags) {
     char probe = 0;
     void *now = &probe;   /* (a slot of this frame: near the stack pointer, never far above it) */
     u8 *blk = f->blk;
-    *(u64 *)(blk + 0x10) = (u64)(uintptr_t)tib->StackBase;
+    *(u64 *)(blk + 0x10) = (u64)(uintptr_t)rt_rb_stack_base();   /* (below glibc's TLS and TCB: the rollback restores up to here) */
     *(u64 *)(blk + 0x18) = (u64)(uintptr_t)tib->StackLimit;
     *(u64 *)(blk + 0x20) = (u64)(uintptr_t)tib->StackLimit;
     CONTEXT *ctx = (CONTEXT *)(blk + 0x30);
@@ -1759,6 +1764,23 @@ void *NtCurrentTeb(void) {
     tib.StackBase = thread_base;
     tib.StackLimit = thread_limit;
     return &tib;
+}
+
+/* The top of this thread's stack as the rollback saves and restores it (hle_rb_state.c's stack_base(), and a
+ * converted thread's fiber block): the TEB's StackBase, except on a thread this file started, where it is just
+ * above thread_start's frame. glibc puts a thread's static TLS and its TCB (struct pthread, with the rseq area
+ * the kernel reads and writes at every return to user space) at the top of the stack mapping, above the frames,
+ * and pthread_getattr_np's top includes them. A load that copied a save's stale image of them back killed the
+ * thread at its next return from a system call (SIGSEGV, si_code SI_KERNEL, address 0: the kernel's rseq check).
+ * On Windows the TEB is not on the stack, so nothing changes there. On a fiber: the fiber's top, as the TEB's. */
+void *rt_rb_stack_base(void) {
+    NT_TIB *t = (NT_TIB *)NtCurrentTeb();
+#ifndef __APPLE__
+    if (current_fiber) return t->StackBase;
+    uintptr_t f = thread_start_frame;
+    if (f && f > (uintptr_t)t->StackLimit && f < (uintptr_t)t->StackBase) return (void *)f;
+#endif
+    return t->StackBase;
 }
 
 #if defined(__x86_64__)
