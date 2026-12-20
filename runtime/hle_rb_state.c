@@ -133,7 +133,12 @@ static double now_ms(void) {
 }
 
 static void *current_fiber(void) { return IsThreadAFiber() ? GetCurrentFiber() : NULL; }
+#ifdef _WIN32
 static u64 stack_base(void) { return (u64)((NT_TIB *)NtCurrentTeb())->StackBase; }
+#else
+void *rt_rb_stack_base(void);   /* (linux/win32.c: the TEB's StackBase without glibc's TLS and TCB above the frames) */
+static u64 stack_base(void) { return (u64)(uintptr_t)rt_rb_stack_base(); }
+#endif
 
 /* A context that runs fn(arg) on the top of a scratch stack (as if just called: Rsp 8 mod 16, with
  * its home space). fn never returns. */
