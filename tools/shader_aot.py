@@ -661,7 +661,7 @@ def prepare(a, tree, cache, t0):
         return 0
     if not a.dry and ok:
         with open(marker, "w", encoding="utf-8", newline="\n") as f:
-            f.write(marker_text(cache_version(), SPIRV, dxbc_version()))
+            f.write(marker_text(cache_version(), SPIRV, None if DXBC_SKIPPED else dxbc_version()))
         write_vulkan_ready(cache, SPIRV)
     state = "skipped"
     if a.dry:
@@ -780,6 +780,40 @@ def spirv_first():
     nearly all of the time (71 min here, its two longest compiles 29 and 20 min), so a Vulkan player waited for
     files the game never read."""
     return bool(SPIRV) and not LINUX and os.environ.get("SSBU_SHADER_SPIRV_FIRST", "1").strip() != "0"
+
+
+DXBC_SKIPPED = False   # (this run left the Direct3D 11 pass out: dxbc_skip)
+TRIAL_FILE = "vulkan_auto_trial.txt"   # (runtime/gpu_vk.c: renderer = auto's Vulkan starts that did not reach frame 600)
+TRIAL_STRIKES = 2
+
+
+def auto_trial_failed(cache):
+    """renderer = auto has given Vulkan up on this PC (vulkan_auto_trial.txt says TRIAL_STRIKES or more: auto starts
+    Direct3D 11 from now on, runtime/gpu_vk.c)."""
+    try:
+        with open(os.path.join(cache, TRIAL_FILE), encoding="utf-8", errors="replace") as f:
+            m = re.match(r"strikes (\d+)", f.read())
+    except OSError:
+        return False
+    return int(m.group(1)) >= TRIAL_STRIKES if m else True
+
+
+def dxbc_skip(cache, root=None):
+    """SSBU_SHADER_DXBC (Windows; unset: auto): whether Prepare Shaders leaves the Direct3D 11 pass out, once the Vulkan
+    renderer's SPIR-V is made. That pass is fxc on every key: about 50 minutes of a first preparation and 1.7 GB, for
+    a renderer a PC with a working Vulkan driver never uses. Auto leaves it out unless the game draws with Direct3D 11
+    here: set so (renderer_is_d3d11), the last game fell back to it (drew_with_d3d11), or auto gave Vulkan up
+    (auto_trial_failed). A game that falls back later makes each Direct3D 11 shader at its first use (runtime/
+    gpu_d3d11.c), and the launcher, which then finds the shaders not prepared for it, runs this again: the Direct3D 11
+    pass is made then. "1": always made (as 0.6.3); "0": never. The reason it is left out, in words, or ''."""
+    value = os.environ.get("SSBU_SHADER_DXBC", "").strip().lower()
+    if LINUX or value in ("1", "on", "yes"):
+        return ""
+    if value in ("0", "off", "no"):
+        return "SSBU_SHADER_DXBC=0"
+    if renderer_is_d3d11(root) or drew_with_d3d11(root) or auto_trial_failed(cache):
+        return ""
+    return "this PC draws with Vulkan"
 
 
 def spirv_keys(cache, spirv):
@@ -999,6 +1033,14 @@ def run_queue(exe, pack, cache, jobs, dry):
         if os.environ.get("SSBU_SHADER_VULKAN_ONLY") == "1":   # (for measuring the first pass alone: no DXBC pass)
             print("the Direct3D 11 pass is left out (SSBU_SHADER_VULKAN_ONLY=1)", flush=True)
             return False
+        why = dxbc_skip(cache) if made else ""
+        if why:
+            global DXBC_SKIPPED
+            DXBC_SKIPPED = True
+            print(f"the Direct3D 11 shaders are not made: {why}. If the game ever draws with Direct3D 11 (renderer = auto "
+                  "falling back, or set so), it makes each at its first use, and the launcher's Prepare Shaders then makes "
+                  "the rest (SSBU_SHADER_DXBC=1: always made, as 0.6.3)", flush=True)
+            return True
     have = cached_keys(cache, spirv=SPIRV)
     todo = [k for k in keys if not cached(k, have)]
     if dry:

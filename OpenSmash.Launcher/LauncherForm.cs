@@ -316,6 +316,11 @@ namespace OpenSmash.Launcher
             Activated += (s, e) =>
             {
                 NewsReadReload();
+                // (0.6.4) a game that fell back to Direct3D 11, whose shaders the preparation left out on a Vulkan PC
+                // (tools/shader_aot.py dxbc_skip): they are made now, in the background, as at the launcher's start
+                if (_gameLaunched && _built && !Busy && (_gameProcess == null || _gameProcess.HasExited) && (_shaderProc == null || _shaderProc.HasExited)
+                    && Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO") != "0" && OpenSmash.Core.ShaderParts.Direct3D11Drawn(_repo) && !ShadersDone())
+                    StartShaders("low");
                 if (_settingsLoaded) { ReloadSettingsIfChanged(); return; }
                 string before = _rendererIni;
                 ReadRendererIni();
@@ -4417,13 +4422,16 @@ namespace OpenSmash.Launcher
             // it on a PC whose cards are all AMD's - tools/shader_aot.py amd_only_auto - and it counts as done too)
             var exact = Regex.Match(header, @"#define SHADER_CACHE_SPV_EXACT_F16 (\d+)");
             string wantExact = spv.Success && exact.Success ? "\nspirv g" + (int.Parse(ver.Groups[1].Value) * 100 + int.Parse(spv.Groups[1].Value) + int.Parse(exact.Groups[1].Value)) + "." : want;
-            // Auto may fall back from Vulkan to Direct3D 11 (no Vulkan device, or one that fails): its programs must be this
-            // DXBC revision's too (#567 raised it), so only an explicit Vulkan asks for the SPIR-V alone.
+            // Auto may fall back from Vulkan to Direct3D 11 (no Vulkan device, or one that fails): its programs must then be
+            // this DXBC revision's too (#567 raised it). 0.6.4: only once it did fall back here (OpenSmash.Core ShaderParts:
+            // the last game drew with Direct3D 11, or auto gave Vulkan up); until then the SPIR-V alone is the preparation,
+            // as tools/shader_aot.py dxbc_skip leaves the Direct3D 11 pass out (about 50 minutes and 1.7 GB less).
             string renderer = RendererAsked();
             if (renderer != "direct3d11" && File.Exists(Path.Combine(_repo, "build", "ssbu_glslang.dll")))
             {
                 if (!text.Contains(want) && !text.Contains(wantExact)) return false;
                 if (renderer == "vulkan") return true;
+                if (!OpenSmash.Core.ShaderParts.DxbcAlways() && !OpenSmash.Core.ShaderParts.Direct3D11Drawn(_repo)) return true;
             }
             var dxbc = Regex.Match(header, @"#define SHADER_CACHE_DXBC_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)");
             return !dxbc.Success || Regex.IsMatch(text, @"(?m)^dxbc v" + (int.Parse(ver.Groups[1].Value) * 100 + int.Parse(dxbc.Groups[1].Value)) + @"\r?$");

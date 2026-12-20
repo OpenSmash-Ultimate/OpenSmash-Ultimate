@@ -80,5 +80,51 @@ class DropUnusedTests(unittest.TestCase):
 
 
 
+class DxbcSkipTests(unittest.TestCase):
+    """0.6.4: Prepare Shaders leaves Direct3D 11's pass out on a PC that draws with Vulkan (shader_aot.dxbc_skip)."""
+
+    def run_skip(self, files=None, env=None, linux=False):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            cache = os.path.join(d, "dump", "shadercache")
+            os.makedirs(cache)
+            os.makedirs(os.path.join(d, "build"))
+            os.makedirs(os.path.join(d, "config"))
+            for name, text in (files or {}).items():
+                Path(d, name).write_text(text, encoding="utf-8")
+            with mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "LINUX", linux):
+                for k in ("SSBU_SHADER_DXBC", "SSBU_RENDERER", "SSBU_DISPLAY"):
+                    if k not in (env or {}):
+                        os.environ.pop(k, None)
+                return S.dxbc_skip(cache, d)
+
+    def test_left_out_on_a_vulkan_pc(self):
+        self.assertTrue(self.run_skip())
+        self.assertTrue(self.run_skip({"config/display.ini": "renderer = vulkan\n", "build/play.log": "[gfx] Vulkan ready\n"}))
+
+    def test_made_when_the_game_draws_with_direct3d11(self):
+        self.assertEqual(self.run_skip({"config/display.ini": "renderer = direct3d11\n"}), "")
+        self.assertEqual(self.run_skip({"build/play.log": "x\n[gfx] Direct3D 11 ready\n"}), "")
+        self.assertEqual(self.run_skip({"dump/shadercache/vulkan_auto_trial.txt": "strikes 2\n"}), "")
+        self.assertTrue(self.run_skip({"dump/shadercache/vulkan_auto_trial.txt": "strikes 1\n"}))   # (one strike: still Vulkan)
+
+    def test_the_switch(self):
+        self.assertEqual(self.run_skip(env={"SSBU_SHADER_DXBC": "1"}), "")
+        self.assertTrue(self.run_skip({"config/display.ini": "renderer = direct3d11\n"}, env={"SSBU_SHADER_DXBC": "0"}))
+        self.assertEqual(self.run_skip(linux=True), "")   # (Linux: vkd3d-shader's own pass, as before)
+
+    def test_the_marker_leaves_dxbc_out(self):
+        self.assertNotIn("dxbc", S.marker_text(10, "g1052.01100600", None))
+        self.assertIn("spirv g1052.01100600", S.marker_text(10, "g1052.01100600", None))
+
+    def test_the_launcher_and_the_file_check_read_the_same_signs(self):
+        core = (ROOT / "OpenSmash.Core" / "ShaderParts.cs").read_text(encoding="utf-8")
+        self.assertIn("[gfx] Direct3D 11 ready", core)
+        self.assertIn("vulkan_auto_trial.txt", core)
+        self.assertIn(S.TRIAL_FILE, core)
+        launcher = (ROOT / "OpenSmash.Launcher" / "LauncherForm.cs").read_text(encoding="utf-8")
+        self.assertIn("ShaderParts.Direct3D11Drawn(_repo)", launcher)
+
+
 if __name__ == "__main__":
     unittest.main()
