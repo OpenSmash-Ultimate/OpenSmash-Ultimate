@@ -51,6 +51,96 @@
 static HWND window;
 static ID3D11Device *dev, *compile_dev;
 static ID3D11DeviceContext *ctx;
+
+/* SSBU_GPU_TIMES=<second>: per-op GPU timing and counters (declared early for all sites). */
+#define GPU_TIMES_MAX 16384
+static int gpu_times_state;   /* 0: not asked for, 1: waiting for the second, 2: timing a frame, 3: done */
+static ID3D11Query *gpu_times_q[GPU_TIMES_MAX + 2], *gpu_times_disjoint;
+static u32 gpu_times_n;
+static struct { char vs[24], ps[24]; u32 w, h, kind, verts, gap_flags; } gpu_times_what[GPU_TIMES_MAX / 2];
+static u32 gt_pending_gap, gt_cur_gap, gt_prev_nondraw;
+static struct {
+    u32 draws, coalesced_draws, compute, clears, blits, present_blits;
+    u32 vs_switches, ps_switches, rt_switches, fence_ends;
+    u32 update_subres, copy_subres, params_discards;
+    u32 ring_allocs, raw_uploads_gt64k;
+    u64 raw_upload_bytes_gt64k, total_verts;
+    u32 hist[5];
+    u32 vb_uploads, vb_unique, vb_gt64k_count, vb_overflow;
+    u64 vb_bytes, vb_unique_bytes, vb_gt64k_bytes, vb_gt64k_unique_bytes;
+} gt_stats;
+#define GT_VB_CAP 2048
+static struct { u64 va; u32 size, used; } gt_vb_tab[GT_VB_CAP];
+
+static inline void gt_note_gap(u32 bit) {
+    if (gpu_times_state == 2) gt_pending_gap |= bit;
+}
+static inline void gt_note_upd_sub(void) {
+    if (gpu_times_state == 2) { gt_stats.update_subres++; gt_pending_gap |= 4; }
+}
+static inline void gt_note_copy_sub(void) {
+    if (gpu_times_state == 2) { gt_stats.copy_subres++; gt_pending_gap |= 8; }
+}
+static inline void gt_note_vb(u64 va, u32 size) {
+    if (gpu_times_state != 2) return;
+    gt_stats.vb_uploads++;
+    gt_stats.vb_bytes += size;
+    if (size > 65536) { gt_stats.vb_gt64k_count++; gt_stats.vb_gt64k_bytes += size; }
+    u32 idx = (u32)(((va >> 4) ^ (va >> 16) ^ size) * 2654435761u) & (GT_VB_CAP - 1);
+    for (u32 probe = 0; probe < GT_VB_CAP; probe++) {
+        u32 i = (idx + probe) & (GT_VB_CAP - 1);
+        if (!gt_vb_tab[i].used) {
+            gt_vb_tab[i].used = 1;
+            gt_vb_tab[i].va = va;
+            gt_vb_tab[i].size = size;
+            gt_stats.vb_unique++;
+            gt_stats.vb_unique_bytes += size;
+            if (size > 65536) gt_stats.vb_gt64k_unique_bytes += size;
+            return;
+        }
+        if (gt_vb_tab[i].va == va && gt_vb_tab[i].size == size) return;
+    }
+    gt_stats.vb_overflow++;
+}
+
+static void gpu_times_reset_stats(void) {
+    memset(&gt_stats, 0, sizeof gt_stats);
+    memset(gt_vb_tab, 0, sizeof gt_vb_tab);
+    gt_pending_gap = gt_cur_gap = gt_prev_nondraw = 0;
+}
+
+static void gpu_times_before(void) {
+    if (gpu_times_state != 2 || gpu_times_n + 2 > GPU_TIMES_MAX) return;
+    gt_cur_gap = gt_pending_gap | (gt_prev_nondraw ? 64u : 0u);
+    gt_pending_gap = 0;
+    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[gpu_times_n]);
+}
+static void gpu_times_after_ex(u32 kind, const char *vs, const char *ps, u32 w, u32 h, u32 verts) {
+    if (gpu_times_state != 2 || gpu_times_n + 2 > GPU_TIMES_MAX) return;
+    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[gpu_times_n + 1]);
+    u32 k = gpu_times_n / 2;
+    snprintf(gpu_times_what[k].vs, sizeof gpu_times_what[k].vs, "%s", vs);
+    snprintf(gpu_times_what[k].ps, sizeof gpu_times_what[k].ps, "%s", ps);
+    gpu_times_what[k].w = w; gpu_times_what[k].h = h;
+    gpu_times_what[k].kind = kind;
+    gpu_times_what[k].verts = verts;
+    gpu_times_what[k].gap_flags = gt_cur_gap;
+    gt_cur_gap = 0;
+    gt_prev_nondraw = (kind != 0);
+    if (kind == 0) {
+        gt_stats.draws++;
+        gt_stats.total_verts += verts;
+        if (verts <= 6) gt_stats.hist[0]++;
+        else if (verts <= 64) gt_stats.hist[1]++;
+        else if (verts <= 512) gt_stats.hist[2]++;
+        else if (verts <= 4096) gt_stats.hist[3]++;
+        else gt_stats.hist[4]++;
+    } else if (kind == 1) gt_stats.compute++;
+    else if (kind == 2) gt_stats.clears++;
+    else if (kind == 3) gt_stats.blits++;
+    else if (kind == 4) gt_stats.present_blits++;
+    gpu_times_n += 2;
+}
 static IDXGISwapChain1 *swapchain;
 static UINT swapchain_flags;
 /* The game's picture at its own size (1920x1080 times the render scale), before it is fitted
@@ -988,12 +1078,14 @@ static u32 f32_bits(float f) { u32 u; memcpy(&u, &f, 4); return u; }
 
 static void clear_channels(Surface *s, const float color[4], u32 mask);   /* (below: it draws) */
 static void forget_draw_state(void);
+static void leave_compute(void);
 static int draw_logging;   /* (below) */
 static void note_sampled(Surface *s);   /* (F4, below) */
 static void save_sampled(void);
 
 void d3d11_clear(const u32 *regs, u32 arg) {
     if (!enter()) return;
+    leave_compute();
     if (draw_logging) save_sampled();
     gfx_stat_clears++;
     u32 rt = (arg >> 6) & 0xF;
@@ -1007,15 +1099,26 @@ void d3d11_clear(const u32 *regs, u32 arg) {
         Surface *s = surface(gpu_va_to_guest(va), RT(rt, 2), RT(rt, 3), RT(rt, 4), 0);
         if (s) {
             float color[4] = {f32_of(regs[0x360]), f32_of(regs[0x361]), f32_of(regs[0x362]), f32_of(regs[0x363])};
-            if (((arg >> 2) & 0xF) == 0xF) ID3D11DeviceContext_ClearRenderTargetView(ctx, s->rtv, color);
-            else clear_channels(s, color, (arg >> 2) & 0xF);   /* only some channels: a masked draw */
+            if (((arg >> 2) & 0xF) == 0xF) {
+                gpu_times_before();
+                ID3D11DeviceContext_ClearRenderTargetView(ctx, s->rtv, color);
+                gpu_times_after_ex(2, "clear_rtv", "-", s->width, s->height, 0);
+            } else {
+                gpu_times_before();
+                clear_channels(s, color, (arg >> 2) & 0xF);   /* only some channels: a masked draw */
+                gpu_times_after_ex(2, "clear_ch", "-", s->width, s->height, 3);
+            }
         }
     }
     if (arg & 3) {   /* depth, stencil */
         u64 va = (u64)regs[0x3F8] << 32 | regs[0x3F9];
         Surface *s = surface(gpu_va_to_guest(va), regs[0x48A], regs[0x48B], regs[0x3FA], 1);
-        if (s) ID3D11DeviceContext_ClearDepthStencilView(ctx, s->dsv, (arg & 1 ? D3D11_CLEAR_DEPTH : 0) | (arg & 2 ? D3D11_CLEAR_STENCIL : 0),
-                                                         f32_of(regs[0x364]), (UINT8)regs[0x368]);
+        if (s) {
+            gpu_times_before();
+            ID3D11DeviceContext_ClearDepthStencilView(ctx, s->dsv, (arg & 1 ? D3D11_CLEAR_DEPTH : 0) | (arg & 2 ? D3D11_CLEAR_STENCIL : 0),
+                                                      f32_of(regs[0x364]), (UINT8)regs[0x368]);
+            gpu_times_after_ex(2, "clear_dsv", "-", s->width, s->height, 0);
+        }
     }
     leave();
 }
@@ -1718,17 +1821,24 @@ static int newest_first(const void *a, const void *b) {
 static u32 cache_files(const char *dir, Found **out, int all) {
     Found *found = NULL;
     u32 n = 0, cap = 0;
+    const struct { unsigned ver; const char *tag; } stages[] = {
+        {SHADER_CACHE_DXBC_VS_VERSION, "vs"},
+        {SHADER_CACHE_DXBC_VERSION, "ps"},
+        {SHADER_CACHE_DXBC_VERSION, "cs"},
+    };
     char pattern[1100];
-    snprintf(pattern, sizeof pattern, "%s/v%u_*.dxbc", dir, SHADER_CACHE_DXBC_VERSION);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
-    for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFileA(h, &fd)) {
-        if (!all && ((u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime) < SHADER_CACHE_PLAYED) continue;
-        if (n == cap) found = realloc(found, sizeof *found * (cap = cap * 2 + 1024));
-        snprintf(found[n].name, sizeof found[n].name, "%s", fd.cFileName);
-        found[n++].written = (u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
+    for (int si = 0; si < 3; si++) {
+        snprintf(pattern, sizeof pattern, "%s/v%u_%s_*.dxbc", dir, stages[si].ver, stages[si].tag);
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA(pattern, &fd);
+        for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFileA(h, &fd)) {
+            if (!all && ((u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime) < SHADER_CACHE_PLAYED) continue;
+            if (n == cap) found = realloc(found, sizeof *found * (cap = cap * 2 + 1024));
+            snprintf(found[n].name, sizeof found[n].name, "%s", fd.cFileName);
+            found[n++].written = (u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
+        }
+        if (h != INVALID_HANDLE_VALUE) FindClose(h);
     }
-    if (h != INVALID_HANDLE_VALUE) FindClose(h);
     if (n) qsort(found, n, sizeof *found, newest_first);
     *out = found;
     return n;
@@ -1848,7 +1958,8 @@ static u32 prewarm_queue_named(const char *list, u32 total, Shader **head, Shade
         if (!m || line[0] == '#') continue;
         (*listed)++;
         if (*queued >= total) continue;
-        snprintf(fname, sizeof fname, "v%u_%s.dxbc", SHADER_CACHE_DXBC_VERSION, line);
+        unsigned ver = strncmp(line, "vs_", 3) == 0 ? SHADER_CACHE_DXBC_VS_VERSION : SHADER_CACHE_DXBC_VERSION;
+        snprintf(fname, sizeof fname, "v%u_%s.dxbc", ver, line);
         snprintf(file, sizeof file, "%s/%s", cache_dir(), fname);
         if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) continue;   /* (not made by Prepare Shaders here) */
         if (*queued == *cap) {
@@ -2539,7 +2650,8 @@ static u32 warm_order_listed(Found *files, u32 n) {
             if (!more) break;
             names = more;
         }
-        snprintf(fname, sizeof fname, "v%u_%s.dxbc", SHADER_CACHE_DXBC_VERSION, line);
+        unsigned ver = strncmp(line, "vs_", 3) == 0 ? SHADER_CACHE_DXBC_VS_VERSION : SHADER_CACHE_DXBC_VERSION;
+        snprintf(fname, sizeof fname, "v%u_%s.dxbc", ver, line);
         names[count++] = name_hash(fname);
     }
     fclose(f);
@@ -3792,13 +3904,12 @@ static void wait_cached_shader(Shader *s, int stage) {
     }
     u64 t0 = GetTickCount64();
     bump_shader(s);   /* (its draw waits: it goes ahead of the loads queued before it) */
-    /* DXVK's loads measured well inside 50 ms; native Direct3D's (the first-use logs) reached
-     * 140 ms on a cold disk, so give them upstream's 250 ms budget. */
-    u64 until = t0 + (on_dxvk() ? 50 : 250);
+    /* Wait up to 250 ms total for a disk-cached shader (matching native D3D's budget; under Linux
+     * CPU contention a cached DXBC load into DXVK/Mesa can take 50-100 ms and otherwise skips its first draw). */
+    u64 budget = 250;
+    u64 until = t0 + budget;
 #ifndef _WIN32
-    /* (50 ms for the program, not for each draw that asks for it: one whose making took 429 ms held eight draws
-     * 50 ms each. After that its draws are skipped until it is ready, as a program's not in the cache are.) */
-    if (s->waited_ms >= 50) return;
+    if (s->waited_ms >= budget) return;
     until -= s->waited_ms;
 #endif
     for (; s->state == 0 && GetTickCount64() < until;) wait_pause();
@@ -3878,6 +3989,7 @@ static ID3D11ShaderResourceView *ring_alloc(u32 size, u8 **dst, u32 *cls) {
     u32 i = rings[c].next++;
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)rings[c].buf, 0, how, 0, &m))) return NULL;
+    if (gpu_times_state == 2) gt_stats.ring_allocs++;
     *dst = (u8 *)m.pData + (size_t)i * ring_chunk[c];
     *cls = c;
     return rings[c].srv[i];
@@ -4004,6 +4116,7 @@ static ID3D11ShaderResourceView *upload_gpu(int stage, u32 slot, u64 va, u32 siz
         if (lu->copy) memcpy(lu->copy, src, size);
         else keep = 0;
     }
+    if (slot >= 18 && slot < 96) gt_note_vb(va, size);
     u8 *dst;
     u32 c;
     ID3D11ShaderResourceView *v = ring_alloc(padded, &dst, &c);
@@ -4041,6 +4154,11 @@ static ID3D11ShaderResourceView *upload_raw(int stage, u32 slot, const void *dat
     gfx_stat_upload_kind[slot < 18 ? 0 : slot < 96 ? 1 : 2] += size;   /* constant buffers, vertex streams, storage buffers */
     ID3D11ShaderResourceView *r = ring_upload(data, size);
     if (r) return r;
+    if (gpu_times_state == 2) {
+        gt_stats.raw_uploads_gt64k++;
+        gt_stats.raw_upload_bytes_gt64k += size;
+        gt_note_gap(16);
+    }
     if (size > u->cap) {
         if (u->srv) ID3D11ShaderResourceView_Release(u->srv);
         if (u->buf) ID3D11Buffer_Release(u->buf);
@@ -4208,6 +4326,7 @@ static int resident_take_edge(Resident *r, u64 g, u8 *was, u32 n, u8 *taken) {
     memcpy(was, now, n);
     *taken = 1;
     D3D11_BOX box = {(UINT)(g - r->guest), 0, 0, (UINT)(g - r->guest + n), 1, 1};
+    gt_note_upd_sub();
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)r->buf, 0, &box, was, 0, 0);
     gfx_stat_resident_pages++;
     return 1;
@@ -4253,6 +4372,7 @@ static void resident_sync(Resident *r, int every_frame) {
         u8 now[0x1000];
         if (!read_guarded(now, pg, 0x1000)) continue;   /* (gone: left as it is) */
         D3D11_BOX box = {(UINT)(pg - r->guest), 0, 0, (UINT)(pg + 0x1000 - r->guest), 1, 1};
+        gt_note_upd_sub();
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)r->buf, 0, &box, now, 0, 0);
         gfx_stat_resident_pages++;
     }
@@ -4410,6 +4530,7 @@ static Resident *resident_acquire(u64 va, u32 size) {
             Resident *r = &residents[i];
             if (r->va >= merged.va && r->va + r->size <= merged.va + merged.size && r->buf != merged.buf) {
                 D3D11_BOX box = {0, 0, 0, (r->size + 3) & ~3u, 1, 1};
+                gt_note_copy_sub();
                 ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)merged.buf, 0, (UINT)(r->va - merged.va), 0, 0,
                                                           (ID3D11Resource *)r->buf, 0, &box);
                 resident_drop(r);
@@ -4431,6 +4552,7 @@ static void resident_patch(ID3D11Buffer *dst, u64 va, u64 size) {
         if (lo >= hi) continue;
         resident_sync(r, 0);
         D3D11_BOX box = {(UINT)(lo - r->va), 0, 0, (UINT)(hi - r->va), 1, 1};
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)dst, 0, (UINT)(lo - va), 0, 0, (ID3D11Resource *)r->buf, 0, &box);
     }
 }
@@ -4469,6 +4591,7 @@ static ID3D11ShaderResourceView *upload_composed(int stage, u32 slot, u64 va, co
         c->cap = cap;
     }
     D3D11_BOX box = {0, 0, 0, size, 1, 1};
+    gt_note_upd_sub();
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)c->buf, 0, &box, data, 0, 0);
     resident_patch(c->buf, va, size);
     return c->srv;
@@ -4477,6 +4600,7 @@ static ID3D11ShaderResourceView *upload_composed(int stage, u32 slot, u64 va, co
 /* The copy engine and resident data. */
 int d3d11_copy_resident(u64 dst_va, u64 src_va, u64 bytes) {
     if (!bytes || bytes > (256u << 20) || !enter()) return 0;
+    leave_compute();
     Resident *src = resident_overlapping_gpu(src_va, (u32)bytes);
     if (!src || src_va < src->va || src_va + bytes > src->va + src->size) {
         leave();
@@ -4487,10 +4611,11 @@ int d3d11_copy_resident(u64 dst_va, u64 src_va, u64 bytes) {
     src = resident_covering(src_va, src_va + bytes);
     if (!dst || !src) { leave(); return 0; }
     D3D11_BOX box = {(UINT)(src_va - src->va), 0, 0, (UINT)(src_va - src->va + bytes), 1, 1};
-    if (dst != src)
+    if (dst != src) {
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)dst->buf, 0, (UINT)(dst_va - dst->va), 0, 0,
                                                   (ID3D11Resource *)src->buf, 0, &box);
-    else {   /* within one buffer: through a scratch one */
+    } else {   /* within one buffer: through a scratch one */
         static ID3D11Buffer *tmp;
         static u32 tmp_cap;
         if (bytes > tmp_cap) {
@@ -4499,8 +4624,10 @@ int d3d11_copy_resident(u64 dst_va, u64 src_va, u64 bytes) {
             D3D11_BUFFER_DESC bd = {tmp_cap, D3D11_USAGE_DEFAULT, 0, 0, 0, 0};
             if (FAILED(ID3D11Device_CreateBuffer(dev, &bd, NULL, &tmp))) { tmp = NULL; tmp_cap = 0; leave(); return 0; }
         }
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)tmp, 0, 0, 0, 0, (ID3D11Resource *)src->buf, 0, &box);
         D3D11_BOX all = {0, 0, 0, (UINT)bytes, 1, 1};
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)dst->buf, 0, (UINT)(dst_va - dst->va), 0, 0,
                                                   (ID3D11Resource *)tmp, 0, &all);
     }
@@ -4511,6 +4638,7 @@ int d3d11_copy_resident(u64 dst_va, u64 src_va, u64 bytes) {
 /* Bring the GPU's data for [va, va + bytes) back to guest memory (waits for the GPU). */
 void d3d11_resident_flush(u64 va, u64 bytes) {
     if (!enter()) return;
+    leave_compute();
     guest_wrote(va, bytes);
     for (u32 i = 0; i < nresidents; i++) {
         Resident *r = &residents[i];
@@ -4523,6 +4651,7 @@ void d3d11_resident_flush(u64 va, u64 bytes) {
         ID3D11Buffer *st;
         if (FAILED(ID3D11Device_CreateBuffer(dev, &sd, NULL, &st))) continue;
         D3D11_BOX box = {(UINT)(lo - r->va), 0, 0, (UINT)(hi - r->va), 1, 1};
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)st, 0, 0, 0, 0, (ID3D11Resource *)r->buf, 0, &box);
         D3D11_MAPPED_SUBRESOURCE m;
         gfx_stat_gpu_waits++;
@@ -4545,6 +4674,7 @@ static void kept_flush(void);
 /* Guest memory in [va, va + bytes) changed under a resident region: update the GPU's copy. */
 void d3d11_resident_written(u64 va, u64 bytes) {
     if (!bytes || !enter()) return;
+    leave_compute();
     guest_wrote(va, bytes > (256u << 20) ? 0 : bytes);
     if (bytes > (256u << 20)) { leave(); return; }
     kept_flush();
@@ -4560,6 +4690,7 @@ void d3d11_resident_written(u64 va, u64 bytes) {
         u8 *data = malloc((size_t)(hi - lo));
         read_gpu(lo, (u32)(hi - lo), data);
         D3D11_BOX box = {(UINT)(lo - r->va), 0, 0, (UINT)(hi - r->va), 1, 1};
+        gt_note_upd_sub();
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)r->buf, 0, &box, data, 0, 0);
         free(data);
         if (r->guest >= ALIAS_BASE && r->guest + r->size <= ALIAS_BASE + ALIAS_SIZE) { resident_watch_reset(r); resident_snapshot(r); }
@@ -5314,19 +5445,44 @@ static D3D11_PRIMITIVE_TOPOLOGY topology(u32 t) {
  * and copy-engine writes - the HUD's positions change between draws that way) are applied to
  * them in order, and what the CPU wrote is found by the write watch, asked at a buffer's first
  * use in each submission; memory outside the watched area is never kept. */
-typedef struct KeptCb { u64 va, guest, used, checked, seen; u32 size, mapped; int stale; ID3D11Buffer *buf; ID3D11ShaderResourceView *srv; u8 *shadow; } KeptCb;
+typedef struct KeptCb {
+    u64 va, guest, used, checked, seen;
+    u32 size, mapped, reloads, hits_since_reload;
+    int stale;
+    u8 is_vb;
+    ID3D11Buffer *buf;
+    ID3D11ShaderResourceView *srv;
+    u8 *shadow;
+} KeptCb;
 extern u64 gpu_stat_batches;   /* (gpu.c: submissions so far) */
-#define KEPT_SETS 256
-#define KEPT_WAYS 4
+#define KEPT_SETS 512
+#define KEPT_WAYS 8
 static KeptCb kept[KEPT_SETS * KEPT_WAYS];
 static u64 kept_clock;
 static u16 kept_blocks[1 << 16];   /* how many kept buffers touch each (hashed) 64 KB block of GPU VA */
 #define KEPT_BLOCK(block) ((u32)((u64)(block) * 0x9E3779B97F4A7C15ull >> 48))
+#define KEPT_SET_IDX(va) ((u32)((((va) >> 4) * 0x9E3779B97F4A7C15ull >> 55) & (KEPT_SETS - 1)))
 /* Command stream writes not yet applied to kept buffers: per thread (a command list runs on
  * the thread that submits it, its draws too), so extending the run needs no lock. */
 static __declspec(thread) u64 pending_lo, pending_hi;
 static int kept_verify = -1;   /* SSBU_KEPT_VERIFY (debugging): keep a copy of what each holds, and report draws that find memory different */
 u64 gfx_stat_kept_mismatches, gfx_stat_kept_made, gfx_stat_kept_applied, gfx_stat_kept_reloaded;
+static u64 gfx_stat_kept_vb_made, gfx_stat_kept_vb_reloaded, gfx_stat_kept_vb_hits, gfx_stat_kept_vb_dyn_skip;
+#define VB_DYN_MAX 64
+static struct { u64 va, until; u32 size; } vb_dyn[VB_DYN_MAX];
+static u32 vb_dyn_next;
+
+static int vb_is_dynamic(u64 va, u32 size) {
+    for (u32 i = 0; i < VB_DYN_MAX; i++)
+        if (vb_dyn[i].va == va && vb_dyn[i].size == size && gfx_stat_presented < vb_dyn[i].until) return 1;
+    return 0;
+}
+static void vb_mark_dynamic(u64 va, u32 size) {
+    for (u32 i = 0; i < VB_DYN_MAX; i++)
+        if (vb_dyn[i].va == va && vb_dyn[i].size == size) { vb_dyn[i].until = gfx_stat_presented + 300; return; }
+    vb_dyn[vb_dyn_next] = (typeof(vb_dyn[0])){va, gfx_stat_presented + 300, size};
+    vb_dyn_next = (vb_dyn_next + 1) % VB_DYN_MAX;
+}
 
 static void kept_blocks_add(const KeptCb *e, int d) {
     for (u64 b = e->va >> 16; b <= (e->va + e->size - 1) >> 16; b++) kept_blocks[KEPT_BLOCK(b)] += (u16)d;
@@ -5355,11 +5511,12 @@ static void kept_apply(u64 lo, u64 hi) {
         u64 g = gpu_va_contig(a, z - a);
         if (g != e->guest + (a - e->va)) { e->stale = 1; continue; }
         D3D11_BOX box = {(UINT)(a - e->va), 0, 0, (UINT)(z - e->va), 1, 1};
+        gt_note_upd_sub();
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)e->buf, 0, &box, P(void, e->guest + (a - e->va)), 0, 0);
         if (e->shadow) memcpy(e->shadow + (a - e->va), P(void, e->guest + (a - e->va)), (size_t)(z - a));
         gfx_stat_kept_applied++;
         gfx_stat_upload_bytes += z - a;
-        gfx_stat_upload_kind[0] += z - a;
+        gfx_stat_upload_kind[e->is_vb ? 1 : 0] += z - a;
     }
 }
 
@@ -5395,7 +5552,7 @@ static u32 kept_mapped(u64 va, u64 g, u32 size) {
 }
 
 static ID3D11ShaderResourceView *kept_cb(u64 va, u32 size) {
-    KeptCb *set = &kept[((va >> 4) * 0x9E3779B97F4A7C15ull >> 56) * KEPT_WAYS], *e = NULL, *lru = &set[0];
+    KeptCb *set = &kept[KEPT_SET_IDX(va) * KEPT_WAYS], *e = NULL, *lru = &set[0];
     for (u32 w = 0; w < KEPT_WAYS && !e; w++) {
         if (set[w].srv && set[w].va == va && set[w].size == size) e = &set[w];
         else if (set[w].used < lru->used) lru = &set[w];
@@ -5411,6 +5568,7 @@ static ID3D11ShaderResourceView *kept_cb(u64 va, u32 size) {
         }
         if (e->stale) {   /* take it all again */
             D3D11_BOX box = {0, 0, 0, e->mapped, 1, 1};
+            gt_note_upd_sub();
             ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)e->buf, 0, &box, P(void, g), 0, 0);
             if (e->shadow) memcpy(e->shadow, P(void, g), e->mapped);
             gfx_stat_kept_reloaded++;
@@ -5459,6 +5617,84 @@ static ID3D11ShaderResourceView *kept_cb(u64 va, u32 size) {
     return e->srv;
 }
 
+static ID3D11ShaderResourceView *kept_vb(u64 va, u32 size) {
+    static int no_kept_vb = -1;
+    if (no_kept_vb < 0) no_kept_vb = getenv("SSBU_NO_KEPT_VB") != NULL;
+    if (no_kept_vb || size < 0x1000) return NULL;
+    KeptCb *set = &kept[KEPT_SET_IDX(va) * KEPT_WAYS], *e = NULL, *lru = &set[0];
+    for (u32 w = 0; w < KEPT_WAYS && !e; w++) {
+        if (set[w].srv && set[w].va == va && set[w].size == size) e = &set[w];
+        else if (set[w].used < lru->used) lru = &set[w];
+    }
+    u64 g = gpu_va_to_guest(va);
+    if (e && e->guest == g && ((e->checked == gpu_stat_batches && !e->stale) || kept_mapped(va, g, size) == e->mapped)) {
+        if (e->checked != gpu_stat_batches) {
+            if (watch_written(g, e->mapped, &e->seen)) e->stale = 1;
+            e->checked = gpu_stat_batches;
+        }
+        if (e->stale) {
+            if (e->is_vb && e->hits_since_reload == 0 && ++e->reloads >= 3) {
+                vb_mark_dynamic(va, size);
+                kept_drop(e);
+                gfx_stat_kept_vb_dyn_skip++;
+                return NULL;
+            }
+            D3D11_BOX box = {0, 0, 0, e->mapped, 1, 1};
+            gt_note_upd_sub();
+            ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)e->buf, 0, &box, P(void, g), 0, 0);
+            if (e->shadow) memcpy(e->shadow, P(void, g), e->mapped);
+            if (e->is_vb) gfx_stat_kept_vb_reloaded++; else gfx_stat_kept_reloaded++;
+            gfx_stat_upload_bytes += e->mapped;
+            gfx_stat_upload_kind[e->is_vb ? 1 : 0] += e->mapped;
+            e->hits_since_reload = 0;
+            e->stale = 0;
+        } else {
+            e->hits_since_reload++;
+            e->reloads = 0;
+            if (e->is_vb) gfx_stat_kept_vb_hits++;
+        }
+        e->used = ++kept_clock;
+        if (e->shadow && memcmp(e->shadow, P(void, g), e->mapped)) {
+            u32 o = 0;
+            while (o + 4 <= e->mapped && !memcmp(e->shadow + o, P(u8, g) + o, 4)) o += 4;
+            if (gfx_stat_kept_mismatches++ < 200)
+                fprintf(stderr, "[kept] va %#llx (%#x bytes) +%#x: kept %08x, memory %08x (submission %llu)\n", va, e->mapped, o,
+                        ld32((u64)(e->shadow + o)), ld32(g + o), gpu_stat_batches);
+        }
+        return e->srv;
+    }
+    if (!g || vb_is_dynamic(va, size)) return NULL;
+    u32 mapped = kept_mapped(va, g, size);
+    if (mapped != size || !watched(g, mapped)) return NULL;
+    if (!e) e = lru;
+    kept_drop(e);
+    if (kept_verify < 0) kept_verify = getenv("SSBU_KEPT_VERIFY") != NULL;
+    u32 cap = (size + 15) & ~15u;
+    D3D11_BUFFER_DESC bd = {cap, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, 0};
+    u8 *init = calloc(1, cap);
+    watch_written(g, mapped, &e->seen);
+    memcpy(init, P(void, g), mapped);
+    D3D11_SUBRESOURCE_DATA sd = {init, 0, 0};
+    HRESULT hr = ID3D11Device_CreateBuffer(dev, &bd, &sd, &e->buf);
+    free(init);
+    if (FAILED(hr)) { e->buf = NULL; return NULL; }
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd;
+    memset(&vd, 0, sizeof vd);
+    vd.Format = DXGI_FORMAT_R32_TYPELESS;
+    vd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+    vd.BufferEx.NumElements = cap / 4;
+    vd.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+    if (FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)e->buf, &vd, &e->srv))) { ID3D11Buffer_Release(e->buf); e->buf = NULL; return NULL; }
+    e->va = va; e->guest = g; e->size = size; e->mapped = mapped; e->used = ++kept_clock; e->checked = gpu_stat_batches;
+    e->is_vb = 1; e->reloads = 0; e->hits_since_reload = 0;
+    if (kept_verify) { e->shadow = malloc(mapped); memcpy(e->shadow, P(void, g), mapped); }
+    gfx_stat_kept_vb_made++;
+    kept_blocks_add(e, 1);
+    gfx_stat_upload_bytes += size;
+    gfx_stat_upload_kind[1] += size;
+    return e->srv;
+}
+
 /* ---- draw state, set only when it changes ---------------------------------------------
  * A draw sets the whole pipeline; most of it is what the draw before set. What the context has
  * is mirrored here, and anything else that uses the context (clears, blits, compute, captures,
@@ -5483,6 +5719,10 @@ static struct {
     ID3D11Buffer *ib;
     DXGI_FORMAT ib_format;
     int fixed_set;   /* input layout and the per-draw constant buffer bound */
+    int in_compute, cs_cb_set;
+    void *cs;
+    ID3D11ShaderResourceView *cs_srv[18];
+    ID3D11UnorderedAccessView *cs_uav[16];
 } cur;
 
 static void forget_resource_bindings(void) {
@@ -5503,6 +5743,18 @@ static void forget_draw_state(void) {
     cur.topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
     cur.ib = UNKNOWN_PTR;
     cur.fixed_set = 0;
+    cur.cs = UNKNOWN_PTR;
+    cur.cs_cb_set = 0;
+    for (u32 i = 0; i < 18; i++) cur.cs_srv[i] = UNKNOWN_PTR;
+    for (u32 i = 0; i < 16; i++) cur.cs_uav[i] = UNKNOWN_PTR;
+}
+
+static void leave_compute(void) {
+    if (!cur.in_compute) return;
+    ID3D11UnorderedAccessView *none[16] = {0};
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 16, none, NULL);
+    cur.in_compute = 0;
+    forget_draw_state();
 }
 
 /* The pipeline state DXVK makes a Vulkan pipeline from: both shaders, the targets, the blend,
@@ -5775,25 +6027,6 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
 /* SSBU_GPU_TIMES=<second>: the draws of one frame from then on timed on the GPU (a timestamp
  * before and after each), and the costliest shader pairs written to the log - what a frame asks
  * of the graphics card, draw by draw. */
-#define GPU_TIMES_MAX 8192
-static int gpu_times_state;   /* 0: not asked for, 1: waiting for the second, 2: timing a frame, 3: done */
-static ID3D11Query *gpu_times_q[GPU_TIMES_MAX + 2], *gpu_times_disjoint;
-static u32 gpu_times_n;
-static struct { char vs[24], ps[24]; u32 w, h; } gpu_times_what[GPU_TIMES_MAX / 2];
-
-static void gpu_times_before(void) {
-    if (gpu_times_state != 2 || gpu_times_n + 2 > GPU_TIMES_MAX) return;
-    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[gpu_times_n]);
-}
-static void gpu_times_after(const char *vs, const char *ps, u32 w, u32 h) {
-    if (gpu_times_state != 2 || gpu_times_n + 2 > GPU_TIMES_MAX) return;
-    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[gpu_times_n + 1]);
-    u32 k = gpu_times_n / 2;
-    snprintf(gpu_times_what[k].vs, sizeof gpu_times_what[k].vs, "%s", vs);
-    snprintf(gpu_times_what[k].ps, sizeof gpu_times_what[k].ps, "%s", ps);
-    gpu_times_what[k].w = w; gpu_times_what[k].h = h;
-    gpu_times_n += 2;
-}
 /* (at each present) */
 static void gpu_times_frame(void) {
     if (gpu_times_state == 0) {
@@ -5809,43 +6042,100 @@ static void gpu_times_frame(void) {
         ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)gpu_times_disjoint);
         ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[GPU_TIMES_MAX]);
         gpu_times_n = 0;
+        gpu_times_reset_stats();
         gpu_times_state = 2;
         return;
     }
     if (gpu_times_state != 2) return;
+    static u32 gt_retries;
     gpu_times_state = 3;
     ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[GPU_TIMES_MAX + 1]);
     ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_disjoint);
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
     while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)gpu_times_disjoint, &dj, sizeof dj, 0) == S_FALSE) Sleep(1);
-    if (dj.Disjoint || !dj.Frequency) { fprintf(stderr, "[gpu times] the GPU clock changed during the frame: not timed\n"); return; }
+    if (dj.Disjoint || !dj.Frequency || (gt_stats.draws < 100 && gt_retries < 10)) {
+        if (gt_retries < 10) {
+            gt_retries++;
+            fprintf(stderr, "[gpu times] retrying (disjoint=%d freq=%llu draws=%u attempt=%u)\n",
+                    (int)dj.Disjoint, (unsigned long long)dj.Frequency, gt_stats.draws, gt_retries);
+            ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)gpu_times_disjoint);
+            ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)gpu_times_q[GPU_TIMES_MAX]);
+            gpu_times_n = 0;
+            gpu_times_reset_stats();
+            gpu_times_state = 2;
+            return;
+        }
+        fprintf(stderr, "[gpu times] the GPU clock changed during the frame (or <100 draws after retries): not timed\n");
+        return;
+    }
     UINT64 *t = calloc(GPU_TIMES_MAX + 2, sizeof *t);
     for (u32 i = 0; i < gpu_times_n; i++) ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)gpu_times_q[i], &t[i], sizeof t[i], 0);
     for (u32 i = GPU_TIMES_MAX; i < GPU_TIMES_MAX + 2; i++) ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)gpu_times_q[i], &t[i], sizeof t[i], 0);
-    double us = 1e6 / (double)dj.Frequency, total = (double)(t[GPU_TIMES_MAX + 1] - t[GPU_TIMES_MAX]) * us, drawn = 0;
-    /* by shader pair and target size: count, time */
-    struct { u32 first, count; double us; } *g = calloc(GPU_TIMES_MAX / 2, sizeof *g);
+    double us = 1e6 / (double)dj.Frequency, total = (double)(t[GPU_TIMES_MAX + 1] - t[GPU_TIMES_MAX]) * us, ops_sum = 0;
+    u32 nops = gpu_times_n / 2;
+    double kind_us[5] = {0};
+    u32 kind_n[5] = {0};
+    double head_gap = nops && t[0] > t[GPU_TIMES_MAX] ? (double)(t[0] - t[GPU_TIMES_MAX]) * us : 0;
+    double tail_gap = nops && t[GPU_TIMES_MAX + 1] > t[2 * nops - 1] ? (double)(t[GPU_TIMES_MAX + 1] - t[2 * nops - 1]) * us : 0;
+    double inter_gap = 0;
+    u32 gap_cnt[7] = {0}, gap_none_cnt = 0;
+    double gap_us[7] = {0}, gap_none_us = 0;
+    static const char *const kind_name[5] = {"draw", "compute", "clear", "blit2d", "present"};
+    static const char *const gap_name[7] = {"fence", "rt_chg", "upd_sub", "copy_sub", "raw_gt64k", "params_disc", "prev_nondraw"};
+    /* by (kind, shader pair, target size): count, verts, time */
+    struct { u32 first, count; u64 verts; double us; } *g = calloc(GPU_TIMES_MAX / 2, sizeof *g);
     u32 ng = 0;
-    for (u32 k = 0; k < gpu_times_n / 2; k++) {
+    for (u32 k = 0; k < nops; k++) {
         double d = t[2 * k + 1] > t[2 * k] ? (double)(t[2 * k + 1] - t[2 * k]) * us : 0;
-        drawn += d;
+        ops_sum += d;
+        u32 kd = gpu_times_what[k].kind;
+        if (kd < 5) { kind_us[kd] += d; kind_n[kd]++; }
+        if (k > 0) {
+            double gp = t[2 * k] > t[2 * k - 1] ? (double)(t[2 * k] - t[2 * k - 1]) * us : 0;
+            inter_gap += gp;
+            u32 gf = gpu_times_what[k].gap_flags;
+            if (!gf) { gap_none_cnt++; gap_none_us += gp; }
+            else {
+                for (u32 b = 0; b < 7; b++) if (gf & (1u << b)) { gap_cnt[b]++; gap_us[b] += gp; }
+            }
+        }
         u32 j = 0;
         for (; j < ng; j++) {
             u32 f = g[j].first;
-            if (!strcmp(gpu_times_what[f].vs, gpu_times_what[k].vs) && !strcmp(gpu_times_what[f].ps, gpu_times_what[k].ps) &&
+            if (gpu_times_what[f].kind == kd &&
+                !strcmp(gpu_times_what[f].vs, gpu_times_what[k].vs) && !strcmp(gpu_times_what[f].ps, gpu_times_what[k].ps) &&
                 gpu_times_what[f].w == gpu_times_what[k].w && gpu_times_what[f].h == gpu_times_what[k].h) break;
         }
         if (j == ng) g[ng++].first = k;
         g[j].count++;
+        g[j].verts += gpu_times_what[k].verts;
         g[j].us += d;
     }
-    fprintf(stderr, "[gpu times] one frame: %.0f us on the GPU from start to present, %u draws taking %.0f us; costliest:\n", total, gpu_times_n / 2, drawn);
-    for (u32 shown = 0; shown < 25 && shown < ng; shown++) {
+    fprintf(stderr, "[gpu times] one frame: %.0f us on the GPU from start to present, %u ops taking %.0f us (inter-op gaps %.0f us, head %.0f us, tail %.0f us)\n",
+            total, nops, ops_sum, inter_gap, head_gap, tail_gap);
+    fprintf(stderr, "[gpu times] by kind: draw %.0f us (%u), compute %.0f us (%u), clear %.0f us (%u), blit2d %.0f us (%u), present %.0f us (%u)\n",
+            kind_us[0], kind_n[0], kind_us[1], kind_n[1], kind_us[2], kind_n[2], kind_us[3], kind_n[3], kind_us[4], kind_n[4]);
+    fprintf(stderr, "[gpu times] counters: draws=%u coalesced=%u compute=%u clears=%u blits=%u pres=%u vs_sw=%u ps_sw=%u rt_sw=%u fence_ends=%u upd_sub=%u copy_sub=%u params_disc=%u ring_allocs=%u raw_gt64k=%u (%llu B)\n",
+            gt_stats.draws, gt_stats.coalesced_draws, gt_stats.compute, gt_stats.clears, gt_stats.blits, gt_stats.present_blits,
+            gt_stats.vs_switches, gt_stats.ps_switches, gt_stats.rt_switches, gt_stats.fence_ends,
+            gt_stats.update_subres, gt_stats.copy_subres, gt_stats.params_discards,
+            gt_stats.ring_allocs, gt_stats.raw_uploads_gt64k, (unsigned long long)gt_stats.raw_upload_bytes_gt64k);
+    fprintf(stderr, "[gpu times] draw sizes: <=6:%u 7-64:%u 65-512:%u 513-4096:%u >4096:%u (total_verts=%llu)\n",
+            gt_stats.hist[0], gt_stats.hist[1], gt_stats.hist[2], gt_stats.hist[3], gt_stats.hist[4], (unsigned long long)gt_stats.total_verts);
+    fprintf(stderr, "[gpu times] vb uploads: total=%u (%llu B) unique=%u (%llu B) gt64k=%u (%llu B, unique %llu B) overflow=%u\n",
+            gt_stats.vb_uploads, (unsigned long long)gt_stats.vb_bytes, gt_stats.vb_unique, (unsigned long long)gt_stats.vb_unique_bytes,
+            gt_stats.vb_gt64k_count, (unsigned long long)gt_stats.vb_gt64k_bytes, (unsigned long long)gt_stats.vb_gt64k_unique_bytes, gt_stats.vb_overflow);
+    fprintf(stderr, "[gpu times] gaps (inclusive by flag, %u gaps %.0f us): none %u/%.0fus", nops ? nops - 1 : 0, inter_gap, gap_none_cnt, gap_none_us);
+    for (u32 b = 0; b < 7; b++) fprintf(stderr, " %s %u/%.0fus", gap_name[b], gap_cnt[b], gap_us[b]);
+    fprintf(stderr, "\n[gpu times] costliest:\n");
+    for (u32 shown = 0; shown < 30 && shown < ng; shown++) {
         u32 best = 0;
         for (u32 j = 1; j < ng; j++) if (g[j].us > g[best].us) best = j;
         u32 f = g[best].first;
-        fprintf(stderr, "[gpu times]   %8.0f us  %4u draws  %s %s  %ux%u\n", g[best].us, g[best].count, gpu_times_what[f].vs, gpu_times_what[f].ps,
-                gpu_times_what[f].w, gpu_times_what[f].h);
+        u32 kd = gpu_times_what[f].kind;
+        fprintf(stderr, "[gpu times]   %8.0f us  %4u ops  avg %6.1f us  %9llu v  %-7s %s %s  %ux%u\n",
+                g[best].us, g[best].count, g[best].us / (double)g[best].count, (unsigned long long)g[best].verts,
+                kd < 5 ? kind_name[kd] : "?", gpu_times_what[f].vs, gpu_times_what[f].ps, gpu_times_what[f].w, gpu_times_what[f].h);
         g[best].us = -1;
     }
     free(g);
@@ -5942,6 +6232,7 @@ static void mixed_targets(Surface *const rts[8], const Surface *zsf, ID3D11Rende
     D3D11_BOX box = {0, 0, 0, w, h, 1};
     for (u32 i = 0; i < 8; i++) {
         if (!standin[i]) continue;
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)standin[i]->tex, 0, 0, 0, 0, (ID3D11Resource *)rts[i]->tex, 0, &box);
         rtv[i] = standin[i]->rtv;
         static u32 told;
@@ -5957,12 +6248,20 @@ static void standins_back(Surface *const rts[8], Standin *const standin[8]) {
     for (u32 i = 0; i < 8; i++) {
         if (!standin[i]) continue;
         D3D11_BOX box = {0, 0, 0, standin[i]->w, standin[i]->h, 1};
+        gt_note_copy_sub();
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)rts[i]->tex, 0, 0, 0, 0, (ID3D11Resource *)standin[i]->tex, 0, &box);
     }
 }
 
+static u64 gfx_stat_coalesced;
+
 void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
-    if (!enter()) return;
+    d3d11_draw_instanced(regs, cb, indexed, 1);
+}
+
+void d3d11_draw_instanced(const u32 *regs, const CbBinding cb[STAGES][18], int indexed, u32 instances) {
+    if (!instances || !enter()) return;
+    leave_compute();
     kept_flush();
     if (draw_logging) save_sampled();
     static int state_known;
@@ -6038,6 +6337,7 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
     mixed_targets(rts, zsf, rtv, standin);
     /* (a render target bound as a texture of the same draw is unbound by D3D: fine) */
     if (memcmp(cur.rtv, rtv, sizeof rtv) || cur.dsv != dsv) {
+        if (gpu_times_state == 2) { gt_stats.rt_switches++; gt_note_gap(2); }
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 8, rtv, dsv);
         memcpy(cur.rtv, rtv, sizeof rtv);
         cur.dsv = dsv;
@@ -6238,13 +6538,17 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         }
         stream_skip[j] = 0;
         Resident *part = resident_overlapping_gpu(start, (u32)size);
-        if (!part && !draw_logging) { vsrv[n] = stream_srv[j] = upload_gpu(SHADER_VERTEX, 18 + n, start, (u32)size); continue; }
+        if (!part && !draw_logging) {
+            ID3D11ShaderResourceView *kv = kept_vb(start, (u32)size);
+            vsrv[n] = stream_srv[j] = kv ? kv : upload_gpu(SHADER_VERTEX, 18 + n, start, (u32)size);
+            continue;
+        }
         if (size > stream_cap) { stream_data = realloc(stream_data, size + 16); stream_cap = (u32)size; }
         read_gpu(start, (u32)size, stream_data);
         vsrv[n] = stream_srv[j] = part ? upload_composed(SHADER_VERTEX, 18 + n, start, stream_data, (u32)size) : NULL;
         if (part && draw_logging)
             fprintf(stderr, "[draw]   attr%u: stream %u at %#llx (+%#llx) partly in resident %#llx + %#x\n", n, j, start, size, part->va, part->size);
-        if (!vsrv[n]) vsrv[n] = stream_srv[j] = upload_raw(SHADER_VERTEX, 18 + n, stream_data, (u32)size);
+        if (!vsrv[n]) { gt_note_vb(start, (u32)size); vsrv[n] = stream_srv[j] = upload_raw(SHADER_VERTEX, 18 + n, stream_data, (u32)size); }
         if (draw_logging) {
             u32 off = (fmt >> 7) & 0x3FFF, stride = st & 0xFFF;
             float f[6] = {0};
@@ -6287,6 +6591,7 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         /* the first such draw: its depth texture was refused while the target was writable */
         zsf->sampled_bound = 1;
         dsv = zsf->dsv_ro;
+        if (gpu_times_state == 2) { gt_stats.rt_switches++; gt_note_gap(2); }
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 8, rtv, dsv);
         cur.dsv = dsv;
         forget_resource_bindings();
@@ -6322,6 +6627,7 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
     if (!params_known || memcmp(&params_written, &params, sizeof params)) {
         params_known = 0;
         if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)params_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+            if (gpu_times_state == 2) { gt_stats.params_discards++; gt_note_gap(32); }
             memcpy(m.pData, &params, sizeof params);
             ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)params_buffer, 0);
             params_written = params;
@@ -6334,9 +6640,9 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
         cur.fixed_set = 1;
     }
-    if (cur.vs != vs->obj) { ID3D11DeviceContext_VSSetShader(ctx, (ID3D11VertexShader *)vs->obj, NULL, 0); cur.vs = vs->obj; }
+    if (cur.vs != vs->obj) { if (gpu_times_state == 2) gt_stats.vs_switches++; ID3D11DeviceContext_VSSetShader(ctx, (ID3D11VertexShader *)vs->obj, NULL, 0); cur.vs = vs->obj; }
     void *ps_obj = ps ? ps->obj : NULL;
-    if (cur.ps != ps_obj) { ID3D11DeviceContext_PSSetShader(ctx, (ID3D11PixelShader *)ps_obj, NULL, 0); cur.ps = ps_obj; }
+    if (cur.ps != ps_obj) { if (gpu_times_state == 2) gt_stats.ps_switches++; ID3D11DeviceContext_PSSetShader(ctx, (ID3D11PixelShader *)ps_obj, NULL, 0); cur.ps = ps_obj; }
     /* debug: SSBU_GFX_PS_FILE (HLSL, entry main) replaces the pixel shader named by SSBU_GFX_PS_FOR */
     static const char *ps_for = (const char *)1;
     static ID3D11PixelShader *ps_override;
@@ -6455,6 +6761,11 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
     int swap_faces = force_swap >= 0 ? force_swap : (int)((regs[M_WINDOW_ORIGIN] >> 4) & 1);
     const Shader *first = !vs->drawn ? vs : ps && !ps->drawn ? ps : NULL;   /* (its first draw: timed) */
     u64 first_t0 = first ? rt_clock_ns() : 0;
+    int can_hw_inst = instances > 1 && !draw_logging && !motion_active() && interp_probing != 1;
+    if (can_hw_inst) {
+        for (u32 n = 0; n < 32; n++)
+            if ((vs->info.inputs >> n & 1) && params.attr[n][3] && params.attr[n][2] > 1) { can_hw_inst = 0; break; }
+    }
     for (int pass = 0; pass < (split ? 2 : 1); pass++) {
         if (split) {
             int back_faces = pass == 1, back = back_faces != swap_faces;
@@ -6470,16 +6781,53 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
             ID3D11DeviceContext_RSSetState(ctx, cur.rs);
             ID3D11DeviceContext_OMSetDepthStencilState(ctx, cur.ds, cur.stencil_ref);
         }
-        u64 pipe_t0 = rt_clock_ns();
-        gpu_times_before();
-        if (indexed) ID3D11DeviceContext_DrawIndexed(ctx, regs[M_DRAW_INDEX_COUNT], index_first, (INT)regs[M_GLOBAL_BASE_VERTEX]);
-        else ID3D11DeviceContext_Draw(ctx, regs[M_VERTEX_ARRAY_COUNT], regs[M_VERTEX_ARRAY_START]);
-        double pipe_ms = (double)(rt_clock_ns() - pipe_t0) / 1e6;
-        gpu_times_after(vs->name, ps ? ps->name : "-", rt_w, rt_h);
-        /* Only DXVK's settle reads these states; on another driver the table would grow on every
-         * draw for nothing. */
-        if (on_dxvk() && prewarm_settling) pipeline_note(pipe_ms);
+        u32 inst_verts = indexed ? regs[M_DRAW_INDEX_COUNT] : regs[M_VERTEX_ARRAY_COUNT];
+        if (can_hw_inst) {
+            u64 pipe_t0 = rt_clock_ns();
+            u32 draw_verts = inst_verts * instances;
+            gpu_times_before();
+            if (indexed) ID3D11DeviceContext_DrawIndexedInstanced(ctx, regs[M_DRAW_INDEX_COUNT], instances, index_first, (INT)regs[M_GLOBAL_BASE_VERTEX], 0);
+            else ID3D11DeviceContext_DrawInstanced(ctx, regs[M_VERTEX_ARRAY_COUNT], instances, regs[M_VERTEX_ARRAY_START], 0);
+            double pipe_ms = (double)(rt_clock_ns() - pipe_t0) / 1e6;
+            gpu_times_after_ex(0, vs->name, ps ? ps->name : "-", rt_w, rt_h, draw_verts);
+            if (pass == 0) {
+                gfx_stat_coalesced += instances - 1;
+                if (gpu_times_state == 2) gt_stats.coalesced_draws += instances - 1;
+            }
+            if (on_dxvk() && prewarm_settling) pipeline_note(pipe_ms);
+        } else if (instances > 1) {
+            for (u32 inst = 0; inst < instances; inst++) {
+                if (inst > 0) {
+                    params.base[1] = regs[M_GLOBAL_BASE_INSTANCE] + instance_counter + inst;
+                    if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)params_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+                        if (gpu_times_state == 2) { gt_stats.params_discards++; gt_note_gap(32); }
+                        memcpy(m.pData, &params, sizeof params);
+                        ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)params_buffer, 0);
+                    }
+                    params_known = 0;
+                }
+                u64 pipe_t0 = rt_clock_ns();
+                gpu_times_before();
+                if (indexed) ID3D11DeviceContext_DrawIndexed(ctx, regs[M_DRAW_INDEX_COUNT], index_first, (INT)regs[M_GLOBAL_BASE_VERTEX]);
+                else ID3D11DeviceContext_Draw(ctx, regs[M_VERTEX_ARRAY_COUNT], regs[M_VERTEX_ARRAY_START]);
+                double pipe_ms = (double)(rt_clock_ns() - pipe_t0) / 1e6;
+                gpu_times_after_ex(0, vs->name, ps ? ps->name : "-", rt_w, rt_h, inst_verts);
+                if (on_dxvk() && prewarm_settling && inst == 0) pipeline_note(pipe_ms);
+            }
+            params_known = 0;
+        } else {
+            u64 pipe_t0 = rt_clock_ns();
+            gpu_times_before();
+            if (indexed) ID3D11DeviceContext_DrawIndexed(ctx, regs[M_DRAW_INDEX_COUNT], index_first, (INT)regs[M_GLOBAL_BASE_VERTEX]);
+            else ID3D11DeviceContext_Draw(ctx, regs[M_VERTEX_ARRAY_COUNT], regs[M_VERTEX_ARRAY_START]);
+            double pipe_ms = (double)(rt_clock_ns() - pipe_t0) / 1e6;
+            gpu_times_after_ex(0, vs->name, ps ? ps->name : "-", rt_w, rt_h, inst_verts);
+            /* Only DXVK's settle reads these states; on another driver the table would grow on every
+             * draw for nothing. */
+            if (on_dxvk() && prewarm_settling) pipeline_note(pipe_ms);
+        }
     }
+    if (instances > 1) instance_counter += instances - 1;
     standins_back(rts, standin);
     if (first) {
         first_draw_done(rt_clock_ns() - first_t0, first);
@@ -6760,6 +7108,7 @@ static RwBuf *rw_upload(u32 k, const u8 *data, u32 size) {
     memset(b->before, 0, need);
     memcpy(b->before, data, size);
     D3D11_BOX box = {0, 0, 0, need, 1, 1};
+    gt_note_upd_sub();
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b->buf, 0, &box, b->before, 0, 0);
     return b;
 }
@@ -6792,6 +7141,7 @@ static ID3D11UnorderedAccessView *input_uav(u64 va, u32 size) {
     if (b) {
         if (watch_written(g, size, &b->seen)) {   /* written since: take it again */
             D3D11_BOX box = {0, 0, 0, size, 1, 1};
+            gt_note_upd_sub();
             ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b->buf, 0, &box, P(void, g), 0, 0);
             gfx_stat_upload_bytes += size;
             if (b->shadow) memcpy(b->shadow, P(void, g), size);
@@ -6886,7 +7236,7 @@ void d3d11_dispatch(const u32 *regs, const u32 *q) {
     if (!enter()) return;
     kept_flush();
     if (draw_logging) save_sampled();
-    forget_draw_state();   /* (binding outputs for compute drops their bindings as inputs) */
+    if (!cur.in_compute) { forget_draw_state(); cur.in_compute = 1; }
     rings_start_draw();
     u64 region = (u64)regs[M_PROGRAM_REGION] << 32 | regs[M_PROGRAM_REGION + 1];
     u64 g = gpu_va_to_guest(region + q[8]);
@@ -6915,11 +7265,24 @@ void d3d11_dispatch(const u32 *regs, const u32 *q) {
         if (interp_probing) interp_probe_cb(2, cs->hash, cs->name, b, cb[b].address, size, read_gpu);
         const void *m = blend && cb[b].address && size ? motion_block(1, b, 0xFF, cb[b].address, size, read_gpu) : NULL;
         if (m) { srv[b] = upload_raw(SHADER_COMPUTE, b, m, size); continue; }
+        if (cb[b].address && size && !draw_logging) {
+            if (size >= 0x1000 && (srv[b] = kept_cb(cb[b].address, size))) continue;
+            srv[b] = upload_gpu(SHADER_COMPUTE, b, cb[b].address, size);
+            continue;
+        }
         if (cb[b].address && size) read_gpu(cb[b].address, size, data);
         else { size = 16; memset(data, 0, 16); }
         srv[b] = upload_raw(SHADER_COMPUTE, b, data, size);
     }
-    ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 18, srv);
+    {
+        u32 lo = 18, hi = 0;
+        for (u32 i = 0; i < 18; i++)
+            if (cur.cs_srv[i] != srv[i]) { if (lo == 18) lo = i; hi = i + 1; }
+        if (lo < 18) {
+            memcpy(cur.cs_srv + lo, srv + lo, (hi - lo) * sizeof *srv);
+            ID3D11DeviceContext_CSSetShaderResources(ctx, lo, hi - lo, srv + lo);
+        }
+    }
 
     /* storage buffers */
     DrawParams params;
@@ -6975,20 +7338,31 @@ void d3d11_dispatch(const u32 *regs, const u32 *q) {
         if (bound[k] && learned && over) resident_patch(bound[k]->buf, va, size);
         if (bound[k]) { uav[k] = bound[k]->uav; va_of[k] = va; size_of[k] = size; }
     }
-    ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 16, uav, NULL);
+    if (memcmp(cur.cs_uav, uav, sizeof uav)) {
+        ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 16, uav, NULL);
+        memcpy(cur.cs_uav, uav, sizeof uav);
+    }
     D3D11_MAPPED_SUBRESOURCE m;
     params_known = 0;   /* (the next draw writes its own) */
     if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)params_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        if (gpu_times_state == 2) { gt_stats.params_discards++; gt_note_gap(32); }
         memcpy(m.pData, &params, sizeof params);
         ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)params_buffer, 0);
     }
-    ID3D11DeviceContext_CSSetConstantBuffers(ctx, 0, 1, &params_buffer);
-    ID3D11DeviceContext_CSSetShader(ctx, (ID3D11ComputeShader *)cs->obj, NULL, 0);
+    if (!cur.cs_cb_set) {
+        ID3D11DeviceContext_CSSetConstantBuffers(ctx, 0, 1, &params_buffer);
+        cur.cs_cb_set = 1;
+    }
+    if (cur.cs != cs->obj) {
+        ID3D11DeviceContext_CSSetShader(ctx, (ID3D11ComputeShader *)cs->obj, NULL, 0);
+        cur.cs = cs->obj;
+    }
     u64 first_t0 = cs->drawn ? 0 : rt_clock_ns();
+    gpu_times_before();
     ID3D11DeviceContext_Dispatch(ctx, grid[0], grid[1], grid[2]);
+    gpu_times_after_ex(1, cs->name, "-", grid[0], grid[1], grid[0] * grid[1] * grid[2]);
     if (!cs->drawn) { first_draw_done(rt_clock_ns() - first_t0, cs); first_used(cs); cs->drawn = 1; }
-    ID3D11UnorderedAccessView *none[16] = {0};
-    ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 16, none, NULL);
+    if (cs->info.stores && !learned) leave_compute();
     gfx_stat_dispatched++;
     if (!first_dispatch_ns) first_dispatch_ns = rt_now_ns();
     if (draw_logging)
@@ -7004,6 +7378,7 @@ void d3d11_dispatch(const u32 *regs, const u32 *q) {
             if (!b) continue;
             u32 n = (size_of[k] + 3) & ~3u;
             D3D11_BOX box = {0, 0, 0, n, 1, 1};
+            gt_note_copy_sub();
             ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)b->staging, 0, 0, 0, 0, (ID3D11Resource *)b->buf, 0, &box);
             gfx_stat_gpu_waits++;
             if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)b->staging, 0, D3D11_MAP_READ, 0, &m))) continue;
@@ -7071,6 +7446,7 @@ static ID3D11SamplerState *point_sampler;
  * out of memory (a Mii fighter's icon, saved with the fighter). */
 int d3d11_surface_pixels(u64 guest, u32 *width, u32 *height, u8 **pixels) {
     if (!enter()) return 0;
+    leave_compute();
     Surface *s = NULL;
     for (u32 i = 0; i < nsurfaces && !s; i++)
         if (surfaces[i].tex && !surfaces[i].depth && surfaces[i].guest == guest) s = &surfaces[i];
@@ -7106,6 +7482,7 @@ int d3d11_surface_pixels(u64 guest, u32 *width, u32 *height, u8 **pixels) {
 
 void d3d11_blit2d(const u32 *regs) {
     if (!enter()) return;
+    leave_compute();
     if (draw_logging) save_sampled();
     forget_draw_state();
     gfx_stat_blits++;
@@ -7165,7 +7542,9 @@ void d3d11_blit2d(const u32 *regs) {
     ID3D11DeviceContext_RSSetState(ctx, raster_state(&rd));
     ID3D11DeviceContext_OMSetBlendState(ctx, NULL, NULL, 0xFFFFFFFF);
     ID3D11DeviceContext_OMSetDepthStencilState(ctx, NULL, 0);
+    gpu_times_before();
     ID3D11DeviceContext_Draw(ctx, 3, 0);
+    gpu_times_after_ex(3, "blit2d", "-", dw, dh, 3);
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, none);
     leave();
 }
@@ -7309,6 +7688,7 @@ static volatile LONG presented_once;
 void d3d11_present(u64 guest, u32 width, u32 height) {
     (void)width; (void)height;
     if (!enter()) return;
+    leave_compute();
     { void gpu_lat_shown_note(u64 g); gpu_lat_shown_note(guest); }   /* (SSBU_LAT_TRACE: the picture's logic frame, gpu.c) */
     last_present_guest = guest;
     presented_once = 1;
@@ -7411,18 +7791,24 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
         /* the bytes as they are: the display shows them as sRGB, which an sRGB framebuffer's already are */
         ID3D11ShaderResourceView *raw = surface_srv(src, 0);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &raw);
+        gpu_times_before();
         ID3D11DeviceContext_Draw(ctx, 3, 0);
+        gpu_times_after_ex(4, "present_final", "-", final_w, final_h, 3);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
     } else {
         static const float grey[4] = {0.1f, 0.1f, 0.12f, 1};
+        gpu_times_before();
         ID3D11DeviceContext_ClearRenderTargetView(ctx, final_rtv, grey);
+        gpu_times_after_ex(4, "present_grey", "-", final_w, final_h, 0);
     }
     /* then into the window: 16:9, centred, black around it */
     static const float black[4] = {0, 0, 0, 1};
     unsigned fit_x, fit_y, fit_w, fit_h;
     display_fit(back_desc.Width, back_desc.Height, &fit_x, &fit_y, &fit_w, &fit_h);
     D3D11_VIEWPORT wvp = {(float)fit_x, (float)fit_y, (float)fit_w, (float)fit_h, 0, 1};
+    gpu_times_before();
     ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, black);
+    gpu_times_after_ex(4, "present_black", "-", back_desc.Width, back_desc.Height, 0);
     ID3D11RenderTargetView *rtv_srgb = NULL;
     if ((final_w > fit_w || final_h > fit_h) && down_ps && down_cb) {
         /* a picture bigger than its place (render scale): shrunk, each window pixel the average
@@ -7445,7 +7831,9 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
         ID3D11DeviceContext_PSSetShader(ctx, down_ps, NULL, 0);
         ID3D11DeviceContext_PSSetConstantBuffers(ctx, 3, 1, &down_cb);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &final_srv_srgb);
+        gpu_times_before();
         ID3D11DeviceContext_Draw(ctx, 3, 0);
+        gpu_times_after_ex(4, "present_down", "-", fit_w, fit_h, 3);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
         ID3D11DeviceContext_PSSetShader(ctx, blit_ps, NULL, 0);
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
@@ -7453,7 +7841,9 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
         ID3D11DeviceContext_RSSetViewports(ctx, 1, &wvp);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &final_srv);
+        gpu_times_before();
         ID3D11DeviceContext_Draw(ctx, 3, 0);
+        gpu_times_after_ex(4, "present_win", "-", fit_w, fit_h, 3);
         ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
     }
     if (rtv_srgb) ID3D11RenderTargetView_Release(rtv_srgb);
@@ -7590,10 +7980,15 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
             fprintf(stderr, "[stats] %.1f fps | %s | largest constants: %s cb%u, %#x bytes (extent %#x)\n", frames / secs, line,
                     gfx_stat_biggest_cb.shader, gfx_stat_biggest_cb.bank, gfx_stat_biggest_cb.size, gfx_stat_biggest_cb.extent);
             memset(&gfx_stat_biggest_cb, 0, sizeof gfx_stat_biggest_cb);
-            u32 nk = 0;
-            for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++) nk += kept[i].srv != NULL;
+            u32 nk = 0, nkvb = 0;
+            for (u32 i = 0; i < KEPT_SETS * KEPT_WAYS; i++) {
+                if (!kept[i].srv) continue;
+                if (kept[i].is_vb) nkvb++; else nk++;
+            }
             fprintf(stderr, "[stats] kept constant buffers: %u; so far %llu made, %llu updated by the command stream, %llu taken again after CPU writes, %llu mismatches\n",
                     nk, gfx_stat_kept_made, gfx_stat_kept_applied, gfx_stat_kept_reloaded, gfx_stat_kept_mismatches);
+            fprintf(stderr, "[stats] kept vertex buffers: %u; so far %llu made, %llu reloaded, %llu hits, %llu dyn_skipped; coalesced draws: %llu\n",
+                    nkvb, gfx_stat_kept_vb_made, gfx_stat_kept_vb_reloaded, gfx_stat_kept_vb_hits, gfx_stat_kept_vb_dyn_skip, gfx_stat_coalesced);
             fprintf(stderr, "[stats] memory taken away: %llu unmaps heard, %llu resident regions, kept buffers and compute inputs dropped\n",
                     gfx_stat_unmapped, gfx_stat_unmap_dropped);
             static u64 last_compared, compared_frames0;

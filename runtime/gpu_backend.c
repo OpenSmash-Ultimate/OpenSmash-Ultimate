@@ -23,6 +23,7 @@
 static const GfxBackend D3D11 = {
     .clear = d3d11_clear,
     .draw = d3d11_draw,
+    .draw_instanced = d3d11_draw_instanced,
     .present = d3d11_present,
     .blit2d = d3d11_blit2d,
     .dispatch = d3d11_dispatch,
@@ -108,6 +109,7 @@ static void start(void) { InitOnceExecuteOnce(&once, choose, NULL, NULL); }
 /* the entry points that draw: the choice, then the chosen back end's */
 static void start_clear(const u32 *regs, u32 arg) { start(); gfx_backend.clear(regs, arg); }
 static void start_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) { start(); gfx_backend.draw(regs, cb, indexed); }
+static void start_draw_instanced(const u32 *regs, const CbBinding cb[STAGES][18], int indexed, u32 instances) { start(); gfx_draw_instanced(regs, cb, indexed, instances); }
 static void start_present(u64 guest, u32 width, u32 height) { start(); gfx_backend.present(guest, width, height); }
 static void start_blit2d(const u32 *regs) { start(); gfx_backend.blit2d(regs); }
 static void start_dispatch(const u32 *regs, const u32 *qmd) { start(); gfx_backend.dispatch(regs, qmd); }
@@ -128,6 +130,7 @@ static void *unstarted_display_output(void) { return NULL; }
 GfxBackend gfx_backend = {
     .clear = start_clear,
     .draw = start_draw,
+    .draw_instanced = start_draw_instanced,
     .present = start_present,
     .blit2d = start_blit2d,
     .dispatch = start_dispatch,

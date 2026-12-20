@@ -24,7 +24,11 @@ enum { CLASS_FIFO = 0xB06F, CLASS_3D = 0xB197, CLASS_COMPUTE = 0xB1C0, CLASS_DMA
 /* The 3D engine's macro unit (MME): small programs uploaded by the driver and called through
  * methods 0xE00+ - NVN issues its draws and much of its state through them. */
 typedef struct Mme { u32 code[0x2000]; u32 start[0x80]; u32 *params; u32 nparams, cap; u32 calling; } Mme;
-typedef struct Engine { u32 cls; u32 regs[0x1000]; u32 i2m_pos; Mme *mme; CbBinding cb[STAGES][18]; int indexed; } Engine;
+typedef struct Engine {
+    u32 cls; u32 regs[0x1000]; u32 i2m_pos; Mme *mme; CbBinding cb[STAGES][18]; int indexed;
+    int pend_draw, pend_indexed, pend_saw_inc_begin;
+    u32 pend_instances, pend_first_begin, pend_count, pend_first;
+} Engine;
 typedef struct Channel { Engine *sub[8]; u32 fifo[0x40]; } Channel;
 
 static Channel channels[256];
@@ -433,8 +437,68 @@ static void macro_method(Channel *ch, Engine *e, u32 method, u32 arg, int last) 
     }
 }
 
+static int no_inst_coalesce = -1;
+
+static void flush_pending_draw(Engine *e) {
+    if (!e || !e->pend_draw) return;
+    u32 saved_begin = e->regs[M_BEGIN];
+    e->regs[M_BEGIN] = e->pend_first_begin;
+    u32 inst = e->pend_instances;
+    int idx = e->pend_indexed;
+    e->pend_draw = 0;
+    e->pend_instances = 0;
+    e->pend_saw_inc_begin = 0;
+    gfx_draw_instanced(e->regs, e->cb, idx, inst);
+    e->regs[M_BEGIN] = saved_begin;
+}
+
+static void flush_channel_draws(Channel *ch) {
+    if (!ch) return;
+    for (u32 s = 0; s < 8; s++) flush_pending_draw(ch->sub[s]);
+}
+
 static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
     (void)ch;
+    if (e->cls != CLASS_3D) {
+        if (e->pend_draw || method == 0x0AF || method == 0x0C0 || method == 0x237 || method == 0x06C || method == 0x06D)
+            flush_channel_draws(ch);
+    } else if (e->pend_draw) {
+        if (method == M_BEGIN && !e->pend_saw_inc_begin && (arg & (1u << 26)) && (arg & 0xFFFF) == (e->pend_first_begin & 0xFFFF)) {
+            e->pend_saw_inc_begin = 1;
+            e->regs[method] = arg;
+            return;
+        }
+        if (method == M_DRAW_INDEX_COUNT && e->pend_saw_inc_begin && e->pend_indexed && arg == e->pend_count) {
+            e->regs[method] = arg;
+            return;
+        }
+        if (method == M_VERTEX_ARRAY_COUNT && e->pend_saw_inc_begin && !e->pend_indexed && arg == e->pend_count) {
+            e->regs[method] = arg;
+            return;
+        }
+        if (method == M_INDEX_BUFFER + 5 && e->pend_saw_inc_begin && e->pend_indexed && arg == e->pend_first) {
+            e->regs[method] = arg;
+            return;
+        }
+        if (method == M_VERTEX_ARRAY_START && e->pend_saw_inc_begin && !e->pend_indexed && arg == e->pend_first) {
+            e->regs[method] = arg;
+            return;
+        }
+        if (method == 0x585 && e->pend_saw_inc_begin && !gpu_job_hidden) {
+            gpu_stat_draws++;
+            e->pend_instances++;
+            e->pend_saw_inc_begin = 0;
+            if (gpu_lat_on) lat_note_draw(e->regs);
+            return;
+        }
+        int is_action = (method == 0x046 || method == 0x048 || method == 0x6C3 || method == 0x0B2 ||
+                         method == 0x06C || method == 0x06D || method == 0x674 || method == 0x585 ||
+                         method == M_BEGIN || method == M_DRAW_INDEX_COUNT || method == M_VERTEX_ARRAY_COUNT ||
+                         method == M_CB_BIND(0) || method == M_CB_BIND(1) || method == M_CB_BIND(2) ||
+                         method == M_CB_BIND(3) || method == M_CB_BIND(4) || (method >= 0x8E4 && method <= 0x8F3));
+        if (!is_action && e->regs[method] == arg) return;
+        flush_pending_draw(e);
+    }
     e->regs[method] = arg;
     switch (e->cls) {
     case CLASS_3D:
@@ -479,7 +543,24 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
             e->regs[0x8E3] += 4;
             break;
         }
-        case 0x585: gpu_stat_draws++; if (!gpu_job_hidden) gfx_draw(e->regs, e->cb, e->indexed); if (gpu_lat_on && !gpu_job_hidden) lat_note_draw(e->regs); break;
+        case 0x585:
+            gpu_stat_draws++;
+            if (!gpu_job_hidden) {
+                if (no_inst_coalesce < 0) no_inst_coalesce = getenv("SSBU_NO_INST_COALESCE") != NULL;
+                if (!no_inst_coalesce && !gfx_draw_logging()) {
+                    e->pend_draw = 1;
+                    e->pend_indexed = e->indexed;
+                    e->pend_instances = 1;
+                    e->pend_first_begin = e->regs[M_BEGIN];
+                    e->pend_count = e->indexed ? e->regs[M_DRAW_INDEX_COUNT] : e->regs[M_VERTEX_ARRAY_COUNT];
+                    e->pend_first = e->indexed ? e->regs[M_INDEX_BUFFER + 5] : e->regs[M_VERTEX_ARRAY_START];
+                    e->pend_saw_inc_begin = 0;
+                } else {
+                    gfx_draw(e->regs, e->cb, e->indexed);
+                }
+            }
+            if (gpu_lat_on && !gpu_job_hidden) lat_note_draw(e->regs);
+            break;
         case M_DRAW_INDEX_COUNT: e->indexed = 1; break;                                /* indexed draw follows */
         case M_VERTEX_ARRAY_COUNT: e->indexed = 0; break;
         case 0x674: if (!gpu_job_hidden) gfx_clear(e->regs, arg); if (gpu_lat_on && !gpu_job_hidden) lat_note_clear(e->regs, arg); break;             /* clear surface */
@@ -518,6 +599,7 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
 static void method(Channel *ch, u32 sub, u32 m, u32 arg, int last) {
     gpu_stat_methods++;
     if (m < 0x40) {
+        flush_channel_draws(ch);
         if (m == 0) {   /* bind an engine class to the subchannel */
             if (!ch->sub[sub]) ch->sub[sub] = calloc(1, sizeof(Engine));
             ch->sub[sub]->cls = arg & 0xFFFF;
@@ -554,6 +636,7 @@ static int try_cb_batch(Engine *e, u32 mode, u32 m, const u32 *args, u32 avail) 
     if (!g) return 0;
     for (u64 off = 0x1000 - (cb & 0xFFF); off < bytes; off += 0x1000)
         if (gpu_va_to_guest(cb + off) != g + off) return 0;
+    flush_pending_draw(e);
     memcpy(P(void, g), args, (size_t)bytes);
     gpu_rb_wrote(g, bytes);
     gfx_stream_wrote(cb, bytes);
@@ -613,5 +696,6 @@ void gpu_submit(u32 channel, const u64 *entries, u32 count) {
         u64 g = guest(va);
         if (g) run_list(ch, P(u32, g), words);
     }
+    flush_channel_draws(ch);
     gfx_stream_end();
 }
