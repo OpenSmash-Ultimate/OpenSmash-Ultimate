@@ -1093,7 +1093,7 @@ static class Program
         Check(!DiskSpace.Saving(droot) && File.ReadAllText(Path.Combine(droot, "config", "save_disk.txt")) == "off\n", "save disk space: off again");
         File.WriteAllText(Path.Combine(droot, "config", "save_disk.txt"), "ON \r\n");
         Check(DiskSpace.Saving(droot), "save disk space: read whatever the case and line ending");
-        Check(DiskSpace.DataInPlace == "SSBU_DATA_IN_PLACE" && DiskSpace.Trim == "SSBU_TRIM" && DiskSpace.TrimWhat == "c,nsp,map", "save disk space: the build's own switches");
+        Check(DiskSpace.DataInPlace == "SSBU_DATA_IN_PLACE" && DiskSpace.Trim == "SSBU_TRIM" && DiskSpace.TrimWhat == "c,nsp,map,img", "save disk space: the build's own switches");
         Directory.Delete(droot, true);
 
         // the players online of a region (OnlineCount.cs): the accounts service's lobby_status row, fresh rows only

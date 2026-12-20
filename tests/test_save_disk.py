@@ -34,7 +34,7 @@ class SaveDiskTests(unittest.TestCase):
                 env = {"PATH": "x"}
                 self.assertTrue(B.save_disk_setting(d))
                 made = B.save_disk_apply(d, env)
-                on = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map", "SSBU_LINK_MAP": "0"}
+                on = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
                 self.assertEqual(made, on)
                 self.assertEqual(env, {"PATH": "x", **on})
 
@@ -56,11 +56,11 @@ class SaveDiskTests(unittest.TestCase):
         core = (ROOT / "OpenSmash.Core" / "DiskSpace.cs").read_text(encoding="utf-8")
         self.assertEqual(B.SAVE_DISK_FILE.replace("\\", "/"), "config/save_disk.txt")
         self.assertIn("'save_disk.txt'", ps1)
-        self.assertIn("$env:SSBU_TRIM = 'c,nsp,map'", ps1)
+        self.assertIn("$env:SSBU_TRIM = 'c,nsp,map,img'", ps1)
         self.assertIn("$env:SSBU_DATA_IN_PLACE = '1'", ps1)
         self.assertIn("$env:SSBU_LINK_MAP = '0'", ps1)
         self.assertIn('SettingFile = "save_disk.txt"', core)
-        self.assertIn('TrimWhat = "c,nsp,map"', core)
+        self.assertIn('TrimWhat = "c,nsp,map,img"', core)
 
 
 if __name__ == "__main__":

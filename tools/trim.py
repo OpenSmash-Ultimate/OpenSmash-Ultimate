@@ -2,7 +2,7 @@
 """Give back the disk a finished Windows build no longer needs.
 
 Usage:
-  trim.py [--tree <dir>] [--dry] <what>...      what: c, nsp, map, or all
+  trim.py [--tree <dir>] [--dry] <what>...      what: c, nsp, map, img, or all
 
   c     the game's generated C (build\\<module>\\g*.c, about 6 GB): each module's is removed once every object of
         it is compiled and recorded (tools/objcache.py keeps each source's digest, so the objects stay current and
@@ -14,9 +14,11 @@ Usage:
         the game's files are set up, so removed once they are (the program, data and DLC all in place). Setting
         the folder up again from the game's files makes it again (a minute or two).
   map   build\\ssbu.map (0.8 GB): only the profiler reads it. SSBU_LINK_MAP=0 stops the link writing a new one.
+  img   build\\image-*.img (0.3 GB): each module's image as the C generator's workers read it (tools/recomp.py
+        image_file), written again whenever the C is written; nothing else reads them.
 
 Nothing of the game's data, the objects or the program is touched. tools/build_game.py runs this after a build
-that worked when SSBU_TRIM names what (SSBU_TRIM=c,nsp,map); without it nothing is removed, as before."""
+that worked when SSBU_TRIM names what (SSBU_TRIM=c,nsp,map,img); without it nothing is removed, as before."""
 import os
 import subprocess
 import sys
@@ -26,7 +28,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import objcache   # noqa: E402
 
-WHAT = ("c", "nsp", "map")
+WHAT = ("c", "nsp", "map", "img")
 
 
 def module_folders(build):
@@ -118,6 +120,19 @@ def trim_map(tree, dry=False):
     return freed, count, None
 
 
+def trim_img(tree, dry=False):
+    freed = count = 0
+    build = os.path.join(tree, "build")
+    for n in (os.listdir(build) if os.path.isdir(build) else []):
+        p = os.path.join(build, n)
+        if n.startswith("image-") and n.endswith(".img") and os.path.isfile(p):
+            freed += os.path.getsize(p)
+            count += 1
+            if not dry:
+                os.remove(p)
+    return freed, count, None
+
+
 def trim(tree, what, dry=False, log=print):
     """Trim `what` (names of WHAT) of a tree; the bytes freed."""
     total = 0
@@ -131,7 +146,8 @@ def trim(tree, what, dry=False, log=print):
                 log(f"  {os.path.relpath(folder, tree)}: its C stays ({why})")
         log(f"  generated C: {files:,} files, {freed / 2**30:.2f} GB {would}freed")
         total += freed
-    for name, fn, label in (("nsp", trim_nsp, "plain copies of compressed packages"), ("map", trim_map, "the program's map")):
+    for name, fn, label in (("nsp", trim_nsp, "plain copies of compressed packages"), ("map", trim_map, "the program's map"),
+                            ("img", trim_img, "the C generator's module images")):
         if name in what:
             b, n, why = fn(tree, dry)
             log(f"  {label}: " + (f"left ({why})" if why else f"{n} files, {b / 2**30:.2f} GB {would}freed"))
