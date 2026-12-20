@@ -23,6 +23,8 @@
  * (bump the last digits for a change to D3D11 HLSL alone, so SPIR-V and MSL keep their caches).
  * 1001: VERTEX_FETCH_COMPACT (gpu_shader.c). 1002: clustered-light vertex programs at fxc's optimisation level 0 (shader_cache_compile). */
 #define SHADER_CACHE_DXBC_VERSION (SHADER_CACHE_VERSION * 100 + 2)
+/* Vertex-only DXBC revision: 1003 adds aligned common-format fast path in VERTEX_FETCH_COMPACT. */
+#define SHADER_CACHE_DXBC_VS_VERSION (SHADER_CACHE_VERSION * 100 + 3)
 /* MSL files' version: the translator's, and the MSL dialect's own revision (bump the last
  * digits for a change to MSL alone). */
 #define SHADER_CACHE_MSL_VERSION (SHADER_CACHE_VERSION * 100 + 3)
@@ -52,7 +54,8 @@ static inline u64 shader_cache_hash(u64 hash, const u8 *program, u32 size, int s
 }
 
 static inline void shader_cache_file(char *out, size_t n, const char *dir, int stage, u64 hash, u32 vs_outputs, u64 table_hash) {
-    snprintf(out, n, "%s/v%u_%s_%016llx_%08x_%016llx.dxbc", dir, SHADER_CACHE_DXBC_VERSION,
+    snprintf(out, n, "%s/v%u_%s_%016llx_%08x_%016llx.dxbc", dir,
+             stage == SHADER_VERTEX ? SHADER_CACHE_DXBC_VS_VERSION : SHADER_CACHE_DXBC_VERSION,
              stage == SHADER_VERTEX ? "vs" : stage == SHADER_PIXEL ? "ps" : "cs", (unsigned long long)hash, vs_outputs,
              (unsigned long long)table_hash);
 }

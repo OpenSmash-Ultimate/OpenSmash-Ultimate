@@ -5,6 +5,7 @@
 
 void d3d11_clear(const u32 *regs, u32 arg);
 void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed);
+void d3d11_draw_instanced(const u32 *regs, const CbBinding cb[STAGES][18], int indexed, u32 instances);
 void d3d11_present(u64 guest, u32 width, u32 height);
 int d3d11_present_again(void);   /* the last frame once more (gfx_present_again): 1, or 0 before any */
 void d3d11_blit2d(const u32 *regs);

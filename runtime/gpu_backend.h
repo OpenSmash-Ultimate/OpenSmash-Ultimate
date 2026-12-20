@@ -19,6 +19,7 @@ typedef struct CbBinding { u64 address; u32 size; } CbBinding;   /* a bound cons
 typedef struct GfxBackend {
     void (*clear)(const u32 *regs, u32 arg);
     void (*draw)(const u32 *regs, const CbBinding cb[STAGES][18], int indexed);
+    void (*draw_instanced)(const u32 *regs, const CbBinding cb[STAGES][18], int indexed, u32 instances);
     void (*present)(u64 guest, u32 width, u32 height);
     void (*blit2d)(const u32 *regs);
     void (*dispatch)(const u32 *regs, const u32 *qmd);
@@ -43,6 +44,10 @@ extern GfxBackend gfx_backend;   /* (gpu_backend.c) the back end drawing */
 
 static inline void gfx_clear(const u32 *regs, u32 arg) { gfx_backend.clear(regs, arg); }
 static inline void gfx_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) { gfx_backend.draw(regs, cb, indexed); }
+static inline void gfx_draw_instanced(const u32 *regs, const CbBinding cb[STAGES][18], int indexed, u32 instances) {
+    if (gfx_backend.draw_instanced) gfx_backend.draw_instanced(regs, cb, indexed, instances);
+    else gfx_backend.draw(regs, cb, indexed);
+}
 static inline void gfx_present(u64 guest, u32 width, u32 height) { gfx_backend.present(guest, width, height); }
 static inline void gfx_blit2d(const u32 *regs) { gfx_backend.blit2d(regs); }
 static inline void gfx_dispatch(const u32 *regs, const u32 *qmd) { gfx_backend.dispatch(regs, qmd); }
@@ -67,6 +72,10 @@ void gfx_clear(const u32 *regs, u32 arg);
 
 /* A draw has been issued (VERTEX_END_GL), with the 3D engine's state as it stands. */
 void gfx_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed);
+static inline void gfx_draw_instanced(const u32 *regs, const CbBinding cb[STAGES][18], int indexed, u32 instances) {
+    (void)instances;
+    gfx_draw(regs, cb, indexed);
+}
 
 /* Show the frame whose pixels live at this guest address (a block-linear surface). */
 void gfx_present(u64 guest, u32 width, u32 height);
