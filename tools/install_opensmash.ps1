@@ -2112,6 +2112,9 @@ function Step-Build {
         if ((Invoke-Python @((Join-Path $Root 'tools\online_files.py'), (Join-Path $Root 'build'))) -ne 0) {
             Write-Warn 'the Discord files could not be fetched (see above): no Discord sign-in in the game until they are; Play in the launcher tries again'
         }
+        # (SSBU_COMPACT or "Save disk space": the objects and the compiler stored compressed, as after a build -
+        # tools\compact.py, files already compressed are skipped; never a reason to fail the update)
+        $null = Invoke-Python @((Join-Path $Root 'tools\compact.py'), '--setting')
         return $true
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }

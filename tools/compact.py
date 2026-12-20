@@ -3,6 +3,7 @@
 
 Usage:
   compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, dll, or all
+  compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, dll of it)
 
   obj      the build's objects (build\\**\\*.obj, about 2.3 GB): only the link reads them, after an update
   c        the generated C, where it is kept (build\\**\\*.c, about 6 GB; SSBU_TRIM=c removes it instead)
@@ -200,6 +201,9 @@ def main():
         k = args.index("--algo")
         algo = args[k + 1].lower()
         del args[k:k + 2]
+    if "--setting" in args:   # (the installer, after an update that needed no build: what the setting names, if anything)
+        run_from_env(tree, only=("obj", "c", "deps", "dll"))
+        return 0
     dry = "--dry" in args
     names = " ".join(a for a in args if not a.startswith("--"))
     what = wanted(names)
