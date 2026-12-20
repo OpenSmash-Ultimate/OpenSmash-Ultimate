@@ -576,6 +576,10 @@ def main():
         return 0
     if a.no_spirv:
         os.environ["SSBU_AOT_SPIRV"] = "0"
+    if not a.by_game and amd_only_auto():
+        os.environ["SSBU_EXACT_F16"] = "1"   # (the translation this PC's game reads: see amd_only_auto)
+        print("every graphics card here is AMD's: the Vulkan shaders are made in the translation an AMD card's game reads "
+              "(#353; SSBU_SHADER_AMD_AUTO=0: the plain one, as 0.6.3)", flush=True)
     if a.files:
         return main_files(a)
     tree = ROOT
@@ -1052,6 +1056,33 @@ PREP = None   # (this run's PrepareLock, while it holds it)
 
 def share_on():
     return os.environ.get("SSBU_SHADER_SHARE", "1").strip() != "0"
+
+
+def display_vendors():
+    """The PCI vendor ids (lower-case hex) of the display adapters Windows has present, [] when not known (not Windows,
+    or the query failed). Virtual and basic adapters (no PCI vendor) are left out."""
+    if sys.platform != "win32":
+        return []
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                            "Get-CimInstance Win32_VideoController | ForEach-Object { $_.PNPDeviceID }"],
+                           capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [m.group(1).lower() for m in re.finditer(r"VEN_([0-9A-Fa-f]{4})", r.stdout or "")]
+
+
+def amd_only_auto(vendors=None):
+    """SSBU_SHADER_AMD_AUTO (on unless 0; Windows): an AMD card's game reads the exact-f32tof16 translation of the
+    Vulkan shaders (#353: runtime/gpu_vk.c sets SSBU_EXACT_F16=1 for vendor 0x1002), under names of its own. The
+    launcher's preparation made the plain one, which such a game never reads: 3.2 GB of SPIR-V for nothing, then the
+    game's first start made its own (another 65,000 files and ~12 minutes before the menu). When every display adapter
+    present is AMD's, the preparation makes the AMD translation instead. SSBU_EXACT_F16 set by hand wins; with another
+    vendor's card present (a laptop's) the plain one is made, as before."""
+    if os.environ.get("SSBU_EXACT_F16") is not None or os.environ.get("SSBU_SHADER_AMD_AUTO", "1").strip() == "0" or LINUX:
+        return False
+    vendors = display_vendors() if vendors is None else vendors
+    return bool(vendors) and all(v == "1002" for v in vendors)
 
 
 def vulkan_part_only():
