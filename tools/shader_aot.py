@@ -683,6 +683,8 @@ def prepare(a, tree, cache, t0):
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
     if not a.dry and ok and not LINUX and not game_running(cache):
         import compact   # (SSBU_COMPACT, or "Save disk space": the shader files stored compressed by Windows)
+        if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
+            drop_unused_translation(cache, SPIRV)
         compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True))
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
@@ -1083,6 +1085,48 @@ def amd_only_auto(vendors=None):
         return False
     vendors = display_vendors() if vendors is None else vendors
     return bool(vendors) and all(v == "1002" for v in vendors)
+
+
+def drop_unused_on(tree):
+    """SSBU_SHADER_DROP_UNUSED=1, or "Save disk space" on with it unset: after a preparation that made an AMD card's
+    translation (amd_only_auto), the plain translation's SPIR-V of the same library - which this PC's game never
+    reads - is removed (3.2 GB on an install that has both). 0: kept, as 0.6.3."""
+    value = os.environ.get("SSBU_SHADER_DROP_UNUSED")
+    if value is not None:
+        return value.strip() == "1"
+    import compact
+    return compact.save_disk_on(tree)
+
+
+def drop_unused_translation(cache, spirv, log=None):
+    """The other translation's SPIR-V files of `spirv`'s library (spirv_siblings), and its vulkan_ready.txt line, removed:
+    (files, bytes). A game that reads them after all (another card put in) makes them again at its start."""
+    log = log or (lambda m: print(m, flush=True))
+    others = spirv_siblings(spirv) - {spirv} if spirv else set()
+    files = size = 0
+    if not others:
+        return files, size
+    for n in os.listdir(cache):
+        if n.endswith(".spv") and any(n.startswith(o + "_") for o in others):
+            p = os.path.join(cache, n)
+            try:
+                size += os.path.getsize(p)
+                os.remove(p)
+                files += 1
+            except OSError:
+                pass
+    path = os.path.join(cache, VULKAN_READY)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(l + "\n" for l in lines if l[6:] not in others or not l.startswith("spirv ")))
+    except OSError:
+        pass
+    if files:
+        log(f"the other translation's Vulkan shaders, which this PC's game does not read: {files:,} files, "
+            f"{size / 2**30:.2f} GB removed (SSBU_SHADER_DROP_UNUSED=0 keeps them)")
+    return files, size
 
 
 def vulkan_part_only():
