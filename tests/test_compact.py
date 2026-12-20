@@ -1,0 +1,78 @@
+"""tools/compact.py: the install's read-mostly files stored compressed by Windows (SSBU_COMPACT, "Save disk space")."""
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import compact as C  # noqa: E402
+
+
+def tree(save_disk=None):
+    d = tempfile.TemporaryDirectory()
+    if save_disk is not None:
+        os.makedirs(os.path.join(d.name, "config"))
+        Path(d.name, "config", "save_disk.txt").write_text(save_disk, encoding="utf-8")
+    return d
+
+
+class CompactSettingTests(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(C.wanted(""), set())
+        self.assertEqual(C.wanted("0"), set())
+        self.assertEqual(C.wanted("obj, shaders"), {"obj", "shaders"})
+        self.assertEqual(C.wanted("all"), set(C.ALL))
+        self.assertNotIn("dll", C.wanted("all"))          # (the game library only by name: it costs at each start)
+        self.assertEqual(C.wanted("all dll"), set(C.ALL) | {"dll"})
+        self.assertEqual(C.wanted("bogus"), set())
+
+    def test_save_disk_sets_it_and_by_hand_wins(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SSBU_COMPACT", None)
+            with tree() as d:
+                self.assertEqual(C.setting(d), set())
+            with tree("off\n") as d:
+                self.assertEqual(C.setting(d), set())
+            with tree("on\n") as d:
+                self.assertEqual(C.setting(d), C.wanted(C.SAVE_DISK))
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders"})
+                os.environ["SSBU_COMPACT"] = ""
+                self.assertEqual(C.setting(d), set())
+                os.environ["SSBU_COMPACT"] = "obj"
+                self.assertEqual(C.setting(d), {"obj"})
+
+    def test_targets_name_what_the_docstring_says(self):
+        for name in C.WHAT:
+            self.assertTrue(C.targets("x", name))
+
+    def test_nothing_happens_without_a_setting(self):
+        with mock.patch.dict(os.environ, {"SSBU_COMPACT": ""}):
+            with tree("on\n") as d:
+                self.assertEqual(C.run_from_env(d, log=lambda _m: None), 0)
+
+
+@unittest.skipUnless(sys.platform == "win32", "NTFS compression is Windows only")
+class CompactWindowsTests(unittest.TestCase):
+    def test_a_file_keeps_its_bytes_size_and_date_and_takes_less(self):
+        with tempfile.TemporaryDirectory() as d:
+            obj = Path(d, "build", "main", "a.obj")
+            obj.parent.mkdir(parents=True)
+            data = b"OpenSmash object file " * 20000 + os.urandom(4096)
+            obj.write_bytes(data)
+            os.utime(obj, (1_000_000_000, 1_000_000_000))
+            before = C.allocated(str(obj))
+            freed = C.compact(d, {"obj"}, log=lambda _m: None)
+            self.assertEqual(obj.read_bytes(), data)
+            self.assertEqual(obj.stat().st_size, len(data))
+            self.assertEqual(int(obj.stat().st_mtime), 1_000_000_000)
+            if freed:   # (a file system without compression, FAT or ReFS, gives nothing back and changes nothing)
+                self.assertLess(C.allocated(str(obj)), before)
+                obj.write_bytes(b"new")   # (written again: plain, and still right)
+                self.assertEqual(obj.read_bytes(), b"new")
+
+
+if __name__ == "__main__":
+    unittest.main()

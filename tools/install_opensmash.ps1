@@ -154,6 +154,7 @@ $SaveDiskFile = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'config'
 if ((Test-Path -LiteralPath $SaveDiskFile) -and ([string](Get-Content -LiteralPath $SaveDiskFile -TotalCount 1 -ErrorAction SilentlyContinue)).Trim() -match '^(?i)on') {
     if ($null -eq $env:SSBU_DATA_IN_PLACE) { $env:SSBU_DATA_IN_PLACE = '1' }
     if ($null -eq $env:SSBU_TRIM) { $env:SSBU_TRIM = 'c,nsp,map' }
+    if ($null -eq $env:SSBU_LINK_MAP) { $env:SSBU_LINK_MAP = '0' }   # (no map at all: 0.8 GB less at the peak)
 }
 if ([string]$env:SSBU_DATA_IN_PLACE -eq '1') { $NeedDiskGb = 45 }
 $MinRamGb = 4        # (below 8 GB the build runs one compile at a time and the game is told to use less memory)

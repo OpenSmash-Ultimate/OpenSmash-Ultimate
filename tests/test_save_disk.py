@@ -34,15 +34,16 @@ class SaveDiskTests(unittest.TestCase):
                 env = {"PATH": "x"}
                 self.assertTrue(B.save_disk_setting(d))
                 made = B.save_disk_apply(d, env)
-                self.assertEqual(made, {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map"})
-                self.assertEqual(env, {"PATH": "x", "SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map"})
+                on = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map", "SSBU_LINK_MAP": "0"}
+                self.assertEqual(made, on)
+                self.assertEqual(env, {"PATH": "x", **on})
 
     def test_a_variable_set_by_hand_wins(self):
         with tree("on\n") as d:
-            env = {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": ""}
+            env = {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": "", "SSBU_LINK_MAP": "1"}
             self.assertEqual(B.save_disk_apply(d, env), {})
-            self.assertEqual(env, {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": ""})
-            env = {"SSBU_TRIM": "map"}
+            self.assertEqual(env, {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": "", "SSBU_LINK_MAP": "1"})
+            env = {"SSBU_TRIM": "map", "SSBU_LINK_MAP": "1"}
             self.assertEqual(B.save_disk_apply(d, env), {"SSBU_DATA_IN_PLACE": "1"})
             self.assertEqual(env["SSBU_TRIM"], "map")
 
@@ -57,6 +58,7 @@ class SaveDiskTests(unittest.TestCase):
         self.assertIn("'save_disk.txt'", ps1)
         self.assertIn("$env:SSBU_TRIM = 'c,nsp,map'", ps1)
         self.assertIn("$env:SSBU_DATA_IN_PLACE = '1'", ps1)
+        self.assertIn("$env:SSBU_LINK_MAP = '0'", ps1)
         self.assertIn('SettingFile = "save_disk.txt"', core)
         self.assertIn('TrimWhat = "c,nsp,map"', core)
 

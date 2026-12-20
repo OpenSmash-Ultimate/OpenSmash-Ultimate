@@ -1122,7 +1122,7 @@ def write_romfs_cfg(game, keys, the_program):
 
 
 SAVE_DISK_FILE = os.path.join("config", "save_disk.txt")
-SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map"}
+SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map", "SSBU_LINK_MAP": "0"}
 
 
 def save_disk_setting(root=ROOT):
@@ -1137,8 +1137,9 @@ def save_disk_setting(root=ROOT):
 
 def save_disk_apply(root=ROOT, env=None):
     """With the setting on, the build runs as with SSBU_DATA_IN_PLACE=1 (the game's data read from the game's own
-    file: about 14 GB less, the game files must stay where they are) and SSBU_TRIM=c,nsp,map (the disk a finished
-    build no longer needs given back). A variable already set, to anything, is left as it is: by hand wins.
+    file: about 14 GB less, the game files must stay where they are), SSBU_TRIM=c,nsp,map (the disk a finished
+    build no longer needs given back) and SSBU_LINK_MAP=0 (no map written at all: 0.8 GB less at the build's peak).
+    tools/compact.py reads the same setting (objects, compiler and shaders stored compressed). A variable already set, to anything, is left as it is: by hand wins.
     Returns what it set."""
     env = os.environ if env is None else env
     if not save_disk_setting(root):
@@ -1786,6 +1787,11 @@ def build(a):
                 log(f"  {freed / 2**30:.1f} GB freed")
         except Exception as e:
             log(f"  (nothing trimmed: {e})")
+    if not LINUX and not MACOS and os.path.isfile(EXE):
+        # (SSBU_COMPACT, or "Save disk space": the objects and the compiler stored compressed by Windows, tools/compact.py;
+        # never a reason to fail a build that worked; the shaders are done by tools/shader_aot.py when it finishes)
+        import compact
+        compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
     # (Discord's files: tools/online_files.py)
     online_files(log)
     if LINUX:

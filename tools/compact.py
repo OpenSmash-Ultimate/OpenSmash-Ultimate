@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Store an install's read-mostly files compressed by Windows (NTFS / WOF, as `compact /EXE:LZX`).
+
+Usage:
+  compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, dll, or all
+
+  obj      the build's objects (build\\**\\*.obj, about 2.3 GB): only the link reads them, after an update
+  c        the generated C, where it is kept (build\\**\\*.c, about 6 GB; SSBU_TRIM=c removes it instead)
+  shaders  the prepared shaders (dump\\shadercache\\*.spv, *.dxbc and dump\\aot\\programs.pack, 5-9 GB)
+  deps     the compiler (deps\\llvm, deps\\msvc): read only while a build runs
+  dll      the game library and plugins (build\\*.dll, build\\plugins\\*.dll): left out of "all", measured only
+           (each page of the game is decompressed as it is first read)
+
+The files keep their content, size, dates and names: every program reads them as before, Windows decompresses
+what is read. A file written again (an update's new object, a shader made again) is written plain, and the next
+run compresses it; files already compressed are skipped, so a run after an update only does the new ones.
+Nothing is ever removed. Windows only (NTFS; elsewhere nothing is done). tools/build_game.py runs this after a
+build that worked (obj, c, deps, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
+SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders); with "Save disk space" on and SSBU_COMPACT not set, those three.
+Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: lzx (default), xpress16k, xpress8k, xpress4k."""
+import fnmatch
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+WHAT = ("obj", "c", "shaders", "deps", "dll")
+ALL = ("obj", "c", "shaders", "deps")            # ("all": not dll, which costs at each start)
+ALGOS = ("lzx", "xpress8k", "xpress16k", "xpress4k")
+DEFAULT_ALGO = "lzx"
+MIN_SIZE = 8192                                   # (smaller files save at most a cluster or two)
+
+
+def targets(tree, what):
+    """[(folder, [patterns], recursive)] of `what` in a tree."""
+    b = os.path.join(tree, "build")
+    return {
+        "obj": [(b, ["*.obj"], True)],
+        "c": [(b, ["*.c"], True)],
+        "shaders": [(os.path.join(tree, "dump", "shadercache"), ["*.spv", "*.dxbc"], False),
+                    (os.path.join(tree, "dump", "aot"), ["programs.pack"], False)],
+        "deps": [(os.path.join(tree, "deps", "llvm"), ["*"], True), (os.path.join(tree, "deps", "msvc"), ["*"], True)],
+        "dll": [(b, ["*.dll"], False), (os.path.join(b, "plugins"), ["*.dll"], False)],
+    }[what]
+
+
+def allocated(path):
+    """The bytes a file takes on the disk (compressed or not), as Windows counts them; the size elsewhere."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        f = ctypes.windll.kernel32.GetCompressedFileSizeW
+        f.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+        f.restype = wintypes.DWORD
+        high = wintypes.DWORD(0)
+        low = f(path, ctypes.byref(high))
+        if low != 0xFFFFFFFF or ctypes.GetLastError() == 0:
+            return (high.value << 32) + low
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def files_of(folder, patterns, recursive):
+    if not os.path.isdir(folder):
+        return []
+    out = []
+    for dp, dn, fn in os.walk(folder):
+        dn[:] = [d for d in dn if not os.path.islink(os.path.join(dp, d)) and not is_junction(os.path.join(dp, d))]
+        for n in fn:
+            if any(fnmatch.fnmatch(n.lower(), p) for p in patterns):
+                p = os.path.join(dp, n)
+                if not os.path.islink(p):
+                    out.append(p)
+        if not recursive:
+            break
+    return out
+
+
+def is_junction(path):
+    """A junction or other reparse point (a folder shared with another install): never followed."""
+    try:
+        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return False
+
+
+def sizes(files):
+    """(logical bytes, bytes on disk) of files."""
+    logical = disk = 0
+    for p in files:
+        try:
+            logical += os.path.getsize(p)
+        except OSError:
+            continue
+        disk += allocated(p)
+    return logical, disk
+
+
+def compress(files, algo=DEFAULT_ALGO):
+    """compact.exe on files, in batches under the command line's limit; files already compressed are skipped by
+    compact itself. Errors on single files (one in use, say) are ignored: they stay as they were."""
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
+    by_dir = {}
+    for p in files:
+        if os.path.getsize(p) >= MIN_SIZE:
+            by_dir.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
+    for folder, names in by_dir.items():
+        batch, length = [], 0
+        for n in names + [None]:
+            if n is not None and length + len(n) + 3 < 24000:
+                batch.append(n)
+                length += len(n) + 3
+                continue
+            if batch:
+                subprocess.run([exe, "/C", f"/EXE:{algo}", "/I", "/Q", *batch], cwd=folder,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            batch, length = ([n], len(n) + 3) if n is not None else ([], 0)
+
+
+def compact(tree, what, dry=False, algo=DEFAULT_ALGO, log=print):
+    """Compress `what` (names of WHAT) of a tree; the bytes given back. Nothing off Windows."""
+    if sys.platform != "win32":
+        return 0
+    total = 0
+    for name in [w for w in WHAT if w in what]:
+        t0 = time.time()
+        files = [p for folder, pats, rec in targets(tree, name) for p in files_of(folder, pats, rec)]
+        logical, before = sizes(files)
+        if not dry and files:
+            compress(files, algo)
+        after = sizes(files)[1] if not dry else before
+        total += before - after
+        log(f"  {name}: {len(files):,} files, {logical / 2**30:.2f} GB, on disk {before / 2**30:.2f} -> "
+            f"{after / 2**30:.2f} GB ({time.time() - t0:.0f} s)")
+    return total
+
+
+def wanted(value):
+    """The names SSBU_COMPACT gives (a comma or space list; "all")."""
+    what = {w.strip().lower() for w in (value or "").replace(",", " ").split()}
+    if "all" in what:
+        what |= set(ALL)
+    return what & set(WHAT)
+
+
+SAVE_DISK = "obj,deps,shaders"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
+
+
+def save_disk_on(tree):
+    """The launcher's "Save disk space" (config/save_disk.txt "on"; tools/build_game.py save_disk_setting)."""
+    try:
+        with open(os.path.join(tree, "config", "save_disk.txt"), encoding="utf-8") as f:
+            return f.read().strip().lower().startswith("on")
+    except OSError:
+        return False
+
+
+def setting(tree):
+    """SSBU_COMPACT when set (to anything, "" or 0 for nothing: by hand wins), else SAVE_DISK when "Save disk space"
+    is on, else nothing."""
+    value = os.environ.get("SSBU_COMPACT")
+    if value is None:
+        value = SAVE_DISK if save_disk_on(tree) else ""
+    return wanted(value)
+
+
+def run_from_env(tree, only=None, log=print):
+    """For the build and the shader preparation: compress what setting() names (of `only`, when given).
+    Never fails: a problem is said and nothing more."""
+    try:
+        what = setting(tree)
+        if only is not None:
+            what &= set(only)
+        if not what or sys.platform != "win32":
+            return 0
+        log("  storing files compressed by Windows (SSBU_COMPACT: " + ", ".join(sorted(what)) + ")")
+        freed = compact(tree, what, algo=os.environ.get("SSBU_COMPACT_ALGO", DEFAULT_ALGO).strip().lower() or DEFAULT_ALGO,
+                        log=log)
+        log(f"  {freed / 2**30:.2f} GB given back")
+        return freed
+    except Exception as e:   # (never a reason to fail what worked)
+        log(f"  (nothing compressed: {e})")
+        return 0
+
+
+def main():
+    args = sys.argv[1:]
+    tree = ROOT
+    algo = DEFAULT_ALGO
+    if "--tree" in args:
+        k = args.index("--tree")
+        tree = os.path.abspath(args[k + 1])
+        del args[k:k + 2]
+    if "--algo" in args:
+        k = args.index("--algo")
+        algo = args[k + 1].lower()
+        del args[k:k + 2]
+    dry = "--dry" in args
+    names = " ".join(a for a in args if not a.startswith("--"))
+    what = wanted(names)
+    if not what or algo not in ALGOS:
+        print(__doc__)
+        return 1
+    if sys.platform != "win32":
+        print("nothing to do: this stores files compressed by Windows (NTFS) only")
+        return 0
+    total = compact(tree, what, dry, algo)
+    print(f"{total / 2**30:.2f} GB {'would be ' if dry else ''}given back in {tree}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

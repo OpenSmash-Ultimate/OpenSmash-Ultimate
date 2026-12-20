@@ -677,6 +677,9 @@ def prepare(a, tree, cache, t0):
         print("warm: skipped (--no-warm): the game makes the driver's pipeline and GPU code at first use", flush=True)
     else:
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
+    if not a.dry and ok and not LINUX and not game_running(cache):
+        import compact   # (SSBU_COMPACT, or "Save disk space": the shader files stored compressed by Windows)
+        compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True))
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
 
