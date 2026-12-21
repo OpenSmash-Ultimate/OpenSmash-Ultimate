@@ -16,6 +16,7 @@ tools/gamefiles.py takes an .nsz in a game folder through plain_nsp: the plain c
 in dump/nsz/ (several GB, minutes), and made again only when the .nsz changes.
 (Ported from ssbu-recomp's tools/extract/nsz_to_nsp.py.)
 """
+import bisect
 import os
 import struct
 import sys
@@ -33,7 +34,9 @@ except ImportError:                                                             
 
     class ZstdDecompressor:   # (only what ncz_to_nca uses: decompress() of the stream piece by piece)
         def __init__(self):
-            self._d = zstandard.ZstdDecompressor().decompressobj()
+            # (write_size: the default 128 KB output steps made the 3.6 GB update ~18x slower than zstd itself -
+            # 13.8 s a GB against 0.75; 4 MB steps: 1.3 s a GB)
+            self._d = zstandard.ZstdDecompressor().decompressobj(write_size=1 << 22)
 
         def decompress(self, data):
             return self._d.decompress(data)
@@ -59,19 +62,30 @@ def pfs0(f):
     return [(strings[n:strings.index(b"\0", n)].decode(), base + o, s) for o, s, n, _ in ents]
 
 
-def encrypt(secs, off, data):
-    """The decrypted bytes of the NCA at off (0x4000 or more), encrypted where a section says so."""
+def encrypt(secs, off, data, starts=None):
+    """The decrypted bytes of the NCA at off (0x4000 or more), encrypted where a section says so. starts: the
+    sections' offsets (sorted with them, ncz_to_nca's), to go only through the sections this piece is in (an update
+    has ~8,800, and every piece went through all of them)."""
     out = bytearray(data)
-    for s_off, s_size, crypto, key, ctr in secs:
-        lo, hi = max(off, s_off), min(off + len(data), s_off + s_size)
+    first = 0
+    if starts is not None:
+        first = max(0, bisect.bisect_right(starts, off) - 1)
+    end = off + len(data)
+    for s_off, s_size, crypto, key, ctr in secs[first:]:
+        if starts is not None and s_off >= end:
+            break
+        lo, hi = max(off, s_off), min(end, s_off + s_size)
         if lo >= hi or crypto not in (3, 4):
             continue
         a = lo & ~0xF                          # (CTR works in 16-byte steps)
         pad = lo - a
         c = Counter.new(64, prefix=ctr[:8], initial_value=a >> 4)
-        enc = AES.new(key, AES.MODE_CTR, counter=c).encrypt(bytes(pad) + bytes(out[lo - off:hi - off]))
-        out[lo - off:hi - off] = enc[pad:]
-    return bytes(out)
+        if pad:
+            enc = AES.new(key, AES.MODE_CTR, counter=c).encrypt(bytes(pad) + bytes(out[lo - off:hi - off]))
+            out[lo - off:hi - off] = enc[pad:]
+        else:
+            out[lo - off:hi - off] = AES.new(key, AES.MODE_CTR, counter=c).encrypt(memoryview(out)[lo - off:hi - off])
+    return out
 
 
 def ncz_to_nca(src, start, size, dst):
@@ -87,6 +101,12 @@ def ncz_to_nca(src, start, size, dst):
         secs.append((o, s, crypto, src.read(16), src.read(16)))
     pos = src.tell()
     off = 0x4000
+    order = sorted(range(len(secs)), key=lambda i: secs[i][0])
+    if all(secs[order[i]][0] + secs[order[i]][1] <= secs[order[i + 1]][0] for i in range(len(order) - 1)):
+        secs = [secs[i] for i in order]          # (sections that don't overlap: encrypt looks up the ones a piece is in)
+        starts = [sec[0] for sec in secs]
+    else:
+        starts = None                          # (overlapping sections: each piece goes through all of them, as before)
     if src.read(8) == b"NCZBLOCK":
         _ver, _typ, _u, exp, nblk, total = struct.unpack("<BBBBIQ", src.read(16))
         sizes = struct.unpack("<%dI" % nblk, src.read(4 * nblk))
@@ -95,7 +115,7 @@ def ncz_to_nca(src, start, size, dst):
             raw = src.read(cs)
             want = min(bsize, 0x4000 + total - off) if i == nblk - 1 else bsize
             data = raw if cs >= want else zstd_decompress(raw)
-            dst.write(encrypt(secs, off, data))
+            dst.write(encrypt(secs, off, data, starts))
             off += len(data)
     else:
         src.seek(pos)
@@ -108,46 +128,45 @@ def ncz_to_nca(src, start, size, dst):
             left -= len(piece)
             data = d.decompress(piece)
             if data:
-                dst.write(encrypt(secs, off, data))
+                dst.write(encrypt(secs, off, data, starts))
                 off += len(data)
     return off
 
 
 def convert(src_path, out_path, log=_log):
-    """A plain .nsp of the .nsz at src_path, at out_path (written as out_path.partial first)."""
-    tmp = out_path + ".body"
-    out_ents = []
-    with open(src_path, "rb") as src, open(tmp, "wb") as body:
-        for name, off, size in pfs0(src):
-            at = body.tell()
-            if name.lower().endswith(".ncz"):
-                n = ncz_to_nca(src, off, size, body)
-                name = name[:-4] + ".nca"
-            else:
-                src.seek(off)
-                left = size
-                while left:
-                    b = src.read(min(CHUNK, left))
-                    body.write(b)
-                    left -= len(b)
-                n = size
-            out_ents.append((name, at, n))
-            log("    %-48s %14s bytes" % (name, format(n, ",")))
-    strings = b"".join(n.encode() + b"\0" for n, _, _ in out_ents)
-    strings += b"\0" * ((-(16 + 24 * len(out_ents) + len(strings))) % 0x20)
-    name_off, table = 0, b""
-    for n, at, size in out_ents:
-        table += struct.pack("<QQII", at, size, name_off, 0)
-        name_off += len(n) + 1
+    """A plain .nsp of the .nsz at src_path, at out_path (written as out_path.partial first). The header goes first
+    with room for its table (the names are known before the sizes), the entries after it, and the table is written
+    in at the end: the NCAs were written whole to a .body file and copied behind the header (3.9 GB written twice)."""
     partial = out_path + ".partial"
-    with open(partial, "wb") as out, open(tmp, "rb") as body:
-        out.write(struct.pack("<4sIII", b"PFS0", len(out_ents), len(strings), 0) + table + strings)
-        while True:
-            b = body.read(CHUNK)
-            if not b:
-                break
-            out.write(b)
-    os.remove(tmp)
+    with open(src_path, "rb") as src:
+        ents = pfs0(src)
+        names = [n[:-4] + ".nca" if n.lower().endswith(".ncz") else n for n, _o, _s in ents]
+        strings = b"".join(n.encode() + b"\0" for n in names)
+        strings += b"\0" * ((-(16 + 24 * len(names) + len(strings))) % 0x20)
+        head = 16 + 24 * len(names) + len(strings)
+        out_ents = []
+        with open(partial, "wb") as out:
+            out.write(bytes(head))
+            for (name, off, size), new_name in zip(ents, names):
+                at = out.tell() - head
+                if name.lower().endswith(".ncz"):
+                    n = ncz_to_nca(src, off, size, out)
+                else:
+                    src.seek(off)
+                    left = size
+                    while left:
+                        b = src.read(min(CHUNK, left))
+                        out.write(b)
+                        left -= len(b)
+                    n = size
+                out_ents.append((new_name, at, n))
+                log("    %-48s %14s bytes" % (new_name, format(n, ",")))
+            name_off, table = 0, b""
+            for n, at, size in out_ents:
+                table += struct.pack("<QQII", at, size, name_off, 0)
+                name_off += len(n) + 1
+            out.seek(0)
+            out.write(struct.pack("<4sIII", b"PFS0", len(out_ents), len(strings), 0) + table + strings)
     os.replace(partial, out_path)
 
 
