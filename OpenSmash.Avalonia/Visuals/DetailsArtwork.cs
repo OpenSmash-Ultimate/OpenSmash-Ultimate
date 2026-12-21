@@ -557,7 +557,7 @@ public sealed partial class ClassicSurface
                 var st = PushReveal(g, 0);
                 float by = ContentTop * s, bh = 36 * s, bx = x, px = 12 * s;
                 var ids = ModActionIds;
-                var labels = new[] { "BROWSE MODS", "ADD MOD", "CHECK MODS", "PLUGINS", "MOD LIST" };
+                var labels = new[] { "BROWSE MODS", "ADD MOD", "CHECK MODS", "PLUGINS", "SHARE MODS" };
                 for (int i = 0; i < ids.Length && i < ModActionCount; i++)
                 {
                     float bw = ArtworkTheme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 40 * s;
@@ -994,9 +994,11 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("share_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            string body = "Save your mods as a list to send a friend, or install mods from a friend's list.";
+            string body = "Send your mods to a friend as a code or a file, or install a friend's. The mods download from GameBanana.";
             float mw = 700 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
-            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
+            // (2026-12-20) two rows, each a code (one line of text to paste in a chat) or a file: yours out, a friend's in
+            float rowH = 54 * s;
+            float mh = Math.Min(H - 40 * s, PromptHeight(bodyH, H) + 2 * rowH), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -1007,19 +1009,22 @@ public sealed partial class ClassicSurface
                 g.Restore(cs);
             }
             float pad = 32 * s;
-            ArtworkTheme.Label(g, "MOD LIST", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
+            ArtworkTheme.Label(g, "SHARE MODS", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
             ArtworkTheme.DrawWrapped(g, body, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
-            float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
-            float wInstall = 210 * s, wShare = 170 * s, wCancel = 120 * s;
-            float xInstall = mx + mw - pad - wInstall;
-            float xShare = xInstall - gap - wShare;
-            float xCancel = xShare - gap - wCancel;
-            ArtworkTheme.ButtonAnimated(g, "CANCEL", xCancel, by, wCancel, bh, s, false, Hov("share_prompt:cancel", _hover == "share_prompt:cancel"), true, 13 * s, _alpha, press: Press("share_prompt:cancel"));
+            float bh = 40 * s, gap = 12 * s, ry = my + 84 * s + bodyH + 22 * s, colX = mx + pad + 210 * s, wBtn = 160 * s;
+            var rows = new[] { ("YOUR MODS", "share_prompt:copy", "COPY CODE", "share_prompt:share", "SAVE FILE"), ("A FRIEND'S MODS", "share_prompt:paste", "PASTE CODE", "share_prompt:install", "OPEN FILE") };
+            foreach (var (name, codeId, codeText, fileId, fileText) in rows)
+            {
+                ArtworkTheme.Label(g, name, FM(11 * s), A(ArtworkTheme.Dim), mx + pad, ry, bh, 11 * s * 0.16f);
+                ArtworkTheme.ButtonAnimated(g, codeText, colX, ry, wBtn, bh, s, true, Hov(codeId, _hover == codeId), true, 12 * s, _alpha, press: Press(codeId));
+                AddHit(codeId, colX, ry, wBtn, bh);
+                ArtworkTheme.ButtonAnimated(g, fileText, colX + wBtn + gap, ry, wBtn, bh, s, false, Hov(fileId, _hover == fileId), true, 12 * s, _alpha, press: Press(fileId));
+                AddHit(fileId, colX + wBtn + gap, ry, wBtn, bh);
+                ry += rowH;
+            }
+            float wCancel = 120 * s, xCancel = mx + mw - pad - wCancel, by = my + mh - bh - 26 * s;
+            ArtworkTheme.ButtonAnimated(g, "CLOSE", xCancel, by, wCancel, bh, s, false, Hov("share_prompt:cancel", _hover == "share_prompt:cancel"), true, 12 * s, _alpha, press: Press("share_prompt:cancel"));
             AddHit("share_prompt:cancel", xCancel, by, wCancel, bh);
-            ArtworkTheme.ButtonAnimated(g, "SHARE MODS", xShare, by, wShare, bh, s, false, Hov("share_prompt:share", _hover == "share_prompt:share"), true, 13 * s, _alpha, press: Press("share_prompt:share"));
-            AddHit("share_prompt:share", xShare, by, wShare, bh);
-            ArtworkTheme.ButtonAnimated(g, "INSTALL SHARED MODS", xInstall, by, wInstall, bh, s, true, Hov("share_prompt:install", _hover == "share_prompt:install"), true, 12 * s, _alpha, press: Press("share_prompt:install"));
-            AddHit("share_prompt:install", xInstall, by, wInstall, bh);
             PopFade(g, st);
         }
 

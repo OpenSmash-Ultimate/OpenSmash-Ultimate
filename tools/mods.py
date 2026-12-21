@@ -63,6 +63,7 @@ Limits, as against ARCropolis on a Switch: a file in a folder the game doesn't h
 config.json telling of its directory, is skipped and listed.
 """
 import argparse
+import base64
 import filecmp
 import hashlib
 import json
@@ -515,27 +516,109 @@ def export_list(tree, path):
     return mods
 
 
-def import_list(tree, path, log=print, progress=None):
-    """Install the mods of a shared list this folder doesn't have (those with a GameBanana source), then turn
-    them on or off and order them as the list says. Returns {"installed", "already", "missing"}."""
+# A list as one line of text, to paste into a chat: LIST_CODE, then the list's rows (name, on, GameBanana mod and file
+# ids, title) as JSON, deflated, in URL-safe base64. No files and nothing of the PC: what export-list writes, shorter.
+LIST_CODE = "OSMODS1:"
+LIST_CODE_MAX = 1 << 20   # (the most a code may unpack to: a list of thousands of mods is a few hundred kB)
+
+
+def list_code(mods):
+    """The one-line code of export_list's rows."""
+    rows = [[m["name"], 1 if m.get("enabled") else 0, m.get("gamebanana") or 0, m.get("file_id") or 0,
+             m.get("title") if m.get("title") not in (None, "", m["name"]) else 0] for m in mods]
+    raw = json.dumps({"v": 1, "m": rows}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return LIST_CODE + base64.urlsafe_b64encode(zlib.compress(raw, 9)).decode("ascii").rstrip("=")
+
+
+def read_list_code(text):
+    """A code back into a list file's content. Spaces and line ends a chat put in are dropped."""
+    body = "".join(str(text).split())
+    if not body.startswith(LIST_CODE):
+        raise Error("that is not a mod list code (one starts with " + LIST_CODE + ")")
+    body = body[len(LIST_CODE):]
+    try:
+        unpack = zlib.decompressobj()
+        raw = unpack.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)), LIST_CODE_MAX)
+        if unpack.unconsumed_tail or not unpack.eof:   # (longer than a list is, or its end is missing)
+            raise ValueError("too long or cut")
+        rows = json.loads(raw.decode("utf-8"))["m"]
+        mods = []
+        for name, on, gb, file_id, title in rows:
+            m = {"name": str(name), "enabled": bool(on)}
+            if gb:
+                m["gamebanana"] = int(gb)
+            if file_id:
+                m["file_id"] = int(file_id)
+            if title:
+                m["title"] = str(title)
+            mods.append(m)
+    except (ValueError, TypeError, KeyError, zlib.error) as e:
+        raise Error("the mod list code is cut short or changed: copy it again") from e
+    return {"format": LIST_FORMAT, "version": 1, "mods": mods}
+
+
+def read_list(path):
+    """A shared list: export-list's file, or a file holding a code (what the launcher saves from the clipboard)."""
     with open(path, encoding="utf-8-sig") as f:
-        data = json.load(f)
+        text = f.read()
+    if text.lstrip().startswith(LIST_CODE):
+        return read_list_code(text)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
     if not isinstance(data, dict) or data.get("format") != LIST_FORMAT or not isinstance(data.get("mods"), list):
         raise Error(f"{os.path.basename(path)} is not a mod list (made with: mods.py export-list)")
-    out = {"installed": [], "already": [], "missing": []}
+    return data
+
+
+def _list_have(state, m):
+    """The installed mod a list's row means: the same folder name, or the same GameBanana file."""
+    return next((n for n, e in state["mods"].items() if n == m["name"] or
+                 (m.get("gamebanana") and str(e.get("gamebanana")) == str(m["gamebanana"]) and
+                  str(e.get("file_id", "")) == str(m.get("file_id", "")))), None)
+
+
+def plan_list(tree, path):
+    """What import_list would do with a list, nothing downloaded or changed: {"install" (titles to download),
+    "already" (folders here), "missing" (names with no GameBanana source)}."""
+    out = {"install": [], "already": [], "missing": []}
+    state = tree.load()
+    for m in read_list(path)["mods"]:
+        if not isinstance(m, dict) or not m.get("name"):
+            continue
+        have = _list_have(state, m)
+        if have:
+            out["already"].append(have)
+        elif m.get("gamebanana"):
+            out["install"].append(m.get("title") or m["name"])
+        else:
+            out["missing"].append(m["name"])
+    return out
+
+
+def import_list(tree, path, log=print, progress=None):
+    """Install the mods of a shared list this folder doesn't have (those with a GameBanana source), then turn
+    them on or off and order them as the list says. A mod that does not download is named in "failed" and
+    the rest go on. Returns {"installed", "already", "missing", "failed"}."""
+    data = read_list(path)
+    out = {"installed": [], "already": [], "missing": [], "failed": []}
     names = []
     for m in data["mods"]:
         if not isinstance(m, dict) or not m.get("name"):
             continue
         state = tree.load()
-        have = next((n for n, e in state["mods"].items() if n == m["name"] or
-                     (m.get("gamebanana") and str(e.get("gamebanana")) == str(m["gamebanana"]) and
-                      str(e.get("file_id", "")) == str(m.get("file_id", "")))), None)
+        have = _list_have(state, m)
         if have:
             out["already"].append(have)
         elif m.get("gamebanana"):
             log(f"downloading {m.get('title') or m['name']} from GameBanana")
-            got = gamebanana_install(tree, m["gamebanana"], m.get("file_id"), progress)
+            try:
+                got = gamebanana_install(tree, m["gamebanana"], m.get("file_id"), progress)
+            except (Error, OSError, ValueError) as e:   # (one mod's page gone or a download cut: the others still install)
+                log(f"{m.get('title') or m['name']} was not installed: {e}")
+                out["failed"].append(m.get("title") or m["name"])
+                continue
             out["installed"] += got
             have = got[0] if got else None
         else:

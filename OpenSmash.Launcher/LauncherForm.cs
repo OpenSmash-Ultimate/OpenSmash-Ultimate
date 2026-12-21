@@ -2868,12 +2868,12 @@ namespace OpenSmash.Launcher
 
             if (_sharePrompt)
             {
-                // (0.6.0: Left / Right pick CANCEL, SHARE MODS or INSTALL SHARED MODS; Enter alone still shares)
-                string[] sb = { "share_prompt:cancel", "share_prompt:share", "share_prompt:install" };
-                if (e.KeyCode is Keys.Left or Keys.Right)
+                // (the arrows walk COPY CODE, SAVE FILE, PASTE CODE, OPEN FILE, CLOSE; Enter alone copies the code)
+                string[] sb = { "share_prompt:copy", "share_prompt:share", "share_prompt:paste", "share_prompt:install", "share_prompt:cancel" };
+                if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
                 {
                     int i = Array.IndexOf(sb, _shareKeyHot);
-                    i = Math.Clamp((i < 0 ? 1 : i) + (e.KeyCode == Keys.Right ? 1 : -1), 0, sb.Length - 1);
+                    i = i < 0 ? 0 : Math.Clamp(i + (e.KeyCode is Keys.Right or Keys.Down ? 1 : -1), 0, sb.Length - 1);
                     _shareKeyHot = _hover = sb[i];
                     Invalidate();
                 }
@@ -2883,7 +2883,7 @@ namespace OpenSmash.Launcher
                     string pick = _shareKeyHot;
                     _shareKeyHot = "";
                     if (Array.IndexOf(sb, pick) >= 0) ActivateHit(pick);
-                    else { _sharePrompt = false; Invalidate(); ShareModList(true); }
+                    else { _sharePrompt = false; Invalidate(); CopyModCode(); }
                 }
                 return;
             }
@@ -3144,6 +3144,8 @@ namespace OpenSmash.Launcher
             else if (id == "rebuild_prompt:update") { _rebuildPrompt = false; Invalidate(); _ = BuildPlugins(); }
             else if (id == "rebuild_prompt:block") { }
             else if (id == "share_prompt:cancel") { _sharePrompt = false; Invalidate(); }
+            else if (id == "share_prompt:copy") { _sharePrompt = false; Invalidate(); CopyModCode(); }
+            else if (id == "share_prompt:paste") { _sharePrompt = false; Invalidate(); PasteModCode(); }
             else if (id == "share_prompt:share") { _sharePrompt = false; Invalidate(); ShareModList(true); }
             else if (id == "share_prompt:install") { _sharePrompt = false; Invalidate(); ShareModList(false); }
             else if (id == "share_prompt:block") { }
@@ -3973,50 +3975,119 @@ namespace OpenSmash.Launcher
             PlayDone();
         }
 
-        void ShareModList(bool export)
+        // ---- Mods > Share mods: the list out (a code on the clipboard, or a file) and a friend's in (tools/os_mods.py) ----
+        void RunModList(string label, string[] args, Action<JsonElement?, string> done)
         {
-            if (_modsBusy) return;
-            string path;
-            if (export)
-            {
-                using var d = new SaveFileDialog { Filter = "Mod list (*.json)|*.json", FileName = "opensmash-mods.json" };
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                path = d.FileName;
-            }
-            else
-            {
-                using var d = new OpenFileDialog { Filter = "Mod list (*.json)|*.json|All files|*.*" };
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                path = d.FileName;
-            }
             _modsBusy = true;
-            SetLoad(export ? "SAVING THE LIST" : "INSTALLING THE LIST", -1);
+            SetLoad(label, -1);
             Invalidate();
             _ = Task.Run(() =>
             {
                 string why = "", output = "";
-                try
-                {
-                    RunPython(new[] { Path.Combine(_repo, "tools", "os_mods.py"), export ? "export-list" : "import-list", path }, out output);
-                }
+                try { RunPython(new[] { Path.Combine(_repo, "tools", "os_mods.py") }.Concat(args).ToArray(), out output); }
                 catch (Exception ex) { why = ex.Message; }
                 BeginInvoke(() =>
                 {
                     _modsBusy = false;
                     ClearLoad();
-                    UpdateMods();
-                    _ = PushInstalledState();
-                    Invalidate();
                     var r = OsModsResult(output);
                     if (why.Length == 0 && r is JsonElement e && e.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
                         why = GetString(e, "error");
-                    if (why.Length > 0) { UiLocale.Message(UiLocale.Interpolate($"Could not {(export ? "save" : "install")} the list: {why}"), "OpenSmash"); return; }
-                    if (export) { UiLocale.Message(UiLocale.Format("Saved: {0}", path), "OpenSmash - mod list"); return; }
-                    int Count(string key) => r is JsonElement j && j.TryGetProperty(key, out var a) && a.ValueKind == JsonValueKind.Array ? a.GetArrayLength() : 0;
-                    string missing = r is JsonElement j2 && j2.TryGetProperty("missing", out var m) && m.ValueKind == JsonValueKind.Array
-                        ? string.Join(", ", m.EnumerateArray().Select(x => x.GetString())) : "";
-                    UiLocale.Message(UiLocale.Interpolate($"{Count("installed")} installed, {Count("already")} already here") +
-                                    (missing.Length > 0 ? UiLocale.Interpolate($", not on GameBanana (ask your friend for them): {missing}") : "."), "OpenSmash - mod list");
+                    if (why.Length == 0 && r == null) why = UiLocale.Text("The mod tool gave no answer.");
+                    done(r, why);
+                    Invalidate();
+                });
+            });
+        }
+
+        static string[] ModListNames(JsonElement? r, string key) =>
+            r is JsonElement j && j.TryGetProperty(key, out var a) && a.ValueKind == JsonValueKind.Array
+                ? a.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : Array.Empty<string>();
+
+        // (the mods a friend's launcher cannot download: said when the list goes out, so it is no surprise on the other side)
+        static string ModListLocalNote(JsonElement? r)
+        {
+            var local = ModListNames(r, "local");
+            return local.Length == 0 ? "" : "\n\n" + UiLocale.Format("Not from GameBanana, so a friend has to get these another way: {0}", string.Join(", ", local));
+        }
+
+        void ShareModList(bool export)
+        {
+            if (_modsBusy) return;
+            if (!export)
+            {
+                using var d = new OpenFileDialog { Filter = "Mod list (*.json)|*.json|All files|*.*" };
+                if (d.ShowDialog(this) == DialogResult.OK) InstallSharedList(d.FileName);
+                return;
+            }
+            string path;
+            using (var d = new SaveFileDialog { Filter = "Mod list (*.json)|*.json", FileName = "opensmash-mods.json" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                path = d.FileName;
+            }
+            RunModList("SAVING THE LIST", new[] { "export-list", path }, (r, why) =>
+            {
+                if (why.Length > 0) { UiLocale.Message(UiLocale.Format("Could not save the list: {0}", why), "OpenSmash"); return; }
+                UiLocale.Message(UiLocale.Format("Saved: {0}", path) + ModListLocalNote(r), "OpenSmash - mod list");
+            });
+        }
+
+        void CopyModCode()
+        {
+            if (_modsBusy) return;
+            RunModList("MAKING THE CODE", new[] { "export-code" }, (r, why) =>
+            {
+                string code = r is JsonElement e ? GetString(e, "code") : "";
+                if (why.Length == 0 && _mods.Count == 0) { UiLocale.Message("No mods to share yet.", "OpenSmash"); return; }
+                if (why.Length == 0)
+                    try { Clipboard.SetText(code); }
+                    catch (System.Runtime.InteropServices.ExternalException ex) { why = ex.Message; }
+                if (why.Length > 0) { UiLocale.Message(UiLocale.Format("Could not copy the code: {0}", why), "OpenSmash"); return; }
+                UiLocale.Message(UiLocale.Text("Code copied. Send it to a friend: they pick Share mods, then Paste code.") + ModListLocalNote(r), "OpenSmash - mod list");
+            });
+        }
+
+        void PasteModCode()
+        {
+            if (_modsBusy) return;
+            string text = "";
+            try { text = Clipboard.GetText(); } catch (System.Runtime.InteropServices.ExternalException) { }
+            string code = OpenSmash.Core.ModListCode.Find(text);
+            if (code == null) { UiLocale.Message("Copy a friend's mod list code first, then pick Paste code.", "OpenSmash"); return; }
+            string path = Path.Combine(Path.GetTempPath(), "opensmash-pasted-mod-list.txt");
+            try { File.WriteAllText(path, code); }
+            catch (Exception ex) { UiLocale.Message(UiLocale.Format("Could not read the list: {0}", ex.Message), "OpenSmash"); return; }
+            InstallSharedList(path);
+        }
+
+        // (a friend's list, from a file or a pasted code: what it would do is shown first, nothing downloads before a Yes)
+        void InstallSharedList(string path)
+        {
+            if (_modsBusy) return;
+            RunModList("READING THE LIST", new[] { "plan-list", path }, (plan, why) =>
+            {
+                if (why.Length > 0) { UiLocale.Message(UiLocale.Format("Could not read the list: {0}", why), "OpenSmash"); return; }
+                string[] install = ModListNames(plan, "install"), already = ModListNames(plan, "already"), missing = ModListNames(plan, "missing");
+                string notHere = missing.Length == 0 ? "" : "\n\n" + UiLocale.Format("Not on GameBanana (ask your friend for them): {0}", string.Join(", ", missing));
+                if (install.Length + already.Length == 0)
+                {
+                    UiLocale.Message(UiLocale.Text("This list has no mods to install.") + notHere, "OpenSmash - mod list");
+                    return;
+                }
+                string ask = UiLocale.Format("Download {0} mods from GameBanana? {1} are already here.", install.Length, already.Length)
+                    + "\n\n" + UiLocale.Text("Your mods are turned on or off, and put in order, as the list has them.") + notHere;
+                if (UiLocale.Message(ask, "OpenSmash - mod list", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                RunModList("INSTALLING THE LIST", new[] { "import-list", path }, (r, why2) =>
+                {
+                    UpdateMods();
+                    _ = PushInstalledState();
+                    if (why2.Length > 0) { UiLocale.Message(UiLocale.Format("Could not install the list: {0}", why2), "OpenSmash"); return; }
+                    string[] failed = ModListNames(r, "failed"), left = ModListNames(r, "missing");
+                    UiLocale.Message(UiLocale.Format("{0} installed, {1} already here.", ModListNames(r, "installed").Length, ModListNames(r, "already").Length)
+                        + (failed.Length == 0 ? "" : "\n\n" + UiLocale.Format("Did not download (try again later): {0}", string.Join(", ", failed)))
+                        + (left.Length == 0 ? "" : "\n\n" + UiLocale.Format("Not on GameBanana (ask your friend for them): {0}", string.Join(", ", left))),
+                        "OpenSmash - mod list");
                 });
             });
         }
