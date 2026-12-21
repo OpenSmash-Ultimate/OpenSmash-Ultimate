@@ -1417,3 +1417,11 @@ void display_before_present(void) {
     if (!g_la_first) la_stop();
 #endif
 }
+/* (a renderer with a frame of the game's but no window to show it in: the display off, a window with no size yet)
+ * SSBU_LOADING_ANIM_STOP=1: the animation stops there too - the game is drawing; else it ran all game with the monitor
+ * in standby. */
+void display_frame_unshown(void) {
+#ifdef _WIN32
+    if (!g_la_first && la_stop_unshown()) la_stop();
+#endif
+}

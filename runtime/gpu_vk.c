@@ -1528,6 +1528,7 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
         if ((pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) && !shown++) display_show_window();
     } else {
         vk_stat_presents_skipped++;
+        display_frame_unshown();   /* (gpu_display.c, SSBU_LOADING_ANIM_STOP: the loading animation stops here too) */
         submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
         if (ft_pool) ft_present[f - frames] = 1;
         if (!shown) display_show_window();   /* (a window with no size yet: shown, so it gets one) */
