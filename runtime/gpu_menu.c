@@ -563,7 +563,7 @@ static void help_set(Row *r, const char *fmt, ...)
 
 static const char *who(const char *name) { return name[0] ? name : "the other player"; }
 
-/* This game looks for its private room on the local network (Play online in > this network: net.h's LAN discovery). */
+/* This game looks for its private room on the local network (Online mode > this network: net.h's LAN discovery). */
 static int net_on_lan(void)
 {
     int st = net_lan(NULL, NULL);
@@ -588,7 +588,7 @@ static void lan_row(int looking)
     else if (lan == NET_LAN_ANNOUNCING)
     {
         snprintf(r->value, sizeof r->value, "announced");
-        r->help = "Games on this network set to Play online in > this network find your room by themselves, no address or code needed.";
+        r->help = "Games on this network set to Online mode > this network find your room by themselves, no address or code needed.";
     }
     else
     {
@@ -889,7 +889,7 @@ static void build_lobby(int fresh)
     {
     case LB_OFFLINE:
         snprintf(r->value, sizeof r->value, "offline");
-        r->help = "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Play online in, set "
+        r->help = "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Online mode, set "
                   "Netplay version to 3 (below), then restart the game.";
         break;
     case LB_HOSTING:
@@ -908,7 +908,7 @@ static void build_lobby(int fresh)
             snprintf(r->value, sizeof r->value, "no room on this network yet");
         else
             snprintf(r->value, sizeof r->value, "looking on this network...");
-        r->help = "Play online in > this network: the game joins a private room hosted on your local network by itself, and keeps "
+        r->help = "Online mode > this network: the game joins a private room hosted on your local network by itself, and keeps "
                   "looking until one starts. Its players find each other's rooms in Local Wireless > Rooms List. The room browser and "
                   "matchmaking are the online lobby's.";
         break;
@@ -1049,9 +1049,9 @@ static void build(void)
     {
     case P_DISPLAY:
 #ifdef __APPLE__
-        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window", "Windowed: a normal window. Borderless and full screen: macOS's full screen, in a space of its own. Option+Return switches too.");
+        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window mode", "Windowed: a normal window. Borderless and full screen: macOS's full screen, in a space of its own. Option+Return switches too.");
 #else
-        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window", "Windowed: a normal window. Borderless: covering the monitor. Full screen: borderless and always on top. F11 switches too.");
+        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window mode", "Windowed: a normal window. Borderless: covering the monitor. Full screen: borderless and always on top. F11 switches too.");
 #endif
         snprintf(r->value, sizeof r->value, "%s", ds.mode == DISPLAY_BORDERLESS ? "borderless" : ds.mode == DISPLAY_FULLSCREEN ? "full screen"
                                                                                                                                : "windowed");
@@ -1090,9 +1090,9 @@ static void build(void)
             note_env(r, "SSBU_RUNAHEAD");
         }
 #endif
-        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide the mouse pointer", "Hides the pointer over the game after 2 seconds without moving it.");
+        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the pointer over the game after 2 seconds without moving it.");
         snprintf(r->value, sizeof r->value, "%s", on_off(ds.hide_cursor));
-        r = add(R_OVERLAY, K_CHOICE, W_NOW, "Frame rate in the corner", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
+        r = add(R_OVERLAY, K_CHOICE, W_NOW, "Show FPS", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
         snprintf(r->value, sizeof r->value, "%s", on_off(overlay_on ? *overlay_on : ds.overlay));
         note_env(r, "SSBU_OVERLAY");
 #ifdef __APPLE__
@@ -1183,14 +1183,14 @@ static void build(void)
         }
         if (npads_connected >= 2) /* (one controller has nothing to switch) */
             add(R_ASSIGN, K_ACTION, W_NONE, "Switch player...", "Choose which controller is player 1, 2, 3 ...: press A on each, in order.");
-        r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard plays as",
+        r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard player",
                 "The keyboard adds to this player. Its keys: Keyboard keys... (by default arrows move, Z X C V are A B X Y, A S are L R, Q W are ZL ZR, Enter is +, I J K L the right stick).");
         if (pad_keyboard_slot() < 0)
             snprintf(r->value, sizeof r->value, ui_text("nobody"));
         else
             snprintf(r->value, sizeof r->value, ui_text("player %d"), pad_keyboard_slot() + 1);
         add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini).");
-        r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Pads when not focused", "On: controllers work while another window is in front. Off: only while the game's window is.");
+        r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Controllers in background", "On: controllers work while another window is in front. Off: only while the game's window is.");
         snprintf(r->value, sizeof r->value, "%s", on_off(pad_background()));
         r = add(R_PADS_FILE, K_ACTION, W_NONE, "Open controllers.ini", "Everything else, by hand: settings per kind of pad, more remaps. Changes there count at the next start.");
         snprintf(r->value, sizeof r->value, "%s", pad_ini_path());
@@ -1422,7 +1422,7 @@ static void build(void)
             snprintf(r->value, sizeof r->value, ui_text("yuzu version 1"));
             break;
         }
-        r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Play online in",
+        r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Online mode",
                 "Official lobby: everyone's rooms on your region's server (EU / NA East / SA); every match is relayed, so no player's address reaches another. "
                 "Private: only players with the same code. Your own server: host:port. "
                 "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
@@ -1447,7 +1447,7 @@ static void build(void)
         }
         if (net.mode == NET_CUSTOM)
         {
-            r = add(R_NET_SERVER, K_TEXT, W_RESTART, "Server", "The lobby server's address and port, e.g. 192.168.1.20:39420.");
+            r = add(R_NET_SERVER, K_TEXT, W_RESTART, "Server address", "The lobby server's address and port, e.g. 192.168.1.20:39420.");
             snprintf(r->value, sizeof r->value, "%s", net.custom[0] ? net.custom : "(none)");
         }
         if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
