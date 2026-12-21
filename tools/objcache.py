@@ -102,6 +102,14 @@ def header_files(folder, *names):
     return sorted(found)
 
 
+def included_files(src, exts=(".inc",)):
+    """The files with these extensions that the source `src` reaches through its quoted includes (header_files'
+    walk, from src's own folder): a runtime object's inputs besides its source. The runtime's headers (.h) are
+    keyed whole (digest_files); a text included into one source alone (runtime/gpu_display_loading.inc, the
+    zstd135 and hde .inc files) was in no key, so changing only it compiled nothing again."""
+    return [p for p in header_files(os.path.dirname(os.path.abspath(src)), os.path.basename(src)) if p.endswith(exts)]
+
+
 def game_headers(name, found):
     """Which of GAME_HEADERS the generated file `name` is built with: g_module.c module.h, a file
     holding HOOK_SLOTS (`found`: Record.source's scan) recomp.h and hookable.h, the rest recomp.h.

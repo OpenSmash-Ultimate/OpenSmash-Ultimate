@@ -1654,7 +1654,8 @@ def link(dirs, exe, rt_dir=None, steps=None):
     print(f"instruction set: {cc.ISA} ({cc.ISA_WHY})")
 
     def want(src, obj, opt, flags=None):
-        keys[obj] = record.entry([src], cc.compile_command(src, obj, opt, flags), compiler, headers)
+        # (with the .inc files it includes: objcache.included_files - a change to one alone compiled nothing again)
+        keys[obj] = record.entry([src, *objcache.included_files(src)], cc.compile_command(src, obj, opt, flags), compiler, headers)
         reason = record.check(obj, keys[obj])
         if reason:
             why[reason] += 1

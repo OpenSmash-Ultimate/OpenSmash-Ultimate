@@ -666,6 +666,33 @@ class WindowsBuildTests(Folder):
         self.assertEqual(link(), (False, ['kernel.c /O2']))   # (still not compiled: tried again)
         self.assertNotIn('to compile again', self.said)
 
+    def test_runtime_inc(self):
+        """A runtime source's included .inc file (gpu_display_loading.inc, zstd135/*.inc) is one of its object's inputs:
+        changed alone, that object is compiled again, and no other."""
+        write(self.runtime / 'host.h', '#pragma once\n')
+        write(self.runtime / 'host.c', '#include "host.h"\nint host;\n')
+        write(self.runtime / 'gpu_display.c', '#include "host.h"\n#include "gpu_display_loading.inc"\n')
+        write(self.runtime / 'gpu_display_loading.inc', 'static int frames;\n#include "sub/more.inc"\n')
+        write(self.runtime / 'sub' / 'more.inc', 'static int more;\n')
+        write(self.runtime / 'cpu_check.c', '#include "cpu_check.h"\n')
+        rt, exe = self.dir / 'build' / 'rt', self.dir / 'build' / 'ssbu.exe'
+        names = sorted(os.path.relpath(p, self.runtime) for p in objcache.included_files(str(self.runtime / 'gpu_display.c')))
+        self.assertEqual(names, ['gpu_display_loading.inc', os.path.join('sub', 'more.inc')])
+        self.assertEqual(objcache.included_files(str(self.runtime / 'host.c')), [])
+
+        def link():
+            with mock.patch.object(cc, 'link', lambda objs, exe, options=(): Path(exe).write_bytes(b'MZ')), \
+                    mock.patch.object(cc, 'SDL3_DLL', None), contextlib.redirect_stdout(io.StringIO()):
+                ok = recomp.link([], str(exe), str(rt))
+            return ok, self.cc.runs()
+        self.assertTrue(link()[0])
+        self.assertEqual(link(), (True, []))
+        write(self.runtime / 'gpu_display_loading.inc', 'static int frames = 1;\n#include "sub/more.inc"\n')
+        self.assertEqual(link(), (True, ['gpu_display.c /O2']))
+        write(self.runtime / 'sub' / 'more.inc', 'static int more = 2;\n')
+        self.assertEqual(link(), (True, ['gpu_display.c /O2']))
+        self.assertEqual(link(), (True, []))
+
     def test_link_by_hand_links_only_what_is_compiled_for_this_build(self):
         """recomp.py link (link_compiled) links a module folder only when its objects are all compiled for this build,
         so that build/isa.txt, which the link writes, never names today's instruction set over objects compiled for

@@ -288,7 +288,7 @@ def runtime_jobs():
     jobs = []
 
     def want(job):
-        if stale(record, job, [job[0]], headers, why):
+        if stale(record, job, [job[0], *objcache.included_files(job[0])], headers, why):   # (and the .inc files it includes)
             jobs.append(job)
     for src in sources:
         want((src, os.path.join(rt_out, os.path.basename(src).rsplit(".", 1)[0] + ".o"), "-O2", RUNTIME_INCLUDES + RUNTIME_DEFINES))
