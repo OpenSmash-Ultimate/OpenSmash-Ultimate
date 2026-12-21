@@ -214,6 +214,7 @@ public sealed partial class ClassicSurface : Control
     public void Navigate(string view)
     {
         CommitEdit();
+        if(_view=="rooms"&&view!="rooms")PullRoomFields();   // (the room page's fields back into Settings > Online's rows: RoomsArtwork.cs)
         LeaveRemap();if(view=="remap")EnterRemap(); // remap page (RemapArtwork.cs)
         if(_view!=view)_sel=0;   // (a row picked on one page is not a row on the next: a Settings row index left on Mods counted as a picked mod)
         bool enteringSettings=view=="settings"&&_view!="settings";
@@ -395,7 +396,7 @@ public sealed partial class ClassicSurface : Control
         if(e.Key==Key.Escape&&(_sharePrompt||_checkModsPrompt)){_sharePrompt=_checkModsPrompt=false;InvalidateVisual();e.Handled=true;return;}
         if(!IsInstaller&&_view=="remap"&&_modal==null&&HandleRemapKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // remap page (RemapArtwork.cs)
         if(!IsInstaller&&_view=="settings"&&_modal==null&&HandleSettingsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
-        if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings > Advanced
+        if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings, where Online mode's Yuzu room is
         if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
         if(_modal!=null){e.Handled=true;return;}
         if(!IsInstaller&&_view=="mods"&&HandleModsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}

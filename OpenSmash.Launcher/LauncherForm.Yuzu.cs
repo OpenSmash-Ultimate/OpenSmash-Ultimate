@@ -21,9 +21,37 @@ public partial class LauncherForm
             _yuzuPage.Visible = false;
             _yuzuPage.BusyChanged += () => Invalidate();
             _yuzuPage.BackRequested += GoBack;
+            _yuzuPage.Saved += PullRoomFields;
             Controls.Add(_yuzuPage);
         }
+        if (_settingsLoaded) _yuzuPage.SetFields(RoomRowSettings(), _iniValues.GetValueOrDefault("room_password", ""));   // (Settings > Online's room rows)
         GoView("yuzu");
+    }
+
+    // Play with Online mode's Yuzu room: the rows checked, then the room page connects with them (and the row's password),
+    // showing how it goes.
+    void PlayYuzuRoom()
+    {
+        CommitEdit();
+        var room = RoomRowSettings();
+        string roomPassword = _iniValues.GetValueOrDefault("room_password", "");
+        if (room.Validate(roomPassword) is string error) { UiLocale.Message(error, "OpenSmash"); return; }
+        try { room.Save(_repo); }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { UiLocale.Message(e.Message, "OpenSmash"); return; }
+        OpenYuzuRoom();
+        if (_view == "yuzu" && _yuzuPage != null) _ = _yuzuPage.Connect();
+    }
+
+    // The page's fields back into the rows when it is left or saved: the page and the rows show the same room.
+    void PullRoomFields()
+    {
+        if (_yuzuPage == null || !_settingsLoaded) return;
+        _iniValues["room_password"] = _yuzuPage.Password;
+        var room = _yuzuPage.Fields;
+        bool changed = false;
+        foreach (var (key, value) in new[] { ("room_server", room.Server), ("room_nickname", room.Nickname), ("room_format", room.Profile) })
+            if (_iniValues.GetValueOrDefault(key, "") != value) { _iniValues[key] = value; _changed.Add(key); changed = true; }
+        if (changed) PersistSettings();
     }
     void PaintYuzuRoom(Graphics g, int width, int height)
     {

@@ -134,7 +134,7 @@ static class SettingsChecks
         Check(surface.GetSetting("lobby") == "auto" && surface.GetSetting("direct") == "off" && surface.GetSetting("code") == "" && surface.GetSetting("name") == "", "fresh: no online file is the official lobby, direct off");
         before = before.Append("online_server.txt").Order(StringComparer.Ordinal).ToArray();
         Check(File.ReadAllText(Path.Combine(root, "online_server.txt")).Trim() == "auto", "fresh: the official lobby's line written");
-        Check(Field<string[]>(Setting(surface, "lobby"), "Values").Where(v => v != "yuzu").SequenceEqual(SettingDefaults.Choices["lobby"].Where(v => v != "host")) && Field<string[]>(Setting(surface, "window"), "Values").SequenceEqual(SettingDefaults.Choices["window"]), "lists offer the game menu's choices (Online mode's Yuzu room aside: it opens a page)");
+        Check(Field<string[]>(Setting(surface, "lobby"), "Values").Where(v => v != "yuzu").SequenceEqual(SettingDefaults.Choices["lobby"].Where(v => v != "host")) && Field<string[]>(Setting(surface, "window"), "Values").SequenceEqual(SettingDefaults.Choices["window"]), "lists offer the game menu's choices (Online mode's Yuzu room aside: the launcher's own, never written for the game)");
         Check(surface.ValidateSettingsForPlay() && Files(root).SequenceEqual(before), "fresh: Play writes no file (" + string.Join(", ", Files(root).Except(before)) + ")");
         string? asked = null; surface.ActionRequested += a => asked = a;
         surface.Activate("set:" + Array.IndexOf(Settings(surface), Setting(surface, "remap")));
@@ -331,13 +331,13 @@ static class SettingsChecks
             Press(PhysicalKey.Escape);
             Check(Get("_openDropdownKey") == null && s.CurrentView == "settings" && s.GetSetting("lobby") == "lan", "keys: Esc closes the list and keeps the choice");
             if (lobbyValues.Contains("yuzu"))
-            {   // (Yuzu room: last, opens the room page and is never saved)
+            {   // (Yuzu room: last; chosen like the others, it lists the room's rows - RoomsChecks.cs)
                 Press(PhysicalKey.Enter);
                 for (int i = 0; i < lobbyValues.Length; i++) Press(PhysicalKey.ArrowDown);
                 Check((int)Get("_dropdownHoverIndex")! == lobbyValues.Length - 1, "keys: Down stops on Yuzu room, the list's last");
                 Press(PhysicalKey.Enter);
-                Check(s.CurrentView == "rooms" && s.GetSetting("lobby") == "lan", "keys: Enter on Yuzu room opens the room page and keeps Online mode");
-                s.Navigate("settings"); s.Activate("tab:" + online); Frame();
+                Check(s.CurrentView == "settings" && s.GetSetting("lobby") == "yuzu", "keys: Enter on Yuzu room chooses it and stays on Settings");
+                s.ChangeSetting("lobby", "lan"); Frame();
             }
 
             // (Offline: the dimmed rows are passed over and do nothing)

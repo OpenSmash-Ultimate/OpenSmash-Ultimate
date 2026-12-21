@@ -95,6 +95,13 @@ namespace OpenSmash.Launcher
             new() { Key = "lobby", Tab = "Online", Label = "Online mode", GameLabel = "Online mode",
                     Values = SettingDefaults.Choices["lobby"],
                     Labels = new[] { "Official servers", "Private lobby", "Your own server", "Host a room", "LAN", "Offline" } },
+            // (Online mode's launcher-only Yuzu room - Windows - lists these in place of the netplay rows: config/yuzu_client.json,
+            // YuzuRoomSettings.cs; the password is kept for this run of the launcher only, never written)
+            new() { Key = "room_server", Tab = "Online", Label = "Room address", Kind = SettingKind.Text },
+            new() { Key = "room_nickname", Tab = "Online", Label = "Room nickname", Kind = SettingKind.Text },
+            new() { Key = "room_password", Tab = "Online", Label = "Room password", Kind = SettingKind.Text },
+            new() { Key = "room_format", Tab = "Online", Label = "Room format",
+                    Values = new[] { "eden", "yuzu" }, Labels = new[] { "Eden / compatible", "Historical yuzu" } },
             // (the official lobbies, one a region: OpenSmash.Core.ServerRegion; config/server_region.txt, the game's menu writes it too)
             new() { Key = "region", Tab = "Online", Label = "Server region", GameLabel = "Server region",
                     Values = SettingDefaults.Choices["region"], Labels = SettingDefaults.RegionLabels,
@@ -142,8 +149,14 @@ namespace OpenSmash.Launcher
 
         public static bool Has(string key) => ByKey.ContainsKey(key);
 
-        // What an empty text row shows: a prompt for Your name (empty, the game picks one itself: net_relay.c Player-xxxx), or that nothing is set.
-        public static string Placeholder(string key) => key == "name" ? "Enter name" : "Not set";
+        // What an empty text row shows: a prompt for Your name (empty, the game picks one itself: net_relay.c Player-xxxx), an
+        // example room address, or that nothing is set.
+        public static string Placeholder(string key) => key switch
+        {
+            "name" => "Enter name",
+            "room_server" => "room.example:24872",   // (as the room page's own field)
+            _ => "Not set",
+        };
 
         // The line under a row's name ("" for a row the catalog does not have: SSBU Arena's, a launcher's own).
         public static string Help(string key) => ByKey.TryGetValue(key, out var spec) ? spec.Help : "";

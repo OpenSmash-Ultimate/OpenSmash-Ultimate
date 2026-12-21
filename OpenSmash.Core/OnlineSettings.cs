@@ -11,7 +11,13 @@
 //   empty, Direct connections back to the game's default ("on");
 // - the server region is one of the official regions (Europe, North America East, South America): "auto" in server_region.txt (the
 //   game's default: the closest) is shown as the region it picks and written only when the player picks one.
-// Keys of the values: "lobby" (auto, private, custom, host, lan, offline), "code", "server", "direct" (on/off), "region".
+// - "Yuzu room" (the launchers' own choice, "yuzu"): a yuzu-compatible room joined through tools/yuzu_client.ps1, not
+//   OpenSmash's netcode. It is never written to online_server.txt (the game would read it as a server address):
+//   launcher.ini's [opensmash] online_mode remembers it, and online_server.txt keeps the game's own line. Its rows (the
+//   room's address, nickname, password and format: config/yuzu_client.json, the password never saved) replace the
+//   OpenSmash netplay rows, which do not apply to it.
+// Keys of the values: "lobby" (auto, private, custom, host, lan, offline; yuzu in the launchers only), "code", "server",
+// "direct" (on/off), "region", and the room's "room_server", "room_nickname", "room_password", "room_format".
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -24,6 +30,11 @@ namespace OpenSmash.Core
     {
         public const string Official = "auto";
         public const string DirectDefault = "on";   // (online_direct.txt's default, runtime/net_relay.c)
+        public const string YuzuRoom = "yuzu";       // (the launchers' Yuzu room choice: never in online_server.txt)
+        public const string RoomModeKey = "online_mode";   // (launcher.ini [opensmash]: "yuzu" while Yuzu room is chosen)
+
+        /// <summary>the Yuzu room's rows, in the order they show under Online mode</summary>
+        public static readonly string[] RoomKeys = { "room_server", "room_nickname", "room_password", "room_format" };
 
         /// <summary>the lobby choices that play on an official server (relay only)</summary>
         public static bool OfficialServer(string lobby) => lobby == Official || lobby == "private";
@@ -38,13 +49,82 @@ namespace OpenSmash.Core
         /// own official server has no regions)</summary>
         public static bool Shown(string key, string lobby, bool regionOverride = false) => key switch
         {
-            "name" or "net_ping" or "online_delay" => lobby != "offline",   // (nothing online to name, ping or delay: dimmed)
+            "name" or "net_ping" or "online_delay" => lobby != "offline" && lobby != YuzuRoom,   // (nothing online to name, ping or delay: dimmed)
+            "room_server" or "room_nickname" or "room_password" or "room_format" => lobby == YuzuRoom,
             "code" => lobby == "private" || lobby == "custom" || lobby == "host",
             "server" => lobby == "custom",
             "direct" => OwnRoom(lobby),
             "region" => OfficialServer(lobby) && !regionOverride,
             _ => true,
         };
+
+        /// <summary>whether a row of the Online tab is listed at all (Shown decides which of the listed rows are dimmed):
+        /// the rows a choice does not use are left out, and a Yuzu room lists its own rows in place of the netplay ones</summary>
+        public static bool Listed(string key, string lobby, bool regionOverride = false) => key switch
+        {
+            "code" or "server" or "direct" or "region" or "room_server" or "room_nickname" or "room_password" or "room_format" => Shown(key, lobby, regionOverride),
+            "name" or "net_ping" or "online_delay" => lobby != YuzuRoom,
+            _ => true,
+        };
+
+        /// <summary>launcher.ini says Yuzu room is the Online mode. Never throws.</summary>
+        public static bool RoomModeSaved(string launcherIni)
+        {
+            try
+            {
+                if (!File.Exists(launcherIni)) return false;
+                bool inSection = false;
+                foreach (string raw in File.ReadAllLines(launcherIni))
+                {
+                    string line = raw.Trim();
+                    if (line.StartsWith("[")) { inSection = line.TrimEnd().Equals("[opensmash]", StringComparison.OrdinalIgnoreCase); continue; }
+                    int eq = line.IndexOf('=');
+                    if (inSection && eq > 0 && line.Substring(0, eq).Trim().Equals(RoomModeKey, StringComparison.OrdinalIgnoreCase))
+                        return line.Substring(eq + 1).Trim().Equals(YuzuRoom, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            return false;
+        }
+
+        /// <summary>launcher.ini's [opensmash] online_mode: "yuzu" written when Yuzu room is chosen, the line taken out when
+        /// another mode is (nothing written when it already says so; every other line kept as it is)</summary>
+        public static void SaveRoomMode(string launcherIni, bool on)
+        {
+            string text = File.Exists(launcherIni) ? File.ReadAllText(launcherIni) : "";
+            string nl = text.Contains("\r\n") ? "\r\n" : "\n";
+            var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+            if (lines.Count > 0 && lines[^1] == "") lines.RemoveAt(lines.Count - 1);
+            int section = -1, at = -1;
+            bool inSection = false;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.StartsWith("[")) { inSection = line.Equals("[opensmash]", StringComparison.OrdinalIgnoreCase); if (inSection) section = i; continue; }
+                int eq = line.IndexOf('=');
+                if (inSection && eq > 0 && line.Substring(0, eq).Trim().Equals(RoomModeKey, StringComparison.OrdinalIgnoreCase)) { at = i; break; }
+            }
+            string row = RoomModeKey + " = " + YuzuRoom;
+            if (on)
+            {
+                if (at >= 0 && lines[at].Trim() == row) return;
+                if (at >= 0) lines[at] = row;
+                else if (section >= 0) lines.Insert(section + 1, row);
+                else
+                {
+                    if (lines.Count > 0 && lines[^1].Trim() != "") lines.Add("");
+                    lines.Add("[opensmash]");
+                    lines.Add(row);
+                }
+            }
+            else
+            {
+                if (at < 0) return;
+                lines.RemoveAt(at);
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(launcherIni)));
+            File.WriteAllText(launcherIni, string.Join(nl, lines) + (lines.Count > 0 ? nl : ""));
+        }
 
         /// <summary>the choices with no official server: direct connections apply</summary>
         public static bool OwnRoom(string lobby) => lobby == "custom" || lobby == "lan" || lobby == "host";
