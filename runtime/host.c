@@ -1787,7 +1787,8 @@ const char *rt_symbol_at(u64 addr, const char *prefix) {   /* (every export look
 
 /* Functions the loader wraps so that progress through start-up is visible. */
 static u64 real_startup, real_main;
-static void wrap_startup(Cpu *c) { phase = "nninitStartup"; printf("[boot] nninitStartup\n"); fflush(stdout); rt_call(c, real_startup); phase = "start-up after nninitStartup"; }
+void zstd_native_install(void);   /* (hle_zstd.c: SSBU_ZSTD_NATIVE, before any game code runs) */
+static void wrap_startup(Cpu *c) { zstd_native_install(); phase = "nninitStartup"; printf("[boot] nninitStartup\n"); fflush(stdout); rt_call(c, real_startup); phase = "start-up after nninitStartup"; }
 static void wrap_main(Cpu *c) { phase = "nnMain"; printf("[boot] nnMain entered\n"); fflush(stdout); rt_call(c, real_main); printf("[boot] nnMain returned\n"); }
 
 static u64 resolve(const char *name, int weak) {
