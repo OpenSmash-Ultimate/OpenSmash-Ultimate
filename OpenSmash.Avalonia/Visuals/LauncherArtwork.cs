@@ -615,6 +615,7 @@ public sealed partial class ClassicSurface
             float s = _s;
             var st = PushReveal(g, reveal);
             bool live = id != "";
+            if (!live) _alpha *= 0.45f;   // (a card that can't be used now, as a disabled button: PopFade puts the alpha back)
             float hv = live ? Hov(id, _hover == id || keyHot) : 0, e = ArtworkTheme.Ease(hv);
             float cut = 22 * s;
             using var path = ArtworkTheme.CutCorner(x, y, w, h, cut);
