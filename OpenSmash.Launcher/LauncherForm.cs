@@ -2050,7 +2050,6 @@ namespace OpenSmash.Launcher
             _iniValues["window_size"] = _iniValues["width"] + "x" + _iniValues["height"];
             _iniValues["renderer"] = SettingDefaults.RendererShown(D("renderer"), IniValue(display, "", "renderer_menu"));   // (#429)
             // (the in-game menu's own settings: SettingDefaults.MenuTable)
-            _iniValues["show_advanced"] = D("show_advanced").Trim() == "1" ? "1" : "0";
             _iniValues["language"] = SettingDefaults.Language(D("language"));
             _iniValues["aspect"] = D("aspect").Trim();
             string delayFile = GameFolder.ConfigFile(_repo, "online_delay.txt");
@@ -2319,7 +2318,7 @@ namespace OpenSmash.Launcher
             // every value back when it closed put the game's changes (the renderer, the window...) back
             // to what they were before the game started.
             string display = GameFolder.ConfigFile(_repo, "display.ini"), pads = GameFolder.ConfigFile(_repo, "controllers.ini");
-            foreach (string key in new[] { "window", "width", "height", "pacing", "render_scale", "gpu", "renderer", "hide_cursor", "overlay", "net_ping", "volume", "show_advanced", "language", "aspect" })
+            foreach (string key in new[] { "window", "width", "height", "pacing", "render_scale", "gpu", "renderer", "hide_cursor", "overlay", "net_ping", "volume", "language", "aspect" })
                 if (_changed.Contains(key)) SetIni(display, "", key, _iniValues.GetValueOrDefault(key, SettingDefaults.Of(key)));
             if (_changed.Contains("online_delay"))
                 SetFirstLine(GameFolder.ConfigFile(_repo, "online_delay.txt"), _iniValues.GetValueOrDefault("online_delay", SettingDefaults.OfFile("online_delay.txt")));
@@ -3233,12 +3232,9 @@ namespace OpenSmash.Launcher
         // The Online rows a lobby choice does not use are not shown at all (OpenSmash.Core.OnlineSettings): the official
         // lobby has no code, no server of one's own, no Direct connections; a server of one's own has no region.
         string? _lobbyShown;
-        // The rows behind Show advanced settings (SettingDefaults.AdvancedKeys) are shown only while it is on, as on the
-        // in-game Display page.
+        // (every other row is always shown: the launchers have no Show advanced settings switch, only the in-game menu does)
         bool SettingVisible(string key) =>
-            Array.IndexOf(SettingDefaults.AdvancedKeys, key) >= 0
-                ? _iniValues.GetValueOrDefault("show_advanced", SettingDefaults.Of("show_advanced")) == "1"
-                : key is not ("code" or "server" or "direct" or "region") || OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
+            key is not ("code" or "server" or "direct" or "region") || OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
 
         void ShowSettingsSection(int tab)
         {

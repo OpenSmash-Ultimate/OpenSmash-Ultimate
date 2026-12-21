@@ -99,7 +99,7 @@ class SettingCatalogTests(unittest.TestCase):
         """The lists the game reads (checked against the runtime: test_launcher_defaults.py) are SettingDefaults.Choices."""
         choices = set(re.findall(r'\["(\w+)"\] = ', read(ROOT / 'OpenSmash.Launcher' / 'SettingDefaults.cs')))
         by_key = {r['key']: r for r in self.rows}
-        for key in choices:
+        for key in choices - {'show_advanced'}:   # (the in-game Display page's switch: the launchers show every row, no switch)
             with self.subTest(key=key):
                 self.assertIn(f'Values = SettingDefaults.Choices["{key}"]', by_key[key]['text'])
 
