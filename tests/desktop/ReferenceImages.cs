@@ -67,6 +67,9 @@ static class ReferenceImages
             // (2026-12-20) The Mods page's empty line says how to get mods in fewer words (DetailsArtwork.cs): that line is masked,
             // also behind the share and check prompts.
             if(reference is "mods" or "share" or "check"&&x>=100&&x<1340&&y>=508&&y<550)continue;
+            // (2026-12-20) The Mods page's four cards are one row of buttons and the list starts higher (DetailsArtwork.cs,
+            // PaintMods): the page under its title is masked, also behind the share and check prompts.
+            if(reference is "mods" or "share" or "check"&&x>=90&&x<1350&&y>=176&&y<770)continue;
             // (2026-12-20) No BACK button on the pages (LauncherArtwork.cs, PaintSectionHead): its place, where a sub-page's
             // section link now starts, is masked.
             if(reference!="build"&&x>=88&&x<232&&y>=62&&y<120)continue;

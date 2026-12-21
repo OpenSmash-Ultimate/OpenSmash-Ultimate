@@ -1097,7 +1097,7 @@ namespace OpenSmash.Launcher
         static readonly string[] ModBarKeys = { "open", "add", "remove", "refresh", "rebuild" };
         static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
-        float ModListTop => 368 * _s;
+        float ModListTop => 290 * _s;   // (2026-12-20: under the row of buttons; 368 under the cards)
         float ModListView => Math.Max(68f, (ClientSize.Height - 118 * _s - ModListTop) / _s);
 
         void EnsureModVisible()
@@ -1118,23 +1118,24 @@ namespace OpenSmash.Launcher
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "03 / MODS", "MODS");
 
-            float cardY = ContentTop * s, cardH = 136 * s, gap = 16 * s;   // (0.6.0: five cards, their text on two lines)
-            int cards = ModActionCount;
-            float cardW = (cw - gap * (cards - 1)) / cards;
-            // One title size for the whole row (the smallest any card needs), so the cards line up.
-            float tpx = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST", "PRESETS" }.Min(t => CardTitlePx(g, t, cardW, true));
-            PaintCard(g, "act:browse", x, cardY, cardW, cardH, 0, _keys && _sel == 0,
-                "GAMEBANANA", Theme.Text, Theme.Bg, "BROWSE MODS", "Mods from GameBanana.", wrap: true, titlePx: tpx);
-            PaintCard(g, "act:setup", x + (cardW + gap), cardY, cardW, cardH, 1, _keys && _sel == 1,
-                "COMMUNITY", Theme.Text, Theme.Bg, "PLUGINS", "For movesets and fighters.", wrap: true, titlePx: tpx);
-            // (TRLLZR's mod manager ideas, NOTICE.md: conflicts, updates, shared lists - tools/os_mods.py)
-            PaintCard(g, "act:check", x + 2 * (cardW + gap), cardY, cardW, cardH, 2, _keys && _sel == 2,
-                "CONFLICTS", Theme.Text, Theme.Bg, "CHECK MODS", "Clashes and updates.", wrap: true, titlePx: tpx);
-            PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
-                "FRIENDS", Theme.Text, Theme.Bg, "MOD LIST", "Share or install a list.", wrap: true, titlePx: tpx);
-            // (0.6.0, LauncherForm.PresetEditor.cs: the MODDED card's launch presets)
-            PaintCard(g, "act:presets", x + 4 * (cardW + gap), cardY, cardW, cardH, 4, _keys && _sel == 4,
-                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods.", wrap: true, titlePx: tpx);
+            // (2026-12-20) One row of buttons where five cards were (their tags and lines said the titles again): BROWSE MODS
+            // filled, the others outlined; the list gets the room. Same ids and order as the cards, for the keys and pad.
+            {
+                var st = PushReveal(g, 0);
+                float by = ContentTop * s, bh = 42 * s, bx = x, px = 13 * s;
+                var labels = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST", "PRESETS" };
+                for (int i = 0; i < ModActionCount; i++)
+                {
+                    string id = ModActionIds[i];
+                    float bw = Theme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 52 * s;
+                    bool keyHot = _keys && _sel == i;
+                    Theme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, primary: i == 0, Hov(id, _hover == id || keyHot), true, px, _alpha, press: Press(id));
+                    if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
+                    AddHit(id, bx, by, bw, bh);
+                    bx += bw + (i == 0 ? 22 : 10) * s;
+                }
+                PopFade(g, st);
+            }
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;

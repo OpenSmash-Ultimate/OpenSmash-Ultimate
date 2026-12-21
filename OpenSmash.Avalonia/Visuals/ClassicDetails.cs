@@ -38,7 +38,7 @@ public sealed partial class ClassicSurface
     int _modScroll,_modMaxScroll;
     float _modTrackTop,_modTrackH,_modThumbH;
     int ModActionCount=>4;
-    float ModListTop=>368*_s;
+    float ModListTop=>290*_s;   // (2026-12-20: under the row of buttons; 368 under the cards)
     float ModListView=>Math.Max(68,(ClientSize.Height-118*_s-ModListTop)/_s);
     System.Drawing.Size ClientSize=>new((int)Math.Round(Bounds.Width*_pixelScale),(int)Math.Round(Bounds.Height*_pixelScale));
     string _storageText="",_updateState="",_updateMessage="",_updateDetail="",_updateLocal="",_updateHead="";
