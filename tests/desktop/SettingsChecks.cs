@@ -87,6 +87,7 @@ static class SettingsChecks
         var rows = (System.Collections.IList)Private("_settingRowRects").GetValue(s)!;
         var hits = (List<(string Id, System.Drawing.RectangleF R)>)Private("_hits").GetValue(s)!;
         s.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
+        s.SaveDiskSupported = true;   // (macOS has no Save disk space row; its place is checked on every OS)
         foreach (var (w, h) in new[] { (960, 1040), (1280, 1440), (800, 1000), (1440, 810) })
         {
             window.Width = w; window.Height = h;
@@ -97,7 +98,7 @@ static class SettingsChecks
                 var bad = rows.Cast<(string Key, System.Drawing.RectangleF Name, System.Drawing.RectangleF Control)>().Where(r => r.Name.Right > r.Control.Left || r.Name.Height > r.Control.Height + 20 * scale).Select(r => r.Key).ToArray();
                 Check(rows.Count > 0 && bad.Length == 0, $"{w} × {h}, {tab}: every row's name is clear of its control ({string.Join(", ", bad)})");
             }
-            foreach (var (tab, state, ids) in new[] { ("Update", "", new[] { "update:build", "update:check" }), ("Update", "available", new[] { "update:build", "update:check", "update:apply" }), ("Storage", "", new[] { "storage:refresh", "storage:move" }) })
+            foreach (var (tab, state, ids) in new[] { ("Update", "", new[] { "update:build", "update:check" }), ("Update", "available", new[] { "update:build", "update:check", "update:apply" }), ("Storage", "", new[] { "storage:save_disk", "storage:refresh", "storage:move" }) })
             {
                 s.SetUpdateResult(state, state == "" ? "" : "A newer OpenSmash is on GitHub.", "0123456789", "abcdef0123", 3);
                 s.Activate("tab:" + Array.IndexOf(tabs, tab)); Render(); Render();

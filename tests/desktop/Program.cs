@@ -264,7 +264,15 @@ try
     {
         int tab=Array.IndexOf(tabNames,tabName);if(tab<0)continue;
         if(tabName=="Storage")surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
+        if(tabName=="Storage")surface.SaveDiskSupported=true;   // (the Windows reference has the row; macOS has none)
         surface.Activate("tab:"+tab);Capture("launcher-settings-"+name);
+        if(tabName!="Storage")continue;
+        string saveDisk=Path.Combine(project.Root,"config",OpenSmash.Core.DiskSpace.SettingFile);
+        surface.Activate("storage:save_disk");
+        Check(File.Exists(saveDisk)&&File.ReadAllText(saveDisk).Trim()=="on"&&surface.SaveDiskOn,"Storage: Save disk space turns on and writes config/save_disk.txt");
+        surface.Activate("storage:save_disk");
+        Check(File.ReadAllText(saveDisk).Trim()=="off"&&!surface.SaveDiskOn,"Storage: Save disk space turns off again");
+        surface.SaveDiskSupported=!OperatingSystem.IsMacOS();
     }
     // (the Window dropdown open on Display & Graphics: the settings page's dropdown list, as the original reference)
     var settingKeys=((Array)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settings",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!)
