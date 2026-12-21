@@ -35,6 +35,7 @@ static class SettingsChecks
         GameMenuSettings(temporary);
         Keyboard(temporary);
         OtherSizes(temporary);
+        NarrowWindows(temporary);
     }
 
     // (2026-12-19) The page at other window sizes (16:9 from 640 × 360 up, drawn from the height): a text box left open
@@ -66,6 +67,47 @@ static class SettingsChecks
         float top = (float)Private("_settingsViewTop").GetValue(s)!, bottom = top + (float)Private("_settingsViewH").GetValue(s)!;
         var hits = (List<(string Id, System.Drawing.RectangleF R)>)Private("_hits").GetValue(s)!;
         Check(hits.Where(h => h.Id.EndsWith(":dd") || h.Id.StartsWith("vol:")).All(h => h.R.Top >= top - 0.5f && h.R.Bottom <= bottom + 0.5f), "the controls are clickable only inside the list, not over the status bar");
+        window.Close();
+    }
+
+    // (2026-12-19) Windows that are not 16:9 (Windows Snap's halves: 960 × 1040, 1280 × 1440; a tiling window manager): the
+    // scale comes from the height, so the rows' names and the cards' buttons had less width than at 16:9. No name runs
+    // under its control, and the Update and Storage cards' buttons stay inside their card without overlapping.
+    static void NarrowWindows(string temporary)
+    {
+        string root = Root(temporary, "settings-narrow", true);
+        string exe = new OpenSmash.Core.Project(root, OpenSmash.Core.Project.CurrentPlatform).GameExecutable;
+        Directory.CreateDirectory(Path.GetDirectoryName(exe)!); File.WriteAllText(exe, "synthetic fixture");
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        window.Show();
+        var s = window.Surface; s.FrozenTime = 5; s.Navigate("settings"); s.FrozenTime = 15;
+        FieldInfo Private(string name) => typeof(ClassicSurface).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void Render() { s.InvalidateVisual(); using (Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(window)) { } }
+        string[] tabs = ((Array)Private("_settingsTabs").GetValue(s)!).Cast<object>().Select(t => Field<string>(t, "Name")).ToArray();
+        var rows = (System.Collections.IList)Private("_settingRowRects").GetValue(s)!;
+        var hits = (List<(string Id, System.Drawing.RectangleF R)>)Private("_hits").GetValue(s)!;
+        s.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
+        foreach (var (w, h) in new[] { (960, 1040), (1280, 1440), (800, 1000), (1440, 810) })
+        {
+            window.Width = w; window.Height = h;
+            float scale = h / 720f, x = 96 * scale, pad = 30 * scale, cardRight = x + Math.Min(w - 2 * x, 720 * scale);   // (DetailsArtwork.cs)
+            foreach (string tab in new[] { "Game", "Display & Graphics", "Controls", "Online" })
+            {
+                s.Activate("tab:" + Array.IndexOf(tabs, tab)); Render(); Render();
+                var bad = rows.Cast<(string Key, System.Drawing.RectangleF Name, System.Drawing.RectangleF Control)>().Where(r => r.Name.Right > r.Control.Left || r.Name.Height > r.Control.Height + 20 * scale).Select(r => r.Key).ToArray();
+                Check(rows.Count > 0 && bad.Length == 0, $"{w} × {h}, {tab}: every row's name is clear of its control ({string.Join(", ", bad)})");
+            }
+            foreach (var (tab, state, ids) in new[] { ("Update", "", new[] { "update:build", "update:check" }), ("Update", "available", new[] { "update:build", "update:check", "update:apply" }), ("Storage", "", new[] { "storage:refresh", "storage:move" }) })
+            {
+                s.SetUpdateResult(state, state == "" ? "" : "A newer OpenSmash is on GitHub.", "0123456789", "abcdef0123", 3);
+                s.Activate("tab:" + Array.IndexOf(tabs, tab)); Render(); Render();
+                var buttons = ids.Select(id => hits.Single(hit => hit.Id == id).R).ToArray();
+                bool inside = buttons.All(r => r.Left >= x + pad - 0.5f && r.Right <= cardRight - pad + 0.5f);
+                bool apart = buttons.SelectMany((r, i) => buttons.Skip(i + 1).Select(o => (r, o))).All(p => !p.r.IntersectsWith(p.o));
+                Check(inside && apart, $"{w} × {h}, {tab}{(state == "" ? "" : " (" + state + ")")}: the buttons stay inside the card's margins, apart");
+            }
+            s.SetUpdateResult("", "");
+        }
         window.Close();
     }
 
