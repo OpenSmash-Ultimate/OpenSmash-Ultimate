@@ -73,7 +73,7 @@ extern u64 gfx_stat_clears, gfx_stat_presented, gfx_stat_blits;   /* (gpu_d3d11.
     X(CreateDescriptorPool) X(ResetDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CmdBindPipeline) \
     X(CmdBindDescriptorSets) X(CmdBindIndexBuffer) X(CmdDraw) X(CmdDrawIndexed) X(CmdSetViewport) X(CmdSetScissor) \
     X(CmdSetBlendConstants) X(CmdSetStencilReference) X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) \
-    X(CmdCopyBufferToImage) X(CmdBeginRenderingKHR) X(CmdEndRenderingKHR) X(GetPipelineCacheData) \
+    X(CmdCopyBufferToImage) X(CmdBeginRenderingKHR) X(CmdEndRenderingKHR) X(GetPipelineCacheData) X(MergePipelineCaches) \
     X(CreateComputePipelines) X(CmdDispatch) X(CmdCopyBuffer) X(CreateDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) \
     X(DestroyDevice) X(DestroyCommandPool) X(DestroyFence) X(DestroySampler) X(DestroyPipelineCache) X(DestroyPipelineLayout) X(DestroyPipeline) \
     X(DestroyDescriptorSetLayout) X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)
@@ -1581,6 +1581,11 @@ static VkDescriptorSetLayout gfx_set_layout, cs_set_layout;
 static VkPipelineLayout gfx_layout, cs_layout;
 static VkPipelineCache pipeline_cache;
 static char pipeline_cache_path[1024];
+/* (SSBU_VK_CACHE_DROP: pipeline_cache_drop, below) Every use of pipeline_cache - the five pipeline makers, the saves - holds
+ * pc_lock shared; the cache is swapped for another, and destroyed, only under it held exclusive. */
+static SRWLOCK pc_lock = SRWLOCK_INIT;
+static VkPipelineCache pc_use(void) { AcquireSRWLockShared(&pc_lock); return pipeline_cache; }
+static void pc_done(void) { ReleaseSRWLockShared(&pc_lock); }
 static VkBuffer dummy_buffer;
 static VkBufferView dummy_texels;
 static Alloc dummy_buffer_mem;
@@ -2846,7 +2851,8 @@ static void shader_make(VShader *s, const char *hlsl) {
         if (nskip_pipes && pipe_skip_listed(0, s->hash, 0)) made = 0;   /* (SSBU_VK_SKIP_PIPE) */
         else {
             making_begin(MAKING_COMPUTE, 0, s->hash, 0);   /* (for a crash report) */
-            made = vkCreateComputePipelines(device, pipeline_cache, 1, &cpi, NULL, &s->compute) == VK_SUCCESS;
+            made = vkCreateComputePipelines(device, pc_use(), 1, &cpi, NULL, &s->compute) == VK_SUCCESS;
+            pc_done();
             making_end();
             if (!made) fprintf(stderr, "[vulkan] %s: cannot make its pipeline\n", s->name);
         }
@@ -3760,7 +3766,8 @@ static void pipe_make(Pipe *e) {
     VkResult r = VK_ERROR_INITIALIZATION_FAILED;
     if (st[0].module && (!k->ps || st[1].module)) {
         making_begin(e->warm ? MAKING_WARM_PIPE : MAKING_PIPE, sum, e->wvs.hash, e->wps.hash);   /* (for a crash report) */
-        r = vkCreateGraphicsPipelines(device, pipeline_cache, 1, &pci, NULL, &p);
+        r = vkCreateGraphicsPipelines(device, pc_use(), 1, &pci, NULL, &p);
+        pc_done();
         making_end();
     }
     mod_give(k->vs, made_vs);
@@ -4693,7 +4700,8 @@ static void warm_load(WarmShader *w) {
             if (nskip_pipes && pipe_skip_listed(0, w->k.hash, 0)) made = 0;   /* (SSBU_VK_SKIP_PIPE) */
             else {
                 making_begin(MAKING_WARM_COMPUTE, 0, w->k.hash, 0);   /* (for a crash report) */
-                made = vkCreateComputePipelines(device, pipeline_cache, 1, &cpi, NULL, &w->compute) == VK_SUCCESS;
+                made = vkCreateComputePipelines(device, pc_use(), 1, &cpi, NULL, &w->compute) == VK_SUCCESS;
+                pc_done();
                 making_end();
             }
             if (!made) { vkDestroyShaderModule(device, module, NULL); w->compute = VK_NULL_HANDLE; }
@@ -6360,7 +6368,9 @@ static VkPipeline clear_pipeline(VkFormat format, u32 mask) {
     VkGraphicsPipelineCreateInfo pci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, st, &vi, &ia, NULL, &vp, &rs, &ms,
                                         &ds, &cb, &dy, gfx_layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
     VkPipeline p;
-    if (vkCreateGraphicsPipelines(device, pipeline_cache, 1, &pci, NULL, &p) != VK_SUCCESS) return VK_NULL_HANDLE;
+    VkResult made = vkCreateGraphicsPipelines(device, pc_use(), 1, &pci, NULL, &p);
+    pc_done();
+    if (made != VK_SUCCESS) return VK_NULL_HANDLE;
     clear_pipes[nclear_pipes].format = format;
     clear_pipes[nclear_pipes].mask = mask;
     clear_pipes[nclear_pipes++].pipe = p;
@@ -6478,7 +6488,9 @@ static VkPipeline small_pipeline(VkShaderModule vs, VkShaderModule ps, VkFormat 
     VkGraphicsPipelineCreateInfo pci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, st, &vi, &ia, NULL, &vp, &rs, &ms,
                                         &ds, &cb, &dy, gfx_layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
     VkPipeline p;
-    return vkCreateGraphicsPipelines(device, pipeline_cache, 1, &pci, NULL, &p) == VK_SUCCESS ? p : VK_NULL_HANDLE;
+    VkResult made = vkCreateGraphicsPipelines(device, pc_use(), 1, &pci, NULL, &p);
+    pc_done();
+    return made == VK_SUCCESS ? p : VK_NULL_HANDLE;
 }
 
 /* The programs, pipelines and glyph atlas, once (recorded into the frame's commands: the atlas upload). */
@@ -6889,13 +6901,18 @@ static void *vk_display_output(void) {
  * fight's own pipeline making), and at the end. */
 int game_fight_on(void);   /* (hle_fight_test.c) */
 static volatile size_t pipeline_cache_kept;   /* (the file's size, loaded or last saved: vk_closing) */
+static volatile LONG pc_state, pc_lost;   /* (SSBU_VK_CACHE_DROP, below: 0 the file's cache in use, 1 dropping, 2 dropped, 3 restoring) */
 static void pipeline_cache_save(void) {
     u64 t0 = rt_clock_ns();
     size_t size = 0;
-    if (!pipeline_cache || vkGetPipelineCacheData(device, pipeline_cache, &size, NULL) != VK_SUCCESS || !size) return;
+    VkPipelineCache pc = pc_use();
+    /* (the cache dropped, or one that could not be loaded again: the file is the whole cache, not this one) */
+    if (pc_state || pc_lost || !pc || vkGetPipelineCacheData(device, pc, &size, NULL) != VK_SUCCESS || !size) { pc_done(); return; }
     void *data = malloc(size);
-    if (!data) return;
-    if (vkGetPipelineCacheData(device, pipeline_cache, &size, data) == VK_SUCCESS) {
+    if (!data) { pc_done(); return; }
+    VkResult got = vkGetPipelineCacheData(device, pc, &size, data);
+    pc_done();
+    if (got == VK_SUCCESS) {
         char tmp[1100];
         snprintf(tmp, sizeof tmp, "%s.%lu.tmp", pipeline_cache_path, GetCurrentProcessId());
         FILE *f = fopen(tmp, "wb");
@@ -6910,8 +6927,11 @@ static void pipeline_cache_save(void) {
 }
 static volatile LONG saving;
 static void save_job(Job *j) { (void)j; pipeline_cache_save(); InterlockedExchange(&saving, 0); }
+static void pipeline_cache_drop_tick(void);
 static void pipeline_cache_tick(void) {
     static u64 saved, last;
+    pipeline_cache_drop_tick();
+    if (pc_state) return;   /* (SSBU_VK_CACHE_DROP: dropped, or on its way back) */
     static Job job = {NULL, save_job};
     u64 made = vk_stat_pipelines + (u64)vk_stat_warm_pipelines, now = rt_now_ns();   /* (the warm threads' too: a lost cache file made again) */
     if (made == saved || now - last < 60000000000ull || saving) return;   /* (a minute apart: the file is 100 MB and more) */
@@ -6920,6 +6940,122 @@ static void pipeline_cache_tick(void) {
     last = now;
     InterlockedExchange(&saving, 1);
     job_add(&job);
+}
+
+/* SSBU_VK_CACHE_DROP=1 (OpenSmash runtime round 3, default off): the driver's copy of the pipeline cache out of memory in a
+ * fight. The cache (vulkan_<vendor>_<device>.pipelines, ~400 MB here) stays in the process all game: AMD's driver keeps a
+ * copy of it in the NT heap (~460 MB private), needed only to make pipelines the warm start did not make and to save the
+ * file. A fight makes almost none (the warm start made the match's: 0 in a normal fight on this PC). So once a fight is
+ * SSBU_VK_CACHE_DROP_AT frames old (300) and the warm start is over with nothing left for its budget, a thread of its own
+ * at the lowest priority makes an empty cache, swaps it in under pc_lock held exclusive (every maker holds it shared)
+ * and destroys the big one (86 ms on AMD: never on the drawing thread). Pipelines made meanwhile go into the small one.
+ * When the fight is over (60 frames out of it) another such thread reads the file again, makes the big cache from it,
+ * merges the small one in under the lock, swaps the big one back and destroys the small one. No save while dropped or
+ * on its way back (the minute's saves are after fights anyway); a close meanwhile brings it back first, so the file
+ * keeps every pipeline made. If the file cannot be read back, the cache in use is never saved (pc_lost): the file
+ * stays as it was. */
+static VkPipelineCache pc_play;   /* (the small cache while dropped) */
+static u64 pc_made_drop;          /* (pipelines made by then) */
+static DWORD WINAPI pc_drop_thread(void *arg) {
+    (void)arg;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    u64 t0 = rt_clock_ns(), p0 = private_bytes();
+    VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL};
+    VkPipelineCache fresh = VK_NULL_HANDLE;
+    if (vkCreatePipelineCache(device, &pcci, NULL, &fresh) != VK_SUCCESS) { InterlockedExchange(&pc_state, 0); return 0; }
+    u64 tl = rt_clock_ns();
+    AcquireSRWLockExclusive(&pc_lock);
+    VkPipelineCache old = pipeline_cache;
+    pipeline_cache = pc_play = fresh;
+    pc_made_drop = vk_stat_pipelines + (u64)vk_stat_warm_pipelines;
+    ReleaseSRWLockExclusive(&pc_lock);
+    tl = rt_clock_ns() - tl;
+    u64 td = rt_clock_ns();
+    if (old) vkDestroyPipelineCache(device, old, NULL);
+    td = rt_clock_ns() - td;
+    InterlockedExchange(&pc_state, 2);
+    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache dropped for the fight: private %.0f -> %.0f MB, destroyed in %.1f ms "
+            "(%.2f ms under the lock), %.1f ms in all, on its own thread\n", p0 / 1048576.0, private_bytes() / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
+    return 0;
+}
+/* (any thread; pc_state 2 or 3, this thread the one bringing it back) The file's cache made again, the small one merged in. */
+static void pc_restore(void) {
+    u64 t0 = rt_clock_ns(), p0 = private_bytes();
+    void *initial = NULL;
+    size_t size = 0;
+    FILE *f = fopen(pipeline_cache_path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (n > 0 && (initial = malloc((size_t)n)) && fread(initial, 1, (size_t)n, f) == (size_t)n) size = (size_t)n;
+        fclose(f);
+    }
+    u64 tr = rt_clock_ns() - t0;
+    VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, size, initial};
+    VkPipelineCache big = VK_NULL_HANDLE;
+    int ok = size && vkCreatePipelineCache(device, &pcci, NULL, &big) == VK_SUCCESS;
+    free(initial);
+    if (!ok) {   /* (the small one stays, and is never saved: the file stays as it was) */
+        InterlockedExchange(&pc_lost, 1);
+        InterlockedExchange(&pc_state, 0);
+        fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache file could not be read back (%s): the cache in use is not saved this run\n", pipeline_cache_path);
+        return;
+    }
+    u64 tl = rt_clock_ns();
+    AcquireSRWLockExclusive(&pc_lock);
+    VkPipelineCache play = pipeline_cache;
+    size_t play_size = 0, big_size = 0;
+    if (play) vkGetPipelineCacheData(device, play, &play_size, NULL);
+    VkResult merged = play ? vkMergePipelineCaches(device, big, 1, &play) : VK_SUCCESS;
+    vkGetPipelineCacheData(device, big, &big_size, NULL);
+    pipeline_cache = big;
+    pc_play = VK_NULL_HANDLE;
+    ReleaseSRWLockExclusive(&pc_lock);
+    tl = rt_clock_ns() - tl;
+    u64 made = vk_stat_pipelines + (u64)vk_stat_warm_pipelines - pc_made_drop;
+    if (play) vkDestroyPipelineCache(device, play, NULL);
+    pipeline_cache_kept = size;   /* (the file's, as when it was loaded: a close with nothing made since does not save it again) */
+    InterlockedExchange(&pc_state, 0);
+    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache back (%.1f MB read in %.0f ms, %llu pipelines made while dropped, their cache "
+            "%.1f KB merged %s: %llu -> %llu bytes, %.2f ms under the lock): private %.0f -> %.0f MB, %.0f ms in all\n", size / 1048576.0, tr / 1e6,
+            (unsigned long long)made, play_size / 1024.0, merged == VK_SUCCESS ? "in" : "NOT (they are made again next time)", (unsigned long long)size,
+            (unsigned long long)big_size, tl / 1e6, p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6);
+}
+static DWORD WINAPI pc_restore_thread(void *arg) {
+    (void)arg;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    pc_restore();
+    return 0;
+}
+/* (vk_closing) The file's cache back before the close saves: a drop or a way back under way is waited for. */
+static void pipeline_cache_back(void) {
+    for (int i = 0; i < 600 && (pc_state == 1 || pc_state == 3); i++) Sleep(50);
+    if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) pc_restore();
+}
+static void pipeline_cache_drop_tick(void) {   /* (each frame, the drawing thread) */
+    static int want = -1, at = 300;
+    static u32 fight_frames, off_frames;
+    if (want < 0) {
+        const char *e = getenv("SSBU_VK_CACHE_DROP"), *a = getenv("SSBU_VK_CACHE_DROP_AT");
+        want = e && *e == '1';
+        if (a && atoi(a) > 0) at = atoi(a);
+    }
+    if (!want || pc_lost) return;
+    if (game_fight_on_vk()) {
+        off_frames = 0;
+        if (++fight_frames >= (u32)at && !pc_state && !saving && !warm_running && !warm_left_budget && pipeline_cache) {
+            InterlockedExchange(&pc_state, 1);
+            HANDLE t = CreateThread(NULL, 0, pc_drop_thread, NULL, 0, NULL);
+            if (t) CloseHandle(t); else InterlockedExchange(&pc_state, 0);
+        }
+    } else if (++off_frames >= 60) {
+        fight_frames = 0;
+        if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) {
+            HANDLE t = CreateThread(NULL, 0, pc_restore_thread, NULL, 0, NULL);
+            if (t) CloseHandle(t); else InterlockedExchange(&pc_state, 2);
+        }
+    }
 }
 
 /* (v0.5.5) At the close the cache is saved once, and not when it is the file's already: the Quit (the renderer's
@@ -6934,9 +7070,13 @@ static void vk_closing(void) {
     if (v && *v == '0') { if (!saving) pipeline_cache_save(); return; }
     static volatile LONG closing;   /* (1: a close is saving, 2: done) */
     if (InterlockedCompareExchange(&closing, 1, 0)) { for (int i = 0; i < 600 && closing != 2; i++) Sleep(50); return; }
+    pipeline_cache_back();   /* (SSBU_VK_CACHE_DROP: the file's cache, with what this fight made merged in, before the save) */
     size_t size = 0;
+    VkPipelineCache pc = pc_use();
+    int same = pc && pipeline_cache_kept && vkGetPipelineCacheData(device, pc, &size, NULL) == VK_SUCCESS && size == pipeline_cache_kept;
+    pc_done();
     if (saving) {}   /* (a minute's save under way: the file stays whole either way) */
-    else if (pipeline_cache && pipeline_cache_kept && vkGetPipelineCacheData(device, pipeline_cache, &size, NULL) == VK_SUCCESS && size == pipeline_cache_kept)
+    else if (same)
         fprintf(stderr, "[vulkan] pipeline cache unchanged (%.1f MB): not saved again\n", size / 1048576.0);
     else pipeline_cache_save();
     InterlockedExchange(&closing, 2);
