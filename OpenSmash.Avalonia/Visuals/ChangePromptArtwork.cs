@@ -2,6 +2,11 @@ using System.Drawing;
 namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
+        // Prompts are as tall as their text: the title band, the body measured at the prompt's
+        // width, then the button row. Fixed heights left a tall empty gap under short messages.
+        float PromptHeight(float bodyH, float H) => Math.Min(H - 80 * _s, 84 * _s + bodyH + 32 * _s + 46 * _s + 28 * _s);
+        float BodyHeight(Graphics g, string text, Font font, float mw)
+            => string.IsNullOrEmpty(text) ? 0 : g.MeasureString(OpenSmash.Launcher.UiLocale.Text(text), font, (int)(mw - 64 * _s)).Height;
         void PaintPluginPrompt(Graphics g, int W, int H)
         {
             float s = _s, e = ArtworkTheme.Ease(Clamp01((float)(Now - _pluginPromptAt) / 0.4f));
@@ -9,7 +14,8 @@ public sealed partial class ClassicSurface
             AddHit("plugin_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 640 * s, mh = 320 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 640 * s, bodyH = BodyHeight(g, _pluginPromptText, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -22,7 +28,7 @@ public sealed partial class ClassicSurface
             float pad = 32 * s;
             bool refresh = _pluginPromptKind == "refresh";
             ArtworkTheme.Label(g, refresh ? "REFRESH PLUGIN" : "UPDATE PLUGINS", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            ArtworkTheme.DrawWrapped(g, _pluginPromptText, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 130 * s);
+            ArtworkTheme.DrawWrapped(g, _pluginPromptText, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wBuild = 230 * s, wPlay = 160 * s, wCancel = 120 * s;
@@ -43,20 +49,8 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("newmods:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 660 * s, mh = 330 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
-            using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
-            {
-                using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
-                using (var pen = new Pen(A(ArtworkTheme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-                var cs = g.Save();
-                g.SetClip(p, CombineMode.Intersect);
-                using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, mx, my, mw, 4 * s);
-                g.Restore(cs);
-            }
-            float pad = 32 * s;
             int count = _newMods.Count;
             bool build = _newMods.Any(n => !ModHasPlugin(n));
-            ArtworkTheme.Label(g, count == 1 ? "NEW MOD FOUND" : "NEW MODS FOUND", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
             string names = string.Join(", ", _newMods.Take(4));
             if (count > 4) names += $" and {count - 4} more";
             string body = count == 1
@@ -69,7 +63,20 @@ public sealed partial class ClassicSurface
                     : " Build the plugins now so the game loads them. Only the plugins are built, not the whole game.";
             else
                 body += count == 1 ? " Add it now so the game loads it." : " Add them now so the game loads them.";
-            ArtworkTheme.DrawWrapped(g, body, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 130 * s);
+            float mw = 660 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
+            using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
+            {
+                using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
+                using (var pen = new Pen(A(ArtworkTheme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
+                var cs = g.Save();
+                g.SetClip(p, CombineMode.Intersect);
+                using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, mx, my, mw, 4 * s);
+                g.Restore(cs);
+            }
+            float pad = 32 * s;
+            ArtworkTheme.Label(g, count == 1 ? "NEW MOD FOUND" : "NEW MODS FOUND", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
+            ArtworkTheme.DrawWrapped(g, body, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s;
             float wBuild = 260 * s;
             float xBuild = mx + (mw - wBuild) / 2;
@@ -83,7 +90,9 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("rebuild_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 360 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string refresh = "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", update = "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.";
+            float mw = 700 * s, h1 = BodyHeight(g, refresh, FB(14.5f * s), mw), h2 = BodyHeight(g, update, FB(14.5f * s), mw);
+            float mh = PromptHeight(h1 + 16 * s + h2, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -95,8 +104,8 @@ public sealed partial class ClassicSurface
             }
             float pad = 32 * s;
             ArtworkTheme.Label(g, "REBUILD PLUGINS", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            ArtworkTheme.DrawWrapped(g, "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", FB(14.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 56 * s);
-            ArtworkTheme.DrawWrapped(g, "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.", FB(14.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 148 * s, mw - pad * 2, 64 * s);
+            ArtworkTheme.DrawWrapped(g, refresh, FB(14.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, h1 + 4 * s);
+            ArtworkTheme.DrawWrapped(g, update, FB(14.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s + h1 + 16 * s, mw - pad * 2, h2 + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wUp = 190 * s, wRef = 190 * s, wCancel = 120 * s;
             float xUp = mx + mw - pad - wUp;
@@ -117,7 +126,9 @@ public sealed partial class ClassicSurface
             AddHit("shader_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 760 * s, mh = 300 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.";
+            float mw = 760 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -129,8 +140,7 @@ public sealed partial class ClassicSurface
             }
             float pad = 32 * s;
             ArtworkTheme.Label(g, "FINISH SHADERS", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            ArtworkTheme.DrawWrapped(g, "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.",
-                FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 90 * s);
+            ArtworkTheme.DrawWrapped(g, body, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 10 * s;
             float wLater = 120 * s, wPri = 140 * s;
@@ -154,7 +164,8 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("update_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 360 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 700 * s, h1 = BodyHeight(g, _updateMessage, FB(16 * s), mw), h2 = BodyHeight(g, _updateDetail, FB(13.5f * s), mw);
+            float mh = PromptHeight(h1 + (h2 > 0 ? 12 * s + h2 : 0), H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -166,9 +177,9 @@ public sealed partial class ClassicSurface
             }
             float pad = 32 * s;
             ArtworkTheme.Label(g, "UPDATE DETECTED", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            ArtworkTheme.DrawWrapped(g, _updateMessage, FB(16 * s), A(ArtworkTheme.Text), mx + pad, my + 84 * s, mw - pad * 2, 60 * s);
+            ArtworkTheme.DrawWrapped(g, _updateMessage, FB(16 * s), A(ArtworkTheme.Text), mx + pad, my + 84 * s, mw - pad * 2, h1 + 4 * s);
             if (!string.IsNullOrEmpty(_updateDetail))
-                ArtworkTheme.DrawWrapped(g, _updateDetail, FB(13.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 150 * s, mw - pad * 2, 70 * s);
+                ArtworkTheme.DrawWrapped(g, _updateDetail, FB(13.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s + h1 + 12 * s, mw - pad * 2, h2 + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s;
             float wUpdate = 170 * s, wLater = 170 * s;
             float xUpdate = mx + mw - pad - wUpdate;

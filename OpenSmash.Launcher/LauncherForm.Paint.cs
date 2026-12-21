@@ -285,6 +285,12 @@ namespace OpenSmash.Launcher
         Font FB(float px, bool bold = false) => Fnt(bold ? 2 : 1, px);
         Font FM(float px, bool bold = false) => Fnt(bold ? 4 : 3, px);
 
+        // Prompts are as tall as their text: the title band, the body measured at the prompt's
+        // width, then the button row. Fixed heights left a tall empty gap under short messages.
+        float PromptHeight(float bodyH, float H) => Math.Min(H - 80 * _s, 84 * _s + bodyH + 32 * _s + 46 * _s + 28 * _s);
+        float BodyHeight(Graphics g, string text, Font font, float mw)
+            => string.IsNullOrEmpty(text) ? 0 : g.MeasureString(UiLocale.Text(text), font, (int)(mw - 64 * _s)).Height;
+
         GraphicsPath TextPath(string text, float px, bool localize = true)
         {
             if (localize) text = UiLocale.Text(text);
@@ -1361,7 +1367,9 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 540 * s, mh = 262 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "You don't have any mods yet. Set up modding first? This installs Skyline and ARCropolis, which every mod needs to load.";
+            float mw = 540 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1373,10 +1381,9 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "NO MODS INSTALLED", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "You don't have any mods yet. Set up modding first? This installs Skyline and ARCropolis, which every mod needs to load.",
-                FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 70 * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
-            float bh = 46 * s, by = my + mh - bh - 30 * s;
+            float bh = 46 * s, by = my + mh - bh - 28 * s;
             float w1 = 210 * s, w2 = 150 * s;
             float x1 = mx + mw - pad - w1, x2 = x1 - 12 * s - w2;
             Theme.ButtonAnimated(g, "CANCEL", x2, by, w2, bh, s, false, Hov("setup_prompt:cancel", _hover == "setup_prompt:cancel"), true, 13 * s, _alpha, press: Press("setup_prompt:cancel"));
@@ -1393,7 +1400,9 @@ namespace OpenSmash.Launcher
             AddHit("shader_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 760 * s, mh = 300 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.";
+            float mw = 760 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1405,8 +1414,7 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "FINISH SHADERS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.",
-                FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 90 * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 10 * s;
             float wLater = 120 * s, wPri = 140 * s;
@@ -1432,7 +1440,8 @@ namespace OpenSmash.Launcher
             AddHit("plugin_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 640 * s, mh = 320 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 640 * s, bodyH = BodyHeight(g, _pluginPromptText, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1445,7 +1454,7 @@ namespace OpenSmash.Launcher
             float pad = 32 * s;
             bool refresh = _pluginPromptKind == "refresh";
             Theme.Label(g, refresh ? "REFRESH PLUGIN" : "UPDATE PLUGINS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, _pluginPromptText, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 130 * s);
+            Theme.DrawWrapped(g, _pluginPromptText, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wBuild = 230 * s, wPlay = 160 * s, wCancel = 120 * s;
@@ -1857,20 +1866,8 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("newmods:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 660 * s, mh = 330 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
-            using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
-            {
-                using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-                var cs = g.Save();
-                g.SetClip(p, CombineMode.Intersect);
-                using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, mx, my, mw, 4 * s);
-                g.Restore(cs);
-            }
-            float pad = 32 * s;
             int count = _newMods.Count;
             bool build = _newMods.Any(n => !ModHasPlugin(n));
-            Theme.Label(g, count == 1 ? "NEW MOD FOUND" : "NEW MODS FOUND", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
             string names = string.Join(", ", _newMods.Take(4));
             if (count > 4) names += $" and {count - 4} more";
             string body = count == 1
@@ -1883,7 +1880,20 @@ namespace OpenSmash.Launcher
                     : " Build the plugins now so the game loads them. Only the plugins are built, not the whole game.";
             else
                 body += count == 1 ? " Add it now so the game loads it." : " Add them now so the game loads them.";
-            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 130 * s);
+            float mw = 660 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
+            using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
+            {
+                using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
+                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
+                var cs = g.Save();
+                g.SetClip(p, CombineMode.Intersect);
+                using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, mx, my, mw, 4 * s);
+                g.Restore(cs);
+            }
+            float pad = 32 * s;
+            Theme.Label(g, count == 1 ? "NEW MOD FOUND" : "NEW MODS FOUND", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s;
             float wBuild = 260 * s;
             float xBuild = mx + (mw - wBuild) / 2;
@@ -1898,7 +1908,9 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("rebuild_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 360 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string refresh = "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", update = "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.";
+            float mw = 700 * s, h1 = BodyHeight(g, refresh, FB(14.5f * s), mw), h2 = BodyHeight(g, update, FB(14.5f * s), mw);
+            float mh = PromptHeight(h1 + 16 * s + h2, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1910,8 +1922,8 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "REBUILD PLUGINS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", FB(14.5f * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 56 * s);
-            Theme.DrawWrapped(g, "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.", FB(14.5f * s), A(Theme.Muted), mx + pad, my + 148 * s, mw - pad * 2, 64 * s);
+            Theme.DrawWrapped(g, refresh, FB(14.5f * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, h1 + 4 * s);
+            Theme.DrawWrapped(g, update, FB(14.5f * s), A(Theme.Muted), mx + pad, my + 84 * s + h1 + 16 * s, mw - pad * 2, h2 + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wUp = 190 * s, wRef = 190 * s, wCancel = 120 * s;
             float xUp = mx + mw - pad - wUp;
@@ -2068,7 +2080,9 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("share_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 320 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "Share your installed mods as a list file a friend can install, or install the mods from a list a friend sent you.";
+            float mw = 700 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -2080,8 +2094,7 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "MOD LIST", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "Share your installed mods as a list file a friend can install, or install the mods from a list a friend sent you.",
-                FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 60 * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wInstall = 210 * s, wShare = 170 * s, wCancel = 120 * s;
             float xInstall = mx + mw - pad - wInstall;
@@ -2102,7 +2115,8 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("check_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 720 * s, mh = 440 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 720 * s, bodyH = BodyHeight(g, _checkModsText, FB(13.5f * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -2114,8 +2128,8 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "CHECK MODS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, _checkModsText, FB(13.5f * s), A(Theme.Muted), mx + pad, my + 80 * s, mw - pad * 2, mh - 180 * s);
-            float bh = 46 * s, by = my + mh - bh - 24 * s, gap = 12 * s;
+            Theme.DrawWrapped(g, _checkModsText, FB(13.5f * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, mh - 84 * s - 32 * s - 46 * s - 28 * s);
+            float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             bool hasUpdates = _checkModsUpdates.Count > 0;
             float wClose = 130 * s, wInstall = 190 * s;
             float xClose, xInstall = 0;
