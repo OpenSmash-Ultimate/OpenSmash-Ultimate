@@ -150,7 +150,7 @@ class LauncherDefaultsTests(unittest.TestCase):
             self.assertEqual(self.sections[('controllers.ini', key)], 'general')
             self.assertEqual(pad_ini[key], self.table[('controllers.ini', key)], f'controllers.ini {key}')
         init = re.search(r'\} cfg = \{([^;]*)\};', self.pad_c).group(1)
-        self.assertEqual(int(re.search(r'\.keyboard_slot = (\d+)', init).group(1)) + 1, int(self.table[('controllers.ini', 'keyboard_player')]))
+        self.assertEqual(int(re.search(r'\.keyboard_slot = (-?\d+)', init).group(1)) + 1, int(self.table[('controllers.ini', 'keyboard_player')]))
         self.assertEqual(re.search(r'\.background = (\d+)', init).group(1), self.table[('controllers.ini', 'background')])
 
     def test_online_files(self):
