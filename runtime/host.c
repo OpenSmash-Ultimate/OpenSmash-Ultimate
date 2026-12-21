@@ -1689,9 +1689,62 @@ GuestFn *rt_lookup(u64 addr) {
 
 static void unresolved(Cpu *c);
 
+/* The call sites of a DLL built with tools/lift.py's SSBU_ICACHE start as {key 1, fn NULL} (RT_SITE_TAG): their first
+ * fill records them here, and ics_flush empties them where lookup_cache is emptied (a Skyline hook, a module mapped),
+ * so a hook installed after a site has kept its target is still reached, as through rt_lookup. The import stubs' caches
+ * start at zero and are never recorded: as before. A full table leaves the site unfilled (each call looks it up). */
+#define RT_SITE_TAG 1u
+#define ICS_TABLE (1u << 19)
+static RtCache *volatile ics_table[ICS_TABLE];   /* (open addressing: each recorded site once) */
+static RtCache *volatile ics_list[ICS_TABLE];    /* (the same sites, dense, for the flush) */
+static volatile u32 ics_count, ics_gen;
+static int ics_record(RtCache *k) {
+    u32 h = (u32)(((u64)k >> 3) * 0x9E3779B97F4A7C15ull >> 40) & (ICS_TABLE - 1);
+    for (u32 i = 0; i < 64; i++, h = (h + 1) & (ICS_TABLE - 1)) {
+        RtCache *cur = __atomic_load_n(&ics_table[h], __ATOMIC_ACQUIRE);
+        if (cur == k) return 1;
+        if (!cur) {
+            RtCache *want = NULL;
+            if (__atomic_compare_exchange_n(&ics_table[h], &want, k, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                u32 n = __atomic_fetch_add(&ics_count, 1, __ATOMIC_SEQ_CST);
+                __atomic_store_n(&ics_list[n], k, __ATOMIC_SEQ_CST);   /* (n < ICS_TABLE: one per table entry) */
+                return 1;
+            }
+            if (want == k) return 1;
+        }
+    }
+    return 0;
+}
+static void ics_flush(void) {
+    __atomic_fetch_add(&ics_gen, 1, __ATOMIC_SEQ_CST);
+    u32 n = __atomic_load_n(&ics_count, __ATOMIC_SEQ_CST);
+    for (u32 i = 0; i < n; i++) {
+        RtCache *k = __atomic_load_n(&ics_list[i], __ATOMIC_SEQ_CST);
+        if (!k) continue;   /* (counted, its pointer not stored yet: that fill sees the generation move) */
+        __atomic_store_n(&k->key, (u64)RT_SITE_TAG, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&k->fn, (GuestFn *)NULL, __ATOMIC_SEQ_CST);
+    }
+    if (n && getenv("SSBU_ICACHE_LOG")) fprintf(stderr, "[icache] a hook or a module: %u call sites emptied\n", n);   /* (tests) */
+}
+
 GuestFn *rt_lookup_cached(u64 addr, RtCache *cache) {
+    u32 gen = __atomic_load_n(&ics_gen, __ATOMIC_SEQ_CST);
     GuestFn *fn = rt_lookup(addr);
-    if (fn != unresolved && addr) {   /* (that one finds its symbol from the lookup itself) */
+    /* (tests, round 6) SSBU_ICACHE_FILL=0: no call site's cache is filled (import stubs' and, in a game DLL built with
+     * tools/lift.py's SSBU_ICACHE, every blr's): each call looks its target up, as a DLL built without them does */
+    static int fill = -1;
+    if (fill < 0) fill = !(getenv("SSBU_ICACHE_FILL") && !strcmp(getenv("SSBU_ICACHE_FILL"), "0"));
+    if (fn != unresolved && addr && fill) {   /* (that one finds its symbol from the lookup itself) */
+        if (cache->key == RT_SITE_TAG && !cache->fn) {   /* (an SSBU_ICACHE site, not filled since the last flush) */
+            if (!ics_record(cache)) return fn;
+            __atomic_store_n(&cache->fn, fn, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&cache->key, addr ^ RT_CACHE_MIX(fn), __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&ics_gen, __ATOMIC_SEQ_CST) != gen) {   /* (a flush ran meanwhile: fn may be the old one) */
+                __atomic_store_n(&cache->key, (u64)RT_SITE_TAG, __ATOMIC_SEQ_CST);
+                __atomic_store_n(&cache->fn, (GuestFn *)NULL, __ATOMIC_SEQ_CST);
+            }
+            return fn;
+        }
         cache->fn = fn;
         cache->key = addr ^ RT_CACHE_MIX(fn);
     }
@@ -2156,6 +2209,7 @@ u64 rt_module_clone(const char *donor, const char *name, GuestFn ***code_out, Gu
     for (u64 a = base; a < base + size; a += slot_size)
         __atomic_store_n(&slot_module[(a - SLOT_BASE) >> SLOT_SHIFT], (u16)(CLONE_FLAG | clone_count), __ATOMIC_RELEASE);
     memset((void *)lookup_cache, 0, sizeof lookup_cache);
+    ics_flush();   /* (the SSBU_ICACHE call sites: rt_lookup_cached) */
     ReleaseSRWLockExclusive(&lock);
     *code_out = k->code; *odd_out = k->odd;
     return base;
@@ -2233,6 +2287,7 @@ u64 rt_hook_function(u64 target, u64 replace) {
     u64 original = rt_native(original_fn, "original of a hooked function");
     if (!rt_hook_route(target, replace, at, hook_slot, with)) rt_fatal("out of memory recording a Skyline hook");
     memset((void *)lookup_cache, 0, sizeof lookup_cache);
+    ics_flush();   /* (the SSBU_ICACHE call sites: rt_lookup_cached) */
     ReleaseSRWLockExclusive(&lock);
     return original;
 }

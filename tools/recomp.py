@@ -604,6 +604,8 @@ def tools_fingerprint(legacy=None):
     hooks = sorted(hook_list().items())
     return modcache.fingerprint("\n".join(sorted(hle_names())) + "\n" + repr(wraps) + "\n" + repr(hooks)
                                 + f"\nregcache {int(lift.REGCACHE)}"
+                                + (f"\nvcache {int(lift.VCACHE)}" if lift.VCACHE else "")   # (SSBU_VCACHE: off, the fingerprint as before it)
+                                + ("\nicache 1" if lift.ICACHE else "")   # (SSBU_ICACHE: the same)
                                 # (in the sources' order: the order of the wrappers of a function exported under several)
                                 + (f"\nexport wraps {list(by_name.items())!r}" if by_name else ""), legacy)
 
@@ -623,6 +625,8 @@ def _init(image_path, entries, base, forward, setjmp=None, pads=None, exact_call
           hookable=None, patches=None, inline=None):
     import lift
     lift.REGCACHE = os.environ.get("SSBU_REGCACHE", "1") != "0"
+    lift.VCACHE = {"", "0"}.isdisjoint({os.environ.get("SSBU_VCACHE", "0")}) and (2 if os.environ.get("SSBU_VCACHE") == "2" else 1)
+    lift.ICACHE = os.environ.get("SSBU_ICACHE", "0") not in ("", "0")
     lift.DYNAMIC_JUMPS = os.environ.get("SSBU_DYNAMIC_JUMPS") == "1"
     f = open(image_path, "rb")
     _state["img"] = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
@@ -862,7 +866,9 @@ def _emit(args):
         ext |= callees
     name = f"g{index:04d}.c"
     slots = sorted(lifter.hookable & (ext | own))   # (the hookable functions it calls or defines)
+    import vcache
     text = ('#include "recomp.h"\n' + ('#include "hookable.h"\n' if slots else "") + "\n"
+            + (vcache.PRELUDE + "\n" if lifter.vcached else "")
             + "".join(f"GuestFn f_{lifter.base + a:x};\n" for a in sorted(ext | own))
             + "".join(f"extern RtHook rt_hook_{lifter.base + a:x};\n" for a in slots)
             + "\n" + "\n\n".join(bodies) + "\n")
@@ -1077,6 +1083,9 @@ def emit(path, roots, out, depth, sample=0):
     stubs |= {a for a in frontier if a not in seen}
     with open(out, "w") as f:
         f.write('#include "recomp.h"\n\n')
+        if lifter.vcached:
+            import vcache
+            f.write(vcache.PRELUDE + "\n")
         for a in sorted(set(bodies) | stubs):
             f.write(f"void f_{base + a:x}(Cpu *c);\n")
         f.write("\n")
