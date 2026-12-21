@@ -437,7 +437,7 @@ public sealed partial class ClassicSurface : Control
     }
     public void ReceiveInstallLine(string line)
     {
-        if(line.Trim()=="SHADER_PRIORITY?") { _modal=new Prompt{Title="SHADER COMPILE",Body="Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.",Yes="HIGH",Mid="MEDIUM",No="LOW",OnYes=()=>InputRequested?.Invoke("high"),OnMid=()=>InputRequested?.Invoke("medium"),OnNo=()=>InputRequested?.Invoke("low")};return; }
+        if(line.Trim()=="SHADER_PRIORITY?") { _modal=new Prompt{Title="SHADER COMPILE",Body="Pick how hard this PC works on the shaders. Low keeps it usable. High finishes sooner but slows the PC until it's done.",Yes="HIGH",Mid="MEDIUM",No="LOW",OnYes=()=>InputRequested?.Invoke("high"),OnMid=()=>InputRequested?.Invoke("medium"),OnNo=()=>InputRequested?.Invoke("low")};return; }
         if(line.StartsWith("##ssbu ")) { try {using var doc=JsonDocument.Parse(line[7..]);HandleEvent(doc.RootElement);}catch(JsonException){Log(line);} }
         else { Log(line);if(!_jsonSeen&&!ParseSetupLine(line.Trim()))ApplyMeasure(line.Trim());if(line.Trim().StartsWith("ERROR")||line.StartsWith("FAILED"))_errMsg=line;_status=line; }
         UpdateOverallProgress();

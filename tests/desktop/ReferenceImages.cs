@@ -30,6 +30,9 @@ static class ReferenceImages
             if(reference!="build"&&x>=560&&x<1110&&y>=0&&y<72)continue;
             // The plugins page's description names the mod manager by its name now, not the one captured here.
             if(reference=="plugins"&&x>=100&&x<1340&&y>=196&&y<266)continue;
+            // (2026-12-19) The empty log's placeholder is shorter ("THE LOG SHOWS UP HERE.", DetailsArtwork.cs; reviewed by eye
+            // in the launcher-plugins screenshot): its line is masked, the log box around it is compared.
+            if(reference=="plugins"&&x>=116&&x<700&&y>=352&&y<380)continue;
             // (2026-12-19) The rows' names, choices and help lines are rewritten and Display's rows reordered
             // (OpenSmash.Launcher/SettingCatalog.cs, reviewed by eye in its screenshots): the rows are masked; the header,
             // the tabs and the page around them are still compared. Their wording is checked by tests/test_setting_catalog.py.

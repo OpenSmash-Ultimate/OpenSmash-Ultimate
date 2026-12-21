@@ -54,15 +54,14 @@ public sealed partial class ClassicSurface
             string names = string.Join(", ", _newMods.Take(4));
             if (count > 4) names += $" and {count - 4} more";
             string body = count == 1
-                ? $"{names} was dropped straight into the mods folder, so OpenSmash has not built its plugin yet."
-                : $"{names} were dropped straight into the mods folder, so OpenSmash has not built their plugins yet.";
-            body += " This must be done now: leaving it unbuilt breaks the rest of your mods.";
+                ? $"{names} is new in the mods folder."
+                : $"{names} are new in the mods folder.";
             if (build)
                 body += count == 1
-                    ? " Build the plugin now so the game loads it. Only the plugin is built, not the whole game."
-                    : " Build the plugins now so the game loads them. Only the plugins are built, not the whole game.";
+                    ? " Build its plugin now, or your other mods break. Only the plugin is built, not the game."
+                    : " Build their plugins now, or your other mods break. Only the plugins are built, not the game.";
             else
-                body += count == 1 ? " Add it now so the game loads it." : " Add them now so the game loads them.";
+                body += count == 1 ? " Add it now, or your other mods break." : " Add them now, or your other mods break.";
             float mw = 660 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
@@ -90,7 +89,7 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("rebuild_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            string refresh = "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", update = "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.";
+            string refresh = "REFRESH PLUGIN only rebuilds the mod plugins. Use it when a moveset or plugin changes.", update = "UPDATE PLUGINS also relinks the game. Use it when a mod hooks or patches the game, or adds a community plugin.";
             float mw = 700 * s, h1 = BodyHeight(g, refresh, FB(14.5f * s), mw), h2 = BodyHeight(g, update, FB(14.5f * s), mw);
             float mh = PromptHeight(h1 + 16 * s + h2, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
@@ -126,7 +125,7 @@ public sealed partial class ClassicSurface
             AddHit("shader_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            string body = "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.";
+            string body = "Shaders aren't done yet, so effects can stutter the first time they show up. Pick how hard this PC works on them. You can play while they compile.";
             float mw = 760 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
