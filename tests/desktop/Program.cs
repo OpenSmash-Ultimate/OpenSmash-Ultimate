@@ -266,7 +266,6 @@ try
         if(tabName=="Storage")surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
         surface.Activate("tab:"+tab);Capture("launcher-settings-"+name);
     }
-    surface.Activate("tab:"+Array.IndexOf(tabNames,"Display & Graphics"));surface.ChangeSetting("show_advanced","1");Capture("launcher-settings-graphics-advanced");surface.ChangeSetting("show_advanced","0");
     // (the Window dropdown open on Display & Graphics: the settings page's dropdown list, as the original reference)
     var settingKeys=((Array)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settings",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!)
         .Cast<object>().Select(t=>(string)t.GetType().GetField("Key")!.GetValue(t)!).ToArray();

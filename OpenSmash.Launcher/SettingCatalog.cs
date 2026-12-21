@@ -77,12 +77,6 @@ namespace OpenSmash.Launcher
                     Values = SettingDefaults.Choices["aspect"], Labels = new[] { "16:9", "Auto (match monitor)", "21:9", "32:9" } },
             new() { Key = "renderer", Tab = "Display & Graphics", Label = "Renderer", GameLabel = "Renderer",
                     Values = SettingDefaults.Choices["renderer"], Labels = new[] { "Auto", "Direct3D 11", "Vulkan" } },
-            // (the launcher's colors: one list of ThemePresets.BuiltIns(), filled by the launcher - LauncherForm.Theme.cs, ThemePresetControls.cs)
-            new() { Key = "theme_preset", Tab = "Display & Graphics", Label = "Theme",
-                    Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },
-            // (display.ini show_advanced: the in-game Display page's switch; the rows after it are SettingDefaults.AdvancedKeys)
-            new() { Key = "show_advanced", Tab = "Display & Graphics", Label = "Show advanced settings",
-                    Values = SettingDefaults.Choices["show_advanced"], Labels = new[] { "Off", "On" } },
             new() { Key = "gpu", Tab = "Display & Graphics", Label = "Graphics card", GameLabel = "Graphics card",
                     Values = new[] { "auto", "warp" }, Labels = new[] { "Auto (fastest)", "WARP (no card, slow)" } },
             // (the game's menu calls it "Frame rate in the corner"; its "Frame rate" row is the 60/120/240 setting)
@@ -91,6 +85,9 @@ namespace OpenSmash.Launcher
                     Help = "F1 toggles it while playing." },
             new() { Key = "hide_cursor", Tab = "Display & Graphics", Label = "Hide mouse cursor", GameLabel = "Hide the mouse pointer",
                     Values = new[] { "1", "0" }, Labels = new[] { "When idle", "Never" } },
+            // (last: the launcher's own colors, not the game's;: one list of ThemePresets.BuiltIns(), filled by the launcher - LauncherForm.Theme.cs, ThemePresetControls.cs)
+            new() { Key = "theme_preset", Tab = "Display & Graphics", Label = "Theme",
+                    Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },
 
             // ---- Online (the rows a lobby choice does not use are hidden: OpenSmash.Core.OnlineSettings.Shown)
             // (every choice; "host" is listed only while the game's menu has it set: the launchers filter it)
