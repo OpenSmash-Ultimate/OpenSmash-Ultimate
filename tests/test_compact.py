@@ -66,6 +66,19 @@ class CompactSettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SSBU_COMPACT_JOBS": "x"}):
             self.assertTrue(1 <= C.jobs() <= 8)
 
+    def test_each_kind_its_own_way(self):
+        """What only a build reads the quick way, the rest lzx; SSBU_COMPACT_ALGO names one for all."""
+        used = []
+        with tree() as d, mock.patch.object(C, "files_of", lambda folder, _p, _r: [folder]), \
+                mock.patch.object(C, "sizes", lambda files: (0, 0)), \
+                mock.patch.object(C, "compress", lambda files, algo: used.append(algo)), mock.patch.object(C.sys, "platform", "win32"):
+            C.compact(d, {"obj", "deps", "dll", "shaders"}, log=lambda _m: None)
+            self.assertEqual(used, ["xpress16k", "lzx", "xpress16k", "lzx"])   # (obj, shaders, deps, dll)
+            used.clear()
+            with mock.patch.dict(os.environ, {"SSBU_COMPACT": "obj,dll", "SSBU_COMPACT_ALGO": "xpress8k"}):
+                C.run_from_env(d, log=lambda _m: None)
+            self.assertEqual(used, ["xpress8k", "xpress8k"])
+
     def test_targets_name_what_the_docstring_says(self):
         for name in C.WHAT:
             self.assertTrue(C.targets("x", name))
