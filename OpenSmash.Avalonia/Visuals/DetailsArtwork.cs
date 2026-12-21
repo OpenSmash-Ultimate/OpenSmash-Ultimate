@@ -5,19 +5,69 @@ public sealed partial class ClassicSurface
 {
         // (each row's help line: SettingHelp, SettingsDefinitions.cs - OpenSmash.Launcher/SettingCatalog.cs's)
 
+        // A setting's help text is a tooltip, not a line in the row: plain text beside the row's name while the pointer is on
+        // the row or the keyboard has it selected, so the list stays names and controls only (a row with no help text shows nothing).
+        // (Same in OpenSmash.Launcher's LauncherForm.Paint.cs.)
+        void PaintSettingTip(Graphics g, string help, float nameX, float nameW, float right, float rowTop, float rowH, float viewBottom, float e)
+        {
+            string text = OpenSmash.Launcher.UiLocale.Text(help);
+            if (string.IsNullOrEmpty(text) || e <= 0.01f) return;
+            float s = _s, padX = 14 * s, padY = 10 * s;
+            Font font = FB(14 * s);
+            // (beside the name, in the row's own empty middle, so it covers nothing; a name too long to leave room: under it)
+            float x = nameX + nameW + 10 * s, room = right - x - padX * 2;
+            bool beside = room >= 200 * s;
+            if (!beside) x = nameX;
+            int maxW = (int)(beside ? Math.Min(420 * s, room) : 420 * s);
+            using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
+            SizeF size = g.MeasureString(text, font, maxW, sf);
+            if (beside && size.Height > rowH - 8 * s)
+            {   // (wrapped to more lines than the row is high: under the name, at full width, where it stays readable)
+                beside = false; x = nameX; maxW = (int)(420 * s);
+                size = g.MeasureString(text, font, maxW, sf);
+            }
+            float w = MathF.Ceiling(size.Width) + padX * 2, h = MathF.Ceiling(size.Height) + padY * 2;
+            float y = beside ? rowTop + (rowH - h) / 2 : rowTop + rowH - 8 * s;
+            if (!beside && y + h > viewBottom) y = rowTop + 8 * s - h;   // (the last rows: above the name instead)
+            // (plain text, no box: beside the name nothing is under it; under the name it lies on another row, so a flat
+            // background there)
+            if (!beside)
+                using (var b = new SolidBrush(A(ArtworkTheme.Fade(ArtworkTheme.Bg2, e)))) g.FillRectangle(b, x, y, w, h);
+            ArtworkTheme.DrawWrapped(g, help, font, A(ArtworkTheme.Fade(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, 0.3f), e)), x + padX, y + padY, maxW, h - padY);
+        }
+
         void PaintSettings(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "04 / SETTINGS", "SETTINGS");
 
             var vis = GetVisibleSettings();
-            float headerH = 34 * s, rowH = 74 * s;
+            float headerH = 34 * s, rowH = 60 * s;   // (was 74: the help line under the name is a tooltip now, PaintSettingTip)
             _settingsRowH = rowH;
             int tab = _settingsTabs.Length == 0 ? 0 : Math.Clamp(_settingsTab, 0, _settingsTabs.Length - 1);
             _settingsTab = tab;
             int pageStart = SectionStart(tab);
             int pageCount = tab < _settingsTabs.Length ? _settingsTabs[tab].SettingKeys.Count(SettingVisible) : 0;
             if (pageCount > 0 && (_sel < pageStart || _sel >= pageStart + pageCount)) _sel = pageStart;
+            Font valueFont = FM(13 * s);
+            float valueSpacing = 13 * s * 0.06f;
+            float longestValue = 0;
+            foreach (var set in _settings)
+            {
+                if (set.Labels == null) continue;
+                for (int vi = 0; vi < set.Labels.Length; vi++)
+                {
+                    // A fixed monospace budget keeps the established settings columns
+                    // stable when the automatic renderer's description changes.
+                    string lab = set.Key=="renderer"&&vi==0?new string('M',48):set.Labels[vi];
+                    if (string.IsNullOrEmpty(lab)) continue;
+                    longestValue = Math.Max(longestValue, ArtworkTheme.TextWidth(g, set.Text ? lab : lab.ToUpperInvariant(), valueFont, valueSpacing));
+                }
+            }
+            // (the lists take at most 36% of the width, so the help text keeps the rest; an open list still shows a long choice whole)
+            float ctlW = Math.Clamp(longestValue + 72 * s, 260 * s, Math.Max(260 * s, Math.Min(cw - 340 * s, cw * 0.36f)));
+            float ctlX = x + cw - ctlW, ctlH = 40 * s;
+
             var rowTops = new float[vis.Length];
             float content = headerH;
             int cursor = pageStart;
@@ -95,27 +145,11 @@ public sealed partial class ClassicSurface
             }
 
             _volTrackValid = false;
-            Font valueFont = FM(13 * s);
-            float valueSpacing = 13 * s * 0.06f;
-            float longestValue = 0;
-            foreach (var set in _settings)
-            {
-                if (set.Labels == null) continue;
-                for (int vi = 0; vi < set.Labels.Length; vi++)
-                {
-                    // A fixed monospace budget keeps the established settings columns
-                    // stable when the automatic renderer's description changes.
-                    string lab = set.Key=="renderer"&&vi==0?new string('M',48):set.Labels[vi];
-                    if (string.IsNullOrEmpty(lab)) continue;
-                    longestValue = Math.Max(longestValue, ArtworkTheme.TextWidth(g, set.Text ? lab : lab.ToUpperInvariant(), valueFont, valueSpacing));
-                }
-            }
-            float ctlW = Math.Clamp(longestValue + 72 * s, 260 * s, Math.Max(260 * s, cw - 340 * s));
-            float ctlX = x + cw - ctlW, ctlH = 40 * s;
             var clip = g.Save();
             g.SetClip(new RectangleF(x - 8 * s, listTop, cw + 36 * s, viewH));
             HLine(g, x, x + cw, listTop + (0 - _settingsScroll));
-            int openIdx = -1;
+            int openIdx = -1, tipIdx = -1;
+            float tipE = 0;
             cursor = pageStart;
             if (tab < _settingsTabs.Length)
             {
@@ -140,24 +174,23 @@ public sealed partial class ClassicSurface
                     bool enabled = SettingOn(set);
                     bool on = enabled && (_hover == id || _hover == id + ":dd" || isOpen || (_keys && _sel == i));
                     float e = ArtworkTheme.Ease(Hov(id, on));
-                    float ry = listTop + (rowTops[i] - _settingsScroll);
-                    bool inView = ry + rowH > listTop && ry < listTop + viewH;
+                    float ry = listTop + (rowTops[i] - _settingsScroll), rh = rowH;
+                    bool inView = ry + rh > listTop && ry < listTop + viewH;
+                    if (on && inView && _openDropdownKey == null) { tipIdx = i; tipE = e; }
                     var st = PushReveal(g, i + 1);
 
-                    RowWash(g, x, ry, cw, rowH, e);
-                    float shift = 16 * s * e;
+                    RowWash(g, x, ry, cw, rh, e);
                     var num = TextPath(local.ToString("00"), 40 * s);
                     var nb = num.GetBounds();
                     var ns = g.Save();
-                    g.TranslateTransform(x + shift, ry + (rowH - nb.Height) / 2 - nb.Top);
+                    g.TranslateTransform(x, ry + (rh - nb.Height) / 2 - nb.Top);
                     using (var pen = new Pen(A(ArtworkTheme.Mix(ArtworkTheme.Dim, ArtworkTheme.Accent, e)), Math.Max(1, 1.5f * s))) g.DrawPath(pen, num);
                     g.Restore(ns);
 
-                    float lx = x + 76 * s + shift;
-                    ArtworkTheme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? ArtworkTheme.Text : ArtworkTheme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    ArtworkTheme.DrawText(g, SettingHelp(set.Key), FB(13.5f * s), A(enabled ? ArtworkTheme.Muted : ArtworkTheme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
+                    float lx = x + 76 * s;   // (a hovered row is highlighted in place: its number and name no longer slide right)
+                    ArtworkTheme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? ArtworkTheme.Text : ArtworkTheme.Dim), lx, ry + (rh - 22 * s) / 2, 22 * s, 0.24f * s);
 
-                    float cy = ry + (rowH - ctlH) / 2;
+                    float cy = ry + (rh - ctlH) / 2;
                     string val = ShownValue(set);
                     if (set.Text && inView)
                         _editRects[set.Key] = new Rectangle((int)ctlX, (int)cy, (int)ctlW, (int)ctlH);
@@ -212,11 +245,11 @@ public sealed partial class ClassicSurface
                     }
                     if (enabled && inView)
                     {
-                        AddHit(id, x, Math.Max(ry, listTop), cw, Math.Min(ry + rowH, listTop + viewH) - Math.Max(ry, listTop));
+                        AddHit(id, x, Math.Max(ry, listTop), cw, Math.Min(ry + rh, listTop + viewH) - Math.Max(ry, listTop));
                         if (set.Slider) AddHit("vol:" + set.Key, ctlX, cy, ctlW, ctlH);
                         else AddHit(id + ":dd", ctlX, cy, ctlW, ctlH);
                     }
-                    HLine(g, x, x + cw, ry + rowH);
+                    HLine(g, x, x + cw, ry + rh);
                     PopFade(g, st);
                 }
             }
@@ -235,6 +268,10 @@ public sealed partial class ClassicSurface
                 AddHit("setscroll", trackX - 10 * s, listTop, 24 * s, viewH);
             }
 
+
+            if (tipIdx >= 0)
+                PaintSettingTip(g, SettingHelp(vis[tipIdx].Key), x + 76 * s, ArtworkTheme.TextWidth(g, vis[tipIdx].Label.ToUpperInvariant(), FD(24 * s), 0.24f * s),
+                    ctlX - 24 * s, listTop + (rowTops[tipIdx] - _settingsScroll), rowH, listTop + viewH, tipE);
 
             if (openIdx >= 0)
             {
@@ -273,6 +310,16 @@ public sealed partial class ClassicSurface
             const int MaxRows = SettingsDropdownRows;
             int count = Math.Min(vals.Length, MaxRows);
             string current = _iniValues.GetValueOrDefault(set.Key, vals.Length > 0 ? vals[0] : "");
+            {   // (the list column is capped - PaintSettings - so an open list grows to the left until its longest choice fits)
+                float want = 0;
+                for (int vi = 0; vi < vals.Length; vi++)
+                {
+                    string opt = set.Labels != null && vi < set.Labels.Length ? set.Labels[vi] : vals[vi];
+                    want = Math.Max(want, ArtworkTheme.TextWidth(g, opt.ToUpperInvariant(), FM(13 * s), 13 * s * 0.06f) + 72 * s);
+                }
+                float wide = Math.Min(want, fx + fw - Gutter * s);
+                if (wide > fw) { fx += fw - wide; fw = wide; }
+            }
             if (_ddFirst < 0) _ddFirst = Math.Max(0, Array.IndexOf(vals, current) - MaxRows / 2);
             if (_dropdownHoverIndex >= 0 && _dropdownHoverIndex < _ddFirst) _ddFirst = _dropdownHoverIndex;
             if (_dropdownHoverIndex >= _ddFirst + MaxRows) _ddFirst = _dropdownHoverIndex - MaxRows + 1;
