@@ -41,6 +41,7 @@
 #include "gpu_vulkan.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
+#include "cpu_count.h"
 #include "debug_profile.h"
 #include "gpu_menu.h"
 #include "gpu_overlay.h"
@@ -2244,9 +2245,7 @@ static void job_add(Job *j) {
 }
 
 static void makers_start(void) {
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    u32 want = si.dwNumberOfProcessors / 2;
+    u32 want = rt_cpu_count() / 2;
     if (want < 1) want = 1;
     if (want > 6) want = 6;
     nmakers = 0;
@@ -5332,9 +5331,7 @@ static void warm_start(void) {
     warm_bytes0 = private_bytes();
     warm_t0 = rt_clock_ns();
     /* every processor but two while the first frame (or a fight's) waits; a quarter of them behind the menus */
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    u32 cpus = si.dwNumberOfProcessors;
+    u32 cpus = rt_cpu_count();
     warm_threads_all = cpus > 3 ? cpus - 2 : 1;
     if (warm_threads_all > 32) warm_threads_all = 32;
     warm_threads_bg = cpus / 4 ? cpus / 4 : 1;

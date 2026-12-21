@@ -35,6 +35,7 @@
 #include <emmintrin.h>
 
 #include "host.h"
+#include "cpu_count.h"
 #include "gpu.h"
 
 extern int rb_log;   /* (hle_rb_core.c) */
@@ -853,8 +854,7 @@ static void jobs_run(void) {
         const char *e = getenv("SSBU_RB_COPY_THREADS");
         /* (half the logical processors, 4 to 8: the guest threads are held while they copy. 8 against 4 on a 16-thread
          * PC: the steady pages' comparison 0.9 ms a save instead of 1.4, the hashes then reading memory alone) */
-        SYSTEM_INFO si; GetSystemInfo(&si);
-        int half = (int)si.dwNumberOfProcessors / 2;
+        int half = (int)rt_cpu_count() / 2;
         nworkers = e && *e ? atoi(e) : half < 4 ? 4 : half > 8 ? 8 : half;
         if (nworkers > 16) nworkers = 16;
         for (int i = 0; i < nworkers; i++) {
@@ -2050,8 +2050,11 @@ void rb_state_map_fight(int on) {
  * made first. A run that cannot be made read-only is left as it is: settle_all copies it, as before. 1 if done, with
  * *clock the stamp clock taken before any page was made read-only: the next sync asks the alias area from there, so a
  * page a thread not held wrote after its copy was made (a fault) is copied again, never missed. */
+static double lazy1_vp_ms, lazy1_ch_ms, lazy1_take_ms;   /* (the first save's lazy pass by part, for its log line) */
+static int lazy1_vp_calls;
 static int lazy_first(u64 *clock) {
     if (!lazy1_on()) return 0;
+    lazy1_vp_ms = lazy1_ch_ms = 0; lazy1_vp_calls = 0;
     if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
     if (lazy_want < 0) { const char *lz = getenv("SSBU_RB_LAZY_SHADOW"); lazy_want = !(lz && *lz == '0'); }
     if (!sm_want || !lazy_want || !sm_alloc() || !sm_lazy || !sm_unc) { lazy1_want = 0; fprintf(stderr, "[rb] SSBU_RB_LAZY_FIRST: off (needs the state map and the lazy shadow)\n"); return 0; }
@@ -2070,7 +2073,9 @@ static int lazy_first(u64 *clock) {
         if (b > hi) hi = b;
     }
     if (!lo) return 0;
+    double tw = now_ms();
     *clock = watch_rb_take((u64)(uintptr_t)G2H(lo), (u64)(uintptr_t)G2H(hi));
+    lazy1_take_ms = now_ms() - tw;
     u64 made = 0, left = 0;
     AcquireSRWLockExclusive(&sm_lock);
     for (u32 g = 0; g < ng; g++) {
@@ -2087,9 +2092,17 @@ static int lazy_first(u64 *clock) {
             while (p < re) {   /* (a chunk's part at a time) */
                 u8 *ce = (u8 *)(uintptr_t)((((u64)(uintptr_t)p >> CH_SHIFT) + 1) << CH_SHIFT);
                 if (ce > re) ce = re;
+                double tc = now_ms();
                 Chunk *c = chunk_of(p, 1);
+                lazy1_ch_ms += now_ms() - tc;
                 DWORD old;
-                if (c && c->kind == K_ALIAS && VirtualProtect(p, (SIZE_T)(ce - p), PAGE_READONLY, &old)) {
+                int ro = 0;
+                if (c && c->kind == K_ALIAS) {
+                    double tv = now_ms();
+                    ro = VirtualProtect(p, (SIZE_T)(ce - p), PAGE_READONLY, &old);
+                    lazy1_vp_ms += now_ms() - tv; lazy1_vp_calls++;
+                }
+                if (ro) {
                     for (u8 *q = p; q < ce; q += 0x1000) {
                         u64 i = sm_ap(q);
                         set_present(c, (u32)((q - c->base) >> 12), 1);
@@ -2110,8 +2123,9 @@ static int lazy_first(u64 *clock) {
     ReleaseSRWLockExclusive(&sm_lock);
     lazy1_pages += (long long)made; lazy1_copied += (long long)left;
     lazy1_ms = now_ms() - t0;
-    fprintf(stderr, "[rb] SAVE 1 lazy (SSBU_RB_LAZY_FIRST): %llu alias pages (%llu MB) shared with memory, read-only, in %.1f ms; %llu pages left to be copied\n",
-            made, made >> 8, lazy1_ms, left);
+    fprintf(stderr, "[rb] SAVE 1 lazy (SSBU_RB_LAZY_FIRST): %llu alias pages (%llu MB) shared with memory, read-only, in %.1f ms (write watch taken "
+            "%.1f ms, %d protect calls %.1f ms, chunks found or made %.1f ms); %llu pages left to be copied\n", made, made >> 8, lazy1_ms, lazy1_take_ms,
+            lazy1_vp_calls, lazy1_vp_ms, lazy1_ch_ms, left);
     return 1;
 }
 

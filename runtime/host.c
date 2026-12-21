@@ -17,6 +17,7 @@
 #include "host.h"
 char rt_romfs_warning[320];   /* (hle_fs.c fills it: unconfirmed game data, for crash reports) */   /* (every platform) */
 #include "clock.h"
+#include "cpu_count.h"
 #include "display.h"
 #include "hookable.h"
 #include "input_seq.h"
@@ -2587,6 +2588,15 @@ int main(int argc, char **argv) {
             FileTimeToSystemTime(&local, &st);
         }
         fprintf(stderr, "[boot] %ls, built %04u-%02u-%02u %02u:%02u\n", exe, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    }
+    {   /* (SSBU_CPU_LIMIT=<n>[@<first>], tests: cpu_count.h) a smaller PC: the process on n logical processors */
+        const char *e = getenv("SSBU_CPU_LIMIT");
+        unsigned n = e && *e ? (unsigned)strtoul(e, NULL, 10) : 0, first = e && strchr(e, '@') ? (unsigned)strtoul(strchr(e, '@') + 1, NULL, 10) : 0;
+        if (n && n + first <= 64) {
+            DWORD_PTR m = (n >= 64 ? ~(DWORD_PTR)0 : (((DWORD_PTR)1 << n) - 1)) << first;
+            fprintf(stderr, "[boot] SSBU_CPU_LIMIT: %u logical processors from %u (mask %llx): %s; pools sized for %u\n", n, first,
+                    (unsigned long long)m, SetProcessAffinityMask(GetCurrentProcess(), m) ? "set" : "NOT set", rt_cpu_count());
+        }
     }
     {   /* started again from the settings (hle_settings.c settings_restart): the game before is
          * still letting go of its memory (with the shader prewarm, gigabytes) - wait for it, so the
