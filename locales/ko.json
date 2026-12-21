@@ -568,6 +568,8 @@
     "Yuzu room": "yuzu 방",
     "Never": "안 함",
     "Auto (DXVK)": "자동 (DXVK)",
-    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "자동: AMD, NVIDIA, Intel 카드에서는 Vulkan(처음 사용할 때 끊김 없음), 그 밖의 카드에서는 Direct3D 11. Direct3D 11 또는 Vulkan: 어떤 카드에서든 그것을 사용합니다."
+    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "자동: AMD, NVIDIA, Intel 카드에서는 Vulkan(처음 사용할 때 끊김 없음), 그 밖의 카드에서는 Direct3D 11. Direct3D 11 또는 Vulkan: 어떤 카드에서든 그것을 사용합니다.",
+    "Find some with Browse mods above. New ones turn on by themselves.": "위의 모드 찾아보기에서 찾아보세요. 새 모드는 자동으로 켜집니다.",
+    "The log shows up here.": "로그가 여기에 표시됩니다."
   }
 }

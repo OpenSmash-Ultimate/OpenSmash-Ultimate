@@ -569,6 +569,8 @@
     "Yuzu room": "Sala de yuzu",
     "Never": "Nunca",
     "Auto (DXVK)": "Automático (DXVK)",
-    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "Automático: Vulkan en una tarjeta AMD, NVIDIA o Intel (sin tirones la primera vez), Direct3D 11 en cualquier otra. Direct3D 11 o Vulkan: ese en cualquier tarjeta."
+    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "Automático: Vulkan en una tarjeta AMD, NVIDIA o Intel (sin tirones la primera vez), Direct3D 11 en cualquier otra. Direct3D 11 o Vulkan: ese en cualquier tarjeta.",
+    "Find some with Browse mods above. New ones turn on by themselves.": "Encuentra algunos con Explorar mods, arriba. Los nuevos se activan solos.",
+    "The log shows up here.": "Aquí aparece el registro."
   }
 }

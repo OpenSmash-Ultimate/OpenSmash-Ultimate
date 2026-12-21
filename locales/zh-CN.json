@@ -1349,6 +1349,8 @@
     "Yuzu room": "yuzu 房间",
     "Never": "从不",
     "Auto (DXVK)": "自动（DXVK）",
-    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "自动：AMD、NVIDIA 或 Intel 显卡使用 Vulkan（首次使用不卡顿），其他显卡使用 Direct3D 11。Direct3D 11 或 Vulkan：任何显卡都使用所选项。"
+    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "自动：AMD、NVIDIA 或 Intel 显卡使用 Vulkan（首次使用不卡顿），其他显卡使用 Direct3D 11。Direct3D 11 或 Vulkan：任何显卡都使用所选项。",
+    "Find some with Browse mods above. New ones turn on by themselves.": "可通过上方的“浏览模组”寻找模组。新模组会自动启用。",
+    "The log shows up here.": "日志将显示在这里。"
   }
 }
