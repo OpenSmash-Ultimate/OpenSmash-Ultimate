@@ -1642,6 +1642,7 @@ namespace OpenSmash.Launcher
             float ctlX = x + cw - ctlW, ctlH = 40 * s;
 
             var rowTops = new float[vis.Length];
+            if (tab < _settingsTabs.Length && !IsArenaTab(tab)) headerH = 0;   // (no red header over the rows: it only repeated the tab's name; SSBU Arena's tabs keep the line for their note)
             float content = headerH;
             int cursor = pageStart;
             if (tab < _settingsTabs.Length)
@@ -1717,9 +1718,12 @@ namespace OpenSmash.Launcher
                 float hy = listTop + (0 - _settingsScroll);
                 string name = _settingsTabs[tab].Name.ToUpperInvariant();
                 Font hf = FM(12 * s);
-                Theme.Label(g, name, hf, A(Theme.Accent), x, hy, headerH, 12 * s * 0.16f);
-                float rule = x + Theme.TextWidth(g, name, hf, 12 * s * 0.16f) + 14 * s;
-                if (rule < x + cw) HLine(g, rule, x + cw, hy + headerH / 2);
+                if (headerH > 0)
+                {
+                    Theme.Label(g, name, hf, A(Theme.Accent), x, hy, headerH, 12 * s * 0.16f);
+                    float rule = x + Theme.TextWidth(g, name, hf, 12 * s * 0.16f) + 14 * s;
+                    if (rule < x + cw) HLine(g, rule, x + cw, hy + headerH / 2);
+                }
                 if (IsArenaTab(tab)) PaintArenaTabNote(g, x, hy, cw, headerH);   // (LauncherForm.ArenaSettings.cs)
                 int local = 0;
                 foreach (var key in _settingsTabs[tab].SettingKeys)
