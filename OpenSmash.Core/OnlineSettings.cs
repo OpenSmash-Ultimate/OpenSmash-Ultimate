@@ -38,7 +38,7 @@ namespace OpenSmash.Core
         /// own official server has no regions)</summary>
         public static bool Shown(string key, string lobby, bool regionOverride = false) => key switch
         {
-            "name" => lobby != "offline",
+            "name" or "net_ping" or "online_delay" => lobby != "offline",   // (nothing online to name, ping or delay: dimmed)
             "code" => lobby == "private" || lobby == "custom" || lobby == "host",
             "server" => lobby == "custom",
             "direct" => OwnRoom(lobby),
