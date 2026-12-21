@@ -143,6 +143,7 @@ public sealed partial class ClassicSurface
             if(setting.Key=="pads"){ActionRequested?.Invoke("settings:pads");return true;}
             if(setting.Text&&_editRects.TryGetValue(setting.Key,out var rect))
             {CommitEdit();_editingKey=setting.Key;_settingEdit.Text=_iniValues.GetValueOrDefault(setting.Key,"");FitSettingEdit(rect);_settingEdit.IsVisible=true;_settingEdit.Focus();_settingEdit.SelectAll();return true;}
+            if(IsSwitch(setting)){if(SettingOn(setting))ChangeSetting(setting.Key,_iniValues.GetValueOrDefault(setting.Key,setting.Values[0])==setting.Values[0]?setting.Values[1]:setting.Values[0]);return true;}   // (On / Off: flipped, no list)
             if(!setting.Slider){_openDropdownKey=_openDropdownKey==setting.Key?null:setting.Key;_ddAt=Now;_ddFirst=-1;_dropdownHoverIndex=-1;}
             return true;
         }
