@@ -1800,7 +1800,7 @@ namespace OpenSmash.Launcher
         }
 
         // (2026-12-20) every mod is one line now (name, category and warnings side by side), so a long list fits
-        static int ModLineHeight(ModLine m) => 40;
+        static int ModLineHeight(ModLine m) => 34;   // (40 until the list got the room of the buttons under it)
 
         // ---- Storage: where dump\ and build\ live (tools/data_location.py), and moving them to another drive ----
         string _storageText = "";
@@ -2450,7 +2450,6 @@ namespace OpenSmash.Launcher
         void GoView(string name, bool record = true)
         {
             if (name == "home") name = "play";   // (0.6.0: no home page; PLAY is the first page)
-            _modBar = -1;
             if (record && name != _view)
             {
                 if (name == "play") _navBack.Clear();
@@ -2905,18 +2904,8 @@ namespace OpenSmash.Launcher
                 else
                 {
                     int rows = ModActionCount + _modLines.Count;
-                    if (_modBar >= 0)
-                    {   // (0.6.0: the buttons under the list - OPEN FOLDER, ADD MOD, REMOVE, REFRESH, REBUILD PLUGINS - by the keys / pad)
-                        if (e.KeyCode == Keys.Left) { _modBar = Math.Max(0, _modBar - 1); Invalidate(); }
-                        if (e.KeyCode == Keys.Right) { _modBar = Math.Min(ModBarKeys.Length - 1, _modBar + 1); Invalidate(); }
-                        if (e.KeyCode == Keys.Up) { _modBar = -1; Invalidate(); }
-                        if (e.KeyCode == Keys.Enter) ActivateHit("act:" + ModBarKeys[_modBar]);
-                        if (e.KeyCode == Keys.Escape) GoBack();
-                        return;
-                    }
                     if (e.KeyCode == Keys.Up && _sel > 0) { _sel--; EnsureModVisible(); Invalidate(); }
                     if (e.KeyCode == Keys.Down && _sel < rows - 1) { _sel++; EnsureModVisible(); Invalidate(); }
-                    else if (e.KeyCode == Keys.Down) { _modBar = 0; Invalidate(); return; }   // (past the last row: the buttons)
                     if (e.KeyCode is Keys.Left or Keys.Right && _sel < ModActionCount)
                     { _sel = Math.Clamp(_sel + (e.KeyCode == Keys.Right ? 1 : -1), 0, ModActionCount - 1); Invalidate(); }
                     if (e.KeyCode == Keys.Delete && _sel >= ModActionCount)
@@ -3160,6 +3149,11 @@ namespace OpenSmash.Launcher
                     }
                     Invalidate();
                 }
+            }
+            else if (id.StartsWith("modremove:"))
+            {   // (the x on a mod's row: that row is picked, then removed as DEL removes it - it asks first)
+                int index = int.Parse(id.Substring("modremove:".Length));
+                if (index >= 0 && index < _modLines.Count) { _sel = ModActionCount + index; Invalidate(); RemoveMod(); }
             }
             else if (id.StartsWith("modtoggle:"))
             {

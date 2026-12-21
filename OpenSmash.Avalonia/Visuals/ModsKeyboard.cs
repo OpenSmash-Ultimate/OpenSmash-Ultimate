@@ -21,7 +21,7 @@ public sealed partial class ClassicSurface
             return true;
         }
         if(key==Key.Delete&&_sel>=ModActionCount&&!Busy){ActionRequested?.Invoke("act:remove");return true;}
-        if(key==Key.Enter&&_sel<ModActionCount){Activate(new[]{"act:browse","act:setup","act:check","act:share"}[_sel]);return true;}
+        if(key==Key.Enter&&_sel<ModActionCount){Activate(ModActionIds[_sel]);return true;}
         return false;
     }
 }
