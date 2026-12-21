@@ -1806,11 +1806,7 @@ namespace OpenSmash.Launcher
                         }
                         if (set.Switch)
                         {   // (an On / Off row: a switch, flipped by a click, instead of a list of two)
-                            bool lit = enabled && _iniValues.GetValueOrDefault(set.Key, set.Values[0]) == set.Values[0];
-                            float sw = 34 * s, sh = 18 * s, sx = ctlX + ctlW - 32 * s - sw / 2 - 6 * s, sy = cy + (ctlH - sh) / 2, kr = sh / 2 - 3 * s;
-                            using (var b = new SolidBrush(A(lit ? Theme.Accent : White(20)))) { g.FillEllipse(b, sx, sy, sh, sh); g.FillEllipse(b, sx + sw - sh, sy, sh, sh); g.FillRectangle(b, sx + sh / 2, sy, sw - sh, sh); }
-                            float kx = lit ? sx + sw - sh / 2 : sx + sh / 2;
-                            using (var b = new SolidBrush(A(lit ? Theme.Bg : Theme.Mix(Theme.Muted, Theme.Text, fh)))) g.FillEllipse(b, kx - kr, sy + sh / 2 - kr, kr * 2, kr * 2);
+                            PaintSwitchKnob(g, ctlX, cy, ctlW, ctlH, enabled && _iniValues.GetValueOrDefault(set.Key, set.Values[0]) == set.Values[0], fh);
                         }
                         else if (!set.Text && !ArenaButtonRow(set))   // (buttons, not lists: no arrow)
                         {
@@ -1932,6 +1928,16 @@ namespace OpenSmash.Launcher
             PopFade(g, st);
         }
 
+        // The On / Off switch at the right of a control box (ctlX, cy, ctlW, ctlH): a settings row's, Storage's Save disk space.
+        void PaintSwitchKnob(Graphics g, float ctlX, float cy, float ctlW, float ctlH, bool lit, float fh)
+        {
+            float s = _s;
+            float sw = 34 * s, sh = 18 * s, sx = ctlX + ctlW - 32 * s - sw / 2 - 6 * s, sy = cy + (ctlH - sh) / 2, kr = sh / 2 - 3 * s;
+            using (var b = new SolidBrush(A(lit ? Theme.Accent : White(20)))) { g.FillEllipse(b, sx, sy, sh, sh); g.FillEllipse(b, sx + sw - sh, sy, sh, sh); g.FillRectangle(b, sx + sh / 2, sy, sw - sh, sh); }
+            float kx = lit ? sx + sw - sh / 2 : sx + sh / 2;
+            using (var b = new SolidBrush(A(lit ? Theme.Bg : Theme.Mix(Theme.Muted, Theme.Text, fh)))) g.FillEllipse(b, kx - kr, sy + sh / 2 - kr, kr * 2, kr * 2);
+        }
+
         void PaintStorageSettings(Graphics g, int W, int H, float x, float cw, float listTop, float viewH)
         {
             float s = _s;
@@ -1959,12 +1965,20 @@ namespace OpenSmash.Launcher
                 // Save disk space: one switch (config\save_disk.txt, OpenSmash.Core DiskSpace.cs), read by the installer and
                 // every update's build. Off by default.
                 if (!_settingsLoaded) ReadSettings();
-                float sy = by - saveH, wSw = 110 * s, hSw = 38 * s, xSw = x + cwIn - pad - wSw;
+                float sy = by - saveH, wSw = 150 * s, hSw = 40 * s, xSw = x + cwIn - pad - wSw;
                 HLine(g, x + pad, x + cwIn - pad, sy);
                 Theme.DrawText(g, "Save disk space", FB(15 * s), A(Theme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
                 Theme.DrawWrapped(g, "About 14 GB less: the game data is read from your game files, which must stay where they are. Counts from the next set-up or update.",
                     FB(12 * s), A(Theme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
-                Theme.ButtonAnimated(g, _saveDisk ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, _saveDisk, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
+                // (the settings rows' On / Off box and switch, not a button)
+                float ySw = sy + (saveH - hSw) / 2, fh = Hov("storage:save_disk", _hover == "storage:save_disk");
+                using (var p = Theme.Para(xSw, ySw, wSw, hSw, 8 * s))
+                {
+                    using (var b = new SolidBrush(A(White(14 + (int)(10 * fh))))) g.FillPath(b, p);
+                    using (var pen = new Pen(A(Theme.Mix(Theme.Line, White(150), fh)), Math.Max(1, s))) g.DrawPath(pen, p);
+                }
+                Theme.Label(g, _saveDisk ? "ON" : "OFF", FM(13 * s), A(Theme.Text), xSw + 20 * s, ySw, hSw, 13 * s * 0.06f);
+                PaintSwitchKnob(g, xSw, ySw, wSw, hSw, _saveDisk, fh);
                 AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);
             }
             Theme.ButtonAnimated(g, "REFRESH", xRef, by, wRef, bh, s, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 12 * s, _alpha, press: Press("storage:refresh"));
