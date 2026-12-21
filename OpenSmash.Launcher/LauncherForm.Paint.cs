@@ -1603,10 +1603,14 @@ namespace OpenSmash.Launcher
             else if (bottom > _settingsScroll + _settingsViewH) ScrollSettings(bottom - _settingsViewH);
         }
 
+        float _settingsScrollScale;   // (the scale _settingsScroll was measured at)
         void PaintSettings(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "05 / SETTINGS", "SETTINGS");
+            // (the rows grow and shrink with the window: a resize keeps the list where it was, and its scroll bar with it)
+            if (_settingsScrollScale > 0 && _settingsScrollScale != s) _settingsScroll *= s / _settingsScrollScale;
+            _settingsScrollScale = s;
 
             var vis = GetVisibleSettings();
             float headerH = 34 * s, rowH = 60 * s;   // (was 74: the help line under the name is a tooltip now, PaintSettingTip)
@@ -1787,7 +1791,7 @@ namespace OpenSmash.Launcher
                         {
                             var valueClip = g.Save();
                             g.SetClip(new RectangleF(ctlX + 14 * s, cy, Math.Max(1, ctlW - (set.Text ? 28 * s : 52 * s)), ctlH), CombineMode.Intersect);
-                            Theme.Label(g, set.Text ? val : val.ToUpperInvariant(), valueFont, A(!enabled ? Theme.Dim : hint ? Theme.Muted : Theme.Text), ctlX + 20 * s, cy, ctlH, valueSpacing);
+                            Theme.Label(g, FitValue(g, set.Text ? val : val.ToUpperInvariant(), valueFont, valueSpacing, ctlW - (set.Text ? 34 * s : 58 * s)), valueFont, A(!enabled ? Theme.Dim : hint ? Theme.Muted : Theme.Text), ctlX + 20 * s, cy, ctlH, valueSpacing);
                             g.Restore(valueClip);
                         }
                         if (set.Switch)
@@ -1805,8 +1809,9 @@ namespace OpenSmash.Launcher
                     if (enabled && inView)
                     {
                         AddHit(id, x, Math.Max(ry, listTop), cw, Math.Min(ry + rh, listTop + viewH) - Math.Max(ry, listTop));
-                        if (set.Slider) AddHit("vol:" + set.Key, ctlX, cy, ctlW, ctlH);
-                        else AddHit(id + ":dd", ctlX, cy, ctlW, ctlH);
+                        // (a control half under the list's bottom edge: only its visible part, not the status bar under it)
+                        float hitY = Math.Max(cy, listTop), hitH = Math.Min(cy + ctlH, listTop + viewH) - hitY;
+                        if (hitH > 0) AddHit(set.Slider ? "vol:" + set.Key : id + ":dd", ctlX, hitY, ctlW, hitH);
                     }
                     HLine(g, x, x + cw, ry + rh);
                     PopFade(g, st);
@@ -2125,6 +2130,17 @@ namespace OpenSmash.Launcher
                 AddHit("check_prompt:install", xInstall, by, wInstall, bh);
             }
             PopFade(g, st);
+        }
+
+        // A value wider than its field (a long server address or name) ends in "…" instead of being cut through a letter.
+        // (Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
+        string FitValue(Graphics g, string text, Font font, float spacing, float w)
+        {
+            string shown = UiLocale.Text(text);
+            if (Theme.TextWidth(g, shown, font, spacing, localize: false) <= w) return text;   // (as before: Label translates it)
+            int n = shown.Length;
+            while (n > 0 && Theme.TextWidth(g, shown[..n].TrimEnd() + "\u2026", font, spacing, localize: false) > w) n--;
+            return shown[..n].TrimEnd() + "\u2026";
         }
 
         void PaintVolume(Graphics g, float ctlX, float cy, float ctlW, float ctlH)

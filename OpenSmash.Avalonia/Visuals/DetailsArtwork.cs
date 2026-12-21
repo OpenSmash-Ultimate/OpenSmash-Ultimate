@@ -36,10 +36,14 @@ public sealed partial class ClassicSurface
             ArtworkTheme.DrawWrapped(g, help, font, A(ArtworkTheme.Fade(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, 0.3f), e)), x + padX, y + padY, maxW, h - padY);
         }
 
+        float _settingsScrollScale;   // (the scale _settingsScroll was measured at)
         void PaintSettings(Graphics g, int W, int H)
         {
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "04 / SETTINGS", "SETTINGS");
+            // (the rows grow and shrink with the window: a resize keeps the list where it was, and its scroll bar with it)
+            if (_settingsScrollScale > 0 && _settingsScrollScale != s) _settingsScroll *= s / _settingsScrollScale;
+            _settingsScrollScale = s;
 
             var vis = GetVisibleSettings();
             float headerH = 0, rowH = 60 * s;   // (no red header over the rows: it only repeated the selected tab's name; 60: the help line is a tooltip, PaintSettingTip)
@@ -181,7 +185,7 @@ public sealed partial class ClassicSurface
                         {
                             var valueClip = g.Save();
                             g.SetClip(new RectangleF(ctlX + 14 * s, cy, Math.Max(1, ctlW - (set.Text ? 28 * s : 52 * s)), ctlH), CombineMode.Intersect);
-                            ArtworkTheme.Label(g, set.Text ? val : val.ToUpperInvariant(), valueFont, A(!enabled ? ArtworkTheme.Dim : hint ? ArtworkTheme.Muted : ArtworkTheme.Text), ctlX + 20 * s, cy, ctlH, valueSpacing);
+                            ArtworkTheme.Label(g, FitValue(g, set.Text ? val : val.ToUpperInvariant(), valueFont, valueSpacing, ctlW - (set.Text ? 34 * s : 58 * s)), valueFont, A(!enabled ? ArtworkTheme.Dim : hint ? ArtworkTheme.Muted : ArtworkTheme.Text), ctlX + 20 * s, cy, ctlH, valueSpacing);
                             g.Restore(valueClip);
                         }
                         if (IsSwitch(set))
@@ -203,8 +207,9 @@ public sealed partial class ClassicSurface
                     if (enabled && inView)
                     {
                         AddHit(id, x, Math.Max(ry, listTop), cw, Math.Min(ry + rh, listTop + viewH) - Math.Max(ry, listTop));
-                        if (set.Slider) AddHit("vol:" + set.Key, ctlX, cy, ctlW, ctlH);
-                        else AddHit(id + ":dd", ctlX, cy, ctlW, ctlH);
+                        // (a control half under the list's bottom edge: only its visible part, not the status bar under it)
+                        float hitY = Math.Max(cy, listTop), hitH = Math.Min(cy + ctlH, listTop + viewH) - hitY;
+                        if (hitH > 0) AddHit(set.Slider ? "vol:" + set.Key : id + ":dd", ctlX, hitY, ctlW, hitH);
                     }
                     HLine(g, x, x + cw, ry + rh);
                     PopFade(g, st);
@@ -226,6 +231,14 @@ public sealed partial class ClassicSurface
             }
 
 
+            // (the text box follows its field when the window is resized while it is open, as LauncherForm.Paint.cs; after
+            // this frame: a control's size cannot change during the render pass)
+            if (_editingKey != null && _settingEdit.IsVisible && _editRects.TryGetValue(_editingKey, out var editAt) && editAt != _editFitted)
+            {
+                string key = _editingKey;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (_editingKey == key) FitSettingEdit(editAt); });
+            }
+
             if (tipIdx >= 0)
                 PaintSettingTip(g, SettingHelp(vis[tipIdx].Key), x + 76 * s, ArtworkTheme.TextWidth(g, vis[tipIdx].Label.ToUpperInvariant(), FD(24 * s), 0.24f * s),
                     ctlX - 24 * s, listTop + (rowTops[tipIdx] - _settingsScroll), rowH, listTop + viewH, tipE);
@@ -235,6 +248,17 @@ public sealed partial class ClassicSurface
                 float ry = listTop + (rowTops[openIdx] - _settingsScroll);
                 PaintDropdown(g, H, vis[openIdx], Array.IndexOf(_settings, vis[openIdx]), ctlX, ry + (rowH - ctlH) / 2, ctlW, ctlH);
             }
+        }
+
+        // A value wider than its field (a long server address or name) ends in "…" instead of being cut through a letter.
+        // (Same in OpenSmash.Launcher's LauncherForm.Paint.cs.)
+        string FitValue(Graphics g, string text, Font font, float spacing, float w)
+        {
+            string shown = OpenSmash.Launcher.UiLocale.Text(text);
+            if (ArtworkTheme.TextWidth(g, shown, font, spacing, localize: false) <= w) return text;   // (as before: Label translates it)
+            int n = shown.Length;
+            while (n > 0 && ArtworkTheme.TextWidth(g, shown[..n].TrimEnd() + "\u2026", font, spacing, localize: false) > w) n--;
+            return shown[..n].TrimEnd() + "\u2026";
         }
 
         void PaintVolume(Graphics g, float ctlX, float cy, float ctlW, float ctlH)
