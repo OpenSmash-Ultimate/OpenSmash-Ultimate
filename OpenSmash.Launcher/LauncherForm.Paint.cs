@@ -2045,7 +2045,24 @@ namespace OpenSmash.Launcher
             float rowW = wCheck + (showApply ? gap + wApply : 0);
             bool stack = wBuild + gap + rowW > inner;
             float gaps = showApply ? gap : 0, k = stack ? Math.Min(1, (inner - gaps) / (rowW - gaps)) : 1, kBuild = Math.Min(1, inner / wBuild), extra = stack ? bh + gap : 0;
-            float ch = Math.Min(viewH, (string.IsNullOrEmpty(_updateDetail) ? 296 : 356) * s + extra);   // (as tall as what it holds: no empty band above the versions)
+            // (as tall as what it holds, top to bottom: the message, the detail, the version lines, then the buttons. A fixed
+            // height left an empty band under a one-line message)
+            string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
+            float Measure(string text, Font font, float cap)
+            {
+                using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
+                return Math.Min(cap, g.MeasureString(UiLocale.Text(text), font, (int)Math.Max(1, cwIn - pad * 2), sf).Height + 2 * s);
+            }
+            float ty = listTop + 90 * s;
+            float msgH = Measure(message, FB(15 * s), 64 * s);
+            float detailY = ty + msgH + 8 * s;
+            float detailH = string.IsNullOrEmpty(_updateDetail) ? 0 : Measure(_updateDetail, FB(13 * s), 54 * s);
+            float verY = detailY + (detailH > 0 ? detailH + 8 * s : 0) + 14 * s;
+            bool commits = _updateLocal.Length > 0 || _updateHead.Length > 0;
+            float by = verY + (commits ? 38 * s : 16 * s) + 18 * s + extra;
+            float ch = Math.Min(viewH, by + bh + 28 * s - listTop);
+            by = Math.Min(by, listTop + ch - bh - 28 * s);
+            float byBuild = by - extra;
             using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
@@ -2067,20 +2084,17 @@ namespace OpenSmash.Launcher
                 default: status = "NOT CHECKED YET"; color = Theme.Dim; break;
             }
             Theme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
-            float ty = listTop + 90 * s;
-            string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
             Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
-            if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, ty + 70 * s, cwIn - pad * 2, 54 * s);
-            // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too. The two
-            // lines end 18 px over the buttons (by = ch - 72): they touched them before)
-            Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FM(12 * s), A(Theme.Dim), x + pad, listTop + ch - extra - 128 * s, 16 * s, 12 * s * 0.08f);
-            if (_updateLocal.Length > 0 || _updateHead.Length > 0)
+            if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, detailY, cwIn - pad * 2, detailH);
+            // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too. The lines
+            // end 18 px over the buttons: they touched them once)
+            Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FM(12 * s), A(Theme.Dim), x + pad, verY, 16 * s, 12 * s * 0.08f);
+            if (commits)
             {
                 Font vf = FM(12 * s);
                 string versions = UiLocale.Interpolate($"THIS COPY  {(_updateLocal.Length > 0 ? ShortCommit(_updateLocal) : "?")}   \u00B7   GITHUB  {(_updateHead.Length > 0 ? ShortCommit(_updateHead) : "?")}");
-                Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, listTop + ch - extra - 106 * s, 16 * s, 12 * s * 0.08f);
+                Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, verY + 22 * s, 16 * s, 12 * s * 0.08f);
             }
-            float by = listTop + ch - bh - 28 * s, byBuild = by - extra;
             if (stack) { wCheck *= k; wApply *= k; wBuild *= kBuild; } else kBuild = 1;
             float xApply = stack ? x + pad + wCheck + gap : x + cwIn - pad - wApply;
             float xBuild = x + pad;
