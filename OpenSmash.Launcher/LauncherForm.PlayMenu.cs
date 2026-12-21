@@ -584,7 +584,7 @@ namespace OpenSmash.Launcher
                 case "vanilla":
                 {
                     CardTitle(g, "VANILLA", ix, y + 18 * s, iw);
-                    Theme.DrawWrapped(g, "The game as it is.", FB(12.5f * s), A(Theme.Muted), ix, y + 64 * s, iw, Math.Max(16 * s, goY - y - 68 * s));
+                    // (2026-12-20: no line under the name, the title says enough)
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:vanilla", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     RoomButton(g, "play:vanilla:room", x + w - pad - bw - 10 * s, ix, goY, goH, live);
