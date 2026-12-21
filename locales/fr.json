@@ -656,6 +656,25 @@
     "System language: the language Windows shows its menus in. Chinese, Japanese and Korean text needs your console's firmware fonts.": "Langue du système : la langue dans laquelle Windows affiche ses menus. Le texte chinois, japonais et coréen a besoin des polices du firmware de votre console.",
     "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Online mode, set Netplay version to 3 (below), then restart the game.": "La liste des salons et le matchmaking du hall en ligne. Vous êtes hors ligne : choisissez un hall dans En ligne > Mode en ligne, réglez Netplay version (ci-dessous) sur 3, puis redémarrez le jeu.",
     "Windowed: a normal window. Borderless and Fullscreen: macOS's full screen, in a space of its own. Option+Return switches too.": "Fenêtré : une fenêtre normale. Sans bordure et Plein écran : le plein écran de macOS, dans son propre espace. Option+Retour bascule aussi.",
-    "Windowed: a normal window. Borderless: covering the monitor. Fullscreen: borderless and always on top. F11 switches too.": "Fenêtré : une fenêtre normale. Sans bordure : couvre l'écran. Plein écran : sans bordure et toujours au premier plan. F11 bascule aussi."
+    "Windowed: a normal window. Borderless: covering the monitor. Fullscreen: borderless and always on top. F11 switches too.": "Fenêtré : une fenêtre normale. Sans bordure : couvre l'écran. Plein écran : sans bordure et toujours au premier plan. F11 bascule aussi.",
+    "Calibrate sticks": "Calibrer les sticks",
+    "Start": "Démarrer",
+    "CALIBRATE": "CALIBRER",
+    "START OVER": "RECOMMENCER",
+    "RESET STICKS": "RÉINITIALISER LES STICKS",
+    "LEFT STICK": "STICK GAUCHE",
+    "RIGHT STICK": "STICK DROIT",
+    "CALIBRATE STICKS": "CALIBRER LES STICKS",
+    "Let go of both sticks.": "Lâche les deux sticks.",
+    "Roll both sticks slowly round the edge, two or three times.": "Fais tourner lentement les deux sticks le long du bord, deux ou trois fois.",
+    "Done. Press Save to keep it.": "Terminé. Appuie sur Enregistrer pour le garder.",
+    "Press Calibrate and follow the steps.": "Appuie sur Calibrer et suis les étapes.",
+    "Saved. Your sticks need no changes.": "Enregistré. Tes sticks n'ont besoin d'aucun changement.",
+    "Saved. Dead zone {0}, outer zone {1}.": "Enregistré. Zone morte {0}, zone extérieure {1}.",
+    "Saved: dead zone {0}, outer zone {1}.": "Enregistré : zone morte {0}, zone extérieure {1}.",
+    "Drift {0}%   Reach {1}%": "Dérive {0}%   Portée {1}%",
+    "default": "par défaut",
+    "Sticks reset.": "Sticks réinitialisés.",
+    "Cancelled.": "Annulé."
   }
 }

@@ -139,6 +139,8 @@ namespace OpenSmash.Launcher
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" } },
             new() { Key = "remap", Tab = "Controls", Label = "Button layout", Kind = SettingKind.Button,
                     Values = new[] { "open" }, Labels = new[] { "Remap" } },
+            new() { Key = "sticks", Tab = "Controls", Label = "Calibrate sticks", Kind = SettingKind.Button,   // (dead zone and outer zone for the pad: StickPage.cs)
+                    Values = new[] { "open" }, Labels = new[] { "Start" } },
             new() { Key = "pads", Tab = "Controls", Label = "Controller file", GameLabel = "Open controllers.ini", Kind = SettingKind.Button,   // (a name, not a file name: the button names the file)
                     Values = new[] { "open" }, Labels = new[] { "Edit controllers.ini" } },
         };

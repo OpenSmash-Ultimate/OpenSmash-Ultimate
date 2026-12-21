@@ -160,14 +160,14 @@ namespace OpenSmash.Launcher
         static string HeaderPageOf(string view) => view switch
         {
             "play" or "home" => "nav:play", "competitive" => "nav:competitive", "news" => "nav:news",
-            "settings" or "yuzu" or "remap" => "nav:settings", _ => "nav:mods",
+            "settings" or "yuzu" or "remap" or "sticks" => "nav:settings", _ => "nav:mods",
         };
 
         // (true: the key was PageUp / PageDown and moved the page)
         bool HeaderPageKey(Keys key)
         {
             if (key != Keys.PageUp && key != Keys.PageDown) return false;
-            if (_view == "yuzu" || _view == "remap" || _view == "mods_browser") return false;   // (pages with their own fields)
+            if (_view == "yuzu" || _view == "remap" || _view == "sticks" || _view == "mods_browser") return false;   // (pages with their own fields)
             var pages = HeaderPages;
             int i = Array.FindIndex(pages, p => p.Id == HeaderPageOf(_view));
             int next = i < 0 ? (key == Keys.PageDown ? 0 : pages.Length - 1) : Math.Clamp(i + (key == Keys.PageDown ? 1 : -1), 0, pages.Length - 1);
@@ -563,6 +563,7 @@ namespace OpenSmash.Launcher
                 case "yuzu": PaintYuzuRoom(g, W, H); break;
                 case "play": PaintPlayPage(g, W, H); break;
                 case "remap": PaintRemap(g, W, H); break;
+                case "sticks": PaintSticks(g, W, H); break;
                 case "news": PaintNews(g, W, H); break;   // (LauncherForm.Notices.cs)
                 case "presets": PaintPresetEditor(g, W, H); break;   // (LauncherForm.PresetEditor.cs)
                 default: PaintPlayPage(g, W, H); break;
@@ -756,7 +757,7 @@ namespace OpenSmash.Launcher
                 "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
-                "remap" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
+                "remap" or "sticks" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "news" => "\u2190 \u2192  POSTS     ENTER  OPEN     ESC  BACK",
                 _ => "ESC  BACK",
             };

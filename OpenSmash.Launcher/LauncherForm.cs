@@ -2460,6 +2460,7 @@ namespace OpenSmash.Launcher
             if (_view == "yuzu" && name != "yuzu") PullRoomFields();   // (the room page's fields back into Settings > Online's rows)
             if (_yuzuPage != null && name != "yuzu") _yuzuPage.Visible = false;
             if (name != "remap") LeaveRemap();
+            if (name != "sticks") LeaveSticks();
             _view = name;
             KeyPreview = name == "yuzu";
             _sel = 0;
@@ -2866,11 +2867,13 @@ namespace OpenSmash.Launcher
                 return;
             }
 
-            if (_view == "yuzu" || _view == "remap")
+            if (_view == "yuzu" || _view == "remap" || _view == "sticks")
             {
-                if (e.KeyCode == Keys.Escape) { GoBack(); e.SuppressKeyPress = true; }
+                if (e.KeyCode == Keys.Escape) { if (_view != "sticks" || _stickPage?.CancelCalibration() != true) GoBack(); e.SuppressKeyPress = true; }
                 else if (_view == "remap" && _remapPage != null && e.KeyCode is Keys.Up or Keys.Down or Keys.Left or Keys.Right)
                 { _remapPage.MoveFocus(e.KeyCode); e.SuppressKeyPress = true; }   // (the page's buttons get the arrows: the first one is focused)
+                else if (_view == "sticks" && _stickPage != null && e.KeyCode is Keys.Up or Keys.Down or Keys.Left or Keys.Right)
+                { _stickPage.MoveFocus(e.KeyCode); e.SuppressKeyPress = true; }
                 return;
             }
             if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
@@ -2970,6 +2973,7 @@ namespace OpenSmash.Launcher
                     {
                         var set = GetVisibleSetting(_sel);
                         if (set != null && set.Key == "remap") OpenRemap();
+                        else if (set != null && set.Key == "sticks") OpenSticks();
                         else if (set != null && set.Key == "pads") OpenPadsFile();
                         else if (set != null && ArenaSettingAction(set)) { }
                         else if (set != null && set.Text) BeginEdit(set);
@@ -3216,6 +3220,7 @@ namespace OpenSmash.Launcher
                     var set = _settings[idx];
                     if (set.Text) { BeginEdit(set); return; }
                     if (set.Key == "remap") { OpenRemap(); return; }
+                    if (set.Key == "sticks") { OpenSticks(); return; }
                     if (ArenaSettingAction(set)) return;
                     if (set.Check || set.Switch) { if (SettingOn(set)) CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Key == "pads") { if (SettingOn(set)) OpenPadsFile(); return; }
@@ -3229,6 +3234,7 @@ namespace OpenSmash.Launcher
                     var set = _settings[idx];
                     if (!SettingOn(set)) return;
                     if (set.Key == "remap") { OpenRemap(); return; }
+                    if (set.Key == "sticks") { OpenSticks(); return; }
                     if (set.Key == "pads") { OpenPadsFile(); return; }
                     if (ArenaSettingAction(set)) return;
                     if (set.Slider) return;

@@ -196,7 +196,7 @@ public sealed partial class ClassicSurface
             if (playEnabled) AddHit("nav:play", ctaX, cy - chh / 2, cw, chh);
 
             // Section links with the red skewed underline
-            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
+            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "sticks" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
             float lx = ctaX - 8 * s;
             // (right to left: SETTINGS, COMPETITIVE - SSBU Arena's ranked, CompetitiveArtwork.cs - MODS, HOME)
             var links = CompetitiveOn
@@ -272,7 +272,7 @@ public sealed partial class ClassicSurface
                 "play" => "\u2190 \u2192  SELECT     ENTER  CONFIRM     ESC  BACK",
                 "mods" => "\u2191 \u2193  SELECT     DEL  REMOVE     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
-                "remap" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
+                "remap" or "sticks" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 _ => "ESC  BACK",
             };
             ArtworkTheme.Label(g, hint, FM(11 * s), A(ArtworkTheme.Dim), 0, y, h, sp, StringAlignment.Far, W - 40 * s);

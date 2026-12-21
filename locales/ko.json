@@ -655,6 +655,25 @@
     "System language: the language Windows shows its menus in. Chinese, Japanese and Korean text needs your console's firmware fonts.": "시스템 언어: Windows 메뉴에 쓰이는 언어입니다. 중국어, 일본어, 한국어 텍스트에는 본체 펌웨어 글꼴이 필요합니다.",
     "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Online mode, set Netplay version to 3 (below), then restart the game.": "온라인 로비의 방 목록과 매칭입니다. 오프라인 상태입니다: 온라인 > 온라인 모드에서 로비를 고르고, 아래 Netplay version을 3으로 설정한 뒤 게임을 다시 시작하세요.",
     "Windowed: a normal window. Borderless and Fullscreen: macOS's full screen, in a space of its own. Option+Return switches too.": "창 모드: 일반 창. 테두리 없음과 전체 화면: macOS 전체 화면으로, 별도의 공간에 표시됩니다. Option+Return으로도 전환됩니다.",
-    "Windowed: a normal window. Borderless: covering the monitor. Fullscreen: borderless and always on top. F11 switches too.": "창 모드: 일반 창. 테두리 없음: 모니터를 덮습니다. 전체 화면: 테두리 없이 항상 위에 표시. F11로도 전환됩니다."
+    "Windowed: a normal window. Borderless: covering the monitor. Fullscreen: borderless and always on top. F11 switches too.": "창 모드: 일반 창. 테두리 없음: 모니터를 덮습니다. 전체 화면: 테두리 없이 항상 위에 표시. F11로도 전환됩니다.",
+    "Calibrate sticks": "스틱 보정",
+    "Start": "시작",
+    "CALIBRATE": "보정",
+    "START OVER": "다시 시작",
+    "RESET STICKS": "스틱 초기화",
+    "LEFT STICK": "왼쪽 스틱",
+    "RIGHT STICK": "오른쪽 스틱",
+    "CALIBRATE STICKS": "스틱 보정",
+    "Let go of both sticks.": "두 스틱에서 손을 떼세요.",
+    "Roll both sticks slowly round the edge, two or three times.": "두 스틱을 가장자리를 따라 천천히 두세 번 돌리세요.",
+    "Done. Press Save to keep it.": "완료. 저장을 눌러 적용하세요.",
+    "Press Calibrate and follow the steps.": "보정을 누르고 단계를 따르세요.",
+    "Saved. Your sticks need no changes.": "저장했습니다. 스틱은 변경할 필요가 없습니다.",
+    "Saved. Dead zone {0}, outer zone {1}.": "저장했습니다. 데드존 {0}, 외곽 영역 {1}.",
+    "Saved: dead zone {0}, outer zone {1}.": "저장됨: 데드존 {0}, 외곽 영역 {1}.",
+    "Drift {0}%   Reach {1}%": "드리프트 {0}%   도달 {1}%",
+    "default": "기본값",
+    "Sticks reset.": "스틱을 초기화했습니다.",
+    "Cancelled.": "취소했습니다."
   }
 }

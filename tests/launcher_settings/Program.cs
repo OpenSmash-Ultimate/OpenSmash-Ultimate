@@ -20,6 +20,8 @@ static partial class Tests
         public bool Disposed;
         public IReadOnlyList<PadDevice> Pads() => List.ToList();
         public ISet<string> Pressed(uint id) => new HashSet<string>(Held);
+        public (int X, int Y) L, R;
+        public (int X, int Y) Stick(uint id, bool right) => right ? R : L;
         public void Dispose() => Disposed = true;
     }
 
@@ -55,6 +57,7 @@ static partial class Tests
             SameFilesAsTheGame(Path.Combine(root, "sync"));
             Profiles();
             Remap(Path.Combine(root, "remap"));
+            Sticks(Path.Combine(root, "sticks"));
             Feed().GetAwaiter().GetResult();
             NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
             NewsExportChecks(Path.Combine(root, "news-export"));   // (NoticeTests.cs: the posts written for the game)
@@ -469,6 +472,42 @@ static partial class Tests
         using var none = new RemapPage(repo, () => new FakePads { Problem = "no SDL3.dll" });
         none.Start();
         Check(none.StatusText == "no SDL3.dll" && none.Selected == null, "without SDL3.dll the page says why");
+    }
+
+    // Settings > Controls > Sticks > Calibrate (StickPage.cs, StickCalibration.cs): let go, roll round, Save writes the
+    // pad's dead zone and outer zone; Reset takes them out again. A made-up pad and clock.
+    static void Sticks(string repo)
+    {
+        string config = Path.Combine(repo, "config"), file = Path.Combine(config, "controllers.ini");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "version.ini"), "version = 1\n");
+        File.WriteAllText(file, "; the game's file\n[general]\nkeyboard_player = 1\n");
+        var pads = new FakePads();
+        pads.List.Add(new PadDevice(7, "XInput Controller #1", "xboxone", "0300fa67c82d00000631000014017801"));
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        using var page = new StickPage(repo, () => pads, () => now);
+        page.Start();
+        Check(page.Selected?.Id == 7 && page.Controls.Find("pad-0", true).Length == 1, "sticks: the first pad is chosen");
+        Check(!page.Controls.Find("save", true)[0].Enabled, "sticks: nothing to save before a measurement");
+        ((Button)page.Controls.Find("calibrate", true)[0]).PerformClick();
+        Check(page.Step == StickCalibration.Step.LetGo, "sticks: CALIBRATE: let go first");
+        static (int, int) At(double deg, double len) => ((int)Math.Round(Math.Cos(deg * Math.PI / 180) * len * 32767), (int)Math.Round(-Math.Sin(deg * Math.PI / 180) * len * 32767));
+        for (int i = 0; i < 20; i++) { now = now.AddSeconds(0.1); pads.L = At(i * 40, 0.05); pads.R = (0, 0); page.Poll(); }
+        Check(page.Step == StickCalibration.Step.Roll, "sticks: then roll");
+        for (int a = 0; a <= 720; a += 5) { now = now.AddSeconds(0.016); pads.L = At(a, 0.92); pads.R = At(a, 1); page.Poll(); }
+        Check(page.Step == StickCalibration.Step.Done && page.Controls.Find("save", true)[0].Enabled, "sticks: rolled round: SAVE");
+        ((Button)page.Controls.Find("save", true)[0]).PerformClick();
+        string text = File.ReadAllText(file);
+        Check(text.StartsWith("; the game's file\n[general]\nkeyboard_player = 1\n") &&
+              text.Contains("[device 0300fa67c82d00000631000014017801]\n; XInput Controller #1 (xboxone)\ndeadzone = 8\nouter_zone = 90\n"), "sticks: dead zone and outer zone in the pad's GUID section");
+        Check(page.StatusText == "Saved. Dead zone 8%, outer zone 90%.", "sticks: the page says what it saved");
+        ((Button)page.Controls.Find("reset", true)[0]).PerformClick();
+        text = File.ReadAllText(file);
+        Check(!text.Contains("deadzone =") && !text.Contains("outer_zone ="), "sticks: reset takes them out again");
+        ((Button)page.Controls.Find("calibrate", true)[0]).PerformClick();
+        Check(page.CancelCalibration() && page.Step == StickCalibration.Step.Idle, "sticks: Esc stops a measurement");
+        page.Stop();
+        Check(pads.Disposed, "sticks: SDL closed when the page goes");
     }
 
     // GitHub's latest release, made up: the API's answer (a status, or no network) and github.com's releases/latest page,
