@@ -42,9 +42,11 @@ public sealed partial class ClassicSurface : Control
     public bool Updates => _optUpdates;
     public bool AcceptLicense => _optLicense;
     public int Jobs => _jobs;
-    public string LaunchMode => PrivatePlay!=null?"mods":_launchMode;
-    /// <summary>this start's Host / Join (OpenSmash.Core.PrivatePlay.Environment): with the enabled mods, the saved settings kept</summary>
+    public string LaunchMode => PrivatePlay!=null?(PrivatePlayMods?"mods":"vanilla"):_launchMode;
+    /// <summary>this start's private room (OpenSmash.Core.PrivatePlay.Environment), the saved settings kept: without mods
+    /// (the VANILLA card's PRIVATE ROOM) or with the enabled ones (MODDED's)</summary>
     internal Dictionary<string,string>? PrivatePlay;
+    internal bool PrivatePlayMods=true;
     public string CurrentView => IsInstaller ? "installer:"+_view : _view;
     public string CurrentStep => _steps.FirstOrDefault(s=>s.State=="run")?.Title ?? "";
     public double Progress => _succeeded && !_jobDry ? 1 : _overallProgress;

@@ -237,13 +237,16 @@ try
             mode+": header navigation leaves the minimize button clear");
     }
     // PLAY opens the Play page and starts nothing; the cards start the game.
-    string? asked=null;surface.ActionRequested+=Asked;void Asked(string id){if(id is "play" or "hostjoin" or "community:arena")asked=id;}
+    string? asked=null;surface.ActionRequested+=Asked;void Asked(string id){if(id is "play" or "hostjoin:vanilla" or "hostjoin:mods" or "community:arena")asked=id;}
     surface.Activate("nav:play");
     Check(surface.CurrentView=="play"&&asked==null,"PLAY opens the Play page without starting the game");
     surface.FrozenTime=14;Capture("launcher-play");
     surface.Activate("play:vanilla");Check(asked=="play"&&surface.LaunchMode=="vanilla"&&File.ReadAllText(project.PathIn("build","launch_mode.txt")).Trim()=="vanilla","Play vanilla starts without mods and is remembered");
     asked=null;surface.Activate("play:mods");Check(asked=="play"&&surface.LaunchMode=="mods","Play modded starts with mods");
-    asked=null;surface.Activate("play:hostjoin");Check(asked=="hostjoin","Host / Join card");
+    asked=null;surface.Activate("play:vanilla:room");Check(asked=="hostjoin:vanilla"&&surface.LaunchMode=="mods","VANILLA's Private room asks for a room without mods, Play's choice kept");
+    asked=null;surface.Activate("play:mods:room");Check(asked=="hostjoin:mods","MODDED's Private room asks for a room with mods");
+    surface.PrivatePlay=new();surface.PrivatePlayMods=false;Check(surface.LaunchMode=="vanilla","a VANILLA private room starts without mods");
+    surface.PrivatePlayMods=true;Check(surface.LaunchMode=="mods","a MODDED private room starts with mods");surface.PrivatePlay=null;
     asked=null;surface.ArenaSupported=false;surface.Activate("play:arena");Check(asked==null,"SSBU Arena is not opened on a system without it");
     surface.Navigate("play");surface.FrozenTime=19;Capture("launcher-play-no-arena");
     surface.ArenaSupported=true;surface.Activate("play:arena");Check(asked=="community:arena","SSBU Arena card hands over");

@@ -155,7 +155,7 @@ public sealed partial class MainWindow : Window
                 case "bootstrap:download":await DownloadProject();break;
                 case "bootstrap:cancel":_bootstrapCancel?.Cancel();break;
                 case "play":await Play();break;
-                case "hostjoin":await HostJoin();break;
+                case "hostjoin:vanilla":case "hostjoin:mods":await HostJoin(withMods:id=="hostjoin:mods");break;   // (the Play cards' PRIVATE ROOM)
                 case "settings:shaders":await CompileShaders("medium");break;
                 case "settings:game":Surface.Navigate("setup");break;   // the build re-reads the game folder's DLC; finished steps are skipped
                 case "shaders:cancel":_shaderCancel?.Cancel();break;
