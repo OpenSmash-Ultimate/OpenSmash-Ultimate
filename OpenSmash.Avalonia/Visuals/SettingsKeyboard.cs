@@ -36,7 +36,8 @@ public sealed partial class ClassicSurface
             // (the next row that is on: a dimmed row - Offline's Your name - shows no highlight and does nothing)
             int next=Math.Clamp(_sel,start,last);for(int n=next+dir;n>=start&&n<=last;n+=dir)if(SettingOn(visible[n])){next=n;break;}
             _sel=next;
-            if(_sel<_rowTop.Length){float top=_rowTop[_sel],bottom=top+_settingsRowH;if(top<_settingsScroll)_settingsScroll=top;else if(bottom>_settingsScroll+_settingsViewH)_settingsScroll=Math.Clamp(bottom-_settingsViewH,0,_settingsMaxScroll);}
+            // (a section's first row brings its heading into view with it)
+            if(_sel<_rowTop.Length){float top=_rowTop[_sel]-(_sel<_rowHeadH.Length?_rowHeadH[_sel]:0),bottom=_rowTop[_sel]+_settingsRowH;if(top<_settingsScroll)_settingsScroll=top;else if(bottom>_settingsScroll+_settingsViewH)_settingsScroll=Math.Clamp(bottom-_settingsViewH,0,_settingsMaxScroll);}
             return true;
         }
         if(key is Key.Left or Key.Right)

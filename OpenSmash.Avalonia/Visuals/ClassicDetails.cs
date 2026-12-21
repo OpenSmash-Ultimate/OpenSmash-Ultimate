@@ -24,7 +24,7 @@ public sealed partial class ClassicSurface
     string? _openDropdownKey,_editingKey;
     bool _settingsLoaded,_volTrackValid;
     float _settingsRowH,_settingsViewTop,_settingsViewH,_settingsMaxScroll,_settingsScroll,_settingsTrackTop,_settingsTrackH,_settingsThumbH;
-    float[] _sectionTop=[],_rowTop=[];
+    float[] _sectionTop=[],_rowTop=[],_rowHeadH=[];   // (_rowHeadH: the height of the section heading over a row, 0: none)
     float _volTrackX,_volTrackW,_volTrackY,_volTrackH;
     double _ddAt;
     List<ModLine> _modLines=[];

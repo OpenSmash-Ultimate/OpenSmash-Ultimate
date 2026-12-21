@@ -32,7 +32,7 @@ def catalog_rows():
     block = text[text.index('SettingSpec[] All ='):text.index('};', text.index('SettingSpec[] All ='))]
     rows = re.split(r'\n\s*new\(\) \{', block)[1:]
     return [{
-        'key': field(r, 'Key'), 'tab': field(r, 'Tab'), 'label': field(r, 'Label'), 'game': field(r, 'GameLabel'),
+        'key': field(r, 'Key'), 'tab': field(r, 'Tab'), 'section': field(r, 'Section') or '', 'label': field(r, 'Label'), 'game': field(r, 'GameLabel'),
         'help': field(r, 'Help'), 'text': r, 'in': (re.search(r'In = SettingLaunchers\.(\w+)', r) or [None, 'Both'])[1],
     } for r in rows]
 
@@ -67,6 +67,26 @@ class SettingCatalogTests(unittest.TestCase):
                 for block in re.findall(r'Labels = new\[\] \{([^}]*)\}', r['text']):
                     for choice in re.findall(r'"([^"]*)"', block):
                         self.assertLessEqual(len(choice), 24, choice)
+
+    def test_sections(self):
+        """A tab's rows are listed under short headings (Section). A section's rows stay together, so no heading
+        shows twice on a tab; a tab has headings for all of its rows or for none; and the tabs worth splitting are split."""
+        by_tab = {}
+        for r in self.rows:
+            by_tab.setdefault(r['tab'], []).append(r['section'])
+        for tab, sections in by_tab.items():
+            with self.subTest(tab=tab):
+                runs = [s for i, s in enumerate(sections) if i == 0 or s != sections[i - 1]]
+                self.assertEqual(len(runs), len(set(runs)), 'a section listed in two places')
+                self.assertTrue(all(sections) or not any(sections), 'a row without a section beside rows with one')
+                for s in set(sections):
+                    self.assertLessEqual(len(s), 14, s)
+                    self.assertNotEqual(s.lower(), tab.lower(), 'a heading that repeats the tab')
+        self.assertEqual(['Window', 'Graphics', 'Interface'], list(dict.fromkeys(by_tab['Display & Graphics'])))
+        self.assertEqual(['Connection', 'In game'], list(dict.fromkeys(by_tab['Online'])))
+        for path in (ROOT / 'OpenSmash.Launcher' / 'LauncherForm.Paint.cs', ROOT / 'OpenSmash.Avalonia' / 'Visuals' / 'DetailsArtwork.cs'):
+            with self.subTest(path=path.name):
+                self.assertIn('SettingCatalog.Headings(', read(path), 'the headings come from the catalog')
 
     def test_game_names(self):
         """A row the game's menu has too is named as the game names it (or is listed in NAMED_OTHERWISE)."""
