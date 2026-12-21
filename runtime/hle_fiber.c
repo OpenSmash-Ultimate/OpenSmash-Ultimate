@@ -102,7 +102,14 @@ void fiber_rb_census(u32 *live, u32 *running) {
  * fiber is a thread's: its stack is saved with that thread (hle_rb_state.c). */
 #define RB_FIBER_BLOCK 0x500
 typedef struct FSave { Fib f; Cpu cpu; u8 blk[RB_FIBER_BLOCK]; u8 *stack; u64 rsp, n; int lost; } FSave;   /* lost: switched away, its stack not saved */
-typedef struct FSnap { u32 fib_count, nspare; Fib **spare; u64 started, reclaim_at, reclaimed; FSave *v; u64 bytes; } FSnap;
+typedef struct FSnap { u32 fib_count, nspare; Fib **spare; u64 started, reclaim_at, reclaimed; FSave *v; u64 bytes; u32 vcap; } FSnap;   /* vcap: SSBU_RB_KPOOL */
+/* SSBU_RB_KPOOL=1 (OpenSmash runtime round 5, default off; kernel.c's too): a freed state's records (FSnap and its array of FSave,
+ * some KB a fiber slot) are kept, up to FPOOL_MAX, and the next save fills them again: a calloc of the array at every save, fresh
+ * from the system, cost ~0.15-0.2 ms a save in a fight. */
+#define FPOOL_MAX 4
+static FSnap *fpool[FPOOL_MAX];
+static int fpool_n, fpool_want = -1;
+static SRWLOCK fpool_lock = SRWLOCK_INIT;
 
 /* A fiber block whose host stack (DeallocationStack +0x20 .. StackBase +0x10) holds one of the stack
  * pointers in live[]: some thread runs on that stack now, whatever the fiber's record says (seen:
@@ -116,12 +123,17 @@ static int stack_in_use(const u8 *blk, const u64 *live, u32 nlive) {
 }
 
 void *fiber_rb_save(u64 *bytes, u32 *suspended, const u64 *live, u32 nlive, u32 *in_use) {
-    FSnap *s = calloc(1, sizeof *s);
+    if (fpool_want < 0) { const char *e = getenv("SSBU_RB_KPOOL"); fpool_want = e && *e == '1'; }
+    FSnap *s = NULL;
+    if (fpool_want) { AcquireSRWLockExclusive(&fpool_lock); if (fpool_n) s = fpool[--fpool_n]; ReleaseSRWLockExclusive(&fpool_lock); }
+    FSave *keep_v = s ? s->v : NULL; u32 keep_cap = s ? s->vcap : 0;
+    if (s) memset(s, 0, sizeof *s); else s = calloc(1, sizeof *s);
     AcquireSRWLockShared(&lock);
     s->fib_count = fib_count; s->nspare = nspare; s->started = started; s->reclaim_at = reclaim_at; s->reclaimed = reclaimed;
     s->spare = malloc(sizeof *s->spare * (nspare + 1));
     memcpy(s->spare, spare, sizeof *spare * nspare);
-    s->v = calloc(fib_count + 1, sizeof *s->v);
+    if (keep_v && keep_cap >= fib_count + 1) { s->v = keep_v; s->vcap = keep_cap; memset(s->v, 0, sizeof *s->v * (fib_count + 1)); }
+    else { free(keep_v); s->v = calloc(fib_count + 1, sizeof *s->v); s->vcap = fib_count + 1; }
     *suspended = *in_use = 0;
     for (u32 i = 0; i < fib_count; i++) {
         FSave *v = &s->v[i];
@@ -204,7 +216,14 @@ void fiber_rb_free(void *p) {
     FSnap *s = p;
     if (!s) return;
     for (u32 i = 0; i < s->fib_count; i++) free(s->v[i].stack);
-    free(s->v); free(s->spare); free(s);
+    free(s->spare); s->spare = NULL;
+    if (fpool_want > 0) {
+        AcquireSRWLockExclusive(&fpool_lock);
+        if (fpool_n < FPOOL_MAX) { fpool[fpool_n++] = s; s = NULL; }
+        ReleaseSRWLockExclusive(&fpool_lock);
+        if (!s) return;
+    }
+    free(s->v); free(s);
 }
 
 /* Fibers the game dropped without FinalizeFiber, made spare. Called with the lock held, when no

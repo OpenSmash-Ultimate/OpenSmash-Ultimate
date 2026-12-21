@@ -1880,8 +1880,21 @@ int kernel_rb_strict(void) {
     return rb_strict;
 }
 
+/* SSBU_RB_KPOOL=1 (OpenSmash runtime round 5, default off): a freed state's snapshot is kept (up to KPOOL_MAX) and the next save
+ * fills it again, instead of a new malloc of the whole KSnap at every save (1.7 MB: the allocator maps fresh memory for it,
+ * every page of it faulting in during the copy, and gives it back to the system at the state's free). */
+#define KPOOL_MAX 4
+static KSnap *kpool[KPOOL_MAX];
+static int kpool_n, kpool_want = -1;
 void *kernel_rb_save(void) {
-    KSnap *s = malloc(sizeof *s);
+    if (kpool_want < 0) {
+        const char *e = getenv("SSBU_RB_KPOOL");
+        kpool_want = e && *e == '1';
+        fprintf(stderr, "[rb] kernel snapshot: %llu KB a state%s\n", (unsigned long long)(sizeof(KSnap) >> 10), kpool_want ? " (SSBU_RB_KPOOL: reused)" : "");
+    }
+    KSnap *s = NULL;
+    if (kpool_want) { EnterCriticalSection(&klock); if (kpool_n) s = kpool[--kpool_n]; LeaveCriticalSection(&klock); }
+    if (!s) s = malloc(sizeof *s);
     if (!s) return NULL;
     EnterCriticalSection(&klock);
     s->nthreads = nthreads; s->region_count = region_count;
@@ -1900,6 +1913,17 @@ void *kernel_rb_save(void) {
     s->gpu_base = rb_gpu_base; s->vtick_base = rb_vtick_base; s->gpu_off = rb_gpu_off;
     LeaveCriticalSection(&klock);
     return s;
+}
+
+/* (hle_rb_state.c slot_free) A state's snapshot let go: kept for the next save (SSBU_RB_KPOOL) or freed. */
+void kernel_rb_free(void *p) {
+    if (!p) return;
+    if (kpool_want > 0) {
+        EnterCriticalSection(&klock);
+        if (kpool_n < KPOOL_MAX) { kpool[kpool_n++] = p; p = NULL; }
+        LeaveCriticalSection(&klock);
+    }
+    free(p);
 }
 
 const char *kernel_rb_check(const void *p) {

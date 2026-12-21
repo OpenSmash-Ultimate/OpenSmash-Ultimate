@@ -1617,6 +1617,7 @@ static void net_deliver(u32 now, int force) {
     while (net_low - net_key0 < 1u << 20 && net_got[net_low - net_key0]) net_low++;
 }
 void rb_ring_memory(char *buf, size_t size);   /* (hle_rb_state.c) */
+void rb_prof_report(const char *when); void rb_prof_reset(void);   /* (hle_rb_state.c: every save's and load's parts, round 5) */
 static int early_send_on(void); static long long early_sends, early_skipped;   /* (SSBU_RB_EARLY_SEND, below) */
 /* (SSBU_RB_REPORT_AT, tests) What the rollbacks cost so far in this fight: net_report's cost lines, without ending anything. */
 static void rb_cost_report(void) {
@@ -1629,13 +1630,17 @@ static void rb_cost_report(void) {
             S.frames, net_rollbacks, k ? hist : " none", net_rerun, net_rollbacks ? (double)net_rerun / net_rollbacks : 0.0,
             net_rollbacks ? net_catch_ms / net_rollbacks : 0.0, net_catch_max);
     if (q) fprintf(stderr, "[rb] cost so far, catch-ups by depth:%s; %lld of %lld over a frame (16.7 ms)\n", t, catch_over, net_rollbacks);
+    if (net_rollbacks) fprintf(stderr, "[rb] cost so far: %.2f frames a rollback run again before the wrong guess's (no state kept at the frame before it); saves %lld made, %lld left out\n",
+                               (double)net_extra / net_rollbacks, net_saves_made, net_saves_skipped);
     for (int i = 0; i < 2; i++) if (fp_n[i]) fp_report(i);
     fp_waits_report();
     seg_report();
+    rb_prof_report("so far");
 }
 static void net_report(void) {
     char name[64];
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
+    rb_prof_report("in the fight");
     if (net_mode == 2) snprintf(name, sizeof name, "build/rb_net_%d.txt", net_local);
     else snprintf(name, sizeof name, "build/rb_loop_%d.txt", net_lag_hi);
     FILE *o = fopen(name, "w");
@@ -2950,7 +2955,10 @@ static void net_step(Cpu *c, u64 frame) {
         if (S.frames % 60 == 0) {
             static int report_at = -1;   /* (SSBU_RB_REPORT_AT=<fight frames>, tests: the rollbacks' cost so far, once, that many frames in) */
             if (report_at < 0) { const char *ra = getenv("SSBU_RB_REPORT_AT"); report_at = ra && atoi(ra) > 0 ? atoi(ra) : 0; }
-            if (report_at && S.frames == report_at) rb_cost_report();
+            /* (">=", once: the frame itself may be a catch-up's, which never comes here - round 5's first pairs missed it so) */
+            static long long reported_at = -1, prof_from = -1;
+            if (report_at && S.frames >= report_at && reported_at != report_at) { reported_at = report_at; rb_cost_report(); }
+            if (report_at > 600 && S.frames >= 600 && S.frames < report_at && prof_from < 0) { prof_from = S.frames; rb_prof_reset(); }   /* (round 5: the profile from fight frame 600, past the state map's settling) */
             fprintf(stderr, "[rb] net sync, fight frame %lld (logic %u): frame advantage ours %d, the peer's %d; %lld holds (%lld refreshes left out), "
                     "%lld rollbacks, %lld waits for pads; ack round trip %.1f ms least this second, %.1f mean; pads sent in %lld messages, %.0f bytes on average, %lld at most\n",
                     S.frames, key, net_adv_ours, net_adv_peer, net_sync_waits, (long long)rb_vsync_skipped, net_rollbacks, net_waits,
