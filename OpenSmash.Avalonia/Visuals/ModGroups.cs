@@ -110,11 +110,6 @@ public sealed partial class ClassicSurface
             };
         }
 
-        static int ModLineHeight(ModLine m)
-        {
-            int h = 22 + 22;
-            if (!string.IsNullOrEmpty(m.Sub)) h += 18;
-            if (m.HasChips || !string.IsNullOrEmpty(m.Meta)) h += 26;
-            return Math.Max(68, h + 16);
-        }
+        // (2026-12-20) every mod is one line now (name, category and warnings side by side), so a long list fits
+        static int ModLineHeight(ModLine m) => 40;
 }

@@ -49,7 +49,7 @@ namespace OpenSmash.Visuals;
         public bool NewSlots;
         public string Code = "";
         public int Added, Merged, Skipped, KeptShared;
-        public int RowH = 68;
+        public int RowH = 40;
         public bool HasChips => Online is "unsafe" or "same" or "caution" || Code == "waiting" || Skipped > 0;   // (2026-12-20: only what needs attention)
     }
 
