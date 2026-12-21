@@ -632,7 +632,7 @@ public sealed partial class ClassicSurface
             float maxTitleW = w - pad - 44 * s;
             while (titlePx > 18 * s && ArtworkTheme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
             ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
-            ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
+            ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, y + 88 * s, w - pad * 2, 20 * s);   // the arrow sits above this line, so the text can run under it
             if (live)
             {
                 float ax = x + w - 44 * s;
