@@ -529,16 +529,19 @@ public sealed partial class ClassicSurface
             {
                 var st = PushFade(g, Up(t, 0), 24 * s);
                 float ey = 86 * s, eh = 16 * s, k = 2 * s * 0.577f;
-                float bw = 96 * s, bh = 32 * s, by = (HeaderH + 6) * s;
-                ArtworkTheme.ButtonAnimated(g, "BACK", x, by, bw, bh, s, primary: false, Hov("nav:back", _hover == "nav:back"), true, 12 * s, _alpha, press: Press("nav:back"));
-                AddHit("nav:back", x, by, bw, bh);
-                float ex = x + bw + 18 * s;
+                // (2026-12-20) No BACK button: the header's tabs and Esc go back. A sub-page's section name ("MODS" above
+                // PLUGINS.) is the way up instead: a link, brighter when pointed at.
+                float ex = x;
                 string crumb = SectionEyebrow(eyebrow, title);
                 if (crumb != "")
                 {
-                    using (var b = new SolidBrush(A(ArtworkTheme.Accent)))
+                    float hv = Hov("nav:back", _hover == "nav:back");
+                    var cc = ArtworkTheme.Mix(ArtworkTheme.Accent, ArtworkTheme.Text, hv);
+                    using (var b = new SolidBrush(A(cc)))
                         g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                    ArtworkTheme.Label(g, crumb, FM(13 * s), A(ArtworkTheme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                    float cw = ArtworkTheme.TextWidth(g, crumb, FM(13 * s), 13 * s * 0.2f);
+                    ArtworkTheme.Label(g, crumb, FM(13 * s), A(cc), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                    AddHit("nav:back", ex, ey - 8 * s, 46 * s + cw + 8 * s, eh + 16 * s);
                 }
                 PopFade(g, st);
             }

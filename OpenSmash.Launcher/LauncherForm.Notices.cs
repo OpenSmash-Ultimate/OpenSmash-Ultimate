@@ -412,15 +412,12 @@ namespace OpenSmash.Launcher
                 g.Restore(cs);
             }
 
-            // BACK and the eyebrow, where the other pages have theirs
+            // the eyebrow, where the other pages have theirs
             float left = x;
             {
                 var st = PushFade(g, e, 24 * s);
                 float ey = 86 * s, eh = 16 * s, k = 2 * s * 0.577f;
-                float bw = 96 * s, bh = 32 * s, by = (HeaderH + 6) * s;
-                Theme.ButtonAnimated(g, "BACK", x, by, bw, bh, s, primary: false, Hov("nav:back", _hover == "nav:back"), true, 12 * s, _alpha, press: Press("nav:back"));
-                AddHit("nav:back", x, by, bw, bh);
-                float ex = x + bw + 18 * s;
+                float ex = x;   // (2026-12-20: no BACK button; the header's tabs and Esc go back)
                 using (var b = new SolidBrush(A(Theme.Accent)))
                     g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
                 Theme.Label(g, SectionEyebrow("02 / NEWS"), FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
