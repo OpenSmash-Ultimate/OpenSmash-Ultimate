@@ -203,8 +203,8 @@ static partial class Tests
                     var r = Paint(w, h, null).Where(x => x.Id.StartsWith("play:") || x.Id.StartsWith("arena:") || x.Id.StartsWith("hdr:")).ToArray();
                     Check(r.All(x => x.R.Top >= header - 0.5f && x.R.Bottom <= status + 0.5f && x.R.Left >= 0 && x.R.Right <= w + 0.5f), $"play page {w}x{h}, {st}: every control between the header and the status bar");
                     // (while SSBU Arena's game runs the PLAY buttons are off: the two games never run together)
-                    var want = st == "playing" ? new[] { "play:preset", "play:hdr:about" } : new[] { "play:vanilla", "play:mods", "play:preset", "hdr:install" };
-                    Check(want.All(id => r.Any(x => x.Id == id)), $"play page {w}x{h}, {st}: VANILLA, MODDED (and its preset box), HDR ({string.Join(" ", want.Where(id => r.All(x => x.Id != id)))})");
+                    var want = st == "playing" ? new[] { "play:hdr:about" } : new[] { "play:vanilla", "play:mods", "hdr:install" };
+                    Check(want.All(id => r.Any(x => x.Id == id)), $"play page {w}x{h}, {st}: VANILLA, MODDED, HDR ({string.Join(" ", want.Where(id => r.All(x => x.Id != id)))})");
                     bool arenaButton = ((System.Collections.IList)type.GetMethod("ArenaButtons", Any)!.Invoke(form, new object[] { states.First(x => x.Name == st).State })!).Count > 0;
                     Check(!arenaButton || r.Any(x => x.Id.StartsWith("arena:")), $"play page {w}x{h}, {st}: RANKED's buttons");
                     for (int i = 0; i < r.Length; i++)

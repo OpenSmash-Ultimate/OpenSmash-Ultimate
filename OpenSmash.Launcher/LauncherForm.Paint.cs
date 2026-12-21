@@ -752,7 +752,7 @@ namespace OpenSmash.Launcher
 
             string hint = _view switch
             {
-                "play" => _presetsOpen ? "\u2191 \u2193  PRESET     ENTER  CHOOSE     ESC  CLOSE" : "ARROWS  MOVE     ENTER  CONFIRM",
+                "play" => "ARROWS  MOVE     ENTER  CONFIRM",
                 "presets" => "ARROWS  MOVE     ENTER  TICK / CHANGE     ESC  BACK",
                 "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
                 "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
