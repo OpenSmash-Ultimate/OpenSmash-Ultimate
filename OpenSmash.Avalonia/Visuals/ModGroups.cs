@@ -115,7 +115,6 @@ public sealed partial class ClassicSurface
             int h = 22 + 22;
             if (!string.IsNullOrEmpty(m.Sub)) h += 18;
             if (m.HasChips || !string.IsNullOrEmpty(m.Meta)) h += 26;
-            if (!string.IsNullOrEmpty(m.About)) h += 44;
             return Math.Max(68, h + 16);
         }
 }

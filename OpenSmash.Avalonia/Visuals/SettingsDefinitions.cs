@@ -50,7 +50,7 @@ namespace OpenSmash.Visuals;
         public string Code = "";
         public int Added, Merged, Skipped, KeptShared;
         public int RowH = 68;
-        public bool HasChips => Online.Length > 0 || NewSlots || Code.Length > 0 || Added > 0 || Merged > 0 || Skipped > 0 || KeptShared > 0;
+        public bool HasChips => Online is "unsafe" or "same" or "caution" || Code == "waiting" || Skipped > 0;   // (2026-12-20: only what needs attention)
     }
 
     class SettingTab

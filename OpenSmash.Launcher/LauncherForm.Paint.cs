@@ -1094,7 +1094,7 @@ namespace OpenSmash.Launcher
         // Mods
         int ModActionCount => 5;
         int _modBar = -1;   // (the keys on the buttons under the list: their index, -1: not there)
-        static readonly string[] ModBarKeys = { "open", "add", "remove", "refresh", "rebuild" };
+        static readonly string[] ModBarKeys = { "add", "open", "remove", "rebuild" };   // (2026-12-20: no REFRESH; the list reads again when the window comes back)
         static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
         float ModListTop => 290 * _s;   // (2026-12-20: under the row of buttons; 368 under the cards)
@@ -1156,7 +1156,6 @@ namespace OpenSmash.Launcher
                 if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied))
                     Theme.Label(g, UiLocale.Format("PRESET \"{0}\" IS ON  ·  ALL MY MODS BRINGS YOUR OWN BACK", applied.Name.ToUpperInvariant()), hf, A(Theme.Warn),
                         x + Theme.TextWidth(g, $"INSTALLED  ({packages})", hf, sp) + 24 * s, top - 26 * s, 20 * s, sp);
-                Theme.Label(g, "FILES", hf, A(Theme.Dim), 0, top - 26 * s, 20 * s, sp, StringAlignment.Far, sizeR);
                 Theme.Label(g, "ON", hf, A(Theme.Dim), typeX, top - 26 * s, 20 * s, sp);
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
@@ -1235,7 +1234,7 @@ namespace OpenSmash.Launcher
                 float pickW = m.Pick ? 120 * s : 0;
                 float pickGap = m.Pick ? 14 * s : 0;
                 float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
-                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.About) || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
+                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
                 float textW = Math.Max(40 * s, filesRight - tx - 108 * s);
                 if (!detailed)
                     Theme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ry, textW, rowH, localize: false);
@@ -1263,25 +1262,14 @@ namespace OpenSmash.Launcher
                             if (bx >= limit - 40 * s) return;
                             bx += Badge(g, text, bx, ty, bg, fg, outline) + 6 * s;
                         }
-                        var ink = Color.FromArgb(36, 255, 255, 255);
                         if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
                         else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
                         else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
-                        else if (m.Online == "safe") Chip("ONLINE SAFE", Color.FromArgb(40, 61, 255, 138), Theme.Ready);
-                        if (m.NewSlots) Chip("NEW COSTUME SLOTS", Color.FromArgb(40, 59, 224, 255), Theme.Info);
                         if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        else if (m.Code == "built") Chip("PLUGIN BUILT IN", Color.FromArgb(40, 61, 255, 138), Theme.Ready);
-                        if (m.Added > 0) Chip(m.Added + " NEW FILES", ink, Theme.Muted, true);
-                        if (m.Merged > 0) Chip(m.Merged + " PATCHES", ink, Theme.Muted, true);
-                        if (m.KeptShared > 0) Chip(m.KeptShared + " ON ALL COSTUMES", ink, Theme.Muted, true);
                         if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
                         ty += 26 * s;
                     }
-                    if (!string.IsNullOrEmpty(m.About))
-                        Theme.DrawWrapped(g, m.About, FB(12 * s), A(Theme.Muted), tx, ty, textW, 42 * s);
                 }
-                if (!m.Header)
-                    Theme.Label(g, (m.Files + " FILES").ToUpperInvariant(), FM(12 * s), A(Theme.Dim), 0, ry, rowH, 0, StringAlignment.Far, filesRight);
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;
                 if (m.Pick && m.Variants.Length > 0)
@@ -1357,7 +1345,7 @@ namespace OpenSmash.Launcher
                 var f = FB(12 * s, true);
                 bool busy = Busy;
                 int bi = -1;
-                foreach (var (key, label) in new[] { ("open", "OPEN FOLDER"), ("add", "ADD MOD"), ("remove", "REMOVE"), ("refresh", "REFRESH"), ("rebuild", "REBUILD PLUGINS") })
+                foreach (var (key, label) in new[] { ("add", "ADD MOD"), ("open", "OPEN FOLDER"), ("remove", "REMOVE"), ("rebuild", "REBUILD PLUGINS") })
                 {
                     bi++;
                     string id = $"act:{key}";
