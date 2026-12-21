@@ -1985,12 +1985,13 @@ namespace OpenSmash.Launcher
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
             float saveH = 78 * s;   // (the Save disk space row, between the text and the buttons)
             float pad = 30 * s;
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
             // (as tall as what it holds, as the Update card: no empty band between the text and Save disk space)
-            float textH = Math.Max(44 * s, g.MeasureString(UiLocale.Text(text), FB(14 * s), (int)Math.Max(1, cwIn - pad * 2)).Height + 4 * s);
+            float textH = Math.Max(44 * s, g.MeasureString(UiLocale.Text(text), FB(14 * s), (int)Math.Max(1, textW)).Height + 4 * s);
             // (2026-12-19) A card narrower than its two buttons (a window narrower than 16:9): Refresh on a row of its own above
             // Move (Rebuild shaders beside Refresh when there is room), each no wider than the card. At 16:9 they share one
             // row as before. (Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
@@ -1998,18 +1999,13 @@ namespace OpenSmash.Launcher
             bool stack = wRef + gap + wMove > inner;
             float extra = stack ? bh + gap : 0, kMove = stack ? Math.Min(1, inner / wMove) : 1;
             wMove *= kMove;
-            float ch = Math.Min(viewH, 140 * s + saveH + textH + extra);
+            float ch = Math.Min(viewH, 118 * s + saveH + textH + extra);
             using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
                 using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
             }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            Theme.Label(g, "STORAGE", hf, A(Theme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + Theme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
-            Theme.DrawWrapped(g, text, FB(14 * s), A(Theme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH - extra));
+            Theme.DrawWrapped(g, text, FB(14 * s), A(Theme.Muted), x + pad, listTop + 28 * s, textW, Math.Max(0, ch - 118 * s - saveH - extra));
             float by = listTop + ch - bh - 28 * s, byRef = by - extra;
             float xMove = x + cwIn - pad - wMove, xRef = stack ? x + cwIn - pad - wRef : xMove - gap - wRef;
             bool can = !_storageBusy;
@@ -2052,8 +2048,9 @@ namespace OpenSmash.Launcher
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
             float pad = 30 * s, bh = 44 * s, gap = 12 * s, inner = cwIn - pad * 2;
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
             float wBuild = 220 * s, wApply = 150 * s, wCheck = 210 * s;
             bool showApply = _updateState == "available" || _updateApplying;
             // (2026-12-19) A card narrower than its buttons' row (a window narrower than 16:9, Windows Snap): Build on a row of
@@ -2068,9 +2065,9 @@ namespace OpenSmash.Launcher
             float Measure(string text, Font font, float cap)
             {
                 using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
-                return Math.Min(cap, g.MeasureString(UiLocale.Text(text), font, (int)Math.Max(1, cwIn - pad * 2), sf).Height + 2 * s);
+                return Math.Min(cap, g.MeasureString(UiLocale.Text(text), font, (int)Math.Max(1, textW), sf).Height + 2 * s);
             }
-            float ty = listTop + 90 * s;
+            float ty = listTop + 76 * s;
             float msgH = Measure(message, FB(15 * s), 64 * s);
             float detailY = ty + msgH + 8 * s;
             float detailH = string.IsNullOrEmpty(_updateDetail) ? 0 : Measure(_updateDetail, FB(13 * s), 54 * s);
@@ -2085,11 +2082,6 @@ namespace OpenSmash.Launcher
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
                 using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
             }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            Theme.Label(g, "UPDATE", hf, A(Theme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + Theme.TextWidth(g, "UPDATE", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
             string status; Color color;
             switch (_updateState)
             {
@@ -2100,9 +2092,9 @@ namespace OpenSmash.Launcher
                 case "error": status = "COULD NOT CHECK"; color = Theme.Muted; break;
                 default: status = "NOT CHECKED YET"; color = Theme.Dim; break;
             }
-            Theme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
-            Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
-            if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, detailY, cwIn - pad * 2, detailH);
+            Theme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 24 * s, 34 * s, 0.34f * s);
+            Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, textW, 64 * s);
+            if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, detailY, textW, detailH);
             // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too. The lines
             // end 18 px over the buttons: they touched them once)
             Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FM(12 * s), A(Theme.Dim), x + pad, verY, 16 * s, 12 * s * 0.08f);
@@ -2114,8 +2106,9 @@ namespace OpenSmash.Launcher
             }
             if (stack) { wCheck *= k; wApply *= k; wBuild *= kBuild; } else kBuild = 1;
             float xApply = stack ? x + pad + wCheck + gap : x + cwIn - pad - wApply;
-            float xBuild = x + pad;
-            float xCheck = stack ? x + pad : showApply ? xApply - gap - wCheck : xBuild + wBuild + gap;
+            // (the buttons end at the card's right edge, the main one last, as on Storage and DLC)
+            float xCheck = stack ? x + pad : (showApply ? xApply - gap : x + cwIn - pad) - wCheck;
+            float xBuild = stack ? x + pad : xCheck - gap - wBuild;
             bool canBuild = !Busy && !_updateChecking && !_updateApplying;
             bool canCheck = !_updateChecking && !_updateApplying;
             Theme.ButtonAnimated(g, _maintenanceBuildUi ? "BUILDING\u2026" : "BUILD GAME + LAUNCHER",

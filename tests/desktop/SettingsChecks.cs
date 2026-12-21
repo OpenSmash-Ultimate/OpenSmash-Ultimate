@@ -91,7 +91,7 @@ static class SettingsChecks
         foreach (var (w, h) in new[] { (960, 1040), (1280, 1440), (800, 1000), (1440, 810) })
         {
             window.Width = w; window.Height = h;
-            float scale = h / 720f, x = 96 * scale, pad = 30 * scale, cardRight = x + Math.Min(w - 2 * x, 720 * scale);   // (DetailsArtwork.cs)
+            float scale = h / 720f, x = 96 * scale, pad = 30 * scale, cardRight = w - x;   // (DetailsArtwork.cs: the card is as wide as the other tabs' rows)
             foreach (string tab in new[] { "Game", "Display & Graphics", "Controls", "Online" })
             {
                 s.Activate("tab:" + Array.IndexOf(tabs, tab)); Render(); Render();
