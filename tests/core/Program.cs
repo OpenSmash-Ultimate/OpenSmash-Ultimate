@@ -471,7 +471,7 @@ static class Program
         {   // the versions the launchers and the game's Esc menu show (VersionInfo)
             string vr = Path.Combine(Path.GetTempPath(), "os-core-version-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(vr, "tools"));
-            Check(VersionInfo.Line(vr) == "LAUNCHER 0.5.0-test   ·   RECOMP ?   ·   GAME ?", "versions unknown: " + VersionInfo.Line(vr));
+            Check(VersionInfo.Line(vr) == "LAUNCHER 0.5.0-test", "versions unknown: left out: " + VersionInfo.Line(vr));
             File.WriteAllText(Path.Combine(vr, "tools", "source_version.txt"), "$Format:%H %cs$\n");
             Directory.CreateDirectory(Path.Combine(vr, ".git", "refs", "heads"));
             File.WriteAllText(Path.Combine(vr, ".git", "HEAD"), "ref: refs/heads/main\n");
