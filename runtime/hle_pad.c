@@ -114,7 +114,7 @@ static struct {
     int kb[PAD_KEYS][PAD_KEY_MAX], nkb[PAD_KEYS];   /* [keyboard]: each binding's keys (virtual-key codes) */
     int kb_ssf2;                  /* [keyboard] movement = ssf2 (pad_keyboard_state) */
     char path[MAX_PATH];
-} cfg = {.keyboard_slot = 0, .background = 1, .rumble = 1, .gc_switch = 1, .switch2 = 0, .def = {"", -1, -1, -1, -1, -1, -1, -1}};
+} cfg = {.keyboard_slot = -1, .background = 1, .rumble = 1, .gc_switch = 1, .switch2 = 0, .def = {"", -1, -1, -1, -1, -1, -1, -1}};
 
 static void kb_defaults(void);
 
@@ -122,7 +122,7 @@ static void config_defaults(void) {
     char path[MAX_PATH];
     memcpy(path, cfg.path, sizeof path);
     memset(&cfg, 0, sizeof cfg);
-    cfg.keyboard_slot = 0;
+    cfg.keyboard_slot = -1;   /* (no keyboard player until one is picked: Settings > Controls) */
     cfg.background = 1;
     cfg.rumble = 1;
     cfg.gc_switch = 1;
@@ -144,7 +144,7 @@ static const char DEFAULT_INI[] =
     "\n"
     "[general]\n"
     "; keyboard_player = 1-8, or 0 for no keyboard. The keyboard adds to that player's pad.\n"
-    "keyboard_player = 1\n"
+    "keyboard_player = 0\n"
     "; background = 1: pads work while the game's window is not focused. 0: only while it is.\n"
     "background = 1\n"
     "; rumble = 1: controllers rumble (each as strong as its own rumble below). 0: no controller rumbles.\n"
