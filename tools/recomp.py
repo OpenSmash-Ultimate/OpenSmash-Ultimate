@@ -1556,6 +1556,30 @@ def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, l
     return [d for d in outdirs if d in bad]
 
 
+def gen_order(paths, plugins=()):
+    """(name, path) of the modules in the order build_all writes their C: as given, but with SSBU_GEN_BIGGEST_FIRST (on
+    unless 0) the fighters' modules (dump/nro) the biggest first, after the others, and the plugins (written one at a
+    time in this process, while the pool writes the fighters') after them. Each module's C is made from that module
+    alone, so the order changes nothing in it; only when each is written. (Measured on a fresh install: lua2cpp_item,
+    2.6 million instructions with one function of 210,000 that one worker writes for minutes, was the 30th sent to the
+    pool and ended the generation ~3 minutes after the others, with ~10 % of the processors busy.)"""
+    items = list(paths.items())
+    if os.environ.get("SSBU_GEN_BIGGEST_FIRST", "1").strip() == "0":
+        return items
+
+    def size(path):
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return 0
+    nro = os.path.abspath(NRO_DIR)
+
+    def key(kv):
+        here = os.path.dirname(os.path.abspath(kv[1])) == nro
+        return (here, here and kv[0] in plugins, -size(kv[1]) if here else 0)
+    return sorted(items, key=key)
+
+
 def parallel_gen():
     """SSBU_PARALLEL_GEN: the fighters' modules' C written several modules at a time (build_all). On by
     default; 0: one module after the other, as before."""
@@ -1930,7 +1954,7 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         # with 2 workers, instead of one after the other with every worker waiting for the slowest file. The C written
         # is the same: each module's is made from that module alone, by the same code.
         pool, waiting, own_way = None, {}, plugin_modules()   # (a plugin is written its own way: one at a time, as before)
-        for name, nso in paths.items():
+        for name, nso in gen_order(paths, own_way):
             target, build_id, base = targets[name], build_ids[name], MODULES[name]
             img = os.path.join(ROOT, "dump", "modules", name + ".reloc.bin")
             if not os.path.exists(img) or os.path.getmtime(img) < os.path.getmtime(nso):

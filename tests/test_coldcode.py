@@ -72,5 +72,26 @@ class ColdCode(unittest.TestCase):
         self.assertEqual(coldcode.big_threshold({"SSBU_BIG_O0": "x"}), coldcode.BIG_DEFAULT)
 
 
+class GenOrder(unittest.TestCase):
+    def test_biggest_script_module_first_plugins_last(self):
+        import recomp
+        d = tempfile.mkdtemp()
+        paths = {}
+        for name, size in (("small", 10), ("big", 1000), ("plugin", 5000)):
+            p = os.path.join(d, name + ".nro")
+            with open(p, "wb") as f:
+                f.write(b"x" * size)
+            paths[name] = p
+        nro_was, recomp.NRO_DIR = recomp.NRO_DIR, d
+        try:
+            order = [n for n, _ in recomp.gen_order({"main": os.path.join(d, "exefs", "main"), **paths}, {"plugin"})]
+            self.assertEqual(order, ["main", "big", "small", "plugin"])
+            os.environ["SSBU_GEN_BIGGEST_FIRST"] = "0"
+            self.assertEqual([n for n, _ in recomp.gen_order(paths, {"plugin"})], ["small", "big", "plugin"])
+        finally:
+            os.environ.pop("SSBU_GEN_BIGGEST_FIRST", None)
+            recomp.NRO_DIR = nro_was
+
+
 if __name__ == "__main__":
     unittest.main()
