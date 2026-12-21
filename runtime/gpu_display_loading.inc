@@ -43,6 +43,25 @@ typedef int (WINAPI *la_rot_t)(void *, float, int);
 typedef int (WINAPI *la_draw_t)(void *, void *, float, float, float, float);
 typedef int (WINAPI *la_del_t)(void *);
 typedef int (WINAPI *la_reset_t)(void *);
+typedef int (WINAPI *la_size_t)(void *, UINT *);
+typedef int (WINAPI *la_clone_t)(INT, INT, INT, INT, INT, void *, void **);
+/* SSBU_LOADING_ANIM_FAST=1 (default 0 = as before): each picture is turned once into an in-memory 32-bit premultiplied
+ * bitmap (PixelFormat32bppPARGB, GDI+'s own drawing format) instead of drawing the PNG files' images, which GDI+ converts
+ * (WindowsCodecs) at every draw. The same pictures, the same transforms and quality. Measured (round 2, 21/12/2026,
+ * 3440x1440 window, ABBA n=2): the window thread's CPU over a warm boot 2,141 / 2,109 ms -> 1,891 / 1,844 ms (-12%); most
+ * of what is left is GDI+'s high-quality bicubic scaling of the three pictures, 30 times a second. */
+static int la_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_FAST"); v = e && *e == '1'; } return v; }
+static void *la_pargb(HMODULE g, void *img) {   /* (the picture as a PARGB bitmap; the original kept if anything fails) */
+    la_size_t w_of = (la_size_t)(void *)GetProcAddress(g, "GdipGetImageWidth"), h_of = (la_size_t)(void *)GetProcAddress(g, "GdipGetImageHeight");
+    la_clone_t clone = (la_clone_t)(void *)GetProcAddress(g, "GdipCloneBitmapAreaI");
+    la_del_t dispose = (la_del_t)(void *)GetProcAddress(g, "GdipDisposeImage");
+    UINT w = 0, h = 0;
+    void *out = NULL;
+    if (!img || !w_of || !h_of || !clone || !dispose || w_of(img, &w) || h_of(img, &h) || !w || !h) return img;
+    if (clone(0, 0, (INT)w, (INT)h, 0x000E200B /* PixelFormat32bppPARGB */, img, &out) || !out) return img;
+    dispose(img);
+    return out;
+}
 static struct {
     la_from_hdc_t from_hdc; la_set_t smoothing, interp, pixoff; la_xy_t translate, scale; la_rot_t rotate; la_draw_t draw; la_del_t del; la_reset_t reset;
     void *kong, *arm, *back;
@@ -119,6 +138,7 @@ static void la_start(HWND h, int visible) {
         }
     }
     if (!LA.kong || !LA.arm || !LA.back) { printf("display: loading animation off: loading_kong.png / loading_arm.png / loading_kong_back.png not beside the exe\n"); InterlockedExchange(&g_la_off, 1); return; }
+    if (la_fast()) { LA.kong = la_pargb(g, LA.kong); LA.arm = la_pargb(g, LA.arm); LA.back = la_pargb(g, LA.back); }
     if (g_la_off) return;                  /* (a present already) */
     LA.on = 1;
     SetTimer(h, LA_TIMER, 33, NULL);       /* about 30 pictures a second */
