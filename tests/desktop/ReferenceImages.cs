@@ -37,6 +37,8 @@ static class ReferenceImages
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=100&&x<1340&&y>=246&&y<760)continue;
             // (2026-12-19) The Update card is only as tall as what it holds, and Check for update is its filled button: the card is masked.
             if(reference=="settings-update"&&x>=100&&x<930&&y>=246&&y<760)continue;
+            // (2026-12-19) The Storage card is as tall as its text too: masked the same way.
+            if(reference=="settings-storage"&&x>=100&&x<930&&y>=246&&y<760)continue;
             // (2026-12-19) More rows (Game language, Aspect ratio, Show advanced settings, Input delay) can make a page scroll: its scroll bar.
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=1340&&x<1360&&y>=246&&y<760)continue;
             // (2026-12-19) Theme is a row of Display & Graphics, not a tab at the right of the strip: its pill, just left of

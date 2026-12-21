@@ -222,8 +222,11 @@ namespace OpenSmash.Launcher
             if (_dlc == null || stamp != _dlcStamp) { _dlcStamp = stamp; _dlc = DlcList.Read(DlcList.File(_repo)); }
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
             float cwIn = Math.Min(cw, 720 * s);
-            float ch = Math.Min(viewH, 420 * s);
             float pad = 30 * s;
+            // (as tall as what it holds, as the Update card: the last add's answer, the list, the buttons)
+            float MeasureText(string t) => g.MeasureString(UiLocale.Text(t), FB(14 * s), (int)Math.Max(1, cwIn - pad * 2)).Height;
+            float answerPart = _dlcText.Length > 0 ? Math.Min(64 * s, MeasureText(_dlcText) + 2 * s) + 12 * s : 0;
+            float ch = Math.Min(viewH, 90 * s + answerPart + Math.Max(44 * s, MeasureText(DlcStatus()) + 4 * s) + 16 * s + 44 * s + 28 * s);
             using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
