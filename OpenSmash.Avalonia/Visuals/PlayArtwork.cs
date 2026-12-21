@@ -83,9 +83,8 @@ public sealed partial class ClassicSurface
         PaintSectionHead(g, "01 / PLAY", "PLAY");
         var choices = PlayChoices;
         string KeyHot() => _keys && !_hover.StartsWith("play:") && _sel < choices.Length ? choices[_sel] : "";
-        int enabled = _mods.Count(m => m.Enabled);
-        PaintModeCard(g, "vanilla", "VANILLA", "", x, y, cw, ch, 0, KeyHot());
-        PaintModeCard(g, "mods", "MODDED", enabled == 0 ? "No mods on." : enabled == 1 ? "1 mod on." : OpenSmash.Launcher.UiLocale.Format("{0} mods on.", enabled), x + cw + gap, y, cw, ch, 1, KeyHot());
+        PaintModeCard(g, "vanilla", "VANILLA", "OpenSmash without mods", x, y, cw, ch, 0, KeyHot());
+        PaintModeCard(g, "mods", "MODDED", "OpenSmash with your mods on", x + cw + gap, y, cw, ch, 1, KeyHot());
         if (!CompetitiveOn) return;
         string desc = !ArenaSupported ? "Ranked and tournament play. Windows only for now."
             : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."

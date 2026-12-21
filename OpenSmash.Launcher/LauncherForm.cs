@@ -2476,7 +2476,6 @@ namespace OpenSmash.Launcher
             if (name == "competitive") _ = RankedRefresh();   // (LauncherForm.Competitive.cs)
             if (name == "news") NewsEnter();   // (LauncherForm.Notices.cs)
             if (name == "play") PlayEnter();   // (LauncherForm.PlayMenu.cs)
-            if (name != "play") _presetsOpen = false;
 
             // The marketplace caches what is installed (plugins, loaders, mods) so its
             // requirement chips stay accurate; refresh it whenever it is opened.
@@ -2695,7 +2694,6 @@ namespace OpenSmash.Launcher
 
         void OnMouseWheel(object sender, MouseEventArgs e)
         {
-            if (_view == "play" && _presetsOpen) { PresetsWheel(e.Delta); return; }   // (LauncherForm.Presets.cs)
             if (_view == "presets") { PresetEditorWheel(e.Delta); return; }
             if (_view == "mods")
             {

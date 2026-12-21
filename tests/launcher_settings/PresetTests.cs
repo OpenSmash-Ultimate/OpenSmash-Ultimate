@@ -88,7 +88,6 @@ static partial class Tests
         Check(presets.Save((string)Get("_repo")!), "preset list: the test presets saved (opening the list reads the file)");
         Set("_presets", presets);
         Set("_presetSel", skins.Id);
-        Set("_presetsOpen", false);
 
         // the box says the chosen preset; the list
         var (name, count, plugins, missing) = ((string, int, int, int))Call("PresetSummary", presets.Presets[1].Id)!;
@@ -99,30 +98,17 @@ static partial class Tests
         PlayPaint(form, 1280, 720, Shot("play-arena-ready.png"));
         Arena("not-installed");
         PlayPaint(form, 1280, 720, Shot("play-arena-not-installed.png"));
-        Call("ActivatePlayHit", "play:preset");
-        Check((bool)Get("_presetsOpen")!, "preset list: the box opens it");
-        presets = (LaunchPresets)Get("_presets")!;   // (opening it read the file again)
-        Check(presets.Presets.Count == 3 && (string)Get("_presetSel")! == skins.Id, "preset list: the file read back, the default chosen");
+        // (2026-12-20) the MODDED card has no list: it plays the default preset, else All my mods
+        Check((string)Call("ModdedPreset")! == skins.Id, "MODDED: plays the default preset");
+        presets.Default = null;
+        Check((string)Call("ModdedPreset")! == LaunchPresets.AllId, "MODDED: All my mods without a default preset");
+        presets.Default = skins.Id;
+        Check(presets.Save((string)Get("_repo")!), "preset list: the default preset saved again");
         foreach (var (w, h) in new[] { (1280, 720), (854, 480) })
         {
-            var hits = PlayPaint(form, w, h, Shot(w == 1280 ? "play-modded-list-open.png" : "play-modded-list-open-854x480.png"));
-            float status = h - 40f * h / 720;
-            var items = hits.Where(x => x.Id.StartsWith("pdd:item:") || x.Id is "pdd:save" or "pdd:edit").ToList();
-            Check(items.Count >= 4 + 2 - (h < 600 ? 2 : 0) && items.All(x => x.R.Bottom <= status + 0.5f && x.R.Top >= 64f * h / 720 && x.R.Right <= w), $"preset list {w}x{h}: its rows and footer inside the window");
+            var hits = PlayPaint(form, w, h, Shot(w == 1280 ? "play-modded-default-preset.png" : "play-modded-default-preset-854x480.png"));
+            Check(hits.Any(x => x.Id == "play:mods") && hits.All(x => !x.Id.StartsWith("play:preset") && !x.Id.StartsWith("pdd:")), $"MODDED {w}x{h}: PLAY, no preset list");
         }
-        // the keys / pad in the list: down to the footer, right to Edit, back up; Enter on a row chooses it
-        Set("_presetsHover", 0);
-        void Key(Keys k) => Call("PresetsKey", new KeyEventArgs(k));
-        for (int i = 0; i < 6; i++) Key(Keys.Down);
-        Check((int)Get("_presetsHover")! == 4, "preset list keys: Down reaches + Save current mods (after All my mods)");
-        Key(Keys.Right);
-        Check((int)Get("_presetsHover")! == 5, "preset list keys: Right reaches Edit presets");
-        Key(Keys.Up); Key(Keys.Up);
-        Key(Keys.Enter);
-        Check(!(bool)Get("_presetsOpen")! && (string)Get("_presetSel")! == presets.Presets[2].Id, "preset list keys: Enter chooses the row and closes the list");
-        Call("ActivatePlayHit", "play:preset");
-        Key(Keys.Escape);
-        Check(!(bool)Get("_presetsOpen")!, "preset list keys: Esc (the pad's B) closes it");
 
         // MODS > PRESETS
         presets = (LaunchPresets)Get("_presets")!;

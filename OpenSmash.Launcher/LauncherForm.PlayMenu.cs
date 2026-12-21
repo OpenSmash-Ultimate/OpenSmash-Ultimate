@@ -24,7 +24,6 @@ namespace OpenSmash.Launcher
         string _playFocus = "";   // (keys / pad: the control chosen on the page)
         readonly List<(string Id, RectangleF R)> _playFocusables = new();
         string _lastMode = "mods";   // (the card last played: marked)
-        RectangleF _presetSelRect;
 
         /// <summary>the PLAY page (the brand, the header's PLAY, the game's own news asking for RANKED)</summary>
         void OpenPlayPage()
@@ -36,7 +35,6 @@ namespace OpenSmash.Launcher
 
         void PlayEnter()
         {
-            _presetsOpen = false;
             _playFocus = "";
             PresetsReload();
             if (CompetitiveOn) { _ = ArenaLook(); _ = RankedRefresh(); }   // (the player's own row of the ranked board, when it is in it)
@@ -81,7 +79,6 @@ namespace OpenSmash.Launcher
                 case "play:vanilla:room": PlayVanilla(room: true); return true;
                 case "play:mods": PlayModded(room: false); return true;
                 case "play:mods:room": PlayModded(room: true); return true;
-                case "play:preset": PresetsToggle(); return true;
                 case "play:leaderboard": GoView("competitive"); return true;
                 case "play:hdr:about": OpenUrl(HdrPage); return true;
                 case "hdr:install": case "hdr:retry": case "hdr:update":
@@ -93,7 +90,7 @@ namespace OpenSmash.Launcher
                 case "hdr:room": SetLastMode("hdr"); HdrPrivateRoom(); return true;
                 case "hdr:uninstall": HdrUninstallAsk(); return true;
             }
-            if (ActivatePresetHit(id)) return true;   // (LauncherForm.Presets.cs: the list and the editor)
+            if (ActivatePresetHit(id)) return true;   // (LauncherForm.PresetEditor.cs)
             return false;
         }
 
@@ -121,7 +118,7 @@ namespace OpenSmash.Launcher
         {
             if (Busy) return;
             SetLastMode("mods");
-            string preset = _presetSel;
+            string preset = ModdedPreset();
             async Task<bool> prepare() => await HdrLeaveAsync() && await PresetPrepare(preset);
             if (room) StartHostJoin(withMods: true, prepare: prepare);
             else { _launchMode = "mods"; StartPlay(prepare); }
@@ -159,7 +156,6 @@ namespace OpenSmash.Launcher
 
         bool PlayKey(KeyEventArgs e)
         {
-            if (_presetsOpen) return PresetsKey(e);
             if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
             {
                 if (_playFocusables.Count == 0) return true;
@@ -214,7 +210,7 @@ namespace OpenSmash.Launcher
         void AddFocus(string id, float x, float y, float w, float h) => _playFocusables.Add((id, new RectangleF(x, y, w, h)));
 
         /// <summary>a control lit: under the mouse, or chosen with the keys / pad</summary>
-        bool PlayHot(string id) => _hover == id || (_keys && !_presetsOpen && _playFocus == id);
+        bool PlayHot(string id) => _hover == id || (_keys && _playFocus == id);
 
         // ---- the page --------------------------------------------------------------------------------------------------
 
@@ -238,7 +234,6 @@ namespace OpenSmash.Launcher
                 string d = PlayDefaultFocus();
                 _playFocus = _playFocusables.Any(f => f.Id == d) ? d : _playFocusables[0].Id;
             }
-            if (_presetsOpen) PaintPresetList(g, W, H);   // (LauncherForm.Presets.cs: over the cards)
         }
 
         // ONLINE NOW · EU · 12 PLAYERS · 3 OPEN ROOMS, above the panels: what the PROFILE page's column shows (the home
@@ -584,7 +579,7 @@ namespace OpenSmash.Launcher
                 case "vanilla":
                 {
                     CardTitle(g, "VANILLA", ix, y + 18 * s, iw);
-                    // (2026-12-20: no line under the name, the title says enough)
+                    CardLine(g, "OpenSmash without mods", ix, y + 64 * s);
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:vanilla", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     RoomButton(g, "play:vanilla:room", x + w - pad - bw - 10 * s, ix, goY, goH, live);
@@ -593,33 +588,10 @@ namespace OpenSmash.Launcher
                 case "mods":
                 {
                     CardTitle(g, "MODDED", ix, y + 18 * s, iw);
-                    // the preset's box: its name, how many mods, the arrow; opens the list
-                    float selY = y + 64 * s, selH = Math.Min(34 * s, goY - selY - 8 * s);
-                    if (selH > 18 * s)
-                    {
-                        const string sid = "play:preset";
-                        float hv = Hov(sid, PlayHot(sid) || _presetsOpen);
-                        _presetSelRect = new RectangleF(ix, selY, iw, selH);
-                        using (var b = new SolidBrush(A(Theme.Bg))) g.FillRectangle(b, _presetSelRect);
-                        using (var pen = new Pen(A(Theme.Mix(Theme.Mix(Theme.Bg2, Theme.Text, 0.4f), Theme.Accent, hv)), Math.Max(1, (1 + 1.5f * hv) * s))) g.DrawRectangle(pen, ix, selY, iw, selH);
-                        var (name, count, _, missing) = PresetSummary(_presetSel);
-                        string countText = missing > 0 ? UiLocale.Format("{0} MISSING", missing) : UiLocale.Format(count == 1 ? "{0} MOD" : "{0} MODS", count);
-                        var cf = FM(10 * s);
-                        float cw = Theme.TextWidth(g, "  ·  " + countText, cf, 1.2f * s, localize: false);
-                        float nameW = iw - 20 * s - 22 * s - cw;
-                        float npx = 12.5f * s;
-                        while (npx > 10 * s && Theme.TextWidth(g, name, FB(npx, true), 0, localize: false) > nameW) npx -= 0.5f * s;
-                        float nw = Math.Min(nameW, Theme.TextWidth(g, name, FB(npx, true), 0, localize: false));
-                        Theme.DrawText(g, name, FB(npx, true), A(Theme.Text), ix + 10 * s, selY, nameW, selH, localize: false);
-                        Theme.Label(g, "  ·  " + countText, cf, A(missing > 0 ? Theme.Warn : Theme.Muted), ix + 10 * s + nw, selY, selH, 1.2f * s);
-                        float ax = ix + iw - 18 * s, ay = selY + selH / 2;
-                        using (var b = new SolidBrush(A(Theme.Mix(Theme.Muted, Theme.Text, hv))))
-                            g.FillPolygon(b, _presetsOpen
-                                ? new[] { new PointF(ax - 5 * s, ay + 3 * s), new PointF(ax + 5 * s, ay + 3 * s), new PointF(ax, ay - 3 * s) }
-                                : new[] { new PointF(ax - 5 * s, ay - 3 * s), new PointF(ax + 5 * s, ay - 3 * s), new PointF(ax, ay + 3 * s) });
-                        AddHit(sid, ix, selY, iw, selH);
-                        AddFocus(sid, ix, selY, iw, selH);
-                    }
+                    // (2026-12-20) a line in place of the preset list: the default preset's name when one is set
+                    string preset = ModdedPreset();
+                    CardLine(g, preset == LaunchPresets.AllId ? UiLocale.Text("OpenSmash with your mods on")
+                        : UiLocale.Format("OpenSmash with preset \"{0}\"", PresetSummary(preset).Item1), ix, y + 64 * s);
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:mods", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     RoomButton(g, "play:mods:room", x + w - pad - bw - 10 * s, ix, goY, goH, live);
@@ -631,6 +603,10 @@ namespace OpenSmash.Launcher
             }
             PopFade(g, st);
         }
+
+        // a card's line under its name (VANILLA, MODDED, HDR)
+        void CardLine(Graphics g, string text, float x, float y) =>
+            Theme.Label(g, text, FM(11 * _s), A(Theme.Muted), x, y, 18 * _s, 11 * _s * 0.08f);
 
         // the card's name with a short accent bar under it; returns the name's width
         float CardTitle(Graphics g, string title, float x, float y, float w)
@@ -657,7 +633,7 @@ namespace OpenSmash.Launcher
             {
                 string v = ver != "" ? ver : hdr.PinnedVersion is { Length: > 0 } pv ? "v" + pv.TrimStart('v', 'V') : "";
                 string sub = v != "" ? "HewDraw Remix  ·  " + v : "HewDraw Remix";
-                Theme.Label(g, sub, FM(11 * s), A(Theme.Muted), ix, y + 64 * s, 18 * s, 11 * s * 0.08f);
+                CardLine(g, sub, ix, y + 64 * s);
             }
             else if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + titleW + 10 * s, y + 24 * s, 20 * s, 11 * s * 0.08f);
             string size = hdr.DownloadBytes > 0 ? FormatSize(hdr.DownloadBytes) : "";
