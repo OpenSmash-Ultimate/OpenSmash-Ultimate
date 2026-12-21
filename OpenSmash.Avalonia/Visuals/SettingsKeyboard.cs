@@ -17,7 +17,10 @@ public sealed partial class ClassicSurface
     bool HandleSettingsKey(Key key)
     {
         var visible=GetVisibleSettings();
-        var selected=_sel>=0&&_sel<visible.Length?visible[_sel]:null;
+        // (only a row of the tab shown: a tab without rows - Update, Storage - kept the last tab's _sel, and Enter or
+        // Left / Right acted on that hidden row)
+        int start=SectionStart(_settingsTab),count=_settingsTabs[_settingsTab].SettingKeys.Count(SettingVisible);
+        var selected=_sel>=start&&_sel<start+count?visible[_sel]:null;
         if(_openDropdownKey!=null)
         {
             var setting=_settings.FirstOrDefault(s=>s.Key==_openDropdownKey);
@@ -29,7 +32,10 @@ public sealed partial class ClassicSurface
         }
         if(key is Key.Up or Key.Down)
         {
-            _keys=true;int start=SectionStart(_settingsTab);_sel=Math.Clamp(_sel+(key==Key.Up?-1:1),start,Math.Max(start,start+_settingsTabs[_settingsTab].SettingKeys.Count(SettingVisible)-1));   // (the rows shown: Show advanced settings hides some)
+            _keys=true;int last=Math.Max(start,start+count-1),dir=key==Key.Up?-1:1;
+            // (the next row that is on: a dimmed row - Offline's Your name - shows no highlight and does nothing)
+            int next=Math.Clamp(_sel,start,last);for(int n=next+dir;n>=start&&n<=last;n+=dir)if(SettingOn(visible[n])){next=n;break;}
+            _sel=next;
             if(_sel<_rowTop.Length){float top=_rowTop[_sel],bottom=top+_settingsRowH;if(top<_settingsScroll)_settingsScroll=top;else if(bottom>_settingsScroll+_settingsViewH)_settingsScroll=Math.Clamp(bottom-_settingsViewH,0,_settingsMaxScroll);}
             return true;
         }
@@ -38,7 +44,7 @@ public sealed partial class ClassicSurface
             _keys=true;
             if(selected?.Slider==true)
             {int.TryParse(GetSetting(selected.Key),out int value);ChangeSetting(selected.Key,Math.Clamp(value+(key==Key.Left?-5:5),0,100).ToString());}
-            else{CommitEdit();_settingsTab=(_settingsTab+(key==Key.Left?_settingsTabs.Length-1:1))%_settingsTabs.Length;_settingsScroll=0;_openDropdownKey=null;}
+            else{CommitEdit();_settingsTab=(_settingsTab+(key==Key.Left?_settingsTabs.Length-1:1))%_settingsTabs.Length;_sel=SectionStart(_settingsTab);_settingsScroll=0;_openDropdownKey=null;}
             return true;
         }
         if(key==Key.Enter)

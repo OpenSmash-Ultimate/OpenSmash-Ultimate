@@ -1,4 +1,6 @@
 using System.Reflection;
+using Avalonia.Headless;
+using Avalonia.Input;
 using OpenSmash;
 using OpenSmash.Launcher;
 using OpenSmash.Visuals;
@@ -31,6 +33,7 @@ static class SettingsChecks
         GameChangesKept(temporary);
         Language(temporary);
         GameMenuSettings(temporary);
+        Keyboard(temporary);
         OtherSizes(temporary);
     }
 
@@ -219,4 +222,102 @@ static class SettingsChecks
         s2.ChangeSetting("lobby", "auto"); s2.ChangeSetting("lobby", "custom"); s2.ChangeSetting("lobby", "auto");
         Check(File.ReadAllText(server).Trim() == "auto" && s2.GetSetting("code") == "" && s2.GetSetting("server") == "" && File.ReadAllText(direct).Trim() == "off", "back and forth: the official lobby, consistent");
         again.Close();
-    }}
+    }
+    // The Settings page by the keys (Up / Down rows, Left / Right tabs, Enter, Esc): what each lands on, through the tabs
+    // without rows, the dimmed rows, the open lists and the text box.
+    static void Keyboard(string temporary)
+    {
+        string root = Root(temporary, "settings-keys", true);
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        try
+        {
+            window.Show(); window.Width = 1280; window.Height = 720;
+            var s = window.Surface; s.FrozenTime = 5;
+            var asked = new List<string>(); s.ActionRequested += a => asked.Add(a);
+            object? Get(string name) => typeof(ClassicSurface).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s);
+            object[] Visible() => ((Array)typeof(ClassicSurface).GetMethod("GetVisibleSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, null)!).Cast<object>().ToArray();
+            bool On(object row) => (bool)typeof(ClassicSurface).GetMethod("SettingOn", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, new[] { row })!;
+            int Start(int tab) => (int)typeof(ClassicSurface).GetMethod("SectionStart", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, new object[] { tab })!;
+            int Tab(string name) => ((Array)Get("_settingsTabs")!).Cast<object>().Select((t, i) => (t, i)).First(p => Field<string>(p.t, "Name") == name).i;
+            int Sel() => (int)Get("_sel")!;
+            string SelKey() { var v = Visible(); return Sel() >= 0 && Sel() < v.Length ? Field<string>(v[Sel()], "Key") : ""; }
+            void Frame() { s.InvalidateVisual(); using (window.CaptureRenderedFrame()) { } }
+            void Press(PhysicalKey key, bool focus = true) { if (focus) s.Focus(); window.KeyPressQwerty(key, RawInputModifiers.None); Frame(); }
+            bool DownTo(string key) { for (int i = 0; i < 12 && SelKey() != key; i++) Press(PhysicalKey.ArrowUp); for (int i = 0; i < 12 && SelKey() != key; i++) Press(PhysicalKey.ArrowDown); return SelKey() == key; }
+
+            s.Navigate("home"); Frame();
+            Press(PhysicalKey.ArrowRight); Press(PhysicalKey.ArrowRight); Press(PhysicalKey.Enter);
+            Check(s.CurrentView == "settings" && Sel() == Start(0), "keys: Settings from the home menu starts on the tab's first row, not the menu's third");
+
+            // (a tab without rows keeps no row of the last tab: Enter opened its list unseen, Left / Right moved its slider)
+            int storage = Tab("Storage");
+            Press(PhysicalKey.ArrowDown);
+            Press(PhysicalKey.ArrowLeft);
+            Check((int)Get("_settingsTab")! == storage, "keys: Left from the first tab wraps to Storage");
+            Press(PhysicalKey.Enter);
+            Check(Get("_openDropdownKey") == null && asked.Count == 0, "keys: Enter on Storage opens no list of the last tab's row");
+            s.Activate("tab:0"); Frame();
+            Check(DownTo("volume"), "keys: Up / Down reach Volume");
+            string volume = s.GetSetting("volume");
+            s.Activate("tab:" + storage); Frame();
+            Press(PhysicalKey.ArrowLeft);
+            Check((int)Get("_settingsTab")! == storage - 1 && s.GetSetting("volume") == volume, "keys: Left on Storage (clicked from Volume) changes the tab, not the volume");
+
+            // (the long tab: each row scrolled into view on the way down and back up)
+            int display = Tab("Display & Graphics");
+            s.Activate("tab:" + display); Frame();
+            int rows = Visible().Count(r => Array.IndexOf(Field<string[]>(((Array)Get("_settingsTabs")!).GetValue(display)!, "SettingKeys"), Field<string>(r, "Key")) >= 0);
+            bool shown = true;
+            foreach (var key in Enumerable.Repeat(PhysicalKey.ArrowDown, rows).Concat(Enumerable.Repeat(PhysicalKey.ArrowUp, rows)))
+            {
+                Press(key);
+                float top = ((float[])Get("_rowTop")!)[Sel()] - (float)Get("_settingsScroll")!;
+                shown &= top >= -0.5f && top + (float)Get("_settingsRowH")! <= (float)Get("_settingsViewH")! + 0.5f;
+            }
+            Check(shown && (float)Get("_settingsMaxScroll")! > 0, "keys: the selected row stays in view down and up Display & Graphics");
+
+            // (an open list: the highlight starts on the current choice, Down steps from it, Esc closes it unchanged)
+            s.ChangeSetting("lobby", "lan");
+            int online = Tab("Online");
+            s.Activate("tab:" + online); Frame();
+            Check(SelKey() == "lobby", "keys: Online opens on Online mode");
+            var lobbyValues = Field<string[]>(Setting(s, "lobby"), "Values");
+            Press(PhysicalKey.Enter);
+            Check((string?)Get("_openDropdownKey") == "lobby" && (int)Get("_dropdownHoverIndex")! == Array.IndexOf(lobbyValues, "lan"), "keys: Online mode's list opens with the current choice highlighted");
+            Press(PhysicalKey.ArrowDown);
+            Check((int)Get("_dropdownHoverIndex")! == Array.IndexOf(lobbyValues, "lan") + 1, "keys: Down in the list steps to the next choice, not the first");
+            Press(PhysicalKey.Escape);
+            Check(Get("_openDropdownKey") == null && s.CurrentView == "settings" && s.GetSetting("lobby") == "lan", "keys: Esc closes the list and keeps the choice");
+            if (lobbyValues.Contains("yuzu"))
+            {   // (Yuzu room: last, opens the room page and is never saved)
+                Press(PhysicalKey.Enter);
+                for (int i = 0; i < lobbyValues.Length; i++) Press(PhysicalKey.ArrowDown);
+                Check((int)Get("_dropdownHoverIndex")! == lobbyValues.Length - 1, "keys: Down stops on Yuzu room, the list's last");
+                Press(PhysicalKey.Enter);
+                Check(s.CurrentView == "rooms" && s.GetSetting("lobby") == "lan", "keys: Enter on Yuzu room opens the room page and keeps Online mode");
+                s.Navigate("settings"); s.Activate("tab:" + online); Frame();
+            }
+
+            // (Offline: the dimmed rows are passed over and do nothing)
+            s.ChangeSetting("lobby", "offline"); Frame();
+            Press(PhysicalKey.ArrowUp);
+            bool landed = true;
+            for (int i = 0; i < 6; i++) { Press(PhysicalKey.ArrowDown); landed &= On(Visible()[Sel()]); }
+            Check(landed, "keys: Down while Offline never lands on a dimmed row");
+            var dimmed = Visible().Where(r => !On(r)).ToArray();
+            foreach (var row in dimmed) { s.Activate("set:" + Array.IndexOf(Settings(s), row)); Frame(); }
+            Check(dimmed.Length > 0 && Get("_openDropdownKey") == null && Get("_editingKey") == null && asked.Count == 0, "keys: Enter on a dimmed row opens no list and no text box (" + string.Join(", ", dimmed.Select(r => Field<string>(r, "Key"))) + ")");
+
+            // (the text box keeps its arrows: they moved the row and the tab under it)
+            s.ChangeSetting("lobby", "auto"); Frame();
+            Check(DownTo("name"), "keys: Up / Down reach Your name");
+            Press(PhysicalKey.Enter);
+            Check((string?)Get("_editingKey") == "name", "keys: Enter on Your name opens its text box");
+            Press(PhysicalKey.ArrowDown, focus: false); Press(PhysicalKey.ArrowLeft, focus: false);
+            Check((string?)Get("_editingKey") == "name" && SelKey() == "name" && (int)Get("_settingsTab")! == online, "keys: Down and Left in the text box move neither the row nor the tab");
+            Press(PhysicalKey.Escape, focus: false);
+            Check(Get("_editingKey") == null && s.CurrentView == "settings", "keys: Esc closes the text box and stays on Settings");
+        }
+        finally { window.Close(); }
+    }
+}
