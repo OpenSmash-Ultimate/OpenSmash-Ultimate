@@ -88,10 +88,8 @@ void InitializeSettings() {
                 Rows("Game"),
                 Rows("Display & Graphics"),
                 Rows("Controls"),
-                Rows("Online"),   // ("region": v0.5.0; "net_ping": v0.5.4)
+                Rows("Online"),   // (Online mode's "Yuzu room" choice opens the room page on Windows: RoomsArtwork.cs; "region": v0.5.0; "net_ping": v0.5.4)
             };
-            tabs[^1].Group = "Online"; tabs[^1].Label = "Online play";
-            if (RoomsSupported) tabs.Add(new SettingTab { Name = YuzuRoomsTabName, Group = "Online", SettingKeys = Array.Empty<string>() });   // rooms: RoomsArtwork.cs (was "Advanced")
             tabs.Add(new SettingTab { Name = "Update", Group = ManageInstallGroup, Side = true, SettingKeys = Array.Empty<string>() });
             tabs.Add(new SettingTab { Name = "Storage", Group = ManageInstallGroup, Side = true, SettingKeys = Array.Empty<string>() });
             _settingsTabs = tabs.ToArray();
@@ -186,12 +184,16 @@ void InitializeSettings() {
             return list.ToArray();
         }
 
-        static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").ToArray();
+        const string YuzuLobby = "yuzu";   // (never saved: choosing it opens the room page, ChangeSetting)
+
+        static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host")
+            .Concat(RoomsSupported ? new[] { YuzuLobby } : Array.Empty<string>()).ToArray();
 
         static string[] LobbyLabels(bool hosting)
         {
             var lobby = SettingCatalog.Get("lobby");   // (one label a value of SettingDefaults.Choices["lobby"])
-            return lobby.Labels!.Where((_, i) => hosting || lobby.Values[i] != "host").ToArray();
+            return lobby.Labels!.Where((_, i) => hosting || lobby.Values[i] != "host")
+                .Concat(RoomsSupported ? new[] { "Yuzu room" } : Array.Empty<string>()).ToArray();
         }
 
         static string IniValue(string path, string section, string key)

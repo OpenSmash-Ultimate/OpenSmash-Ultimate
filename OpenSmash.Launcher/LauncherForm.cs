@@ -365,8 +365,7 @@ namespace OpenSmash.Launcher
                 Rows("Game"),   // (0.6.0: the complete save rows, OpenSmash.Core CompleteSave.cs)
                 Rows("Display & Graphics"),
                 Rows("Controls"),
-                In(Rows("Online"), "Online", label: "Online play"),   // ("direct": This network (LAN) only - the official lobbies are relay only)
-                In(Page(YuzuRoomsTabName), "Online"),   // (the optional yuzu-compatible rooms: LauncherForm.Yuzu.cs)
+                Rows("Online"),   // (Online mode's "Yuzu room" choice opens the room page, LauncherForm.Yuzu.cs; "direct": This network (LAN) only - the official lobbies are relay only)
                 Rows("Privacy"),
                 In(Page("Update"), ManageInstallGroup, side: true),
                 In(Page("DLC"), ManageInstallGroup, side: true),   // (LauncherForm.Dlc.cs: add DLC after the install)
@@ -2915,7 +2914,7 @@ namespace OpenSmash.Launcher
                     {
                         ApplyDropdownSelection();
                     }
-                    // (a tab without rows - Yuzu rooms, Update - acts on its own button: _sel there is the next tab's first row)
+                    // (a tab without rows - Update - acts on its own button: _sel there is the next tab's first row)
                     else if (_sel < GetVisibleSettingsCount() && (_settingsTab >= _settingsTabs.Length || _settingsTabs[_settingsTab].SettingKeys.Any(SettingVisible)))
                     {
                         var set = GetVisibleSetting(_sel);
@@ -2926,8 +2925,6 @@ namespace OpenSmash.Launcher
                         else if (set != null && (set.Check || set.Switch)) { if (SettingOn(set)) CycleSetting(Array.IndexOf(_settings, set), 1); }
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
                     }
-                    else if (_settingsTab < _settingsTabs.Length && _settingsTabs[_settingsTab].Name == YuzuRoomsTabName)
-                        OpenYuzuRoom();
                     else if (_settingsTab < _settingsTabs.Length
                         && string.Equals(_settingsTabs[_settingsTab].Name, "Update", StringComparison.OrdinalIgnoreCase)
                         && !_updateChecking && !_updateApplying)
@@ -3157,6 +3154,7 @@ namespace OpenSmash.Launcher
                     int idx = int.Parse(parts[0]);
                     int vi = int.Parse(parts[2]);
                     var setting = _settings[idx];
+                    if (YuzuChoice(setting.Key, setting.Values[vi])) return;
                     _iniValues[setting.Key] = setting.Values[vi];
                     WriteSetting(setting.Key, setting.Values[vi]);
                     CloseDropdown();
@@ -3259,7 +3257,7 @@ namespace OpenSmash.Launcher
         {
             var s = _settings[i];
             if (s.Text || s.Values.Length == 0 || !SettingOn(s)) return;
-            var vals = s.Values;
+            var vals = s.Values.Where(v => v != YuzuLobby).ToArray();   // (Yuzu room opens a page: it is not a value to step to)
             string cur = _iniValues.GetValueOrDefault(s.Key, vals[0]);
             int idx = Array.IndexOf(vals, cur);
             if (idx < 0) idx = 0;
@@ -3315,6 +3313,7 @@ namespace OpenSmash.Launcher
             var setting = GetVisibleSetting(_sel);
             if (setting == null || _dropdownHoverIndex < 0) return;
             string val = setting.Values[_dropdownHoverIndex];
+            if (YuzuChoice(setting.Key, val)) return;
             _iniValues[setting.Key] = val;
             WriteSetting(setting.Key, val);
             CloseDropdown();
@@ -4704,12 +4703,25 @@ namespace OpenSmash.Launcher
             Button = spec.Kind == SettingKind.Button,
         };
 
-        static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").ToArray();
+        // Online mode's list, and last "Yuzu room": not a mode the files keep, it opens the yuzu-compatible room page
+        // (LauncherForm.Yuzu.cs), which was its own Online tab.
+        const string YuzuLobby = "yuzu";
+        static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").Append(YuzuLobby).ToArray();
 
         static string[] LobbyLabels(bool hosting)
         {
             var lobby = SettingCatalog.Get("lobby");   // (one label a value of SettingDefaults.Choices["lobby"])
-            return lobby.Labels!.Where((_, i) => hosting || lobby.Values[i] != "host").ToArray();
+            return lobby.Labels!.Where((_, i) => hosting || lobby.Values[i] != "host").Append("Yuzu room").ToArray();
+        }
+
+        // Yuzu room picked in Online mode's list: the room page opens and the saved mode stays as it was.
+        bool YuzuChoice(string key, string value)
+        {
+            if (key != "lobby" || value != YuzuLobby) return false;
+            CloseDropdown();
+            OpenYuzuRoom();
+            Invalidate();
+            return true;
         }
 
         void LoadLaunchMode()

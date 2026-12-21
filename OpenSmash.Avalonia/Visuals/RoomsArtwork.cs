@@ -83,17 +83,6 @@ public sealed partial class ClassicSurface
         for (int i = 0; i < 3; i++) { boxes[i].FontSize = _roomFont; boxes[i].Measure(_roomRects[i].Size); boxes[i].Arrange(_roomRects[i]); }
     }
 
-    void PaintAdvancedMultiplayer(Graphics g, float x, float width, float top)
-    {
-        float s = _s;
-        ArtworkTheme.Label(g, "Advanced multiplayer", FD(24 * s), A(ArtworkTheme.Muted), x, top, 34 * s, 0.24f * s);
-        ArtworkTheme.DrawText(g, "Optional yuzu-compatible rooms", FB(14 * s), A(ArtworkTheme.Dim), x, top + 46 * s, width, 28 * s);
-        float y = top + 98 * s, w = Math.Min(width, 300 * s), h = 42 * s;
-        bool enabled = !Busy || _roomBusy;
-        ArtworkTheme.ButtonAnimated(g, "YUZU ROOM", x, y, w, h, s, false, Hov("nav:rooms", enabled && _hover == "nav:rooms"), enabled, 13 * s, _alpha, press: Press("nav:rooms"));
-        if (enabled) AddHit("nav:rooms", x, y, w, h);
-    }
-
     void PaintRooms(Graphics g, int W, int H)
     {
         PaintSectionHead(g, "04 / SETTINGS", "YUZU ROOM");

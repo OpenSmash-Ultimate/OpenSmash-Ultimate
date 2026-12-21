@@ -83,6 +83,7 @@ public sealed partial class ClassicSurface
     {
         if(Project==null)return;
         if(!_settingsLoaded)LoadSettings();
+        if(key=="lobby"&&value==YuzuLobby) { _openDropdownKey=null;ActivateRooms("nav:rooms");InvalidateVisual();return; }   // (the room page: RoomsArtwork.cs)
         if(key=="theme_preset") { ApplyThemePreset(value); return; }
         if(key.StartsWith("theme_")) return;   // (the three colors follow the chosen palette only: ThemePresetControls.cs)
         if(GameRunning) { Alert("CLOSE THE GAME","Close the game before changing its settings.");return; }

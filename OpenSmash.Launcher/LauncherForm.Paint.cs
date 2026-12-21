@@ -1672,14 +1672,6 @@ namespace OpenSmash.Launcher
 
             PaintSettingsTabStrip(g, x, cw, active);   // (LauncherForm.SettingsTabs.cs)
 
-            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == YuzuRoomsTabName)
-            {
-                _settingsMaxScroll = 0;
-                _settingsScroll = 0;
-                PaintAdvancedMultiplayer(g, x, cw, listTop);
-                return;
-            }
-
             if (tab < _settingsTabs.Length && string.Equals(_settingsTabs[tab].Name, "Storage", StringComparison.OrdinalIgnoreCase))
             {
                 _settingsMaxScroll = 0;

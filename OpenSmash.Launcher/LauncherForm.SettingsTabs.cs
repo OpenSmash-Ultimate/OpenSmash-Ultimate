@@ -5,12 +5,11 @@ namespace OpenSmash.Launcher;
 
 // Settings' tab strip. The everyday tabs sit at the left (Game, Display & Graphics, Controls, Online, Privacy);
 // Manage install sits apart at the right. Tabs that share a Group are one pill on the strip, and a smaller row of
-// their own under it while the group is open (Manage install: Update, DLC, Storage; Online: Online play, Yuzu rooms).
+// their own under it while the group is open (Manage install: Update, DLC, Storage).
 // _settingsTabs stays one flat list, so Left / Right, "tab:N" and the panels found by a tab's Name work as before.
 public partial class LauncherForm
 {
     const string ManageInstallGroup = "Manage install";
-    const string YuzuRoomsTabName = "Yuzu rooms";   // (was "Advanced": the optional yuzu-compatible rooms, LauncherForm.Yuzu.cs)
 
     string TabGroup(int t) => _settingsTabs[t].Group ?? _settingsTabs[t].Name;
     string TabLabel(int t) => _settingsTabs[t].Label ?? _settingsTabs[t].Name;

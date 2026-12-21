@@ -46,12 +46,14 @@ static class RoomsChecks
         var type=typeof(OpenSmash.Visuals.ClassicSurface);const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         surface.Navigate("settings");
         var tabs=(Array)type.GetField("_settingsTabs",flags)!.GetValue(surface)!;
-        int rooms=Array.FindIndex(tabs.Cast<object>().ToArray(),t=>(string)t.GetType().GetField("Name")!.GetValue(t)! == "Yuzu rooms");
-        if(!OperatingSystem.IsWindows()){Check(rooms<0,"room entry hidden off Windows");window.Close();return;}
-        Check(rooms>=0&&(string?)tabs.GetValue(rooms)!.GetType().GetField("Group")!.GetValue(tabs.GetValue(rooms))=="Online","room lives under Settings > Online > Yuzu rooms");
-        type.GetField("_settingsTab",flags)!.SetValue(surface,rooms);
-        type.GetMethod("HandleSettingsKey",flags)!.Invoke(surface,[Key.Enter]);
-        Check(surface.CurrentView.EndsWith("rooms"),"Enter opens the optional room from Yuzu rooms settings");
+        Check(!tabs.Cast<object>().Any(t=>(string)t.GetType().GetField("Name")!.GetValue(t)! == "Yuzu rooms"),"no Yuzu rooms tab: the room is an Online mode choice");
+        var lobbyRow=((Array)type.GetField("_settings",flags)!.GetValue(surface)!).Cast<object>().First(s=>(string)s.GetType().GetField("Key")!.GetValue(s)! == "lobby");
+        bool yuzuChoice=((string[])lobbyRow.GetType().GetField("Values")!.GetValue(lobbyRow)!).Contains("yuzu");
+        if(!OperatingSystem.IsWindows()){Check(!yuzuChoice,"room choice hidden off Windows");window.Close();return;}
+        Check(yuzuChoice,"Online mode lists Yuzu room");
+        string lobbyBefore=surface.GetSetting("lobby");
+        surface.ChangeSetting("lobby","yuzu");
+        Check(surface.CurrentView.EndsWith("rooms")&&surface.GetSetting("lobby")==lobbyBefore,"Online mode's Yuzu room opens the room page and keeps the saved mode");
         Check(surface.RoomField("password").PasswordChar!=default,"room password masked");
         Check(surface.RoomProfile=="eden"&&surface.RoomField("server").Text=="room.example:24872","saved room settings loaded into the view");
         Check(surface.RoomField("server").IsVisible,"room inputs shown on the rooms view");
