@@ -12,34 +12,6 @@ public sealed partial class ClassicSurface
     static bool ValidThemeColor(string value) => value.Length == 7 && value[0] == '#'
         && int.TryParse(value.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _);
 
-    bool _themePickerOpen;
-    async Task PickThemeColor(string key, string label)
-    {
-        if (_themePickerOpen || Avalonia.Controls.TopLevel.GetTopLevel(this) is not Avalonia.Controls.Window owner) return;
-        _themePickerOpen = true;
-        try
-        {
-            var picker = new ThemeColorPicker(label, GetSetting(key)) { Icon = owner.Icon };
-            string? color = await picker.ShowDialog<string?>(owner);
-            if (color != null) ChangeSetting(key, color);
-        }
-        finally { _themePickerOpen = false; }
-    }
-
-    void ChangeThemeColor(string key, string value)
-    {
-        if (!ThemeDefaults().Any(item => item.Key == key)) return;
-        if (!ValidThemeColor(value)) { Alert("CHECK YOUR COLOR", "Enter a color as #RRGGBB, for example #FF3B30."); return; }
-        var colors = ThemeDefaults().ToDictionary(item => item.Key, item => GetSetting(item.Key));
-        colors[key] = value.ToUpperInvariant();
-        SaveThemeColors(new OpenSmash.Core.ThemePreset("Custom", colors["theme_accent"], colors["theme_background"], colors["theme_text"]));
-    }
-
-    void ResetTheme()
-    {
-        SaveThemeColors(OpenSmash.Core.ThemePresets.BuiltIns()[0], "builtin:OpenSmash");
-    }
-
     Color _logoAccent, _logoText;
     void ApplyLogoTheme()
     {

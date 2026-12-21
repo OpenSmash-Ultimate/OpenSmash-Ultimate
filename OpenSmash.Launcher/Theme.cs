@@ -198,6 +198,19 @@ namespace OpenSmash.Launcher
             return w + spacing * (text.Length - 1);
         }
 
+        // One line cut with "…" to fit maxW (translated first; draw the result as it is).
+        public static string FitText(Graphics g, string text, Font f, float spacing, float maxW)
+        {
+            text = UiLocale.Text(text);
+            if (TextWidth(g, text, f, spacing, false) <= maxW) return text;
+            for (int n = text.Length - 1; n > 0; n--)
+            {
+                string cut = text[..n].TrimEnd() + "\u2026";
+                if (TextWidth(g, cut, f, spacing, false) <= maxW) return cut;
+            }
+            return "\u2026";
+        }
+
         public static void DrawSpaced(Graphics g, string text, Font f, Brush b, float x, float y, float spacing)
         {
             text = UiLocale.Text(text);
@@ -317,7 +330,7 @@ namespace OpenSmash.Launcher
             if (!enabled) { hover = 0; press = 0; alpha *= 0.45f; }
             float e = Ease(hover);
             float p = Ease(press);
-            y -= 2 * s * Math.Max(e, p);
+            // (2026-12-19) Hover and press change the colors only: the button no longer lifts.
             float cut = Math.Min(12 * s, h * 0.24f);
             using var path = Para(x, y, w, h, cut);
             var state = g.Save();

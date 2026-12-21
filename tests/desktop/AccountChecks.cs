@@ -165,10 +165,12 @@ static class AccountChecks
         Check(values.GetValueOrDefault("region") == "na-east", "Server region read from config/server_region.txt");
         var tabs = (Array)t.GetField("_settingsTabs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)!;
         var online = tabs.Cast<object>().First(x => (string)x.GetType().GetField("Name")!.GetValue(x)! == "Online");
-        // (after the original rows; v0.5.4's Ping in online fights, net_ping, comes after it)
-        var onlineKeys = (string[])online.GetType().GetField("SettingKeys")!.GetValue(online)!;
-        Check(onlineKeys.Contains("region") && Array.IndexOf(onlineKeys, "region") > Array.IndexOf(onlineKeys, "direct"), "the Online tab has the Server region row");
-        Check(onlineKeys.Last() == "net_ping", "the Online tab has the Ping in online fights row");
+        // (right after the lobby it is the region of, as in the Windows launcher: OpenSmash.Launcher/SettingCatalog.cs; v0.5.4's
+        // Ping in online fights, net_ping, then the game's Input delay last. The Yuzu room's rows, listed for it only, come
+        // between: OpenSmash.Core.OnlineSettings.Listed)
+        var onlineKeys = ((string[])online.GetType().GetField("SettingKeys")!.GetValue(online)!).Where(k => !k.StartsWith("room_")).ToArray();
+        Check(onlineKeys.Contains("region") && Array.IndexOf(onlineKeys, "region") == Array.IndexOf(onlineKeys, "lobby") + 1, "the Online tab has the Server region row");
+        Check(Array.IndexOf(onlineKeys, "net_ping") > Array.IndexOf(onlineKeys, "region") && onlineKeys.Last() == "online_delay", "the Online tab has the Ping in online fights row, then the Input delay");
         values["region"] = "eu";
         ((HashSet<string>)t.GetField("_changedSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)!).Add("region");
         t.GetMethod("WriteSettingsFiles", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, null);

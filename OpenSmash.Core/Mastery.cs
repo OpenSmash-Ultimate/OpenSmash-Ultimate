@@ -373,6 +373,17 @@ namespace OpenSmash.Core
             ["miifighter"] = "Mii Brawler", ["miiswordsman"] = "Mii Swordfighter", ["miigunner"] = "Mii Gunner",
         };
 
+        // (keys that are a part or another spelling of a fighter listed under one key: not picked on their own)
+        static readonly HashSet<string> Parts = new HashSet<string>
+        {
+            "popo", "nana", "pzenigame", "pfushigisou", "plizardon",
+            "eflame", "elight", "eflame_first", "elight_first", "eflame_only", "elight_only",
+        };
+
+        /// <summary>every fighter to pick from, in the roster's order, each once: Ice Climbers, Pokemon Trainer (not
+        /// Squirtle, Ivysaur or Charizard) and Pyra &amp; Mythra (not Pyra or Mythra) are one fighter each</summary>
+        public static IReadOnlyList<string> FighterKeys { get; } = Names.Keys.Where(k => !Parts.Contains(k)).ToList();
+
         /// <summary>a fighter key's name ("pzenigame" -> "Squirtle"); an unknown key as itself, capitalized</summary>
         public static string FighterName(string key)
         {

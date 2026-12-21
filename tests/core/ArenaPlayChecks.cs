@@ -212,16 +212,20 @@ static class ArenaPlayChecks
 
     static void Shared(Action<bool, string> check)
     {
-        check(ArenaShared.Rows.Length == 3 && ArenaShared.Rows.Select(r => r.OpenSmashKey).SequenceEqual(new[] { "region", "net_ping", "reports" }), "arena shared: only region, ping, crash reports");
+        check(ArenaShared.Rows.Select(r => r.OpenSmashKey).SequenceEqual(new[] { "region", "net_ping", "reports", "window", "window_size", "aspect", "overlay", "volume", "keyboard_player", "complete_save" }),
+              "arena shared: region, ping, crash reports and the rows OpenSmash's settings already have");
         check(ArenaShared.ToArena("region", "na-east") as string == "na-east" && ArenaShared.ToArena("region", "") as string == "auto" && ArenaShared.ToArena("region", "mars") == null
               && ArenaShared.ToArena("net_ping", "0") is false && ArenaShared.ToArena("net_ping", "1") is true && ArenaShared.ToArena("reports", "off") is false
-              && ArenaShared.ToArena("reports", "on") is true && ArenaShared.ToArena("volume", "80") == null && ArenaShared.ToArena("window", "borderless") == null,
-              "arena shared: OpenSmash's values as SSBU Arena's (window and volume are not shared)");
+              && ArenaShared.ToArena("reports", "on") is true && ArenaShared.ToArena("volume", "80") is 80 && ArenaShared.ToArena("window", "borderless") as string == "borderless"
+              && ArenaShared.ToArena("window_size", "3840x2160") == null && ArenaShared.ToArena("aspect", "16:9") as string == "keep" && ArenaShared.ToArena("aspect", "21:9") as string == "stretch"
+              && ArenaShared.ToArena("overlay", "0") is false && ArenaShared.ToArena("keyboard_player", "2") as string == "2" && ArenaShared.ToArena("keyboard_player", "0") as string == "none"
+              && ArenaShared.ToArena("keyboard_player", "5") as string == "auto" && ArenaShared.ToArena("complete_save", "off") is false && ArenaShared.ToArena("gpu", "x") == null,
+              "arena shared: OpenSmash's values as SSBU Arena's");
         check(ArenaShared.ToOpenSmash("ping", false) == "0" && ArenaShared.ToOpenSmash("crash_reports", true) == "on" && ArenaShared.ToOpenSmash("region", "sa") == "sa"
               && ArenaShared.ToOpenSmash("input_delay", "3") == null, "arena shared: SSBU Arena's values as OpenSmash's");
         var s = ArenaSettings.Parse(File.ReadAllLines(Path.Combine(Recordings, "settings.jsonl")).First(x => x.Contains("\"groups\"")));
         var p = ArenaShared.Pending(s, new Dictionary<string, string> { ["region"] = "eu", ["net_ping"] = "0", ["reports"] = "on", ["volume"] = "10" });
-        check(p.Count == 2 && (string)p["region"] == "eu" && p["ping"] is false, "arena shared: what SSBU Arena needs to match OpenSmash: " + string.Join(", ", p.Select(kv => kv.Key + "=" + kv.Value)));
+        check(p.Count == 3 && (string)p["region"] == "eu" && p["ping"] is false && p["volume"] is 10, "arena shared: what SSBU Arena needs to match OpenSmash: " + string.Join(", ", p.Select(kv => kv.Key + "=" + kv.Value)));
         check(ArenaShared.Pending(s, new Dictionary<string, string> { ["region"] = s["region"].ValueText, ["net_ping"] = "1", ["reports"] = "on" }).Count == 0, "arena shared: already the same: nothing");
         // (0.6.0) the input delay: Auto only; a fixed one saved before goes back to auto, with the shared rows or alone
         check(ArenaShared.IsFixed("input_delay") && !ArenaShared.IsFixed("volume") && ArenaShared.Fixed.Single() == ("input_delay", "auto"), "arena fixed: only the input delay, auto");

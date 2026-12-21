@@ -25,7 +25,7 @@ public sealed partial class ClassicSurface
                 bool lit = Now % 1.6 < 0.8;
                 using (var b = new SolidBrush(A(Color.FromArgb(lit ? 255 : 51, ArtworkTheme.Accent))))
                     g.FillPolygon(b, new[] { new PointF(left + 3 * s, ky + 4 * s), new PointF(left + 11 * s, ky + 4 * s), new PointF(left + 8 * s, ky + 12 * s), new PointF(left, ky + 12 * s) });
-                string kicker = $"NATIVE RECOMPILATION  \u00B7  GAME {(_version != "" ? _version : "?")}  \u00B7  {PlatformCaption}";
+                string kicker = "NATIVE RECOMPILATION  \u00B7  " + (_version != "" ? $"GAME {_version}  \u00B7  " : "") + PlatformCaption;   // (no "GAME ?")
                 ArtworkTheme.Label(g, kicker, FM(13 * s), A(ArtworkTheme.Muted), left + 21 * s, ky, kh, 13 * s * 0.14f);
                 PopFade(g, st);
             }
@@ -73,7 +73,8 @@ public sealed partial class ClassicSurface
                 float cx = left, cy = 576 * s, chh = 28 * s;
                 var f = FM(12 * s);
                 float sp = 12 * s * 0.06f;
-                foreach (string chip in new[] { RendererChip(), $"{_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}", $"{_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}", "F1  IN-GAME MENU" })
+                // (2026-12-19) The mod and plugin counts are in the status bar below, so they are not chips too.
+                foreach (string chip in new[] { RendererChip(), "F1  IN-GAME MENU" })
                 {
                     float cw = ArtworkTheme.TextWidth(g, chip, f, sp) + 26 * s;
                     using (var p = ArtworkTheme.Para(cx, cy, cw, chh, 6 * s))
@@ -195,7 +196,7 @@ public sealed partial class ClassicSurface
             if (playEnabled) AddHit("nav:play", ctaX, cy - chh / 2, cw, chh);
 
             // Section links with the red skewed underline
-            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
+            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "sticks" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
             float lx = ctaX - 8 * s;
             // (right to left: SETTINGS, COMPETITIVE - SSBU Arena's ranked, CompetitiveArtwork.cs - MODS, HOME)
             var links = CompetitiveOn
@@ -261,7 +262,7 @@ public sealed partial class ClassicSurface
             float sp = 11 * s * 0.12f;
             float lw = ArtworkTheme.Label(g, _built ? "READY" : "NOT BUILT", fb, A(ArtworkTheme.Text), x + dot + 10 * s, y, h, sp);
             string info = _built
-                ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
+                ? (_version != "" ? $"GAME {_version}  /  " : "") + $"{_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"   // (no "GAME ?" when the version is not known)
                 : "RUN THE INSTALLER TO BUILD THE GAME";
             ArtworkTheme.Label(g, info, FM(11 * s), A(ArtworkTheme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);
 
@@ -271,6 +272,7 @@ public sealed partial class ClassicSurface
                 "play" => "\u2190 \u2192  SELECT     ENTER  CONFIRM     ESC  BACK",
                 "mods" => "\u2191 \u2193  SELECT     DEL  REMOVE     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
+                "remap" or "sticks" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 _ => "ESC  BACK",
             };
             ArtworkTheme.Label(g, hint, FM(11 * s), A(ArtworkTheme.Dim), 0, y, h, sp, StringAlignment.Far, W - 40 * s);
@@ -511,11 +513,13 @@ public sealed partial class ClassicSurface
         }
 
         // "05 / SETTINGS": the number as is, the word through the catalog (a whole "NN / WORD" key wins when a catalog has one)
-        static string SectionEyebrow(string eyebrow)
+        // The section a sub-page belongs to ("MODS" above PLUGINS.), without the old "02 / " number, which followed each
+        // launcher's own nav order. A top-level page's big title already names its section, so it gets no eyebrow.
+        static string SectionEyebrow(string eyebrow, string title = "")
         {
-            string t = OpenSmash.Launcher.UiLocale.Text(eyebrow);
             int i = eyebrow.IndexOf(" / ", StringComparison.Ordinal);
-            return t != eyebrow || i < 0 ? t : eyebrow.Substring(0, i + 3) + OpenSmash.Launcher.UiLocale.Text(eyebrow.Substring(i + 3));
+            string section = i < 0 ? eyebrow : eyebrow.Substring(i + 3);
+            return section == title ? "" : OpenSmash.Launcher.UiLocale.Text(section);
         }
 
         void PaintSectionHead(Graphics g, string eyebrow, string title)
@@ -524,14 +528,27 @@ public sealed partial class ClassicSurface
 
             {
                 var st = PushFade(g, Up(t, 0), 24 * s);
-                float ey = 86 * s, eh = 16 * s, k = 2 * s * 0.577f;
-                float bw = 96 * s, bh = 32 * s, by = (HeaderH + 6) * s;
-                ArtworkTheme.ButtonAnimated(g, "BACK", x, by, bw, bh, s, primary: false, Hov("nav:back", _hover == "nav:back"), true, 12 * s, _alpha, press: Press("nav:back"));
-                AddHit("nav:back", x, by, bw, bh);
-                float ex = x + bw + 18 * s;
-                using (var b = new SolidBrush(A(ArtworkTheme.Accent)))
-                    g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                ArtworkTheme.Label(g, SectionEyebrow(eyebrow), FM(13 * s), A(ArtworkTheme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                float ey = 86 * s, eh = 16 * s;
+                // (2026-12-20) A sub-page (PLUGINS under Mods, CALIBRATE STICKS under Settings) has a small BACK button
+                // where a page's section name would be: a slanted outline, as the page's other buttons, lit when pointed
+                // at. A top-level page has none: the header's tabs and Esc go back.
+                float ex = x;
+                if (SectionEyebrow(eyebrow, title) != "")
+                {
+                    float hv = Hov("nav:back", _hover == "nav:back");
+                    string label = OpenSmash.Launcher.UiLocale.Text("Back").ToUpperInvariant();
+                    float tw = ArtworkTheme.TextWidth(g, label, FM(11 * s), 11 * s * 0.2f), bh = 24 * s, by = 76 * s, bw = 36 * s + tw + 14 * s;   // (12 px clear of the header and of the title)
+                    using (var p = ArtworkTheme.Para(ex, by, bw, bh, 6 * s))
+                    {
+                        using (var b = new SolidBrush(A(Color.FromArgb(12 + (int)(14 * hv), 255, 255, 255)))) g.FillPath(b, p);
+                        using (var pen = new Pen(A(ArtworkTheme.Mix(Color.FromArgb(90, 255, 255, 255), ArtworkTheme.Accent, hv)), Math.Max(1, 1.2f * s))) g.DrawPath(pen, p);
+                    }
+                    float chx = ex + 19 * s, chy = by + bh / 2, ca = 3.5f * s;
+                    using (var pen = new Pen(A(ArtworkTheme.Accent), Math.Max(1.2f, 1.6f * s)))
+                        g.DrawLines(pen, new[] { new PointF(chx + ca * 0.5f, chy - ca), new PointF(chx - ca * 0.5f, chy), new PointF(chx + ca * 0.5f, chy + ca) });
+                    ArtworkTheme.Label(g, label, FM(12 * s), A(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, 0.6f + 0.4f * hv)), ex + 36 * s, by, bh, 12 * s * 0.2f);
+                    AddHit("nav:back", ex, by, bw, bh);
+                }
                 PopFade(g, st);
             }
 
@@ -615,43 +632,30 @@ public sealed partial class ClassicSurface
             float s = _s;
             var st = PushReveal(g, reveal);
             bool live = id != "";
+            if (!live) _alpha *= 0.45f;   // (a card that can't be used now, as a disabled button: PopFade puts the alpha back)
             float hv = live ? Hov(id, _hover == id || keyHot) : 0, e = ArtworkTheme.Ease(hv);
-            y -= 6 * s * e;
             float cut = 22 * s;
             using var path = ArtworkTheme.CutCorner(x, y, w, h, cut);
             using (var b = new SolidBrush(A(ArtworkTheme.Mix(ArtworkTheme.Bg2, ArtworkTheme.Bg3, e)))) g.FillPath(b, path);
 
-            if (e > 0 && e < 1)
-            {
-                // .card::before: a light band sweeps across on hover
-                var cs = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                float bw = w * 0.4f, bx = x - 0.6f * w + (-1 + 6.2f * e) * bw;
-                var band = new RectangleF(bx, y - h, bw, h * 3);
-                g.TranslateTransform(bx + bw / 2, y + h / 2);
-                g.RotateTransform(20);
-                g.TranslateTransform(-(bx + bw / 2), -(y + h / 2));
-                using var lg = new LinearGradientBrush(band, Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal)
-                {
-                    InterpolationColors = new ColorBlend(3) { Colors = new[] { White(0), White(23), White(0) }, Positions = new[] { 0f, 0.5f, 1f } }
-                };
-                g.FillRectangle(lg, band);
-                g.Restore(cs);
-            }
-
+            // (2026-12-19) A hovered card only lightens: it no longer lifts, sweeps a light band or slides its arrow.
             using (var pen = new Pen(A(ArtworkTheme.Mix(ArtworkTheme.Line, White(102), e)), Math.Max(1, s))) g.DrawPath(pen, path);
             using (var pen = new Pen(A(ArtworkTheme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
 
             float pad = 24 * s;
-            Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
+            // (2026-12-20) A card with no tag (the Play cards) puts its name at the top with a short accent bar under it.
+            bool tagged = badge != "";
+            if (tagged) Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
+            float titleY = tagged ? y + 52 * s : y + 28 * s, descY = tagged ? y + 88 * s : y + 80 * s;
             float titlePx = 30 * s;
             float maxTitleW = w - pad - 44 * s;
             while (titlePx > 18 * s && ArtworkTheme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
-            ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
-            ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
+            ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, titleY, 26 * s, 0.3f * s);
+            if (!tagged) using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, x + pad, titleY + 34 * s, 28 * s, 3 * s);
+            ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, descY, w - pad * 2, 20 * s);   // the arrow sits above this line, so the text can run under it
             if (live)
             {
-                float ax = x + w - 44 * s + 6 * s * e;
+                float ax = x + w - 44 * s;
                 DrawArrow(g, A(ArtworkTheme.Mix(ArtworkTheme.Dim, ArtworkTheme.Accent, e)), ax, y + h / 2 + 8 * s);
                 AddHit(id, x, y, w, h);
             }

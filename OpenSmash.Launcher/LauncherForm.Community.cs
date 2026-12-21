@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 namespace OpenSmash.Launcher
 {
-    // The PROFILE page's right column (0.6.0; the home page's before): the player's Discord account (sign in, or their name, avatar, GSP and position),
+    // What the PROFILE and PLAY pages show of the community (drawn in LauncherForm.Competitive.cs and LauncherForm.PlayMenu.cs):
     // the lobby's players online now and open rooms, and the GSP leaderboard's top 10 with a link to the site's page
     // (CommunityFeed.cs). The lobby's own pages are asked again every minute; a lobby that does not answer shows as
     // offline, the last numbers kept. What comes from the accounts service (the top mastery, the region's players
@@ -201,7 +201,7 @@ namespace OpenSmash.Launcher
                 // (the top mastery: the accounts service's board, the lobbies' lists only when it fails)
                 var top = mastery && OpenSmash.Core.Mastery.TopOn
                           && OpenSmash.Core.CommunityPoll.BoardDue(_boardAt, DateTime.UtcNow, OpenSmash.Core.CommunityPoll.BoardInterval)
-                    ? OpenSmash.Core.Mastery.TopAsync(_account, _httpClient, OpenSmash.Core.OfficialLobby.All(_repo), CancellationToken.None, 5) : null;
+                    ? OpenSmash.Core.Mastery.TopAsync(_account, _httpClient, OpenSmash.Core.OfficialLobby.All(_repo), CancellationToken.None, 10) : null;   // (ten: the PROFILE page's MASTERY board, as the ranked one)
                 _count = await counted;
                 if (_count != null) _lobbyAsked = true;
                 LobbyCompose();
@@ -312,177 +312,6 @@ namespace OpenSmash.Launcher
                     return true;
             }
             return false;
-        }
-
-        // The PROFILE page's right column (0.6.0; the home page's before): the account, the players online now, the top
-        // mastery; from y down, w wide at the window's right.
-        void PaintCommunity(Graphics g, int W, int H, float y, float w)
-        {
-            float s = _s, t = (float)(Now - _viewAt);
-            float x = W - Gutter * s - w;
-            var st = PushFade(g, Up(t, 0.3f), 24 * s);
-            void Panel(float py, float ph)
-            {
-                using var p = Theme.Para(x, py, w, ph, 8 * s);
-                using (var b = new SolidBrush(A(Color.FromArgb(200, Theme.Bg2)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-            }
-            float pad = 16 * s, ix = x + pad, iw = w - 2 * pad;
-
-            bool mastery = OpenSmash.Core.Mastery.UiOn;
-            bool accountIn = AccountMode && _account?.SignedIn == true;
-            // the account
-            if (_discordHasApp || _mine != null || _boardMeId != null || (mastery && accountIn))
-            {
-                float ph = 72 * s;
-                Panel(y, ph);
-                if (_discord == null && _discordHasApp)
-                {
-                    Theme.Label(g, "PLAY ONLINE AS YOURSELF", FM(11 * s, true), A(Theme.Dim), ix, y + 12 * s, 14 * s, 11 * s * 0.12f);
-                    string label = _discordBusy ? "FINISH IN THE BROWSER  ×" : "SIGN IN WITH DISCORD";
-                    string bid = _discordBusy ? "community:cancel" : "community:signin";
-                    Theme.ButtonAnimated(g, label, ix, y + 30 * s, iw, 32 * s, s, primary: true, Hov(bid, _hover == bid), true, 12 * s, _alpha, press: Press(bid));
-                    AddHit(bid, ix, y + 30 * s, iw, 32 * s);
-                }
-                else
-                {
-                    float a = 44 * s, ay = y + (ph - a) / 2;
-                    string? accountName = AccountMode && _account?.SignedIn == true ? _account.Me?.Username : null;
-                    using (var clip = new GraphicsPath())
-                    {
-                        clip.AddEllipse(ix, ay, a, a);
-                        if (_discordAvatar != null) { var gs = g.Save(); g.SetClip(clip); g.DrawImage(_discordAvatar, ix, ay, a, a); g.Restore(gs); }
-                        else
-                        {
-                            using (var b = new SolidBrush(A(_discord != null || accountName != null ? Color.FromArgb(255, 88, 101, 242) : Theme.Bg3))) g.FillPath(b, clip);
-                            // (the signed-in account without a picture: its initial, as the header shows it)
-                            if (_discord == null && !string.IsNullOrEmpty(accountName))
-                                Theme.Label(g, accountName.Substring(0, 1).ToUpperInvariant(), FB(19 * s, true), A(Color.White), ix, ay + 10 * s, 24 * s, 0, StringAlignment.Center, a);
-                        }
-                    }
-                    float tx = ix + a + 12 * s, tw = iw - a - 12 * s;
-                    string who = _discord?.Shown ?? accountName ?? "You";
-                    Theme.Label(g, who, FB(17 * s, true), A(Theme.Text), tx, ay - 1 * s, 24 * s, 0, StringAlignment.Near, tw);
-                    int rank = _mine?.Rank > 0 ? _mine.Rank : _discordRank;
-                    uint best = _mine?.Gsp ?? (_discordRecords.Count > 0 ? _discordRecords[0].Gsp : 0u);
-                    int fighter = _mine?.Fighter ?? (_discordRecords.Count > 0 ? _discordRecords[0].Fighter : -1);
-                    string line = best > 0
-                        ? UiLocale.Format("{0} GSP  ·  {1}", best.ToString("N0", CultureInfo.InvariantCulture), DiscordAccount.FighterName(fighter))
-                        : UiLocale.Text("No GSP yet: play Quickplay online");
-                    if (mastery && AccountMode)
-                    {
-                        // (mastery: the account's total and its first fighter; its place on the accounts service's board
-                        // when it has one, in the corner as the GSP place was)
-                        rank = _mastery?.Rank is { Pos: > 0 and <= 99999 } mr ? (int)mr.Pos : 0;
-                        line = _mastery is { } m && m.Fighters.Count > 0
-                            ? UiLocale.Format("{0} mastery points  ·  {1}", OpenSmash.Core.Mastery.N(m.Total), OpenSmash.Core.Mastery.FighterName(m.Fighters[0].Fighter))
-                            : UiLocale.Text(_masteryAsked && _mastery == null ? "Mastery points: not available yet" : "No mastery points yet: play online");
-                    }
-                    Theme.Label(g, line, FB(13 * s), A(Theme.Muted), tx, ay + 24 * s, 18 * s, 0, StringAlignment.Near, tw - 60 * s);
-                    if (rank > 0)
-                        Theme.Label(g, "#" + rank.ToString(CultureInfo.InvariantCulture), FD(26 * s), A(Theme.Accent), x, y + 14 * s, 40 * s, 0, StringAlignment.Far, w - pad);
-                    if (_discord != null || (mastery && accountIn)) AddHit("community:me", x, y, w, ph);
-                }
-                y += ph + 10 * s;
-            }
-
-            // players online now and open rooms
-            {
-                float ph = 58 * s;
-                Panel(y, ph);
-                bool up = _lobby != null && !_lobbyDown;
-                Color dot = !_lobbyAsked ? Theme.Dim : up ? Theme.Ready : Theme.Bad;
-                using (var b = new SolidBrush(A(dot))) g.FillEllipse(b, ix, y + 16 * s, 8 * s, 8 * s);
-                string head = !_lobbyAsked ? "ASKING THE LOBBY..." : !up ? "LOBBY OFFLINE" : "ONLINE NOW";
-                // (which region's lobby these numbers are: players on another region are not counted)
-                string where = _regionLabel;
-                Theme.Label(g, where == "" ? UiLocale.Text(head) : UiLocale.Text(head) + "  ·  " + where, FM(11 * s, true), A(Theme.Dim), ix + 16 * s, y + 12 * s, 16 * s, 11 * s * 0.12f);
-                if (_lobby != null)
-                {
-                    string players = UiLocale.Format(_lobby.Online == 1 ? "{0} PLAYER" : "{0} PLAYERS", _lobby.Online.ToString(CultureInfo.InvariantCulture));
-                    string rooms = UiLocale.Format(_lobby.OpenRooms == 1 ? "{0} OPEN ROOM" : "{0} OPEN ROOMS", _lobby.OpenRooms.ToString(CultureInfo.InvariantCulture));
-                    float pw = Theme.Label(g, players, FB(18 * s, true), A(up ? Theme.Text : Theme.Muted), ix, y + 30 * s, 22 * s);
-                    Theme.Label(g, "  ·  " + rooms, FB(15 * s), A(Theme.Muted), ix + pw, y + 31 * s, 22 * s);
-                }
-                else if (_lobbyAsked)
-                    Theme.Label(g, "Try again in a minute.", FB(14 * s), A(Theme.Muted), ix, y + 31 * s, 22 * s);
-                y += ph + 10 * s;
-            }
-
-            // (mastery) the top mastery in place of the GSP leaderboard: each row with its main fighter's icon, and the site's
-            // full list below. SSBU Arena (its ranked, its launcher) has its own page: COMPETITIVE, LauncherForm.Competitive.cs.
-            if (mastery)
-            {
-                if (OpenSmash.Core.Mastery.TopOn)
-                {
-                    float rowH = 26 * s, head = 34 * s, foot = 36 * s, isz = 20 * s;
-                    var rows = _topMastery ?? new List<OpenSmash.Core.MasteryRow>();
-                    float ph = head + Math.Max(1, rows.Count) * rowH + foot;
-                    Panel(y, ph);
-                    Theme.Label(g, "TOP MASTERY", FM(11 * s, true), A(Theme.Dim), ix, y + 12 * s, 16 * s, 11 * s * 0.12f);
-                    float cy = y + head;
-                    if (rows.Count == 0)
-                        Theme.Label(g, !_topMasteryAsked ? "Loading..." : "Not available now.", FB(13 * s), A(Theme.Muted), ix, cy, rowH);
-                    for (int i = 0; i < rows.Count; i++)
-                    {
-                        var r = rows[i];
-                        Theme.Label(g, (i + 1).ToString(CultureInfo.InvariantCulture), FM(13 * s, true), A(i < 3 ? Theme.Accent : Theme.Dim), ix, cy, rowH, 0, StringAlignment.Far, 18 * s);
-                        float nx = ix + 26 * s;
-                        if (r.MainFighter != "") { DrawFighter(g, r.MainFighter, nx, cy + (rowH - isz) / 2, isz); }
-                        nx += isz + 8 * s;
-                        Theme.Label(g, OpenSmash.Core.Mastery.Who(r), FB(13 * s), A(Theme.Text), nx, cy, rowH, 0, StringAlignment.Near, iw - (nx - ix) - 70 * s);
-                        Theme.Label(g, OpenSmash.Core.Mastery.N(r.Total), FM(13 * s, true), A(Theme.Muted), ix, cy, rowH, 0, StringAlignment.Far, iw);
-                        cy += rowH;
-                    }
-                    // the site's full mastery list
-                    float ly = y + ph - foot + 4 * s, lh = 26 * s;
-                    float hv = Hov("community:board", _hover == "community:board");
-                    Theme.Label(g, "FULL LEADERBOARD  →", FM(12 * s, true), A(Theme.Mix(Theme.Muted, Theme.Accent, hv)), ix, ly, lh, 12 * s * 0.08f);
-                    AddHit("community:board", ix, ly, iw, lh);
-                }
-            }
-            // the leaderboard's top 10
-            else
-            {
-                float rowH = 21 * s, head = 34 * s, foot = 36 * s;
-                int n = Math.Max(1, _top.Count);
-                float ph = head + n * rowH + foot;
-                Panel(y, ph);
-                string title = _ranked > 0 ? UiLocale.Format("GSP LEADERBOARD  ·  {0} RANKED", _ranked.ToString("N0", CultureInfo.InvariantCulture)) : "GSP LEADERBOARD";
-                Theme.Label(g, title, FM(11 * s, true), A(Theme.Dim), ix, y + 12 * s, 16 * s, 11 * s * 0.12f);
-                float ry = y + head;
-                if (_top.Count == 0)
-                    Theme.Label(g, _lobbyAsked ? "Not available now." : "Loading...", FB(13 * s), A(Theme.Muted), ix, ry, rowH);
-                foreach (var r in _top)
-                {
-                    bool me = _mine != null && r.Id == _mine.Id;
-                    Color c = me ? Theme.Accent : Theme.Text;
-                    Theme.Label(g, r.Rank.ToString(CultureInfo.InvariantCulture), FM(13 * s, true), A(r.Rank <= 3 ? Theme.Accent : Theme.Dim), ix, ry, rowH, 0, StringAlignment.Far, 22 * s);
-                    float av = rowH - 4 * s, ax = ix + 30 * s, ay = ry + 2 * s;
-                    using (var clip = new GraphicsPath())
-                    {
-                        clip.AddEllipse(ax, ay, av, av);
-                        if (r.Avatar != "" && _boardAvatars.TryGetValue(r.Avatar, out var pic) && pic != null)
-                        {
-                            var gs = g.Save(); g.SetClip(clip, CombineMode.Intersect); g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.DrawImage(pic, ax, ay, av, av); g.Restore(gs);
-                        }
-                        else
-                        {
-                            using (var b = new SolidBrush(A(Theme.Bg3))) g.FillPath(b, clip);
-                            Theme.Label(g, CommunityFeed.Initials(CommunityFeed.Who(r)), FM(8 * s, true), A(Theme.Muted), ax, ay, av, 0, StringAlignment.Center, av);
-                        }
-                    }
-                    Theme.Label(g, CommunityFeed.Who(r), FB(13 * s, me), A(c), ax + av + 6 * s, ry, rowH, 0, StringAlignment.Near, iw - 110 * s - av - 4 * s);
-                    Theme.Label(g, r.Gsp.ToString("N0", CultureInfo.InvariantCulture), FM(13 * s, true), A(me ? Theme.Accent : Theme.Muted), ix, ry, rowH, 0, StringAlignment.Far, iw);
-                    ry += rowH;
-                }
-                float ly = y + ph - foot + 4 * s, lh = 26 * s;
-                float hv = Hov("community:board", _hover == "community:board");
-                Theme.Label(g, "FULL LEADERBOARD  →", FM(12 * s, true), A(Theme.Mix(Theme.Muted, Theme.Accent, hv)), ix, ly, lh, 12 * s * 0.08f);
-                AddHit("community:board", ix, ly, iw, lh);
-            }
-            PopFade(g, st);
         }
     }
 }

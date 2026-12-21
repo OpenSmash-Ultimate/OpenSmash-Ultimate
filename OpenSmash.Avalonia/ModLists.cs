@@ -1,3 +1,4 @@
+using Avalonia.Input.Platform;
 using System.Text;
 using System.Text.Json;
 using Avalonia.Platform.Storage;
@@ -87,38 +88,89 @@ public sealed partial class MainWindow
         }
     }
 
+    // ---- Mods > Share mods: the list out (a code on the clipboard, or a file) and a friend's in (tools/os_mods.py) ----
+    static string[] ModListNames(JsonElement result, string key) =>
+        result.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Select(v => v.GetString() ?? "").ToArray() : [];
+    // (the mods a friend's launcher cannot download: said when the list goes out, so it is no surprise on the other side)
+    static string ModListLocalNote(JsonElement result)
+    {
+        var local = ModListNames(result, "local");
+        return local.Length == 0 ? "" : "\n\nNot from GameBanana, so a friend has to get these another way: " + string.Join(", ", local);
+    }
+
     async Task ShareModList(bool export)
     {
         CheckModIdle();
         var json = new FilePickerFileType("Mod list (*.json)") { Patterns = ["*.json"] };
-        string? path;
-        if (export)
-        {
-            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-                { Title = "Share mods", SuggestedFileName = "opensmash-mods.json", DefaultExtension = "json", FileTypeChoices = [json] });
-            path = file?.TryGetLocalPath();
-        }
-        else
+        if (!export)
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
                 { Title = "Install shared mods", AllowMultiple = false, FileTypeFilter = [json] });
-            path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (files.FirstOrDefault()?.TryGetLocalPath() is string list) await InstallSharedList(list);
+            return;
         }
-        if (path == null) return;
-        CheckModIdle(); Surface.SetOperationLabel(export?"SAVING THE LIST":"INSTALLING THE LIST"); Surface.OperationRunning = true;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            { Title = "Share mods", SuggestedFileName = "opensmash-mods.json", DefaultExtension = "json", FileTypeChoices = [json] });
+        if (file?.TryGetLocalPath() is not string path) return;
+        CheckModIdle(); Surface.SetOperationLabel("SAVING THE LIST"); Surface.OperationRunning = true;
         try
         {
-            var result = ModResult(await Python("os_mods.py", export ? "export-list" : "import-list", path));
-            if(!export&&result.TryGetProperty("installed",out var installed))new OpenSmash.Core.ModChanges(RequireProject()).Remember(installed.EnumerateArray().Select(n=>n.GetString()!));
-            await RefreshMods();
-            if (export) Surface.Alert("MOD LIST", "Saved: " + path);
-            else
-            {
-                int Count(string key) => result.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : 0;
-                string missing = result.TryGetProperty("missing", out var items) ? string.Join(", ", items.EnumerateArray().Select(v => v.GetString())) : "";
-                Surface.Alert("MOD LIST", $"{Count("installed")} installed, {Count("already")} already here" + (missing.Length > 0 ? $", not on GameBanana (ask your friend for them): {missing}" : "."));
-            }
+            var result = ModResult(await Python("os_mods.py", "export-list", path));
+            Surface.Alert("SHARE MODS", "Saved: " + path + ModListLocalNote(result));
         }
         finally { Surface.OperationRunning = false; Surface.InvalidateVisual(); }
+    }
+
+    async Task CopyModCode()
+    {
+        CheckModIdle(); Surface.SetOperationLabel("MAKING THE CODE"); Surface.OperationRunning = true;
+        try
+        {
+            var result = ModResult(await Python("os_mods.py", "export-code"));
+            if (result.GetProperty("count").GetInt32() == 0) { Surface.Alert("SHARE MODS", "No mods to share yet."); return; }
+            if (Clipboard == null) throw new InvalidOperationException("The clipboard is not available.");
+            await Clipboard.SetTextAsync(result.GetProperty("code").GetString() ?? "");
+            Surface.Alert("SHARE MODS", "Code copied. Send it to a friend: they pick Share mods, then Paste code." + ModListLocalNote(result));
+        }
+        finally { Surface.OperationRunning = false; Surface.InvalidateVisual(); }
+    }
+
+    async Task PasteModCode()
+    {
+        CheckModIdle();
+        string? code = OpenSmash.Core.ModListCode.Find(Clipboard == null ? "" : await Clipboard.TryGetTextAsync() ?? "");
+        if (code == null) { Surface.Alert("SHARE MODS", "Copy a friend's mod list code first, then pick Paste code."); return; }
+        string path = Path.Combine(Path.GetTempPath(), "opensmash-pasted-mod-list.txt");
+        File.WriteAllText(path, code);
+        await InstallSharedList(path);
+    }
+
+    // (a friend's list, from a file or a pasted code: what it would do is shown first, nothing downloads before a Yes)
+    async Task InstallSharedList(string path)
+    {
+        CheckModIdle();
+        var plan = ModResult(await Python("os_mods.py", "plan-list", path));
+        string[] install = ModListNames(plan, "install"), already = ModListNames(plan, "already"), missing = ModListNames(plan, "missing");
+        string notHere = missing.Length == 0 ? "" : "\n\nNot on GameBanana (ask your friend for them): " + string.Join(", ", missing);
+        if (install.Length + already.Length == 0) { Surface.Alert("SHARE MODS", "This list has no mods to install." + notHere); return; }
+        Surface.Confirm("INSTALL THESE MODS?", $"Download {install.Length} mods from GameBanana? {already.Length} are already here.\n\nYour mods are turned on or off, and put in order, as the list has them." + notHere, async () =>
+        {
+            try
+            {
+                CheckModIdle(); Surface.SetOperationLabel("INSTALLING THE LIST"); Surface.OperationRunning = true;
+                try
+                {
+                    var result = ModResult(await Python("os_mods.py", "import-list", path));
+                    if (result.TryGetProperty("installed", out var installed)) new OpenSmash.Core.ModChanges(RequireProject()).Remember(installed.EnumerateArray().Select(n => n.GetString()!));
+                    await RefreshMods();
+                    string[] failed = ModListNames(result, "failed"), left = ModListNames(result, "missing");
+                    Surface.Alert("SHARE MODS", $"{ModListNames(result, "installed").Length} installed, {ModListNames(result, "already").Length} already here."
+                        + (failed.Length == 0 ? "" : "\n\nDid not download (try again later): " + string.Join(", ", failed))
+                        + (left.Length == 0 ? "" : "\n\nNot on GameBanana (ask your friend for them): " + string.Join(", ", left)));
+                }
+                finally { Surface.OperationRunning = false; Surface.InvalidateVisual(); }
+            }
+            catch (Exception error) { Surface.Alert("COULD NOT INSTALL", error.Message); }
+        });
     }
 }

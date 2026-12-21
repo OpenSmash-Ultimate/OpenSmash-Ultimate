@@ -78,16 +78,16 @@ public sealed partial class ClassicSurface
 
             if (Installed)
                 PaintHeader(g, W, "GAME FILES", "REBUILD THE GAME",
-                    "New DLC: put its .nsp files in the game folder (or a dlc folder in it), or install it in your emulator. Then Rebuild.");
+                    "For new DLC, add it to the game folder or your emulator, then Rebuild.");
             else
                 PaintHeader(g, W, "FIRST-TIME SETUP", "BUILD THE GAME",
-                    "Folders found on this PC are filled in. Change any of them with Browse.");
+                    "Folders found on this PC are filled in. Use Browse to change one.");
 
             SectionLabel(g, "YOUR FILES", left, 138 * s);
             float y = 158 * s;
-            y = PaintPathRow(g, "game", "GAME FILES", "yuzu's or Ryujinx's game folder, or yours: the game (.xci / .nsp / .nca), its 13.0.5 update, DLC", _gamePath, _gameStatus, _gameOk, left, y, leftW);
+            y = PaintPathRow(g, "game", "GAME FILES", "The game, its 13.0.5 update and DLC. A yuzu or Ryujinx folder works too.", _gamePath, _gameStatus, _gameOk, left, y, leftW);
             y = PaintPathRow(g, "keys", "KEYS", "The folder with prod.keys and title.keys", _keysPath, _keysStatus, _keysOk, left, y, leftW);
-            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional: its .nca files give the console's own fonts (with Chinese, Japanese and Korean text)", _fwPath, _fwStatus, _fwOk, left, y, leftW);
+            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional. Adds the console's own fonts, including Chinese, Japanese and Korean.", _fwPath, _fwStatus, _fwOk, left, y, leftW);
 
             float nameY = y + 8 * s;
             using (var f = ArtworkTheme.Body(16 * s, true))
@@ -98,13 +98,13 @@ public sealed partial class ClassicSurface
             float oy = 158 * s;
             float cardH = 392 * s;
             ArtworkTheme.Card(g, rx, oy, rightW, cardH, 10 * s, s);
-            float oh = 52 * s;
+            float oh = 36 * s;
             oy += 10 * s;
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
-            PaintOption(g, "opt:firewall", (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows ? "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)" : "Allow the game through the system firewall (asks for authorization when needed for hosting rooms)"), _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-            PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
+            PaintOption(g, "opt:firewall", (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows ? "Allow online play through Windows Firewall" : "Allow online play through the firewall"), _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
+            PaintOption(g, "opt:shaders", "Prepare shaders after the build, to stop stutter", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
             using (var f = ArtworkTheme.Body(12 * s))
-                ArtworkTheme.DrawWrapped(g, "Then the game is built, which takes 30 minutes to a few hours. If it stops, run it again: it carries on where it stopped.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
+                ArtworkTheme.DrawWrapped(g, "Building takes 30 minutes to a few hours. If it stops, run it again and it picks up where it left off.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
             oy += 54 * s;
             using (var pen = new Pen(ArtworkTheme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
@@ -123,7 +123,7 @@ public sealed partial class ClassicSurface
             PaintOption(g, "opt:updates", "Check for updates first", _optUpdates, rx, oy + 32 * s, rightW, 32 * s, "Looks for a newer OpenSmash on GitHub before building.");
             if (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows)
                 PaintOption(g, "opt:license", "Accept Microsoft's license terms for the C runtime and Windows SDK (the compiler download, about 570 MB)", _optLicense, rx, oy + 64 * s, rightW, 72 * s, "Read them first: https://go.microsoft.com/fwlink/?LinkId=2327714");
-            else using (var f = ArtworkTheme.Body(12.5f * s)) ArtworkTheme.DrawWrapped(g, "The platform installer checks and installs the build dependencies. System authorization is handled by your desktop; completed work is kept if setup stops.", f, ArtworkTheme.Muted, rx + 16 * s, oy + 70 * s, rightW - 32 * s, 68 * s);
+            else using (var f = ArtworkTheme.Body(12.5f * s)) ArtworkTheme.DrawWrapped(g, "Missing build tools are installed first. Your system may ask for your password.", f, ArtworkTheme.Muted, rx + 16 * s, oy + 70 * s, rightW - 32 * s, 68 * s);
 
             float ay = 574 * s;
             string label = _failedBefore ? "RESUME"
@@ -188,7 +188,10 @@ public sealed partial class ClassicSurface
                 }
             }
             using (var f = ArtworkTheme.Body(12.5f * s))
-                ArtworkTheme.DrawWrapped(g, label, f, on ? ArtworkTheme.Text : ArtworkTheme.Muted, x + 40 * s, y + 2 * s, w - 52 * s, h - 4 * s);
+            {   // (centred on the checkbox: drawn from the row's top, a one-line label sat about 8 px above it)
+                float th = Math.Min(h - 4 * s, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(label), f, (int)(w - 52 * s)).Height);
+                ArtworkTheme.DrawWrapped(g, label, f, on ? ArtworkTheme.Text : ArtworkTheme.Muted, x + 40 * s, y + (h - th) / 2, w - 52 * s, th + 2 * s);
+            }
             Hit(id, x, y, w, h);
             _tips[id] = tip;
         }
@@ -205,9 +208,9 @@ public sealed partial class ClassicSurface
                     ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
                     : what + " STOPPED";
             string sub = _running
-                ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
+                ? (_jobKind == "bootstrap" ? "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes from 30 minutes to a few hours. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes 30 minutes to a few hours. You can close the window and pick up later.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);
@@ -368,11 +371,7 @@ public sealed partial class ClassicSurface
             Color dot = text != _status ? ArtworkTheme.Muted : _running ? ArtworkTheme.Accent : _statusColor == ArtworkTheme.Muted ? ArtworkTheme.Ready : _statusColor;
             StatusMark(g, dot, left, bottom + 14 * s);
             using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 340 * s, 28 * s);
-            using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawText(g, Installed ? "Game files" : "First-time setup", f, ArtworkTheme.Muted, W - left - 260 * s, bottom - 14 * s, 260 * s, 22 * s, StringAlignment.Far);
-            using (var f = ArtworkTheme.Body(12 * s))
-                ArtworkTheme.DrawText(g, "OpenSmash-Ultimate \u2014 native PC port", f, ArtworkTheme.Dim, W - left - 320 * s, bottom + 8 * s, 320 * s, 20 * s, StringAlignment.Far);
+                ArtworkTheme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 15 * s, 28 * s);
         }
 
         void PaintModal(Graphics g, int W, int H)

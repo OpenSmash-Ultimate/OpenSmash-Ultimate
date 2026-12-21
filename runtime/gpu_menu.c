@@ -331,9 +331,9 @@ static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK'
 static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
 enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
 /* (the first choice is the official lobby: relay only, one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
- * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c) */
-static const char *const NET_MODES[NET_MODE_COUNT] = {"official lobby (relay only, EU / NA East / SA)", "private lobby (a code)", "your own server", "offline",
-                                                      "this network (LAN)", "host a room (this PC)"};
+ * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c. The names are the
+ * launchers' own: OpenSmash.Launcher/SettingCatalog.cs, lobby) */
+static const char *const NET_MODES[NET_MODE_COUNT] = {"Official servers", "Private lobby", "Your own server", "Offline", "LAN", "Host a room"};
 
 static void net_load(void)
 {
@@ -518,7 +518,25 @@ static void load_pins(void)
 static PadInfo pads[PAD_SLOTS];
 static int npads_connected;
 
-static const char *on_off(int v) { return ui_text(v ? "on" : "off"); }
+static const char *on_off(int v) { return ui_text(v ? "On" : "Off"); }
+
+/* What a row shows, in the launchers' words (OpenSmash.Launcher/SettingCatalog.cs Labels, SettingDefaults.cs); the
+ * values written to the files stay as they are. */
+static const char *region_name(const NetRegion *r)
+{
+    return !strcmp(r->id, "eu") ? "Europe" : !strcmp(r->id, "na-east") ? "North America East" : r->label;
+}
+
+static const char *language_name(const char *code) /* (SettingDefaults.LanguageLabels, in LANGUAGE_CODES' order) */
+{
+    static const char *const NAMES[LANGUAGE_COUNT] = {"Japanese", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian",
+                                                      "Spanish (Spain)", "Spanish (Latin America)", "Chinese (Simplified)", "Chinese (Traditional)",
+                                                      "Korean", "Dutch", "Russian"};
+    for (int k = 0; k < LANGUAGE_COUNT; k++)
+        if (!strcmp(code, LANGUAGE_CODES[k]))
+            return NAMES[k];
+    return code;
+}
 
 static void note_env(Row *r, const char *var)
 {
@@ -563,7 +581,7 @@ static void help_set(Row *r, const char *fmt, ...)
 
 static const char *who(const char *name) { return name[0] ? name : "the other player"; }
 
-/* This game looks for its private room on the local network (Play online in > this network: net.h's LAN discovery). */
+/* This game looks for its private room on the local network (Online mode > LAN: net.h's LAN discovery). */
 static int net_on_lan(void)
 {
     int st = net_lan(NULL, NULL);
@@ -588,7 +606,7 @@ static void lan_row(int looking)
     else if (lan == NET_LAN_ANNOUNCING)
     {
         snprintf(r->value, sizeof r->value, "announced");
-        r->help = "Games on this network set to Play online in > this network find your room by themselves, no address or code needed.";
+        r->help = "Games on this network set to Online mode > LAN find your room by themselves, no address or code needed.";
     }
     else
     {
@@ -889,7 +907,7 @@ static void build_lobby(int fresh)
     {
     case LB_OFFLINE:
         snprintf(r->value, sizeof r->value, "offline");
-        r->help = "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Play online in, set "
+        r->help = "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Online mode, set "
                   "Netplay version to 3 (below), then restart the game.";
         break;
     case LB_HOSTING:
@@ -908,7 +926,7 @@ static void build_lobby(int fresh)
             snprintf(r->value, sizeof r->value, "no room on this network yet");
         else
             snprintf(r->value, sizeof r->value, "looking on this network...");
-        r->help = "Play online in > this network: the game joins a private room hosted on your local network by itself, and keeps "
+        r->help = "Online mode > LAN: the game joins a private room hosted on your local network by itself, and keeps "
                   "looking until one starts. Its players find each other's rooms in Local Wireless > Rooms List. The room browser and "
                   "matchmaking are the online lobby's.";
         break;
@@ -1049,17 +1067,17 @@ static void build(void)
     {
     case P_DISPLAY:
 #ifdef __APPLE__
-        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window", "Windowed: a normal window. Borderless and full screen: macOS's full screen, in a space of its own. Option+Return switches too.");
+        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window mode", "Windowed: a normal window. Borderless and Fullscreen: macOS's full screen, in a space of its own. Option+Return switches too.");
 #else
-        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window", "Windowed: a normal window. Borderless: covering the monitor. Full screen: borderless and always on top. F11 switches too.");
+        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window mode", "Windowed: a normal window. Borderless: covering the monitor. Fullscreen: borderless and always on top. F11 switches too.");
 #endif
-        snprintf(r->value, sizeof r->value, "%s", ds.mode == DISPLAY_BORDERLESS ? "borderless" : ds.mode == DISPLAY_FULLSCREEN ? "full screen"
-                                                                                                                               : "windowed");
+        snprintf(r->value, sizeof r->value, "%s", ds.mode == DISPLAY_BORDERLESS ? "Borderless" : ds.mode == DISPLAY_FULLSCREEN ? "Fullscreen"
+                                                                                                                               : "Windowed");
         note_env(r, "SSBU_WINDOW");
         r = add(R_PACING, K_CHOICE, W_NOW, "Frame pacing",
-                "Clock: a steady 60 frames a second. VRR: for G-Sync / FreeSync monitors, smoothest with borderless (tears without VRR). Display: follow a 60/120/240 Hz monitor's own refresh.");
-        snprintf(r->value, sizeof r->value, "%s", ds.pacing == PACING_VRR ? "vrr" : ds.pacing == PACING_DISPLAY ? "display"
-                                                                                                                : "clock");
+                "Steady 60: always 60 frames a second. G-Sync / FreeSync: for those monitors, smoothest with borderless (tears on other monitors). Match monitor refresh: follow a 60/120/240 Hz monitor's own refresh.");
+        snprintf(r->value, sizeof r->value, "%s", ds.pacing == PACING_VRR ? "G-Sync / FreeSync" : ds.pacing == PACING_DISPLAY ? "Match monitor refresh"
+                                                                                                                              : "Steady 60");
         note_env(r, "SSBU_PACING");
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
                 "How many frames a second the game draws during offline fights: 60, 120 or 240. Its logic stays at 60, so it plays at "
@@ -1090,9 +1108,9 @@ static void build(void)
             note_env(r, "SSBU_RUNAHEAD");
         }
 #endif
-        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide the mouse pointer", "Hides the pointer over the game after 2 seconds without moving it.");
-        snprintf(r->value, sizeof r->value, "%s", on_off(ds.hide_cursor));
-        r = add(R_OVERLAY, K_CHOICE, W_NOW, "Frame rate in the corner", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
+        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the cursor over the game after 2 seconds without moving it.");
+        snprintf(r->value, sizeof r->value, "%s", ds.hide_cursor ? "When idle" : "Never");
+        r = add(R_OVERLAY, K_CHOICE, W_NOW, "Show FPS", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
         snprintf(r->value, sizeof r->value, "%s", on_off(overlay_on ? *overlay_on : ds.overlay));
         note_env(r, "SSBU_OVERLAY");
 #ifdef __APPLE__
@@ -1114,17 +1132,18 @@ static void build(void)
         r = add(R_SCALE, K_CHOICE, scale_when, "Render scale",
                 "How many times 1920x1080 the game draws at: sharper on a big screen, more work for the graphics card. Auto: as many pixels as the window has.");
         if (ds.render_scale <= 0)
-            snprintf(r->value, sizeof r->value, "auto");
-        else
-            snprintf(r->value, sizeof r->value, "%gx", ds.render_scale);
+            snprintf(r->value, sizeof r->value, "Auto (match window)");
+        else /* (x, not the launchers' ×: the menu's font has only the characters its catalogs use) */
+            snprintf(r->value, sizeof r->value, "%gx%s", ds.render_scale, ds.render_scale == 1 ? " (1080p)" : ds.render_scale == 1.5f ? " (1620p)"
+                                                                           : ds.render_scale == 2 ? " (4K)" : ds.render_scale == 3 ? " (6K)" : "");
         note_env(r, "SSBU_RENDER_SCALE");
         int original = !_stricmp(display_aspect_setting(), "16:9"), locked = display_shape_locked();
         r = add(R_ASPECT, K_CHOICE, W_NOW, "Aspect ratio",
                 "16:9 (original) is the game as it was made. A wider aspect ratio shows more of the stage at the sides without stretching "
                 "anything, and fights play exactly as they do at 16:9. The damage meters stay in the middle; menus and panels move to the sides. 21:9 and 32:9 match your monitor "
-                "when it is close to that shape, and auto always matches your monitor. Online matches are played at 16:9. "
+                "when it is close to that shape, and Auto always matches your monitor. Online matches are played at 16:9. "
                 "Not on macOS yet.");
-        snprintf(r->value, sizeof r->value, "%s%s", display_aspect_setting(), original ? " (original)" : "");
+        snprintf(r->value, sizeof r->value, "%s", !_stricmp(display_aspect_setting(), "auto") ? "Auto (match monitor)" : display_aspect_setting());
         if (locked && !original) snprintf(r->note, sizeof r->note, "not on macOS yet");
         note_env(r, "SSBU_ASPECT");
         r = add(R_VIEW, original || locked ? K_INFO : K_CHOICE, W_NOW, "Viewtype",
@@ -1146,13 +1165,13 @@ static void build(void)
         note_env(r, "SSBU_TIMER");
 #ifdef _WIN32
         r = add(R_GPU, K_CHOICE, W_RESTART, "Graphics card", "Auto picks the fastest card (on a laptop, the NVIDIA or AMD one). Pick another to use it instead.");
-        snprintf(r->value, sizeof r->value, "%s", ds.gpu);
+        snprintf(r->value, sizeof r->value, "%s", !_stricmp(ds.gpu, "auto") ? "Auto (fastest)" : !_stricmp(ds.gpu, "warp") ? "WARP (no card, slow)" : ds.gpu);
         note_env(r, "SSBU_GPU");
 #endif
 #ifndef __APPLE__
         r = add(R_RENDERER, K_CHOICE, W_RESTART, "Renderer",
 #ifdef _WIN32
-                "auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. direct3d11 or vulkan: that one on any card."
+                "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card."
                 " If Vulkan cannot start (its shaders come from ssbu_glslang.dll beside the game, which needs the Visual C++ runtime), or"
                 " stopped the game in its first seconds twice in a row, or lost the graphics device with this driver, Direct3D 11 draws and the log says why."
 #else
@@ -1160,12 +1179,16 @@ static void build(void)
                 "the game checks Vulkan at its start, says what it found in its log, and draws as before."
 #endif
                 );
-        snprintf(r->value, sizeof r->value, "%s", renderer_name(ds.renderer));
+#ifdef _WIN32
+        snprintf(r->value, sizeof r->value, "%s", ds.renderer == RENDERER_VULKAN ? "Vulkan" : ds.renderer == RENDERER_D3D11 ? "Direct3D 11" : "Auto");
+#else
+        snprintf(r->value, sizeof r->value, "%s", ds.renderer == RENDERER_VULKAN ? "Vulkan" : "Auto (DXVK)");   /* (the launchers' Auto: DXVK here) */
+#endif
 #ifdef _WIN32
         /* (auto says which one it picked: a player on an NVIDIA card read "auto" as Vulkan, 2026-11-10. Only while the
          * setting is the one this start began with: display_renderer() is what the renderer was chosen from.) */
         if (ds.renderer == RENDERER_DEFAULT && display_renderer() == RENDERER_DEFAULT)
-            snprintf(r->value, sizeof r->value, "auto (%s)", gfx_renderer() == RENDERER_VULKAN ? "Vulkan" : "Direct3D 11");
+            snprintf(r->value, sizeof r->value, "Auto (%s)", gfx_renderer() == RENDERER_VULKAN ? "Vulkan" : "Direct3D 11");
 #endif
         note_env(r, "SSBU_RENDERER");
 #endif
@@ -1183,14 +1206,14 @@ static void build(void)
         }
         if (npads_connected >= 2) /* (one controller has nothing to switch) */
             add(R_ASSIGN, K_ACTION, W_NONE, "Switch player...", "Choose which controller is player 1, 2, 3 ...: press A on each, in order.");
-        r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard plays as",
+        r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard player",
                 "The keyboard adds to this player. Its keys: Keyboard keys... (by default arrows move, Z X C V are A B X Y, A S are L R, Q W are ZL ZR, Enter is +, I J K L the right stick).");
         if (pad_keyboard_slot() < 0)
-            snprintf(r->value, sizeof r->value, ui_text("nobody"));
+            snprintf(r->value, sizeof r->value, ui_text("None"));
         else
-            snprintf(r->value, sizeof r->value, ui_text("player %d"), pad_keyboard_slot() + 1);
+            snprintf(r->value, sizeof r->value, ui_text("Player %d"), pad_keyboard_slot() + 1);
         add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini).");
-        r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Pads when not focused", "On: controllers work while another window is in front. Off: only while the game's window is.");
+        r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Controllers in background", "On: controllers work while another window is in front. Off: only while the game's window is.");
         snprintf(r->value, sizeof r->value, "%s", on_off(pad_background()));
         r = add(R_PADS_FILE, K_ACTION, W_NONE, "Open controllers.ini", "Everything else, by hand: settings per kind of pad, more remaps. Changes there count at the next start.");
         snprintf(r->value, sizeof r->value, "%s", pad_ini_path());
@@ -1422,10 +1445,10 @@ static void build(void)
             snprintf(r->value, sizeof r->value, ui_text("yuzu version 1"));
             break;
         }
-        r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Play online in",
-                "Official lobby: everyone's rooms on your region's server (EU / NA East / SA); every match is relayed, so no player's address reaches another. "
-                "Private: only players with the same code. Your own server: host:port. "
-                "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
+        r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Online mode",
+                "Official servers: everyone's rooms on your region's server (EU / NA East / SA); every match is relayed, so no player's address reaches another. "
+                "Private lobby: only players with the same code. Your own server: host:port. "
+                "Offline: no netplay. LAN: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
         if (net.mode == NET_HOST)
             r->help = ui_text("Host a room: this PC runs the room while the game is open, and friends can see your IP address. Once the game "
@@ -1442,13 +1465,13 @@ static void build(void)
             else
             {
                 r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
-                snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+                snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "Not set"));
             }
         }
         if (net.mode == NET_CUSTOM)
         {
-            r = add(R_NET_SERVER, K_TEXT, W_RESTART, "Server", "The lobby server's address and port, e.g. 192.168.1.20:39420.");
-            snprintf(r->value, sizeof r->value, "%s", net.custom[0] ? net.custom : "(none)");
+            r = add(R_NET_SERVER, K_TEXT, W_RESTART, "Server address", "The lobby server's address and port, e.g. 192.168.1.20:39420.");
+            snprintf(r->value, sizeof r->value, "%s", net.custom[0] ? net.custom : "Not set");
         }
         if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
         { /* (the official lobbies, one a region: net_region.c; config/server_region.txt, the launcher's too) */
@@ -1459,18 +1482,18 @@ static void build(void)
             if (other)
                 snprintf(r->value, sizeof r->value, "%.60s", net_official_lobby());
             else if (region >= 0)
-                snprintf(r->value, sizeof r->value, "%s", NET_REGIONS[region].label);
+                snprintf(r->value, sizeof r->value, "%s", region_name(&NET_REGIONS[region]));
             else if (pick >= 0 && ms >= 0)
-                snprintf(r->value, sizeof r->value, "Auto (%s, %d ms)", NET_REGIONS[pick].label, ms);
+                snprintf(r->value, sizeof r->value, "Auto (%s, %d ms)", region_name(&NET_REGIONS[pick]), ms);
             else if (pick >= 0)
-                snprintf(r->value, sizeof r->value, "Auto (%s)", NET_REGIONS[pick].label);
+                snprintf(r->value, sizeof r->value, "Auto (%s)", region_name(&NET_REGIONS[pick]));
             else
                 snprintf(r->value, sizeof r->value, "%s", ui_text("Auto"));
         }
         r = add(R_NET_NAME, K_TEXT, W_RESTART, "Your name", "What other players see (up to 32 letters).");
         snprintf(r->value, sizeof r->value, "%s", net.name[0] ? net.name : "(picked at the first online start)");
         r = add(R_NET_DIRECT, K_CHOICE, W_RESTART, "Direct connections",
-                "Private rooms and This network (LAN) only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
+                "Private rooms and LAN only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.direct));
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
                 "The frames the game's own netcode waits before your inputs count online (Auto: its own choice, from the connection). Fewer frames answer sooner but stutter on a slow connection. Counts from the next match.");
@@ -1547,10 +1570,10 @@ static void build(void)
         snprintf(r->value, sizeof r->value, "%s", ui_locale_match(ui_locale_preference, "auto") ? ui_text("System language") : ui_catalogs[ui_locale_pick(ui_locale_preference)].name);
         note_env(r, "SSBU_UI_LANGUAGE");
         r = add(R_LANGUAGE, K_CHOICE, W_RESTART, "Game language",
-                "Auto: the language Windows shows its menus in. Chinese, Japanese and Korean text needs your console's firmware fonts.");
+                "System language: the language Windows shows its menus in. Chinese, Japanese and Korean text needs your console's firmware fonts.");
         if (!settings_ini_get(display_ini_path(), NULL, "language", lang, sizeof lang) || !lang[0])
             snprintf(lang, sizeof lang, "auto");
-        snprintf(r->value, sizeof r->value, "%s", _stricmp(lang, "auto") ? language_pick(lang) : "auto");
+        snprintf(r->value, sizeof r->value, "%s", _stricmp(lang, "auto") ? language_name(language_pick(lang)) : "System language");
         note_env(r, "SSBU_LANGUAGE");
         r = add(R_VOLUME, K_CHOICE, W_NOW, "Volume", "The game's whole sound, over the game's own sound settings; 0% is silent.");
         snprintf(r->value, sizeof r->value, "%d%%", audio_master_volume());
@@ -1624,7 +1647,7 @@ static void build(void)
                 a->kind = K_CHOICE;
                 a->when = W_NONE;
                 snprintf(a->label, sizeof a->label, "%s", ui_text("Show advanced settings"));
-                a->help = ui_text("On: shows more rows under this one (the mouse pointer, the timer, frames queued ahead, the frame rate in the corner and the graphics card). Off: only the everyday ones.");
+                a->help = ui_text("On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.");
                 snprintf(a->value, sizeof a->value, "%s", on_off(show_advanced));
                 continue;
             }

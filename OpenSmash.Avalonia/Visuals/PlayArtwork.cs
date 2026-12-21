@@ -10,9 +10,11 @@ public sealed partial class ClassicSurface
 {
     internal bool ArenaSupported = OperatingSystem.IsWindows();   // (SSBU Arena has no Linux or macOS build)
 
+    // (2026-12-20, as the Windows Play page) Every control the arrows reach, in reading order: the VANILLA and MODDED
+    // cards' PRIVATE ROOM and PLAY buttons, then the COMPETITIVE card.
     string[] PlayChoices => CompetitiveOn
-        ? ["play:vanilla", "play:mods", "play:arena", "play:hostjoin"]
-        : ["play:vanilla", "play:mods", "play:hostjoin"];
+        ? ["play:vanilla:room", "play:vanilla", "play:mods:room", "play:mods", "play:arena"]
+        : ["play:vanilla:room", "play:vanilla", "play:mods:room", "play:mods"];
 
     void OpenPlayPage()
     {
@@ -30,8 +32,11 @@ public sealed partial class ClassicSurface
             case "play:mods":
                 if (!Busy) { SetLaunchMode(id == "play:vanilla" ? "vanilla" : "mods"); ActionRequested?.Invoke("play"); }
                 return true;
+            case "play:vanilla:room":
+            case "play:mods:room":   // (MainWindow.HostJoin.cs: a private room by code, without mods or with them)
+                if (!Busy) ActionRequested?.Invoke(id == "play:vanilla:room" ? "hostjoin:vanilla" : "hostjoin:mods");
+                return true;
             case "play:arena": if (ArenaSupported) ActionRequested?.Invoke("community:arena"); return true;
-            case "play:hostjoin": if (!Busy) ActionRequested?.Invoke("hostjoin"); return true;
             default: return false;
         }
     }
@@ -39,7 +44,7 @@ public sealed partial class ClassicSurface
     // Remembered in build/launch_mode.txt.
     internal void SetLaunchMode(string mode)
     {
-        if (PrivatePlay != null) return;   // (Host / Join starts with the mods, and the choice stays)
+        if (PrivatePlay != null) return;   // (a private room's start leaves the choice as it was)
         _launchMode = mode;
         if (Project == null) return;
         try
@@ -58,8 +63,8 @@ public sealed partial class ClassicSurface
         {
             case Key.Left: _sel = (_sel + n - 1) % n; break;
             case Key.Right: _sel = (_sel + 1) % n; break;
-            case Key.Up: if (_sel >= 2) _sel -= 2; break;
-            case Key.Down: _sel = Math.Min(n - 1, _sel + 2); break;
+            case Key.Up: if (_sel >= 4) _sel = 1; break;   // (from COMPETITIVE to VANILLA's PLAY)
+            case Key.Down: if (_sel < 4) _sel = Math.Min(n - 1, 4); break;
             case Key.Enter: Activate(_hover.StartsWith("play:") ? _hover : choices[Math.Min(_sel, n - 1)]); return true;
             case Key.Back: Navigate("home"); return true;
             default: return false;
@@ -68,29 +73,54 @@ public sealed partial class ClassicSurface
         return true;
     }
 
+    // (2026-12-20) As the Windows Play page's cards (OpenSmash.Launcher LauncherForm.PlayMenu.cs): VANILLA and MODDED side by
+    // side, each with its name at the top and a filled PLAY at the bottom right, PRIVATE ROOM an outlined, smaller button
+    // left of it; COMPETITIVE below, the whole card a link as before.
     void PaintPlayPage(Graphics g, int W, int H)
     {
-        float s = _s, x = Gutter * s, y = ContentTop * s;
-        float gap = 18 * s, cw = (W - 2 * x - gap) / 2, ch = 160 * s;
+        float s = _s, x = Gutter * s, y = ContentTop * s + 16 * s;
+        float gap = 18 * s, cw = (W - 2 * x - gap) / 2, ch = 180 * s;
         PaintSectionHead(g, "01 / PLAY", "PLAY");
         var choices = PlayChoices;
-        for (int i = 0; i < choices.Length; i++)
+        string KeyHot() => _keys && !_hover.StartsWith("play:") && _sel < choices.Length ? choices[_sel] : "";
+        PaintModeCard(g, "vanilla", "VANILLA", "OpenSmash without mods", x, y, cw, ch, 0, KeyHot());
+        PaintModeCard(g, "mods", "MODDED", "OpenSmash with mods enabled", x + cw + gap, y, cw, ch, 1, KeyHot());
+        if (!CompetitiveOn) return;
+        string desc = !ArenaSupported ? "Ranked and tournament play. Windows only for now."
+            : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."
+            : "Ranked and tournament play. Opens its download page.";
+        PaintCard(g, ArenaSupported ? "play:arena" : "", x, y + ch + gap, W - 2 * x, 150 * s, 2, KeyHot() == "play:arena",
+            "", Color.Empty, ArtworkTheme.Text, "COMPETITIVE", desc);
+    }
+
+    // A VANILLA or MODDED card: the card itself is not a button, its PLAY and PRIVATE ROOM are.
+    void PaintModeCard(Graphics g, string mode, string title, string line, float x, float y, float w, float h, int reveal, string keyHot)
+    {
+        float s = _s, pad = 24 * s, cut = 22 * s;
+        var st = PushReveal(g, reveal);
+        bool live = !Busy;
+        string play = "play:" + mode, room = play + ":room";
+        using (var path = ArtworkTheme.CutCorner(x, y, w, h, cut))
         {
-            string id = choices[i];
-            var (badge, title, desc) = id switch
-            {
-                "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods stay off."),
-                "play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),
-                "play:arena" => ("SSBU ARENA", "COMPETITIVE",
-                    !ArenaSupported ? "Ranked and tournament play. Not available on this system yet."
-                    : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."
-                    : "Ranked and tournament play. Opens its download page."),
-                _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
-            };
-            bool live = id == "play:arena" ? ArenaSupported : !Busy;
-            bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
-            PaintCard(g, live ? id : "", x + (i % 2) * (cw + gap), y + 16 * s + (i / 2) * (ch + gap), cw, ch, i, selected,
-                badge, id == "play:mods" ? ArtworkTheme.Accent : Color.Empty, ArtworkTheme.Text, title, desc);
+            using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, path);
+            using (var pen = new Pen(A(ArtworkTheme.Line), Math.Max(1, s))) g.DrawPath(pen, path);
         }
+        using (var pen = new Pen(A(ArtworkTheme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
+        float titleY = y + 28 * s;
+        ArtworkTheme.Label(g, title, FD(30 * s), A(ArtworkTheme.Text), x + pad, titleY, 26 * s, 0.3f * s);
+        using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, x + pad, titleY + 34 * s, 28 * s, 3 * s);
+        if (line != "") ArtworkTheme.DrawText(g, line, FB(14 * s), A(ArtworkTheme.Muted), x + pad, y + 80 * s, w - pad * 2, 20 * s);
+        // PLAY: the card's main button; PRIVATE ROOM a little lower and outlined, left out when the card is too narrow for both.
+        float bh = 44 * s, bw = 130 * s, by = y + h - pad - bh;
+        float bx = x + w - pad - bw;
+        ArtworkTheme.ButtonAnimated(g, "PLAY", bx, by, bw, bh, s, true, Hov(play, live && (_hover == play || keyHot == play)), live, 14 * s, _alpha, press: Press(play));
+        if (live) AddHit(play, bx, by, bw, bh);
+        float rh = bh * 0.8f, rw = 160 * s, rx = bx - 10 * s - rw;
+        if (rx >= x + pad)
+        {
+            ArtworkTheme.ButtonAnimated(g, "PRIVATE ROOM", rx, by + (bh - rh) / 2, rw, rh, s, false, Hov(room, live && (_hover == room || keyHot == room)), live, 11 * s, _alpha, press: Press(room));
+            if (live) AddHit(room, rx, by + (bh - rh) / 2, rw, rh);
+        }
+        PopFade(g, st);
     }
 }
