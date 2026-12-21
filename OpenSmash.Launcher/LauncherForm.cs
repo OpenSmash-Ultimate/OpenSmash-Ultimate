@@ -2819,6 +2819,8 @@ namespace OpenSmash.Launcher
             if (_view == "yuzu" || _view == "remap")
             {
                 if (e.KeyCode == Keys.Escape) { GoBack(); e.SuppressKeyPress = true; }
+                else if (_view == "remap" && _remapPage != null && e.KeyCode is Keys.Up or Keys.Down or Keys.Left or Keys.Right)
+                { _remapPage.MoveFocus(e.KeyCode); e.SuppressKeyPress = true; }   // (the page's buttons get the arrows: the first one is focused)
                 return;
             }
             if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)

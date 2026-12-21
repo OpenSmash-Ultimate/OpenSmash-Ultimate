@@ -272,6 +272,7 @@ public sealed partial class ClassicSurface
                 "play" => "\u2190 \u2192  SELECT     ENTER  CONFIRM     ESC  BACK",
                 "mods" => "\u2191 \u2193  SELECT     DEL  REMOVE     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
+                "remap" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 _ => "ESC  BACK",
             };
             ArtworkTheme.Label(g, hint, FM(11 * s), A(ArtworkTheme.Dim), 0, y, h, sp, StringAlignment.Far, W - 40 * s);

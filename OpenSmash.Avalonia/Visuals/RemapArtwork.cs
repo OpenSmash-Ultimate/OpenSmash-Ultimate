@@ -1,4 +1,4 @@
-// Settings > Controllers > Remap a controller (main's RemapPage.cs, drawn on the surface): pick a connected pad,
+// Settings > Controls > Button layout > Remap (main's RemapPage.cs, drawn on the surface): pick a connected pad,
 // press SET beside a console button, then the pad's button for it. Written to config/controllers.ini as
 // [device <GUID>] (PadProfile.cs), which the game takes for that model of pad on any port, over [device default]
 // and the pad's type's and name's sections (runtime/hle_pad.c). SDL is open only while the page is shown, so the
@@ -20,6 +20,7 @@ internal sealed class RemapState
     IPadSource? source;
     ISet<string> before = new HashSet<string>();
     DateTime captureUntil, nextScan;
+    internal const string NoPads = "Connect a controller.";
 
     public IReadOnlyList<PadDevice> Pads { get; private set; } = Array.Empty<PadDevice>();
     public PadDevice? Selected { get; private set; }
@@ -65,8 +66,8 @@ internal sealed class RemapState
         Pads = source.Pads();
         if (Selected != null && !Pads.Contains(Selected)) { Selected = null; Capturing = null; }
         if (Selected == null && Pads.Count > 0) Selected = Pads[0];
-        if (source.Problem == "" && Pads.Count == 0) SetStatus("Connect a controller: it shows here as soon as the system sees it.", false);
-        else if (source.Problem == "" && Status.StartsWith("Connect a controller")) SetStatus("", false);
+        if (source.Problem == "" && Pads.Count == 0) SetStatus(NoPads, false);
+        else if (source.Problem == "" && Status == NoPads) SetStatus("", false);
     }
 
     public void Choose(int index)
@@ -92,7 +93,7 @@ internal sealed class RemapState
         else if (clock() > captureUntil)
         {
             Capturing = null;
-            SetStatus("Nothing was pressed: press SET to try again.", false);
+            SetStatus("No button pressed. Try again.", false);
         }
     }
 
@@ -102,7 +103,7 @@ internal sealed class RemapState
         Capturing = button;
         before = source.Pressed(Selected.Id);
         captureUntil = clock().AddSeconds(8);
-        SetStatus(UiLocale.Format("Press the button for {0} on {1}. Esc cancels.", PadProfile.ButtonLabel(button), Selected.Name), false);
+        SetStatus(UiLocale.Format("Press a button for {0}. Esc to cancel.", PadProfile.ButtonLabel(button)), false);
     }
 
     public bool CancelCapture()
@@ -120,8 +121,8 @@ internal sealed class RemapState
             string text = PadProfile.Set(IniText(), PadProfile.SectionFor(Selected.Guid), key, value, Selected.Name + " (" + Selected.Type + ")");
             Save(text);
             if (PadProfile.Buttons.Contains(key))
-                SetStatus(value == null ? UiLocale.Format("{0}: back to the default.", PadProfile.ButtonLabel(key))
-                                        : UiLocale.Format("{0} is now {1}. The game uses it at its next start.", PadProfile.ButtonLabel(key), PadProfile.SourceLabel(value)), false);
+                SetStatus(value == null ? UiLocale.Format("{0} is back to default.", PadProfile.ButtonLabel(key))
+                                        : UiLocale.Format("{0} is now {1}.", PadProfile.ButtonLabel(key), PadProfile.SourceLabel(value)), false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { SetStatus("controllers.ini could not be written: " + e.Message, true); }
     }
@@ -139,7 +140,7 @@ internal sealed class RemapState
         if (Selected == null) return;
         string text = IniText();
         foreach (string k in PadProfile.Buttons.Concat(PadProfile.Switches)) text = PadProfile.Set(text, PadProfile.SectionFor(Selected.Guid), k, null);
-        try { Save(text); SetStatus("This controller's own buttons are gone: it plays as every other.", false); }
+        try { Save(text); SetStatus("Controller reset.", false); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { SetStatus("controllers.ini could not be written: " + e.Message, true); }
     }
 
@@ -161,6 +162,7 @@ public sealed partial class ClassicSurface
 
     void EnterRemap()
     {
+        _remapFocus = "";
         if (Project == null) return;
         string root = Project.Root;
         _remap = new RemapState(Project.ConfigFile("controllers.ini"), PadSourceFactory ?? (() => PadSources.ForProject(root)));
@@ -190,23 +192,65 @@ public sealed partial class ClassicSurface
         return true;
     }
 
+    // Arrows move between the page's buttons by position (none is focused until the first arrow), Enter presses it.
+    string _remapFocus = "";
+    internal string RemapFocus => _remapFocus;
+    static bool RemapFocusable(string id) => id.StartsWith("remap:") || id == "settings:pads";
+
     bool HandleRemapKey(Key key)
     {
-        if (key != Key.Escape) return false;
-        if (_remap?.CancelCapture() != true) Navigate("settings");
+        if (key == Key.Escape)
+        {
+            if (_remap?.CancelCapture() != true) Navigate("settings");
+            return true;
+        }
+        var items = _hits.Where(h => RemapFocusable(h.Id)).ToList();
+        int at = items.FindIndex(h => h.Id == _remapFocus);
+        if (key == Key.Enter)
+        {
+            if (_keys && at >= 0) Activate(_remapFocus);
+            return true;
+        }
+        if (key is not (Key.Up or Key.Down or Key.Left or Key.Right)) return false;
+        bool shown = _keys;
+        _keys = true; _hover = "";
+        if (items.Count == 0) return true;
+        if (at < 0 || !shown) { _remapFocus = items[Math.Max(at, 0)].Id; return true; }
+        var c = items[at].R;
+        float cx = c.X + c.Width / 2, cy = c.Y + c.Height / 2;
+        bool sideways = key is Key.Left or Key.Right;
+        var next = new List<(string Id, float Along, float Off)>();
+        foreach (var (id, r) in items)
+        {
+            float dx = r.X + r.Width / 2 - cx, dy = r.Y + r.Height / 2 - cy;
+            float along = key switch { Key.Up => -dy, Key.Down => dy, Key.Left => -dx, _ => dx };
+            if (along <= 1 || sideways && (r.Bottom <= c.Top || r.Top >= c.Bottom)) continue;   // (Left / Right: the same row)
+            next.Add((id, along, Math.Abs(sideways ? dy : dx)));
+        }
+        if (next.Count == 0) return true;
+        float near = next.Min(n => n.Along), band = sideways ? 1 : c.Height / 2;   // (Up / Down: the next row, then the closest in it)
+        _remapFocus = next.Where(n => n.Along <= near + band).MinBy(n => n.Off).Id;
         return true;
     }
 
     void PaintRemap(Graphics g, int W, int H)
     {
         float s = _s, x = Gutter * s, cw = W - 2 * x, colW = (cw - 24 * s) / 2;
-        PaintSectionHead(g, "04 / SETTINGS", "CONTROLLERS");
+        PaintSectionHead(g, "04 / SETTINGS", "BUTTON LAYOUT");
         var r = _remap;
         var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
         float top = ContentTop * s - 4 * s;
         void Btn(string id, string label, float bx, float by, float bw, float bh, bool primary, bool enabled, bool selected = false)
         {
             ArtworkTheme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary || selected, Hov(id, enabled && _hover == id), enabled, 12 * s, _alpha, press: Press(id));
+            if (enabled && _keys && _remapFocus == id)
+            {   // (the arrows' button: an accent edge; the hover's dimming read as disabled)
+                using var path = ArtworkTheme.Para(bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f));
+                var clip = g.Save();
+                g.SetClip(path, CombineMode.Intersect);
+                using (var pen = new Pen(A(ArtworkTheme.Accent), 4 * s)) g.DrawPath(pen, path);
+                g.Restore(clip);
+            }
             if (enabled) AddHit(id, bx, by, bw, bh);
         }
         var pads = r?.Pads ?? Array.Empty<PadDevice>();
@@ -214,12 +258,12 @@ public sealed partial class ClassicSurface
         if (pads.Count == 0)
             ArtworkTheme.Label(g, "NO CONTROLLER CONNECTED", FM(12 * s), A(ArtworkTheme.Muted), x, top, 38 * s, 12 * s * 0.16f);
         float pw = (cw - 3 * 10 * s) / 4;
-        for (int i = 0; i < Math.Min(4, pads.Count); i++)
-            Btn("remap:pad:" + i, pads[i].Name.ToUpperInvariant(), x + i * (pw + 10 * s), top, pw, 38 * s, false, true, pads[i] == sel);
-        if (sel != null)
-            ArtworkTheme.DrawText(g, sel.Type + "   GUID " + sel.Guid, FM(11 * s), A(ArtworkTheme.Dim), x, top + 42 * s, cw, 18 * s, localize: false);
+        using (var padFont = ArtworkTheme.Body(12 * s, true))
+            for (int i = 0; i < Math.Min(4, pads.Count); i++)   // (names cut to the button: a long one ran into the next)
+                Btn("remap:pad:" + i, ArtworkTheme.FitText(g, pads[i].Name.ToUpperInvariant(), padFont, padFont.Size * 0.1f, pw - 32 * s),
+                    x + i * (pw + 10 * s), top, pw, 38 * s, false, true, pads[i] == sel);
 
-        float rowsTop = top + 66 * s, rowH = 32 * s, step = 34 * s;
+        float rowsTop = top + 54 * s, rowH = 32 * s, step = 34 * s;
         if (sel != null && r != null)
         {
             string ini = r.IniText();
@@ -239,14 +283,14 @@ public sealed partial class ClassicSurface
                 Btn("remap:clear:" + b, "DEFAULT", rx + colW - 106 * s, ry, 106 * s, rowH, false, r.Ready);
             }
         }
-        float by = rowsTop + 8 * step + 12 * s, bh = 38 * s;
+        float by = rowsTop + 8 * step + 12 * s, bh = 38 * s, half = (colW - 12 * s) / 2, right = x + colW + 24 * s;
         bool ready = r?.Ready == true;
         string Switch(string key) => sel == null || r == null ? "OFF" : r.Effective(key).ToUpperInvariant();
-        Btn("remap:dpad_moves", "D-PAD MOVES: " + Switch("dpad_moves"), x, by, cw * .24f, bh, false, ready);
-        Btn("remap:stick_taunts", "STICK TAUNTS: " + Switch("stick_taunts"), x + cw * .25f, by, cw * .24f, bh, false, ready);
-        Btn("remap:reset", "RESET THIS PAD", x + cw * .52f, by, cw * .22f, bh, false, ready);
-        Btn("settings:pads", "OPEN CONTROLLERS.INI", x + cw * .76f, by, cw * .24f, bh, false, Project != null);
-        string status = r?.Status is { Length: > 0 } text ? text : "Changes are saved at once in config/controllers.ini and used when the game starts.";
+        Btn("remap:dpad_moves", "D-PAD MOVES: " + Switch("dpad_moves"), x, by, half, bh, false, ready);   // (two under each column)
+        Btn("remap:stick_taunts", "STICK TAUNTS: " + Switch("stick_taunts"), x + half + 12 * s, by, half, bh, false, ready);
+        Btn("remap:reset", "RESET CONTROLLER", right, by, half, bh, false, ready);
+        Btn("settings:pads", "OPEN CONTROLLERS.INI", right + half + 12 * s, by, half, bh, false, Project != null);
+        string status = r?.Status is { Length: > 0 } text ? text : "Changes apply the next time the game starts.";
         ArtworkTheme.DrawWrapped(g, status, FB(13 * s), A(r?.StatusBad == true ? ArtworkTheme.Bad : ArtworkTheme.Muted), x, by + bh + 14 * s, cw, 40 * s);
         PopFade(g, st);
     }
