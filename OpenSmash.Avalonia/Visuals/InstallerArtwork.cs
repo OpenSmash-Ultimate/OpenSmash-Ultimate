@@ -368,11 +368,7 @@ public sealed partial class ClassicSurface
             Color dot = text != _status ? ArtworkTheme.Muted : _running ? ArtworkTheme.Accent : _statusColor == ArtworkTheme.Muted ? ArtworkTheme.Ready : _statusColor;
             StatusMark(g, dot, left, bottom + 14 * s);
             using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 340 * s, 28 * s);
-            using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawText(g, Installed ? "Game files" : "First-time setup", f, ArtworkTheme.Muted, W - left - 260 * s, bottom - 14 * s, 260 * s, 22 * s, StringAlignment.Far);
-            using (var f = ArtworkTheme.Body(12 * s))
-                ArtworkTheme.DrawText(g, "OpenSmash-Ultimate \u2014 native PC port", f, ArtworkTheme.Dim, W - left - 320 * s, bottom + 8 * s, 320 * s, 20 * s, StringAlignment.Far);
+                ArtworkTheme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 15 * s, 28 * s);
         }
 
         void PaintModal(Graphics g, int W, int H)

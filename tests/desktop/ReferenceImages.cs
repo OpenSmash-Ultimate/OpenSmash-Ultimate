@@ -25,6 +25,9 @@ static class ReferenceImages
             if(reference=="home"&&x>=100&&x<1340&&y>=550&&y<620)continue;
             // Elapsed build-clock text is intentionally live; animation time is frozen.
             if(reference=="build"&&((x>=470&&x<530&&y>=188&&y<450)||(x>=1060&&x<1333&&y>=248&&y<279)))continue;
+            // (2026-12-19) The installer footer no longer repeats "First-time setup" and "OpenSmash-Ultimate — native PC port"
+            // at the bottom right (the heading already says FIRST-TIME SETUP): that corner is masked.
+            if(reference=="build"&&x>=1040&&x<1340&&y>=730&&y<790)continue;
             // The COMPETITIVE menu item (SSBU Arena's ranked page, CompetitiveArtwork.cs) between MODS and SETTINGS moves
             // HOME and MODS to the left; the rest of the header is compared.
             if(reference!="build"&&x>=560&&x<1110&&y>=0&&y<72)continue;
