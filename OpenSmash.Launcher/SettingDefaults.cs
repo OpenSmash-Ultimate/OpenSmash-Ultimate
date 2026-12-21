@@ -72,7 +72,7 @@ namespace OpenSmash.Launcher
 
         public static readonly string[] LanguageLabels =
         {
-            "Auto: the system's language", "Japanese", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian",
+            "System language", "Japanese", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian",
             "Spanish (Spain)", "Spanish (Latin America)", "Chinese (Simplified)", "Chinese (Traditional)", "Korean", "Dutch", "Russian",
         };
 
