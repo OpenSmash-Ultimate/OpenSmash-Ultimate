@@ -431,7 +431,7 @@ namespace OpenSmash.Launcher
             {
                 var st = PushFade(g, e, 16 * s);
                 Theme.Label(g, "NO NEWS RIGHT NOW", FD(40 * s), A(Theme.Text), left, 150 * s, 50 * s, 0.4f * s);
-                Theme.DrawText(g, "Posts from the OpenSmash team show here: new features, events and where to play.", FB(15 * s), A(Theme.Muted), left, 210 * s, Math.Min(620 * s, W * 0.5f), 24 * s);
+                Theme.DrawText(g, "Updates from the OpenSmash team show up here.", FB(15 * s), A(Theme.Muted), left, 210 * s, W - left - x, 24 * s);   // (the page's width, not the post column's)
                 PopFade(g, st);
                 return;
             }

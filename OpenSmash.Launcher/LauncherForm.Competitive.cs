@@ -113,6 +113,18 @@ namespace OpenSmash.Launcher
             Theme.Label(g, name.Length > 0 ? name.Substring(0, 1).ToUpperInvariant() : "?", FM(size * 0.42f, true), A(Theme.Muted), x, y, size, 0, StringAlignment.Center, size);
         }
 
+        // the text, cut with an ellipsis to fit w (names come from the board as they are: they are not localized)
+        static string Fit(Graphics g, string text, Font f, float w, float spacing = 0)
+        {
+            if (Theme.TextWidth(g, text, f, spacing, false) <= w) return text;
+            for (int n = text.Length - 1; n > 0; n--)
+            {
+                string t = text.Substring(0, n).TrimEnd() + "…";
+                if (Theme.TextWidth(g, t, f, spacing, false) <= w) return t;
+            }
+            return "…";
+        }
+
         static Color TierColor(RankedRow r)
         {
             string c = r.TierColor ?? "#8C9AAD";
@@ -130,8 +142,11 @@ namespace OpenSmash.Launcher
             PaintCommunity(g, W, H, ContentTop * s, CompetitiveOn ? colW : W - 2 * x);   // (without SSBU Arena: the column alone, across)
             if (!CompetitiveOn) return;
 
-            // the SSBU Arena card: what it is, the main button and the full leaderboard
-            float cy = ContentTop * s, ch = 108 * s, cut = 22 * s, pad = 24 * s;
+            // the SSBU Arena card: what it is, the main button and the full leaderboard. Wide: the text left, the buttons
+            // right. Narrow (the 1044 px window: the card is about 480 px): the text across, the buttons in a row under it,
+            // so the badge and the line are not drawn under the buttons
+            bool stacked = cw < 640 * s;
+            float cy = ContentTop * s, ch = (stacked ? 150 : 108) * s, cut = 22 * s, pad = 24 * s;
             {
                 var st = PushReveal(g, 0);
                 using (var path = Theme.CutCorner(x, cy, cw, ch, cut))
@@ -141,29 +156,43 @@ namespace OpenSmash.Launcher
                 }
                 using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + cw - cut, cy, x + cw, cy + cut);
                 float bw = 236 * s, bx = x + cw - pad - bw - 18 * s;
-                Badge(g, "SSBU ARENA  ·  RANKED 1V1", x + pad, cy + 20 * s, Theme.Accent, Color.White);
+                float textW = stacked ? cw - 2 * pad - cut : bx - x - pad - 24 * s, ty = stacked ? cy - 4 * s : cy;
+                Badge(g, "SSBU ARENA  ·  RANKED 1V1", x + pad, ty + 20 * s, Theme.Accent, Color.White);
                 string title = "THE COMPETITIVE LADDER";
-                float titlePx = 30 * s, maxTitleW = bx - x - pad - 24 * s;
-                while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
-                Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, cy + 52 * s, 26 * s, 0.3f * s);
+                float titlePx = 30 * s;
+                while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > textW) titlePx -= 1 * s;
+                Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, ty + 52 * s, 26 * s, 0.3f * s);
                 // (ranked is per fighter since 20/11: each fighter has its own rating, tier and board place; the line shrinks to fit)
                 string blurb = "Tournament rules. Each fighter has its own rating and tier.";
                 float blurbPx = 14 * s;
-                while (blurbPx > 11 * s && Theme.TextWidth(g, blurb, FB(blurbPx)) > maxTitleW) blurbPx -= 0.5f * s;
-                Theme.DrawText(g, blurb, FB(blurbPx), A(Theme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
+                while (blurbPx > 11 * s && Theme.TextWidth(g, blurb, FB(blurbPx)) > textW) blurbPx -= 0.5f * s;
+                Theme.DrawText(g, blurb, FB(blurbPx), A(Theme.Muted), x + pad, ty + 84 * s, textW, 20 * s);
+                float b1x = bx, b1y = cy + 16 * s, b1w = bw, b1h = 38 * s, b2x = bx, b2y = cy + 60 * s, b2w = bw, b2h = 32 * s;
+                if (stacked)
+                {
+                    // (two buttons side by side along the card's bottom, as wide as the text above them)
+                    float gap = 12 * s, half = (cw - 2 * pad - gap) / 2;
+                    b1x = x + pad; b2x = b1x + half + gap; b1w = b2w = half;
+                    b1y = b2y = cy + 104 * s; b1h = b2h = 32 * s;
+                }
                 string label = "PLAY RANKED";
-                Theme.ButtonAnimated(g, label, bx, cy + 16 * s, bw, 38 * s, s, primary: true, Hov("comp:arena", _hover == "comp:arena"), true, 13 * s, _alpha, press: Press("comp:arena"));
-                AddHit("comp:arena", bx, cy + 16 * s, bw, 38 * s);
-                Theme.ButtonAnimated(g, "FULL LEADERBOARD  →", bx, cy + 60 * s, bw, 32 * s, s, primary: false, Hov("comp:full", _hover == "comp:full"), true, 12 * s, _alpha, press: Press("comp:full"));
-                AddHit("comp:full", bx, cy + 60 * s, bw, 32 * s);
+                Theme.ButtonAnimated(g, label, b1x, b1y, b1w, b1h, s, primary: true, Hov("comp:arena", _hover == "comp:arena"), true, 13 * s, _alpha, press: Press("comp:arena"));
+                AddHit("comp:arena", b1x, b1y, b1w, b1h);
+                Theme.ButtonAnimated(g, "FULL LEADERBOARD  →", b2x, b2y, b2w, b2h, s, primary: false, Hov("comp:full", _hover == "comp:full"), true, 12 * s, _alpha, press: Press("comp:full"));
+                AddHit("comp:full", b2x, b2y, b2w, b2h);
                 PopFade(g, st);
             }
 
             // the list's head: the region filter and the columns
             float top = cy + ch + 76 * s;
-            float cPos = x + 34 * s, cIcons = x + 52 * s, iconSz = 30 * s, cName = cIcons + 3 * (iconSz + 6 * s) + 14 * s;
-            bool compact = cw < 900 * s;
-            float cRating = x + cw - 14 * s, cWl = cRating - (compact ? 86 : 120) * s, cTier = cWl - (compact ? 74 : 110) * s - (compact ? 140 : 190) * s;
+            // (the columns, left to right: #, three fighter icons, the player, the tier, W / L and the rating, the last two
+            // right-aligned. Narrow, the icons are smaller and the tier column is just wide enough for its emblem and name,
+            // so the player keeps its own space: the 20/11 constants put TIER left of PLAYER at the 1044 px window)
+            bool compact = cw < 900 * s, narrow = cw < 640 * s;
+            float iconSz = (narrow ? 24 : 30) * s, iconGap = (narrow ? 4 : 6) * s;
+            float cPos = x + (narrow ? 26 : 34) * s, cIcons = x + (narrow ? 38 : 52) * s, cName = cIcons + 3 * (iconSz + iconGap) + (narrow ? 8 : 14) * s;
+            float cRating = x + cw - 14 * s, cWl = cRating - (compact ? 68 : 120) * s;
+            float tierW = (narrow ? 112 : compact ? 140 : 190) * s, cTier = cWl - (compact ? 66 : 110) * s - tierW;   // (112: GRANDMASTER whole)
             {
                 var st = PushReveal(g, 1);
                 var hf = FM(11 * s);
@@ -242,17 +271,29 @@ namespace OpenSmash.Launcher
                 foreach (var f in r.Fighters.Take(3))
                 {
                     DrawFighter(g, f.Fighter, ix, ry + (rowH - isz) / 2, isz);
-                    ix += isz + 6 * s;
+                    ix += isz + iconGap;
                 }
-                float nw = Theme.Label(g, r.Username, FB(16 * s, true), A(Theme.Text), cName, ry, rowH, 0, StringAlignment.Near, cTier - cName - 70 * s);
-                Theme.Label(g, "#" + r.Tag.ToString("0000", CultureInfo.InvariantCulture), FM(12 * s), A(Theme.Dim), cName + nw + 4 * s, ry + 1 * s, rowH);
+                // the player and its tag, clipped to their column (the tag only when it fits after the name)
+                float nameW = cTier - cName - 12 * s;
+                string tag = "#" + r.Tag.ToString("0000", CultureInfo.InvariantCulture);
+                var nf = FB((narrow ? 15 : 16) * s, true);
+                float tagW = Theme.TextWidth(g, tag, FM(12 * s), 0, false) + 4 * s;
+                bool showTag = Theme.TextWidth(g, r.Username, nf, 0, false) + tagW <= nameW;
+                var cs = g.Save();
+                g.SetClip(new RectangleF(cName, ry, Math.Max(1, nameW), rowH), CombineMode.Intersect);
+                float nw = Theme.Label(g, Fit(g, r.Username, nf, nameW), nf, A(Theme.Text), cName, ry, rowH);
+                if (showTag) Theme.Label(g, tag, FM(12 * s), A(Theme.Dim), cName + nw + 4 * s, ry + 1 * s, rowH);
+                g.Restore(cs);
                 // the tier: its emblem (a diamond in its colour) and its name
                 var tc = TierColor(r);
                 float em = 12 * s, ex = cTier, ey = ry + rowH / 2;
                 using (var b = new SolidBrush(A(tc)))
                     g.FillPolygon(b, new[] { new PointF(ex + em / 2, ey - em / 2 - 2 * s), new PointF(ex + em + 1 * s, ey), new PointF(ex + em / 2, ey + em / 2 + 2 * s), new PointF(ex - 1 * s, ey) });
                 string tier = r.Tier != "" ? r.Tier.ToUpperInvariant() : "UNRANKED";
-                Theme.Label(g, tier, FM(12 * s, true), A(tc), ex + em + 10 * s, ry, rowH, 12 * s * 0.1f);
+                var tf = FM((narrow ? 11 : 12) * s, true);
+                float tierTextW = tierW - em - 10 * s;
+                tier = Fit(g, tier, tf, tierTextW, 12 * s * 0.1f);
+                Theme.Label(g, tier, tf, A(tc), ex + em + 10 * s, ry, rowH, 12 * s * 0.1f);
                 Theme.Label(g, r.Wins.ToString(CultureInfo.InvariantCulture) + " / " + r.Losses.ToString(CultureInfo.InvariantCulture), FM(13 * s), A(Theme.Muted), 0, ry, rowH, 0, StringAlignment.Far, cWl);
                 Theme.Label(g, RankedBoard.RatingShown(r), FD(20 * s), A(Theme.Text), 0, ry, rowH, 0.3f * s, StringAlignment.Far, cRating);
                 HLine(g, x, x + cw, ry + rowH);
