@@ -170,7 +170,7 @@ namespace OpenSmash.Launcher
                 ForeColor = Color.FromArgb(236, 236, 236),
                 MaxLength = 32,
                 Visible = false,
-                PlaceholderText = "type username here",
+                PlaceholderText = "Shown to other players online",
                 Font = new Font("Segoe UI", 15f, FontStyle.Regular, GraphicsUnit.Pixel),
             };
             _nameBox.TextChanged += (_, _) => _onlineName = _nameBox.Text;
@@ -1739,9 +1739,9 @@ namespace OpenSmash.Launcher
 
             SectionLabel(g, "YOUR FILES", left, 138 * s);
             float y = 158 * s;
-            y = PaintPathRow(g, "game", "GAME FILES", "yuzu's or Ryujinx's game folder, or yours: the game (.xci / .nsp / .nca), its 13.0.5 update, DLC", _gamePath, _gameStatus, _gameOk, left, y, leftW);
+            y = PaintPathRow(g, "game", "GAME FILES", "The game, its 13.0.5 update and DLC. A yuzu or Ryujinx folder works too.", _gamePath, _gameStatus, _gameOk, left, y, leftW);
             y = PaintPathRow(g, "keys", "KEYS", "The folder with prod.keys and title.keys", _keysPath, _keysStatus, _keysOk, left, y, leftW);
-            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional: its .nca files give the console's own fonts (with Chinese, Japanese and Korean text)", _fwPath, _fwStatus, _fwOk, left, y, leftW);
+            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional. Adds the console's own fonts, including Chinese, Japanese and Korean.", _fwPath, _fwStatus, _fwOk, left, y, leftW);
 
             float nameY = y + 8 * s;
             using (var f = Theme.Body(16 * s, true))
@@ -1763,13 +1763,13 @@ namespace OpenSmash.Launcher
             float oy = 158 * s;
             float cardH = 392 * s;
             Theme.Card(g, rx, oy, rightW, cardH, 10 * s, s);
-            float oh = 52 * s;
+            float oh = 36 * s;
             oy += 10 * s;
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
-            PaintOption(g, "opt:firewall", "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-            PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
+            PaintOption(g, "opt:firewall", "Allow online play through Windows Firewall", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
+            PaintOption(g, "opt:shaders", "Prepare shaders after the build, to stop stutter", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
             using (var f = Theme.Body(12 * s))
-                Theme.DrawWrapped(g, "Then the game is built, which takes 30 minutes to a few hours. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
+                Theme.DrawWrapped(g, "Building takes 30 minutes to a few hours. If it stops, run it again and it picks up where it left off.", f, Theme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
             oy += 54 * s;
             using (var pen = new Pen(Theme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);

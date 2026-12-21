@@ -57,7 +57,7 @@ public sealed partial class ClassicSurface : Control
         set {if(_frozenTime.HasValue!=value.HasValue){_rng=value.HasValue?new Random(241):new Random();_fieldSize=System.Drawing.Size.Empty;}_frozenTime=value;if(value.HasValue){_lastTick=value.Value;_pendingDt=0;}}
     }
 
-    readonly TextBox _username = new() { PlaceholderText="type username here", MaxLength=32,
+    readonly TextBox _username = new() { PlaceholderText="Shown to other players online", MaxLength=32,
         Background=Avalonia.Media.Brush.Parse("#101012"), Foreground=Avalonia.Media.Brush.Parse("#ECECEC"),
         BorderBrush=Avalonia.Media.Brush.Parse("#555555"), BorderThickness=new Thickness(1), CornerRadius=new CornerRadius(0), Padding=new Thickness(1,0), MinHeight=0, VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Top };
     readonly Stopwatch _clock = Stopwatch.StartNew();
