@@ -1105,7 +1105,36 @@ namespace OpenSmash.Launcher
         int ModActionCount => 6;
         static readonly string[] ModActionIds = { "act:browse", "act:add", "act:check", "act:setup", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
-        float ModListTop => 262 * _s;   // (2026-12-20: under the row of buttons; 368 under the cards)
+        bool ModPresetNote => _presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied);
+        float ModListTop => (ModPresetNote ? 286 : 262) * _s;   // (2026-12-20: under the row of buttons and the search box; 368 under the cards)
+        // (2026-12-20) the list's search text and which mods it shows: all, the ones on, the ones off, the ones with a warning chip
+        string _modFind = "", _modShow = "all";
+        bool _modFindOn;   // (the search box was clicked: it shows its caret before a letter is typed)
+        int[] _modCounts = new int[4];
+        static readonly string[] ModShowKeys = { "all", "on", "off", "warn" };
+        static readonly string[] ModShowNames = { "All", "On", "Off", "Warnings" };
+        void ModsRefilter(bool firstRow)
+        {
+            BuildModLines();
+            _modScroll = 0;
+            if (firstRow || _sel >= ModActionCount) _sel = _modLines.Count > 0 ? ModActionCount : 0;
+            Invalidate();
+        }
+        void ModsShowStep(int step)
+        {
+            var keys = ModShowKeys.Where((k, i) => i < 3 || _modCounts[3] > 0 || _modShow == "warn").ToArray();
+            int at = Math.Clamp(Array.IndexOf(keys, _modShow) + step, 0, keys.Length - 1);
+            if (keys[at] == _modShow) return;
+            _modShow = keys[at];
+            ModsRefilter(false);
+        }
+        bool ModsSearchOff()
+        {
+            if (_modFind.Length == 0 && !_modFindOn) return false;
+            _modFind = ""; _modFindOn = false;
+            ModsRefilter(false);
+            return true;
+        }
         float ModListView => Math.Max(68f, (ClientSize.Height - (StatusH + 14) * _s - ModListTop) / _s);
 
         void EnsureModVisible()
@@ -1157,20 +1186,77 @@ namespace OpenSmash.Launcher
             {
                 var st = PushReveal(g, 2);
                 var hf = FM(11 * s);
-                float sp = 11 * s * 0.16f;
-                int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
-                Theme.Label(g, $"INSTALLED  ({packages})", hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp);
+                float sp = 11 * s * 0.16f, hy = top - 32 * s, hh = 24 * s, hx = x;
                 // (a launch preset's set is on now: All my mods on the PLAY page brings this page's own back; only while the
-                // mods on are the preset's own: a mod turned on or off here by hand makes it a set of your own again)
-                if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied))
+                // mods on are the preset's own: a mod turned on or off here by hand makes it a set of your own again. Its own
+                // line over the search box: ModListTop makes the room)
+                if (ModPresetNote && _presets.Find(_presets.Applied) is { } applied)
                     Theme.Label(g, UiLocale.Format("PRESET \"{0}\" IS ON  ·  ALL MY MODS BRINGS YOUR OWN BACK", applied.Name.ToUpperInvariant()), hf, A(Theme.Warn),
-                        x + Theme.TextWidth(g, $"INSTALLED  ({packages})", hf, sp) + 24 * s, top - 26 * s, 20 * s, sp);
+                        x, hy - 24 * s, 20 * s, sp);
+                if (_mods.Count == 0)
+                    Theme.Label(g, "INSTALLED  (0)", hf, A(Theme.Dim), x, hy, hh, sp);
+                else
+                {
+                    // (2026-12-20) Finding a mod in a long list: a search box (typing anywhere on the page goes to it) and
+                    // ALL / ON / OFF / WARNINGS with their counts, where INSTALLED (n) was. BuildModLines keeps the rows that fit.
+                    float fw = 190 * s;
+                    bool typing = _modFind.Length > 0 || _modFindOn;
+                    float fe = Theme.Ease(Hov("modfind", _hover == "modfind" || typing));
+                    using (var p = Theme.Para(hx, hy, fw, hh, 6 * s))
+                    {
+                        using (var b = new SolidBrush(A(White(10 + (int)(8 * fe))))) g.FillPath(b, p);
+                        using (var pen = new Pen(A(typing ? Theme.Accent : Theme.Mix(Theme.Line, White(150), fe)), Math.Max(1, s))) g.DrawPath(pen, p);
+                    }
+                    float gx = hx + 17 * s, gy = hy + hh / 2 - s, gr = 4 * s;
+                    using (var pen = new Pen(A(Theme.Muted), Math.Max(1.2f, 1.4f * s)))
+                    {
+                        g.DrawEllipse(pen, gx - gr, gy - gr, gr * 2, gr * 2);
+                        g.DrawLine(pen, gx + gr * 0.75f, gy + gr * 0.75f, gx + gr * 1.8f, gy + gr * 1.8f);
+                    }
+                    float fx = hx + 32 * s, fmax = fw - 32 * s - 28 * s;
+                    if (!typing) Theme.Label(g, UiLocale.Text("Search").ToUpperInvariant(), hf, A(Theme.Dim), fx, hy, hh, sp);
+                    else
+                    {
+                        var ff = FB(13 * s);
+                        float fwid = _modFind.Length == 0 ? 0 : g.MeasureString(_modFind, ff).Width;
+                        float shown = Math.Min(fwid, fmax);
+                        var fc = g.Save();
+                        g.SetClip(new RectangleF(fx, hy, fmax, hh), CombineMode.Intersect);
+                        Theme.DrawText(g, _modFind, ff, A(Theme.Text), fx - (fwid - shown), hy, fwid + 4 * s, hh, localize: false);   // (a long one shows its end)
+                        g.Restore(fc);
+                        using var caret = new SolidBrush(A(Theme.Accent));
+                        g.FillRectangle(caret, fx + shown + s, hy + 5 * s, Math.Max(1, 1.5f * s), hh - 10 * s);
+                    }
+                    AddHit("modfind", hx, hy, fw - 28 * s, hh);
+                    if (_modFind.Length > 0)
+                    {
+                        float cxx = hx + fw - 17 * s, cyy = hy + hh / 2, ca = 3.5f * s;
+                        float ce = Theme.Ease(Hov("modfind:clear", _hover == "modfind:clear"));
+                        using var pen = new Pen(A(Theme.Mix(Theme.Muted, Theme.Text, ce)), Math.Max(1.2f, 1.4f * s));
+                        g.DrawLine(pen, cxx - ca, cyy - ca, cxx + ca, cyy + ca);
+                        g.DrawLine(pen, cxx - ca, cyy + ca, cxx + ca, cyy - ca);
+                        AddHit("modfind:clear", hx + fw - 28 * s, hy, 28 * s, hh);
+                    }
+                    hx += fw + 22 * s;
+                    for (int i = 0; i < ModShowKeys.Length; i++)
+                    {
+                        if (i == 3 && _modCounts[3] == 0 && _modShow != "warn") continue;   // (no warnings: no tab for them)
+                        string id = "modshow:" + ModShowKeys[i];
+                        bool on = _modShow == ModShowKeys[i];
+                        float te = Theme.Ease(Hov(id, _hover == id));
+                        float w1 = Theme.Label(g, UiLocale.Text(ModShowNames[i]).ToUpperInvariant(), FM(11 * s, on), A(on ? Theme.Text : Theme.Mix(Theme.Dim, Theme.Text, te)), hx, hy, hh, sp);
+                        float w2 = Theme.Label(g, _modCounts[i].ToString(), hf, A(on ? Theme.Muted : Theme.Dim), hx + w1 + 6 * s, hy, hh, sp);
+                        if (on) using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, hx, hy + hh - 2 * s, w1 - sp, Math.Max(1, 2 * s));
+                        AddHit(id, hx - 8 * s, hy, w1 + w2 + 22 * s, hh);
+                        hx += w1 + w2 + 26 * s;
+                    }
+                }
                 // (the mods folder: a link here, where the ON column's name was - the switches say ON / OFF themselves)
                 {
                     float lw = Theme.TextWidth(g, "OPEN FOLDER", hf, sp), lx = x + cw - lw;
                     float lh = Theme.Ease(Hov("act:open", _hover == "act:open"));
-                    Theme.Label(g, "OPEN FOLDER", hf, A(Theme.Mix(Theme.Muted, Theme.Text, lh)), lx, top - 26 * s, 20 * s, sp);
-                    AddHit("act:open", lx - 8 * s, top - 28 * s, lw + 16 * s, 24 * s);
+                    Theme.Label(g, "OPEN FOLDER", hf, A(Theme.Mix(Theme.Muted, Theme.Text, lh)), lx, hy, hh, sp);
+                    AddHit("act:open", lx - 8 * s, hy, lw + 16 * s, hh);
                 }
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
@@ -1186,6 +1272,12 @@ namespace OpenSmash.Launcher
                 using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawPath(pen, path);
                 g.Restore(ps);
                 Theme.Label(g, "Find some with Browse mods above. New ones turn on by themselves.", FB(15 * s), A(Theme.Muted), x, top + 34 * s + b.Height + 14 * s, 22 * s);
+                PopFade(g, st);
+            }
+            else if (_modLines.Count == 0 && _mods.Count > 0 && _modsChecked)
+            {
+                var st = PushReveal(g, 3);
+                Theme.Label(g, "No mods match.", FB(15 * s), A(Theme.Muted), x, top + 18 * s, 22 * s);
                 PopFade(g, st);
             }
 

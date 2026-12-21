@@ -301,6 +301,21 @@ try
     Capture("launcher-mods");
     surface.ShowSharePrompt();surface.FrozenTime=21;Capture("launcher-share");surface.Activate("share_prompt:cancel");
     surface.ShowModCheck("No file is changed by two turned-on mods.\n\nEvery GameBanana mod is up to date.",[]);surface.FrozenTime=22;Capture("launcher-check");surface.Activate("check_prompt:close");surface.FrozenTime=20;
+    // the Mods page's search and its ALL / ON / OFF / WARNINGS (ClassicDetails.cs, ModGroups.cs): made-up mods
+    surface.SetMods("{\"mods\":[{\"name\":\"blue-suit\",\"title\":\"Blue Suit\",\"enabled\":true,\"author\":\"Ann\"},{\"name\":\"night-stage\",\"title\":\"Night Stage\",\"enabled\":false,\"online\":\"unsafe\"},{\"name\":\"pack-a\",\"group\":\"pack\",\"group_title\":\"Stage Pack\",\"part\":\"Dawn\",\"enabled\":true},{\"name\":\"pack-b\",\"group\":\"pack\",\"group_title\":\"Stage Pack\",\"part\":\"Dusk\",\"enabled\":false}]}");
+    string[] Found()=>Rows().Distinct().ToArray();
+    void TypeText(string text)=>surface.RaiseEvent(new Avalonia.Input.TextInputEventArgs{RoutedEvent=Avalonia.Input.InputElement.TextInputEvent,Text=text});
+    Check(Found().Length==4,"mods search: every mod is listed before a letter is typed");
+    TypeText("blue");Check(Found().SequenceEqual(new[]{"blue-suit"}),"mods search: typing keeps the mods whose name holds the text");
+    surface.Activate("modfind:clear");TypeText("ann");Check(Found().SequenceEqual(new[]{"blue-suit"}),"mods search: an author's name finds the mod");
+    surface.Activate("modfind:clear");TypeText("dusk");Check(Found().SequenceEqual(new[]{"pack-a","pack-b"}),"mods search: a part's name keeps its whole group");
+    surface.Activate("modfind:clear");Check(Found().Length==4,"mods search: its x brings every mod back");
+    surface.Activate("modshow:on");Check(Found().SequenceEqual(new[]{"blue-suit","pack-a","pack-b"}),"mods filter: ON keeps the mods on and a group with a part on");
+    surface.Activate("modshow:off");Check(Found().SequenceEqual(new[]{"night-stage","pack-a","pack-b"}),"mods filter: OFF keeps the mods off and a group with a part off");
+    surface.Activate("modshow:warn");Check(Found().SequenceEqual(new[]{"night-stage"}),"mods filter: WARNINGS keeps the mods with a warning");
+    TypeText("zzz");Check(Found().Length==0,"mods search: no row when nothing fits");
+    surface.Navigate("home");surface.Navigate("mods");Check(Found().Length==4,"mods search: the text and the filter do not outlive the page");
+    surface.SetMods("{\"mods\":[]}");surface.FrozenTime=20;
 
     surface.Navigate("home");surface.FrozenTime=30;
     var prompt=surface.ShowNewMods(["Synthetic mod"]);surface.FrozenTime=31;Capture("launcher-new-mod");

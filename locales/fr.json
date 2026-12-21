@@ -679,6 +679,8 @@
     "Drift {0}%   Reach {1}%": "Dérive {0}%   Portée {1}%",
     "default": "par défaut",
     "Sticks reset.": "Sticks réinitialisés.",
-    "Cancelled.": "Annulé."
+    "Cancelled.": "Annulé.",
+    "Warnings": "Avertissements",
+    "No mods match.": "Aucun mod ne correspond."
   }
 }

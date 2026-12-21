@@ -20,6 +20,8 @@ public sealed partial class ClassicSurface
             if(row>=0){int top=_modLines.Take(row).Sum(m=>m.RowH);int bottom=top+_modLines[row].RowH;int view=(int)ModListView;if(top<_modScroll)_modScroll=top;else if(bottom>_modScroll+view)_modScroll=Math.Max(0,bottom-view);}
             return true;
         }
+        if(key is Key.Left or Key.Right&&_sel>=ModActionCount&&_mods.Count>0){ModsShowStep(key==Key.Right?1:-1);return true;}   // (on the list: ALL / ON / OFF / WARNINGS)
+        if(key==Key.Back&&_modFind.Length>0){_modFind=_modFind[..^1];ModsRefilter(true);return true;}
         if(key==Key.Delete&&_sel>=ModActionCount&&!Busy){ActionRequested?.Invoke("act:remove");return true;}
         if(key==Key.Enter&&_sel<ModActionCount){Activate(ModActionIds[_sel]);return true;}
         return false;
