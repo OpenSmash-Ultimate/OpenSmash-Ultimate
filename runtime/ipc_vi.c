@@ -929,13 +929,15 @@ static void transact(u32 code, In *in, Out *out, Cpu *c) {
         for (int i = 0; i < SLOTS; i++)
             if (queue.slots[i].has_buffer && queue.slots[i].state == FREE) { freemask |= 1ull << i; if (slot < 0) slot = i; }
         slot = vi_turn_pick(freemask, slot);   /* (in turn: see vi_last_dq) */
-        /* (round 4, SSBU_VI_DEQUEUE_WAIT_MS=<ms>, off unless set: with no free buffer the answer was "would block" at
+        /* (round 4, SSBU_VI_DEQUEUE_WAIT_MS=<ms>, 2 by default since OpenSmash runtime round 3, 0: off: with no free buffer the answer was "would block" at
          * once, and the buffer event stays signalled, so the game's main thread asked again some 3200 times a frame -
          * 8-9 ms of every frame at full speed on one core, measured by the rollback bench. With a wait, the call sleeps
          * here until a buffer comes free, at most that long, and only then says "would block": the same buffer at the
-         * same moment, the core left to the workers and the GPU's threads meanwhile.) */
+         * same moment, the core left to the workers and the GPU's threads meanwhile. OpenSmash runtime round 2, BF offline
+         * ABBA: the main thread's CPU 16.4 -> 3.6 ms a frame, frame times and late frames unchanged; two IDENTICAL stress
+         * pairs, -7..-10 ms of process CPU a frame in a rollback match.) */
         static int wait_ms = -1;
-        if (wait_ms < 0) { const char *e = getenv("SSBU_VI_DEQUEUE_WAIT_MS"); wait_ms = e && atoi(e) > 0 ? atoi(e) : 0; if (wait_ms > 20) wait_ms = 20; }
+        if (wait_ms < 0) { const char *e = getenv("SSBU_VI_DEQUEUE_WAIT_MS"); wait_ms = e && *e ? (atoi(e) > 0 ? atoi(e) : 0) : 2; if (wait_ms > 20) wait_ms = 20; }
         if (slot < 0 && wait_ms > 0) {
             extern void (*kernel_pace_hook)(int phase);
             if (kernel_pace_hook) kernel_pace_hook(2);   /* (the bench: the wait for the display begins here) */
