@@ -2894,19 +2894,18 @@ namespace OpenSmash.Launcher
                         _dropdownHoverIndex = Math.Max(0, _dropdownHoverIndex - 1);
                         Invalidate();
                     }
-                    else if (_sel > SectionStart(_settingsTab)) { _sel--; EnsureSettingsVisible(); Invalidate(); }
+                    else StepSettingRow(-1);
                 }
                 if (e.KeyCode == Keys.Down)
                 {
                     if (!string.IsNullOrEmpty(_openDropdownKey))
                     {
-                        var setting = GetVisibleSetting(_sel);
+                        var setting = OpenDropdownSetting();
                         if (setting != null)
                             _dropdownHoverIndex = Math.Min(setting.Values.Length - 1, _dropdownHoverIndex + 1);
                         Invalidate();
                     }
-                    else if (_sel < SectionStart(_settingsTab) + (_settingsTab < _settingsTabs.Length ? _settingsTabs[_settingsTab].SettingKeys.Count(SettingVisible) : 0) - 1)
-                    { _sel++; EnsureSettingsVisible(); Invalidate(); }
+                    else StepSettingRow(1);
                 }
                 if (e.KeyCode == Keys.Enter)
                 {
@@ -3286,10 +3285,27 @@ namespace OpenSmash.Launcher
             return list.ToArray();
         }
 
+        // Up / Down on the rows: the next row of the tab that is on, past the dimmed ones (Offline's Your name:
+        // a dimmed row shows no highlight and does nothing, so the selection looked lost on it)
+        void StepSettingRow(int dir)
+        {
+            int start = SectionStart(_settingsTab);
+            int last = start + (_settingsTab < _settingsTabs.Length ? _settingsTabs[_settingsTab].SettingKeys.Count(SettingVisible) : 0) - 1;
+            if (_sel < start || _sel > last) return;
+            var visible = GetVisibleSettings();
+            for (int n = _sel + dir; n >= start && n <= last; n += dir)
+                if (SettingOn(visible[n])) { _sel = n; EnsureSettingsVisible(); Invalidate(); return; }
+        }
+
+        // The row whose list is open: the mouse opens a list without moving the keyboard's _sel, so _sel's row was the
+        // wrong one (its own setting written, or an index past its shorter list)
+        Setting? OpenDropdownSetting() => _openDropdownKey == null ? null : _settings.FirstOrDefault(s => s.Key == _openDropdownKey);
+
         void ToggleDropdown(int visibleIdx)
         {
             var setting = GetVisibleSetting(visibleIdx);
             if (setting == null || setting.Text || setting.Slider || setting.Check || setting.Values.Length == 0) return;
+            if (!SettingOn(setting)) return;   // (a dimmed row opens no list from Enter either, as from a click)
             if (_openDropdownKey == setting.Key)
                 CloseDropdown();
             else
@@ -3310,8 +3326,8 @@ namespace OpenSmash.Launcher
 
         void ApplyDropdownSelection()
         {
-            var setting = GetVisibleSetting(_sel);
-            if (setting == null || _dropdownHoverIndex < 0) return;
+            var setting = OpenDropdownSetting();
+            if (setting == null || _dropdownHoverIndex < 0 || _dropdownHoverIndex >= setting.Values.Length) return;
             string val = setting.Values[_dropdownHoverIndex];
             if (YuzuChoice(setting.Key, val)) return;
             _iniValues[setting.Key] = val;
