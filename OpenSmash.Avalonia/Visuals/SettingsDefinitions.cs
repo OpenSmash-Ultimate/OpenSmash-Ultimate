@@ -156,7 +156,7 @@ void InitializeSettings() {
             string v = _iniValues.GetValueOrDefault(s.Key, s.Text || s.Slider || s.Values.Length == 0 ? "" : s.Values[0]);
             if (s.Key == "region" && Project != null && SettingDefaults.RegionShown(Project.Root, v) is { } region) return region;   // (an install's own official server)
             if (s.Slider) return v;
-            if (s.Text) return v == "" ? "type here" : v;
+            if (s.Text) return v == "" ? SettingCatalog.Placeholder(s.Key) : v;
             if (s.Labels != null)
             {
                 int i = Array.IndexOf(s.Values, v);
