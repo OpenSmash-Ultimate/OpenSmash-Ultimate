@@ -1455,7 +1455,7 @@ static void system_call(Cpu *c, u32 n) {
     u64 *x = c->x;
     if (rt_trace) fprintf(stderr, "[svc %#04x] thread %llu x0=%#llx x1=%#llx x2=%#llx x3=%#llx\n", n, me->id, x[0], x[1], x[2], x[3]);
 
-    void skyline_note_sleep(void);
+    void skyline_note_sleep(unsigned long long ns);
     int movie_preroll_skip(u64 ns);
     /* calls that never touch shared kernel state */
     switch (n) {
@@ -1464,7 +1464,7 @@ static void system_call(Cpu *c, u32 n) {
             SwitchToThread();
             return;
         }
-        if ((i64)x[0] > 0) skyline_note_sleep();   /* (hle_skyline.c: ARCropolis' event thread going round) */
+        if ((i64)x[0] > 0) skyline_note_sleep(x[0]);   /* (hle_skyline.c: ARCropolis' event thread going round) */
         if ((i64)x[0] > 0) {
             if (rb_switch > 0) {   /* (rollback: a kwait nothing wakes but a hold, so a hold can park it) */
                 u64 deadline = now_ns() + x[0];

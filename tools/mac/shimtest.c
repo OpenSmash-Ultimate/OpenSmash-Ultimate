@@ -1323,7 +1323,7 @@ u64 rt_moved_in_13_0_5(u64 at) { return at; }
 void skyline_module_loaded(const char *name, u64 base) { (void)name; (void)base; }
 void native_mods_module_loaded(void) {}
 void fighter_src_module_loaded(const char *module, u64 base) { (void)module; (void)base; }
-void skyline_note_sleep(void) {}
+void skyline_note_sleep(unsigned long long ns) { (void)ns; }
 int movie_preroll_skip(u64 ns) { (void)ns; return 0; }
 void rtld_module_loaded(u64 base, u64 size) { (void)base; (void)size; }
 void discord_init(void) {}

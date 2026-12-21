@@ -268,7 +268,43 @@ void skyline_mods_mounted(void) {
 static void csk_adding(void) {   /* (csk_add_traced: a character, on the callbacks' thread) */
     if (__atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) == 1 && !csk_thread) csk_thread = GetCurrentThreadId();
 }
-void skyline_note_sleep(void) {   /* (kernel.c: SleepThread) - the callbacks' round over */
+/* SSBU_MODS_GATE_FAST=1 (default 0 = as before): the wait ends when the callbacks' round is over even if no plugin added a
+ * character. ARCropolis' event thread goes round every 20 ms (a round of callbacks, then SleepThread(20 ms)); the thread
+ * that mounts mods: queues ModFilesystemMounted and later runs the CSK Collection's hook (one thread: the game's loading
+ * thread), so at the hook the event is queued. Two sleeps of each 20 ms sleeper begun after the hook's wait began = a
+ * whole round run after the event was queued: its callbacks are done (a character added meanwhile makes that thread
+ * csk_thread, and its own sleep ends the wait, as before). No 20 ms sleeper seen: the 3 s rule, as before.
+ * Measured (round 2, 21/12/2026): the wait went from 1,045 ms (the 3 s rule) to ~20-40 ms with no character mods.
+ * SSBU_MODS_GATE_TRACE=1: every SleepThread from 0.5 s before the mount to 4 s after, for checking the 20 ms rhythm. */
+#define EV_MAX 8
+static struct { unsigned long tid; u64 last_ns; int run, after; } ev[EV_MAX];   /* (20 ms sleepers; after: sleeps begun since the gate's wait began) */
+static SRWLOCK ev_lock = SRWLOCK_INIT;
+static volatile u64 gate_wait_ns;   /* (when a hook began waiting: 0 none yet) */
+static int gate_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_MODS_GATE_FAST"); v = e && *e == '1'; } return v; }
+void skyline_note_sleep(unsigned long long ns) {   /* (kernel.c: SleepThread) - the callbacks' round over */
+    static int trace = -1, traced;
+    if (trace < 0) { const char *e = getenv("SSBU_MODS_GATE_TRACE"); trace = e && *e == '1'; }
+    if (trace && traced < 400) {
+        u64 now = rt_now_ns();
+        if (!mount_ns || (now > mount_ns ? now - mount_ns < 4000000000ull : 1)) {
+            traced++;
+            fprintf(stderr, "[skyline] t=%.3f thread %lu: SleepThread %.3f ms (gate %d)\n", now / 1e9, (unsigned long)GetCurrentThreadId(), ns / 1e6, mods_gate);
+        }
+    }
+    if (gate_fast() && ns == 20000000ull) {
+        unsigned long me = GetCurrentThreadId();
+        u64 now = rt_now_ns();
+        AcquireSRWLockExclusive(&ev_lock);
+        int i, free_i = -1;
+        for (i = 0; i < EV_MAX && ev[i].tid != me; i++) if (!ev[i].tid && free_i < 0) free_i = i;
+        if (i == EV_MAX && free_i >= 0) { i = free_i; ev[i].tid = me; ev[i].run = ev[i].after = 0; }
+        if (i < EV_MAX) {
+            ev[i].run = now - ev[i].last_ns < 100000000ull ? ev[i].run + 1 : 1;   /* (going round: each sleep within 100 ms of the last) */
+            ev[i].last_ns = now;
+            if (gate_wait_ns && now > gate_wait_ns) ev[i].after++;
+        }
+        ReleaseSRWLockExclusive(&ev_lock);
+    }
     if (csk_thread && csk_thread == GetCurrentThreadId() && __atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) == 1) {
         fprintf(stderr, "[skyline] t=%.3f: the plugins' mods-mounted callbacks are done\n", rt_now_ns() / 1e9);
         __atomic_store_n(&mods_gate, 2, __ATOMIC_RELEASE);
@@ -282,16 +318,34 @@ void skyline_mods_gate(const char *what) {
     if (on < 0) on = env_int("SSBU_MODS_GATE", 1);
     if (!on || __atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) != 1 || GetCurrentThreadId() == csk_thread) return;
     u64 start = rt_now_ns();
+    int fast_done = 0;
+    if (gate_fast()) {   /* (SSBU_MODS_GATE_FAST: the 20 ms sleepers going round now are counted from here) */
+        AcquireSRWLockExclusive(&ev_lock);
+        for (int i = 0; i < EV_MAX; i++) ev[i].after = 0;
+        gate_wait_ns = start;
+        ReleaseSRWLockExclusive(&ev_lock);
+    }
     while (__atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) == 1) {
         u64 now = rt_now_ns();
         if (!csk_thread && now - mount_ns > 3000000000ull) break;   /* (no plugin adds characters) */
+        if (gate_fast() && !csk_thread) {   /* (every 20 ms sleeper going round at the wait's start has begun two sleeps since) */
+            int going = 0, behind = 0;
+            AcquireSRWLockExclusive(&ev_lock);
+            for (int i = 0; i < EV_MAX; i++) {
+                if (!ev[i].tid || ev[i].run < 3 || (ev[i].last_ns < start && start - ev[i].last_ns > 100000000ull)) continue;
+                going++;
+                if (ev[i].after < 2) behind++;
+            }
+            ReleaseSRWLockExclusive(&ev_lock);
+            if (going && !behind && !csk_thread) { fast_done = going; break; }
+        }
         if (now - start > 20000000000ull) break;
         Sleep(2);
     }
     int done = __atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) == 2;
     if (__atomic_exchange_n(&mods_gate, 2, __ATOMIC_ACQ_REL) == 1 || done)
         LOG("%s waited %.0f ms for the plugins' mods-mounted callbacks%s", what, (rt_now_ns() - start) / 1e6,
-            done ? "" : csk_thread ? " (gave up after 20 s)" : " (none added characters)");
+            done ? "" : csk_thread ? " (gave up after 20 s)" : fast_done ? " (none added characters; ARCropolis' event thread went round twice: SSBU_MODS_GATE_FAST)" : " (none added characters)");
 }
 
 /* (generated code, at an inline point) skyline-rs' InlineCtx: x0-x30, sp, then q0-q31. */
