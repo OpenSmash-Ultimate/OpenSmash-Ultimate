@@ -738,7 +738,7 @@ namespace OpenSmash.Launcher
                 ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
                 : "RUN THE INSTALLER TO BUILD THE GAME";
             if (_built && _view == "play") info += "  /  " + RendererChip() + "  /  F1  GAME MENU";   // (the old home page's chips)
-            Theme.Label(g, info, FM(11 * s), A(Theme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);
+            float infoX = x + dot + 10 * s + lw + 18 * s;
 
             string hint = _view switch
             {
@@ -771,7 +771,19 @@ namespace OpenSmash.Launcher
                     float vh = Hov("verify", _hover == "verify");
                     Theme.Label(g, vl, rf, A(Theme.Mix(Theme.Muted, Theme.Text, vh)), vx, y, h, sp);
                     AddHit("verify", vx - 6 * s, y, vw + 12 * s, h);
+                    rx = vx;
                 }
+                // The text after READY / NOT BUILT gets the room left of the links, cut with "..." when the window is
+                // narrow: drawn over them it was unreadable ("RUN THE INSTALLER TO BUILD THE GAME" on VERIFY GAME FILES).
+                var inf = FM(11 * s);
+                float room = rx - 28 * s - infoX;
+                string shown = UiLocale.Text(info);
+                if (Theme.TextWidth(g, shown, inf, sp, localize: false) > room)
+                {
+                    while (shown.Length > 0 && Theme.TextWidth(g, shown + "\u2026", inf, sp, localize: false) > room) shown = shown[..^1];
+                    shown = shown.Length > 0 ? shown.TrimEnd() + "\u2026" : "";
+                }
+                Theme.Label(g, shown, inf, A(Theme.Dim), infoX, y, h, sp);
             }
 
             PopFade(g, st);
