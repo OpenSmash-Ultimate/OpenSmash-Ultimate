@@ -188,9 +188,58 @@ static partial class Tests
                 foreach (var k in new[] { Keys.Left, Keys.Right, Keys.Up, Keys.Down })
                     if (seen.Add((string)step.Invoke(null, new object[] { focus, at, k })!)) todo.Enqueue((string)step.Invoke(null, new object[] { focus, at, k })!);
             }
-            string[] want = view == "competitive" ? new[] { "comp:arena", "comp:full", "comp:region:1", "nav:play", "nav:settings", "close", "report" } : new[] { "nav:play", "nav:mods", "close", "report", "play:mods" };
+            string[] want = view == "competitive" ? new[] { "comp:tab:1", "comp:full", "comp:region:1", "nav:play", "nav:settings", "close", "report" } : new[] { "nav:play", "nav:mods", "close", "report", "play:mods" };
             if (!(want.All(ids.Contains) && seen.Count == focus.Count)) Console.WriteLine("  " + view + ": " + string.Join(" ", focus.Select(f => f.Id + (seen.Contains(f.Id) ? "" : "(NOT REACHED)") + $"@{f.R.X:0},{f.R.Y:0},{f.R.Width:0}x{f.R.Height:0}")));
             Check(want.All(ids.Contains) && seen.Count == focus.Count, $"{view} by the arrows: {string.Join(", ", want)} among the {focus.Count} controls, all reached");
+        }
+        // PROFILE > MASTERY: the fighter list (open under its chip) by the wheel, by typing and by the keys. A made-up
+        // accounts service that nothing answers at: nothing is asked of the real one.
+        {
+            var service = new Account(root, new AccountService { Url = "http://127.0.0.1:9", Key = "k" });
+            Set("_account", service);
+            Set("_boardTab", 1);
+            var hit = type.GetMethod("ActivateCompetitiveHit", Any)!;
+            var key = type.GetMethod("OnKeyDown", Any, new[] { typeof(object), typeof(KeyEventArgs) })!;
+            var wheel = type.GetMethod("OnMouseWheel", Any, new[] { typeof(object), typeof(MouseEventArgs) })!;
+            string[] Rows() => PlayPaint(form, 1280, 720, null, "competitive").Select(h => h.Id).Where(i => i.StartsWith("comp:pick:")).ToArray();
+            Check(Rows().Length == 0, "fighter list: closed at first");
+            hit.Invoke(form, new object[] { "comp:fighter" });
+            var open = Rows();
+            Check(open.Length > 5 && open[0] == "comp:pick:" && open[1] == "comp:pick:mario", "fighter list: open, All fighters then Mario");
+            Check(Mastery.FighterKeys.Contains("ptrainer") && Mastery.FighterKeys.Contains("element") && Mastery.FighterKeys.Contains("ice_climber")
+                  && !Mastery.FighterKeys.Any(k => k is "pzenigame" or "pfushigisou" or "plizardon" or "eflame" or "elight" or "popo" or "nana")
+                  && Mastery.FighterKeys.Select(Mastery.FighterName).Distinct().Count() == Mastery.FighterKeys.Count,
+                  "fighter list: each fighter once (Pokemon Trainer, Pyra & Mythra and Ice Climbers are one each)");
+            wheel.Invoke(form, new object[] { form, new MouseEventArgs(MouseButtons.None, 0, 640, 400, -120) });
+            var scrolled = Rows();
+            Check((int)Get("_fighterFirst")! == 3 && !scrolled.Contains("comp:pick:mario"), "fighter list: a notch of the wheel moves it three rows");
+            foreach (var k in new[] { Keys.K, Keys.I, Keys.R }) key.Invoke(form, new object[] { form, new KeyEventArgs(k) });
+            var found = Rows();
+            Check(found.SequenceEqual(new[] { "comp:pick:kirby" }), "fighter list: typing kir leaves Kirby: " + string.Join(" ", found));
+            key.Invoke(form, new object[] { form, new KeyEventArgs(Keys.Back) });
+            key.Invoke(form, new object[] { form, new KeyEventArgs(Keys.Back) });
+            Check(Rows().Length > 1, "fighter list: Backspace widens the search again");
+            key.Invoke(form, new object[] { form, new KeyEventArgs(Keys.Down) });
+            key.Invoke(form, new object[] { form, new KeyEventArgs(Keys.Enter) });
+            string? picked = (string?)Get("_masteryFighter");
+            Check(picked != null && picked != "kirby" && Mastery.FighterName(picked).Contains('k', StringComparison.OrdinalIgnoreCase) && Rows().Length == 0, "fighter list: Down and Enter pick the second match and close it: " + picked);
+            hit.Invoke(form, new object[] { "comp:fighter" });
+            var again = Rows();
+            Check(again.Length > 1 && again[0] == "comp:pick:" && (int)Get("_fighterFirst")! == 0, "fighter list: opens at its top again, on All fighters");
+            // (its bar: a press at the track's end brings the last rows)
+            type.GetMethod("FighterBarDown", Any)!.Invoke(form, new object[] { 10000 });
+            Set("_fighterBarDrag", false);
+            Check(Rows().Last() == "comp:pick:" + Mastery.FighterKeys.Last(), "fighter list: the bar dragged to its end shows the last fighter");
+            key.Invoke(form, new object[] { form, new KeyEventArgs(Keys.Escape) });
+            Check(Rows().Length == 0 && (string)Get("_view")! == "competitive", "fighter list: Esc closes it and stays on the page");
+            // (a press outside the list - here on the empty page under the title - closes it too)
+            hit.Invoke(form, new object[] { "comp:fighter" });
+            Check(Rows().Length > 1, "fighter list: open again");
+            var down = type.GetMethod("OnMouseDown", Any, new[] { typeof(object), typeof(MouseEventArgs) })!;
+            var up = type.GetMethod("OnMouseUp", Any, new[] { typeof(object), typeof(MouseEventArgs) })!;
+            foreach (var m in new[] { down, up }) m.Invoke(form, new object[] { form, new MouseEventArgs(MouseButtons.Left, 1, 600, 150, 0) });
+            Check(Rows().Length == 0, "fighter list: a click outside it closes it");
+            Set("_masteryFighter", null); Set("_boardTab", 0); Set("_account", null);
         }
     }
 }
