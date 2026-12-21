@@ -162,6 +162,7 @@ public sealed partial class ClassicSurface
         {_openDropdownKey="modpick:"+_modLines[pick].GroupKey;_ddAt=Now;_ddFirst=-1;_dropdownHoverIndex=-1;return true;}
         if(id.StartsWith("modpick:opt:")&&int.TryParse(id[12..],out int variant))
         {var line=_modLines.FirstOrDefault(m=>"modpick:"+m.GroupKey==_openDropdownKey);if(line!=null&&variant>=0&&variant<line.Names.Length)ActionRequested?.Invoke("modvariant:"+line.Names[variant]);_openDropdownKey=null;return true;}
+        if(id=="storage:save_disk"){ToggleSaveDisk();return true;}
         if(id.StartsWith("tab:")&&int.TryParse(id[4..],out int tab))
         {CommitEdit();_settingsTab=tab;_settingsScroll=0;_openDropdownKey=null;return true;}
         if(id.StartsWith("tabg:")&&int.TryParse(id[5..],out int first)&&first>=0&&first<_settingsTabs.Length)   // (a group's pill: its first tab, unless the group is already open)
@@ -188,7 +189,7 @@ public sealed partial class ClassicSurface
     }
     async Task StorageStatusAsync()
     {
-        if(Project==null||_storageBusy)return;_storageBusy=true;_storageText="Looking…";
+        if(Project==null||_storageBusy)return;_storageBusy=true;_storageText="Looking…";_saveDisk=null;
         try
         {
             var lines=new List<string>();int code=await ProcessRunner.Run(new Command(Project.Python,[Project.PathIn("tools","data_location.py")],Project.Root),lines.Add,CancellationToken.None);
@@ -198,6 +199,19 @@ public sealed partial class ClassicSurface
         finally{_storageBusy=false;InvalidateVisual();}
     }
     public void SetStorageResult(string text) { _storageText=text;_storageBusy=false;InvalidateVisual(); }
+
+    // Storage's "Save disk space" (config/save_disk.txt, OpenSmash.Core DiskSpace.cs; the Windows launcher's
+    // ToggleSaveDisk): read once, written at once like the other switches. Not on macOS (no in-place data there).
+    internal bool SaveDiskSupported=!OperatingSystem.IsMacOS();
+    bool? _saveDisk;
+    internal bool SaveDiskOn=>_saveDisk??=Project!=null&&OpenSmash.Core.DiskSpace.Saving(Project.Root);
+    void ToggleSaveDisk()
+    {
+        if(Project==null)return;
+        bool on=!SaveDiskOn;
+        try{OpenSmash.Core.DiskSpace.SetSaving(Project.Root,on);_saveDisk=on;}
+        catch(Exception e) when (e is IOException or UnauthorizedAccessException){Alert("COULD NOT SAVE",e.Message);}
+    }
     public void SetUpdateResult(string state,string message,string local="",string head="",int behind=0)
     {_updateState=state;_updateMessage=message;_updateLocal=local;_updateHead=head;_updateBehind=behind;_updateChecking=state=="checking";_updateApplying=state=="updating";InvalidateVisual();}
     static string ShortCommit(string value)=>value.Length>8?value[..8]:value;

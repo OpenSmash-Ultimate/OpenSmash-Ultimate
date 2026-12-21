@@ -389,6 +389,10 @@ public sealed partial class ClassicSurface
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
             float cwIn = Math.Min(cw, 720 * s);
+            // (2026-12-20, as the Windows launcher's Storage card) Save disk space, an On / Off row between the text and the
+            // buttons: macOS builds don't read the data in place (tools/build_game.py data_in_place), so it has none.
+            bool saveRow = SaveDiskSupported && Project != null;
+            float saveH = saveRow ? 78 * s : 0;
             float pad = 30 * s;
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
             // (as tall as what it holds, as the Update card: no empty band between the text and the buttons)
@@ -401,7 +405,7 @@ public sealed partial class ClassicSurface
             bool stack = wRef + gap + wMove > inner;
             float extra = stack ? bh + gap : 0, kMove = stack ? Math.Min(1, inner / wMove) : 1;
             wMove *= kMove;
-            float ch = Math.Min(viewH, 140 * s + textH + extra);
+            float ch = Math.Min(viewH, 140 * s + saveH + textH + extra);
             using (var p = ArtworkTheme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
@@ -412,10 +416,33 @@ public sealed partial class ClassicSurface
             ArtworkTheme.Label(g, "STORAGE", hf, A(ArtworkTheme.Accent), x + pad, listTop, 52 * s, hsp);
             float rule = x + pad + ArtworkTheme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
             if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
-            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, ch - 140 * s - extra);
+            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH - extra));
             float by = listTop + ch - bh - 28 * s, byRef = by - extra;
             float xMove = x + cwIn - pad - wMove, xRef = stack ? x + cwIn - pad - wRef : xMove - gap - wRef;
             bool can = !_storageBusy;
+            if (saveRow)
+            {
+                // config/save_disk.txt (OpenSmash.Core DiskSpace.cs), read by the installer and every update's build. Off by default.
+                bool on = SaveDiskOn;
+                float sy = byRef - saveH, wSw = 150 * s, hSw = 40 * s, xSw = x + cwIn - pad - wSw;
+                HLine(g, x + pad, x + cwIn - pad, sy);
+                ArtworkTheme.DrawText(g, "Save disk space", FB(15 * s), A(ArtworkTheme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
+                ArtworkTheme.DrawWrapped(g, "About 14 GB less. Don't move your game files. Applies at the next build.",
+                    FB(12 * s), A(ArtworkTheme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
+                // (the settings rows' On / Off box and switch, not a button)
+                float ySw = sy + (saveH - hSw) / 2, fh = Hov("storage:save_disk", _hover == "storage:save_disk");
+                using (var p = ArtworkTheme.Para(xSw, ySw, wSw, hSw, 8 * s))
+                {
+                    using (var b = new SolidBrush(A(White(14 + (int)(10 * fh))))) g.FillPath(b, p);
+                    using (var pen = new Pen(A(ArtworkTheme.Mix(ArtworkTheme.Line, White(150), fh)), Math.Max(1, s))) g.DrawPath(pen, p);
+                }
+                ArtworkTheme.Label(g, on ? "ON" : "OFF", FM(13 * s), A(ArtworkTheme.Text), xSw + 20 * s, ySw, hSw, 13 * s * 0.06f);
+                float sw = 34 * s, sh = 18 * s, kx0 = xSw + wSw - 32 * s - sw / 2 - 6 * s, ky = ySw + (hSw - sh) / 2, kr = sh / 2 - 3 * s;
+                using (var b = new SolidBrush(A(on ? ArtworkTheme.Accent : White(20)))) { g.FillEllipse(b, kx0, ky, sh, sh); g.FillEllipse(b, kx0 + sw - sh, ky, sh, sh); g.FillRectangle(b, kx0 + sh / 2, ky, sw - sh, sh); }
+                float kx = on ? kx0 + sw - sh / 2 : kx0 + sh / 2;
+                using (var b = new SolidBrush(A(on ? ArtworkTheme.Bg : ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, fh)))) g.FillEllipse(b, kx - kr, ky + sh / 2 - kr, kr * 2, kr * 2);
+                AddHit("storage:save_disk", xSw, ySw, wSw, hSw);
+            }
             ArtworkTheme.ButtonAnimated(g, "REFRESH", xRef, byRef, wRef, bh, s, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 12 * s, _alpha, press: Press("storage:refresh"));
             if (can) AddHit("storage:refresh", xRef, byRef, wRef, bh);
             ArtworkTheme.ButtonAnimated(g, _storageBusy ? "WORKING…" : "MOVE TO ANOTHER DRIVE", xMove, by, wMove, bh, s, true, Hov("storage:move", can && _hover == "storage:move"), can, 13 * s * kMove, _alpha, press: Press("storage:move"));
