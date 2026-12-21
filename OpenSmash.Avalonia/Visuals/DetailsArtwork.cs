@@ -496,10 +496,9 @@ public sealed partial class ClassicSurface
                 float e = ArtworkTheme.Ease(Math.Max(Hov(id, _hover == id), sel ? 1 : 0));
                 RowWash(g, x, ry, cw, rowH, e, sel ? 0.2f : 0.14f);
                 if (sel) using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, x, ry, 3 * s, rowH);
-                float shift = 10 * s * e;
                 float indent = m.Child ? 36 * s : 0;
                 float thumb = m.Child ? 0 : 46 * s;
-                float tx = x + 14 * s + indent + shift;
+                float tx = x + 14 * s + indent;   // (2026-12-19) a hovered row no longer slides right
                 if (m.Header)
                 {
                     float cy = ry + rowH / 2, ca = 5 * s;
