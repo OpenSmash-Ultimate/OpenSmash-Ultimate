@@ -70,6 +70,77 @@ class ModLibrary(unittest.TestCase):
         got = mods.import_list(self.tree, path, log=lambda s: None)
         self.assertEqual(got["missing"], ["elsewhere"])
 
+    def test_a_code_carries_the_list(self):
+        make_mod(self.tree, "one", ["ui/a.bntx"], title="One", gamebanana=123, file_id=456)
+        make_mod(self.tree, "two", ["ui/b.bntx"])
+        state = self.tree.load()
+        state["mods"]["two"]["enabled"] = False
+        state["order"] = ["two", "one"]
+        self.tree.save(state)
+        code = mods.list_code([dict(state["mods"][n], name=n) for n in state["order"]])
+        self.assertTrue(code.startswith(mods.LIST_CODE))
+        self.assertNotIn("\n", code)
+        # (a chat wraps a long line: the breaks and spaces it adds do not matter)
+        data = mods.read_list_code("  " + code[:20] + "\n " + code[20:] + "\r\n")
+        self.assertEqual(data["mods"], [{"name": "two", "enabled": False},
+                                        {"name": "one", "enabled": True, "gamebanana": 123, "file_id": 456, "title": "One"}])
+        path = os.path.join(self.tmp.name, "pasted.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(code)
+        state["order"] = ["one", "two"]
+        self.tree.save(state)
+        got = mods.import_list(self.tree, path, log=lambda s: None)
+        self.assertEqual(sorted(got["already"]), ["one", "two"])
+        self.assertEqual(self.tree.load()["order"][:2], ["two", "one"])
+
+    def test_a_code_cut_short_or_not_one(self):
+        code = mods.list_code([{"name": "one", "enabled": True}])
+        for bad in (code[:-4], "hello", mods.LIST_CODE + "!!!!", mods.LIST_CODE):
+            with self.assertRaises(mods.Error):
+                mods.read_list_code(bad)
+
+    def test_a_code_that_unpacks_too_large_is_refused(self):
+        import base64
+        import zlib
+        bomb = mods.LIST_CODE + base64.urlsafe_b64encode(zlib.compress(b" " * (mods.LIST_CODE_MAX * 4), 9)).decode()
+        with self.assertRaises(mods.Error):
+            mods.read_list_code(bomb)
+
+    def test_plan_says_what_an_import_would_do_and_changes_nothing(self):
+        make_mod(self.tree, "here", ["ui/a.bntx"])
+        path = os.path.join(self.tmp.name, "list.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"format": mods.LIST_FORMAT, "version": 1, "mods": [
+                {"name": "here", "enabled": False}, {"name": "there", "title": "There", "gamebanana": 7, "file_id": 8},
+                {"name": "elsewhere"}]}, f)
+        before = self.tree.load()
+        self.assertEqual(mods.plan_list(self.tree, path), {"install": ["There"], "already": ["here"], "missing": ["elsewhere"]})
+        self.assertEqual(self.tree.load(), before)
+
+    def test_a_mod_that_does_not_download_does_not_stop_the_rest(self):
+        path = os.path.join(self.tmp.name, "list.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"format": mods.LIST_FORMAT, "version": 1, "mods": [
+                {"name": "gone", "title": "Gone", "gamebanana": 1, "file_id": 1},
+                {"name": "fine", "title": "Fine", "gamebanana": 2, "file_id": 2, "enabled": False}]}, f)
+
+        def fake(tree, mod_id, file_id=None, progress=None):   # (no network: GameBanana's answer, made up)
+            if int(mod_id) == 1:
+                raise mods.Error("this mod has no files to download on GameBanana")
+            make_mod(tree, "fine", ["ui/a.bntx"], gamebanana=2, file_id=2)
+            state = tree.load()
+            state["order"].append("fine")
+            tree.save(state)
+            return ["fine"]
+        real, mods.gamebanana_install = mods.gamebanana_install, fake
+        try:
+            got = mods.import_list(self.tree, path, log=lambda s: None)
+        finally:
+            mods.gamebanana_install = real
+        self.assertEqual(got["failed"], ["Gone"])
+        self.assertEqual(got["installed"], ["fine"])
+        self.assertFalse(self.tree.load()["mods"]["fine"]["enabled"])
+
     def test_not_a_list(self):
         path = os.path.join(self.tmp.name, "x.json")
         with open(path, "w", encoding="utf-8") as f:

@@ -26,8 +26,10 @@
                                        the active one, or the one before it again (tools/arc_workspace.py); the
                                        switches and plugins stay as they are (RESULT: changed: applied the first time)
     os_mods.py export-list <file>      the installed mods, to share (mods.py export-list)
+    os_mods.py export-code             the same list as one line of text to paste (RESULT: code, count, local)
+    os_mods.py plan-list <file>        what import-list would do, nothing changed (RESULT: install, already, missing)
     os_mods.py import-list <file>      install a shared list's mods from GameBanana (RESULT: installed,
-                                       already, missing)
+                                       already, missing, failed); the file may hold a code instead
 
 status prints one JSON object. The others print "LOG ..." lines and a final "RESULT" line.
 
@@ -525,13 +527,22 @@ def main(argv):
                 u["gamebanana"] = str(state["mods"].get(u["name"], {}).get("gamebanana", ""))
             log(f"{len(found)} mod(s) with a newer file on GameBanana")
             return result(True, updates=found)
-        if cmd in ("export-list", "import-list"):
+        if cmd == "export-code":
+            state = tree.load()
+            rows = [dict(state["mods"][n], name=n) for n in state["order"]]
+            return result(True, code=mods.list_code(rows), count=len(rows),
+                          local=[m.get("title") or m["name"] for m in rows if not m.get("gamebanana")])
+        if cmd in ("export-list", "import-list", "plan-list"):
             if len(argv) < 3:
                 raise mods.Error("name the list file")
+            if cmd == "plan-list":
+                return result(True, **mods.plan_list(tree, argv[2]))
             if cmd == "export-list":
                 written = mods.export_list(tree, argv[2])
                 log(f"{len(written)} mods written to {argv[2]}")
-                return result(True, count=len(written))
+                # (local: the mods with no GameBanana source - a friend's launcher cannot download those)
+                return result(True, count=len(written),
+                              local=[m.get("title") or m["name"] for m in written if not m.get("gamebanana")])
             got = mods.import_list(tree, argv[2], log)
             normalize_picks(tree)
             mods.apply(tree, log)

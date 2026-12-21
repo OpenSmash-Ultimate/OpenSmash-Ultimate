@@ -300,6 +300,13 @@ try
     surface.FrozenTime=15;surface.Navigate("mods");surface.SetMods("{\"mods\":[]}");surface.FrozenTime=20;
     Capture("launcher-mods");
     surface.ShowSharePrompt();surface.FrozenTime=21;Capture("launcher-share");surface.Activate("share_prompt:cancel");
+    // Share mods: each of the box's buttons asks for its own action and closes the box (ModDialogs.cs)
+    foreach(var (button,action) in new[]{("copy","mods:copycode"),("share","mods:export"),("paste","mods:pastecode"),("install","mods:import")})
+    {
+        string? shared=null;void Shared(string id){if(id.StartsWith("mods:")&&id!="mods:refresh")shared=id;}
+        surface.ActionRequested+=Shared;surface.ShowSharePrompt();surface.Activate("share_prompt:"+button);surface.ActionRequested-=Shared;
+        Check(shared==action&&!surface.HasPrompt,"share mods: "+button+" asks for "+action+" and closes the box");
+    }
     surface.ShowModCheck("No file is changed by two turned-on mods.\n\nEvery GameBanana mod is up to date.",[]);surface.FrozenTime=22;Capture("launcher-check");surface.Activate("check_prompt:close");surface.FrozenTime=20;
     // the Mods page's search and its ALL / ON / OFF / WARNINGS (ClassicDetails.cs, ModGroups.cs): made-up mods
     surface.SetMods("{\"mods\":[{\"name\":\"blue-suit\",\"title\":\"Blue Suit\",\"enabled\":true,\"author\":\"Ann\"},{\"name\":\"night-stage\",\"title\":\"Night Stage\",\"enabled\":false,\"online\":\"unsafe\"},{\"name\":\"pack-a\",\"group\":\"pack\",\"group_title\":\"Stage Pack\",\"part\":\"Dawn\",\"enabled\":true},{\"name\":\"pack-b\",\"group\":\"pack\",\"group_title\":\"Stage Pack\",\"part\":\"Dusk\",\"enabled\":false}]}");
