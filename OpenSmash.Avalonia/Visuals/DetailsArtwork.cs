@@ -832,7 +832,9 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("share_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 320 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "Share your installed mods as a list file a friend can install, or install the mods from a list a friend sent you.";
+            float mw = 700 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -844,8 +846,7 @@ public sealed partial class ClassicSurface
             }
             float pad = 32 * s;
             ArtworkTheme.Label(g, "MOD LIST", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            ArtworkTheme.DrawWrapped(g, "Share your installed mods as a list file a friend can install, or install the mods from a list a friend sent you.",
-                FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 60 * s);
+            ArtworkTheme.DrawWrapped(g, body, FB(15 * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wInstall = 210 * s, wShare = 170 * s, wCancel = 120 * s;
             float xInstall = mx + mw - pad - wInstall;
@@ -866,7 +867,8 @@ public sealed partial class ClassicSurface
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("check_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 720 * s, mh = 440 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 720 * s, bodyH = BodyHeight(g, _checkModsText, FB(13.5f * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(ArtworkTheme.Bg2))) g.FillPath(b, p);
@@ -878,8 +880,8 @@ public sealed partial class ClassicSurface
             }
             float pad = 32 * s;
             ArtworkTheme.Label(g, "CHECK MODS", FD(32 * s), A(ArtworkTheme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            ArtworkTheme.DrawWrapped(g, _checkModsText, FB(13.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 80 * s, mw - pad * 2, mh - 180 * s);
-            float bh = 46 * s, by = my + mh - bh - 24 * s, gap = 12 * s;
+            ArtworkTheme.DrawWrapped(g, _checkModsText, FB(13.5f * s), A(ArtworkTheme.Muted), mx + pad, my + 84 * s, mw - pad * 2, mh - 84 * s - 32 * s - 46 * s - 28 * s);
+            float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             bool hasUpdates = _checkModsUpdates.Count > 0;
             float wClose = 130 * s, wInstall = 190 * s;
             float xClose, xInstall = 0;

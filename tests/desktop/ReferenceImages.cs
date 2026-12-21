@@ -41,6 +41,9 @@ static class ReferenceImages
             if(reference=="settings-storage"&&x>=100&&x<930&&y>=246&&y<760)continue;
             // (2026-12-19) More rows (Game language, Aspect ratio, Show advanced settings, Input delay) can make a page scroll: its scroll bar.
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=1340&&x<1360&&y>=246&&y<760)continue;
+            // (2026-12-19) Prompts are as tall as their text (ChangePromptArtwork.cs, PromptHeight; reviewed by eye in the
+            // launcher-share and launcher-check screenshots): the old prompt's area is masked, the page behind it is compared.
+            if(reference is "share" or "check"&&x>=300&&x<1140&&y>=150&&y<660)continue;   // (with the prompt's shadow)
             // (2026-12-19) The Mods page's cards have shorter names and text that fits without "..." (DetailsArtwork.cs,
             // reviewed by eye in the launcher-mods screenshot): the card row is masked, also behind the share and check prompts.
             if(reference is "mods" or "share" or "check"&&x>=100&&x<1340&&y>=200&&y<360)continue;
