@@ -1369,7 +1369,7 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            string body = "You don't have any mods yet. Set up modding first? This installs Skyline and ARCropolis, which every mod needs to load.";
+            string body = "No mods yet. Set up modding first? It installs Skyline and ARCropolis, which all mods need.";
             float mw = 540 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
@@ -1402,7 +1402,7 @@ namespace OpenSmash.Launcher
             AddHit("shader_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            string body = "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.";
+            string body = "Shaders aren't done yet, so effects can stutter the first time they show up. Pick how hard this PC works on them. You can play while they compile.";
             float mw = 760 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
@@ -1514,7 +1514,7 @@ namespace OpenSmash.Launcher
 
             {
                 var st = PushReveal(g, 0);
-                Theme.DrawWrapped(g, "The community plugins movesets and new characters are built on. Downloading them here is the same list OpenSmash Mods keeps under Settings.",
+                Theme.DrawWrapped(g, "Plugins that some movesets and new fighters need.",
                     FB(16 * s), A(Theme.Muted), x, ContentTop * s - 4 * s, cw, 52 * s);
                 PopFade(g, st);
             }
@@ -1559,7 +1559,7 @@ namespace OpenSmash.Launcher
                 int n = Math.Max(0, (int)((logH - 20 * s) / lh));
                 var shown = lines.Skip(Math.Max(0, lines.Length - n)).ToArray();
                 if (shown.Length == 0)
-                    Theme.Label(g, "THE SETUP LOG APPEARS HERE.", FM(11.5f * s), A(Theme.Dim), x + 14 * s, logY + 10 * s, lh, 1.2f * s);
+                    Theme.Label(g, "THE LOG SHOWS UP HERE.", FM(11.5f * s), A(Theme.Dim), x + 14 * s, logY + 10 * s, lh, 1.2f * s);
                 for (int i = 0; i < shown.Length; i++)
                     Theme.DrawText(g, shown[i], FM(11.5f * s), A(Theme.Dim), x + 14 * s, logY + 10 * s + i * lh, cw - 28 * s, lh);
                 PopFade(g, st);
@@ -1886,15 +1886,14 @@ namespace OpenSmash.Launcher
             string names = string.Join(", ", _newMods.Take(4));
             if (count > 4) names += $" and {count - 4} more";
             string body = count == 1
-                ? UiLocale.Interpolate($"{names} was dropped straight into the mods folder, so OpenSmash has not built its plugin yet.")
-                : UiLocale.Interpolate($"{names} were dropped straight into the mods folder, so OpenSmash has not built their plugins yet.");
-            body += " This must be done now: leaving it unbuilt breaks the rest of your mods.";
+                ? UiLocale.Interpolate($"{names} is new in the mods folder.")
+                : UiLocale.Interpolate($"{names} are new in the mods folder.");
             if (build)
                 body += count == 1
-                    ? " Build the plugin now so the game loads it. Only the plugin is built, not the whole game."
-                    : " Build the plugins now so the game loads them. Only the plugins are built, not the whole game.";
+                    ? " Build its plugin now, or your other mods break. Only the plugin is built, not the game."
+                    : " Build their plugins now, or your other mods break. Only the plugins are built, not the game.";
             else
-                body += count == 1 ? " Add it now so the game loads it." : " Add them now so the game loads them.";
+                body += count == 1 ? " Add it now, or your other mods break." : " Add them now, or your other mods break.";
             float mw = 660 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
@@ -1923,7 +1922,7 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("rebuild_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            string refresh = "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", update = "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.";
+            string refresh = "REFRESH PLUGIN only rebuilds the mod plugins. Use it when a moveset or plugin changes.", update = "UPDATE PLUGINS also relinks the game. Use it when a mod hooks or patches the game, or adds a community plugin.";
             float mw = 700 * s, h1 = BodyHeight(g, refresh, FB(14.5f * s), mw), h2 = BodyHeight(g, update, FB(14.5f * s), mw);
             float mh = PromptHeight(h1 + 16 * s + h2, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
@@ -2123,7 +2122,7 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("share_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            string body = "Share your installed mods as a list file a friend can install, or install the mods from a list a friend sent you.";
+            string body = "Save your mods as a list to send a friend, or install mods from a friend's list.";
             float mw = 700 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))

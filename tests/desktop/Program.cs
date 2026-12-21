@@ -295,8 +295,8 @@ try
     var prompt=surface.ShowNewMods(["Synthetic mod"]);surface.FrozenTime=31;Capture("launcher-new-mod");
     surface.Activate("nav:play");Check(!prompt.IsCompleted,"new-mod prompt blocks background actions");
     surface.Activate("newmods:build");Check(prompt.Result=="enable","original new-mod button enables the discovered mod");
-    prompt=surface.ShowPluginPrompt(true,"Synthetic moveset has a new plugin file. Refreshing rebuilds its DLL. The game program stays as it is.");surface.FrozenTime=32;Capture("launcher-plugin-refresh");surface.Activate("plugin_prompt:build");Check(prompt.Result=="refresh","refresh prompt routes to DLL-only rebuild");
-    prompt=surface.ShowPluginPrompt(false,"Synthetic plugin was added. The game has to be updated once so that plugin can run.");surface.FrozenTime=33;Capture("launcher-plugin-update");surface.Activate("plugin_prompt:build");Check(prompt.Result=="build","update prompt routes to game relink");
+    prompt=surface.ShowPluginPrompt(true,"Synthetic moveset has a new plugin file. Refresh rebuilds just that plugin, not the game.");surface.FrozenTime=32;Capture("launcher-plugin-refresh");surface.Activate("plugin_prompt:build");Check(prompt.Result=="refresh","refresh prompt routes to DLL-only rebuild");
+    prompt=surface.ShowPluginPrompt(false,"Synthetic plugin was added. Update once so it can run.");surface.FrozenTime=33;Capture("launcher-plugin-update");surface.Activate("plugin_prompt:build");Check(prompt.Result=="build","update prompt routes to game relink");
     prompt=surface.ShowRebuildPrompt();surface.FrozenTime=34;Capture("launcher-rebuild");surface.Activate("rebuild_prompt:refresh");Check(prompt.Result=="refresh","manual rebuild retains original refresh/update choice");
     prompt=surface.ShowShaderPrompt();surface.FrozenTime=35;Capture("launcher-shader-prompt");surface.Activate("shader_prompt:later");Check(prompt.Result=="later","unfinished shaders can be postponed");
     Check(surface.UpdatePromptEnabled,"update notifications default to enabled with no preference file");

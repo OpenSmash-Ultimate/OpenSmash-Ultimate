@@ -871,7 +871,7 @@ namespace OpenSmash.Launcher
                 _modal = new Prompt
                 {
                     Title = "SHADER COMPILE",
-                    Body = "Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.",
+                    Body = "Pick how hard this PC works on the shaders. Low keeps it usable. High finishes sooner but slows the PC until it's done.",
                     Yes = "HIGH",
                     Mid = "MEDIUM",
                     No = "LOW",
