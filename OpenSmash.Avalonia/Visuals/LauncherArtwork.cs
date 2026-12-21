@@ -25,7 +25,7 @@ public sealed partial class ClassicSurface
                 bool lit = Now % 1.6 < 0.8;
                 using (var b = new SolidBrush(A(Color.FromArgb(lit ? 255 : 51, ArtworkTheme.Accent))))
                     g.FillPolygon(b, new[] { new PointF(left + 3 * s, ky + 4 * s), new PointF(left + 11 * s, ky + 4 * s), new PointF(left + 8 * s, ky + 12 * s), new PointF(left, ky + 12 * s) });
-                string kicker = $"NATIVE RECOMPILATION  \u00B7  GAME {(_version != "" ? _version : "?")}  \u00B7  {PlatformCaption}";
+                string kicker = "NATIVE RECOMPILATION  \u00B7  " + (_version != "" ? $"GAME {_version}  \u00B7  " : "") + PlatformCaption;   // (no "GAME ?")
                 ArtworkTheme.Label(g, kicker, FM(13 * s), A(ArtworkTheme.Muted), left + 21 * s, ky, kh, 13 * s * 0.14f);
                 PopFade(g, st);
             }
@@ -73,7 +73,8 @@ public sealed partial class ClassicSurface
                 float cx = left, cy = 576 * s, chh = 28 * s;
                 var f = FM(12 * s);
                 float sp = 12 * s * 0.06f;
-                foreach (string chip in new[] { RendererChip(), $"{_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}", $"{_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}", "F1  IN-GAME MENU" })
+                // (2026-12-19) The mod and plugin counts are in the status bar below, so they are not chips too.
+                foreach (string chip in new[] { RendererChip(), "F1  IN-GAME MENU" })
                 {
                     float cw = ArtworkTheme.TextWidth(g, chip, f, sp) + 26 * s;
                     using (var p = ArtworkTheme.Para(cx, cy, cw, chh, 6 * s))
@@ -261,7 +262,7 @@ public sealed partial class ClassicSurface
             float sp = 11 * s * 0.12f;
             float lw = ArtworkTheme.Label(g, _built ? "READY" : "NOT BUILT", fb, A(ArtworkTheme.Text), x + dot + 10 * s, y, h, sp);
             string info = _built
-                ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
+                ? (_version != "" ? $"GAME {_version}  /  " : "") + $"{_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"   // (no "GAME ?" when the version is not known)
                 : "RUN THE INSTALLER TO BUILD THE GAME";
             ArtworkTheme.Label(g, info, FM(11 * s), A(ArtworkTheme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);
 
