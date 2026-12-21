@@ -420,7 +420,8 @@ class Pages(MenuTest):
     def test_renderer_row(self):
         """Display > Renderer: the system's own renderer (Windows: auto, then direct3d11), then Vulkan,
         saved in display.ini for the next start (runtime/renderer.h's names)."""
-        own = 'auto (Direct3D 11)' if os.name == 'nt' else 'dxvk'   # (auto says which one this start drew with)
+        own = 'Auto (Direct3D 11)' if os.name == 'nt' else 'Auto (DXVK)'   # (auto says which one this start drew with)
+        saved = 'auto' if os.name == 'nt' else 'dxvk'   # (what display.ini keeps: renderer.h's names)
         m = self.menu()   # (#429: the row shows without the advanced switch)
         m.key('ESC')
         labels = m.labels()
@@ -431,17 +432,17 @@ class Pages(MenuTest):
         self.assertEqual(m.at()['label'], 'Renderer')
         if os.name == 'nt':
             m.key('RIGHT')
-            self.assertEqual(m.row('Renderer')['value'], 'direct3d11')
+            self.assertEqual(m.row('Renderer')['value'], 'Direct3D 11')
             self.assertIn('renderer = direct3d11', (m.dir / 'display.ini').read_text())
             self.assertIn('renderer_menu = direct3d11', (m.dir / 'display.ini').read_text())   # (kept over an older launcher's d3d11)
         m.key('RIGHT')
-        self.assertEqual(m.row('Renderer')['value'], 'vulkan')
+        self.assertEqual(m.row('Renderer')['value'], 'Vulkan')
         self.assertIn('renderer = vulkan', (m.dir / 'display.ini').read_text())
         m.key('RIGHT')
         self.assertEqual(m.row('Renderer')['value'], own)
-        self.assertIn(f'renderer = {own.split()[0]}', (m.dir / 'display.ini').read_text())
+        self.assertIn(f'renderer = {saved}', (m.dir / 'display.ini').read_text())
         m.key('LEFT')
-        self.assertEqual(m.row('Renderer')['value'], 'vulkan')
+        self.assertEqual(m.row('Renderer')['value'], 'Vulkan')
 
     def test_offline(self):
         m = self.menu()
@@ -875,28 +876,28 @@ class Region(MenuTest):
         return m
 
     def test_official_lobby_is_the_default_and_eos_reads_as_it(self):
-        """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby, relay only, and
-        its label says so. Epic Online Services are gone (0.5.0): an "eos" line reads as the official lobby.)"""
+        """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby, relay only,
+        shown as the launchers name it: Official servers. Epic Online Services are gone (0.5.0): an "eos" line reads as the official lobby.)"""
         m = self.online()
-        self.assertEqual(m.row('Online mode')['value'], 'official lobby (relay only, EU / NA East / SA)')
+        self.assertEqual(m.row('Online mode')['value'], 'Official servers')
         self.assertIn('Server region', m.labels())
         e = self.online('eos')
-        self.assertEqual(e.row('Online mode')['value'], 'official lobby (relay only, EU / NA East / SA)')
+        self.assertEqual(e.row('Online mode')['value'], 'Official servers')
         self.assertIn('Server region', e.labels())
         self.assertNotIn('Epic', ' '.join(e.labels()))
         e.go_to('Online mode')
-        e.key('LEFT')   # (the first choice: around to the last, Host a room; then This network)
+        e.key('LEFT')   # (the first choice: around to the last, Host a room; then LAN)
         e.key('LEFT')
-        self.assertEqual((e.row('Online mode')['value'], e.file('online_server.txt')), ('this network (LAN)', 'lan'))
+        self.assertEqual((e.row('Online mode')['value'], e.file('online_server.txt')), ('LAN', 'lan'))
 
     def test_auto_then_each_region(self):
         m = self.online(files={'config/server_region_auto.txt': 'eu 24 1700000000\n'})
         r = m.row('Server region')
-        self.assertEqual((r['value'], r['kind']), ('Auto (EU, 24 ms)', 1))
+        self.assertEqual((r['value'], r['kind']), ('Auto (Europe, 24 ms)', 1))
         self.assertIn('Players on another region are not listed.', r['help'])
         self.assertEqual(m.labels().index('Server region'), m.labels().index('Online mode') + 1)
         m.go_to('Server region')
-        for value, saved in (('EU', 'eu'), ('NA East', 'na-east'), ('South America', 'sa'), ('Auto (EU, 24 ms)', 'auto')):
+        for value, saved in (('Europe', 'eu'), ('North America East', 'na-east'), ('South America', 'sa'), ('Auto (Europe, 24 ms)', 'auto')):
             m.key('RIGHT')
             self.assertEqual((m.row('Server region')['value'], m.file('config/server_region.txt')), (value, saved))
         m.key('LEFT')
@@ -907,13 +908,13 @@ class Region(MenuTest):
         self.assertEqual(m.row('Server region')['value'], 'South America')
 
     def test_the_file_as_it_is_read(self):
-        for text, value in (('NA-East\n', 'NA East'), ('# mine\neu\n', 'EU'), ('moon\n', 'Auto (NA East, 31 ms)'), ('auto\n', 'Auto (NA East, 31 ms)')):
+        for text, value in (('NA-East\n', 'North America East'), ('# mine\neu\n', 'Europe'), ('moon\n', 'Auto (North America East, 31 ms)'), ('auto\n', 'Auto (North America East, 31 ms)')):
             m = self.online(files={'config/server_region.txt': text, 'config/server_region_auto.txt': 'na-east 31 1700000000\n'})
             self.assertEqual(m.row('Server region')['value'], value, text)
 
     def test_auto_not_measured_yet(self):
         m = self.online(files={'config/keep.txt': ''})   # (the folder, no pick kept: asked in the background, shown when known)
-        self.assertIn(m.row('Server region')['value'], ('Auto', 'Auto (EU, 24 ms)'))
+        self.assertIn(m.row('Server region')['value'], ('Auto', 'Auto (Europe, 24 ms)'))
         self.assertTrue(until(lambda: (m.file('config/server_region_auto.txt') or '').startswith('eu 24 '), 5))   # (kept for the next start)
 
     def test_only_with_the_official_lobby(self):
@@ -1189,7 +1190,7 @@ class RealLobby(MenuTest):
 
 
 class Lan(MenuTest):
-    """LAN discovery (net.h): Online > Online mode > this network (online_server.txt "lan"), and the
+    """LAN discovery (net.h): Online > Online mode > LAN (online_server.txt "lan"), and the
     Lobby page's row of the rooms heard on this network, or of the host's own room announced there.
     The beacons go to 127.0.0.1 only (the host's relay on loopback; SSBU_NET_LAN_TEST=1 for the finder),
     on a free port."""
@@ -1210,7 +1211,7 @@ class Lan(MenuTest):
         guest.key('ENTER')
         self.assertEqual(guest.toast(), 'In a room on this network: Local Wireless > Rooms List')
         guest.type('3')
-        self.assertEqual(guest.row('Online mode')['value'], 'this network (LAN)')
+        self.assertEqual(guest.row('Online mode')['value'], 'LAN')
         self.assertEqual(guest.row('Netplay version')['note'], 'this network: 2')
         self.assertIn('room lanroom', guest.row('Now')['value'])
 
@@ -1227,7 +1228,7 @@ class Lan(MenuTest):
         m.type('3')
         m.go_to('Online mode')
         for _ in range(5):
-            if m.row('Online mode')['value'] == 'this network (LAN)':
+            if m.row('Online mode')['value'] == 'LAN':
                 break
             m.key('RIGHT')
         self.assertEqual(m.file('online_server.txt'), 'lan')
