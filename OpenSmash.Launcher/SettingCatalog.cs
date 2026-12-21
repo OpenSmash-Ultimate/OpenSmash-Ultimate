@@ -54,10 +54,10 @@ namespace OpenSmash.Launcher
                     Help = "Applies the next time you press Play." },
             new() { Key = "volume", Tab = "Game", Label = "Volume", GameLabel = "Volume", Kind = SettingKind.Slider,
                     Help = "Applies the next time you press Play." },
-            new() { Key = "complete_save", Tab = "Game", Label = "Complete save", Kind = SettingKind.Check, In = SettingLaunchers.WinForms,
+            new() { Key = "complete_save", Tab = "Game", Label = "Complete save", In = SettingLaunchers.WinForms,
                     Values = OnOff, Labels = OnOffLabels,
                     Help = "Your save is backed up first." },
-            new() { Key = "unlock_fighters", Tab = "Game", Label = "Unlock all fighters", Kind = SettingKind.Check, In = SettingLaunchers.WinForms,
+            new() { Key = "unlock_fighters", Tab = "Game", Label = "Unlock all fighters", In = SettingLaunchers.WinForms,
                     Values = OnOff, Labels = OnOffLabels,
                     Help = "Base-game fighters only." },
 
