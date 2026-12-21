@@ -15,5 +15,9 @@ AMD, NVIDIA and Intel. Their updated wording has separate regression checks;
 settings column geometry and all other original pixels remain compared. The settings tabs appended after Storage (Game, and Advanced on Windows) are masked; every original tab is still compared. Portable Skia
 checks still render all states, but do not claim pixel equivalence to GDI+.
 
+The settings rows (names, choices, help lines and their order on Display, Graphics, Audio,
+Controllers and the open list) are masked since they were rewritten from the shared list in
+`OpenSmash.Launcher/SettingCatalog.cs`; `tests/test_setting_catalog.py` checks that wording.
+
 Keep the baselines unchanged when editing the launcher. Changes require deliberate
 visual review; do not regenerate expected images from the implementation under test.

@@ -55,6 +55,10 @@ static class ReferenceImages
             if(reference=="plugins"&&x>=100&&x<1340&&y>=196&&y<266)continue;
             // Upstream's Remap a controller row comes after controllers.ini.
             if(reference=="settings-controllers"&&x>=100&&x<1340&&y>=553)continue;
+            // (2026-12-19) The rows' names, choices and help lines are rewritten and Display's rows reordered
+            // (OpenSmash.Launcher/SettingCatalog.cs, reviewed by eye in its screenshots): the rows are masked; the header,
+            // the tabs and the page around them are still compared. Their wording is checked by tests/test_setting_catalog.py.
+            if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=100&&x<1340&&y>=246&&y<760)continue;
             if(!a.Slice(y*expected.RowBytes+x*4,4).SequenceEqual(b.Slice(y*actual.RowBytes+x*4,4))){differences++;x0=Math.Min(x0,x);y0=Math.Min(y0,y);x1=Math.Max(x1,x);y1=Math.Max(y1,y);}
         }
         if(differences!=0)throw new Exception($"{name}: {differences} pixels differ from the original Windows launcher (x {x0}-{x1}, y {y0}-{y1}).");

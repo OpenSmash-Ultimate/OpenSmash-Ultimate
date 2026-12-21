@@ -46,38 +46,7 @@ namespace OpenSmash.Launcher
         float _modThumbH;
         int _modMaxScroll;
 
-        static readonly Dictionary<string, string> SettingInfo = new()
-        {
-            ["window"] = "A window you can resize, borderless over the monitor, or full screen. F11 switches while playing.",
-            ["window_size"] = "The inside of the window. The picture stays 16:9.",
-            ["pacing"] = "Steady 60 on any monitor. G-Sync / FreeSync shows each frame as soon as it is ready.",
-            ["render_scale"] = "How big the game draws. 2 is four times the pixels of 1.",
-            ["gpu"] = "Auto picks the fastest card.",
-            ["renderer"] = "Auto: Vulkan on AMD, NVIDIA and Intel cards, Direct3D 11 on others, and Direct3D 11 whenever Vulkan cannot start.",
-            ["hide_cursor"] = "Hides the pointer over the game after 2 seconds without moving it.",
-            ["overlay"] = "The frame rate in the corner. F1 shows or hides it while playing.",
-            ["theme_preset"] = "Built-in palettes and your saved themes. Manual color edits are kept as custom colors.",
-            ["theme_save"] = "Save all three colors as a named preset. Existing names ask before replacement.",
-            ["theme_accent"] = "Buttons and highlights. Click to open the color picker.",
-            ["theme_background"] = "Click to open the color picker.",
-            ["theme_text"] = "Pick a color readable against your background.",
-            ["theme_reset"] = "Restore the original launcher colors.",
-            // (Settings > Save, 0.6.0: OpenSmash.Core CompleteSave.cs; written before each start, with the game closed, after a copy in save_backups)
-            ["complete_save"] = "Everything unlocked and already shown: no unlock announcements. Off: unlock things by playing.",
-            ["unlock_fighters"] = "Every base-game fighter selectable, also with Complete save off. DLC fighters stay as the game sets them.",
-            ["ui_language"] = "The launcher and external menu share this language. The game language is set separately.",
-            ["volume"] = "The game's whole sound (display.ini volume, the same setting as the in-game menu's Volume row). 100 is full. It applies the next time you press Play.",
-            ["name"] = "What other players see. Leave it empty and the game picks one.",
-            ["lobby"] = "Official lobby: your region's server, every match relayed. Private: only players with the same code. LAN: players on this network. Offline: no network.",
-            ["region"] = "Players on another region are not listed.",   // (Europe, North America East or South America: OpenSmash.Core.OnlineSettings)
-            ["code"] = "A word your friends type too. Capital letters count.",
-            ["server"] = "host:port of a lobby you run, for example 192.168.1.20:39420.",
-            ["direct"] = "Rooms on this network and private rooms only. On is faster and announces your room. The official lobbies never connect players directly.",
-            ["keyboard_player"] = "The keyboard adds to that player's controller.",
-            ["background"] = "Off: controllers work only while the game's window is in front.",
-            ["remap"] = "Pick a connected controller, then press the button you want for each of the game's buttons. Saved for that model of controller, on any port.",
-            ["pads"] = "Pins and button layouts. Each controller is also set up in the game, under Controllers.",
-        };
+        // (each row's help line: SettingCatalog.Help, shared with OpenSmash.Avalonia)
 
         // ---------------------------------------------------------------------------
         // Animation clock, hover progress and the pointer for parallax
