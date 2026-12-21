@@ -316,6 +316,7 @@ namespace OpenSmash.Launcher
             Activated += (s, e) =>
             {
                 NewsReadReload();
+                if (_view == "mods" && !Busy) UpdateMods();   // (2026-12-20: mods put in the folder by hand show up; there is no REFRESH any more)
                 if (_settingsLoaded) { ReloadSettingsIfChanged(); return; }
                 string before = _rendererIni;
                 ReadRendererIni();
@@ -1803,8 +1804,7 @@ namespace OpenSmash.Launcher
             int h = 22 + 22;
             if (!string.IsNullOrEmpty(m.Sub)) h += 18;
             if (m.HasChips || !string.IsNullOrEmpty(m.Meta)) h += 26;
-            if (!string.IsNullOrEmpty(m.About)) h += 44;
-            return Math.Max(68, h + 16);
+            return Math.Max(68, h + 16);   // (2026-12-20: a mod's description is no longer in the list)
         }
 
         // ---- Storage: where dump\ and build\ live (tools/data_location.py), and moving them to another drive ----
@@ -5822,7 +5822,9 @@ namespace OpenSmash.Launcher
         public string Code = "";
         public int Added, Merged, Skipped, KeptShared;
         public int RowH = 68;
-        public bool HasChips => Online.Length > 0 || NewSlots || Code.Length > 0 || Added > 0 || Merged > 0 || Skipped > 0 || KeptShared > 0;
+        /// <summary>(2026-12-20) only what needs the player's attention is a chip in the list: online trouble, an unbuilt plugin,
+        /// files not loaded. ONLINE SAFE, new slots, file and patch counts are left out.</summary>
+        public bool HasChips => Online is "unsafe" or "same" or "caution" || Code == "waiting" || Skipped > 0;
     }
 
     class SettingTab

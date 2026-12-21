@@ -541,7 +541,6 @@ public sealed partial class ClassicSurface
                 float sp = 11 * s * 0.16f;
                 int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
                 ArtworkTheme.Label(g, $"INSTALLED  ({packages})", hf, A(ArtworkTheme.Dim), x, top - 26 * s, 20 * s, sp);
-                ArtworkTheme.Label(g, "FILES", hf, A(ArtworkTheme.Dim), 0, top - 26 * s, 20 * s, sp, StringAlignment.Far, sizeR);
                 ArtworkTheme.Label(g, "ON", hf, A(ArtworkTheme.Dim), typeX, top - 26 * s, 20 * s, sp);
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
@@ -620,7 +619,7 @@ public sealed partial class ClassicSurface
                 float pickW = m.Pick ? 120 * s : 0;
                 float pickGap = m.Pick ? 14 * s : 0;
                 float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
-                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.About) || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
+                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
                 float textW = Math.Max(40 * s, filesRight - tx - 108 * s);
                 if (!detailed)
                     ArtworkTheme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? ArtworkTheme.Text : ArtworkTheme.Dim), tx, ry, textW, rowH);
@@ -648,25 +647,14 @@ public sealed partial class ClassicSurface
                             if (bx >= limit - 40 * s) return;
                             bx += Badge(g, text, bx, ty, bg, fg, outline) + 6 * s;
                         }
-                        var ink = Color.FromArgb(36, 255, 255, 255);
                         if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
                         else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), ArtworkTheme.Warn);
                         else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), ArtworkTheme.Warn);
-                        else if (m.Online == "safe") Chip("ONLINE SAFE", Color.FromArgb(40, 61, 255, 138), ArtworkTheme.Ready);
-                        if (m.NewSlots) Chip("NEW COSTUME SLOTS", Color.FromArgb(40, 59, 224, 255), ArtworkTheme.Info);
                         if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
-                        else if (m.Code == "built") Chip("PLUGIN BUILT IN", Color.FromArgb(40, 61, 255, 138), ArtworkTheme.Ready);
-                        if (m.Added > 0) Chip(m.Added + " NEW FILES", ink, ArtworkTheme.Muted, true);
-                        if (m.Merged > 0) Chip(m.Merged + " PATCHES", ink, ArtworkTheme.Muted, true);
-                        if (m.KeptShared > 0) Chip(m.KeptShared + " ON ALL COSTUMES", ink, ArtworkTheme.Muted, true);
                         if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
                         ty += 26 * s;
                     }
-                    if (!string.IsNullOrEmpty(m.About))
-                        ArtworkTheme.DrawWrapped(g, m.About, FB(12 * s), A(ArtworkTheme.Muted), tx, ty, textW, 42 * s);
                 }
-                if (!m.Header)
-                    ArtworkTheme.Label(g, (m.Files + " FILES").ToUpperInvariant(), FM(12 * s), A(ArtworkTheme.Dim), 0, ry, rowH, 0, StringAlignment.Far, filesRight);
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;
                 if (m.Pick && m.Variants.Length > 0)
@@ -741,7 +729,7 @@ public sealed partial class ClassicSurface
                 float bx = x, by = H - 104 * s, bh = 38 * s;
                 var f = FB(12 * s, true);
                 bool busy = Busy;
-                foreach (var (key, label) in new[] { ("open", "OPEN FOLDER"), ("add", "ADD MOD"), ("remove", "REMOVE"), ("refresh", "REFRESH"), ("rebuild", "REBUILD PLUGINS") })
+                foreach (var (key, label) in new[] { ("add", "ADD MOD"), ("open", "OPEN FOLDER"), ("remove", "REMOVE"), ("rebuild", "REBUILD PLUGINS") })   // (2026-12-20: no REFRESH: the list is checked again when the window comes back)
                 {
                     string id = $"act:{key}";
                     bool enabled = key == "open" || !busy;
