@@ -2720,10 +2720,12 @@ static void mod_sweep_start(void) {
     if (t) CloseHandle(t);
     else InterlockedExchange(&mod_sweeping, 0);
 }
-/* SSBU_VK_DROP_CACHE_FIRST=1 (OpenSmash runtime round 4, default off; with SSBU_VK_CACHE_DROP): a fight's sweep waits for the
- * pipeline cache's drop (up to 30 s). With the modules given back first, the cache's destroy then took 1.5-2.2 s
- * instead of 65-75 ms and the frames around it ran 50-233 ms (on 12 processors and on 4 alike); dropping the modules
- * only after it did not help (the destroy is slow once they are gone, not beside the sweep). */
+/* The pipeline cache goes first (OpenSmash runtime round 4; part of SSBU_VK_CACHE_DROP since round 5): with both drops on
+ * (SSBU_VK_MOD_DROP, SSBU_VK_CACHE_DROP), a fight's sweep waits for the pipeline cache's drop (up to 30 s). With the modules
+ * given back first, the cache's destroy then took 1.5-2.2 s instead of 65-75 ms and the frames around it ran 50-233 ms (on
+ * 12 processors and on 4 alike); dropping the modules only after it did not help (the destroy is slow once they are gone,
+ * not beside the sweep). Without SSBU_VK_CACHE_DROP nothing waits (pc_drop_pending is 0). SSBU_VK_DROP_CACHE_FIRST=0 (tests
+ * only): the old order, the modules first. */
 static int pc_drop_pending(void);   /* (below, with the cache drop) */
 static void mod_drop_tick(void) {   /* (each frame, the drawing thread) */
     static u32 fight_frames, off_frames, frames;
@@ -2733,7 +2735,7 @@ static void mod_drop_tick(void) {   /* (each frame, the drawing thread) */
     if (!mod_recs) return;
     if (early < 0) { const char *e = getenv("SSBU_VK_MOD_DROP_EARLY"); early = e ? atoi(e) : 0; }
     if (early > 0 && ++frames == (u32)early) mod_sweep_start();
-    if (cache_first < 0) { const char *e = getenv("SSBU_VK_DROP_CACHE_FIRST"); cache_first = e && *e == '1'; }
+    if (cache_first < 0) { const char *e = getenv("SSBU_VK_DROP_CACHE_FIRST"); cache_first = !(e && *e == '0'); }
     if (game_fight_on_vk()) {
         off_frames = 0;
         ++fight_frames;
