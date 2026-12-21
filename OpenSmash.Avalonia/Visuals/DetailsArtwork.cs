@@ -408,35 +408,31 @@ public sealed partial class ClassicSurface
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
             // (2026-12-20, as the Windows launcher's Storage card) Save disk space, an On / Off row between the text and the
             // buttons: macOS builds don't read the data in place (tools/build_game.py data_in_place), so it has none.
             bool saveRow = SaveDiskSupported && Project != null;
             float saveH = saveRow ? 78 * s : 0;
             float pad = 30 * s;
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
             // (as tall as what it holds, as the Update card: no empty band between the text and the buttons)
             float textH;
             using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit })
-                textH = Math.Max(44 * s, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(text), FB(14 * s), (int)Math.Max(1, cwIn - pad * 2), sf).Height + 4 * s);
+                textH = Math.Max(44 * s, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(text), FB(14 * s), (int)Math.Max(1, textW), sf).Height + 4 * s);
             // (2026-12-19) A card narrower than its two buttons (a window narrower than 16:9): Refresh on a row of its own above
             // Move, each no wider than the card. At 16:9 they share one row as before.
             float bh = 44 * s, gap = 12 * s, inner = cwIn - pad * 2, wMove = 260 * s, wRef = 150 * s;
             bool stack = wRef + gap + wMove > inner;
             float extra = stack ? bh + gap : 0, kMove = stack ? Math.Min(1, inner / wMove) : 1;
             wMove *= kMove;
-            float ch = Math.Min(viewH, 140 * s + saveH + textH + extra);
+            float ch = Math.Min(viewH, 118 * s + saveH + textH + extra);
             using (var p = ArtworkTheme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
                 using (var pen = new Pen(A(ArtworkTheme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
             }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            ArtworkTheme.Label(g, "STORAGE", hf, A(ArtworkTheme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + ArtworkTheme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
-            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH - extra));
+            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 28 * s, textW, Math.Max(0, ch - 118 * s - saveH - extra));
             float by = listTop + ch - bh - 28 * s, byRef = by - extra;
             float xMove = x + cwIn - pad - wMove, xRef = stack ? x + cwIn - pad - wRef : xMove - gap - wRef;
             bool can = !_storageBusy;
@@ -474,8 +470,9 @@ public sealed partial class ClassicSurface
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
             float pad = 30 * s, bh = 44 * s, gap = 12 * s, inner = cwIn - pad * 2;
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
             float wApply = 150 * s, wCheck = 210 * s, wBuild = 220 * s;
             bool showApply = _updateState == "available" || _updateApplying;
             // (2026-12-19) A card narrower than its buttons' row (a window narrower than 16:9, Windows Snap): Build on a row of
@@ -489,9 +486,9 @@ public sealed partial class ClassicSurface
             float Measure(string text, Font font, float cap)
             {
                 using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
-                return Math.Min(cap, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(text), font, (int)Math.Max(1, cwIn - pad * 2), sf).Height + 2 * s);
+                return Math.Min(cap, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(text), font, (int)Math.Max(1, textW), sf).Height + 2 * s);
             }
-            float ty = listTop + 90 * s;
+            float ty = listTop + 76 * s;
             float msgH = Measure(message, FB(15 * s), 64 * s);
             float detailY = ty + msgH + 8 * s;
             float detailH = string.IsNullOrEmpty(_updateDetail) ? 0 : Measure(_updateDetail, FB(13 * s), 54 * s);
@@ -506,11 +503,6 @@ public sealed partial class ClassicSurface
                 using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
                 using (var pen = new Pen(A(ArtworkTheme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
             }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            ArtworkTheme.Label(g, "UPDATE", hf, A(ArtworkTheme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + ArtworkTheme.TextWidth(g, "UPDATE", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
             string status; Color color;
             switch (_updateState)
             {
@@ -521,9 +513,9 @@ public sealed partial class ClassicSurface
                 case "error": status = "COULD NOT CHECK"; color = ArtworkTheme.Muted; break;
                 default: status = "NOT CHECKED YET"; color = ArtworkTheme.Dim; break;
             }
-            ArtworkTheme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
-            ArtworkTheme.DrawWrapped(g, message, FB(15 * s), A(ArtworkTheme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
-            if (!string.IsNullOrEmpty(_updateDetail)) ArtworkTheme.DrawWrapped(g, _updateDetail, FB(13 * s), A(ArtworkTheme.Dim), x + pad, detailY, cwIn - pad * 2, detailH);
+            ArtworkTheme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 24 * s, 34 * s, 0.34f * s);
+            ArtworkTheme.DrawWrapped(g, message, FB(15 * s), A(ArtworkTheme.Muted), x + pad, ty, textW, 64 * s);
+            if (!string.IsNullOrEmpty(_updateDetail)) ArtworkTheme.DrawWrapped(g, _updateDetail, FB(13 * s), A(ArtworkTheme.Dim), x + pad, detailY, textW, detailH);
             // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too)
             if (Project != null) ArtworkTheme.Label(g, OpenSmash.Core.VersionInfo.Line(Project.Root), FM(12 * s), A(ArtworkTheme.Dim), x + pad, verY, 16 * s, 12 * s * 0.08f);
             if (commits)
@@ -533,8 +525,10 @@ public sealed partial class ClassicSurface
                 ArtworkTheme.Label(g, versions, vf, A(ArtworkTheme.Dim), x + pad, verY + 22 * s, 16 * s, 12 * s * 0.08f);
             }
             if (stack) { wCheck *= k; wApply *= k; wBuild *= kBuild; } else kBuild = 1;
-            float xApply = stack ? x + pad + wCheck + gap : x + cwIn - pad - wApply, xBuild = x + pad;
-            float xCheck = stack ? x + pad : showApply ? xApply - gap - wCheck : xBuild + wBuild + gap;
+            float xApply = stack ? x + pad + wCheck + gap : x + cwIn - pad - wApply;
+            // (the buttons end at the card's right edge, the main one last, as on Storage and DLC)
+            float xCheck = stack ? x + pad : (showApply ? xApply - gap : x + cwIn - pad) - wCheck;
+            float xBuild = stack ? x + pad : xCheck - gap - wBuild;
             bool canCheck = !_updateChecking && !_updateApplying;
             // Rebuild action (main's update:build, tools/rebuild-all.ps1): MainWindow.RebuildAll.
             bool canBuild = !Busy && canCheck;
