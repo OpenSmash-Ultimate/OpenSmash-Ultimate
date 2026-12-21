@@ -59,5 +59,48 @@ class PluginsFirstTests(unittest.TestCase):
         self.assertFalse(wanted(a))
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows only')
+class BootCTests(unittest.TestCase):
+    """main's C written beside the data (BootC, tools/boot_c.py): once the plugins are there, never a build's failure."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='boot-c-test-')
+        self.addCleanup(temp.cleanup)
+        self.top = Path(temp.name)
+        (self.top / 'tools').mkdir()
+        self.g = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_boot_c')['plugins_first'].__globals__
+        self.logged = []
+        self.g.update(ROOT=str(self.top), log=self.logged.append)
+
+    def tool(self, name, text):
+        (self.top / 'tools' / name).write_text(text, encoding='utf-8')
+
+    def both(self):
+        boot = self.g['BootC'](3)
+        fetching = self.g['PluginsFetch'](then=boot.start)
+        ok = fetching.finish()
+        boot.finish()
+        return ok, boot
+
+    def test_after_the_plugins(self):
+        self.tool('std_plugins.py', "open('fetched', 'w').close()")
+        self.tool('boot_c.py', "import os, sys; assert os.path.exists('fetched'); print('[ 5%] writing'); "
+                               "print('main: 2 files, 1 MB of C, ' + ' '.join(sys.argv[1:]))")
+        self.assertTrue(self.both()[0])
+        self.assertEqual(self.logged, ['  main: 2 files, 1 MB of C, dump\\exefs --out build --jobs 3'])
+
+    def test_not_without_them(self):
+        self.tool('std_plugins.py', 'raise SystemExit(1)')
+        ok, boot = self.both()
+        self.assertFalse(ok)
+        self.assertIsNone(boot.proc)
+
+    def test_a_failure_is_only_said(self):
+        self.tool('std_plugins.py', '')
+        self.tool('boot_c.py', "raise SystemExit('no room')")
+        self.assertTrue(self.both()[0])
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn('no room', self.logged[0])
+
+
 if __name__ == '__main__':
     unittest.main()

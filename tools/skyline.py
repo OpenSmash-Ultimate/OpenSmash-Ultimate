@@ -443,6 +443,18 @@ def seed_lists(p):
                 f.writelines(l + "\n" for l in new)
 
 
+def hook_lists(p):
+    """dump/skyline's lists as a sync leaves them before any plugin has run: the standard plugins' seed, and the
+    functions the runtime hooks itself (NATIVE_HOOKS)."""
+    os.makedirs(p.skyline, exist_ok=True)
+    seed_lists(p)
+    have = open(p.hooks, encoding="utf-8").read().split("\n") if os.path.exists(p.hooks) else []
+    missing = [h for h in NATIVE_HOOKS if h not in have]
+    if missing:
+        with open(p.hooks, "a", encoding="utf-8", newline="\n") as f:
+            f.writelines(h + "\n" for h in missing)
+
+
 def prune_patches(p, live, log=print):
     """Drop from dump/skyline/patches.txt the code patches of plugins no longer loaded (turned off,
     removed, or another build of one, under a new module name): compiled into the game, they'd go on
@@ -476,13 +488,7 @@ def sync(tree, log=print, jobs=1, c_later=False):
     of the whole game follows, which writes every plugin's C itself (recomp.py all: this one's has no stamp, so it was
     written again there): not here too."""
     p = Paths(tree)
-    os.makedirs(p.skyline, exist_ok=True)
-    seed_lists(p)
-    have = open(p.hooks, encoding="utf-8").read().split("\n") if os.path.exists(p.hooks) else []
-    missing = [h for h in NATIVE_HOOKS if h not in have]
-    if missing:
-        with open(p.hooks, "a", encoding="utf-8", newline="\n") as f:
-            f.writelines(h + "\n" for h in missing)
+    hook_lists(p)
     record = load_record(p)
     names = []
     owner = {}   # (each plugin's mod: plugins_all.txt, write_list)
@@ -1463,7 +1469,7 @@ NOT_BUILT = ("tools/modmanager/", "tools/weblauncher/", "tools/app_window.py", "
              "tools/csk.py", "tools/miis.py", "tools/unlock_all.py", "tools/install_opensmash.ps1", "tools/install_windowsmash.ps1",
              "tools/update.py", "tools/arc.py", "tools/prc.py", "tools/msbt.py",
              "tools/skyline.py", "tools/shader_aot.py", "tools/find_python.bat", "tools/hdr.py", "tools/hdr_motion.py", "tools/hdr_menu.py",
-             "tools/arc_workspace.py", "tools/nro_repair.py")
+             "tools/arc_workspace.py", "tools/nro_repair.py", "tools/boot_c.py")
 # (0.6.2) Another system's build files are not part of this one's program: 0.6.1 changed tools/linux/ only (and runtime
 # sources under #ifdef __linux__), and every Windows game was rebuilt for it. runtime/*.c stay: they build everywhere.
 if os.name == "nt":

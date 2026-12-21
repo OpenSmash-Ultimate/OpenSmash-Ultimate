@@ -1653,15 +1653,17 @@ class PluginsFetch:
         return (getattr(a, "std_plugins", False) and not a.prepare_only and not LINUX and not MACOS and not os.path.exists(EXE)
                 and os.environ.get("SSBU_PLUGINS_FIRST", "1").strip() != "0")
 
-    def __init__(self):
+    def __init__(self, then=None):
         self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "std_plugins.py"), "fetch"], cwd=ROOT,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        self.said = b""
+        self.said, self.then = b"", then   # (then: what is started once they are there)
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
 
     def read(self):
         self.said = self.proc.stdout.read()
+        if self.proc.wait() == 0 and self.then:
+            self.then()
 
     def finish(self):
         """Whether it worked; what it said is shown now."""
@@ -1670,6 +1672,46 @@ class PluginsFetch:
         for line in self.said.decode("utf-8", "replace").splitlines():
             log(line)
         return code == 0
+
+
+class BootC:
+    """main's C (and the SDK's) written while the game data is prepared (tools/boot_c.py), once the standard plugins are
+    there: the first minute of the build, and the data's steps leave most of the processor idle. It runs at a lower
+    priority than theirs. Whatever comes of it the build that follows is the same: a module whose C is not there, or was
+    written for other hook points, is written then. SSBU_BOOT_C_EARLY=0: all in the build, as before."""
+    def __init__(self, jobs):
+        self.jobs, self.proc, self.lines = jobs, None, b""
+
+    @staticmethod
+    def wanted():
+        return not LINUX and not MACOS and os.environ.get("SSBU_BOOT_C_EARLY", "1").strip() != "0"
+
+    def start(self):
+        self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "boot_c.py"), os.path.join("dump", "exefs"),
+                                      "--out", "build", "--jobs", str(self.jobs)], cwd=ROOT, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+        atexit.register(self.stop)   # (a build that fails does not leave it running)
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        self.lines = self.proc.stdout.read()
+
+    stop = DataCheck.stop
+
+    def finish(self):
+        """Waits for it (the build would write what is left with the same processors) and shows what it wrote."""
+        if not self.proc:   # (the plugins could not be fetched)
+            return
+        self.thread.join()
+        said = [line for line in self.lines.decode("utf-8", "replace").splitlines() if line.strip()]
+        if self.proc.wait():
+            log("  (the program's C could not be written beside the data; the build writes it: "
+                + (said[-1].strip() if said else "no reason given") + ")")
+            return
+        for line in said:
+            if " files, " in line and not line.lstrip().startswith("["):
+                log("  " + line)
 
 
 def plugins_first(jobs=None, fetching=None):
@@ -1813,7 +1855,12 @@ def build(a):
         extract_exefs(the_program()[2], keys)
         check_program(the_program()[2], game)
 
-    fetching = PluginsFetch() if PluginsFetch.wanted(a) else None
+    boot_c = fetching = None
+    if PluginsFetch.wanted(a):
+        if BootC.wanted() and not romfs_done:   # (nothing to do it beside otherwise)
+            gb = installed_ram_gb()
+            boot_c = BootC(min(a.jobs or 99, jobs_for_ram(gb) if gb else 4))   # (as many writers as the build's: gen_jobs)
+        fetching = PluginsFetch(then=boot_c.start if boot_c else None)
 
     log(shown("\n[5/9] The fonts: your firmware's (dump\\fonts), or the open ones without it"))
     if fonts_from is None:
@@ -1927,6 +1974,8 @@ def build(a):
             free_program(game_library(), os.path.relpath(game_library(), ROOT))
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             plugins_first(a.jobs, fetching)
+            if boot_c:
+                boot_c.finish()
         if not MACOS:
             log("  for {}: {}".format(*instruction_set()))
         jobs = gen_jobs = a.jobs
