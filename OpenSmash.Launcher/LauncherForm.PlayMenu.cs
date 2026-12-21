@@ -432,7 +432,7 @@ namespace OpenSmash.Launcher
             {
                 float lx = bx + 8 * s, lh = 24 * s, ly = actY + (actH - lh) / 2;
                 lx += PaintLink(g, "play:leaderboard", "Leaderboard", lx, ly, lh) + 22 * s;
-                if (ArenaTabOn && a.Installed) PaintLink(g, "arena:settings", "Arena settings", lx, ly, lh);
+                if (ArenaTabOn && a.Installed) PaintLink(g, "arena:settings", "Arena settings", lx, ly, lh);   // (SSBU Arena's own settings window)
             }
 
             // what the state says; the progress; the player's tier, rating and place when the board has them
