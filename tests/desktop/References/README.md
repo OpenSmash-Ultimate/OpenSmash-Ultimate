@@ -12,7 +12,7 @@ preserved images on Windows. Only live elapsed-clock text in the build view is
 masked, with the same rectangles as the retired reference harness. The graphics
 renderer caption and help text are also masked: upstream now enables Vulkan on
 AMD, NVIDIA and Intel. Their updated wording has separate regression checks;
-settings column geometry and all other original pixels remain compared. The settings tabs appended after Storage (Game, and Advanced on Windows) are masked; every original tab is still compared. Portable Skia
+settings column geometry and all other original pixels remain compared. The settings tabs appended after Storage (Game, and Advanced on Windows) are masked; every original tab is still compared. Since the settings rows show their help text as a tooltip and are shorter, the row lists of the settings pages are masked below the tabs; the header and tabs are still compared. Portable Skia
 checks still render all states, but do not claim pixel equivalence to GDI+.
 
 The settings rows (names, choices, help lines and their order on Display, Graphics, Audio,

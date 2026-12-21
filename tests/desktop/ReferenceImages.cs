@@ -58,6 +58,7 @@ static class ReferenceImages
             // (2026-12-19) The rows' names, choices and help lines are rewritten and Display's rows reordered
             // (OpenSmash.Launcher/SettingCatalog.cs, reviewed by eye in its screenshots): the rows are masked; the header,
             // the tabs and the page around them are still compared. Their wording is checked by tests/test_setting_catalog.py.
+            // The rows are also shorter and their help text shows on hover only (DetailsArtwork.cs, PaintSettingTip): same mask.
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=100&&x<1340&&y>=246&&y<760)continue;
             if(!a.Slice(y*expected.RowBytes+x*4,4).SequenceEqual(b.Slice(y*actual.RowBytes+x*4,4))){differences++;x0=Math.Min(x0,x);y0=Math.Min(y0,y);x1=Math.Max(x1,x);y1=Math.Max(y1,y);}
         }
