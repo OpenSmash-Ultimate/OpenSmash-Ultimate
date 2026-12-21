@@ -735,7 +735,7 @@ namespace OpenSmash.Launcher
             float sp = 11 * s * 0.12f;
             float lw = Theme.Label(g, _built ? "READY" : "NOT BUILT", fb, A(Theme.Text), x + dot + 10 * s, y, h, sp);
             string info = _built
-                ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
+                ? (_version != "" ? $"GAME {_version}  /  " : "") + $"{_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"   // (no "GAME ?" when the version is not known)
                 : "RUN THE INSTALLER TO BUILD THE GAME";
             if (_built && _view == "play") info += "  /  " + RendererChip() + "  /  F1  GAME MENU";   // (the old home page's chips)
             float infoX = x + dot + 10 * s + lw + 18 * s;
