@@ -140,9 +140,26 @@ static class Tests
                 type.GetMethod("GoView", flags)!.Invoke(launcher, new object[] { "settings", true });
                 var tabs = (Array)type.GetField("_settingsTabs", flags)!.GetValue(launcher)!;
                 Check(!tabs.Cast<object>().Any(t => (string)t.GetType().GetField("Name")!.GetValue(t)! == "Yuzu rooms"), "no Yuzu rooms tab: the room is an Online mode choice");
-                Check((bool)type.GetMethod("YuzuChoice", flags)!.Invoke(launcher, new object[] { "lobby", "yuzu" })!, "Online mode's Yuzu room choice is handled");
-                Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "yuzu", "Online mode's Yuzu room opens the room page");
+                // (Online mode's Yuzu room: chosen like the others, it lists the room's rows; launcher.ini remembers it and
+                // online_server.txt keeps the game's own line)
+                if (!(bool)type.GetField("_settingsLoaded", flags)!.GetValue(launcher)!) type.GetMethod("ReadSettings", flags)!.Invoke(launcher, null);
+                var values = (Dictionary<string, string>)type.GetField("_iniValues", flags)!.GetValue(launcher)!;
+                string serverFile = GameFolder.ConfigFile(repo, "online_server.txt"), ini = GameFolder.ConfigFile(repo, "launcher.ini");
+                string? serverBefore = File.Exists(serverFile) ? File.ReadAllText(serverFile) : null;
+                values["lobby"] = "yuzu";
+                type.GetMethod("WriteSetting", flags)!.Invoke(launcher, new object[] { "lobby", "yuzu" });
+                bool Visible(string key) => (bool)type.GetMethod("SettingVisible", flags)!.Invoke(launcher, new object[] { key })!;
+                Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "settings" && values["lobby"] == "yuzu", "Online mode's Yuzu room stays chosen, on Settings");
+                Check(Visible("room_server") && Visible("room_nickname") && Visible("room_password") && Visible("room_format") && !Visible("name") && !Visible("region") && !Visible("online_delay"), "Yuzu room lists its rows, not the netplay ones");
+                Check(File.ReadAllText(ini).Contains("online_mode = yuzu") && (File.Exists(serverFile) ? File.ReadAllText(serverFile) : null) == serverBefore, "Yuzu room remembered in launcher.ini; online_server.txt untouched");
+                values["room_password"] = "row-secret";
+                type.GetMethod("OpenYuzuRoom", flags)!.Invoke(launcher, null);
+                Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "yuzu" && ((TextBox)launcher.Controls.Find("password", true).Single()).Text == "row-secret", "the room page opens with the rows' values");
                 type.GetMethod("GoBack", flags)!.Invoke(launcher, null);
+                values["lobby"] = "lan";
+                type.GetMethod("WriteSetting", flags)!.Invoke(launcher, new object[] { "lobby", "lan" });
+                Check(!File.ReadAllText(ini).Contains("online_mode") && !Visible("room_server") && Visible("name"), "another Online mode: launcher.ini forgets Yuzu room, its rows hidden");
+                Check(!Directory.GetFiles(repo, "*", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("row-secret")), "the room password is never written to a file");
                 Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "settings", "room back returns to settings");
                 type.GetMethod("OpenYuzuRoom", flags)!.Invoke(launcher, null);
                 type.GetField("_paintedView",flags)!.SetValue(launcher, "yuzu");

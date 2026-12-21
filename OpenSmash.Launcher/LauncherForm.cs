@@ -365,7 +365,7 @@ namespace OpenSmash.Launcher
                 Rows("Game"),   // (0.6.0: the complete save rows, OpenSmash.Core CompleteSave.cs)
                 Rows("Display & Graphics"),
                 Rows("Controls"),
-                Rows("Online"),   // (Online mode's "Yuzu room" choice opens the room page, LauncherForm.Yuzu.cs; "direct": This network (LAN) only - the official lobbies are relay only)
+                Rows("Online"),   // (Online mode's "Yuzu room" choice lists the room's rows, and Play opens the room page: LauncherForm.Yuzu.cs; "direct": This network (LAN) only - the official lobbies are relay only)
                 Rows("Privacy"),
                 In(Page("Update"), ManageInstallGroup, side: true),
                 In(Page("DLC"), ManageInstallGroup, side: true),   // (LauncherForm.Dlc.cs: add DLC after the install)
@@ -2036,8 +2036,10 @@ namespace OpenSmash.Launcher
 
         void ReadSettings()
         {
+            string roomPassword = _iniValues.GetValueOrDefault("room_password", "");   // (this run's only: read again, it stays)
             _iniValues.Clear();
             _changed.Clear();
+            _iniValues["room_password"] = roomPassword;
             string display = GameFolder.ConfigFile(_repo, "display.ini");
             string pads = GameFolder.ConfigFile(_repo, "controllers.ini");
             // A value the files don't have is the game's own default (SettingDefaults.cs, checked against the runtime).
@@ -2086,6 +2088,7 @@ namespace OpenSmash.Launcher
             // below as the official lobby)
             OpenSmash.Core.OnlineSettings.Normalize(_iniValues);
             if (unset) _changed.Add("lobby");
+            ReadRoomRows(launcherIni);
             _lobbyShown = _iniValues["lobby"];
             RegionView();
             _iniValues["reports"] = FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt")) ? "off" : "on";
@@ -2105,8 +2108,8 @@ namespace OpenSmash.Launcher
             }
             // (hosting is the Host / Join button's: listed only while the game's menu has it set)
             var lobbyRow = _settings.First(s => s.Key == "lobby");
-            lobbyRow.Values = LobbyValues(_iniValues["lobby"] == "host");
-            lobbyRow.Labels = LobbyLabels(_iniValues["lobby"] == "host");
+            lobbyRow.Values = LobbyValues(GameLobby() == "host");
+            lobbyRow.Labels = LobbyLabels(GameLobby() == "host");
             _settingsLoaded = true;
             _settingsStamp = SettingsFilesStamp();
             var size = _settings.First(s => s.Key == "window_size");
@@ -2143,7 +2146,8 @@ namespace OpenSmash.Launcher
                 catch { }
             }
             // (the server region and Auto's pick - the game's menu writes them too - and the reports' switch: config's own)
-            foreach (string name in new[] { "server_region.txt", "server_region_auto.txt", "crash_reports.txt", OpenSmash.Core.SetupReport.SettingFile, OpenSmash.Core.DiskSpace.SettingFile })
+            // (and the Yuzu room's rows: yuzu_client.json, which the room page saves too)
+            foreach (string name in new[] { "server_region.txt", "server_region_auto.txt", "crash_reports.txt", OpenSmash.Core.SetupReport.SettingFile, OpenSmash.Core.DiskSpace.SettingFile, "yuzu_client.json" })
             {
                 try
                 {
@@ -2181,7 +2185,7 @@ namespace OpenSmash.Launcher
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
             // official lobby's - an install that names its own official server has none)
-            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "code" or "server" or "region") return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, _regionOverride);
+            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "code" or "server" or "region" || s.Key.StartsWith("room_")) return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, _regionOverride);
             return true;
         }
 
@@ -2189,6 +2193,7 @@ namespace OpenSmash.Launcher
         {
             string v = _iniValues.GetValueOrDefault(s.Key, s.Text || s.Slider || s.Values.Length == 0 ? "" : s.Values[0]);
             if (s.Slider) return v;
+            if (s.Key == "room_password" && v != "") return "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";   // (never shown, nor its length)
             if (s.Text) return v == "" ? SettingCatalog.Placeholder(s.Key) : v;
             if (s.Key == "region" && _regionOverride && _regionShown != null) return _regionShown;   // (an install's own official server)
             if (s.Labels != null)
@@ -2202,7 +2207,7 @@ namespace OpenSmash.Launcher
         void CommitEdit()
         {
             if (_editingKey == null || _settingEdit == null || !_settingEdit.Visible) return;
-            string typed = _settingEdit.Text.Trim();
+            string typed = _editingKey == "room_password" ? _settingEdit.Text : _settingEdit.Text.Trim();   // (a password's spaces are its own)
             if (IsArenaKey(_editingKey))
             {   // (an SSBU Arena text row: sent to SSBU Arena, not written to OpenSmash's files)
                 string key = _editingKey;
@@ -2212,9 +2217,10 @@ namespace OpenSmash.Launcher
                 Invalidate();
                 return;
             }
-            if (_iniValues.GetValueOrDefault(_editingKey, "") != typed) _changed.Add(_editingKey);
+            if (_iniValues.GetValueOrDefault(_editingKey, "") != typed && _editingKey != "room_password") _changed.Add(_editingKey);   // (the password: this run only, never written)
             _iniValues[_editingKey] = typed;
             _settingEdit.Visible = false;
+            _settingEdit.UseSystemPasswordChar = false;
             _editingKey = null;
             Invalidate();
             PersistSettings();
@@ -2225,6 +2231,12 @@ namespace OpenSmash.Launcher
             if (!SettingOn(s) || !_editRects.TryGetValue(s.Key, out var r)) return;
             CommitEdit();
             _editingKey = s.Key;
+            // (Room password: masked - a multi-line box shows no password characters, so it is one line while it is edited;
+            // a room's address can be a long host name, its nickname 20 characters: YuzuRoomSettings)
+            bool secret = s.Key == "room_password";
+            if (_settingEdit.Multiline == secret) _settingEdit.Multiline = !secret;
+            _settingEdit.UseSystemPasswordChar = secret;
+            _settingEdit.MaxLength = s.Key switch { "room_server" => 255, "room_nickname" => 20, "room_password" => 128, _ => 64 };
             SendMessageStr(_settingEdit.Handle, 0x1501, (IntPtr)1, SettingCatalog.Placeholder(s.Key));   // (EM_SETCUEBANNER: shown while the box is empty)
             _settingEdit.Text = _iniValues.GetValueOrDefault(s.Key, "");
             _editPlaced = Rectangle.Empty;
@@ -2254,17 +2266,49 @@ namespace OpenSmash.Launcher
                 catch (Exception ex) { UiLocale.Message(UiLocale.Format("Could not save interface language: {0}", ex.Message), "OpenSmash"); return; }
                 UiLocale.Select(value);
             }
+            if (key == "lobby" && value == YuzuLobby)
+            {
+                // (Online mode's Yuzu room: launcher.ini remembers it; online_server.txt keeps the game's own line, untouched)
+                if (_lobbyShown != YuzuLobby)
+                {
+                    try { OpenSmash.Core.OnlineSettings.SaveRoomMode(GameFolder.ConfigFile(_repo, "launcher.ini"), true); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    { _iniValues["lobby"] = _lobbyShown ?? OpenSmash.Core.OnlineSettings.Official; UiLocale.Message(ex.Message, "OpenSmash"); return; }
+                    _lobbyUnderRoom = _lobbyShown;
+                }
+                _iniValues["lobby"] = YuzuLobby;
+                _lobbyShown = YuzuLobby;
+                _settingsStamp = SettingsFilesStamp();   // (what was just written is what the page shows)
+                if (_editingKey != null && !SettingVisible(_editingKey)) { _settingEdit.Visible = false; _editingKey = null; }
+                Invalidate();
+                return;
+            }
+            if (key is "room_server" or "room_nickname" or "room_format")
+            {   // (config/yuzu_client.json once the three are valid: WriteSettingsFiles)
+                _iniValues[key] = value;
+                _changed.Add(key);
+                PersistSettings();
+                return;
+            }
             if (key == "lobby")
             {
                 // (OpenSmash.Core.OnlineSettings: what the new choice does not use is reset, and written with it)
                 // (the lists set the value before calling here: the choice shown before is the one remembered)
                 string before = _lobbyShown;
+                if (before == YuzuLobby)
+                {   // (leaving Yuzu room: launcher.ini forgets it, and the choice goes on from the game's own line)
+                    try { OpenSmash.Core.OnlineSettings.SaveRoomMode(GameFolder.ConfigFile(_repo, "launcher.ini"), false); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    { _iniValues["lobby"] = YuzuLobby; UiLocale.Message(ex.Message, "OpenSmash"); return; }
+                    before = _lobbyUnderRoom ?? OpenSmash.Core.OnlineSettings.Official;
+                    _lobbyUnderRoom = null;
+                }
                 foreach (var k in OpenSmash.Core.OnlineSettings.Choose(_iniValues, value, before)) _changed.Add(k);
                 // (hosting keeps launcher.ini's remembered code: back to the private lobby with it)
                 if (before == "host" && value == "private" && _iniValues.GetValueOrDefault("code", "") == "")
                 { _iniValues["code"] = IniValue(GameFolder.ConfigFile(_repo, "launcher.ini"), "opensmash", "code") ?? ""; _changed.Add("code"); }
                 _lobbyShown = value;
-                if (_editingKey is "code" or "server" && !SettingOn(_settings.First(x => x.Key == _editingKey))) { _settingEdit.Visible = false; _editingKey = null; }
+                if (_editingKey != null && !SettingVisible(_editingKey)) { _settingEdit.Visible = false; _editingKey = null; }
                 PersistSettings();
                 return;
             }
@@ -2312,7 +2356,7 @@ namespace OpenSmash.Launcher
 
         void WriteSettingsFiles()
         {
-            string lobby = _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official);
+            string lobby = GameLobby();   // (never Yuzu room: online_server.txt is the game's)
             string code = _iniValues.GetValueOrDefault("code", "").Replace(" ", "");
             string host = _iniValues.GetValueOrDefault("server", "").Trim();
             // (a private lobby needs its code, a server of one's own its host:port: until then the game's file keeps the
@@ -2358,7 +2402,17 @@ namespace OpenSmash.Launcher
                 }
             }
             catch { }
+            // (the Yuzu room's rows: config/yuzu_client.json once all three are valid - YuzuRoomSettings.Save; until then kept
+            // here, as a half-typed server of one's own is, and Play says what is missing)
+            bool roomPending = false;
+            if (RoomFileKeys.Any(_changed.Contains))
+            {
+                var room = RoomRowSettings();
+                roomPending = room.Validate() != null;
+                if (!roomPending) room.Save(_repo);
+            }
             _changed.Clear();   // (written: the game's later changes stay)
+            if (roomPending) foreach (string k in RoomFileKeys) _changed.Add(k);
             _settingsStamp = SettingsFilesStamp();   // (what was just written is what the page shows)
             if (serverChanged && !serverReady) { _changed.Add("lobby"); _changed.Add("code"); _changed.Add("server"); }
             // (only when changed here: written at every close, a stale copy once hid the lobby the game's menu had picked)
@@ -2380,7 +2434,7 @@ namespace OpenSmash.Launcher
             string code = _iniValues.GetValueOrDefault("code", "").Replace(" ", "");
             string host = _iniValues.GetValueOrDefault("server", "").Trim();
             string missing = OpenSmash.Core.OnlineSettings.Missing(lobby, code, host);
-            if (_privatePlay != null) missing = null;   // (Host / Join plays without the saved lobby)
+            if (_privatePlay != null || lobby == YuzuLobby) missing = null;   // (Host / Join plays without the saved lobby; a Yuzu room, without OpenSmash's)
             if (missing == "code")
             {
                 UiLocale.Message("Type a lobby code: a word your friends type too.", "OpenSmash");
@@ -2408,6 +2462,7 @@ namespace OpenSmash.Launcher
                 else _navBack.Push(_view);
             }
             if (_view == "settings" && name != "settings") CommitEdit();
+            if (_view == "yuzu" && name != "yuzu") PullRoomFields();   // (the room page's fields back into Settings > Online's rows)
             if (_yuzuPage != null && name != "yuzu") _yuzuPage.Visible = false;
             if (name != "remap") LeaveRemap();
             _view = name;
@@ -3155,7 +3210,6 @@ namespace OpenSmash.Launcher
                     int idx = int.Parse(parts[0]);
                     int vi = int.Parse(parts[2]);
                     var setting = _settings[idx];
-                    if (YuzuChoice(setting.Key, setting.Values[vi])) return;
                     _iniValues[setting.Key] = setting.Values[vi];
                     WriteSetting(setting.Key, setting.Values[vi]);
                     CloseDropdown();
@@ -3239,8 +3293,8 @@ namespace OpenSmash.Launcher
         // lobby has no code, no server of one's own, no Direct connections; a server of one's own has no region.
         string? _lobbyShown;
         // (every other row is always shown: the launchers have no Show advanced settings switch, only the in-game menu does)
-        bool SettingVisible(string key) =>
-            key is not ("code" or "server" or "direct" or "region") || OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
+        // (a Yuzu room lists its own rows, and none of the netplay ones: OnlineSettings.Listed)
+        bool SettingVisible(string key) => OpenSmash.Core.OnlineSettings.Listed(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
 
         void ShowSettingsSection(int tab)
         {
@@ -3258,7 +3312,7 @@ namespace OpenSmash.Launcher
         {
             var s = _settings[i];
             if (s.Text || s.Values.Length == 0 || !SettingOn(s)) return;
-            var vals = s.Values.Where(v => v != YuzuLobby).ToArray();   // (Yuzu room opens a page: it is not a value to step to)
+            var vals = s.Values;
             string cur = _iniValues.GetValueOrDefault(s.Key, vals[0]);
             int idx = Array.IndexOf(vals, cur);
             if (idx < 0) idx = 0;
@@ -3331,7 +3385,6 @@ namespace OpenSmash.Launcher
             var setting = OpenDropdownSetting();
             if (setting == null || _dropdownHoverIndex < 0 || _dropdownHoverIndex >= setting.Values.Length) return;
             string val = setting.Values[_dropdownHoverIndex];
-            if (YuzuChoice(setting.Key, val)) return;
             _iniValues[setting.Key] = val;
             WriteSetting(setting.Key, val);
             CloseDropdown();
@@ -4562,6 +4615,7 @@ namespace OpenSmash.Launcher
             if (YuzuGameRunning()) { OpenYuzuRoom(); return; }
             // (the two games never run together: SSBU Arena's game started by its own launcher too - LauncherForm.Arena.cs)
             if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); _ = ArenaLook(force: true); return; }
+            if (RoomMode) { PlayYuzuRoom(); return; }   // (Online mode's Yuzu room: the room page connects and starts the game, LauncherForm.Yuzu.cs)
             _startingPlay = true;
             Invalidate();
             try { if (prepare == null || await prepare()) await StartPlayCore(); }
@@ -4721,25 +4775,39 @@ namespace OpenSmash.Launcher
             Button = spec.Kind == SettingKind.Button,
         };
 
-        // Online mode's list, and last "Yuzu room": not a mode the files keep, it opens the yuzu-compatible room page
-        // (LauncherForm.Yuzu.cs), which was its own Online tab.
-        const string YuzuLobby = "yuzu";
+        // Online mode's list, and last "Yuzu room": the launcher's own choice, kept in launcher.ini and never in
+        // online_server.txt, which keeps the game's own line (_lobbyUnderRoom) - OpenSmash.Core.OnlineSettings. It lists the
+        // room's rows, and Play opens the yuzu-compatible room page (LauncherForm.Yuzu.cs), which connects.
+        const string YuzuLobby = OpenSmash.Core.OnlineSettings.YuzuRoom;
+        string? _lobbyUnderRoom;
+        bool RoomMode => _iniValues.GetValueOrDefault("lobby") == YuzuLobby;
+        // (the game's Online mode: what online_server.txt says, also while Yuzu room is chosen)
+        string GameLobby()
+        {
+            string lobby = _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official);
+            return lobby == YuzuLobby ? _lobbyUnderRoom ?? OpenSmash.Core.OnlineSettings.Official : lobby;
+        }
+        static readonly string[] RoomFileKeys = { "room_server", "room_nickname", "room_format" };   // (room_password: never written)
+        YuzuRoomSettings RoomRowSettings() => new() { Server = _iniValues.GetValueOrDefault("room_server", "").Trim(), Nickname = _iniValues.GetValueOrDefault("room_nickname", ""), Profile = _iniValues.GetValueOrDefault("room_format", "eden") };
+
+        // The room's rows from config/yuzu_client.json, and Yuzu room as the Online mode when launcher.ini says so.
+        void ReadRoomRows(string launcherIni)
+        {
+            YuzuRoomSettings saved;
+            try { saved = YuzuRoomSettings.Load(_repo); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Text.Json.JsonException || e is InvalidDataException) { saved = new YuzuRoomSettings(); }
+            _iniValues["room_server"] = saved.Server;
+            _iniValues["room_nickname"] = saved.Nickname;
+            _iniValues["room_format"] = saved.Profile;
+            _lobbyUnderRoom = null;
+            if (OpenSmash.Core.OnlineSettings.RoomModeSaved(launcherIni)) { _lobbyUnderRoom = _iniValues["lobby"]; _iniValues["lobby"] = YuzuLobby; }
+        }
         static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").Append(YuzuLobby).ToArray();
 
         static string[] LobbyLabels(bool hosting)
         {
             var lobby = SettingCatalog.Get("lobby");   // (one label a value of SettingDefaults.Choices["lobby"])
             return lobby.Labels!.Where((_, i) => hosting || lobby.Values[i] != "host").Append("Yuzu room").ToArray();
-        }
-
-        // Yuzu room picked in Online mode's list: the room page opens and the saved mode stays as it was.
-        bool YuzuChoice(string key, string value)
-        {
-            if (key != "lobby" || value != YuzuLobby) return false;
-            CloseDropdown();
-            OpenYuzuRoom();
-            Invalidate();
-            return true;
         }
 
         void LoadLaunchMode()

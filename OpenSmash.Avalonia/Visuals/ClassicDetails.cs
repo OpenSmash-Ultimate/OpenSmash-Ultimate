@@ -76,9 +76,9 @@ public sealed partial class ClassicSurface
     public bool ValidateSettingsForPlay()
     {
         CommitEdit();if(!_settingsLoaded)LoadSettings();
-        string lobby=GetSetting("lobby"),code=GetSetting("code").Replace(" ",""),host=GetSetting("server").Trim();
+        string lobby=GameLobby(),code=GetSetting("code").Replace(" ",""),host=GetSetting("server").Trim();
         string missing=OpenSmash.Core.OnlineSettings.Missing(lobby,code,host);   // (OpenSmash.Core.OnlineSettings: a code, a host:port)
-        if(PrivatePlay!=null)missing=null;   // (Host / Join plays without the saved lobby)
+        if(PrivatePlay!=null||RoomMode)missing=null;   // (Host / Join plays without the saved lobby; a Yuzu room, without OpenSmash's)
         if(missing=="code"){Alert("TYPE A LOBBY CODE","Type a lobby code: a word your friends type too.");return false;}
         if(missing=="server"){Alert("CHECK YOUR SERVER","Type your friend's room code, or a server as host:port.");return false;}
         try{WriteSettingsFiles();return true;}catch(Exception error){Alert("COULD NOT SAVE",error.Message);return false;}
@@ -87,8 +87,29 @@ public sealed partial class ClassicSurface
     {
         if(Project==null)return;
         if(!_settingsLoaded)LoadSettings();
-        if(key=="lobby"&&value==YuzuLobby) { _openDropdownKey=null;ActivateRooms("nav:rooms");InvalidateVisual();return; }   // (the room page: RoomsArtwork.cs)
         if(key=="theme_preset") { ApplyThemePreset(value); return; }
+        // (Online mode's Yuzu room and its rows: the launcher's own files - launcher.ini, config/yuzu_client.json - not the
+        // game's, so they change while a game runs too; RoomsArtwork.cs)
+        if(key=="lobby"&&value==YuzuLobby)
+        {
+            if(!RoomsSupported)return;
+            _openDropdownKey=null;
+            if(GetSetting("lobby")!=YuzuLobby)
+            {
+                try{OpenSmash.Core.OnlineSettings.SaveRoomMode(Project.ConfigFile("launcher.ini"),true);}
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException){Alert("COULD NOT SAVE",error.Message);return;}
+                _lobbyUnderRoom=GameLobby();_iniValues["lobby"]=YuzuLobby;   // (online_server.txt keeps the game's line, untouched)
+            }
+            if(_editingKey!=null&&!OpenSmash.Core.OnlineSettings.Listed(_editingKey,YuzuLobby)){_editingKey=null;_settingEdit.IsVisible=false;}
+            InvalidateVisual();return;
+        }
+        if(key=="room_password"){_iniValues[key]=value;InvalidateVisual();return;}   // (this run only: never written)
+        if(key is "room_server" or "room_nickname" or "room_format")
+        {
+            _iniValues[key]=value;_changedSettings.Add(key);
+            try { WriteSettingsFiles(); }catch(Exception error){Alert("COULD NOT SAVE",error.Message);}
+            InvalidateVisual();return;
+        }
         if(key.StartsWith("theme_")) return;   // (the three colors follow the chosen palette only: ThemePresetControls.cs)
         if(GameRunning) { Alert("CLOSE THE GAME","Close the game before changing its settings.");return; }
         // (written at once and only on a choice here: closing after a game keeps the game's own language choice)
@@ -100,12 +121,18 @@ public sealed partial class ClassicSurface
         if(key=="lobby")
         {
             // (OpenSmash.Core.OnlineSettings: what the new choice does not use is reset, and written with it)
-            string before=_iniValues.GetValueOrDefault("lobby",OpenSmash.Core.OnlineSettings.Official);
+            string before=GameLobby();
+            if(GetSetting("lobby")==YuzuLobby)
+            {   // (leaving Yuzu room: launcher.ini forgets it, and the choice goes on from the game's own line)
+                try{OpenSmash.Core.OnlineSettings.SaveRoomMode(Project.ConfigFile("launcher.ini"),false);}
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException){Alert("COULD NOT SAVE",error.Message);return;}
+                _iniValues["lobby"]=before;_lobbyUnderRoom=null;
+            }
             _changedSettings.UnionWith(OpenSmash.Core.OnlineSettings.Choose(_iniValues,value,before));
             // (hosting keeps launcher.ini's remembered code: back to the private lobby with it)
             if(before=="host"&&value=="private"&&_iniValues.GetValueOrDefault("code","")=="")
             {_iniValues["code"]=IniValue(Project.ConfigFile("launcher.ini"),"opensmash","code")??"";_changedSettings.Add("code");}
-            if(_editingKey is "code" or "server"&&!OpenSmash.Core.OnlineSettings.Shown(_editingKey,value)){_editingKey=null;_settingEdit.IsVisible=false;}
+            if(_editingKey!=null&&!OpenSmash.Core.OnlineSettings.Listed(_editingKey,value)){_editingKey=null;_settingEdit.IsVisible=false;}
             try { WriteSettingsFiles(); }catch(Exception error){Alert("COULD NOT SAVE",error.Message);}
             InvalidateVisual();return;
         }
@@ -124,7 +151,7 @@ public sealed partial class ClassicSurface
     void CommitEdit()
     {
         if(_editingKey==null)return;string key=_editingKey;_editingKey=null;_settingEdit.IsVisible=false;
-        ChangeSetting(key,(_settingEdit.Text??"").Trim());
+        ChangeSetting(key,key=="room_password"?_settingEdit.Text??"":(_settingEdit.Text??"").Trim());   // (a password's spaces are its own)
     }
     bool ActivateDetails(string id)
     {
@@ -148,7 +175,10 @@ public sealed partial class ClassicSurface
             {ChangeSetting(setting.Key,setting.Values[option]);_openDropdownKey=null;return true;}
             if(setting.Key=="pads"){ActionRequested?.Invoke("settings:pads");return true;}
             if(setting.Text&&_editRects.TryGetValue(setting.Key,out var rect))
-            {CommitEdit();_editingKey=setting.Key;_settingEdit.Text=_iniValues.GetValueOrDefault(setting.Key,"");FitSettingEdit(rect);_settingEdit.IsVisible=true;_settingEdit.Focus();_settingEdit.SelectAll();return true;}
+            {CommitEdit();_editingKey=setting.Key;
+             // (Room password: masked; a room's address can be a long host name, its nickname 20 characters - YuzuRoomSettings)
+             _settingEdit.PasswordChar=setting.Key=="room_password"?'\u2022':default;_settingEdit.MaxLength=setting.Key switch{"room_server"=>255,"room_nickname"=>20,"room_password"=>128,_=>64};
+             _settingEdit.Text=_iniValues.GetValueOrDefault(setting.Key,"");FitSettingEdit(rect);_settingEdit.IsVisible=true;_settingEdit.Focus();_settingEdit.SelectAll();return true;}
             if(IsSwitch(setting)){if(SettingOn(setting))ChangeSetting(setting.Key,_iniValues.GetValueOrDefault(setting.Key,setting.Values[0])==setting.Values[0]?setting.Values[1]:setting.Values[0]);return true;}   // (On / Off: flipped, no list)
             // (the keyboard's highlight starts on the current choice, as the Windows launcher's: Up / Down step from it)
             if(!setting.Slider){_openDropdownKey=_openDropdownKey==setting.Key?null:setting.Key;_ddAt=Now;_ddFirst=-1;_dropdownHoverIndex=Math.Max(0,Array.IndexOf(setting.Values,GetSetting(setting.Key)));}
