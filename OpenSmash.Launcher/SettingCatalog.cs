@@ -66,12 +66,13 @@ namespace OpenSmash.Launcher
                     Values = SettingDefaults.Choices["window"], Labels = new[] { "Windowed", "Borderless", "Fullscreen" },
                     Help = "F11 switches while playing." },
             new() { Key = "window_size", Tab = "Display & Graphics", Label = "Window size", GameLabel = "Window size",
-                    Values = SettingDefaults.Choices["window_size"] },
+                    Values = SettingDefaults.Choices["window_size"],
+                    Labels = SettingDefaults.Choices["window_size"].Select(v => v.Replace("x", " × ")).ToArray() },   // ("1280 × 720": a capital X read oddly)
             new() { Key = "pacing", Tab = "Display & Graphics", Label = "Frame pacing", GameLabel = "Frame pacing",
                     Values = SettingDefaults.Choices["pacing"], Labels = new[] { "Steady 60", "G-Sync / FreeSync", "Match monitor refresh" } },
             new() { Key = "preload_shaders", Tab = "Display & Graphics", Label = "Preload shaders", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
             new() { Key = "render_scale", Tab = "Display & Graphics", Label = "Render scale", GameLabel = "Render scale",
-                    Values = SettingDefaults.Choices["render_scale"], Labels = new[] { "1x (1080p)", "Auto (match window)", "1.5x (1620p)", "2x (4K)", "3x (6K)" } },
+                    Values = SettingDefaults.Choices["render_scale"], Labels = new[] { "1× (1080p)", "Auto (match window)", "1.5× (1620p)", "2× (4K)", "3× (6K)" } },
             // (display.ini aspect, as the in-game menu's Aspect ratio row: gpu_menu.c R_ASPECT; not on macOS yet)
             new() { Key = "aspect", Tab = "Display & Graphics", Label = "Aspect ratio", GameLabel = "Aspect ratio",
                     Values = SettingDefaults.Choices["aspect"], Labels = new[] { "16:9", "Auto (match monitor)", "21:9", "32:9" } },

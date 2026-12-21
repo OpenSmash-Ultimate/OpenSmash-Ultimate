@@ -361,7 +361,10 @@ void InitializeSettings() {
             _settingsLoaded = true;
             var size = _settings.First(s => s.Key == "window_size");
             if (!size.Values.Contains(_iniValues["window_size"]))
+            {
                 size.Values = new[] { _iniValues["window_size"] }.Concat(size.Values).ToArray();
+                if (size.Labels != null) size.Labels = new[] { _iniValues["window_size"].Replace("x", " × ") }.Concat(size.Labels).ToArray();
+            }
             var scale = _settings.First(s => s.Key == "render_scale");
             if (!scale.Values.Contains(_iniValues["render_scale"]))
             {
