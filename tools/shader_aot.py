@@ -148,15 +148,27 @@ def add_file(programs, ids, data, step, start):
     pixel program paired with every vertex program of the file: the one before it is right for
     only about 60 % of the cache's pairs, the file's for about 95 % (the game has only a few dozen
     distinct vertex output masks, so this stays small)."""
+    add_blobs(programs, ids, [(hashlib.blake2b(blob, digest_size=16).digest(), stage, blob)
+                              for stage, blob in file_programs(data, step, start)])
+
+
+def file_programs(data, step, start):
+    """[(stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order."""
     mv = memoryview(data)
     at = [k for k in (m.start() for m in HEADER_START.finditer(data))
           if k >= start and (k - start) % step == 0 and k < len(data) - 0x60 and is_header(int.from_bytes(mv[k:k + 4], "little"))]
-    here = ([], [])
+    out = []
     for j, k in enumerate(at):
         end = min(len(data), k + MAX_PROGRAM, at[j + 1] if j + 1 < len(at) else len(data))
         blob = bytes(mv[k:end])
-        stage = 0 if blob[0] & 0x1F == 1 else 1
-        key = hashlib.blake2b(blob, digest_size=16).digest()
+        out.append((0 if blob[0] & 0x1F == 1 else 1, blob))
+    return out
+
+
+def add_blobs(programs, ids, found):
+    """add_file's second half: one file's programs, as [(digest, stage, bytes)], into programs/ids."""
+    here = ([], [])
+    for key, stage, blob in found:
         pid = ids.get(key)
         if pid is None:
             pid = ids[key] = len(programs)
@@ -164,6 +176,73 @@ def add_file(programs, ids, data, step, start):
         here[stage].append(pid)
     for pid in here[1]:
         programs[pid][2].update(here[0])
+
+
+def list_jobs():
+    """SSBU_AOT_LIST_JOBS, else half the processors (at least 1, at most 6): processes that look for the programs."""
+    try:
+        n = int(os.environ.get("SSBU_AOT_LIST_JOBS", "0"))
+    except ValueError:
+        n = 0
+    return n if n > 0 else min(6, max(1, (os.cpu_count() or 2) // 2))
+
+
+def _scan_share(cfg, base, boxes):
+    """(a worker of find_programs) The programs of these container files: ({digest: (stage, bytes)}, [[digest]] of each
+    file in order). A file that can't be read or decompressed raises: find_programs then does it all itself, with its
+    retries and counts."""
+    image = A.RomfsImage(cfg)
+    known, files = {}, []
+    try:
+        for ext, (off, stored, size, flags) in boxes:
+            data = image.read(base + off, stored)
+            if flags & 3:
+                data = A.zstd_decompress(data, size)
+            step, start = (8, 0) if ext == "nushdb" else (256, 0x30)
+            here = []
+            for stage, blob in file_programs(data, step, start):
+                key = hashlib.blake2b(blob, digest_size=16).digest()
+                known.setdefault(key, (stage, blob))
+                here.append(key)
+            files.append(here)
+    finally:
+        image.close()
+    return known, files
+
+
+def scan_parallel(cfg, boxes, report):
+    """Each file's programs, in the files' order, by list_jobs() processes: an iterator of [(digest, stage, bytes)].
+    None when it is not worth it, or when any file could not be read."""
+    jobs = list_jobs()
+    if not cfg or jobs <= 1 or len(boxes) < 200:
+        return None
+    from concurrent.futures import ProcessPoolExecutor
+    image = A.RomfsImage(cfg)
+    try:
+        base = A.data_arc_offset(image)
+    finally:
+        image.close()
+    shares, share, held = [], [], 0
+    for item in boxes:   # (about 64 MB of stored data or 500 files each)
+        share.append(item)
+        held += item[1][1]
+        if held >= 64 << 20 or len(share) >= 500:
+            shares.append(share)
+            share, held = [], 0
+    if share:
+        shares.append(share)
+    known, files = {}, []
+    try:
+        with ProcessPoolExecutor(min(jobs, len(shares))) as pool:
+            for job in [pool.submit(_scan_share, cfg, base, share) for share in shares]:
+                more, some = job.result()
+                known.update((k, v) for k, v in more.items() if k not in known)
+                files += some
+                report(len(files))
+    except Exception as e:   # (a disk's error, a damaged file, a process that could not start)
+        print(f"  the shader files are read one at a time ({type(e).__name__}: {e})", flush=True)
+        return None
+    return ([(key, *known[key]) for key in here] for here in files)
 
 
 MODULES = ("main", "sdk", "subsdk0")
@@ -176,12 +255,13 @@ def module_images(tree):
     return [p for p in paths if os.path.isfile(p)]
 
 
-def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None):
+def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, cfg=None):
     """Distinct programs: list of [stage, bytes, set of paired vertex program ids], and how many
     files could not be read. A file the disk can't read is left out (its shaders compile when the
     game first uses them, as without this tool); read_errors, a list, gets each such error.
     modules: executables' images, scanned too (their programs on 16-byte boundaries; one that
-    isn't one - no end within MAX_PROGRAM - shaderaot leaves out)."""
+    isn't one - no end within MAX_PROGRAM - shaderaot leaves out). cfg: the romfs.cfg `arc` reads, for several
+    processes to read the files at once (scan_parallel): the same programs in the same order."""
     programs, ids = [], {}
     unread, failing, seen = 0, 0, 0
     mods = list(modules)
@@ -210,6 +290,11 @@ def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None):
         with open(path, "rb") as f:
             add_file(programs, ids, f.read(), 16, 0)
         tick()
+    ready = scan_parallel(cfg, boxes, lambda done: progress("reading", len(mods) + done, total) if progress else None)
+    if ready is not None:
+        for found in ready:
+            add_blobs(programs, ids, found)
+        return programs, 0
     for ext, (off, stored, size, flags) in boxes:
         try:
             data = read_retried(arc, off, stored, pause)
@@ -620,7 +705,8 @@ def prepare(a, tree, cache, t0):
 
     try:
         programs, unread = find_programs(
-            arc, read_errors, modules=module_images(tree), progress=report)
+            arc, read_errors, modules=module_images(tree), progress=report,
+            cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"))
     except DiskGone as e:
         raise SystemExit(f"\nThe disk stopped answering: {READ_GIVE_UP} of the game's files running could not be read "
                          f"({e}). Check that it is still there (an SD card that came loose, a drive that went to sleep), "

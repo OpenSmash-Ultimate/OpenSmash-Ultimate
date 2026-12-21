@@ -28,12 +28,22 @@ import struct
 import sys
 import zlib
 try:
-    from compression.zstd import ZstdError, decompress as zstd_decompress   # Python 3.14
+    from compression.zstd import ZstdError, decompress as _decompress   # Python 3.14
+
+    def zstd_decompress(data, size=None):
+        return _decompress(data)
 except ImportError:                                                          # 3.10 to 3.13: the zstandard package
     import zstandard
     from zstandard import ZstdError
 
-    def zstd_decompress(data):
+    def zstd_decompress(data, size=None):
+        """size: what the data is known to decompress to (at once, into one buffer: zstandard's decompressobj goes in
+        128 KB steps, many times slower on large data)."""
+        if size:
+            try:
+                return zstandard.ZstdDecompressor().decompress(data, max_output_size=size)
+            except ZstdError:   # (larger than the table says, or damaged: as without a size)
+                pass
         return zstandard.ZstdDecompressor().decompressobj().decompress(data)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -126,10 +136,10 @@ def data_version(read):
     return struct.unpack_from("<I", head, VERSION_FIELD)[0]
 
 
-def unzstd(data, what):
+def unzstd(data, what, size=None):
     """zstd_decompress; data that is not zstd is a damaged copy, said plainly."""
     try:
-        return zstd_decompress(data)
+        return zstd_decompress(data, size)
     except ZstdError as e:
         raise SystemExit(DAMAGED.format(f"{what} could not be decompressed: {e}"))
 
@@ -167,7 +177,7 @@ class Arc:
         hdr = self.header = struct.unpack("<7Q", self.read(0, 0x38))
         self.file_section = hdr[2]
         data_start, decomp, comp, _ = struct.unpack("<4I", self.read(hdr[4], 16))
-        t = self.t = unzstd(self.read(hdr[4] + data_start, comp), "data.arc's file table")
+        t = self.t = unzstd(self.read(hdr[4] + data_start, comp), "data.arc's file table", decomp)
         if len(t) != decomp:
             raise SystemExit(DAMAGED.format("data.arc's file table did not decompress whole"))
 
@@ -287,7 +297,7 @@ class Arc:
         off, stored, size, compressed = where
         data = self.read(off, stored)
         if compressed:
-            data = unzstd(data, path if isinstance(path, str) else hex(path))
+            data = unzstd(data, path if isinstance(path, str) else hex(path), size)
         if len(data) != size:
             raise SystemExit(f"{path}: {len(data)} bytes, the table says {size}")
         return data
