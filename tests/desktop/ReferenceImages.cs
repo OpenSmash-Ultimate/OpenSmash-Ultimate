@@ -41,6 +41,9 @@ static class ReferenceImages
             if(reference=="settings-storage"&&x>=100&&x<930&&y>=246&&y<760)continue;
             // (2026-12-19) More rows (Game language, Aspect ratio, Show advanced settings, Input delay) can make a page scroll: its scroll bar.
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=1340&&x<1360&&y>=246&&y<760)continue;
+            // (2026-12-19) The Mods page's cards have shorter names and text that fits without "..." (DetailsArtwork.cs,
+            // reviewed by eye in the launcher-mods screenshot): the card row is masked, also behind the share and check prompts.
+            if(reference is "mods" or "share" or "check"&&x>=100&&x<1340&&y>=200&&y<360)continue;
             // (2026-12-19) Yuzu room is a choice of Online mode now, not a tab: Online's second row of tabs (ONLINE PLAY,
             // YUZU ROOMS) is gone and its rows move up into it.
             if(reference=="settings-online"&&x>=100&&x<1360&&y>=216&&y<246)continue;

@@ -453,14 +453,14 @@ public sealed partial class ClassicSurface
             int cards = ModActionCount;
             float cardW = (cw - gap * (cards - 1)) / cards;
             PaintCard(g, "act:browse", x, cardY, cardW, cardH, 0, _keys && _sel == 0,
-                "GAMEBANANA", ArtworkTheme.Text, ArtworkTheme.Bg, "BROWSE MODS", "Find and install mods from GameBanana.");
+                "GAMEBANANA", ArtworkTheme.Text, ArtworkTheme.Bg, "BROWSE MODS", "Mods from GameBanana.");
             PaintCard(g, "act:setup", x + (cardW + gap), cardY, cardW, cardH, 1, _keys && _sel == 1,
-                "PLUGINS", ArtworkTheme.Text, ArtworkTheme.Bg, "PLUGINS", "Community plugins movesets and new characters are built on.");
+                "COMMUNITY", ArtworkTheme.Text, ArtworkTheme.Bg, "PLUGINS", "For movesets and fighters.");
             // (TRLLZR's mod manager ideas, NOTICE.md: conflicts, updates, shared lists - tools/os_mods.py)
             PaintCard(g, "act:check", x + 2 * (cardW + gap), cardY, cardW, cardH, 2, _keys && _sel == 2,
-                "CHECK", ArtworkTheme.Text, ArtworkTheme.Bg, "CONFLICTS & UPDATES", "Files two mods both change, and newer versions on GameBanana.");
+                "CONFLICTS", ArtworkTheme.Text, ArtworkTheme.Bg, "CHECK MODS", "Clashes and updates.");
             PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
-                "SHARE", ArtworkTheme.Text, ArtworkTheme.Bg, "MOD LIST", "Save your mods as a list, or install a friend's list.");
+                "FRIENDS", ArtworkTheme.Text, ArtworkTheme.Bg, "MOD LIST", "Share or install a list.");
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
