@@ -1440,7 +1440,7 @@ namespace OpenSmash.Launcher
             _gamePath = saved.TryGetValue("game", out string? sg) ? sg : PickGameFolder(EmulatorGameDirs(app), game);
             _keysPath = saved.TryGetValue("keys", out string? sk) ? sk : keys.FirstOrDefault(p => File.Exists(Path.Combine(p, "prod.keys"))) ?? "";
             _fwPath = saved.TryGetValue("firmware", out string? sf) ? sf : firmware.FirstOrDefault(p => Directory.Exists(p) && Directory.EnumerateFiles(p, "*.nca").Any()) ?? "";
-            SetStatus("Folders found on this PC are filled in. Change any of them with Browse.", Theme.Muted);
+            SetStatus("Folders found on this PC are filled in. Use Browse to change one.", Theme.Muted);
         }
 
         // Ryujinx plays a game from where its file is (Config.json game_dirs) and never puts it in bis\user\Contents\registered,
@@ -1735,7 +1735,7 @@ namespace OpenSmash.Launcher
             float rx = left + leftW + gap;
 
             PaintHeader(g, W, "FIRST-TIME SETUP", "BUILD THE GAME",
-                "Folders found on this PC are filled in. Change any of them with Browse.");
+                "Folders found on this PC are filled in. Use Browse to change one.");
 
             SectionLabel(g, "YOUR FILES", left, 138 * s);
             float y = 158 * s;
@@ -1923,9 +1923,9 @@ namespace OpenSmash.Launcher
                     ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
                     : what + " STOPPED";
             string sub = _running
-                ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
+                ? (_jobKind == "bootstrap" ? "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes from 30 minutes to a few hours. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes 30 minutes to a few hours. You can close the window and pick up later.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);

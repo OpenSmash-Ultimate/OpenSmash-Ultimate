@@ -56,6 +56,8 @@ static class ReferenceImages
             // (2026-12-19) Page eyebrows lose their number ("02 / MODS"), and a top-level page (MODS., SETTINGS.) has none,
             // since its title names it (LauncherArtwork.cs, SectionEyebrow): the eyebrow's line is masked.
             if(reference!="build"&&x>=220&&x<520&&y>=88&&y<122)continue;
+            // (2026-12-20) The setup screens' subtitles are shorter (InstallerArtwork.cs, PaintHeader): the subtitle line is masked.
+            if(reference=="build"&&x>=90&&x<1350&&y>=100&&y<148)continue;
             // (2026-12) The settings pages' references were rendered again on Windows for the five-tab strip and reviewed
             // by eye (References/README.md): outside the row mask above, every settings pixel is compared.
             // (2026-12-19) No "GAME ?" when the game's version is not known (LauncherArtwork.cs): the status bar's text after
