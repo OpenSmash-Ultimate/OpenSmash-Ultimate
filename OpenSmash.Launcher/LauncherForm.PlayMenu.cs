@@ -591,7 +591,7 @@ namespace OpenSmash.Launcher
                     CardTitle(g, "MODDED", ix, y + 18 * s, iw);
                     // (2026-12-20) a line in place of the preset list: the default preset's name when one is set
                     string preset = ModdedPreset();
-                    CardLine(g, preset == LaunchPresets.AllId ? UiLocale.Text("OpenSmash with your mods on")
+                    CardLine(g, preset == LaunchPresets.AllId ? UiLocale.Text("OpenSmash with mods enabled")
                         : UiLocale.Format("OpenSmash with preset \"{0}\"", PresetSummary(preset).Item1), ix, y + 64 * s);
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:mods", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
