@@ -22,7 +22,7 @@ static class RoomsChecks
     static string IniOf(string ini,string key)=>File.Exists(ini)?File.ReadAllLines(ini).Select(l=>l.Split('=')).Where(p=>p.Length==2&&p[0].Trim()==key).Select(p=>p[1].Trim()).FirstOrDefault()??"":"";
 
     // (2026-12-20) Online mode's Yuzu room is a choice that stays: like Your own server's Server address, it lists the
-    // room's rows under Online mode (its address, nickname, password and format) in place of the netplay rows, launcher.ini
+    // room's rows under Online mode (its address, nickname, password and format), the netplay rows stay listed but dimmed, launcher.ini
     // remembers it, online_server.txt keeps the game's own line, and the password is never written. Play opens the room
     // page, which connects with the rows.
     static void Rows(string temporary)
@@ -52,7 +52,8 @@ static class RoomsChecks
         string serverBefore=File.ReadAllText(serverFile),directBefore=File.ReadAllText(directFile);
         s.ChangeSetting("lobby","yuzu");
         Check(s.CurrentView=="settings"&&s.GetSetting("lobby")=="yuzu"&&s.RoomMode,"Yuzu room picked: it stays chosen, on the Settings page");
-        Check(OnlineRows(s).SequenceEqual(new[]{"lobby"}.Concat(room)),"Yuzu room: its four rows right under Online mode, and none of the netplay rows ("+string.Join(", ",OnlineRows(s))+")");
+        Check(OnlineRows(s).SequenceEqual(new[]{"lobby"}.Concat(room).Concat(new[]{"name","net_ping","online_delay"})),"Yuzu room: its four rows right under Online mode, the rest of the tab still listed ("+string.Join(", ",OnlineRows(s))+")");
+        Check(new[]{"name","net_ping","online_delay"}.All(k=>!OpenSmash.Core.OnlineSettings.Shown(k,"yuzu")),"Yuzu room: Your name, Show ping and Input delay dimmed, as for Offline");
         Check(IniOf(ini,"online_mode")=="yuzu","Yuzu room remembered in launcher.ini");
         Check(File.ReadAllText(serverFile)==serverBefore&&File.ReadAllText(directFile)==directBefore,"Yuzu room: online_server.txt and online_direct.txt untouched");
         Check(s.GetSetting("room_server")=="room.example:24872"&&s.GetSetting("room_nickname")=="TestGuest"&&s.GetSetting("room_format")=="eden","the rows show config/yuzu_client.json");

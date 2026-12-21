@@ -100,7 +100,7 @@ public sealed partial class ClassicSurface
                 catch(Exception error) when(error is IOException or UnauthorizedAccessException){Alert("COULD NOT SAVE",error.Message);return;}
                 _lobbyUnderRoom=GameLobby();_iniValues["lobby"]=YuzuLobby;   // (online_server.txt keeps the game's line, untouched)
             }
-            if(_editingKey!=null&&!OpenSmash.Core.OnlineSettings.Listed(_editingKey,YuzuLobby)){_editingKey=null;_settingEdit.IsVisible=false;}
+            if(_editingKey!=null&&!OpenSmash.Core.OnlineSettings.Shown(_editingKey,YuzuLobby)){_editingKey=null;_settingEdit.IsVisible=false;}
             InvalidateVisual();return;
         }
         if(key=="room_password"){_iniValues[key]=value;InvalidateVisual();return;}   // (this run only: never written)
@@ -132,7 +132,7 @@ public sealed partial class ClassicSurface
             // (hosting keeps launcher.ini's remembered code: back to the private lobby with it)
             if(before=="host"&&value=="private"&&_iniValues.GetValueOrDefault("code","")=="")
             {_iniValues["code"]=IniValue(Project.ConfigFile("launcher.ini"),"opensmash","code")??"";_changedSettings.Add("code");}
-            if(_editingKey!=null&&!OpenSmash.Core.OnlineSettings.Listed(_editingKey,value)){_editingKey=null;_settingEdit.IsVisible=false;}
+            if(_editingKey!=null&&!OpenSmash.Core.OnlineSettings.Shown(_editingKey,value)){_editingKey=null;_settingEdit.IsVisible=false;}
             try { WriteSettingsFiles(); }catch(Exception error){Alert("COULD NOT SAVE",error.Message);}
             InvalidateVisual();return;
         }

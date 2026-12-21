@@ -59,11 +59,11 @@ namespace OpenSmash.Core
         };
 
         /// <summary>whether a row of the Online tab is listed at all (Shown decides which of the listed rows are dimmed):
-        /// the rows a choice does not use are left out, and a Yuzu room lists its own rows in place of the netplay ones</summary>
+        /// the rows a choice does not use are left out; Your name, Show ping and Input delay stay listed (dimmed for Offline and
+        /// a Yuzu room) so picking a mode never collapses the rest of the tab</summary>
         public static bool Listed(string key, string lobby, bool regionOverride = false) => key switch
         {
             "code" or "server" or "direct" or "region" or "room_server" or "room_nickname" or "room_password" or "room_format" => Shown(key, lobby, regionOverride),
-            "name" or "net_ping" or "online_delay" => lobby != YuzuRoom,
             _ => true,
         };
 
