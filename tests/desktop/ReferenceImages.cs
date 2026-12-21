@@ -60,6 +60,9 @@ static class ReferenceImages
             // (2026-12-19) Theme is a row of Display & Graphics, not a tab at the right of the strip: its pill, just left of
             // MANAGE INSTALL, is gone.
             if(reference.StartsWith("settings")&&x>=1040&&x<1172&&y>=196&&y<250)continue;
+            // (2026-12-21) A PRIVACY tab (crash and setup error reports, as the Windows launcher's) follows ONLINE on the strip:
+            // its pill is masked, the other tabs are compared.
+            if(reference.StartsWith("settings")&&x>=580&&x<700&&y>=196&&y<250)continue;
             // (2026-12-19) Page eyebrows lose their number ("02 / MODS"), and a top-level page (MODS., SETTINGS.) has none,
             // since its title names it (LauncherArtwork.cs, SectionEyebrow): the eyebrow's line is masked.
             if(reference!="build"&&x>=220&&x<520&&y>=88&&y<122)continue;

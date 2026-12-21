@@ -90,6 +90,7 @@ void InitializeSettings() {
                 Rows("Display & Graphics"),
                 Rows("Controls"),
                 Rows("Online"),   // (Online mode's "Yuzu room" choice, Windows only, lists the room's rows: RoomsArtwork.cs; "region": v0.5.0; "net_ping": v0.5.4)
+                Rows("Privacy"),   // (crash and setup error reports, as the Windows launcher's: OpenSmash.Core CrashReport.cs, SetupReport.cs)
             };
             tabs.Add(new SettingTab { Name = "Update", Group = ManageInstallGroup, Side = true, SettingKeys = Array.Empty<string>() });
             tabs.Add(new SettingTab { Name = "Storage", Group = ManageInstallGroup, Side = true, SettingKeys = Array.Empty<string>() });
@@ -225,6 +226,12 @@ void InitializeSettings() {
         static void SetIni(string path, string section, string key, string value) => OpenSmash.Core.IniFile.Set(path, section, key, value);
         static void SetFirstLine(string path, string value) => OpenSmash.Core.IniFile.SetFirstLine(path, value);
 
+        bool PrivacyOff(string name)
+        {
+            try { string f = Path.Combine(Project.Root, "config", name); return File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        }
+
         void ReadSettings()
         {
             // (the room's password is this run's only, and a room row not yet complete enough to save is kept: read again, they stay)
@@ -272,6 +279,9 @@ void InitializeSettings() {
             _iniValues["name"] = FirstLine(Project.ConfigFile("online_name.txt"));
             // (Europe, North America East or South America: "auto" shows as the region it plays on, written only when one is picked)
             _iniValues["region"] = OpenSmash.Core.OnlineSettings.RegionShown(Project.Root);
+            // (Privacy: config/crash_reports.txt and setup_reports.txt, "off" stops each; no file is on, as on Windows)
+            _iniValues["reports"] = PrivacyOff(OpenSmash.Core.SetupReport.CrashSettingFile) ? "off" : "on";
+            _iniValues["setup_reports"] = OpenSmash.Core.SetupReport.SettingOn(Project.Root) ? "on" : "off";
             // (what the lobby choice does not use, shown reset: an official lobby's leftover code, server or Direct
             // connections from an older launcher's files - the game's line has none of them; an unset line is written
             // below as the official lobby)
@@ -336,6 +346,12 @@ void InitializeSettings() {
             if (serverReady && serverChanged) SetFirstLine(Project.ConfigFile("online_server.txt"), SettingDefaults.LineFromLobby(lobby, code, host));
             if (_changedSettings.Contains("name")) SetFirstLine(Project.ConfigFile("online_name.txt"), _iniValues.GetValueOrDefault("name", "").Trim());
             if (_changedSettings.Contains("direct")) SetFirstLine(Project.ConfigFile("online_direct.txt"), _iniValues.GetValueOrDefault("direct", SettingDefaults.OfFile("online_direct.txt")));
+            if (_changedSettings.Contains("reports"))
+            {
+                Directory.CreateDirectory(Path.Combine(Project.Root, "config"));
+                File.WriteAllText(Path.Combine(Project.Root, "config", OpenSmash.Core.SetupReport.CrashSettingFile), _iniValues.GetValueOrDefault("reports", "on") == "off" ? "off\n" : "on\n");
+            }
+            if (_changedSettings.Contains("setup_reports")) OpenSmash.Core.SetupReport.SetSetting(Project.Root, _iniValues.GetValueOrDefault("setup_reports", "on") != "off");
             bool regionChanged = _changedSettings.Contains("region");
             if (regionChanged) OpenSmash.Core.ServerRegion.SetSetting(Project.Root, _iniValues.GetValueOrDefault("region", OpenSmash.Core.ServerRegion.Auto));
             string launcherIni = Project.ConfigFile("launcher.ini");

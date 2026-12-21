@@ -127,11 +127,12 @@ namespace OpenSmash.Launcher
 
             // ---- Privacy
             // (v0.5.0, signed-in players only) what the launcher sends after a game: OpenSmash.Core CrashReport.cs, PerfReport.cs
-            new() { Key = "reports", Tab = "Privacy", Label = "Send crash reports", In = SettingLaunchers.WinForms,
+            new() { Key = "reports", Tab = "Privacy", Label = "Send crash reports",
                     Values = OnOff, Labels = OnOffLabels },
             // (v0.5.5) a failed install, update or build, the launcher's own crash: OpenSmash.Core SetupReport.cs
-            new() { Key = "setup_reports", Tab = "Privacy", Label = "Send setup error reports", In = SettingLaunchers.WinForms,
+            new() { Key = "setup_reports", Tab = "Privacy", Label = "Send setup error reports",
                     Values = OnOff, Labels = OnOffLabels },
+            // (Windows only: the Avalonia launcher sends no performance stats, OpenSmash.Core PerfReport.cs)
             new() { Key = "telemetry", Tab = "Privacy", Label = "Send performance stats", In = SettingLaunchers.WinForms,
                     Values = OnOff, Labels = OnOffLabels },
 
