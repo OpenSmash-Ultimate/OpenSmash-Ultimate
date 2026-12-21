@@ -569,6 +569,26 @@
     "Auto (DXVK)": "自動（DXVK）",
     "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "自動：AMD、NVIDIA、Intel のカードでは Vulkan（初回のカクつきなし）、それ以外では Direct3D 11。Direct3D 11 または Vulkan：どのカードでもそれを使います。",
     "Find some with Browse mods above. New ones turn on by themselves.": "上の「MODを探す」から見つけましょう。新しいMODは自動でオンになります。",
-    "The log shows up here.": "ログはここに表示されます。"
+    "The log shows up here.": "ログはここに表示されます。",
+    "{0} is new in the mods folder.": "{0} がMODフォルダーに追加されました。",
+    "{0} are new in the mods folder.": "{0} がMODフォルダーに追加されました。",
+    " and {0} more": " ほか {0} 個",
+    " Build its plugin now, or your other mods break. Only the plugin is built, not the game.": " 今すぐプラグインをビルドしないと、他のMODが動かなくなります。ビルドするのはプラグインだけで、ゲームは含みません。",
+    " Build their plugins now, or your other mods break. Only the plugins are built, not the game.": " 今すぐプラグインをビルドしないと、他のMODが動かなくなります。ビルドするのはプラグインだけで、ゲームは含みません。",
+    " Add it now, or your other mods break.": " 今すぐ追加しないと、他のMODが動かなくなります。",
+    " Add them now, or your other mods break.": " 今すぐ追加しないと、他のMODが動かなくなります。",
+    " has a new plugin file. Refresh rebuilds just that plugin, not the game.": " に新しいプラグインファイルがあります。更新はそのプラグインだけを再ビルドし、ゲームは再ビルドしません。",
+    " has a plugin that isn't ready. Until you update, matches use the vanilla fighter.": " のプラグインはまだ準備できていません。アップデートするまで、対戦では元のファイターが使われます。",
+    " was added. Update once so it can run.": " が追加されました。一度アップデートすると動作します。",
+    "These mods have new plugin files. Refresh rebuilds just their plugins, not the game.\n\n": "これらのMODに新しいプラグインファイルがあります。更新はそのプラグインだけを再ビルドし、ゲームは再ビルドしません。\n\n",
+    "These mods have plugins that aren't ready. Until you update, matches use the vanilla fighters.\n\n": "これらのMODのプラグインはまだ準備できていません。アップデートするまで、対戦では元のファイターが使われます。\n\n",
+    "The game isn't built yet.": "ゲームはまだビルドされていません。",
+    "Add the DLC you dumped from your Switch (.nsp, .nsz or .xci files, or an installed-content folder). Nothing is copied; the fighters, stages and music are already in the 13.0.5 update.": "Switch から吸い出したDLC（.nsp、.nsz、.xci ファイル、またはインストール済みコンテンツのフォルダー）を追加してください。コピーはしません。ファイター、ステージ、音楽は 13.0.5 アップデートにすでに含まれています。",
+    "Turned on: DLC {0}.": "有効：DLC {0}。",
+    "To add more, pick your other DLC files. The ones already on stay on.": "追加するには、ほかのDLCファイルを選んでください。有効なものはそのままです。",
+    "About 14 GB less. Don't move your game files. Applies at the next build.": "約 14 GB 節約。ゲームファイルは移動しないでください。次回のビルドから反映されます。",
+    "Controller file": "コントローラー設定ファイル",
+    "Edit controllers.ini": "controllers.ini を編集",
+    "On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.": "オン：この下に項目を追加表示します（マウスカーソルを隠す、タイマーの位置、先行キューのフレーム数、FPS を表示、グラフィックカード）。オフ：普段使う項目のみ。"
   }
 }
