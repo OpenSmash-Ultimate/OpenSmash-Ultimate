@@ -930,6 +930,7 @@ static void release_surface(Surface *s) {
 }
 
 int game_fight_on(void);   /* (hle_fight_test.c) */
+static void mod_drop_tick(void);   /* (SSBU_VK_MOD_DROP: with the warm start) */
 int net_match_now(void);   /* (host.c: an online match set up or under way) */
 /* The render scale display.ini asks for (auto: the picture's height in the window now over the game's
  * 1080), as gpu_d3d11.c's scale_wanted: taken at the start and, when it changes (the menu, the window's
@@ -1457,6 +1458,7 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
     if (profile_at == -1) profile_at = getenv("SSBU_PROFILE_AT") ? atof(getenv("SSBU_PROFILE_AT")) : -2;
     if (profile_at >= 0 && rt_now_ns() > (u64)(profile_at * 1e9)) { profile_at = -2; keys |= 32; }
     if (keys & 32) profile_start(10.0);   /* F6: the sampling profiler */
+    mod_drop_tick();   /* (SSBU_VK_MOD_DROP: below, with the warm start) */
     if (keys & 256) aspect_pick_next();   /* F9: the next kind of 2D draw left unsqueezed (gpu_aspect.c) */
     if (src && capture_path(path, sizeof path) && readback(src, &shot[nshots], path)) {
         nshots++;
@@ -2542,6 +2544,190 @@ static WarmShader *warm_find(const WarmKey *k) {
 }
 static void warm_list_compute(const WarmKey *k);
 
+/* ---- SSBU_VK_MOD_DROP: the warm start's shader modules given back to the driver in a fight -----------------------
+ * (runtime round 1, after SSBU Arena's round 20.) The AMD driver keeps a copy of every module's SPIR-V while the module
+ * lives, and the warm start makes ~13,000 of them; a pipeline already made does not need its modules. =2 (AMD only, its
+ * driver is the one measured) or =1 (any card): 120 frames into each fight a thread at the lowest priority destroys
+ * the modules the warm start loaded (warm_load) that no pipeline is being made with right now. Default 0: as before.
+ * Pipelines are found by a key holding their modules' handles, so a handle stays the name of its program for good:
+ *  - a destroyed handle is "retired" (before it is destroyed) and any program module made later whose handle comes back
+ *    the same as a retired one is kept aside unused and made again (mod_create), so no key ever names two programs;
+ *  - pipe_make takes its modules through mod_take: a live one is held (its use count: the sweep leaves it), a destroyed
+ *    one is made again from its SPIR-V file for that one pipeline and destroyed after (mod_give);
+ *  - modules the game's draws made (shader_make) and compute programs' are never destroyed.
+ * The log says each sweep's count and the private memory before / after, and how many modules were made again.
+ * Measured (RX 6800 XT, BF / FD / PS2): 12,889 modules, private memory and working set ~0.9 GB lower in the fight; AMD's driver hands
+ * a freed handle out again at once (every module made again in the test below met a retired handle and was kept aside).
+ * Test only: SSBU_VK_MOD_DROP_EARLY=<n> (a sweep at the n-th frame drawn too), SSBU_VK_MOD_DROP_TEST=<n> (every n-th pipeline of the
+ * warm start left for play: with EARLY, the match makes those from modules made again), SSBU_VK_MOD_DROP_BATCH=<n> (mod_sweep). */
+typedef struct ModRec { u64 id; WarmShader *w; LONG use, dropped; } ModRec;
+#define MOD_SLOTS (1u << 16)       /* (open addressing by handle; the warm list has 18,000 records at most for now) */
+#define MOD_RETIRED (1u << 17)
+static int vk_warm_only(void);
+#define vk_warm_only_early vk_warm_only
+static ModRec *mod_recs;           /* non-NULL: the switch is on (mod_drop_init) */
+static u64 *mod_retired;
+static u32 mod_nrecs, mod_nretired;
+static SRWLOCK mod_lock = SRWLOCK_INIT;
+static volatile LONG mod_parked, mod_remade, mod_remade_fight, mod_remake_failed;
+static volatile LONG mod_sweeping;   /* (one sweep at a time: mod_sweep_start) */
+static u32 mod_test_every;           /* (SSBU_VK_MOD_DROP_TEST=<n>, test only: warm_one) */
+static int game_fight_on_vk(void);
+static u64 private_bytes(void);
+static VkShaderModule mod_remake(const WarmShader *w);   /* (below warm_load: the program's SPIR-V file again) */
+
+static u32 mod_hash(u64 v) { v ^= v >> 33; v *= 0xff51afd7ed558ccdull; v ^= v >> 33; return (u32)v; }
+static ModRec *mod_find(u64 id) {   /* (mod_lock held) */
+    for (u32 h = mod_hash(id) & (MOD_SLOTS - 1), n = 0; n < MOD_SLOTS; n++, h = (h + 1) & (MOD_SLOTS - 1)) {
+        if (!mod_recs[h].id) return NULL;
+        if (mod_recs[h].id == id) return &mod_recs[h];
+    }
+    return NULL;
+}
+static int mod_is_retired(u64 v) {   /* (mod_lock held) */
+    for (u32 h = mod_hash(v) & (MOD_RETIRED - 1), n = 0; n < MOD_RETIRED; n++, h = (h + 1) & (MOD_RETIRED - 1)) {
+        if (!mod_retired[h]) return 0;
+        if (mod_retired[h] == v) return 1;
+    }
+    return 0;
+}
+static int mod_retire(u64 v) {   /* (mod_lock held, exclusive) 0: no room, so the module must stay */
+    u32 h = mod_hash(v) & (MOD_RETIRED - 1);
+    while (mod_retired[h] && mod_retired[h] != v) h = (h + 1) & (MOD_RETIRED - 1);
+    if (!mod_retired[h]) {
+        if (mod_nretired >= MOD_RETIRED / 4 * 3) return 0;
+        mod_retired[h] = v;
+        mod_nretired++;
+    }
+    return 1;
+}
+static void mod_drop_init(u32 vendor) {
+    const char *v = getenv("SSBU_VK_MOD_DROP");
+    int mode = v ? atoi(v) : 0;
+    if (!mode || vk_warm_only_early()) return;
+    if (mode == 2 && vendor != 0x1002) {
+        fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP=2: not an AMD card, the shader modules are kept\n");
+        return;
+    }
+    mod_retired = calloc(MOD_RETIRED, sizeof *mod_retired);
+    mod_recs = mod_retired ? calloc(MOD_SLOTS, sizeof *mod_recs) : NULL;
+    if (!mod_recs) { free(mod_retired); mod_retired = NULL; return; }
+    const char *t = getenv("SSBU_VK_MOD_DROP_TEST");   /* (test: every n-th pipeline of the warm start left for play, so that with
+                                                        * SSBU_VK_MOD_DROP_EARLY the match makes it from modules made again) */
+    mod_test_every = t && atoi(t) > 0 ? (u32)atoi(t) : 0;
+    fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP=%d: the warm start's shader modules are given back to the driver 120 frames into each fight\n", mode);
+}
+/* A program module (warm start, draws): never one whose handle names an old program in a pipeline key. */
+static VkResult mod_create(const VkShaderModuleCreateInfo *ci, VkShaderModule *out) {
+    VkResult r = vkCreateShaderModule(device, ci, NULL, out);
+    if (r != VK_SUCCESS || !mod_recs) return r;
+    for (int tries = 0; tries < 16; tries++) {
+        AcquireSRWLockShared(&mod_lock);
+        int old = mod_nretired && mod_is_retired((u64)(uintptr_t)*out);
+        ReleaseSRWLockShared(&mod_lock);
+        if (!old) return r;
+        InterlockedIncrement(&mod_parked);   /* (kept, never used: its handle stays taken) */
+        if ((r = vkCreateShaderModule(device, ci, NULL, out)) != VK_SUCCESS) return r;
+    }
+    return VK_ERROR_OUT_OF_HOST_MEMORY;   /* (16 old handles in a row: not seen; this module is not made) */
+}
+static void mod_register(VkShaderModule m, WarmShader *w) {
+    if (!mod_recs || !m) return;
+    AcquireSRWLockExclusive(&mod_lock);
+    u64 id = (u64)(uintptr_t)m;
+    if (mod_nrecs < MOD_SLOTS / 4 * 3 && !mod_find(id)) {
+        u32 h = mod_hash(id) & (MOD_SLOTS - 1);
+        while (mod_recs[h].id) h = (h + 1) & (MOD_SLOTS - 1);
+        mod_recs[h] = (ModRec){id, w, 0, 0};
+        mod_nrecs++;
+    }
+    ReleaseSRWLockExclusive(&mod_lock);
+}
+/* The module to make a pipeline with, for the key's handle: the module itself, held, or one made again (*made). */
+static VkShaderModule mod_take(VkShaderModule id, VkShaderModule *made) {
+    *made = VK_NULL_HANDLE;
+    if (!mod_recs || !id) return id;
+    AcquireSRWLockExclusive(&mod_lock);
+    ModRec *m = mod_find((u64)(uintptr_t)id);
+    if (!m || !m->dropped) {
+        if (m) m->use++;
+        ReleaseSRWLockExclusive(&mod_lock);
+        return id;
+    }
+    const WarmShader *w = m->w;
+    ReleaseSRWLockExclusive(&mod_lock);
+    *made = mod_remake(w);
+    if (*made) { InterlockedIncrement(&mod_remade); if (game_fight_on_vk()) InterlockedIncrement(&mod_remade_fight); }
+    else InterlockedIncrement(&mod_remake_failed);
+    return *made;
+}
+static void mod_give(VkShaderModule id, VkShaderModule made) {
+    if (!mod_recs || !id) return;
+    AcquireSRWLockExclusive(&mod_lock);
+    if (made) {
+        int room = mod_retire((u64)(uintptr_t)made);   /* (retired before it is destroyed; no room: kept) */
+        ReleaseSRWLockExclusive(&mod_lock);
+        if (room) vkDestroyShaderModule(device, made, NULL);
+        return;
+    }
+    ModRec *m = mod_find((u64)(uintptr_t)id);
+    if (m && m->use > 0) m->use--;
+    ReleaseSRWLockExclusive(&mod_lock);
+}
+static DWORD WINAPI mod_sweep(LPVOID unused) {
+    (void)unused;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    u64 p0 = private_bytes(), t0 = rt_clock_ns();
+    VkShaderModule *list = malloc(MOD_SLOTS * sizeof *list);
+    if (!list) { InterlockedExchange(&mod_sweeping, 0); return 0; }
+    u32 n = 0;
+    AcquireSRWLockExclusive(&mod_lock);
+    for (u32 i = 0; i < MOD_SLOTS; i++) {
+        ModRec *m = &mod_recs[i];
+        if (!m->id || m->dropped || m->use || m->w->state != WARM_READY) continue;
+        if (!mod_retire(m->id)) break;
+        m->dropped = 1;
+        list[n++] = (VkShaderModule)(uintptr_t)m->id;
+    }
+    u64 t_lock = rt_clock_ns() - t0;
+    ReleaseSRWLockExclusive(&mod_lock);
+    /* (4 at a time with a pause between, ~6 s in all: 12,876 in one go held the driver's heap long enough for a 321 ms frame on the
+     * drawing thread, and 16 at a time (~2.3 s) still gave one 22-35 ms frame in 2 of 5 fights; SSBU_VK_MOD_DROP_BATCH=<n> for a test) */
+    static int batch = -1;
+    if (batch < 0) { const char *b = getenv("SSBU_VK_MOD_DROP_BATCH"); batch = b && atoi(b) > 0 ? atoi(b) : 4; }
+    for (u32 i = 0; i < n; i++) {
+        vkDestroyShaderModule(device, list[i], NULL);
+        if ((i + 1) % (u32)batch == 0) Sleep(1);
+    }
+    free(list);
+    InterlockedExchange(&mod_sweeping, 0);
+    u64 p1 = private_bytes();
+    fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP: %u shader modules given back in %.1f ms (%.2f ms under the lock); private %.0f -> %.0f MB; "
+            "made again so far %ld (%ld in a fight, %ld failed), %ld handles kept aside\n", n, (rt_clock_ns() - t0) / 1e6, t_lock / 1e6,
+            p0 / 1048576.0, p1 / 1048576.0, mod_remade, mod_remade_fight, mod_remake_failed, mod_parked);
+    return 0;
+}
+int game_fight_on(void);   /* (hle_fight_test.c) */
+static int game_fight_on_vk(void) { return game_fight_on(); }
+static void mod_sweep_start(void) {
+    if (InterlockedCompareExchange(&mod_sweeping, 1, 0)) return;   /* (a sweep still running does this one's work) */
+    HANDLE t = CreateThread(NULL, 0, mod_sweep, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else InterlockedExchange(&mod_sweeping, 0);
+}
+static void mod_drop_tick(void) {   /* (each frame, the drawing thread) */
+    static u32 fight_frames, off_frames, frames;
+    static int early = -1;   /* (SSBU_VK_MOD_DROP_EARLY=<n>, test: also a sweep at the n-th frame drawn, at the menus, so the next
+                              * match's pipelines are made from modules made again: that path's test) */
+    if (!mod_recs) return;
+    if (early < 0) { const char *e = getenv("SSBU_VK_MOD_DROP_EARLY"); early = e ? atoi(e) : 0; }
+    if (early > 0 && ++frames == (u32)early) mod_sweep_start();
+    if (game_fight_on_vk()) {
+        off_frames = 0;
+        if (++fight_frames == 120) mod_sweep_start();
+    } else if (++off_frames >= 60) fight_frames = 0;
+}
+
 typedef struct TranslationHeader {
     u32 magic, version, info_size, bytes, checksum;
     ShaderInfo info;
@@ -2650,7 +2836,7 @@ static void shader_make(VShader *s, const char *hlsl) {
     }
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, spv.size, spv.code};
     VkShaderModule module;
-    int made = vkCreateShaderModule(device, &ci, NULL, &module) == VK_SUCCESS;
+    int made = mod_create(&ci, &module) == VK_SUCCESS;   /* (SSBU_VK_MOD_DROP: never an old program's handle) */
     spirv_free(&spv);
     if (made) s->module = module;
     if (made && s->stage == SHADER_COMPUTE) {
@@ -3568,9 +3754,17 @@ static void pipe_make(Pipe *e) {
         return;
     }
     u64 t0 = rt_clock_ns();
-    making_begin(e->warm ? MAKING_WARM_PIPE : MAKING_PIPE, sum, e->wvs.hash, e->wps.hash);   /* (for a crash report) */
-    VkResult r = vkCreateGraphicsPipelines(device, pipeline_cache, 1, &pci, NULL, &p);
-    making_end();
+    VkShaderModule made_vs, made_ps = VK_NULL_HANDLE;   /* (SSBU_VK_MOD_DROP: the modules held, or made again, for this pipeline) */
+    st[0].module = mod_take(k->vs, &made_vs);
+    if (k->ps) st[1].module = mod_take(k->ps, &made_ps);
+    VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+    if (st[0].module && (!k->ps || st[1].module)) {
+        making_begin(e->warm ? MAKING_WARM_PIPE : MAKING_PIPE, sum, e->wvs.hash, e->wps.hash);   /* (for a crash report) */
+        r = vkCreateGraphicsPipelines(device, pipeline_cache, 1, &pci, NULL, &p);
+        making_end();
+    }
+    mod_give(k->vs, made_vs);
+    if (k->ps) mod_give(k->ps, made_ps);
     InterlockedAdd64(&pipeline_ns, (LONG64)(rt_clock_ns() - t0));
     if (r != VK_SUCCESS) {
         static volatile LONG told;
@@ -4491,7 +4685,7 @@ static void warm_load(WarmShader *w) {
     if (code && size >= 20 && size % 4 == 0 && *(const u32 *)code == 0x07230203) {
         VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, size, code};
         VkShaderModule module;
-        made = vkCreateShaderModule(device, &ci, NULL, &module) == VK_SUCCESS;
+        made = mod_create(&ci, &module) == VK_SUCCESS;
         if (made && w->k.stage == SHADER_COMPUTE) {
             VkComputePipelineCreateInfo cpi = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
                                                {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", NULL},
@@ -4505,10 +4699,26 @@ static void warm_load(WarmShader *w) {
             if (!made) { vkDestroyShaderModule(device, module, NULL); w->compute = VK_NULL_HANDLE; }
         }
         if (made) w->module = module;
+        if (made && w->k.stage != SHADER_COMPUTE) mod_register(module, w);   /* (SSBU_VK_MOD_DROP) */
     }
     free(code);
     if (made) InterlockedIncrement64(&vk_stat_warm_loaded);
     InterlockedExchange(&w->state, made ? WARM_READY : WARM_NONE);   /* (the module written before: a full barrier) */
+}
+
+/* (SSBU_VK_MOD_DROP) A destroyed warm module made again from its SPIR-V file, for one pipeline. */
+static VkShaderModule mod_remake(const WarmShader *w) {
+    char path[1200];
+    shader_cache_file_spv_v(path, sizeof path, cache_dir(), spv_version(), (int)w->k.stage, w->k.hash, w->k.vs_outputs, w->k.table_hash, spirv_glslang_version());
+    size_t size;
+    void *code = read_file(path, &size);
+    VkShaderModule m = VK_NULL_HANDLE;
+    if (code && size >= 20 && size % 4 == 0 && *(const u32 *)code == 0x07230203) {
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, size, code};
+        if (mod_create(&ci, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
+    }
+    free(code);
+    return m;
 }
 
 /* The record's program, loaded: by this thread, by another, or by the game (waited for, a little). */
@@ -4588,6 +4798,7 @@ static void warm_one(u32 i) {
     WarmShader *vs = warm_ready(&r->vs), *ps = r->ps.stage != ~0u ? warm_ready(&r->ps) : NULL;
     if (r->kind != 1) { if (!vs) InterlockedIncrement(&warm_left); return; }
     if (!vs || (r->ps.stage != ~0u && !ps)) { InterlockedIncrement(&warm_left); return; }
+    if (mod_test_every && i % mod_test_every == 0) { InterlockedIncrement(&warm_left); return; }   /* (SSBU_VK_MOD_DROP_TEST) */
     PipeKey key;
     memcpy(&key, &r->key, sizeof key);
     /* (Z24S8 is drawn as D32S8 on a card without D24S8, AMD's: depth_format. The shipped list was made on NVIDIA,
@@ -7244,6 +7455,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     limits = props.limits;
     limits_vendor = props.vendorID;
+    mod_drop_init(props.vendorID);   /* (SSBU_VK_MOD_DROP: before the warm threads start) */
     limits_device = props.deviceID;
     /* AMD: Direct3D's f32tof16 written out in the SPIR-V (glslang's PackHalf2x16 gave NaNs there: stages black, #353),
      * under SPIR-V names of its own; SSBU_EXACT_F16=0 / 1 decides for any card. Said to the shader preparation this
