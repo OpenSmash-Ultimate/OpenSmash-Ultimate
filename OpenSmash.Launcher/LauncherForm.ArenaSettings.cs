@@ -3,10 +3,11 @@
 // OpenSmash.Core.Arena.ArenaSettings) with this page's Setting rows, so a new SSBU Arena setting shows here without an OpenSmash
 // release. A change is sent with --settings-set half a second later (several changes together). The tab is shown on Windows
 // only, while SSBU Arena is installed or installing.
-// Only three rows are the same in both games and shown once, in Online: the server region, the ping and the crash reports
-// (marked "also SSBU Arena"; written to both). SSBU Arena's input delay is not shown: Auto is the only one (0.6.0), a fixed
-// value saved before is written back to auto (ArenaShared.Fixed: when the settings are read, and before a ranked start). The window, its size and the volume stay apart: each game's own menu rewrites
-// its own file. The rows that are pages (Controls and name tags, Replays, Benchmark, Help and logs) open SSBU Arena's window on
+// Rows the same in both games are shown once, in OpenSmash's own tabs: the server region, the ping and the crash reports
+// (marked "also SSBU Arena"; written to both). Since 2026-12-20 also the window, its size, the aspect, Show FPS, the volume,
+// the keyboard player and the complete save: OpenSmash's own rows set SSBU Arena's (ArenaShared.Rows); fine-tuning rows
+// (ArenaTucked) open in SSBU Arena's own window from "More settings". SSBU Arena's input delay is not shown: Auto is the only one (0.6.0), a fixed
+// value saved before is written back to auto (ArenaShared.Fixed: when the settings are read, and before a ranked start). The rows that are pages (Controls and name tags, Replays, Benchmark, Help and logs) open SSBU Arena's window on
 // that page only; the actions (check and repair, shaders...) run SSBU-Arena.exe --action with the card's progress.
 // With SSBU Arena 0.2.80 (protocol 1) the tab offers only SSBU Arena's own settings window.
 using System;
@@ -34,6 +35,15 @@ namespace OpenSmash.Launcher
         /// <summary>the tab is offered: Windows, and SSBU Arena installed or installing</summary>
         bool ArenaTabOn => _arena != null && OperatingSystem.IsWindows() && _arenaState.Kind != ArenaStateKind.NotSupported
             && (_arenaState.Installed || _arenaState.Kind == ArenaStateKind.Installing);
+
+        /// <summary>(2026-12-20) SSBU Arena's rows that the tab leaves to SSBU Arena's own window ("More settings"): the tab had
+        /// about 35 rows, most of them fine-tuning</summary>
+        static readonly HashSet<string> ArenaTucked = new(StringComparer.Ordinal)
+        {
+            "outer_zone", "trigger_threshold", "rumble_strength", "invert_lx", "invert_ly", "invert_rx", "invert_ry",
+            "shader_wait", "repair_code", "delete_shaders", "make_stages", "install_codecs", "bench_page",
+            "record_arena", "record_local",
+        };
 
         bool IsArenaTab(int tab) => tab >= 0 && tab < _settingsTabs.Length && _settingsTabs[tab].Name == ArenaTabName;
 
@@ -147,11 +157,16 @@ namespace OpenSmash.Launcher
                     foreach (var r in g.Items)
                     {
                         if (r.SharedWithOpenSmash != null || r.Type == ArenaSettingType.Unknown) continue;   // (shown once, in Online)
+                        if (ArenaShared.OpenSmashKeyOf(r.Id) != null) continue;   // (OpenSmash's own row sets it: window, volume...)
                         if (ArenaShared.IsFixed(r.Id)) continue;   // (the input delay: Auto only since 0.6.0, ArenaShared.Fixed)
+                        if (ArenaTucked.Contains(r.Id)) continue;   // (fine-tuning: in SSBU Arena's own window, "More settings")
                         var row = ArenaRowOf(r);
                         if (row != null) Row(row, g.Title ?? g.Id ?? "", r.Type == ArenaSettingType.Path ? r.ValueText ?? "" : r.Help ?? "");
                     }
             }
+            if (set != null && set.Ok && !set.NeedsUpdate && set.All.Any(r => ArenaTucked.Contains(r.Id)))
+                Row(new Setting { Key = "arena:_open", Label = "More settings", Values = new[] { "open" }, Labels = new[] { "Open" } }, "",
+                    "Stick and trigger tuning, shaders and repairs, in SSBU Arena's window.");
             if (s.Installed && s.Kind != ArenaStateKind.Installing)
                 Row(new Setting { Key = "arena:_remove", Label = "Remove SSBU Arena", Values = new[] { "remove" }, Labels = new[] { "Remove…" } }, "",
                     "Its folder and files, with or without its saves and replays. OpenSmash stays as it is.");
