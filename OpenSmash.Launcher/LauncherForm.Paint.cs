@@ -1731,9 +1731,7 @@ namespace OpenSmash.Launcher
                 return;
             }
 
-            // (Settings > SSBU Arena: its schema asked when the tab is shown, as Storage asks its sizes)
-            if (IsArenaTab(tab) && _arenaSettings == null && !_arenaSettingsBusy && !_arenaSettingsFailed && _arenaState.Kind != OpenSmash.Core.Arena.ArenaStateKind.Installing)
-                _ = ArenaLoadSettings();
+            // (Settings > SSBU Arena: nothing to read since 2026-12-20; its rows open SSBU Arena's own settings window)
 
             _volTrackValid = false;
             var clip = g.Save();
