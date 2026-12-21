@@ -28,7 +28,8 @@ statements in an -O0 unit; its fight frame times unchanged). There are 29 such f
 clang's optimiser is worse than linear in them; unoptimised they compile in about the time their size says.
 
 SSBU_COLD_O0=0 turns the coverage part off (on by default); SSBU_COLD_LIST=<file> reads another list;
-SSBU_COLD_MODULES=item,mario limits both parts to those script modules (for measuring a few against a plain build). SSBU_BIG_O0=0
+SSBU_COLD_MODULES: the modules the coverage part applies to (unset: lua2cpp_item only; all: every listed one; see
+cold_scope for why); SSBU_BIG_MODULES limits the long-function part the same way (unset: all). SSBU_BIG_O0=0
 turns the long-function part off; SSBU_BIG_O0=<n>: functions longer than n instructions."""
 import hashlib
 import os
@@ -49,17 +50,27 @@ def script_module(name):
     return name.startswith("lua2cpp_")
 
 
-def in_scope(name, env=None):
-    """SSBU_COLD_MODULES (unset: every script module): a comma list of the script modules both parts apply to, with or
-    without the lua2cpp_ prefix (e.g. item,mario). For measuring a few modules against a build without the change: the
-    others keep the fingerprint and the C of a build with both parts off."""
-    if not script_module(name):
-        return False
-    text = (env or os.environ).get("SSBU_COLD_MODULES", "").strip()
-    if not text:
-        return True
+COLD_MODULES_DEFAULT = "item"
+
+
+def _named(name, text):
     want = {w.strip() for w in text.split(",") if w.strip()}
-    return name in want or name[len("lua2cpp_"):] in want
+    return "all" in want or name in want or name[len("lua2cpp_"):] in want
+
+
+def cold_scope(name, env=None):
+    """SSBU_COLD_MODULES: the script modules the coverage part applies to, a comma list with or without the lua2cpp_
+    prefix, or all. Unset: lua2cpp_item only. Unoptimised code is about three times the size of optimised code, so the
+    coverage part on every module (all) would take the game DLL from ~0.95 to ~2.8 GB, past what x64 code can reach
+    with 32-bit offsets; lua2cpp_item alone (95 % never executed, 2,419 of the build's 27,193 compile seconds) adds
+    ~0.25 GB (build time round 1)."""
+    return script_module(name) and _named(name, (env or os.environ).get("SSBU_COLD_MODULES", "").strip() or COLD_MODULES_DEFAULT)
+
+
+def big_scope(name, env=None):
+    """SSBU_BIG_MODULES (unset or all: every script module): the script modules the long-function part applies to (for
+    measuring a few against a build without it)."""
+    return script_module(name) and _named(name, (env or os.environ).get("SSBU_BIG_MODULES", "").strip() or "all")
 
 
 def big_threshold(env=None):
@@ -116,10 +127,8 @@ def entry(name, env=None):
 def fingerprint_tag(name, env=None):
     """What the module's fingerprint gets for this (recomp.module_fingerprint): '' for a module neither part applies to
     (every module but the script modules, and all of them with both parts off: their fingerprint is as before)."""
-    if not in_scope(name, env):
-        return ""
-    e = entry(name, env)
-    big = big_threshold(env)
+    e = entry(name, env) if cold_scope(name, env) else None
+    big = big_threshold(env) if big_scope(name, env) else 0
     return (f"\ncold {e[1]}" if e else "") + (f"\nbig {big}" if big else "")
 
 
@@ -134,9 +143,10 @@ def file_sha256(path):
 def marks(name, nro_path, starts, log=print, env=None):
     """(executed: executed()'s set or None, big: big_threshold() or 0) for a module: both None / 0 but for the script
     modules."""
-    if not in_scope(name, env):
+    if not script_module(name):
         return None, 0
-    return executed(name, nro_path, starts, log, env), big_threshold(env)
+    return (executed(name, nro_path, starts, log, env) if cold_scope(name, env) else None,
+            big_threshold(env) if big_scope(name, env) else 0)
 
 
 def executed(name, nro_path, starts, log=print, env=None):

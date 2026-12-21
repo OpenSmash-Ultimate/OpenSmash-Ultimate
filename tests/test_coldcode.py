@@ -21,7 +21,7 @@ class ColdCode(unittest.TestCase):
             f.write("# comment\n")
             f.write(f"lua2cpp_test {sha} 10 20 30\n")   # (hex offsets)
             f.write(f"lua2cpp_other {'0' * 64} 10\n")
-        self.env = {"SSBU_COLD_LIST": self.list}
+        self.env = {"SSBU_COLD_LIST": self.list, "SSBU_COLD_MODULES": "all"}
 
     def test_shipped_list_reads(self):
         rows = coldcode._load(coldcode.LIST)
@@ -66,15 +66,25 @@ class ColdCode(unittest.TestCase):
         self.assertNotEqual(coldcode.fingerprint_tag("lua2cpp_new", self.env), coldcode.fingerprint_tag("lua2cpp_none", self.env))
 
     def test_modules_scope(self):
-        env = dict(self.env, SSBU_COLD_MODULES="other, test")
-        self.assertTrue(coldcode.in_scope("lua2cpp_test", env))
-        self.assertTrue(coldcode.in_scope("lua2cpp_other", env))
-        self.assertFalse(coldcode.in_scope("lua2cpp_none", env))
-        self.assertFalse(coldcode.in_scope("main", env))
+        env = dict(self.env, SSBU_COLD_MODULES="other, test", SSBU_BIG_MODULES="test")
+        self.assertTrue(coldcode.cold_scope("lua2cpp_test", env))
+        self.assertTrue(coldcode.cold_scope("lua2cpp_other", env))
+        self.assertFalse(coldcode.cold_scope("lua2cpp_none", env))
+        self.assertFalse(coldcode.cold_scope("main", env))
         self.assertEqual(coldcode.fingerprint_tag("lua2cpp_none", env), "")
         self.assertEqual(coldcode.marks("lua2cpp_none", self.nro, [0x10], env=env), (None, 0))
-        self.assertEqual(coldcode.marks("lua2cpp_test", self.nro, [0x10, 0x20, 0x30], env=env)[0], {0x10, 0x20, 0x30})
-        self.assertTrue(coldcode.in_scope("lua2cpp_none", self.env))
+        self.assertEqual(coldcode.marks("lua2cpp_other", self.nro, [0x10], log=lambda *_: None, env=env), (None, 0))
+        self.assertEqual(coldcode.marks("lua2cpp_test", self.nro, [0x10, 0x20, 0x30], env=env),
+                         ({0x10, 0x20, 0x30}, coldcode.BIG_DEFAULT))
+        self.assertTrue(coldcode.cold_scope("lua2cpp_none", self.env))
+
+    def test_default_scope_item_only(self):
+        env = {"SSBU_COLD_LIST": self.list}
+        self.assertTrue(coldcode.cold_scope("lua2cpp_item", env))
+        self.assertFalse(coldcode.cold_scope("lua2cpp_test", env))
+        self.assertTrue(coldcode.big_scope("lua2cpp_test", env))
+        self.assertEqual(coldcode.marks("lua2cpp_test", self.nro, [0x10, 0x20, 0x30], env=env), (None, coldcode.BIG_DEFAULT))
+        self.assertEqual(coldcode.fingerprint_tag("lua2cpp_test", env), f"\nbig {coldcode.BIG_DEFAULT}")
 
     def test_big_threshold(self):
         self.assertEqual(coldcode.big_threshold({}), coldcode.BIG_DEFAULT)
