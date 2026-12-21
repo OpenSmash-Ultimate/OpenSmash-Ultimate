@@ -168,7 +168,7 @@ namespace OpenSmash.Launcher
                 var tabs = _settingsTabs.ToList();
                 if (want)
                 {
-                    int ctl = tabs.FindIndex(t => t.Name == "Controllers");
+                    int ctl = tabs.FindIndex(t => t.Name == "Controls");
                     tabs.Insert(ctl >= 0 ? ctl + 1 : tabs.Count, new SettingTab { Name = ArenaTabName, SettingKeys = Array.Empty<string>() });
                 }
                 else tabs.RemoveAt(at);

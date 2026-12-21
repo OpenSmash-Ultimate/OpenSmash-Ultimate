@@ -139,10 +139,11 @@ static class Tests
                 Check(menuItems == null || !((string[])menuItems.GetValue(launcher)!).Contains("YUZU ROOM"), "room is absent from home buttons");
                 type.GetMethod("GoView", flags)!.Invoke(launcher, new object[] { "settings", true });
                 var tabs = (Array)type.GetField("_settingsTabs", flags)!.GetValue(launcher)!;
-                Check((string)tabs.GetValue(tabs.Length - 1)!.GetType().GetField("Name")!.GetValue(tabs.GetValue(tabs.Length - 1))! == "Advanced", "room lives under last settings tab");
-                type.GetMethod("ShowSettingsSection", flags)!.Invoke(launcher, new object[] { tabs.Length - 1 });
+                int rooms = Array.FindIndex(tabs.Cast<object>().ToArray(), t => (string)t.GetType().GetField("Name")!.GetValue(t)! == "Yuzu rooms");
+                Check(rooms >= 0 && (string?)tabs.GetValue(rooms)!.GetType().GetField("Group")!.GetValue(tabs.GetValue(rooms)) == "Online", "room lives under Settings > Online > Yuzu rooms");
+                type.GetMethod("ShowSettingsSection", flags)!.Invoke(launcher, new object[] { rooms });
                 type.GetMethod("OnKeyDown", flags, null, new[] { typeof(object), typeof(KeyEventArgs) }, null)!.Invoke(launcher, new object[] { launcher, new KeyEventArgs(Keys.Enter) });
-                Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "yuzu", "Enter opens optional room from advanced settings");
+                Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "yuzu", "Enter opens optional room from Yuzu rooms settings");
                 type.GetMethod("GoBack", flags)!.Invoke(launcher, null);
                 Check((string)type.GetField("_view", flags)!.GetValue(launcher)! == "settings", "room back returns to settings");
                 type.GetMethod("OpenYuzuRoom", flags)!.Invoke(launcher, null);
