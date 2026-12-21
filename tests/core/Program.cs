@@ -1203,6 +1203,7 @@ static class Program
         BuildCommitChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
+        IniFileChecks.Run(Check);   // (the settings files' writer both launchers share, IniFileChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,
         // the boot prompt on or off (stale_game 75F96337: "Don't show this again" left the sources at the old release)

@@ -31,6 +31,7 @@ static class SettingsChecks
         OnlineRules(temporary);
         FreshFolder(temporary);
         GameChangesKept(temporary);
+        CommentsKept(temporary);
         Language(temporary);
         GameMenuSettings(temporary);
         Keyboard(temporary);
@@ -169,6 +170,18 @@ static class SettingsChecks
         window.Close();
         window = new MainWindow([], root, enableBackgroundActions: false);
         Check(window.Surface.GetSetting("lobby") == "custom" && window.Surface.GetSetting("server") == "10.0.0.2:39420", "online_server.txt, not launcher.ini, is the lobby's truth");
+        window.Close();
+    }
+
+    // A save edits the line in place (OpenSmash.Core IniFile.cs, the writer the Windows launcher had): the file's comments,
+    // a value's comment and its CRLF line ends stay, as the game's own settings menu keeps them.
+    static void CommentsKept(string temporary)
+    {
+        string root = Root(temporary, "settings-comments", true), display = Path.Combine(root, "config", "display.ini");
+        File.WriteAllText(display, "; my notes\r\nwindow = windowed   ; the window\r\n");
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        window.Surface.ChangeSetting("window", "borderless");
+        Check(File.ReadAllText(display) == "; my notes\r\nwindow = borderless   ; the window\r\n" && !File.Exists(display + ".tmp"), "a save keeps the file's comments, the value's comment and CRLF, and leaves no .tmp file");
         window.Close();
     }
 
