@@ -51,6 +51,7 @@ static partial class Tests
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
+            SaveErrorChecks(Path.Combine(root, "save error"));   // (SaveErrorTests.cs)
             OnlineRules(Path.Combine(root, "online"));
             FreshFolder(Path.Combine(root, "fresh"));
             GameChangesKept(Path.Combine(root, "game"));

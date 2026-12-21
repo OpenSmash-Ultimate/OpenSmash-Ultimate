@@ -2239,12 +2239,22 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        // A save that fails (a read-only or locked config folder, a full disk) is said once, then not again until a save
+        // works: every row change saves, and a message per click would bury the window. It was silent before, so a
+        // change looked kept and was lost at the next start. Logged each time.
+        bool _saveFailed;
+        Action<string> _showSaveError = message => UiLocale.Message(UiLocale.Text("Could not save the settings.\n\n") + message, "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
         void PersistSettings()
         {
             if (!_settingsLoaded || _persisting) return;
             _persisting = true;
-            try { WriteSettingsFiles(); }
-            catch { }
+            try { WriteSettingsFiles(); _saveFailed = false; }
+            catch (Exception error)
+            {
+                try { OpenSmash.Core.Updater.Log(_repo, "settings: not saved (" + error.Message + ")"); } catch { }
+                if (!_saveFailed) { _saveFailed = true; _showSaveError(error.Message); }
+            }
             finally { _persisting = false; }
         }
 
