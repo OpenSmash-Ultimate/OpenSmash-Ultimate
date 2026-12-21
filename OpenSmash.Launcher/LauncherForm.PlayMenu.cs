@@ -14,7 +14,7 @@ namespace OpenSmash.Launcher
     // The PLAY page (0.6.0, the launcher's first page): RANKED · SSBU ARENA as a big panel on the left (LauncherForm.Arena.cs
     // installs, updates and starts it), and three compact cards on the right: VANILLA, MODDED (a launch preset picked from
     // its list: LauncherForm.Presets.cs) and HDR (LauncherForm.Hdr.cs). Each card's PLAY starts exactly what it
-    // says, and "Private room" hosts or joins a room by code with that card's mods. Without SSBU Arena's card
+    // says (2026-12-20: the cards' "Private room" links are gone, Camren's call; rooms stay in Online mode). Without SSBU Arena's card
     // (OPENSMASH_ARENA_CARD=0 or OPENSMASH_MASTERY_UI=0) VANILLA takes the big panel.
     // Keys and the pad (LauncherForm.Pad.cs): the arrows move between every button, link and the preset list on the page
     // (by where they are drawn), Enter presses, Esc closes the list. The last card played is marked (build\launch_mode.txt:
@@ -537,8 +537,6 @@ namespace OpenSmash.Launcher
             bool on = _built && !Busy;
             float bw = ButtonWidth(g, "PLAY", 17 * s, 230 * s);
             PaintButton(g, "play:vanilla", "PLAY", ix, actY, bw, actH, true, on, 17 * s);
-            float lh = 24 * s;
-            if (on) PaintLink(g, "play:vanilla:room", "Private room", ix + bw + 22 * s, actY + (actH - lh) / 2, lh);
             PopFade(g, st);
         }
 
@@ -576,7 +574,6 @@ namespace OpenSmash.Launcher
                     Theme.DrawWrapped(g, "The game as it is.", FB(12.5f * s), A(Theme.Muted), ix, y + 64 * s, iw, Math.Max(16 * s, goY - y - 68 * s));
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:vanilla", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
-                    if (live) PaintLink(g, "play:vanilla:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);
                     break;
                 }
                 case "mods":
@@ -611,7 +608,6 @@ namespace OpenSmash.Launcher
                     }
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:mods", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
-                    if (live) PaintLink(g, "play:mods:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);
                     break;
                 }
                 case "hdr":
@@ -631,7 +627,7 @@ namespace OpenSmash.Launcher
             return Theme.TextWidth(g, title, FD(px), 0.3f * _s);
         }
 
-        // HDR: Not installed (INSTALL · size), Installing (percent, Cancel), Ready (PLAY HDR, Private room, Uninstall), Update
+        // HDR: Not installed (INSTALL · size), Installing (percent, Cancel), Ready (PLAY HDR, Uninstall), Update
         // (UPDATE & PLAY, Play without updating), Error (the reason, Retry). All from HdrStatus() (feat/060-hdr's).
         void PaintHdrCard(Graphics g, float x, float y, float w, float h, float ix, float iw, float goY, float goH, float bpx)
         {
@@ -677,9 +673,8 @@ namespace OpenSmash.Launcher
                     PaintButton(g, "hdr:play", "PLAY HDR", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     if (live)
                     {
-                        float lx = ix + PaintLink(g, "hdr:room", "Private room", ix, ly, lh) + 16 * s;
-                        if (lx + Theme.TextWidth(g, UiLocale.Text("Uninstall") + "  →", FB(12.5f * s, true), 0.4f * s, localize: false) < x + w - pad - bw - 8 * s)
-                            PaintLink(g, "hdr:uninstall", "Uninstall", lx, ly, lh);
+                        if (ix + Theme.TextWidth(g, UiLocale.Text("Uninstall") + "  →", FB(12.5f * s, true), 0.4f * s, localize: false) < x + w - pad - bw - 8 * s)
+                            PaintLink(g, "hdr:uninstall", "Uninstall", ix, ly, lh);
                     }
                     break;
                 }
