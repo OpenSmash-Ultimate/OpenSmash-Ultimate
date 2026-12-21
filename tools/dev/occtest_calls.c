@@ -1,0 +1,201 @@
+/* Native side of tools/dev/occtest.py --mode calls: runs lifted functions (as the C path or occ compiled them) from
+ * given states, with every function they reach replaced by a deterministic stub, and records the state at return.
+ * Usage: occtest_calls <image> <image base, hex> <in.bin> <out.bin>
+ *
+ * Memory: a page touched for the first time (whatever the pointer, if user space can hold it) is mapped on the spot,
+ * filled from its address alone - mostly pointers to more such pages, small numbers, floats - so a run goes on where it
+ * would fault; the module's image is copy-on-write. After each run every slot that differs from what was there is
+ * hashed (order does not matter) and put back. A run that loops for 0.3 s is stopped (the thread's context put back). */
+#define _CRT_SECURE_NO_WARNINGS
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
+
+#include "recomp.h"
+
+#define HEAP 0x7E00000000ull      /* where the pattern's pointers point: 4 MB */
+#define HEAP_MASK 0x3FFFF0ull
+#define EH_CODE 0xE0000003u
+#define HANG 0xE0000005u
+
+extern const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[];
+extern const u32 rt_func_count;
+
+struct In { u32 idx, throws; u64 x[31], sp, v[64]; };
+struct Out { u64 x[31], sp, v[64], fault, calls, trace, writes, written; };
+
+static u64 calls, trace, budget, base, image_size;
+static u32 throws;
+static u8 *pristine_image;
+
+static u64 mix(u64 h) { h ^= h >> 31; h *= 0x7FB5D329728EA185ull; h ^= h >> 27; h *= 0x81DADEF4BC2DD44Dull; return h ^ h >> 33; }
+static u64 pattern(u64 a) {   /* the 8-byte slot at a, before anything wrote it */
+    u64 h = mix(a);
+    switch (h & 15) {
+    case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7: return HEAP + (h >> 8 & HEAP_MASK);
+    case 8: case 9: return (h >> 8 & 15) | (h >> 16 & 15) << 32;
+    case 10: case 11: { f32 f[2] = {(f32)(i32)(h >> 8 & 255) / 16 - 8, (f32)(i32)(h >> 16 & 255) / 16 - 8}; u64 v; memcpy(&v, f, 8); return v; }
+    case 12: { f64 d = (f64)(i32)(h >> 8 & 1023) / 8 - 64; u64 v; memcpy(&v, &d, 8); return v; }
+    case 13: return h;
+    default: return 0;
+    }
+}
+
+#define BLOCK 0x10000ull
+static u64 blocks[256]; static int nblocks;
+static u64 pages[256]; static int npages;   /* (the image's, written) */
+static LONG CALLBACK on_fault(EXCEPTION_POINTERS *e) {
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    u64 a = r->ExceptionInformation[1];
+    if (r->ExceptionInformation[0] == 8 || a < BLOCK || a >= 0x7FFFFFFE0000ull) return EXCEPTION_CONTINUE_SEARCH;
+    if (a >= base && a < base + image_size) {
+        DWORD old;
+        if (r->ExceptionInformation[0] != 1 || npages == 256) return EXCEPTION_CONTINUE_SEARCH;
+        if (!VirtualProtect((void *)(a & ~0xFFFull), 4096, PAGE_WRITECOPY, &old)) return EXCEPTION_CONTINUE_SEARCH;
+        pages[npages++] = a & ~0xFFFull;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    u64 b = a & ~(BLOCK - 1);
+    if (nblocks == 256 || !VirtualAlloc((void *)b, BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) return EXCEPTION_CONTINUE_SEARCH;
+    for (u64 i = 0; i < BLOCK; i += 8) *(u64 *)(b + i) = pattern(b + i);
+    blocks[nblocks++] = b;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+_Noreturn void rt_trap(Cpu *c, u64 pc, const char *why) {
+    (void)c;
+    trace = mix(trace ^ pc);
+    while (*why) trace = mix(trace ^ (u8)*why++);
+    RaiseException(0xE0000001, 0, 0, NULL);
+    abort();
+}
+
+/* Every callee: mixes the argument registers into x0-x17 and v0-v7 (x18 and up kept, as a callee keeps x19-x28), and
+ * now and then throws the guest exception a landing site takes. */
+void occt_stub(Cpu *c, u64 addr) {
+    u64 h = mix(addr ^ calls << 48);
+    for (int i = 0; i < 9; i++) h = mix(h ^ c->x[i]);
+    for (int i = 0; i < 8; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
+    h = mix(h ^ c->sp ^ c->x[29] * 5 ^ c->x[30] * 7);
+    calls++;
+    trace = mix(trace ^ h);
+    if (calls > budget) RaiseException(0xE0000004, 0, 0, NULL);   /* (a loop that keeps calling: stopped) */
+    if (throws && h % throws == 0) RaiseException(EH_CODE, 0, 0, NULL);
+    for (int i = 0; i < 18; i++) c->x[i] = pattern(h + 8 * i);
+    for (int i = 0; i < 8; i++) { c->v[i].d[0] = pattern(h + 800 + 8 * i); c->v[i].d[1] = pattern(h + 1600 + 8 * i); }
+}
+
+static u64 looked;
+static void lookup_stub(Cpu *c) { occt_stub(c, looked ^ 0x5555); }
+GuestFn *rt_lookup(u64 addr) { looked = addr; trace = mix(trace ^ addr); return lookup_stub; }
+GuestFn *rt_lookup_cached(u64 addr, RtCache *cache) { (void)cache; return rt_lookup(addr); }
+void rt_svc(Cpu *c, u32 n) { c->x[0] = c->x[0] * 7 + n; trace = mix(trace ^ n); }
+u64 rt_ticks(void) { return 12345; }
+int rt_eh_filter(struct _EXCEPTION_POINTERS *e, u64 sp, u64 lp) {
+    if (e->ExceptionRecord->ExceptionCode != EH_CODE) return 0;
+    trace = mix(trace ^ sp ^ lp * 3);
+    return 1;
+}
+jmp_buf *rt_setjmp(Cpu *c) { (void)c; static jmp_buf b; return &b; }
+
+/* the watchdog */
+static CONTEXT home;
+static volatile LONG64 started, serial;
+static volatile int hung;
+static HANDLE runner;
+static DWORD WINAPI watch(void *arg) {
+    (void)arg;
+    for (;;) {
+        Sleep(30);
+        LONG64 s = serial, t = started;
+        if (!t || GetTickCount64() - t < 300) continue;
+        SuspendThread(runner);
+        CONTEXT now = {.ContextFlags = CONTEXT_CONTROL};
+        GetThreadContext(runner, &now);
+        if (serial == s && started == t) { hung = 1; started = 0; SetThreadContext(runner, &home); }
+        ResumeThread(runner);
+    }
+}
+
+static u64 call(GuestFn *fn, Cpu *cpu) {
+    __try {
+        fn(cpu);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        u64 code = GetExceptionCode();
+        if (code == EXCEPTION_STACK_OVERFLOW) _resetstkoflw();
+        return code;
+    }
+    return 0;
+}
+static __declspec(noinline) u64 run(GuestFn *fn, Cpu *cpu) {
+    volatile u64 r = HANG;
+    hung = 0;
+    RtlCaptureContext(&home);
+    if (!hung) {
+        serial++; started = GetTickCount64();
+        r = call(fn, cpu);
+        started = 0;
+    }
+    return hung ? HANG : r;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 5) { fprintf(stderr, "usage: occtest_calls <image> <base> <in.bin> <out.bin>\n"); return 2; }
+    base = _strtoui64(argv[2], NULL, 16);
+    HANDLE file = CreateFileA(argv[1], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    LARGE_INTEGER size = {0};
+    HANDLE map = file == INVALID_HANDLE_VALUE ? NULL : CreateFileMappingA(file, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+    if (!map || !GetFileSizeEx(file, &size) || MapViewOfFileEx(map, FILE_MAP_COPY, 0, 0, 0, (void *)base) != (void *)base) {
+        fprintf(stderr, "cannot map %s at %#llx\n", argv[1], base);
+        return 2;
+    }
+    image_size = size.QuadPart;
+    pristine_image = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+    DWORD old;
+    VirtualProtect((void *)base, image_size, PAGE_READONLY, &old);
+    FILE *f = fopen(argv[3], "rb");
+    if (!f) { perror(argv[3]); return 2; }
+    _fseeki64(f, 0, SEEK_END);
+    size_t count = (size_t)_ftelli64(f) / sizeof(struct In);
+    _fseeki64(f, 0, SEEK_SET);
+    struct In *in = malloc(count * sizeof *in);
+    struct Out *out = calloc(count, sizeof *out);
+    if (fread(in, sizeof *in, count, f) != count) return 2;
+    fclose(f);
+    AddVectoredExceptionHandler(1, on_fault);
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &runner, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, NULL));
+    for (size_t t = 0; t < count; t++) {
+        static Cpu cpu;
+        memset(&cpu, 0, sizeof cpu);
+        memcpy(cpu.x, in[t].x, sizeof cpu.x);
+        cpu.sp = in[t].sp;
+        memcpy(cpu.v, in[t].v, sizeof cpu.v);
+        struct Out *o = &out[t];
+        calls = trace = 0; budget = 400; throws = in[t].throws;
+        o->fault = run(rt_funcs[in[t].idx].fn, &cpu);
+        o->calls = calls; o->trace = trace;
+        memcpy(o->x, cpu.x, sizeof cpu.x);
+        o->sp = cpu.sp;
+        memcpy(o->v, cpu.v, sizeof cpu.v);
+        for (int i = 0; i < nblocks; i++) {
+            for (u64 a = blocks[i]; a < blocks[i] + BLOCK; a += 8)
+                if (*(u64 *)a != pattern(a)) { o->written++; o->writes += mix(mix(a) ^ *(u64 *)a); }
+            VirtualFree((void *)blocks[i], 0, MEM_RELEASE);
+        }
+        for (int i = 0; i < npages; i++) {
+            for (u64 a = pages[i]; a < pages[i] + 4096 && a < base + image_size; a += 8) {
+                u64 was = *(u64 *)(pristine_image + (a - base));
+                if (*(u64 *)a != was) { o->written++; o->writes += mix(mix(a) ^ *(u64 *)a); *(u64 *)a = was; }
+            }
+            VirtualProtect((void *)pages[i], 4096, PAGE_READONLY, &old);
+        }
+        nblocks = npages = 0;
+    }
+    f = fopen(argv[4], "wb");
+    if (!f || fwrite(out, sizeof *out, count, f) != count) { perror(argv[4]); return 2; }
+    fclose(f);
+    return 0;
+}
