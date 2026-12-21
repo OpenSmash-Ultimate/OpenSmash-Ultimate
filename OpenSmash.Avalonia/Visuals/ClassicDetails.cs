@@ -38,6 +38,28 @@ public sealed partial class ClassicSurface
     int _modScroll,_modMaxScroll;
     float _modTrackTop,_modTrackH,_modThumbH;
     int ModActionCount=>5;
+    // (2026-12-20) the list's search text and which mods it shows: all, the ones on, the ones off, the ones with a warning chip
+    string _modFind="",_modShow="all";
+    bool _modFindOn;   // (the search box was clicked: it shows its caret before a letter is typed)
+    int[] _modCounts=new int[4];
+    static readonly string[] ModShowKeys=["all","on","off","warn"],ModShowNames=["All","On","Off","Warnings"];
+    void ModsRefilter(bool firstRow){BuildModLines();_modScroll=0;if(firstRow||_sel>=ModActionCount)_sel=_modLines.Count>0?ModActionCount:0;InvalidateVisual();}
+    void ModsShowStep(int step)
+    {
+        var keys=ModShowKeys.Where((k,i)=>i<3||_modCounts[3]>0||_modShow=="warn").ToArray();
+        int at=Math.Clamp(Array.IndexOf(keys,_modShow)+step,0,keys.Length-1);
+        if(keys[at]!=_modShow){_modShow=keys[at];ModsRefilter(false);}
+    }
+    bool ModsSearchOff(){if(_modFind.Length==0&&!_modFindOn)return false;_modFind="";_modFindOn=false;ModsRefilter(false);return true;}
+    void ModsFilterOff(){if(_modFind.Length==0&&!_modFindOn&&_modShow=="all")return;_modFind="";_modFindOn=false;_modShow="all";BuildModLines();}   // (they do not outlive the page)
+    // (typing on the Mods page searches its list: no box to click first. Not under a prompt or an open list)
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        base.OnTextInput(e);
+        if(IsInstaller||_view!="mods"||HasPrompt||_openDropdownKey!=null||string.IsNullOrEmpty(e.Text))return;
+        foreach(char c in e.Text)if(!char.IsControl(c)&&_modFind.Length<40&&!(c==' '&&_modFind.Length==0))_modFind+=c;
+        ModsRefilter(true);e.Handled=true;
+    }
     static readonly string[] ModActionIds=["act:browse","act:add","act:check","act:setup","act:share"];   // (the toolbar, in the order the keys walk it)
     float ModListTop=>262*_s;   // (2026-12-20: under the row of buttons; 368 under the cards)
     float ModListView=>Math.Max(68,(ClientSize.Height-(StatusH+14)*_s-ModListTop)/_s);
@@ -159,6 +181,9 @@ public sealed partial class ClassicSurface
         if(_modal!=null)return false;
         if(id.StartsWith("modopen:")&&int.TryParse(id[8..],out int row)&&row>=0&&row<_modLines.Count)
         {string group=_mods.FirstOrDefault(m=>_modLines[row].Names.Contains(m.Name))?.Group??"";if(!_openGroups.Remove(group))_openGroups.Add(group);BuildModLines();return true;}
+        if(id=="modfind"){_modFindOn=true;return true;}
+        if(id=="modfind:clear"){ModsSearchOff();return true;}
+        if(id.StartsWith("modshow:")){_modShow=id[8..];ModsRefilter(false);return true;}
         if(id.StartsWith("modremove:")&&int.TryParse(id[10..],out int gone)&&gone>=0&&gone<_modLines.Count)
         {_sel=ModActionCount+gone;ActionRequested?.Invoke("act:remove");return true;}   // (the x on a mod's row: that row is picked, then removed as DEL removes it - it asks first)
         if(id.StartsWith("modpick:dd:")&&int.TryParse(id[11..],out int pick)&&pick>=0&&pick<_modLines.Count)

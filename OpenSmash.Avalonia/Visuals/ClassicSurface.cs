@@ -220,6 +220,7 @@ public sealed partial class ClassicSurface : Control
         if(_view=="rooms"&&view!="rooms")PullRoomFields();   // (the room page's fields back into Settings > Online's rows: RoomsArtwork.cs)
         LeaveRemap();if(view=="remap")EnterRemap(); // remap page (RemapArtwork.cs)
         LeaveSticks();if(view=="sticks")EnterSticks(); // sticks page (StickArtwork.cs)
+        if(view!="mods")ModsFilterOff();
         if(_view!=view)_sel=0;   // (a row picked on one page is not a row on the next: a Settings row index left on Mods counted as a picked mod)
         bool enteringSettings=view=="settings"&&_view!="settings";
         if(view=="setup") { IsInstaller=true; _view="setup"; }
@@ -403,6 +404,7 @@ public sealed partial class ClassicSurface : Control
         if(!IsInstaller&&_view=="sticks"&&_modal==null&&HandleSticksKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // sticks page (StickArtwork.cs)
         if(!IsInstaller&&_view=="settings"&&_modal==null&&HandleSettingsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
         if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings, where Online mode's Yuzu room is
+        if(e.Key==Key.Escape&&_modal==null&&!IsInstaller&&_view=="mods"&&ModsSearchOff()){e.Handled=true;return;}   // (Escape empties the Mods search first)
         if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
         if(_modal!=null){e.Handled=true;return;}
         if(!IsInstaller&&_view=="mods"&&HandleModsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}

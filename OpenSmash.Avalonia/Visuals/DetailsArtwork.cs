@@ -581,15 +581,71 @@ public sealed partial class ClassicSurface
             {
                 var st = PushReveal(g, 2);
                 var hf = FM(11 * s);
-                float sp = 11 * s * 0.16f;
-                int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
-                ArtworkTheme.Label(g, $"INSTALLED  ({packages})", hf, A(ArtworkTheme.Dim), x, top - 26 * s, 20 * s, sp);
+                float sp = 11 * s * 0.16f, hy = top - 32 * s, hh = 24 * s, hx = x;
+                if (_mods.Count == 0)
+                    ArtworkTheme.Label(g, "INSTALLED  (0)", hf, A(ArtworkTheme.Dim), x, hy, hh, sp);
+                else
+                {
+                    // (2026-12-20) Finding a mod in a long list: a search box (typing anywhere on the page goes to it) and
+                    // ALL / ON / OFF / WARNINGS with their counts, where INSTALLED (n) was. BuildModLines keeps the rows that fit.
+                    float fw = 190 * s;
+                    bool typing = _modFind.Length > 0 || _modFindOn;
+                    float fe = ArtworkTheme.Ease(Hov("modfind", _hover == "modfind" || typing));
+                    using (var p = ArtworkTheme.Para(hx, hy, fw, hh, 6 * s))
+                    {
+                        using (var b = new SolidBrush(A(White(10 + (int)(8 * fe))))) g.FillPath(b, p);
+                        using (var pen = new Pen(A(typing ? ArtworkTheme.Accent : ArtworkTheme.Mix(ArtworkTheme.Line, White(150), fe)), Math.Max(1, s))) g.DrawPath(pen, p);
+                    }
+                    float gx = hx + 17 * s, gy = hy + hh / 2 - s, gr = 4 * s;
+                    using (var pen = new Pen(A(ArtworkTheme.Muted), Math.Max(1.2f, 1.4f * s)))
+                    {
+                        g.DrawEllipse(pen, gx - gr, gy - gr, gr * 2, gr * 2);
+                        g.DrawLine(pen, gx + gr * 0.75f, gy + gr * 0.75f, gx + gr * 1.8f, gy + gr * 1.8f);
+                    }
+                    float fx = hx + 32 * s, fmax = fw - 32 * s - 28 * s;
+                    if (!typing) ArtworkTheme.Label(g, OpenSmash.Launcher.UiLocale.Text("Search").ToUpperInvariant(), hf, A(ArtworkTheme.Dim), fx, hy, hh, sp);
+                    else
+                    {
+                        var ff = FB(13 * s);
+                        float fwid = _modFind.Length == 0 ? 0 : g.MeasureString(_modFind, ff).Width;
+                        float shown = Math.Min(fwid, fmax);
+                        var fc = g.Save();
+                        g.SetClip(new RectangleF(fx, hy, fmax, hh), CombineMode.Intersect);
+                        ArtworkTheme.DrawText(g, _modFind, ff, A(ArtworkTheme.Text), fx - (fwid - shown), hy, fwid + 4 * s, hh);   // (a long one shows its end)
+                        g.Restore(fc);
+                        using var caret = new SolidBrush(A(ArtworkTheme.Accent));
+                        g.FillRectangle(caret, fx + shown + s, hy + 5 * s, Math.Max(1, 1.5f * s), hh - 10 * s);
+                    }
+                    AddHit("modfind", hx, hy, fw - 28 * s, hh);
+                    if (_modFind.Length > 0)
+                    {
+                        float cxx = hx + fw - 17 * s, cyy = hy + hh / 2, ca = 3.5f * s;
+                        float ce = ArtworkTheme.Ease(Hov("modfind:clear", _hover == "modfind:clear"));
+                        using var pen = new Pen(A(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, ce)), Math.Max(1.2f, 1.4f * s));
+                        g.DrawLine(pen, cxx - ca, cyy - ca, cxx + ca, cyy + ca);
+                        g.DrawLine(pen, cxx - ca, cyy + ca, cxx + ca, cyy - ca);
+                        AddHit("modfind:clear", hx + fw - 28 * s, hy, 28 * s, hh);
+                    }
+                    hx += fw + 22 * s;
+                    for (int i = 0; i < ModShowKeys.Length; i++)
+                    {
+                        if (i == 3 && _modCounts[3] == 0 && _modShow != "warn") continue;   // (no warnings: no tab for them)
+                        string id = "modshow:" + ModShowKeys[i];
+                        bool on = _modShow == ModShowKeys[i];
+                        float te = ArtworkTheme.Ease(Hov(id, _hover == id));
+                        float w1 = ArtworkTheme.Label(g, OpenSmash.Launcher.UiLocale.Text(ModShowNames[i]).ToUpperInvariant(), FM(11 * s, on), A(on ? ArtworkTheme.Text : ArtworkTheme.Mix(ArtworkTheme.Dim, ArtworkTheme.Text, te)), hx, hy, hh, sp);
+                        float w2 = ArtworkTheme.Label(g, _modCounts[i].ToString(), hf, A(on ? ArtworkTheme.Muted : ArtworkTheme.Dim), hx + w1 + 6 * s, hy, hh, sp);
+                        if (on) using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, hx, hy + hh - 2 * s, w1 - sp, Math.Max(1, 2 * s));
+                        AddHit(id, hx - 8 * s, hy, w1 + w2 + 22 * s, hh);
+                        hx += w1 + w2 + 26 * s;
+                    }
+                }
                 // (the mods folder: a link here, where the ON column's name was - the switches say ON / OFF themselves)
                 {
                     float lw = ArtworkTheme.TextWidth(g, "OPEN FOLDER", hf, sp), lx = x + cw - lw;
                     float lh = ArtworkTheme.Ease(Hov("act:open", _hover == "act:open"));
-                    ArtworkTheme.Label(g, "OPEN FOLDER", hf, A(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, lh)), lx, top - 26 * s, 20 * s, sp);
-                    AddHit("act:open", lx - 8 * s, top - 28 * s, lw + 16 * s, 24 * s);
+                    ArtworkTheme.Label(g, "OPEN FOLDER", hf, A(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, lh)), lx, hy, hh, sp);
+                    AddHit("act:open", lx - 8 * s, hy, lw + 16 * s, hh);
                 }
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
@@ -605,6 +661,12 @@ public sealed partial class ClassicSurface
                 using (var pen = new Pen(A(ArtworkTheme.Dim), Math.Max(1, 1.5f * s))) g.DrawPath(pen, path);
                 g.Restore(ps);
                 ArtworkTheme.Label(g, "Find some with Browse mods above. New ones turn on by themselves.", FB(15 * s), A(ArtworkTheme.Muted), x, top + 34 * s + b.Height + 14 * s, 22 * s);
+                PopFade(g, st);
+            }
+            else if (_modLines.Count == 0 && _mods.Count > 0 && _modsChecked)
+            {
+                var st = PushReveal(g, 3);
+                ArtworkTheme.Label(g, "No mods match.", FB(15 * s), A(ArtworkTheme.Muted), x, top + 18 * s, 22 * s);
                 PopFade(g, st);
             }
 

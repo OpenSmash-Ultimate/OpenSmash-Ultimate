@@ -29,6 +29,7 @@ namespace OpenSmash.Visuals;
 
     class ModLine
     {
+        public string Find = "";   // (what the Mods page's search looks in: its names, category and author, a group's parts too)
         public bool Header;
         public bool Child;
         public bool Open;

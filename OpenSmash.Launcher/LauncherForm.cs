@@ -287,6 +287,7 @@ namespace OpenSmash.Launcher
             MouseUp += OnMouseUp;
             MouseWheel += OnMouseWheel;
             KeyDown += OnKeyDown;
+            KeyPress += OnModsKeyPress;
             FormClosing += (s, e) => 
             { 
                 if (_yuzuPage?.IsBusy == true) { e.Cancel = true; return; }
@@ -1720,6 +1721,7 @@ namespace OpenSmash.Launcher
                     lines.Add(new ModLine
                     {
                         Pick = true,
+                        Find = string.Join("\n", parts.SelectMany(p => new[] { p.GroupTitle, p.Group, p.Name, p.Variant, p.Part, p.Category, p.Author })),
                         GroupKey = m.Group,
                         Title = string.IsNullOrEmpty(m.GroupTitle) ? m.Group : m.GroupTitle,
                         Sub = parts.Length + " COLORS",
@@ -1748,6 +1750,7 @@ namespace OpenSmash.Launcher
                 lines.Add(new ModLine
                 {
                     Header = true,
+                    Find = string.Join("\n", parts.SelectMany(p => new[] { p.GroupTitle, p.Group, p.Name, p.Title, p.Part, p.Category, p.Author })),
                     Open = open,
                     Title = string.IsNullOrEmpty(m.GroupTitle) ? m.Group : m.GroupTitle,
                     Sub = parts.Length + " PARTS" + (on == parts.Length ? "" : "  ·  " + on + " ON"),
@@ -1765,6 +1768,27 @@ namespace OpenSmash.Launcher
                     lines.Add(DetailLine(p, string.IsNullOrEmpty(p.Part) ? p.Name : p.Part, null, child: true));
             }
             foreach (var line in lines) line.RowH = ModLineHeight(line);
+            // (2026-12-20) the search text and ALL / ON / OFF / WARNINGS: a mod, a colors pick or a group stays with its parts
+            // when its names hold the text and its state fits. The counts are of what the text finds.
+            {
+                string find = _modFind.Trim();
+                var counts = new int[4];
+                var kept = new List<ModLine>();
+                bool keep = false;
+                foreach (var line in lines)
+                {
+                    if (!line.Child)
+                    {
+                        bool found = find.Length == 0 || line.Find.Contains(find, StringComparison.OrdinalIgnoreCase);
+                        bool on = line.Enabled || line.Mixed, off = !line.Enabled || line.Mixed;
+                        if (found) { counts[0]++; if (on) counts[1]++; if (off) counts[2]++; if (line.HasChips) counts[3]++; }
+                        keep = found && (_modShow == "on" ? on : _modShow == "off" ? off : _modShow == "warn" ? line.HasChips : true);
+                    }
+                    if (keep) kept.Add(line);
+                }
+                _modCounts = counts;
+                lines = kept;
+            }
             _modLines = lines;
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:")
                 && !_modLines.Any(l => l.Pick && "modpick:" + l.GroupKey == _openDropdownKey))
@@ -1782,6 +1806,7 @@ namespace OpenSmash.Launcher
             return new ModLine
             {
                 Child = child,
+                Find = string.Join("\n", title, m.Name, m.Category, m.Author),
                 Title = title,
                 Files = m.Files,
                 Enabled = m.Enabled,
@@ -2450,6 +2475,11 @@ namespace OpenSmash.Launcher
         void GoView(string name, bool record = true)
         {
             if (name == "home") name = "play";   // (0.6.0: no home page; PLAY is the first page)
+            if (name != "mods" && (_modFind.Length > 0 || _modFindOn || _modShow != "all"))
+            {   // (the Mods page's search and filter do not outlive the page)
+                _modFind = ""; _modFindOn = false; _modShow = "all";
+                BuildModLines();
+            }
             if (record && name != _view)
             {
                 if (name == "play") _navBack.Clear();
@@ -2800,6 +2830,17 @@ namespace OpenSmash.Launcher
 
         // ---------------------------------------------------------------------------
         // Keyboard
+        // (2026-12-20) Typing on the Mods page searches its list: no box to click first. Not under a prompt or an open list.
+        void OnModsKeyPress(object? sender, KeyPressEventArgs e)
+        {
+            if (_view != "mods" || char.IsControl(e.KeyChar) || _padPressing || _openDropdownKey != null || BootScreenOn) return;
+            if (_newModsPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _shaderPrompt || _pluginPrompt || _showSetupPrompt) return;
+            if (_modFind.Length >= 40 || (e.KeyChar == ' ' && _modFind.Length == 0)) return;
+            _modFind += e.KeyChar;
+            ModsRefilter(true);
+            e.Handled = true;
+        }
+
         void OnKeyDown(object sender, KeyEventArgs e)
         {
             var nav = new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right };
@@ -2913,6 +2954,8 @@ namespace OpenSmash.Launcher
                     if (e.KeyCode == Keys.Down && _sel < rows - 1) { _sel++; EnsureModVisible(); Invalidate(); }
                     if (e.KeyCode is Keys.Left or Keys.Right && _sel < ModActionCount)
                     { _sel = Math.Clamp(_sel + (e.KeyCode == Keys.Right ? 1 : -1), 0, ModActionCount - 1); Invalidate(); }
+                    else if (e.KeyCode is Keys.Left or Keys.Right && _mods.Count > 0) ModsShowStep(e.KeyCode == Keys.Right ? 1 : -1);   // (on the list: ALL / ON / OFF / WARNINGS)
+                    if (e.KeyCode == Keys.Back && _modFind.Length > 0) { _modFind = _modFind.Substring(0, _modFind.Length - 1); ModsRefilter(true); }
                     if (e.KeyCode == Keys.Delete && _sel >= ModActionCount)
                     {
                         // (0.6.0, the pad's X: a pad cannot answer Windows' Yes / No box, so the remove asks for a second X
@@ -2931,7 +2974,7 @@ namespace OpenSmash.Launcher
                         if (line.Header || line.Pick) ActivateHit("modrow:" + _sel);
                         else ActivateHit("modtoggle:" + index);
                     }
-                    if (e.KeyCode == Keys.Escape) GoBack();
+                    if (e.KeyCode == Keys.Escape && !ModsSearchOff()) GoBack();   // (Escape empties the search first)
                 }
             }
             else if (_view == "settings")
@@ -3155,6 +3198,9 @@ namespace OpenSmash.Launcher
                     Invalidate();
                 }
             }
+            else if (id == "modfind") { _modFindOn = true; Invalidate(); }
+            else if (id == "modfind:clear") ModsSearchOff();
+            else if (id.StartsWith("modshow:")) { _modShow = id.Substring("modshow:".Length); ModsRefilter(false); }
             else if (id.StartsWith("modremove:"))
             {   // (the x on a mod's row: that row is picked, then removed as DEL removes it - it asks first)
                 int index = int.Parse(id.Substring("modremove:".Length));
@@ -5822,6 +5868,7 @@ namespace OpenSmash.Launcher
         public string Code = "";
         public int Added, Merged, Skipped, KeptShared;
         public int RowH = 40;
+        public string Find = "";   // (what the Mods page's search looks in: its names, category and author, a group's parts too)
         /// <summary>(2026-12-20) only what needs the player's attention is a chip in the list: online trouble, an unbuilt plugin,
         /// files not loaded. ONLINE SAFE, new slots, file and patch counts are left out.</summary>
         public bool HasChips => Online is "unsafe" or "same" or "caution" || Code == "waiting" || Skipped > 0;

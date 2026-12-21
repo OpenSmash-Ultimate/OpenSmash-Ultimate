@@ -1440,6 +1440,8 @@
     "Drift {0}%   Reach {1}%": "漂移 {0}%   行程 {1}%",
     "default": "默认",
     "Sticks reset.": "摇杆已重置。",
-    "Cancelled.": "已取消。"
+    "Cancelled.": "已取消。",
+    "Warnings": "警告",
+    "No mods match.": "没有匹配的模组。"
   }
 }
