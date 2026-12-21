@@ -78,10 +78,10 @@ public sealed partial class ClassicSurface
 
             if (Installed)
                 PaintHeader(g, W, "GAME FILES", "REBUILD THE GAME",
-                    "New DLC: put its .nsp files in the game folder (or a dlc folder in it), or install it in your emulator. Then Rebuild.");
+                    "For new DLC, add it to the game folder or your emulator, then Rebuild.");
             else
                 PaintHeader(g, W, "FIRST-TIME SETUP", "BUILD THE GAME",
-                    "Folders found on this PC are filled in. Change any of them with Browse.");
+                    "Folders found on this PC are filled in. Use Browse to change one.");
 
             SectionLabel(g, "YOUR FILES", left, 138 * s);
             float y = 158 * s;
@@ -205,9 +205,9 @@ public sealed partial class ClassicSurface
                     ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
                     : what + " STOPPED";
             string sub = _running
-                ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
+                ? (_jobKind == "bootstrap" ? "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes from 30 minutes to a few hours. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes 30 minutes to a few hours. You can close the window and pick up later.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);
