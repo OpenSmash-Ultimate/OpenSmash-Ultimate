@@ -83,6 +83,7 @@ NRO_DIR = os.path.join(ROOT, "dump", "nro")
 # exe, which the exe's runtime, compiled to (game_dll.DEFINE), loads (tools/game_dll.py).
 GAME_DLL = False
 _state = {}
+COLD_SUFFIX = "_cold.c"   # (a generated file's functions marked unoptimised: tools/coldcode.py; compiled at /Od)
 
 
 def module_key(path):
@@ -571,10 +572,12 @@ def inline_points(name):
 
 def module_fingerprint(fp, name, legacy=None):
     """tools_fingerprint, with the module's hook targets: a new one generates its C again. legacy: modcache.fingerprint's."""
+    import coldcode
     hooks, inline, patches = hookable(name), inline_points(name), plugin_patches(name)
+    cold = coldcode.fingerprint_tag(name)   # (SSBU_COLD_O0 / SSBU_BIG_O0: a script module's C has functions marked unoptimised)
     if not hooks and not inline and not patches:
-        return fp
-    return modcache.fingerprint(fp + "\nhooks " + " ".join(f"{h:x}" for h in hooks) + "\ninline " + " ".join(f"{h:x}" for h in inline) +
+        return modcache.fingerprint(fp + cold, legacy) if cold else fp
+    return modcache.fingerprint(fp + cold + "\nhooks " + " ".join(f"{h:x}" for h in hooks) + "\ninline " + " ".join(f"{h:x}" for h in inline) +
                                 "\npatches " + " ".join(f"{o:x}:{w:x}" for o, _v, w in patches), legacy)
 
 
@@ -622,8 +625,10 @@ def write_if_changed(path, text):
 
 
 def _init(image_path, entries, base, forward, setjmp=None, pads=None, exact_callees=None, exact_callers=None,
-          hookable=None, patches=None, inline=None):
+          hookable=None, patches=None, inline=None, executed=None, big=0):
     import lift
+    # (tools/coldcode.py: SSBU_COLD_O0's functions executed in play, or None; SSBU_BIG_O0's length, or 0)
+    _state["executed"], _state["big"] = executed, big
     lift.REGCACHE = os.environ.get("SSBU_REGCACHE", "1") != "0"
     lift.VCACHE = {"", "0"}.isdisjoint({os.environ.get("SSBU_VCACHE", "0")}) and (2 if os.environ.get("SSBU_VCACHE") == "2" else 1)
     lift.ICACHE = os.environ.get("SSBU_ICACHE", "0") not in ("", "0")
@@ -866,22 +871,40 @@ def _emit(args):
         ext |= callees
     name = f"g{index:04d}.c"
     slots = sorted(lifter.hookable & (ext | own))   # (the hookable functions it calls or defines)
+    executed, big = _state.get("executed"), _state.get("big") or 0
+    # (tools/coldcode.py: never executed in play, or longer than SSBU_BIG_O0; a hookable function is left optimised:
+    # tools/hook_inline_check.py wants its body named only where it is defined)
+    cold = sorted(a for a, size in funcs if ((executed is not None and a not in executed) or (big and size // 4 > big))
+                  and a not in lifter.hookable)
     import vcache
-    text = ('#include "recomp.h"\n' + ('#include "hookable.h"\n' if slots else "") + "\n"
+    head = ('#include "recomp.h"\n' + ('#include "hookable.h"\n' if slots else "") + "\n"
             + (vcache.PRELUDE + "\n" if lifter.vcached else "")
             + "".join(f"GuestFn f_{lifter.base + a:x};\n" for a in sorted(ext | own))
-            + "".join(f"extern RtHook rt_hook_{lifter.base + a:x};\n" for a in slots)
-            + "\n" + "\n\n".join(bodies) + "\n")
-    # Each listed function reached only through its slot. The list is read again here, not taken
-    # from the Lifter, so a build that lost the Lifter's hookable set (build's Pool arguments out
-    # of step with _init's) stops rather than generate plain calls.
-    problems, listed = [], lifter.hookable | hookables(lifter.base)
-    if listed:
-        import hook_inline_check
-        problems = hook_inline_check.check_c({name: text}, {lifter.base + a for a in listed}, whole=False)
-    write_if_changed(os.path.join(outdir, name), text)
-    insns = sum(s for _, s in funcs) // 4
-    return name, ext - own, insns, max(s for _, s in funcs) // 4, bad, lifter.unresolved, problems
+            + "".join(f"extern RtHook rt_hook_{lifter.base + a:x};\n" for a in slots))
+    # (SSBU_COLD_O0 / SSBU_BIG_O0, tools/coldcode.py: the marked functions go to <name>_cold.c, compiled whole at /Od
+    # (plan); the rest stays in <name>, compiled as before. Every function is defined in exactly one of the two, and
+    # both have the same head, so moving one changes nothing but which object holds it. A file with nothing marked is
+    # written as before, and no _cold.c is left beside it.)
+    marked = set(cold)
+    parts = [(name, [b for (a, _), b in zip(funcs, bodies) if a not in marked], [f for f in funcs if f[0] not in marked])]
+    cold_name = name[:-2] + COLD_SUFFIX
+    if marked:
+        parts.append((cold_name, [b for (a, _), b in zip(funcs, bodies) if a in marked], [f for f in funcs if f[0] in marked]))
+    elif os.path.exists(os.path.join(outdir, cold_name)):
+        os.remove(os.path.join(outdir, cold_name))
+    rows, problems, listed = [], [], lifter.hookable | hookables(lifter.base)
+    for fname, part, pfuncs in parts:
+        text = head + "\n" + "\n\n".join(part) + "\n"
+        # Each listed function reached only through its slot. The list is read again here, not taken
+        # from the Lifter, so a build that lost the Lifter's hookable set (build's Pool arguments out
+        # of step with _init's) stops rather than generate plain calls.
+        if listed:
+            import hook_inline_check
+            problems += hook_inline_check.check_c({fname: text}, {lifter.base + a for a in listed}, whole=False)
+        write_if_changed(os.path.join(outdir, fname), text)
+        rows.append((fname, sum(s for _, s in pfuncs) // 4, max((s for _, s in pfuncs), default=0) // 4))
+    # (name, ... problems last: as before the split, for the callers that read only those)
+    return name, ext - own, rows[0][1], rows[0][2], bad, lifter.unresolved, rows, problems
 
 
 def branch_target(w, pc):
@@ -1273,13 +1296,20 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     # (the inline hook points this C is written with: tools/skyline.py stale_hooks reads them here rather than in
     # every generated file, which may be gone - tools/trim.py)
     write_if_changed(os.path.join(outdir, "inline_hooks.txt"), "".join(f"{o:x}\n" for o in sorted(inline)))
+    executed, big = None, 0
+    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(NRO_DIR):
+        import coldcode
+        executed, big = coldcode.marks(name, path, [a for a, _ in funcs])
+        if executed is not None:
+            print(f"{name}: {len(set(executed) & defined):,} of {len(defined):,} functions executed in play (coverage list); "
+                  "the others compiled unoptimised (SSBU_COLD_O0)")
     with Pool(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
-                            slots, patches, inline)) as pool:
+                            slots, patches, inline, executed, big)) as pool:
         tasks = [(i, c, outdir) for i, c in enumerate(chunks)]
         done, total, started, last = 0, max(1, len(tasks)), time.time(), 0.0
-        for fname, ext, insns, biggest, b, unres, probs in pool.imap_unordered(_emit, tasks):
+        for _name, ext, _insns, _biggest, b, unres, rows, probs in pool.imap_unordered(_emit, tasks):
             missing |= ext - defined
-            manifest.append((fname, insns, biggest))
+            manifest += rows
             bad += b
             unresolved += unres
             problems += probs
@@ -1362,6 +1392,8 @@ def plan(outdir, times=None):
         left = own.left if own else biggest
         # very large functions make the optimiser superlinear; build those at a lower level
         opt = "/O1" if left > 20000 or name == "g_module.c" else "/O2"
+        if name.endswith(COLD_SUFFIX):   # (tools/coldcode.py's functions: unoptimised, whole)
+            opt = "/Od"
         if scripts and name != "g_module.c":
             opt = scripts
         key = game_key(record, src, compiler, headers[objcache.game_headers(name, record.source(src)[1])])
@@ -1371,7 +1403,7 @@ def plan(outdir, times=None):
         reason = ladder.check(record, obj, *keys[obj], src, start)
         if reason:
             why[reason] += 1
-            model = progress.TABLE if name == "g_module.c" else progress.file_cost(insns, left)
+            model = progress.TABLE if name == "g_module.c" else progress.level_cost(insns, left, opt)
             rel = os.path.relpath(src, build_folder(outdir)).replace(os.sep, "/")
             digest = record.source(src)[0]
             measured = times.measured(rel, digest, opt)
