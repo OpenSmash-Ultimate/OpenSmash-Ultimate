@@ -2010,7 +2010,7 @@ namespace OpenSmash.Launcher
                 float sy = byRef - saveH, wSw = 150 * s, hSw = 40 * s, xSw = x + cwIn - pad - wSw;
                 HLine(g, x + pad, x + cwIn - pad, sy);
                 Theme.DrawText(g, "Save disk space", FB(15 * s), A(Theme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
-                Theme.DrawWrapped(g, "About 14 GB less: the game data is read from your game files, which must stay where they are. Counts from the next set-up or update.",
+                Theme.DrawWrapped(g, "About 14 GB less. Don't move your game files. Applies at the next build.",
                     FB(12 * s), A(Theme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
                 // (the settings rows' On / Off box and switch, not a button)
                 float ySw = sy + (saveH - hSw) / 2, fh = Hov("storage:save_disk", _hover == "storage:save_disk");

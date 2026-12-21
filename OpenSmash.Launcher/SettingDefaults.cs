@@ -78,7 +78,7 @@ namespace OpenSmash.Launcher
             new[] { "Auto" }.Concat(Enumerable.Range(0, OnlineDelayMax + 1).Select(d => d == 1 ? "1 frame" : d + " frames")).ToArray();
 
         // The rows behind "Show advanced settings", as the in-game Display page hides them (gpu_menu.c's "rare" rows that the
-        // launchers have: the graphics card, the frame rate in the corner, the mouse pointer).
+        // launchers have: Graphics card, Show FPS, Hide mouse cursor).
         public static readonly string[] AdvancedKeys = { "gpu", "overlay", "hide_cursor" };
 
         // display.ini's language line as the game reads it (runtime/language.h language_pick, simplified): a code the list has,

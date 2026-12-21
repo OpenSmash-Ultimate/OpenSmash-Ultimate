@@ -407,12 +407,12 @@ $gameVersion = Get-GameVersion $Root
 # Display (left column)
 $L = 16; $LC = 140; $LW = 220
 [void](New-Text 'Display' $L 56 344 -Bold)
-[void](New-Text 'Window' $L 87 120)
+[void](New-Text 'Window mode' $L 87 120)
 $windowBox = New-Choice @(
-    @{ Value = 'windowed'; Text = 'A window' },
-    @{ Value = 'borderless'; Text = 'Borderless (whole monitor)' },
-    @{ Value = 'fullscreen'; Text = 'Full screen' }) (Get-Setting $displayIni '' 'window') $LC 84 $LW `
-    "A window: you can resize it; the picture stays 16:9.`nBorderless: no frame, covering the monitor the window is on.`nFull screen: borderless and always on top.`nF11 or Alt+Enter switches while playing."
+    @{ Value = 'windowed'; Text = 'Windowed' },
+    @{ Value = 'borderless'; Text = 'Borderless' },
+    @{ Value = 'fullscreen'; Text = 'Fullscreen' }) (Get-Setting $displayIni '' 'window') $LC 84 $LW `
+    "Windowed: you can resize it; the picture stays 16:9.`nBorderless: no frame, covering the monitor the window is on.`nFullscreen: borderless and always on top.`nF11 or Alt+Enter switches while playing."
 [void](New-Text 'Window size' $L 121 120)
 $sizeTip = 'The inside of the window, at 100% display scaling (Windows scales it with its own setting).'
 $widthBox = New-Number (Get-Number (Get-Setting $displayIni '' 'width')) 320 7680 $LC 118 98 $sizeTip
@@ -420,10 +420,10 @@ $widthBox = New-Number (Get-Number (Get-Setting $displayIni '' 'width')) 320 768
 $heightBox = New-Number (Get-Number (Get-Setting $displayIni '' 'height')) 180 4320 ($LC + 122) 118 98 $sizeTip
 [void](New-Text 'Frame pacing' $L 155 120)
 $pacingBox = New-Choice @(
-    @{ Value = 'clock'; Text = 'Steady 60 (any monitor)' },
-    @{ Value = 'vrr'; Text = 'G-Sync / FreeSync monitor' },
-    @{ Value = 'display'; Text = "Follow the monitor's refresh" }) (Get-Setting $displayIni '' 'pacing') $LC 152 $LW `
-    "Steady 60: 60 frames a second, each shown at the monitor's next refresh.`nG-Sync / FreeSync: each frame shown the moment it is ready; best borderless. Tears without G-Sync / FreeSync.`nFollow the monitor: its own rate (60, 120 or 240 Hz only), e.g. 59.94 frames a second."
+    @{ Value = 'clock'; Text = 'Steady 60' },
+    @{ Value = 'vrr'; Text = 'G-Sync / FreeSync' },
+    @{ Value = 'display'; Text = 'Match monitor refresh' }) (Get-Setting $displayIni '' 'pacing') $LC 152 $LW `
+    "Steady 60: 60 frames a second, each shown at the monitor's next refresh.`nG-Sync / FreeSync: each frame shown the moment it is ready; best borderless. Tears without G-Sync / FreeSync.`nMatch monitor refresh: its own rate (60, 120 or 240 Hz only), e.g. 59.94 frames a second."
 [void](New-Text 'Render scale' $L 189 120)
 # (as the game reads it: auto, or a number from 0.5 to 4; anything else is 1)
 $scale = (Get-Setting $displayIni '' 'render_scale').Trim().ToLowerInvariant()
@@ -433,32 +433,33 @@ if ($scale -ne 'auto') {
         $scaleNumber -ge 0.5 -and $scaleNumber -le 4) { $scale = $scaleNumber.ToString([Globalization.CultureInfo]::InvariantCulture) }
     else { $scale = '1' }
 }
+$times = [char]0x00D7   # (as OpenSmash.Launcher's list: 1x (1080p) with a multiplication sign; this file stays ASCII)
 $scaleItems = @(
-    @{ Value = '1'; Text = "1: 1920x1080 (the game's own)" },
-    @{ Value = 'auto'; Text = 'Auto: as big as the window' },
-    @{ Value = '1.5'; Text = '1.5: 2880x1620' },
-    @{ Value = '2'; Text = '2: 3840x2160 (4K)' },
-    @{ Value = '3'; Text = '3: 5760x3240' })
+    @{ Value = '1'; Text = "1$times (1080p)" },
+    @{ Value = 'auto'; Text = 'Auto (match window)' },
+    @{ Value = '1.5'; Text = "1.5$times (1620p)" },
+    @{ Value = '2'; Text = "2$times (4K)" },
+    @{ Value = '3'; Text = "3$times (6K)" })
 if (-not ($scaleItems | Where-Object { $_.Value -eq $scale })) { $scaleItems += @{ Value = $scale; Text = "$scale (from display.ini)" } }
 $scaleBox = New-Choice $scaleItems $scale $LC 186 $LW `
     "How big the game draws its pictures. Bigger is sharper on a big screen and more work for the graphics card (2 = four times the pixels of 1).`nAuto: as many pixels as the game's window has when the game starts, at least 1."
 [void](New-Text 'Graphics card' $L 223 120)
 $gpu = Get-Setting $displayIni '' 'gpu'
-$gpuItems = @(@{ Value = 'auto'; Text = 'The fastest (auto)' })
+$gpuItems = @(@{ Value = 'auto'; Text = 'Auto (fastest)' })
 try {
     foreach ($n in @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { $_.Name } | Where-Object { $_ } | Select-Object -Unique)) {
         $gpuItems += @{ Value = $n; Text = $n }
     }
 } catch { }
-$gpuItems += @{ Value = 'warp'; Text = 'WARP (Windows itself, no card: slow)' }
+$gpuItems += @{ Value = 'warp'; Text = 'WARP (no card, slow)' }
 if (-not ($gpuItems | Where-Object { [string]::Equals($_.Value, $gpu, [StringComparison]::OrdinalIgnoreCase) })) {
     $gpuItems += @{ Value = $gpu; Text = "$gpu (from display.ini)" }
 }
 $gpuBox = New-Choice $gpuItems $gpu $LC 220 $LW `
     "Auto picks the fastest card (on a laptop, the NVIDIA or AMD one, not the processor's own)."
-$cursorBox = New-Check 'Hide the mouse pointer when it stops moving' ((Get-Number (Get-Setting $displayIni '' 'hide_cursor')) -ne 0) $L 256 344 `
-    'Hides the pointer over the game after 2 seconds without moving it.'
-$overlayBox = New-Check 'Show the frame rate in the corner' ((Get-Number (Get-Setting $displayIni '' 'overlay')) -ne 0) $L 282 344 `
+$cursorBox = New-Check 'Hide mouse cursor' ((Get-Number (Get-Setting $displayIni '' 'hide_cursor')) -ne 0) $L 256 344 `
+    'Hides the cursor over the game after 2 seconds without moving it.'
+$overlayBox = New-Check 'Show FPS' ((Get-Number (Get-Setting $displayIni '' 'overlay')) -ne 0) $L 282 344 `
     'F1 shows or hides it while playing.'
 
 # Online (right column)
@@ -467,21 +468,21 @@ $R = 400; $RC = 524; $RW = 220
 [void](New-Text 'Your name' $R 87 120)
 $nameBox = New-TextBox ([string](Get-LineValue $nameFile)) 32 $RC 84 $RW `
     'What other players see. Leave it empty and the game picks one, such as Player1234.'
-[void](New-Text 'Lobby' $R 121 120)
+[void](New-Text 'Online mode' $R 121 120)
 $modeBox = New-Choice @(
-    @{ Value = 'public'; Text = 'Public lobby' },
-    @{ Value = 'private'; Text = 'Private lobby (a code)' },
-    @{ Value = 'custom'; Text = 'Join a friend or your own server' },
-    @{ Value = 'host'; Text = 'Host a room (your PC)' },
-    @{ Value = 'lan'; Text = 'This network (LAN)' },
+    @{ Value = 'public'; Text = 'Official servers' },
+    @{ Value = 'private'; Text = 'Private lobby' },
+    @{ Value = 'custom'; Text = 'Your own server' },
+    @{ Value = 'host'; Text = 'Host a room' },
+    @{ Value = 'lan'; Text = 'LAN' },
     @{ Value = 'offline'; Text = 'Offline' }) $netMode $RC 118 $RW `
-    "Public lobby: everyone's rooms in Local Wireless, and Online.`nPrivate lobby: only the players with the same code.`nYour own server: the host:port of a lobby you run (docs\MULTIPLAYER.md)."
+    "Official servers: everyone's rooms in Local Wireless, and Online.`nPrivate lobby: only the players with the same code.`nYour own server: the host:port of a lobby you run (docs\MULTIPLAYER.md)."
 [void](New-Text 'Lobby code' $R 155 120)
 $codeBox = New-TextBox $lobbyCode 32 $RC 152 $RW 'A word your friends type too, without spaces. Capital letters count: Smash and smash are two lobbies.'
-[void](New-Text 'Server' $R 189 120)
+[void](New-Text 'Server address' $R 189 120)
 $serverBox = New-TextBox $(if ($netMode -eq 'custom') { $lobbyHost } else { '' }) 0 $RC 186 $RW "A friend's room code, or host:port, e.g. 192.168.1.20:39420"
 $directBox = New-Check 'Direct connections' (-not ((Get-LineValue $directFile) -match '^(?i)off')) $R 222 344 `
-    "Private rooms and This network (LAN) only: the players connect to each other directly, which is faster, and a room on this network is announced.`nThe official lobbies never connect players directly, whatever this says."
+    "Your own server, Host a room and LAN only: the players connect to each other directly, which is faster, and a room on this network is announced.`nThe official lobbies never connect players directly, whatever this says."
 $netNote = New-Text '' $R 250 344 34 -Dim
 # (config\server_region.txt as the game reads it: a region's id, anything else auto)
 $regionWord = ([string](Get-LineValue (Join-Path (Join-Path $Root 'config') 'server_region.txt'))).Trim() -split '[ \t]+' | Select-Object -First 1
@@ -510,11 +511,11 @@ $modeBox.Add_SelectedIndexChanged($updateNet)
 
 # Controllers
 [void](New-Text 'Controllers' $L 332 344 -Bold)
-[void](New-Text 'Keyboard plays as' $L 363 124)
-$kbItems = @(1..8 | ForEach-Object { @{ Value = "$_"; Text = "Player $_" } }) + @(@{ Value = '0'; Text = 'Nobody (no keyboard)' })
+[void](New-Text 'Keyboard player' $L 363 124)
+$kbItems = @(1..8 | ForEach-Object { @{ Value = "$_"; Text = "Player $_" } }) + @(@{ Value = '0'; Text = 'None' })
 $keyboardBox = New-Choice $kbItems ([string](Get-Number (Get-Setting $padsIni 'general' 'keyboard_player'))) $LC 360 $LW `
     "The keyboard adds to that player's controller."
-$backgroundBox = New-Check 'Controllers work while another window is in front' ((Get-Number (Get-Setting $padsIni 'general' 'background')) -ne 0) $R 362 344 `
+$backgroundBox = New-Check 'Controllers in background' ((Get-Number (Get-Setting $padsIni 'general' 'background')) -ne 0) $R 362 344 `
     "Off: controllers work only while the game's window is in front."
 $padsButton = New-Object Windows.Forms.Button
 $padsButton.Text = 'Open controllers.ini'
