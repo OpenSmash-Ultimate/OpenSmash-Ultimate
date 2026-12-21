@@ -94,6 +94,7 @@ typedef struct DevCfg {
     int style;                    /* -1 unset, 0 auto, 1 pro, 2 gamecube */
     int deadzone, rumble, trigger;   /* percent; -1 unset */
     int outer;                    /* percent of the stick's travel that already counts as fully pushed; -1 unset */
+    int deadzone_r, outer_r;      /* the right stick's own (deadzone_right / outer_zone_right); -1 unset: as the left's */
     int invert;                   /* the stick axes turned round: 1 LX, 2 LY, 4 RX, 8 RY; -1 unset */
     int stick_taunts;             /* the left stick's four directions press the D-pad buttons (taunts); -1 unset */
     int dpad_moves;               /* the D-pad drives the left stick (and no longer presses its own buttons); -1 unset */
@@ -127,7 +128,7 @@ static void config_defaults(void) {
     cfg.rumble = 1;
     cfg.gc_switch = 1;
     cfg.switch2 = 0;   /* (opt-in: its active Bluetooth scan runs for good, a cost with no such controller) */
-    cfg.def.layout = cfg.def.style = cfg.def.deadzone = cfg.def.rumble = cfg.def.trigger = cfg.def.outer = cfg.def.invert = cfg.def.dpad_moves = cfg.def.stick_taunts = -1;
+    cfg.def.layout = cfg.def.style = cfg.def.deadzone = cfg.def.rumble = cfg.def.trigger = cfg.def.outer = cfg.def.deadzone_r = cfg.def.outer_r = cfg.def.invert = cfg.def.dpad_moves = cfg.def.stick_taunts = -1;
     memcpy(cfg.path, path, sizeof path);
     kb_defaults();
 }
@@ -219,6 +220,7 @@ static const char DEFAULT_INI[] =
     "; outer_zone = 50-100, percent of the stick's travel that already counts as fully pushed (worn or small\n"
     ";              sticks that never reach the edge). 100: only the very edge.\n"
     "outer_zone = 100\n"
+    "; deadzone_right, outer_zone_right = the same for the right stick alone (left out: as deadzone and outer_zone).\n"
     "; invert = the stick axes turned round, any of lx ly rx ry (or leftx lefty rightx righty; e.g. invert = ry).\n"
     ";          none: as the pad reports them.\n"
     "invert = none\n"
@@ -302,6 +304,8 @@ static void config_line(DevCfg *dc, const char *key, char *value, int line) {
         else fprintf(stderr, "[input] controllers.ini line %d: style is auto, pro or gamecube, not '%s'\n", line, value);
     } else if (!_stricmp(key, "deadzone")) dc->deadzone = atoi(value) < 0 ? 0 : atoi(value) > 50 ? 50 : atoi(value);
     else if (!_stricmp(key, "outer_zone")) dc->outer = atoi(value) < 50 ? 50 : atoi(value) > 100 ? 100 : atoi(value);
+    else if (!_stricmp(key, "deadzone_right")) dc->deadzone_r = atoi(value) < 0 ? 0 : atoi(value) > 50 ? 50 : atoi(value);
+    else if (!_stricmp(key, "outer_zone_right")) dc->outer_r = atoi(value) < 50 ? 50 : atoi(value) > 100 ? 100 : atoi(value);
     else if (!_stricmp(key, "stick_taunts")) {
         if (!_stricmp(value, "on") || !_stricmp(value, "yes") || !_stricmp(value, "true") || !strcmp(value, "1")) dc->stick_taunts = 1;
         else if (!_stricmp(value, "off") || !_stricmp(value, "no") || !_stricmp(value, "false") || !strcmp(value, "0")) dc->stick_taunts = 0;
@@ -527,7 +531,7 @@ static DevCfg *dev_cfg(const char *what) {
     if (cfg.ndev == (int)(sizeof cfg.dev / sizeof *cfg.dev)) return NULL;
     DevCfg *dc = &cfg.dev[cfg.ndev++];
     memset(dc, 0, sizeof *dc);
-    dc->layout = dc->style = dc->deadzone = dc->rumble = dc->trigger = dc->outer = dc->invert = dc->dpad_moves = dc->stick_taunts = -1;
+    dc->layout = dc->style = dc->deadzone = dc->rumble = dc->trigger = dc->outer = dc->deadzone_r = dc->outer_r = dc->invert = dc->dpad_moves = dc->stick_taunts = -1;
     snprintf(dc->match, sizeof dc->match, "%s", what);
     return dc;
 }
@@ -906,6 +910,7 @@ typedef struct Dev {
     char guid[40], name[96], type[24], serial[64], path[192];
     int deadzone, rumble, trigger, layout;
     int outer, invert, dpad_moves, stick_taunts;   /* (DevCfg's) */
+    int deadzone_r, outer_r;      /* the right stick's own; -1: as the left's */
     int gc;                       /* plays as a GameCube controller */
     int labels[4], has_labels;    /* the letters on its face buttons (dev_configure) */
     char section[96];             /* the [device ...] it takes settings from ("" = only default) */
@@ -995,9 +1000,12 @@ static void dev_configure(Dev *d, const int labels[4]) {
     snprintf(d->section, sizeof d->section, "%s", best ? best->match : "");
     int layout = 0, style = 0, gamecube = dev_is_gamecube(d);
     d->deadzone = 0; d->rumble = 100; d->trigger = 25; d->outer = 100; d->invert = 0; d->dpad_moves = 0; d->stick_taunts = 0;
+    d->deadzone_r = d->outer_r = -1;
     for (int l = 0; l < 4; l++) {
         if (!layers[l]) continue;
         if (layers[l]->outer >= 0) d->outer = layers[l]->outer;
+        if (layers[l]->deadzone_r >= 0) d->deadzone_r = layers[l]->deadzone_r;
+        if (layers[l]->outer_r >= 0) d->outer_r = layers[l]->outer_r;
         if (layers[l]->invert >= 0) d->invert = layers[l]->invert;
         if (layers[l]->stick_taunts >= 0) d->stick_taunts = layers[l]->stick_taunts;
         if (layers[l]->dpad_moves >= 0) d->dpad_moves = layers[l]->dpad_moves;
@@ -1178,14 +1186,15 @@ static void dev_state(Dev *d, const Raw *raw, PadState *o) {
         if (d->invert >> a & 1) ax[a] = ax[a] <= -32768 ? 32767 : -ax[a];
     /* (the console's own numbers need no zone of ours: the defaults of #153 stand aside for them, a zone the player set stays) */
     /* (a dead zone or outer zone the player set stays, as for the Wii U mode: then the stick goes the earlier way) */
-    int pc = gc_switch_on() && dev_gc_pcmode(d) && d->dz_default && d->outer_default;
+    int pc = gc_switch_on() && dev_gc_pcmode(d) && d->dz_default && d->outer_default && d->deadzone_r < 0 && d->outer_r < 0;
     int dz = d->exact && d->dz_default ? 0 : d->deadzone, outer = d->exact && d->outer_default ? 100 : d->outer;
+    int dz_r = d->deadzone_r >= 0 ? d->deadzone_r : dz, outer_r = d->outer_r >= 0 ? d->outer_r : outer;   /* (the right stick's own, if set) */
     if (pc) {
         pcmode_stick(ax[0], ax[1], 100, 56, &o->lx, &o->ly);
         pcmode_stick(ax[2], ax[3], 87, 44, &o->rx, &o->ry);
     } else {
         stick(dz, outer, ax[0], ax[1], &o->lx, &o->ly);
-        stick(dz, outer, ax[2], ax[3], &o->rx, &o->ry);
+        stick(dz_r, outer_r, ax[2], ax[3], &o->rx, &o->ry);
     }
     u64 taunts = 0;
     if (d->stick_taunts) {   /* the left stick's directions as the D-pad's buttons (the taunts); past half way, the stick itself goes still */
@@ -1264,7 +1273,7 @@ static void dev_info(const Dev *d, const Raw *raw, PadInfo *o) {
     o->gc = d->gc;
     o->dz_default = d->dz_default;
     o->pc_mode = dev_gc_pcmode(d);
-    o->pc_scaled = o->pc_mode && gc_switch_on() && d->dz_default && d->outer_default;
+    o->pc_scaled = o->pc_mode && gc_switch_on() && d->dz_default && d->outer_default && d->deadzone_r < 0 && d->outer_r < 0;   /* (as dev_state) */
     o->usb_port = d->usb - 1;
     memcpy(o->axis, raw->axis, sizeof o->axis);
     memcpy(o->axis_lo, d->axis_lo, sizeof o->axis_lo);
