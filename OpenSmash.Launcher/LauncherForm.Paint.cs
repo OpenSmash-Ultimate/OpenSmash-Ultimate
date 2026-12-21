@@ -1097,7 +1097,7 @@ namespace OpenSmash.Launcher
         static readonly string[] ModBarKeys = { "add", "open", "remove", "rebuild" };   // (2026-12-20: no REFRESH; the list reads again when the window comes back)
         static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
-        float ModListTop => 290 * _s;   // (2026-12-20: under the row of buttons; 368 under the cards)
+        float ModListTop => 262 * _s;   // (2026-12-20: under the row of buttons; 368 under the cards)
         float ModListView => Math.Max(68f, (ClientSize.Height - 118 * _s - ModListTop) / _s);
 
         void EnsureModVisible()
@@ -1122,12 +1122,12 @@ namespace OpenSmash.Launcher
             // filled, the others outlined; the list gets the room. Same ids and order as the cards, for the keys and pad.
             {
                 var st = PushReveal(g, 0);
-                float by = ContentTop * s, bh = 42 * s, bx = x, px = 13 * s;
+                float by = ContentTop * s, bh = 36 * s, bx = x, px = 12 * s;
                 var labels = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST", "PRESETS" };
                 for (int i = 0; i < ModActionCount; i++)
                 {
                     string id = ModActionIds[i];
-                    float bw = Theme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 52 * s;
+                    float bw = Theme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 40 * s;
                     bool keyHot = _keys && _sel == i;
                     Theme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, primary: i == 0, Hov(id, _hover == id || keyHot), true, px, _alpha, press: Press(id));
                     if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
@@ -1161,7 +1161,7 @@ namespace OpenSmash.Launcher
                 PopFade(g, st);
             }
 
-            if (_mods.Count == 0 && _modsChecked)
+            if (_mods.Count == 0 && _modLines.Count == 0 && _modsChecked)
             {
                 var st = PushReveal(g, 3);
                 var path = TextPath("NO MODS YET.", 46 * s);
@@ -1200,7 +1200,7 @@ namespace OpenSmash.Launcher
                 RowWash(g, x, ry, cw, rowH, e, sel ? 0.2f : 0.14f);
                 if (sel) using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, x, ry, 3 * s, rowH);
                 float indent = m.Child ? 36 * s : 0;
-                float thumb = m.Child ? 0 : 46 * s;
+                float thumb = m.Child ? 0 : 28 * s;
                 float tx = x + 14 * s + indent;   // (2026-12-19) a hovered row no longer slides right
                 if (m.Header)
                 {
@@ -1217,7 +1217,7 @@ namespace OpenSmash.Launcher
                     float dw = thumb, dh = thumb;
                     if (!string.IsNullOrEmpty(m.Thumb) && _modThumbs.TryGetValue(m.Thumb, out var pic) && pic.Width > 0 && pic.Height > 0)
                     {
-                        float maxW = 96 * s;
+                        float maxW = 56 * s;
                         dh = thumb;
                         dw = dh * pic.Width / (float)pic.Height;
                         if (dw > maxW) { dw = maxW; dh = dw * pic.Height / (float)pic.Width; }
@@ -1234,41 +1234,37 @@ namespace OpenSmash.Launcher
                 float pickW = m.Pick ? 120 * s : 0;
                 float pickGap = m.Pick ? 14 * s : 0;
                 float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
-                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
-                float textW = Math.Max(40 * s, filesRight - tx - 108 * s);
-                if (!detailed)
-                    Theme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ry, textW, rowH, localize: false);
-                else
+                // (2026-12-20) one line per mod so a long list fits: name, then category/author and warning chips beside it
+                float textW = Math.Max(40 * s, filesRight - tx - 24 * s);
+                float limit = tx + textW;
+                var titleFont = FB(14 * s, sel);
+                float titleW = Math.Min(textW, g.MeasureString(m.Title, titleFont).Width + 6 * s);   // (DrawString's own measure: the typographic one cut names short)
+                Theme.DrawText(g, m.Title, titleFont, A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ry, titleW, rowH, localize: false);
+                float bx = tx + titleW + 14 * s;
+                string meta = !string.IsNullOrEmpty(m.Sub) ? m.Sub : m.Meta;
+                if (!string.IsNullOrEmpty(meta) && bx < limit - 40 * s)
                 {
-                    float ty = ry + 8 * s;
-                    Theme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ty, textW, 22 * s, StringAlignment.Near, StringAlignment.Near, localize: false);
-                    ty += 24 * s;
-                    if (!string.IsNullOrEmpty(m.Sub))
+                    var mf = FM(11 * s);
+                    float mw = Math.Min(limit - bx, Theme.TextWidth(g, meta, mf, 0.08f * s) + 4 * s);
+                    var mc = g.Save();
+                    g.SetClip(new RectangleF(bx, ry, Math.Max(1, mw), rowH), CombineMode.Intersect);
+                    Theme.Label(g, meta, mf, A(Theme.Dim), bx, ry, rowH, 0.08f * s);
+                    g.Restore(mc);
+                    bx += mw + 10 * s;
+                }
+                if (m.HasChips)
+                {
+                    float cy = ry + (rowH - 20 * s) / 2;
+                    void Chip(string text, Color bg, Color fg, bool outline = false)
                     {
-                        Theme.Label(g, m.Sub, FM(12 * s), A(Theme.Dim), tx, ty, 16 * s);
-                        ty += 18 * s;
+                        if (bx >= limit - 40 * s) return;
+                        bx += Badge(g, text, bx, cy, bg, fg, outline) + 6 * s;
                     }
-                    if (!string.IsNullOrEmpty(m.Meta) || m.HasChips)
-                    {
-                        float bx = tx;
-                        float limit = tx + textW;
-                        if (!string.IsNullOrEmpty(m.Meta))
-                        {
-                            Theme.Label(g, m.Meta, FM(11 * s), A(Theme.Dim), bx, ty, 20 * s, 0.08f * s);
-                            bx += Theme.TextWidth(g, m.Meta, FM(11 * s), 0.08f * s) + 10 * s;
-                        }
-                        void Chip(string text, Color bg, Color fg, bool outline = false)
-                        {
-                            if (bx >= limit - 40 * s) return;
-                            bx += Badge(g, text, bx, ty, bg, fg, outline) + 6 * s;
-                        }
-                        if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
-                        else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
-                        if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        ty += 26 * s;
-                    }
+                    if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
+                    else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
+                    else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
+                    if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
+                    if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
                 }
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;

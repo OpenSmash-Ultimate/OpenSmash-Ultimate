@@ -1799,13 +1799,8 @@ namespace OpenSmash.Launcher
             };
         }
 
-        static int ModLineHeight(ModLine m)
-        {
-            int h = 22 + 22;
-            if (!string.IsNullOrEmpty(m.Sub)) h += 18;
-            if (m.HasChips || !string.IsNullOrEmpty(m.Meta)) h += 26;
-            return Math.Max(68, h + 16);   // (2026-12-20: a mod's description is no longer in the list)
-        }
+        // (2026-12-20) every mod is one line now (name, category and warnings side by side), so a long list fits
+        static int ModLineHeight(ModLine m) => 40;
 
         // ---- Storage: where dump\ and build\ live (tools/data_location.py), and moving them to another drive ----
         string _storageText = "";
@@ -5821,7 +5816,7 @@ namespace OpenSmash.Launcher
         public bool NewSlots;
         public string Code = "";
         public int Added, Merged, Skipped, KeptShared;
-        public int RowH = 68;
+        public int RowH = 40;
         /// <summary>(2026-12-20) only what needs the player's attention is a chip in the list: online trouble, an unbuilt plugin,
         /// files not loaded. ONLINE SAFE, new slots, file and patch counts are left out.</summary>
         public bool HasChips => Online is "unsafe" or "same" or "caution" || Code == "waiting" || Skipped > 0;

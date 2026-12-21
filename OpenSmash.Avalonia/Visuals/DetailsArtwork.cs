@@ -540,12 +540,12 @@ public sealed partial class ClassicSurface
             // filled, the others outlined; the list gets the room. Same ids and order as the cards, for the keys.
             {
                 var st = PushReveal(g, 0);
-                float by = ContentTop * s, bh = 42 * s, bx = x, px = 13 * s;
+                float by = ContentTop * s, bh = 36 * s, bx = x, px = 12 * s;
                 var ids = new[] { "act:browse", "act:setup", "act:check", "act:share" };
                 var labels = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST" };
                 for (int i = 0; i < ids.Length && i < ModActionCount; i++)
                 {
-                    float bw = ArtworkTheme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 52 * s;
+                    float bw = ArtworkTheme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 40 * s;
                     bool keyHot = _keys && _sel == i;
                     ArtworkTheme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, i == 0, Hov(ids[i], _hover == ids[i] || keyHot), true, px, _alpha, press: Press(ids[i]));
                     AddHit(ids[i], bx, by, bw, bh);
@@ -573,7 +573,7 @@ public sealed partial class ClassicSurface
                 PopFade(g, st);
             }
 
-            if (_mods.Count == 0 && _modsChecked)
+            if (_mods.Count == 0 && _modLines.Count == 0 && _modsChecked)
             {
                 var st = PushReveal(g, 3);
                 var path = TextPath("NO MODS YET.", 46 * s);
@@ -612,7 +612,7 @@ public sealed partial class ClassicSurface
                 RowWash(g, x, ry, cw, rowH, e, sel ? 0.2f : 0.14f);
                 if (sel) using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, x, ry, 3 * s, rowH);
                 float indent = m.Child ? 36 * s : 0;
-                float thumb = m.Child ? 0 : 46 * s;
+                float thumb = m.Child ? 0 : 28 * s;
                 float tx = x + 14 * s + indent;   // (2026-12-19) a hovered row no longer slides right
                 if (m.Header)
                 {
@@ -629,7 +629,7 @@ public sealed partial class ClassicSurface
                     float dw = thumb, dh = thumb;
                     if (!string.IsNullOrEmpty(m.Thumb) && _modThumbs.TryGetValue(m.Thumb, out var pic) && pic.Width > 0 && pic.Height > 0)
                     {
-                        float maxW = 96 * s;
+                        float maxW = 56 * s;
                         dh = thumb;
                         dw = dh * pic.Width / (float)pic.Height;
                         if (dw > maxW) { dw = maxW; dh = dw * pic.Height / (float)pic.Width; }
@@ -646,41 +646,37 @@ public sealed partial class ClassicSurface
                 float pickW = m.Pick ? 120 * s : 0;
                 float pickGap = m.Pick ? 14 * s : 0;
                 float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
-                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
-                float textW = Math.Max(40 * s, filesRight - tx - 108 * s);
-                if (!detailed)
-                    ArtworkTheme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? ArtworkTheme.Text : ArtworkTheme.Dim), tx, ry, textW, rowH);
-                else
+                // (2026-12-20) one line per mod so a long list fits: name, then category/author and warning chips beside it
+                float textW = Math.Max(40 * s, filesRight - tx - 24 * s);
+                float limit = tx + textW;
+                var titleFont = FB(14 * s, sel);
+                float titleW = Math.Min(textW, g.MeasureString(m.Title, titleFont).Width + 6 * s);
+                ArtworkTheme.DrawText(g, m.Title, titleFont, A(m.Enabled || m.Mixed ? ArtworkTheme.Text : ArtworkTheme.Dim), tx, ry, titleW, rowH);
+                float bx = tx + titleW + 14 * s;
+                string meta = !string.IsNullOrEmpty(m.Sub) ? m.Sub : m.Meta;
+                if (!string.IsNullOrEmpty(meta) && bx < limit - 40 * s)
                 {
-                    float ty = ry + 8 * s;
-                    ArtworkTheme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? ArtworkTheme.Text : ArtworkTheme.Dim), tx, ty, textW, 22 * s, StringAlignment.Near, StringAlignment.Near);
-                    ty += 24 * s;
-                    if (!string.IsNullOrEmpty(m.Sub))
+                    var mf = FM(11 * s);
+                    float mw = Math.Min(limit - bx, ArtworkTheme.TextWidth(g, meta, mf, 0.08f * s) + 4 * s);
+                    var mc = g.Save();
+                    g.SetClip(new RectangleF(bx, ry, Math.Max(1, mw), rowH), CombineMode.Intersect);
+                    ArtworkTheme.Label(g, meta, mf, A(ArtworkTheme.Dim), bx, ry, rowH, 0.08f * s);
+                    g.Restore(mc);
+                    bx += mw + 10 * s;
+                }
+                if (m.HasChips)
+                {
+                    float cy = ry + (rowH - 20 * s) / 2;
+                    void Chip(string text, Color bg, Color fg, bool outline = false)
                     {
-                        ArtworkTheme.Label(g, m.Sub, FM(12 * s), A(ArtworkTheme.Dim), tx, ty, 16 * s);
-                        ty += 18 * s;
+                        if (bx >= limit - 40 * s) return;
+                        bx += Badge(g, text, bx, cy, bg, fg, outline) + 6 * s;
                     }
-                    if (!string.IsNullOrEmpty(m.Meta) || m.HasChips)
-                    {
-                        float bx = tx;
-                        float limit = tx + textW;
-                        if (!string.IsNullOrEmpty(m.Meta))
-                        {
-                            ArtworkTheme.Label(g, m.Meta, FM(11 * s), A(ArtworkTheme.Dim), bx, ty, 20 * s, 0.08f * s);
-                            bx += ArtworkTheme.TextWidth(g, m.Meta, FM(11 * s), 0.08f * s) + 10 * s;
-                        }
-                        void Chip(string text, Color bg, Color fg, bool outline = false)
-                        {
-                            if (bx >= limit - 40 * s) return;
-                            bx += Badge(g, text, bx, ty, bg, fg, outline) + 6 * s;
-                        }
-                        if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
-                        else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), ArtworkTheme.Warn);
-                        else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), ArtworkTheme.Warn);
-                        if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
-                        if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
-                        ty += 26 * s;
-                    }
+                    if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
+                    else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), ArtworkTheme.Warn);
+                    else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), ArtworkTheme.Warn);
+                    if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
+                    if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
                 }
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;
