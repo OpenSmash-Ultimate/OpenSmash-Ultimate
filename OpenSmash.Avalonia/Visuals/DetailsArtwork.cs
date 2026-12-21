@@ -1,5 +1,6 @@
 // Original Windows drawing layouts, now maintained in the shared launcher.
 using System.Drawing;
+using OpenSmash.Launcher;
 namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
@@ -86,13 +87,25 @@ public sealed partial class ClassicSurface
             _settingRowRects.Clear();
 
             var rowTops = new float[vis.Length];
+            var rowHeads = new string[vis.Length];   // (the section heading over a row, null: none)
+            var rowHeadH = new float[vis.Length];
+            float headH = 44 * s;
             float content = headerH;
             int cursor = pageStart;
             if (tab < _settingsTabs.Length)
             {
+                // (a section's name over its first listed row - SettingCatalog.Headings: the rows a choice hides - Online
+                // mode's - take their heading with them only when the whole section is hidden)
+                string[] heads = SettingCatalog.Headings(vis.Skip(pageStart).Take(pageCount).Select(v => v.Key).ToArray());
                 foreach (var key in _settingsTabs[tab].SettingKeys)
                 {
                     if (cursor >= vis.Length || vis[cursor].Key != key) continue;
+                    if (cursor - pageStart < heads.Length && heads[cursor - pageStart] != "")
+                    {
+                        rowHeads[cursor] = heads[cursor - pageStart];
+                        rowHeadH[cursor] = content == headerH ? headH - 8 * s : headH;   // (the first sits closer to the tab strip)
+                        content += rowHeadH[cursor];
+                    }
                     rowTops[cursor] = content;
                     content += rowH;
                     cursor++;
@@ -101,6 +114,7 @@ public sealed partial class ClassicSurface
             content += 12 * s;
             _sectionTop = new[] { 0f };
             _rowTop = rowTops;
+            _rowHeadH = rowHeadH;
 
             float listTop = ContentTop * s + 52 * s + SettingsSubRowH(tab);   // (a group's own row under the strip)
             float listBottom = H - StatusH * s - 8 * s;
@@ -133,7 +147,7 @@ public sealed partial class ClassicSurface
             _volTrackValid = false;
             var clip = g.Save();
             g.SetClip(new RectangleF(x - 8 * s, listTop, cw + 36 * s, viewH));
-            HLine(g, x, x + cw, listTop + (0 - _settingsScroll));
+            if (pageStart >= rowHeads.Length || rowHeads[pageStart] == null) HLine(g, x, x + cw, listTop + (0 - _settingsScroll));   // (a heading draws the line under itself)
             int openIdx = -1, tipIdx = -1;
             float tipE = 0;
             cursor = pageStart;
@@ -157,6 +171,12 @@ public sealed partial class ClassicSurface
                     if (on && inView && _openDropdownKey == null) { tipIdx = i; tipE = e; }
                     var st = PushReveal(g, i + 1);
 
+                    if (rowHeads[i] != null)
+                    {   // (small and muted, in the list's own value font: a label for the rows under it, not a title; no hit, no highlight)
+                        Font headFont = FM(12 * s);
+                        ArtworkTheme.Label(g, rowHeads[i].ToUpperInvariant(), headFont, A(ArtworkTheme.Muted), x + 16 * s, ry - 30 * s, 30 * s, 12 * s * 0.16f);
+                        HLine(g, x, x + cw, ry);
+                    }
                     RowWash(g, x, ry, cw, rh, e);
 
                     float lx = x + 16 * s;   // (no row numbers: the name starts just past the hover bar, and a hovered row does not slide)

@@ -34,6 +34,7 @@ namespace OpenSmash.Launcher
         float _settingsRowH = 74;
         float[] _sectionTop = Array.Empty<float>();
         float[] _rowTop = Array.Empty<float>();
+        float[] _rowHeadH = Array.Empty<float>();   // (the height of the section heading over a row, 0: none)
         bool _settingsThumbDrag;
         float _settingsThumbGrab;
         float _settingsTrackTop;
@@ -1622,8 +1623,8 @@ namespace OpenSmash.Launcher
         void EnsureSettingsVisible()
         {
             if (_rowTop == null || _sel < 0 || _sel >= _rowTop.Length || _settingsViewH <= 0) return;
-            float top = _rowTop[_sel];
-            float bottom = top + _settingsRowH;
+            float top = _rowTop[_sel] - (_sel < _rowHeadH.Length ? _rowHeadH[_sel] : 0);   // (a section's first row brings its heading into view with it)
+            float bottom = _rowTop[_sel] + _settingsRowH;
             if (top < _settingsScroll) ScrollSettings(top);
             else if (bottom > _settingsScroll + _settingsViewH) ScrollSettings(bottom - _settingsViewH);
         }
@@ -1675,14 +1676,26 @@ namespace OpenSmash.Launcher
             float ctlX = x + cw - ctlW, ctlH = 40 * s;
 
             var rowTops = new float[vis.Length];
+            var rowHeads = new string[vis.Length];   // (the section heading over a row, null: none)
+            var rowHeadH = new float[vis.Length];
+            float headH = 44 * s;
             if (tab < _settingsTabs.Length && !IsArenaTab(tab)) headerH = 0;   // (no red header over the rows: it only repeated the tab's name; SSBU Arena's tabs keep the line for their note)
             float content = headerH;
             int cursor = pageStart;
             if (tab < _settingsTabs.Length)
             {
+                // (a section's name over its first listed row - SettingCatalog.Headings: the rows a choice hides - Online
+                // mode's - take their heading with them only when the whole section is hidden)
+                string[] heads = SettingCatalog.Headings(vis.Skip(pageStart).Take(pageCount).Select(v => v.Key).ToArray());
                 foreach (var key in _settingsTabs[tab].SettingKeys)
                 {
                     if (cursor >= vis.Length || vis[cursor].Key != key) continue;
+                    if (cursor - pageStart < heads.Length && heads[cursor - pageStart] != "")
+                    {
+                        rowHeads[cursor] = heads[cursor - pageStart];
+                        rowHeadH[cursor] = content == headerH ? headH - 8 * s : headH;   // (the first sits closer to the tab strip)
+                        content += rowHeadH[cursor];
+                    }
                     rowTops[cursor] = content;
                     content += rowH;
                     cursor++;
@@ -1691,6 +1704,7 @@ namespace OpenSmash.Launcher
             content += 12 * s;
             _sectionTop = new[] { 0f };
             _rowTop = rowTops;
+            _rowHeadH = rowHeadH;
 
             float listTop = ContentTop * s + 52 * s + SettingsSubRowH(tab);   // (a group's own row under the strip)
             float listBottom = H - StatusH * s - 8 * s;
@@ -1732,7 +1746,7 @@ namespace OpenSmash.Launcher
             _volTrackValid = false;
             var clip = g.Save();
             g.SetClip(new RectangleF(x - 8 * s, listTop, cw + 36 * s, viewH));
-            HLine(g, x, x + cw, listTop + (0 - _settingsScroll));
+            if (pageStart >= rowHeads.Length || rowHeads[pageStart] == null) HLine(g, x, x + cw, listTop + (0 - _settingsScroll));   // (a heading draws the line under itself)
             int openIdx = -1, tipIdx = -1;
             float tipE = 0;
             cursor = pageStart;
@@ -1766,6 +1780,12 @@ namespace OpenSmash.Launcher
                     if (on && inView && _openDropdownKey == null) { tipIdx = i; tipE = e; }
                     var st = PushReveal(g, i + 1);
 
+                    if (rowHeads[i] != null)
+                    {   // (small and muted, in the list's own value font: a label for the rows under it, not a title; no hit, no highlight)
+                        Font headFont = FM(12 * s);
+                        Theme.Label(g, rowHeads[i].ToUpperInvariant(), headFont, A(Theme.Muted), x + 16 * s, ry - 30 * s, 30 * s, 12 * s * 0.16f);
+                        HLine(g, x, x + cw, ry);
+                    }
                     RowWash(g, x, ry, cw, rh, e);
 
                     float lx = x + 16 * s;   // (no row numbers: the name starts just past the hover bar, and a hovered row does not slide)

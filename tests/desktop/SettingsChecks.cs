@@ -315,9 +315,16 @@ static class SettingsChecks
             {
                 Press(key);
                 float top = ((float[])Get("_rowTop")!)[Sel()] - (float)Get("_settingsScroll")!;
-                shown &= top >= -0.5f && top + (float)Get("_settingsRowH")! <= (float)Get("_settingsViewH")! + 0.5f;
+                // (a section's first row with the heading over it)
+                shown &= top - ((float[])Get("_rowHeadH")!)[Sel()] >= -0.5f && top + (float)Get("_settingsRowH")! <= (float)Get("_settingsViewH")! + 0.5f;
             }
             Check(shown && (float)Get("_settingsMaxScroll")! > 0, "keys: the selected row stays in view down and up Display & Graphics");
+            // (the headings: over the first row of Window, Graphics and Interface, never a row of their own - the keys above stepped rows only)
+            var heads = ((float[])Get("_rowHeadH")!).Skip(Start(display)).Take(rows).ToArray();
+            var headed = Visible().Skip(Start(display)).Take(rows).Where((_, i) => heads[i] > 0).Select(r => SettingCatalog.Get(Field<string>(r, "Key")).Section).ToArray();
+            Check(headed.SequenceEqual(new[] { "Window", "Graphics", "Interface" }), "sections: Display & Graphics lists its rows under Window, Graphics and Interface");
+            s.Activate("tab:" + Tab("Game")); Frame();
+            Check(((float[])Get("_rowHeadH")!).Skip(Start(Tab("Game"))).Take(4).All(h => h == 0), "sections: a tab with one section (Game, here) has no heading");
 
             // (an open list: the highlight starts on the current choice, Down steps from it, Esc closes it unchanged)
             s.ChangeSetting("lobby", "lan");
