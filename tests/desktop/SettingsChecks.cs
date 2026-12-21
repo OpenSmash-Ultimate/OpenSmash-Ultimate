@@ -31,6 +31,7 @@ static class SettingsChecks
         OnlineRules(temporary);
         FreshFolder(temporary);
         GameChangesKept(temporary);
+        Privacy(temporary);
         CommentsKept(temporary);
         Language(temporary);
         GameMenuSettings(temporary);
@@ -170,6 +171,25 @@ static class SettingsChecks
         window.Close();
         window = new MainWindow([], root, enableBackgroundActions: false);
         Check(window.Surface.GetSetting("lobby") == "custom" && window.Surface.GetSetting("server") == "10.0.0.2:39420", "online_server.txt, not launcher.ini, is the lobby's truth");
+        window.Close();
+    }
+
+    // Privacy (as the Windows launcher's): crash reports and setup error reports on with no file, each its own file under
+    // config/, read back after a restart. Performance stats stay Windows only (this launcher sends none).
+    static void Privacy(string temporary)
+    {
+        string root = Root(temporary, "settings-privacy", true), config = Path.Combine(root, "config");
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        var s = window.Surface;
+        Check(s.GetSetting("reports") == "on" && s.GetSetting("setup_reports") == "on", "privacy: crash and setup error reports on with no file");
+        Check(Settings(s).Any(x => Field<string>(x, "Key") == "reports") && !Settings(s).Any(x => Field<string>(x, "Key") == "telemetry"), "privacy: the reports rows are listed, performance stats are not");
+        s.ChangeSetting("reports", "off");
+        Check(File.ReadAllText(Path.Combine(config, "crash_reports.txt")).Trim() == "off" && !File.Exists(Path.Combine(config, "setup_reports.txt")), "privacy: crash reports off written to config/crash_reports.txt alone");
+        s.ChangeSetting("setup_reports", "off");
+        Check(!OpenSmash.Core.SetupReport.SettingOn(root) && !OpenSmash.Core.SetupReport.Enabled(root), "privacy: setup error reports off, so none are sent");
+        window.Close();
+        window = new MainWindow([], root, enableBackgroundActions: false);
+        Check(window.Surface.GetSetting("reports") == "off" && window.Surface.GetSetting("setup_reports") == "off", "privacy: both read back after a restart");
         window.Close();
     }
 
