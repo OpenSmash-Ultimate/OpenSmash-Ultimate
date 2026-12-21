@@ -82,7 +82,7 @@ public sealed partial class ClassicSurface
                 "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods stay off."),
                 "play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),
                 "play:arena" => ("SSBU ARENA", "COMPETITIVE",
-                    !ArenaSupported ? "Ranked and tournament play. Not available on this system yet."
+                    !ArenaSupported ? "Ranked and tournament play. Windows only for now."
                     : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."
                     : "Ranked and tournament play. Opens its download page."),
                 _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
