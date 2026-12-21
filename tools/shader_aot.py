@@ -56,6 +56,7 @@ import struct
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 try:
@@ -1509,10 +1510,19 @@ def parse_done_line(line):
 
 def discover(exe, pack, cache):
     """Every key once, in pack order, and how many programs got no key because the translator gave
-    up on them: shaderaot --dry (one process: it translates the vertex programs to know the pixel
+    up on them: shaderaot --dry (one process, its vertex translations shared out before it: it translates the vertex programs to know the pixel
     programs' inputs; a vertex program it cannot translate, or a pixel program with no vertex
     program whose inputs it cannot read, is listed in no key, only counted on its last line)."""
-    r = subprocess.run([exe, pack, cache, "0", "1", "--dry"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    with tempfile.TemporaryDirectory(prefix="aot-vertex-") as work:   # (SSBU_AOT_LIST_JOBS=1: all in the one process)
+        files, n = [], list_jobs()
+        if n > 1:
+            files = [os.path.join(work, f"{i}.bin") for i in range(n)]
+            shares = [subprocess.Popen([exe, pack, cache, "--vertex-share", str(i), str(n), f], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, **low_priority()) for i, f in enumerate(files)]
+            for p in shares:   # (one that fails: the listing translates its programs itself)
+                p.wait()
+        r = subprocess.run([exe, pack, cache, "0", "1", "--dry", *(a for f in files if os.path.exists(f) for a in ("--vertex-known", f))],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if r.returncode:
         raise SystemExit(f"shaderaot --dry failed (code {r.returncode}): {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ''}")
     keys = [k for k in (parse_key_line(l) for l in r.stdout.splitlines()) if k]

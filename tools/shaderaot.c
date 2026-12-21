@@ -344,6 +344,43 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
     return 0;
 }
 
+/* ---- the vertex programs' translations, shared out ------------------------------------------------
+ * Listing the keys translates every vertex program for what it outputs: 14 s in one process (13.0.5's 19,503).
+ * "--vertex-share <i> <n> <file>" translates every n-th from the i-th and writes what the listing needs of each;
+ * the listing with "--vertex-known <file>" (one for each share) reads it. A program no file tells of is translated
+ * there, as without them, so a missing or cut file only costs time. */
+typedef struct VertexInfo { u32 at, ok, outputs, ntables; } VertexInfo;
+static VertexInfo *known;   /* (by pack index; at: the index + 1, 0 when no file told of it) */
+
+static int write_vertex_share(Program *prog, u32 total, u32 first, u32 every, const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) { fprintf(stderr, "cannot write %s\n", path); return 1; }
+    fwrite(&total, 4, 1, f);
+    for (volatile u32 i = first; i < total; i += every) {
+        Program *p = &prog[i];
+        if (p->stage != SHADER_VERTEX || p->length <= 0x50) continue;
+        if (setjmp(on_fatal)) continue;
+        p->size = shader_size(p->bytes, p->length);
+        if (p->size <= 0x50 || p->size >= MAX_SIZE) continue;
+        ShaderInfo info;
+        char *hlsl = translate(p, 0, &info);
+        VertexInfo v = {i + 1, hlsl != NULL, hlsl ? info.outputs : 0, hlsl ? info.ntables : 0};
+        free(hlsl);
+        fwrite(&v, sizeof v, 1, f);
+    }
+    return fclose(f) != 0;
+}
+
+static void read_vertex_share(const char *path, u32 total) {
+    FILE *f = fopen(path, "rb");
+    u32 of = 0;
+    VertexInfo v;
+    if (f && fread(&of, 4, 1, f) == 1 && of == total)   /* (of this pack) */
+        while (fread(&v, sizeof v, 1, f) == 1)
+            if (v.at && v.at <= total) known[v.at - 1] = v;
+    if (f) fclose(f);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
@@ -356,11 +393,21 @@ int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]\n"); return 2; }
     const char *dir = argv[2];
     int dry = 0, serve = 0, positional = 0, spirv = 0;
+    const char *share = NULL, **shares = calloc((size_t)argc, sizeof *shares);
+    u32 share_first = 0, share_every = 1, nshares = 0;
     part = 0;
     parts = 1;
     for (int a = 3; a < argc; a++) {
         if (!strcmp(argv[a], "--dry")) dry = 1;
         else if (!strcmp(argv[a], "--serve")) serve = 1;
+        else if (!strcmp(argv[a], "--vertex-share") && a + 3 < argc) {
+            share_first = (u32)atoi(argv[a + 1]);
+            share_every = (u32)atoi(argv[a + 2]);
+            share = argv[a + 3];
+            a += 3;
+            if (!share_every) { fprintf(stderr, "bad share\n"); return 2; }
+        }
+        else if (!strcmp(argv[a], "--vertex-known") && a + 1 < argc) shares[nshares++] = argv[++a];
         else if (!strcmp(argv[a], "--spirv")) spirv = 1;
         else if (!strcmp(argv[a], "--spirv-only")) spirv = spirv_only = 1;
         else if (argv[a][0] != '-' && positional < 2) {   /* <part> <parts> */
@@ -417,6 +464,9 @@ int main(int argc, char **argv) {
     ShaderInfo info;
     char path[1200], name[64];
     if (serve) return serve_keys(prog, total, dir);
+    if (share) return write_vertex_share(prog, total, share_first, share_every, share);
+    known = calloc(total ? total : 1, sizeof *known);
+    for (u32 s = 0; s < nshares; s++) read_vertex_share(shares[s], total);
     /* every vertex program: its key and outputs (what the pixel programs paired with it read);
        which of them are this part's to compile */
     for (u32 i = 0; i < total; i++) {
@@ -426,9 +476,15 @@ int main(int argc, char **argv) {
         p->size = shader_size(p->bytes, p->length);
         if (p->size <= 0x50 || p->size >= MAX_SIZE) continue;   /* (no end found: not a program) */
         p->hash = shader_cache_hash(shader_program_hash(p->bytes, p->size), p->bytes, p->size, SHADER_VERTEX);
-        char *hlsl = translate(p, 0, &info);
-        if (!hlsl) { count.translate_failed += part == 0; continue; }
-        free(hlsl);
+        if (known[i].at) {
+            if (!known[i].ok) { count.translate_failed += part == 0; continue; }
+            info.outputs = known[i].outputs;
+            info.ntables = known[i].ntables;
+        } else {
+            char *hlsl = translate(p, 0, &info);
+            if (!hlsl) { count.translate_failed += part == 0; continue; }
+            free(hlsl);
+        }
         p->ok = 1;
         p->outputs = info.outputs;
         p->ntables = info.ntables;
