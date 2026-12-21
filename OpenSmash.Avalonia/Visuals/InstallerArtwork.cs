@@ -188,7 +188,10 @@ public sealed partial class ClassicSurface
                 }
             }
             using (var f = ArtworkTheme.Body(12.5f * s))
-                ArtworkTheme.DrawWrapped(g, label, f, on ? ArtworkTheme.Text : ArtworkTheme.Muted, x + 40 * s, y + 2 * s, w - 52 * s, h - 4 * s);
+            {   // (centred on the checkbox: drawn from the row's top, a one-line label sat about 8 px above it)
+                float th = Math.Min(h - 4 * s, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(label), f, (int)(w - 52 * s)).Height);
+                ArtworkTheme.DrawWrapped(g, label, f, on ? ArtworkTheme.Text : ArtworkTheme.Muted, x + 40 * s, y + (h - th) / 2, w - 52 * s, th + 2 * s);
+            }
             Hit(id, x, y, w, h);
             _tips[id] = tip;
         }
