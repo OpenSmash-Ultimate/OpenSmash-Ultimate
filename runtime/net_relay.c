@@ -879,7 +879,7 @@ static void write_share_file(void) {
                  upnp_state == 2 ? "not available" : "refused", lan_ip, port);
     if (lan_code[0]) fprintf(f, "Friends on the same network can also use the room code %s.\n", lan_code);
     if (lan_state == NET_LAN_ANNOUNCING)
-        fprintf(f, "Friends on the same network can also just look for it: the settings menu's Online > Play online in > this network\n"
+        fprintf(f, "Friends on the same network can also just look for it: the settings menu's Online > Online mode > this network\n"
                    "(or SSBU_NET_RELAY=lan).\n");
     fprintf(f, "Room: %s\n", room);
     fclose(f);
@@ -2460,7 +2460,7 @@ static void read_members(const u8 *p, int n) {
  *          build[40], room[32], host name[32]
  * Not sent while direct connections are off (online_direct.txt, SSBU_NET_DIRECT=0: the player keeps
  * its address to itself) or with SSBU_NET_LAN=0. A game whose relay is "lan" (SSBU_NET_RELAY=lan,
- * online_server.txt "lan [room]", the settings menu's Play online in > this network) listens on that
+ * online_server.txt "lan [room]", the settings menu's Online mode > this network) listens on that
  * port: after 1.5 s it joins the first host it heard of its own build and simulation version (and of
  * its room, when it names one: SSBU_NET_ROOM, or the file's code) at the beacon's source address, in
  * that host's room; none: it says so and keeps listening, so a host that starts later is found, and

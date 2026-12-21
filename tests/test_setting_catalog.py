@@ -11,16 +11,9 @@ CATALOG = ROOT / 'OpenSmash.Launcher' / 'SettingCatalog.cs'
 WINFORMS = ROOT / 'OpenSmash.Launcher' / 'LauncherForm.cs'
 AVALONIA = ROOT / 'OpenSmash.Avalonia' / 'Visuals' / 'SettingsDefinitions.cs'
 
-# Rows the launchers name more plainly than the game's menu does (2026-12-19: short names asked for). Listed so a
-# difference is a choice, not drift; the game's menu could take the launchers' names.
+# Rows the game's menu names otherwise than the launchers. Listed so a difference is a choice, not drift. (The menu took
+# the launchers' names on 2026-12-19; its controllers.ini row is itself the button, so it keeps the verb.)
 NAMED_OTHERWISE = {
-    'window': 'Window',
-    'overlay': 'Frame rate in the corner',
-    'hide_cursor': 'Hide the mouse pointer',
-    'lobby': 'Play online in',
-    'server': 'Server',
-    'keyboard_player': 'Keyboard plays as',
-    'background': 'Pads when not focused',
     'pads': 'Open controllers.ini',
 }
 
@@ -78,7 +71,8 @@ class SettingCatalogTests(unittest.TestCase):
     def test_game_names(self):
         """A row the game's menu has too is named as the game names it (or is listed in NAMED_OTHERWISE)."""
         menu_labels = set(re.findall(r'\badd\(R_\w+, [^,]+, [^,]+, "([^"]+)"', self.menu_c))
-        self.assertIn('Frame rate in the corner', menu_labels)
+        self.assertIn('Show FPS', menu_labels)
+        self.assertIn('Frame rate', menu_labels)   # (the 60/120/240 row: a different setting)
         for r in self.rows:
             if r['game'] is None:
                 continue

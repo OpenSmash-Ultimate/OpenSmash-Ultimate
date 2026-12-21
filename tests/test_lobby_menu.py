@@ -380,7 +380,7 @@ class Pages(MenuTest):
         m = self.menu()
         m.key('ESC')
         renderer = ['Renderer'] if sys.platform != 'darwin' else []   # (#429: in sight, under Picture)
-        display = ['Window', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
+        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
                    'Motion between frames', 'Show advanced settings']
         self.assertEqual(m.labels(), display)   # (the everyday rows; the rest are behind the switch)
         m.key('DOWN', sum(1 for r in m.rows()[:m.labels().index('Frame pacing')] if r['kind'] != 0))   # (read-only rows are passed over)
@@ -388,12 +388,12 @@ class Pages(MenuTest):
         m.key('DOWN', 3)   # (Frame rate, Motion between frames)
         self.assertEqual(m.at()['label'], 'Show advanced settings')
         m.key('RIGHT')
-        display = ['Window', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
-                   'Motion between frames', 'Show advanced settings', 'Hide the mouse pointer', 'Timer position', 'Frames queued ahead', 'Frame rate in the corner'] + (['Graphics card'] if os.name == 'nt' else [])   # (the advanced rows under the switch)
+        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
+                   'Motion between frames', 'Show advanced settings', 'Hide mouse cursor', 'Timer position', 'Frames queued ahead', 'Show FPS'] + (['Graphics card'] if os.name == 'nt' else [])   # (the advanced rows under the switch)
         self.assertEqual(m.labels(), display)   # (in sections: Window, Picture, Smoothness, Graphics)
         self.assertIn('show_advanced = 1', (m.dir / 'display.ini').read_text())
         m.type('2')
-        self.assertEqual(m.labels(), ['Controllers', 'Keyboard plays as', 'Keyboard keys...', 'Pads when not focused',
+        self.assertEqual(m.labels(), ['Controllers', 'Keyboard player', 'Keyboard keys...', 'Controllers in background',
                                       'Open controllers.ini'])
         for _ in range(6):   # (the keyboard's page: Back, a row a binding, the defaults; Backspace back)
             if m.labels()[m.page()[2]] == 'Keyboard keys...':
@@ -405,7 +405,7 @@ class Pages(MenuTest):
         m.key('BKSP')
         self.assertEqual(m.labels()[2], 'Keyboard keys...')
         m.type('3')
-        self.assertEqual(m.labels(), ['Now', 'Play online in', 'Your name', 'Direct connections', 'Input delay'] + (['Rollback netcode'] if os.name == 'nt' or sys.platform.startswith('linux') else [])
+        self.assertEqual(m.labels(), ['Now', 'Online mode', 'Your name', 'Direct connections', 'Input delay'] + (['Rollback netcode'] if os.name == 'nt' or sys.platform.startswith('linux') else [])
                          + ['Netplay version'])   # (offline: no code; rollback: Windows and Linux)
         m.type('6')
         self.assertEqual(m.labels(), ['Mods', 'ARCropolis code patches', 'No mod installed'])   # (the harness has no mods)
@@ -449,7 +449,7 @@ class Pages(MenuTest):
         is_open, page, sel, rows = m.page()
         self.assertEqual([(r['label'], r['value']) for r in rows], [('Lobby', 'offline'), ('Netplay version', '2')])
         self.assertEqual(sel, 1)   # (the Lobby row is information: the cursor is on the next)
-        self.assertIn('choose a lobby in Online > Play online in', rows[0]['help'])
+        self.assertIn('choose a lobby in Online > Online mode', rows[0]['help'])
 
 
 class Mouse(MenuTest):
@@ -878,23 +878,23 @@ class Region(MenuTest):
         """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby, relay only, and
         its label says so. Epic Online Services are gone (0.5.0): an "eos" line reads as the official lobby.)"""
         m = self.online()
-        self.assertEqual(m.row('Play online in')['value'], 'official lobby (relay only, EU / NA East / SA)')
+        self.assertEqual(m.row('Online mode')['value'], 'official lobby (relay only, EU / NA East / SA)')
         self.assertIn('Server region', m.labels())
         e = self.online('eos')
-        self.assertEqual(e.row('Play online in')['value'], 'official lobby (relay only, EU / NA East / SA)')
+        self.assertEqual(e.row('Online mode')['value'], 'official lobby (relay only, EU / NA East / SA)')
         self.assertIn('Server region', e.labels())
         self.assertNotIn('Epic', ' '.join(e.labels()))
-        e.go_to('Play online in')
+        e.go_to('Online mode')
         e.key('LEFT')   # (the first choice: around to the last, Host a room; then This network)
         e.key('LEFT')
-        self.assertEqual((e.row('Play online in')['value'], e.file('online_server.txt')), ('this network (LAN)', 'lan'))
+        self.assertEqual((e.row('Online mode')['value'], e.file('online_server.txt')), ('this network (LAN)', 'lan'))
 
     def test_auto_then_each_region(self):
         m = self.online(files={'config/server_region_auto.txt': 'eu 24 1700000000\n'})
         r = m.row('Server region')
         self.assertEqual((r['value'], r['kind']), ('Auto (EU, 24 ms)', 1))
         self.assertIn('Players on another region are not listed.', r['help'])
-        self.assertEqual(m.labels().index('Server region'), m.labels().index('Play online in') + 1)
+        self.assertEqual(m.labels().index('Server region'), m.labels().index('Online mode') + 1)
         m.go_to('Server region')
         for value, saved in (('EU', 'eu'), ('NA East', 'na-east'), ('South America', 'sa'), ('Auto (EU, 24 ms)', 'auto')):
             m.key('RIGHT')
@@ -1189,7 +1189,7 @@ class RealLobby(MenuTest):
 
 
 class Lan(MenuTest):
-    """LAN discovery (net.h): Online > Play online in > this network (online_server.txt "lan"), and the
+    """LAN discovery (net.h): Online > Online mode > this network (online_server.txt "lan"), and the
     Lobby page's row of the rooms heard on this network, or of the host's own room announced there.
     The beacons go to 127.0.0.1 only (the host's relay on loopback; SSBU_NET_LAN_TEST=1 for the finder),
     on a free port."""
@@ -1210,7 +1210,7 @@ class Lan(MenuTest):
         guest.key('ENTER')
         self.assertEqual(guest.toast(), 'In a room on this network: Local Wireless > Rooms List')
         guest.type('3')
-        self.assertEqual(guest.row('Play online in')['value'], 'this network (LAN)')
+        self.assertEqual(guest.row('Online mode')['value'], 'this network (LAN)')
         self.assertEqual(guest.row('Netplay version')['note'], 'this network: 2')
         self.assertIn('room lanroom', guest.row('Now')['value'])
 
@@ -1225,9 +1225,9 @@ class Lan(MenuTest):
         m = self.menu()
         m.key('ESC')
         m.type('3')
-        m.go_to('Play online in')
+        m.go_to('Online mode')
         for _ in range(5):
-            if m.row('Play online in')['value'] == 'this network (LAN)':
+            if m.row('Online mode')['value'] == 'this network (LAN)':
                 break
             m.key('RIGHT')
         self.assertEqual(m.file('online_server.txt'), 'lan')

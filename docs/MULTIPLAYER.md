@@ -68,7 +68,7 @@ This is what `OpenSmash.exe` does by default. Every Local Wireless room that any
 A lobby code hides your rooms from everyone who doesn't use the same code.
 
 1. Press <kbd>Esc</kbd> in the game and go to **Online**.
-2. Set **Play online in** to **private lobby**, choose **Lobby code**, and type your code.
+2. Set **Online mode** to **private lobby**, choose **Lobby code**, and type your code.
 3. Choose **Restart now**. Everyone in your group does the same, with the same code.
 
 The window `OpenSmash.exe` opens before the game does the same: set **Lobby** to **Private lobby (a code)** and type your code.
@@ -99,7 +99,7 @@ With version 3 set, a lobby or private room of version 2 still works: the game j
 ### Playing offline
 
 - the launcher's Offline lobby setting never goes online.
-- To make `OpenSmash.exe` start offline too, set **Play online in** to **offline** in the settings (**Online** page), or write `off` in `online_server.txt` in place of the address.
+- To make `OpenSmash.exe` start offline too, set **Online mode** to **offline** in the settings (**Online** page), or write `off` in `online_server.txt` in place of the address.
 - If the lobby doesn't answer for five seconds, the game plays offline by itself and keeps trying in the background.
 
 ## Online mode (Quickplay)
@@ -221,9 +221,9 @@ No batch files and no server. In the launcher, **PLAY → Host / Join** starts t
 - **Host:** open **Host / Join**, then press **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
 - **Friends:** open **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**.
 
-To host or join at every start instead, set **Play online in** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
+To host or join at every start instead, set **Online mode** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
 
-In the game's settings menu these are **Online → Play online in → host a room (this PC)** and **your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
+In the game's settings menu these are **Online → Online mode → host a room (this PC)** and **your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
 
 ### The host
 
@@ -258,7 +258,7 @@ The host's game only lets in players whose game matches its own: the same game b
 Players on the host's own network (the same home router, or one PC running two games) can skip the address and the room code. The host's game announces its room on the local network every second while it hosts, and a game set to look for it joins it by itself.
 
 1. The host starts hosting as above.
-2. Each other player sets the settings' **Online → Play online in** to **this network (LAN)** and restarts the game (or writes `lan` in `online_server.txt`, or starts the game with `SSBU_NET_RELAY=lan`).
+2. Each other player sets the settings' **Online → Online mode** to **this network (LAN)** and restarts the game (or writes `lan` in `online_server.txt`, or starts the game with `SSBU_NET_RELAY=lan`).
 3. The game listens for about a second and a half, then joins the first room it heard from a game of the same version, in that host's room. The overlay (<kbd>F2</kbd>) and **Online → Now** say which, and the **Lobby** page shows **Rooms on this network** with the count. If no host has started yet, it says `no room on this network yet (still looking)` and keeps listening: it joins as soon as a host starts, and moves to the next host if its host leaves.
 
 To join only one room among several hosts, give the room name too: `lan ourroom` in `online_server.txt`, or `SSBU_NET_ROOM=ourroom`. A room of another game build or OpenSmash version is heard but not joined (the Lobby page counts it apart). The host's game still checks the mods as for any joining player.
@@ -271,7 +271,7 @@ The announcement is a small UDP packet to the multicast group `239.255.13.13` an
 
 | Where the players are | Address the others type | What the host sets up |
 | :--- | :--- | :--- |
-| Same home network | Nothing: Play online in > this network ([above](#on-the-same-network-no-address-needed)), or the host PC's local address and port | Let incoming UDP through the host's firewall. |
+| Same home network | Nothing: Online mode > this network ([above](#on-the-same-network-no-address-needed)), or the host PC's local address and port | Let incoming UDP through the host's firewall. |
 | Different homes, UPnP works | The public address the launcher shows | Nothing more: the launcher opened the port. |
 | Different homes, port forwarded by hand | The host's public address and port | Forward **UDP 39420** on the router to the host PC; allow it in the firewall. |
 | Everyone on one VPN or virtual LAN | The host's VPN address and port | Everyone joins the same virtual network and allows traffic between its members. |
