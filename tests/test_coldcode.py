@@ -65,6 +65,17 @@ class ColdCode(unittest.TestCase):
         self.assertEqual(coldcode.fingerprint_tag("lua2cpp_test", self.env), a)
         self.assertNotEqual(coldcode.fingerprint_tag("lua2cpp_new", self.env), coldcode.fingerprint_tag("lua2cpp_none", self.env))
 
+    def test_modules_scope(self):
+        env = dict(self.env, SSBU_COLD_MODULES="other, test")
+        self.assertTrue(coldcode.in_scope("lua2cpp_test", env))
+        self.assertTrue(coldcode.in_scope("lua2cpp_other", env))
+        self.assertFalse(coldcode.in_scope("lua2cpp_none", env))
+        self.assertFalse(coldcode.in_scope("main", env))
+        self.assertEqual(coldcode.fingerprint_tag("lua2cpp_none", env), "")
+        self.assertEqual(coldcode.marks("lua2cpp_none", self.nro, [0x10], env=env), (None, 0))
+        self.assertEqual(coldcode.marks("lua2cpp_test", self.nro, [0x10, 0x20, 0x30], env=env)[0], {0x10, 0x20, 0x30})
+        self.assertTrue(coldcode.in_scope("lua2cpp_none", self.env))
+
     def test_big_threshold(self):
         self.assertEqual(coldcode.big_threshold({}), coldcode.BIG_DEFAULT)
         self.assertEqual(coldcode.big_threshold({"SSBU_BIG_O0": "50000"}), 50000)

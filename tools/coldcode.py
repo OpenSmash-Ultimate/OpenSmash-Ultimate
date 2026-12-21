@@ -27,7 +27,8 @@ statements in an -O0 unit; its fight frame times unchanged). There are 29 such f
 20,326 to 210,157 instructions (lua2cpp_item's, at offset 0x480: 1,549 s at /O1 alone, the whole build's longest file).
 clang's optimiser is worse than linear in them; unoptimised they compile in about the time their size says.
 
-SSBU_COLD_O0=0 turns the coverage part off (on by default); SSBU_COLD_LIST=<file> reads another list. SSBU_BIG_O0=0
+SSBU_COLD_O0=0 turns the coverage part off (on by default); SSBU_COLD_LIST=<file> reads another list;
+SSBU_COLD_MODULES=item,mario limits both parts to those script modules (for measuring a few against a plain build). SSBU_BIG_O0=0
 turns the long-function part off; SSBU_BIG_O0=<n>: functions longer than n instructions."""
 import hashlib
 import os
@@ -46,6 +47,19 @@ BIG_DEFAULT = 20000
 def script_module(name):
     """The fighters' (and items', the shared code's) script modules: what both parts apply to."""
     return name.startswith("lua2cpp_")
+
+
+def in_scope(name, env=None):
+    """SSBU_COLD_MODULES (unset: every script module): a comma list of the script modules both parts apply to, with or
+    without the lua2cpp_ prefix (e.g. item,mario). For measuring a few modules against a build without the change: the
+    others keep the fingerprint and the C of a build with both parts off."""
+    if not script_module(name):
+        return False
+    text = (env or os.environ).get("SSBU_COLD_MODULES", "").strip()
+    if not text:
+        return True
+    want = {w.strip() for w in text.split(",") if w.strip()}
+    return name in want or name[len("lua2cpp_"):] in want
 
 
 def big_threshold(env=None):
@@ -102,7 +116,7 @@ def entry(name, env=None):
 def fingerprint_tag(name, env=None):
     """What the module's fingerprint gets for this (recomp.module_fingerprint): '' for a module neither part applies to
     (every module but the script modules, and all of them with both parts off: their fingerprint is as before)."""
-    if not script_module(name):
+    if not in_scope(name, env):
         return ""
     e = entry(name, env)
     big = big_threshold(env)
@@ -120,7 +134,7 @@ def file_sha256(path):
 def marks(name, nro_path, starts, log=print, env=None):
     """(executed: executed()'s set or None, big: big_threshold() or 0) for a module: both None / 0 but for the script
     modules."""
-    if not script_module(name):
+    if not in_scope(name, env):
         return None, 0
     return executed(name, nro_path, starts, log, env), big_threshold(env)
 
