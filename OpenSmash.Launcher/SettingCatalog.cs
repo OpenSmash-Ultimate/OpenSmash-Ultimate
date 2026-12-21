@@ -35,7 +35,7 @@ namespace OpenSmash.Launcher
     static class SettingCatalog
     {
         // The tabs with rows, in order. A launcher puts its own pages (Update, Storage...) between them.
-        public static readonly string[] Tabs = { "Game", "Display & Graphics", "Controls", "Online", "Privacy", "Theme" };   // (the five everyday tabs, then Theme: LauncherForm.SettingsTabs.cs)
+        public static readonly string[] Tabs = { "Game", "Display & Graphics", "Controls", "Online", "Privacy" };   // (the five everyday tabs: LauncherForm.SettingsTabs.cs)
 
         static readonly string[] OnOff = { "on", "off" };
         static readonly string[] OnOffLabels = { "On", "Off" };
@@ -78,6 +78,9 @@ namespace OpenSmash.Launcher
                     Help = "F1 toggles it while playing." },
             new() { Key = "hide_cursor", Tab = "Display & Graphics", Label = "Hide mouse cursor", GameLabel = "Hide the mouse pointer",
                     Values = new[] { "1", "0" }, Labels = new[] { "When idle", "Never" } },
+            // (the launcher's colors: one list of ThemePresets.BuiltIns(), filled by the launcher - LauncherForm.Theme.cs, ThemePresetControls.cs)
+            new() { Key = "theme_preset", Tab = "Display & Graphics", Label = "Theme",
+                    Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },
 
             // ---- Online (the rows a lobby choice does not use are hidden: OpenSmash.Core.OnlineSettings.Shown)
             new() { Key = "name", Tab = "Online", Label = "Your name", GameLabel = "Your name", Kind = SettingKind.Text },
@@ -119,20 +122,6 @@ namespace OpenSmash.Launcher
                     Values = new[] { "open" }, Labels = new[] { "Start" } },
             new() { Key = "pads", Tab = "Controls", Label = "controllers.ini", GameLabel = "Open controllers.ini", Kind = SettingKind.Button,
                     Values = new[] { "open" }, Labels = new[] { "Open" } },
-
-            // ---- Theme (the preset list is filled by the launcher, the color rows show their hex)
-            new() { Key = "theme_preset", Tab = "Theme", Label = "Theme",
-                    Values = new[] { "custom" }, Labels = new[] { "Custom colors" } },
-            new() { Key = "theme_accent", Tab = "Theme", Label = "Accent color", Kind = SettingKind.Button,
-                    Values = new[] { "pick" }, Labels = new[] { "#FF3B30" } },
-            new() { Key = "theme_background", Tab = "Theme", Label = "Background color", Kind = SettingKind.Button,
-                    Values = new[] { "pick" }, Labels = new[] { "#050505" } },
-            new() { Key = "theme_text", Tab = "Theme", Label = "Text color", Kind = SettingKind.Button,
-                    Values = new[] { "pick" }, Labels = new[] { "#F4F4F2" } },
-            new() { Key = "theme_save", Tab = "Theme", Label = "Save theme", Kind = SettingKind.Button,
-                    Values = new[] { "save" }, Labels = new[] { "Save" } },
-            new() { Key = "theme_reset", Tab = "Theme", Label = "Reset colors", Kind = SettingKind.Button,
-                    Values = new[] { "reset" }, Labels = new[] { "Reset" } },
         };
 
         static readonly Dictionary<string, SettingSpec> ByKey = All.ToDictionary(s => s.Key);

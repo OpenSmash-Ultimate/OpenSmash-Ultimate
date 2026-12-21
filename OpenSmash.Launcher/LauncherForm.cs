@@ -355,7 +355,7 @@ namespace OpenSmash.Launcher
             PresetsReload();   // (LauncherForm.Presets.cs)
 
             // (the rows, their names, choices and help: SettingCatalog.cs, shared with OpenSmash.Avalonia; the tabs with no rows are this launcher's own pages)
-            // Five everyday tabs at the left; Theme and Manage install (Update, DLC, Storage) set apart at the right.
+            // Five everyday tabs at the left; Manage install (Update, DLC, Storage) set apart at the right.
             // Tabs that share a Group are one pill on the strip, with their own row under it (LauncherForm.SettingsTabs.cs).
             SettingTab Rows(string tab) => new SettingTab { Name = tab, SettingKeys = SettingCatalog.Keys(tab, SettingLaunchers.WinForms) };
             SettingTab Page(string name) => new SettingTab { Name = name, SettingKeys = Array.Empty<string>() };
@@ -368,7 +368,6 @@ namespace OpenSmash.Launcher
                 In(Rows("Online"), "Online", label: "Online play"),   // ("direct": This network (LAN) only - the official lobbies are relay only)
                 In(Page(YuzuRoomsTabName), "Online"),   // (the optional yuzu-compatible rooms: LauncherForm.Yuzu.cs)
                 Rows("Privacy"),
-                In(Rows("Theme"), null, side: true),   // (as OpenSmash.Avalonia's: LauncherForm.Theme.cs)
                 In(Page("Update"), ManageInstallGroup, side: true),
                 In(Page("DLC"), ManageInstallGroup, side: true),   // (LauncherForm.Dlc.cs: add DLC after the install)
                 In(Page("Storage"), ManageInstallGroup, side: true),
@@ -2905,7 +2904,7 @@ namespace OpenSmash.Launcher
                     {
                         var set = GetVisibleSetting(_sel);
                         if (set != null && set.Key == "remap") OpenRemap();
-                        else if (set != null && (ThemeAction(set) || ArenaSettingAction(set))) { }
+                        else if (set != null && ArenaSettingAction(set)) { }
                         else if (set != null && set.Text) BeginEdit(set);
                         else if (set != null && set.Check) { if (SettingOn(set)) CycleSetting(Array.IndexOf(_settings, set), 1); }
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
@@ -3152,7 +3151,7 @@ namespace OpenSmash.Launcher
                     var set = _settings[idx];
                     if (set.Text) { BeginEdit(set); return; }
                     if (set.Key == "remap") { OpenRemap(); return; }
-                    if (ThemeAction(set) || ArenaSettingAction(set)) return;
+                    if (ArenaSettingAction(set)) return;
                     if (set.Check) { if (SettingOn(set)) CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Slider || set.Key == "pads" || !SettingOn(set)) return;
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
@@ -3165,7 +3164,7 @@ namespace OpenSmash.Launcher
                     if (!SettingOn(set)) return;
                     if (set.Key == "remap") { OpenRemap(); return; }
                     if (set.Key == "pads") { OpenPadsFile(); return; }
-                    if (ThemeAction(set) || ArenaSettingAction(set)) return;
+                    if (ArenaSettingAction(set)) return;
                     if (set.Slider) return;
                     if (set.Check) { CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Text) { BeginEdit(set); return; }
@@ -5714,7 +5713,7 @@ namespace OpenSmash.Launcher
         public string[] SettingKeys;
         public string? Group;   // (tabs with the same Group share one pill on the strip; null: the tab is its own)
         public string? Label;   // (its name in its group's row, when that differs from Name)
-        public bool Side;       // (at the right of the strip, apart from the everyday tabs: Theme, Manage install)
+        public bool Side;       // (at the right of the strip, apart from the everyday tabs: Manage install)
     }
 
     class Setting

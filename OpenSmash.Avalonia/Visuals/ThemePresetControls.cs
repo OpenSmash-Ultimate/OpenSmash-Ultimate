@@ -1,60 +1,42 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Media;
 using OpenSmash.Core;
 
 namespace OpenSmash.Visuals;
 
+// Settings > Theme: one list of the built-in palettes (OpenSmash.Core.ThemePresets). The colors are kept in launcher.ini
+// [theme] theme_accent / theme_background / theme_text and the choice in preset, as before; colors that match no palette
+// (picked by hand or from a saved preset in an earlier version) stay in use and are listed as "Your earlier colors" until
+// another palette is chosen.
 public sealed partial class ClassicSurface
 {
-    ThemePreset[] _savedThemes = [];
-    string PresetsFile
-    {
-        get
-        {
-            string current = Path.Combine(Path.GetDirectoryName(Project!.ConfigFile("launcher.ini"))!, "launcher-themes.json");
-            string legacy = Project.PathIn("launcher-themes.json");
-            return !File.Exists(current) && File.Exists(legacy) ? legacy : current;
-        }
-    }
-
     void LoadThemePresets()
     {
-        _savedThemes = [];
-        try { _savedThemes = ThemePresets.Load(PresetsFile); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        { Alert("COULD NOT READ PRESETS", error.Message + " Your saved preset file has not been changed."); }
         string? saved = IniValue(Project!.ConfigFile("launcher.ini"), "theme", "preset");
-        if (saved != null)
+        if (saved != null && FindThemePreset(Uri.UnescapeDataString(saved)) is { } preset)
         {
-            string id = Uri.UnescapeDataString(saved);
-            _iniValues["theme_preset"] = id;
-            if (FindThemePreset(id) is { } preset)
-            {
-                _iniValues["theme_accent"] = preset.Accent.ToUpperInvariant();
-                _iniValues["theme_background"] = preset.Background.ToUpperInvariant();
-                _iniValues["theme_text"] = preset.Text.ToUpperInvariant();
-                ApplyTheme();
-            }
+            _iniValues["theme_accent"] = preset.Accent.ToUpperInvariant();
+            _iniValues["theme_background"] = preset.Background.ToUpperInvariant();
+            _iniValues["theme_text"] = preset.Text.ToUpperInvariant();
+            ApplyTheme();
         }
         RefreshThemePresets();
     }
 
-    ThemePreset? FindThemePreset(string id) => ThemePresets.BuiltIns().FirstOrDefault(p => id == "builtin:" + p.Name)
-        ?? _savedThemes.FirstOrDefault(p => id == "saved:" + p.Name);
+    static ThemePreset? FindThemePreset(string id) => ThemePresets.BuiltIns().FirstOrDefault(p => id == "builtin:" + p.Name);
 
+    // The palette whose three colors are the ones in use, or "custom" (listed only then).
     void RefreshThemePresets()
     {
         var setting = _settings.First(s => s.Key == "theme_preset");
         var builtIns = ThemePresets.BuiltIns();
-        setting.Values = new[] { "custom" }.Concat(builtIns.Select(p => "builtin:" + p.Name)).Concat(_savedThemes.Select(p => "saved:" + p.Name)).ToArray();
-        setting.Labels = new[] { "Custom colors" }.Concat(builtIns.Select(p => p.Name)).Concat(_savedThemes.Select(p => p.Name + " (saved)")).ToArray();
-        var matches = builtIns.Select(p => (Id: "builtin:" + p.Name, Preset: p)).Concat(_savedThemes.Select(p => (Id: "saved:" + p.Name, Preset: p)));
-        string selected = _iniValues.GetValueOrDefault("theme_preset", "");
-        if (selected == "custom" || matches.Any(p => p.Id == selected)) return;
-        _iniValues["theme_preset"] = matches.FirstOrDefault(p => p.Preset.Accent.Equals(GetSetting("theme_accent"), StringComparison.OrdinalIgnoreCase)
-            && p.Preset.Background.Equals(GetSetting("theme_background"), StringComparison.OrdinalIgnoreCase)
-            && p.Preset.Text.Equals(GetSetting("theme_text"), StringComparison.OrdinalIgnoreCase)).Id ?? "custom";
+        string current = builtIns.Where(p => p.Accent.Equals(GetSetting("theme_accent"), StringComparison.OrdinalIgnoreCase)
+            && p.Background.Equals(GetSetting("theme_background"), StringComparison.OrdinalIgnoreCase)
+            && p.Text.Equals(GetSetting("theme_text"), StringComparison.OrdinalIgnoreCase)).Select(p => "builtin:" + p.Name).FirstOrDefault() ?? "custom";
+        var values = builtIns.Select(p => "builtin:" + p.Name);
+        var labels = builtIns.Select(p => p.Name);
+        if (current == "custom") { values = values.Append("custom"); labels = labels.Append("Your earlier colors"); }
+        setting.Values = values.ToArray();
+        setting.Labels = labels.ToArray();
+        _iniValues["theme_preset"] = current;
     }
 
     void ApplyThemePreset(string id)
@@ -62,7 +44,7 @@ public sealed partial class ClassicSurface
         if (FindThemePreset(id) is { } preset) SaveThemeColors(preset, id);
     }
 
-    void SaveThemeColors(ThemePreset preset, string selection = "custom")
+    void SaveThemeColors(ThemePreset preset, string selection)
     {
         string path = Project!.ConfigFile("launcher.ini"), temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -81,53 +63,6 @@ public sealed partial class ClassicSurface
         _iniValues["theme_accent"] = preset.Accent.ToUpperInvariant();
         _iniValues["theme_background"] = preset.Background.ToUpperInvariant();
         _iniValues["theme_text"] = preset.Text.ToUpperInvariant();
-        _iniValues["theme_preset"] = selection;
         ApplyTheme(); RefreshThemePresets();
-    }
-
-    bool _presetDialogOpen;
-    async Task NameThemePreset()
-    {
-        if (_presetDialogOpen || TopLevel.GetTopLevel(this) is not Window owner) return;
-        _presetDialogOpen = true;
-        try
-        {
-            var name = new TextBox { MaxLength = 40, PlaceholderText = "My theme" };
-            Avalonia.Automation.AutomationProperties.SetName(name, "Preset name");
-            var save = new Button { Content = "Save", IsDefault = true, IsEnabled = false };
-            var cancel = new Button { Content = "Cancel", IsCancel = true };
-            var dialog = new Window { Icon = owner.Icon, Title = "Save theme preset", Width = 380, Height = 210, CanResize = false,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Avalonia.Media.Brush.Parse("#151517"), Foreground = Brushes.White };
-            dialog.Content = new StackPanel { Margin = new Thickness(24), Spacing = 12, Children =
-            {
-                new TextBlock { Text = "Name your current colors" }, name,
-                new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { cancel, save } }
-            }};
-            name.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) save.IsEnabled = !string.IsNullOrWhiteSpace(name.Text) && !name.Text.Any(char.IsControl); };
-            save.Click += (_, _) => dialog.Close(name.Text!.Trim());
-            cancel.Click += (_, _) => dialog.Close(null);
-            dialog.Opened += (_, _) => name.Focus();
-            string? result = await dialog.ShowDialog<string?>(owner);
-            if (result == null) return;
-            var preset = new ThemePreset(result, GetSetting("theme_accent"), GetSetting("theme_background"), GetSetting("theme_text"));
-            void Store(bool replace)
-            {
-                try
-                {
-                    ThemePresets.Save(PresetsFile, preset, replace);
-                    _savedThemes = ThemePresets.Load(PresetsFile);
-                    SaveThemeColors(preset, "saved:" + preset.Name);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
-                { Alert("COULD NOT SAVE PRESET", error.Message); }
-
-            }
-            if (ThemePresets.Load(PresetsFile).Any(p => p.Name.Equals(result, StringComparison.OrdinalIgnoreCase)))
-                Confirm("REPLACE PRESET?", "Replace the saved theme ‘" + result + "’ with these colors?", () => Store(true));
-            else Store(false);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        { Alert("COULD NOT SAVE PRESET", error.Message); }
-        finally { _presetDialogOpen = false; }
     }
 }

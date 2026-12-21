@@ -3,8 +3,8 @@ using System.Linq;
 
 namespace OpenSmash.Visuals;
 
-// Settings' tab strip. The everyday tabs sit at the left (Game, Display & Graphics, Controls, Online); Theme
-// and Manage install sit apart at the right. Tabs that share a Group are one pill on the strip, and a smaller row of
+// Settings' tab strip. The everyday tabs sit at the left (Game, Display & Graphics, Controls, Online);
+// Manage install sits apart at the right. Tabs that share a Group are one pill on the strip, and a smaller row of
 // their own under it while the group is open (Manage install: Update, Storage; Online: Online play, Yuzu rooms).
 // _settingsTabs stays one flat list, so Left / Right, "tab:N" and the panels found by a tab's Name work as before.
 public sealed partial class ClassicSurface
