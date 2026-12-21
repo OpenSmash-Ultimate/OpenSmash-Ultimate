@@ -200,6 +200,25 @@ def record(exe, library=None, tree=ROOT, commit=None):
         return None
 
 
+def record_library(library, tree=ROOT):
+    """record() for the game library alone, linked before there is a program (recomp.link: a release's first build)."""
+    commit = source_commit(tree) if on() else None
+    if not commit:
+        return None
+    build = os.path.dirname(os.path.abspath(library))
+    try:
+        at = stamp(library, commit)
+        if at is None:
+            return None
+        rec = load(build)
+        rec.update(library=commit, library_at=str(at))
+        save(build, rec)
+        return commit
+    except (OSError, ValueError) as e:
+        say(f"{os.path.basename(library)}: could not be written ({e})")
+        return None
+
+
 def reason(tree, exe=None, log=say):
     """Why the program at exe (build/ssbu.exe) has to be built again because of the commit it was built from, or
     None: see the top of this file."""

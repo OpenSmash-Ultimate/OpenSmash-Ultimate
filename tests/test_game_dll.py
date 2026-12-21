@@ -248,6 +248,8 @@ class WindowsLink(made_up.Folder):
         self.rt, self.exe = self.dir / 'build' / 'rt', self.dir / 'build' / 'ssbu.exe'
         self.dll = self.dir / 'build' / game_dll.DLL
 
+    broken = False   # (the library's link fails)
+
     def link(self, dll):
         self.linked, self.libraries = [], []
 
@@ -257,6 +259,8 @@ class WindowsLink(made_up.Folder):
 
         def link_library(objs, path):
             self.libraries.append((objs, path))
+            if self.broken:
+                raise RuntimeError('undefined symbol')
             Path(path).write_bytes(b'MZ library')
         out = io.StringIO()
         with mock.patch.object(recomp, 'GAME_DLL', dll), mock.patch.object(cc, 'link', link), \
@@ -345,7 +349,7 @@ class WindowsLink(made_up.Folder):
     def test_the_prebuilt_runtime_first(self):
         """(SSBU_PREBUILT_RUNTIME=<tag>, build_game.py's for a release install) Only the runtime changed: the release's
         prebuilt runtime is put in place (tools/runtime_fetch.py) and nothing is compiled or linked. When it can't be,
-        or when the library has to be made again, the build is what it was."""
+        the build is what it was; when the library has to be made again, only it is linked."""
         import runtime_fetch
         self.link(True)
         made_up.write(self.runtime / 'host.c', '#include "host.h"\nint host = 3;\n')
@@ -375,16 +379,53 @@ class WindowsLink(made_up.Folder):
                 self.assertEqual(self.link(True)[1], ['host.c /O2'])
         made_up.write(self.module / 'g0000.obj', 'object compiled again\n')   # (the library is to be linked again)
         with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': 'v9.9.9'}), mock.patch.object(runtime_fetch, 'fetch', fetch):
-            self.link(True)
-        self.assertEqual(len(fetched), 1)
-        self.assertEqual(len(self.libraries), 1)
+            ok, runs = self.link(True)
+        self.assertTrue(ok, self.said)
+        self.assertEqual((len(fetched), runs, self.linked, len(self.libraries)), (2, [], [], 1))
+        self.assertIn("v9.9.9's prebuilt runtime is in place: none compiled here", self.said)
         # a runtime header changed: the library's two own objects compile again, to the same bytes, and it still stays
         made_up.write(self.runtime / 'host.h', '#pragma once\n#include "module.h"\n/* changed */\n')
         with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': 'v9.9.9'}), mock.patch.object(runtime_fetch, 'fetch', fetch):
             ok, runs = self.link(True)
         self.assertTrue(ok, self.said)
         self.assertEqual((runs, self.linked, self.libraries), (['game_tables.c /O1', 'nro_table.c /O1'], [], []))
-        self.assertEqual(len(fetched), 2)
+        self.assertEqual(len(fetched), 3)
+
+    def test_a_releases_first_build(self):
+        """No program yet: the library is linked and the release's runtime put beside it, none compiled. One that can't
+        be had, or that does not take the library, leaves no program behind: the runtime is compiled as before, and the
+        library is not linked twice. A library that does not link stops the build with no program."""
+        import runtime_fetch
+
+        def taken(tag, build=None, **_kw):
+            self.assertTrue(self.dll.exists() and Path(build, 'isa.txt').exists())
+            Path(build, 'ssbu.exe').write_bytes(b'MZ prebuilt')
+
+        def refused(tag, build=None, **_kw):
+            Path(build, 'ssbu.exe').write_bytes(b'MZ prebuilt')
+            raise runtime_fetch.Error('it does not take it')
+        with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': 'v9.9.9'}):
+            with mock.patch.object(runtime_fetch, 'fetch', taken):
+                ok, runs = self.link(True)
+            self.assertTrue(ok, self.said)
+            self.assertEqual((runs, self.linked, len(self.libraries)), (['game_tables.c /O1', 'nro_table.c /O1'], [], 1))
+            self.assertEqual(self.exe.read_bytes(), b'MZ prebuilt')
+            self.exe.unlink()
+            self.dll.unlink()
+            with mock.patch.object(runtime_fetch, 'fetch', refused):
+                ok, runs = self.link(True)
+            self.assertTrue(ok, self.said)
+            self.assertIn('host.c /O2', runs)
+            self.assertEqual((len(self.linked), len(self.libraries)), (1, 1))
+            self.assertNotEqual(self.exe.read_bytes(), b'MZ prebuilt')
+
+    def test_a_library_that_does_not_link(self):
+        self.broken = True
+        for tag in ('0', 'v9.9.9'):
+            with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': tag}):
+                with self.assertRaisesRegex(RuntimeError, 'undefined symbol'):
+                    self.link(True)
+            self.assertFalse(self.exe.exists())
 
     def test_back_and_forth(self):
         """Without the switch the build is what it was: the runtime compiled again (its command changed), the game's

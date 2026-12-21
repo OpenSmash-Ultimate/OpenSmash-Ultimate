@@ -1794,14 +1794,70 @@ def link(dirs, exe, rt_dir=None, steps=None):
             if group:
                 failures.extend(cc.compile_each(group, 4, compiled=lambda job, _level: record.compiled(job[1], keys[job[1]]),
                                                 flags=None if flags is None else list(flags), steps=steps))
+    def link_game():   # (the library: from the modules' objects, and its two small ones, alone)
+        try:
+            cc.link_library(library, game_lib)
+        except Exception:
+            # a program without its library does not start, yet it would pass for a finished build (tools/skyline.py
+            # needs_build, the installer's "nothing that goes into the game changed": a run after this one skipped
+            # the link and said it was done): no program, so that run links again
+            if os.path.exists(exe):
+                os.remove(exe)
+            raise
+
+    def beside():   # (what the program needs next to it)
+        isa.record(os.path.dirname(os.path.abspath(exe)), cc.ISA, cc.ISA_TOLD)   # (what build_game.py's build_is_current compares)
+        # the controllers' SDL3.dll, which the runtime loads from the exe's own folder
+        if cc.SDL3_DLL:
+            import shutil
+            dll = os.path.join(os.path.dirname(exe), "SDL3.dll")
+            if not os.path.exists(dll) or os.path.getsize(dll) != os.path.getsize(cc.SDL3_DLL) or \
+                    os.path.getmtime(dll) < os.path.getmtime(cc.SDL3_DLL):
+                shutil.copy2(cc.SDL3_DLL, dll)
+        # the Vulkan back end's shader translator, ssbu_glslang.dll, when deps/glslang is there (tools/glslang_lib.py)
+        if sys.platform == "win32":
+            import glslang_lib
+            if glslang_lib.have():
+                glslang_lib.build(os.path.join(os.path.dirname(os.path.abspath(exe)), glslang_lib.DLL_NAME))
+    linking = None   # (the library's link, beside the runtime's compile)
     try:
-        if GAME_DLL and tag not in ("", "0"):
+        if GAME_DLL:
             # the library's two small objects first (compiled again when a runtime header changed, to the same bytes,
             # which library_kept goes by), then whether the library stays as it is
             first = [job for job in every if job[1] in library_side]
             compile_now(first)
             every = [job for job in every if job not in first]
-            if not failures and library_kept(library, game_lib):
+        if GAME_DLL and not failures:
+            kept = library_kept(library, game_lib)
+            if not kept:
+                library_stamp(game_lib, None)
+                if os.path.exists(game_lib):   # (made again now)
+                    os.remove(game_lib)
+                if tag not in ("", "0"):
+                    # (a release's first build) the library, then the release's runtime: none is compiled here to be
+                    # replaced by it right after (the runtime, opus, libvpx: 20 s)
+                    link_game()
+                    build_commit.record_library(game_lib)   # (before library_stamp: it changes the library's date)
+                    library_stamp(game_lib, library)
+                    isa.record(os.path.dirname(os.path.abspath(exe)), cc.ISA, cc.ISA_TOLD)   # (runtime_fetch.isa_of)
+                    print(f"linked {len(library)} objects into {game_lib} ({os.path.getsize(game_lib) / 1048576:,.0f} MB)")
+                    had = os.path.exists(exe)
+                    try:
+                        import runtime_fetch
+                        runtime_fetch.fetch(tag, build=os.path.dirname(os.path.abspath(exe)))
+                        beside()
+                        print(f"{tag}'s prebuilt runtime is in place: none compiled here ({time.time() - t0:,.0f}s)")
+                        return True
+                    except Exception as e:   # (as below)
+                        if not had and os.path.exists(exe):   # (one that did not take this library)
+                            os.remove(exe)
+                        print(f"the prebuilt runtime of {tag} could not be put in place ({e}): the runtime is compiled here")
+                else:
+                    from concurrent.futures import ThreadPoolExecutor
+                    pool = ThreadPoolExecutor(1)
+                    linking = pool.submit(link_game)
+                    pool.shutdown(wait=False)
+            elif tag not in ("", "0"):
                 try:
                     import runtime_fetch
                     runtime_fetch.fetch(tag, build=os.path.dirname(os.path.abspath(exe)))
@@ -1820,32 +1876,32 @@ def link(dirs, exe, rt_dir=None, steps=None):
     for src, err in failures:
         print(f"FAILED {os.path.basename(src)}:\n{err[:4000]}")
     if failures:
+        if linking:   # (no error of its own is said over the compiler's; without its stamp it is made again)
+            linking.exception()
         return False
     objs = [os.path.join(rt_dir, n[:-2] + ".obj") for n in sources] + [check, table[:-2] + ".obj", kind_room[:-2] + ".obj"]
     if os.path.isfile(decode_src):
         objs.append(decode_obj)
     objs.append(nro_table[:-2] + ".obj")   # (last: a --game-dll build moves it into the library)
     game = library[2:]
-    kept = GAME_DLL and library_kept(library, game_lib)
-    if os.path.exists(game_lib) and not kept:   # (a --game-dll build's: made again below, or not wanted)
+    if os.path.exists(game_lib) and not GAME_DLL:   # (a --game-dll build's: not wanted)
         os.remove(game_lib)
         library_stamp(game_lib, None)
     if GAME_DLL:   # (the NROs' list is the library's)
         objs = objs[:-1] + [funcs[:-2] + ".obj"]
-        cc.link(objs, exe)
-        if kept:
+        try:
+            cc.link(objs, exe)
+        finally:
+            failed = linking.exception() if linking else None   # (waited for, whatever became of the program)
+        if not linking:
             library_touch(game_lib, library)
             build_commit.record(exe)   # (the library keeps the commit of its last link)
             print(f"{game_dll.DLL}: linked from these same {len(library)} objects already: kept as it is")
         else:
-            try:
-                cc.link_library(library, game_lib)
-            except Exception:
-                # a program without its library does not start, yet it would pass for a finished build (tools/skyline.py
-                # needs_build, the installer's "nothing that goes into the game changed": a run after this one skipped
-                # the link and said it was done): no program, so that run links again
-                os.remove(exe)
-                raise
+            if failed:   # (link_game: the program was linked after it)
+                if os.path.exists(exe):
+                    os.remove(exe)
+                raise failed
             build_commit.record(exe, game_lib)   # (before library_stamp: it records the library's size and date)
             library_stamp(game_lib, library)
     else:
@@ -1854,21 +1910,9 @@ def link(dirs, exe, rt_dir=None, steps=None):
         # (one alias, straight to the stub: lld-link does not follow an alias to another alias)
         cc.link(objs, exe, [f"/alternatename:f_{a:x}_orig=rt_wrap_missing" for a in sorted(hle_wraps())])
         build_commit.record(exe)   # (the commit the program is built from, written into it: SSBU_BUILD_COMMIT_CHECK)
-    isa.record(os.path.dirname(os.path.abspath(exe)), cc.ISA, cc.ISA_TOLD)   # (what build_game.py's build_is_current compares)
-    # the controllers' SDL3.dll, which the runtime loads from the exe's own folder
-    if cc.SDL3_DLL:
-        import shutil
-        dll = os.path.join(os.path.dirname(exe), "SDL3.dll")
-        if not os.path.exists(dll) or os.path.getsize(dll) != os.path.getsize(cc.SDL3_DLL) or \
-                os.path.getmtime(dll) < os.path.getmtime(cc.SDL3_DLL):
-            shutil.copy2(cc.SDL3_DLL, dll)
-    # the Vulkan back end's shader translator, ssbu_glslang.dll, when deps/glslang is there (tools/glslang_lib.py)
-    if sys.platform == "win32":
-        import glslang_lib
-        if glslang_lib.have():
-            glslang_lib.build(os.path.join(os.path.dirname(os.path.abspath(exe)), glslang_lib.DLL_NAME))
+    beside()
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
-    if GAME_DLL and not kept:
+    if linking:
         print(f"linked {len(library)} objects into {game_lib} ({os.path.getsize(game_lib) / 1048576:,.0f} MB)")
     return True
 
