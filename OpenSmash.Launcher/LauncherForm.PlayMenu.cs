@@ -652,7 +652,14 @@ namespace OpenSmash.Launcher
             string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
             string ver = shownVer != null ? "v" + shownVer.TrimStart('v', 'V') : "";
             float titleW = CardTitle(g, "HDR", ix, y + 18 * s, iw);
-            if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + titleW + 10 * s, y + 24 * s, 20 * s, 11 * s * 0.08f);
+            // (2026-12-20) the full name and the version under the title, while nothing else is written there
+            if (hdr.Phase is HdrPhase.NotInstalled or HdrPhase.Ready)
+            {
+                string v = ver != "" ? ver : hdr.PinnedVersion is { Length: > 0 } pv ? "v" + pv.TrimStart('v', 'V') : "";
+                string sub = v != "" ? "HewDraw Remix  ·  " + v : "HewDraw Remix";
+                Theme.Label(g, sub, FM(11 * s), A(Theme.Muted), ix, y + 64 * s, 18 * s, 11 * s * 0.08f);
+            }
+            else if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + titleW + 10 * s, y + 24 * s, 20 * s, 11 * s * 0.08f);
             string size = hdr.DownloadBytes > 0 ? FormatSize(hdr.DownloadBytes) : "";
             float textY = y + 64 * s, textH = Math.Max(16 * s, goY - textY - 6 * s);
             var tf = FB(12.5f * s);
