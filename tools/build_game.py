@@ -363,11 +363,11 @@ def missing_packages(requirements):
 
 
 # ---- the steps ------------------------------------------------------------------------------
-def check_tools(fetch=True):
+def check_tools(fetch=True, accept=False):
     """Step 1. On Windows with no working compiler, `fetch` (the build, not --check) gets one that
     needs no Visual Studio (tools/msvc_deps.py): Microsoft's license terms are asked now, and the
     CompilerDownload returned downloads it while the game files are prepared (its start() after
-    step 2, its finish() at step 9). Otherwise None."""
+    step 2, its finish() at step 9). accept (--accept-license): they were accepted already. Otherwise None."""
     if sys.version_info < (3, 10):
         raise Failed(f"this is Python {sys.version.split()[0]}: OpenSmash needs Python 3.10 or newer "
                      + ("(Install OpenSmash.command makes deps/venv with one: docs/MACOS.md)." if MACOS else "(setup guide step 3)."))
@@ -392,7 +392,7 @@ def check_tools(fetch=True):
     if not fetch or os.environ.get("SSBU_CLANG"):
         raise Failed(problem)
     log(f"  {problem.splitlines()[0]}")
-    return CompilerDownload.ask(broken=bool(cc.WINSYSROOT))
+    return CompilerDownload.ask(broken=bool(cc.WINSYSROOT), accept=accept)
 
 
 def instruction_set():
@@ -444,6 +444,13 @@ def windows_compiler_problem(cc):
     return None
 
 
+class CompilerFailed(Failed):
+    """No compiler could be had (exit status COMPILER_FAILED: the installer then tries its other ways)."""
+
+
+COMPILER_FAILED = 3
+
+
 class CompilerDownload:
     """The compiler without Visual Studio (tools/msvc_deps.py: LLVM, and Microsoft's C runtime and
     Windows SDK, into deps\\llvm and deps\\msvc), downloaded in the background while steps 3 to 8
@@ -455,7 +462,7 @@ class CompilerDownload:
         self.lines, self.code, self.error, self.thread, self.started = [], None, None, None, None
 
     @classmethod
-    def ask(cls, broken=False):
+    def ask(cls, broken=False, accept=False):
         import msvc_deps
         # (F2B74FAB, 0.5.7) the terms were accepted when deps\msvc was made (its record says when): set up afresh, they are
         # not asked again. Asked again, a launcher's build - nobody to answer, or nobody seeing the question - stopped
@@ -467,9 +474,9 @@ class CompilerDownload:
         log("  getting a compiler that needs no Visual Studio: LLVM's clang from GitHub, and Microsoft's C runtime and")
         log("  Windows SDK from Microsoft's servers, into deps\\llvm and deps\\msvc (about 570 MB, while the game files are prepared)")
         try:
-            agreed = msvc_deps.agree(accept=accepted)
+            agreed = msvc_deps.agree(accept=accepted or accept)
         except msvc_deps.Failed as e:
-            raise Failed(f"{e} Check the internet connection and run this again, or install Visual Studio (setup guide step 4).")
+            raise CompilerFailed(f"{e} Check the internet connection and run this again, or install Visual Studio (setup guide step 4).")
         if not agreed[0]:
             raise Failed("Microsoft's license terms were not accepted, so the C runtime and the Windows SDK the game is built with "
                          "cannot be downloaded (Visual Studio comes under the same terms). Run this again to accept them, or "
@@ -504,13 +511,13 @@ class CompilerDownload:
             if "% of" not in line:
                 log(line if line.startswith("  ") else "  " + line)
         if self.error is not None or self.code != 0:
-            raise Failed(f"The compiler could not be downloaded: {self.error or 'see above'}. Run this again to try again, or "
-                         "install Visual Studio (setup guide step 4).")
+            raise CompilerFailed(f"The compiler could not be downloaded: {self.error or 'see above'}. Run this again to try again, or "
+                                 "install Visual Studio (setup guide step 4).")
         import cc
         importlib.reload(cc)   # (it chose its compiler when imported: deps\llvm is there now)
         problem = windows_compiler_problem(cc)
         if problem:
-            raise Failed(problem)
+            raise CompilerFailed(problem)
 
 
 class DataCheck:
@@ -1692,7 +1699,7 @@ def prebuilt_runtime_first(dll, env=os.environ):
 
 def build(a):
     log("[1/9] Check the tools")
-    compiler = check_tools()   # (a CompilerDownload when there is no compiler yet: it downloads during steps 3-8)
+    compiler = check_tools(accept=getattr(a, "accept_license", False))   # (a CompilerDownload when there is no compiler yet: it downloads during steps 3-8)
 
     log("\n[2/9] Install the Python packages")
     install_packages()
@@ -2033,6 +2040,9 @@ def main():
     ap.add_argument("--no-input", action="store_true",
                     help="never ask (the launcher's build): last time's folders (dump/build_folders.txt) are used, and "
                          "a folder still needed and not saved stops the build with a message instead of a question")
+    ap.add_argument("--accept-license", action="store_true",
+                    help="accept Microsoft's license terms for the compiler's download without asking (only if you have read "
+                         "and accept them)")
     ap.add_argument("--check-ready", action="store_true",
                     help="only say (exit status 0) whether steps 3 to 8 are done, so that no game files are needed")
     a = ap.parse_args()
@@ -2052,7 +2062,7 @@ def main():
             build(a)
     except Failed as e:
         log(f"\nERROR: {e}")
-        return 1
+        return COMPILER_FAILED if isinstance(e, CompilerFailed) else 1
     except KeyboardInterrupt:
         log("\nStopped. Run this again to carry on from here.")
         return 1

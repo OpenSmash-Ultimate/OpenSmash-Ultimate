@@ -1408,6 +1408,8 @@ function Test-PythonPackages {
     return ($r.Code -eq 0)
 }
 
+$Py7zr = 'py7zr==1.1.4'   # (pinned: update after checking a newer one)
+
 function Step-Python {
     Write-Step '[3/10] Python'
     # The tools' packages go into a Python of OpenSmash's own (deps\venv, as on Linux and macOS), not into one
@@ -1478,7 +1480,10 @@ function Step-Python {
         Write-Would 'run pip install -r requirements.txt'
     } else {
         Write-Info 'installing the packages (requirements.txt)'
-        if ((Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'))) -ne 0) { throw 'pip could not install the packages (see above).' }
+        # (py7zr with them, in one run of pip; when that fails, the needed ones alone, and py7zr is tried by itself below)
+        $env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
+        if ((Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'), $Py7zr)) -ne 0 -and
+            (Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'))) -ne 0) { throw 'pip could not install the packages (see above).' }
         if (-not (Test-PythonPackages)) { throw 'The packages are still missing after pip install.' }
     }
     # deps\venv is the tools' Python only from here on, with its packages in (the launcher and find_python.bat look for this file)
@@ -1496,10 +1501,10 @@ function Step-Python {
         }
     }
     # py7zr: the Mods app opens .7z mods with it when 7-Zip isn't installed (Windows' tar can't).
-    # Optional (not in requirements.txt): without it, only .7z mods need 7-Zip. Pinned: update after checking a newer one.
+    # Optional (not in requirements.txt): without it, only .7z mods need 7-Zip.
     if (-not $DryRun -and (Get-PythonOutput @('-c', 'import py7zr')).Code -ne 0) {
         Write-Info 'adding py7zr (opens .7z mods)'
-        if ((Invoke-Python @('-m', 'pip', 'install', '--quiet', 'py7zr==1.1.4')) -ne 0) { Write-Info 'py7zr could not be added: .7z mods need 7-Zip (7-zip.org)' }
+        if ((Invoke-Python @('-m', 'pip', 'install', '--quiet', $Py7zr)) -ne 0) { Write-Info 'py7zr could not be added: .7z mods need 7-Zip (7-zip.org)' }
     }
 }
 
@@ -1594,6 +1599,15 @@ function Step-PortableCompiler {
     return $false
 }
 
+$Script:CompilerLater = $false
+$Script:CompilerNow = $false
+function Test-CompilerLater {
+    <# Whether the compiler's download can be left to the build (tools\build_game.py CompilerDownload): a first install
+       with Microsoft's terms accepted. SSBU_COMPILER_LATER=0: here, before the game files, as before. #>
+    return ($AcceptLicense -and -not $BuildTools -and -not $DryRun -and -not $Script:CompilerNow -and
+            [string]$env:SSBU_COMPILER_LATER -ne '0' -and -not (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu.exe')))
+}
+
 function Step-Compiler {
     Write-Step '[4/10] The compiler'
     $check = Test-Compiler
@@ -1602,6 +1616,13 @@ function Step-Compiler {
         return
     }
     Write-Info ($check.Output -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -First 1)
+    if (Test-CompilerLater) {
+        # (the license is accepted and nothing is built yet: nothing before the compile needs it - build_game.py downloads
+        # it while it prepares the game's files, and says when it could not: Step-Build then comes back here)
+        $Script:CompilerLater = $true
+        Write-Info 'one that needs no Visual Studio is downloaded while the game files are prepared (step 9)'
+        return
+    }
     if (-not $BuildTools -and (Step-PortableCompiler)) { return }
     # @(): a function's list comes back as nothing when empty and as the one item when alone
     $instances = @(Get-VsInstances)
@@ -2142,7 +2163,15 @@ function Step-Build {
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
     else { Write-Info 'the program, fonts, data, DLC and fighters, then the build: 30 minutes to a few hours' }
-    if ((Invoke-Python $build) -ne 0) { throw 'The build stopped (the message above says why). Fix that, then run OpenSmash.exe again: it carries on where it stopped.' }
+    if ($Script:CompilerLater) { $build += '--accept-license' }
+    $code = Invoke-Python $build
+    if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)
+        Write-Warn 'the compiler could not be set up in the background (see above): trying again now'
+        $Script:CompilerNow = $true
+        Step-Compiler
+        $code = Invoke-Python $build
+    }
+    if ($code -ne 0) { throw 'The build stopped (the message above says why). Fix that, then run OpenSmash.exe again: it carries on where it stopped.' }
     if ($SkipBuild) { return $false }
     if ($gameDll -and -not $testBuild -and (Test-Path (Join-Path $Root 'build\ssbu_game.dll'))) {
         if ((Invoke-Python @((Join-Path $Root 'tools\runtime_fetch.py'), $releaseTag)) -ne 0) {

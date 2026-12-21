@@ -115,7 +115,7 @@ class BuildStepsTests(unittest.TestCase):
         self.ns.update(
             ROOT=str(top / 'port'), DUMP=str(dump), EXEFS=str(exefs), FONTS=str(dump / 'fonts'), MODULES=str(dump / 'modules'),
             SAVED=str(dump / 'build_folders.txt'), SOURCE=str(dump / 'game_source.txt'), EXE=str(top / 'port' / 'build' / 'ssbu.exe'),
-            log=lambda msg='': self.logged.append(msg), check_tools=lambda: None, install_packages=lambda: None,
+            log=lambda msg='': self.logged.append(msg), check_tools=lambda **_kw: None, install_packages=lambda: None,
             ask_folder=lambda key, given, saved: folders[key],
             find_program=lambda game, keys, quick=False: (self.program['path'], BASE, self.program, {'contents': self.contents}),
             romfs_cfg_ok=lambda cfg: True, missing_fonts=lambda folder: [], check_same_game=lambda rec: None,
@@ -142,7 +142,7 @@ class BuildStepsTests(unittest.TestCase):
         # running through the game-file steps, waited for at step 9 (also with --prepare-only)
         download = types.SimpleNamespace(start=lambda: self.calls.append(['compiler start']),
                                          finish=lambda: self.calls.append(['compiler finish']))
-        self.ns.update(check_tools=lambda: download, install_packages=lambda: self.calls.append(['packages']))
+        self.ns.update(check_tools=lambda **_kw: download, install_packages=lambda: self.calls.append(['packages']))
         self.ns['build'](self.args)
         order = [' '.join(c) for c in self.calls]
         start, finish = order.index('compiler start'), order.index('compiler finish')
@@ -768,7 +768,7 @@ class CompilerDownloadTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop('SSBU_CLANG', None)
             self.problems = ['the test program does not run.']
-            with mock.patch.object(self.ns['CompilerDownload'], 'ask', classmethod(lambda cls, broken=False: broken)):
+            with mock.patch.object(self.ns['CompilerDownload'], 'ask', classmethod(lambda cls, broken=False, accept=False: broken)):
                 import cc
                 with mock.patch.object(cc, 'WINSYSROOT', 'C:\\x\\deps\\msvc'):
                     self.assertIs(self.ns['check_tools'](), True)   # (asked with broken=True)

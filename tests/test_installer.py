@@ -1163,6 +1163,31 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('VS: True', out)
             self.assertIn('CHECKS: 3', out)
 
+    def test_compiler_downloaded_by_the_build(self):
+        # a first install with the license accepted: left to build_game.py, which downloads it while it prepares the game
+        # files; when that fails (exit status 3) the old way, once, and the build again. A built game, or no acceptance,
+        # or SSBU_COMPILER_LATER=0: before the game files, as before
+        with tempfile.TemporaryDirectory(prefix='installer-test-') as tmp:
+            Path(tmp, 'tools').mkdir()
+            mocks = (f"$Root = '{tmp}'; $AcceptLicense = $true; $env:OPENSMASH_RELEASE_TAG = ''; $global:runs = @(); $global:now = 0; "
+                     "function Test-Compiler { @{ Ok = $false; Output = 'ERROR: no compiler' } }; "
+                     "function Step-PortableCompiler { $global:now++; $true }; "
+                     "function Invoke-Python { param([string[]]$Arguments) $global:runs += ($Arguments -join ' '); "
+                     "  if ($Arguments[0] -like '*build_game.py' -and $global:runs.Count -le $global:bad) { 3 } else { 0 } }; ")
+            both = ("Step-Compiler; Step-Build @{ Game = 'D:\\G'; Keys = 'D:\\K'; Firmware = '' } | Out-Null; "
+                    "'NOW: ' + $global:now; 'BUILDS: ' + @($global:runs | Where-Object { $_ -like '*build_game.py*--accept-license' }).Count")
+            out = ps_text(mocks + "$global:bad = 0; " + both)
+            self.assertIn('NOW: 0', out)
+            self.assertIn('BUILDS: 1', out)
+            out = ps_text(mocks + "$global:bad = 1; " + both)
+            self.assertIn('NOW: 1', out)
+            self.assertIn('BUILDS: 2', out)
+            for before in ("$env:SSBU_COMPILER_LATER = '0'; ", "$AcceptLicense = $false; "):
+                self.assertIn('NOW: 1', ps_text(mocks + before + "Step-Compiler; 'NOW: ' + $global:now"))
+            Path(tmp, 'build').mkdir()
+            Path(tmp, 'build', 'ssbu.exe').write_bytes(b'')
+            self.assertIn('NOW: 1', ps_text(mocks + "Step-Compiler; 'NOW: ' + $global:now"))
+
     def test_zstd_check_before_python_314(self):
         # Python 3.13 and older have no compression package: asking for compression.zstd raised
         # there, so a Python with zstandard installed was taken for one without it
