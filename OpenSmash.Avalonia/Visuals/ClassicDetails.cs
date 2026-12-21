@@ -16,7 +16,9 @@ public sealed partial class ClassicSurface
     readonly HashSet<string> _changedSettings=[];
     readonly Dictionary<string,Rectangle> _editRects=new();
     readonly TextBox _settingEdit=new() { IsVisible=false,Background=Avalonia.Media.Brush.Parse("#121214"),
-        Foreground=Avalonia.Media.Brush.Parse("#F4F4F2"),BorderThickness=new Thickness(0),CornerRadius=new CornerRadius(0),MaxLength=64,Padding=new Thickness(4,2) };
+        Foreground=Avalonia.Media.Brush.Parse("#F4F4F2"),BorderThickness=new Thickness(0),CornerRadius=new CornerRadius(0),MaxLength=64,Padding=new Thickness(4,2),
+        // (the theme's 32 px floor made the box taller than its field below 1280 × 720: FitSettingEdit sizes it)
+        MinHeight=0,VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Center };
     Rect _settingRect;
     int _settingsTab,_ddFirst=-1,_dropdownHoverIndex=-1;
     string? _openDropdownKey,_editingKey;
@@ -56,8 +58,10 @@ public sealed partial class ClassicSurface
         if(_view=="play")PaintPlayPage(g,W,H);else if(_view=="settings")PaintSettings(g,W,H);else if(_view=="competitive")PaintCompetitive(g,W,H);else if(_view=="rooms")PaintRooms(g,W,H);else if(_view=="setup_modding")PaintSetupModding(g,W,H);else if(_view=="mods_browser")PaintMarketplace(g,W,H);else PaintMods(g,W,H);
     }
     GraphicsState PushReveal(Graphics g,int i,bool repeat=true)=>PushFade(g,ArtworkTheme.Ease(Clamp01(((float)(Now-_viewAt)-.2f-(repeat?i%6:i)*.07f)/.9f)),40*_s);
+    Rectangle _editFitted;
     void FitSettingEdit(Rectangle rect)
     {
+        _editFitted=rect;
         _settingEdit.FontSize=15*_s/_pixelScale;_settingEdit.Width=Math.Max(1,(rect.Width-24*_s)/_pixelScale);_settingEdit.Height=Math.Max(1,(rect.Height-8*_s)/_pixelScale);
         var r=new Rect((rect.X+12*_s)/_pixelScale,(rect.Y+4*_s)/_pixelScale,_settingEdit.Width,_settingEdit.Height);if(r!=_settingRect){_settingRect=r;InvalidateArrange();}
     }

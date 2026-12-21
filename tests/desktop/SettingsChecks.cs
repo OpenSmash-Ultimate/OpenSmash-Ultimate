@@ -31,6 +31,39 @@ static class SettingsChecks
         GameChangesKept(temporary);
         Language(temporary);
         GameMenuSettings(temporary);
+        OtherSizes(temporary);
+    }
+
+    // (2026-12-19) The page at other window sizes (16:9 from 640 × 360 up, drawn from the height): a text box left open
+    // while the window is resized follows its field and fits in it, a list scrolled to its end stays there, and a
+    // control half under the list's bottom edge cannot be clicked through the status bar.
+    static void OtherSizes(string temporary)
+    {
+        string root = Root(temporary, "settings-sizes", true);
+        string exe = new OpenSmash.Core.Project(root, OpenSmash.Core.Project.CurrentPlatform).GameExecutable;   // (built: the launcher, not setup)
+        Directory.CreateDirectory(Path.GetDirectoryName(exe)!); File.WriteAllText(exe, "synthetic fixture");
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        window.Show(); window.Width = 1440; window.Height = 810;
+        var s = window.Surface; s.FrozenTime = 5; s.Navigate("settings"); s.FrozenTime = 15;
+        FieldInfo Private(string name) => typeof(ClassicSurface).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void Render() { s.InvalidateVisual(); using (Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(window)) { } }
+        string[] tabs = ((Array)Private("_settingsTabs").GetValue(s)!).Cast<object>().Select(t => Field<string>(t, "Name")).ToArray();
+        s.Activate("tab:" + Array.IndexOf(tabs, "Online")); Render();
+        s.Activate("set:" + Array.IndexOf(Settings(s), Setting(s, "name"))); Render();
+        window.Width = 1024; window.Height = 576; Render(); Render();
+        var box = ((Avalonia.Controls.TextBox)Private("_settingEdit").GetValue(s)!).Bounds;
+        var field = ((Dictionary<string, System.Drawing.Rectangle>)Private("_editRects").GetValue(s)!)["name"];
+        Check(box.X >= field.X && box.Right <= field.Right && box.Y >= field.Y && box.Bottom <= field.Bottom, $"resized while typing a name: the box {box} stays in its field {field}");
+        s.Activate("tab:" + Array.IndexOf(tabs, "Display & Graphics")); Render();
+        float max = (float)Private("_settingsMaxScroll").GetValue(s)!;
+        Private("_settingsScroll").SetValue(s, max); Render();
+        window.Width = 1920; window.Height = 1080; Render();
+        Check(max > 0 && Math.Abs((float)Private("_settingsScroll").GetValue(s)! - (float)Private("_settingsMaxScroll").GetValue(s)!) < 1, "a list scrolled to its end stays there when the window grows");
+        Private("_settingsScroll").SetValue(s, 0f); Render();
+        float top = (float)Private("_settingsViewTop").GetValue(s)!, bottom = top + (float)Private("_settingsViewH").GetValue(s)!;
+        var hits = (List<(string Id, System.Drawing.RectangleF R)>)Private("_hits").GetValue(s)!;
+        Check(hits.Where(h => h.Id.EndsWith(":dd") || h.Id.StartsWith("vol:")).All(h => h.R.Top >= top - 0.5f && h.R.Bottom <= bottom + 0.5f), "the controls are clickable only inside the list, not over the status bar");
+        window.Close();
     }
 
     static void Lobby()
