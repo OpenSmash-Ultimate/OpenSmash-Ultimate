@@ -76,7 +76,7 @@ _Noreturn void rt_trap(Cpu *c, u64 pc, const char *why) {
  * now and then throws the guest exception a landing site takes. */
 void occt_stub(Cpu *c, u64 addr) {
     u64 h = mix(addr ^ calls << 48);
-    for (int i = 0; i < 9; i++) h = mix(h ^ c->x[i]);
+    for (int i = 0; i < 18; i++) h = mix(h ^ c->x[i]);
     for (int i = 0; i < 8; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
     h = mix(h ^ c->sp ^ c->x[29] * 5 ^ c->x[30] * 7);
     calls++;

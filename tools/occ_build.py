@@ -1,8 +1,8 @@
-"""Which functions the build sends through our own code compiler (tools/occ.py) instead of C and clang (SSBU_OCC).
+"""Which functions the build sends through our own code compiler (tools/occ_opt.c) instead of C and clang (SSBU_OCC).
 
 A function's machine code can come from two places: the lifter's C compiled by clang at /O2 (what runs in fights,
-rollback and online play), or tools/occ.py, which writes an x86-64 object straight from the guest instructions, about
-fifty times faster to build and slower to run. Both keep the same calling convention and the same guest state in the
+rollback and online play), or our own compiler, which writes an x86-64 object straight from the guest instructions,
+thousands of times faster to build. Both keep the same calling convention and the same guest state in the
 same Cpu context, and compute the same results bit for bit (tools/dev/occtest.py), so any function may be on either side.
 
 Which side a function is on is only a matter of speed: the coverage list (tools/coverage, tools/coldcode.py: the
@@ -14,8 +14,10 @@ the game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a c
 prefix (unset or all: every one). Windows x64 builds only (the objects are COFF with Windows unwind data).
 
 tools/recomp.py (_build) writes a module's occ objects (g####_occ.obj) with its C, names them in occ.tsv, and their
-helper functions in C (g_occ.c: the statements occ does not write inline, and the calls with a landing pad) are
-compiled with the rest."""
+helper functions in C (g_occ.c: the statements it does not write inline) are compiled with the rest.
+
+SSBU_OCC_TIER=1 takes tools/occ.py instead: the plain emitter the optimising one was checked against (every register
+in the context at every instruction; slower code)."""
 import functools
 import hashlib
 import os
@@ -24,11 +26,11 @@ import sys
 import coldcode
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
-SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_build.py")
+SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
 LISTING = "occ.tsv"
 HELPERS = "g_occ.c"
 SUFFIX = "_occ.obj"
-PER_FILE = 60000   # (guest instructions an object: about 2 s of one process)
+PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
 
 
 def mode(env=None):
@@ -37,6 +39,28 @@ def mode(env=None):
     if text in ("", "0") or sys.platform != "win32":
         return ""
     return "all" if text == "all" else "cold"
+
+
+def tier(env=None):
+    return 1 if (env or os.environ).get("SSBU_OCC_TIER", "").strip() == "1" else 2
+
+
+def emit(lifter, funcs, defined, path):
+    """The object of funcs ([(start, size)]) by the tier asked for: (done, {left: why}, {helper: statement}, stats: insns,
+    traps, callees)."""
+    import occ
+    if tier() == 1:
+        import occ_native
+        return occ.emit_object(lifter, funcs, path, occ_native.Native())
+    import occ_opt
+    left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z)] if why}
+    some = [f for f in funcs if f[0] not in left]
+    if not some:
+        return [], left, {}, {"insns": 0, "traps": 0, "callees": set()}
+    module = occ_opt.Module(lifter, some, defined)
+    done, more, missing, stats = module.compile(some, path)
+    left.update(dict.fromkeys(more, "left by occ_opt"))
+    return done, left, module.helpers(), {**stats, "callees": missing}
 
 
 def applies(name, env=None):
@@ -68,9 +92,9 @@ def fingerprint_tag(name, env=None):
     if not m or not applies(name, env):
         return ""
     if m == "all":
-        return f"\nocc all {_tools_digest()}"
+        return f"\nocc all {tier(env)} {_tools_digest()}"
     e = _entry(name, env)
-    return f"\nocc {e[1]} {_tools_digest()}" if e else ""
+    return f"\nocc {e[1]} {tier(env)} {_tools_digest()}" if e else ""
 
 
 def chosen(name, path, funcs, log=print, env=None):

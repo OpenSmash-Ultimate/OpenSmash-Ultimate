@@ -628,10 +628,11 @@ def write_if_changed(path, text):
 
 
 def _init(image_path, entries, base, forward, setjmp=None, pads=None, exact_callees=None, exact_callers=None,
-          hookable=None, patches=None, inline=None, executed=None, big=0):
+          hookable=None, patches=None, inline=None, executed=None, big=0, defined=()):
     import lift
     # (tools/coldcode.py: SSBU_COLD_O0's functions executed in play, or None; SSBU_BIG_O0's length, or 0)
     _state["executed"], _state["big"] = executed, big
+    _state["defined"] = defined   # (every function offset the module's build defines: tools/occ_build.py)
     lift.REGCACHE = os.environ.get("SSBU_REGCACHE", "1") != "0"
     lift.VCACHE = {"", "0"}.isdisjoint({os.environ.get("SSBU_VCACHE", "0")}) and (2 if os.environ.get("SSBU_VCACHE") == "2" else 1)
     lift.ICACHE = os.environ.get("SSBU_ICACHE", "0") not in ("", "0")
@@ -866,11 +867,9 @@ def _emit(args):
     index, funcs, outdir, to_occ = args
     lifter = _lifter()
     if to_occ:   # (a chunk for our own compiler: what it leaves, if anything, goes on as C)
-        import occ
-        import occ_native
         obj = f"g{index:04d}{occ_build.SUFFIX}"
         path = os.path.join(outdir, obj)
-        done, left, helpers, stats = occ.emit_object(lifter, funcs, path + ".tmp", occ_native.Native())
+        done, left, helpers, stats = occ_build.emit(lifter, funcs, _state["defined"], path + ".tmp")
         if done:
             occ_build.keep_if_same(path + ".tmp", path)
         compiled = (obj if done else None, helpers, sum(s for a, s in funcs if a not in left) // 4, len(done), left)
@@ -1312,7 +1311,7 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     # (SSBU_OCC, tools/occ_build.py: the functions our own compiler takes, in objects of their own)
     to_occ = occ_build.chosen(name, path, funcs) if os.environ.get("SSBU_FLAGS_XFER") != "1" else set()
     chunks = split([f for f in funcs if f[0] not in to_occ], per_file)
-    own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE)
+    own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])
     defined = {a for a, _ in funcs}
     missing, manifest, bad, unresolved, problems = set(), [], 0, [], []
     inline = set(inline_points(name)) & {pc for a, size in funcs for pc in range(a, a + size, 4)}
@@ -1327,7 +1326,7 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
             print(f"{name}: {len(set(executed) & defined):,} of {len(defined):,} functions executed in play (coverage list); "
                   "the others compiled unoptimised (SSBU_COLD_O0)")
     with Pool(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
-                            slots, patches, inline, executed, big)) as pool:
+                            slots, patches, inline, executed, big, defined if to_occ else ())) as pool:
         tasks = [(i, c, outdir, i >= len(chunks)) for i, c in enumerate(chunks + own_chunks)]
         objects, helpers, own_insns, own_funcs, own_left = [], {}, 0, 0, Counter()
         done, total, started, last = 0, max(1, len(tasks)), time.time(), 0.0

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test of tools/occ.py (OpenSmash's own code compiler) against the C path and a reference emulator.
 
-Usage: occtest.py <nso or nro> <relocated image> --work DIR [--functions N] [--states R] [--jobs J] [--native 0|1]
+Usage: occtest.py <nso or nro> <relocated image> --work DIR [--functions N] [--states R] [--jobs J] [--tier 1|2] [--native 0|1]
                   [--mode leaf|calls] [--seed S] [--show N]
 
 leaf (default): functest.py's test - leaf functions (no calls out) run from random states under unicorn and natively -
@@ -17,6 +17,7 @@ import random
 import struct
 import subprocess
 import sys
+import time
 from collections import Counter
 from multiprocessing import Pool
 
@@ -86,7 +87,8 @@ def rand_state(rng):
 
 
 def run_pair(args):
-    exes, image, base, records, work, tag = args
+    exes, image, base, records, work, tag = args[:6]
+    alone = len(args) > 6   # (a run that differed, on its own in a fresh process)
     inp = os.path.join(work, f"in-{tag}.bin")
     with open(inp, "wb") as f:
         f.write(records)
@@ -102,28 +104,60 @@ def run_pair(args):
     os.remove(inp)
     size, isize = struct.calcsize(OUT_FMT), struct.calcsize(IN_FMT)
     kinds, bad, full = Counter(), [], set()
+
+    def differs(idx, why):
+        # (a stray write of an earlier run may have reached this process's own memory: only a run that differs on its
+        # own, twice, counts)
+        rec = records[t * isize:(t + 1) * isize]
+        if alone or all(run_pair((exes, image, base, rec, work, f"{tag}-{t}", True))[1] for _ in range(2)):
+            bad.append((idx, why))
+        else:
+            kinds["differed only after other runs"] += 1
+
     for t in range(len(records) // isize):
         idx = struct.unpack_from("<I", records, t * isize)[0]
-        c, o = (struct.unpack_from(OUT_FMT, raw, t * size) for raw in raws)
+        c, o, again = (struct.unpack_from(OUT_FMT, raw, t * size) for raw in raws)
+        if c != again and c != o:   # (a stray pointer into this process's own memory: the C path differs from itself)
+            kinds["reads the test's own memory"] += 1
+            continue
         cf, of = c[96], o[96]
         if {cf, of} & {AV, HANG, OVERFLOW}:   # (a dead load the optimiser dropped, a stopped loop: where it stops differs)
-            kinds["fault or endless on both" if {cf, of} <= {AV, HANG, OVERFLOW} else f"only one stopped ({cf:#x} / {of:#x})"] += 1
+            if {cf, of} <= {AV, HANG, OVERFLOW}:
+                kinds["fault or endless on both"] += 1
+            else:
+                differs(idx, f"only one stopped ({cf:#x} / {of:#x})")
             continue
         if cf != of:
-            bad.append((idx, f"ends differently: {cf:#x} / {of:#x}"))
+            differs(idx, f"ends differently: {cf:#x} / {of:#x}")
             continue
         if cf:   # left by an exception: the calls made, in order with their registers, and the memory
             kinds["left by an exception"] += 1
             if c[96:] != o[96:]:
-                bad.append((idx, f"at the exception: C {c[96:]} occ {o[96:]}"))
+                differs(idx, f"at the exception: C {c[96:]} occ {o[96:]}")
             continue
         kinds["complete"] += 1
         full.add(idx)
         if c != o:
             names = [f"x{i}" for i in range(31)] + ["sp"] + [f"v{i // 2}.d[{i & 1}]" for i in range(64)] + \
                 ["fault", "calls", "trace", "writes", "written"]
-            bad.append((idx, "; ".join(f"{n}: C {a:#x} occ {b:#x}" for n, a, b in zip(names, c, o) if a != b)[:300]))
+            differs(idx, "; ".join(f"{n}: C {a:#x} occ {b:#x}" for n, a, b in zip(names, c, o) if a != b)[:300])
     return kinds, bad, full
+
+
+def emit(lifter, funcs, obj):
+    """The object of funcs by the tier asked for (--tier 1: occ.py; 2: occ_opt): (done, {left: why}, helpers, stats)."""
+    if arg("--tier", "1") == "2":
+        import occ_opt
+        m = occ_opt.Module(lifter, funcs, [a for a, _s in funcs])
+        t0 = time.time()
+        done, left, _missing, stats = m.compile(funcs, obj)
+        stats["seconds"] = round(time.time() - t0, 3)
+        return done, dict.fromkeys(left, "left by occ_opt"), m.helpers(), stats
+    nat = None
+    if arg("--native", "1") != "0":
+        import occ_native
+        nat = occ_native.Native()
+    return occ.emit_object(lifter, funcs, obj, nat)
 
 
 def calls_mode():
@@ -143,13 +177,20 @@ def calls_mode():
     funcs = sorted((a, sizes[a]) for a, s in found.items() if "eh" in s and 8 <= sizes[a] <= 4 * int(arg("--max-size", "3000")))
     rng.shuffle(funcs)
     lifter = Lifter(mod.image, set(found), base, pads=pads)
-    chosen = []
+    only = {int(a, 16) - base for a in arg("--only", "").split(",") if a}
+    chosen, taken, called = [], set(), set()
     for start, size in funcs:
         if len(chosen) >= want:
             break
+        if only and start not in only:
+            continue
         code, _why, callees = lifter.lift_function(start, size)
-        if "RT_SETJMP" not in code:
-            chosen.append((start, size, code, set(callees)))
+        # (no chosen function calls another: a difference is then the function's own, and every callee is the stub)
+        if "RT_SETJMP" in code or start in called or start in callees or taken & set(callees):
+            continue
+        chosen.append((start, size, code, set(callees)))
+        taken.add(start)
+        called |= set(callees)
     chosen.sort()
     own = {a for a, _s, _c, _k in chosen}
     ext = set().union(*(k for _a, _s, _c, k in chosen)) - own
@@ -166,13 +207,11 @@ def calls_mode():
     for k in range(0, len(chosen), per):
         csrc.append(os.path.join(work, f"cc_{k // per:03d}.c"))
         write(csrc[-1], decl + "\n\n".join(c for _a, _s, c, _k in chosen[k:k + per]) + "\n")
-    c_exe = cc.link(cc.compile_many(csrc, jobs) + [table[:-2] + ".obj", harness], os.path.join(work, "calls_c.exe"))
-    nat = None
-    if arg("--native", "1") != "0":
-        import occ_native
-        nat = occ_native.Native()
+    c_objs = cc.compile_many(csrc, jobs) + [table[:-2] + ".obj", harness]
+    c_exe = cc.link(c_objs, os.path.join(work, "calls_c.exe"))
+    c_again = cc.link(c_objs[::-1], os.path.join(work, "calls_c2.exe"))   # (the same code, laid out differently)
     obj = os.path.join(work, "calls_occ.obj")
-    done, left, helpers, stats = occ.emit_object(lifter, [(a, s) for a, s, _c, _k in chosen], obj, nat)
+    done, left, helpers, stats = emit(lifter, [(a, s) for a, s, _c, _k in chosen], obj)
     hfile, rest = os.path.join(work, "calls_helpers.c"), os.path.join(work, "calls_rest.c")
     write(hfile, occ.helpers_c(occ.module_tag(base), helpers))
     write(rest, decl + "\n\n".join(c for a, _s, c, _k in chosen if a in left) + "\n")
@@ -183,7 +222,7 @@ def calls_mode():
     isize = struct.calcsize(IN_FMT)
     recs = [struct.pack("<II", i, rng.choice((0, 0, 7, 40))) + rand_state(rng) for i in range(len(chosen)) for _ in range(states)]
     step = max(1, len(recs) // (jobs * 4))
-    jobs_ = [((c_exe, o_exe), image_path, base, b"".join(recs[k:k + step]), work, k) for k in range(0, len(recs), step)]
+    jobs_ = [((c_exe, o_exe, c_again), image_path, base, b"".join(recs[k:k + step]), work, k) for k in range(0, len(recs), step)]
     assert all(len(r) == isize for r in recs[:1])
     kinds, bad, full = Counter(), [], set()
     with Pool(jobs) as pool:
@@ -208,7 +247,6 @@ def main():
     os.makedirs(work, exist_ok=True)
     want, states = int(arg("--functions", "1000")), int(arg("--states", "8"))
     jobs, max_insns = int(arg("--jobs", "8")), int(arg("--max-insns", "4000"))
-    native = arg("--native", "1") != "0"
     seed = int(arg("--seed", "5"))
 
     mod = Module(nso)
@@ -249,13 +287,9 @@ def main():
     c_exe = build(work, "cpath", csrc + [table, stubs], [], jobs)
 
     # occ
-    nat = None
-    if native:
-        import occ_native
-        nat = occ_native.Native()
     lifter2 = Lifter(mod.image, set(found))
     obj = os.path.join(work, "occ_000.obj")
-    done, left, helpers, stats = occ.emit_object(lifter2, [(a, s) for a, s, _c in chosen], obj, nat)
+    done, left, helpers, stats = emit(lifter2, [(a, s) for a, s, _c in chosen], obj)
     if left:
         print(f"left to the C path: {len(left)}: {Counter(left.values()).most_common(5)}")
     hfile = os.path.join(work, "occ_helpers.c")
