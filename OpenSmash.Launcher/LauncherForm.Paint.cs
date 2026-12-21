@@ -1760,6 +1760,11 @@ namespace OpenSmash.Launcher
                     {
                         if (inView) PaintVolume(g, ctlX, cy, ctlW, ctlH);
                     }
+                    else if (set.Button)
+                    {   // (Remap controller, controllers.ini: they act on a click, so a button, not a list with one choice)
+                        Theme.ButtonAnimated(g, val.ToUpperInvariant(), ctlX, cy, ctlW, ctlH, s, false,
+                            Hov(id + ":dd", enabled && _hover == id + ":dd"), enabled, 13 * s, _alpha, press: Press(id + ":dd"));
+                    }
                     else if (set.Check)
                     {   // (a checkbox - Settings > Mods > HDR: LauncherForm.Hdr.cs - the box at the right, its state beside it)
                         bool ticked = _iniValues.GetValueOrDefault(set.Key, "off") == "on";
