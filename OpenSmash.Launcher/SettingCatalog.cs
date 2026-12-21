@@ -48,6 +48,10 @@ namespace OpenSmash.Launcher
             // ---- Game (the complete save rows: 0.6.0, OpenSmash.Core CompleteSave.cs, written before each start with the game closed, after a copy in save_backups)
             new() { Key = "game_files", Tab = "Game", Label = "Add DLC or change game files", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
             new() { Key = "ui_language", Tab = "Game", Label = "Interface language", GameLabel = "Interface language" },
+            // (display.ini language, as the in-game menu's Game language row: gpu_menu.c R_LANGUAGE)
+            new() { Key = "language", Tab = "Game", Label = "Game language", GameLabel = "Game language",
+                    Values = SettingDefaults.Choices["language"], Labels = SettingDefaults.LanguageLabels,
+                    Help = "Applies the next time you press Play." },
             new() { Key = "volume", Tab = "Game", Label = "Volume", GameLabel = "Volume", Kind = SettingKind.Slider,
                     Help = "Applies the next time you press Play." },
             new() { Key = "complete_save", Tab = "Game", Label = "Complete save", Kind = SettingKind.Check, In = SettingLaunchers.WinForms,
@@ -68,19 +72,25 @@ namespace OpenSmash.Launcher
             new() { Key = "preload_shaders", Tab = "Display & Graphics", Label = "Preload shaders", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
             new() { Key = "render_scale", Tab = "Display & Graphics", Label = "Render scale", GameLabel = "Render scale",
                     Values = SettingDefaults.Choices["render_scale"], Labels = new[] { "1x (1080p)", "Auto (match window)", "1.5x (1620p)", "2x (4K)", "3x (6K)" } },
-            new() { Key = "gpu", Tab = "Display & Graphics", Label = "Graphics card", GameLabel = "Graphics card",
-                    Values = new[] { "auto", "warp" }, Labels = new[] { "Auto (fastest)", "WARP (no card, slow)" } },
+            // (display.ini aspect, as the in-game menu's Aspect ratio row: gpu_menu.c R_ASPECT; not on macOS yet)
+            new() { Key = "aspect", Tab = "Display & Graphics", Label = "Aspect ratio", GameLabel = "Aspect ratio",
+                    Values = SettingDefaults.Choices["aspect"], Labels = new[] { "16:9", "Auto (match monitor)", "21:9", "32:9" } },
             new() { Key = "renderer", Tab = "Display & Graphics", Label = "Renderer", GameLabel = "Renderer",
                     Values = SettingDefaults.Choices["renderer"], Labels = new[] { "Auto", "Direct3D 11", "Vulkan" } },
+            // (the launcher's colors: one list of ThemePresets.BuiltIns(), filled by the launcher - LauncherForm.Theme.cs, ThemePresetControls.cs)
+            new() { Key = "theme_preset", Tab = "Display & Graphics", Label = "Theme",
+                    Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },
+            // (display.ini show_advanced: the in-game Display page's switch; the rows after it are SettingDefaults.AdvancedKeys)
+            new() { Key = "show_advanced", Tab = "Display & Graphics", Label = "Show advanced settings",
+                    Values = SettingDefaults.Choices["show_advanced"], Labels = new[] { "Off", "On" } },
+            new() { Key = "gpu", Tab = "Display & Graphics", Label = "Graphics card", GameLabel = "Graphics card",
+                    Values = new[] { "auto", "warp" }, Labels = new[] { "Auto (fastest)", "WARP (no card, slow)" } },
             // (the game's menu calls it "Frame rate in the corner"; its "Frame rate" row is the 60/120/240 setting)
             new() { Key = "overlay", Tab = "Display & Graphics", Label = "Show FPS", GameLabel = "Frame rate in the corner",
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" },
                     Help = "F1 toggles it while playing." },
             new() { Key = "hide_cursor", Tab = "Display & Graphics", Label = "Hide mouse cursor", GameLabel = "Hide the mouse pointer",
                     Values = new[] { "1", "0" }, Labels = new[] { "When idle", "Never" } },
-            // (the launcher's colors: one list of ThemePresets.BuiltIns(), filled by the launcher - LauncherForm.Theme.cs, ThemePresetControls.cs)
-            new() { Key = "theme_preset", Tab = "Display & Graphics", Label = "Theme",
-                    Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },
 
             // ---- Online (the rows a lobby choice does not use are hidden: OpenSmash.Core.OnlineSettings.Shown)
             new() { Key = "name", Tab = "Online", Label = "Your name", GameLabel = "Your name", Kind = SettingKind.Text },
@@ -101,6 +111,10 @@ namespace OpenSmash.Launcher
             // (display.ini net_ping, SSBU_NET_PING: each other player's ping and the input delay in an online rollback fight)
             new() { Key = "net_ping", Tab = "Online", Label = "Show ping",
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" } },
+            // (online_delay.txt, as the in-game menu's Online > Input delay row: gpu_menu.c R_NET_DELAY, hle_online_delay.c)
+            new() { Key = "online_delay", Tab = "Online", Label = "Input delay", GameLabel = "Input delay",
+                    Values = SettingDefaults.Choices["online_delay"], Labels = SettingDefaults.OnlineDelayLabels,
+                    Help = "Frames before your inputs count. Fewer is quicker but can stutter." },
 
             // ---- Privacy
             // (v0.5.0, signed-in players only) what the launcher sends after a game: OpenSmash.Core CrashReport.cs, PerfReport.cs

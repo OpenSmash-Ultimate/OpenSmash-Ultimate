@@ -2051,6 +2051,12 @@ namespace OpenSmash.Launcher
                 _iniValues[key] = D(key);
             _iniValues["window_size"] = _iniValues["width"] + "x" + _iniValues["height"];
             _iniValues["renderer"] = SettingDefaults.RendererShown(D("renderer"), IniValue(display, "", "renderer_menu"));   // (#429)
+            // (the in-game menu's own settings: SettingDefaults.MenuTable)
+            _iniValues["show_advanced"] = D("show_advanced").Trim() == "1" ? "1" : "0";
+            _iniValues["language"] = SettingDefaults.Language(D("language"));
+            _iniValues["aspect"] = D("aspect").Trim();
+            string delayFile = GameFolder.ConfigFile(_repo, "online_delay.txt");
+            _iniValues["online_delay"] = SettingDefaults.OnlineDelay(File.Exists(delayFile) ? FirstLine(delayFile) : SettingDefaults.OfFile("online_delay.txt"));
             _iniValues["keyboard_player"] = IniValue(pads, "general", "keyboard_player") ?? SettingDefaults.Of("keyboard_player");
             _iniValues["background"] = IniValue(pads, "general", "background") ?? SettingDefaults.Of("background");
             // online_server.txt is the truth (the game's settings menu writes it too); launcher.ini only remembers the
@@ -2092,11 +2098,14 @@ namespace OpenSmash.Launcher
             _iniValues["complete_save"] = OpenSmash.Core.CompleteSave.SettingOn(_repo) ? "on" : "off";
             _iniValues["unlock_fighters"] = OpenSmash.Core.CompleteSave.UnlockSettingOn(_repo) ? "on" : "off";
             _saveDisk = OpenSmash.Core.DiskSpace.Saving(_repo);   // (Storage page: config\save_disk.txt)
-            var gpu = _settings.First(s => s.Key == "gpu");
-            if (!gpu.Values.Contains(_iniValues["gpu"]))
+            foreach (string key in new[] { "gpu", "language", "aspect" })   // (a value typed by hand that the list lacks: shown as it is)
             {
-                gpu.Values = gpu.Values.Append(_iniValues["gpu"]).ToArray();
-                gpu.Labels = gpu.Labels.Append(_iniValues["gpu"]).ToArray();
+                var row = _settings.First(s => s.Key == key);
+                if (!row.Values.Contains(_iniValues[key]))
+                {
+                    row.Values = row.Values.Append(_iniValues[key]).ToArray();
+                    row.Labels = row.Labels.Append(_iniValues[key]).ToArray();
+                }
             }
             // (hosting is the Host / Join button's: listed only while the game's menu has it set)
             var lobbyRow = _settings.First(s => s.Key == "lobby");
@@ -2119,7 +2128,7 @@ namespace OpenSmash.Launcher
         }
 
         // The files the Settings page shows, newest change first: the game's settings menu (Esc) writes the same ones.
-        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_name.txt", "launcher.ini" };
+        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_name.txt", "online_delay.txt", "launcher.ini" };
         DateTime _settingsStamp;
 
         DateTime SettingsFilesStamp()
@@ -2311,8 +2320,10 @@ namespace OpenSmash.Launcher
             // every value back when it closed put the game's changes (the renderer, the window...) back
             // to what they were before the game started.
             string display = GameFolder.ConfigFile(_repo, "display.ini"), pads = GameFolder.ConfigFile(_repo, "controllers.ini");
-            foreach (string key in new[] { "window", "width", "height", "pacing", "render_scale", "gpu", "renderer", "hide_cursor", "overlay", "net_ping", "volume" })
+            foreach (string key in new[] { "window", "width", "height", "pacing", "render_scale", "gpu", "renderer", "hide_cursor", "overlay", "net_ping", "volume", "show_advanced", "language", "aspect" })
                 if (_changed.Contains(key)) SetIni(display, "", key, _iniValues.GetValueOrDefault(key, SettingDefaults.Of(key)));
+            if (_changed.Contains("online_delay"))
+                SetFirstLine(GameFolder.ConfigFile(_repo, "online_delay.txt"), _iniValues.GetValueOrDefault("online_delay", SettingDefaults.OfFile("online_delay.txt")));
             // (the renderer as the in-game menu writes it: renderer_menu too, so an older launcher's "renderer = d3d11"
             // later still means this choice: runtime/gpu_display.c, #429)
             if (_changed.Contains("renderer")) SetIni(display, "", "renderer_menu", _iniValues.GetValueOrDefault("renderer", SettingDefaults.Of("renderer")));
@@ -3221,8 +3232,12 @@ namespace OpenSmash.Launcher
         // The Online rows a lobby choice does not use are not shown at all (OpenSmash.Core.OnlineSettings): the official
         // lobby has no code, no server of one's own, no Direct connections; a server of one's own has no region.
         string? _lobbyShown;
+        // The rows behind Show advanced settings (SettingDefaults.AdvancedKeys) are shown only while it is on, as on the
+        // in-game Display page.
         bool SettingVisible(string key) =>
-            key is not ("code" or "server" or "direct" or "region") || OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
+            Array.IndexOf(SettingDefaults.AdvancedKeys, key) >= 0
+                ? _iniValues.GetValueOrDefault("show_advanced", SettingDefaults.Of("show_advanced")) == "1"
+                : key is not ("code" or "server" or "direct" or "region") || OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), _regionOverride);
 
         void ShowSettingsSection(int tab)
         {

@@ -29,7 +29,7 @@ public sealed partial class ClassicSurface
         }
         if(key is Key.Up or Key.Down)
         {
-            _keys=true;int start=SectionStart(_settingsTab);_sel=Math.Clamp(_sel+(key==Key.Up?-1:1),start,Math.Max(start,start+_settingsTabs[_settingsTab].SettingKeys.Length-1));
+            _keys=true;int start=SectionStart(_settingsTab);_sel=Math.Clamp(_sel+(key==Key.Up?-1:1),start,Math.Max(start,start+_settingsTabs[_settingsTab].SettingKeys.Count(SettingVisible)-1));   // (the rows shown: Show advanced settings hides some)
             if(_sel<_rowTop.Length){float top=_rowTop[_sel],bottom=top+_settingsRowH;if(top<_settingsScroll)_settingsScroll=top;else if(bottom>_settingsScroll+_settingsViewH)_settingsScroll=Math.Clamp(bottom-_settingsViewH,0,_settingsMaxScroll);}
             return true;
         }
