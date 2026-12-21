@@ -523,7 +523,6 @@ namespace OpenSmash.Launcher
             var st = PushReveal(g, 0);
             PaintHeroPanel(g, x, y, w, h, _lastMode == "vanilla");
             float pad = 40 * s, ix = x + pad, iw = w - 2 * pad;
-            Badge(g, "MODS OFF", ix, y + 32 * s, Color.Empty, Theme.Text, outline: true);   // (the tag says what the title does not)
             float px = Math.Min(92 * s, h * 0.17f);
             while (px > 30 * s && Theme.TextWidth(g, "VANILLA", FD(px), 0.3f * s) > iw) px -= 2 * s;
             var tpath = TextPath("VANILLA", px);
@@ -573,7 +572,6 @@ namespace OpenSmash.Launcher
             {
                 case "vanilla":
                 {
-                    Badge(g, "MODS OFF", ix, y + 16 * s, Color.Empty, Theme.Text, outline: true);
                     CardTitle(g, "VANILLA", ix, y + 44 * s, iw);
                     Theme.DrawWrapped(g, "The game as it is.", FB(12.5f * s), A(Theme.Muted), ix, y + 82 * s, iw, Math.Max(16 * s, goY - y - 86 * s));
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
@@ -583,7 +581,6 @@ namespace OpenSmash.Launcher
                 }
                 case "mods":
                 {
-                    Badge(g, "MODS ON", ix, y + 16 * s, Theme.Accent, Color.White);
                     CardTitle(g, "MODDED", ix, y + 44 * s, iw);
                     // the preset's box: its name, how many mods, the arrow; opens the list
                     float selY = y + 78 * s, selH = Math.Min(34 * s, goY - selY - 8 * s);
