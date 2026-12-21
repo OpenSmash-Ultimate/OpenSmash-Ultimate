@@ -528,20 +528,26 @@ public sealed partial class ClassicSurface
 
             {
                 var st = PushFade(g, Up(t, 0), 24 * s);
-                float ey = 86 * s, eh = 16 * s, k = 2 * s * 0.577f;
-                // (2026-12-20) No BACK button: the header's tabs and Esc go back. A sub-page's section name ("MODS" above
-                // PLUGINS.) is the way up instead: a link, brighter when pointed at.
+                float ey = 86 * s, eh = 16 * s;
+                // (2026-12-20) A sub-page (PLUGINS under Mods, CALIBRATE STICKS under Settings) has a small BACK button
+                // where a page's section name would be: a slanted outline, as the page's other buttons, lit when pointed
+                // at. A top-level page has none: the header's tabs and Esc go back.
                 float ex = x;
-                string crumb = SectionEyebrow(eyebrow, title);
-                if (crumb != "")
+                if (SectionEyebrow(eyebrow, title) != "")
                 {
                     float hv = Hov("nav:back", _hover == "nav:back");
-                    var cc = ArtworkTheme.Mix(ArtworkTheme.Accent, ArtworkTheme.Text, hv);
-                    using (var b = new SolidBrush(A(cc)))
-                        g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                    float cw = ArtworkTheme.TextWidth(g, crumb, FM(13 * s), 13 * s * 0.2f);
-                    ArtworkTheme.Label(g, crumb, FM(13 * s), A(cc), ex + 46 * s, ey, eh, 13 * s * 0.2f);
-                    AddHit("nav:back", ex, ey - 8 * s, 46 * s + cw + 8 * s, eh + 16 * s);
+                    string label = OpenSmash.Launcher.UiLocale.Text("Back").ToUpperInvariant();
+                    float tw = ArtworkTheme.TextWidth(g, label, FM(11 * s), 11 * s * 0.2f), bh = 24 * s, by = 76 * s, bw = 36 * s + tw + 14 * s;   // (12 px clear of the header and of the title)
+                    using (var p = ArtworkTheme.Para(ex, by, bw, bh, 6 * s))
+                    {
+                        using (var b = new SolidBrush(A(Color.FromArgb(12 + (int)(14 * hv), 255, 255, 255)))) g.FillPath(b, p);
+                        using (var pen = new Pen(A(ArtworkTheme.Mix(Color.FromArgb(90, 255, 255, 255), ArtworkTheme.Accent, hv)), Math.Max(1, 1.2f * s))) g.DrawPath(pen, p);
+                    }
+                    float chx = ex + 19 * s, chy = by + bh / 2, ca = 3.5f * s;
+                    using (var pen = new Pen(A(ArtworkTheme.Accent), Math.Max(1.2f, 1.6f * s)))
+                        g.DrawLines(pen, new[] { new PointF(chx + ca * 0.5f, chy - ca), new PointF(chx - ca * 0.5f, chy), new PointF(chx + ca * 0.5f, chy + ca) });
+                    ArtworkTheme.Label(g, label, FM(12 * s), A(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, 0.6f + 0.4f * hv)), ex + 36 * s, by, bh, 12 * s * 0.2f);
+                    AddHit("nav:back", ex, by, bw, bh);
                 }
                 PopFade(g, st);
             }
