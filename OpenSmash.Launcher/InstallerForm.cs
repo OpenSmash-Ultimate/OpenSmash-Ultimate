@@ -1905,7 +1905,10 @@ namespace OpenSmash.Launcher
                 }
             }
             using (var f = Theme.Body(12.5f * s))
-                Theme.DrawWrapped(g, label, f, on ? Theme.Text : Theme.Muted, x + 40 * s, y + 2 * s, w - 52 * s, h - 4 * s);
+            {   // (centred on the checkbox: drawn from the row's top, a one-line label sat about 8 px above it)
+                float th = Math.Min(h - 4 * s, g.MeasureString(UiLocale.Text(label), f, (int)(w - 52 * s)).Height);
+                Theme.DrawWrapped(g, label, f, on ? Theme.Text : Theme.Muted, x + 40 * s, y + (h - th) / 2, w - 52 * s, th + 2 * s);
+            }
             Hit(id, x, y, w, h);
             _tips[id] = tip;
         }
