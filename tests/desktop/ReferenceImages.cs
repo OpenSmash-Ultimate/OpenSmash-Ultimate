@@ -73,6 +73,9 @@ static class ReferenceImages
             // (2026-12-20) No BACK button on the pages (LauncherArtwork.cs, PaintSectionHead): its place, where a sub-page's
             // section link now starts, is masked.
             if(reference!="build"&&x>=88&&x<232&&y>=62&&y<120)continue;
+            // (2026-12-20) REBUILD PLUGINS moved from under the Mods list to the Plugins page's buttons (DetailsArtwork.cs,
+            // PaintSetupModding; reviewed by eye in the launcher-plugins screenshot): its place right of ADD PLUGINS is masked.
+            if(reference=="plugins"&&x>=765&&x<995&&y>=685&&y<752)continue;
             // (2026-12) The settings pages' references were rendered again on Windows for the five-tab strip and reviewed
             // by eye (References/README.md): outside the row mask above, every settings pixel is compared.
             // (2026-12-19) No "GAME ?" when the game's version is not known (LauncherArtwork.cs): the status bar's text after

@@ -753,7 +753,7 @@ namespace OpenSmash.Launcher
             {
                 "play" => _presetsOpen ? "\u2191 \u2193  PRESET     ENTER  CHOOSE     ESC  CLOSE" : "ARROWS  MOVE     ENTER  CONFIRM",
                 "presets" => "ARROWS  MOVE     ENTER  TICK / CHANGE     ESC  BACK",
-                "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : _modBar >= 0 ? "\u2190 \u2192  BUTTONS     ENTER  CONFIRM     \u2191  BACK TO THE LIST     ESC  BACK" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
+                "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
                 "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
@@ -1093,13 +1093,13 @@ namespace OpenSmash.Launcher
 
         // ---------------------------------------------------------------------------
         // Mods
-        int ModActionCount => 5;
-        int _modBar = -1;   // (the keys on the buttons under the list: their index, -1: not there)
-        static readonly string[] ModBarKeys = { "add", "open", "remove", "rebuild" };   // (2026-12-20: no REFRESH; the list reads again when the window comes back)
-        static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
+        // (2026-12-20) One toolbar: ADD MOD came up from the row of buttons under the list, which is gone (the list runs to the
+        // status strip). REMOVE is the x on a mod's row, OPEN FOLDER a link over the list, REBUILD PLUGINS is on the Plugins page.
+        int ModActionCount => 6;
+        static readonly string[] ModActionIds = { "act:browse", "act:add", "act:check", "act:setup", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
         float ModListTop => 262 * _s;   // (2026-12-20: under the row of buttons; 368 under the cards)
-        float ModListView => Math.Max(68f, (ClientSize.Height - 118 * _s - ModListTop) / _s);
+        float ModListView => Math.Max(68f, (ClientSize.Height - (StatusH + 14) * _s - ModListTop) / _s);
 
         void EnsureModVisible()
         {
@@ -1120,19 +1120,20 @@ namespace OpenSmash.Launcher
             PaintSectionHead(g, "03 / MODS", "MODS");
 
             // (2026-12-20) One row of buttons where five cards were (their tags and lines said the titles again): BROWSE MODS
-            // filled, the others outlined; the list gets the room. Same ids and order as the cards, for the keys and pad.
+            // filled, the others outlined; the list gets the room. The keys and pad walk them in this order.
             {
                 var st = PushReveal(g, 0);
                 float by = ContentTop * s, bh = 36 * s, bx = x, px = 12 * s;
-                var labels = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST", "PRESETS" };
+                var labels = new[] { "BROWSE MODS", "ADD MOD", "CHECK MODS", "PLUGINS", "MOD LIST", "PRESETS" };
                 for (int i = 0; i < ModActionCount; i++)
                 {
                     string id = ModActionIds[i];
                     float bw = Theme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 40 * s;
                     bool keyHot = _keys && _sel == i;
-                    Theme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, primary: i == 0, Hov(id, _hover == id || keyHot), true, px, _alpha, press: Press(id));
+                    bool enabled = id != "act:add" || !Busy;
+                    Theme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, primary: i == 0, Hov(id, enabled && (_hover == id || keyHot)), enabled, px, _alpha, press: Press(id));
                     if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
-                    AddHit(id, bx, by, bw, bh);
+                    if (enabled) AddHit(id, bx, by, bw, bh);
                     bx += bw + (i == 0 ? 22 : 10) * s;
                 }
                 PopFade(g, st);
@@ -1145,7 +1146,7 @@ namespace OpenSmash.Launcher
             foreach (var line in _modLines) content += line.RowH;
             int maxScroll = (int)Math.Max(0, content - view);
             if (_modScroll > maxScroll) _modScroll = maxScroll;
-            float sizeR = x + cw - 128 * s, typeX = x + cw - 96 * s;
+            float typeX = x + cw - 96 * s;
             {
                 var st = PushReveal(g, 2);
                 var hf = FM(11 * s);
@@ -1157,7 +1158,13 @@ namespace OpenSmash.Launcher
                 if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied))
                     Theme.Label(g, UiLocale.Format("PRESET \"{0}\" IS ON  ·  ALL MY MODS BRINGS YOUR OWN BACK", applied.Name.ToUpperInvariant()), hf, A(Theme.Warn),
                         x + Theme.TextWidth(g, $"INSTALLED  ({packages})", hf, sp) + 24 * s, top - 26 * s, 20 * s, sp);
-                Theme.Label(g, "ON", hf, A(Theme.Dim), typeX, top - 26 * s, 20 * s, sp);
+                // (the mods folder: a link here, where the ON column's name was - the switches say ON / OFF themselves)
+                {
+                    float lw = Theme.TextWidth(g, "OPEN FOLDER", hf, sp), lx = x + cw - lw;
+                    float lh = Theme.Ease(Hov("act:open", _hover == "act:open"));
+                    Theme.Label(g, "OPEN FOLDER", hf, A(Theme.Mix(Theme.Muted, Theme.Text, lh)), lx, top - 26 * s, 20 * s, sp);
+                    AddHit("act:open", lx - 8 * s, top - 28 * s, lw + 16 * s, 24 * s);
+                }
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
             }
@@ -1197,11 +1204,13 @@ namespace OpenSmash.Launcher
                 bool sel = rowIndex == _sel;
                 var st = PushReveal(g, 3 + drawn);
                 drawn++;
-                float e = Theme.Ease(Math.Max(Hov(id, _hover == id), sel ? 1 : 0));
+                string removeId = "modremove:" + i;
+                bool over = _hover == id || _hover == removeId || _hover == "modtoggle:" + i || _hover == "modpick:dd:" + i;
+                float e = Theme.Ease(Math.Max(Hov(id, over), sel ? 1 : 0));
                 RowWash(g, x, ry, cw, rowH, e, sel ? 0.2f : 0.14f);
                 if (sel) using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, x, ry, 3 * s, rowH);
                 float indent = m.Child ? 36 * s : 0;
-                float thumb = m.Child ? 0 : 28 * s;
+                float thumb = m.Child ? 0 : 24 * s;
                 float tx = x + 14 * s + indent;   // (2026-12-19) a hovered row no longer slides right
                 if (m.Header)
                 {
@@ -1233,8 +1242,10 @@ namespace OpenSmash.Launcher
                 }
                 // Pick rows: … FILES | COLOR ▾ | ON — dropdown sits just left of the toggle.
                 float pickW = m.Pick ? 120 * s : 0;
-                float pickGap = m.Pick ? 14 * s : 0;
-                float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
+                // (2026-12-20) the row's own remove, an x left of its switch (and of a colors list): shown on the row the pointer
+                // is on and on the picked one, so it is next to the mod it deletes. It asks first, as DEL does.
+                float removeW = 28 * s, removeX = (m.Pick ? typeX - pickW - 8 * s : typeX) - removeW - 8 * s;
+                float filesRight = removeX - 4 * s;
                 // (2026-12-20) one line per mod so a long list fits: name, then category/author and warning chips beside it
                 float textW = Math.Max(40 * s, filesRight - tx - 24 * s);
                 float limit = tx + textW;
@@ -1267,11 +1278,19 @@ namespace OpenSmash.Launcher
                     if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
                     if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
                 }
+                if ((over || sel) && !_modsBusy)
+                {
+                    float rh = Theme.Ease(Hov(removeId, _hover == removeId));
+                    float rcx = removeX + removeW / 2, rcy = ry + rowH / 2, ra = 4.5f * s;
+                    using var pen = new Pen(A(Theme.Mix(Theme.Dim, Theme.Bad, rh)), Math.Max(1.4f, 1.6f * s));
+                    g.DrawLine(pen, rcx - ra, rcy - ra, rcx + ra, rcy + ra);
+                    g.DrawLine(pen, rcx - ra, rcy + ra, rcx + ra, rcy - ra);
+                }
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;
                 if (m.Pick && m.Variants.Length > 0)
                 {
-                    float ddH = 28 * s, ddX = typeX - pickW - 8 * s, ddY = ry + (rowH - ddH) / 2;
+                    float ddH = 26 * s, ddX = typeX - pickW - 8 * s, ddY = ry + (rowH - ddH) / 2;
                     string pickKey = "modpick:" + m.GroupKey;
                     bool isOpen = _openDropdownKey == pickKey;
                     string ddId = "modpick:dd:" + i;
@@ -1305,9 +1324,9 @@ namespace OpenSmash.Launcher
                 float hitTop = Math.Max(ry, top), hitH = Math.Min(ry + rowH, listBottom) - hitTop;
                 if (hitH > 0)
                 {
-                    float hitRight = m.Pick ? filesRight - 8 * s : typeX - 8 * s;
-                    AddHit(id, x, hitTop, Math.Max(8 * s, hitRight - x), hitH);
-                    if (m.Header) AddHit("modopen:" + i, x, hitTop, typeX - x - 8 * s, hitH);
+                    AddHit(id, x, hitTop, Math.Max(8 * s, removeX - x), hitH);
+                    if (m.Header) AddHit("modopen:" + i, x, hitTop, removeX - x, hitH);
+                    if (!_modsBusy) AddHit(removeId, removeX, hitTop, removeW + 4 * s, hitH);
                     float toggleTop = Math.Max(tyy, top), toggleH = Math.Min(tyy + 24 * s, listBottom) - toggleTop;
                     if (toggleH > 0) AddHit("modtoggle:" + i, txx, toggleTop, tw + 8 * s, toggleH);
                 }
@@ -1335,29 +1354,6 @@ namespace OpenSmash.Launcher
             else
                 _modMaxScroll = 0;
 
-            // Actions
-            {
-                var st = PushReveal(g, 5);
-                float bx = x, by = H - 104 * s, bh = 38 * s;
-                var f = FB(12 * s, true);
-                bool busy = Busy;
-                int bi = -1;
-                foreach (var (key, label) in new[] { ("add", "ADD MOD"), ("open", "OPEN FOLDER"), ("remove", "REMOVE"), ("rebuild", "REBUILD PLUGINS") })
-                {
-                    bi++;
-                    string id = $"act:{key}";
-                    bool enabled = key == "open" || !busy;
-                    // Remove needs a mod row picked; _sel can point past an empty list (it is kept from the page before).
-                    if (key == "remove" && (_sel < ModActionCount || _sel - ModActionCount >= _modLines.Count)) enabled = false;
-                    float bw = Theme.TextWidth(g, label, f, 1.2f * s) + 48 * s;
-                    bool keyHot = _keys && _modBar == bi;
-                    Theme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary: false, Hov(id, enabled && (_hover == id || keyHot)), enabled, 12 * s, _alpha, press: Press(id));
-                    if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
-                    if (enabled) AddHit(id, bx, by, bw, bh);
-                    bx += bw + 10 * s;
-                }
-                PopFade(g, st);
-            }
         }
 
         void PaintSetupPrompt(Graphics g, int W, int H)
@@ -1566,10 +1562,11 @@ namespace OpenSmash.Launcher
                 var st = PushReveal(g, 4);
                 float bx = x, by = H - 104 * s, bh = 46 * s;
                 var f = FB(13 * s, true);
-                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS";
+                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS", d = "REBUILD PLUGINS";
                 float wa = Theme.TextWidth(g, a, f, 1.3f * s) + 52 * s;
                 float wb = Theme.TextWidth(g, b, f, 1.3f * s) + 52 * s;
                 float wc = Theme.TextWidth(g, cbtn, f, 1.3f * s) + 52 * s;
+                float wd = Theme.TextWidth(g, d, f, 1.3f * s) + 52 * s;
                 bool busy = _setupModding;
                 Theme.ButtonAnimated(g, a, bx, by, wa, bh, s, true, Hov("setup_start", _hover == "setup_start"), !busy, 13 * s, _alpha, press: Press("setup_start"));
                 if (!busy) AddHit("setup_start", bx, by, wa, bh);
@@ -1578,6 +1575,14 @@ namespace OpenSmash.Launcher
                 float xc = bx + wa + 12 * s + wb + 12 * s;
                 Theme.ButtonAnimated(g, cbtn, xc, by, wc, bh, s, false, Hov("setup_add", _hover == "setup_add"), !busy, 13 * s, _alpha, press: Press("setup_add"));
                 if (!busy) AddHit("setup_add", xc, by, wc, bh);
+                // (2026-12-20: from under the Mods list; it rebuilds the plugins that mods bring. Left out when the window is too narrow for it)
+                float xd = xc + wc + 12 * s;
+                bool canRebuild = !busy && !Busy;
+                if (xd + wd <= x + cw)
+                {
+                    Theme.ButtonAnimated(g, d, xd, by, wd, bh, s, false, Hov("act:rebuild", canRebuild && _hover == "act:rebuild"), canRebuild, 13 * s, _alpha, press: Press("act:rebuild"));
+                    if (canRebuild) AddHit("act:rebuild", xd, by, wd, bh);
+                }
                 PopFade(g, st);
             }
         }

@@ -111,5 +111,5 @@ public sealed partial class ClassicSurface
         }
 
         // (2026-12-20) every mod is one line now (name, category and warnings side by side), so a long list fits
-        static int ModLineHeight(ModLine m) => 40;
+        static int ModLineHeight(ModLine m) => 34;   // (40 until the list got the room of the buttons under it)
 }

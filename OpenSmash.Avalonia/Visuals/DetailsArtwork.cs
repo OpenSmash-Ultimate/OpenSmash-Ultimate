@@ -537,18 +537,20 @@ public sealed partial class ClassicSurface
             PaintSectionHead(g, "02 / MODS", "MODS");
 
             // (2026-12-20) One row of buttons where four cards were (their tags and lines said the titles again): BROWSE MODS
-            // filled, the others outlined; the list gets the room. Same ids and order as the cards, for the keys.
+            // filled, the others outlined; the list gets the room. ADD MOD came up from the row of buttons under the list, which
+            // is gone: REMOVE is the x on a mod's row, OPEN FOLDER a link over the list, REBUILD PLUGINS is on the Plugins page.
             {
                 var st = PushReveal(g, 0);
                 float by = ContentTop * s, bh = 36 * s, bx = x, px = 12 * s;
-                var ids = new[] { "act:browse", "act:setup", "act:check", "act:share" };
-                var labels = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST" };
+                var ids = ModActionIds;
+                var labels = new[] { "BROWSE MODS", "ADD MOD", "CHECK MODS", "PLUGINS", "MOD LIST" };
                 for (int i = 0; i < ids.Length && i < ModActionCount; i++)
                 {
                     float bw = ArtworkTheme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 40 * s;
                     bool keyHot = _keys && _sel == i;
-                    ArtworkTheme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, i == 0, Hov(ids[i], _hover == ids[i] || keyHot), true, px, _alpha, press: Press(ids[i]));
-                    AddHit(ids[i], bx, by, bw, bh);
+                    bool enabled = ids[i] != "act:add" || !Busy;
+                    ArtworkTheme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, i == 0, Hov(ids[i], enabled && (_hover == ids[i] || keyHot)), enabled, px, _alpha, press: Press(ids[i]));
+                    if (enabled) AddHit(ids[i], bx, by, bw, bh);
                     bx += bw + (i == 0 ? 22 : 10) * s;
                 }
                 PopFade(g, st);
@@ -561,14 +563,20 @@ public sealed partial class ClassicSurface
             foreach (var line in _modLines) content += line.RowH;
             int maxScroll = (int)Math.Max(0, content - view);
             if (_modScroll > maxScroll) _modScroll = maxScroll;
-            float sizeR = x + cw - 128 * s, typeX = x + cw - 96 * s;
+            float typeX = x + cw - 96 * s;
             {
                 var st = PushReveal(g, 2);
                 var hf = FM(11 * s);
                 float sp = 11 * s * 0.16f;
                 int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
                 ArtworkTheme.Label(g, $"INSTALLED  ({packages})", hf, A(ArtworkTheme.Dim), x, top - 26 * s, 20 * s, sp);
-                ArtworkTheme.Label(g, "ON", hf, A(ArtworkTheme.Dim), typeX, top - 26 * s, 20 * s, sp);
+                // (the mods folder: a link here, where the ON column's name was - the switches say ON / OFF themselves)
+                {
+                    float lw = ArtworkTheme.TextWidth(g, "OPEN FOLDER", hf, sp), lx = x + cw - lw;
+                    float lh = ArtworkTheme.Ease(Hov("act:open", _hover == "act:open"));
+                    ArtworkTheme.Label(g, "OPEN FOLDER", hf, A(ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, lh)), lx, top - 26 * s, 20 * s, sp);
+                    AddHit("act:open", lx - 8 * s, top - 28 * s, lw + 16 * s, 24 * s);
+                }
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
             }
@@ -608,11 +616,13 @@ public sealed partial class ClassicSurface
                 bool sel = rowIndex == _sel;
                 var st = PushReveal(g, 3 + drawn);
                 drawn++;
-                float e = ArtworkTheme.Ease(Math.Max(Hov(id, _hover == id), sel ? 1 : 0));
+                string removeId = "modremove:" + i;
+                bool over = _hover == id || _hover == removeId || _hover == "modtoggle:" + i || _hover == "modpick:dd:" + i;
+                float e = ArtworkTheme.Ease(Math.Max(Hov(id, over), sel ? 1 : 0));
                 RowWash(g, x, ry, cw, rowH, e, sel ? 0.2f : 0.14f);
                 if (sel) using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, x, ry, 3 * s, rowH);
                 float indent = m.Child ? 36 * s : 0;
-                float thumb = m.Child ? 0 : 28 * s;
+                float thumb = m.Child ? 0 : 24 * s;
                 float tx = x + 14 * s + indent;   // (2026-12-19) a hovered row no longer slides right
                 if (m.Header)
                 {
@@ -644,8 +654,10 @@ public sealed partial class ClassicSurface
                 }
                 // Pick rows: … FILES | COLOR ▾ | ON — dropdown sits just left of the toggle.
                 float pickW = m.Pick ? 120 * s : 0;
-                float pickGap = m.Pick ? 14 * s : 0;
-                float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
+                // (2026-12-20) the row's own remove, an x left of its switch (and of a colors list): shown on the row the pointer
+                // is on and on the picked one, so it is next to the mod it deletes. It asks first, as DEL does.
+                float removeW = 28 * s, removeX = (m.Pick ? typeX - pickW - 8 * s : typeX) - removeW - 8 * s;
+                float filesRight = removeX - 4 * s;
                 // (2026-12-20) one line per mod so a long list fits: name, then category/author and warning chips beside it
                 float textW = Math.Max(40 * s, filesRight - tx - 24 * s);
                 float limit = tx + textW;
@@ -678,11 +690,19 @@ public sealed partial class ClassicSurface
                     if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
                     if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), ArtworkTheme.Bad);
                 }
+                if ((over || sel) && !Busy)
+                {
+                    float rh = ArtworkTheme.Ease(Hov(removeId, _hover == removeId));
+                    float rcx = removeX + removeW / 2, rcy = ry + rowH / 2, ra = 4.5f * s;
+                    using var pen = new Pen(A(ArtworkTheme.Mix(ArtworkTheme.Dim, ArtworkTheme.Bad, rh)), Math.Max(1.4f, 1.6f * s));
+                    g.DrawLine(pen, rcx - ra, rcy - ra, rcx + ra, rcy + ra);
+                    g.DrawLine(pen, rcx - ra, rcy + ra, rcx + ra, rcy - ra);
+                }
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;
                 if (m.Pick && m.Variants.Length > 0)
                 {
-                    float ddH = 28 * s, ddX = typeX - pickW - 8 * s, ddY = ry + (rowH - ddH) / 2;
+                    float ddH = 26 * s, ddX = typeX - pickW - 8 * s, ddY = ry + (rowH - ddH) / 2;
                     string pickKey = "modpick:" + m.GroupKey;
                     bool isOpen = _openDropdownKey == pickKey;
                     string ddId = "modpick:dd:" + i;
@@ -716,9 +736,9 @@ public sealed partial class ClassicSurface
                 float hitTop = Math.Max(ry, top), hitH = Math.Min(ry + rowH, listBottom) - hitTop;
                 if (hitH > 0)
                 {
-                    float hitRight = m.Pick ? filesRight - 8 * s : typeX - 8 * s;
-                    AddHit(id, x, hitTop, Math.Max(8 * s, hitRight - x), hitH);
-                    if (m.Header) AddHit("modopen:" + i, x, hitTop, typeX - x - 8 * s, hitH);
+                    AddHit(id, x, hitTop, Math.Max(8 * s, removeX - x), hitH);
+                    if (m.Header) AddHit("modopen:" + i, x, hitTop, removeX - x, hitH);
+                    if (!Busy) AddHit(removeId, removeX, hitTop, removeW + 4 * s, hitH);
                     float toggleTop = Math.Max(tyy, top), toggleH = Math.Min(tyy + 24 * s, listBottom) - toggleTop;
                     if (toggleH > 0) AddHit("modtoggle:" + i, txx, toggleTop, tw + 8 * s, toggleH);
                 }
@@ -746,25 +766,6 @@ public sealed partial class ClassicSurface
             else
                 _modMaxScroll = 0;
 
-            // Actions
-            {
-                var st = PushReveal(g, 5);
-                float bx = x, by = H - 104 * s, bh = 38 * s;
-                var f = FB(12 * s, true);
-                bool busy = Busy;
-                foreach (var (key, label) in new[] { ("add", "ADD MOD"), ("open", "OPEN FOLDER"), ("remove", "REMOVE"), ("rebuild", "REBUILD PLUGINS") })   // (2026-12-20: no REFRESH: the list is checked again when the window comes back)
-                {
-                    string id = $"act:{key}";
-                    bool enabled = key == "open" || !busy;
-                    // Remove needs a mod row picked; _sel can point past an empty list (it is kept from the page before).
-                    if (key == "remove" && (_sel < ModActionCount || _sel - ModActionCount >= _modLines.Count)) enabled = false;
-                    float bw = ArtworkTheme.TextWidth(g, label, f, 1.2f * s) + 48 * s;
-                    ArtworkTheme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary: false, Hov(id, enabled && _hover == id), enabled, 12 * s, _alpha, press: Press(id));
-                    if (enabled) AddHit(id, bx, by, bw, bh);
-                    bx += bw + 10 * s;
-                }
-                PopFade(g, st);
-            }
         }
 
         void PaintModPickDropdown(Graphics g, int H, ModLine line, float fx, float fy, float fw, float fh)
@@ -886,10 +887,11 @@ public sealed partial class ClassicSurface
                 var st = PushReveal(g, 4);
                 float bx = x, by = H - 104 * s, bh = 46 * s;
                 var f = FB(13 * s, true);
-                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS";
+                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS", d = "REBUILD PLUGINS";
                 float wa = ArtworkTheme.TextWidth(g, a, f, 1.3f * s) + 52 * s;
                 float wb = ArtworkTheme.TextWidth(g, b, f, 1.3f * s) + 52 * s;
                 float wc = ArtworkTheme.TextWidth(g, cbtn, f, 1.3f * s) + 52 * s;
+                float wd = ArtworkTheme.TextWidth(g, d, f, 1.3f * s) + 52 * s;
                 bool busy = _setupModding;
                 ArtworkTheme.ButtonAnimated(g, a, bx, by, wa, bh, s, true, Hov("setup_start", _hover == "setup_start"), !busy, 13 * s, _alpha, press: Press("setup_start"));
                 if (!busy) AddHit("setup_start", bx, by, wa, bh);
@@ -898,6 +900,14 @@ public sealed partial class ClassicSurface
                 float xc = bx + wa + 12 * s + wb + 12 * s;
                 ArtworkTheme.ButtonAnimated(g, cbtn, xc, by, wc, bh, s, false, Hov("setup_add", _hover == "setup_add"), !busy, 13 * s, _alpha, press: Press("setup_add"));
                 if (!busy) AddHit("setup_add", xc, by, wc, bh);
+                // (2026-12-20: from under the Mods list; it rebuilds the plugins that mods bring. Left out when the window is too narrow for it)
+                float xd = xc + wc + 12 * s;
+                bool canRebuild = !busy && !Busy;
+                if (xd + wd <= x + cw)
+                {
+                    ArtworkTheme.ButtonAnimated(g, d, xd, by, wd, bh, s, false, Hov("act:rebuild", canRebuild && _hover == "act:rebuild"), canRebuild, 13 * s, _alpha, press: Press("act:rebuild"));
+                    if (canRebuild) AddHit("act:rebuild", xd, by, wd, bh);
+                }
                 PopFade(g, st);
             }
         }

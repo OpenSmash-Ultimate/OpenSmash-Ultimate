@@ -37,9 +37,10 @@ public sealed partial class ClassicSurface
     bool _modsChecked;
     int _modScroll,_modMaxScroll;
     float _modTrackTop,_modTrackH,_modThumbH;
-    int ModActionCount=>4;
+    int ModActionCount=>5;
+    static readonly string[] ModActionIds=["act:browse","act:add","act:check","act:setup","act:share"];   // (the toolbar, in the order the keys walk it)
     float ModListTop=>262*_s;   // (2026-12-20: under the row of buttons; 368 under the cards)
-    float ModListView=>Math.Max(68,(ClientSize.Height-118*_s-ModListTop)/_s);
+    float ModListView=>Math.Max(68,(ClientSize.Height-(StatusH+14)*_s-ModListTop)/_s);
     System.Drawing.Size ClientSize=>new((int)Math.Round(Bounds.Width*_pixelScale),(int)Math.Round(Bounds.Height*_pixelScale));
     string _storageText="",_updateState="",_updateMessage="",_updateDetail="",_updateLocal="",_updateHead="";
     bool _storageBusy,_updateApplying,_updateChecking;
@@ -158,6 +159,8 @@ public sealed partial class ClassicSurface
         if(_modal!=null)return false;
         if(id.StartsWith("modopen:")&&int.TryParse(id[8..],out int row)&&row>=0&&row<_modLines.Count)
         {string group=_mods.FirstOrDefault(m=>_modLines[row].Names.Contains(m.Name))?.Group??"";if(!_openGroups.Remove(group))_openGroups.Add(group);BuildModLines();return true;}
+        if(id.StartsWith("modremove:")&&int.TryParse(id[10..],out int gone)&&gone>=0&&gone<_modLines.Count)
+        {_sel=ModActionCount+gone;ActionRequested?.Invoke("act:remove");return true;}   // (the x on a mod's row: that row is picked, then removed as DEL removes it - it asks first)
         if(id.StartsWith("modpick:dd:")&&int.TryParse(id[11..],out int pick)&&pick>=0&&pick<_modLines.Count)
         {_openDropdownKey="modpick:"+_modLines[pick].GroupKey;_ddAt=Now;_ddFirst=-1;_dropdownHoverIndex=-1;return true;}
         if(id.StartsWith("modpick:opt:")&&int.TryParse(id[12..],out int variant))
