@@ -2181,7 +2181,7 @@ namespace OpenSmash.Launcher
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
             // official lobby's - an install that names its own official server has none)
-            if (s.Key is "name" or "direct" or "code" or "server" or "region") return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, _regionOverride);
+            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "code" or "server" or "region") return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, _regionOverride);
             return true;
         }
 
