@@ -135,7 +135,7 @@ namespace OpenSmash.Launcher
             new() { Key = "remap", Tab = "Controls", Label = "Remap controller", Kind = SettingKind.Button,
                     Values = new[] { "open" }, Labels = new[] { "Start" } },
             new() { Key = "pads", Tab = "Controls", Label = "controllers.ini", GameLabel = "Open controllers.ini", Kind = SettingKind.Button,
-                    Values = new[] { "open" }, Labels = new[] { "Open" } },
+                    Values = new[] { "open" }, Labels = new[] { "Edit" } },
         };
 
         static readonly Dictionary<string, SettingSpec> ByKey = All.ToDictionary(s => s.Key);

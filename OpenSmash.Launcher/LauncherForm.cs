@@ -2915,6 +2915,7 @@ namespace OpenSmash.Launcher
                     {
                         var set = GetVisibleSetting(_sel);
                         if (set != null && set.Key == "remap") OpenRemap();
+                        else if (set != null && set.Key == "pads") OpenPadsFile();
                         else if (set != null && ArenaSettingAction(set)) { }
                         else if (set != null && set.Text) BeginEdit(set);
                         else if (set != null && set.Check) { if (SettingOn(set)) CycleSetting(Array.IndexOf(_settings, set), 1); }
@@ -3164,7 +3165,8 @@ namespace OpenSmash.Launcher
                     if (set.Key == "remap") { OpenRemap(); return; }
                     if (ArenaSettingAction(set)) return;
                     if (set.Check) { if (SettingOn(set)) CycleSetting(idx, 1); Invalidate(); return; }
-                    if (set.Slider || set.Key == "pads" || !SettingOn(set)) return;
+                    if (set.Key == "pads") { if (SettingOn(set)) OpenPadsFile(); return; }
+                    if (set.Slider || !SettingOn(set)) return;
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
                 }
@@ -4697,6 +4699,7 @@ namespace OpenSmash.Launcher
             Text = spec.Kind == SettingKind.Text,
             Slider = spec.Kind == SettingKind.Slider,
             Check = spec.Kind == SettingKind.Check,
+            Button = spec.Kind == SettingKind.Button,
         };
 
         static string[] LobbyValues(bool hosting) => SettingDefaults.Choices["lobby"].Where(v => hosting || v != "host").ToArray();
@@ -5740,6 +5743,7 @@ namespace OpenSmash.Launcher
         public bool Text;
         public bool Slider;
         public bool Check;   // (a checkbox: Values "off" / "on", a click or Enter flips it)
+        public bool Button;  // (a button: its one label, clicked - Remap controller, controllers.ini)
         public bool IsResolution = false; // when true, value is "WxH" from Values
     }
 

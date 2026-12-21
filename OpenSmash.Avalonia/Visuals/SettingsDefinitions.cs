@@ -116,6 +116,7 @@ void InitializeSettings() {
                 case "preload_shaders": row.Action = "settings:shaders"; break;
                 case "game_files": row.Action = "settings:game"; break;
                 case "remap": row.Values = Array.Empty<string>(); row.Labels = null; row.Action = "settings:remap"; break;
+                case "pads": row.Values = Array.Empty<string>(); row.Labels = null; row.Action = "settings:pads"; break;   // (a button, not a list with one choice)
             }
             return row;
         }
@@ -151,7 +152,7 @@ void InitializeSettings() {
         {
             if (s.Key == "preload_shaders") return _shaderUi ? "Cancel compilation" : "Compile shaders";
             if (s.Key == "game_files") return "Open setup";
-            if (s.Key == "remap") return "Start";
+            if (s.Key is "remap" or "pads") return SettingCatalog.Get(s.Key).Labels![0];
             string v = _iniValues.GetValueOrDefault(s.Key, s.Text || s.Slider || s.Values.Length == 0 ? "" : s.Values[0]);
             if (s.Key == "region" && Project != null && SettingDefaults.RegionShown(Project.Root, v) is { } region) return region;   // (an install's own official server)
             if (s.Slider) return v;
