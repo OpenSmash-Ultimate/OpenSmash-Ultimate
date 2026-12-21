@@ -2112,7 +2112,10 @@ namespace OpenSmash.Launcher
             _settingsStamp = SettingsFilesStamp();
             var size = _settings.First(s => s.Key == "window_size");
             if (!size.Values.Contains(_iniValues["window_size"]))
+            {
                 size.Values = new[] { _iniValues["window_size"] }.Concat(size.Values).ToArray();
+                if (size.Labels != null) size.Labels = new[] { _iniValues["window_size"].Replace("x", " × ") }.Concat(size.Labels).ToArray();
+            }
             var scale = _settings.First(s => s.Key == "render_scale");
             if (!scale.Values.Contains(_iniValues["render_scale"]))
             {
@@ -2163,8 +2166,12 @@ namespace OpenSmash.Launcher
             try { ReadSettings(); }
             catch { return; }
             foreach (var kv in pending) { _iniValues[kv.Key] = kv.Value; _changed.Add(kv.Key); }
-            if (pending.ContainsKey("window_size") && !_settings.First(s => s.Key == "window_size").Values.Contains(_iniValues["window_size"]))
-                _settings.First(s => s.Key == "window_size").Values = new[] { _iniValues["window_size"] }.Concat(_settings.First(s => s.Key == "window_size").Values).ToArray();
+            var sizeRow = _settings.First(s => s.Key == "window_size");
+            if (pending.ContainsKey("window_size") && !sizeRow.Values.Contains(_iniValues["window_size"]))
+            {
+                sizeRow.Values = new[] { _iniValues["window_size"] }.Concat(sizeRow.Values).ToArray();
+                if (sizeRow.Labels != null) sizeRow.Labels = new[] { _iniValues["window_size"].Replace("x", " × ") }.Concat(sizeRow.Labels).ToArray();
+            }
             Invalidate();
         }
 
