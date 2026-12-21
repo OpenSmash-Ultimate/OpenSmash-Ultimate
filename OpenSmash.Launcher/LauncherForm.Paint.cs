@@ -1795,13 +1795,7 @@ namespace OpenSmash.Launcher
                             Theme.Label(g, set.Text ? val : val.ToUpperInvariant(), valueFont, A(!enabled ? Theme.Dim : hint ? Theme.Muted : Theme.Text), ctlX + 20 * s, cy, ctlH, valueSpacing);
                             g.Restore(valueClip);
                         }
-                        if (ThemeColorKeys.Contains(set.Key) && ColorTranslatorTry(_iniValues.GetValueOrDefault(set.Key, "")) is { } swatch)
-                        {   // (Settings > Theme: the color itself where the list's arrow is)
-                            float sw = ctlH - 16 * s;
-                            using (var b = new SolidBrush(A(swatch))) g.FillRectangle(b, ctlX + ctlW - 22 * s - sw, cy + 8 * s, sw, sw);
-                            using (var pen = new Pen(A(Theme.Mix(Theme.Line, Theme.Text, .4f)), Math.Max(1, s))) g.DrawRectangle(pen, ctlX + ctlW - 22 * s - sw, cy + 8 * s, sw, sw);
-                        }
-                        else if (!set.Text && set.Key is not ("theme_save" or "theme_reset") && !ArenaButtonRow(set))   // (buttons, not lists: no arrow)
+                        if (!set.Text && !ArenaButtonRow(set))   // (buttons, not lists: no arrow)
                         {
                             float chx = ctlX + ctlW - 32 * s, chy = cy + ctlH / 2, ca = 4.5f * s, dir = isOpen ? -1 : 1;
                             using (var pen = new Pen(A(isOpen ? Theme.Accent : Theme.Mix(Theme.Muted, Theme.Text, fh)), Math.Max(1.2f, 1.6f * s)))

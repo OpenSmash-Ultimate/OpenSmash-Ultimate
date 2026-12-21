@@ -52,7 +52,7 @@ class SettingCatalogTests(unittest.TestCase):
         cls.menu_c = read(ROOT / 'runtime' / 'gpu_menu.c')
 
     def test_rows_are_read(self):
-        self.assertGreaterEqual(len(self.rows), 30)
+        self.assertGreaterEqual(len(self.rows), 25)   # (29 since the Theme tab became one row, 2026-12-19)
         keys = [r['key'] for r in self.rows]
         self.assertEqual(len(keys), len(set(keys)), 'one row a key')
         tabs = re.findall(r'"([^"]+)"', re.search(r'Tabs = \{([^}]*)\}', self.text).group(1))   # (tab names may have spaces: "Display & Graphics")

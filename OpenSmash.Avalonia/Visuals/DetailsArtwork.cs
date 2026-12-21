@@ -170,22 +170,7 @@ public sealed partial class ClassicSurface
                     string val = ShownValue(set);
                     if (set.Text && inView)
                         _editRects[set.Key] = new Rectangle((int)ctlX, (int)cy, (int)ctlW, (int)ctlH);
-                    if (ThemeDefaults().Any(item => item.Key == set.Key))
-                    {
-                        ArtworkTheme.ButtonAnimated(g, "PICK COLOR   " + val, ctlX, cy, ctlW, ctlH, s, false,
-                            Hov(id + ":dd", enabled && _hover == id + ":dd"), enabled, 13 * s, _alpha, press: Press(id + ":dd"));
-                        if (ThemeColorPicker.TryHex(val, out var color))
-                        {
-                            using var swatch = new SolidBrush(Color.FromArgb(color.R, color.G, color.B));
-                            g.FillRectangle(swatch, ctlX + 14*s, cy + 10*s, 20*s, ctlH - 20*s);
-                        }
-                    }
-                    else if (set.Key == "theme_save")
-                    {
-                        ArtworkTheme.ButtonAnimated(g, "SAVE AS PRESET", ctlX, cy, ctlW, ctlH, s, false,
-                            Hov(id + ":dd", enabled && _hover == id + ":dd"), enabled, 13 * s, _alpha, press: Press(id + ":dd"));
-                    }
-                    else if (set.Action != null)
+                    if (set.Action != null)
                     {
                         ArtworkTheme.ButtonAnimated(g, val.ToUpperInvariant(), ctlX, cy, ctlW, ctlH, s, false,
                             Hov(id + ":dd", enabled && _hover == id + ":dd"), enabled, 13 * s, _alpha, press: Press(id + ":dd"));

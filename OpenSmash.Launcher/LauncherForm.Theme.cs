@@ -12,35 +12,23 @@ using OpenSmash.Core;
 
 namespace OpenSmash.Launcher
 {
-    // Settings > Theme, as OpenSmash.Avalonia's (Visuals/LauncherTheme.cs, Visuals/ThemePresetControls.cs): the accent,
-    // background and text colors, the built-in palettes (OpenSmash.Avalonia/Core/ThemePresets.cs, linked into this
-    // project) and the player's own saved ones. The same files as that launcher's, so both show the same colors:
-    // launcher.ini [theme] theme_accent / theme_background / theme_text / preset, and config\launcher-themes.json.
+    // Settings > Theme, as OpenSmash.Avalonia's (Visuals/LauncherTheme.cs, Visuals/ThemePresetControls.cs): one list of the
+    // built-in palettes (OpenSmash.Avalonia/Core/ThemePresets.cs, linked into this project). The same file as that
+    // launcher's, so both show the same colors: launcher.ini [theme] theme_accent / theme_background / theme_text / preset.
+    // Colors that match no palette (picked by hand or from a saved preset in an earlier version) stay in use and are listed
+    // as "Your earlier colors" until another palette is chosen.
     partial class LauncherForm
     {
-        static readonly string[] ThemeColorKeys = { "theme_accent", "theme_background", "theme_text" };
-
         static (string Key, string Value)[] ThemeDefaults() =>
             new[] { ("theme_accent", "#FF3B30"), ("theme_background", "#050505"), ("theme_text", "#F4F4F2") };
 
         static bool ValidThemeColor(string? value) => value != null && value.Length == 7 && value[0] == '#'
             && int.TryParse(value.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _);
 
-        ThemePreset[] _savedThemes = Array.Empty<ThemePreset>();
         Image? _logoSource;
         Color _logoAccent, _logoText;
 
         string LauncherIni => GameFolder.ConfigFile(_repo, "launcher.ini");
-
-        string PresetsFile
-        {
-            get
-            {
-                string current = Path.Combine(Path.GetDirectoryName(LauncherIni)!, "launcher-themes.json");
-                string legacy = Path.Combine(_repo, "launcher-themes.json");
-                return !File.Exists(current) && File.Exists(legacy) ? legacy : current;
-            }
-        }
 
         // At start (before the first paint) and whenever the Settings page reads its files: the colors launcher.ini keeps.
         void LoadTheme()
@@ -51,89 +39,48 @@ namespace OpenSmash.Launcher
                 try { value = IniValue(LauncherIni, "theme", key); } catch { }
                 _iniValues[key] = ValidThemeColor(value) ? value!.ToUpperInvariant() : fallback;
             }
-            _savedThemes = Array.Empty<ThemePreset>();
-            try { _savedThemes = ThemePresets.Load(PresetsFile); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-            { System.Diagnostics.Trace.WriteLine("theme presets: " + error.Message); }
             string? saved = null;
             try { saved = IniValue(LauncherIni, "theme", "preset"); } catch { }
-            if (saved != null)
+            if (saved != null && FindThemePreset(Uri.UnescapeDataString(saved)) is { } preset)
             {
-                string id = Uri.UnescapeDataString(saved);
-                _iniValues["theme_preset"] = id;
-                if (FindThemePreset(id) is { } preset)
-                {
-                    _iniValues["theme_accent"] = preset.Accent.ToUpperInvariant();
-                    _iniValues["theme_background"] = preset.Background.ToUpperInvariant();
-                    _iniValues["theme_text"] = preset.Text.ToUpperInvariant();
-                }
+                _iniValues["theme_accent"] = preset.Accent.ToUpperInvariant();
+                _iniValues["theme_background"] = preset.Background.ToUpperInvariant();
+                _iniValues["theme_text"] = preset.Text.ToUpperInvariant();
             }
             RefreshThemePresets();
             ApplyTheme();
         }
 
-        ThemePreset? FindThemePreset(string id) => ThemePresets.BuiltIns().FirstOrDefault(p => id == "builtin:" + p.Name)
-            ?? _savedThemes.FirstOrDefault(p => id == "saved:" + p.Name);
+        static ThemePreset? FindThemePreset(string id) => ThemePresets.BuiltIns().FirstOrDefault(p => id == "builtin:" + p.Name);
 
-        // The preset list: custom, the built-in palettes, the saved ones; the current colors' own entry picked.
+        // The list: the built-in palettes, and "custom" only while the colors in use match none of them.
         void RefreshThemePresets()
         {
-            var setting = _settings?.FirstOrDefault(s => s.Key == "theme_preset");
+            string Get(string key) => _iniValues.GetValueOrDefault(key, "");
             var builtIns = ThemePresets.BuiltIns();
+            string current = builtIns.Where(p => p.Accent.Equals(Get("theme_accent"), StringComparison.OrdinalIgnoreCase)
+                && p.Background.Equals(Get("theme_background"), StringComparison.OrdinalIgnoreCase)
+                && p.Text.Equals(Get("theme_text"), StringComparison.OrdinalIgnoreCase)).Select(p => "builtin:" + p.Name).FirstOrDefault() ?? "custom";
+            var setting = _settings?.FirstOrDefault(s => s.Key == "theme_preset");
             if (setting != null)
             {
-                setting.Values = new[] { "custom" }.Concat(builtIns.Select(p => "builtin:" + p.Name)).Concat(_savedThemes.Select(p => "saved:" + p.Name)).ToArray();
-                setting.Labels = new[] { "Custom colors" }.Concat(builtIns.Select(p => p.Name)).Concat(_savedThemes.Select(p => p.Name + " (saved)")).ToArray();
+                var values = builtIns.Select(p => "builtin:" + p.Name);
+                var labels = builtIns.Select(p => p.Name);
+                if (current == "custom") { values = values.Append("custom"); labels = labels.Append("Your earlier colors"); }
+                setting.Values = values.ToArray();
+                setting.Labels = labels.ToArray();
             }
-            foreach (string key in ThemeColorKeys)
-            {
-                var row = _settings?.FirstOrDefault(s => s.Key == key);
-                if (row != null) row.Labels = new[] { _iniValues.GetValueOrDefault(key, "") };
-            }
-            var matches = builtIns.Select(p => (Id: "builtin:" + p.Name, Preset: p)).Concat(_savedThemes.Select(p => (Id: "saved:" + p.Name, Preset: p)));
-            string selected = _iniValues.GetValueOrDefault("theme_preset", "");
-            if (selected == "custom" || matches.Any(p => p.Id == selected)) return;
-            string Get(string key) => _iniValues.GetValueOrDefault(key, "");
-            _iniValues["theme_preset"] = matches.FirstOrDefault(p => p.Preset.Accent.Equals(Get("theme_accent"), StringComparison.OrdinalIgnoreCase)
-                && p.Preset.Background.Equals(Get("theme_background"), StringComparison.OrdinalIgnoreCase)
-                && p.Preset.Text.Equals(Get("theme_text"), StringComparison.OrdinalIgnoreCase)).Id ?? "custom";
+            _iniValues["theme_preset"] = current;
         }
 
-        // The rows of the Theme tab that act on a click instead of a list (the colors, save, reset): true when handled.
-        bool ThemeAction(Setting set)
-        {
-            switch (set.Key)
-            {
-                case "theme_accent": case "theme_background": case "theme_text":
-                    PickThemeColor(set.Key, set.Label); return true;
-                case "theme_save": NameThemePreset(); return true;
-                case "theme_reset": SaveThemeColors(ThemePresets.BuiltIns()[0], "builtin:" + ThemePresets.BuiltIns()[0].Name); return true;
-            }
-            return false;
-        }
-
-        // A choice in the preset list (WriteSetting): its colors written and shown.
+        // A choice in the list (WriteSetting): its colors written and shown.
         void ApplyThemePreset(string id)
         {
             if (FindThemePreset(id) is { } preset) SaveThemeColors(preset, id);
-            else { _iniValues["theme_preset"] = "custom"; Invalidate(); }
+            else Invalidate();
         }
 
-        void PickThemeColor(string key, string label)
-        {
-            using var dialog = new ColorDialog { FullOpen = true, AnyColor = true };
-            string now = _iniValues.GetValueOrDefault(key, ThemeDefaults().First(d => d.Key == key).Value);
-            try { dialog.Color = ColorTranslator.FromHtml(now); } catch { }
-            dialog.CustomColors = ThemeColorKeys.Select(k => _iniValues.GetValueOrDefault(k, "#000000"))
-                .Where(ValidThemeColor).Select(h => { var k = ColorTranslator.FromHtml(h); return k.B << 16 | k.G << 8 | k.R; }).ToArray();
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            string hex = Hex(dialog.Color);
-            var colors = ThemeDefaults().ToDictionary(d => d.Key, d => _iniValues.GetValueOrDefault(d.Key, d.Value));
-            colors[key] = hex;
-            SaveThemeColors(new ThemePreset("Custom", colors["theme_accent"], colors["theme_background"], colors["theme_text"]));
-        }
-
-        void SaveThemeColors(ThemePreset preset, string selection = "custom")
+        void SaveThemeColors(ThemePreset preset, string selection)
         {
             string path = LauncherIni, temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -152,51 +99,9 @@ namespace OpenSmash.Launcher
             _iniValues["theme_accent"] = preset.Accent.ToUpperInvariant();
             _iniValues["theme_background"] = preset.Background.ToUpperInvariant();
             _iniValues["theme_text"] = preset.Text.ToUpperInvariant();
-            _iniValues["theme_preset"] = selection;
             _settingsStamp = SettingsFilesStamp();   // (written here: the page does not read it back as an outside change)
             RefreshThemePresets();
             ApplyTheme();
-        }
-
-        void NameThemePreset()
-        {
-            string? name = AskPresetName();
-            if (name == null) return;
-            string Get(string key) => _iniValues.GetValueOrDefault(key, "");
-            var preset = new ThemePreset(name, Get("theme_accent"), Get("theme_background"), Get("theme_text"));
-            try
-            {
-                bool exists = ThemePresets.Load(PresetsFile).Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                if (exists && UiLocale.Message(this, UiLocale.Format("Replace the saved theme ‘{0}’ with these colors?", name), "OpenSmash",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                ThemePresets.Save(PresetsFile, preset, exists);
-                _savedThemes = ThemePresets.Load(PresetsFile);
-                SaveThemeColors(preset, "saved:" + preset.Name);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or InvalidDataException)
-            { UiLocale.Message(UiLocale.Format("Could not save the preset: {0}", error.Message), "OpenSmash"); }
-        }
-
-        string? AskPresetName()
-        {
-            using var dialog = new Form
-            {
-                Text = UiLocale.Text("Save theme preset"), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
-                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Bg2, ForeColor = Theme.Text,
-                ClientSize = new Size(380, 150), Icon = Icon, Font = new Font("Segoe UI", 10f)
-            };
-            var label = new Label { Text = UiLocale.Text("Name your current colors"), AutoSize = true, Location = new Point(20, 18), ForeColor = Theme.Text };
-            var box = new TextBox { MaxLength = 40, PlaceholderText = "My theme", Location = new Point(20, 46), Width = 340,
-                BackColor = Theme.Bg3, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
-            var save = new Button { Text = UiLocale.Text("Save"), DialogResult = DialogResult.OK, Enabled = false, Location = new Point(276, 100), Width = 84,
-                FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Theme.Bg };
-            var cancel = new Button { Text = UiLocale.Text("Cancel"), DialogResult = DialogResult.Cancel, Location = new Point(180, 100), Width = 84,
-                FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text };
-            box.TextChanged += (_, _) => save.Enabled = !string.IsNullOrWhiteSpace(box.Text) && !box.Text.Any(char.IsControl);
-            dialog.Controls.AddRange(new Control[] { label, box, cancel, save });
-            dialog.AcceptButton = save;
-            dialog.CancelButton = cancel;
-            return dialog.ShowDialog(this) == DialogResult.OK ? box.Text.Trim() : null;
         }
 
         // The colors in use: Theme's palette (the shades between them mixed as OpenSmash.Avalonia mixes them), the window,
@@ -256,9 +161,6 @@ namespace OpenSmash.Launcher
             }
             catch (Exception error) { System.Diagnostics.Trace.WriteLine("emblem theme: " + error.Message); }
         }
-
-        static Color? ColorTranslatorTry(string hex) =>
-            ValidThemeColor(hex) ? Color.FromArgb(255, Color.FromArgb(int.Parse(hex.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture))) : null;
 
         static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 

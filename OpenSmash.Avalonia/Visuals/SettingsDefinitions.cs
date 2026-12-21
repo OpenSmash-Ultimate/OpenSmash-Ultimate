@@ -59,7 +59,7 @@ namespace OpenSmash.Visuals;
         public string[] SettingKeys;
         public string Group;   // (tabs with the same Group share one pill on the strip; null: the tab is its own)
         public string Label;   // (its name in its group's row, when that differs from Name)
-        public bool Side;       // (at the right of the strip, apart from the everyday tabs: Theme, Manage install)
+        public bool Side;       // (at the right of the strip, apart from the everyday tabs: Manage install)
     }
 
     class Setting
@@ -80,7 +80,7 @@ public sealed partial class ClassicSurface
 void InitializeSettings() {
             // (the rows, their names, choices and help: OpenSmash.Launcher/SettingCatalog.cs, shared with the Windows launcher;
             // the tabs with no rows are this launcher's own pages)
-            // The everyday tabs at the left; Theme and Manage install (Update, Storage) set apart at the right. Tabs that
+            // The everyday tabs at the left; Manage install (Update, Storage) set apart at the right. Tabs that
             // share a Group are one pill on the strip, with their own row under it (SettingsTabStrip.cs). As the Windows launcher's.
             SettingTab Rows(string tab) => new SettingTab { Name = tab, SettingKeys = SettingCatalog.Keys(tab, SettingLaunchers.Avalonia) };
             var tabs = new List<SettingTab>
@@ -92,7 +92,6 @@ void InitializeSettings() {
             };
             tabs[^1].Group = "Online"; tabs[^1].Label = "Online play";
             if (RoomsSupported) tabs.Add(new SettingTab { Name = YuzuRoomsTabName, Group = "Online", SettingKeys = Array.Empty<string>() });   // rooms: RoomsArtwork.cs (was "Advanced")
-            var theme = Rows("Theme"); theme.Side = true; tabs.Add(theme);
             tabs.Add(new SettingTab { Name = "Update", Group = ManageInstallGroup, Side = true, SettingKeys = Array.Empty<string>() });
             tabs.Add(new SettingTab { Name = "Storage", Group = ManageInstallGroup, Side = true, SettingKeys = Array.Empty<string>() });
             _settingsTabs = tabs.ToArray();
@@ -114,9 +113,6 @@ void InitializeSettings() {
             var row = new Setting { Key = spec.Key, Label = spec.Label, Values = spec.Values, Labels = spec.Labels, Text = spec.Kind == SettingKind.Text, Slider = spec.Kind == SettingKind.Slider };
             switch (spec.Key)
             {
-                case "theme_accent" or "theme_background" or "theme_text": row.Values = Array.Empty<string>(); row.Labels = null; row.Text = true; break;
-                case "theme_save": row.Values = new[] { "Save" }; row.Labels = null; break;
-                case "theme_reset": row.Values = Array.Empty<string>(); row.Labels = null; row.Action = "theme:reset"; break;
                 case "preload_shaders": row.Action = "settings:shaders"; break;
                 case "game_files": row.Action = "settings:game"; break;
                 case "remap": row.Values = Array.Empty<string>(); row.Labels = null; row.Action = "settings:remap"; break;
@@ -153,7 +149,6 @@ void InitializeSettings() {
         {
             if (s.Key == "preload_shaders") return _shaderUi ? "Cancel compilation" : "Compile shaders";
             if (s.Key == "game_files") return "Open setup";
-            if (s.Key == "theme_reset") return "Reset";
             if (s.Key == "remap") return "Start";
             string v = _iniValues.GetValueOrDefault(s.Key, s.Text || s.Slider || s.Values.Length == 0 ? "" : s.Values[0]);
             if (s.Key == "region" && Project != null && SettingDefaults.RegionShown(Project.Root, v) is { } region) return region;   // (an install's own official server)
