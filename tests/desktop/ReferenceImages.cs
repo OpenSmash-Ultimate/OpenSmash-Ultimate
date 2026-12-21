@@ -35,6 +35,8 @@ static class ReferenceImages
             // the tabs and the page around them are still compared. Their wording is checked by tests/test_setting_catalog.py.
             // The rows are also shorter and their help text shows on hover only (DetailsArtwork.cs, PaintSettingTip): same mask.
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=100&&x<1340&&y>=246&&y<760)continue;
+            // (2026-12-19) More rows (Game language, Aspect ratio, Show advanced settings, Input delay) can make a page scroll: its scroll bar.
+            if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=1340&&x<1360&&y>=246&&y<760)continue;
             // (2026-12) The settings pages' references were rendered again on Windows for the five-tab strip and reviewed
             // by eye (References/README.md): outside the row mask above, every settings pixel is compared.
             if(!a.Slice(y*expected.RowBytes+x*4,4).SequenceEqual(b.Slice(y*actual.RowBytes+x*4,4))){differences++;x0=Math.Min(x0,x);y0=Math.Min(y0,y);x1=Math.Max(x1,x);y1=Math.Max(y1,y);}

@@ -262,6 +262,47 @@ class LauncherDefaultsTests(unittest.TestCase):
         names = re.search(r'renderer_name\(int r\) \{ return (.*?); \}', self.renderer_h).group(1)
         self.assertEqual(set(re.findall(r'"(\w+)"', names)) | {self.renderer_default}, set(self.choices['renderer']))
 
+    def test_menu_settings(self):
+        """The in-game menu's own settings the launchers show too (SettingDefaults.MenuTable): the same defaults, files and
+        lists as runtime/gpu_menu.c, gpu_display.c, language.h and hle_online_delay.c."""
+        text = read(LAUNCHER / 'SettingDefaults.cs')
+        block = text[text.index('MenuTable ='):text.index('};', text.index('MenuTable ='))]
+        menu = {(f, k): d for f, _s, k, d in re.findall(r'\("([^"]+)", "([^"]*)", "([^"]*)", "([^"]*)"\)', block)}
+        # show_advanced: off unless display.ini says 1, the same key the Display page's switch writes
+        self.assertIn('settings_ini_get(display_ini_path(), NULL, "show_advanced", sa, sizeof sa) && atoi(sa) == 1', self.menu_c)
+        self.assertIn('set_display("show_advanced", show_advanced ? "1" : "0")', self.menu_c)
+        self.assertEqual(menu[('display.ini', 'show_advanced')], '0')
+        self.assertEqual(self.choices['show_advanced'], ['0', '1'])
+        # the launchers hide the same rows the Display page hides (those the launchers have)
+        rare = re.search(r'int rare = (.*?);', self.menu_c, re.S).group(1)
+        rare_ids = set(re.findall(r'R_\w+', rare))
+        advanced = re.findall(r'"(\w+)"', re.search(r'AdvancedKeys = \{([^}]*)\}', text).group(1))
+        as_row = {'gpu': 'R_GPU', 'overlay': 'R_OVERLAY', 'hide_cursor': 'R_CURSOR'}
+        self.assertEqual({as_row[k] for k in advanced}, rare_ids & set(as_row.values()))
+        # aspect: gpu_display.c's starting value, gpu_menu.c's list
+        self.assertRegex(self.display_c, r'\} cfg = \{[^;]*RENDERER_DEFAULT, "%s"' % re.escape(self.table[('display.ini', 'aspect')]))
+        shapes = re.search(r'SHAPES\[\] = \{([^}]*)\}', self.menu_c).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', shapes), self.choices['aspect'])
+        # language: auto, then language.h's codes; display.ini's language key
+        codes = re.search(r'LANGUAGE_CODES\[\] = \{(.*?)\};', read(RUNTIME / 'language.h'), re.S).group(1)
+        self.assertEqual(['auto'] + re.findall(r'"([^"]+)"', codes), self.choices['language'])
+        self.assertIn('set_display("language", i < 0 ? "auto" : LANGUAGE_CODES[i])', self.menu_c)
+        self.assertEqual(menu[('display.ini', 'language')], 'auto')
+        labels = re.search(r'LanguageLabels =\s*\{(.*?)\};', text, re.S).group(1)
+        self.assertEqual(len(re.findall(r'"[^"]+"', labels)), len(self.choices['language']))
+        # the online input delay: online_delay.txt, auto or 0 to DELAY_MAX
+        self.assertIn('online_delay.txt', read(RUNTIME / 'config_folder.h'))
+        delay_c = read(RUNTIME / 'hle_online_delay.c')
+        top = int(re.search(r'#define DELAY_MAX (\d+)', delay_c).group(1))
+        self.assertEqual(int(re.search(r'OnlineDelayMax = (\d+);', text).group(1)), top)
+        self.assertIn(f'if (d > {top})', self.menu_c)
+        self.assertIn('d < 0 ? "auto" : v', self.menu_c)
+        self.assertEqual(menu[('online_delay.txt', '')], 'auto')
+        # none of them is in the game's default display.ini: a missing key is the menu's default
+        for (f, key) in menu:
+            if f == 'display.ini':
+                self.assertNotIn(key, self.display_ini, f'{key}: in the default display.ini, belongs in Table')
+
     def test_launcher_reads_through_the_table(self):
         """ReadSettings and WriteSettingsFiles take a missing value from SettingDefaults, not literals of their own."""
         form = read(LAUNCHER / 'LauncherForm.cs')
