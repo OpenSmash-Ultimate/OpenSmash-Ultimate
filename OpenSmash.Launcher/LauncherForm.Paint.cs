@@ -905,11 +905,13 @@ namespace OpenSmash.Launcher
         // Section heading: "03 / MODS" eyebrow and the big title, which slides in skewed
         // under a white bar that wipes across it (.big.reveal)
         // "05 / SETTINGS": the number as is, the word through the catalog (a whole "NN / WORD" key wins when a catalog has one)
-        static string SectionEyebrow(string eyebrow)
+        // The section a sub-page belongs to ("MODS" above PLUGINS.), without the old "02 / " number, which followed each
+        // launcher's own nav order. A top-level page's big title already names its section, so it gets no eyebrow.
+        static string SectionEyebrow(string eyebrow, string title = "")
         {
-            string t = UiLocale.Text(eyebrow);
             int i = eyebrow.IndexOf(" / ", StringComparison.Ordinal);
-            return t != eyebrow || i < 0 ? t : eyebrow.Substring(0, i + 3) + UiLocale.Text(eyebrow.Substring(i + 3));
+            string section = i < 0 ? eyebrow : eyebrow.Substring(i + 3);
+            return section == title ? "" : UiLocale.Text(section);
         }
 
         void PaintSectionHead(Graphics g, string eyebrow, string title)
@@ -923,9 +925,13 @@ namespace OpenSmash.Launcher
                 Theme.ButtonAnimated(g, "BACK", x, by, bw, bh, s, primary: false, Hov("nav:back", _hover == "nav:back"), true, 12 * s, _alpha, press: Press("nav:back"));
                 AddHit("nav:back", x, by, bw, bh);
                 float ex = x + bw + 18 * s;
-                using (var b = new SolidBrush(A(Theme.Accent)))
-                    g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                Theme.Label(g, SectionEyebrow(eyebrow), FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                string crumb = SectionEyebrow(eyebrow, title);
+                if (crumb != "")
+                {
+                    using (var b = new SolidBrush(A(Theme.Accent)))
+                        g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
+                    Theme.Label(g, crumb, FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                }
                 PopFade(g, st);
             }
 
