@@ -2106,6 +2106,11 @@ function Step-Build {
     $releaseTag = [string]$env:OPENSMASH_RELEASE_TAG
     $gameDll = $releaseTag -match '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$'
     if ($gameDll) { $build += '--game-dll' }
+    # (test/os-opt) a test build (tools\test_build.txt): built as a release is (the game DLL), but its runtime is the one
+    # compiled here from these sources - never a release's prebuilt one (tools/runtime_fetch.py refuses too)
+    $testBuild = Test-Path (Join-Path $Root 'tools\test_build.txt')
+    if ($testBuild -and -not $gameDll) { $gameDll = $true; $build += '--game-dll' }
+    if ($testBuild) { $env:SSBU_PREBUILT_RUNTIME = '0' }
     if ($BuildAfterUpdate) { $build += '--no-input' }   # (the launcher's: nobody to answer a folder question there)
     if ($DryRun) { Write-Would ('run: ' + ($Script:Python -join ' ') + ' ' + ($build -join ' ')); return $false }
     # (an update of the mod manager or other tools only: the game is as it was, no build - its own check. A release's
@@ -2139,7 +2144,7 @@ function Step-Build {
     else { Write-Info 'the program, fonts, data, DLC and fighters, then the build: 30 minutes to a few hours' }
     if ((Invoke-Python $build) -ne 0) { throw 'The build stopped (the message above says why). Fix that, then run OpenSmash.exe again: it carries on where it stopped.' }
     if ($SkipBuild) { return $false }
-    if ($gameDll -and (Test-Path (Join-Path $Root 'build\ssbu_game.dll'))) {
+    if ($gameDll -and -not $testBuild -and (Test-Path (Join-Path $Root 'build\ssbu_game.dll'))) {
         if ((Invoke-Python @((Join-Path $Root 'tools\runtime_fetch.py'), $releaseTag)) -ne 0) {
             Write-Warn "the prebuilt runtime of $releaseTag could not be put in place (see above): the runtime built here stays"
         }

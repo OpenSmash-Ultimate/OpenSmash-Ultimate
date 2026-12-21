@@ -120,7 +120,10 @@ static int listed_current(const char *commit) {
 }
 
 /* host.c, at start: which build this is, for reports */
+/* (test/os-opt) the test build's label, so a log shows it: not a release (TEST_OS_OPT.md) */
+#define RT_TEST_BUILD "0.6.4-osopt.1"
 void rt_build_commit_boot(void) {
+    fprintf(stderr, "[boot] OpenSmash TEST BUILD %s (test/os-opt: the 20-21/12 optimisation switches on by default, each =0 turns it off; not a release)\n", RT_TEST_BUILD);
     if (!build_commit_on()) return;
     char exe[41], lib[41] = {0}, src[41];
     copy_mark(rt_build_commit_mark, exe);
