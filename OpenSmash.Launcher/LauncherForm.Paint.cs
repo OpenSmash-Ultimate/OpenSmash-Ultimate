@@ -1167,7 +1167,7 @@ namespace OpenSmash.Launcher
                 g.TranslateTransform(x, top + 34 * s - b.Top);
                 using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawPath(pen, path);
                 g.Restore(ps);
-                Theme.Label(g, "Browse GameBanana above. A download is installed and turned on by itself.", FB(15 * s), A(Theme.Muted), x, top + 34 * s + b.Height + 14 * s, 22 * s);
+                Theme.Label(g, "Find some with Browse mods above. New ones turn on by themselves.", FB(15 * s), A(Theme.Muted), x, top + 34 * s + b.Height + 14 * s, 22 * s);
                 PopFade(g, st);
             }
 
