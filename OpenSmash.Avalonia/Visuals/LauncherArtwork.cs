@@ -616,29 +616,11 @@ public sealed partial class ClassicSurface
             var st = PushReveal(g, reveal);
             bool live = id != "";
             float hv = live ? Hov(id, _hover == id || keyHot) : 0, e = ArtworkTheme.Ease(hv);
-            y -= 6 * s * e;
             float cut = 22 * s;
             using var path = ArtworkTheme.CutCorner(x, y, w, h, cut);
             using (var b = new SolidBrush(A(ArtworkTheme.Mix(ArtworkTheme.Bg2, ArtworkTheme.Bg3, e)))) g.FillPath(b, path);
 
-            if (e > 0 && e < 1)
-            {
-                // .card::before: a light band sweeps across on hover
-                var cs = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                float bw = w * 0.4f, bx = x - 0.6f * w + (-1 + 6.2f * e) * bw;
-                var band = new RectangleF(bx, y - h, bw, h * 3);
-                g.TranslateTransform(bx + bw / 2, y + h / 2);
-                g.RotateTransform(20);
-                g.TranslateTransform(-(bx + bw / 2), -(y + h / 2));
-                using var lg = new LinearGradientBrush(band, Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal)
-                {
-                    InterpolationColors = new ColorBlend(3) { Colors = new[] { White(0), White(23), White(0) }, Positions = new[] { 0f, 0.5f, 1f } }
-                };
-                g.FillRectangle(lg, band);
-                g.Restore(cs);
-            }
-
+            // (2026-12-19) A hovered card only lightens: it no longer lifts, sweeps a light band or slides its arrow.
             using (var pen = new Pen(A(ArtworkTheme.Mix(ArtworkTheme.Line, White(102), e)), Math.Max(1, s))) g.DrawPath(pen, path);
             using (var pen = new Pen(A(ArtworkTheme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
 
@@ -651,7 +633,7 @@ public sealed partial class ClassicSurface
             ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
             if (live)
             {
-                float ax = x + w - 44 * s + 6 * s * e;
+                float ax = x + w - 44 * s;
                 DrawArrow(g, A(ArtworkTheme.Mix(ArtworkTheme.Dim, ArtworkTheme.Accent, e)), ax, y + h / 2 + 8 * s);
                 AddHit(id, x, y, w, h);
             }
