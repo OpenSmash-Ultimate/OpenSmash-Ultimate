@@ -1138,13 +1138,18 @@ def probe_failure(probe_log, code):
 
 def probe_and_apply(tree, log=print):
     """Probe, and apply the mods again while that changed what the plugins add (at most 3 times: the
-    file callbacks need an apply for their input, a start for their output, an apply to put it in)."""
+    file callbacks need an apply for their input, a start for their output, an apply to put it in). With no mod turned on
+    (a first install: the standard plugins alone) the apply puts nothing anywhere, so a second start would read what the
+    first one read: once."""
     import mods
     for _ in range(3):
         if not probe(tree, log):
             return
         log("the plugins' select-screen entries or file changes changed: applying the mods again")
-        mods.apply(mods.Tree(tree), log)
+        view = mods.Tree(tree)
+        mods.apply(view, log)
+        if not any(m.get("enabled") for m in view.load()["mods"].values()):
+            return
 
 
 _BAR = re.compile(r"^\[[#-]+\]\s+(\d+)%\s+(.*?)\s*(?:\(\s*(.*?)\s*\))?\s*$")
