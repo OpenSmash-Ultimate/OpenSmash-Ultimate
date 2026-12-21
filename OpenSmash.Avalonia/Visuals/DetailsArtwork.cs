@@ -663,7 +663,8 @@ public sealed partial class ClassicSurface
                 {
                     string id = $"act:{key}";
                     bool enabled = key == "open" || !busy;
-                    if (key == "remove" && _sel < ModActionCount) enabled = false;
+                    // Remove needs a mod row picked; _sel can point past an empty list (it is kept from the page before).
+                    if (key == "remove" && (_sel < ModActionCount || _sel - ModActionCount >= _modLines.Count)) enabled = false;
                     float bw = ArtworkTheme.TextWidth(g, label, f, 1.2f * s) + 48 * s;
                     ArtworkTheme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary: false, Hov(id, enabled && _hover == id), enabled, 12 * s, _alpha, press: Press(id));
                     if (enabled) AddHit(id, bx, by, bw, bh);
