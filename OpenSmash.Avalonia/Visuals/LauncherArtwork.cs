@@ -634,12 +634,16 @@ public sealed partial class ClassicSurface
             using (var pen = new Pen(A(ArtworkTheme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
 
             float pad = 24 * s;
-            if (badge != "") Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);   // (no tag: the title stays where it is, in line with tagged cards)
+            // (2026-12-20) A card with no tag (the Play cards) puts its name at the top with a short accent bar under it.
+            bool tagged = badge != "";
+            if (tagged) Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
+            float titleY = tagged ? y + 52 * s : y + 28 * s, descY = tagged ? y + 88 * s : y + 80 * s;
             float titlePx = 30 * s;
             float maxTitleW = w - pad - 44 * s;
             while (titlePx > 18 * s && ArtworkTheme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
-            ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
-            ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, y + 88 * s, w - pad * 2, 20 * s);   // the arrow sits above this line, so the text can run under it
+            ArtworkTheme.Label(g, title, FD(titlePx), A(ArtworkTheme.Text), x + pad, titleY, 26 * s, 0.3f * s);
+            if (!tagged) using (var b = new SolidBrush(A(ArtworkTheme.Accent))) g.FillRectangle(b, x + pad, titleY + 34 * s, 28 * s, 3 * s);
+            ArtworkTheme.DrawText(g, desc, FB(14 * s), A(ArtworkTheme.Muted), x + pad, descY, w - pad * 2, 20 * s);   // the arrow sits above this line, so the text can run under it
             if (live)
             {
                 float ax = x + w - 44 * s;

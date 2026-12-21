@@ -572,8 +572,8 @@ namespace OpenSmash.Launcher
             {
                 case "vanilla":
                 {
-                    CardTitle(g, "VANILLA", ix, y + 44 * s, iw);
-                    Theme.DrawWrapped(g, "The game as it is.", FB(12.5f * s), A(Theme.Muted), ix, y + 82 * s, iw, Math.Max(16 * s, goY - y - 86 * s));
+                    CardTitle(g, "VANILLA", ix, y + 18 * s, iw);
+                    Theme.DrawWrapped(g, "The game as it is.", FB(12.5f * s), A(Theme.Muted), ix, y + 64 * s, iw, Math.Max(16 * s, goY - y - 68 * s));
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:vanilla", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     if (live) PaintLink(g, "play:vanilla:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);
@@ -581,9 +581,9 @@ namespace OpenSmash.Launcher
                 }
                 case "mods":
                 {
-                    CardTitle(g, "MODDED", ix, y + 44 * s, iw);
+                    CardTitle(g, "MODDED", ix, y + 18 * s, iw);
                     // the preset's box: its name, how many mods, the arrow; opens the list
-                    float selY = y + 78 * s, selH = Math.Min(34 * s, goY - selY - 8 * s);
+                    float selY = y + 64 * s, selH = Math.Min(34 * s, goY - selY - 8 * s);
                     if (selH > 18 * s)
                     {
                         const string sid = "play:preset";
@@ -621,11 +621,14 @@ namespace OpenSmash.Launcher
             PopFade(g, st);
         }
 
-        void CardTitle(Graphics g, string title, float x, float y, float w)
+        // the card's name with a short accent bar under it; returns the name's width
+        float CardTitle(Graphics g, string title, float x, float y, float w)
         {
             float px = 32 * _s;
             while (px > 20 * _s && Theme.TextWidth(g, title, FD(px), 0.3f * _s) > w) px -= 1 * _s;
             Theme.Label(g, title, FD(px), A(Theme.Text), x, y, 30 * _s, 0.3f * _s);
+            using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, x, y + 34 * _s, 28 * _s, 3 * _s);
+            return Theme.TextWidth(g, title, FD(px), 0.3f * _s);
         }
 
         // HDR: Not installed (INSTALL · size), Installing (percent, Cancel), Ready (PLAY HDR, Private room, Uninstall), Update
@@ -635,13 +638,12 @@ namespace OpenSmash.Launcher
             float s = _s, pad = 20 * s;
             var hdr = HdrStatus();
             bool live = _built && !Busy;
-            float bw0 = Badge(g, "HEWDRAW REMIX", ix, y + 16 * s, Color.Empty, Theme.Text, outline: true);
             string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
             string ver = shownVer != null ? "v" + shownVer.TrimStart('v', 'V') : "";
-            if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + bw0 + 10 * s, y + 16 * s, 20 * s, 11 * s * 0.08f);
-            CardTitle(g, "HDR", ix, y + 44 * s, iw);
+            float titleW = CardTitle(g, "HDR", ix, y + 18 * s, iw);
+            if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + titleW + 10 * s, y + 24 * s, 20 * s, 11 * s * 0.08f);
             string size = hdr.DownloadBytes > 0 ? FormatSize(hdr.DownloadBytes) : "";
-            float textY = y + 80 * s, textH = Math.Max(16 * s, goY - textY - 6 * s);
+            float textY = y + 64 * s, textH = Math.Max(16 * s, goY - textY - 6 * s);
             var tf = FB(12.5f * s);
             float lh = 22 * s, ly = goY + (goH - lh) / 2;
             switch (hdr.Phase)

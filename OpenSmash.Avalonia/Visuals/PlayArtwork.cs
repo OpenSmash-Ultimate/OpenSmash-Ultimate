@@ -81,11 +81,11 @@ public sealed partial class ClassicSurface
             {
                 "play:vanilla" => ("", "PLAY VANILLA", "The game as it is."),   // (no tag: "MODS OFF" only said the title again)
                 "play:mods" => ("", "PLAY MODDED", "The game with your enabled mods."),
-                "play:arena" => ("SSBU ARENA", "COMPETITIVE",
+                "play:arena" => ("", "COMPETITIVE",
                     !ArenaSupported ? "Ranked and tournament play. Windows only for now."
                     : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."
                     : "Ranked and tournament play. Opens its download page."),
-                _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
+                _ => ("", "HOST / JOIN", "A private room by code, with your mods."),
             };
             bool live = id == "play:arena" ? ArenaSupported : !Busy;
             bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
