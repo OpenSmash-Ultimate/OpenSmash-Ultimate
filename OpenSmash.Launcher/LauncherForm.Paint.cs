@@ -756,7 +756,7 @@ namespace OpenSmash.Launcher
                 "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
-                "remap" => "SET  THEN PRESS THE PAD'S BUTTON     ESC  BACK",
+                "remap" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "news" => "\u2190 \u2192  POSTS     ENTER  OPEN     ESC  BACK",
                 _ => "ESC  BACK",
             };
