@@ -317,7 +317,29 @@ static int kind_of(u64 g) {
     return K_COMPARE;
 }
 
-static int id_cmp(const void *a, const void *b) { u32 x = *(const u32 *)a, y = *(const u32 *)b; return (x > y) - (x < y); }
+
+static u64 *sm_lazy, *sm_unc;          /* (below) */
+/* SSBU_RB_LAZY_FIRST=1 (OpenSmash runtime round 3, default off; Windows, with the state map and the lazy shadow on): the
+ * first save copies no page of the alias area. It makes every present one read-only and lazy at once - the state its
+ * cold pages reach when a fight's state map starts (see "the shadow's cold pages" below) - so the shadow shares them
+ * with memory from the first save on, and an alias chunk's copy is only reserved: each page of it is committed when
+ * the shadow first needs it (shadow_page, lazy_fill_locked). Before: the first save copied all ~2.1 GB of guest memory
+ * into fully committed chunks (~750 ms, the match's set-up), and the state map gave ~1.9 GB of it back some 300 frames
+ * later - the rollback match's peak (9.1 GB private). The other areas (heap, stacks, modules) are copied as before. */
+static int lazy1_want = -1;
+static long long lazy1_pages, lazy1_copied;
+static double lazy1_ms;
+static int lazy1_on(void) {
+    if (lazy1_want < 0) {
+#ifdef _WIN32
+        const char *e = getenv("SSBU_RB_LAZY_FIRST");
+        lazy1_want = e && *e == '1';
+#else
+        lazy1_want = 0;
+#endif
+    }
+    return lazy1_want;
+}
 
 static Chunk *chunk_of(const u8 *p, int make) {
     u64 id = (u64)(uintptr_t)p >> CH_SHIFT;
@@ -329,18 +351,27 @@ static Chunk *chunk_of(const u8 *p, int make) {
     if (!c) return NULL;
     c->base = (u8 *)(uintptr_t)(id << CH_SHIFT);
     c->kind = kind_of(id << CH_SHIFT);
-    c->copy = VirtualAlloc(NULL, 1ull << CH_SHIFT, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
+    /* (SSBU_RB_LAZY_FIRST: an alias chunk's copy reserved only, every page of it marked not committed - sm_unc) */
+    int reserve_only = lazy1_want > 0 && sm_unc && sm_lazy && c->kind == K_ALIAS;
+    c->copy = VirtualAlloc(NULL, 1ull << CH_SHIFT, reserve_only ? MEM_RESERVE | MEM_TOP_DOWN : MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
     if (!c->copy) { free(c); return NULL; }
+    if (reserve_only) {   /* (whole words: a chunk is 512 pages, 2 MB aligned, so no other chunk shares them) */
+        u64 b = ((id << CH_SHIFT) - ALIAS_BASE) >> 12;
+        for (u32 w = 0; w < CH_PAGES / 64; w++) sm_unc[(b >> 6) + w] = ~0ull;
+    }
     chunk_map[id] = c;
     if (nchunks == chunks_cap) chunk_ids = realloc(chunk_ids, sizeof *chunk_ids * (chunks_cap = chunks_cap ? chunks_cap * 2 : 1024));
-    chunk_ids[nchunks++] = (u32)id;
-    qsort(chunk_ids, nchunks, sizeof *chunk_ids, id_cmp);
+    /* (put in its place: a qsort of the whole list for each new chunk cost the first save some tens of ms, ~1,250 chunks) */
+    u32 at = nchunks;
+    { u32 lo = 0, hi = nchunks; while (lo < hi) { u32 m = (lo + hi) / 2; if (chunk_ids[m] < (u32)id) lo = m + 1; else hi = m; } at = lo; }
+    memmove(chunk_ids + at + 1, chunk_ids + at, sizeof *chunk_ids * (nchunks - at));
+    chunk_ids[at] = (u32)id;
+    nchunks++;
     return c;
 }
 static int is_present(const Chunk *c, u32 i) { return c && (c->present[i >> 6] >> (i & 63) & 1); }
 static void set_present(Chunk *c, u32 i, int on) { if (on) c->present[i >> 6] |= 1ull << (i & 63); else c->present[i >> 6] &= ~(1ull << (i & 63)); }
 static void shadow_ensure(Chunk *c, const u8 *p);   /* (below: the state map's cold pages share memory's) */
-static u64 *sm_lazy, *sm_unc;          /* (below) */
 static volatile LONG64 lazy_pages;
 static int sm_ap_lazy(const u8 *p);
 /* A page's copy in the shadow (committed, and its content there, if it was the page's own: see sm_lazy). */
@@ -455,8 +486,10 @@ void rb_shadow_note(u64 at, u64 size) {
     if (lo < ALIAS_BASE) lo = ALIAS_BASE;
     if (hi > ALIAS_BASE + ALIAS_SIZE) hi = ALIAS_BASE + ALIAS_SIZE;
     AcquireSRWLockExclusive(&sm_lock);
+    /* (SSBU_RB_LAZY_FIRST: the lazy pages only - a copy not committed that holds nothing, an absent page's, is committed
+     * when the shadow first needs it; else a large range mapped there committed its whole copy at once) */
     for (u64 a = (lo - ALIAS_BASE) >> 12, e = (hi - ALIAS_BASE + 0xFFF) >> 12; a < e; a++)
-        if (sm_bit(sm_unc, a)) lazy_fill_locked(a);
+        if (lazy1_want > 0 ? sm_bit(sm_lazy, a) : sm_bit(sm_unc, a)) lazy_fill_locked(a);
     ReleaseSRWLockExclusive(&sm_lock);
 }
 /* Pages [i, e) of the alias area: cold to read-write and hot (sm_lock held). Returns the pages opened. */
@@ -1816,10 +1849,8 @@ static int sm_wanted_fight;   /* (rb_state_map_fight) */
  * (stamped after `before`) hot, every other present alias page cold (read-only). Then the alias
  * area asked whole once more: a page a thread not held wrote between the sync and its protection
  * is hot too. */
-static void sm_begin(u64 before) {
-    double t0 = now_ms();
-    fight_saves = 0;
-    ph_forget_all();
+/* The state map's tables (once): 0 if they could not be made (the state map stays off). */
+static int sm_alloc(void) {
     if (!sm_cold) {
         sm_cold = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         sm_hot = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1834,7 +1865,7 @@ static void sm_begin(u64 before) {
             sm_hv = sm_hash ? VirtualAlloc(NULL, SM_PAGES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
             if (!sm_hv) sm_hash_want = 0;
         }
-        if (!sm_cold || !sm_hot || !sm_steady || !sm_wr || !sm_dirty || !sm_streak || !sm_same) { sm_want = 0; return; }
+        if (!sm_cold || !sm_hot || !sm_steady || !sm_wr || !sm_dirty || !sm_streak || !sm_same) { sm_want = 0; return 0; }
 #ifndef _WIN32
         if (lazy_want < 0) lazy_want = 0;   /* (Linux: the lazy shadow needs the fault handler, see rb_state_map_fight) */
 #else
@@ -1858,6 +1889,13 @@ static void sm_begin(u64 before) {
         if (g && *g) { int v = atoi(g); sm_group = v >= 1 && v <= 512 && !(v & (v - 1)) ? v : 16; }
     }
     if (!sm_veh) sm_veh = AddVectoredExceptionHandler(1, sm_fault);
+    return 1;
+}
+static void sm_begin(u64 before) {
+    double t0 = now_ms();
+    fight_saves = 0;
+    ph_forget_all();
+    if (!sm_alloc()) return;
     u64 cold = 0, hot = 0, stale = 0;
     AcquireSRWLockExclusive(&sm_lock);
     for (u32 i = 0; i < nchunks; i++) {
@@ -1882,10 +1920,14 @@ static void sm_begin(u64 before) {
                 if (is_present(c, k)) sm_open_locked(b + k, b + k + 1);
                 else sm_cold[(b + k) >> 6] &= ~(1ull << ((b + k) & 63));
             }
+        /* (SSBU_RB_LAZY_FIRST: a page still cold here is a lazy one, read-only already - not protected again; the first
+         * save made every page lazy, and protecting ~2.2 GB again cost this ~100 ms at the fight's entrances) */
+#define SM_KEEP(x) (lazy1_want > 0 && sm_bit(sm_cold, b + (x)))
         for (u32 k = 0; k < CH_PAGES;) {
             if (!is_present(c, k) || sm_bit(sm_hot, b + k)) { hot += is_present(c, k); k++; continue; }
+            if (SM_KEEP(k)) { cold++; k++; continue; }
             u32 e = k;
-            while (e < CH_PAGES && is_present(c, e) && !sm_bit(sm_hot, b + e)) e++;
+            while (e < CH_PAGES && is_present(c, e) && !sm_bit(sm_hot, b + e) && !SM_KEEP(e)) e++;
             DWORD old;
             if (VirtualProtect(c->base + ((u64)k << 12), (u64)(e - k) << 12, PAGE_READONLY, &old)) {
                 for (u32 j = k; j < e; j++) sm_cold[(b + j) >> 6] |= 1ull << ((b + j) & 63);
@@ -1893,6 +1935,7 @@ static void sm_begin(u64 before) {
             }
             k = e;
         }
+#undef SM_KEEP
     }
     sm_on = 1;
     ReleaseSRWLockExclusive(&sm_lock);
@@ -2001,6 +2044,77 @@ void rb_state_map_fight(int on) {
     if (!on) sm_end();
 }
 
+/* (SSBU_RB_LAZY_FIRST, the first save, every guest thread held and the GPU's queue drained: see lazy1_want) Every
+ * present page of the alias area made read-only and lazy - present in the shadow, its copy there not committed, memory's
+ * bytes standing for it until a write faults (sm_fault) or the system writes there (rb_guest_writing) and the copy is
+ * made first. A run that cannot be made read-only is left as it is: settle_all copies it, as before. 1 if done, with
+ * *clock the stamp clock taken before any page was made read-only: the next sync asks the alias area from there, so a
+ * page a thread not held wrote after its copy was made (a fault) is copied again, never missed. */
+static int lazy_first(u64 *clock) {
+    if (!lazy1_on()) return 0;
+    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
+    if (lazy_want < 0) { const char *lz = getenv("SSBU_RB_LAZY_SHADOW"); lazy_want = !(lz && *lz == '0'); }
+    if (!sm_want || !lazy_want || !sm_alloc() || !sm_lazy || !sm_unc) { lazy1_want = 0; fprintf(stderr, "[rb] SSBU_RB_LAZY_FIRST: off (needs the state map and the lazy shadow)\n"); return 0; }
+    double t0 = now_ms();
+    static u64 guest[16384][2];
+    u32 ng;
+    kmap(guest, &ng);
+    qsort(guest, ng, sizeof *guest, base_cmp);
+    u64 lo = 0, hi = 0;   /* (the alias area's part the regions reach: the stamps taken over it before anything is protected) */
+    for (u32 g = 0; g < ng; g++) {
+        u64 a = guest[g][0], b = guest[g][0] + guest[g][1];
+        if (b <= ALIAS_BASE || a >= ALIAS_BASE + ALIAS_SIZE) continue;
+        if (a < ALIAS_BASE) a = ALIAS_BASE;
+        if (b > ALIAS_BASE + ALIAS_SIZE) b = ALIAS_BASE + ALIAS_SIZE;
+        if (!lo || a < lo) lo = a;
+        if (b > hi) hi = b;
+    }
+    if (!lo) return 0;
+    *clock = watch_rb_take((u64)(uintptr_t)G2H(lo), (u64)(uintptr_t)G2H(hi));
+    u64 made = 0, left = 0;
+    AcquireSRWLockExclusive(&sm_lock);
+    for (u32 g = 0; g < ng; g++) {
+        u64 a = guest[g][0], b = guest[g][0] + guest[g][1];
+        if (b <= ALIAS_BASE || a >= ALIAS_BASE + ALIAS_SIZE) continue;
+        if (a < ALIAS_BASE) a = ALIAS_BASE;
+        if (b > ALIAS_BASE + ALIAS_SIZE) b = ALIAS_BASE + ALIAS_SIZE;
+        u8 *p = G2H(a), *end = G2H(b);
+        MEMORY_BASIC_INFORMATION m;
+        while (p < end && VirtualQuery(p, &m, sizeof m)) {
+            u8 *re = (u8 *)m.BaseAddress + m.RegionSize;
+            if (re > end) re = end;
+            if (!rw_committed(&m)) { p = re; continue; }
+            while (p < re) {   /* (a chunk's part at a time) */
+                u8 *ce = (u8 *)(uintptr_t)((((u64)(uintptr_t)p >> CH_SHIFT) + 1) << CH_SHIFT);
+                if (ce > re) ce = re;
+                Chunk *c = chunk_of(p, 1);
+                DWORD old;
+                if (c && c->kind == K_ALIAS && VirtualProtect(p, (SIZE_T)(ce - p), PAGE_READONLY, &old)) {
+                    for (u8 *q = p; q < ce; q += 0x1000) {
+                        u64 i = sm_ap(q);
+                        set_present(c, (u32)((q - c->base) >> 12), 1);
+                        if (!sm_bit(sm_unc, i)) {   /* (a copy committed already - never on a first save: copied now, not shared) */
+                            memcpy(c->copy + (q - c->base), q, 0x1000);
+                            continue;
+                        }
+                        sm_cold[i >> 6] |= 1ull << (i & 63);
+                        sm_lazy[i >> 6] |= 1ull << (i & 63);
+                        made++;
+                    }
+                } else left += (u64)(ce - p) >> 12;
+                p = ce;
+            }
+        }
+    }
+    InterlockedExchangeAdd64(&lazy_pages, (LONG64)made);
+    ReleaseSRWLockExclusive(&sm_lock);
+    lazy1_pages += (long long)made; lazy1_copied += (long long)left;
+    lazy1_ms = now_ms() - t0;
+    fprintf(stderr, "[rb] SAVE 1 lazy (SSBU_RB_LAZY_FIRST): %llu alias pages (%llu MB) shared with memory, read-only, in %.1f ms; %llu pages left to be copied\n",
+            made, made >> 8, lazy1_ms, left);
+    return 1;
+}
+
 /* *lost: the older states can't be rebuilt from this save on (memory ran out for the undo record). */
 static int memory_save(int *lost) {
     double t0 = now_ms();
@@ -2012,9 +2126,12 @@ static int memory_save(int *lost) {
         undo_to = NULL;
         mstat.whole_pages = 0;
         ph_forget_all();
+        u64 lazy_clock = 0;
+        int lazy_done = lazy_first(&lazy_clock);   /* (SSBU_RB_LAZY_FIRST: the alias area's pages shared, not copied) */
         settle_all(1);
         undo_to = keep;
         watches_reset();
+        if (lazy_done) shadow_seen = lazy_clock;   /* (the alias area asked from before its pages were made read-only) */
         rb_mem_nchanged = 0;
         mstat.t[0] = now_ms() - t0;
         mstat.whole = 1; mstat.pages = mstat.whole_pages;
