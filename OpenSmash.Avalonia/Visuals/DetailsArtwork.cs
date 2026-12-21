@@ -372,7 +372,7 @@ public sealed partial class ClassicSurface
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
             float cwIn = Math.Min(cw, 720 * s);
-            float ch = Math.Min(viewH, 420 * s);
+            float ch = Math.Min(viewH, (string.IsNullOrEmpty(_updateDetail) ? 296 : 356) * s);   // (as tall as what it holds: no empty band above the versions)
             float pad = 30 * s;
             using (var p = ArtworkTheme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
@@ -415,9 +415,9 @@ public sealed partial class ClassicSurface
             bool canCheck = !_updateChecking && !_updateApplying;
             // Rebuild action (main's update:build, tools/rebuild-all.ps1): MainWindow.RebuildAll.
             bool canBuild = !Busy && canCheck;
-            ArtworkTheme.ButtonAnimated(g, "BUILD GAME + LAUNCHER", xBuild, by, wBuild, bh, s, true, Hov("update:build", canBuild && _hover == "update:build"), canBuild, 11 * s, _alpha, press: Press("update:build"));
+            ArtworkTheme.ButtonAnimated(g, "BUILD GAME + LAUNCHER", xBuild, by, wBuild, bh, s, false, Hov("update:build", canBuild && _hover == "update:build"), canBuild, 11 * s, _alpha, press: Press("update:build"));
             if (canBuild) AddHit("update:build", xBuild, by, wBuild, bh);
-            ArtworkTheme.ButtonAnimated(g, _updateState == "checking" ? "CHECKING\u2026" : "CHECK FOR UPDATE", xCheck, by, wCheck, bh, s, false, Hov("update:check", canCheck && _hover == "update:check"), canCheck, 12 * s, _alpha, press: Press("update:check"));
+            ArtworkTheme.ButtonAnimated(g, _updateState == "checking" ? "CHECKING\u2026" : "CHECK FOR UPDATE", xCheck, by, wCheck, bh, s, !showApply, Hov("update:check", canCheck && _hover == "update:check"), canCheck, 12 * s, _alpha, press: Press("update:check"));
             if (canCheck) AddHit("update:check", xCheck, by, wCheck, bh);
             bool canApply = _updateState == "available" && !_updateApplying && !_updateChecking;
             if (showApply)
