@@ -1892,16 +1892,16 @@ namespace OpenSmash.Launcher
             int count = _newMods.Count;
             bool build = _newMods.Any(n => !ModHasPlugin(n));
             string names = string.Join(", ", _newMods.Take(4));
-            if (count > 4) names += $" and {count - 4} more";
+            if (count > 4) names += UiLocale.Format(" and {0} more", count - 4);
             string body = count == 1
-                ? UiLocale.Interpolate($"{names} is new in the mods folder.")
-                : UiLocale.Interpolate($"{names} are new in the mods folder.");
+                ? UiLocale.Format("{0} is new in the mods folder.", names)
+                : UiLocale.Format("{0} are new in the mods folder.", names);
             if (build)
                 body += count == 1
-                    ? " Build its plugin now, or your other mods break. Only the plugin is built, not the game."
-                    : " Build their plugins now, or your other mods break. Only the plugins are built, not the game.";
+                    ? UiLocale.Text(" Build its plugin now, or your other mods break. Only the plugin is built, not the game.")
+                    : UiLocale.Text(" Build their plugins now, or your other mods break. Only the plugins are built, not the game.");
             else
-                body += count == 1 ? " Add it now, or your other mods break." : " Add them now, or your other mods break.";
+                body += count == 1 ? UiLocale.Text(" Add it now, or your other mods break.") : UiLocale.Text(" Add them now, or your other mods break.");
             float mw = 660 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
             float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))

@@ -4348,7 +4348,7 @@ namespace OpenSmash.Launcher
                 return UiLocale.Text("These mods have new plugin files. Refresh rebuilds just their plugins, not the game.\n\n") +
                     string.Join("\n", waiting.Take(8));
             if (!string.IsNullOrEmpty(reason))
-                return "A moveset plugin needs rebuilding. Refresh rebuilds just the plugin, not the game.";
+                return UiLocale.Text("A moveset plugin needs rebuilding. Refresh rebuilds just the plugin, not the game.");
             return "";
         }
 
@@ -4364,21 +4364,21 @@ namespace OpenSmash.Launcher
             if (!string.IsNullOrEmpty(reason) && !(waiting.Count > 0 && sameAsWaiting))
             {
                 if (reason.Contains("hooks a function"))
-                    parts.Add("A mod hooks the middle of a function. Update once so the hook can run.");
+                    parts.Add(UiLocale.Text("A mod hooks the middle of a function. Update once so the hook can run."));
                 else if (reason.StartsWith("the plugin "))
                     parts.Add(reason.Substring("the plugin ".Length).Replace(" isn't in the game", "") + UiLocale.Text(" was added. Update once so it can run."));
                 else if (reason.Contains("an older release"))
-                    parts.Add("Smashline is out of date. HDR and new movesets need the current one, and UPDATE PLUGINS downloads and builds it.");
+                    parts.Add(UiLocale.Text("Smashline is out of date. HDR and new movesets need the current one, and UPDATE PLUGINS downloads and builds it."));
                 else if (reason.Contains("isn't in the game") || reason.Contains("isn't fetched"))
-                    parts.Add("A community plugin your mods need isn't in the game yet.");
+                    parts.Add(UiLocale.Text("A community plugin your mods need isn't in the game yet."));
                 else if (reason.Contains("patches.txt"))
-                    parts.Add("A mod patches the game's code. Update once to apply the patch.");
+                    parts.Add(UiLocale.Text("A mod patches the game's code. Update once to apply the patch."));
                 else if (reason.Contains("newer than"))
-                    parts.Add("The game changed. Update once so Play runs the new code.");
+                    parts.Add(UiLocale.Text("The game changed. Update once so Play runs the new code."));
                 else if (sameAsWaiting)
-                    parts.Add("A moveset's plugin still needs building.");
+                    parts.Add(UiLocale.Text("A moveset's plugin still needs building."));
                 else if (reason.Contains("isn't built"))
-                    parts.Add("The game isn't built yet.");
+                    parts.Add(UiLocale.Text("The game isn't built yet."));
                 else
                     parts.Add(reason);
             }

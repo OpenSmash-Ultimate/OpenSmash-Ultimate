@@ -570,6 +570,26 @@
     "Auto (DXVK)": "Automatisch (DXVK)",
     "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "Automatisch: Vulkan auf einer AMD-, NVIDIA- oder Intel-Karte (dort kein Ruckeln bei der ersten Nutzung), Direct3D 11 auf allen anderen. Direct3D 11 oder Vulkan: genau das auf jeder Karte.",
     "Find some with Browse mods above. New ones turn on by themselves.": "Finde welche über „Mods durchsuchen“ oben. Neue schalten sich von selbst ein.",
-    "The log shows up here.": "Das Protokoll erscheint hier."
+    "The log shows up here.": "Das Protokoll erscheint hier.",
+    "{0} is new in the mods folder.": "{0} ist neu im Mod-Ordner.",
+    "{0} are new in the mods folder.": "{0} sind neu im Mod-Ordner.",
+    " and {0} more": " und {0} weitere",
+    " Build its plugin now, or your other mods break. Only the plugin is built, not the game.": " Erstelle jetzt sein Plugin, sonst gehen deine anderen Mods kaputt. Nur das Plugin wird erstellt, nicht das Spiel.",
+    " Build their plugins now, or your other mods break. Only the plugins are built, not the game.": " Erstelle jetzt ihre Plugins, sonst gehen deine anderen Mods kaputt. Nur die Plugins werden erstellt, nicht das Spiel.",
+    " Add it now, or your other mods break.": " Füge es jetzt hinzu, sonst gehen deine anderen Mods kaputt.",
+    " Add them now, or your other mods break.": " Füge sie jetzt hinzu, sonst gehen deine anderen Mods kaputt.",
+    " has a new plugin file. Refresh rebuilds just that plugin, not the game.": " hat eine neue Plugin-Datei. Aktualisieren erstellt nur dieses Plugin neu, nicht das Spiel.",
+    " has a plugin that isn't ready. Until you update, matches use the vanilla fighter.": " hat ein Plugin, das noch nicht bereit ist. Bis du aktualisierst, nutzen Matches den Original-Kämpfer.",
+    " was added. Update once so it can run.": " wurde hinzugefügt. Einmal aktualisieren, damit es laufen kann.",
+    "These mods have new plugin files. Refresh rebuilds just their plugins, not the game.\n\n": "Diese Mods haben neue Plugin-Dateien. Aktualisieren erstellt nur ihre Plugins neu, nicht das Spiel.\n\n",
+    "These mods have plugins that aren't ready. Until you update, matches use the vanilla fighters.\n\n": "Diese Mods haben Plugins, die noch nicht bereit sind. Bis du aktualisierst, nutzen Matches die Original-Kämpfer.\n\n",
+    "The game isn't built yet.": "Das Spiel ist noch nicht erstellt.",
+    "Add the DLC you dumped from your Switch (.nsp, .nsz or .xci files, or an installed-content folder). Nothing is copied; the fighters, stages and music are already in the 13.0.5 update.": "Füge die DLC hinzu, die du von deiner Switch gesichert hast (.nsp-, .nsz- oder .xci-Dateien oder ein Ordner mit installierten Inhalten). Nichts wird kopiert; Kämpfer, Stages und Musik sind schon im Update 13.0.5.",
+    "Turned on: DLC {0}.": "Aktiviert: DLC {0}.",
+    "To add more, pick your other DLC files. The ones already on stay on.": "Für mehr wähle deine anderen DLC-Dateien. Bereits aktivierte bleiben an.",
+    "About 14 GB less. Don't move your game files. Applies at the next build.": "Etwa 14 GB weniger. Verschiebe deine Spieldateien nicht. Gilt ab dem nächsten Erstellen.",
+    "Controller file": "Controller-Datei",
+    "Edit controllers.ini": "controllers.ini bearbeiten",
+    "On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.": "An: zeigt weitere Zeilen darunter (Mauszeiger ausblenden, Timer-Position, Vorausgepufferte Frames, FPS anzeigen und Grafikkarte). Aus: nur die alltäglichen."
   }
 }

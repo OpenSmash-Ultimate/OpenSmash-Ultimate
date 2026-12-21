@@ -569,6 +569,26 @@
     "Auto (DXVK)": "자동 (DXVK)",
     "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card.": "자동: AMD, NVIDIA, Intel 카드에서는 Vulkan(처음 사용할 때 끊김 없음), 그 밖의 카드에서는 Direct3D 11. Direct3D 11 또는 Vulkan: 어떤 카드에서든 그것을 사용합니다.",
     "Find some with Browse mods above. New ones turn on by themselves.": "위의 모드 찾아보기에서 찾아보세요. 새 모드는 자동으로 켜집니다.",
-    "The log shows up here.": "로그가 여기에 표시됩니다."
+    "The log shows up here.": "로그가 여기에 표시됩니다.",
+    "{0} is new in the mods folder.": "{0}이(가) 모드 폴더에 새로 있습니다.",
+    "{0} are new in the mods folder.": "{0}이(가) 모드 폴더에 새로 있습니다.",
+    " and {0} more": " 외 {0}개",
+    " Build its plugin now, or your other mods break. Only the plugin is built, not the game.": " 지금 플러그인을 빌드하지 않으면 다른 모드가 작동하지 않습니다. 게임이 아니라 플러그인만 빌드합니다.",
+    " Build their plugins now, or your other mods break. Only the plugins are built, not the game.": " 지금 플러그인을 빌드하지 않으면 다른 모드가 작동하지 않습니다. 게임이 아니라 플러그인만 빌드합니다.",
+    " Add it now, or your other mods break.": " 지금 추가하지 않으면 다른 모드가 작동하지 않습니다.",
+    " Add them now, or your other mods break.": " 지금 추가하지 않으면 다른 모드가 작동하지 않습니다.",
+    " has a new plugin file. Refresh rebuilds just that plugin, not the game.": "에 새 플러그인 파일이 있습니다. 새로 고침은 게임이 아니라 그 플러그인만 다시 빌드합니다.",
+    " has a plugin that isn't ready. Until you update, matches use the vanilla fighter.": "의 플러그인이 아직 준비되지 않았습니다. 업데이트하기 전까지 대전에서는 원래 파이터를 사용합니다.",
+    " was added. Update once so it can run.": "이(가) 추가되었습니다. 한 번 업데이트하면 실행됩니다.",
+    "These mods have new plugin files. Refresh rebuilds just their plugins, not the game.\n\n": "이 모드들에 새 플러그인 파일이 있습니다. 새로 고침은 게임이 아니라 그 플러그인만 다시 빌드합니다.\n\n",
+    "These mods have plugins that aren't ready. Until you update, matches use the vanilla fighters.\n\n": "이 모드들의 플러그인이 아직 준비되지 않았습니다. 업데이트하기 전까지 대전에서는 원래 파이터를 사용합니다.\n\n",
+    "The game isn't built yet.": "게임이 아직 빌드되지 않았습니다.",
+    "Add the DLC you dumped from your Switch (.nsp, .nsz or .xci files, or an installed-content folder). Nothing is copied; the fighters, stages and music are already in the 13.0.5 update.": "Switch에서 덤프한 DLC(.nsp, .nsz, .xci 파일 또는 설치된 콘텐츠 폴더)를 추가하세요. 아무것도 복사하지 않습니다. 파이터, 스테이지, 음악은 이미 13.0.5 업데이트에 들어 있습니다.",
+    "Turned on: DLC {0}.": "켜짐: DLC {0}.",
+    "To add more, pick your other DLC files. The ones already on stay on.": "더 추가하려면 다른 DLC 파일을 고르세요. 이미 켜진 것은 그대로 켜져 있습니다.",
+    "About 14 GB less. Don't move your game files. Applies at the next build.": "약 14GB 절약. 게임 파일을 옮기지 마세요. 다음 빌드부터 적용됩니다.",
+    "Controller file": "컨트롤러 파일",
+    "Edit controllers.ini": "controllers.ini 편집",
+    "On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.": "켜기: 아래에 행을 더 표시합니다(마우스 커서 숨기기, 타이머 위치, 미리 대기하는 프레임, FPS 표시, 그래픽 카드). 끄기: 자주 쓰는 행만."
   }
 }
