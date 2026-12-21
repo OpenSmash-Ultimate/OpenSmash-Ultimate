@@ -661,7 +661,7 @@ namespace OpenSmash.Launcher
             {
                 case HdrPhase.NotInstalled:
                 {
-                    Theme.DrawWrapped(g, size != "" ? UiLocale.Format("Not installed ({0}). Online in private rooms.", size) : UiLocale.Text("Not installed. Online in private rooms."), tf, A(Theme.Muted), ix, textY, iw, textH);
+                    // (2026-12-20: no line about HDR here; INSTALL shows the size and "What is HDR?" says the rest)
                     string label = size != "" ? UiLocale.Format("INSTALL  ·  {0}", size) : "INSTALL";
                     float bw = ButtonWidth(g, label, bpx, 110 * s);
                     PaintButton(g, "hdr:install", label, x + w - pad - bw, goY, bw, goH, false, live, bpx);
@@ -681,7 +681,7 @@ namespace OpenSmash.Launcher
                 }
                 case HdrPhase.Ready:
                 {
-                    Theme.DrawWrapped(g, "HewDraw Remix, ready. Online in private rooms with HDR players.", tf, A(Theme.Muted), ix, textY, iw, Math.Max(16 * s, textH - 20 * s));
+                    // (2026-12-20: no description line, only the queue below)
                     // (Quickplay's queue: HDR's own lobby code in HDR mode - tools/hdr_queue.py, OpenSmash.Core.HdrQueue)
                     if (textH >= 36 * s) Theme.Label(g, HdrQueueLine(), FB(11.5f * s, true), A(Theme.Text), ix, textY + textH - 18 * s, 18 * s);
                     float bw = ButtonWidth(g, "PLAY HDR", bpx, 110 * s);
