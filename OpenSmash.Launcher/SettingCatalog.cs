@@ -93,7 +93,6 @@ namespace OpenSmash.Launcher
                     Values = new[] { "1", "0" }, Labels = new[] { "When idle", "Never" } },
 
             // ---- Online (the rows a lobby choice does not use are hidden: OpenSmash.Core.OnlineSettings.Shown)
-            new() { Key = "name", Tab = "Online", Label = "Your name", GameLabel = "Your name", Kind = SettingKind.Text },
             // (every choice; "host" is listed only while the game's menu has it set: the launchers filter it)
             new() { Key = "lobby", Tab = "Online", Label = "Online mode", GameLabel = "Play online in",
                     Values = SettingDefaults.Choices["lobby"],
@@ -108,6 +107,7 @@ namespace OpenSmash.Launcher
                     Help = "For example 192.168.1.20:39420." },
             new() { Key = "direct", Tab = "Online", Label = "Direct connections", GameLabel = "Direct connections",
                     Values = OnOff, Labels = OnOffLabels },
+            new() { Key = "name", Tab = "Online", Label = "Your name", GameLabel = "Your name", Kind = SettingKind.Text },   // (below Online mode and the rows it shows: Offline greys it out)
             // (display.ini net_ping, SSBU_NET_PING: each other player's ping and the input delay in an online rollback fight)
             new() { Key = "net_ping", Tab = "Online", Label = "Show ping",
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" } },
