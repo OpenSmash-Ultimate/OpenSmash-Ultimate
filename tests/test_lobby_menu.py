@@ -171,6 +171,12 @@ class Menu:
     def toast(self):
         return self.ask('toast')[len('toast '):]
 
+    def toast_when(self, text, wait=5.0):
+        """The message, waiting up to `wait` s for that one: match_follow says it on a later frame than the row's value."""
+        got = []
+        until(lambda: got.append(self.toast()) or got[-1] == text, wait)
+        return got[-1]
+
     def net(self, wait=5):
         """(version asked for, version spoken (0: not joined), joined to a lobby)."""
         return tuple(map(int, self.ask(f'net {wait}', wait + 10).split()[1:]))
@@ -1083,28 +1089,28 @@ class Matchmaking(MenuTest):
         self.assertRegex(m.value_until('Find a match', lambda v: v.startswith('searching')), r'^searching\.\.\. 0:0\d$')
         self.assertEqual(m.row('Lobby')['value'], '5 players, 2 searching')
         m.key('ENTER')
-        self.assertEqual(m.toast(), 'Searching already')
+        self.assertEqual(m.toast_when('Searching already'), 'Searching already')
         lobby.send(R.MATCH_STATE, match_state(sid, 2, role=2, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: v.startswith('with')), 'with Bravo: they host')
-        self.assertEqual(m.toast(), 'Matched with Bravo: they host (their room comes first in Rooms List)')
+        self.assertEqual(m.toast_when('Matched with Bravo: they host (their room comes first in Rooms List)'), 'Matched with Bravo: they host (their room comes first in Rooms List)')
         self.assertIn('Leave the match', m.labels())
         lobby.send(R.MATCH_STATE, match_state(sid, 2, role=2, flags=1, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: 'open' in v), 'with Bravo: their room is open')
-        self.assertEqual(m.toast(), "Bravo's room is open (Local Wireless > Rooms List)")
+        self.assertEqual(m.toast_when("Bravo's room is open (Local Wireless > Rooms List)"), "Bravo's room is open (Local Wireless > Rooms List)")
         self.assertIn('close this menu, then Local Wireless > Rooms List', m.row('Find a match')['help'])
         lobby.send(R.MATCH_STATE, match_state(sid, 4, role=2, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: 'left' in v), 'Bravo cancelled or left')
-        self.assertEqual(m.toast(), 'Matchmaking: Bravo cancelled or left')
+        self.assertEqual(m.toast_when('Matchmaking: Bravo cancelled or left'), 'Matchmaking: Bravo cancelled or left')
         self.assertNotIn('Leave the match', m.labels())
         m.go_to('Find a match')
         m.key('ENTER')   # (again: a new search)
         sid = match_sent(lobby, 1, sid)
         lobby.send(R.MATCH_STATE, match_state(sid, 2, role=1, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: v.startswith('with')), 'with Bravo: you host')
-        self.assertEqual(m.toast(), 'Matched with Bravo: you host (Local Wireless > Create a Room)')
+        self.assertEqual(m.toast_when('Matched with Bravo: you host (Local Wireless > Create a Room)'), 'Matched with Bravo: you host (Local Wireless > Create a Room)')
         m.go_to('Leave the match')
         m.key('ENTER')
-        self.assertEqual(m.toast(), 'You left the match')
+        self.assertEqual(m.toast_when('You left the match'), 'You left the match')
         self.assertEqual(match_sent(lobby, 0), sid)
         self.assertEqual(m.row('Find a match')['value'], 'not searching')
         self.assertEqual(m.at()['label'], 'Rooms')   # (the row under the one gone)
@@ -1134,7 +1140,7 @@ class Matchmaking(MenuTest):
         sid = match_sent(lobby, 1)
         m.go_to('Stop searching')
         m.key('ENTER')
-        self.assertEqual(m.toast(), 'Search stopped')
+        self.assertEqual(m.toast_when('Search stopped'), 'Search stopped')
         self.assertEqual(match_sent(lobby, 0), sid)
         self.assertEqual(m.labels()[:3], ['Lobby', 'Find a match', 'Rooms'])
 
