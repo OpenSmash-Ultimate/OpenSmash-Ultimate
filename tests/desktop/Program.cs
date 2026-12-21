@@ -367,6 +367,14 @@ finally
 {
     // Release any owned startup fixture before removing its unique test folder.
     if(Directory.Exists(root)){File.WriteAllText(Path.Combine(root,"game-survived.txt.release"),"");await Task.Delay(150).ConfigureAwait(false);}
-    // root is a freshly-created, unique temp directory owned only by this test.
-    Directory.Delete(root, recursive: true);
+    // root is a freshly-created, unique temp directory owned only by this test. (2026-12-20) A helper the checks started can
+    // still hold a folder for a moment on Windows: a few tries, then left to the OS, so that a failure above is the one shown
+    // (an IOException here used to replace it).
+    for(int attempt=0;Directory.Exists(root);attempt++)
+    {
+        try{Directory.Delete(root, recursive: true);}
+        catch(IOException e) when(attempt<9){await Task.Delay(300).ConfigureAwait(false);_=e;}
+        catch(IOException e){Console.WriteLine("note: test folder left behind: "+e.Message);break;}
+        catch(UnauthorizedAccessException e){Console.WriteLine("note: test folder left behind: "+e.Message);break;}
+    }
 }
