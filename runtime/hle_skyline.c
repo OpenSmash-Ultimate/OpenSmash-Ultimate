@@ -280,7 +280,7 @@ static void csk_adding(void) {   /* (csk_add_traced: a character, on the callbac
 static struct { unsigned long tid; u64 last_ns; int run, after; } ev[EV_MAX];   /* (20 ms sleepers; after: sleeps begun since the gate's wait began) */
 static SRWLOCK ev_lock = SRWLOCK_INIT;
 static volatile u64 gate_wait_ns;   /* (when a hook began waiting: 0 none yet) */
-static int gate_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_MODS_GATE_FAST"); v = e && *e == '1'; } return v; }
+static int gate_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_MODS_GATE_FAST"); v = !(e && *e == '0'); }   /* (test/os-opt: on by default; =0 off) */ return v; }
 void skyline_note_sleep(unsigned long long ns) {   /* (kernel.c: SleepThread) - the callbacks' round over */
     static int trace = -1, traced;
     if (trace < 0) { const char *e = getenv("SSBU_MODS_GATE_TRACE"); trace = e && *e == '1'; }

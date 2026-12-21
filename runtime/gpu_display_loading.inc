@@ -56,12 +56,12 @@ typedef int (WINAPI *la_drawi_t)(void *, void *, INT, INT, INT, INT);
 /* SSBU_LOADING_ANIM_FAST=2 (OpenSmash runtime round 3): the same, and the parts that do not move - Kong's black silhouette
  * and Kong - drawn once, at the window's size, into a PARGB picture of their own (LA.still) that each frame puts 1:1 over
  * the arm: one bicubic scaled draw a frame instead of three. Made again when the window's size changes. */
-static int la_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_FAST"); v = e && (*e == '1' || *e == '2') ? *e - '0' : 0; } return v; }
+static int la_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_FAST"); v = e && (*e == '0' || *e == '1' || *e == '2') ? *e - '0' : 2; } return v; }   /* (test/os-opt: 2 by default; =0 off) */
 /* SSBU_LOADING_ANIM_STOP=1 (OpenSmash runtime round 3, default 0 = as before): the animation also stops at the game's first
  * frame when that frame is not shown (no window to show it in: the display off, the window with no size), and paints
  * nothing while the window is minimised or hidden. Before, with the monitor in standby, no present ever happened, so it
  * painted all game long: ~4 ms of the window thread's CPU a frame in fights. */
-static int la_stop_unshown(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_STOP"); v = e && *e == '1'; } return v; }
+static int la_stop_unshown(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_STOP"); v = !(e && *e == '0'); }   /* (test/os-opt: on by default; =0 off) */ return v; }
 static void *la_pargb(HMODULE g, void *img) {   /* (the picture as a PARGB bitmap; the original kept if anything fails) */
     la_size_t w_of = (la_size_t)(void *)GetProcAddress(g, "GdipGetImageWidth"), h_of = (la_size_t)(void *)GetProcAddress(g, "GdipGetImageHeight");
     la_clone_t clone = (la_clone_t)(void *)GetProcAddress(g, "GdipCloneBitmapAreaI");

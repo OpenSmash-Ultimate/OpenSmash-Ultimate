@@ -1889,7 +1889,7 @@ static int kpool_n, kpool_want = -1;
 void *kernel_rb_save(void) {
     if (kpool_want < 0) {
         const char *e = getenv("SSBU_RB_KPOOL");
-        kpool_want = e && *e == '1';
+        kpool_want = !(e && *e == '0');   /* (test/os-opt: SSBU_RB_KPOOL on by default; =0 off) */
         fprintf(stderr, "[rb] kernel snapshot: %llu KB a state%s\n", (unsigned long long)(sizeof(KSnap) >> 10), kpool_want ? " (SSBU_RB_KPOOL: reused)" : "");
     }
     KSnap *s = NULL;

@@ -123,7 +123,7 @@ static int stack_in_use(const u8 *blk, const u64 *live, u32 nlive) {
 }
 
 void *fiber_rb_save(u64 *bytes, u32 *suspended, const u64 *live, u32 nlive, u32 *in_use) {
-    if (fpool_want < 0) { const char *e = getenv("SSBU_RB_KPOOL"); fpool_want = e && *e == '1'; }
+    if (fpool_want < 0) { const char *e = getenv("SSBU_RB_KPOOL"); fpool_want = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     FSnap *s = NULL;
     if (fpool_want) { AcquireSRWLockExclusive(&fpool_lock); if (fpool_n) s = fpool[--fpool_n]; ReleaseSRWLockExclusive(&fpool_lock); }
     FSave *keep_v = s ? s->v : NULL; u32 keep_cap = s ? s->vcap : 0;

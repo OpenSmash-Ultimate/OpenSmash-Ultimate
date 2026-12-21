@@ -337,7 +337,7 @@ static int lazy1_on(void) {
     if (lazy1_want < 0) {
 #ifdef _WIN32
         const char *e = getenv("SSBU_RB_LAZY_FIRST");
-        lazy1_want = e && *e == '1';
+        lazy1_want = !(e && *e == '0');   /* (test/os-opt: on by default; =0 off) */
 #else
         lazy1_want = 0;
 #endif
@@ -883,7 +883,7 @@ static DWORD WINAPI jobs_worker(void *p) {
 }
 static void jobs_run(void) {
     double t = now_ms();
-    if (undo_nt < 0) { const char *e = getenv("SSBU_RB_UNDO_NT"); undo_nt = e && *e == '1'; }
+    if (undo_nt < 0) { const char *e = getenv("SSBU_RB_UNDO_NT"); undo_nt = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (nworkers < 0) {
         const char *e = getenv("SSBU_RB_COPY_THREADS");
         /* (half the logical processors, 4 to 8: the guest threads are held while they copy. 8 against 4 on a 16-thread
@@ -1478,7 +1478,7 @@ static u64 cmp_word(u64 i) { return (sm_cmp > 0 ? sm_hot[i] : sm_steady[i]) & ~s
  * not it and its shadow copy; else byte for byte as before. */
 static int cool_hash = -1;
 static void sm_cool(void) {
-    if (cool_hash < 0) { const char *e = getenv("SSBU_RB_COOL_HASH"); cool_hash = e && *e == '1'; }
+    if (cool_hash < 0) { const char *e = getenv("SSBU_RB_COOL_HASH"); cool_hash = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     AcquireSRWLockExclusive(&sm_lock);
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
@@ -1950,7 +1950,7 @@ static int sm_alloc(void) {
         const char *g = getenv("SSBU_RB_SM_GROUP");
         if (g && *g) { int v = atoi(g); sm_group = v >= 1 && v <= 512 && !(v & (v - 1)) ? v : 16; }
         const char *nr = getenv("SSBU_RB_SM_COLD_NEAR");
-        sm_cold_near = nr && atoi(nr) > 0 ? atoi(nr) : 0;
+        sm_cold_near = !nr || !*nr ? 2 : atoi(nr) > 0 ? atoi(nr) : 0;   /* (test/os-opt: 2 by default; =0 off) */
         if (sm_cold_near > 250) sm_cold_near = 250;
         if (sm_cold_near) sm_near = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     }
@@ -2450,7 +2450,7 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
     flags_once();
     memset(mstat.t, 0, sizeof mstat.t);
     ld_defer = beside;
-    if (load_uskip < 0) { const char *e = getenv("SSBU_RB_LOAD_UNDO_SKIP"); load_uskip = e && *e == '1'; }
+    if (load_uskip < 0) { const char *e = getenv("SSBU_RB_LOAD_UNDO_SKIP"); load_uskip = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (load_uskip > 0 && age > 0 && sm_on && sm_cmp > 0 && !sm_uskip) sm_uskip = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     uskip_now = load_uskip > 0 && age > 0 && sm_on && sm_cmp > 0 && sm_uskip;
     if (uskip_now) undo_uskip_marks(age, 1);

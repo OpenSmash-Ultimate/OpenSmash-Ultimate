@@ -2608,7 +2608,7 @@ static int mod_retire(u64 v) {   /* (mod_lock held, exclusive) 0: no room, so th
 }
 static void mod_drop_init(u32 vendor) {
     const char *v = getenv("SSBU_VK_MOD_DROP");
-    int mode = v ? atoi(v) : 0;
+    int mode = v && *v ? atoi(v) : 2;   /* (test/os-opt: 2 = AMD only by default; =0 off) */
     if (!mode || vk_warm_only_early()) return;
     if (mode == 2 && vendor != 0x1002) {
         fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP=2: not an AMD card, the shader modules are kept\n");
@@ -7061,8 +7061,8 @@ static void pipeline_cache_drop_tick(void) {   /* (each frame, the drawing threa
     static u32 fight_frames, off_frames;
     if (want < 0) {
         const char *e = getenv("SSBU_VK_CACHE_DROP"), *a = getenv("SSBU_VK_CACHE_DROP_AT");
-        want = e && (*e == '1' || *e == '2');
-        pc_drop_mode = want ? *e - '0' : 0;
+        want = !e || !*e || *e == '1' || *e == '2';   /* (test/os-opt: 1 by default; =0 off) */
+        pc_drop_mode = !want ? 0 : e && *e ? *e - '0' : 1;
         if (a && atoi(a) > 0) at = atoi(a);
     }
     if (!want || pc_lost) return;

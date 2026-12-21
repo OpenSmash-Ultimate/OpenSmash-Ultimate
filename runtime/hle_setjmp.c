@@ -72,7 +72,7 @@ static SRWLOCK sj_pool_lock = SRWLOCK_INIT;
 
 void *setjmp_rb_save(u32 *count) {
     u32 n = 0;
-    if (sj_pool_want < 0) { const char *e = getenv("SSBU_RB_KPOOL"); sj_pool_want = e && *e == '1'; }
+    if (sj_pool_want < 0) { const char *e = getenv("SSBU_RB_KPOOL"); sj_pool_want = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     AcquireSRWLockShared(&lock);
     for (u32 b = 0; b < BUCKETS; b++) for (Record *r = table[b]; r; r = r->next) n++;
     SjHead *h = NULL;
