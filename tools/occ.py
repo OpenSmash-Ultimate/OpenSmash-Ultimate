@@ -108,6 +108,8 @@ class Emitter:
         self.native = native     # occ_native.Native, or None: every statement through its helper
         self.stats = {"helper_calls": 0, "native": 0}
         self._tables = []        # (offset, [label keys]) of the jump tables, filled in at the end
+        self.callees = set()     # (every function the compiled ones call, as lift_function returns them)
+        self.traps = 0           # (instructions not translated)
 
     # ------------------------------------------------------------------ small pieces
     def string(self, s):
@@ -214,6 +216,7 @@ class Emitter:
             try:
                 falls = self.insn(w, pc)
             except Unsupported:
+                self.traps += 1
                 self.trap(L.base + pc, "unsupported")
                 falls = True
         if falls and L.fend in L.entries:   # (runs on into the next function: TAIL)
@@ -222,6 +225,7 @@ class Emitter:
         elif falls:
             self.trap(L.base + L.fend, "fell off the end of a function")
         a.resolve()
+        self.callees |= L.callees
         self.defined.append((f"f_{L.base + start:x}", begin, a.here()))
 
     def insn(self, w, pc):
@@ -576,7 +580,8 @@ class Emitter:
 
 def emit_object(lifter, funcs, path, native=None, log=None):
     """Compile funcs ([(start, size)]) of the lifter's module into the object `path`. Returns (compiled offsets,
-    {offset: reason} of those left to the C path, helpers {name: statement}, stats)."""
+    {offset: reason} of those left to the C path, helpers {name: statement}, stats: with "callees", the offsets the
+    compiled functions call, and "traps", the instructions not translated)."""
     e = Emitter(lifter, native)
     done, left = [], {}
     for start, size in funcs:
@@ -592,4 +597,4 @@ def emit_object(lifter, funcs, path, native=None, log=None):
     e.finish_tables()
     if done:
         e.write(path)
-    return done, left, e.helpers, e.stats
+    return done, left, e.helpers, {**e.stats, "callees": e.callees, "traps": e.traps}
