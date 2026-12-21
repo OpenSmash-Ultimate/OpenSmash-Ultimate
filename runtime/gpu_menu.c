@@ -1186,9 +1186,9 @@ static void build(void)
         r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard player",
                 "The keyboard adds to this player. Its keys: Keyboard keys... (by default arrows move, Z X C V are A B X Y, A S are L R, Q W are ZL ZR, Enter is +, I J K L the right stick).");
         if (pad_keyboard_slot() < 0)
-            snprintf(r->value, sizeof r->value, ui_text("nobody"));
+            snprintf(r->value, sizeof r->value, ui_text("None"));
         else
-            snprintf(r->value, sizeof r->value, ui_text("player %d"), pad_keyboard_slot() + 1);
+            snprintf(r->value, sizeof r->value, ui_text("Player %d"), pad_keyboard_slot() + 1);
         add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini).");
         r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Controllers in background", "On: controllers work while another window is in front. Off: only while the game's window is.");
         snprintf(r->value, sizeof r->value, "%s", on_off(pad_background()));
