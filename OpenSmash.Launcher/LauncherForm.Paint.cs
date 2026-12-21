@@ -1658,7 +1658,7 @@ namespace OpenSmash.Launcher
             _sectionTop = new[] { 0f };
             _rowTop = rowTops;
 
-            float listTop = ContentTop * s + 52 * s;
+            float listTop = ContentTop * s + 52 * s + SettingsSubRowH(tab);   // (a group's own row under the strip)
             float listBottom = H - StatusH * s - 8 * s;
             float viewH = Math.Max(rowH, listBottom - listTop);
             _settingsViewTop = listTop;
@@ -1668,33 +1668,9 @@ namespace OpenSmash.Launcher
 
             int active = tab;
 
-            {
-                float ty = ContentTop * s - 4 * s, th = 38 * s;
-                float px = 12 * s, gap = 6 * s, pad = 28 * s;
-                Font f = FM(px);
-                float total = _settingsTabs.Sum(tb => Theme.TextWidth(g, tb.Name.ToUpperInvariant(), f, px * 0.1f) + pad) + gap * (_settingsTabs.Length - 1);
-                if (total > cw) { px *= cw / total; f = FM(px); pad *= cw / Math.Max(total, 1); }
-                float tx = x;
-                for (int t = 0; t < _settingsTabs.Length; t++)
-                {
-                    string id = $"tab:{t}", name = _settingsTabs[t].Name.ToUpperInvariant();
-                    bool on = t == active;
-                    var st = PushReveal(g, t);
-                    float tw = Theme.TextWidth(g, name, f, px * 0.1f) + pad;
-                    float hv = Hov(id, _hover == id);
-                    using (var p = Theme.Para(tx, ty, tw, th, 6 * s))
-                    {
-                        if (on) using (var b = new SolidBrush(A(Theme.Text))) g.FillPath(b, p);
-                        using (var pen = new Pen(A(on ? Theme.Text : Theme.Mix(Theme.Line, Theme.Text, hv)), Math.Max(1, s))) g.DrawPath(pen, p);
-                    }
-                    Theme.Label(g, name, f, A(on ? Theme.Bg : Theme.Mix(Theme.Muted, Theme.Text, hv)), tx, ty, th, px * 0.1f, StringAlignment.Center, tw);
-                    AddHit(id, tx, ty, tw, th);
-                    PopFade(g, st);
-                    tx += tw + gap;
-                }
-            }
+            PaintSettingsTabStrip(g, x, cw, active);   // (LauncherForm.SettingsTabs.cs)
 
-            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == "Advanced")
+            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == YuzuRoomsTabName)
             {
                 _settingsMaxScroll = 0;
                 _settingsScroll = 0;

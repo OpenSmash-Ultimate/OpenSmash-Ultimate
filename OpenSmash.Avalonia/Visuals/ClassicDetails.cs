@@ -132,6 +132,8 @@ public sealed partial class ClassicSurface
         {var line=_modLines.FirstOrDefault(m=>"modpick:"+m.GroupKey==_openDropdownKey);if(line!=null&&variant>=0&&variant<line.Names.Length)ActionRequested?.Invoke("modvariant:"+line.Names[variant]);_openDropdownKey=null;return true;}
         if(id.StartsWith("tab:")&&int.TryParse(id[4..],out int tab))
         {CommitEdit();_settingsTab=tab;_settingsScroll=0;_openDropdownKey=null;return true;}
+        if(id.StartsWith("tabg:")&&int.TryParse(id[5..],out int first)&&first>=0&&first<_settingsTabs.Length)   // (a group's pill: its first tab, unless the group is already open)
+        {if(TabGroup(first)!=TabGroup(_settingsTab)){CommitEdit();_settingsTab=first;_settingsScroll=0;_openDropdownKey=null;}return true;}
         if(id.StartsWith("set:")&&int.TryParse(id.Split(':')[1],out int index)&&index>=0&&index<_settings.Length)
         {
             var setting=_settings[index];var words=id.Split(':');

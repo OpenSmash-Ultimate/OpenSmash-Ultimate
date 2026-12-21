@@ -128,14 +128,14 @@ static partial class Tests
         Check(off.All(b => !(bool)b.GetType().GetField("Item4")!.GetValue(b)!), "OpenSmash's game running: PLAY and PLAY OFFLINE off");
         Set("_waitingForGame", false);
 
-        // the tab: only while installed or installing, after Controllers
+        // the tab: only while installed or installing, after Controls
         Show(S("not-installed"));
         Check(!TabNames().Contains("SSBU Arena"), "not installed: no SSBU Arena tab");
         Show(S("installing"));
         Check(TabNames().Contains("SSBU Arena") && ArenaKeys().Contains("arena:_cancel"), "installing: the tab, with Cancel");
         Show(S("ready"));
         var names = TabNames();
-        Check(Array.IndexOf(names, "SSBU Arena") == Array.IndexOf(names, "Controllers") + 1, "the tab after Controllers: " + string.Join(", ", names));
+        Check(Array.IndexOf(names, "SSBU Arena") == Array.IndexOf(names, "Controls") + 1, "the tab after Controls: " + string.Join(", ", names));
         Set("_arenaSettings", RecordedSettings(rec));
         Call("ArenaRowsBuild");
         var keys = ArenaKeys();

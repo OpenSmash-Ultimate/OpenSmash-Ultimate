@@ -46,12 +46,12 @@ static class RoomsChecks
         var type=typeof(OpenSmash.Visuals.ClassicSurface);const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         surface.Navigate("settings");
         var tabs=(Array)type.GetField("_settingsTabs",flags)!.GetValue(surface)!;
-        string last=(string)tabs.GetValue(tabs.Length-1)!.GetType().GetField("Name")!.GetValue(tabs.GetValue(tabs.Length-1))!;
-        if(!OperatingSystem.IsWindows()){Check(last!="Advanced","room entry hidden off Windows");window.Close();return;}
-        Check(last=="Advanced","room lives under the last settings tab");
-        type.GetField("_settingsTab",flags)!.SetValue(surface,tabs.Length-1);
+        int rooms=Array.FindIndex(tabs.Cast<object>().ToArray(),t=>(string)t.GetType().GetField("Name")!.GetValue(t)! == "Yuzu rooms");
+        if(!OperatingSystem.IsWindows()){Check(rooms<0,"room entry hidden off Windows");window.Close();return;}
+        Check(rooms>=0&&(string?)tabs.GetValue(rooms)!.GetType().GetField("Group")!.GetValue(tabs.GetValue(rooms))=="Online","room lives under Settings > Online > Yuzu rooms");
+        type.GetField("_settingsTab",flags)!.SetValue(surface,rooms);
         type.GetMethod("HandleSettingsKey",flags)!.Invoke(surface,[Key.Enter]);
-        Check(surface.CurrentView.EndsWith("rooms"),"Enter opens the optional room from Advanced settings");
+        Check(surface.CurrentView.EndsWith("rooms"),"Enter opens the optional room from Yuzu rooms settings");
         Check(surface.RoomField("password").PasswordChar!=default,"room password masked");
         Check(surface.RoomProfile=="eden"&&surface.RoomField("server").Text=="room.example:24872","saved room settings loaded into the view");
         Check(surface.RoomField("server").IsVisible,"room inputs shown on the rooms view");

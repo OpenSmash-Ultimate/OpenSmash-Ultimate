@@ -85,7 +85,7 @@ public sealed partial class ClassicSurface
             _sectionTop = new[] { 0f };
             _rowTop = rowTops;
 
-            float listTop = ContentTop * s + 52 * s;
+            float listTop = ContentTop * s + 52 * s + SettingsSubRowH(tab);   // (a group's own row under the strip)
             float listBottom = H - StatusH * s - 8 * s;
             float viewH = Math.Max(rowH, listBottom - listTop);
             _settingsViewTop = listTop;
@@ -95,33 +95,9 @@ public sealed partial class ClassicSurface
 
             int active = tab;
 
-            {
-                float ty = ContentTop * s - 4 * s, th = 38 * s;
-                float px = 12 * s, gap = 6 * s, pad = 28 * s;
-                Font f = FM(px);
-                float total = _settingsTabs.Sum(tb => ArtworkTheme.TextWidth(g, tb.Name.ToUpperInvariant(), f, px * 0.1f) + pad) + gap * (_settingsTabs.Length - 1);
-                if (total > cw) { px *= cw / total; f = FM(px); pad *= cw / Math.Max(total, 1); }
-                float tx = x;
-                for (int t = 0; t < _settingsTabs.Length; t++)
-                {
-                    string id = $"tab:{t}", name = _settingsTabs[t].Name.ToUpperInvariant();
-                    bool on = t == active;
-                    var st = PushReveal(g, t, repeat: false);
-                    float tw = ArtworkTheme.TextWidth(g, name, f, px * 0.1f) + pad;
-                    float hv = Hov(id, _hover == id);
-                    using (var p = ArtworkTheme.Para(tx, ty, tw, th, 6 * s))
-                    {
-                        if (on) using (var b = new SolidBrush(A(ArtworkTheme.Text))) g.FillPath(b, p);
-                        using (var pen = new Pen(A(on ? ArtworkTheme.Text : ArtworkTheme.Mix(ArtworkTheme.Line, ArtworkTheme.Text, hv)), Math.Max(1, s))) g.DrawPath(pen, p);
-                    }
-                    ArtworkTheme.Label(g, name, f, A(on ? ArtworkTheme.Bg : ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, hv)), tx, ty, th, px * 0.1f, StringAlignment.Center, tw);
-                    AddHit(id, tx, ty, tw, th);
-                    PopFade(g, st);
-                    tx += tw + gap;
-                }
-            }
+            PaintSettingsTabStrip(g, x, cw, active);   // (SettingsTabStrip.cs)
 
-            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == "Advanced")   // rooms: RoomsArtwork.cs
+            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == YuzuRoomsTabName)   // rooms: RoomsArtwork.cs
             {
                 _settingsMaxScroll = 0;
                 _settingsScroll = 0;

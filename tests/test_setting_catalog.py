@@ -55,7 +55,7 @@ class SettingCatalogTests(unittest.TestCase):
         self.assertGreaterEqual(len(self.rows), 30)
         keys = [r['key'] for r in self.rows]
         self.assertEqual(len(keys), len(set(keys)), 'one row a key')
-        tabs = re.findall(r'"(\w+)"', re.search(r'Tabs = \{([^}]*)\}', self.text).group(1))
+        tabs = re.findall(r'"([^"]+)"', re.search(r'Tabs = \{([^}]*)\}', self.text).group(1))   # (tab names may have spaces: "Display & Graphics")
         for r in self.rows:
             with self.subTest(key=r['key']):
                 self.assertIn(r['tab'], tabs)
