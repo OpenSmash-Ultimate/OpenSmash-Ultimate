@@ -1453,9 +1453,26 @@ static void csk_publish(void) {
 }
 static DWORD WINAPI probe_timer(void *unused) {   /* (SSBU_SKYLINE_PROBE with the real ARCropolis: its chainload is done by then) */
     (void)unused;
-    Sleep(60000);
+    /* SSBU_SKYLINE_PROBE_WAIT_MS: the wait, 60 s by default. SSBU_SKYLINE_PROBE_EARLY=1 (tools/skyline.py, when no
+     * turned-on mod brings a plugin of its own): the wait ends 1 s after the plugins' mods-mounted callbacks are done
+     * (mods_gate 2: ARCropolis mounted the mods, chainloaded what it found and wrote its caches; the CSK Collection's
+     * hook read the characters), ~8 s into the boot instead of 60 s - the 60 s were two thirds of a first install's
+     * plugin check. The wait never goes past SSBU_SKYLINE_PROBE_WAIT_MS either way. */
+    const char *w = getenv("SSBU_SKYLINE_PROBE_WAIT_MS"), *e = getenv("SSBU_SKYLINE_PROBE_EARLY");
+    long wait = 60000;
+    if (w && *w) { char *end; long v = strtol(w, &end, 10); if (end != w && v >= 0 && v <= 600000) wait = v; }
+    u64 t0 = rt_now_ns(), limit = (u64)wait * 1000000ull;
+    if (e && *e == '1') {
+        while (__atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) != 2 && rt_now_ns() - t0 < limit) Sleep(20);
+        if (__atomic_load_n(&mods_gate, __ATOMIC_ACQUIRE) == 2) {
+            u64 grace = rt_now_ns() - t0 + 1000000000ull;
+            if (grace < limit) limit = grace;
+        }
+    }
+    while (rt_now_ns() - t0 < limit) Sleep(20);
     csk_publish();
-    fprintf(stderr, "[skyline] probe done (60 s after the plugins loaded)\n");
+    fprintf(stderr, "[skyline] probe done (%.1f s after the plugins loaded%s)\n", (rt_now_ns() - t0) / 1e9,
+            e && *e == '1' ? "; early: SSBU_SKYLINE_PROBE_EARLY" : "");
     fflush(stderr);
     ExitProcess(0);
 }

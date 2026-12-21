@@ -352,23 +352,75 @@ def default_jobs():
 def generate(p, name, log, own_exports=False, jobs=1):
     """The plugin's image and C, if missing or older than the plugin. own_exports: a standard plugin,
     whose exports stay its own (not the runtime's native versions of the same names)."""
+    if generate_image(p, name):
+        write_c(p, [(name, own_exports)], log, jobs)
+
+
+def generate_image(p, name):
+    """generate's first half: the plugin's image when missing or older than the plugin (or its C is to be written);
+    whether its C is to be written (write_c). One plugin after another: the images are placed in this order."""
     nro = os.path.join(p.nro, name + ".nro")
     img = os.path.join(p.modules, name + ".reloc.bin")
-    out = os.path.join(p.build, name)
-    table = os.path.join(out, "g_module.c")
+    table = os.path.join(p.build, name, "g_module.c")
     fresh_c = c_stale(table) or os.path.getmtime(table) < os.path.getmtime(nro)
     # (the image goes with the C: its size, and the unwind tables recomp.py adds to a plugin's)
     if fresh_c or not os.path.exists(img) or os.path.getmtime(img) < os.path.getmtime(nro):
         recomp(p, "image", nro, "--out", img)
-    if fresh_c:
-        log(f"writing {name}'s C")
-        if own_exports:
-            os.environ["SSBU_OWN_EXPORTS"] = "1"
-        try:
-            recomp_stream(p, log, "build", nro, "--out", out, "--jobs", str(max(1, jobs)))
-        finally:
-            os.environ.pop("SSBU_OWN_EXPORTS", None)
-        os.utime(table)   # (made now: the same C as before is left as it was, dated then - c_stale goes by this)
+    return fresh_c
+
+
+def write_c(p, todo, log, jobs=1):
+    """generate's second half: each plugin's C, for [(name, own_exports)]. (SSBU_PLUGIN_C_PARALLEL, on unless 0) Several
+    plugins at once, each in its own recomp.py: most of a plugin's ~10 s is the recompiler loading main, the SDK and
+    subsdk0 for their import stubs, one processor's work, and a first install wrote the five standard plugins' C one
+    after another (60 s). Each plugin's C is its own folder's; the same C either way. One at a time as before with 0,
+    or for a single plugin."""
+    if not todo:
+        return
+    workers = min(len(todo), max(1, (os.cpu_count() or 2) // 2), 6)
+    if os.environ.get("SSBU_PLUGIN_C_PARALLEL", "1").strip() == "0" or workers == 1:
+        for name, own in todo:
+            log(f"writing {name}'s C")
+            if own:
+                os.environ["SSBU_OWN_EXPORTS"] = "1"
+            try:
+                recomp_stream(p, log, "build", os.path.join(p.nro, name + ".nro"), "--out", os.path.join(p.build, name),
+                              "--jobs", str(max(1, jobs)))
+            finally:
+                os.environ.pop("SSBU_OWN_EXPORTS", None)
+            os.utime(os.path.join(p.build, name, "g_module.c"))   # (made now: c_stale goes by this date)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    each = max(1, max(1, jobs) // workers)   # (the files of one plugin's C: the jobs shared out)
+
+    def one(item):
+        name, own = item
+        env = dict(os.environ)
+        env.pop("SSBU_OWN_EXPORTS", None)
+        if own:
+            env["SSBU_OWN_EXPORTS"] = "1"
+        cmd = [sys.executable, os.path.join(HERE, "recomp.py"), "build", os.path.join(p.nro, name + ".nro"),
+               "--out", os.path.join(p.build, name), "--jobs", str(each), "--tree", p.tree]
+        r = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                           errors="replace")
+        return name, r.returncode, r.stdout
+    log("writing the C of " + ", ".join(n for n, _o in todo) + f" ({workers} at a time)")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(one, todo))
+    failed = []
+    for name, rc, output in results:   # (in the plugins' order, as one at a time)
+        for line in output.splitlines():
+            if re.search(r"error|failed|warning: .*(undeclared|implicit)|did not compile", line, re.I):
+                log(line[:400])
+        if rc:
+            log(f"writing {name}'s C stopped (code {rc}); its last lines:")
+            for line in [l for l in output.splitlines() if l.strip()][-60:]:
+                log("  " + line[:400])
+            failed.append(name)
+        else:
+            os.utime(os.path.join(p.build, name, "g_module.c"))   # (made now: c_stale goes by this date)
+    if failed:
+        raise SystemExit(f"recomp.py build failed for {', '.join(failed)}")
 
 
 SEED = os.path.join(HERE, "skyline_seed")   # (tools/skyline_seed: hooks.txt, patches.txt the standard plugins need, 13.0.5)
@@ -433,6 +485,7 @@ def sync(tree, log=print, jobs=1):
     names = []
     owner = {}   # (each plugin's mod: plugins_all.txt, write_list)
     direct = set()
+    c_todo = []   # (the plugins whose C is to be written: write_c, after their images are placed)
     skip = set()   # (dump/skyline/skip.txt: plugins left out, by module name or mod-relative file - one that does not run yet)
     if os.path.exists(os.path.join(p.skyline, "skip.txt")):
         skip = {l.split("#")[0].strip() for l in open(os.path.join(p.skyline, "skip.txt"), encoding="utf-8")} - {""}
@@ -443,7 +496,8 @@ def sync(tree, log=print, jobs=1):
             log(f"{mod}: plugin {os.path.relpath(source, os.path.join(tree, 'mods', mod))} left out (dump/skyline/skip.txt)")
             continue
         record[build_id] = {"module": name, "mod": mod, "file": os.path.relpath(source, tree)}
-        generate(p, name, log, mod.startswith("(standard) "), jobs)
+        if generate_image(p, name) and name not in [n for n, _o in c_todo]:
+            c_todo.append((name, mod.startswith("(standard) ")))
         # ARCropolis discovers only a mod's plugin.nro. Other names (for example the
         # original Training Modpack libraries) still need their entries run by Skyline.
         if mod.startswith("(standard) ") or os.path.basename(source).lower() != "plugin.nro":
@@ -452,6 +506,7 @@ def sync(tree, log=print, jobs=1):
             names.append(name)
             owner[name] = mod
             log(f"{mod}: plugin {os.path.basename(source)} -> {name}")
+    write_c(p, c_todo, log, jobs)   # (before the record is written, as when each plugin's C followed its image)
     prune_patches(p, set(names), log)
     with open(p.record, "w", encoding="utf-8") as f:
         json.dump(record, f, indent=1)
@@ -1028,12 +1083,16 @@ def probe(tree, log=print):
     env.update(SSBU_SKYLINE_PROBE="1", SDL_AUDIO_DRIVER="dummy", SSBU_CWD=tree,
                SSBU_TESTRUN="skyline-probe", SSBU_RB="0", SSBU_RUNAHEAD="0",
                SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0")
+    quick = probe_quick(tree)
+    if quick:
+        env["SSBU_SKYLINE_PROBE_EARLY"] = "1"
     log("loading the plugins once, with no window, for their select-screen entries")
     probe_log = os.path.join(p.skyline, "probe.log")
     with tempfile.TemporaryDirectory(prefix="skyline-probe-") as data:
         env["SSBU_DATA_ROOT"] = data
         try:
-            with open(probe_log, "w", encoding="utf-8") as output, counting(log, "testing the plugins in the game", PROBE):
+            with open(probe_log, "w", encoding="utf-8") as output, \
+                    counting(log, "testing the plugins in the game", PROBE_QUICK if quick else PROBE):
                 ran = subprocess.run([exe, os.path.join(tree, "dump", "modules")], env=env,
                                      timeout=180, cwd=tree, stdout=output, stderr=subprocess.STDOUT)
         except subprocess.TimeoutExpired:
@@ -1041,6 +1100,21 @@ def probe(tree, log=print):
         if ran.returncode:
             raise RuntimeError(probe_failure(probe_log, ran.returncode))
     return (entries(), outputs()) != before
+
+
+def probe_quick(tree):
+    """(SSBU_SKYLINE_PROBE_QUICK, on unless 0) Whether the test boot may end early: no turned-on mod brings a plugin of
+    its own (the standard plugins alone - a new install, or mods without plugins). The runtime waited 60 s after the
+    plugins' mains for ARCropolis to chainload the mods' plugins (runtime/hle_skyline.c probe_timer); with
+    SSBU_SKYLINE_PROBE_EARLY it ends 1 s after the mods-mounted callbacks are done instead (~8 s into the boot), with
+    the same entries, file outputs and ARCropolis caches. The two test boots of a first install were ~130 of its
+    plugin check's ~150 s. A runtime without SSBU_SKYLINE_PROBE_EARLY waits the 60 s as before."""
+    if os.environ.get("SSBU_SKYLINE_PROBE_QUICK", "1").strip() == "0":
+        return False
+    try:
+        return all(mod.startswith("(standard) ") for mod, _source in turned_on(tree))
+    except Exception:   # (the mods' state unreadable: the full wait, as before)
+        return False
 
 
 def probe_failure(probe_log, code):
@@ -1077,6 +1151,7 @@ RELINK = 180.0
 # A test boot (probe): runtime/hle_skyline.c's probe_timer ends it a fixed 60 s after the plugins have loaded (the
 # real ARCropolis), and getting there took about 5 s (i5-12600K). The game says nothing meanwhile: the bar goes by this.
 PROBE = 65.0
+PROBE_QUICK = 15.0   # (no mod plugin to chainload: probe_quick; about 9 s on a Ryzen 5 3600)
 _CHAIN = None
 
 
