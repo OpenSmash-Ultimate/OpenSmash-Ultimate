@@ -144,8 +144,8 @@ namespace OpenSmash.Launcher
 
         public static bool Has(string key) => ByKey.ContainsKey(key);
 
-        // What an empty text row shows: the name the game picks itself (net_relay.c: Player-xxxx), or that nothing is set.
-        public static string Placeholder(string key) => key == "name" ? "Random" : "Not set";
+        // What an empty text row shows: a prompt for Your name (empty, the game picks one itself: net_relay.c Player-xxxx), or that nothing is set.
+        public static string Placeholder(string key) => key == "name" ? "Enter name" : "Not set";
 
         // The line under a row's name ("" for a row the catalog does not have: SSBU Arena's, a launcher's own).
         public static string Help(string key) => ByKey.TryGetValue(key, out var spec) ? spec.Help : "";
