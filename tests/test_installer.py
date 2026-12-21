@@ -1007,6 +1007,11 @@ class InstallerDecisionTests(unittest.TestCase):
             out = run('$null', b'MZ old launcher')                                 # GitHub not saying: nothing done
             self.assertIn('release=False', out)
             self.assertEqual(Path(root, 'OpenSmash.exe').read_bytes(), b'MZ old launcher')
+            # (test/os-opt) a test build (tools/test_build.txt) keeps its own launcher, release or not
+            os.makedirs(os.path.join(root, 'tools'), exist_ok=True)
+            Path(root, 'tools', 'test_build.txt').write_text('0.0.0-test\n')
+            self.assertIn('release=False', run("'v0.4.1'", b'MZ test launcher'))
+            self.assertEqual(Path(root, 'OpenSmash.exe').read_bytes(), b'MZ test launcher')
         text = SCRIPT.read_text(encoding='utf-8')
         self.assertRegex(text, r"if \(\$LauncherOnly\) \{[^}]*OPENSMASH_LAUNCHER_REBUILDS = ''")
         for helper in ('tools/rebuild_launcher_after_update.ps1', 'tools/rebuild-all.ps1'):

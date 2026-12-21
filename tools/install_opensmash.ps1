@@ -2292,6 +2292,9 @@ function Update-LauncherExe {
     }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $false }
     if (Test-Path -LiteralPath (Join-Path $Root '.git')) { return $false }   # (a checkout builds its own: tools\build_launcher.ps1)
+    # (test/os-opt: a test build's zip carries its own OpenSmash.exe, newer than the latest release: it stays, else
+    # the release's launcher would take its place and, at its next update check, put the release's sources back)
+    if (Test-Path -LiteralPath (Join-Path $Root 'tools\test_build.txt')) { Write-Info 'launcher: a test build keeps its own OpenSmash.exe'; return $false }
     # A launcher that rebuilds itself after an update (this one, on a PC with the .NET SDK) says so: it is left to that.
     # Older launchers never rebuild, so without the word the release's is put here, SDK or not.
     if ($env:OPENSMASH_LAUNCHER_REBUILDS -eq '1') { return $false }
