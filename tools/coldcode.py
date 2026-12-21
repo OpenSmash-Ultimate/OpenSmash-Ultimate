@@ -6,12 +6,14 @@ levels 1-9, 1v1 and free-for-all, menus, online) entered 66,071 of them, about a
 lists those, by module offset, with the SHA-256 of the module's .nro: the 98 lua2cpp modules of 13.0.5 are 13.0.4's byte
 for byte (checked against Arena's own map), so the list holds for them as it is.
 
-tools/recomp.py writes, at the head of each generated file of a listed module, `optnone, noinline` declarations of the
-file's functions that are not in the list (_emit). clang then compiles those functions without optimisation, the others
-exactly as before. Nothing is removed and nothing changes meaning: an unoptimised function computes the same results
+tools/recomp.py (_emit) writes each generated file of a listed module in two parts: the functions in the list stay in
+the file, compiled as before; the others go to a unit of their own (<file>_cold.c, same declarations), which plan()
+compiles at /Od. Nothing is removed and nothing changes meaning: an unoptimised function computes the same results
 (the generated C has no floating-point contraction or fast-math at any level, and the build already compiles a file at
-another level when the compile ladder steps in). A function the list missed is only slower when it runs (a mode or an
-item the campaign did not play).
+another level when the compile ladder steps in). Functions a plugin may hook (lifter.hookable) are never moved.
+(clang's optnone on the same functions inside the /O2 file was tried first: slower than /O2 itself, 13.8 vs 9.9 s CPU
+on a link file, and 504 s / 9.9 GB on lua2cpp_item's longest one before it was stopped.)
+A function the list missed is only slower when it runs (a mode or an item the campaign did not play).
 
 A module is left as before when the switch is off, when it is not in the list (Pyra / Mythra, the Miis and Giga Bowser
 were not played there; a module a mod adds), when its .nro is not the listed one (another game version, a modified
