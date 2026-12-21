@@ -68,8 +68,6 @@ namespace OpenSmash.Launcher
         // The most frames the in-game menu offers for the online input delay (gpu_menu.c R_NET_DELAY, hle_online_delay.c DELAY_MAX).
         public const int OnlineDelayMax = 25;
 
-        public static readonly string[] AspectLabels = { "16:9 (the game as it was made)", "Auto: match the monitor", "21:9 (ultrawide)", "32:9 (super ultrawide)" };
-
         public static readonly string[] LanguageLabels =
         {
             "System language", "Japanese", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian",
@@ -78,8 +76,6 @@ namespace OpenSmash.Launcher
 
         public static readonly string[] OnlineDelayLabels =
             new[] { "Auto" }.Concat(Enumerable.Range(0, OnlineDelayMax + 1).Select(d => d == 1 ? "1 frame" : d + " frames")).ToArray();
-
-        public static readonly string[] ShowAdvancedLabels = { "Off: only the everyday settings", "On: also the ones few people change" };
 
         // The rows behind "Show advanced settings", as the in-game Display page hides them (gpu_menu.c's "rare" rows that the
         // launchers have: the graphics card, the frame rate in the corner, the mouse pointer).
