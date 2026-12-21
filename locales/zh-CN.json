@@ -1417,6 +1417,25 @@
     "Dutch": "荷兰语",
     "Russian": "俄语",
     "16:9 (original) is the game as it was made. A wider aspect ratio shows more of the stage at the sides without stretching anything, and fights play exactly as they do at 16:9. The damage meters stay in the middle; menus and panels move to the sides. 21:9 and 32:9 match your monitor when it is close to that shape, and Auto always matches your monitor. Online matches are played at 16:9. Not on macOS yet.": "16:9（原始）是游戏的原样。更宽的比例会在两侧显示更多场地而不拉伸任何内容，对战与 16:9 完全相同。伤害显示保持在中间；菜单和面板移到两侧。显示器接近 21:9 或 32:9 时选择对应比例，自动则始终匹配显示器。联机对战以 16:9 进行。macOS 上暂不可用。",
-    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card. If Vulkan cannot start (its shaders come from ssbu_glslang.dll beside the game, which needs the Visual C++ runtime), or stopped the game in its first seconds twice in a row, or lost the graphics device with this driver, Direct3D 11 draws and the log says why.": "自动：AMD、NVIDIA 或 Intel 显卡用 Vulkan（首次使用不卡顿），其他显卡用 Direct3D 11。Direct3D 11 或 Vulkan：任何显卡都用所选的那个。如果 Vulkan 无法启动（其着色器来自游戏旁的 ssbu_glslang.dll，需要 Visual C++ 运行库）、连续两次在开头几秒停止了游戏，或在此驱动下丢失了图形设备，则改用 Direct3D 11 绘制，日志会说明原因。"
+    "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card. If Vulkan cannot start (its shaders come from ssbu_glslang.dll beside the game, which needs the Visual C++ runtime), or stopped the game in its first seconds twice in a row, or lost the graphics device with this driver, Direct3D 11 draws and the log says why.": "自动：AMD、NVIDIA 或 Intel 显卡用 Vulkan（首次使用不卡顿），其他显卡用 Direct3D 11。Direct3D 11 或 Vulkan：任何显卡都用所选的那个。如果 Vulkan 无法启动（其着色器来自游戏旁的 ssbu_glslang.dll，需要 Visual C++ 运行库）、连续两次在开头几秒停止了游戏，或在此驱动下丢失了图形设备，则改用 Direct3D 11 绘制，日志会说明原因。",
+    "Calibrate sticks": "校准摇杆",
+    "Start": "开始",
+    "CALIBRATE": "校准",
+    "START OVER": "重新开始",
+    "RESET STICKS": "重置摇杆",
+    "LEFT STICK": "左摇杆",
+    "RIGHT STICK": "右摇杆",
+    "CALIBRATE STICKS": "校准摇杆",
+    "Let go of both sticks.": "松开两个摇杆。",
+    "Roll both sticks slowly round the edge, two or three times.": "沿边缘慢慢转动两个摇杆，转两三圈。",
+    "Done. Press Save to keep it.": "完成。按保存以保留。",
+    "Press Calibrate and follow the steps.": "按校准并按步骤操作。",
+    "Saved. Your sticks need no changes.": "已保存。你的摇杆无需调整。",
+    "Saved. Dead zone {0}, outer zone {1}.": "已保存。死区 {0}，外圈区 {1}。",
+    "Saved: dead zone {0}, outer zone {1}.": "已保存：死区 {0}，外圈区 {1}。",
+    "Drift {0}%   Reach {1}%": "漂移 {0}%   行程 {1}%",
+    "default": "默认",
+    "Sticks reset.": "摇杆已重置。",
+    "Cancelled.": "已取消。"
   }
 }

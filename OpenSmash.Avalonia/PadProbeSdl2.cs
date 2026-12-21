@@ -118,6 +118,13 @@ namespace OpenSmash.Launcher
             return held;
         }
 
+        public (int X, int Y) Stick(uint id, bool right)
+        {
+            if (!started || !opened.TryGetValue(id, out var known)) return (0, 0);
+            int a = right ? 2 : 0;   // (SDL_CONTROLLER_AXIS_LEFTX, LEFTY / RIGHTX, RIGHTY)
+            return (axis!(known.Gp, a), axis!(known.Gp, a + 1));
+        }
+
         public void Dispose()
         {
             foreach (var known in opened.Values) close?.Invoke(known.Gp);

@@ -219,6 +219,7 @@ public sealed partial class ClassicSurface : Control
         CommitEdit();
         if(_view=="rooms"&&view!="rooms")PullRoomFields();   // (the room page's fields back into Settings > Online's rows: RoomsArtwork.cs)
         LeaveRemap();if(view=="remap")EnterRemap(); // remap page (RemapArtwork.cs)
+        LeaveSticks();if(view=="sticks")EnterSticks(); // sticks page (StickArtwork.cs)
         if(_view!=view)_sel=0;   // (a row picked on one page is not a row on the next: a Settings row index left on Mods counted as a picked mod)
         bool enteringSettings=view=="settings"&&_view!="settings";
         if(view=="setup") { IsInstaller=true; _view="setup"; }
@@ -315,6 +316,7 @@ public sealed partial class ClassicSurface : Control
                 EnsureField(W,H);DrawField(g,W,H,home?1:.55f);
                 if(home) { DrawSlashes(g,W,H,(float)(Now-_shownAt));PaintHome(g,W,H); }
                 else if(_view=="remap")PaintRemap(g,W,H); // remap page (RemapArtwork.cs)
+                else if(_view=="sticks")PaintSticks(g,W,H); // sticks page (StickArtwork.cs)
                 else PaintDetails(g,W,H);
                 PaintHeader(g,W,H);if(_loadOn&&_view!="mods")PaintLoad(g,W,H);PaintStatus(g,W,H);
             }
@@ -398,6 +400,7 @@ public sealed partial class ClassicSurface : Control
         if(IsFirstRun&&e.Key==Key.Escape&&_modal==null) { ActionRequested?.Invoke(_bootstrapBusy?"bootstrap:cancel":"close");e.Handled=true;return; }
         if(e.Key==Key.Escape&&(_sharePrompt||_checkModsPrompt)){_sharePrompt=_checkModsPrompt=false;InvalidateVisual();e.Handled=true;return;}
         if(!IsInstaller&&_view=="remap"&&_modal==null&&HandleRemapKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // remap page (RemapArtwork.cs)
+        if(!IsInstaller&&_view=="sticks"&&_modal==null&&HandleSticksKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // sticks page (StickArtwork.cs)
         if(!IsInstaller&&_view=="settings"&&_modal==null&&HandleSettingsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
         if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings, where Online mode's Yuzu room is
         if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
@@ -413,6 +416,7 @@ public sealed partial class ClassicSurface : Control
         if(_modal==null&&ActivateChangePrompt(id))return;
         if(_modal==null&&ActivateModDialog(id))return;
         if(!IsInstaller&&_view=="remap"&&_modal==null&&ActivateRemap(id)) { InvalidateVisual();return; } // remap page (RemapArtwork.cs)
+        if(!IsInstaller&&_view=="sticks"&&_modal==null&&ActivateSticks(id)) { InvalidateVisual();return; } // sticks page (StickArtwork.cs)
         if(_modal==null&&ActivateRooms(id)) { UpdateNativeControls();InvalidateVisual();return; }   // rooms: RoomsArtwork.cs
         if(ActivateDetails(id)) { InvalidateVisual();return; }
         if(id.StartsWith("modal:")) { var prompt=_modal;_modal=null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;} }

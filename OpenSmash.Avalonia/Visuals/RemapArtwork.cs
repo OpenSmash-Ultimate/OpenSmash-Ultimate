@@ -195,7 +195,7 @@ public sealed partial class ClassicSurface
     // Arrows move between the page's buttons by position (none is focused until the first arrow), Enter presses it.
     string _remapFocus = "";
     internal string RemapFocus => _remapFocus;
-    static bool RemapFocusable(string id) => id.StartsWith("remap:") || id == "settings:pads";
+    static bool RemapFocusable(string id) => id.StartsWith("remap:") || id.StartsWith("sticks:") || id == "settings:pads";   // (the sticks page too: StickArtwork.cs)
 
     bool HandleRemapKey(Key key)
     {

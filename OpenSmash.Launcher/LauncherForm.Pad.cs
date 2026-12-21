@@ -30,7 +30,7 @@ namespace OpenSmash.Launcher
 
         void PadTick()
         {
-            if (ActiveForm != this || OpenSmashGameRunning || Busy || _view == "remap" || _view == "yuzu" || _view == "mods_browser" || (_settingEdit?.Focused ?? false))
+            if (ActiveForm != this || OpenSmashGameRunning || Busy || _view == "remap" || _view == "sticks" || _view == "yuzu" || _view == "mods_browser" || (_settingEdit?.Focused ?? false))
             {
                 _padHeld.Clear();
                 _padRepeatKey = Keys.None;
