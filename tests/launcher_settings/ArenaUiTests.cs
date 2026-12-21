@@ -139,15 +139,18 @@ static partial class Tests
         Set("_arenaSettings", RecordedSettings(rec));
         Call("ArenaRowsBuild");
         var keys = ArenaKeys();
-        Check(keys.Length == 1 + 34 + 1, $"rows: about + 34 of the schema (38 less the 3 shared, less the input delay) + remove: {keys.Length}");
+        Check(keys.Length == 1 + 12 + 1 + 1, $"rows: about + 12 of the schema (38 less the 10 shared, the input delay and 15 left to SSBU Arena's window) + More settings + remove: {keys.Length}");
+        Check(!keys.Contains("arena:window") && !keys.Contains("arena:volume") && !keys.Contains("arena:fps") && !keys.Contains("arena:keyboard") && !keys.Contains("arena:complete_save"),
+              "rows OpenSmash's own settings have are not in the tab");
+        Check(!keys.Contains("arena:invert_lx") && !keys.Contains("arena:outer_zone") && keys.Contains("arena:_open"), "fine-tuning: in SSBU Arena's window, from More settings");
         Check(!keys.Contains("arena:region") && !keys.Contains("arena:ping") && !keys.Contains("arena:crash_reports"), "the shared rows are not in the tab");
         Check(!keys.Contains("arena:input_delay"), "the input delay is not in the tab (0.6.0: Auto only)");
-        Check(Values("arena:volume").Length <= 22 && Values("arena:volume").Contains("100") && Values("arena:rumble_strength").Length <= 22, "sliders: short lists with the value");
-        Check(Values("arena:fps").SequenceEqual(new[] { "on", "off" }), "a bool: On / Off");
+        Check(Values("arena:deadzone").Length <= 22 && Values("arena:deadzone").Contains("10"), "sliders: short lists with the value");
+        Check(Values("arena:rumble").SequenceEqual(new[] { "on", "off" }), "a bool: On / Off");
         var iv = (Dictionary<string, string>)Get("_iniValues")!;
-        Check(!iv.ContainsKey("arena:input_delay") && iv["arena:volume"] == "100" && iv["arena:fps"] == "off" && iv["arena:complete_save"] == "on", "values from the schema");
-        Check((bool)Call("ArenaButtonRow", Row("arena:repair_files"))! && (bool)Call("ArenaButtonRow", Row("arena:controls"))! && !(bool)Call("ArenaButtonRow", Row("arena:window"))!, "actions and pages are buttons, choices lists");
-        Check(((string)Call("SettingHelp", Row("arena:volume"))!).StartsWith("AUDIO"), "a row's help says its group");
+        Check(!iv.ContainsKey("arena:input_delay") && iv["arena:deadzone"] == "10" && iv["arena:rumble"] == "on" && iv["arena:record_ranked"] == "on", "values from the schema");
+        Check((bool)Call("ArenaButtonRow", Row("arena:repair_files"))! && (bool)Call("ArenaButtonRow", Row("arena:controls"))! && !(bool)Call("ArenaButtonRow", Row("arena:stage_bg"))!, "actions and pages are buttons, choices lists");
+        Check(((string)Call("SettingHelp", Row("arena:deadzone"))!).StartsWith("CONTROLLERS"), "a row's help says its group");
         Check(((string)Call("SettingHelp", ((Array)Get("_settings")!).Cast<object>().First(s => (string)s.GetType().GetField("Key")!.GetValue(s)! == "net_ping"))!).StartsWith("ALSO SSBU ARENA"), "Online's ping row: also SSBU Arena");
         Show(S("not-installed"));
         Check(!TabNames().Contains("SSBU Arena") && !((Array)Get("_settings")!).Cast<object>().Any(s => ((string)s.GetType().GetField("Key")!.GetValue(s)!).StartsWith("arena:_cancel")), "removed: the tab goes");
@@ -338,7 +341,7 @@ static partial class Tests
         }
         // a list open (the window's)
         Set("_settingsScroll", 0f);
-        Set("_openDropdownKey", "arena:window"); Set("_ddFirst", -1); Set("_dropdownHoverIndex", 1);
+        Set("_openDropdownKey", "arena:stage_bg"); Set("_ddFirst", -1); Set("_dropdownHoverIndex", 1);
         Shot("settings-arena-window-list.png", "settings");
         Set("_openDropdownKey", null);
         // 0.2.80: only its own settings window

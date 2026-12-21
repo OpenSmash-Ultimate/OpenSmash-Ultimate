@@ -5,9 +5,9 @@
 //   var s = await arena.GetSettingsAsync();                    // --settings-get: s.Groups[i].Items[j] (Type, Value, Choices...)
 //   var r = await arena.SetSettingsAsync(new Dictionary<string, object> { ["ping"] = false });   // --settings-set
 //   r.Applied, r.Changed, r.Rejected (id + why), r.Applies (next_start / live), r.FollowUp (make-stages), r.Rev
-// The rows the two games share (ArenaShared: ONLY region, ping and crash reports, the user's decision of 03/12/2026) are one
+// The rows the two games share (ArenaShared: at first only region, ping and crash reports, the decision of 03/12/2026; widened below) are one
 // row in OpenSmash's Online tab: OpenSmash writes its own setting with its own code, then SetSharedAsync writes SSBU Arena's.
-// Every other row of SSBU Arena is its own (window, size and volume too: each game's F1 menu rewrites its own file).
+// (2026-12-20) Also the window, its size, the aspect, FPS, volume, keyboard player and complete save (ArenaShared.Rows). The rest is SSBU Arena's own.
 // But its input delay (ArenaShared.Fixed, 0.6.0): Auto only, not shown; a fixed value saved before is written back to auto.
 //   await arena.RunActionAsync("repair-files");                // --action: Installing with Operation "action:repair-files"
 //   await arena.OpenPageAsync("settings:controls");            // --page ... --opensmash: SSBU Arena's window on that page only
@@ -215,7 +215,13 @@ namespace OpenSmash.Core.Arena
         public static readonly (string ArenaId, string Shared, string OpenSmashKey)[] Rows =
         {
             ("region", "region", "region"), ("ping", "ping", "net_ping"), ("crash_reports", "crash_reports", "reports"),
+            // (2026-12-20) also what OpenSmash's own settings already have: set once there, not asked again in SSBU Arena's tab
+            ("window", "window", "window"), ("window_size", "window_size", "window_size"), ("aspect", "aspect", "aspect"),
+            ("fps", "fps", "overlay"), ("volume", "volume", "volume"), ("keyboard", "keyboard", "keyboard_player"),
+            ("complete_save", "complete_save", "complete_save"),
         };
+
+        static readonly string[] ArenaWindowSizes = { "1280x720", "1600x900", "1920x1080", "2560x1440" };
 
         public static string ArenaIdOf(string openSmashKey) => Rows.FirstOrDefault(r => r.OpenSmashKey == openSmashKey).ArenaId;
         public static string OpenSmashKeyOf(string arenaId) => Rows.FirstOrDefault(r => r.ArenaId == arenaId || r.Shared == arenaId).OpenSmashKey;
@@ -229,6 +235,13 @@ namespace OpenSmash.Core.Arena
                 case "region": return v == "" ? "auto" : v is "auto" or "eu" or "na-east" or "sa" ? v : null;
                 case "net_ping": return v is "1" or "on" or "true" ? true : v is "0" or "off" or "false" ? false : null;
                 case "reports": return v is "off" or "0" or "false" ? false : v is "" or "on" or "1" or "true" ? true : null;
+                case "window": return v is "windowed" or "borderless" or "fullscreen" ? v : null;
+                case "window_size": return ArenaWindowSizes.Contains(v) ? v : null;   // (4K: SSBU Arena has no such size, its own is kept)
+                case "aspect": return v == "16:9" ? "keep" : v is "auto" or "21:9" or "32:9" ? "stretch" : null;
+                case "overlay": return v is "1" or "on" or "true" ? true : v is "0" or "off" or "false" ? false : null;
+                case "volume": return int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int vol) ? Math.Clamp(vol, 0, 100) : null;
+                case "keyboard_player": return v is "1" or "2" ? v : v is "0" or "-1" or "none" ? "none" : v != "" ? "auto" : null;   // (players 3-8: SSBU Arena picks)
+                case "complete_save": return v is "off" or "0" or "false" ? false : v is "on" or "1" or "true" ? true : null;
                 default: return null;
             }
         }
@@ -242,6 +255,12 @@ namespace OpenSmash.Core.Arena
                 case "region": return value?.ToString() is string r && r != "" ? r : "auto";
                 case "net_ping": return on ? "1" : "0";
                 case "reports": return on ? "on" : "off";
+                case "window": case "window_size": return value?.ToString();
+                case "aspect": return value?.ToString() == "stretch" ? "auto" : "16:9";
+                case "overlay": return on ? "1" : "0";
+                case "volume": return value?.ToString();
+                case "keyboard_player": return value?.ToString() is "1" or "2" ? value.ToString() : "0";
+                case "complete_save": return on ? "on" : "off";
                 default: return null;
             }
         }
