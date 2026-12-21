@@ -1000,7 +1000,7 @@ namespace OpenSmash.Launcher
         }
 
         void PaintCard(Graphics g, string id, float x, float y, float w, float h, int reveal, bool keyHot,
-            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false, string? number = null)
+            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false, string? number = null, float titlePx = 0)
         {
             float s = _s;
             var st = PushReveal(g, reveal);
@@ -1024,9 +1024,7 @@ namespace OpenSmash.Launcher
                 return;
             }
             Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
-            float titlePx = 30 * s;
-            float maxTitleW = w - pad - 44 * s;
-            while (titlePx > (wrap ? 15 : 18) * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
+            if (titlePx <= 0) titlePx = CardTitlePx(g, title, w, wrap);
             Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
             if (wrap) Theme.DrawWrapped(g, desc, FB(13 * s), A(Theme.Muted), x + pad, y + 84 * s, w - pad * 2, h - 90 * s);   // (a narrow card: two lines)
             else Theme.DrawText(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
@@ -1037,6 +1035,14 @@ namespace OpenSmash.Launcher
                 AddHit(id, x, y, w, h);
             }
             PopFade(g, st);
+        }
+
+        // The biggest title size (30 px down to 15 or 18) that fits a card of this width, clear of its arrow.
+        float CardTitlePx(Graphics g, string title, float w, bool wrap)
+        {
+            float s = _s, px = 30 * s, maxW = w - 24 * s - 52 * s;
+            while (px > (wrap ? 15 : 18) * s && Theme.TextWidth(g, title, FD(px), 0.3f * s) > maxW) px -= 1 * s;
+            return px;
         }
 
         void PaintTallCard(Graphics g, float x, float y, float w, float h, float e, bool live,
@@ -1112,18 +1118,20 @@ namespace OpenSmash.Launcher
             float cardY = ContentTop * s, cardH = 136 * s, gap = 16 * s;   // (0.6.0: five cards, their text on two lines)
             int cards = ModActionCount;
             float cardW = (cw - gap * (cards - 1)) / cards;
+            // One title size for the whole row (the smallest any card needs), so the cards line up.
+            float tpx = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST", "PRESETS" }.Min(t => CardTitlePx(g, t, cardW, true));
             PaintCard(g, "act:browse", x, cardY, cardW, cardH, 0, _keys && _sel == 0,
-                "GAMEBANANA", Theme.Text, Theme.Bg, "BROWSE MODS", "Mods from GameBanana.", wrap: true);
+                "GAMEBANANA", Theme.Text, Theme.Bg, "BROWSE MODS", "Mods from GameBanana.", wrap: true, titlePx: tpx);
             PaintCard(g, "act:setup", x + (cardW + gap), cardY, cardW, cardH, 1, _keys && _sel == 1,
-                "COMMUNITY", Theme.Text, Theme.Bg, "PLUGINS", "For movesets and fighters.", wrap: true);
+                "COMMUNITY", Theme.Text, Theme.Bg, "PLUGINS", "For movesets and fighters.", wrap: true, titlePx: tpx);
             // (TRLLZR's mod manager ideas, NOTICE.md: conflicts, updates, shared lists - tools/os_mods.py)
             PaintCard(g, "act:check", x + 2 * (cardW + gap), cardY, cardW, cardH, 2, _keys && _sel == 2,
-                "CONFLICTS", Theme.Text, Theme.Bg, "CHECK MODS", "Clashes and updates.", wrap: true);
+                "CONFLICTS", Theme.Text, Theme.Bg, "CHECK MODS", "Clashes and updates.", wrap: true, titlePx: tpx);
             PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
-                "FRIENDS", Theme.Text, Theme.Bg, "MOD LIST", "Share or install a list.", wrap: true);
+                "FRIENDS", Theme.Text, Theme.Bg, "MOD LIST", "Share or install a list.", wrap: true, titlePx: tpx);
             // (0.6.0, LauncherForm.PresetEditor.cs: the MODDED card's launch presets)
             PaintCard(g, "act:presets", x + 4 * (cardW + gap), cardY, cardW, cardH, 4, _keys && _sel == 4,
-                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods.", wrap: true);
+                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods.", wrap: true, titlePx: tpx);
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
