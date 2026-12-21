@@ -79,8 +79,8 @@ public sealed partial class ClassicSurface
             string id = choices[i];
             var (badge, title, desc) = id switch
             {
-                "play:vanilla" => ("MODS OFF", "PLAY VANILLA", "The game as it is."),   // (tags say what the title does not)
-                "play:mods" => ("MODS ON", "PLAY MODDED", "The game with your enabled mods."),
+                "play:vanilla" => ("", "PLAY VANILLA", "The game as it is."),   // (no tag: "MODS OFF" only said the title again)
+                "play:mods" => ("", "PLAY MODDED", "The game with your enabled mods."),
                 "play:arena" => ("SSBU ARENA", "COMPETITIVE",
                     !ArenaSupported ? "Ranked and tournament play. Windows only for now."
                     : Community.ArenaExe != null ? "Ranked and tournament play. Opens SSBU Arena."

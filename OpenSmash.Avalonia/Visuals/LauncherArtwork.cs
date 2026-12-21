@@ -634,7 +634,7 @@ public sealed partial class ClassicSurface
             using (var pen = new Pen(A(ArtworkTheme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
 
             float pad = 24 * s;
-            Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
+            if (badge != "") Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);   // (no tag: the title stays where it is, in line with tagged cards)
             float titlePx = 30 * s;
             float maxTitleW = w - pad - 44 * s;
             while (titlePx > 18 * s && ArtworkTheme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
