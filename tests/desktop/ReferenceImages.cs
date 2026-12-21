@@ -41,6 +41,9 @@ static class ReferenceImages
             if(reference=="settings-storage"&&x>=100&&x<930&&y>=246&&y<760)continue;
             // (2026-12-19) More rows (Game language, Aspect ratio, Show advanced settings, Input delay) can make a page scroll: its scroll bar.
             if(reference.StartsWith("settings")&&reference is not ("settings-update" or "settings-storage")&&x>=1340&&x<1360&&y>=246&&y<760)continue;
+            // (2026-12-19) Yuzu room is a choice of Online mode now, not a tab: Online's second row of tabs (ONLINE PLAY,
+            // YUZU ROOMS) is gone and its rows move up into it.
+            if(reference=="settings-online"&&x>=100&&x<1360&&y>=216&&y<246)continue;
             // (2026-12-19) Theme is a row of Display & Graphics, not a tab at the right of the strip: its pill, just left of
             // MANAGE INSTALL, is gone.
             if(reference.StartsWith("settings")&&x>=1040&&x<1172&&y>=196&&y<250)continue;
