@@ -219,101 +219,11 @@ void InitializeSettings() {
                 .Concat(RoomsSupported ? new[] { "Yuzu room" } : Array.Empty<string>()).ToArray();
         }
 
-        static string IniValue(string path, string section, string key)
-        {
-            if (!File.Exists(path)) return null;
-            bool inSection = section == "";
-            foreach (string raw in File.ReadAllLines(path))
-            {
-                string line = raw.Trim();
-                if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
-                if (line[0] == '[')
-                {
-                    int end = line.IndexOf(']');
-                    string name = end > 1 ? line.Substring(1, end - 1).Trim() : "";
-                    inSection = section != "" && name.Equals(section, StringComparison.OrdinalIgnoreCase);
-                    continue;
-                }
-                if (!inSection) continue;
-                int eq = line.IndexOf('=');
-                if (eq < 1) continue;
-                if (!line.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
-                string v = line.Substring(eq + 1).Trim();
-                int cut = v.Length;
-                for (int i = 1; i < v.Length; i++)
-                    if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) { cut = i; break; }
-                return v.Substring(0, cut).Trim();
-            }
-            return null;
-        }
-
-        static string FirstLine(string path)
-        {
-            if (!File.Exists(path)) return "";
-            foreach (string raw in File.ReadAllLines(path))
-            {
-                string line = raw.Trim();
-                if (line.Length > 0 && line[0] != '#') return line;
-            }
-            return "";
-        }
-
-        static void SetIni(string path, string section, string key, string value)
-        {
-            var lines = File.Exists(path) ? File.ReadAllLines(path).ToList() : new List<string>();
-            bool inSection = section == "";
-            int sectionAt = section == "" ? 0 : -1;
-            int keyAt = -1;
-            for (int i = 0; i < lines.Count; i++)
-            {
-                string line = lines[i].Trim();
-                if (line.StartsWith("["))
-                {
-                    int end = line.IndexOf(']');
-                    string name = end > 1 ? line.Substring(1, end - 1).Trim() : "";
-                    inSection = section != "" && name.Equals(section, StringComparison.OrdinalIgnoreCase);
-                    if (inSection) sectionAt = i;
-                    continue;
-                }
-                if (!inSection || line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
-                int eq = line.IndexOf('=');
-                if (eq > 0 && line.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) { keyAt = i; break; }
-            }
-            string row = key + " = " + value;
-            if (keyAt >= 0) lines[keyAt] = row;
-            else if (section == "")
-            {
-                int insertAt = lines.Count;
-                for (int i = 0; i < lines.Count; i++)
-                    if (lines[i].TrimStart().StartsWith("[")) { insertAt = i; break; }
-                lines.Insert(insertAt, row);
-            }
-            else if (sectionAt >= 0 && sectionAt < lines.Count) lines.Insert(sectionAt + 1, row);
-            else
-            {
-                if (lines.Count > 0 && lines[lines.Count - 1].Trim() != "") lines.Add("");
-                if (section != "") lines.Add("[" + section + "]");
-                lines.Add(row);
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllLines(path, lines, new UTF8Encoding(false));
-        }
-
-        static void SetFirstLine(string path, string value)
-        {
-            var lines = File.Exists(path) ? File.ReadAllLines(path).ToList() : new List<string>();
-            int at = -1;
-            for (int i = 0; i < lines.Count; i++)
-            {
-                string t = lines[i].Trim();
-                if (t.Length > 0 && t[0] != '#') { at = i; break; }
-            }
-            if (string.IsNullOrEmpty(value)) { if (at >= 0) lines.RemoveAt(at); }
-            else if (at >= 0) lines[at] = value;
-            else lines.Add(value);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllLines(path, lines, new UTF8Encoding(false));
-        }
+        // (the settings files' reader and writer: OpenSmash.Core/IniFile.cs, shared with the Windows launcher)
+        static string IniValue(string path, string section, string key) => OpenSmash.Core.IniFile.Value(path, section, key);
+        static string FirstLine(string path) => OpenSmash.Core.IniFile.FirstLine(path);
+        static void SetIni(string path, string section, string key, string value) => OpenSmash.Core.IniFile.Set(path, section, key, value);
+        static void SetFirstLine(string path, string value) => OpenSmash.Core.IniFile.SetFirstLine(path, value);
 
         void ReadSettings()
         {
