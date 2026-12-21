@@ -509,18 +509,23 @@ public sealed partial class ClassicSurface
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "02 / MODS", "MODS");
 
-            float cardY = ContentTop * s, cardH = 128 * s, gap = 16 * s;
-            int cards = ModActionCount;
-            float cardW = (cw - gap * (cards - 1)) / cards;
-            PaintCard(g, "act:browse", x, cardY, cardW, cardH, 0, _keys && _sel == 0,
-                "GAMEBANANA", ArtworkTheme.Text, ArtworkTheme.Bg, "BROWSE MODS", "Mods from GameBanana.");
-            PaintCard(g, "act:setup", x + (cardW + gap), cardY, cardW, cardH, 1, _keys && _sel == 1,
-                "COMMUNITY", ArtworkTheme.Text, ArtworkTheme.Bg, "PLUGINS", "For movesets and fighters.");
-            // (TRLLZR's mod manager ideas, NOTICE.md: conflicts, updates, shared lists - tools/os_mods.py)
-            PaintCard(g, "act:check", x + 2 * (cardW + gap), cardY, cardW, cardH, 2, _keys && _sel == 2,
-                "CONFLICTS", ArtworkTheme.Text, ArtworkTheme.Bg, "CHECK MODS", "Clashes and updates.");
-            PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
-                "FRIENDS", ArtworkTheme.Text, ArtworkTheme.Bg, "MOD LIST", "Share or install a list.");
+            // (2026-12-20) One row of buttons where four cards were (their tags and lines said the titles again): BROWSE MODS
+            // filled, the others outlined; the list gets the room. Same ids and order as the cards, for the keys.
+            {
+                var st = PushReveal(g, 0);
+                float by = ContentTop * s, bh = 42 * s, bx = x, px = 13 * s;
+                var ids = new[] { "act:browse", "act:setup", "act:check", "act:share" };
+                var labels = new[] { "BROWSE MODS", "PLUGINS", "CHECK MODS", "MOD LIST" };
+                for (int i = 0; i < ids.Length && i < ModActionCount; i++)
+                {
+                    float bw = ArtworkTheme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 52 * s;
+                    bool keyHot = _keys && _sel == i;
+                    ArtworkTheme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, i == 0, Hov(ids[i], _hover == ids[i] || keyHot), true, px, _alpha, press: Press(ids[i]));
+                    AddHit(ids[i], bx, by, bw, bh);
+                    bx += bw + (i == 0 ? 22 : 10) * s;
+                }
+                PopFade(g, st);
+            }
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
