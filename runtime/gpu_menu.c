@@ -1108,7 +1108,7 @@ static void build(void)
             note_env(r, "SSBU_RUNAHEAD");
         }
 #endif
-        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the pointer over the game after 2 seconds without moving it.");
+        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the cursor over the game after 2 seconds without moving it.");
         snprintf(r->value, sizeof r->value, "%s", ds.hide_cursor ? "When idle" : "Never");
         r = add(R_OVERLAY, K_CHOICE, W_NOW, "Show FPS", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
         snprintf(r->value, sizeof r->value, "%s", on_off(overlay_on ? *overlay_on : ds.overlay));
@@ -1647,7 +1647,7 @@ static void build(void)
                 a->kind = K_CHOICE;
                 a->when = W_NONE;
                 snprintf(a->label, sizeof a->label, "%s", ui_text("Show advanced settings"));
-                a->help = ui_text("On: shows more rows under this one (the mouse pointer, the timer, frames queued ahead, the frame rate in the corner and the graphics card). Off: only the everyday ones.");
+                a->help = ui_text("On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.");
                 snprintf(a->value, sizeof a->value, "%s", on_off(show_advanced));
                 continue;
             }

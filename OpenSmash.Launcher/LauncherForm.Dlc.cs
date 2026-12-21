@@ -119,10 +119,10 @@ namespace OpenSmash.Launcher
         {
             var list = _dlc ?? new List<DlcList.Entry>();
             if (list.Count == 0)
-                return "No DLC is turned on. Add the DLC you dumped from your Switch: .nsp or .nsz files, an .xci with the DLC in it, or an installed-content folder. "
-                     + "The launcher checks that they are this game's DLC and turns on what they hold. The files are not copied: the DLC's fighters, stages and music are already in the 13.0.5 update.";
-            return UiLocale.Interpolate($"Turned on: add-on contents {DlcList.Ranges(list.Select(e => e.Index))}.") + " "
-                 + UiLocale.Text("The game reads this list when it starts. To add more, pick your other DLC files: the ones already on stay on.");
+                return "Add the DLC you dumped from your Switch (.nsp, .nsz or .xci files, or an installed-content folder). "
+                     + "Nothing is copied; the fighters, stages and music are already in the 13.0.5 update.";
+            return UiLocale.Interpolate($"Turned on: DLC {DlcList.Ranges(list.Select(e => e.Index))}.") + " "
+                 + UiLocale.Text("To add more, pick your other DLC files. The ones already on stay on.");
         }
 
         // ADD DLC FILES / ADD A FOLDER: the files or the folder picked, read by tools/nca.py aoc-cfg --merge.
