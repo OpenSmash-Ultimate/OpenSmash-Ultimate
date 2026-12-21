@@ -3,37 +3,7 @@ using System.Drawing;
 namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
-        static readonly Dictionary<string, string> SettingInfo = new()
-        {
-            ["theme_preset"] = "Built-in palettes and your saved themes. Manual color edits are kept as custom colors.",
-            ["theme_save"] = "Save all three colors as a named preset. Existing names ask before replacement.",
-            ["theme_accent"] = "Buttons and highlights. Open the color wheel or enter a hex code.",
-            ["theme_background"] = "Open the color wheel or enter a hex code.",
-            ["theme_text"] = "Pick a color readable against your background.",
-            ["theme_reset"] = "Restore the original launcher colors.",
-            ["window"] = "A window you can resize, borderless over the monitor, or full screen. F11 switches while playing.",
-            ["window_size"] = "The inside of the window. The picture stays 16:9.",
-            ["pacing"] = "Steady 60 on any monitor. G-Sync / FreeSync shows each frame as soon as it is ready.",
-            ["preload_shaders"] = "Runs the installer's shader compilation. Progress appears along the bottom; completed work is kept.",
-            ["game_files"] = "DLC bought after the first build, or another game, keys or firmware folder. Only what changed is rebuilt.",
-            ["render_scale"] = "How big the game draws. 2 is four times the pixels of 1.",
-            ["gpu"] = "Auto picks the fastest card.",
-            ["renderer"] = "Auto uses Vulkan on AMD, NVIDIA and Intel graphics. Direct3D 11 is available as a fallback.",
-            ["hide_cursor"] = "Hides the pointer over the game after 2 seconds without moving it.",
-            ["overlay"] = "The frame rate in the corner. F1 shows or hides it while playing.",
-            ["volume"] = "The game's whole sound (display.ini volume, the same setting as the in-game menu's Volume row). 100 is full. It applies the next time you press Play.",
-            ["name"] = "What other players see. Leave it empty and the game picks one.",
-            ["lobby"] = "Official lobby: your region's server, every match relayed. Private: only players with the same code. LAN: players on this network. Offline: no network.",
-            ["code"] = "A word your friends type too. Capital letters count.",
-            ["server"] = "host:port of a lobby you run, for example 192.168.1.20:39420.",
-            ["direct"] = "On is faster. Off sends everything through the lobby, so your address stays private.",
-            ["region"] = "Players on another region are not listed.",
-            ["keyboard_player"] = "The keyboard adds to that player's controller.",
-            ["background"] = "Off: controllers work only while the game's window is in front.",
-            ["ui_language"] = "The launcher's and the game's menus. System language follows your computer's.",
-            ["remap"] = "Press a button for each of the game's buttons, one controller at a time.",
-            ["pads"] = "Pins and button layouts. Each controller is also set up in the game, under Controllers.",
-        };
+        // (each row's help line: SettingHelp, SettingsDefinitions.cs - OpenSmash.Launcher/SettingCatalog.cs's)
 
         void PaintSettings(Graphics g, int W, int H)
         {
@@ -185,7 +155,7 @@ public sealed partial class ClassicSurface
 
                     float lx = x + 76 * s + shift;
                     ArtworkTheme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? ArtworkTheme.Text : ArtworkTheme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    ArtworkTheme.DrawText(g, SettingInfo.GetValueOrDefault(set.Key, ""), FB(13.5f * s), A(enabled ? ArtworkTheme.Muted : ArtworkTheme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
+                    ArtworkTheme.DrawText(g, SettingHelp(set.Key), FB(13.5f * s), A(enabled ? ArtworkTheme.Muted : ArtworkTheme.Dim), lx, ry + 42 * s, ctlX - lx - 24 * s, 20 * s);
 
                     float cy = ry + (rowH - ctlH) / 2;
                     string val = ShownValue(set);

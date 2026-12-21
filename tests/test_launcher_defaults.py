@@ -230,7 +230,7 @@ class LauncherDefaultsTests(unittest.TestCase):
         # players are told that regions do not see each other, where the region is chosen
         told = 'Players on another region are not listed.'
         self.assertIn(told, self.menu_c)
-        self.assertIn(told, read(LAUNCHER / 'LauncherForm.Paint.cs'))
+        self.assertIn(told, read(LAUNCHER / 'SettingCatalog.cs'))   # (both launchers' help lines)
         self.assertIn(told, read(ROOT / 'tools' / 'weblauncher' / 'ui' / 'index.html'))
         self.assertIn(told, ps1)
         for name in ('net_region.c', 'net.h'):   # (no address in numbers)
