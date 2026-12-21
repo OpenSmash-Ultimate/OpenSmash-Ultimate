@@ -122,6 +122,8 @@ void InitializeSettings() {
         }
 
         static string SettingHelp(string key) => SettingCatalog.Help(key);
+        // An On / Off row: drawn as a switch and flipped by a click (DetailsArtwork.cs, ClassicDetails.cs)
+        static bool IsSwitch(Setting s) => !s.Text && !s.Slider && s.Action == null && s.Values.Length == 2 && s.Labels is { Length: 2 } l && l[0] == "On" && l[1] == "Off";
         public Func<bool> ShadersPending {get;set;}=()=>false;
         /// <summary>(v0.5.0) the server region was saved here</summary>
         public event Action RegionChangedRequested;
