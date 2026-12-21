@@ -402,6 +402,21 @@ static void report(U64 total, U64 busy) {
     FILE *f = fopen(path, "w");
     if (!f) { fprintf(stderr, "[profile] cannot write %s (errno %d)\n", path, errno); f = stderr; }
     fprintf(f, "Sampling profile: %.0f s, %llu samples (%llu busy, %llu in system calls - mostly waiting)\n\n", duration, total, busy, total - busy);
+    if (getenv("SSBU_PROFILE_RAW")) {   /* (tests: every stack sampled, raw, for tools that name the game DLL's functions from its map) */
+        char rp[MAX_PATH + 8];
+        snprintf(rp, sizeof rp, "%s.raw", path);
+        FILE *r = fopen(rp, "w");
+        if (r) {
+            for (U32 i = 0; i < nmodules; i++) fprintf(r, "M %llx %llx %s\n", modules[i].base, modules[i].size, modules[i].name);
+            for (U32 i = 0; i < nthreads; i++) fprintf(r, "T %u %lu %ls\n", i, threads[i].tid, threads[i].desc);
+            for (U32 i = 0; i < nstacks; i++) {
+                fprintf(r, "S %u %u", stacks[i].thread, stacks[i].waiting);
+                for (U32 d = 0; d < stacks[i].depth; d++) fprintf(r, " %llx", stacks[i].pc[d]);
+                fputc('\n', r);
+            }
+            fclose(r);
+        }
+    }
 
     fprintf(f, "Threads (samples, busy %%):\n");
     for (U32 i = 0; i < nthreads; i++)
