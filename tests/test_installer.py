@@ -249,7 +249,7 @@ class InstallerDecisionTests(unittest.TestCase):
         out = ps_text("$DryRun = $true; $Script:Python = @('python'); "
                       "Step-Build @{ Game = $null; Keys = $null; Firmware = $null } | Out-Null")
         self.assertIn('build_game.py --no-firmware', out)
-        self.assertNotIn('--game', out)
+        self.assertNotRegex(out, r'--game(?!-dll)')   # (test/os-opt: tools/test_build.txt adds --game-dll)
 
     def test_update_game_build_checks_prerequisites_before_build(self):
         out = ps_text("$global:steps = [Collections.Generic.List[string]]::new(); "
