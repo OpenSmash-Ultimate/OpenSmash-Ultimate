@@ -66,7 +66,10 @@ builds build-mac/OpenSmash.app: the C generated into build/ (tools/recomp.py all
 meanwhile.
 """
 import argparse
+import atexit
 import errno
+import filecmp
+import hashlib
 import importlib.util
 import os
 import re
@@ -307,7 +310,7 @@ def prepared():
     relocate_cfgs()   # (a moved or copied folder: SSBU_RELOCATE_CFG)
     return (not [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(EXEFS, n))]
             and old_folder_version() is None
-            and fonts_done() and romfs_cfg_ok(os.path.join(MODULES, "romfs.cfg")) and aoc_done())
+            and fonts_done() and romfs_cfg_ok(os.path.join(MODULES, "romfs.cfg")) and romfs_checked() and aoc_done())
 
 
 def old_folder_version():
@@ -508,6 +511,117 @@ class CompilerDownload:
         problem = windows_compiler_problem(cc)
         if problem:
             raise Failed(problem)
+
+
+class DataCheck:
+    """The updated game data's blocks checked (tools/update.py check) beside the build: 16 GB read and hashed, half a
+    minute or more of the disk while the C generator and the compiler use the processors. SSBU_VERIFY_LATER=0: in step
+    6, as before. Until it is done romfs.verify_pending is there and the data does not count as set up (romfs_checked),
+    so a build cut short checks it at the next run."""
+    def __init__(self, args):
+        self.args, self.lines, self.code, self.freed = args, [], None, None
+        self.layers = os.path.join(MODULES, "romfs.layers")
+
+    @staticmethod
+    def wanted():
+        return not LINUX and not MACOS and os.environ.get("SSBU_VERIFY_LATER", "1").strip() != "0"
+
+    def start(self):
+        self.started, self.before = time.time(), self.digest()
+        env = dict(os.environ)
+        env.setdefault("SSBU_VERIFY_JOBS", "2")   # (the disk is its limit; the processors are the build's)
+        self.proc = subprocess.Popen(self.args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     encoding="utf-8", errors="replace")
+        atexit.register(self.stop)   # (a build that fails does not leave it running)
+        self.thread = threading.Thread(target=self.follow, daemon=True)
+        self.thread.start()
+        log("  the updated game data's blocks are checked in the background meanwhile")
+
+    def digest(self):
+        try:
+            with open(self.layers, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            return None
+
+    def follow(self):
+        for line in self.proc.stdout:
+            self.lines.append(line.rstrip())
+        self.code = self.proc.wait()
+        self.seconds = time.time() - self.started
+        if self.code == 0 and self.digest() == self.before:
+            self.confirm()   # (as good as checked in step 6 from here on, whatever becomes of the build)
+
+    def confirm(self):
+        """The data counts as set up; the plain copy of the package, which the check read, can go."""
+        if not romfs_checked():
+            os.remove(verify_pending())
+        self.freed = trim_plain_copy()
+
+    def stop(self):
+        if self.proc.poll() is None:   # (with its worker processes)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+
+    def finish(self):
+        """Waits for the check and shows what it found. True when fighters taken out of the data before it was mended
+        were replaced: the build has to run again for them."""
+        if self.thread.is_alive():
+            log("  waiting for the game data's check to finish")
+        self.thread.join()
+        log(f"  the game data's check ({self.seconds:.0f} s, beside the build):")
+        for line in self.lines:
+            log("  " + line)
+        if self.code:
+            raise Failed("The updated game data could not be checked (see above). Run this again.")
+        changed = self.digest() != self.before and replace_changed_nros()
+        if not romfs_checked():   # (mended data: only once the fighters are its own too)
+            self.confirm()
+        if self.freed:
+            log(self.freed)
+        warning = unverified_warning(os.path.join(MODULES, "romfs.unverified.txt"))
+        if warning:
+            log(warning)
+        return changed
+
+
+def verify_pending():
+    return os.path.join(MODULES, "romfs.verify_pending")   # (update.VERIFY_PENDING)
+
+
+def romfs_checked():
+    """No check of the updated game data is left over from a build cut short (tools/update.py apply --verify-later)."""
+    return not os.path.exists(verify_pending())
+
+
+def replace_changed_nros():
+    """The fighters taken out of the game data again; whether any differs from dump/nro's (then replaced)."""
+    import arc
+    changed = []
+    with tempfile.TemporaryDirectory(prefix="nro-again-", dir=DUMP) as again:
+        arc.extract_nros(arc.Arc(os.path.join(MODULES, "romfs.cfg")), again)
+        for n in sorted(os.listdir(again)):
+            new, old = os.path.join(again, n), os.path.join(DUMP, "nro", n)
+            if not os.path.isfile(old) or not filecmp.cmp(new, old, shallow=False):
+                shutil.copyfile(new, old)
+                changed.append(n)
+    if changed:
+        log("  fighters replaced from the mended game data: " + ", ".join(changed))
+    return bool(changed)
+
+
+def trim_plain_copy():
+    """(Windows, SSBU_TRIM with nsp; 0.6.4) The plain copy of an .nsz (dump\\nsz, about 3.7 GB) is not read by the build:
+    given back before the compile instead of after it - the install's peak is that much lower. The line that says so,
+    or None. Never a reason to fail the build."""
+    if LINUX or MACOS or "nsp" not in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
+        return None
+    try:
+        import trim
+        freed, count, _why = trim.trim_nsp(ROOT)
+        return f"  the plain copy of the compressed package given back before the build: {freed / 2**30:.1f} GB" if count else None
+    except Exception as e:
+        return f"  (the plain package copy stays until after the build: {e})"
 
 
 LINUX_CHECK = r"""#include <SDL.h>
@@ -1053,6 +1167,7 @@ def check_game_data(cfg, game):
 
 
 def write_romfs_cfg(game, keys, the_program):
+    """Step 6. Returns a DataCheck to start after step 8 when the data's check is left for later, else None."""
     romfs_bin = os.path.join(game, "romfs.bin")
     if os.path.isfile(romfs_bin) and (LINUX or MACOS):   # (Configure-Game-Data.ps1's checks are Windows-only: the format's here)
         from nca import is_plain_romfs
@@ -1111,11 +1226,14 @@ def write_romfs_cfg(game, keys, the_program):
             f"The game data inside {gamefiles.where(base)} can't be read (see above).")
         log("  applying the update over the game's data (a few minutes; every block of the result is checked)")
         inner = ["--inner", program["name"]] if program["container"] else []   # (the package may hold the game too)
-        run([sys.executable, os.path.join("tools", "update.py"), "apply", path, *inner, "--base", base_cfg, "--keys", keys],
+        run([sys.executable, os.path.join("tools", "update.py"), "apply", path, *inner, "--base", base_cfg, "--keys", keys,
+             *(["--verify-later"] if DataCheck.wanted() else [])],
             "The update could not be applied over the game's data (see above). Most often a file of the game or of "
             "the update is incomplete: a copy cut short, a download in parts not joined into one file, or an archive "
             "not unpacked to the end. Compare each file's size with the original's, copy or dump it again, and run "
             "this again.")
+        if not romfs_checked():
+            return DataCheck([sys.executable, os.path.join("tools", "update.py"), "check", path, *inner, "--keys", keys])
         warning = unverified_warning(os.path.join(MODULES, "romfs.unverified.txt"))
         if warning:
             log(warning)
@@ -1585,7 +1703,7 @@ def build(a):
     old = old_folder_version()   # (set up from another version before: set up again from 13.0.5's files)
     relocate_cfgs()   # (a moved or copied folder: its cfgs name dump/modules by the old path - SSBU_RELOCATE_CFG)
     exefs_done = not old and not [n for n in EXEFS_FILES if not os.path.isfile(os.path.join(EXEFS, n))]
-    romfs_done = not old and romfs_cfg_ok(cfg)
+    romfs_done = not old and romfs_cfg_ok(cfg) and romfs_checked()
     log("\n[3/9] Your folders")
     os.makedirs(DUMP, exist_ok=True)
     saved = load_saved()
@@ -1683,12 +1801,15 @@ def build(a):
         os.remove(FONTS + ".none")
 
     log(shown("\n[6/9] Connect your game data (dump\\modules\\romfs.cfg)"))
+    data_check = None   # (a DataCheck: the updated data's blocks, checked beside the build)
     if romfs_done:
         log("  already done")
     else:
         if os.path.exists(cfg):
             log(f"  {cfg} reads a file that is not there any more: setting it again")
-        write_romfs_cfg(game, keys, the_program)
+        data_check = write_romfs_cfg(game, keys, the_program)
+        if not data_check and not romfs_checked():   # (left by a build cut short, of data set up another way since)
+            os.remove(verify_pending())
     check_game_data(cfg, game or saved.get("game"))
 
     log(shown("\n[7/9] Turn on your DLC (dump\\modules\\aoc.cfg)"))
@@ -1716,25 +1837,31 @@ def build(a):
                 f"Could not read the DLC in {dlc} (see above).")
 
     log(shown("\n[8/9] Take out the fighters (dump\\nro)"))
-    run([sys.executable, os.path.join("tools", "arc.py"), "nro"],
-        "Could not read the fighters from the game data (see above). Check that the game data from step 6 is "
-        "the game's, with your update applied.")
+    fighters = ([sys.executable, os.path.join("tools", "arc.py"), "nro"],
+                "Could not read the fighters from the game data (see above). Check that the game data from step 6 is "
+                "the game's, with your update applied.")
+    try:
+        run(*fighters)
+    except Failed:
+        if not data_check:
+            raise
+        log("  the game data is checked first, then read again")   # (a block to mend, perhaps: DataCheck)
+        data_check.start()
+        data_check.finish()
+        data_check = None
+        run(*fighters)
     # (0.6.2, BFDDE6B5) fighters bases.txt lists whose file is gone: taken out again; a plugin copy gone: its row removed
     import nro_repair
     still = nro_repair.fix(ROOT, log=log)
     if still:
         raise Failed(nro_repair.message(still))
     write_version()
-    if not LINUX and not MACOS and "nsp" in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
-        # (0.6.4) the plain copy of an .nsz (dump\nsz, about 3.7 GB) is not read by the build: given back now, before
-        # the compile, instead of after it - the install's peak is that much lower. Never a reason to fail the build.
-        try:
-            import trim
-            freed, count, why = trim.trim_nsp(ROOT)
-            if count:
-                log(f"  the plain copy of the compressed package given back before the build: {freed / 2**30:.1f} GB")
-        except Exception as e:
-            log(f"  (the plain package copy stays until after the build: {e})")
+    if data_check:
+        data_check.start()   # (after the fighters are out: both read the disk; it gives the plain copy back itself)
+    else:
+        given_back = trim_plain_copy()
+        if given_back:
+            log(given_back)
 
     exe = os.path.relpath(EXE, ROOT)
     if MACOS:   # (the app the program is in)
@@ -1743,6 +1870,8 @@ def build(a):
     if compiler:
         compiler.finish()
     if a.prepare_only:
+        if data_check:
+            data_check.finish()
         log("  not now (--prepare-only): everything the build needs is ready")
         online_files(log)   # (issue #389: a prepare-only run, an update's, left them out)
         return
@@ -1776,11 +1905,17 @@ def build(a):
             log("  the first build takes from 30 minutes to a few hours, later ones minutes unless the compiler, its flags or "
                 "runtime/recomp.h changed; if it stops, run this again to carry on")
             prebuilt_runtime_first(dll)
-            run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"),
-                 "--out", "build", "--jobs", str(jobs), *(["--gen-jobs", str(gen_jobs)] if gen_jobs != jobs else []),
-                 *(["--game-dll"] if dll else [])],
-                "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
-                "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
+            recomp = ([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"),
+                       "--out", "build", "--jobs", str(jobs), *(["--gen-jobs", str(gen_jobs)] if gen_jobs != jobs else []),
+                       *(["--game-dll"] if dll else [])],
+                      "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
+                      "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
+            run(*recomp)
+            if data_check and data_check.finish():
+                run(*recomp)
+            data_check = None
+    if data_check:   # (nothing was built)
+        data_check.finish()
     if not LINUX and not MACOS:
         # the Vulkan renderer's shader translator (glslang, ssbu_glslang.dll beside the program): fetched once,
         # made again when stale; without it Vulkan does not start and Direct3D 11 draws, so a failure is not fatal

@@ -634,22 +634,61 @@ def unconfirmed(patch, digests):
     return [b for b in range(patch.blocks) if digests[b * 32:b * 32 + 32] != patch.hashes[b * 32:b * 32 + 32]]
 
 
+VERIFY_CHUNK = 4 << 20    # (one read: many blocks at once, not a read and a decryption for each)
+VERIFY_SHARE = 256 << 20  # (one worker's piece of the image, in image order: the disk is read mostly forward)
+
+
+def verify_jobs():
+    """SSBU_VERIFY_JOBS, else half the processors (at least 1, at most 6): processes that hash the image."""
+    try:
+        n = int(os.environ.get("SSBU_VERIFY_JOBS", "0"))
+    except ValueError:
+        n = 0
+    return n if n > 0 else min(6, max(1, (os.cpu_count() or 2) // 2))
+
+
+def hash_blocks(cfg, block, first, count):
+    """The SHA-256s, one after another, of `count` blocks from `first` of the RomFS image `cfg` describes; a block the
+    image ends in is hashed with zeros after it."""
+    img = RomfsImage(cfg)
+    out, each = bytearray(), max(1, VERIFY_CHUNK // block)
+    try:
+        for b in range(first, first + count, each):
+            size = min(each, first + count - b) * block
+            data = img.read(b * block, size)
+            if len(data) < size:
+                data += bytes(size - len(data))
+            view = memoryview(data)
+            for at in range(0, size, block):
+                out += hashlib.sha256(view[at:at + block]).digest()
+    finally:
+        img.close()
+    return bytes(out)
+
+
+def all_digests(patch, cfg):
+    """Every block's SHA-256 (hash_blocks), a large image's by several processes at once (verify_jobs)."""
+    share = max(1, VERIFY_SHARE // patch.block)
+    parts = [(b, min(share, patch.blocks - b)) for b in range(0, patch.blocks, share)]
+    jobs = min(verify_jobs(), len(parts))
+    if jobs <= 1:
+        return b"".join(hash_blocks(cfg, patch.block, b, n) for b, n in parts)
+    from concurrent.futures import ProcessPoolExecutor
+    t0, digests, said = time.time(), [], 0
+    with ProcessPoolExecutor(jobs) as pool:
+        waiting = [pool.submit(hash_blocks, cfg, patch.block, b, n) for b, n in parts]
+        for (b, n), job in zip(parts, waiting):
+            digests.append(job.result())
+            if (b + n) // 200000 > said:
+                said = (b + n) // 200000
+                log(f"  verified {b + n:,} of {patch.blocks:,} blocks ({time.time() - t0:.0f}s)")
+    return b"".join(digests)
+
+
 def verify(patch, cfg, report=None):
     """Check every block of the RomFS that `cfg` describes against the update's hash tree;
     `report`: romfs.unverified.txt, written (report_unverified) or removed."""
-    img = RomfsImage(cfg)
-    digests, t0 = bytearray(), time.time()
-    try:
-        for b in range(patch.blocks):
-            data = img.read(b * patch.block, patch.block)
-            if len(data) < patch.block:
-                data += bytes(patch.block - len(data))
-            digests += hashlib.sha256(data).digest()
-            if b % 200000 == 0 and b:
-                log(f"  verified {b:,} of {patch.blocks:,} blocks ({time.time() - t0:.0f}s)")
-    finally:
-        img.close()
-    bad = unconfirmed(patch, bytes(digests))
+    bad = unconfirmed(patch, all_digests(patch, cfg))
     log(f"{patch.blocks - len(bad):,} of {patch.blocks:,} blocks match the update's hash tree; {len(bad)} do not")
     if report:
         report_unverified(cfg, bad, patch.block, report)
@@ -932,15 +971,22 @@ def apply_exefs(patch, dump):
         copy_out(patch.exefs, off, size, os.path.join(dump, "exefs", name))
 
 
-def apply_romfs(patch, base_cfg, keydir, dump):
+VERIFY_PENDING = "romfs.verify_pending"   # (dump/modules: the updated data is written, its blocks not checked yet)
+
+
+def apply_romfs(patch, base_cfg, keydir, dump, later=False):
     """The updated RomFS over the base's: <dump>/modules/romfs.cfg and its files.
-    Returns the blocks left unconfirmed."""
+    Returns the blocks left unconfirmed. later (apply --verify-later): over the original release, whose pieces are
+    where the patch says (is_original checked a sample), the check of every block is left to `update.py check`, which
+    can run beside the build; VERIFY_PENDING says so until it is done, and the data does not count as set up before
+    (tools/build_game.py). Over another base the blocks are checked here, as before."""
     t0 = time.time()
     modules = os.path.join(dump, "modules")
     os.makedirs(modules, exist_ok=True)
     b = Builder(patch, base_cfg, keydir)
     start = b.base_section()
-    if start is not None and b.is_original(start):
+    original = start is not None and b.is_original(start)
+    if original:
         log("the base is the release this update was made for: applying the patch as it is")
     else:
         log("the base is not the release this update was made for (an earlier update merged in?): "
@@ -962,11 +1008,17 @@ def apply_romfs(patch, base_cfg, keydir, dump):
     log(f"writing {bin_path} ({patch_end / 2**30:.2f} GiB) and {len(layers):,} layer pieces")
     write_patch_data(patch, bin_path, patch_end)
     write_layers(map_path, patch.l6size, layers)
-    cfg = os.path.join(modules, "romfs.cfg")
+    cfg, pending = os.path.join(modules, "romfs.cfg"), os.path.join(modules, VERIFY_PENDING)
+    with open(pending, "w", newline="\n") as f:   # (before romfs.cfg: a run cut short here checks the data again)
+        f.write("the updated game data is not checked yet: tools/update.py check\n")
     with open(cfg, "w", newline="\n") as f:
         f.write(f"layered\n{map_path}\n{b.base_path}\n{bin_path}\n")
+    if later and original:
+        log(f"wrote {cfg}; its blocks are checked beside the build (done in {time.time() - t0:.0f}s)")
+        return []
     log(f"wrote {cfg}; verifying the result as the runtime will read it:")
     bad = check_result(patch, cfg, os.path.join(modules, "romfs.unverified.txt"))
+    os.remove(pending)
     log(f"done in {time.time() - t0:.0f}s")
     return bad
 
@@ -989,12 +1041,12 @@ def check_result(patch, cfg, report):
 def apply(a):
     patch = open_patch(a.nsp, a.keys, a.inner)
     apply_exefs(patch, a.dump)
-    apply_romfs(patch, a.base, a.keys, a.dump)
+    apply_romfs(patch, a.base, a.keys, a.dump, a.verify_later)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["apply", "verify", "recover"])
+    ap.add_argument("cmd", choices=["apply", "check", "verify", "recover"])
     ap.add_argument("nsp", help="the update: a Patch NSP, or its Program NCA (a .nca file, or an installed one's 00 file)")
     ap.add_argument("--keys", required=True, help="folder with prod.keys (and title.keys)")
     ap.add_argument("--dump", default=DUMP, help=argparse.SUPPRESS)   # (where to write: tests)
@@ -1003,6 +1055,8 @@ def main():
                                     "game and its update together; without it, the Program NCA with a patch RomFS)")
     ap.add_argument("--dry-run", action="store_true", help="recover: only say which unconfirmed blocks would be found, "
                                                            "and where; change nothing")
+    ap.add_argument("--verify-later", action="store_true", help="apply, over the original release: leave the check of "
+                                                                "every block to `check`")
     a = ap.parse_args()
     if a.cmd == "apply":
         if not a.base:
@@ -1012,6 +1066,9 @@ def main():
     patch = Patch(a.nsp, a.keys, a.inner)
     modules = os.path.join(a.dump, "modules")
     cfg, report = os.path.join(modules, "romfs.cfg"), os.path.join(modules, "romfs.unverified.txt")
+    if a.cmd == "check":   # (apply's last step, on its own: apply --verify-later; blocks left unconfirmed do not fail it)
+        check_result(patch, cfg, report)   # (VERIFY_PENDING is removed by who asked: build_game.DataCheck.confirm)
+        return
     if a.cmd == "recover" and not a.dry_run:   # (an install made before blocks were looked for by their hash)
         bad = check_result(patch, cfg, report)
     elif a.cmd == "recover":
