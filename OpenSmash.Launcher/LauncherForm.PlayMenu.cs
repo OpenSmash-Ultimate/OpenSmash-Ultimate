@@ -144,12 +144,13 @@ namespace OpenSmash.Launcher
                 _playFocusables.Add((h.Id, new RectangleF(h.X, h.Y, h.W, h.H)));
             }
             if (all && _keys && (_playFocus == "" || !have.Contains(_playFocus)))
-                _playFocus = have.Contains("comp:arena") ? "comp:arena" : have.Contains("setup_start") ? "setup_start" : _playFocusables.FirstOrDefault().Id ?? "";
+                _playFocus = have.Contains("comp:tab:0") ? "comp:tab:0" : have.Contains("comp:region:0") ? "comp:region:0" : have.Contains("setup_start") ? "setup_start" : _playFocusables.FirstOrDefault().Id ?? "";
         }
 
         /// <summary>PROFILE: the arrows over every control, Enter, Esc back</summary>
         bool ProfileKey(KeyEventArgs e)
         {
+            if (_view == "competitive" && _fighterPickOpen) return FighterPickKey(e);   // (LauncherForm.Competitive.cs: the open fighter list)
             if (e.KeyCode is Keys.Escape or Keys.Back) { GoBack(); return true; }
             return PlayKey(e);
         }

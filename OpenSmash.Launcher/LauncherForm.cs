@@ -2473,6 +2473,7 @@ namespace OpenSmash.Launcher
             
             if (name == "mods" || name == "setup_modding") UpdateMods();
             if (name == "settings") { if (!_settingsLoaded) ReadSettings(); else ReloadSettingsIfChanged(); }
+            _fighterPickOpen = false;   // (the PROFILE page's fighter list does not stay open over a change of page)
             if (name == "competitive") _ = RankedRefresh();   // (LauncherForm.Competitive.cs)
             if (name == "news") NewsEnter();   // (LauncherForm.Notices.cs)
             if (name == "play") PlayEnter();   // (LauncherForm.PlayMenu.cs)
@@ -2542,6 +2543,7 @@ namespace OpenSmash.Launcher
                 float frac = (e.Y - _settingsThumbGrab - _settingsTrackTop) / travel;
                 ScrollSettings(Math.Clamp(frac, 0f, 1f) * _settingsMaxScroll);
             }
+            if (_fighterBarDrag) FighterBarTo(e.Y);   // (LauncherForm.Competitive.cs)
             if (_modThumbDrag && _modMaxScroll > 0 && _modTrackH > _modThumbH)
             {
                 float travel = _modTrackH - _modThumbH;
@@ -2606,6 +2608,9 @@ namespace OpenSmash.Launcher
                 {
                     if (_pressed != id) { _pressed = id; Invalidate(); }
                 }
+                if (id == "comp:fighter:bar") FighterBarDown(e.Y);   // (LauncherForm.Competitive.cs: the fighter list's bar)
+                // (a press anywhere outside the open fighter list closes it; what was pressed still gets its click)
+                if (_fighterPickOpen && !id.StartsWith("comp:pick:") && !id.StartsWith("comp:fighter")) { _fighterPickOpen = false; Invalidate(); }
                 if (id == "setscroll")
                 {
                     Tag = id;
@@ -2688,6 +2693,7 @@ namespace OpenSmash.Launcher
             _volDragging = false;
             _settingsThumbDrag = false;
             _modThumbDrag = false;
+            _fighterBarDrag = false;
             Tag = null;
             if (_pressed != "") { _pressed = ""; Invalidate(); }
         }
@@ -2695,6 +2701,7 @@ namespace OpenSmash.Launcher
         void OnMouseWheel(object sender, MouseEventArgs e)
         {
             if (_view == "presets") { PresetEditorWheel(e.Delta); return; }
+            if (_view == "competitive" && CompetitiveWheel(e.Delta)) return;   // (LauncherForm.Competitive.cs: the fighter list)
             if (_view == "mods")
             {
                 if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:"))
@@ -2873,7 +2880,7 @@ namespace OpenSmash.Launcher
                 { _stickPage.MoveFocus(e.KeyCode); e.SuppressKeyPress = true; }
                 return;
             }
-            if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
+            if (_openDropdownKey == null && !(_view == "competitive" && _fighterPickOpen) && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
             if (_view == "play") PlayKey(e);
             else if (_view is "competitive" or "setup_modding") ProfileKey(e);   // (MODS > PLUGINS too)   // (LauncherForm.PlayMenu.cs: PROFILE's controls by the arrows)
             else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)

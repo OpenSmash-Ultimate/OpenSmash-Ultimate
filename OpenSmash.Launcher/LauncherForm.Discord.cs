@@ -174,7 +174,7 @@ namespace OpenSmash.Launcher
         // The account card under the header (on top of the view).
         void PaintDiscordCard(Graphics g, int W, int H)
         {
-            if (AccountMode) { PaintAccountCard(g, W, H); return; }
+            if (AccountMode) return;   // (the account is on the PROFILE page: LauncherForm.Competitive.cs)
             if (!_discordOpen || _discord == null) return;
             float s = _s, x = 40 * s, y = HeaderH * s + 8 * s, w = 400 * s;
             var rows = _discordRecords.Take(10).ToList();
