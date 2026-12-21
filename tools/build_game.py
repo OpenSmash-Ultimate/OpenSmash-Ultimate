@@ -1645,14 +1645,42 @@ def free_program(path, shown_name, wait=10.0, recheck=2.0):
 PLUGINS_FIRST_STAMP = os.path.join(DUMP, "skyline", "plugins_first.txt")
 
 
-def plugins_first(jobs=None):
+class PluginsFetch:
+    """The standard plugins' downloads (tools/std_plugins.py fetch) while the game files are prepared; plugins_first waits
+    for them. A first install's only (wanted)."""
+    @staticmethod
+    def wanted(a):
+        return (getattr(a, "std_plugins", False) and not a.prepare_only and not LINUX and not MACOS and not os.path.exists(EXE)
+                and os.environ.get("SSBU_PLUGINS_FIRST", "1").strip() != "0")
+
+    def __init__(self):
+        self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "std_plugins.py"), "fetch"], cwd=ROOT,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.said = b""
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        self.said = self.proc.stdout.read()
+
+    def finish(self):
+        """Whether it worked; what it said is shown now."""
+        self.thread.join()
+        code = self.proc.wait()
+        for line in self.said.decode("utf-8", "replace").splitlines():
+            log(line)
+        return code == 0
+
+
+def plugins_first(jobs=None, fetching=None):
     """(--std-plugins, the installer's way; SSBU_PLUGINS_FIRST=0: not here, after the build as before) The
     standard Skyline plugins fetched and listed BEFORE the game is built (tools/std_plugins.py fetch, tools/skyline.py
     sync), so the build writes main, the SDK and the shared scripts once, with the plugins' hook points and code
     patches in them (tools/skyline_seed). Fetched after it, as the installer did, the first build wrote and compiled
     them without, and the plugin build wrote them all again: 16 minutes of a first install, about 1 this way. A stamp
     (dump/skyline/plugins_first.txt) tells the installer the fetch is done. Never a reason to stop the build: on
-    any failure the plugins are fetched after it, as before."""
+    any failure the plugins are fetched after it, as before. fetching: the PluginsFetch begun earlier. The plugins' own C
+    is not written here: the build writes it with the rest (skyline.sync c_later)."""
     if os.environ.get("SSBU_PLUGINS_FIRST", "1").strip() == "0":
         return False
     try:
@@ -1662,9 +1690,14 @@ def plugins_first(jobs=None):
         # (first the game's own fighter modules get their addresses, dump/nro/bases.txt, as the build has always
         # given them: before any plugin's. Listed after a plugin they would each sit one slot higher than in every
         # install made the old way, and two players' games must lay their modules out alike.)
-        for cmd in ([sys.executable, os.path.join("tools", "recomp.py"), "check", os.path.join("dump", "exefs")],
+        for cmd in ([sys.executable, os.path.join("tools", "skyline.py"), "bases"],
                     [sys.executable, os.path.join("tools", "std_plugins.py"), "fetch"],
-                    [sys.executable, os.path.join("tools", "skyline.py"), "sync", *(["--jobs", str(jobs)] if jobs else [])]):
+                    [sys.executable, os.path.join("tools", "skyline.py"), "sync", "--c-later",
+                     *(["--jobs", str(jobs)] if jobs else [])]):
+            if fetching and "fetch" in cmd:
+                if fetching.finish():
+                    continue
+                log("  (once more:)")
             if subprocess.run(cmd, cwd=ROOT).returncode:
                 log("  (that did not work: the plugins are fetched and built in after the game, as before)")
                 return False
@@ -1780,6 +1813,8 @@ def build(a):
         extract_exefs(the_program()[2], keys)
         check_program(the_program()[2], game)
 
+    fetching = PluginsFetch() if PluginsFetch.wanted(a) else None
+
     log(shown("\n[5/9] The fonts: your firmware's (dump\\fonts), or the open ones without it"))
     if fonts_from is None:
         log("  already done")
@@ -1891,7 +1926,7 @@ def build(a):
         if dll and in_use(game_library()):   # (the game's library: held the same way - an antivirus, a game not ended)
             free_program(game_library(), os.path.relpath(game_library(), ROOT))
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
-            plugins_first(a.jobs)
+            plugins_first(a.jobs, fetching)
         if not MACOS:
             log("  for {}: {}".format(*instruction_set()))
         jobs = gen_jobs = a.jobs

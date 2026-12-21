@@ -471,8 +471,10 @@ def prune_patches(p, live, log=print):
             + ", ".join(f"{n} ({k})" for n, k in sorted(dropped.items())))
 
 
-def sync(tree, log=print, jobs=1):
-    """Recompile the turned-on mods' plugins and list them to load; returns the list."""
+def sync(tree, log=print, jobs=1, c_later=False):
+    """Recompile the turned-on mods' plugins and list them to load; returns the list. c_later (sync --c-later): a build
+    of the whole game follows, which writes every plugin's C itself (recomp.py all: this one's has no stamp, so it was
+    written again there): not here too."""
     p = Paths(tree)
     os.makedirs(p.skyline, exist_ok=True)
     seed_lists(p)
@@ -506,7 +508,8 @@ def sync(tree, log=print, jobs=1):
             names.append(name)
             owner[name] = mod
             log(f"{mod}: plugin {os.path.basename(source)} -> {name}")
-    write_c(p, c_todo, log, jobs)   # (before the record is written, as when each plugin's C followed its image)
+    if not c_later:
+        write_c(p, c_todo, log, jobs)   # (before the record is written, as when each plugin's C followed its image)
     prune_patches(p, set(names), log)
     with open(p.record, "w", encoding="utf-8") as f:
         json.dump(record, f, indent=1)
@@ -1554,7 +1557,10 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     tree = os.path.abspath(arg("--tree", ROOT))
     if sys.argv[1] == "sync":
-        sync(tree, jobs=int(arg("--jobs", str(default_jobs()))))
+        sync(tree, jobs=int(arg("--jobs", str(default_jobs()))), c_later="--c-later" in sys.argv)
+    elif sys.argv[1] == "bases":   # (the game's own fighter modules named and placed, dump/nro/bases.txt: build_game.py
+        import recomp as generator   # plugins_first. Not a command of recomp.py: its bytes are in every module's stamp)
+        generator.nro_modules()
     elif sys.argv[1] == "build":
         sys.exit(build(tree, int(arg("--jobs", str(default_jobs())))))
     elif sys.argv[1] == "status":
