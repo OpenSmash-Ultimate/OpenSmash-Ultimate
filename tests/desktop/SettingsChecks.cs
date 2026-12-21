@@ -31,6 +31,7 @@ static class SettingsChecks
         OnlineRules(temporary);
         FreshFolder(temporary);
         GameChangesKept(temporary);
+        ReloadOnFocus(temporary);
         Privacy(temporary);
         CommentsKept(temporary);
         Language(temporary);
@@ -171,6 +172,31 @@ static class SettingsChecks
         window.Close();
         window = new MainWindow([], root, enableBackgroundActions: false);
         Check(window.Surface.GetSetting("lobby") == "custom" && window.Surface.GetSetting("server") == "10.0.0.2:39420", "online_server.txt, not launcher.ini, is the lobby's truth");
+        window.Close();
+    }
+
+    // Back in front after the game's Esc menu (or an editor) changed the files, the page shows the new values, as the Windows
+    // launcher's does; a change made here and not yet written (a private lobby without its code) stays; unchanged files are
+    // not read again.
+    static void ReloadOnFocus(string temporary)
+    {
+        string root = Root(temporary, "settings-refocus", true), config = Path.Combine(root, "config"), display = Path.Combine(config, "display.ini");
+        File.WriteAllText(display, "window = windowed\n");
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        var s = window.Surface;
+        s.ChangeSetting("pacing", "vrr");
+        Check(s.GetSetting("window") == "windowed", "refocus: read at the start");
+        s.ChangeSetting("lobby", "private");   // (no code yet: kept here, not written)
+        File.WriteAllText(display, "window = fullscreen\npacing = vrr\nrenderer = vulkan\n");
+        var stamp = DateTime.UtcNow.AddSeconds(5);
+        File.SetLastWriteTimeUtc(display, stamp);
+        s.ReloadSettingsIfChanged();
+        Check(s.GetSetting("window") == "fullscreen" && s.GetSetting("renderer") == "vulkan", "refocus: the game's changes are shown");
+        Check(s.GetSetting("lobby") == "private", "refocus: a change not yet written stays");
+        File.WriteAllText(display, "window = borderless\n");
+        File.SetLastWriteTimeUtc(display, stamp);
+        s.ReloadSettingsIfChanged();
+        Check(s.GetSetting("window") == "fullscreen", "refocus: a file with the same date is not read again");
         window.Close();
     }
 
