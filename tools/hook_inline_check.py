@@ -51,7 +51,7 @@ def check_c(files, hookables, whole=True):
                        "forwarder": f"void {fwd}(Cpu *c) {{ TAIL(RT_HOOK({slot})) }}",
                        "head": f"RT_HOOKABLE void {body}(Cpu *c) {{", "add": f"RT_HOOK_ADD({slot})",
                        "table": f"{{0x{addr:X}ull, {fwd}}}", "uses_body": re.compile(rf"\b{body}\b"),
-                       "calls": re.compile(rf"\b{fwd}\(c\)|TAIL\({fwd}\)")}
+                       "calls": re.compile(rf"\b{fwd}\(c\)|TAIL\({fwd}\)|\brt_call_pad\(c, {fwd},")}
     for name, text in sorted(files.items()):
         lines = text.splitlines()
         here, defines = {}, set()   # function: the lines here that name it (stripped); the functions defined here

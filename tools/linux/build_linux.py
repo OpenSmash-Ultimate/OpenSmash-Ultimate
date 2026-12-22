@@ -129,7 +129,7 @@ def needs(obj, *srcs):
 # object -> (its folder's objcache.Record, the key it is compiled with, key_for(step): its key compiled a
 # ladder step's way), for each job to compile
 KEYS = {}
-LANDING_SITES = b"__try"   # (what a generated file with exception landing sites has)
+LANDING_SITES = (b"rt_call_pad(", b"__try")   # (what a generated file with exception landing sites has; __try: a hand-written one)
 
 
 def stale(record, job, inputs, headers, why, info=None):
@@ -165,7 +165,7 @@ def game_jobs():
              if isa.adopts(OUT, ISA, isa.CLANG[ISA], isa.LEGACY_CLANG) else None)
     TIMES, above = ladder.Times(OUT), ladder.optnone_setting()
     for name, src_dir, out_dir in modules():
-        record = objcache.Record(out_dir, scan=(LANDING_SITES, objcache.HOOK_SLOTS), adopt_by_date=adopt,
+        record = objcache.Record(out_dir, scan=(*LANDING_SITES, objcache.HOOK_SLOTS), adopt_by_date=adopt,
                                  adopt_found={objcache.HOOK_SLOTS: objcache.header_files(RUNTIME, "hookable.h")})
         with open(os.path.join(src_dir, "manifest.tsv")) as f:
             rows = [line.split("\t") for line in f.read().splitlines() if line]
@@ -179,7 +179,7 @@ def game_jobs():
             opt = "-O1" if left > 20000 or fname == "g_module.c" else "-O2"
             job, inputs = (src, obj, opt), [src]
             digest, found = record.source(src)
-            cxx = fname != "g_module.c" and LANDING_SITES in found
+            cxx = fname != "g_module.c" and any(site in found for site in LANDING_SITES)
             if cxx:
                 # As C++, a huge function full of landing sites (lua2cpp item/fighter tables: up to
                 # 210k instructions, 41k sites) takes the optimiser hours even at -O1 - and seconds

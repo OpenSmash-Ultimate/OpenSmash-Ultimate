@@ -96,7 +96,8 @@ def module(regcache=True, forward=None, **lists):
 
 
 def around(text, call):
-    """(registers stored, registers read back) at the statement with this call."""
+    """(registers stored, registers read back) at the statement with this call: those read back are the
+    ones the function still reads (tools/regcache.py live_after)."""
     line = next(s for s in text.splitlines() if call in s)
     before, after = line.split(call)
     stored = set(re.findall(r'c->x\[(\d+)\] = x_\d+', before)) | ({'sp'} if 'c->sp = x_sp' in before else set())
@@ -110,21 +111,21 @@ CALL_B, CALL_T = 'f_7100000040(c);', 'f_71000001c0(c);'
 class Lifting(unittest.TestCase):
     def test_a_call_to_an_exact_callee_stores_and_reads_back_everything(self):
         plain = module()[0]
-        self.assertEqual(around(plain, CALL_B), ({'29', '30', 'sp'}, {'0', '1', '30'}))   # the ABI's registers only
+        self.assertEqual(around(plain, CALL_B), ({'29', '30', 'sp'}, set()))   # the ABI's registers only
         exact = module(exact_callees={0x40})[0]
-        self.assertEqual(around(exact, CALL_B), ({'19', '20', '29', '30', 'sp'}, {'0', '1', '19', '20', '29', '30', 'sp'}))
+        self.assertEqual(around(exact, CALL_B), ({'19', '20', '29', '30', 'sp'}, {'19', '20', 'sp'}))
         self.assertIn('{ c->x[0] = x_0; c->x[1] = x_1; c->sp = x_sp;  return; }', exact)   # (all clean after the call)
 
     def test_an_exact_caller_stores_and_reads_back_at_every_call(self):
         out = module(exact_callers={0, 0x80})
-        self.assertEqual(around(out[0], CALL_B), ({'19', '20', '29', '30', 'sp'}, {'0', '1', '19', '20', '29', '30', 'sp'}))
-        self.assertEqual(around(out[0x80], 'rt_lookup(t_)(c);'), ({'19', '30'}, {'0', '8', '19', '30'}))
-        self.assertEqual(around(module()[0x80], 'rt_lookup(t_)(c);'), ({'30'}, {'0', '8', '30'}))
+        self.assertEqual(around(out[0], CALL_B), ({'19', '20', '29', '30', 'sp'}, {'19', '20', 'sp'}))
+        self.assertEqual(around(out[0x80], 'rt_lookup(t_)(c);'), ({'19', '30'}, {'19'}))
+        self.assertEqual(around(module()[0x80], 'rt_lookup(t_)(c);'), ({'30'}, set()))
 
     def test_an_exact_call_inside_a_landing_site(self):
         text = module(exact_callees={0x40})[0x100]
-        self.assertIn('__try', text)
-        self.assertEqual(around(text, CALL_B), ({'30'}, {'0', '30', 'sp'}))   # (E uses no other register)
+        self.assertIn('if (rt_call_pad(c, f_7100000040, x_sp, 0x7100000108ull)) {', text)
+        self.assertEqual(around(text, 'rt_call_pad('), ({'30'}, set()))   # (E reads no register after it)
 
     def test_what_reaches_an_exact_callee_by_a_tail_call_is_one_too(self):
         """What T jumps to returns to G: a hook at B sees G's registers, and what it writes goes to
@@ -132,9 +133,9 @@ class Lifting(unittest.TestCase):
         self.assertEqual(closed({0x40}), {0x40, 0xC0, 0x1C0})                  # D and T jump to B
         self.assertEqual(closed({0x80}), {0x80})
         self.assertIn('{ c->x[2] = x_2;  TAIL(f_7100000040) }', module()[0x1C0])
-        self.assertEqual(around(module(exact_callees={0x40})[0x180], CALL_T), ({'29', '30', 'sp'}, {'0', '1', '30'}))
+        self.assertEqual(around(module(exact_callees={0x40})[0x180], CALL_T), ({'29', '30', 'sp'}, set()))
         self.assertEqual(around(module(exact_callees=closed({0x40}))[0x180], CALL_T),
-                         ({'19', '20', '29', '30', 'sp'}, {'0', '1', '19', '20', '29', '30', 'sp'}))
+                         ({'19', '20', '29', '30', 'sp'}, {'19', '20', 'sp'}))
 
     def test_tail_calls_as_the_lifter_lifts_them(self):
         """lift.tail_calls finds the TAIL(...) of each function's C, without lifting it."""
@@ -425,7 +426,7 @@ class ResolveHooks(unittest.TestCase):
             text = lift.Lifter(StubModule('nn_hooked').image, set(sizes), exact_callees={0x40, 0x100}).lift_function(0, 16)[0]
         finally:
             lift.REGCACHE = cached
-        self.assertEqual(around(text, 'f_7100000100(c);'), ({'19', '30'}, {'0', '19', '30'}))
+        self.assertEqual(around(text, 'f_7100000100(c);'), ({'19', '30'}, {'19'}))
 
     def test_import_names_are_bound_as_the_loader_binds_them(self):
         """The first of main, subsdk0 and sdk to export a name defines it (runtime/host.c)."""
@@ -469,7 +470,7 @@ class ResolveHooks(unittest.TestCase):
             text = lift.Lifter(main_mod.image, set(sizes), exact_callees={0x40, 0x100}).lift_function(0, 16)[0]
         finally:
             lift.REGCACHE = cached
-        self.assertEqual(around(text, 'f_7100000100(c);'), ({'19', '30'}, {'0', '19', '30'}))
+        self.assertEqual(around(text, 'f_7100000100(c);'), ({'19', '30'}, {'19'}))
 
     def test_names_are_followed_across_the_modules_until_nothing_more_is_added(self):
         """subsdk0 calls main's export J through its stub; J jumps to main's stub for sdk's

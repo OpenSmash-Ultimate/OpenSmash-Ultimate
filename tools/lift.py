@@ -98,7 +98,9 @@ FLAGS_OUT = "c->fpsr = (c->fpsr & 0x0FFFFFFFu) | nf << 31 | zf << 30 | cf << 29 
 # (a call or tail call to a hookable function loads its slot: Lifter.callee)
 _RE_CALL = re.compile(r"(X\(30\) = 0x[0-9A-F]+ull; )((?:f_[0-9a-f]+|RT_HOOK\(rt_hook_[0-9a-f]+\))\(c\);)")
 _RE_SVC = re.compile(r"(rt_svc\(c, 0x[0-9a-f]+\);)")
-_RE_PAD = re.compile(r"if \(lp_\) (goto L_[0-9a-f]+;)")
+# (a call with a landing pad: Lifter.landing)
+_RE_PAD = re.compile(r"(if \(rt_call_pad\(c, (?:f_[0-9a-f]+|RT_HOOK\(rt_hook_[0-9a-f]+\)|rt_lookup\(\w+\)), \w+, 0x[0-9A-F]+ull\)\)) "
+                     r"(goto L_[0-9a-f]+;)")
 _RE_TAIL = re.compile(r"TAIL\((f_[0-9a-f]+|RT_HOOK\(rt_hook_[0-9a-f]+\))\)")
 _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
 
@@ -110,7 +112,7 @@ def mark_syncs(s, exact=False):
     s = s.replace("rt_lookup(t_)(c);", "@S@ rt_lookup(t_)(c); @R@")
     s = _RE_SVC.sub(r"@S@ \1 @R@", s)
     s = s.replace("if (!RT_SETJMP(*rt_setjmp(c))) X(0) = 0;", "@F@ if (!RT_SETJMP(*rt_setjmp(c))) X(0) = 0; else { @A@ }")
-    s = _RE_PAD.sub(r"if (lp_) { @A@ \1 }", s)
+    s = _RE_PAD.sub(r"@E@@S@ \1 { @A@ \2 } @R@" if exact else r"@S@ \1 { @A@ \2 } @R@", s)
     s = _RE_TAIL.sub(r"{ @X@ TAIL(\1) }", s)
     s = s.replace("__attribute__((musttail)) return t_(c);", "@X@ __attribute__((musttail)) return t_(c);")
     s = _RE_TRAP.sub(r"{ @X@ \1 }", s)
@@ -319,7 +321,7 @@ class Lifter(SimdMixin):
             # (RT_SETJMP: the host's cheapest setjmp, recomp.h)
             return "if (!RT_SETJMP(*rt_setjmp(c))) X(0) = 0;"
         if not 0 <= target < len(self.img):   # (a plugin's patch: a call into its own code)
-            return self.landing(ret, f"X(30) = {const(self.base + ret)}; rt_lookup({const(self.base + target)})(c);")
+            return self.landing(ret, f"X(30) = {const(self.base + ret)};", f"rt_lookup({const(self.base + target)})")
         self.callees.add(target)
         if target in self.exact_callees:
             # (recomp.resolve_hooks adds the functions that reach one by a tail call and the
@@ -328,26 +330,29 @@ class Lifter(SimdMixin):
             self.exact_sites.add(ret - 4)
         called = self.callee(target)
         if self.xfer:
-            return self.landing(ret, f"{FLAGS_OUT} X(30) = {const(self.base +ret)}; {called}(c); {FLAGS_IN}")
-        return self.landing(ret, f"X(30) = {const(self.base +ret)}; {called}(c);")
+            return self.landing(ret, f"{FLAGS_OUT} X(30) = {const(self.base +ret)};", called, FLAGS_IN)
+        return self.landing(ret, f"X(30) = {const(self.base +ret)};", called)
 
     def call_indirect(self, rn, ret):
         if self.xfer:
-            return self.landing(ret, f"{{ u64 t_ = {reg(rn)}; {FLAGS_OUT} X(30) = {const(self.base +ret)}; rt_lookup(t_)(c); {FLAGS_IN} }}")
-        return self.landing(ret, f"{{ u64 t_ = {reg(rn)}; X(30) = {const(self.base +ret)}; rt_lookup(t_)(c); }}")
+            return "{ " + self.landing(ret, f"u64 t_ = {reg(rn)}; {FLAGS_OUT} X(30) = {const(self.base +ret)};", "rt_lookup(t_)", FLAGS_IN) + " }"
+        return "{ " + self.landing(ret, f"u64 t_ = {reg(rn)}; X(30) = {const(self.base +ret)};", "rt_lookup(t_)") + " }"
 
-    def landing(self, ret, call):
-        """A call an exception may unwind through into a landing pad of this function: the
-        native unwinder (rt_unwind_jumpto) raises a host exception naming the pad and the stack
-        pointer of the frame it resumes, and the frame whose call that is takes it."""
+    def landing(self, ret, before, target, after=""):
+        """A call of `target` (a C expression, a GuestFn *), the statements `before` it and those
+        `after` it returns. One an exception may unwind through into a landing pad of this function
+        goes through rt_call_pad (runtime/recomp.h): the native unwinder (rt_unwind_jumpto) raises a
+        host exception naming the pad and the stack pointer of the frame it resumes, and the frame
+        whose call that is takes it. (The handler is written once, there: one written at each call
+        was a function of its own to compile for each, three quarters of a script module's compile.)"""
         pc = ret - 4
+        after = f" {after}" if after else ""
         for s, e, lp in self.sites:
             any_sp, lp = lp & ANY_SP, lp & ~ANY_SP   # (a pad that sets its own sp: recomp.adr_landing_pads)
             if s <= pc + 3 < e and self.fstart <= lp < self.fend:
-                return (f"{{ u64 sp_ = {'~0ull' if any_sp else 'SP'}; int lp_ = 0; __try {{ {call} }} "
-                        f"__except (rt_eh_filter(GetExceptionInformation(), sp_, {const(self.base + lp)})) {{ lp_ = 1; }} "
-                        f"if (lp_) goto L_{lp:x}; }}")
-        return call
+                sp = "RT_ANY_SP" if any_sp else "SP"
+                return f"{before} if (rt_call_pad(c, {target}, {sp}, {const(self.base + lp)})) goto L_{lp:x};{after}"
+        return f"{before} {target}(c);{after}"
 
     def ret(self, rn):
         return f"{{ {FLAGS_OUT} return; }}" if self.xfer else "return;"

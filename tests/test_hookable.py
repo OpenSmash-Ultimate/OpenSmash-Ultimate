@@ -234,11 +234,11 @@ class Lifting(unittest.TestCase):
     def test_its_callers_registers_are_exact(self):
         """A hook in the slot sees x19/x20 as A set them, x29 and SP, and what it writes comes back."""
         out = lifted(**resolved()[0])
-        every = ({'19', '20', '29', '30', 'sp'}, {'1', '2', '19', '20', '29', '30', 'sp'})   # (A uses no other register)
+        every = ({'19', '20', '29', '30', 'sp'}, {'19', '20', 'sp'})   # (A reads no other register after it)
         self.assertEqual(hl.around(out[0x00], CALL_B), every)
         self.assertEqual(hl.around(out[0xC0], f'f_{MAIN + 0x100:x}(c);'), every)   # G's call to T, which jumps to it
         # the slot alone, without the exact-callee closure: the ABI's registers only
-        self.assertEqual(hl.around(lifted(hookable={B})[0x00], CALL_B), ({'29', '30', 'sp'}, {'1', '2', '30'}))
+        self.assertEqual(hl.around(lifted(hookable={B})[0x00], CALL_B), ({'29', '30', 'sp'}, set()))
 
     def test_a_function_replaced_or_wrapped_natively(self):
         """Its slot starts at what f_<address> would have been: the native function, or the wrapper
@@ -313,6 +313,8 @@ class InlineCheck(unittest.TestCase):
         body, fwd, slot = f'f_{HOOKED}_body', f'f_{HOOKED}', f'rt_hook_{HOOKED}'
         for what, changed, why in (
                 ('a direct call', g.replace(CALL_B, f'{fwd}(c);', 1), f'calls {fwd} directly'),
+                ('a direct call with a landing pad', g.replace(CALL_B, f'if (rt_call_pad(c, {fwd}, x_sp, 0x7100000108ull)) goto L_108;', 1),
+                 f'calls {fwd} directly'),
                 ('a direct tail call', g.replace(f'TAIL(RT_HOOK({slot}))', f'TAIL({fwd})', 1), f'calls {fwd} directly'),
                 ('a call of the function itself', g.replace(CALL_B, f'{body}(c);', 1), f'{body} named other than in its slot'),
                 ('inlinable', g.replace(f'RT_HOOKABLE void {body}', f'void {body}'), f'{body} named other than in its slot'),

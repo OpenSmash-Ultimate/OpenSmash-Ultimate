@@ -12,19 +12,21 @@ brought up to date only where something else reads it:
                                   function's statements) and that the callee may read: the
                                   caller-saved ones (x0-x18, x30), the frame pointer x29 (the
                                   unwinder finds every frame through it) and SP; afterwards
-                                  the caller-saved ones are read back. Callee-saved x19-x28
+                                  the caller-saved ones are read back, those that something
+                                  still reads (live_after: the C compiler would only have to
+                                  find out that the others are not needed). Callee-saved x19-x28
                                   stay in their locals: by the ABI the callee keeps them.
   functions with exception landing pads or setjmp
                                   every dirty register before a call: the unwinder (or the
                                   guest's longjmp) restores the frame's callee-saved registers
                                   from what its callees saved, which is what the context held.
-  a landing pad / longjmp return  every register read back from the context (the native
+  a landing pad / longjmp return  every register still read, from the context (the native
                                   unwinder, or longjmp, put the frame's state there).
   exits (return, tail calls, traps)
                                   every dirty register.
   calls on the exact list (tools/hooks.txt)
                                   every dirty register before the call, every register the
-                                  function uses read back after it, so that a hook there sees
+                                  function still reads read back after it, so that a hook there sees
                                   and can change all of them: at a direct call to an
                                   exact-callee (marked @E@), at every call of an exact-caller.
 
@@ -44,6 +46,8 @@ RE_WRITE = re.compile(r"X\((\d+)\) = (?!=)")
 RE_SP_WRITE = re.compile(r"\bSP = (?!=)")
 RE_USE = re.compile(r"X\((\d+)\)")
 RE_SP_USE = re.compile(r"\bSP\b")
+RE_READ = re.compile(r"X\((\d+)\)(?! = (?!=))")
+RE_SP_READ = re.compile(r"\bSP\b(?! = (?!=))")
 RE_GOTO = re.compile(r"goto L_([0-9a-f]+);")
 
 
@@ -64,6 +68,54 @@ def store(m):
 
 def load(m):
     return "".join(f"x_{r} = c->x[{r}]; " if r != SP else "x_sp = c->sp; " for r in regs_of(m))
+
+
+def read_by(s):
+    """The mask of the registers a statement reads (names other than to write them)."""
+    n = s.count("X(")
+    if n > 1 or (n and not s.startswith("X(")):
+        m = mask(int(x) for x in RE_READ.findall(s))
+    else:   # (none, or the one it writes: most statements that read none)
+        m = 0 if not n or RE_WRITE.match(s) else mask(int(x) for x in RE_READ.findall(s))
+    return m | (1 << SP if "SP" in s and RE_SP_READ.search(s) else 0)
+
+
+def live_after(body, writes, spills, backs, succ, used):
+    """[(the registers whose local something may still read once the statement has run, the same
+    where its last goto goes)]: a local nothing reads again needs no reading back. A local is read
+    by a statement that names it other than to write it, and by one that stores it to the context
+    (spills). A write ends the use of what the local held before only when it is certain to happen
+    (no condition in the statement); so does reading it back after a call (backs), and at a
+    landing pad or a longjmp every register is read back."""
+    n = len(body)
+    if not any("@S@" in s or "@A@" in s for _pc, s, _falls in body):
+        return [(0, 0)] * n   # (nothing is read back: a function without calls)
+    reads, kills, preds = [], [], [[] for _ in range(n)]
+    for i, (_pc, s, falls) in enumerate(body):
+        r = read_by(s)
+        # (a call's own writes, the link register's, come before what it stores)
+        reads.append((r | (spills[i] & ~writes[i] if "@S@" in s else spills[i])) & used)
+        kills.append(backs[i] if "@S@" in s else 0 if "if (" in s or "@" in s else writes[i])
+        if falls and i + 1 < n:
+            preds[i + 1].append(i)
+        for t in succ[i]:
+            preds[t].append(i)
+    before, work, queued = [0] * n, list(range(n)), [True] * n
+    while work:   # (from the end: most of a function settles in one pass)
+        i = work.pop()
+        queued[i] = False
+        after = before[i + 1] if body[i][2] and i + 1 < n else 0
+        if "@A@" not in body[i][1]:
+            for t in succ[i]:
+                after |= before[t]
+        b = reads[i] | (after & ~kills[i])
+        if b != before[i]:
+            before[i] = b
+            for p in preds[i]:
+                if not queued[p]:
+                    queued[p] = True
+                    work.append(p)
+    return [(before[i + 1] if body[i][2] and i + 1 < n else 0, before[succ[i][-1]] if succ[i] else 0) for i in range(n)]
 
 
 def apply(body, labels, careful, exact=False):
@@ -109,22 +161,28 @@ def apply(body, labels, careful, exact=False):
                 dirty[t] = v if dirty[t] is None else dirty[t] | v
                 work.append(t)
 
-    out = []
-    for i, (pc, s, falls) in enumerate(body):
+    spills, backs = [], []   # what each statement stores to the context, and what its call reads back
+    for i, (_pc, s, _falls) in enumerate(body):
         d = dirty[i] if dirty[i] is not None else ALL & used
+        dw = (d | writes[i]) & used
+        every = exact or "@E@" in s
+        call = "@S@" in s
+        spills.append(dw & (spillable if call and not every else ALL) if call or "@F@" in s or "@X@" in s else 0)
+        backs.append(used & (ALL if every else CALLER_MASK) if call else 0)
+    live = live_after(body, writes, spills, backs, succ, used)
+
+    out = []
+    for i, (pc, s, _falls) in enumerate(body):
+        after, target = live[i]
         s = RE_USE.sub(r"x_\1", s)
         s = RE_SP_USE.sub("x_sp", s)
-        dw = (d | writes[i]) & used
-        if "@S@" in s and (exact or "@E@" in s):
-            s = s.replace("@E@", "").replace("@S@", store(dw)).replace("@R@", load(used))
-        elif "@S@" in s:
-            s = s.replace("@S@", store(dw & spillable)).replace("@R@", load(used & CALLER_MASK))
-        if "@F@" in s:
-            s = s.replace("@F@", store(dw))
-        if "@A@" in s:
-            s = s.replace("@A@", load(used))
-        if "@X@" in s:
-            s = s.replace("@X@", store(dw))
+        if "@F@" in s:   # (setjmp's second return goes on here too, not to a pad)
+            target = after
+        spill = store(spills[i])
+        for mark, text in (("@E@", ""), ("@S@", spill), ("@F@", spill), ("@X@", spill),
+                           ("@R@", load(backs[i] & after)), ("@A@", load(used & target))):
+            if mark in s:
+                s = s.replace(mark, text)
         out.append((pc, s))
     decl = []
     gprs = [r for r in regs_of(used) if r != SP]
