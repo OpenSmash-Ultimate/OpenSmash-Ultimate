@@ -5,12 +5,15 @@ rollback and online play), or our own compiler, which writes an x86-64 object st
 thousands of times faster to build. Both keep the same calling convention and the same guest state in the
 same Cpu context, and compute the same results bit for bit (tools/dev/occtest.py), so any function may be on either side.
 
-Which side a function is on is only a matter of speed: the coverage list (tools/coverage, tools/coldcode.py: the
-functions entered in play) says which ones run; the rest go to occ. A module the list does not hold, or whose file is
-not the listed one, stays on clang whole.
+Which side a function is on is only a matter of speed: tools/coverage/13.0.5_hot.txt (a line a module: its name, its
+file's SHA-256, the offsets of its hot functions) lists the functions that take the time of a fight, a rollback and
+online play, as counted in the running game (tools/dev/occcount.py, occhot.py); those stay on clang, the rest go to occ.
+A module the list does not hold (a mod's, another game version's), or whose file is not the listed one, stays on
+clang whole.
 
-SSBU_OCC: unset or 0: off. 1: the functions never executed in play. all: every function occ can take (for the tests:
-the game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a comma list with or without the lua2cpp_
+SSBU_OCC: unset or 0: off. 1: all but the hot functions (SSBU_OCC_HOT=<file> reads another list). cold: only the
+functions the coverage list (tools/coldcode.py) never saw run. all: every function occ can take (for the tests: the
+game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a comma list with or without the lua2cpp_
 prefix (unset or all: every one). Windows x64 builds only (the objects are COFF with Windows unwind data).
 
 tools/recomp.py (_build) writes a module's occ objects (g####_occ.obj) with its C, names them in occ.tsv, and their
@@ -27,6 +30,7 @@ import coldcode
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
+HOT = os.path.join(TOOLS, "coverage", "13.0.5_hot.txt")
 LISTING = "occ.tsv"
 HELPERS = "g_occ.c"
 SUFFIX = "_occ.obj"
@@ -34,11 +38,11 @@ PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
 
 
 def mode(env=None):
-    """"" (off), "cold" or "all"."""
+    """"" (off), "hot" (all but the hot functions), "cold" or "all"."""
     text = (env or os.environ).get("SSBU_OCC", "").strip().lower()
     if text in ("", "0") or sys.platform != "win32":
         return ""
-    return "all" if text == "all" else "cold"
+    return text if text in ("all", "cold") else "hot"
 
 
 def tier(env=None):
@@ -70,7 +74,8 @@ def applies(name, env=None):
 
 
 def _entry(name, env=None):
-    return coldcode._load(coldcode.list_path(env)).get(name)
+    path = coldcode.list_path(env) if mode(env) == "cold" else (env or os.environ).get("SSBU_OCC_HOT", "").strip() or HOT
+    return coldcode._load(path).get(name)
 
 
 @functools.lru_cache(maxsize=None)
@@ -96,7 +101,7 @@ def fingerprint_tag(name, env=None):
     if m == "all":
         return f"\nocc all {tier(env)}{counted} {_tools_digest()}"
     e = _entry(name, env)
-    return f"\nocc {e[1]} {tier(env)}{counted} {_tools_digest()}" if e else ""
+    return f"\nocc {m} {e[1]} {tier(env)}{counted} {_tools_digest()}" if e else ""
 
 
 def chosen(name, path, funcs, log=print, env=None):
