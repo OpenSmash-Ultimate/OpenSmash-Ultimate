@@ -1700,6 +1700,139 @@ static void resolve_stacks(Ctx *c, const u8 *ssy_target, const u8 *pbk_target) {
     free(k.work);
 }
 
+/* ---- the program's blocks as nested ifs, where they are nothing more ----
+ *
+ * The dispatch loop below runs any control flow, but a graphics driver sees a loop around a switch with every register
+ * alive around it: nine vertex programs of ten, for one "leave if this light is off". Where every branch goes forward,
+ * each block is reached by one way through nested ifs, and nothing leaves from inside one (all of the game's programs
+ * with branches but a few with real loops), the blocks are written as those ifs: the same instructions in the same order
+ * on every path, one return at the end. */
+typedef struct Ifs {
+    u32 n;             /* blocks; n itself: the exit */
+    u32 *start;        /* a block's first instruction; [n]: c->n */
+    u32 *ends;         /* the instruction that decides where it goes on, + 1, or 0: on to the next */
+    u32 *taken, *next; /* where to when that instruction's guard holds, and when not (the same: always there) */
+    u32 *join, *depth; /* the first block every way from it comes to (its immediate post-dominator), and how many follow that */
+    u8 *seen;
+    u32 last;          /* + 1: the block written last */
+    int in_order;
+} Ifs;
+
+/* Do blocks b.. up to `stop` make nested ifs? Marks them. */
+static int ifs_check(Ifs *k, u32 b, u32 stop, int depth) {
+    while (b != stop) {
+        if (b == k->n || k->seen[b] == 2 || depth > 60) return 0;   /* (an exit from inside, or a second way in) */
+        k->seen[b] = 2;
+        if (b < k->last) k->in_order = 0;
+        k->last = b + 1;
+        if (k->taken[b] == k->next[b]) { b = k->next[b]; continue; }
+        if (!ifs_check(k, k->next[b], k->join[b], depth + 1) || !ifs_check(k, k->taken[b], k->join[b], depth + 1)) return 0;
+        b = k->join[b];
+    }
+    return 1;
+}
+static void ifs_block(Ctx *c, const Ifs *k, u32 b) {   /* its instructions but the last, when that says where to go */
+    u32 end = k->ends[b] ? k->ends[b] - 1 : k->start[b + 1];
+    for (u32 i = k->start[b]; i < end; i++) {
+        const Insn *in = &c->ins[i];
+        if (is_branchy(in->op) || in->op == OP_EXIT) line(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);   /* (SSY, PBK, one that never goes) */
+        else emit_guarded(c, in);
+    }
+}
+static void ifs_write(Ctx *c, const Ifs *k, u32 b, u32 stop) {
+    while (b != stop) {
+        ifs_block(c, k, b);
+        if (k->taken[b] == k->next[b]) { b = k->next[b]; continue; }
+        const Insn *in = &c->ins[k->ends[b] - 1];
+        u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1), join = k->join[b];
+        const char *cond = "true";
+        flow_true(c, in, &cond);
+        const char *guard = p == PT ? NULL : PRED(c, p, neg);
+        if (strcmp(cond, "true")) guard = guard ? tmp("(%s && %s)", guard, cond) : cond;
+        line(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);
+        if (k->next[b] == join) line(c, "if (%s) {", guard);
+        else {
+            line(c, guard[0] == '!' && !strchr(guard, ' ') ? "if (%s) {" : "if (!%s) {", guard[0] == '!' && !strchr(guard, ' ') ? guard + 1 : guard);
+            c->indent++;
+            ifs_write(c, k, k->next[b], join);
+            c->indent--;
+            if (k->taken[b] != join) line(c, "} else {");
+        }
+        if (k->taken[b] != join) { c->indent++; ifs_write(c, k, k->taken[b], join); c->indent--; }
+        line(c, "}");
+        b = join;
+    }
+}
+/* The whole body written so: 1; or 0 with nothing written. After resolve_stacks: where each SYNC and BRK goes is known. */
+static int emit_ifs(Ctx *c) {
+    static volatile int off = -1;
+    if (off < 0) { const char *e = getenv("SSBU_SHADER_IFS"); off = e && *e == '0'; }   /* =0: the dispatch loop always, to compare */
+    if (off || !c->stack_to) return 0;
+    u32 n = 0, words = 0;
+    for (u32 i = 0; i < c->n; i++) { n += c->leader[i]; if (c->ins[i].op == OP_BRX) return 0; }
+    u32 *mem = calloc(8 * ((size_t)n + 1) + c->n, 4), *block, *order, *work;
+    if (!mem) return 0;
+    Ifs k = {n};
+    u32 **parts[] = {&k.start, &k.ends, &k.taken, &k.next, &k.join, &k.depth, &order, &work};
+    for (u32 i = 0; i < 8; i++, words += n + 1) *parts[i] = mem + words;
+    block = mem + words;
+    k.seen = calloc(n + 1, 1);
+    u32 b = 0;
+    for (u32 i = 0; i < c->n; i++) { if (c->leader[i]) k.start[b++] = i; block[i] = b - 1; }
+    k.start[n] = c->n;
+    for (b = 0; b < n; b++) {
+        k.taken[b] = k.next[b] = b + 1;   /* (the last: the exit) */
+        for (u32 i = k.start[b]; i < k.start[b + 1] && !k.ends[b]; i++) {
+            const Insn *in = &c->ins[i];
+            u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
+            if ((in->op != OP_BRA && in->op != OP_SYNC && in->op != OP_BRK && in->op != OP_EXIT) || (p == PT && neg)) continue;
+            int test = flow_test(BITS(in->w, 0, 5)), at = -1;
+            if (!test) continue;
+            if (in->op != OP_EXIT) at = find(c, in->op == OP_BRA ? branch_target(in) : c->stack_to[i]);
+            k.ends[b] = i + 1;
+            k.taken[b] = at < 0 ? n : block[at];
+            if (p == PT && test == 1) k.next[b] = k.taken[b];
+        }
+    }
+    /* the blocks after all those they lead to (order), which there is none of when one leads back */
+    u32 count = 0, depth = 0;
+    int ok = 1;
+    k.seen[n] = 2;
+    k.join[n] = n;
+    if (n) { work[depth++] = 0; k.seen[0] = 1; }
+    while (depth && ok) {
+        b = work[depth - 1];
+        u32 to = k.seen[k.taken[b]] != 2 ? k.taken[b] : k.next[b];
+        if (k.seen[to] == 1) ok = 0;
+        else if (k.seen[to] == 2) { k.seen[b] = 2; order[count++] = b; depth--; }
+        else { k.seen[to] = 1; work[depth++] = to; }
+    }
+    for (u32 i = 0; i < count && ok; i++) {
+        b = order[i];
+        u32 x = k.taken[b], y = k.next[b];
+        while (x != y) { if (k.depth[x] >= k.depth[y]) x = k.join[x]; else y = k.join[y]; }
+        k.join[b] = x;
+        k.depth[b] = k.depth[x] + 1;
+    }
+    if (ok) {
+        k.in_order = count == n;
+        memset(k.seen, 0, n);
+        ok = n && ifs_check(&k, 0, n, 0);
+    }
+    if (ok) {
+        if (!k.in_order) {   /* info's textures and buffers in the order of the program's addresses, as ever: their numbers are the bindings' */
+            size_t at = c->body.n;
+            for (b = 0; b < n; b++) ifs_block(c, &k, b);
+            c->body.n = at;
+        }
+        ifs_write(c, &k, 0, n);
+        emit_exit(c);
+    }
+    free(k.seen);
+    free(mem);
+    return ok;
+}
+
 static void emit_body(Ctx *c) {
     int branchy = 0, brx = 0;
     for (u32 i = 0; i < c->n; i++) { branchy |= is_branchy(c->ins[i].op); brx |= c->ins[i].op == OP_BRX; }
@@ -1733,6 +1866,13 @@ static void emit_body(Ctx *c) {
             c->leader[i + 1] = 1;
     }
     resolve_stacks(c, ssy_target, pbk_target);
+    if (c->texel_bufs && emit_ifs(c)) {   /* (glslang's dialect: the others keep the loop their compilers were tried with) */
+        free(ssy_target);
+        free(pbk_target);
+        free(c->stack_to);
+        c->stack_to = NULL;
+        return;
+    }
     if (c->stack_to) line(c, "uint pc_ = 0x%xu;", c->ins[0].addr);
     else line(c, "uint pc_ = 0x%xu; uint ssy_[16], pbk_[16]; uint ssp_ = 0u, psp_ = 0u;", c->ins[0].addr);
     /* An exit inside the loop, for glslang's SPIR-V: a flag and a break out of the switch, then out of the loop, and
