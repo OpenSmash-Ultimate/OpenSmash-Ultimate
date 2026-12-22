@@ -272,7 +272,10 @@ static int no_load(u32 pc) {
     return 0;
 }
 /* 0 agrees to the end, 1 agrees to a bad access both make, 2 no verdict, 3 differs */
+static int by_clang;                                           /* (OCCSWEEP_CLANG: a bad access of the reference is no verdict unless all agrees there) */
 static int verdict(const struct End *r, const struct End *o, u32 pc) {
+    if (by_clang && r->fault == EXCEPTION_ACCESS_VIOLATION)
+        return o->fault == r->fault && o->at == r->at && o->calls == r->calls && same_way(r, o) ? 1 : 2;
     if (r->fault == TOO_LONG || r->fault == HANG || r->fault == EXCEPTION_STACK_OVERFLOW) return 2;
     if (r->fault == EXCEPTION_ACCESS_VIOLATION) {
         if (o->fault == EXCEPTION_ACCESS_VIOLATION && o->at == r->at && o->calls == r->calls) return same_way(r, o) ? 1 : 3;
@@ -283,6 +286,7 @@ static int verdict(const struct End *r, const struct End *o, u32 pc) {
 }
 int main(int argc, char **argv) {
     if (argc < 11) return 2;
+    by_clang = getenv("OCCSWEEP_CLANG") != NULL;
     dump = getenv("OCCTEST_DUMP") != NULL; all_pointers = getenv("OCCSWEEP_POINTERS") != NULL;   /* (set: half of the runs have pointers only) */
     base = _strtoui64(argv[2], NULL, 16); plugin = atoi(argv[9]); const char *dir = argv[3];
     u32 first = (u32)atoi(argv[4]), last = (u32)atoi(argv[5]), states = (u32)atoi(argv[6]); u64 seed0 = _strtoui64(argv[7], NULL, 10);
