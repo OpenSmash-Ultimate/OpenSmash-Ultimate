@@ -53,6 +53,7 @@ of an earlier run, which is the floor: 450 CPU-minutes over 14, with the two lon
 """
 import argparse
 import collections
+import concurrent.futures
 import glob
 import hashlib
 import json
@@ -893,7 +894,7 @@ def main_files(a):
     cache = os.path.join(a.tree, "dump", "shadercache")
     os.makedirs(cache, exist_ok=True)
     try:
-        run_queue(exe, pack, cache, jobs_for(a.priority, a.jobs), a.dry)
+        run_queue(exe, pack, cache, jobs_for(a.priority, a.jobs), a.dry, every=True)
     except KeyboardInterrupt:
         return 1
     if a.warm and not a.dry:
@@ -1079,6 +1080,87 @@ def known_first(cache, keys):
         return keys, []
     known |= {k.key for k in drawn_keys(cache)}
     return [k for k in keys if k.key in known], [k for k in keys if k.key not in known]
+
+
+EFFECT_OUTPUTS = 0xF   # (likely_keys: a program that reads at most these vertex outputs is made for each of its sets of them)
+
+
+def d3d11_listed_keys(path=None):
+    """The pixel programs the shipped Direct3D 11 list names (media/shader_prewarm.txt, "ps_<hash>_<outputs>_<tables>" lines:
+    its own play of the menus and many fights), as keys; not those with jump tables."""
+    found = set()
+    try:
+        with open(path or os.path.join(ROOT, "media", "shader_prewarm.txt"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                p = line.strip().split("_")
+                if len(p) == 4 and p[0] == "ps" and p[3] == "0" * 16:
+                    found.add(key_of("ps", p[1].lower(), p[2].lower()))
+    except OSError:
+        pass
+    return found
+
+
+def program_inputs(exe, pack, cache):
+    """{pixel program: the vertex outputs its code reads}, by shaderaot --inputs in list_jobs() processes. A program missing
+    from it (a tool without the option, one that failed) is made for all its vertex programs."""
+    n = list_jobs()
+    out = {}
+    try:
+        runs = [subprocess.Popen([exe, pack, cache, str(i), str(n), "--inputs"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 stdin=subprocess.DEVNULL, text=True, **low_priority()) for i in range(n)]
+    except OSError:
+        return out
+    with concurrent.futures.ThreadPoolExecutor(n) as pool:
+        for text in pool.map(lambda p: p.communicate()[0], runs):
+            for line in text.splitlines():
+                p = line.split()
+                if len(p) == 3 and p[0] == "in":
+                    out[p[1]] = int(p[2], 16)
+    return out
+
+
+def likely_keys(rest, listed, inputs, d3d11=()):
+    """(the keys of `rest` worth a file before the game asks, the others). A pixel program's SPIR-V is made for one set of vertex
+    outputs, and the game's files pair each with up to 16 vertex programs' sets: 44,000 files for 3,000 programs in no list, of
+    which a program is drawn with one, hardly ever two. Made are: every vertex program; the pixel programs of the shipped Direct3D
+    11 list as it names them; of a program no list names (`listed`: the names in the lists), the smallest set that holds all it
+    reads, and each set within EFFECT_OUTPUTS if it reads no more than those (small effects are also drawn by vertex programs
+    that give them less than they read). A program whose inputs are not known: every set. The others the game makes at a first
+    draw, on its own threads, and keeps (runtime/gpu_vk.c)."""
+    sets = collections.defaultdict(list)
+    for k in rest:
+        if k.kind == "ps":
+            sets[k.hash].append(int(k.mask, 16))
+    chosen = set(d3d11)
+    for hash_, masks in sets.items():
+        reads = inputs.get(hash_)
+        if hash_ in listed:
+            continue
+        if reads is None:
+            take = masks
+        else:
+            whole = [m for m in masks if m & reads == reads]
+            # (none holds all it reads: the one that lacks the fewest)
+            take = [min(whole or masks, key=lambda m: (bin(reads & ~m).count("1"), bin(m).count("1"), m))]
+            if reads <= EFFECT_OUTPUTS:
+                take += [m for m in masks if m <= EFFECT_OUTPUTS]
+        chosen.update(key_of("ps", hash_, f"{m:08x}") for m in take)
+    return [k for k in rest if k.kind != "ps" or k.key in chosen], [k for k in rest if k.kind == "ps" and k.key not in chosen]
+
+
+def likely_only(exe, pack, cache, first, rest):
+    """The keys of `rest` to make now (likely_keys). SSBU_SHADER_ALL=1: all of them, as before."""
+    if os.environ.get("SSBU_SHADER_ALL", "").strip() in ("1", "on", "yes"):
+        return rest
+    have = spirv_keys(cache, SPIRV)
+    if all(cached(k, have) for k in rest if k.kind == "ps"):   # (an install that has them all: nothing to choose)
+        return rest
+    likely, others = likely_keys(rest, {k.hash for k in first if k.kind != "vs"}, program_inputs(exe, pack, cache), d3d11_listed_keys())
+    left = sum(1 for k in others if not cached(k, have))
+    if left:
+        print(f"{left:,} less likely variants of the shaders are left to the game, which makes one at its first use, in the background, "
+              "and keeps it (SSBU_SHADER_ALL=1 makes them all)", flush=True)
+    return likely
 
 
 def stored_as():
@@ -1369,9 +1451,10 @@ def store_beside(tree, cache):
     return finish
 
 
-def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None):
+def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, every=False):
     """Discovery once (found: done already), then the keys not cached yet through N workers pulling from one queue.
-    early: the known shaders' SPIR-V alone. store: the tree whose shader files are stored beside the last pipelines."""
+    early: the known shaders' SPIR-V alone. store: the tree whose shader files are stored beside the last pipelines.
+    every: all the keys, not only the likely ones (likely_only)."""
     if not found:
         print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
     keys, untranslated = found or discover(exe, pack, cache)
@@ -1400,7 +1483,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None):
         if made and rest:
             pipeline_warm(cache, first=True)
             print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
-            made = run_spirv_pass(exe, pack, cache, rest, jobs, rest=True)
+            made = run_spirv_pass(exe, pack, cache, rest if every else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
         if made:
             finish = store_beside(store, cache)
             try:
