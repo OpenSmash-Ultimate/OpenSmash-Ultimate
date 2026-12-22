@@ -491,6 +491,17 @@ def fresh(folder):
     return folder
 
 
+def store(folder):
+    """("Save disk space", tools/compact.py) The files just unpacked stored compressed before anything runs them: 0.7 GB the
+    build need not carry (it was done after the build). Never a reason to fail."""
+    try:
+        import compact
+        if sys.platform == "win32" and "deps" in compact.setting(ROOT) and os.environ.get("SSBU_TIDY", "").strip() != "0":
+            compact.compress(compact.files_of(folder, ["*"], True))
+    except Exception as e:
+        log(f"  (not stored compressed: {e})")
+
+
 def put_in_place(partial, final):
     if os.path.exists(final):
         shutil.rmtree(final)
@@ -564,6 +575,7 @@ def install_llvm(keep_downloads=False):
         missing.append("lib/clang")
     if missing:
         raise Failed(f"the LLVM archive lacks {', '.join(missing)}")
+    store(partial)
     r = subprocess.run([os.path.join(partial, "bin", "clang-cl.exe"), "--version"], capture_output=True, text=True)
     if r.returncode or f"clang version {LLVM_VERSION}" not in r.stdout:
         raise Failed("the unpacked clang-cl does not run:\n" + (r.stdout + r.stderr)[-1500:])
@@ -702,6 +714,7 @@ def install_msvc(channel, keep_downloads=False):
     finally:
         shutil.rmtree(unpacked, ignore_errors=True)
     check_msvc(partial, folder, sdk_folder)
+    store(partial)
     record = {"what": "Microsoft's C runtime and Windows SDK (x64)", "channel": CHANNEL_URL,
               "visual_studio": channel["version"], "msvc": folder, "sdk": sdk_folder,
               "license": channel["license"], "license_accepted": datetime.datetime.now().isoformat(timespec="seconds"),

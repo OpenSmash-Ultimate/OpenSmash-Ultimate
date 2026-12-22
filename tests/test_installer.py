@@ -1248,7 +1248,31 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertAlmostEqual(got['some'] * 1024, 2.5)
         self.assertEqual((got['none'], got['no']), (0, 0))
         installer = SCRIPT.read_text(encoding='utf-8')
-        self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)', installer)
+        self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root) -LeastGb $least', installer)
+
+    def test_disk_need_in_two_steps(self):
+        # (0.6.4) 8 GB when our own compiler makes the game; what the build asks for later when it cannot (tools/disk_room.py)
+        # is never more than what the next setup's first step asks
+        got = ps("@{ ours = (Get-SetupNeedGb $true $false); slow = (Get-SetupNeedGb $true $true); plain = (Get-SetupNeedGb $false $false); "
+                 "plainslow = (Get-SetupNeedGb $false $true); l = @((Get-LeastDiskGb $false $false $false), (Get-LeastDiskGb $false $false $true), "
+                 "(Get-LeastDiskGb $false $true $true), (Get-LeastDiskGb $true $true $false), (Get-LeastDiskGb $true $true $true)); "
+                 "u = (Get-UpdateDiskNeedGb 8 6 3 $true -LeastGb 3.5); "
+                 "full = (Get-FullDiskAdvice 'C:\\x' 0.2); room = (Get-FullDiskAdvice 'C:\\x' 5); drive = (Test-DriveCompresses '\\\\nowhere\\x') }")
+        self.assertEqual([got[k] for k in ('ours', 'slow', 'plain', 'plainslow')], [8, 11, 11, 18])
+        self.assertEqual(got['l'], [3, 6.5, 0, 3.5, 6.5])
+        self.assertEqual(got['u'], 3.5)
+        self.assertIn('The disk is full: only', got['full'])
+        self.assertEqual((got['room'], got['drive']), ('', False))
+        sys.path.insert(0, str(ROOT / "tools"))
+        import disk_room
+        self.assertGreaterEqual(got['l'][1], disk_room.need_gb(1, True, True))
+        self.assertGreaterEqual(got['l'][0], disk_room.need_gb(1, False, True))
+        with tempfile.TemporaryDirectory() as top:
+            before = ps(f"@((Test-SlowCompiler '{top}' $null), (Test-SlowCompiler '{top}' 1), (Test-SlowCompiler '{top}' 2))")
+            (Path(top) / 'build' / 'occ').mkdir(parents=True)
+            (Path(top) / 'build' / 'occ' / 'blocked.txt').write_text('x')
+            after = ps(f"@{{ a = (Test-SlowCompiler '{top}' 0) }}")
+        self.assertEqual((before, after), ([False, True, False], {'a': True}))
 
     def test_venv_base(self):
         # deps\venv is made from 3.10 up to $PythonMinor (the tested one), never the Microsoft Store's Python

@@ -60,6 +60,7 @@ from multiprocessing import Pool
 # this folder, for the modules below: a Python with a ._pth file (the embeddable one the installer
 # sets up when the PC has none) does not put a script's own folder on the path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import disk_room  # noqa: E402
 import game_dll  # noqa: E402
 import isa  # noqa: E402
 import ladder  # noqa: E402
@@ -67,6 +68,7 @@ import modcache  # noqa: E402
 import objcache  # noqa: E402
 import occ_build  # noqa: E402
 import progress  # noqa: E402
+import tidy  # noqa: E402
 from funcs import discover  # noqa: E402
 from lift import Lifter  # noqa: E402
 from nso import Module  # noqa: E402
@@ -1201,8 +1203,9 @@ def image(path, out, mod=None):
         if typ == 1027:
             struct.pack_into("<Q", img, off, base + addend)
             n += 1
-    with open(out, "wb") as f:
+    with open(out + ".tmp", "wb") as f:   # (put in place whole: half of one, left by a full disk, was newer than its module and stayed)
         f.write(img)
+    os.replace(out + ".tmp", out)
     print(f"wrote {out}: {len(img):,} bytes, {n:,} base relocations applied for {base:#x}")
 
 
@@ -1539,7 +1542,7 @@ def compile_dir(outdir, jobs, shown=None, steps=None):
     return not compile_dirs([outdir], jobs, shown, steps)
 
 
-def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, longest=False):
+def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, longest=False, made=None):
     """Compile the stale files of these module folders (of one build folder) in one pool, folder after
     folder: the next folder's files start as soon as a compiler is free. (Compiled one folder at a time,
     each waited for its slowest file: most fighters have 8 to 10 files, so most of the 12 to 16
@@ -1549,7 +1552,7 @@ def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, l
     folder was compiled on its own: its files and the folders' before it are compiled, the folders
     after it are not started (the files already compiling finish). done(outdir) is called (from a
     compiler's thread) as soon as a folder's files have all compiled, at once for one with none:
-    a build stopped later keeps it. `shown` (a progress.Build) follows them as one step, the module's
+    a build stopped later keeps it. made(object) is called for each one compiled and recorded. `shown` (a progress.Build) follows them as one step, the module's
     own when there is one folder.
 
     longest (build_all's): the pool's files start the longest first, by what each took last time or the
@@ -1601,6 +1604,8 @@ def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, l
         d = owner[job[0]]
         key, key_for = keys[job[1]]
         records[d].compiled(job[1], key if step is None else key_for(step))
+        if made:
+            made(job[1])
         with lock:
             left[d] -= 1
             last = not left[d]
@@ -2110,11 +2115,17 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
 
     def stale(target):   # (for the bar; none when the C is compiled elsewhere: --generate-only)
         return [(t[0], t[3]) for t in stale_files(target)] if compile_c else []
-    generate = False
+    generate, again, code = False, 0, 0
     for name, mod in mods.items():
         current = c_current(targets[name], mod.build_id, name, known[name]) and not (compile_c and c_needed(targets[name]))
         generate |= not current
+        code += mod.text.end - mod.text.mem
+        again += 0 if current else mod.text.end - mod.text.mem
         shown.module(name, (mod.text.end - mod.text.mem) // 4, stale(targets[name]) if current else None)
+    ours = bool(occ_build.mode())
+    clean = tidy.from_env(ROOT if compile_c else None)
+    if compile_c:   # (now that it is known who compiles the game, and how much of it: tools/disk_room.py)
+        disk_room.before_build(again / max(1, code), not ours, clean.objects, ROOT)
     build_ids = {name: mod.build_id for name, mod in mods.items()}
     # (for the modules whose C is generated again; the names come from the boot modules, 13.0.5's,
     # so a module whose C is current has them already)
@@ -2130,6 +2141,8 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
                 modcache.write_stamp(targets[name], build_ids[name], MODULES[name], name, fps[name])
             shown.written(name, stale(targets[name]))
             shown.end("gen", name)
+            if not ours:
+                clean.written(targets[name])
         # (SSBU_PARALLEL_GEN, on unless 0) The fighters' modules (dump/nro: ~100 small ones, and a few with one very long
         # function, which one process writes for minutes) are written several at a time, each by a process of its own
         # with 2 workers, instead of one after the other with every worker waiting for the slowest file. The C written
@@ -2172,7 +2185,7 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         if not compile_c:
             print(f"the C of {len(paths)} modules is in {out} (--generate-only: not compiled here)")
             return True
-        return compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out)
+        return compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clean)
 
 
 def early_shaders():
@@ -2192,13 +2205,15 @@ def early_shaders():
         print(f"(the shaders are not begun beside the link: {e})")
 
 
-def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out):
+def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clean):
     """build_all's compile and link, once every module's C is written: every module's stale files in one pool, each
     module's stamp (fps) as soon as its files are compiled, then the link. (A function of its own, out of the
-    generator's fingerprint: modcache.DRIVER_ONLY.)"""
+    generator's fingerprint: modcache.DRIVER_ONLY.) clean: the build's tidy.Tidy, which gives back the disk on the way."""
     plugins, left_out = plugin_modules(), []
     steps = ladder.Ladder(progress.level_cost, "clang-cl", memory=ladder.memory_setting())   # (one pace and one report for the whole build)
     try:
+        clean.all_written()
+        clean.wait()
         # every module's files in one pool, the longest first (module after module with SSBU_ONE_QUEUE=0);
         # each module's stamp as soon as its files are compiled
         names = {targets[name]: name for name in paths}
@@ -2208,12 +2223,13 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out):
 
         def stamp(d):
             modcache.write_stamp(d, build_ids[names[d]], MODULES[names[d]], names[d], fps[names[d]])
+            clean.finished(d)
         if one_queue():
-            failed = compile_dirs(list(names), min(jobs, 16), shown, steps, fatal=fatal, done=stamp, longest=True)
+            failed = compile_dirs(list(names), min(jobs, 16), shown, steps, fatal=fatal, done=stamp, longest=True, made=clean.compiled)
         else:
             failed = []
             for d in names:
-                failed += compile_dirs([d], min(jobs, 16), shown, steps, fatal=fatal, done=stamp)
+                failed += compile_dirs([d], min(jobs, 16), shown, steps, fatal=fatal, done=stamp, made=clean.compiled)
                 if failed and fatal(failed[-1]):
                     break
         for d in failed:
@@ -2225,10 +2241,12 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out):
             left_out.append(names[d])
         shown.begin("link")
         early_shaders()
+        clean.finish()
         ok = link([t for n, t in targets.items() if n not in left_out], exe, steps=steps)
         shown.end("link")
         return ok
     finally:
+        clean.finish()
         steps.end(out)
 
 

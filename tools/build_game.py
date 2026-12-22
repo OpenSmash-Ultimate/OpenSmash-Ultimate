@@ -138,8 +138,10 @@ def shown(path):
 def run(args, failure):
     """Run a tool from the port's folder, showing its command; `failure` explains a failed run."""
     log("  " + subprocess.list2cmdline(["python" if a == sys.executable else a for a in args]))
-    if subprocess.run(args, cwd=ROOT).returncode:
-        raise Failed(failure)
+    code = subprocess.run(args, cwd=ROOT).returncode
+    if code:
+        import disk_room
+        raise Failed((disk_room.said(ROOT) if code == disk_room.EXIT else None) or failure)
 
 
 # ---- what the steps decide by (also tested: tests/test_build_game.py) ---------------------
@@ -2171,8 +2173,17 @@ def main():
         else:
             build(a)
     except Failed as e:
-        log(f"\nERROR: {e}")
+        import disk_room
+        full = disk_room.when_full(ROOT)   # (what failed for want of space says something else, or nothing)
+        log(f"\nERROR: {full} (What failed: {e})" if full else f"\nERROR: {e}")
         return COMPILER_FAILED if isinstance(e, CompilerFailed) else 1
+    except OSError as e:
+        import disk_room
+        full = disk_room.when_full(ROOT)
+        if not full:
+            raise
+        log(f"\nERROR: {full} ({e})")
+        return 1
     except KeyboardInterrupt:
         log("\nStopped. Run this again to carry on from here.")
         return 1

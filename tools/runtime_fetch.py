@@ -100,10 +100,17 @@ def fetch(tag, build=os.path.join(ROOT, "build"), get=download, run_check=check,
         old = exe + ".old"
         if os.path.exists(exe):
             shutil.copy2(exe, old)
-        for f in FILES:
-            if f in names:
-                with z.open(f) as src, open(os.path.join(build, f), "wb") as dst:
+        here = [f for f in FILES if f in names]
+        try:
+            for f in here:   # (all of them beside the old ones first: a full disk leaves the build as it was)
+                with z.open(f) as src, open(os.path.join(build, f + ".new"), "wb") as dst:
                     shutil.copyfileobj(src, dst)
+            for f in here:
+                os.replace(os.path.join(build, f + ".new"), os.path.join(build, f))
+        finally:
+            for f in here:
+                if os.path.exists(os.path.join(build, f + ".new")):
+                    os.remove(os.path.join(build, f + ".new"))
     ok, said = run_check(exe)
     if not ok:
         if os.path.exists(old):

@@ -62,12 +62,23 @@ def sha256(path):
     return h.hexdigest()
 
 
+def drop(kept):
+    """The archive this tool downloaded, unpacked and never read again (30 MB)."""
+    try:
+        os.remove(kept)
+        os.rmdir(os.path.dirname(kept))
+    except OSError:
+        pass
+
+
 def fetch(zip_path=None, log=print):
     """deps/glslang from the release archive: zip_path (or SSBU_GLSLANG_ZIP) if given, else downloaded
     from GitHub; either checked against SHA256. Nothing is done when it is there already."""
+    kept = os.path.join(DIR, "downloads", ASSET)
     if have():
+        drop(kept)   # (left by an install before 0.6.4)
         return True
-    archive = zip_path or os.environ.get("SSBU_GLSLANG_ZIP") or os.path.join(DIR, "downloads", ASSET)
+    archive = zip_path or os.environ.get("SSBU_GLSLANG_ZIP") or kept
     if not os.path.isfile(archive):
         if zip_path:
             raise SystemExit(f"{archive}: no such file")
@@ -97,6 +108,7 @@ def fetch(zip_path=None, log=print):
             shutil.rmtree(os.path.join(DIR, sub))
         os.replace(os.path.join(tmp, sub), os.path.join(DIR, sub))
     os.rmdir(tmp)
+    drop(kept)
     log(f"  glslang {VERSION}: {os.path.relpath(DIR, ROOT)}")
     return True
 
