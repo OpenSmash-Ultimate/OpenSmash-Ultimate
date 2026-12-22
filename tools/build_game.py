@@ -1229,7 +1229,7 @@ def build_is_current(dll=False):
     there to build with (on Linux: build-linux/ssbu; on macOS: build-mac/OpenSmash.app's program, with
     SDL3.framework in the app). Not
     on Windows and Linux when it was compiled for another instruction set than today's (tools/isa.py).
-    dll (--game-dll): with game_library(), which is newer than all of that too; without it, with
+    dll (--game-dll): with game_library(), and both are newer than all of that; without it, with
     none (the builds remove it when they link the game into the program)."""
     library = game_library()
     if not os.path.isfile(EXE) or os.path.isfile(library) != dll:
@@ -1250,9 +1250,12 @@ def build_is_current(dll=False):
     inputs += [os.path.join(nro, n) for n in os.listdir(nro) if n.endswith(".nro")] if os.path.isdir(nro) else []
     if any(os.path.getmtime(p) >= built for p in inputs if os.path.isfile(p)):
         return False
-    # the runtime and the tools: the files tools/skyline.py's check goes by, so both say the same
+    # the runtime and the tools: the files tools/skyline.py's check goes by, so both say the same. With a library their
+    # dates decide: build_inputs.json is written for the program, which tools/runtime_fetch.py replaces alone, and so
+    # says nothing of what an older library was made from
     import skyline
-    why = skyline.changed_source(ROOT, EXE, than=built, skip=skyline.not_built("linux" if LINUX else "macos" if MACOS else "windows"))
+    why = skyline.changed_source(ROOT, EXE, than=built, by_date=dll,
+                                 skip=skyline.not_built("linux" if LINUX else "macos" if MACOS else "windows"))
     if why:
         log(f"  {why}")
         return False

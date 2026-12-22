@@ -1287,14 +1287,14 @@ def unbuilt_mod_plugin(tree):
     return None
 
 
-def changed_source(tree, exe, than=None, skip=None):
+def changed_source(tree, exe, than=None, skip=None, by_date=False):
     """Why a file of runtime/ or tools/ that goes into the program (all but skip: NOT_BUILT) means exe must be built
     again, or None. A file newer than exe (than: another time), whose content is not what exe was linked from
-    (tools/build_commit.py load_inputs); without that record, any newer one."""
+    (tools/build_commit.py load_inputs); without that record, or by_date, any newer one."""
     import build_commit
     than = os.path.getmtime(exe) if than is None else than
     skip = NOT_BUILT if skip is None else skip
-    files = build_commit.load_inputs(exe)
+    files = None if by_date else build_commit.load_inputs(exe)
     for rel, path in build_commit._listed(tree):
         if rel.startswith(skip) or os.path.getmtime(path) <= than:
             continue

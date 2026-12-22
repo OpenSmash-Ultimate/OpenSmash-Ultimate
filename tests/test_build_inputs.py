@@ -2,6 +2,7 @@
 only gives files new dates, or changes only what is not in the game, is no reason to build it again - and one that
 changes the game is, by the file's name. With tools/skyline.py's list of what is not in the game."""
 import os
+import runpy
 import shutil
 import sys
 import unittest
@@ -119,6 +120,30 @@ class ByCommit(Tree):
         self.sources(B)
         (self.tree / 'runtime/host.c').unlink()
         self.assertIn('(runtime/host.c changed)', self.reason())
+
+
+class GameLibrary(Tree):
+    def test_a_new_program_does_not_vouch_for_an_old_library(self):
+        """--game-dll: tools/runtime_fetch.py replaces the program alone, and its record is of the sources of that day.
+        The library beside it, from before the recompiler changed, is still to be made again (build_is_current)."""
+        ns = runpy.run_path(str(ROOT / 'tools' / 'build_game.py'), run_name='build_game_inputs')['build'].__globals__
+        now = self.exe.stat().st_mtime
+        library = self.put('build/ssbu_game.dll', 'library', age=500)
+        self.put('dump/exefs/main', 'main', age=3600)
+        for rel in ('runtime/host.c', 'tools/recomp.py'):
+            os.utime(self.tree / rel, (now - 3600,) * 2)
+        isa = mock.MagicMock()
+        isa.built_for.return_value = 'avx2'
+        isa.target.return_value = ('avx2', '')
+        ns.update(ROOT=str(self.tree), TOOLS=str(self.tree / 'tools'), EXE=str(self.exe), DUMP=str(self.tree / 'dump'),
+                  EXEFS=str(self.tree / 'dump' / 'exefs'), LINUX=False, MACOS=False, log=self.said.append)
+        with mock.patch.dict(sys.modules, {'isa': isa, 'cc': mock.MagicMock(SDL3_DLL=None)}):
+            self.assertTrue(ns['build_is_current'](True))
+            self.put('tools/recomp.py', RECOMP.replace('x + 1', 'x + 2'), age=200)   # (after the library, before the program)
+            self.record()
+            self.assertFalse(ns['build_is_current'](True))
+            os.utime(library, None)
+            self.assertTrue(ns['build_is_current'](True))
 
 
 class MacApp(Tree):
