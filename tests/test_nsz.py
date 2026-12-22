@@ -126,7 +126,9 @@ class SplitTests(unittest.TestCase):
         self.asked = 0
 
     def make(self, blocks=False, split=True):
-        Path(self.src).write_bytes(pfs0([('aa.ncz', ncz_bytes(blocks)), ('aa.tik', b'ticket')]))
+        data = pfs0([('aa.ncz', ncz_bytes(blocks)), ('aa.tik', b'ticket')])
+        if not os.path.exists(self.src) or Path(self.src).read_bytes() != data:   # (written again, its date is another)
+            Path(self.src).write_bytes(data)
 
         def ask():
             self.asked += 1
