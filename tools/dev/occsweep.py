@@ -70,6 +70,21 @@ def shape(text):
     return NUMBER.sub(out, text), nums
 
 
+_mods = {}
+
+
+def as_built(dump, mod, name, base, found, funcs):
+    """What the build tells the Lifter of this module beside its functions: where setjmp is, and the callees that see all of
+    their caller's registers (tools/hooks.txt; recomp._build)."""
+    import recomp
+    from nso import Module
+    if dump not in _mods:
+        _mods[dump] = recomp.hook_imports({n: Module(os.path.join(dump, "exefs", n)) for n in ("main", "subsdk0", "sdk")})
+    native = recomp.native_only(recomp.forwards(mod, base, found, funcs, name))
+    callees, callers = recomp.resolve_hooks(mod, base, dict(funcs), name, set(found), _mods[dump], native)
+    return {"setjmp": recomp.setjmp_targets(mod), "exact_callees": callees, "exact_callers": callers}
+
+
 class Sweep:
     def __init__(self, path, image, base, work, seen, jobs):
         import recomp
@@ -90,17 +105,24 @@ class Sweep:
         self.img = bytes(mod.image).ljust((len(mod.image) + 3) & ~3, b"\0")
         self.words = np.frombuffer(self.img, "<u4")
         self.total = len(funcs)
-        only = {int(a, 16) - base for a in arg("--only", "").split(",") if a}
+        only = arg("--only", "")
+        only = {int(a, 16) - base for a in (open(only[1:]).read() if only[:1] == "@" else only).split(",") if a}
         same = self.words.copy()   # (what differs between two scripts' copies of a function: where its calls and pages are)
         same[(same & 0x7C000000) == 0x14000000] &= 0xFC000000
         pages = (same & 0x1F000000) == 0x10000000
         same[pages] &= 0x9F00001F
-        keep = []
+        more = {} if self.plugin else as_built(sys.argv[1], mod, self.name, base, found, funcs)
+        call = np.nonzero((self.words & 0xFC000000) == 0x94000000)[0]
+        to = call + (((self.words[call].astype("i8") & 0x3FFFFFF) ^ 0x2000000) - 0x2000000)
+        self.special = np.zeros(len(self.words), "u1")   # (calls that are not compiled as others: copies may differ in them)
+        for bit, some in enumerate(more.values()):
+            self.special[call[np.isin(to, np.array([a // 4 for a in some], "i8"))]] |= 1 << bit
+        self.same, self.pads, keep = same, pads, []
         for a, z in funcs:
             if z < 4 or (only and a not in only):
                 continue
-            key = hashlib.blake2b(same[a // 4:(a + z) // 4].tobytes() + bytes([a in pads]), digest_size=16).digest()
-            if key not in seen or only:
+            key = self.key(same, a, z)
+            if only or key not in seen:
                 seen.add(key)
                 keep.append((a, z // 4 * 4))
         self.funcs = keep[:int(arg("--max", "10000000"))]
@@ -110,8 +132,8 @@ class Sweep:
         import lift
         lift.DYNAMIC_JUMPS = self.plugin
         try:
-            self.lifter = Lifter(self.img, set(found), base, pads=pads)
-            self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in self.funcs])
+            self.lifter = Lifter(self.img, set(found), base, pads=pads, **more)
+            self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in funcs])
             self.module.open = True
         finally:
             for k, v in old.items():
@@ -121,6 +143,11 @@ class Sweep:
         for a, z in self.funcs:
             self.inside[a // 4:(a + z) // 4] = True
         self.blocks()
+
+    def key(self, same, a, z):
+        """What two copies of a function have in common: (its code, its size)."""
+        at = slice(a // 4, (a + z) // 4)
+        return hashlib.blake2b(same[at].tobytes() + (self.special[at].tobytes() if self.special[at].any() else b"") + bytes([a in self.pads]), digest_size=16).digest(), z // 4 * 4
 
     def blocks(self):
         """Where a run may start: the first instruction of every block and the one after every call (a script is thousands of
@@ -214,7 +241,7 @@ class Sweep:
         table += [f"GuestFn g_{base + a:x};\n" for a in self.done]
         table.append("GuestFn *const sweep_code[] = {" + ", ".join(f"g_{base + a:x}" if a in done else "0" for a, _z in self.funcs) + "};\n")
         table.append("typedef void Stmt(Cpu *c, OccF *f, const u64 *p);\n" + "".join(f"Stmt {n};\n" for n in mine))
-        table.append("Stmt *const sweep_fn[] = {" + ", ".join(mine) + ", 0};\n")
+        table.append("Stmt *const sweep_fn[] = {" + ", ".join([*mine, "0"]) + "};\n")
         table.append("const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[] = {{0, 0}};\n"
                      f"const u32 rt_func_count = {len(self.funcs)}, occt_plugin = {int(self.plugin)};\n")
         src = [os.path.join(self.work, "table.c")]
@@ -311,6 +338,7 @@ class Sweep:
             todo[k] = True
             exe, path = self.build(lib, self.turn(turned, d.get("on")), todo, [x // 4 for x in d["enter"]])
             out, d["again"] = os.path.join(self.work, "cov.replay"), []
+            os.environ.pop("OCCSWEEP_POINTERS", None) if not d.get("pointers") else os.environ.__setitem__("OCCSWEEP_POINTERS", "1")
             for _ in range(times):
                 q = subprocess.run([exe, self.filled if d.get("globals") else self.image, f"{self.base:x}", self.work, str(k), str(k + 1), str(max(17, d["state"] + 1)), str(d["seed"]), path, str(int(self.plugin)), out],
                                    capture_output=True, text=True)
@@ -352,7 +380,7 @@ class Sweep:
                         a_ = int(addr, 16) - self.base
                         z_ = dict(self.funcs)[a_]
                         forced = (np.nonzero(turned[a_ // 4:(a_ + z_) // 4])[0] * 4 + a_).tolist()
-                        kept.append({"module": self.name, "address": addr, "kind": what, "round": r, "globals": image != self.image, "on": self.on, "state": int(state), "seed": seed, "turned": forced,
+                        kept.append({"module": self.name, "address": addr, "kind": what, "round": r, "globals": image != self.image, "on": self.on, "pointers": "OCCSWEEP_POINTERS" in os.environ, "state": int(state), "seed": seed, "turned": forced,
                                      "enter": [int(x) * 4 for x in enter if a_ <= x * 4 < a_ + z_] if len(enter) else [], "line": line})
                         if what != "SELF":
                             diffs.setdefault(int(addr, 16), f"round {r}: {line}")

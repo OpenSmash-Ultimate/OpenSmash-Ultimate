@@ -9,6 +9,8 @@
 #define HEAP_MASK 0x7FFF0ull
 #define HEAP (0x7E00000000ull + ((u64)rich << 24))
 #define main occtest_main
+static int whole(unsigned long long addr);                     /* an exact callee (tools/hooks.txt): its hook reads all of its caller's registers */
+#define WHOLE(addr) whole(addr)
 #include "occtest_calls.c"
 #undef main
 
@@ -25,6 +27,7 @@ typedef struct { u32 stmt, args; } Word;
 static const Fn *fns; static const Pad *pads; static const Tab *tabs; static const u32 *targets, *word_of, *code; static const Word *words;
 static const u64 *args; static const u8 *entry, *todo; static const u32 *enter; static u64 npads, ntabs, nenter;
 static int plugin;
+static int whole(u64 a) { return plugin || (a >= base && a < base + image_size && entry[(a - base) >> 2] & 4); }
 static const void *load(const char *dir, const char *name, u64 *bytes) {
     char p[600]; snprintf(p, sizeof p, dir ? "%s/%s" : "%s%s", dir ? dir : "", name);
     HANDLE f = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL); LARGE_INTEGER z = {0};
@@ -225,11 +228,11 @@ struct End { Cpu c; u64 fault, at, calls, trace, written, writes; };
 static int heaps;
 static void start_state(Cpu *c, u64 seed) {
     memset(c, 0, sizeof *c);
-    int few = (int)(mix(seed ^ 77) % 3);                       /* (a third of the states nearly all pointers, a third mostly small numbers) */
+    int few = (int)(mix(seed ^ 77) % 3); if (all_pointers && rich) few = -1;                      /* (a third of the states nearly all pointers, a third mostly small numbers) */
     for (int i = 0; i < 31; i++) {
         u64 h = mix(seed * 64 + (u64)i), k = h % 100, p = HEAP + (h >> 8 & HEAP_MASK);
         u64 odd[8] = {h, ~0ull, 0, 1ull << 31, 0xFFFFFFFFull, 1ull << 63, h >> 40, (u64)(i64)(i32)(h >> 9)};
-        c->x[i] = k < (few == 0 ? 90 : few == 1 ? 60 : 35) ? p : k < (few == 2 ? 85 : 95) ? h >> 20 & 15 : odd[h >> 30 & 7];
+        c->x[i] = k < (few < 0 ? 98 : few == 0 ? 90 : few == 1 ? 60 : 35) ? p : k < (few == 2 ? 85 : 95) ? h >> 20 & 15 : odd[h >> 30 & 7];
     }
     c->sp = HEAP + HEAP_SIZE / 2;
     int odd_ = mix(seed ^ 21) % 5 == 0;                        /* (a fifth of the states: NaNs, quiet and signalling, in half of the vector registers) */
@@ -280,7 +283,7 @@ static int verdict(const struct End *r, const struct End *o, u32 pc) {
 }
 int main(int argc, char **argv) {
     if (argc < 11) return 2;
-    dump = getenv("OCCTEST_DUMP") != NULL;
+    dump = getenv("OCCTEST_DUMP") != NULL; all_pointers = getenv("OCCSWEEP_POINTERS") != NULL;   /* (set: half of the runs have pointers only) */
     base = _strtoui64(argv[2], NULL, 16); plugin = atoi(argv[9]); const char *dir = argv[3];
     u32 first = (u32)atoi(argv[4]), last = (u32)atoi(argv[5]), states = (u32)atoi(argv[6]); u64 seed0 = _strtoui64(argv[7], NULL, 10);
     HANDLE file = CreateFileA(argv[1], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL); LARGE_INTEGER size = {0};
