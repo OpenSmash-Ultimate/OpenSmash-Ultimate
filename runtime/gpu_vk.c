@@ -1515,12 +1515,7 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
         submit(f->acquired, swap_ready[index]);
         if (ft_pool) ft_present[f - frames] = 1;
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_ready[index], 1, &swapchain, &index, NULL};
-        static int gated;
-        if (!gated) {   /* (the first present: the warm start's pipelines made first, vk_warm_gate) */
-            gated = 1;
-            vk_warm_gate();
-            vk_gated = 1;
-        }
+        if (!vk_gated) { vk_warm_gate(); vk_gated = 1; }   /* (the first present: the warm start's pipelines made first) */
         display_before_present();   /* (gpu_display.c: the loading animation stops) */
         VkResult pr = vkQueuePresentKHR(queue, &pi);
         present_spacing();
@@ -1529,6 +1524,9 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
         if ((pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) && !shown++) display_show_window();
     } else {
         vk_stat_presents_skipped++;
+        /* (a first frame with no window to show it in - started minimized, a locked PC - too: until the gate every warm thread
+         * works as if something waited for it, and that went on through the fights) */
+        if (!vk_gated) { vk_warm_gate(); vk_gated = 1; }
         display_frame_unshown();   /* (gpu_display.c, SSBU_LOADING_ANIM_STOP: the loading animation stops here too) */
         submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
         if (ft_pool) ft_present[f - frames] = 1;
