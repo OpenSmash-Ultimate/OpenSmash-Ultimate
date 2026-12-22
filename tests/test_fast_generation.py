@@ -108,6 +108,33 @@ class CompilerComing(unittest.TestCase):
             self.assertTrue(boot_c.compiler_there(io.BytesIO(b'')))          # C only: no compiler needed
 
     @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
+    def test_on_unless_told_otherwise(self):
+        for value, mode in ((None, 'hot'), ('', 'hot'), ('1', 'hot'), ('0', ''), ('all', 'all')):
+            env = {} if value is None else {'SSBU_OCC': value}
+            env['SSBU_ANY'] = '1'   # (an empty mapping would read this PC's)
+            self.assertEqual(occ_build.mode(env), mode, value)
+            self.assertEqual(bool(occ_build.fingerprint_tag('main', env)), bool(mode), value)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
+    def test_a_folder_clang_made_stays(self):
+        asked = []
+
+        def current(names):
+            asked.append((names, os.environ.get('SSBU_OCC'), occ_build.fingerprint_tag('main')))
+            return True
+        for value, is_current, stays, after in ((None, True, True, '0'), ('', True, True, '0'), (None, False, False, None),
+                                                ('1', True, False, '1'), ('0', True, False, '0'), ('all', True, False, 'all')):
+            with mock.patch.dict(os.environ):
+                os.environ.pop('SSBU_OCC', None)
+                if value is not None:
+                    os.environ['SSBU_OCC'] = value
+                said = []
+                self.assertEqual(occ_build.stay_on_clang(['main', 'a_mod'], lambda n: current(n) and is_current, said.append), stays, value)
+                self.assertEqual(os.environ.get('SSBU_OCC'), after, value)
+                self.assertEqual(len(said), stays)
+        self.assertEqual(asked, [(['main'], '0', '')] * 3)   # (only the modules of the list, by clang's fingerprints; not asked when it is set)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
     def test_without_our_compiler_the_build_is_clangs(self):
         import occ_opt
         with mock.patch.dict(os.environ, SSBU_OCC='1'), mock.patch.object(occ_opt, 'dll', side_effect=OSError('blocked')):

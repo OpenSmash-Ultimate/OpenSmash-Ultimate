@@ -68,15 +68,21 @@ def write(exefs, out, jobs, per_file=40000, coming=None):
     """Each boot module's C. Returns the names of those written (the others were up to date), or None: no compiler."""
     import occ_build
     import recomp as rc
-    asked = occ_build.mode()
     with ProcessPoolExecutor(1) as other:
         looking = other.submit(_look, exefs)
         known = rc.module_fingerprints(rc.BOOT_MODULES)
-        stamp = {name: fps[0] for name, fps in known.items()}
         main = rc.boot_module(os.path.join(exefs, "main"))
         graph = rc.module_graph("main", main)   # (main's build asks for the same functions and jumps: found once)
         looked = looking.result()
         ids = {"main": main.build_id, **{name: seen[0] for name, seen in looked.items()}}
+
+        def current_now(names):   # (as recomp.build_all asks)
+            clang = rc.module_fingerprints(names)
+            return any(rc.c_current(os.path.join(out, name), ids[name], name, clang[name]) for name in names)
+        if occ_build.stay_on_clang(rc.BOOT_MODULES, current_now):
+            known = rc.module_fingerprints(rc.BOOT_MODULES)
+        asked = occ_build.mode()
+        stamp = {name: fps[0] for name, fps in known.items()}
         todo = [name for name in rc.BOOT_MODULES if not rc.c_current(os.path.join(out, name), ids[name], name, known[name])]
         if not todo:
             return todo

@@ -2086,7 +2086,6 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     of a usual file: tools/build_game.py gives the compilers more, within tools/ladder.py's budget)."""
     if not compile_c:
         os.environ["SSBU_OCC"] = "0"   # (the C alone, for another platform's build: all of it)
-    occ_build.prepare()
     gen = max(1, min(jobs, gen_jobs or jobs))
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
     paths = module_paths(exefs)
@@ -2094,6 +2093,14 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     check(exefs, mods)
     targets = {name: os.path.join(out, "nro", name) if os.path.dirname(nso) == NRO_DIR else os.path.join(out, name)
                for name, nso in paths.items()}
+
+    def current_now(names):
+        if not any(modcache.build_info(targets[name]) for name in names):
+            return False   # (a first build)
+        known = module_fingerprints(names)
+        return any(c_current(targets[name], mods[name].build_id, name, known[name]) for name in names)
+    occ_build.stay_on_clang(mods, current_now)
+    occ_build.prepare()
     shown = progress.Build(min(jobs, 16), compile=compile_c, link=progress.LINK if compile_c else None)
     known = module_fingerprints(mods)   # (each module's fingerprint, and the older one its stamp may hold)
     fps = {name: f for name, (f, _older) in known.items()}

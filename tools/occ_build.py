@@ -11,7 +11,9 @@ online play, as counted in the running game (tools/dev/occcount.py, occhot.py); 
 A module the list does not hold (a mod's, another game version's), or whose file is not the listed one, stays on
 clang whole.
 
-SSBU_OCC: unset or 0: off. 1: all but the hot functions (SSBU_OCC_HOT=<file> reads another list). cold: only the
+SSBU_OCC: unset or 1: all but the hot functions (SSBU_OCC_HOT=<file> reads another list). 0: off, clang makes everything,
+as it does when this compiler cannot be built or loaded on a PC (prepare). Unset, a build folder that clang made whole
+stays so while its C is current (stay_on_clang): nothing is built again for the setting alone. cold: only the
 functions the coverage list (tools/coldcode.py) never saw run. all: every function occ can take (for the tests: the
 game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a comma list with or without the lua2cpp_
 prefix (unset or all: every one). Windows x64 builds only (the objects are COFF with Windows unwind data).
@@ -40,14 +42,30 @@ HOT_PER_FILE = 12000   # (... and a C file of the hot functions: few enough that
 
 def mode(env=None):
     """"" (off), "hot" (all but the hot functions), "cold" or "all"."""
-    text = (env or os.environ).get("SSBU_OCC", "").strip().lower()
-    if text in ("", "0") or sys.platform != "win32":
+    text = (env or os.environ).get("SSBU_OCC", "").strip().lower() or "1"
+    if text == "0" or sys.platform != "win32":
         return ""
     return text if text in ("all", "cold") else "hot"
 
 
 def tier(env=None):
     return 1 if (env or os.environ).get("SSBU_OCC_TIER", "").strip() == "1" else 2
+
+
+def stay_on_clang(names, current, log=print):
+    """SSBU_OCC not set, and a folder whose C clang was given whole, by these same tools (current(names): is that of any of
+    these modules, asked with SSBU_OCC=0; a build this version made before, or one where prepare() found no compiler of
+    ours): off for this process and those it starts, so the folder is neither built again nor half of each kind. True
+    when that was decided here."""
+    if not mode() or os.environ.get("SSBU_OCC", "").strip():
+        return False
+    names = [n for n in names if fingerprint_tag(n)]
+    os.environ["SSBU_OCC"] = "0"
+    if names and current(names):
+        log("  this folder's program was compiled by clang alone and stays so (SSBU_OCC=1: again with our own compiler)")
+        return True
+    del os.environ["SSBU_OCC"]
+    return False
 
 
 def prepare(log=print):
