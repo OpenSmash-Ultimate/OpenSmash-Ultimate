@@ -1863,6 +1863,11 @@ static int function(J *j, Fn f) {
                     /* one state for all the targets */
                     St *o = newst(j); u64 live = 0; vflush(j);
                     for (u32 k = 0; k < t->n; k++) live |= j->b[BLOCK(in->targets[t->first + k])].in;
+                    /* (first the constants not in the context yet: writing one may take a register from another value) */
+                    for (int again_ = 1; again_;) {
+                        again_ = 0;
+                        for (u32 m = (u32)live & j->s.dirty; m; m &= m - 1) { int g = __builtin_ctz(m); if (j->s.h[g] < 0 && j->s.dirty >> g & 1) { put(j, g); again_ = 1; } }
+                    }
                     empty(o); u32 taken = 0;
                     for (u32 m = (u32)live; m; m &= m - 1) {
                         int g = __builtin_ctz(m), r = j->s.h[g];

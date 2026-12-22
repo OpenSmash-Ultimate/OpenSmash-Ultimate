@@ -246,6 +246,8 @@ def calls_mode():
             break
         if only and start not in only:
             continue
+        if arg("--tables", "0") == "1" and not any(w & 0xFFFFFC1F == 0xD61F0000 for w in struct.unpack_from(f"<{size // 4}I", mod.image, start)):
+            continue   # (only functions with a jump table)
         code, _why, callees = lifter.lift_function(start, size)
         # (no chosen function calls another: a difference is then the function's own, and every callee is the stub)
         if "RT_SETJMP" in code or start in called or start in callees or taken & set(callees):
