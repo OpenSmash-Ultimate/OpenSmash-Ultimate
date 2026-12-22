@@ -4147,8 +4147,11 @@ static void warm_list_open(void) {
  *                                         (with a fighter: probable, not waited for, as a maybe group)
  * Records in no group (a card's own, what the runs that wrote the file did not draw: 5,662 of the 13,663 in the first
  * file, many of them drawn in the four-player matches of the sweep) are the rest: any match may need them.
- * Compute programs (kind 2, a few dozen small ones) are in the common group too, whoever they were first seen with: a launch
- * of one that is not ready is waited for by the drawing thread, up to 250 ms (find_shader_new). The first frame
+ * Compute programs (kind 2): the driver takes up to 5 s of a processor for one, and a launch of one that is not ready is
+ * waited for by the drawing thread, up to 250 ms, and then left out until it is (find_shader_new). So those in any group are
+ * in the common one too, whoever they were first seen with; a match does not wait long for them alone (vk_match_wait). Those
+ * in no group (the bosses', Togepi's: the sweeps drew none of them) are made last of all, and no match waits for
+ * them. The first frame
  * waits for the boot group alone; the other groups are made behind the menus, in this order: a match being set up first
  * (the player records' fighters and the stage, and their pairs: gfx_match_want, hle_fight_test.c), then common, then the
  * likely ones (the fighters and stages this PC's players picked most, warm_picks; a stage as the stage screen picks it:
@@ -4156,10 +4159,11 @@ static void warm_list_open(void) {
  * and common (gfx_match_wait; not for the rest: #428). So the first start shows its title in seconds and still makes
  * no pipeline of its fighters or stage during a fight. While a fight is on, only a match's groups are made (no CPU
  * taken from the game). Without the file every record is in the boot group: the first frame waits for them all, as before. */
-enum { WG_BOOT, WG_COMMON, WG_FIGHTER, WG_STAGE, WG_REST, WG_PAIR, WG_MAYBE };
+enum { WG_BOOT, WG_COMMON, WG_FIGHTER, WG_STAGE, WG_REST, WG_PAIR, WG_MAYBE, WG_LAST };
 typedef struct WarmGroup {
     u64 key, key2;   /* (the fighter's or stage's hash40; a pair's stage and fighter, 0 for the stage alone) */
     u32 kind, n, cap;
+    u32 ncompute;    /* (how many of its records are compute programs: the first ones) */
     u32 *idx;
     volatile LONG next, done;
     volatile LONG wanted;           /* (the want sequence number of the match that wants it; 0: none) */
@@ -4170,6 +4174,7 @@ static WarmGroup *warm_groups;   /* [0] boot, [1] common, the fighters', the sta
 static u32 warm_ngroups, warm_grouped;
 static volatile LONG warm_want_seq, warm_match_seq;   /* (the newest match's groups have wanted >= warm_match_seq) */
 static volatile LONG *warm_taken;   /* (per record: one in several groups is made by the first thread that takes it) */
+static int warm_first_only;   /* (SSBU_VK_WARM_FIRST: [0] and [1] alone) */
 static void warm_picks_read(void);
 
 static u32 warm_group_add(u32 kind, u64 key, u64 key2) {
@@ -4271,6 +4276,7 @@ static void warm_groups_open(void) {
     free(text);
     if (have && nsg) qsort(sg, nsg, sizeof *sg, sum_group_order);
     u32 rest = have ? warm_group_add(WG_REST, 0, 0) : WG_BOOT;   /* (no file: everything in the boot group) */
+    u32 last = have ? warm_group_add(WG_LAST, 0, 0) : WG_BOOT;   /* (the newest group: warm_next comes to it after every other) */
     warm_taken = calloc(warm_nrecords ? warm_nrecords : 1, sizeof *warm_taken);
     if (!warm_taken) { warm_ngroups = 0; free(sg); free(warm_groups); warm_groups = NULL; return; }
     /* each record's run of pairs, twice: the groups' sizes, then their records */
@@ -4284,7 +4290,7 @@ static void warm_groups_open(void) {
                 else hi = mid;
             }
             int any = 0;
-            if (have && warm_records[i].kind == 2) {   /* (a compute program: also with what any fight needs, see above) */
+            if (warm_records[i].kind == 2 && have && sum && lo < nsg && sg[lo].sum == sum) {   /* (a compute program: see above) */
                 WarmGroup *g = &warm_groups[WG_COMMON];
                 if (!pass) g->n++;
                 else if (g->n < g->cap) g->idx[g->n++] = i;
@@ -4299,7 +4305,7 @@ static void warm_groups_open(void) {
                 any = 1;
             }
             if (!any) {
-                WarmGroup *g = &warm_groups[rest];
+                WarmGroup *g = &warm_groups[warm_records[i].kind == 2 ? last : rest];
                 if (!pass) g->n++;
                 else if (g->n < g->cap) g->idx[g->n++] = i;
             } else if (!pass) warm_grouped++;
@@ -4312,9 +4318,21 @@ static void warm_groups_open(void) {
             }
     }
     free(sg);
+    /* (each group's compute programs first, else its last seconds are one thread's: vk_match_wait counts them at the front) */
+    for (u32 g = 0; g < warm_ngroups; g++) {
+        WarmGroup *w = &warm_groups[g];
+        for (u32 k = 0; k < w->n; k++) {
+            u32 i = w->idx[k];
+            if (warm_records[i].kind != 2) continue;
+            memmove(w->idx + w->ncompute + 1, w->idx + w->ncompute, (k - w->ncompute) * sizeof *w->idx);
+            w->idx[w->ncompute++] = i;
+        }
+    }
     const char *only = getenv("SSBU_VK_WARM_ONLY"), *first = getenv("SSBU_VK_WARM_FIRST");
-    if (rest != WG_BOOT && only && *only == '1' && first && *first == '1')   /* (vk_warm_only_run: these two groups and no more) */
+    if (rest != WG_BOOT && only && *only == '1' && first && *first == '1') {   /* (vk_warm_only_run: these two groups and no more) */
+        warm_first_only = 1;
         for (u32 g = 2; g < warm_ngroups; g++) warm_groups[g].n = 0;
+    }
     if (rest != WG_BOOT) {
         u32 nf = 0, ns = 0, np = 0, pr = 0, fr = 0, sr = 0, mr = 0;
         for (u32 g = 2; g < warm_ngroups; g++) {
@@ -4325,8 +4343,8 @@ static void warm_groups_open(void) {
             if (w->kind == WG_PAIR) { np++; pr += w->n; }
         }
         fprintf(stderr, "[vulkan] warm start: %u of %u records in groups (%s): %u for the menus first, %u for any fight, %u fighters' (%u, and %u "
-                "perhaps theirs), %u stages' (%u), %u stage pairs (%u, made only when their stage is played or picked); %u in no group, made last\n",
-                warm_grouped, warm_nrecords, path, warm_groups[WG_BOOT].n, warm_groups[WG_COMMON].n, nf, fr, mr, ns, sr, np, pr, warm_groups[rest].n);
+                "perhaps theirs), %u stages' (%u), %u stage pairs (%u, made only when their stage is played or picked); %u in no group, made after them, and %u compute programs, last\n",
+                warm_grouped, warm_nrecords, path, warm_groups[WG_BOOT].n, warm_groups[WG_COMMON].n, nf, fr, mr, ns, sr, np, pr, warm_groups[rest].n, warm_groups[last].n);
     }
     warm_picks_read();
 }
@@ -4942,6 +4960,16 @@ static SRWLOCK warm_marker_lock = SRWLOCK_INIT;   /* (the last thread out delete
 static DWORD WINAPI warm_main(void *arg) {
     u32 id = (u32)(uintptr_t)arg;
     int worker = id < warm_threads_bg;
+    /* (Prepare Shaders' last pipelines: two threads begin with the compute programs, up to 5 s each, which would otherwise be what
+     * the step ends on, a few threads busy and the others done. Their groups find them made.) */
+    static volatile LONG compute_next;
+    if (id < 2 && vk_warm_only() && !warm_first_only)
+        for (LONG i; (i = InterlockedIncrement(&compute_next) - 1) < (LONG)warm_nrecords;)
+            if (warm_records[i].kind == 2 && !InterlockedCompareExchange(&warm_taken[i], 1, 0)) {
+                warm_one((u32)i);
+                InterlockedExchange(&warm_taken[i], 2);
+                InterlockedIncrement(&warm_ndone);
+            }
 again:
     for (;;) {
         if (!worker && id >= (warm_urgent ? warm_threads_all : warm_threads_bg)) {   /* (this thread rests: nothing waits for the list) */
@@ -5254,7 +5282,10 @@ void vk_warm_hint(u64 key, int pick) {
 
 /* The frame end after the match was set up (the game's thread, before the match loads): the match's groups, the boot group
  * and common made first, every warm thread on them. SSBU_SHADER_MATCH_WAIT=<s>: at most that long (default 30; 0: no wait). The game's thread is held meanwhile, so
- * the window shows no new frame: on a slow card the limit is what a player sees as a frozen game (#428). */
+ * the window shows no new frame: on a slow card the limit is what a player sees as a frozen game (#428).
+ * Once only compute programs are left (one can take the driver 5 s) it waits MATCH_WAIT_COMPUTE_S more: they are then made
+ * during the match, as before they were listed (find_shader_new: 250 ms at the first launch, then left out until ready). */
+#define MATCH_WAIT_COMPUTE_S 3.0
 void vk_match_wait(void) {
     AcquireSRWLockShared(&warm_list_lock);
     u32 listed = warm_nseen;
@@ -5269,16 +5300,23 @@ void vk_match_wait(void) {
     if (limit_s <= 0 || !warm_running) return;
     LONG mine = warm_match_seq;
     u64 t0 = GetTickCount64();
-    long before = 0;
+    long before = 0, compute = 0;
     int waited = 0;
+    u64 alone = 0;   /* (since when only compute programs are left) */
     for (;;) {
         long left = 0;
+        compute = 0;
         for (u32 g = 0; g < warm_ngroups; g++) {
             const WarmGroup *w = &warm_groups[g];
-            if (g == WG_BOOT || g == WG_COMMON || (mine && w->wanted >= mine && !warm_group_probable(w)))   /* (not those in no group: #428) */
+            if (g == WG_BOOT || g == WG_COMMON || (mine && w->wanted >= mine && !warm_group_probable(w))) {   /* (not those in no group: #428) */
                 left += (long)w->n - w->done;
+                for (u32 k = 0; k < w->ncompute && k < w->n; k++) compute += warm_taken[w->idx[k]] != 2;
+            }
         }
         if (!waited) before = left;
+        if (left > compute) alone = 0;
+        else if (!alone) alone = GetTickCount64();
+        if (alone && (GetTickCount64() - alone) / 1000.0 >= MATCH_WAIT_COMPUTE_S) break;
         if (!left || !warm_running || (GetTickCount64() - t0) / 1000.0 >= limit_s) break;
         if (!waited++) { watchdog_pause(1); InterlockedIncrement(&warm_urgent); }
         { extern void (*gfx_wait_hook)(void); if (gfx_wait_hook) gfx_wait_hook(); }   /* (online: the other games hear this one is still loading) */
@@ -5286,7 +5324,8 @@ void vk_match_wait(void) {
     }
     if (waited) { InterlockedDecrement(&warm_urgent); watchdog_pause(0); }
     fprintf(stderr, "[vulkan] match shaders: the match waited %.1f s for %ld of its pipelines (the menus', any fight's, its fighters' "
-            "and stage's); %ld of %u listed made so far\n", (GetTickCount64() - t0) / 1000.0, before, (long)warm_ndone, warm_nrecords);
+            "and stage's), %ld compute programs of them not ready yet; %ld of %u listed made so far\n", (GetTickCount64() - t0) / 1000.0, before,
+            compute, (long)warm_ndone, warm_nrecords);
 }
 
 /* The start's last step (the makers run): the list opened, and the warm threads started on it. */

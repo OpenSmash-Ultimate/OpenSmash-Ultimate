@@ -218,6 +218,7 @@ typedef struct Ctx {
     u32 out_attr_mask;            /* vertex: generic attributes written (from AST) */
     int uses_cc;
     int uses_gmem;                /* global memory loads (LDG) */
+    int uses_gload2, uses_gload4; /* two or four words at once (put_gload_words) */
     int uses_smem;                /* compute: shared memory */
     int uses_lmem;                /* local (per-thread) memory */
     u32 local[3], shared;         /* compute: workgroup size, shared memory bytes */
@@ -1390,8 +1391,13 @@ static void emit_insn(Ctx *c, const Insn *in) {
             set_u(c, d, sg ? tmp("asuint(((int)(%s << %u)) >> %u)", word, 32 - bits, 32 - bits) : tmp("(%s & 0x%xu)", word, (1u << bits) - 1));
         } else {
             u32 words = size == 4 ? 1 : size == 5 ? 2 : 4;
-            for (u32 i = 0; i < words && d != RZ && d + i < RZ; i++)
-                set_u(c, d + i, i ? tmp("gload_(lo_ + %uu, hi_ + (lo_ + %uu < lo_ ? 1u : 0u))", 4 * i, 4 * i) : "gload_(lo_, hi_)");
+            if (words > 1 && c->stage == SHADER_COMPUTE && c->texel_bufs && d + words <= RZ) {
+                *(words == 2 ? &c->uses_gload2 : &c->uses_gload4) = 1;
+                line(c, "  uint%u w_ = gload%u_(lo_, hi_);", words, words);
+                for (u32 i = 0; i < words; i++) set_u(c, d + i, tmp("w_.%c", "xyzw"[i]));
+            } else
+                for (u32 i = 0; i < words && d != RZ && d + i < RZ; i++)
+                    set_u(c, d + i, i ? tmp("gload_(lo_ + %uu, hi_ + (lo_ + %uu < lo_ ? 1u : 0u))", 4 * i, 4 * i) : "gload_(lo_, hi_)");
         }
         line(c, "}");
         break;
@@ -2111,6 +2117,34 @@ static void put_scale(Ctx *c, Str *out) {
         c->msl ? "rint" : "round");
 }
 
+/* n words from global memory at once, for glslang's compute programs: the same words as gload_ for each. A loop round one
+ * search, which goes round again only where the words run past the end of the buffer the first one is in. With gload_ a
+ * program with 114 words read and 10 buffers held 1,140 of its branches, and a Radeon's driver took up to 13 s to make a
+ * pipeline: a third of that with this (the 36 of the game's files: 168 s of a processor, now 64). */
+static void put_gload_words(Ctx *c, Str *out, u32 n) {
+    u32 count = c->info->sb_count;
+    put(out, "uint%u gload%u_(uint lo, uint hi) {\n  uint%u v = (uint%u)0u; uint i = 0u;\n"
+             "  [loop] do {\n    uint l_ = lo + 4u * i, h_ = hi + (l_ < lo ? 1u : 0u);\n    uint k = 99u, d = 0u, z = 0u;\n", n, n, n, n);
+    for (u32 k = count; k-- > 0;)   /* (the first buffer that holds the word, as gload_: the last one to be put in k) */
+        put(out, "    { uint4 s = params.sb[%u]; uint e = l_ - s.x; bool in_ = h_ - s.y - (l_ < s.x ? 1u : 0u) == 0u && e < s.z; "
+                 "k = in_ ? %uu : k; d = in_ ? e : d; z = in_ ? s.z : z; }\n", k, k);
+    /* (m: how many words from here on are this buffer's; a: the first; e_: the buffer's last) */
+    put(out, "    uint a = d >> 2u, e_ = z == 0u ? 0u : (z - 1u) >> 2u, m = z == 0u ? 1u : (z - d + 3u) >> 2u;\n"
+             "    uint%u w = (uint%u)0u;\n    switch (k) {\n", n, n);
+    for (u32 k = 0; k < count; k++) {
+        put(out, "      case %uu: w = uint%u(gm%u[a]", k, n, k);
+        for (u32 j = 1; j < n; j++) put(out, ", gm%u[min(a + %uu, e_)]", k, j);
+        put(out, "); break;\n");
+    }
+    put(out, "      default: break; }\n");
+    for (u32 j = 0; j < n; j++) {
+        put(out, "    v.%c = ", "xyzw"[j]);
+        for (u32 q = 0; q <= j; q++) put(out, "i == %uu && m > %uu ? w.%c : ", j - q, q, "xyzw"[q]);
+        put(out, "v.%c;\n", "xyzw"[j]);
+    }
+    put(out, "    i += min(m, %uu);\n  } while (i < %uu);\n  return v;\n}\n", n, n);
+}
+
 /* Global memory: a global address is looked up in each storage buffer in turn; outside them, 0. */
 static void put_gmem(Ctx *c, Str *out) {
     ShaderInfo *info = c->info;
@@ -2125,6 +2159,8 @@ static void put_gmem(Ctx *c, Str *out) {
                            : "  { uint4 s = params.sb[%u]; uint d = lo - s.x; if (hi - s.y - (lo < s.x ? 1u : 0u) == 0u && d < s.z) return gm%u.Load(d); }\n",
             first + k, k);
     put(out, "  return 0u;\n}\n");
+    if (c->uses_gload2) put_gload_words(c, out, 2);
+    if (c->uses_gload4) put_gload_words(c, out, 4);
     if (c->stage == SHADER_COMPUTE) {
         put(out, "void gstore_(uint lo, uint hi, uint v) {\n");
         for (u32 k = 0; k < info->sb_count; k++)

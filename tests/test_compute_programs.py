@@ -1,6 +1,7 @@
 """The effects' compute programs, made by Prepare Shaders (tools/shader_aot.py file_compute, tools/shaderaot.c --compute): how
 they are found, and the group size and name read from their own code. Made-up programs; no game files."""
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import cc  # noqa: E402
 import glslang_lib  # noqa: E402
 import shader_aot as S  # noqa: E402
 
@@ -121,6 +123,70 @@ class MakeTests(unittest.TestCase):
                 h = (h ^ (size | 1 << 16 | 1 << 32)) * 1099511628211 % 2 ** 64
                 wanted.append(f"_cs_{h:016x}_00000000_0000000000000000.spv")
             self.assertEqual(sorted(n[n.index("_cs_"):] for n in names), sorted(wanted))
+
+
+# gpu_shader.c's own text of the loads, for 5 storage buffers; then that text as C++, over buffers side by side, apart and empty
+LOADS_TEXT = """#include "%s"
+int main(void) {
+    ShaderInfo info = {.sb_count = 5};
+    Ctx c = {.stage = SHADER_COMPUTE, .info = &info, .sb_words = 1, .texel_bufs = 1, .uses_gload2 = 1, .uses_gload4 = 1};
+    Str out = {0};
+    put_gmem(&c, &out);
+    fwrite(out.s, 1, out.n, stdout);
+    return 0;
+}
+"""
+LOADS_RUN = """#include <stdio.h>
+typedef unsigned uint;
+typedef uint uint2 __attribute__((ext_vector_type(2)));
+typedef uint uint4 __attribute__((ext_vector_type(4)));
+static uint2 u2(uint a, uint b) { uint2 v; v.x = a; v.y = b; return v; }
+static uint4 u4(uint a, uint b, uint c, uint d) { uint4 v; v.x = a; v.y = b; v.z = c; v.w = d; return v; }
+static uint min(uint a, uint b) { return a < b ? a : b; }
+static struct { uint4 sb[32]; } params;
+static uint gm0[16], gm1[16], gm2[16], gm3[16], gm4[16];
+%s
+int main() {
+    uint r = 1, bad = 0, across = 0, *gm[5] = {gm0, gm1, gm2, gm3, gm4};
+    auto next = [&] { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return r; };
+    for (uint n = 0; n < 200000; n++) {
+        unsigned long long base = 0x4FFFFFF00ull + (next() %% 64) * 4, at = base;   /* (some across a 4 GB line) */
+        uint first = next() %% 5;
+        for (uint i = 0; i < 5; i++) {
+            uint k = (first + i) %% 5, size = next() %% 9 * 4;
+            params.sb[k] = u4((uint)at, (uint)(at >> 32), size, 0u);
+            at += size + (next() %% 3 ? 0 : 4 * (next() %% 4));
+            for (uint j = 0; j < 16; j++) gm[k][j] = next();
+        }
+        unsigned long long a = base - 16 + next() %% 44 * 4;
+        uint w[4], lo = (uint)a, hi = (uint)(a >> 32);
+        for (uint j = 0; j < 4; j++) w[j] = gload_((uint)(a + 4 * j), (uint)((a + 4 * j) >> 32));
+        uint2 x = gload2_(lo, hi);
+        uint4 y = gload4_(lo, hi);
+        bad += x.x != w[0] || x.y != w[1] || y.x != w[0] || y.y != w[1] || y.z != w[2] || y.w != w[3];
+        across += w[0] && w[3];
+    }
+    printf("%%u different, %%s", bad, across > 50000 ? "enough of them whole" : "too few whole");
+    return 0;
+}
+"""
+
+
+@unittest.skipUnless(os.path.exists(cc.CLANG) and os.name == "nt", "clang (deps/llvm) only")
+class LoadTests(unittest.TestCase):
+    def test_words_read_together_are_those_read_one_by_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            def run(name, text, *flags):
+                path, exe = os.path.join(d, name), os.path.join(d, name + ".exe")
+                Path(path).write_text(text, encoding="utf-8")
+                r = subprocess.run([cc.CLANG, "/nologo", "/O1", "-w", *cc.LINK_FLAGS, *flags, path, "/Fe" + exe, "/Fo" + d + os.sep,
+                                    "/link", *cc.LINK_OPTIONS], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                return subprocess.run([exe], capture_output=True, text=True, check=True).stdout
+            text = run("text.c", LOADS_TEXT % (ROOT / "runtime" / "gpu_shader.c").as_posix(), *cc.CFLAGS)
+            self.assertIn("uint4 gload4_(", text)
+            text = re.sub(r"= uint([24])\(", r"= u\1(", text.replace("[loop]", ""))
+            self.assertEqual(run("run.cpp", LOADS_RUN % text), "0 different, enough of them whole")
 
 
 if __name__ == "__main__":
