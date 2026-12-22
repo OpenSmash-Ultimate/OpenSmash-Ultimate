@@ -198,7 +198,7 @@ class HdrOnly(unittest.TestCase):
         self.assertTrue(hdr.status(self.tree)['only'])
         # every plugin: HDR's stage plugins among them, and its nro_hook (OpenSmash had none); its ARCropolis the same as ours
         self.assertEqual(len(skyline.standard(str(self.root))), 8)
-        with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate'), \
+        with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate_image', return_value=False), \
                 mock.patch.object(skyline, 'module_of', lambda p, src, r, pr: (os.path.basename(src),) * 2):
             skyline.sync(str(self.root), lambda s: None)   # (what the apply does: mods.txt, then the workspaces)
         shown = (self.root / 'dump' / 'skyline' / 'mods.txt').read_text().split()
@@ -213,7 +213,7 @@ class HdrOnly(unittest.TestCase):
         state = self.tree.load()
         state['mods']['Off Skin']['enabled'] = True
         self.tree.save(state)
-        with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate'), \
+        with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate_image', return_value=False), \
                 mock.patch.object(skyline, 'module_of', lambda p, src, r, pr: (os.path.basename(src),) * 2):
             skyline.sync(str(self.root), lambda s: None)
         self.assertIn(aw.mod_hash('Off Skin'), json.loads((d / 'presets').read_text()))
@@ -235,7 +235,7 @@ class HdrOnly(unittest.TestCase):
         hdr.install(self.tree, str(self.root / 'pkg'), lambda s: None)
         d = arc_config(self.root)
         self.assertTrue(hdr.make_workspace(self.tree, lambda s: None))   # (HDR not shown to ARCropolis yet: apply first)
-        with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate'), \
+        with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate_image', return_value=False), \
                 mock.patch.object(skyline, 'module_of', lambda p, src, r, pr: (os.path.basename(src),) * 2):
             skyline.sync(str(self.root), lambda s: None)
         self.assertFalse(hdr.make_workspace(self.tree, lambda s: None))
@@ -286,7 +286,7 @@ class HdrOnly(unittest.TestCase):
         quiet = lambda s: None
 
         def sync():
-            with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate'), \
+            with mock.patch.object(skyline, 'cache_mod_plugins'), mock.patch.object(skyline, 'generate_image', return_value=False), \
                     mock.patch.object(skyline, 'module_of', lambda p, src, r, pr: (os.path.basename(src),) * 2):
                 skyline.sync(str(self.root), quiet)
         self.assertTrue(hdr.set_only(self.tree, True, quiet))   # (an apply is due: HDR's folders alone shown)

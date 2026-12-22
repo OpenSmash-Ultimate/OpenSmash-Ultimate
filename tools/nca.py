@@ -27,6 +27,8 @@ import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, under any Python: the installer's own keeps this folder out)
+
 from Cryptodome.Cipher import AES
 
 MEDIA_UNIT = 0x200
