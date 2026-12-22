@@ -3,6 +3,7 @@ for the numbers of its ids. On two programs written here (every construct gpu_sh
 sample of Prepare Shaders' pack. Windows with deps/glslang only."""
 import collections
 import ctypes
+import itertools
 import os
 import struct
 import subprocess
@@ -297,6 +298,11 @@ class HlslSpirvTests(unittest.TestCase):
     def test_pixel(self):
         self.same(1, PIXEL)
 
+    def test_pixel_of_another_card(self):   # (f32tof16 itself: only an AMD card's text has f2h_ in its place, SSBU_EXACT_F16)
+        text = PIXEL.replace('#define f32tof16 f2h_\n', '')
+        self.assertIn('f32tof16(t1.z)', text)
+        self.same(1, text)
+
     def test_what_it_does_not_know_goes_to_glslang(self):
         for stage, text in ((1, PIXEL.replace('floor(', 'tan(')), (0, VERTEX.replace('uint r1 = 0u;', 'uint r1 = 7u % 4u;')),
                             (1, PIXEL.replace('r0 = asu_(t1.x);', 'r0 = asu_(t1.x) % 3u;')), (0, VERTEX.replace('p0 = cc_s;', 'p0 = cc_s ? p0 : cc_z; while (p0) p0 = false;'))):
@@ -317,15 +323,15 @@ class HlslSpirvTests(unittest.TestCase):
         r = subprocess.run([cc.CLANG, '/nologo', '/O1', *cc.LINK_FLAGS, *cc.CFLAGS, 'tools/dev/glslangtest.c', 'runtime/gpu_shader.c',
                             '/Fe' + exe, '/Fo' + self.folder + os.sep, '/link', *cc.LINK_OPTIONS, 'd3dcompiler.lib'], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for by in ('glslang', 'own'):
-            os.mkdir(os.path.join(self.folder, by))
-            r = subprocess.run([exe, str(PACK), '-every', '1000', '-out', os.path.join(self.folder, by)], capture_output=True, text=True,
-                               timeout=1200, env=dict(os.environ, SSBU_HLSL=by))
+        for exact, by in itertools.product('01', ('glslang', 'own')):   # (other cards' text, AMD's)
+            os.mkdir(os.path.join(self.folder, by + exact))
+            r = subprocess.run([exe, str(PACK), '-every', '1000', '-out', os.path.join(self.folder, by + exact)], capture_output=True, text=True,
+                               timeout=1200, env=dict(os.environ, SSBU_HLSL=by, SSBU_EXACT_F16=exact))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-3000:])
-        names = sorted(os.listdir(os.path.join(self.folder, 'own')))
+        names = [(exact, name) for exact in '01' for name in sorted(os.listdir(os.path.join(self.folder, 'own' + exact)))]
         self.assertTrue(names)
-        for name in names:
-            a, b = (Path(self.folder, by, name).read_bytes() for by in ('glslang', 'own'))
+        for exact, name in names:
+            a, b = (Path(self.folder, by + exact, name).read_bytes() for by in ('glslang', 'own'))
             self.assertEqual(twice(struct.unpack(f'<{len(b) // 4}I', b)), [], name)
             self.assertTrue(canonical(struct.unpack(f'<{len(a) // 4}I', a)) == canonical(struct.unpack(f'<{len(b) // 4}I', b)), name)
 

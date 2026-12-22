@@ -101,7 +101,7 @@ static void hs_put4(Hs *h, HsBuf *b, uint32_t op, uint32_t x, uint32_t y, uint32
     X(Sample) X(SampleLevel) X(SampleBias) X(GatherRed) X(GatherGreen) X(GatherBlue) X(GatherAlpha) X(Load) X(GetDimensions) \
     X(SV_Position) X(SV_VertexID) X(SV_InstanceID) X(SV_IsFrontFace) X(SV_Depth) \
     X(asi_) X(asu_) X(asfloat) X(asuint) X(asint) X(mad) X(saturate) X(min) X(max) X(clamp) X(abs) X(floor) X(ceil) X(trunc) X(round) X(frac) \
-    X(sqrt) X(rsqrt) X(exp2) X(log2) X(sin) X(cos) X(dot) X(ddx) X(ddy) X(isnan) X(f16tof32)
+    X(sqrt) X(rsqrt) X(exp2) X(log2) X(sin) X(cos) X(dot) X(ddx) X(ddy) X(isnan) X(f16tof32) X(f32tof16)
 enum { HS_W_NONE = 0,
 #define X(w) HS_W_##w,
     HS_WORDS(X)
@@ -732,6 +732,15 @@ static HsVal hs_intrinsic(Hs *h, uint32_t word) {   /* the parenthesis open */
         }
         return hs_made(HS_VEC(HS_FLOAT, m), m == 1 ? out[0] : hs_op(h, 80, hs_type(h, HS_VEC(HS_FLOAT, m)), out, m));
     }
+    }
+    if (word == HS_W_f32tof16) {   /* (every card's but AMD's, whose text has a function of its own: SSBU_EXACT_F16) */
+        if (n != 1 || base != HS_FLOAT) { hs_no(h, "f32tof16"); return none; }
+        uint32_t m = HS_N(t), id = hs_id(h, &a[0]), out[4];
+        for (uint32_t i = 0; i < m; i++) {
+            uint32_t two[] = {m == 1 ? id : hs_op2(h, 81, HS_FLOAT, id, i), hs_constant(h, HS_FLOAT, 0)}, both = hs_op(h, 80, hs_type(h, HS_VEC(HS_FLOAT, 2)), two, 2);
+            out[i] = hs_ext(h, 58, HS_UINT, &both, 1);
+        }
+        return hs_made(HS_VEC(HS_UINT, m), m == 1 ? out[0] : hs_op(h, 80, hs_type(h, HS_VEC(HS_UINT, m)), out, m));
     }
     if (n != want || (!inst && !op)) { hs_no(h, "an intrinsic"); return none; }
     if (base != HS_FLOAT && word != HS_W_min && word != HS_W_max && word != HS_W_clamp && word != HS_W_abs) { hs_no(h, "an intrinsic's type"); return none; }
