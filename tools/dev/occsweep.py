@@ -18,7 +18,9 @@ own block's head and of the jumps to it, so what a run did in the block it start
 as they are in the game.
 --minutes: no new round after that long; what is known is kept in <work>/<module>/state.npz, and --resume goes on from it.
 Printed: the functions run, the share of instructions and of branch ways that a run which agreed went over, and every
-difference. A function the scripts have in common is checked once. Exit code 0: no difference."""
+difference. A function the scripts have in common is checked once. Exit code 0: no difference, and every module done with. A program that ends in a function counts as a difference there; one
+that ends before its first function is started again, and if it never begins its functions are NOT TESTED and the round does
+not count."""
 import ctypes
 import glob
 import hashlib
@@ -74,6 +76,7 @@ class Sweep:
         from eh import landing_pads
         from lift import Lifter
         from nso import Module
+        self.on, self.holes, self.false_starts = False, [], 0
         self.name, self.image, self.base, self.jobs = os.path.basename(path).removesuffix(".nro"), image, base, jobs
         self.work = os.path.join(work, self.name)
         os.makedirs(self.work, exist_ok=True)
@@ -113,7 +116,7 @@ class Sweep:
         finally:
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-        self.entries = found
+        self.entries, self.data = found, mod.data.mem
         self.inside = np.zeros(len(self.words), bool)
         for a, z in self.funcs:
             self.inside[a // 4:(a + z) // 4] = True
@@ -165,7 +168,7 @@ class Sweep:
                             (0xFFFFFC1F, 0xD61F0000), (0x1F000000, 0x10000000), (0x3B000000, 0x18000000)):
             plain &= (w & mask) != value
         distinct, back = np.unique(w[plain], return_inverse=True)
-        word_of = np.zeros(len(w), "<u4")
+        word_of, unknown = np.zeros(len(w), "<u4"), []
         word_of[plain] = back
         rows, args, mine, new = [], [], {}, []
         for x in distinct.tolist():
@@ -173,6 +176,7 @@ class Sweep:
             try:
                 text = L.insn(x, 0)[0]
             except Unsupported:
+                unknown.append(x)
                 rows += [0xFFFFFFFF, 0]
                 continue
             if "rt_trap" in text:
@@ -189,6 +193,7 @@ class Sweep:
             k = mine.setdefault(templates[t], len(mine))
             rows += [k, len(args)]
             args += nums
+        self.unknown = plain & np.isin(w, np.array(unknown, "<u4"))   # (the lifter does not know them: the game stops there, on the C path too)
         self.compile_templates(new, lib)
         dump = {"fns": struct.pack(f"<{2 * len(self.funcs)}I", *(x for f in self.funcs for x in f)), "pads": self.module.pads,
                 "tabs": self.module.tabs, "targets": self.module.targets, "word_of": word_of.tobytes(),
@@ -256,11 +261,33 @@ class Sweep:
         cc.link([lib["harness"], *self.objects, *lib["objects"], obj], exe, ["/OPT:NOREF", "/HIGHENTROPYVA"])
         return exe, path
 
-    def turn(self, turned):
-        """The guest code with these branches the other way round."""
+    def globals(self):
+        """The module's image with pointers in nearly all the empty words of its data: a pointer the game sets up at run time is
+        zero in the file, and every run ended at the first use of one."""
+        path = os.path.join(self.work, "image.bin")
+        raw = np.fromfile(self.image, "u1")
+        a = (self.data + 7) // 8
+        x = raw[:len(raw) // 8 * 8].view("<u8")
+        at = a + np.nonzero(x[a:] == 0)[0]
+        h = np.random.default_rng(7).integers(0, 1 << 40, len(at), dtype="u8")
+        some = np.where(h % 16 < 13, 0x7D00000000 + (h >> 8 & 0x3FFF8), np.where(h % 16 < 15, h >> 8 & 7, 0))
+        x[at] = some
+        raw.tofile(path)
+        return path
+
+    def turn(self, turned, on=False):
+        """The guest code with these branches the other way round. (on: and a nop for each instruction the lifter does not know,
+        so that runs get to what is behind it)"""
         code, bcond = self.words.copy(), (self.words & 0xFF000010) == 0x54000000
         code[turned & bcond] ^= 1
         code[turned & ~bcond] ^= 1 << 24
+        if on:
+            at = np.nonzero((self.words & 0x3B000000) == 0x18000000)[0]   # (not a word that is data: occ takes a literal from this copy)
+            off = ((self.words[at].astype("i8") >> 5 & 0x7FFFF) ^ 0x40000) - 0x40000
+            data = np.zeros(len(code) + 1, bool)
+            for k in range(4):
+                data[np.clip(at + off + k, 0, len(code))] = True
+            code[self.unknown & ~data[:-1]] = 0xD503201F
         return code
 
     def replay(self, lib, kept, times=6):
@@ -282,15 +309,76 @@ class Sweep:
             turned, todo = np.zeros(len(self.words), bool), np.zeros(len(self.funcs), bool)
             turned[np.array(d["turned"], "i8") // 4] = True
             todo[k] = True
-            exe, path = self.build(lib, self.turn(turned), todo, [x // 4 for x in d["enter"]])
+            exe, path = self.build(lib, self.turn(turned, d.get("on")), todo, [x // 4 for x in d["enter"]])
             out, d["again"] = os.path.join(self.work, "cov.replay"), []
             for _ in range(times):
-                q = subprocess.run([exe, self.image, f"{self.base:x}", self.work, str(k), str(k + 1), str(d["state"] + 1), str(d["seed"]), path, str(int(self.plugin)), out],
+                q = subprocess.run([exe, self.filled if d.get("globals") else self.image, f"{self.base:x}", self.work, str(k), str(k + 1), str(max(17, d["state"] + 1)), str(d["seed"]), path, str(int(self.plugin)), out],
                                    capture_output=True, text=True)
                 hit = [ln.split()[0] for ln in q.stdout.splitlines() if ln.startswith(("DIFF", "ONCE", "SELF")) and int(ln.split()[2]) == d["state"]]
                 d["again"].append(hit[0] if hit else "same" if not q.returncode else hex(q.returncode & 0xFFFFFFFF))
             print(f"   replay {d['kind']} {d['address']} round {d['round']} state {d['state']}: {d['again']}", flush=True)
         save()
+
+    def go(self, exe, path, image, todo, enter, turned, states, seed, r, diffs, kept, runs):
+        """One round's runs. (what they went over and agreed on, the functions a process ended in)"""
+        func, order = self.func, (np.array([a // 4 for a, _z in self.funcs]), np.array([z // 4 for _a, z in self.funcs]))
+        entered = np.bincount(func[enter], minlength=len(self.funcs)) if len(enter) else np.zeros(len(self.funcs), "i8")
+        size = np.where(todo, order[1] + 40 + 200 * entered, 0).cumsum()
+        cuts = np.unique(np.searchsorted(size, np.linspace(0, size[-1], min(self.jobs * 6, self.jobs + int(todo.sum()) // 60) + 1)[1:-1]))
+        parts = list(zip([0, *cuts.tolist()], [*cuts.tolist(), len(self.funcs)]))
+        fresh = np.zeros(len(self.words), "u1")
+
+        def part(p):
+            a, b = p
+            while a < b:
+                out = os.path.join(self.work, f"cov{p[0]}.bin")
+                for t in range(30):   # (now and then Windows has put something of its own where the image or the heap must go: it ends before any function)
+                    with open(out + ".at", "w") as err:
+                        q = subprocess.run([exe, image, f"{self.base:x}", self.work, str(a), str(b), str(states), str(seed), path, str(int(self.plugin)), out],
+                                           stdout=subprocess.PIPE, stderr=err, text=True)
+                    if os.path.exists(out):
+                        break
+                    self.false_starts += 1
+                    time.sleep(0.02 * t)
+                else:   # (never began: nothing of this range is tested, so the round does not count)
+                    self.holes.append((r, a, b, q.returncode & 0xFFFFFFFF, open(out + ".at").read().strip()[-80:]))
+                    print(f"  NOT TESTED: {self.name} round {r} functions {a} to {b}: the program ended with {q.returncode & 0xFFFFFFFF:#x} before its first function, 30 times ({self.holes[-1][4]})", flush=True)
+                    return
+                for line in q.stdout.splitlines():
+                    if line.startswith(("trap", "call ", " x0")):
+                        print("    " + line[:200])
+                    elif line.startswith(("DIFF", "ONCE", "SELF")):
+                        what, _k, state, addr = line.split()[:4]
+                        a_ = int(addr, 16) - self.base
+                        z_ = dict(self.funcs)[a_]
+                        forced = (np.nonzero(turned[a_ // 4:(a_ + z_) // 4])[0] * 4 + a_).tolist()
+                        kept.append({"module": self.name, "address": addr, "kind": what, "round": r, "globals": image != self.image, "on": self.on, "state": int(state), "seed": seed, "turned": forced,
+                                     "enter": [int(x) * 4 for x in enter if a_ <= x * 4 < a_ + z_] if len(enter) else [], "line": line})
+                        if what != "SELF":
+                            diffs.setdefault(int(addr, 16), f"round {r}: {line}")
+                    elif line.startswith("RUNS"):
+                        runs[:] += [int(x) for x in line.split()[1::2]]
+                data, at = np.fromfile(out, "u1"), 0
+                stop = b
+                if q.returncode:   # (it ended: a stray write into the program itself; on with the one after it)
+                    last = open(out + ".at").read().split()
+                    stop = int(last[-1]) if last and last[-1].isdigit() else a
+                    ended.append((self.funcs[stop][0] + self.base, q.returncode & 0xFFFFFFFF))
+                    diffs.setdefault(self.funcs[stop][0] + self.base, f"round {r}: {self.funcs[stop][0] + self.base:x}: the program ended with {q.returncode & 0xFFFFFFFF:#x}")
+                for k in range(a, stop):
+                    s, n = order[0][k], order[1][k]
+                    if at + n > len(data):
+                        self.holes.append((r, k, stop, q.returncode & 0xFFFFFFFF, "a short record"))
+                        print(f"  NOT TESTED: {self.name} round {r} functions {k} to {stop}: the record is short ({len(data)} bytes, exit code {q.returncode & 0xFFFFFFFF:#x})", flush=True)
+                        break
+                    fresh[s:s + n] |= data[at:at + n]
+                    at += n
+                os.remove(out)
+                a = stop + 1 if q.returncode else b
+        ended = []
+        with ThreadPoolExecutor(self.jobs) as pool:
+            list(pool.map(part, parts))
+        return fresh, ended
 
     def run(self, lib, rounds, states, seed):
         w, t0 = self.words, time.time()
@@ -301,7 +389,7 @@ class Sweep:
         turning, starts = int(arg("--turning", "6")), np.array([a // 4 for a, _z in self.funcs])
         order = np.array([a // 4 for a, _z in self.funcs]), np.array([z // 4 for _a, z in self.funcs])
         done = np.isin(order[0] * 4, np.array(self.done))
-        state = os.path.join(self.work, "state.npz")
+        state, self.filled = os.path.join(self.work, "state.npz"), self.globals()
         if "--resume" in sys.argv and os.path.exists(state):
             old = np.load(state)
             if len(old["got"]) != len(w) or int(old["seed"]) != seed:
@@ -346,54 +434,10 @@ class Sweep:
                 turned ^= one_way & (rng.random(len(w)) < (0.0, 0.15, 0.04, 0.4)[r % 4])   # (and some more: a long function has hundreds)
             history |= turned.astype("u8") << np.uint64(r)
             exe, path = self.build(lib, self.turn(turned), todo, enter)
-            entered = np.bincount(func[enter], minlength=len(self.funcs)) if len(enter) else np.zeros(len(self.funcs), "i8")
-            size = np.where(todo, order[1] + 40 + 200 * entered, 0).cumsum()
-            cuts = np.unique(np.searchsorted(size, np.linspace(0, size[-1], min(self.jobs * 6, self.jobs + int(todo.sum()) // 60) + 1)[1:-1]))
-            parts = list(zip([0, *cuts.tolist()], [*cuts.tolist(), len(self.funcs)]))
-            fresh = np.zeros(len(w), "u1")
-
-            def part(p):
-                a, b = p
-                while a < b:
-                    out = os.path.join(self.work, f"cov{p[0]}.bin")
-                    for _try in range(30):   # (now and then Windows has put something of its own where the image must go)
-                      with open(out + ".at", "w") as err:
-                        q = subprocess.run([exe, self.image, f"{self.base:x}", self.work, str(a), str(b), str(states), str(seed), path, str(int(self.plugin)), out],
-                                           stdout=subprocess.PIPE, stderr=err, text=True)
-                      if q.returncode != 2 or "cannot map the image" not in open(out + ".at").read():
-                          break
-                    for line in q.stdout.splitlines():
-                        if line.startswith(("trap", "call ", " x0")):
-                            print("    " + line[:200])
-                        elif line.startswith(("DIFF", "ONCE", "SELF")):
-                            what, _k, state, addr = line.split()[:4]
-                            a_ = int(addr, 16) - self.base
-                            z_ = dict(self.funcs)[a_]
-                            forced = (np.nonzero(turned[a_ // 4:(a_ + z_) // 4])[0] * 4 + a_).tolist()
-                            kept.append({"module": self.name, "address": addr, "kind": what, "round": r, "state": int(state), "seed": seed, "turned": forced,
-                                         "enter": [int(x) * 4 for x in enter if a_ <= x * 4 < a_ + z_] if len(enter) else [], "line": line})
-                            if what != "SELF":
-                                diffs.setdefault(int(addr, 16), f"round {r}: {line}")
-                        elif line.startswith("RUNS"):
-                            runs[:] += [int(x) for x in line.split()[1::2]]
-                    data, at = np.fromfile(out, "u1"), 0
-                    stop = b
-                    if q.returncode:   # (it ended: a stray write into the program itself; on with the one after it)
-                        last = open(out + ".at").read().split()
-                        stop = int(last[-1]) if last and last[-1].isdigit() else a
-                        ended.append((self.funcs[stop][0] + self.base, q.returncode & 0xFFFFFFFF))
-                        diffs.setdefault(self.funcs[stop][0] + self.base, f"round {r}: {self.funcs[stop][0] + self.base:x}: the program ended with {q.returncode & 0xFFFFFFFF:#x}")
-                    for k in range(a, stop):
-                        s, n = order[0][k], order[1][k]
-                        if at + n > len(data):
-                            break
-                        fresh[s:s + n] |= data[at:at + n]
-                        at += n
-                    os.remove(out)
-                    a = stop + 1 if q.returncode else b
-            ended = []
-            with ThreadPoolExecutor(self.jobs) as pool:
-                list(pool.map(part, parts))
+            image = self.filled if r >= turning and r & 2 else self.image
+            fresh, ended = self.go(exe, path, image, todo, enter, turned, states, seed, r, diffs, kept, runs)
+            if self.holes:   # (state.npz is as before this round: --resume does it again, the same)
+                break
             met[((fresh | fresh >> 4) & 1 > 0) & ((got | got >> 4) & 1 == 0)] = r
             anywhere |= fresh
             if len(enter):   # (the block a run started in)
@@ -432,7 +476,7 @@ def main():
     os.makedirs(os.path.join(work, "lib"), exist_ok=True)
     lib = {"dir": os.path.join(work, "lib"), "n": 0, "objects": [], "harness": os.path.join(work, "occsweep.obj")}
     cc.compile_one(os.path.join(HERE, "occsweep.c"), lib["harness"])
-    seen, unfinished, bad, t0, sums = set(), [], 0, time.time(), np.zeros(8, "i8")
+    seen, unfinished, bad, holes, t0, sums = set(), [], 0, 0, time.time(), np.zeros(8, "i8")
     for p in paths:
         name, base = os.path.basename(p).removesuffix(".nro"), 0
         base = recomp.MODULES.get(name) or nro_base(p)
@@ -458,14 +502,17 @@ def main():
         mine = [len(s.done), int(s.inside.sum()), int((strong[s.inside] & 1).sum()), int((got[s.inside] & 1).sum()), 2 * int(cond.sum()),
                  int((strong[cond] >> 1 & 1).sum() + (strong[cond] >> 2 & 1).sum()), len(never), len(diffs)]
         sums += mine
-        reached = int(np.load(os.path.join(s.work, "state.npz"))["round"])
+        holes += len(s.holes)
+        state = os.path.join(s.work, "state.npz")
+        reached = int(np.load(state)["round"]) if os.path.exists(state) else 0
         if reached >= rounds:
             with open(summary, "w") as f:
                 json.dump({"rounds": rounds, "sums": mine}, f)
         else:
             unfinished.append(f"{name} after round {reached}")
         print(f"   {runs[0]:,} runs: agreed to the end {runs[1]:,}, to the same bad access {runs[2]:,}, no verdict {runs[3]:,}, differ {runs[4]:,}, own memory {runs[5]:,}; "
-              f"functions no run went into {len(never)}: {[hex(base + a) for a in never[:4]]}", flush=True)
+              f"functions no run went into {len(never)}: {[hex(base + a) for a in never[:4]]}"
+              + (f"; false starts {s.false_starts}" if s.false_starts else ""), flush=True)
         for a, line in sorted(diffs.items())[:int(arg("--show", "12"))]:
             print("   " + line[:420], flush=True)
         bad += len(diffs)
@@ -474,7 +521,9 @@ def main():
               f"branch ways {100 * sums[5] / max(1, sums[4]):.2f} %; never entered {sums[6]:,}; DIFFERENT {sums[7]:,} functions; {time.time() - t0:.0f} s")
     if unfinished:
         print(f"NOT FINISHED ({len(unfinished)}): {', '.join(unfinished[:8])}")
-    return 1 if bad else 0
+    if holes:
+        print(f"NOT TESTED: {holes} ranges (above)")
+    return 1 if bad or holes or unfinished else 0
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ u32p, u64p = ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint64)
 
 
 class Case(ctypes.Structure):
-    _fields_ = [("key", ctypes.c_uint64), ("pc", ctypes.c_uint64), ("used", ctypes.c_uint32), ("tested", ctypes.c_uint32), ("kind", ctypes.c_uint32), ("size", ctypes.c_uint32)]
+    _fields_ = [("key", ctypes.c_uint64), ("pc", ctypes.c_uint64), ("used", ctypes.c_uint32), ("tested", ctypes.c_uint32), ("kind", ctypes.c_uint32), ("size", ctypes.c_uint32), ("some", ctypes.c_uint64 * 4)]
 
 
 def arg(name, default=None):
@@ -89,7 +89,7 @@ def main():
     for state in sorted(x for w in works for x in glob.glob(os.path.join(w, "*", "state.npz"))):
         name, folder = os.path.basename(os.path.dirname(state)), os.path.dirname(state)
         path = next(p for p in (os.path.join(dump, "exefs", name), os.path.join(dump, "nro", name + ".nro")) if os.path.exists(p))
-        mod, base = Module(path), nro_base(path)
+        mod, base = Module(path), recomp.MODULES.get(name) or nro_base(path)
         found, funcs = recomp.functions(mod)
         pads = landing_pads(mod)
         plugin = recomp.plugin_like(mod, found, recomp.sizes_of(mod))
@@ -118,7 +118,7 @@ def main():
         print(f"  {what}: {int(u.sum()):,} used, {int(t.sum()):,} tested ({100 * t.sum() / max(1, u.sum()):.1f} %)")
     p = ctypes.POINTER(Case)()
     total = lib.occ_case_list(ctypes.byref(p))
-    c = np.ctypeslib.as_array(ctypes.cast(p, ctypes.POINTER(ctypes.c_uint8)), (total * ctypes.sizeof(Case),)).view([("key", "u8"), ("pc", "u8"), ("used", "u4"), ("tested", "u4"), ("kind", "u4"), ("size", "u4")])
+    c = np.ctypeslib.as_array(ctypes.cast(p, ctypes.POINTER(ctypes.c_uint8)), (total * ctypes.sizeof(Case),)).view([("key", "u8"), ("pc", "u8"), ("used", "u4"), ("tested", "u4"), ("kind", "u4"), ("size", "u4"), ("some", "u8", 4)])
     c = c[c["key"] > 0]
     print("Cases (distinct sets):")
     for k, what in enumerate(KINDS):

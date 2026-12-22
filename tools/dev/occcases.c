@@ -14,11 +14,15 @@ __declspec(allocate(".SCOVP$A")) const unsigned long long __start___sancov_pcs =
 __declspec(allocate(".SCOVP$Z")) const unsigned long long __stop___sancov_pcs = 0;
 #else
 static void now_for(void *j, int what, unsigned i);
+#include <stdlib.h>
+static void *grow(void *p, size_t n);
+#define realloc grow
 #define FOR(j, what, i) now_for(j, what, i)
 #include "../occ_opt.c"
+#undef realloc
 #define QUIET __attribute__((no_sanitize("coverage")))
 
-typedef struct { u64 key, pc; u32 used, tested; u32 kind, size; } Case;
+typedef struct { u64 key, pc; u32 used, tested; u32 kind, size; u64 some[4]; } Case;   /* (some: of its uses, any four) */
 static u32 nguard; static const u64 *table; static u32 *stamp, now_stamp, *list, nlist;
 static u32 *e_used, *e_tested; static u64 *e_at;           /* by kind (FOR_NEXT + 2 of them), then by number */
 static const u8 *got; static Case *cases; static u64 ncases, ccases;
@@ -33,6 +37,16 @@ QUIET void __sanitizer_cov_trace_pc_guard_init(u32 *a, u32 *z) {
 QUIET void __sanitizer_cov_pcs_init(const u64 *a, const u64 *z) { (void)z; table = a; }
 QUIET void __sanitizer_cov_trace_pc_guard(u32 *g) { if (kind_ >= 0 && stamp[*g] != now_stamp) { stamp[*g] = now_stamp; list[nlist++] = *g; } }
 
+/* A table of the compiler's that grows (GROW) at this instruction and not at the next one like it: not a different way to make code. */
+static u32 grown[8], ngrown;
+QUIET static void *grow(void *p, size_t n) { if (kind_ >= 0 && nlist && ngrown < 8) grown[ngrown++] = nlist; return realloc(p, n); }
+/* The cases that are tested (sorted), and where to mark the functions that have another. */
+static const u64 *known; static u64 nknown; static u8 *others;
+QUIET static int is_known(u64 h) {
+    u64 lo = 0, hi = nknown; h |= 1;
+    while (lo < hi) { u64 m = (lo + hi) / 2; if (known[m] < h) lo = m + 1; else hi = m; }
+    return lo < nknown && known[lo] == h;
+}
 QUIET static u64 stir(u64 x) { x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ull; x ^= x >> 27; x *= 0x94D049BB133111EBull; return x ^ x >> 31; }
 QUIET static Case *case_of(u64 key) {
     if (ncases * 2 >= ccases) {
@@ -63,7 +77,14 @@ told:;
         e_used[x]++; if (ok) e_tested[x]++;
         if (!e_at[x] || (ok && e_tested[x] == 1)) e_at[x] = j->in->base + j->start + 4 * i;
     }
-    if (kind != FOR_FUNCTION) { Case *c = case_of(h | 1); c->used++; c->kind = (u32)kind; c->size = nlist; if (ok) c->tested++; if (!c->pc || (ok && c->tested == 1)) c->pc = j->in->base + j->start + 4 * i; }
+    if (others && kind != FOR_FUNCTION && !is_known(h)) {
+        u64 a = h, b = h;
+        for (u32 k = 0; k < ngrown; k++) for (u32 e = grown[k] - 1; e <= grown[k] && e < nlist; e++) { u64 x = stir(list[e] * 0x9E3779B97F4A7C15ull + (u64)kind + 1); b -= x; if (e < grown[k]) a -= x; }
+        if (!ngrown || !(is_known(a) || is_known(b))) { u8 *o = &others[j->start / 4]; if (*o < 255) ++*o; }
+    }
+    if (kind != FOR_FUNCTION) { Case *c = case_of(h | 1); c->used++; c->kind = (u32)kind; c->size = nlist; if (ok) c->tested++;
+        { static u64 dice = 1; u64 at = j->in->base + j->start + 4 * i; dice = stir(dice + 0x9E3779B97F4A7C15ull); if (c->used <= 4) c->some[c->used - 1] = at; else if (dice % c->used < 4) c->some[dice % c->used] = at; }
+        if (!c->pc || (ok && c->tested == 1)) c->pc = j->in->base + j->start + 4 * i; }
 }
 QUIET static void now_for(void *p, int what, unsigned i) {
     J *j = p; int k = kind_; (void)k;
@@ -71,10 +92,12 @@ QUIET static void now_for(void *p, int what, unsigned i) {
     while (kind_ >= 0 && seen_stubs < j->nstub && kind_ != FOR_STUB) { if (seen_stubs >= cfrom) { cfrom = cfrom * 2 + 1024; from_ = realloc(from_, cfrom * 4); } from_[seen_stubs++] = at_; nfrom = seen_stubs; }
     finish(j);
     if (what == FOR_DECODE && !i) seen_stubs = nfrom = 0;
-    kind_ = what; at_ = i; nlist = 0; now_stamp++;
+    kind_ = what; at_ = i; nlist = 0; ngrown = 0; now_stamp++;
 }
 /* Compile as occ_compile does, against the marks of a sweep (a byte for each word of the image). */
 __declspec(dllexport) QUIET u64 occ_cases(In *in, const u8 *marks) { got = marks; kind_ = -1; u64 n = occ_compile(in); kind_ = -1; return n; }
+__declspec(dllexport) QUIET void occ_case_known(const u64 *keys, u64 n, u8 *mark) { known = keys; nknown = n; others = mark; }
+__declspec(dllexport) QUIET void occ_case_clear(void) { if (cases) memset(cases, 0, ccases * sizeof *cases); ncases = 0; }
 __declspec(dllexport) QUIET u32 occ_numbers(const u32 **used, const u32 **tested, const u64 **at, const u64 **pcs) { *used = e_used; *tested = e_tested; *at = e_at; *pcs = table; return nguard; }
 __declspec(dllexport) QUIET u64 occ_case_list(const Case **out) { *out = cases; return ccases; }
 #endif

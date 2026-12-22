@@ -294,12 +294,15 @@ int main(int argc, char **argv) {
     { static char t[600]; snprintf(t, sizeof t, "%s.todo", argv[8]); todo = load(NULL, t, NULL); }
     { static char t[600]; snprintf(t, sizeof t, "%s.enter", argv[8]); enter = load(NULL, t, &nenter); nenter /= 4; }
     for (rich = 0; rich < 2; rich++) {
-        if (VirtualAlloc((void *)HEAP, HEAP_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != (void *)HEAP) { fprintf(stderr, "no heap\n"); return 2; }
+        if (VirtualAlloc((void *)HEAP, HEAP_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != (void *)HEAP) {
+            u32 why = GetLastError(); MEMORY_BASIC_INFORMATION m = {0}; VirtualQuery((void *)HEAP, &m, sizeof m);
+            fprintf(stderr, "no heap at %llx: error %u, there: %p, %llu bytes, state %x type %x\n", HEAP, why, m.AllocationBase, (u64)m.RegionSize, (u32)m.State, (u32)m.Type); return 2;
+        }
         shadow = malloc(HEAP_SIZE);
         for (u64 i = 0; i < HEAP_SIZE; i += 8) *(u64 *)(HEAP + i) = *(u64 *)(shadow + i) = pattern(HEAP + i);
     }
     AddVectoredExceptionHandler(1, on_page);
-    patience = 2000;
+    patience = getenv("OCCSWEEP_FIRST") ? 300 : 2000;         /* (set: for code known to be wrong; one difference a function is enough) */
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &runner, 0, FALSE, DUPLICATE_SAME_ACCESS);
     CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, NULL));
     FILE *cov = fopen(argv[10], "wb"); if (!cov) return 2;
@@ -311,7 +314,8 @@ int main(int argc, char **argv) {
         u64 e0 = 0, e1 = nenter;
         while (e0 < e1) { u64 m = (e0 + e1) / 2; if (enter[m] < cur.start) e0 = m + 1; else e1 = m; }
         while (e1 < nenter && enter[e1] < cur.start + cur.size) e1++;
-        u32 ways = (u32)(e1 - e0), all = ways ? 2 + 3 * ways : states;
+        u32 ways = (u32)(e1 - e0), all = ways ? 2 + (states <= 16 ? 3 : states / 5) * ways : states;
+        if (all < states) all = states;                        /* (one state again, by its number) */
         for (u32 s = 0; s < all; s++) {
             u32 way = ways && s > 1 ? (s - 2) % ways + 1 : 0; from = way ? enter[e0 + way - 1] : cur.start; with_flags = way != 0;
             static struct End r, o, x; u64 seed = mix(seed0 * 1000003 + ((u64)cur.start << 20) + s);
@@ -333,11 +337,12 @@ int main(int argc, char **argv) {
                     for (int i = 0; i < 64 && m < 4; i++) if (r.c.v[i / 2].d[i & 1] != o.c.v[i / 2].d[i & 1]) printf(" v%d.%d %llx/%llx", i / 2, i & 1, r.c.v[i / 2].d[i & 1], o.c.v[i / 2].d[i & 1]), m++;
                 }
                 printf("\n"); fflush(stdout);
+                if (getenv("OCCSWEEP_FIRST")) { kinds[3]++; break; }
             }
             kinds[v]++;
             if (v < 2) for (u32 i = 0; i < n; i++) got[i] |= v ? now[i] << 4 : now[i];
         next:
-            if (s >= 3 && s % 4 == 3) {                        /* (every instruction, both ways: no more to see here) */
+            if (s >= 3 && s % 4 == 3 && states <= 16) {                        /* (every instruction, both ways: no more to see here) */
                 u32 i = 0;
                 for (; i < n; i++) { u32 w = code[(cur.start >> 2) + i]; int two = (w >> 25 & 63) == 0x1A || (w >> 25 & 63) == 0x1B || (w >> 24 == 0x54 && (w & 15) < 14); if (!(got[i] & RAN) || (two && (got[i] & 6) != 6)) break; }
                 if (i == n) break;
