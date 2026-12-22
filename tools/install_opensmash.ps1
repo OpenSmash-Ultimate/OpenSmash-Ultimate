@@ -653,10 +653,18 @@ function Get-FolderBytes {
     <# (0.6.3) Bytes of every file under a folder. A plain loop, not Measure-Object: on some Windows builds (seen on
        10.0.26300) "Measure-Object Length -Sum" gave back an object without Sum, and Set-StrictMode made that stop the setup
        at "Check this PC" ("The property 'Sum' cannot be found"). A file whose size can't be read counts as 0. #>
-    param([string]$Path, [switch]$Force)
+    param([string]$Path)
+    # (folder by folder through .NET, not Get-ChildItem -Recurse: with the 130,000 prepared shaders that took half a
+    # minute of every update, and 1.5 GB of memory. Links to other folders are not followed.)
     $sum = 0.0
-    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force:$Force -ErrorAction SilentlyContinue)) {
-        if ($null -ne $f -and $f.PSObject.Properties['Length']) { $sum += [double]$f.Length }
+    $left = New-Object System.Collections.Generic.Stack[System.IO.DirectoryInfo]
+    $left.Push((New-Object System.IO.DirectoryInfo $Path))
+    while ($left.Count -gt 0) {
+        $d = $left.Pop()
+        try {
+            foreach ($f in $d.EnumerateFiles()) { try { $sum += $f.Length } catch { } }
+            foreach ($s in $d.EnumerateDirectories()) { if (-not ($s.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $left.Push($s) } }
+        } catch { }   # (a folder that can't be read, or went meanwhile)
     }
     return $sum
 }
@@ -672,7 +680,7 @@ function Remove-UpdateLeftovers {
     $deps = Join-Path $Dir 'deps'
     if (Test-Path -LiteralPath $deps) { $items += @(Get-ChildItem -LiteralPath $deps -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^update-\d+$' }) }
     foreach ($i in $items) {
-        $size = if ($i.PSIsContainer) { (Get-FolderBytes $i.FullName -Force) } else { [double]$i.Length }
+        $size = if ($i.PSIsContainer) { (Get-FolderBytes $i.FullName) } else { [double]$i.Length }
         try { Remove-Item -LiteralPath $i.FullName -Recurse -Force -ErrorAction Stop; $freed += $size / 1GB } catch { }
     }
     return $freed
