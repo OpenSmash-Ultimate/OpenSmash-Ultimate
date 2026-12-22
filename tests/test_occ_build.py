@@ -67,6 +67,14 @@ class Chosen(unittest.TestCase):
         occ_build._compiler_listed.cache_clear()
         self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it, then tools/dev/occuntested.py")
         self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
+        for name, some in occ_build.SLOW.items():
+            self.assertLessEqual(set(some), hot[name][2])
+
+    def test_slow_file(self):
+        (insns, seconds), other = occ_build.SLOW["main"][0x36924B0], occ_build.slow_file
+        self.assertEqual(other("main", insns, insns), seconds)
+        self.assertIsNone(other("main", insns + 1, insns))   # (with another function in it)
+        self.assertIsNone(other("sdk", insns, insns))
 
 
 if __name__ == "__main__":

@@ -39,6 +39,10 @@ HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SUFFIX = "_occ.obj"
 PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
 HOT_PER_FILE = 12000   # (... and a C file of the hot functions: few enough that the longest file does not end alone)
+# Hot functions whose loops cost clang far more than their size says: {module: {offset: (instructions, seconds with 12
+# compilers at work)}}. Each gets a file of its own, begun by those seconds: with the first one begun by its size, among
+# 34 longer ones, the whole build waited 11 s for it.
+SLOW = {"main": {0x36924b0: (5891, 72.0), 0x368d6e0: (2605, 25.0)}}
 
 
 def mode(env=None):
@@ -47,6 +51,11 @@ def mode(env=None):
     if text in ("", "0") or sys.platform != "win32":
         return ""
     return text if text in ("all", "cold") else "hot"
+
+
+def slow_file(module, insns, biggest):
+    """The seconds of a file that holds one of SLOW's functions and nothing else, or None."""
+    return next((s for n, s in SLOW.get(module, {}).values() if n == insns == biggest), None)
 
 
 def tier(env=None):
