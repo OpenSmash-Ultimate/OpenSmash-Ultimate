@@ -116,6 +116,9 @@ VSOut main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   return finish(o);
 }
 '''
+FETCH = VERTEX[VERTEX.index('uint4 fetch0('):VERTEX.index('VSOut finish(')]   # (a second one: two functions of one type)
+VERTEX = VERTEX.replace(FETCH, FETCH + FETCH.replace('fetch0', 'fetch1').replace('attr[1]', 'attr[2]')) \
+    .replace('uint4 va0 = fetch0(vid, iid);', 'uint4 va0 = fetch0(vid, iid);\n  uint4 va1 = fetch1(vid, iid);').replace('r1 = vid;', 'r1 = va1.x;')
 PIXEL = CASTS + PARAMS % '' + '''
 float comp_(float4 v, uint s) { return s == 2u ? v.x : s == 3u ? v.y : s == 4u ? v.z : s == 5u ? v.w : s >= 6u ? 1.0f : 0.0f; }
 float4 swz(float4 v, uint k) { uint s = params.swz[0 + (k >> 2)][k & 3u];
@@ -182,6 +185,20 @@ PSOut main(VSOut i, bool front : SV_IsFrontFace) {
   return o; }
 }
 '''
+
+
+def twice(words):
+    """The types declared more than once (a module may repeat only arrays and structs); canonical() can't see them."""
+    seen, out, i = set(), [], 5
+    while i < len(words):
+        n, op = words[i] >> 16, words[i] & 0xFFFF
+        if 19 <= op <= 33 and op not in (28, 29, 30):
+            key = (op, tuple(words[i + 2:i + n]))
+            if key in seen:
+                out.append(key)
+            seen.add(key)
+        i += n
+    return out
 
 
 def canonical(words):
@@ -268,6 +285,7 @@ class HlslSpirvTests(unittest.TestCase):
         self.assertIsNotNone(glslang, why)
         own, why = self.translate(OWN, stage, text)
         self.assertIsNotNone(own, why)
+        self.assertEqual(twice(own), [])
         a, b = canonical(glslang), canonical(own)
         for k, (x, y) in enumerate(zip(a, b)):
             self.assertEqual(x, y, f'row {k}')
@@ -308,6 +326,7 @@ class HlslSpirvTests(unittest.TestCase):
         self.assertTrue(names)
         for name in names:
             a, b = (Path(self.folder, by, name).read_bytes() for by in ('glslang', 'own'))
+            self.assertEqual(twice(struct.unpack(f'<{len(b) // 4}I', b)), [], name)
             self.assertTrue(canonical(struct.unpack(f'<{len(a) // 4}I', a)) == canonical(struct.unpack(f'<{len(b) // 4}I', b)), name)
 
 
