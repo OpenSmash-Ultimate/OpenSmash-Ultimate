@@ -30,7 +30,7 @@ typedef struct HsBind { uint8_t kind, type, storage; uint32_t id, a; } HsBind;  
 typedef struct HsMember { uint32_t sym; uint8_t type; uint8_t builtin; uint32_t at; } HsMember;   /* builtin: at is a BuiltIn, else a Location */
 #define HS_MEMBERS 40
 typedef struct HsStruct { HsMember m[HS_MEMBERS]; uint32_t n; } HsStruct;
-typedef struct HsFunc { uint32_t tok, id, type_id, nparams; uint8_t ret, asked, param[8]; } HsFunc;   /* tok: after its ( */
+typedef struct HsFunc { uint32_t tok, id, type_id, nparams, same; uint8_t ret, asked, param[8]; } HsFunc;   /* tok: after its (; same: 1 + the next function of its name */
 typedef struct HsVal {   /* an expression */
     uint8_t k, t, storage, whole;   /* k: HS_V_*; t: its type; whole: what is loaded before the swizzle */
     uint8_t nidx, nswz, swz[4];
@@ -58,7 +58,7 @@ typedef struct Hs {
     uint32_t *con; uint32_t ncon, capcon;           /* constants by hash: (key, key, key, id) */
     uint32_t io[64], nio;
     uint8_t ret;
-    uint32_t cap_buffer, cap_query;
+    uint32_t cap_buffer, cap_query, cap_gather;
     const char *why;
 } Hs;
 
@@ -586,13 +586,13 @@ static HsVal hs_binary_op(Hs *h, uint32_t op, HsVal *a, HsVal *b) {
     return hs_made(t, hs_op2(h, code, t, x, y));
 }
 
-static void hs_call_args(Hs *h, HsVal *a, uint32_t *n, uint32_t max) {   /* (the parenthesis open) */
+static void hs_call_args(Hs *h, HsVal *a, uint32_t *n, uint32_t max, int load) {   /* (the parenthesis open; load: at once, a variable too) */
     *n = 0;
     if (hs_eat(h, ')')) return;
     do {
         if (*n == max) { hs_no(h, "many arguments"); return; }
         a[*n] = hs_expr(h);
-        if (a[*n].k == HS_V_PLACE) hs_id(h, &a[*n]);
+        if (load && a[*n].k == HS_V_PLACE) hs_id(h, &a[*n]);
         ++*n;
     } while (hs_eat(h, ','));
     hs_need(h, ')');
@@ -601,7 +601,7 @@ static HsVal hs_make(Hs *h, uint32_t t) {   /* type(...), the parenthesis open *
     HsVal a[4], v;
     uint32_t n, total = 0, constant = 1, base = HS_BASE(t);
     memset(&v, 0, sizeof v);
-    hs_call_args(h, a, &n, 4);
+    hs_call_args(h, a, &n, 4, 1);
     for (uint32_t i = 0; i < n; i++) {
         if (!HS_IS_VALUE(a[i].t)) { hs_no(h, "a constructor's argument"); return v; }
         total += HS_N(a[i].t);
@@ -658,13 +658,29 @@ static void hs_params(Hs *h, HsFunc *f) {   /* the parameters' types, for its ca
     f->id = h->bound++;
     if (h->nqueue < sizeof h->queue / sizeof *h->queue) h->queue[h->nqueue++] = (uint32_t)(f - h->fn);
 }
+static uint32_t hs_first_param(Hs *h, const HsFunc *f) {   /* (0: none) */
+    uint32_t back = h->p, t;
+    h->p = f->tok;
+    t = hs_is(h, ')') ? 0 : hs_parse_type(h);
+    h->p = back;
+    return t;
+}
 static HsVal hs_call(Hs *h, HsFunc *f) {   /* the parenthesis open */
     HsVal a[8], none;
     uint32_t n, x[9];
     memset(&none, 0, sizeof none);
-    if (!f->asked) { f->asked = 1; hs_params(h, f); }
-    hs_call_args(h, a, &n, 8);
+    if (!f->same && !f->asked) { f->asked = 1; hs_params(h, f); }
+    hs_call_args(h, a, &n, 8, 0);   /* (each loaded as it is handed over, after all of them: as glslang) */
     if (h->why) return none;
+    if (f->same) {   /* (gpu_shader.c's tld_: told apart by the first parameter's type alone) */
+        if (!n) { hs_no(h, "a call's arguments"); return none; }
+        while (hs_first_param(h, f) != a[0].t) {
+            if (!f->same) { hs_no(h, "an argument's type"); return none; }
+            f = &h->fn[f->same - 1];
+        }
+        if (!f->asked) { f->asked = 1; hs_params(h, f); }
+        if (h->why) return none;
+    }
     if (n != f->nparams) { hs_no(h, "a call's arguments"); return none; }
     x[0] = f->id;
     for (uint32_t i = 0; i < n; i++) {
@@ -683,7 +699,7 @@ static HsVal hs_intrinsic(Hs *h, uint32_t word) {   /* the parenthesis open */
     HsVal a[4], none;
     uint32_t n, x[4], want = 1;
     memset(&none, 0, sizeof none);
-    hs_call_args(h, a, &n, 4);
+    hs_call_args(h, a, &n, 4, 1);
     if (h->why) return none;
     if (n && !HS_IS_VALUE(a[0].t)) { hs_no(h, "an argument"); return none; }
     uint32_t t = a[0].t, base = HS_BASE(t), inst = 0, op = 0;
@@ -836,8 +852,17 @@ static HsVal hs_texture_call(Hs *h, HsBind *b) {   /* tex.Method(...), at its na
         x[2] = word == HS_W_SampleBias ? 1 : 2;
         v = hs_made(f4, hs_op(h, word == HS_W_SampleBias ? 87 : 88, hs_type(h, f4), x, 4));
     } else if (word >= HS_W_GatherRed && word <= HS_W_GatherAlpha) {
+        uint32_t n = 3;
         x[2] = hs_constant(h, HS_INT, word - HS_W_GatherRed);
-        v = hs_made(f4, hs_op(h, 96, hs_type(h, f4), x, 3));
+        if (hs_eat(h, ',')) {   /* the offset: always toff_'s */
+            c = hs_expr(h);
+            if (c.t != HS_VEC(HS_INT, 2) || c.k == HS_V_CONST) { hs_no(h, "an offset"); return none; }
+            x[3] = 16;   /* Offset */
+            h->cap_gather = 1;
+            x[4] = hs_id(h, &c);
+            n = 5;
+        }
+        v = hs_made(f4, hs_op(h, 96, hs_type(h, f4), x, n));
     } else hs_no(h, "a texture's method");
     hs_need(h, ')');
     return v;
@@ -850,6 +875,7 @@ static HsVal hs_postfix(Hs *h, HsVal v) {
             hs_need(h, ']');
             if (h->why) return v;
             if (v.k != HS_V_PLACE || v.nswz || v.nidx == 4 || (i.t != HS_UINT && i.t != HS_INT)) { hs_no(h, "an index"); return v; }
+            if (i.k == HS_V_CONST && HS_IS_VALUE(v.t)) i.t = HS_UINT;   /* (a component, as .x) */
             uint32_t id = hs_id(h, &i);
             if (v.t >= HS_ARRAY && v.t < HS_ARRAY + h->narr) v.t = h->arr[v.t - HS_ARRAY].elem;
             else if (HS_IS_VALUE(v.t) && HS_N(v.t) > 1) v.t = (uint8_t)HS_BASE(v.t);
@@ -1534,12 +1560,16 @@ static void hs_top(Hs *h) {   /* the text's declarations; the functions only fou
         while (!hs_is(h, '{')) { if (h->why || hs_at(h, 0)->k == HS_T_END) { hs_no(h, "a function"); return; } h->p++; }
         hs_skip_block(h);
         if (h->sym[sym].word == HS_W_asi_ || h->sym[sym].word == HS_W_asu_) continue;   /* (gpu_shader.c's casts: hs_intrinsic) */
-        if (hs_bound(h, sym) || h->sym[sym].word) { hs_no(h, "a name used twice"); return; }
+        HsBind *b = hs_bound(h, sym);
+        if ((b && b->kind != HS_B_FUNC) || h->sym[sym].word) { hs_no(h, "a name used twice"); return; }
         if (h->nfn == sizeof h->fn / sizeof *h->fn) { hs_no(h, "many functions"); return; }
-        HsBind *b = hs_bind(h, sym, HS_B_FUNC, (uint8_t)t);
-        if (!b) return;
-        b->a = h->nfn;
         h->fn[h->nfn].tok = start;
+        if (b) {   /* (another one of its name: before the others) */
+            for (uint32_t i = b->a + 1; i; i = h->fn[i - 1].same)
+                if (hs_first_param(h, &h->fn[i - 1]) == hs_first_param(h, &h->fn[h->nfn])) { hs_no(h, "functions of one name and first parameter"); return; }
+            h->fn[h->nfn].same = b->a + 1;
+        } else if (!(b = hs_bind(h, sym, HS_B_FUNC, (uint8_t)t))) return;
+        b->a = h->nfn;
         h->fn[h->nfn].ret = (uint8_t)t;
         if (h->sym[sym].len == 4 && !memcmp(h->sym[sym].s, "main", 4)) h->main_fn = h->nfn;
         h->nfn++;
@@ -1568,13 +1598,14 @@ static int hlsl_to_spirv(int stage, const char *text, unsigned set, uint32_t **w
     if (!h->why) hs_entry(h, entry);
     for (uint32_t i = 0; i < h->nqueue && !h->why; i++) hs_function(h, &h->fn[h->queue[i]]);
     if (!h->why && h->nfn && h->nqueue <= sizeof h->queue / sizeof *h->queue) {
-        size_t n = 5 + 2 + 2 + 2 + 6 + 3 + 5 + h->nio + 3 + 3 + h->deco.n + h->glob.n + h->code.n;
+        size_t n = 5 + 2 + 2 + 2 + 2 + 6 + 3 + 5 + h->nio + 3 + 3 + h->deco.n + h->glob.n + h->code.n;
         uint32_t *w = (uint32_t *)malloc(n * 4), *p = w;
         if (w) {
             *p++ = 0x07230203; *p++ = 0x00010300; *p++ = 0; *p++ = h->bound; *p++ = 0;
             *p++ = 2u << 16 | 17; *p++ = 1;                                /* Shader */
             if (h->cap_buffer) { *p++ = 2u << 16 | 17; *p++ = 46; }        /* SampledBuffer */
             if (h->cap_query) { *p++ = 2u << 16 | 17; *p++ = 50; }         /* ImageQuery */
+            if (h->cap_gather) { *p++ = 2u << 16 | 17; *p++ = 25; }        /* ImageGatherExtended */
             *p++ = 6u << 16 | 11; *p++ = h->glsl; memcpy(p, "GLSL.std.450\0\0\0", 16); p += 4;
             *p++ = 3u << 16 | 14; *p++ = 0; *p++ = 1;                      /* Logical GLSL450 */
             *p++ = (5u + h->nio) << 16 | 15; *p++ = stage == 0 ? 0 : 4; *p++ = entry; memcpy(p, "main\0\0\0", 8); p += 2;
