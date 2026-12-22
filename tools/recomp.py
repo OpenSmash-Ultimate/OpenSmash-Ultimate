@@ -1321,6 +1321,18 @@ def scripts_level(outdir):
     return level if in_nro and os.path.basename(folder).startswith("lua2cpp_") else None
 
 
+def game_level(biggest, landing):
+    """The optimisation level a generated file is compiled at, by its longest function (instructions) and
+    whether it has exception landing sites. Very large functions make the optimiser superlinear: those are
+    built at a lower level. One of over 50,000 full of landing sites (the lua2cpp item and fighter tables, up
+    to 210,000 instructions with 41,000 sites) is one-off set-up code, which takes the
+    optimiser minutes even at /O1 (346 and 444 s of CPU for the longest, measured twice, a Ryzen 7 7840HS; about
+    5 s at /Od): at /Od, as on Linux and macOS."""
+    if landing and biggest > 50000:
+        return "/Od"
+    return "/O1" if biggest > 20000 else "/O2"
+
+
 def plan(outdir, times=None):
     """(stale_files, the folder's objcache.Record, {object: (its key, key_for(step): its key compiled a
     ladder step's way)}, Counter of why each stale one is, {object: its ladder.Info}). A generated file
@@ -1337,7 +1349,7 @@ def plan(outdir, times=None):
     # only if they were compiled with today's flags, for today's instruction set: isa.adopts, which no target is today)
     adopt = (objcache.header_files(cc.RUNTIME, "recomp.h", "module.h")
              if isa.adopts(build_folder(outdir), cc.ISA, isa.CLANG_CL[cc.ISA], isa.LEGACY_CLANG_CL) else None)
-    record = objcache.Record(outdir, scan=(objcache.HOOK_SLOTS,), adopt_by_date=adopt,
+    record = objcache.Record(outdir, scan=(objcache.HOOK_SLOTS, objcache.LANDING_SITES), adopt_by_date=adopt,
                              adopt_found={objcache.HOOK_SLOTS: objcache.header_files(cc.RUNTIME, "hookable.h")})
     compiler = objcache.compiler_id(cc.CLANG)
     headers = {h: objcache.digest_files(objcache.header_files(cc.RUNTIME, *h)) for h in objcache.GAME_HEADERS}
@@ -1351,18 +1363,18 @@ def plan(outdir, times=None):
         insns, biggest = int(insns), int(biggest)
         own = ladder.eager(src, biggest, above) if name != "g_module.c" else None   # (SSBU_OPTNONE_ABOVE's)
         left = own.left if own else biggest
-        # very large functions make the optimiser superlinear; build those at a lower level
-        opt = "/O1" if left > 20000 or name == "g_module.c" else "/O2"
+        found = record.source(src)[1]
+        opt = "/O1" if name == "g_module.c" else game_level(left, objcache.LANDING_SITES in found)
         if scripts and name != "g_module.c":
             opt = scripts
-        key = game_key(record, src, compiler, headers[objcache.game_headers(name, record.source(src)[1])])
+        key = game_key(record, src, compiler, headers[objcache.game_headers(name, found)])
         start = own.above if own else 0
         keys[obj] = (key(opt, own.header if own else None),
                      lambda step, key=key, start=start: ladder.ladder_entry(key(step.level, step.header), step, start))
         reason = ladder.check(record, obj, *keys[obj], src, start)
         if reason:
             why[reason] += 1
-            model = progress.TABLE if name == "g_module.c" else progress.file_cost(insns, left)
+            model = progress.TABLE if name == "g_module.c" else progress.level_cost(insns, left, opt)
             rel = os.path.relpath(src, build_folder(outdir)).replace(os.sep, "/")
             digest = record.source(src)[0]
             measured = times.measured(rel, digest, opt)

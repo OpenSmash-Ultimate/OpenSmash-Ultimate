@@ -439,6 +439,16 @@ class WindowsBuildTests(Folder):
         self.assertEqual(self.compile(), (True, ['g0000.c /O1']))
         self.assertNotIn('to compile again', self.said)
 
+    def test_a_giant_function_full_of_landing_sites(self):
+        """/Od, as on Linux and macOS: one-off set-up code, which took minutes at /O1. Without landing sites, or
+        shorter, /O1."""
+        write(self.module / 'manifest.tsv', 'g0000.c\t60000\t50001\ng0001.c\t60000\t50001\ng0002.c\t60000\t50000\n')
+        site = '#include "recomp.h"\nvoid f_71000%d0000(void) { if (rt_call_pad(c, f, SP, 0x1ull)) goto L_1; }\n'
+        write(self.module / 'g0000.c', site % 1)
+        write(self.module / 'g0002.c', site % 2)
+        self.assertEqual(self.compile(), (True, ['g0000.c /Od', 'g0001.c /O1', 'g0002.c /O1', 'g_module.c /O1']))
+        self.assertEqual(self.compile(), (True, []))
+
     def test_an_older_version_s_objects_are_compiled_again(self):
         """Every older version compiled the game with /arch:AVX2 -mfma -mf16c (isa.LEGACY_CLANG_CL, its cc.py's), which
         allows MOVBE and F16C: today's avx2 (-mno-movbe -mno-f16c) neither needs them nor has the program check for

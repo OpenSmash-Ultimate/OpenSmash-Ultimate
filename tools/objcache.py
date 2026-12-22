@@ -50,6 +50,8 @@ INCLUDE = re.compile(rb'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
 # What a generated file with hook slots holds (tools/recomp.py writes it, runtime/hookable.h): a
 # Record's scan finds it, and game_headers then keys the file on hookable.h's headers too.
 HOOK_SLOTS = b'#include "hookable.h"'
+# What a generated file with exception landing sites holds (tools/lift.py landing).
+LANDING_SITES = b"rt_call_pad("
 # The header sets a generated file is built with (header_files' names): game_headers picks one.
 GAME_HEADERS = (("recomp.h",), ("recomp.h", "hookable.h"), ("module.h",))
 

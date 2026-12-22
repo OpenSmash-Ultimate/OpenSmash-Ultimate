@@ -49,7 +49,8 @@ again at the end and added to the build folder's ladder_report.txt (Report).
 For benchmarking, off unless set: SSBU_OPTNONE_ABOVE=<instructions> compiles every generated file
 with a function longer than that with those functions unoptimised from the start, and the rest of
 the file at the level it would have without them (eager): the way ssbu-recomp's build_opt.py
-compiles. The default build compiles a file with a function over 20,000 instructions at /O1, whole.
+compiles. The default build compiles a file with a function over 20,000 instructions at /O1, whole
+(over 50,000 with exception landing sites: at /Od, recomp.game_level).
 SSBU_LONGEST_FIRST=1 starts the files the longest first by what they took last time
 (longest_first)."""
 import glob

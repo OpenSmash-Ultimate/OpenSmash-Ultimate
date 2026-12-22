@@ -131,6 +131,18 @@ class PrunePatches(unittest.TestCase):
         both = 'ld32(0x7100000000ull) == 0xD2800052u && ld32(0x7100000004ull) == 0xD503201Fu'
         self.assertEqual(text.count(f'if ({both})'), 2)
 
+    def test_a_patch_of_several_words_keeps_the_registers_in_the_context(self):
+        """The register cache reads one instruction a statement (tools/regcache.py): in one with a call and what
+        uses its result, it would not read x0 back, as nothing after the statement does."""
+        nop, add_x0_x9_1, ret, mov_x9_x0 = 0xD503201F, 0x91000520, 0xD65F03C0, 0xAA0003E9
+        image = struct.pack('<4I', nop, nop, add_x0_x9_1, ret) + bytes(0xF0) + struct.pack('<I', ret)
+        bl = 0x94000000 | (0x100 - 4) >> 2
+        text = lift.Lifter(image, {0, 0x100}, patches={4: [bl, mov_x9_x0]}).lift_function(0, 16)[0]
+        self.assertIn('f_7100000100(c); X(9) = 0ull | X(0);', text)
+        self.assertNotIn('x_0', text)
+        one = lift.Lifter(image, {0, 0x100}, patches={4: [bl]}).lift_function(0, 16)[0]   # (of one word: cached)
+        self.assertIn('x_9 = c->x[9];', one)
+
 
 if __name__ == '__main__':
     unittest.main()

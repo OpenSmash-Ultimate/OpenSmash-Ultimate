@@ -103,6 +103,19 @@ int rt_eh_filter(const RtEhSignal *e, u64 sp, u64 lp);
 #define GetExceptionInformation() (&rt_e_)
 #endif
 #endif
+#if defined(_WIN32) || defined(__cpp_exceptions)
+/* A call that may unwind into landing pad `lp` of its function, whose frame has the stack pointer
+ * `sp` (RT_ANY_SP: whatever it is, for a pad that sets its own). 0: it returned; 1: the exception
+ * is that pad's, and the guest registers are in the context. Out of line and shared by a file's
+ * landing sites: a handler written at each of them (a script module has thousands a file) is a
+ * filter function each, which took most of the time those files needed to compile. */
+#define RT_ANY_SP (~0ull)
+static __attribute__((noinline, unused)) int rt_call_pad(Cpu *c, GuestFn *fn, u64 sp, u64 lp) {
+    int lp_ = 0;
+    __try { fn(c); } __except (rt_eh_filter(GetExceptionInformation(), sp, lp)) { lp_ = 1; }
+    return lp_;
+}
+#endif
 _Noreturn void rt_trap(Cpu *c, u64 pc, const char *why);
 void rt_svc(Cpu *c, u32 number);   /* a guest system call */
 u64 rt_ticks(void);                /* the 19.2 MHz system counter */

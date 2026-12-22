@@ -322,7 +322,7 @@ class MacBuildTests(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stderr)
 
     def test_generated_code_compiles_as_the_build_does(self):
-        """At -O2: as C, and as the C++ wrapper of a file with a landing site (__try)."""
+        """At -O2: as C, and as the C++ wrapper of a file with a landing site (rt_call_pad)."""
         gen = self.dir / 'g0001.c'
         gen.write_text(module_c(0), encoding='utf-8')   # (G elsewhere: F's tail call stays one)
         obj = self.dir / 'g0001.o'
@@ -339,7 +339,7 @@ class MacBuildTests(unittest.TestCase):
 
         pad = self.dir / 'g0002.c'
         text = module_c(0, 0x40, 0x80)
-        self.assertIn('__try', text)
+        self.assertIn('rt_call_pad(', text)
         pad.write_text(text, encoding='utf-8')
         wrapper = self.dir / 'g0002_cxx.cpp'
         wrapper.write_text('#include "recomp.h"\nextern "C" {\n#include "g0002.c"\n}\n', encoding='utf-8')
