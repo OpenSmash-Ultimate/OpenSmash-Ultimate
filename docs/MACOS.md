@@ -154,8 +154,13 @@ Terminal window that shows the game's log as it goes; closing that window leaves
 
 - The first time you play online, it asks for the name other players see and keeps it in
   `online_name.txt`.
-- There is no **Prepare Shaders** on a Mac yet: each shader is compiled when it is first needed, so a
-  new effect can show a moment late, or stutter, the first time.
+- **Prepare Shaders** works here too now: `deps/venv/bin/python tools/shader_aot.py` translates
+  the game's programs to the renderer's MSL ahead of time, writes the `.metal` cache files and
+  compiles each with Metal, which fills Metal's own system cache - a shader's first use is then a
+  hit in that cache instead of a compile the draw waits for. A file stays dated as not yet used
+  until the game has played it, so the start's prewarm still makes only what it has. Shaders the
+  game reaches without this still compile the first time each is used, so a new effect can show a
+  moment late, or stutter, the first time.
 - `controllers.ini` and `display.ini` in the OpenSmash folder's `config` folder work as on Windows
   ([Playing](PLAYING.md#controllers)). In `display.ini`, the window's width and height are points,
   as macOS sizes windows: on a Retina display each point is 2×2 pixels. `borderless` and
@@ -362,7 +367,7 @@ the game's C (`tools/recomp.py all --generate-only`) and compiles and links it w
 | :--- | :--- |
 | **Overall** | Experimental, and the newest of the three versions. Expect problems that Windows doesn't have. |
 | **Game version** | **13.0.5**, the only one OpenSmash builds, runs its opening movie, the new-save screens, Challenges, stage select and fighter select at 60 fps (on an M5 Pro). Full matches haven't been checked yet. |
-| **Graphics** | A new Metal renderer. Shaders are compiled the first time each is used; there is no ahead-of-time preparation yet. |
+| **Graphics** | A new Metal renderer. Shaders are compiled the first time each is used; `tools/shader_aot.py` prepares them ahead of time (MSL files in the cache, Metal's own system cache warmed). |
 | **Controllers, sound** | Through SDL3, as on Windows. Testing with real pads has been limited. |
 | **Multiplayer** | The same online lobby and private rooms as on Windows and Linux. Playing between a Mac and the other two hasn't been tested yet. |
 | **Macs** | Apple silicon with macOS 14.5 or newer. Intel Macs aren't supported. |
