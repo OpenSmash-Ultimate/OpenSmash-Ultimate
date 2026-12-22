@@ -12,12 +12,12 @@ This guide takes you from a fresh download to playing. No programming knowledge 
 
 ## Install in one go
 
-**What you need:** a Windows 10 or 11 PC (64-bit, a processor with AVX2 or at the least SSE4.2 ([which](#the-instruction-set)), 16 GB of RAM is comfortable, about 60 GB free) and your own game files: the game as dumped from your Switch, with its **13.0.5 update** (OpenSmash needs version 13.0.5), your console's keys (`prod.keys` and `title.keys`) and its firmware. If you have played the game in **yuzu or Ryujinx on this PC, updated to 13.0.5, you already have all three**, and the installer finds them by itself. Otherwise, put the game (its `.xci`, `.nsp` or `.nca` files), its 13.0.5 update `.nsp` and your DLC `.nsp` files in one folder; [Part 2](#part-2-gather-your-game-files) below says what the files are.
+**What you need:** a Windows 10 or 11 PC (64-bit, a processor with AVX2 or at the least SSE4.2 ([which](#the-instruction-set)), 16 GB of RAM is comfortable, about 16 GB free, or 32 GB when your game is a compressed `.nsz`) and your own game files: the game as dumped from your Switch, with its **13.0.5 update** (OpenSmash needs version 13.0.5), your console's keys (`prod.keys` and `title.keys`) and its firmware. If you have played the game in **yuzu or Ryujinx on this PC, updated to 13.0.5, you already have all three**, and the installer finds them by itself. Otherwise, put the game (its `.xci`, `.nsp` or `.nca` files), its 13.0.5 update `.nsp` and your DLC `.nsp` files in one folder; [Part 2](#part-2-gather-your-game-files) below says what the files are.
 
-1. On **<https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate>**, click the green **Code** button, then **Download ZIP**. Extract the ZIP somewhere with room, for example to `C:\OpenSmash`. Keep it out of the Desktop and Documents folders: OneDrive may try to upload them, and the finished build is around 30 GB.
+1. On **<https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate>**, click the green **Code** button, then **Download ZIP**. Extract the ZIP somewhere with room, for example to `C:\OpenSmash`. Keep it out of the Desktop and Documents folders: OneDrive may try to upload them, and the finished install is about 7 GB.
 2. Download **`OpenSmash.exe`** from the [latest release](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest) into that folder and double-click it (the first start opens the installer; `tools\install_opensmash.ps1` is what it runs). Windows asks whether to run it (**The publisher could not be verified**): click **Run**. On some PCs a blue **Windows protected your PC** box comes up instead: click **More info**, then **Run anyway**. Windows asks this about anything downloaded that isn't signed; the installer takes that mark off OpenSmash's other files, so it asks only this once.
 3. A window opens with the folders it found for your game files, keys and firmware, and a line under each saying what is in it. Change a folder with **Browse…** if it is wrong or empty. If the game isn't version 13.0.5, the line under it says so in red: put the 13.0.5 update `.nsp` in the game folder and click **Check files**. Type the online name other players will see, and click **Set up and build**.
-4. Wait. The installer gets what is missing (Python, a compiler, SDL3), prepares your game files, and builds the game: **30 minutes to a few hours**, depending on your PC. You can keep using the PC meanwhile. If it stops, run `OpenSmash.exe` again: it carries on where it stopped.
+4. Wait. The installer gets what is missing (Python, a compiler, SDL3), prepares your game files, and builds the game: **10 minutes to an hour**, depending on your PC. You can keep using the PC meanwhile. If it stops, run `OpenSmash.exe` again: it carries on where it stopped.
 5. Play: double-click **`OpenSmash.exe`** (or the **OpenSmash-Launcher** shortcut) and press **Play**, or use the **OpenSmash-Ultimate** shortcut to start the game without the launcher.
 
 <details>
@@ -48,7 +48,7 @@ Prefer to do it yourself, or want to know what each step does? The rest of this 
 
 <br>
 
-**How long it takes:** about an hour, plus 30 minutes to a few hours while your PC builds the game. You copy each command from this page and paste it into PowerShell.
+**How long it takes:** about an hour, plus 10 minutes to an hour while your PC builds the game. You copy each command from this page and paste it into PowerShell.
 
 **Want it done for you?** After step 5, [`python tools\build_game.py`](#shortcut-build_gamepy) does steps 7–14 in one go. **Comfortable with a command line?** Skip to the [quick version](#quick-version).
 
@@ -78,7 +78,7 @@ Open **Settings → System → About** and check:
 | **Installed RAM** | 16 GB is comfortable. Note the number: [step 14](#step-14-build-the-game) uses it. |
 | **Processor** | Best with AVX2: an Intel Core i3, i5, i7 or i9 with a model number of 4000 or higher (for example *i5-4590* or *i7-12700*), an Intel Core Ultra, or any AMD Ryzen. Older ones with SSE4.2 work too: earlier Core i3, i5 and i7 (from 2008), AMD FX and later, and Pentium and Celeron processors from 2013 on. The game is built for them, and is expected to run slower ([the instruction set](#the-instruction-set)). Without SSE4.2 (Core 2, Phenom, Athlon 64 and II) it can't run. |
 
-You also need **about 60 GB free on drive C:** for OpenSmash, plus about 17 GB wherever your game files go, and a graphics card or chip with DirectX 11 and an up-to-date driver.
+You also need **about 16 GB free on drive C:** for OpenSmash (45 GB with *Save disk space* off), plus about 17 GB wherever your game files go, and a graphics card or chip with DirectX 11 and an up-to-date driver.
 
 ---
 
@@ -188,7 +188,7 @@ The compiler turns the game into a Windows program. **You don't need to install 
 3. Extract the ZIP to `C:\` (right-click → **Extract All…**), then rename the folder `C:\OpenSmash-Ultimate-main` to **`C:\OpenSmash`**.
 
 > [!TIP]
-> Keep OpenSmash out of the Desktop and Documents folders: OneDrive may try to upload them, and the finished build is around 30 GB.
+> Keep OpenSmash out of the Desktop and Documents folders: OneDrive may try to upload them, and the finished install is about 7 GB.
 
 <details>
 <summary><strong>Prefer Git?</strong></summary>
@@ -375,7 +375,7 @@ python tools/recomp.py all dump/exefs --out build --jobs 8
 python tools/recomp.py all dump/exefs --out build --jobs 16
 ```
 
-- It takes **30 minutes to a few hours**, and prints a lot while it works. The PC can be slow meanwhile. A bar on the last line shows how far it has got and the time left (once the first files are compiled); the window's title shows it too.
+- It takes **10 minutes to an hour**, and prints a lot while it works. The PC can be slow meanwhile. A bar on the last line shows how far it has got and the time left (once the first files are compiled); the window's title shows it too.
 - If it's interrupted (a restart, the PC going to sleep), run the same command again: it carries on where it stopped.
 - Now and then the compiler crashes on a file, or takes far longer on one than it should. The build then compiles that file again another way and carries on: on its own, a little less optimised, or with its longest functions unoptimised. It says so in the log, lists those files again at the end, and adds them to `build\ladder_report.txt`. Nothing needs doing.
 - It's finished when a line says `linked … objects into build\ssbu.exe` and the `PS C:\OpenSmash>` line comes back.
@@ -427,7 +427,7 @@ A build made with `python tools/build_game.py --game-dll` keeps the game in `bui
 
 | What you see | What to do |
 | :--- | :--- |
-| `OpenSmash.exe` stops at a check | It says what the PC lacks: 64-bit Windows 10 or 11, a processor with SSE4.2, 8 GB of RAM, or free space (about 60 GB, less what is built already). Free some space or move OpenSmash to a drive with room, then run it again. |
+| `OpenSmash.exe` stops at a check | It says what the PC lacks: 64-bit Windows 10 or 11, a processor with SSE4.2, 8 GB of RAM, or free space (about 16 GB, less what is built already). Free some space or move OpenSmash to a drive with room, then run it again. |
 | `OpenSmash.exe` says winget is not available | The compiler download didn't work either (the message above it says why). Install the compiler by hand: download the **Build Tools for Visual Studio** from <https://visualstudio.microsoft.com/visual-cpp-build-tools/>, tick **Desktop development with C++** and, under Installation details, **C++ Clang tools for Windows**, install, then run `OpenSmash.exe` again. |
 | `Microsoft's license terms were not accepted` | The compiler needs Microsoft's C runtime and Windows SDK, and those come under Microsoft's license terms, whichever way you get them. To accept them, run `OpenSmash.exe` again and type `yes` when it asks. |
 | The installer's window says a folder has a problem | The line under the folder says what: no `prod.keys`, no `.nca` files, no program among the game files. Point it at the right folder ([Part 2](#part-2-gather-your-game-files)) and click **Check files**. |
@@ -439,7 +439,7 @@ A build made with `python tools/build_game.py --game-dll` keeps the game in `bui
 | `Could not copy the program out of … .nca` | Your keys don't open that file: most often they are older than the game's update. Use keys dumped from your Switch after its latest system update, with the firmware from that same update. If they are, check that the file is complete (row above). |
 | The installer says *WARNING: these fonts were not in* your firmware | The build goes on with the open fonts (Chinese, Japanese and Korean text is missing). Most often the firmware is newer than your keys: use keys and firmware from the same system update of your Switch, then run `OpenSmash.exe` again to get your console's own fonts. |
 | `CERTIFICATE_VERIFY_FAILED` while downloading | Python could not check the server's certificate. The installer then downloads through Windows' own `curl.exe` by itself. If that fails too, run Windows Update (it also brings Windows' root certificates), or turn off the HTTPS scanning of your antivirus for a moment, then run `OpenSmash.exe` again. |
-| The build stays at 0 % for a long time | The first build compiles the whole game: 30 minutes on a fast PC, several hours on a slow one or on a hard disk (not an SSD). Leave it running, close other programs, and don't let the PC sleep. On a PC with processor graphics, check in the BIOS that it doesn't keep a large part of the memory for the graphics. If it really stops, close it and run `OpenSmash.exe` again: it carries on where it stopped. |
+| The build stays at 0 % for a long time | The first build compiles the whole game: a few minutes on a fast PC, an hour or more on a slow one or on a hard disk (not an SSD), or when an antivirus or Smart App Control blocks OpenSmash's own compiler (the build says so). Leave it running, close other programs, and don't let the PC sleep. On a PC with processor graphics, check in the BIOS that it doesn't keep a large part of the memory for the graphics. If it really stops, close it and run `OpenSmash.exe` again: it carries on where it stopped. |
 | The PC turns itself off, or freezes, while building | It runs out of memory or overheats with that many compiles at once. Build with fewer: open PowerShell in the OpenSmash folder and run `python tools\build_game.py --jobs 4` (or `--jobs 2`). |
 | `python` is not recognized, or *Python was not found* | Python isn't installed, or **Add python.exe to PATH** wasn't ticked. Install it again ([step 3](#step-3-install-python)), then open a new PowerShell window. Or double-click `OpenSmash.exe`, which brings its own. |
 | `No module named 'Cryptodome'` or `No module named 'zstandard'` | Run [step 7](#step-7-install-opensmashs-helpers) (with the same Python as the failing command). |
@@ -493,7 +493,7 @@ python tools/recomp.py all dump/exefs --out build --jobs 16
 | Python | **3.10 or newer**, with the packages from `requirements.txt` (`pycryptodomex`, and `zstandard` on Pythons before 3.14, which has `compression.zstd` built in). `OpenSmash.exe` makes `deps/venv` from the newest 3.10 to 3.14 there is (Python 3.10 also gets `tomli`, for mods' `config_param.toml`), or puts a copy of 3.14 into `deps/python` when there is none. |
 | C toolchain | `clang-cl` and `lld-link` with Microsoft's C runtime and a Windows SDK: either `deps/llvm` with `deps/msvc` from `tools/msvc_deps.py` ([without Visual Studio](#the-compiler-without-visual-studio)), or Visual Studio 2022 or newer, or its Build Tools, with **Desktop development with C++** (which includes a Windows SDK) and **C++ Clang tools for Windows**. `tools/cc.py` takes `deps` when both folders are there, else finds Visual Studio's `clang-cl`; set `SSBU_CLANG` to use another (it wins over both). |
 | Game inputs | Version 13.0.5 only: its ExeFS (from the 13.0.5 update's Program NCA), an unencrypted RomFS with the 13.0.5 update applied (or a layered one from `tools/update.py`), and six firmware fonts. Keys for reading packages. `tools/build_game.py` checks main's build ID (step 4) and data.arc's version (step 6). |
-| Disk space | About 17 GB for the game data, which stays where it is, and around 30 GB for `build/`. |
+| Disk space | About 17 GB for the game data, which stays where it is, and up to 11 GB for `build/` (about 1 GB once built, with *Save disk space*). |
 
 To keep OpenSmash's Python packages apart from others, use a virtual environment:
 

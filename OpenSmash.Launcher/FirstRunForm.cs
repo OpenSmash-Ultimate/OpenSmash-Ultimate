@@ -100,7 +100,7 @@ namespace OpenSmash.Launcher
 
         void Browse()
         {
-            using var dlg = new FolderBrowserDialog { Description = "Where OpenSmash goes (about 20 GB free for the build, about 8 GB once installed)", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            using var dlg = new FolderBrowserDialog { Description = "Where OpenSmash goes (about 16 GB free for the build, about 7 GB once installed)", UseDescriptionForTitle = true, ShowNewFolderButton = true };
             string? start = Directory.Exists(_target) ? _target : Path.GetDirectoryName(_target);
             if (start != null && Directory.Exists(start)) dlg.SelectedPath = start;
             if (dlg.ShowDialog(this) == DialogResult.OK) _target = dlg.SelectedPath;
@@ -329,7 +329,7 @@ namespace OpenSmash.Launcher
             using (var f = Theme.Display(16 * s))
                 Theme.Label(g, "OPENSMASH FOLDER", f, Theme.Text, left + 14 * s, y + 8 * s, 18 * s, 0.16f * s);
             using (var f = Theme.Body(11.5f * s))
-                Theme.DrawText(g, "The project, the game's data and the build: about 20 GB free (about 8 GB once installed). Not the Desktop or Documents.", f, Theme.Muted, left + 14 * s, y + 28 * s, leftW - 28 * s, 16 * s);
+                Theme.DrawText(g, "The project, the game's data and the build: about 16 GB free (about 7 GB once installed). Not the Desktop or Documents.", f, Theme.Muted, left + 14 * s, y + 28 * s, leftW - 28 * s, 16 * s);
             float bw = 78 * s, bh = 26 * s, bx = left + leftW - 12 * s - bw;
             using (var f = Theme.Body(12.5f * s))
                 Theme.DrawPath(g, _target, f, Theme.Text, left + 14 * s, y + 46 * s, bx - left - 22 * s, 22 * s);
@@ -344,7 +344,7 @@ namespace OpenSmash.Launcher
                 Theme.DrawWrapped(g,
                     UiLocale.Text("1.  OpenSmash's files come from GitHub (the newest version of the main branch, about 20 MB).\n") +
                     UiLocale.Text("2.  OpenSmash.exe is copied into the folder and the shortcuts are made.\n") +
-                    UiLocale.Text("3.  The launcher opens there and asks for your game files, keys and firmware, then builds the game (30 minutes to a few hours).\n\n") +
+                    UiLocale.Text("3.  The launcher opens there and asks for your game files, keys and firmware, then builds the game (10 minutes to an hour).\n\n") +
                     UiLocale.Text("Nothing outside the folder is changed, apart from the shortcuts."),
                     f, Theme.Muted, left + 4 * s, y + h + 42 * s, leftW - 8 * s, 150 * s);
 

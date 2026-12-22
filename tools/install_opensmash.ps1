@@ -17,7 +17,7 @@ Steps, each skipped when it is already done, so running it again carries on wher
                isa.py; when Windows cannot be asked, the processor's name: SSBU_ISA=avx2 is set for
                the build when it says AVX2, unless SSBU_ISA chose for the last build, which build\
                isa.txt keeps, and a family without SSE4.2 stops it), the installed RAM, the free
-               space on this drive (about 60 GB for the build). A failed check stops with a plain
+               space on this drive (about 16 GB for the build). A failed check stops with a plain
                message.
   3. python    a Python 3.10 or newer with the packages (deps\python, then python on the PATH, then
                the py launcher); otherwise python.org's embeddable Python 3.14 into deps\python, with
@@ -44,7 +44,7 @@ Steps, each skipped when it is already done, so running it again carries on wher
   8. extras    a desktop shortcut to OpenSmash.exe and, if ticked, a Windows Firewall rule for
                build\ssbu.exe (asks for administrator rights once).
   9. build     tools\build_game.py with those folders: the game's program, fonts, data, DLC,
-               fighters, then the build itself (30 minutes to a few hours; minutes after an update).
+               fighters, then the build itself (10 minutes to an hour; minutes after an update).
  10. shaders   if ticked, compiled in this same window. The setup window asks low, medium, or high.
 Everything is written to install.log next to this folder's launchers.
 
@@ -145,7 +145,7 @@ $SdlFallback = @{   # when GitHub's API cannot be read: a known release and its 
 $VsBuildToolsId = 'Microsoft.VisualStudio.BuildTools'   # Visual Studio 2026's; 2022's is Microsoft.VisualStudio.2022.BuildTools
 $VsBuildToolsUrl = 'https://visualstudio.microsoft.com/visual-cpp-build-tools/'
 $VsInstallerDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
-$NeedDiskGb = 60
+$NeedDiskGb = 45   # (Save disk space off: a full install of 0.6.3, 39.5 GB, and the 3.7 GB plain copy of an .nsz update)
 # (SSBU_DATA_IN_PLACE=1, tools\build_game.py: the game's data is read from the game's own file, so the 14.5 GB
 # decrypted copy is never written)
 # (the launcher's "Save disk space", config\save_disk.txt = on: the build as with SSBU_DATA_IN_PLACE=1 and
@@ -174,7 +174,7 @@ if (Test-SaveDisk) {
     if ($null -eq $env:SSBU_TRIM) { $env:SSBU_TRIM = 'c,nsp,map,img' }
     if ($null -eq $env:SSBU_LINK_MAP) { $env:SSBU_LINK_MAP = '0' }   # (no map at all: 0.8 GB less at the peak)
 }
-if ([string]$env:SSBU_DATA_IN_PLACE -eq '1') { $NeedDiskGb = 30 }   # (measured peak of a Save disk install: see OTTIMIZZAZIONE_OS_2012.md round 2)
+if ([string]$env:SSBU_DATA_IN_PLACE -eq '1') { $NeedDiskGb = 16 }   # (a clean install took 8.0 GB at its worst moment; about 14.5 when OpenSmash's own compiler cannot run and all of it goes through clang)
 $MinRamGb = 4        # (below 8 GB the build runs one compile at a time and the game is told to use less memory)
 $LowRamGb = 8
 $FirewallRuleName = 'WindowSmash (ssbu.exe)'
@@ -611,6 +611,18 @@ function Get-DiskNeedGb {
     <# How much free space the build still needs: the full amount, less what dump\ and build\ hold already. #>
     param([double]$NeedGb, [double]$AlreadyGb)
     return [math]::Max(0, $NeedGb - $AlreadyGb)
+}
+
+function Get-NszGameGb {
+    <# The space the plain copy of a compressed game (.nsz) takes: the game's data is read from that copy, so it stays. An
+       .nsz of more than 6 GB holds the game itself; an update's (3.7 GB) or a DLC's copy is given back before the build. #>
+    param([string]$Folder, [double]$Over = 6GB)
+    if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { return 0.0 }
+    $sum = 0.0
+    foreach ($f in @(Get-ChildItem -LiteralPath $Folder -Filter '*.nsz' -Recurse -Depth 2 -File -ErrorAction SilentlyContinue)) {
+        if ($f.Extension -eq '.nsz' -and $f.Length -gt $Over) { $sum += $f.Length * 1.25 / 1GB }
+    }
+    return $sum
 }
 
 function Get-UpdateDiskNeedGb {
@@ -1312,7 +1324,7 @@ function Step-CheckPc {
     if ($ramGb -lt $LowRamGb) {
         # Low memory: one compile at a time (each can take 1-2 GB), so the build fits; slower, but it finishes.
         if (-not $Jobs) { $script:Jobs = 1 }
-        Write-Warn "$ramGb GB of RAM: less than $LowRamGb GB. The game is built one file at a time (several hours) - close other programs while it builds, and keep Windows' page file on (the default). The game itself uses about 4 GB in a match."
+        Write-Warn "$ramGb GB of RAM: less than $LowRamGb GB. The game is built one file at a time (an hour or more) - close other programs while it builds, and keep Windows' page file on (the default). The game itself uses about 4 GB in a match."
     } elseif ($ramGb -lt 16) { Write-Warn "$ramGb GB of RAM: enough, but the build will be slow (16 GB is comfortable)" } else { Write-Info "$ramGb GB of RAM" }
 
     $drive = [IO.Path]::GetPathRoot($Root)
@@ -1325,7 +1337,9 @@ function Step-CheckPc {
             $p = Join-Path $Root $d
             if (Test-Path -LiteralPath $p) { $held[$d] = (Get-FolderBytes $p) / 1GB }
         }
-        $need = Get-DiskNeedGb $NeedDiskGb ($held.dump + $held.build)
+        $nsz = if ($BuildAfterUpdate) { 0.0 } else { Get-NszGameGb $Game }
+        $need = Get-DiskNeedGb ($NeedDiskGb + $nsz) ($held.dump + $held.build)
+        if ($nsz -gt 0) { Write-Info ("your game is compressed (.nsz): {0:N1} GB of the space is for a plain copy of it, which the game reads" -f $nsz) }
         if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_FULL -ne '1') {   # (SSBU_UPDATE_DISK_FULL=1: the setup's figure, as 0.5.7)
             $need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)
         }
@@ -1881,7 +1895,7 @@ function Show-Wizard {
     }
 
     $note = New-Object Windows.Forms.Label
-    $note.Text = 'Then the game is built, which takes 30 minutes to a few hours. If it stops, run OpenSmash.exe again: it carries on where it stopped.'
+    $note.Text = 'Then the game is built, which takes 10 minutes to an hour. If it stops, run OpenSmash.exe again: it carries on where it stopped.'
     $note.Location = New-Object Drawing.Point(16, ($y + 4))
     $note.Size = New-Object Drawing.Size(728, 40)
     $form.Controls.Add($note)
@@ -2162,7 +2176,7 @@ function Step-Build {
         return $true
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
-    else { Write-Info 'the program, fonts, data, DLC and fighters, then the build: 30 minutes to a few hours' }
+    else { Write-Info 'the program, fonts, data, DLC and fighters, then the build: 10 minutes to an hour' }
     if ($Script:CompilerLater) { $build += '--accept-license' }
     $code = Invoke-Python $build
     if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)

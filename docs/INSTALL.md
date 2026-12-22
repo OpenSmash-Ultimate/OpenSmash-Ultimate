@@ -10,7 +10,7 @@ This is the short path from nothing to playing, on Windows 10 or 11. The game is
 ## What you need
 
 - 64-bit Windows 10 or 11. A processor with AVX2 is recommended; SSE4.2 works but is slower.
-- About 60 GB of free disk space for the build, and 16 GB of RAM is comfortable.
+- About 16 GB of free disk space for the install (about 32 GB when your game is a compressed `.nsz`; about 7 GB once it is done), and 16 GB of RAM is comfortable.
 - An internet connection for the first install (Python, a compiler and SDL3 are fetched if you do not have them).
 
 ## Install
@@ -18,7 +18,7 @@ This is the short path from nothing to playing, on Windows 10 or 11. The game is
 1. Download **[OpenSmash.exe](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download/OpenSmash.exe)** from the [latest release](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases) (GitHub names the file `OpenSmash.exe`; `OpenSmash.exe.sha256` beside it is its checksum) and run it. That one file is all you need: it does the rest.
 
    Windows may warn that the publisher cannot be verified: choose **Run** (or **More info**, then **Run anyway**).
-2. The setup asks where OpenSmash goes. The default is an `OpenSmash` folder next to the setup file (or the setup's own folder, when the file is alone in a folder of its own); **Browse** picks another. Choose a drive with about 60 GB free, not the Desktop or Documents (cloud sync and long paths cause trouble). A folder that already has other files in it is never filled without asking: the setup offers a new folder inside it instead. **Download and set up** then:
+2. The setup asks where OpenSmash goes. The default is an `OpenSmash` folder next to the setup file (or the setup's own folder, when the file is alone in a folder of its own); **Browse** picks another. Choose a drive with about 16 GB free, not the Desktop or Documents (cloud sync and long paths cause trouble). A folder that already has other files in it is never filled without asking: the setup offers a new folder inside it instead. **Download and set up** then:
    - downloads the project from GitHub (the newest `main`, about 20 MB) and unpacks it into the folder;
    - copies the launcher into it as `OpenSmash.exe`;
    - makes the shortcuts, if their boxes are ticked: **OpenSmash-Launcher** (the launcher) and **OpenSmash-Ultimate** (the game straight away once it is built), on the desktop and in a Start menu folder named OpenSmash; an older installer's **OpenSmash** and **Play SSBU** shortcuts there are replaced;
@@ -33,7 +33,7 @@ This is the short path from nothing to playing, on Windows 10 or 11. The game is
 
    **Check files** re-reads the folders. If the game is not 13.0.5, the line turns red and tells you what to add; **Set up and build** will not go on until it is fixed.
 4. Choose the options on the right: a desktop shortcut, the Windows Firewall rule (asks for administrator rights once; needed to play online), preparing shaders after the build (you pick low, medium or high; it stops the first-time stutter), checking for updates first, accepting Microsoft's license terms for the compiler download (about 570 MB), and the number of compiler jobs (fewer keeps the PC usable). Click **Set up and build**.
-5. Wait: **30 minutes to a few hours**. You can keep using the PC. If it stops or you close it, run the installer again: finished steps are skipped and it carries on. Everything it prints goes to `install.log`.
+5. Wait: **10 minutes to an hour**, depending on your PC (about 10 minutes on a 6-core PC with an SSD, longer with fewer cores, a hard disk or less than 16 GB of RAM). You can keep using the PC. If it stops or you close it, run the installer again: finished steps are skipped and it carries on. Everything it prints goes to `install.log`.
 6. When it finishes, the launcher opens. Press **Play**, or later use the **OpenSmash-Launcher** or **OpenSmash-Ultimate** shortcut, or `OpenSmash.exe`.
 
 ## Update

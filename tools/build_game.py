@@ -2012,7 +2012,7 @@ def build(a):
             import cc
             if not cc.SDL3_DLL:
                 log("  (no SDL3 in deps\\SDL3: Xbox controllers and the keyboard only - setup guide's SDL3 step)")
-            log("  the first build takes from 30 minutes to a few hours, later ones minutes unless the compiler, its flags or "
+            log("  the first build takes from a few minutes to an hour, later ones minutes unless the compiler, its flags or "
                 "runtime/recomp.h changed; if it stops, run this again to carry on")
             prebuilt_runtime_first(dll)
             recomp = ([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"),

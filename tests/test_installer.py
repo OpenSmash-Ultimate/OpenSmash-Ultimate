@@ -1240,6 +1240,13 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertEqual(got['full'], 5)       # (never more than the setup's figure, 60 - 17 - 30 = 13)
         self.assertEqual(got['setup'], 36)     # (not set up yet: as before)
         self.assertEqual(got['fresh'], 35)
+        with tempfile.TemporaryDirectory() as top:   # (the game itself as an .nsz: its plain copy stays)
+            for name, size in (('Game/base.nsz', 2 << 20), ('update.nsz', 1 << 19), ('other.xci', 3 << 20)):
+                (Path(top) / name).parent.mkdir(exist_ok=True)
+                (Path(top) / name).write_bytes(bytes(size))
+            got = ps(f"@{{ some = (Get-NszGameGb '{top}' 1MB); none = (Get-NszGameGb '{top}'); no = (Get-NszGameGb '') }}")
+        self.assertAlmostEqual(got['some'] * 1024, 2.5)
+        self.assertEqual((got['none'], got['no']), (0, 0))
         installer = SCRIPT.read_text(encoding='utf-8')
         self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)', installer)
 

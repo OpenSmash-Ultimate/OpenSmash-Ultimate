@@ -149,7 +149,7 @@ namespace OpenSmash.Launcher
             AddField("prodkeys", "PROD.KEYS", "REQUIRED", "Your console keys: needed to read package files.");
             AddField("firmware", "FIRMWARE", "OPTIONAL", "Only the fonts change. With your firmware: the console's own fonts, Chinese / Japanese / Korean text included. Without: open-source fonts (same game, Asian characters missing).");
             AddField("dlc", "DLC", "OPTIONAL", "Extra packages (costumes, fighters, spirits). Not needed to run: they only unlock their content.");
-            AddField("buildloc", "INSTALL TO", "ABOUT 20 GB", "Where the game's data and the build go: about 20 GB free while it installs, about 8 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
+            AddField("buildloc", "INSTALL TO", "ABOUT 16 GB", "Where the game's data and the build go: about 16 GB free while it installs, about 7 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
             _f["buildloc"].Value = buildDir;
 
             Text = "OpenSmash-Ultimate";
@@ -276,9 +276,9 @@ namespace OpenSmash.Launcher
 
         // Save disk space (on by default in a new install since 0.6.4, OpenSmash.Core DiskSpace): the game's data read from
         // the game's own file, so no unpacked copy - only the update applied over it and the modules (measured: 4.6 GB);
-        // the build's peak is its C and objects before the trim and the compression (measured 10.5 GB with the compiler).
-        // A fresh install of 0.6.4 measured 18.1 GB at its peak (with the .nsz's plain copy, now given back before the
-        // compile) and about 8 GB once done.
+        // the build's peak is its C and objects before the trim and the compression (measured 10.5 GB with the compiler, when
+        // clang makes all of it). A clean install took 8.0 GB at its worst moment and 6.7 GB once done; about 14.5 when
+        // OpenSmash's own compiler cannot run. The sum is the installer's own figure (tools\install_opensmash.ps1, $NeedDiskGb).
         const double SlimBuildGb = 11.0, SlimDataGb = 5.0;
 
         // The same sum as precheck.py check_disk (Save disk space off), or the measured one (on).
@@ -294,9 +294,16 @@ namespace OpenSmash.Launcher
             {
                 n += dumpGb; parts.Add(slim ? UiLocale.Interpolate($"game data {dumpGb:N0} GB (read from your game file)") : UiLocale.Interpolate($"unpacked game {dumpGb:N0} GB"));
                 double t = 0;
+                // (Save disk space: an update's plain copy goes before the build, whose peak is larger; the game's own, an
+                // .nsz of more than 6 GB, stays: its data is read from there)
                 foreach (var p in new[] { b, Val("update") })
-                    if (p.EndsWith(".nsz", StringComparison.OrdinalIgnoreCase) && IsFile(p)) t += new FileInfo(p).Length;
-                if (t > 0 && !slim)   // (Save disk space: the plain copy goes before the build, whose peak is larger)
+                    if (p.EndsWith(".nsz", StringComparison.OrdinalIgnoreCase) && IsFile(p) && (!slim || new FileInfo(p).Length > 6L << 30)) t += new FileInfo(p).Length;
+                if (t > 0 && slim)
+                {
+                    double tg = Math.Round(t * 1.25 / 1073741824.0, 1);
+                    n += tg; parts.Add(UiLocale.Interpolate($"{tg:N0} GB for a plain copy of the .nsz"));
+                }
+                else if (t > 0)
                 {
                     double tg = Math.Round(t * 1.25 / 1073741824.0, 1);
                     n += tg; parts.Add(UiLocale.Interpolate($"{tg:N0} GB for a while to decompress the .nsz"));
@@ -473,7 +480,7 @@ namespace OpenSmash.Launcher
         {
             using var d = new FolderBrowserDialog
             {
-                Description = "Install location: a folder on a drive with about 25 GB free (the unpacked game and the build go there)",
+                Description = "Install location: a folder on a drive with about 16 GB free (the game's data and the build go there)",
                 UseDescriptionForTitle = true,
                 ShowNewFolderButton = true
             };
@@ -745,11 +752,11 @@ namespace OpenSmash.Launcher
         double EstFor(string title)
         {
             string t = title.ToLowerInvariant();
-            // (a first build is 30 minutes to a few hours; after that, what changed: minutes, mostly the link.
+            // (a first build with the game's files took 4.5 minutes on a 6-core PC with an SSD, all the shaders 4 more; twice
+            // that here, for the usual PC. After that, what changed: minutes, mostly the link.
             // one guess each: the build's own bar replaces it as soon as it has a time left)
-            if (t.Contains("build the game")) return GameFolder.IsBuilt(_repo) ? 300 : 5400;
-            // (65,000 shaders took 1.5 hours on a fast PC at low priority; none when not wanted)
-            if (t.Contains("shader")) return _optShaders ? 3600 : 5;
+            if (t.Contains("build the game")) return GameFolder.IsBuilt(_repo) ? 300 : 600;
+            if (t.Contains("shader")) return _optShaders ? 600 : 5;   // (none when not wanted)
             if (t.Contains("compiler") || t.Contains("python package")) return 180;
             if (t.Contains("fighter")) return 120;
             if (t.Contains("font")) return 90;
@@ -1037,7 +1044,7 @@ namespace OpenSmash.Launcher
             _view = "build";
             SetStatus(kind == "bootstrap"
                 ? "Setting up Python for the installer (one time, about 100 MB)\u2026"
-                : "Working\u2026 this can take from 30 minutes to a few hours. If you close the window, the next start goes on from where it stopped.", Theme.Muted);
+                : "Working\u2026 this can take from 10 minutes to an hour. If you close the window, the next start goes on from where it stopped.", Theme.Muted);
         }
 
         void FinishJob(int code)
@@ -1778,7 +1785,7 @@ namespace OpenSmash.Launcher
             PaintOption(g, "opt:firewall", "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
             PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
             using (var f = Theme.Body(12 * s))
-                Theme.DrawWrapped(g, "Then the game is built, which takes 30 minutes to a few hours. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
+                Theme.DrawWrapped(g, "Then the game is built, which takes 10 minutes to an hour. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
             oy += 54 * s;
             using (var pen = new Pen(Theme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
@@ -1934,7 +1941,7 @@ namespace OpenSmash.Launcher
             string sub = _running
                 ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes from 30 minutes to a few hours. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes from 10 minutes to an hour. You can close the window: the next start goes on from where it stopped.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);
