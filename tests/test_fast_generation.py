@@ -135,6 +135,21 @@ class CompilerComing(unittest.TestCase):
         self.assertEqual(asked, [(['main'], '0', '')] * 3)   # (only the modules of the list, by clang's fingerprints; not asked when it is set)
 
     @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
+    def test_a_folder_with_objects_of_ours_is_not_clangs(self):
+        # (its plugins were clang's whole, not in the lists yet: the update that lists them must not take it for clang's)
+        for where, stays in ((None, True), ('main', False), (os.path.join('nro', 'lua2cpp_fox'), False)):
+            with tempfile.TemporaryDirectory(suffix='[1]') as out, mock.patch.dict(os.environ), \
+                    mock.patch.object(occ_build, 'BLOCKED', os.path.join(out, 'occ', 'blocked.txt')):
+                os.environ.pop('SSBU_OCC', None)
+                for n in ('main', os.path.join('nro', 'lua2cpp_fox'), os.path.join('nro', 'arcropolis')):
+                    os.makedirs(os.path.join(out, n))
+                if where:
+                    with open(os.path.join(out, where, occ_build.LISTING), 'w') as f:
+                        f.write('g0000_occ.obj\t1\n')
+                self.assertEqual(occ_build.stay_on_clang(['main', 'arcropolis'], lambda names: True, lambda s: None, out=out), stays, where)
+                self.assertEqual(os.environ.get('SSBU_OCC'), '0' if stays else None, where)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
     def test_without_our_compiler_the_build_is_clangs(self):
         import occ_opt
         with tempfile.TemporaryDirectory() as d, mock.patch.object(occ_build, 'BLOCKED', os.path.join(d, 'occ', 'blocked.txt')), \

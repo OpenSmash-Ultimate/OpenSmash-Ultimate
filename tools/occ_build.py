@@ -27,6 +27,7 @@ helper functions in C (g_occ.c: the statements it does not write inline) are com
 SSBU_OCC_TIER=1 takes tools/occ.py instead: the plain emitter the optimising one was checked against (every register
 in the context at every instruction; slower code)."""
 import functools
+import glob
 import hashlib
 import os
 import sys
@@ -58,12 +59,19 @@ def tier(env=None):
     return 1 if (env or os.environ).get("SSBU_OCC_TIER", "").strip() == "1" else 2
 
 
-def stay_on_clang(names, current, log=print):
+def made_in(out):
+    """Whether a module of the build folder `out` has objects of ours."""
+    return bool(glob.glob(os.path.join(glob.escape(out), "*", LISTING)) or glob.glob(os.path.join(glob.escape(out), "nro", "*", LISTING)))
+
+
+def stay_on_clang(names, current, log=print, out=None):
     """SSBU_OCC not set, and a folder whose C clang was given whole, by these same tools (current(names): is that of any of
     these modules, asked with SSBU_OCC=0; a build this version made before): off for this process and those it starts, so
     the folder is neither built again nor half of each kind. True when that was decided here. Not a folder that is
-    clang's because ours was blocked (BLOCKED): prepare() tries again, and only if it works is the game built again."""
-    if not mode() or os.environ.get("SSBU_OCC", "").strip() or os.path.exists(BLOCKED):
+    clang's because ours was blocked (BLOCKED): prepare() tries again, and only if it works is the game built again.
+    Nor one (`out`) with objects of ours: a module clang has there whole was not in the lists then. An update that listed
+    the five plugins took the whole folder for clang's and had it compile the game, 1,567 files for 511."""
+    if not mode() or os.environ.get("SSBU_OCC", "").strip() or os.path.exists(BLOCKED) or out and made_in(out):
         return False
     names = [n for n in names if fingerprint_tag(n)]
     os.environ["SSBU_OCC"] = "0"

@@ -2099,7 +2099,7 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
             return False   # (a first build)
         known = module_fingerprints(names)
         return any(c_current(targets[name], mods[name].build_id, name, known[name]) for name in names)
-    occ_build.stay_on_clang(mods, current_now)
+    occ_build.stay_on_clang(mods, current_now, out=out)
     occ_build.prepare()
     shown = progress.Build(min(jobs, 16), compile=compile_c, link=progress.LINK if compile_c else None)
     known = module_fingerprints(mods)   # (each module's fingerprint, and the older one its stamp may hold)

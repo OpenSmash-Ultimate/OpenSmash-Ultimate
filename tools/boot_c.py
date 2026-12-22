@@ -81,7 +81,7 @@ def write(exefs, out, jobs, per_file=40000, coming=None):
         def current_now(names):   # (as recomp.build_all asks)
             clang = rc.module_fingerprints(names)
             return any(rc.c_current(os.path.join(out, name), ids[name], name, clang[name]) for name in names)
-        if occ_build.stay_on_clang(rc.BOOT_MODULES, current_now):
+        if occ_build.stay_on_clang(rc.BOOT_MODULES, current_now, out=out):
             known = rc.module_fingerprints(rc.BOOT_MODULES)
         asked = occ_build.mode()
         stamp = {name: fps[0] for name, fps in known.items()}
