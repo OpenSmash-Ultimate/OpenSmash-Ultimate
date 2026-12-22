@@ -26,7 +26,7 @@ class In(ctypes.Structure):
                 ("entry", ctypes.c_void_p), ("pad", ctypes.c_void_p), ("npad", u64), ("tab", ctypes.c_void_p), ("ntab", u64),
                 ("targets", ctypes.c_void_p), ("word", ctypes.c_void_p), ("nword", u64), ("tag", ctypes.c_char_p),
                 ("path", ctypes.c_char_p), ("result", ctypes.c_void_p), ("stats", u64 * 8),
-                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64)]
+                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64)]
 
 
 def digest():
@@ -166,6 +166,9 @@ class Module:
         s.nfn, s.npad, s.ntab, s.nword = len(funcs), self.npad, self.ntab, getattr(self, "nword", 0)
         s.entry, s.tag, s.path = ctypes.addressof(self.entry), self.tag.encode(), path.encode("mbcs")
         s._keep = keep
+        import cc
+        s.isa = 2 if cc.ISA == "avx2" else 1   # (tools/isa.py; the oldest it builds for is x86-64-v2)
+        s.count = os.environ.get("SSBU_OCC_COUNT") == "1"   # (measuring: tools/dev/occcount.py reads the counters)
         if result is not None:
             s.result, s.missing, s.cmissing = ctypes.addressof(result), ctypes.addressof(missing), len(missing)
         return s

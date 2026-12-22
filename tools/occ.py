@@ -57,13 +57,45 @@ def helper_name(tag, stmt):
     return f"oh_{tag}_{hashlib.sha1(stmt.encode()).hexdigest()[:16]}"
 
 
+# The floating-point words occ_opt.c writes inline, once more, for a result with a NaN: the instruction w as the lifter's
+# statement does it (lift.py), its operands decoded as it runs. Scalar fadd fsub fmul fdiv fsqrt; fadd fsub fmul fdiv fmla
+# fmls on vectors, fmul fmla fmls by element.
+FP_C = """#define OCC_LANES(T, n, RT) for (int i = 0; i < n; i++) { T y = b.RT[ix < 0 ? i : ix]; r.RT[i] = \\
+        op == 0 ? a.RT[i] + y : op == 1 ? a.RT[i] - y : op == 2 ? a.RT[i] * y : op == 3 ? a.RT[i] / y : \\
+        op == 4 ? FMA(a.RT[i], y, d.RT[i]) : FMA(-a.RT[i], y, d.RT[i]); }
+void occ_@_fp(Cpu *c, u32 w) {
+    int rd = w & 31, rn = w >> 5 & 31, rm = w >> 16 & 31, dbl = w >> 22 & 1, op, ix = -1;
+    if ((w & 0xFFA00000) == 0x1E200000) {
+        if ((w >> 10 & 31) == 16) { if (dbl) wD(c, rd, fnan1D(sqrt(RD(rn)), RD(rn))); else wS(c, rd, fnan1S(sqrtf(RS(rn)), RS(rn))); return; }
+        if (dbl) { f64 a = RD(rn), b = RD(rm); switch (w >> 12 & 15) {
+            case 0: wD(c, rd, fnan2D(a * b, a, b)); return; case 1: wD(c, rd, fnan2D(a / b, a, b)); return;
+            case 2: wD(c, rd, fnan2D(a + b, a, b)); return; default: wD(c, rd, fnan2D(a - b, a, b)); return; } }
+        f32 a = RS(rn), b = RS(rm); switch (w >> 12 & 15) {
+            case 0: wS(c, rd, fnan2S(a * b, a, b)); return; case 1: wS(c, rd, fnan2S(a / b, a, b)); return;
+            case 2: wS(c, rd, fnan2S(a + b, a, b)); return; default: wS(c, rd, fnan2S(a - b, a, b)); return; }
+    }
+    V128 a = c->v[rn], b = c->v[rm], d = c->v[rd], r = {0};
+    if (w >> 24 & 1) { ix = (w >> 11 & 1) << 1 | (w >> 21 & 1); op = (w >> 12 & 15) == 9 ? 2 : w >> 14 & 1 ? 5 : 4; }
+    else switch (w >> 10 & 63) { case 0x35: op = w >> 23 & 1; break; case 0x37: op = 2; break; case 0x3F: op = 3; break; default: op = w >> 23 & 1 ? 5 : 4; }
+    int form = op == 5 ? 3 | RT_VNAN_NEG : op == 4 ? 3 : 2;
+#define FMA fma
+    if (dbl) { OCC_LANES(f64, 2, g) if (rt_nan_any64(&r)) r = rt_vnanD(r, a, b, d, form, ix); }
+#undef FMA
+#define FMA fmaf
+    else { OCC_LANES(f32, (w >> 30 & 1 ? 4 : 2), f) if (rt_nan_any32(&r)) r = rt_vnanS(r, a, b, d, form, ix); }
+#undef FMA
+    c->v[rd] = r;
+}
+"""
+
+
 def support_c(tag):
     """The module's support functions, C (the C path's own constructs, compiled by clang)."""
     return (f"int occ_{tag}_padcall(Cpu *c, GuestFn *fn, u64 sp, u64 lp) {{ int lp_ = 0; "
             f"__try {{ fn(c); }} __except (rt_eh_filter(GetExceptionInformation(), sp, lp)) {{ lp_ = 1; }} return lp_; }}\n"
             f"int occ_{tag}_padlookup(Cpu *c, u64 t, u64 sp, u64 lp) {{ int lp_ = 0; "
             f"__try {{ rt_lookup(t)(c); }} __except (rt_eh_filter(GetExceptionInformation(), sp, lp)) {{ lp_ = 1; }} return lp_; }}\n"
-            f"GuestFn *occ_{tag}_target(u64 a, RtCache *k) {{ return rt_target(a, k); }}\n")
+            f"GuestFn *occ_{tag}_target(u64 a, RtCache *k) {{ return rt_target(a, k); }}\n" + FP_C.replace("@", tag))
 
 
 def helpers_c(tag, helpers):

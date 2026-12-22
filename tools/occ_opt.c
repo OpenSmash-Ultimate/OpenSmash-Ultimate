@@ -41,6 +41,8 @@ typedef struct {
     u8 *result;                                               /* for each function: 0 compiled, 1 left to the C path */
     u64 stats[8];                                             /* instructions, code bytes, helper calls, traps */
     u32 *missing; u64 cmissing, nmissing;                     /* called or jumped to, and no function the module defines */
+    u64 isa;                                                  /* what the objects may use: 0 SSE2, 1 up to SSE4.2, 2 AVX2 and FMA too */
+    u64 count;                                                /* measuring: each function counts its entries and instructions (.occcnt) */
 } In;
 
 /* ------------------------------------------------------------------ x86-64 */
@@ -66,8 +68,13 @@ enum {
     I_NOP, I_CONST, I_ADDI, I_ADDR, I_ADDX, I_LOGI, I_LOGR, I_MOVK, I_BFM, I_EXTR, I_MADD, I_MADDL, I_MULH, I_ADC, I_CCMP,
     I_CSEL, I_REV, I_SHV, I_LD, I_ST, I_LDP, I_STP, I_LDAR, I_STLR,
     I_VLD, I_VST, I_VLDP, I_VSTP, I_VCONST, I_VFROMG, I_VMOV, I_VINS, I_VDUPS, I_GFROMV, I_VINSG,
-    I_B, I_BCOND, I_CBZ, I_TBZ, I_BL, I_BLR, I_BR, I_RET, I_SVC, I_TRAP, I_FENCE, I_CLREX, I_HELP, I_ZVA, I_LEAVE
+    I_B, I_BCOND, I_CBZ, I_TBZ, I_BL, I_BLR, I_BR, I_RET, I_SVC, I_TRAP, I_FENCE, I_CLREX, I_HELP, I_ZVA, I_LEAVE,
+    I_LXR, I_SXR,
+    I_FARITH, I_VARITH, I_FCMP, I_FCSEL, I_FMOVS, I_FABS, I_FNEG, I_SCVTF, I_VLOGIC, I_VEXT, I_VDUP, I_VDUPG, I_VCVT, I_VNOT
 };
+/* I_FARITH, I_VARITH: sk is the SSE opcode's last byte (or FMA_, FMS_), sz 2 single, 3 double; the lanes of an NaN result
+   are made Arm's by occ_<tag>_fp, out of line */
+enum { F_SQRT = 0x51, F_ADD = 0x58, F_MUL = 0x59, F_SUB = 0x5C, F_DIV = 0x5E, F_MLA = 1, F_MLS = 2 };
 
 typedef struct {
     u32 w; u8 op, sf, rd, rn, rm, ra, sk, sa, cond, sub, setf, sz, sgn, to64, mode, reg_off;
@@ -87,7 +94,7 @@ enum { FL_SLOT, FL_SUB, FL_ADD };
 
 typedef struct { u32 first, end; u32 npred; u8 reach, fixed, loop; i32 loop_end; u64 in, use, def; St *st; i32 at; } Blk;
 typedef struct { u32 at, target; } Fix;                       /* a rel32 at `at` to block `target` (or stub: | 1u << 31) */
-typedef struct { St *s; u32 target; i32 at; } Stub;
+typedef struct { St *s; u32 target; i32 at; u32 back; i8 x; } Stub;   /* (back, x: a helper's, below: where it returns to, the result's xmm) */
 typedef struct { u32 at, sym; u16 type; } Rel;
 typedef struct { u32 begin, end, unwind; } PData;
 typedef struct { u32 begin, end, lp; u8 any; } Scope;
@@ -102,6 +109,7 @@ typedef struct {
     u8 *u; u32 un, ucap;                                      /* .xdata */
     Rel *rel, *urel; u32 nrel, crel, nurel, curel;
     PData *pd; u32 npd, cpd;
+    u64 *cnt; u32 ncnt, ccnt;                                 /* .occcnt: guest address, entries, instructions run, 0 */
     char *names; u32 nnames, cnames; struct { u32 name, value; i32 sect; } *sym; u32 nsym, csym;
     u32 *hash, chash;
     u32 plain_unwind[8][3];                                   /* offset + 1 of the handler-less UNWIND_INFOs */
@@ -110,6 +118,8 @@ typedef struct {
     u32 start, size, nins; Ins *ins; u32 cins; u64 *la;       /* la: live after each instruction */
     Blk *b; u32 nb, cb; u32 *blk_of;                          /* instruction -> the block it leads, + 1 */
     Fix *fix; u32 nfix, cfix; Stub *stub; u32 nstub, cstub; Scope *sc; u32 nsc, csc; TabOut *to; u32 nto, cto; u32 *tl; u32 ntl, ctl;
+    i32 fcmp;                                                 /* the fcmp whose comparison the next user of the flags makes, or -1 */
+    u32 vlock, stub_unwind;
     u8 framed, creg, nsave, has_ex; u32 cs, avail, frame, slots;   /* cs: the callee-saved host registers in use */
     St s; u32 hm[16]; u32 lock; u32 i; u64 lb, lnow; u32 cur;
     St **arena; u32 narena, carena, arena_used;
@@ -361,6 +371,12 @@ static void decode(const In *in, u32 pc, u32 w, Ins *n) {
         if (group == 1) {
             if (vec || w >> 24 & 3) goto help;
             int o2 = w >> 23 & 1, ld = w >> 22 & 1;
+            if (!o2 && !(w >> 21 & 1) && rn != 31 && (w >> 10 & 31) == 31) {   /* ldxr / ldaxr, stxr / stlxr */
+                if (ld && rm != 31) goto help;
+                n->op = ld ? I_LXR : I_SXR; n->sz = (u8)sz; n->use = bit(rn) | (ld ? 0 : bit(zt)); n->rm = (u8)zm;
+                n->def = ld ? bit(zt) : bit(zm);
+                return;
+            }
             if (!o2 || w >> 21 & 1) goto help;
             if (!(w >> 15 & 1) || (rt == 31 && ld)) goto help;   /* (ldlar / stllr: the lifter says) */
             n->op = ld ? I_LDAR : I_STLR; n->sz = (u8)sz; n->use = bit(rn) | (ld ? 0 : bit(zt)); n->def = ld ? bit(zt) : 0;
@@ -448,7 +464,7 @@ static void decode(const In *in, u32 pc, u32 w, Ins *n) {
             int i5 = w >> 16 & 31, i4 = w >> 11 & 15, k;
             if (!i5) goto help;
             for (k = 0; !(i5 >> k & 1); k++) {}
-            if (k != 2 && k != 3) goto help;
+            if ((k != 2 && k != 3) || (k == 2 && !in->isa)) goto help;
             n->op = I_VINS; n->sz = (u8)k; n->sa = (u8)(i5 >> (k + 1)); n->ra = (u8)(i4 >> k);
             return;
         }
@@ -456,10 +472,64 @@ static void decode(const In *in, u32 pc, u32 w, Ins *n) {
             int i5 = w >> 16 & 31, k;
             if (!i5) goto help;
             for (k = 0; !(i5 >> k & 1); k++) {}
-            if (k != 2 && k != 3) goto help;
+            if ((k != 2 && k != 3) || (k == 2 && !in->isa)) goto help;
             n->op = I_VDUPS; n->sz = (u8)k; n->ra = (u8)(i5 >> (k + 1));
             return;
         }
+        n->rm = (u8)rm; n->sz = w >> 22 & 1 ? 3 : 2;
+        if ((w & 0xFFA00000) == 0x1E200000) {                  /* scalar, single or double */
+            int dbl = w >> 22 & 1; (void)dbl;
+            switch (w >> 10 & 3) {
+            case 2: {
+                static const u8 op[4] = {F_MUL, F_DIV, F_ADD, F_SUB};
+                if ((w >> 12 & 15) > 3) goto help;
+                n->op = I_FARITH; n->sk = op[w >> 12 & 15]; return;
+            }
+            case 3: n->op = I_FCSEL; n->cond = w >> 12 & 15; n->use = cond_use(n->cond); return;
+            case 0:
+                if ((w >> 10 & 63) == 8 && !(w & 7)) { n->op = I_FCMP; n->mode = w >> 3 & 1; n->rd = 0; n->def = FLAGS; return; }
+                if ((w >> 10 & 31) == 16) switch (w >> 15 & 63) {
+                case 0: n->op = I_FMOVS; return;
+                case 1: n->op = I_FABS; return;
+                case 2: n->op = I_FNEG; return;
+                case 3: n->op = I_FARITH; n->sk = F_SQRT; n->rm = n->rn; return;
+                }
+                if ((w & 0xFFBEFC00) == 0x1E220000) { n->op = I_SCVTF; n->sf = 0; n->sgn = !(w >> 16 & 1); n->rn = (u8)zn; n->use = bit(zn); return; }
+            }
+            goto help;
+        }
+        if ((w & 0xFFBFFC00) == 0x9E220000) { n->op = I_SCVTF; n->sf = 1; n->sgn = 1; n->rn = (u8)zn; n->use = bit(zn); return; }
+        int q = w >> 30 & 1; n->mode = (u8)q; n->sa = 255;
+        if ((w & 0x9F20FC00) == 0x0E20D400 || (w & 0x9F20FC00) == 0x0E20FC00 || (w & 0x9F20FC00) == 0x0E20DC00 || (w & 0x9F20FC00) == 0x0E20CC00) {
+            int u = w >> 29 & 1, s1 = w >> 23 & 1, o = w >> 10 & 63;
+            if (w >> 22 & 1 && !q) goto help;
+            if (o == 0x35 && !u) n->sk = s1 ? F_SUB : F_ADD;
+            else if (o == 0x37 && u && !s1) n->sk = F_MUL;
+            else if (o == 0x3F && u && !s1 && q) n->sk = F_DIV;
+            else if (o == 0x33 && !u && in->isa == 2) n->sk = s1 ? F_MLS : F_MLA;
+            else goto help;
+            n->op = I_VARITH; return;
+        }
+        if ((w & 0xBF80F400) == 0x0F809000 || ((w & 0xBF80B400) == 0x0F801000 && in->isa == 2)) {   /* by element */
+            if (w >> 22 & 1) goto help;
+            n->sk = (w >> 12 & 15) == 9 ? F_MUL : w >> 14 & 1 ? F_MLS : F_MLA;
+            n->sa = (u8)((w >> 11 & 1) << 1 | (w >> 21 & 1)); n->op = I_VARITH; return;
+        }
+        if ((w & 0x9F20FC00) == 0x0E201C00) { n->op = I_VLOGIC; n->sk = (u8)((w >> 29 & 1) << 2 | (w >> 22 & 3)); return; }
+        if ((w & 0xBFE08400) == 0x2E000000 && (q ? in->isa > 0 : !(w >> 14 & 1))) { n->op = I_VEXT; n->sa = w >> 11 & 15; return; }
+        if ((w & 0xBFE0FC00) == 0x0E000400 || (w & 0xBFE0FC00) == 0x0E000C00) {
+            int k = rm & 4 ? 2 : 3;
+            if ((rm & 7) != 4 && (rm & 15) != 8) goto help;
+            if (k == 3 && !q) goto help;
+            n->sz = (u8)k; n->sa = (u8)(rm >> (k + 1)); n->op = w >> 11 & 1 ? I_VDUPG : I_VDUP;
+            if (n->op == I_VDUPG) { n->rn = (u8)zn; n->use = bit(zn); }
+            return;
+        }
+        if ((w & 0xFFFFFC00) == 0x4E21D800) { n->op = I_VCVT; return; }
+        if ((w & 0xFFFFFC00) == 0x6E205800) { n->op = I_VNOT; n->sk = 0; return; }
+        if ((w & 0xFFFFFC00) == 0x6EA0F800) { n->op = I_VNOT; n->sk = 1; return; }
+        if ((w & 0xFFFFFC00) == 0x4EA0F800) { n->op = I_VNOT; n->sk = 2; return; }
+        n->rm = 0;
         goto help;
     }
     if (w >> 16 == 0 || w == 0xE7FFDEFE) { n->op = I_TRAP; n->sk = 2; return; }
@@ -559,7 +629,13 @@ static void take(J *j, int h) {                               /* h's guest regis
     for (u32 m = j->hm[h]; m; m &= m - 1) { int g = __builtin_ctz(m); j->s.h[g] = -1; j->s.dirty &= ~(1u << g); j->s.konst &= ~(1u << g); }
     j->hm[h] = 0;
 }
-static int fresh(J *j, int rd) { return alloc(j, wants_cs(j, rd)); }
+/* A register for rd's new value: the one that has its old one, when nothing else is in it and the instruction does not
+   read it (a value that goes round a loop stays where the loop's head has it). */
+static int fresh(J *j, int rd) {
+    int h = rd == ZR ? -1 : j->s.h[rd];
+    if (h >= 0 && !(j->lock >> h & 1) && j->hm[h] == 1u << rd && !(j->ins[j->i].use >> rd & 1)) { j->lock |= 1u << h; return h; }
+    return alloc(j, wants_cs(j, rd));
+}
 /* A register that holds a's value (in h) and may be written: h itself, or a copy. keep: hosts h must not be (another operand's) */
 static int copy(J *j, int h, int rd, int w, u32 keep) {
     if (over(j, h, rd) && !(keep >> h & 1)) { take(j, h); return h; }
@@ -572,8 +648,9 @@ static void vflush(J *j) { for (int x = 0; x < 6; x++) if (j->s.xv[x] >= 0) vput
 static void vdrop(J *j) { memset(j->s.xv, -1, 6); j->s.xd = 0; }
 static int vfind(J *j, int v) { for (int x = 0; x < 6; x++) if (j->s.xv[x] == v) return x; return -1; }
 static int valloc(J *j, int not1, int not2) {
-    for (int x = 0; x < 6; x++) if (j->s.xv[x] < 0 && x != not1 && x != not2) return x;
-    for (int k = 0; k < 6; k++) { int x = (int)((j->i + k) % 6); if (x != not1 && x != not2) { vput(j, x); j->s.xv[x] = -1; return x; } }
+    for (int x = 0; x < 6; x++) if (j->s.xv[x] < 0 && x != not1 && x != not2 && !(j->vlock >> x & 1)) return x;
+    for (int k = 0; k < 6; k++) { int x = (int)((j->i + k) % 6); if (x != not1 && x != not2 && !(j->vlock >> x & 1)) { vput(j, x); j->s.xv[x] = -1; return x; } }
+    die(j, "out of xmm registers");
     return 0;
 }
 static int vuse(J *j, int v, int not1) {
@@ -586,6 +663,29 @@ static void vdef(J *j, int v, int x) {
     if (o >= 0 && o != x) { j->s.xv[o] = -1; j->s.xd &= ~(1 << o); }
     if (j->s.xv[x] >= 0 && j->s.xv[x] != v) vput(j, x);
     j->s.xv[x] = (i8)v; j->s.xd |= 1 << x;
+}
+
+static St *newst(J *j);
+/* For the instructions with several: a register that stays until the instruction ends (or vfree). */
+static int vkeep(J *j, int v) { int x = vuse(j, v, -1); j->vlock |= 1u << x; return x; }
+static int vtemp(J *j) { int x = valloc(j, -1, -1); j->vlock |= 1u << x; return x; }
+static void vfree(J *j, int x) { j->vlock &= ~(1u << x); }
+static void movaps(J *j, int d, int s) { if (d != s) rm_r(j, 0, 0, 0x0F28, d, s, 0); }
+/* d = the low single (sz 2) or double of s, zeros above; no flags */
+static void low(J *j, int d, int s, int sz) {
+    if (sz == 3) rm_r(j, 0xF3, 0, 0x0F7E, d, s, 0);           /* movq */
+    else if (j->in->isa) { rm_r(j, 0x66, 0, 0x0F3A21, d, s, 0); b1(j, 0xE); }   /* insertps */
+    else { rm_r(j, 0, 0, 0x0F57, d, d, 0); rm_r(j, 0xF3, 0, 0x0F10, d, s, 0); }   /* xorps, movss (d is not s) */
+}
+/* The NaN results' way: when cc, the instruction again by the module's occ_<tag>_fp (tools/occ.py), which leaves rd right in the context,
+   then on from here with it in x. Before vdef: the state is what the instruction started with. */
+static void again(J *j, int cc, int x) {
+    GROW(j->stub, j->nstub, j->cstub, 1);
+    Stub *b = &j->stub[j->nstub]; memset(b, 0, sizeof *b);
+    b->s = newst(j); *b->s = j->s; b->target = ~2u; b->at = (i32)j->i; b->x = (i8)x;
+    b1(j, 0x0F); b1(j, 0x80 | cc); GROW(j->fix, j->nfix, j->cfix, 1);
+    j->fix[j->nfix].at = j->n; j->fix[j->nfix++].target = 1u << 31 | j->nstub++; b4(j, 0);
+    b->back = j->n;
 }
 
 /* ------------------------------------------------------------------ blocks, states, edges */
@@ -877,6 +977,33 @@ static int cc_of(J *j, int cond) {
         cc = E_;
     }
     return cc ^ inv;
+}
+
+/* ucomis of fcmp's operands (swap: the second against the first): Arm's flags from x86's by the condition. */
+static void ucomi(J *j, const Ins *n, int swap) {
+    int a = vkeep(j, n->rn), b;
+    if (n->mode) { b = vtemp(j); rm_r(j, 0, 0, 0x0F57, b, b, 0); } else b = vkeep(j, n->rm);
+    rm_r(j, n->sz == 3 ? 0x66 : 0, 0, 0x0F2E, swap ? b : a, swap ? a : b, 0);
+}
+/* The condition of an fcmp put off to here: x86's, or NE_ / E_ with *parity: "not equal or unordered", "equal and ordered" */
+static int fcc(J *j, int cond, int *parity) {
+    static const struct { u8 cc, swap; } how[14] = {{E_, 0}, {NE_, 0}, {BE_, 1}, {A_, 1}, {A_, 1}, {BE_, 1}, {P_, 0}, {NP_, 0},
+                                                    {B_, 1}, {AE_, 1}, {AE_, 0}, {B_, 0}, {A_, 0}, {BE_, 0}};
+    const Ins *n = &j->ins[j->fcmp]; j->fcmp = -1;
+    ucomi(j, n, how[cond].swap); *parity = cond < 2;
+    return how[cond].cc;
+}
+static int cc_sel(J *j, int cond) { int p; return j->fcmp >= 0 ? fcc(j, cond, &p) : cc_of(j, cond); }
+static int is_call(int op) { return op == I_BL || op == I_BLR || op == I_SVC || op == I_HELP; }
+/* Whether the fcmp at i can wait for the one instruction that reads its flags. */
+static int put_off(J *j, u32 i) {
+    if (!(j->la[i] & FLAGS)) return 0;
+    for (u32 k = i + 1, e = j->b[j->cur].end; k < e; k++) {
+        const Ins *n = &j->ins[k];
+        if (n->use & FLAGS) return !(j->la[k] & FLAGS) && n->cond < 14 && (n->op == I_BCOND || n->op == I_FCSEL || (n->op == I_CSEL && n->cond > 1));
+        if (n->op >= I_VLD || n->def & FLAGS || is_call(n->op)) return 0;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------------ addresses and accesses */
@@ -1207,11 +1334,11 @@ static int insn(J *j, Ins *n, u32 pc) {
         int c = n->cond, alt = n->sk;
         if (c >= 14) { int a = use(j, n->rn), d = copy(j, a, rd, 1, 0); if (!w) mov_rr(j, d, a, 0); def(j, rd, d, !w); break; }
         if (n->rn == ZR && n->rm == ZR && alt == 1) {          /* cset */
-            int cc = cc_of(j, c), d = fresh(j, rd); setcc_r(j, cc ^ 1, d); rm_r(j, 0, 0, 0x0FB6, d, d, 1); def(j, rd, d, 1); break;
+            int cc = cc_sel(j, c), d = fresh(j, rd); setcc_r(j, cc ^ 1, d); rm_r(j, 0, 0, 0x0FB6, d, d, 1); def(j, rd, d, 1); break;
         }
         int a = use(j, n->rn), b = use(j, n->rm), d;
         if (alt == 0) {
-            int cc = cc_of(j, c);
+            int cc = cc_sel(j, c);
             if (!over(j, b, rd) && over(j, a, rd) && a != b) { d = copy(j, a, rd, w, 0); rm_r(j, 0, w, 0x0F40 | (cc ^ 1), d, b, 0); }
             else { d = copy(j, b, rd, w, a != b ? 1u << a : 0); rm_r(j, 0, w, 0x0F40 | cc, d, a == b ? d : a, 0); }
             def(j, rd, d, !w); break;                          /* (cmov r32 zero-extends whether it moves or not) */
@@ -1219,7 +1346,7 @@ static int insn(J *j, Ins *n, u32 pc) {
         d = copy(j, b, rd, w, 1u << a);                        /* (none of these touches the flags) */
         if (alt == 1) lea(j, d, M(d, 1), w);
         else { unary(j, 2, d, w); if (alt == 3) lea(j, d, M(d, 1), w); }
-        int cc = cc_of(j, c);
+        int cc = cc_sel(j, c);
         rm_r(j, 0, w, 0x0F40 | cc, d, a, 0); def(j, rd, d, !w); break;
     }
     case I_REV: {
@@ -1333,6 +1460,139 @@ static int insn(J *j, Ins *n, u32 pc) {
             else { j->n -= (x >> 3 || s >> 3) ? 5 : 4; rm_r(j, n->ra ? 0 : 0xF2, 0, n->ra ? 0x0F12 : 0x0F10, x, s, 0); } }   /* movhlps x.d0 = s.d1 / movsd x.d0 = s.d0 */
         vdef(j, rd, x); break;
     }
+    case I_LXR: {
+        int a = use(j, n->rn), d = fresh(j, rd);
+        store(j, M(RSP, 0x30), a, 3); load(j, d, M(a, 0), n->sz, 0, 0); store(j, M(RSP, 0x38), d, 3);
+        def(j, rd, d, n->sz < 3); break;
+    }
+    case I_SXR: {                                              /* rm = !(rn is the monitor's address && cas(it, the value read, rd)) */
+        clob(j);
+        evict(j, RAX); j->lock |= 1u << RAX;
+        if (j->creg == RAX) die(j, "rax");
+        int a = use(j, n->rn), v = use(j, rd), d = alloc(j, 0);
+        load(j, RAX, M(RSP, 0x38), 3, 0, 0);
+        rm_m(j, 0, 1, 0x3B, a, M(RSP, 0x30), 0);               /* cmp a, [monitor] */
+        b1(j, 0x75); u32 at = j->n; b1(j, 0);
+        b1(j, 0xF0); rm_m(j, n->sz == 1 ? 0x66 : 0, n->sz == 3, n->sz ? 0x0FB1 : 0x0FB0, v, M(a, 0), n->sz == 0);
+        j->t[at] = (u8)(j->n - at - 1);
+        setcc_r(j, NE_, d); rm_r(j, 0, 0, 0x0FB6, d, d, 1); store_imm(j, M(RSP, 0x30), 0, 3);
+        def(j, n->rm, d, 1); break;
+    }
+    case I_FARITH: {
+        int a = vkeep(j, n->rn), b = vkeep(j, n->rm), d = vtemp(j), p = n->sz == 3 ? 0xF2 : 0xF3, u = n->sz == 3 ? 0x66 : 0;
+        clob(j);
+        if (n->sk == F_SQRT) { rm_r(j, 0, 0, 0x0F57, d, d, 0); rm_r(j, p, 0, 0x0F51, d, a, 0); }
+        else { low(j, d, a, n->sz); rm_r(j, p, 0, 0x0F00 | n->sk, d, b, 0); }
+        rm_r(j, u, 0, 0x0F2E, d, d, 0); again(j, P_, d);
+        vdef(j, rd, d); break;
+    }
+    case I_VARITH: {
+        int half = !n->mode, u = n->sz == 3 ? 0x66 : 0, a = vkeep(j, n->rn), b = vkeep(j, n->rm), d, t;
+        clob(j);
+        if (n->sa != 255) { t = vtemp(j); rm_r(j, 0x66, 0, 0x0F70, t, b, 0); b1(j, n->sa * 0x55); vfree(j, b); b = t; }   /* pshufd */
+        if (n->sk == F_MLA || n->sk == F_MLS) {
+            int o = vkeep(j, rd); d = vtemp(j); movaps(j, d, o);
+            /* vfmadd231ps / pd d, a, b; vfnmadd231 for fmls */
+            b1(j, 0xC4); b1(j, 0xE0 | 2); b1(j, (n->sz == 3 ? 0x80 : 0) | (~a & 15) << 3 | 1); b1(j, n->sk == F_MLA ? 0xB8 : 0xBC); b1(j, 0xC0 | d << 3 | b);
+        } else { d = vtemp(j); movaps(j, d, a); rm_r(j, u, 0, 0x0F00 | n->sk, d, b, 0); }
+        if (half) rm_r(j, 0xF3, 0, 0x0F7E, d, d, 0);           /* (the upper half: zero, whatever its lanes were) */
+        vfree(j, a); vfree(j, b);
+        t = valloc(j, d, -1); movaps(j, t, d); rm_r(j, u, 0, 0x0FC2, t, d, 0); b1(j, 3);   /* cmpunordps / pd */
+        int g = alloc(j, 0); rm_r(j, u, 0, 0x0F50, g, t, 0); test_rr(j, g, g, 0); again(j, NE_, d);
+        vdef(j, rd, d); break;
+    }
+    case I_FCMP: {
+        j->s.fl = FL_SLOT;
+        if (put_off(j, j->i)) { j->fcmp = (i32)j->i; break; }
+        u64 need = j->lnow & FLAGS;
+        if (!need) break;
+        ucomi(j, n, 1);
+        if (need & FN) setcc_m(j, A_, slot(j, 0));
+        if (need & FC) setcc_m(j, BE_, slot(j, 2));
+        if (need & FV) setcc_m(j, P_, slot(j, 3));
+        if (need & FZ) { int t = alloc(j, 0); setcc_m(j, E_, slot(j, 1)); setcc_r(j, NP_, t); rm_m(j, 0, 0, 0x20, t, slot(j, 1), 1); }
+        break;
+    }
+    case I_FCSEL: {
+        if (n->cond >= 14) { int a = vkeep(j, n->rn), d = vtemp(j); low(j, d, a, n->sz); vdef(j, rd, d); break; }
+        if (j->fcmp >= 0) {                                    /* a mask of the comparison */
+            static const struct { u8 imm, swap; } how[14] = {{0, 0}, {4, 0}, {5, 0}, {1, 0}, {1, 0}, {5, 0}, {3, 0}, {7, 0},
+                                                             {6, 0}, {2, 0}, {2, 1}, {6, 1}, {1, 1}, {5, 1}};
+            const Ins *q = &j->ins[j->fcmp]; int swap = how[n->cond].swap, x, y, t, m; j->fcmp = -1;
+            x = vkeep(j, q->rn);
+            if (q->mode) { y = vtemp(j); rm_r(j, 0, 0, 0x0F57, y, y, 0); } else y = vkeep(j, q->rm);
+            t = vtemp(j); low(j, t, swap ? y : x, q->sz);
+            rm_r(j, q->sz == 3 ? 0xF2 : 0xF3, 0, 0x0FC2, t, swap ? x : y, 0); b1(j, how[n->cond].imm);
+            j->vlock = 1u << t;
+            if (q->sz != n->sz) rm_r(j, 0x66, 0, 0x0F70, t, t, 0), b1(j, 0x50);   /* (a mask of the other width: spread the low word) */
+            int a = vkeep(j, n->rn), d = vtemp(j); low(j, d, a, n->sz); vfree(j, a);
+            rm_r(j, 0, 0, 0x0F54, d, t, 0);                    /* andps */
+            int b = vkeep(j, n->rm); m = vtemp(j); low(j, m, b, n->sz);
+            rm_r(j, 0, 0, 0x0F55, t, m, 0); rm_r(j, 0, 0, 0x0F56, d, t, 0);   /* andnps, orps */
+            vdef(j, rd, d); break;
+        }
+        int a = vkeep(j, n->rn), b = vkeep(j, n->rm), d = vtemp(j), cc = cc_of(j, n->cond);
+        low(j, d, a, n->sz);
+        b1(j, 0x70 | cc); u32 at = j->n; b1(j, 0);
+        low(j, d, b, n->sz); j->t[at] = (u8)(j->n - at - 1);
+        vdef(j, rd, d); break;
+    }
+    case I_FMOVS: { int a = vkeep(j, n->rn), d = vtemp(j); low(j, d, a, n->sz); vdef(j, rd, d); break; }
+    case I_FABS: case I_FNEG: {
+        int a = vkeep(j, n->rn), d = vtemp(j), t = vtemp(j);
+        low(j, d, a, n->sz);
+        rm_r(j, 0x66, 0, 0x0F76, t, t, 0);                     /* ones, shifted to the sign bit (left) or to all but it (right) */
+        if (n->op == I_FABS) { rm_r(j, 0x66, 0, 0x0F73, 2, t, 0); b1(j, n->sz == 3 ? 1 : 33); rm_r(j, 0, 0, 0x0F54, d, t, 0); }
+        else { rm_r(j, 0x66, 0, 0x0F73, 6, t, 0); b1(j, 63); if (n->sz == 2) { rm_r(j, 0x66, 0, 0x0F73, 2, t, 0); b1(j, 32); }
+               rm_r(j, 0xF3, 0, 0x0F7E, t, t, 0); rm_r(j, 0, 0, 0x0F57, d, t, 0); }
+        vdef(j, rd, d); break;
+    }
+    case I_SCVTF: {
+        int d = vtemp(j), a = use(j, n->rn), wide = n->sf;
+        if (!n->sf && !n->sgn) { if (!(n->rn == ZR || j->s.zx >> n->rn & 1)) { int t = alloc(j, 0); mov_rr(j, t, a, 0); a = t; } wide = 1; }
+        rm_r(j, 0, 0, 0x0F57, d, d, 0); rm_r(j, n->sz == 3 ? 0xF2 : 0xF3, wide, 0x0F2A, d, a, 0);
+        vdef(j, rd, d); break;
+    }
+    case I_VLOGIC: {                                           /* sk: and bic orr orn, eor bsl bit bif */
+        int a = vkeep(j, n->rn), b = vkeep(j, n->rm), d = vtemp(j);
+        if (n->sk >= 5) {                                      /* o ^ ((o ^ x) & mask) */
+            int o = vkeep(j, rd), base = n->sk == 5 ? b : o, x = a, mask = n->sk == 5 ? o : b;
+            movaps(j, d, base); rm_r(j, 0, 0, 0x0F57, d, x, 0);
+            if (n->sk == 7) { int t = vtemp(j); movaps(j, t, mask); rm_r(j, 0, 0, 0x0F55, t, d, 0); movaps(j, d, t); }
+            else rm_r(j, 0, 0, 0x0F54, d, mask, 0);
+            rm_r(j, 0, 0, 0x0F57, d, base, 0);
+        } else if (n->sk == 1) { movaps(j, d, b); rm_r(j, 0, 0, 0x0F55, d, a, 0); }   /* andnps */
+        else if (n->sk == 3) { rm_r(j, 0x66, 0, 0x0F76, d, d, 0); rm_r(j, 0, 0, 0x0F57, d, b, 0); rm_r(j, 0, 0, 0x0F56, d, a, 0); }
+        else { movaps(j, d, a); rm_r(j, 0, 0, n->sk == 0 ? 0x0F54 : n->sk == 2 ? 0x0F56 : 0x0F57, d, b, 0); }
+        if (!n->mode) rm_r(j, 0xF3, 0, 0x0F7E, d, d, 0);
+        vdef(j, rd, d); break;
+    }
+    case I_VEXT: {
+        int a = vkeep(j, n->rn), b = vkeep(j, n->rm), d = vtemp(j);
+        if (n->mode) { movaps(j, d, b); rm_r(j, 0x66, 0, 0x0F3A0F, d, a, 0); b1(j, n->sa); }   /* palignr */
+        else { movaps(j, d, a); rm_r(j, 0x66, 0, 0x0F6C, d, b, 0); rm_r(j, 0x66, 0, 0x0F73, 3, d, 0); b1(j, n->sa); rm_r(j, 0xF3, 0, 0x0F7E, d, d, 0); }
+        vdef(j, rd, d); break;
+    }
+    case I_VDUP: {
+        int a = vkeep(j, n->rn), d = vtemp(j);
+        rm_r(j, 0x66, 0, 0x0F70, d, a, 0); b1(j, n->sz == 2 ? n->sa * 0x55 : n->sa ? 0xEE : 0x44);
+        if (!n->mode) rm_r(j, 0xF3, 0, 0x0F7E, d, d, 0);
+        vdef(j, rd, d); break;
+    }
+    case I_VDUPG: {
+        int a = use(j, n->rn), d = vtemp(j);
+        rm_r(j, 0x66, n->sz == 3, 0x0F6E, d, a, 0); rm_r(j, 0x66, 0, 0x0F70, d, d, 0); b1(j, n->sz == 2 ? 0 : 0x44);
+        if (!n->mode) rm_r(j, 0xF3, 0, 0x0F7E, d, d, 0);
+        vdef(j, rd, d); break;
+    }
+    case I_VCVT: { int a = vkeep(j, n->rn), d = vtemp(j); rm_r(j, 0, 0, 0x0F5B, d, a, 0); vdef(j, rd, d); break; }   /* cvtdq2ps */
+    case I_VNOT: {                                             /* not, fneg .4s, fabs .4s */
+        int a = vkeep(j, n->rn), d = vtemp(j);
+        rm_r(j, 0x66, 0, 0x0F76, d, d, 0);
+        if (n->sk) { rm_r(j, 0x66, 0, 0x0F72, n->sk == 1 ? 6 : 2, d, 0); b1(j, n->sk == 1 ? 31 : 1); }
+        rm_r(j, 0, 0, n->sk == 2 ? 0x0F54 : 0x0F57, d, a, 0);
+        vdef(j, rd, d); break;
+    }
     case I_BL: case I_BLR: case I_SVC: do_call(j, n, pc); break;
     case I_FENCE: b1(j, 0x0F); b1(j, 0xAE); b1(j, 0xF0); break;
     case I_CLREX: store_imm(j, M(RSP, 0x30), 0, 3); break;
@@ -1373,7 +1633,7 @@ static int analyse(J *j) {
     memset(j->blk_of, 0, (n + 1) * 4);
     j->has_ex = 0;
     j->blk_of[0] = 1;
-    int calls = 0, need_frame = 0, shifts = 0;
+    int calls = 0, need_frame = 0, shifts = 0, nans = 0;
     for (u32 i = 0; i < n; i++) {
         u32 pc = j->start + 4 * i, w; memcpy(&w, in->img + pc, 4);
         Ins *q = &j->ins[i]; decode(in, pc, w, q);
@@ -1404,6 +1664,8 @@ static int analyse(J *j) {
             if (p) { if (p->lp < j->start || p->lp >= j->start + j->size) return 0; j->blk_of[(p->lp - j->start) / 4] = 1; }
         }
         if (q->op == I_HELP) calls = 1;
+        if (q->op == I_LXR || q->op == I_SXR) j->has_ex = need_frame = 1;
+        if (q->op == I_FARITH || q->op == I_VARITH) nans = 1;
         if (q->op == I_TRAP || q->op == I_CLREX) need_frame = 1;
         if (q->op == I_SHV) shifts = 1;
         if (is_branch(q->op) && where(j, q->imm) == 1 && (q->imm < 0 || (u64)q->imm >= in->img_len)) need_frame = 1;
@@ -1485,6 +1747,7 @@ static int analyse(J *j) {
     }
     used &= GALL;
     int last = j->ins[n - 1].op; if (!(last == I_B || last == I_BR || last == I_RET || last == I_TRAP) && !(j->start + j->size < in->img_len && in->entry[(j->start + j->size) >> 2] & E_ENTRY)) need_frame = 1;
+frame:
     j->framed = calls || need_frame;
     j->creg = j->framed || shifts ? RBX : RCX;
     static const u8 order[7] = {RDI, RSI, RBP, R14, R15, R12, R13};
@@ -1493,6 +1756,7 @@ static int analyse(J *j) {
     if (want > 7) want = 7;
     j->cs = 0; for (int k = 0; k < want; k++) j->cs |= 1u << order[k];
     j->nsave = (u8)(want + (j->creg == RBX));
+    if (nans && !j->framed && j->nsave) { need_frame = 1; goto frame; }   /* (its helper calls: of a leaf's own, only if it saves nothing) */
     j->avail = (SCRATCH | j->cs) & ~(1u << j->creg);
     if (j->framed) { j->frame = j->nsave & 1 ? 0x50 : 0x58; j->slots = 0x20; }
     else { j->frame = 0; j->slots = 8 + 8 * j->nsave; }        /* (a leaf: the flags' slots in the caller's home space) */
@@ -1519,7 +1783,7 @@ static void urel(J *j, u32 at, u32 sym) { GROW(j->urel, j->nurel, j->curel, 1); 
 
 static int function(J *j, Fn f) {
     In *in = j->in; j->start = f.start; j->size = f.size;
-    j->nfix = j->nstub = j->nsc = j->nto = j->ntl = 0; j->arena_used = 0;
+    j->nfix = j->nstub = j->nsc = j->nto = j->ntl = 0; j->arena_used = 0; j->fcmp = -1; j->vlock = 0;
     if (!analyse(j)) return 0;
     reserve(j, 256);
     while (j->n & 15) b1(j, 0xCC);
@@ -1539,6 +1803,7 @@ static int function(J *j, Fn f) {
     /* the first block, when a jump leads back to it: a state of its own */
     if (j->b[0].loop || j->b[0].npred > 1) { j->b[0].fixed = 1; settle(j, 0); conform(j, 0); setstate(j, j->b[0].st); }
     else { j->b[0].st = newst(j); *j->b[0].st = j->s; }
+    if (in->count) { GROW(j->cnt, j->ncnt, j->ccnt, 4); memset(j->cnt + j->ncnt, 0, 32); j->cnt[j->ncnt] = in->base + f.start; j->ncnt += 4; }
     int falls = 1;                                             /* whether the code just emitted runs on into the next block */
     for (u32 b = 0; b < j->nb; b++) {
         Blk *q = &j->b[b];
@@ -1557,14 +1822,21 @@ static int function(J *j, Fn f) {
             else { if (!q->st) { q->st = newst(j); empty(q->st); if (q->loop) { St z; empty(&z); setstate(j, &z); join_state(j, b, q->st); } } setstate(j, q->st); }
         }
         q->at = (i32)j->n; falls = 1;
+        if (in->count) {
+            u32 sym = symbol(j, "$cnt"), at = 8 * (j->ncnt - 4); j->sym[sym].sect = 6;
+            pend(j, q->in & FLAGS); j->s.fl = FL_SLOT;
+            for (int k = !b ? 1 : 2; k < 3; k++) {             /* add qword [rip + counter], n */
+                u32 more = at + 8 * (u32)k; b1(j, 0x48); b1(j, 0x81); b1(j, 5); sym_ref(j, sym, 8); memcpy(j->t + j->n - 4, &more, 4); b4(j, k == 1 ? 1 : q->end - q->first);
+            }
+        }
         for (u32 i = q->first; i < q->end; i++) {
             Ins *n = &j->ins[i]; u32 pc = j->start + 4 * i;
             reserve(j, 4096);
-            j->i = i; j->lock = 0; j->lnow = j->la[i]; j->lb = (j->la[i] & ~n->def) | n->use;
+            j->i = i; j->lock = j->vlock = 0; j->lnow = j->la[i]; j->lb = (j->la[i] & ~n->def) | n->use;
             in->stats[0]++;
             if (is_branch(n->op) || n->op == I_BR) {
-                int cc = -1; j->lb |= j->la[i] & FLAGS;
-                if (n->op == I_BCOND) cc = cc_of(j, n->cond);
+                int cc = -1, parity = 0; j->lb |= j->la[i] & FLAGS;
+                if (n->op == I_BCOND) cc = j->fcmp >= 0 ? fcc(j, n->cond, &parity) : cc_of(j, n->cond);
                 else if (n->op == I_CBZ) {
                     u64 k;
                     clob(j);
@@ -1633,10 +1905,16 @@ static int function(J *j, Fn f) {
                     }
                     falls = 0; break;
                 }
-                if (out) {                                     /* a conditional tail call: out of line */
-                    GROW(j->stub, j->nstub, j->cstub, 1); St *c = newst(j); *c = j->s;
-                    j->stub[j->nstub].s = c; j->stub[j->nstub].target = ~1u; j->stub[j->nstub].at = (i32)i; jump(j, cc, 1u << 31 | j->nstub++);
-                } else edge(j, BLOCK((u32)n->imm), cc);
+                u32 skip = 0;                                  /* (an fcmp's eq: not when unordered; its ne: also then) */
+                if (parity && cc == E_) { b1(j, 0x7A); skip = j->n; b1(j, 0); }
+                for (int k = parity && cc == NE_ ? 0 : 1; k < 2; k++) {
+                    int c1 = k ? cc : P_;
+                    if (out) {                                 /* a conditional tail call: out of line */
+                        GROW(j->stub, j->nstub, j->cstub, 1); St *c = newst(j); *c = j->s;
+                        j->stub[j->nstub].s = c; j->stub[j->nstub].target = ~1u; j->stub[j->nstub].at = (i32)i; jump(j, c1, 1u << 31 | j->nstub++);
+                    } else edge(j, BLOCK((u32)n->imm), c1);
+                }
+                if (skip) j->t[skip] = (u8)(j->n - skip - 1);
                 break;
             }
             if (n->op == I_TRAP && n->sk == 5) { flush(j, ~0u); vflush(j); static const char why[] = "jump table could not be resolved statically";
@@ -1655,12 +1933,35 @@ static int function(J *j, Fn f) {
         if (end < in->img_len && in->entry[end >> 2] & E_ENTRY) do_tail(j, end, -1);
         else { flush(j, ~0u); vflush(j); trap_code(j, in->base + end, -1, 4); }
     }
-    for (u32 k = 0; k < j->nstub; k++) {
-        Stub st = j->stub[k]; reserve(j, 4096);
+    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target != ~2u) {
+        Stub st = j->stub[k]; reserve(j, 4096); j->vlock = 0;
         j->stub[k].at = (i32)j->n; setstate(j, st.s); j->lock = 0; j->lb = j->lnow = GALL; j->i = j->nins - 1; j->cur = j->nb - 1; j->s.fl = FL_SLOT;
         if (st.target == ~0u) { j->lock = 1u << st.at; flush(j, ~0u); vflush(j); trap_code(j, 0, st.at, 3); }
         else if (st.target == ~1u) { j->i = (u32)st.at; do_tail(j, j->ins[st.at].imm, -1); }
         else { conform(j, st.target); jump(j, -1, st.target); }
+    }
+    /* the calls for NaN results (again()). In a leaf they are functions of their own to the unwinder: jumped into with
+       the leaf's stack as it was at its entry, they make a frame, call, take it down and jump back */
+    u32 leaf_end = j->framed ? 0 : j->n;
+    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target == ~2u) {
+        Stub st = j->stub[k]; char name[64]; reserve(j, 4096);
+        j->stub[k].at = (i32)j->n; setstate(j, st.s);
+        if (!j->framed) alu_ri(j, SUB, RSP, 0x28, 1);
+        for (int x = 0; x < 6; x++) if (j->s.xv[x] >= 0) vput(j, x);
+        for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1) for (u32 m = j->hm[h]; m; m &= m - 1) { int g = __builtin_ctz(m); if (j->s.dirty >> g & 1) store(j, G(j, g), h, 3); }
+        if (j->creg == RCX) store(j, M(RSP, 0x20), RCX, 3); else mov_rr(j, RCX, j->creg, 1);
+        mov_ri(j, RDX, j->ins[st.at].w);
+        snprintf(name, sizeof name, "occ_%s_fp", in->tag); call_sym(j, symbol(j, name));
+        if (j->creg == RCX) load(j, RCX, M(RSP, 0x20), 3, 0, 0);
+        for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) load(j, h, G(j, __builtin_ctz(j->hm[h])), 3, 0, 0);
+        for (int x = 0; x < 6; x++) if (st.s->xv[x] >= 0 && x != st.x) rm_m(j, 0, 0, 0x0F28, x, M(j->creg, VOFF(st.s->xv[x])), 0);
+        rm_m(j, 0, 0, 0x0F28, st.x, M(j->creg, VOFF(j->ins[st.at].rd)), 0);
+        if (!j->framed) alu_ri(j, ADD, RSP, 0x28, 1);
+        b1(j, 0xE9); { i32 v = (i32)st.back - (i32)j->n - 4; b4(j, (u32)v); }
+        if (!j->framed) {
+            if (!j->stub_unwind) { static const u8 ui[8] = {1, 4, 1, 0, 4, 0x42, 0, 0}; GROW(j->u, j->un, j->ucap, 8); memcpy(j->u + j->un, ui, 8); j->stub_unwind = j->un + 1; j->un += 8; }
+            GROW(j->pd, j->npd, j->cpd, 1); j->pd[j->npd].begin = (u32)j->stub[k].at; j->pd[j->npd].end = j->n; j->pd[j->npd++].unwind = j->stub_unwind - 1;
+        }
     }
     for (u32 k = 0; k < j->nfix; k++) {
         u32 t = j->fix[k].target; i32 to = t >> 31 ? j->stub[t & 0x7FFFFFFF].at : j->b[t].at;
@@ -1670,7 +1971,7 @@ static int function(J *j, Fn f) {
     for (u32 k = 0; k < j->nto; k++) for (u32 e = 0; e < j->to[k].n; e++) {
         u32 t = j->tl[j->to[k].first + e]; i32 v = (t >> 31 ? j->stub[t & 0x7FFFFFFF].at : j->b[t].at) - (i32)j->to[k].at; memcpy(j->t + j->to[k].at + 4 * e, &v, 4);
     }
-    u32 end = j->n;
+    u32 end = leaf_end ? leaf_end : j->n;
     /* unwind data; the landing pads' scope table and filters: LONG filter(EXCEPTION_POINTERS *, frame) { return rt_eh_filter(ep, sp, lp); } */
     if (j->nsave || j->frame) {
         u32 ui = unwind_info(j);
@@ -1721,14 +2022,16 @@ static int write_object(J *j) {
     Rel *pr = malloc((j->npd * 3 + 1) * sizeof(Rel)); u32 npr = 0;
     for (u32 k = 0; k < j->npd; k++) for (int q = 0; q < 3; q++) { pr[npr].at = 12 * k + 4 * (u32)q; pr[npr].sym = q == 2 ? xd : text; pr[npr++].type = 3; }
     while (j->rn & 7) { GROW(j->r, j->rn, j->rcap, 8); j->r[j->rn++] = 0; }
-    struct { const char *name; const void *data; u32 size, flags; const Rel *rel; u32 nrel; } s[5] = {
+    struct { const char *name; const void *data; u32 size, flags; const Rel *rel; u32 nrel; } s[6] = {
         {".text", j->t, j->n, 0x60500020, j->rel, j->nrel}, {".rdata", j->r, j->rn, 0x40400040, 0, 0}, {".bss", 0, j->dn, 0xC0500080, 0, 0},
-        {".xdata", j->u, j->un, 0x40300040, j->urel, j->nurel}, {".pdata", j->pd, 12 * j->npd, 0x40300040, pr, npr}};
-    u8 h[20] = {0}; u32 at = 20 + 5 * 40; u16 v2 = 0x8664; memcpy(h, &v2, 2); v2 = 5; memcpy(h + 2, &v2, 2);
+        {".xdata", j->u, j->un, 0x40300040, j->urel, j->nurel}, {".pdata", j->pd, 12 * j->npd, 0x40300040, pr, npr},
+        {".occcnt", j->cnt, 8 * j->ncnt, 0xC0600040, 0, 0}};
+    int ns = j->ncnt ? 6 : 5;
+    u8 h[20] = {0}; u32 at = 20 + (u32)ns * 40; u16 v2 = 0x8664; memcpy(h, &v2, 2); v2 = (u16)ns; memcpy(h + 2, &v2, 2);
     u32 symoff = at;
-    for (int k = 0; k < 5; k++) symoff += (s[k].data ? s[k].size : 0) + 10 * (s[k].nrel + (s[k].nrel > 0xFFFE));
+    for (int k = 0; k < ns; k++) symoff += (s[k].data ? s[k].size : 0) + 10 * (s[k].nrel + (s[k].nrel > 0xFFFE));
     memcpy(h + 8, &symoff, 4); memcpy(h + 12, &j->nsym, 4); fwrite(h, 1, 20, f);
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < ns; k++) {
         u8 e[40] = {0}; u32 big = s[k].nrel > 0xFFFE, nr = s[k].nrel + big, fl = s[k].flags | (big ? 0x01000000 : 0);
         memcpy(e, s[k].name, strlen(s[k].name)); memcpy(e + 16, &s[k].size, 4);
         if (s[k].data && s[k].size) memcpy(e + 20, &at, 4);
@@ -1736,7 +2039,7 @@ static int write_object(J *j) {
         if (nr) memcpy(e + 24, &at, 4);
         at += 10 * nr; v2 = (u16)(big ? 0xFFFF : nr); memcpy(e + 32, &v2, 2); memcpy(e + 36, &fl, 4); fwrite(e, 1, 40, f);
     }
-    for (int k = 0; k < 5; k++) { if (s[k].data && s[k].size) fwrite(s[k].data, 1, s[k].size, f); put_relocs(f, s[k].rel, s[k].nrel); }
+    for (int k = 0; k < ns; k++) { if (s[k].data && s[k].size) fwrite(s[k].data, 1, s[k].size, f); put_relocs(f, s[k].rel, s[k].nrel); }
     /* symbols: names of up to 8 bytes in place, others in the string table; $... are this object's own */
     u32 str = 4; char *st = malloc(j->nnames + 16);
     for (u32 k = 0; k < j->nsym; k++) {
@@ -1780,7 +2083,7 @@ __declspec(dllexport) u64 occ_compile(In *in) {
     }
     if (done && !write_object(j)) done = ~0ull;
     for (u32 k = 0; k < j->narena; k++) free(j->arena[k]);
-    free(j->arena); free(j->t); free(j->r); free(j->u); free(j->rel); free(j->urel); free(j->pd); free(j->names); free(j->sym); free(j->hash);
+    free(j->arena); free(j->t); free(j->r); free(j->u); free(j->rel); free(j->urel); free(j->pd); free(j->cnt); free(j->names); free(j->sym); free(j->hash);
     free(j->ins); free(j->la); free(j->blk_of); free(j->b); free(j->fix); free(j->stub); free(j->sc); free(j->to); free(j->tl); free(j);
     return done;
 }

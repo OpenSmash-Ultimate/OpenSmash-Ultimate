@@ -1,12 +1,15 @@
 /* Native side of tools/dev/occtest.py --mode calls: runs lifted functions (as the C path or occ compiled them) from
  * given states, with every function they reach replaced by a deterministic stub, and records the state at return.
- * Usage: occtest_calls <image> <image base, hex> <in.bin> <out.bin>
+ * Usage: occtest_calls <image> <image base, hex> <in.bin> <out.bin> [rounds]
+ * With rounds, each run that returned is repeated that often from the same state (the memory it wrote put back, the
+ * callees replaced by copies of what they returned the first time) and its fewest cycles go to `cycles`.
  *
  * Memory: a page touched for the first time (whatever the pointer, if user space can hold it) is mapped on the spot,
  * filled from its address alone - mostly pointers to more such pages, small numbers, floats - so a run goes on where it
  * would fault; the module's image is copy-on-write. After each run every slot that differs from what was there is
  * hashed (order does not matter) and put back. A run that loops for 0.3 s is stopped (the thread's context put back). */
 #define _CRT_SECURE_NO_WARNINGS
+#include <intrin.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +26,7 @@ extern const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[];
 extern const u32 rt_func_count;
 
 struct In { u32 idx, throws; u64 x[31], sp, v[64]; };
-struct Out { u64 x[31], sp, v[64], fault, calls, trace, writes, written; };
+struct Out { u64 x[31], sp, v[64], fault, calls, trace, writes, written, cycles; };
 
 static u64 calls, trace, budget, base, image_size;
 static u32 throws;
@@ -74,7 +77,11 @@ _Noreturn void rt_trap(Cpu *c, u64 pc, const char *why) {
 
 /* Every callee: mixes the argument registers into x0-x17 and v0-v7 (x18 and up kept, as a callee keeps x19-x28), and
  * now and then throws the guest exception a landing site takes. */
+struct Ret { u64 x[18], v[16]; };
+static struct Ret rets[401];
+static int replay;
 void occt_stub(Cpu *c, u64 addr) {
+    if (replay) { if (calls > 400) RaiseException(0xE0000004, 0, 0, NULL); struct Ret *r = &rets[calls++ % 401]; memcpy(c->x, r->x, sizeof r->x); memcpy(c->v, r->v, sizeof r->v); return; }
     u64 h = mix(addr ^ calls << 48);
     for (int i = 0; i < 18; i++) h = mix(h ^ c->x[i]);
     for (int i = 0; i < 8; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
@@ -85,6 +92,7 @@ void occt_stub(Cpu *c, u64 addr) {
     if (throws && h % throws == 0) RaiseException(EH_CODE, 0, 0, NULL);
     for (int i = 0; i < 18; i++) c->x[i] = pattern(h + 8 * i);
     for (int i = 0; i < 8; i++) { c->v[i].d[0] = pattern(h + 800 + 8 * i); c->v[i].d[1] = pattern(h + 1600 + 8 * i); }
+    memcpy(rets[calls - 1].x, c->x, sizeof rets->x); memcpy(rets[calls - 1].v, c->v, sizeof rets->v);
 }
 
 static u64 looked;
@@ -105,12 +113,13 @@ static CONTEXT home;
 static volatile LONG64 started, serial;
 static volatile int hung;
 static HANDLE runner;
+static ULONGLONG patience = 300;   /* (ms; OCCTEST_WAIT) */
 static DWORD WINAPI watch(void *arg) {
     (void)arg;
     for (;;) {
         Sleep(30);
         LONG64 s = serial, t = started;
-        if (!t || GetTickCount64() - t < 300) continue;
+        if (!t || GetTickCount64() - t < patience) continue;
         SuspendThread(runner);
         CONTEXT now = {.ContextFlags = CONTEXT_CONTROL};
         GetThreadContext(runner, &now);
@@ -119,9 +128,12 @@ static DWORD WINAPI watch(void *arg) {
     }
 }
 
+static u64 took;
 static u64 call(GuestFn *fn, Cpu *cpu) {
     __try {
+        unsigned aux; _mm_lfence(); u64 t0 = __rdtsc();
         fn(cpu);
+        took = __rdtscp(&aux) - t0; _mm_lfence();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         u64 code = GetExceptionCode();
         if (code == EXCEPTION_STACK_OVERFLOW) _resetstkoflw();
@@ -141,8 +153,29 @@ static __declspec(noinline) u64 run(GuestFn *fn, Cpu *cpu) {
     return hung ? HANG : r;
 }
 
+/* The memory a run wrote (addresses), to put it back before each repetition. */
+static u64 *wrote[1 << 16]; static u64 was[1 << 16]; static int nwrote;
+static void note(u64 a, u64 old) { if (nwrote < 1 << 16) { wrote[nwrote] = (u64 *)a; was[nwrote++] = old; } }
+static u64 bench(GuestFn *fn, const struct In *in, int rounds) {
+    static Cpu cpu;
+    u64 best = ~0ull;
+    if (nwrote == 1 << 16) return 0;
+    replay = 1;
+    for (int k = 0; k < rounds; k++) {
+        for (int i = 0; i < nwrote; i++) *wrote[i] = was[i];
+        memset(&cpu, 0, sizeof cpu);
+        memcpy(cpu.x, in->x, sizeof cpu.x); cpu.sp = in->sp; memcpy(cpu.v, in->v, sizeof cpu.v);
+        calls = 0;
+        if (run(fn, &cpu)) { best = 0; break; }
+        if (took < best) best = took;
+    }
+    replay = 0;
+    return best;
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) { fprintf(stderr, "usage: occtest_calls <image> <base> <in.bin> <out.bin>\n"); return 2; }
+    if (getenv("OCCTEST_WAIT")) patience = (ULONGLONG)atoi(getenv("OCCTEST_WAIT"));
     base = _strtoui64(argv[2], NULL, 16);
     HANDLE file = CreateFileA(argv[1], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     LARGE_INTEGER size = {0};
@@ -180,11 +213,16 @@ int main(int argc, char **argv) {
         memcpy(o->x, cpu.x, sizeof cpu.x);
         o->sp = cpu.sp;
         memcpy(o->v, cpu.v, sizeof cpu.v);
+        nwrote = 0;
         for (int i = 0; i < nblocks; i++) {
             for (u64 a = blocks[i]; a < blocks[i] + BLOCK; a += 8)
-                if (*(u64 *)a != pattern(a)) { o->written++; o->writes += mix(mix(a) ^ *(u64 *)a); }
-            VirtualFree((void *)blocks[i], 0, MEM_RELEASE);
+                if (*(u64 *)a != pattern(a)) { note(a, pattern(a)); o->written++; o->writes += mix(mix(a) ^ *(u64 *)a); }
         }
+        for (int i = 0; i < npages; i++)
+            for (u64 a = pages[i]; a < pages[i] + 4096 && a < base + image_size; a += 8)
+                if (*(u64 *)a != *(u64 *)(pristine_image + (a - base))) note(a, *(u64 *)(pristine_image + (a - base)));
+        if (argc > 5 && !o->fault) o->cycles = bench(rt_funcs[in[t].idx].fn, &in[t], atoi(argv[5]));
+        for (int i = 0; i < nblocks; i++) VirtualFree((void *)blocks[i], 0, MEM_RELEASE);
         for (int i = 0; i < npages; i++) {
             for (u64 a = pages[i]; a < pages[i] + 4096 && a < base + image_size; a += 8) {
                 u64 was = *(u64 *)(pristine_image + (a - base));

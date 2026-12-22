@@ -82,6 +82,7 @@ def _tools_digest():
     for n in SOURCES:
         with open(os.path.join(TOOLS, n), "rb") as f:
             h.update(f.read().replace(b"\r\n", b"\n"))
+    h.update(cc.ISA.encode())
     h.update(objcache.digest_files(objcache.header_files(cc.RUNTIME, "recomp.h", "hookable.h")).encode())
     return h.hexdigest()[:16]
 
@@ -91,10 +92,11 @@ def fingerprint_tag(name, env=None):
     m = mode(env)
     if not m or not applies(name, env):
         return ""
+    counted = " counted" * ((env or os.environ).get("SSBU_OCC_COUNT") == "1")
     if m == "all":
-        return f"\nocc all {tier(env)} {_tools_digest()}"
+        return f"\nocc all {tier(env)}{counted} {_tools_digest()}"
     e = _entry(name, env)
-    return f"\nocc {e[1]} {tier(env)} {_tools_digest()}" if e else ""
+    return f"\nocc {e[1]} {tier(env)}{counted} {_tools_digest()}" if e else ""
 
 
 def chosen(name, path, funcs, log=print, env=None):

@@ -57,7 +57,8 @@ def write(path, text):
 
 
 HEAP, HEAP_SIZE = 0x7E00000000, 0x400000   # (occtest_calls.c)
-IN_FMT, OUT_FMT = "<II31QQ64Q", "<31QQ64QQQQQQ"
+ROUNDS = [arg("--bench", "")] if arg("--bench", "") else []   # (--bench <rounds>)
+IN_FMT, OUT_FMT = "<II31QQ64Q", "<31QQ64QQQQQQQ"
 AV, HANG, OVERFLOW = 0xC0000005, 0xE0000005, 0xC00000FD
 
 
@@ -82,7 +83,11 @@ def rand_state(rng):
         if r < 0.8:
             return rng.randrange(20)
         return difftest.rand_x(rng)
-    v = [h for _ in range(32) for h in difftest.rand_v(rng)]
+    how = difftest.rand_v
+    if arg("--mode") == "words":   # (mostly special values and NaNs, one width a state)
+        r = rng.random()
+        how = difftest.rand_v_fp if r < 0.5 else (lambda g: difftest.rand_v_nan(g, 32)) if r < 0.75 else (lambda g: difftest.rand_v_nan(g, 64)) if r < 0.85 else how
+    v = [h for _ in range(32) for h in how(rng)]
     return struct.pack("<31QQ64Q", *[x() for _ in range(31)], HEAP + HEAP_SIZE // 2, *v)
 
 
@@ -95,7 +100,8 @@ def run_pair(args):
     raws = []
     for k, exe in enumerate(exes):
         out = os.path.join(work, f"out-{tag}-{k}.bin")
-        r = subprocess.run([exe, image, f"{base:x}", inp, out], capture_output=True, text=True, timeout=900)
+        r = subprocess.run([exe, image, f"{base:x}", inp, out] + ([] if alone else ROUNDS), capture_output=True, text=True, timeout=900,
+                           env={**os.environ, "OCCTEST_WAIT": "8000"} if alone else None)
         if r.returncode:
             raise RuntimeError(f"{exe}: {r.returncode:#x} {r.stderr[:500]}")
         with open(out, "rb") as f:
@@ -103,7 +109,7 @@ def run_pair(args):
         os.remove(out)
     os.remove(inp)
     size, isize = struct.calcsize(OUT_FMT), struct.calcsize(IN_FMT)
-    kinds, bad, full = Counter(), [], set()
+    kinds, bad, full, timed = Counter(), [], set(), []
 
     def differs(idx, why):
         # (a stray write of an earlier run may have reached this process's own memory: only a run that differs on its
@@ -112,11 +118,13 @@ def run_pair(args):
         if alone or all(run_pair((exes, image, base, rec, work, f"{tag}-{t}", True))[1] for _ in range(2)):
             bad.append((idx, why))
         else:
-            kinds["differed only after other runs"] += 1
+            kinds["not different alone (or only slower)"] += 1
 
     for t in range(len(records) // isize):
         idx = struct.unpack_from("<I", records, t * isize)[0]
         c, o, again = (struct.unpack_from(OUT_FMT, raw, t * size) for raw in raws)
+        cyc = c[101], o[101]
+        c, o, again = c[:101], o[:101], again[:101]
         if c != again and c != o:   # (a stray pointer into this process's own memory: the C path differs from itself)
             kinds["reads the test's own memory"] += 1
             continue
@@ -124,6 +132,8 @@ def run_pair(args):
         if {cf, of} & {AV, HANG, OVERFLOW}:   # (a dead load the optimiser dropped, a stopped loop: where it stops differs)
             if {cf, of} <= {AV, HANG, OVERFLOW}:
                 kinds["fault or endless on both"] += 1
+            elif of == AV and cf == 0:
+                kinds["a load nobody needs, which clang dropped"] += 1
             else:
                 differs(idx, f"only one stopped ({cf:#x} / {of:#x})")
             continue
@@ -136,12 +146,14 @@ def run_pair(args):
                 differs(idx, f"at the exception: C {c[96:]} occ {o[96:]}")
             continue
         kinds["complete"] += 1
+        if cyc[0]:
+            timed.append((idx, *cyc, c[97]))
         full.add(idx)
         if c != o:
             names = [f"x{i}" for i in range(31)] + ["sp"] + [f"v{i // 2}.d[{i & 1}]" for i in range(64)] + \
                 ["fault", "calls", "trace", "writes", "written"]
             differs(idx, "; ".join(f"{n}: C {a:#x} occ {b:#x}" for n, a, b in zip(names, c, o) if a != b)[:300])
-    return kinds, bad, full
+    return kinds, bad, full, timed
 
 
 def emit(lifter, funcs, obj):
@@ -160,6 +172,46 @@ def emit(lifter, funcs, obj):
     return occ.emit_object(lifter, funcs, obj, nat)
 
 
+def made_of_words(mod, found, sizes, rng, count):
+    """--mode words: functions made up of the module's own floating-point, vector and exclusive words, a few at a time in
+    a random order, an fcmp often followed by an instruction that reads its flags. (image, found, sizes)"""
+    words = set()
+    for a in found & sizes.keys() if isinstance(found, set) else found.keys() & sizes.keys():
+        words.update(struct.unpack_from(f"<{sizes[a] // 4}I", mod.image, a))
+    fp = sorted(w for w in words if (w >> 25 & 7) == 7 and w >> 28 & 15 not in (12, 13, 14, 15) or w & 0xDE000000 == 0x1E000000)
+    ex = sorted(w for w in words if w & 0x3F000000 == 0x08000000)
+    cmps, sels = [w for w in fp if w & 0xFF20FC07 == 0x1E202000], [w for w in fp if w & 0xFF200C00 == 0x1E200C00]
+    kinds = {}
+    for w in fp:   # (one of each operation as often as another, however often the game has it)
+        kinds.setdefault(w & (0xFFE0FC00 if w & 0x9F200000 == 0x0E200000 or w & 0xFF200000 == 0x1E200000 else 0xFF80F400), []).append(w)
+    kinds, code, funcs = list(kinds.values()), [], {}
+    while len(funcs) < count:
+        start, body = len(code), []
+        for _ in range(rng.randrange(1, 8)):
+            x = rng.random()
+            if x < 0.3 and cmps:
+                body.append(rng.choice(cmps))
+                if rng.random() < 0.3:
+                    body.append(0x91000400 | rng.randrange(8) << 5 | rng.randrange(8))         # add x, x, #1
+                cond, y = rng.randrange(14), rng.random()
+                if y < 0.35:
+                    body.append(0x54000040 | cond)                                              # b.cond over the next one
+                    body.append(rng.choice(rng.choice(kinds)))
+                elif y < 0.6:
+                    body.append(0x9A800000 | rng.randrange(1, 9) << 16 | cond << 12 | rng.randrange(2) << 10 | rng.randrange(9) << 5 | rng.randrange(9))
+                elif y < 0.9 and sels:
+                    body.append(rng.choice(sels) & ~0xF000 | cond << 12)
+                else:                                                                           # two that read them
+                    body += [0x9A9F07E0 | cond << 12 | 9, 0x9A9F07E0 | rng.randrange(14) << 12 | 10]
+            elif x < 0.36 and ex:
+                body.append(rng.choice(ex))
+            else:
+                body.append(rng.choice(rng.choice(kinds)))
+        funcs[4 * start] = 4 * (len(body) + 1)
+        code += body + [0xD65F03C0]
+    return struct.pack(f"<{len(code)}I", *code).ljust(len(code) * 4 + 65536, b"\0"), {a: "eh" for a in funcs}, funcs
+
+
 def calls_mode():
     """--mode calls."""
     from eh import landing_pads
@@ -174,9 +226,19 @@ def calls_mode():
     mod, base = Module(nso), nro_base(nso)
     found, sizes = discover(mod)
     pads = landing_pads(mod)
+    if arg("--mode") == "words":
+        image, found, sizes = made_of_words(mod, found, sizes, rng, want)
+        mod, pads, base = type("Made", (), {"image": image}), {}, 0x7300000000
+        image_path = os.path.join(work, "words.bin")
+        with open(image_path, "wb") as f:
+            f.write(image)
     funcs = sorted((a, sizes[a]) for a, s in found.items() if "eh" in s and 8 <= sizes[a] <= 4 * int(arg("--max-size", "3000")))
     rng.shuffle(funcs)
     lifter = Lifter(mod.image, set(found), base, pads=pads)
+    if arg("--ran", "0") == "1":   # (only the functions the coverage list has: the ones that run in play)
+        import coldcode
+        ran = coldcode._load(coldcode.LIST)[os.path.basename(nso)[:-4]][2]
+        funcs = [f for f in funcs if f[0] in ran]
     only = {int(a, 16) - base for a in arg("--only", "").split(",") if a}
     chosen, taken, called = [], set(), set()
     for start, size in funcs:
@@ -224,14 +286,22 @@ def calls_mode():
     step = max(1, len(recs) // (jobs * 4))
     jobs_ = [((c_exe, o_exe, c_again), image_path, base, b"".join(recs[k:k + step]), work, k) for k in range(0, len(recs), step)]
     assert all(len(r) == isize for r in recs[:1])
-    kinds, bad, full = Counter(), [], set()
+    kinds, bad, full, timed = Counter(), [], set(), []
     with Pool(jobs) as pool:
-        for k, b, fu in pool.imap_unordered(run_pair, jobs_):
+        for k, b, fu, ti in pool.imap_unordered(run_pair, jobs_):
             kinds.update(k)
             bad += b
             full |= fu
+            timed += ti
     print(f"{len(recs):,} runs: " + ", ".join(f"{k} {v:,}" for k, v in kinds.most_common())
           + f"; functions with a complete run {len(full):,}")
+    if timed:   # (--bench: cycles at best, the same runs; the callees' copies and the timer itself are in both)
+        same = [t for t in timed if t[2]]
+        tc, to = sum(t[1] for t in same), sum(t[2] for t in same)
+        print(f"cycles: {len(same):,} runs, C {tc:,} occ {to:,} ({to / tc:.3f}x); calls {sum(t[3] for t in same):,}; "
+              f"occ slower in {sum(t[2] > t[1] * 1.05 + 5 for t in same):,}, faster in {sum(t[1] > t[2] * 1.05 + 5 for t in same):,}")
+        with open(os.path.join(work, "bench.tsv"), "w") as f:
+            f.writelines(f"{base + chosen[i][0]:x}\t{chosen[i][1] // 4}\t{a}\t{b}\t{n}\n" for i, a, b, n in same)
     failing = Counter(i for i, _w in bad)
     print(f"DIFFERENT: {len(bad):,} runs in {len(failing):,} functions")
     for i, n in failing.most_common(int(arg("--show", "8"))):
@@ -240,7 +310,7 @@ def calls_mode():
 
 
 def main():
-    if arg("--mode", "leaf") == "calls":
+    if arg("--mode", "leaf") in ("calls", "words"):
         return calls_mode()
     nso, image_path = sys.argv[1], sys.argv[2]
     work = arg("--work")
