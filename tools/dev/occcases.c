@@ -62,6 +62,7 @@ QUIET static void finish(J *j) {                               /* what was gone 
     if (kind_ < 0 || !nlist) return;
     const u8 *g = got + j->start / 4; int kind = kind_; u32 i = at_, ok; u8 m;
     const Ins *n = i < j->nins ? &j->ins[i] : 0;
+    if (!n && (kind == FOR_DECODE || kind == FOR_CODE || kind == FOR_NEXT)) return;   /* (of a function that was left out, and the next one has begun) */
 #define WAYS(op) ((op) == I_BCOND || (op) == I_CBZ || (op) == I_TBZ)
     if (kind == FOR_FUNCTION) ok = g[0] & RAN;
     else {
@@ -77,12 +78,13 @@ told:;
         e_used[x]++; if (ok) e_tested[x]++;
         if (!e_at[x] || (ok && e_tested[x] == 1)) e_at[x] = j->in->base + j->start + 4 * i;
     }
-    if (others && kind != FOR_FUNCTION && !is_known(h)) {
+    int tell = kind != FOR_FUNCTION;                           /* (with the tested ones given: only the others go in the table) */
+    if (others && tell && (tell = !is_known(h))) {
         u64 a = h, b = h;
         for (u32 k = 0; k < ngrown; k++) for (u32 e = grown[k] - 1; e <= grown[k] && e < nlist; e++) { u64 x = stir(list[e] * 0x9E3779B97F4A7C15ull + (u64)kind + 1); b -= x; if (e < grown[k]) a -= x; }
-        if (!ngrown || !(is_known(a) || is_known(b))) { u8 *o = &others[j->start / 4]; if (*o < 255) ++*o; }
+        if (ngrown && (is_known(a) || is_known(b))) tell = 0; else { u8 *o = &others[j->start / 4]; if (*o < 255) ++*o; }
     }
-    if (kind != FOR_FUNCTION) { Case *c = case_of(h | 1); c->used++; c->kind = (u32)kind; c->size = nlist; if (ok) c->tested++;
+    if (tell) { Case *c = case_of(h | 1); c->used++; c->kind = (u32)kind; c->size = nlist; if (ok) c->tested++;
         { static u64 dice = 1; u64 at = j->in->base + j->start + 4 * i; dice = stir(dice + 0x9E3779B97F4A7C15ull); if (c->used <= 4) c->some[c->used - 1] = at; else if (dice % c->used < 4) c->some[dice % c->used] = at; }
         if (!c->pc || (ok && c->tested == 1)) c->pc = j->in->base + j->start + 4 * i; }
 }

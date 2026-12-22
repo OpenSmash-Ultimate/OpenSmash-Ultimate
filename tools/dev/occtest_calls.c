@@ -34,13 +34,13 @@ struct Out { u64 x[31], sp, v[64], fault, calls, trace, writes, written, cycles;
 
 static u64 calls, trace, budget, base, image_size;
 static u32 throws;
-static int rich;   /* (occsweep.c: memory with little but pointers in it) */
+static int rich, all_pointers;   /* (occsweep.c: memory with little but pointers in it; with nothing else) */
 static u8 *pristine_image;
 
 static u64 mix(u64 h) { h ^= h >> 31; h *= 0x7FB5D329728EA185ull; h ^= h >> 27; h *= 0x81DADEF4BC2DD44Dull; return h ^ h >> 33; }
 static u64 pattern(u64 a) {   /* the 8-byte slot at a, before anything wrote it */
     u64 h = mix(a);
-    if (rich && (h & 31) < 29) return HEAP + (h >> 8 & HEAP_MASK);
+    if (rich && (h & 31) < (all_pointers ? 32 : 29)) return HEAP + (h >> 8 & HEAP_MASK);
     switch (h & 15) {
     case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7: return HEAP + (h >> 8 & HEAP_MASK);
     case 8: case 9: return (h >> 8 & 15) | (h >> 16 & 15) << 32;
@@ -87,6 +87,9 @@ struct Ret { u64 x[18], v[16], more[12]; };
 /* A Skyline plugin's callee (LLVM's outlined helpers) finds every register in the context and may change any, and the
  * flags come and go in FPSR (tools/lift.py). */
 static void plugin_change(Cpu *c, const u64 *m) { for (int i = 0; i < 10; i++) c->x[19 + i] = m[i]; c->fpsr = (u32)m[10]; }
+#ifndef WHOLE
+#define WHOLE(addr) occt_plugin                               /* whether that callee sees, and may change, the kept registers too */
+#endif
 static struct Ret rets[401];
 static int replay, dump;
 void occt_stub(Cpu *c, u64 addr) {
@@ -101,10 +104,11 @@ void occt_stub(Cpu *c, u64 addr) {
     for (int i = 0; i < 18; i++) h = mix(h ^ c->x[i]);
     for (int i = 0; i < 8; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
     h = mix(h ^ c->sp ^ c->x[29] * 5 ^ c->x[30] * 7);
-    if (occt_plugin) {
+    int whole_ = WHOLE(addr);
+    if (whole_) {
         for (int i = 18; i < 29; i++) h = mix(h ^ c->x[i]);
         for (int i = 8; i < 32; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
-        h = mix(h ^ c->fpsr);
+        if (occt_plugin) h = mix(h ^ c->fpsr);
     }
     calls++;
     trace = mix(trace ^ h);
@@ -112,10 +116,10 @@ void occt_stub(Cpu *c, u64 addr) {
     if (throws && h % throws == 0) RaiseException(EH_CODE, 0, 0, NULL);
     for (int i = 0; i < 18; i++) c->x[i] = pattern(h + 8 * i);
     for (int i = 0; i < 8; i++) { c->v[i].d[0] = pattern(h + 800 + 8 * i); c->v[i].d[1] = pattern(h + 1600 + 8 * i); }
-    if (occt_plugin) {
+    if (whole_) {
         u64 *m = rets[calls - 1].more;
         for (int i = 0; i < 10; i++) m[i] = mix(h + i) & 3 ? c->x[19 + i] : pattern(h + 2400 + 8 * i);
-        m[10] = (c->fpsr & 0x0FFFFFFF) | (u32)(h >> 7) << 28;
+        m[10] = occt_plugin ? (c->fpsr & 0x0FFFFFFF) | (u32)(h >> 7) << 28 : c->fpsr;
         plugin_change(c, m);
     }
     memcpy(rets[calls - 1].x, c->x, sizeof rets->x); memcpy(rets[calls - 1].v, c->v, sizeof rets->v);
