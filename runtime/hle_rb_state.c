@@ -2522,6 +2522,7 @@ typedef struct Slot {
     u64 main_base, main_frame;
     void *main_fiber;
     u8 *main_stack; u64 main_n;
+    u8 *stk; u64 stk_cap;   /* (stk_keep: every stack of this state and its thread records in one buffer that stays with the slot) */
     ThrSave *thr; u32 nthr;          /* per thread record (recs[] order) */
     Undo undo;                       /* this state's pages the next save overwrote in the shadow */
 } Slot;
@@ -2572,15 +2573,25 @@ static void undo_uskip_marks(int age, int on) {
     }
 }
 
+/* SSBU_RB_STACK_KEEP (on; 0: as before): a state's thread records and host stacks (32 KB, and some 100 KB of 25 threads' and the
+ * main one's) go into one buffer the slot keeps, as the undo records' do and the kernel's snapshots (SSBU_RB_KPOOL). Before,
+ * each was its own block, made at every save and freed when the state went, and the two of over 16 KB (the records, the main
+ * stack) took 0.16 to 0.29 ms a save between them, by how the process's heap was left by then. */
+static int stk_keep(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_STACK_KEEP"); v = !(e && *e == '0'); }
+    return v;
+}
+
 static void slot_free(Slot *s) {
     if (s->freed) fprintf(stderr, "[rb] DOUBLE slot_free: slot %d, have %d, head %d, count %d, size %d, net %p\n",
                           (int)(s - ring), s->have, ring_head, ring_count, ring_size, s->net);
     s->freed = 1;
     gdef_settle();
-    for (u32 i = 0; i < s->nthr; i++) free(s->thr[i].stack);
-    free(s->thr); s->thr = NULL; s->nthr = 0;
+    if (!s->stk) { for (u32 i = 0; i < s->nthr; i++) free(s->thr[i].stack); free(s->thr); }
+    s->thr = NULL; s->nthr = 0;
     free(s->fs); s->fs = NULL;
-    kernel_rb_free(s->kernel); fiber_rb_free(s->fibers); setjmp_rb_free(s->setjmps); free(s->vi); free(s->audio); free(s->net); ipc_rb_free(s->ipc); free(s->main_stack); rb_map_free(s->map);
+    kernel_rb_free(s->kernel); fiber_rb_free(s->fibers); setjmp_rb_free(s->setjmps); free(s->vi); free(s->audio); free(s->net); ipc_rb_free(s->ipc); if (!s->stk) free(s->main_stack); rb_map_free(s->map);
     s->kernel = s->fibers = s->setjmps = s->vi = s->audio = s->ipc = s->map = NULL; s->main_stack = NULL; s->net = NULL;
     s->undo.n = 0;   /* (its buffers stay, for the next state in this slot) */
     s->have = 0;
@@ -2635,11 +2646,18 @@ static void ring_keep(int keep) {
     while (ring_count > keep) { slot_free(slot_at(ring_count - 1)); ring_count--; }
 }
 
+/* The stack buffers of the slots that hold no state given back: a fight is over (hle_rb_core.c), or the ring changes size. */
+void rb_stacks_release(void) {
+    for (int i = 0; i < RING_MAX; i++)
+        if (!ring[i].have) { free(ring[i].stk); ring[i].stk = NULL; ring[i].stk_cap = 0; }
+}
+
 /* N states (1..64), before the first save. */
 void rb_ring_size(int n) {
     if (n < 1) n = 1;
     if (n > RING_MAX) n = RING_MAX;
     ring_keep(0);
+    rb_stacks_release();
     ring_size = n; ring_head = 0;
 }
 int rb_ring_count(void) { return ring_count; }
@@ -2855,22 +2873,36 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     u64 thread_bytes = 0;
     s->threads = 0;
     s->nthr = (u32)nrecs;
-    s->thr = calloc(s->nthr ? s->nthr : 1, sizeof *s->thr);
+    s->main_base = stack_base();
+    s->main_n = s->main_base - s->main.Rsp;
+    u8 *at = NULL;
+    if (stk_keep()) {
+        u64 recs_n = (s->nthr * sizeof *s->thr + 15) & ~15ull, need = recs_n + s->main_n;
+        for (u32 i = 0; i < s->nthr; i++) if (recs[i]->kthread != c->thread && recs[i]->in_park) need += (recs[i]->base - recs[i]->now.Rsp + 15) & ~15ull;
+        if (need > s->stk_cap) {   /* (half as much again: the stacks differ by some KB from save to save) */
+            free(s->stk);
+            s->stk_cap = need + need / 2;
+            s->stk = malloc(s->stk_cap);
+        }
+        at = s->stk;
+        if (at) { s->thr = (ThrSave *)at; memset(at, 0, recs_n); at += recs_n; }
+    }
+    if (!at) s->thr = calloc(s->nthr ? s->nthr : 1, sizeof *s->thr);
     for (u32 i = 0; i < s->nthr; i++) {
         RbThread *t = recs[i];
         if (t->kthread == c->thread || !t->in_park) continue;
         ThrSave *ts = &s->thr[i];
         ts->saved = t->now; ts->saved_base = t->base; ts->saved_fiber = t->fiber;
         ts->n = t->base - t->now.Rsp;
-        ts->stack = malloc(ts->n);
+        if (at) { ts->stack = at; at += (ts->n + 15) & ~15ull; }
+        else ts->stack = malloc(ts->n);
         memcpy(ts->stack, (void *)(uintptr_t)t->now.Rsp, ts->n);
         ts->in_save = 1;
         thread_bytes += ts->n;
         s->threads++;
     }
-    s->main_base = stack_base(); s->main_frame = frame; s->main_fiber = current_fiber();
-    s->main_n = s->main_base - s->main.Rsp;
-    s->main_stack = malloc(s->main_n);
+    s->main_frame = frame; s->main_fiber = current_fiber();
+    s->main_stack = at ? at : malloc(s->main_n);
     memcpy(s->main_stack, (void *)(uintptr_t)s->main.Rsp, s->main_n);
     if (!main_scratch) main_scratch = VirtualAlloc(NULL, SCRATCH, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     s->have = 1; s->seq = ++saves; s->tag = rb_save_tag;
