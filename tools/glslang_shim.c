@@ -21,6 +21,7 @@
 #include <glslang/Public/resource_limits_c.h>
 
 #include "../runtime/gpu_spirv.h"
+#include "spirv_simplify.h"
 
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static BOOL CALLBACK start(PINIT_ONCE o, PVOID arg, PVOID *ctx) {
@@ -33,8 +34,19 @@ __declspec(dllexport) void ssbu_spirv_free(uint32_t *words) { free(words); }
 /* What made the SPIR-V: this file's revision (bump SHIM_REVISION when what it asks of glslang or
  * rewrites in its SPIR-V changes) and glslang's version, as revision << 24 | major << 16 |
  * minor << 8 | patch. The cache's file names carry it (gpu_shader_cache.h's
- * shader_cache_file_spv), so another DLL never reads this one's files. Never 0. */
+ * shader_cache_file_spv), so another DLL never reads this one's files. Never 0.
+ * (Still 1 with spirv_simplify.h in the place of glslang's own passes: the same programs, bindings and descriptor kinds,
+ * only other instructions, so a player's files of before serve beside the new ones, and so do the lists of pipelines.
+ * A fix to a program that was made wrong does need a new number.) */
 #define SHIM_REVISION 1
+
+/* SSBU_GLSLANG_LEGALIZE=1: glslang's HLSL legalization (SPIRV-Tools' RegisterLegalizationPasses) as before
+ * spirv_simplify.h, to compare with. */
+static int legalize(void) {
+    static volatile int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_GLSLANG_LEGALIZE"); v = e && *e == '1'; }
+    return v;
+}
 __declspec(dllexport) unsigned ssbu_glslang_version(void) {
     return (unsigned)SHIM_REVISION << 24 | (GLSLANG_VERSION_MAJOR & 0xFF) << 16 | (GLSLANG_VERSION_MINOR & 0xFF) << 8 | (GLSLANG_VERSION_PATCH & 0xFF);
 }
@@ -97,7 +109,9 @@ __declspec(dllexport) int ssbu_hlsl_to_spirv(int stage, const char *hlsl, uint32
     }
     glslang_spv_options_t opt;
     memset(&opt, 0, sizeof opt);
-    opt.disable_optimizer = false;   /* (HLSL's legalisation: opaque arguments, copies of resources) */
+    /* No SPIRV-Tools passes: ~33 for HLSL (opaque arguments, copies of resources - neither is in gpu_shader.c's dialect),
+     * six sevenths of a program's time here. spirv_simplify.h does what the drivers' compile times need, below. */
+    opt.disable_optimizer = !legalize();
     opt.strip_debug_info = true;
     glslang_program_SPIRV_generate_with_options(pr, in.stage, &opt);
     size_t n = glslang_program_SPIRV_get_size(pr);
@@ -105,6 +119,13 @@ __declspec(dllexport) int ssbu_hlsl_to_spirv(int stage, const char *hlsl, uint32
     if (msg && msg[0] && log_size) snprintf(log, log_size, "%s", msg);
     if (n && (*words = malloc(n * sizeof **words))) {
         glslang_program_SPIRV_get(pr, *words);
+        uint32_t *simple;
+        size_t nsimple;
+        if (!legalize() && spirv_simplify(*words, n, &simple, &nsimple)) {   /* (0: something it doesn't know - glslang's stays, valid as it is) */
+            free(*words);
+            *words = simple;
+            n = nsimple;
+        }
         *count = n;
         ok = 1;
         /* glslang types a Buffer<uint> as an image of format R32ui; read through a uniform texel buffer (sampled, not
