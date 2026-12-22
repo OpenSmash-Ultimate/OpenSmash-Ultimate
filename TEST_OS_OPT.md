@@ -1,8 +1,17 @@
-# OpenSmash test build 0.6.4-osopt.1 (branch `test/os-opt`)
+# OpenSmash test build 0.6.4-osopt.2 (branch `test/os-opt`)
 
 **A test build, not a release.** It is v0.6.3 plus the 20-21/12 optimisation work, with the candidate switches turned on.
-The game log says `[boot] OpenSmash TEST BUILD 0.6.4-osopt.1` at its start. Install it into a **new, empty folder**,
+The game log says `[boot] OpenSmash TEST BUILD 0.6.4-osopt.2` at its start. Install it into a **new, empty folder**,
 never over your normal OpenSmash.
+
+## Fixed in test 2 (0.6.4-osopt.2)
+
+- **The base game as a compressed `.nsz`:** with Save disk space on, the game stopped starting after the install ("Game file
+  not found"). The set-up now keeps the unpacked copy the game reads (about 14.6 GB in `dump\nsz`). While it unpacks your
+  `.nsz` it needs about 30 GB more free disk space than below. A base `.xci` or `.nsp` needs no copy.
+- **The game file renamed or moved, then set up again:** the launcher no longer asks for the file at its old place.
+- **Online rollback matches with Ice Climbers** no longer desync. The other player needs the fix too: v0.6.3 and test 1
+  do not have it, so test this with someone who also has test 2.
 
 ## What changed (against v0.6.3)
 
@@ -32,7 +41,7 @@ Not in this build: native zstd (`SSBU_ZSTD_NATIVE`) and the generator switches (
 
 1. Make an **empty folder** on a drive with ~35 GB free, e.g. `C:\OpenSmash-test` (not the Desktop, Documents or a
    cloud-synced folder).
-2. Extract `OpenSmash-0.6.4-osopt.1-test-Windows-x64.zip` into it (`OpenSmash.exe` must be right inside the folder).
+2. Extract `OpenSmash-0.6.4-osopt.2-test-Windows-x64.zip` into it (`OpenSmash.exe` must be right inside the folder).
 3. Run `OpenSmash.exe` from that folder. The installer window opens: point it at your game files (13.0.5 update next to
    the base game), your keys and (optional) firmware, then **Set up and build**. It takes 30 min to a few hours; it
    resumes if stopped. Everything it prints is in `install.log`.

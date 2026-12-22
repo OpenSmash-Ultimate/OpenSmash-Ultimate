@@ -1,3 +1,3 @@
-0.6.4-osopt.1
+0.6.4-osopt.2
 # test/os-opt: a test build, not a release (TEST_OS_OPT.md). The installer builds the game DLL and compiles the
 # runtime from these sources; tools/runtime_fetch.py never puts a release runtime over it.
