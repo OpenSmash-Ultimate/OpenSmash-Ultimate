@@ -944,7 +944,10 @@ def recover(patch, cfg, bad, dry_run=False):
 
 
 def write_patch_data(patch, path, end):
-    """The patch's own data, decrypted, as one plain file (romfs_patch.bin)."""
+    """The patch's own data, decrypted, as one plain file (romfs_patch.bin). From an .nsz it is there already
+    (tools/nsz.py Split): moved, not written again."""
+    if patch.nca.split and patch.sec.start == 0x4000 and patch.nca.split.take(path, end):
+        return
     chunk, done, t0 = 64 << 20, 0, time.time()
     with open(path + ".partial", "wb") as f:
         while done < end:

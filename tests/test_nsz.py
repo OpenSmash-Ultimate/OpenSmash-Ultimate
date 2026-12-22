@@ -112,5 +112,73 @@ class NszTests(unittest.TestCase):
             self.assertGreater(len(said), made, 'made again once the .nsz changed')
 
 
+@unittest.skipUnless(sys.platform == 'win32', 'Windows only')
+class SplitTests(unittest.TestCase):
+    """A split plain copy: one section decrypted in a file of its own, a hole in its place (nsz.Split)."""
+    END = 0x4000 + 0x28000   # (the hole ends inside the encrypted section: both kinds of piece)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='nsz-split-test-')
+        self.addCleanup(temp.cleanup)
+        self.top = Path(temp.name)
+        self.cache = str(self.top / 'cache')
+        self.src = str(self.top / 'game.nsz')
+        self.asked = 0
+
+    def make(self, blocks=False, split=True):
+        Path(self.src).write_bytes(pfs0([('aa.ncz', ncz_bytes(blocks)), ('aa.tik', b'ticket')]))
+
+        def ask():
+            self.asked += 1
+            return 'aa.ncz', self.END
+        return nsz.plain_nsp(self.src, self.cache, log=lambda _l: None, split=ask if split else None)
+
+    def check(self, out):
+        with open(out, 'rb') as f:
+            at = {n: o for n, o, _s in nsz.pfs0(f)}['aa.nca']
+        split, body, whole = nsz.Split.of(out, at), plain_body(), nca_bytes()
+        self.addCleanup(split.close)
+        for off, size in ((0x4000, 16), (0x4000, self.END - 0x4000), (0x14321, 0x9999), (self.END - 5, 5)):
+            self.assertEqual(split.read(off, size), body[off - 0x4000:off - 0x4000 + size])
+        got = entries_of(out)
+        self.assertEqual(got['aa.nca'][:0x4000], whole[:0x4000])
+        self.assertEqual(got['aa.nca'][self.END:], whole[self.END:])
+        self.assertEqual(got['aa.nca'][0x4000:self.END], bytes(self.END - 0x4000))
+        self.assertEqual(got['aa.tik'], b'ticket')
+        self.assertIsNone(nsz.Split.of(out, at + 1))
+        return split
+
+    def test_both_forms(self):
+        for blocks in (False, True):
+            self.check(self.make(blocks)).close()
+
+    def test_taken(self):
+        out = self.make()
+        split, dest = self.check(out), self.top / 'patch.bin'
+        self.assertTrue(split.take(str(dest), 0x20000))
+        self.assertEqual(dest.read_bytes(), plain_body()[:0x20000])
+        self.check(out).close()                                # (read from it and from the tail now)
+        self.assertFalse(nsz.Split(out).take(str(dest), 0x20000))   # (applied again: copied)
+        split.close()
+        self.assertEqual(self.make(), out)                    # (the same .nsz, whole: not made again)
+        self.assertEqual(self.asked, 1)
+        dest.unlink()
+        self.check(self.make()).close()                       # (the data gone: made again)
+        self.assertEqual(self.asked, 2)
+
+    def test_a_whole_copy_after_a_split_one(self):
+        out = self.make()
+        self.assertTrue((Path(out + '.src')).read_text().strip().endswith(' split'))
+        Path(out + '.body').unlink()
+        self.assertEqual(entries_of(self.make(split=False))['aa.nca'], nca_bytes())
+        self.assertFalse(os.path.exists(out + '.split'))
+
+    def test_wanted(self):
+        self.assertTrue(nsz.split_wanted({'SSBU_TRIM': 'c,nsp,map'}))
+        self.assertFalse(nsz.split_wanted({}))
+        self.assertFalse(nsz.split_wanted({'SSBU_TRIM': 'c,map'}))
+        self.assertFalse(nsz.split_wanted({'SSBU_TRIM': 'c,nsp', 'SSBU_NSZ_SPLIT': '0'}))
+
+
 if __name__ == '__main__':
     unittest.main()

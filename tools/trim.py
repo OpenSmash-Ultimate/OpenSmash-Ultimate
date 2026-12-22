@@ -88,6 +88,14 @@ def trim_c(folder, dry=False):
     return freed, len(go), None
 
 
+def on_disk(path):
+    try:
+        import compact
+        return compact.allocated(path)
+    except Exception:
+        return os.path.getsize(path)
+
+
 def trim_nsp(tree, dry=False):
     """dump\\nsz's plain copies, once the game's files are all set up (build_game.py --check-ready)."""
     cache = os.path.join(tree, "dump", "nsz")
@@ -100,8 +108,8 @@ def trim_nsp(tree, dry=False):
     freed = count = 0
     for n in os.listdir(cache):
         p = os.path.join(cache, n)
-        if os.path.isfile(p) and n.lower().endswith((".nsp", ".nsp.src", ".nsp.partial")):
-            freed += os.path.getsize(p)
+        if os.path.isfile(p) and n.lower().endswith((".nsp", ".nsp.src", ".nsp.partial", ".nsp.split", ".nsp.body", ".nsp.tail")):
+            freed += on_disk(p)   # (a split copy has a hole: tools/nsz.py)
             count += 1
             if not dry:
                 os.remove(p)

@@ -90,6 +90,8 @@ class Section:
     def read_raw(self, off, size, ctr_hi=None):
         """Read decrypted bytes at an offset relative to the section start. `ctr_hi` replaces
         the section's upper counter (an update's RomFS changes it per region: see update.py)."""
+        if self.nca.split and self.start + off + size <= self.nca.split.end:   # (decrypted already, in a file of its own)
+            return self.nca.split.read(self.start + off, size)
         if self.enc_type == 1 or self.nca.plaintext:
             self.nca.f.seek(self.nca.base + self.start + off)
             return self.nca.f.read(size)
@@ -115,6 +117,10 @@ class Nca:
         rights id -> encrypted title key pairs (the container's tickets) to title.keys."""
         self.path = path
         self.base = offset
+        self.split = None
+        if os.path.exists(path + ".split"):   # (an .nsz's plain copy, split: tools/nsz.py)
+            import nsz
+            self.split = nsz.Split.of(path, offset)
         self.f = open(path, "rb")
         self.f.seek(offset)
         prod = load_keys(os.path.join(keydir, "prod.keys"))
