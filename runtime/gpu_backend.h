@@ -98,6 +98,12 @@ int gfx_draw_logging(void);   /* a frame's draws are being logged (debugging) */
 void *gfx_window_handle(void);   /* the game's window (an HWND), to own dialogs */
 void gfx_status_lines(void);   /* (host.c's [status]) the back end's own lines, if any */
 void gfx_closing(void);        /* the game is about to end (Direct3D: see gpu_d3d11.c's "first draws") */
+#ifdef __linux__
+/* (gpu_d3d11.c, for either back end) */
+void gfx_game_lock_take(void);   /* <shader cache>/game.lock held from here on: a game runs (Prepare Shaders pauses for it) */
+int gfx_game_running(void);      /* whether another process holds it */
+void gfx_exit_at_once(void);     /* from here on exit() ends the process without the C++ libraries' destructors */
+#endif
 #ifdef __APPLE__
 /* (macOS, gpu.c's copy engine) the picture the GPU drew at guest address `guest`, which only the
  * host has: its pixels at the game's size (4 bytes each, as the format keeps them in memory; rows

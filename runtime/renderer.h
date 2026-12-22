@@ -8,7 +8,7 @@
  * on any other card and whenever Vulkan cannot start. vulkan and
  * direct3d11 choose one. "d3d11", which every default display.ini before auto was written with,
  * counts as auto (so AMD players get Vulkan without editing it); direct3d11 (or dx11, direct3d)
- * is Direct3D 11 whatever the card.
+ * is Direct3D 11 whatever the card. On Linux the Vulkan back end draws only when vulkan asks for it.
  *
  * Plain C, no system headers: tools/dev/renderertest.c checks the names on any system. */
 #pragma once

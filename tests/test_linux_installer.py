@@ -387,6 +387,7 @@ class PartsTests(unittest.TestCase):
         self.assertTrue({'dxvk-native', 'dxvk-headers/include/native', 'dxvk-headers/include/native/directx'} <= wheres)
         self.assertTrue(any(w.startswith('src/vkd3d-') for w in wheres))
         self.assertTrue(any(w.startswith('src/SPIRV-Headers-') for w in wheres))
+        self.assertIn('glslang', wheres)   # (build_glslang.py's DIR)
         for p in il.PARTS:
             self.assertRegex(p[2], r'^[0-9a-f]{64}$')
             self.assertTrue(p[1].startswith('https://'))

@@ -460,7 +460,7 @@ static HANDLE game_mutex;                          /* (WARM_GAME) held while the
  * compile in the menus and the first matches. */
 #define WARM_GAME_LOCK "game.lock"
 static const char *cache_dir(void);
-static void game_lock_take(void) {
+void gfx_game_lock_take(void) {   /* (gpu_vk.c's start too) */
     static int fd = -1;   /* (kept open for the process's life: the lock goes with it) */
     if (fd >= 0) return;
     char path[1100];
@@ -480,6 +480,7 @@ static void exit_now(int code, void *unused) {
     fflush(NULL);
     _exit(code);
 }
+void gfx_exit_at_once(void) { on_exit(exit_now, NULL); }   /* (gpu_vk.c's start too: the driver's threads are the same) */
 #endif
 
 /* Direct3D 11 is DXVK's: always on Linux; on Windows when d3d11.dll is not the system's (the
@@ -749,7 +750,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
      * after "drawing with", before the built-in shaders were compiled) */
     game_mutex = CreateMutexA(NULL, FALSE, WARM_GAME);
 #else
-    game_lock_take();   /* (the same for Linux: WARM_GAME_LOCK) */
+    gfx_game_lock_take();   /* (the same for Linux: WARM_GAME_LOCK) */
 #endif
     gfx_renderer_start(window);   /* (display.ini's renderer: this one draws unless another can: gpu_renderer.c) */
 
@@ -940,7 +941,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
     }
     else if (!prewarm) fprintf(stderr, "[gfx] prewarm: off (SSBU_SHADER_PREWARM=1 turns it on)\n");
 #ifdef __linux__
-    on_exit(exit_now, NULL);
+    gfx_exit_at_once();
 #endif
     ready = 1;
     fprintf(stderr, "[gfx] Direct3D 11 ready%s\n", compile_dev ? " (shaders compile on a device of their own first)" : "");
@@ -2730,7 +2731,7 @@ static int warm_lock(const char *dir) {
     return fd;
 }
 
-/* Whether a game runs now (it holds WARM_GAME_LOCK shared, game_lock_take): taken exclusively, and let go at once,
+/* Whether a game runs now (it holds WARM_GAME_LOCK shared, gfx_game_lock_take): taken exclusively, and let go at once,
  * only when none does. */
 static int game_running(const char *dir) {
     char path[1100];
@@ -2741,6 +2742,7 @@ static int game_running(const char *dir) {
     close(fd);
     return running;
 }
+int gfx_game_running(void) { return game_running(cache_dir()); }   /* (gpu_vk.c's warm-only pass) */
 
 /* The driver's part of warm.done's key, which a driver update changes (as the UMD version does on
  * Windows). DXVK's libraries are what turn the DXBC into Vulkan pipelines; their size and date

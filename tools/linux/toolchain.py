@@ -12,6 +12,7 @@ Everything third-party lives outside the repository: in this checkout's deps/lin
   dxvk-native/    DXVK's native Linux libraries (Direct3D 11 on Vulkan)
   dxvk-headers/   their headers (DXVK's include/native and mingw-directx-headers)
   src/vkd3d-*/    vkd3d source; build-vkd3d/ holds its generated parsers and libraries
+  glslang/        Khronos' glslang release: headers and static libraries (build_glslang.py)
 Cross-compiled, linking against glibc 2.35 keeps the program runnable on Ubuntu 22.04 and
 anything newer."""
 import glob

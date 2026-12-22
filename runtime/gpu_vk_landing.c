@@ -244,6 +244,12 @@ int vk_landing_status(char *text, size_t n) {
                       "(SSBU_VK_STACK_LANDING=2)\n", (long long)grown, (unsigned long long)farthest);
     return 1;
 }
+#elif defined(__linux__)
+/* (NVIDIA's Windows driver's fault: on Linux the threads are started as they are, and there is nothing to report) */
+#include <windows.h>
+HANDLE vk_landing_thread(SIZE_T stack, DWORD flags, LPTHREAD_START_ROUTINE fn, void *arg) { return CreateThread(NULL, stack, fn, arg, flags, NULL); }
+void vk_landing_report(void (*line)(const char *text)) { (void)line; }
+int vk_landing_status(char *text, size_t n) { (void)text; (void)n; return 0; }
 #else
-typedef int gpu_vk_landing_windows_only;   /* (the Vulkan back end is Windows' here: nothing on the other systems) */
+typedef int gpu_vk_landing_not_here;   /* (no Vulkan back end on macOS) */
 #endif

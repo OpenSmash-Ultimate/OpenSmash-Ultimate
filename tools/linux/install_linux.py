@@ -81,6 +81,10 @@ PARTS = [
     ("SPIRV-Headers", "https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz",
      "5b3a0d099f5c7649e29c0938476c462e71d66ad89a0bde42fa1ba3eb476956c9", "SPIRV-Headers-vulkan-sdk-1.4.363.0.tar.gz",
      "src/SPIRV-Headers-vulkan-sdk-1.4.363.0", "SPIRV-Headers-vulkan-sdk-1.4.363.0/"),
+    # (the version tools/glslang_lib.py pins for Windows: both systems' SPIR-V is the same)
+    ("glslang 16.6.0", "https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz",
+     "2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce", "glslang-16.6.0-linux-x86_64-release.tar.gz",
+     "glslang", ""),
 ]
 # What the build and the game need from the distribution, by package manager
 PACKAGES = {
@@ -1104,7 +1108,7 @@ def extract_part(archive, dest, prefix):
 
 
 def step_parts(a):
-    step("[5/8] DXVK and vkd3d (deps/linux-toolchain)")
+    step("[5/8] DXVK, vkd3d and glslang (deps/linux-toolchain)")
     downloads = os.path.join(TOOLCHAIN, "downloads")
     stamps = os.path.join(TOOLCHAIN, ".parts")
     redo = set()   # (a part inside another's folder - the directx headers in DXVK's - goes again after it)
