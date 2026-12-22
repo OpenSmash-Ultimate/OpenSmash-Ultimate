@@ -65,6 +65,7 @@ import isa  # noqa: E402
 import ladder  # noqa: E402
 import modcache  # noqa: E402
 import objcache  # noqa: E402
+import occ_build  # noqa: E402
 import progress  # noqa: E402
 from funcs import discover  # noqa: E402
 from lift import Lifter  # noqa: E402
@@ -575,6 +576,7 @@ def module_fingerprint(fp, name, legacy=None):
     import coldcode
     hooks, inline, patches = hookable(name), inline_points(name), plugin_patches(name)
     cold = coldcode.fingerprint_tag(name)   # (SSBU_COLD_O0 / SSBU_BIG_O0: a script module's C has functions marked unoptimised)
+    cold += occ_build.fingerprint_tag(name)   # (SSBU_OCC: some functions by our own compiler)
     if not hooks and not inline and not patches:
         return modcache.fingerprint(fp + cold, legacy) if cold else fp
     return modcache.fingerprint(fp + cold + "\nhooks " + " ".join(f"{h:x}" for h in hooks) + "\ninline " + " ".join(f"{h:x}" for h in inline) +
@@ -596,7 +598,8 @@ def module_fingerprints(names):
 def c_current(target, build_id, name, fps):
     """A module folder's C is this module's, at its address, by these tools (fps: module_fingerprints' pair)."""
     info = modcache.build_info(target)
-    return info is not None and tuple(info[:3]) == (build_id, MODULES[name], name) and info[3] in (fps[0], *fps[1])
+    return (info is not None and tuple(info[:3]) == (build_id, MODULES[name], name) and info[3] in (fps[0], *fps[1])
+            and occ_build.current(target))
 
 
 def tools_fingerprint(legacy=None):
@@ -625,10 +628,11 @@ def write_if_changed(path, text):
 
 
 def _init(image_path, entries, base, forward, setjmp=None, pads=None, exact_callees=None, exact_callers=None,
-          hookable=None, patches=None, inline=None, executed=None, big=0):
+          hookable=None, patches=None, inline=None, executed=None, big=0, defined=()):
     import lift
     # (tools/coldcode.py: SSBU_COLD_O0's functions executed in play, or None; SSBU_BIG_O0's length, or 0)
     _state["executed"], _state["big"] = executed, big
+    _state["defined"] = defined   # (every function offset the module's build defines: tools/occ_build.py)
     lift.REGCACHE = os.environ.get("SSBU_REGCACHE", "1") != "0"
     lift.VCACHE = {"", "0"}.isdisjoint({os.environ.get("SSBU_VCACHE", "0")}) and (2 if os.environ.get("SSBU_VCACHE") == "2" else 1)
     lift.ICACHE = os.environ.get("SSBU_ICACHE", "0") not in ("", "0")
@@ -860,8 +864,20 @@ def _cover(funcs):
 
 
 def _emit(args):
-    index, funcs, outdir = args
+    index, funcs, outdir, to_occ = args
     lifter = _lifter()
+    if to_occ:   # (a chunk for our own compiler: what it leaves, if anything, goes on as C)
+        obj = f"g{index:04d}{occ_build.SUFFIX}"
+        path = os.path.join(outdir, obj)
+        done, left, helpers, stats = occ_build.emit(lifter, funcs, _state["defined"], path + ".tmp")
+        if done:
+            occ_build.keep_if_same(path + ".tmp", path)
+        compiled = (obj if done else None, helpers, sum(s for a, s in funcs if a not in left) // 4, len(done), left)
+        rest = [f for f in funcs if f[0] in left]
+        if not rest:
+            return None, stats["callees"] - {a for a, _ in funcs}, 0, 0, stats["traps"], lifter.unresolved, [], [], compiled
+        r = _emit((index, rest, outdir, False))
+        return (r[0], (r[1] | stats["callees"]) - {a for a, _ in funcs}, r[2], r[3], r[4] + stats["traps"], *r[5:8], compiled)
     own = {a for a, _ in funcs}
     bodies, ext, bad = [], set(), 0
     for start, size in funcs:
@@ -904,7 +920,7 @@ def _emit(args):
         write_if_changed(os.path.join(outdir, fname), text)
         rows.append((fname, sum(s for _, s in pfuncs) // 4, max((s for _, s in pfuncs), default=0) // 4))
     # (name, ... problems last: as before the split, for the callers that read only those)
-    return name, ext - own, rows[0][1], rows[0][2], bad, lifter.unresolved, rows, problems
+    return name, ext - own, rows[0][1], rows[0][2], bad, lifter.unresolved, rows, problems, None
 
 
 def branch_target(w, pc):
@@ -1281,15 +1297,21 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     patches = code_patches(mod, name)
     write_if_changed(os.path.join(outdir, "plugin_patches.txt"),   # (tools/skyline.py stale_hooks compares)
                      "".join(f"{o:x} {v:08x} {w:08x}\n" for o, v, w in plugin_patches(name)))
-    chunks, cur, count = [], [], 0
-    for a, size in funcs:   # a function bigger than the budget gets a file to itself
-        if cur and count + size // 4 > per_file:
+    def split(some, budget):   # (a function bigger than the budget gets a file to itself)
+        chunks, cur, count = [], [], 0
+        for a, size in some:
+            if cur and count + size // 4 > budget:
+                chunks.append(cur)
+                cur, count = [], 0
+            cur.append((a, size))
+            count += size // 4
+        if cur:
             chunks.append(cur)
-            cur, count = [], 0
-        cur.append((a, size))
-        count += size // 4
-    if cur:
-        chunks.append(cur)
+        return chunks
+    # (SSBU_OCC, tools/occ_build.py: the functions our own compiler takes, in objects of their own)
+    to_occ = occ_build.chosen(name, path, funcs) if os.environ.get("SSBU_FLAGS_XFER") != "1" else set()
+    chunks = split([f for f in funcs if f[0] not in to_occ], per_file)
+    own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])
     defined = {a for a, _ in funcs}
     missing, manifest, bad, unresolved, problems = set(), [], 0, [], []
     inline = set(inline_points(name)) & {pc for a, size in funcs for pc in range(a, a + size, 4)}
@@ -1304,10 +1326,16 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
             print(f"{name}: {len(set(executed) & defined):,} of {len(defined):,} functions executed in play (coverage list); "
                   "the others compiled unoptimised (SSBU_COLD_O0)")
     with Pool(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
-                            slots, patches, inline, executed, big)) as pool:
-        tasks = [(i, c, outdir) for i, c in enumerate(chunks)]
+                            slots, patches, inline, executed, big, defined if to_occ else ())) as pool:
+        tasks = [(i, c, outdir, i >= len(chunks)) for i, c in enumerate(chunks + own_chunks)]
+        objects, helpers, own_insns, own_funcs, own_left = [], {}, 0, 0, Counter()
         done, total, started, last = 0, max(1, len(tasks)), time.time(), 0.0
-        for _name, ext, _insns, _biggest, b, unres, rows, probs in pool.imap_unordered(_emit, tasks):
+        for _name, ext, _insns, _biggest, b, unres, rows, probs, own in pool.imap_unordered(_emit, tasks):
+            if own:
+                objects += [own[0]] if own[0] else []
+                helpers.update(own[1])
+                own_insns, own_funcs = own_insns + own[2], own_funcs + own[3]
+                own_left.update(own[4].values())
             missing |= ext - defined
             manifest += rows
             bad += b
@@ -1323,11 +1351,18 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     if problems:   # (the stamp stays cleared: the next build generates the C again)
         raise SystemExit(f"{name}: a hookable function is reached other than through its slot (tools/hook_inline_check.py): "
                          + "; ".join(sorted(problems)[:5]))
+    if objects:
+        import occ
+        tag = occ.module_tag(base)
+        write_if_changed(os.path.join(outdir, occ_build.HELPERS), occ.helpers_c(tag, helpers))
+        manifest.append((occ_build.HELPERS, 6 * len(helpers) + 50, 10))
+    occ_build.write_listing(outdir, objects)
     table, imports, relocs = module_table(mod, name, base, funcs, missing, hooks)
     write_if_changed(os.path.join(outdir, "g_module.c"), table)
     keep = {n for n, _i, _b in manifest} | {"g_module.c"}
     for old in os.listdir(outdir):   # drop files left over from a different partitioning
-        if old.startswith("g") and old.endswith((".c", ".obj")) and os.path.splitext(old)[0] + ".c" not in keep:
+        if (old.startswith("g") and old.endswith((".c", ".obj")) and os.path.splitext(old)[0] + ".c" not in keep
+                and old not in objects):
             os.remove(os.path.join(outdir, old))
     write_if_changed(os.path.join(outdir, "manifest.tsv"), "".join(f"{n}\t{i}\t{b}\n" for n, i, b in sorted(manifest)))
     size = sum(os.path.getsize(os.path.join(outdir, n)) for n, _i, _b in manifest)
@@ -1335,7 +1370,9 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
           f"{sum(i for _n, i, _b in manifest):,} instructions; {bad} untranslated, {len(missing)} calls to nowhere, "
           f"{len(unresolved)} unresolved jump tables, {len(forward)} replaced natively, {len(patches)} code patches, "
           f"{len(hooks)} plugin hooks, {len(inline)} inline hooks; "
-          f"{imports:,} symbols referenced by {relocs:,} relocations" + (f"; {len(slots)} hookable" if slots else ""))
+          f"{imports:,} symbols referenced by {relocs:,} relocations" + (f"; {len(slots)} hookable" if slots else "")
+          + (f"; {own_funcs:,} functions, {own_insns:,} instructions by our own compiler in {len(objects)} objects, "
+             f"{len(helpers):,} helpers" + "".join(f", {n} left ({why})" for why, n in own_left.items()) if own_chunks else ""))
 
 
 def build_folder(outdir):
@@ -1965,6 +2002,8 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     how long it takes. compile_c False (--generate-only): the C only. gen_jobs (--gen-jobs): how many
     processes write the C when that is fewer than `jobs` (a writer holds more memory than a compiler
     of a usual file: tools/build_game.py gives the compilers more, within tools/ladder.py's budget)."""
+    if not compile_c:
+        os.environ["SSBU_OCC"] = "0"   # (the C alone, for another platform's build: all of it)
     gen = max(1, min(jobs, gen_jobs or jobs))
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
     paths = module_paths(exefs)

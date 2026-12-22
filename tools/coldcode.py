@@ -152,7 +152,11 @@ def marks(name, nro_path, starts, log=print, env=None):
 def executed(name, nro_path, starts, log=print, env=None):
     """The offsets of the module's functions executed in play (a set), or None: compile the module as before.
     starts: the offsets of the functions this lift defines."""
-    e = entry(name, env)
+    return listed(name, nro_path, starts, entry(name, env), log)
+
+
+def listed(name, nro_path, starts, e, log=print):
+    """executed() for a list entry `e` (tools/occ_build.py: whether SSBU_COLD_O0 is on or not)."""
     if e is None:
         return None
     sha, _digest, offsets = e

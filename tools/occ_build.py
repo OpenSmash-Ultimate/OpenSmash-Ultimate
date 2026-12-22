@@ -1,0 +1,153 @@
+"""Which functions the build sends through our own code compiler (tools/occ_opt.c) instead of C and clang (SSBU_OCC).
+
+A function's machine code can come from two places: the lifter's C compiled by clang at /O2 (what runs in fights,
+rollback and online play), or our own compiler, which writes an x86-64 object straight from the guest instructions,
+thousands of times faster to build. Both keep the same calling convention and the same guest state in the
+same Cpu context, and compute the same results bit for bit (tools/dev/occtest.py), so any function may be on either side.
+
+Which side a function is on is only a matter of speed: the coverage list (tools/coverage, tools/coldcode.py: the
+functions entered in play) says which ones run; the rest go to occ. A module the list does not hold, or whose file is
+not the listed one, stays on clang whole.
+
+SSBU_OCC: unset or 0: off. 1: the functions never executed in play. all: every function occ can take (for the tests:
+the game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a comma list with or without the lua2cpp_
+prefix (unset or all: every one). Windows x64 builds only (the objects are COFF with Windows unwind data).
+
+tools/recomp.py (_build) writes a module's occ objects (g####_occ.obj) with its C, names them in occ.tsv, and their
+helper functions in C (g_occ.c: the statements it does not write inline) are compiled with the rest.
+
+SSBU_OCC_TIER=1 takes tools/occ.py instead: the plain emitter the optimising one was checked against (every register
+in the context at every instruction; slower code)."""
+import functools
+import hashlib
+import os
+import sys
+
+import coldcode
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
+LISTING = "occ.tsv"
+HELPERS = "g_occ.c"
+SUFFIX = "_occ.obj"
+PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
+
+
+def mode(env=None):
+    """"" (off), "cold" or "all"."""
+    text = (env or os.environ).get("SSBU_OCC", "").strip().lower()
+    if text in ("", "0") or sys.platform != "win32":
+        return ""
+    return "all" if text == "all" else "cold"
+
+
+def tier(env=None):
+    return 1 if (env or os.environ).get("SSBU_OCC_TIER", "").strip() == "1" else 2
+
+
+def emit(lifter, funcs, defined, path):
+    """The object of funcs ([(start, size)]) by the tier asked for: (done, {left: why}, {helper: statement}, stats: insns,
+    traps, callees)."""
+    import occ
+    if tier() == 1:
+        import occ_native
+        return occ.emit_object(lifter, funcs, path, occ_native.Native())
+    import occ_opt
+    left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z)] if why}
+    some = [f for f in funcs if f[0] not in left]
+    if not some:
+        return [], left, {}, {"insns": 0, "traps": 0, "callees": set()}
+    module = occ_opt.Module(lifter, some, defined)
+    done, more, missing, stats = module.compile(some, path)
+    left.update(dict.fromkeys(more, "left by occ_opt"))
+    return done, left, module.helpers(), {**stats, "callees": missing}
+
+
+def applies(name, env=None):
+    want = (env or os.environ).get("SSBU_OCC_MODULES", "").strip() or "all"
+    want = {w.strip() for w in want.split(",") if w.strip()}
+    return "all" in want or name in want or name.removeprefix("lua2cpp_") in want
+
+
+def _entry(name, env=None):
+    return coldcode._load(coldcode.list_path(env)).get(name)
+
+
+@functools.lru_cache(maxsize=None)
+def _tools_digest():
+    """The compiler's own sources, and the runtime headers whose layout it writes into code (Cpu, RtHook)."""
+    import cc
+    import objcache
+    h = hashlib.sha256()
+    for n in SOURCES:
+        with open(os.path.join(TOOLS, n), "rb") as f:
+            h.update(f.read().replace(b"\r\n", b"\n"))
+    h.update(cc.ISA.encode())
+    h.update(objcache.digest_files(objcache.header_files(cc.RUNTIME, "recomp.h", "hookable.h")).encode())
+    return h.hexdigest()[:16]
+
+
+def fingerprint_tag(name, env=None):
+    """What the module's fingerprint gets ('' when occ takes nothing of it: as before)."""
+    m = mode(env)
+    if not m or not applies(name, env):
+        return ""
+    counted = " counted" * ((env or os.environ).get("SSBU_OCC_COUNT") == "1")
+    if m == "all":
+        return f"\nocc all {tier(env)}{counted} {_tools_digest()}"
+    e = _entry(name, env)
+    return f"\nocc {e[1]} {tier(env)}{counted} {_tools_digest()}" if e else ""
+
+
+def chosen(name, path, funcs, log=print, env=None):
+    """The offsets of the module's functions that go to occ (a set; empty: none)."""
+    m = mode(env)
+    if not m or not applies(name, env):
+        return set()
+    starts = [a for a, _s in funcs]
+    if m == "all":
+        return set(starts)
+    e = _entry(name, env)
+    ran = coldcode.listed(name, path, starts, e, log) if e else None
+    return set() if ran is None else set(starts) - ran
+
+
+def keep_if_same(new, path):
+    """Put the object just written in place, unless the one there is the same (its date stays: recomp.library_kept)."""
+    with open(new, "rb") as f:
+        data = f.read()
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                os.remove(new)
+                return
+    except OSError:
+        pass
+    os.replace(new, path)
+
+
+def write_listing(outdir, objects):
+    """occ.tsv: each object's name and size (current() compares). No objects: no file."""
+    path = os.path.join(outdir, LISTING)
+    if not objects:
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    with open(path + ".tmp", "w", encoding="ascii", newline="\n") as f:
+        for n in sorted(objects):
+            f.write(f"{n}\t{os.path.getsize(os.path.join(outdir, n))}\n")
+    os.replace(path + ".tmp", path)
+
+
+def current(outdir):
+    """Whether every object the listing names is there, whole (they have no source to be compiled from again: a
+    missing one has the module written again)."""
+    try:
+        with open(os.path.join(outdir, LISTING), encoding="ascii") as f:
+            rows = [line.split("\t") for line in f.read().splitlines()]
+    except FileNotFoundError:
+        return True
+    try:
+        return all(os.path.getsize(os.path.join(outdir, n)) == int(size) for n, size in rows)
+    except (OSError, ValueError):
+        return False
