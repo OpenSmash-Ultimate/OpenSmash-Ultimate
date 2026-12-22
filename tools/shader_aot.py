@@ -77,9 +77,8 @@ from progress import bar, time_left   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINUX = sys.platform.startswith("linux")   # (compiled with vkd3d-shader there, with fxc on Windows)
-# macOS draws with Metal, which makes its own cache as it plays (OpenSmash.Avalonia/Shaders.cs, #542): there is nothing
-# to prepare there, and the Windows branch below would look for clang-cl (the setup stopped at 99%, "No such file or
-# directory: 'clang-cl'"). main() says so and ends with 0, so the setup finishes.
+# macOS draws with Metal: the tool translates to MSL, writes the .metal files the renderer keeps
+# (runtime/macos/gpu_metal.m) and compiles each with Metal, which fills Metal's own system cache.
 MACOS = sys.platform == "darwin"
 LOW40 = (1 << 40) - 1
 MAX_PROGRAM = 0x40000   # as the renderer reads
@@ -266,7 +265,7 @@ def warm(exe, pack, cache):
     """Every key of the pack whose file is in the cache dated now (the runtime's prewarm makes the files
     the game has used, newest first: gpu_d3d11.c prewarm_main). -> (dated, keys)."""
     keys, _untranslated = discover(exe, pack, cache)
-    version, now, dated = dxbc_version(), time.time(), 0
+    version, now, dated = cache_version_of_platform(), time.time(), 0
     for k in keys:
         path = os.path.join(cache, cache_file_name(k, version))
         if os.path.exists(path):
@@ -306,7 +305,7 @@ def build_tool(exe):
     headers = [os.path.join(ROOT, "runtime", n) for n in ("host.h", "gpu_shader.h", "gpu_shader_cache.h")]
     if LINUX:
         sources.append(os.path.join(ROOT, "runtime", "linux", "d3dcompile_vkd3d.c"))
-    else:   # (--spirv: the Vulkan back end's translator, through ssbu_glslang.dll beside the tool)
+    elif not MACOS:   # (--spirv: the Vulkan back end's translator, through ssbu_glslang.dll beside the tool)
         sources.append(os.path.join(ROOT, "runtime", "gpu_spirv.c"))
         headers.append(os.path.join(ROOT, "runtime", "gpu_spirv.h"))
     if os.path.exists(exe) and os.path.getmtime(exe) > max(os.path.getmtime(p) for p in sources + headers):
@@ -314,6 +313,9 @@ def build_tool(exe):
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     if LINUX:
         build_tool_linux(exe, sources)
+        return
+    if MACOS:
+        build_tool_macos(exe, sources)
         return
     import cc
     # (/U: gpu_spirv.c without its vkd3d-shader half, whose library a build that has it would need linked here)
@@ -331,7 +333,7 @@ def spirv_names(exe, log=print):
     """Whether the tool can make the Vulkan back end's SPIR-V too (Windows: ssbu_glslang.dll beside it, which
     the game's build puts in build\\ and tools/glslang_lib.py makes when deps/glslang is there): the start of
     its files' names (shaderaot --spirv-version, "g<version>.<library>"), else None."""
-    if LINUX or os.environ.get("SSBU_AOT_SPIRV") == "0":
+    if LINUX or MACOS or os.environ.get("SSBU_AOT_SPIRV") == "0":
         return None
     try:
         import glslang_lib
@@ -371,11 +373,26 @@ def build_tool_linux(exe, sources):
         raise SystemExit("cannot build shaderaot:\n" + (r.stdout + r.stderr)[-3000:])
 
 
+def build_tool_macos(exe, sources):
+    """On macOS the renderer is Metal (runtime/macos/gpu_metal.m): the tool translates with the
+    same SHADER_MSL dialect, writes the .metal files the renderer's prewarm reads, and compiles
+    each with Metal, which fills Metal's own system cache. tools/mac/toolchain.py has the clang."""
+    sys.path.insert(0, os.path.join(ROOT, "tools", "mac"))
+    import toolchain as T
+    includes = ["-I", os.path.join(ROOT, "runtime"), "-I", os.path.join(ROOT, "runtime", "macos", "include"),
+                "-I", os.path.join(ROOT, "runtime", "linux", "include")]
+    r = subprocess.run([T.CLANG, "-O2", *T.CFLAGS, "-x", "objective-c", "-fobjc-arc", *includes, *sources,
+                        "-framework", "Metal", "-framework", "Foundation", "-o", exe],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit("cannot build shaderaot:\n" + (r.stdout + r.stderr)[-3000:])
+
+
 def default_jobs():
     """One process per core but two (the PC stays usable), and as many as the RAM holds: each
     reads the whole pack of programs (about 0.4 GB) and translates them."""
     jobs = max(1, (os.cpu_count() or 2) - 2)
-    if LINUX:
+    if LINUX or MACOS:
         try:
             gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / (1 << 30)
             jobs = min(jobs, max(1, int(gb // 2)))
@@ -416,7 +433,7 @@ def low_priority():
     """Popen's arguments for the compile workers: the --priority main applied, else below normal."""
     if _POPEN_PRIORITY is not None:
         return dict(_POPEN_PRIORITY)
-    if LINUX:
+    if LINUX or MACOS:
         return {"preexec_fn": lambda: os.nice(10)}
     return {"creationflags": getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)}
 
@@ -566,9 +583,6 @@ def main():
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
     a = ap.parse_args()
-    if MACOS:
-        print("macOS draws with Metal, which makes its shaders as the game plays: nothing to prepare ahead here", flush=True)
-        return 0
     if a.by_game:
         os.environ["SSBU_AOT_BY_GAME"] = "1"
     if a.forget_stale:
@@ -630,7 +644,8 @@ def prepare(a, tree, cache, t0):
     os.makedirs(work, exist_ok=True)
     pack = os.path.join(work, "programs.pack")
     write_pack(programs, pack)
-    exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
+    exe = (os.path.join(ROOT, "build-mac", "shaderaot") if MACOS else
+           os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe"))
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
@@ -657,13 +672,17 @@ def prepare(a, tree, cache, t0):
         return 0
     if not a.dry and ok:
         with open(marker, "w", encoding="utf-8", newline="\n") as f:
-            f.write(marker_text(cache_version(), SPIRV, dxbc_version()))
+            f.write(marker_text(cache_version(), SPIRV, cache_version_of_platform()))
         write_vulkan_ready(cache, SPIRV)
     state = "skipped"
     if a.dry:
         print("warm: skipped (--dry)", flush=True)
     elif not ok:
         print("warm: skipped: the compile did not finish", flush=True)
+    elif MACOS:
+        state = "warmed"
+        print("warm: Metal's own system cache was filled as each shader compiled here; the game prewarms its "
+              "disk cache at each start", flush=True)
     elif not LINUX:
         why = d3d11_first_warm(tree)
         if why and start_driver_warm(cache):
@@ -698,7 +717,8 @@ def main_files(a):
     os.makedirs(work, exist_ok=True)
     pack = os.path.join(work, "programs_files.pack")
     write_pack(programs, pack)
-    exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
+    exe = (os.path.join(ROOT, "build-mac", "shaderaot") if MACOS else
+           os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe"))
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
@@ -724,7 +744,7 @@ def start_driver_warm(cache, game=None):
     the first match already finds the shaders it needs (the game's own list first). The exe decides: with no AMD card it
     exits at once. It must be the exe the game runs as (the driver's cache goes by the exe), so build\\ssbu.exe. Returns
     the process, or None."""
-    if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
+    if LINUX or MACOS or os.environ.get("SSBU_SHADER_WARM") == "0":
         return None
     game = game or os.path.join(ROOT, "build", "ssbu.exe")
     if not os.path.exists(game):
@@ -748,7 +768,7 @@ def run_parts(exe, pack, cache, jobs):
     that are its by hash (shaderaot <part> <parts>)."""
     procs = [subprocess.Popen(tool_command(exe, pack, cache, str(i), str(jobs)), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                               text=True, **low_priority()) for i in range(jobs)]
-    print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if LINUX else "closing this window") + ": "
+    print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if LINUX or MACOS else "closing this window") + ": "
           "what is done stays done)", flush=True)
     try:
         parts = follow(procs, Progress(sys.stdout))
@@ -1004,7 +1024,7 @@ def run_queue(exe, pack, cache, jobs, dry):
     totals["untranslated"] = untranslated   # (the discovery pass's: the workers add any of their own)
     if todo:
         jobs = max(1, min(jobs, len(todo)))
-        print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if LINUX else "closing this window") + ": "
+        print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if LINUX or MACOS else "closing this window") + ": "
               "what is done stays done)", flush=True)
 
         kept = []   # (what the last save wrote: said once the bar's line is complete, or the stop said)
@@ -1313,13 +1333,14 @@ def discover(exe, pack, cache):
 
 def cache_file_name(key, version):
     """The cache file a key is kept in (runtime/gpu_shader_cache.h: jump-table hash 0)."""
-    return f"v{version}_{key.kind}_{key.hash}_{key.mask or '00000000'}_{'0' * 16}.dxbc"
+    ext, prefix = (".metal", "m") if MACOS else (".dxbc", "v")
+    return f"{prefix}{version}_{key.kind}_{key.hash}_{key.mask or '00000000'}_{'0' * 16}{ext}"
 
 
 def cached_keys(cache, version=None, spirv=None):
     """The keys of this version's files in the cache folder; with `spirv` (the start of the SPIR-V files'
     names: spirv_names), the keys that have that file as well."""
-    version = dxbc_version() if version is None else version
+    version = cache_version_of_platform() if version is None else version
     have, have_spirv = set(), set()
     for name in os.listdir(cache):
         k = parse_cache_file_name(name, version)
@@ -1345,8 +1366,9 @@ def parse_spirv_file_name(name, spirv):
 
 
 def parse_cache_file_name(name, version):
-    parts = name[:-5].split("_") if name.endswith(".dxbc") else []
-    if len(parts) == 5 and parts[0] == "v" + str(version) and parts[1] in ("vs", "ps") and parts[4] == "0" * 16:
+    ext, prefix = (".metal", "m") if MACOS else (".dxbc", "v")
+    parts = name[:-len(ext)].split("_") if name.endswith(ext) else []
+    if len(parts) == 5 and parts[0] == prefix + str(version) and parts[1] in ("vs", "ps") and parts[4] == "0" * 16:
         return key_of(parts[1], parts[2], parts[3])
     return None
 
@@ -1481,6 +1503,8 @@ def game_running(cache=None):
     if os.environ.get("SSBU_AOT_BY_GAME"):
         return False
     if sys.platform != "win32":
+        if MACOS:   # (the game is the ssbu process; it holds no lock file)
+            return subprocess.run(["pgrep", "-x", "ssbu"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         if not LINUX:
             return False
         return game_holds_lock(cache or (PREP.cache if PREP else os.path.join(ROOT, "dump", "shadercache")))
@@ -1757,11 +1781,11 @@ def summary(totals):
 
 
 def marker_text(version, spirv, dxbc=None):
-    """complete.txt: the cache's version, "dxbc v<version>" for the D3D11 HLSL revision, and "spirv <names>"
-    when the Vulkan renderer's SPIR-V was made too (the launcher asks for Prepare Shaders again when a
-    required part is missing or older)."""
+    """complete.txt: the cache's version, "dxbc v<version>" for the D3D11 HLSL revision (the MSL one
+    on macOS), and "spirv <names>" when the Vulkan renderer's SPIR-V was made too (the launcher asks
+    for Prepare Shaders again when a required part is missing or older)."""
     return (f"version {version}\n"
-            + (f"dxbc v{dxbc}\n" if dxbc is not None else "")
+            + (f"{'msl' if MACOS else 'dxbc'} v{dxbc}\n" if dxbc is not None else "")
             + (f"spirv {spirv}\n" if spirv else ""))
 
 
@@ -1779,6 +1803,24 @@ def dxbc_version(root=ROOT):
     ver = int(re.search(r"#define SHADER_CACHE_VERSION (\d+)", text).group(1))
     dxbc = DXBC_VERSION.search(text)
     return ver * 100 + int(dxbc.group(1)) if dxbc else ver
+
+
+MSL_VERSION = re.compile(r"#define SHADER_CACHE_MSL_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)")
+
+
+def msl_version(root=ROOT):
+    """The MSL files' version (runtime/gpu_shader_cache.h's SHADER_CACHE_MSL_VERSION: what their
+    names start with, "m<version>")."""
+    with open(os.path.join(root, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
+        text = f.read()
+    ver = int(re.search(r"#define SHADER_CACHE_VERSION (\d+)", text).group(1))
+    msl = MSL_VERSION.search(text)
+    return ver * 100 + int(msl.group(1)) if msl else ver
+
+
+def cache_version_of_platform():
+    """The version this platform's cache files are named by (macOS: the MSL one)."""
+    return msl_version() if MACOS else dxbc_version()
 
 
 SPV_VERSION = re.compile(r"#define SHADER_CACHE_SPV_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)")

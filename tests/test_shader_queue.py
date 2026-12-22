@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -81,6 +82,10 @@ class LineTests(unittest.TestCase):
 
 class CacheTests(unittest.TestCase):
     def test_file_names(self):
+        with mock.patch.object(S, 'MACOS', False):   # (macOS names its cache files .metal; test_shader_aot_macos)
+            self.do_test_file_names()
+
+    def do_test_file_names(self):
         self.assertEqual(S.cache_file_name(VS, 10), 'v10_vs_0123456789abcdef_00000000_0000000000000000.dxbc')
         self.assertEqual(S.cache_file_name(PS, 10), 'v10_ps_fedcba9876543210_00000007_0000000000000000.dxbc')
         self.assertEqual(S.parse_cache_file_name(S.cache_file_name(PS, 10), 10), PS.key)

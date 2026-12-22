@@ -41,6 +41,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__   /* (the Win32 shim's BOOL, spelt apart from Objective-C's: runtime/macos/gpu_metal.h) */
+#define BOOL WINDOWS_BOOL
+#endif
 #include <windows.h>
 #ifndef _WIN32   /* (Linux: windows.h is the runtime's own, for the types; the files go through POSIX) */
 #include <errno.h>
@@ -67,6 +70,61 @@ static unsigned long long clock_ms(void) {
 #ifdef _WIN32
 #include "../runtime/gpu_spirv.h"
 #endif
+#ifdef __APPLE__   /* (macOS: the Metal renderer keeps MSL in the cache; each is compiled with Metal
+                    * here too, which fills Metal's own system cache - the game's compile of the same
+                    * source is a hit then. Apple's frameworks come as gpu_metal.h brings them: the
+                    * names Carbon clashes on are spelt apart, and Objective-C's BOOL is back) */
+#undef BOOL
+#undef interface
+#define GetCurrentThread carbon_GetCurrentThread
+#define GetCurrentProcess carbon_GetCurrentProcess
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#undef GetCurrentThread
+#undef GetCurrentProcess
+
+static id<MTLDevice> aot_dev;
+
+/* The renderer's compile options (runtime/macos/gpu_metal.m's msl_options): Metal's system cache
+ * goes by the source and them, so they must be the same for a hit. */
+static MTLCompileOptions *msl_options(void) {
+    static MTLCompileOptions *o;
+    if (!o) {
+        MTLCompileOptions *n = [MTLCompileOptions new];
+        n.preserveInvariance = YES;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+        if (@available(macOS 15.0, *)) n.mathMode = MTLMathModeSafe;
+        else
+#endif
+        {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            n.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+        }
+        o = n;
+    }
+    return o;
+}
+
+static void metal_init(void) {
+    if (!aot_dev) aot_dev = MTLCreateSystemDefaultDevice();
+}
+
+/* Compiles the MSL once here. 0 made (Metal's system cache has it now), 1 Metal refused it (the
+ * game's compile would fail the same way), -1 no GPU (a Mac this runs on without one: the cache
+ * file is still written). */
+static int metal_prewarm(const char *msl, const char *name) {
+    if (!aot_dev) return -1;
+    NSError *err = nil;
+    id<MTLLibrary> lib = [aot_dev newLibraryWithSource:[NSString stringWithUTF8String:msl] options:msl_options() error:&err];
+    if (!lib) {
+        fprintf(stderr, "%s: Metal failed to compile:\n%.300s\n", name, err.localizedDescription.UTF8String ? : "?");
+        return 1;
+    }
+    return 0;
+}
+#endif
 
 u32 shader_size(const u8 *program, u32 max);
 int shader_exact_f16(void);   /* (gpu_shader.c: SSBU_EXACT_F16, #353) */
@@ -92,7 +150,30 @@ typedef struct Program {
 
 static char *translate(Program *p, u32 vs_outputs, ShaderInfo *info) {
     if (setjmp(on_fatal)) return NULL;
+#ifdef __APPLE__   /* (the Metal renderer's dialect: the same source the game would translate to) */
+    return shader_translate(SHADER_MSL, p->bytes, p->size, p->stage, vs_outputs, NULL, 0, info, zero_cbuf, NULL);
+#else
     return shader_hlsl_ex(p->bytes, p->size, p->stage, vs_outputs, info, zero_cbuf, NULL);
+#endif
+}
+
+/* An alpha-tested pixel program's variant, in the same dialect. */
+static char *translate_alpha(Program *p, u32 vs_outputs, ShaderInfo *info) {
+    if (setjmp(on_fatal)) return NULL;
+#ifdef __APPLE__
+    return shader_translate_alpha_tested(SHADER_MSL, p->bytes, p->size, vs_outputs, info, zero_cbuf, NULL);
+#else
+    return shader_hlsl_alpha_tested(p->bytes, p->size, vs_outputs, info, zero_cbuf, NULL);
+#endif
+}
+
+/* A key's cache file, named as the renderer's own (jump-table hash 0: those are left out). */
+static void cache_file(char *out, size_t n, const char *dir, int stage, u64 hash, u32 vs_outputs) {
+#ifdef __APPLE__
+    shader_cache_file_msl(out, n, dir, stage, hash, vs_outputs, 0);
+#else
+    shader_cache_file(out, n, dir, stage, hash, vs_outputs, 0);
+#endif
 }
 
 #ifdef _WIN32
@@ -147,6 +228,31 @@ static void progress(void) {
     }
 }
 
+#ifdef __APPLE__
+/* (macOS) No Direct3D: the MSL itself is what the renderer keeps in the cache (the start's prewarm
+ * reads it back), and Metal compiles it here first, which fills Metal's system cache: the game's
+ * own compile of the same source is a hit, and the draw is not held up while it compiles. */
+static int compile_to(const char *msl, const char *name, int stage, const char *path) {
+    (void)stage;
+    if (metal_prewarm(msl, name) > 0) {   /* (Metal refused it: the game's compile would fail too) */
+        count.failed++;
+        return 0;
+    }
+    size_t len = strlen(msl);
+    char tmp[1300];
+    snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, process_id());
+    FILE *f = fopen(tmp, "wb");
+    if (!f || fwrite(msl, 1, len, f) != len || fclose(f)) {
+        if (f) fclose(f);
+        count.failed++;
+        fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
+        return 0;
+    }
+    publish(tmp, path);
+    count.compiled++;
+    return 1;
+}
+#else
 /* Compile and write one cache file, dated as not yet used. 1 compiled, 0 failed (a compile the
  * compiler refused, or a file that could not be written: both said on stderr). */
 static int compile_to(const char *hlsl, const char *name, int stage, const char *path) {
@@ -175,6 +281,7 @@ static int compile_to(const char *hlsl, const char *name, int stage, const char 
     if (errors) errors->lpVtbl->Release(errors);
     return ok;
 }
+#endif
 
 /* ---- --spirv: the Vulkan back end's file of a key ------------------------------------------------- */
 static int spirv_on;   /* --spirv, and glslang's library is there */
@@ -316,10 +423,10 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             snprintf(name, sizeof name, "%s_%016llx%s", stage == SHADER_VERTEX ? "vs" : "ps", hash, alpha ? "_alphatest" : "");
             /* (the alpha test's salt, as gpu_d3d11.c's find_shader_ex adds it to the cache key) */
             u64 file_hash = alpha ? (p->hash ^ 0x616C706861743032ull) * 1099511628211ull : p->hash;
-            shader_cache_file(path, sizeof path, dir, stage, file_hash, vs_outputs, 0);
+            cache_file(path, sizeof path, dir, stage, file_hash, vs_outputs);
             if (exists(path)) outcome = "existing";
             else {
-                char *hlsl = alpha ? shader_hlsl_alpha_tested(p->bytes, p->size, vs_outputs, &info, zero_cbuf, NULL) : translate(p, vs_outputs, &info);
+                char *hlsl = alpha ? translate_alpha(p, vs_outputs, &info) : translate(p, vs_outputs, &info);
                 if (!hlsl) { count.translate_failed++; outcome = "untranslated"; }
                 else if (info.ntables) { count.tables++; outcome = "tables"; }
                 else if (spirv_only) outcome = "existing";   /* (its DXBC is the second pass's: only the SPIR-V below) */
@@ -345,6 +452,9 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
 }
 
 int main(int argc, char **argv) {
+#ifdef __APPLE__
+    metal_init();
+#endif
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
         char why[300];
@@ -463,7 +573,7 @@ int main(int argc, char **argv) {
             progress();
             count.keys++;
             snprintf(name, sizeof name, "vs_%016llx", (unsigned long long)p->hash);
-            shader_cache_file(path, sizeof path, dir, SHADER_VERTEX, p->hash, 0, 0);
+            cache_file(path, sizeof path, dir, SHADER_VERTEX, p->hash, 0);
             if (dry) { printf("vs %016llx %u\n", (unsigned long long)p->hash, p->size); continue; }
             if (p->ntables) { count.tables++; continue; }
             int made = 1;
@@ -484,7 +594,7 @@ int main(int argc, char **argv) {
             progress();
             count.keys++;
             snprintf(name, sizeof name, "ps_%016llx", (unsigned long long)p->hash);
-            shader_cache_file(path, sizeof path, dir, SHADER_PIXEL, p->hash, p->masks[m], 0);
+            cache_file(path, sizeof path, dir, SHADER_PIXEL, p->hash, p->masks[m]);
             if (dry) { printf("ps %016llx %08x %u\n", (unsigned long long)p->hash, p->masks[m], p->size); continue; }
             int made = 1;
             if (exists(path)) made = 0;

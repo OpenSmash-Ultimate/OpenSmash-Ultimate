@@ -157,7 +157,7 @@ class WarmShadersTests(unittest.TestCase):
         proc.stdout = iter(["[warm] drawing\n", "a line the console does not need\n"])
         proc.wait.return_value = code
         popen = mock.Mock(return_value=proc)
-        with mock.patch.object(shader_aot, 'LINUX', True), \
+        with mock.patch.object(shader_aot, 'LINUX', True), mock.patch.object(shader_aot, 'MACOS', False), \
              mock.patch.object(shader_aot.os.path, 'isfile', return_value=exists), \
              mock.patch.object(shader_aot, '_POPEN_PRIORITY', {}), \
              mock.patch.object(shader_aot.subprocess, 'Popen', popen), \
@@ -254,7 +254,8 @@ class DriverWarmTests(unittest.TestCase):
     shader's first draw): with the cache, "auto" for the card, at idle priority, in the repository."""
 
     def test_starts_the_game_exe_with_auto(self):
-        with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: True), \
+        with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.object(shader_aot, 'MACOS', False), \
+                mock.patch.object(shader_aot.os.path, 'exists', lambda p: True), \
                 mock.patch.dict(shader_aot.os.environ, {}, clear=False), mock.patch.object(shader_aot.subprocess, 'Popen') as popen:
             shader_aot.os.environ.pop('SSBU_SHADER_WARM', None)
             p = shader_aot.start_driver_warm('C:/tree/dump/shadercache', game='C:/repo/build/ssbu.exe')

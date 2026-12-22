@@ -5,6 +5,7 @@ import io
 import sys
 import types
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -51,6 +52,10 @@ class ProgressTests(unittest.TestCase):
         self.assertIsNotNone(S.DXBC_VERSION.search(header))
 
     def test_dxbc_version_only_bumps_dxbc_cache(self):
+        with mock.patch.object(S, 'MACOS', False):   # (on macOS marker_text writes the MSL version instead)
+            return self.do_test_dxbc_version_only_bumps_dxbc_cache()
+
+    def do_test_dxbc_version_only_bumps_dxbc_cache(self):
         header = (ROOT / 'runtime' / 'gpu_shader_cache.h').read_text(encoding='utf-8')
         self.assertEqual(S.cache_version(), 10)
         self.assertEqual(S.dxbc_version(), 1002)
