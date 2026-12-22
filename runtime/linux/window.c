@@ -33,6 +33,7 @@ static int cursor_hidden;
 static Uint64 mouse_moved_at;
 
 void gfx_hotkey(int n);   /* (gpu_d3d11.c) F1 + n was pressed */
+void gfx_closing(void);   /* (gpu_backend.c) the game is about to end */
 
 /* ---- display.ini's window ----------------------------------------------------------------- */
 static void note_size(void) {   /* the window's inside, in pixels, for the swap chain */
@@ -210,6 +211,7 @@ void rt_window_loop(int every, void (*status)(void)) {
             switch (e.type) {
             case SDL_QUIT:
                 fprintf(stderr, "[gfx] window closed\n");
+                gfx_closing();   /* (as Windows' WM_CLOSE: Vulkan's pipeline cache is saved) */
                 ExitProcess(0);
             case SDL_WINDOWEVENT:
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) focused = 1;
@@ -269,6 +271,25 @@ void rt_window_loop(int every, void (*status)(void)) {
             status();
         }
     }
+}
+
+/* (gpu_window.h) The Vulkan back end's surface: SDL made the window for Vulkan (SDL_WINDOW_VULKAN, which DXVK needs
+ * too), so it knows the window system's extension and makes the surface, on the gpu thread as DXVK's is. */
+unsigned rt_vulkan_extensions(const char **names, unsigned most) {
+    unsigned n = 0;
+    if (!window || !SDL_Vulkan_GetInstanceExtensions(window, &n, NULL) || n > most) return 0;
+    return SDL_Vulkan_GetInstanceExtensions(window, &n, names) ? n : 0;
+}
+int rt_vulkan_surface(void *instance, void *surface) {
+    if (SDL_Vulkan_CreateSurface(window, (VkInstance)instance, (VkSurfaceKHR *)surface)) return 1;
+    fprintf(stderr, "[vulkan] SDL: %s\n", SDL_GetError());
+    return 0;
+}
+void rt_window_pixels(unsigned *w, unsigned *h) {
+    int pw = 0, ph = 0;
+    if (window) SDL_Vulkan_GetDrawableSize(window, &pw, &ph);
+    *w = pw > 0 ? (unsigned)pw : 0;
+    *h = ph > 0 ? (unsigned)ph : 0;
 }
 
 /* (gpu_window.h; hle_rb_core.c's net waits) the window title: the wait, or the game's own */

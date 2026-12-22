@@ -3,9 +3,9 @@
  *
  * The default is the system's own back end: Direct3D 11 (gpu_d3d11.c) on Windows, the same through
  * DXVK on Linux, Metal on macOS. vulkan asks for the Vulkan back end behind gpu_backend.h
- * (gpu_vulkan.c; docs/TECHNICAL.md, "A second back end: Vulkan"), which is in development: until
- * it draws the game, asking for it checks Vulkan on this PC, says what was found in the log, and
- * the default renderer draws. */
+ * (gpu_vk.c; docs/TECHNICAL.md, "A second back end: Vulkan"), which gpu_backend.c starts on Windows
+ * and Linux before anything here runs. In a program without it, asking for Vulkan checks Vulkan on
+ * this PC (gpu_vulkan.c), says what was found in the log, and the default renderer draws. */
 #include <stdio.h>
 
 #include "display.h"

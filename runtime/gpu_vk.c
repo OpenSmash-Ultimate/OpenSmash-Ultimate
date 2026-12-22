@@ -14,6 +14,10 @@
  * display.ini's latency says, SSBU_CAPTURE and F3 pictures. The overlay and the settings menu are not
  * drawn (step 7); masked clears are counted, not drawn.
  *
+ * On Windows and on Linux (there on SDL's window, linux/window.c, and only when asked for by name: DXVK is the
+ * default). What Linux does not have yet: shaders prepared ahead (prepare_begin), the waits on the monitor's
+ * refreshes, and the notes a crash inside the driver leaves (warm_crash_note).
+ *
  * Every image is kept in the GENERAL layout and every operation outside a rendering is followed by a
  * full memory barrier, as is the end of each rendering: simple and correct, to be narrowed later. The
  * work of a frame is one command buffer, submitted at the present. Every entry point takes the back
@@ -26,9 +30,14 @@
 
 #include "gpu_vk.h"
 
-#if defined(SSBU_HAVE_VULKAN) && defined(_WIN32)
+#if defined(SSBU_HAVE_VULKAN) && (defined(_WIN32) || defined(__linux__))
 #define COBJMACROS
+#ifdef _WIN32
 #include <dxgi.h>
+#else
+#include <setjmp.h>
+#include <unistd.h>
+#endif
 
 #include "display.h"
 #include "gpu_aspect.h"
@@ -48,7 +57,9 @@
 #include "pad.h"
 
 #define VK_NO_PROTOTYPES
+#ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include <vulkan/vulkan.h>
 
 extern u64 gfx_stat_clears, gfx_stat_presented, gfx_stat_blits;   /* (gpu_d3d11.c's counters, printed by host.c: either back end counts) */
@@ -57,7 +68,7 @@ extern u64 gfx_stat_clears, gfx_stat_presented, gfx_stat_blits;   /* (gpu_d3d11.
 #define VK_INSTANCE_FUNCS(X) X(DestroyInstance) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceProperties) \
     X(GetPhysicalDeviceFeatures) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceMemoryProperties) \
     X(GetPhysicalDeviceFormatProperties) X(EnumerateDeviceExtensionProperties) X(CreateDevice) X(GetDeviceProcAddr) \
-    X(CreateWin32SurfaceKHR) X(DestroySurfaceKHR) X(GetPhysicalDeviceSurfaceSupportKHR) \
+    X(DestroySurfaceKHR) X(GetPhysicalDeviceSurfaceSupportKHR) \
     X(GetPhysicalDeviceSurfaceCapabilitiesKHR) X(GetPhysicalDeviceSurfaceFormatsKHR) X(GetPhysicalDeviceSurfacePresentModesKHR) \
     X(GetPhysicalDeviceFeatures2)
 #define VK_DEVICE_FUNCS(X) X(GetDeviceQueue) X(DeviceWaitIdle) X(QueueSubmit) X(QueueWaitIdle) \
@@ -82,6 +93,9 @@ VK_INSTANCE_FUNCS(DECLARE)
 VK_DEVICE_FUNCS(DECLARE)
 #undef DECLARE
 static PFN_vkCreateInstance vkCreateInstance_;
+#ifdef _WIN32
+static PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR;
+#endif
 
 static VkInstance instance;
 static VkPhysicalDevice physical;
@@ -438,8 +452,9 @@ static void gpu_time_read(Frame *f, double waited_ms) {
  * command buffer's first command and its last - in a pool of their own, on by default (SSBU_VK_GPU_TIME's is its
  * measuring with thousands a frame). Read where cmd() has waited for the slot's fence anyway: no wait of their own, and
  * not ready is skipped. A frame's work submitted in more than one part (flush_wait, a new swap chain) is summed, and
- * handed over with its present's part. With VK_EXT_calibrated_timestamps (Windows: the performance counter's domain)
- * its end is put on the CPU's clock too: how long after its submit, and after the refresh, the card finished. */
+ * handed over with its present's part. With VK_EXT_calibrated_timestamps (in the clock QueryPerformanceCounter reads:
+ * Windows' own, Linux's CLOCK_MONOTONIC, linux/win32.c) its end is put on the CPU's clock too: how long after its
+ * submit, and after the refresh, the card finished. */
 static VkQueryPool ft_pool;
 static double ft_period;   /* (ns a tick) */
 static u64 ft_mask = ~0ull;   /* (the queue's timestampValidBits) */
@@ -449,10 +464,13 @@ static long long ft_submit_qpc[MAX_FRAMES];
 static double ft_sum[MAX_FRAMES];   /* (the slot's frame's parts so far: flush_wait's stay in the slot) */
 static PFN_vkGetCalibratedTimestampsEXT ft_calibrate;
 #ifdef _WIN32
+#define FT_CPU_DOMAIN VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT
+#else
+#define FT_CPU_DOMAIN VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT
+#endif
 static u64 ft_cal_gpu;
 static long long ft_cal_qpc, ft_qpc_freq;
 static u32 ft_cal_age;
-#endif
 static void ft_begin(Frame *f) {
     if (!ft_pool) return;
     u32 slot = (u32)(f - frames);
@@ -467,16 +485,13 @@ static void ft_end(Frame *f) {   /* (submit: its last command) */
     if (ft_written[slot] != 1) return;
     vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ft_pool, slot * 2 + 1);
     ft_written[slot] = 2;
-#ifdef _WIN32
     LARGE_INTEGER q; QueryPerformanceCounter(&q); ft_submit_qpc[slot] = q.QuadPart;
-#endif
 }
 static long long ft_end_qpc(u64 end) {   /* (the GPU's tick on the performance counter's clock; 0: not known) */
-#ifdef _WIN32
     if (!ft_calibrate) return 0;
     if (!ft_cal_qpc || ++ft_cal_age >= 60) {   /* (once a second or so: the two clocks drift apart slowly) */
         VkCalibratedTimestampInfoEXT ci[2] = {{VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT, NULL, VK_TIME_DOMAIN_DEVICE_EXT},
-                                              {VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT, NULL, VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT}};
+                                              {VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT, NULL, FT_CPU_DOMAIN}};
         u64 ts[2], dev = 0;
         if (ft_calibrate(device, 2, ci, ts, &dev) != VK_SUCCESS) { ft_calibrate = NULL; return 0; }
         ft_cal_gpu = ts[0] & ft_mask; ft_cal_qpc = (long long)ts[1]; ft_cal_age = 0;
@@ -484,10 +499,6 @@ static long long ft_end_qpc(u64 end) {   /* (the GPU's tick on the performance c
     }
     long long d = (long long)(((end - ft_cal_gpu) & ft_mask) << (64 - ft_bits)) >> (64 - ft_bits);   /* (signed, in the valid bits) */
     return ft_cal_qpc + (long long)((double)d * ft_period * (double)ft_qpc_freq / 1e9);
-#else
-    (void)end;
-    return 0;
-#endif
 }
 static void ft_read(Frame *f) {   /* (cmd(), the slot's fence waited for) */
     if (!ft_pool) return;
@@ -1188,6 +1199,9 @@ static void present_spacing_report(void) {
     pres_n = pres_sum = pres_min = pres_max = pres_worst = 0;
 }
 static int have_immediate, have_mailbox, recreate = 1, shown;
+#ifndef _WIN32
+static void display_show_window(void) {}   /* (SDL's window is shown from its start: linux/window.c) */
+#endif
 static VkFormat swap_format = VK_FORMAT_B8G8R8A8_UNORM;
 
 static VkPresentModeKHR wanted_mode(void) {
@@ -1223,11 +1237,19 @@ static int make_swapchain(void) {
     VkSurfaceCapabilitiesKHR caps;
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, vk_surface, &caps) != VK_SUCCESS) return 0;
     VkExtent2D ext = caps.currentExtent;
-    if (ext.width == 0xFFFFFFFFu) {
+    if (ext.width == 0xFFFFFFFFu) {   /* (the window takes the swap chain's size: Wayland) */
+#ifdef _WIN32
         RECT r;
         GetClientRect(window, &r);
         ext.width = (uint32_t)(r.right - r.left);
         ext.height = (uint32_t)(r.bottom - r.top);
+#else
+        rt_window_pixels(&ext.width, &ext.height);
+        if (ext.width < caps.minImageExtent.width) ext.width = caps.minImageExtent.width;
+        if (ext.height < caps.minImageExtent.height) ext.height = caps.minImageExtent.height;
+        if (ext.width > caps.maxImageExtent.width) ext.width = caps.maxImageExtent.width;
+        if (ext.height > caps.maxImageExtent.height) ext.height = caps.maxImageExtent.height;
+#endif
     }
     if (!ext.width || !ext.height) return 0;
     uint32_t count = caps.minImageCount + 1;
@@ -1606,18 +1628,25 @@ static inline u64 gpu_va_contig(u64 va, u64 size) {
  * guarded: a page that is gone reads as zeros, as an unmapped one does. A page found gone is remembered for
  * the rest of the submission (each thread its own list), so a binding drawn again and again faults once a
  * submission, not at every draw. */
+#ifdef _WIN32
 extern __declspec(thread) int rt_probing;   /* (host.c: the crash handler leaves a fault to us) */
+#else
+extern __thread sigjmp_buf *rt_probe_env;   /* (host.c: where its fault handler goes on instead of reporting a crash) */
+extern __thread u64 rt_probe_fault;         /* (the address that faulted) */
+#endif
 static __declspec(noinline) void guest_copy_raw(void *dst, const void *src, size_t n) { memcpy(dst, src, n); }
 static __declspec(noinline) int guest_cmp_raw(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
 static u64 vk_stat_gone_reads;   /* (reads that found guest memory gone: the status lines) */
 static _Thread_local struct { u64 batch, fault; u32 n; uintptr_t page[32]; } gone;   /* (host pages found gone in submission `batch`) */
 
+#ifdef _WIN32
 static int gone_filter(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     gone.fault = r->NumberParameters >= 2 ? (u64)r->ExceptionInformation[1] : 0;
     return EXCEPTION_EXECUTE_HANDLER;
 }
+#endif
 static void gone_fresh(void) {
     if (gone.batch != gpu_stat_batches) { gone.batch = gpu_stat_batches; gone.n = 0; }
 }
@@ -1636,6 +1665,7 @@ static int gone_in(const void *p, size_t n) {
         if (gone.page[i] >= lo && gone.page[i] <= hi) return 1;
     return 0;
 }
+#ifdef _WIN32
 /* n bytes of guest memory at host address src into dst: 0 (dst partly written) if any of it is gone. */
 static int guest_read(void *dst, const void *src, size_t n) {
     volatile int ok = 1;
@@ -1665,6 +1695,44 @@ static int guest_same(const void *a, const void *src, size_t n) {
     if (!ok) { gone_note(); return 0; }
     return same;
 }
+#else
+/* The same two on Linux, which has no __try: a read of memory that is gone comes back from host.c's fault handler to the
+ * sigsetjmp (no signal mask kept: the handler blocks none). Not gpu_d3d11.c's read_guarded, process_vm_readv: these run
+ * several times a draw, and a system call each would be most of the draw's time. The barriers: only the fault handler
+ * reads rt_probe_env, which the compiler cannot see, so nothing may move its two stores past the read between them. */
+#define GUARD_BARRIER() __asm__ volatile("" ::: "memory")
+static int guest_read(void *dst, const void *src, size_t n) {
+    sigjmp_buf env, *was = rt_probe_env;
+    if (sigsetjmp(env, 0)) {
+        rt_probe_env = was;
+        gone.fault = rt_probe_fault;
+        gone_note();
+        return 0;
+    }
+    rt_probe_env = &env;
+    GUARD_BARRIER();
+    guest_copy_raw(dst, src, n);
+    GUARD_BARRIER();
+    rt_probe_env = was;
+    return 1;
+}
+static int guest_same(const void *a, const void *src, size_t n) {
+    if (gone_in(src, n)) return 0;
+    sigjmp_buf env, *was = rt_probe_env;
+    if (sigsetjmp(env, 0)) {
+        rt_probe_env = was;
+        gone.fault = rt_probe_fault;
+        gone_note();
+        return 0;
+    }
+    rt_probe_env = &env;
+    GUARD_BARRIER();
+    int same = !guest_cmp_raw(a, src, n);
+    GUARD_BARRIER();
+    rt_probe_env = was;
+    return same;
+}
+#endif
 
 /* Copy guest GPU memory [va, va + size) into dst (zeros where unmapped or gone), as gpu_d3d11.c's read_gpu. */
 static void read_gpu(u64 va, u32 size, void *dst) {
@@ -2466,6 +2534,11 @@ static const char *cache_dir(void) {
     return dir;
 }
 
+#ifdef _WIN32
+#define GLSLANG_NAME "ssbu_glslang.dll"
+#else
+#define GLSLANG_NAME "libssbu_glslang.so"
+#endif
 /* Which translator makes the SPIR-V (chosen once, at the first shader): glslang from the HLSL when its
  * library loads (no fxc, no DXBC: gpu_spirv.h), else vkd3d-shader from the DXBC when the build has it.
  * SSBU_VK_SPIRV=vkd3d or glslang asks for one; the other is taken if it is missing. */
@@ -2476,7 +2549,7 @@ static int use_glslang(void) {
         char why[300] = "";
         int glslang = spirv_have_glslang(why, sizeof why), vkd3d = spirv_have_vkd3d();
         v = glslang && (!vkd3d || !want || _stricmp(want, "vkd3d") != 0);
-        fprintf(stderr, "[vulkan] shaders: %s%s%s\n", v ? "glslang (HLSL to SPIR-V, ssbu_glslang.dll)" : "vkd3d-shader (DXBC to SPIR-V)",
+        fprintf(stderr, "[vulkan] shaders: %s%s%s\n", v ? "glslang (HLSL to SPIR-V, " GLSLANG_NAME ")" : "vkd3d-shader (DXBC to SPIR-V)",
                 !glslang ? "; no glslang: " : "", !glslang ? why : "");
     }
     return v;
@@ -2508,7 +2581,7 @@ static void *read_file(const char *path, size_t *size) {
 /* bytes written to `path` through a file of this process's, then renamed (another process may write it too) */
 static void write_file(const char *path, const void *data, size_t size) {
     char tmp[1240];
-    snprintf(tmp, sizeof tmp, "%s.vk%lu.tmp", path, GetCurrentProcessId());
+    snprintf(tmp, sizeof tmp, "%s.vk%lu.tmp", path, (unsigned long)GetCurrentProcessId());
     FILE *o = fopen(tmp, "wb");
     if (o) {
         int ok = fwrite(data, 1, size, o) == size;
@@ -4114,11 +4187,21 @@ static u64 warm_budget, warm_bytes0, warm_t0;
 int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag) */
 
 static u64 private_bytes(void) {   /* (as gpu_d3d11.c's) */
+#ifdef _WIN32
     typedef struct { DWORD cb, faults; SIZE_T peak_ws, ws, a, b, c, d, pagefile, peak_pagefile, private_usage; } Counters;
     static BOOL (WINAPI *get)(HANDLE, Counters *, DWORD);
     if (!get) get = (BOOL (WINAPI *)(HANDLE, Counters *, DWORD))(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
     Counters c = {sizeof c};
     return get && get(GetCurrentProcess(), &c, sizeof c) ? c.private_usage : 0;
+#else   /* (Linux: the process's anonymous memory in RAM) */
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[128];
+    u64 kb = 0;
+    while (f && fgets(line, sizeof line, f))
+        if (!strncmp(line, "RssAnon:", 8)) { kb = strtoull(line + 8, NULL, 10); break; }
+    if (f) fclose(f);
+    return kb << 10;
+#endif
 }
 
 /* ---- preparing the shader cache at a start: the SPIR-V this back end draws from ----------------------- */
@@ -4131,8 +4214,10 @@ static u64 private_bytes(void) {   /* (as gpu_d3d11.c's) */
  * leaves what it did and the next start goes on. SSBU_PREPARE_SHADERS=0: not done (as before: translated at first
  * use, those draws skipped); =1: done even when the cache says it is prepared. */
 static volatile LONG prep_state;   /* 0 not started, 1 running, 2 done */
-static char prep_note[96];
 void watchdog_pause(int on);   /* (debug_watchdog.c) */
+
+#ifdef _WIN32
+static char prep_note[96];
 
 /* One preparation for the launcher and the game (SSBU_SHADER_SHARE=0: each by itself, as before). The launcher runs
  * the same tool in the background, and it wrote complete.txt only after Direct3D 11's shaders, an hour after the
@@ -4472,6 +4557,14 @@ static void prepare_begin(void) {
     if (!t) InterlockedExchange(&prep_state, 2);
     else CloseHandle(t);
 }
+#else
+/* (Linux: tools/shader_aot.py makes Direct3D 11's shaders alone there so far, so there is nothing to run or to wait for:
+ * said once, as each draw whose program or pipeline is not ready yet is skipped.) */
+static void prepare_begin(void) {
+    if (prep_state || InterlockedCompareExchange(&prep_state, 2, 0) != 0) return;
+    fprintf(stderr, "[vulkan] preparing shaders: not on Linux yet: each program is translated at its first use, and kept for the next start\n");
+}
+#endif
 
 /* Waits for the preparation. Called by the warm threads before a program's file is looked for, and by the first
  * frame: a program whose file the preparation is about to write is not counted as one without. */
@@ -4524,6 +4617,7 @@ static WarmShader *warm_ready(const WarmKey *k) {
 /* "<list>.warming": there while the warm threads work. One found at a start means the last warm start did not
  * finish - the driver crashed on a record, or the game was closed in those seconds - so the list is started
  * again rather than given to the driver once more: one start without warmed pipelines, not a crash at each. */
+#ifdef _WIN32
 /* (the crash handler's report thread, from warm_crash_note: Win32 file calls and snprintf only) The one pipeline being
  * made when the driver's compiler crashed, added to vulkan_skip_auto.txt. With several being made the guilty one is not
  * known: nothing is written. */
@@ -4543,20 +4637,24 @@ static void auto_skip_note(void) {
     WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
     CloseHandle(f);
 }
+#endif
 
 static char warm_marker[1200];
 #define WARM_RETRIES 3   /* (unfinished warm starts in a row before the list is started again) */
 static char warm_capped[1200];   /* "<list>.capped": this card's driver crashed in a warm start; its budget is WARM_CAPPED_MB */
 #define WARM_CAPPED_MB 320   /* (some four hundred pipelines, the menus' first) */
 static int warm_tries;   /* (what the marker says while the warm threads run) */
-extern void (*rt_crash_module_hook)(const char *module);   /* host.c: called with the faulting module's name */
 
 static int vk_warm_only(void);   /* (SSBU_VK_WARM_ONLY: below, with the shader loading) */
+#ifdef _WIN32
+extern void (*rt_crash_module_hook)(const char *module);   /* host.c: called with the faulting module's name */
 /* The crash handler's report thread, while the process dies: a crash inside a graphics driver's shader compiler during
  * the warm start is written into the marker ("<n> driver <dll>"), so the next start does not warm the same list into
  * the same crash (warm_start). The same driver crash with no warm start running is written down as a lost device
  * (lost_note: renderer = auto takes Direct3D 11 on this card next time). Anything else - a mod's or the game's own
- * crash - leaves both as they are. Only Win32 file calls: the faulting thread may hold the C runtime's locks. */
+ * crash - leaves both as they are. Only Win32 file calls: the faulting thread may hold the C runtime's locks.
+ * (Windows only: Linux's fault handler does not say which library faulted, and there the marker alone tells the next
+ * start that this one's warm start did not finish.) */
 static void warm_crash_note(const char *module) {
     static const char *const compilers[] = {"nvgpucomp64.dll", "nvoglv64.dll", "amdvlk64.dll", "amdxc64.dll", "igvk64.dll", "igc64.dll"};
     if (!module) return;
@@ -4578,6 +4676,7 @@ static void warm_crash_note(const char *module) {
     WriteFile(f, text, (DWORD)(n > 0 ? n : 0), &put, NULL);
     CloseHandle(f);
 }
+#endif
 
 static VkFormat warm_z24 = VK_FORMAT_D24_UNORM_S8_UINT;   /* (Z24S8 on this card: set by warm_start before its threads) */
 /* One record made (or left out, and counted). */
@@ -4790,7 +4889,14 @@ static void pipeline_cache_save(void);
  * pipeline is made once, no memory budget (each is given back at once: the driver's cache has it), all threads; a game
  * started meanwhile ends this at once (it holds GAME_RUNNING), and what was made stays made. The same exe at the same
  * path then finds them in milliseconds. */
+#ifdef _WIN32
 #define GAME_RUNNING "Local\\ssbu-game-running"   /* (gpu_d3d11.c's WARM_GAME; tools/shader_aot.py pauses for it) */
+static int gfx_game_running(void) {
+    HANDLE g = OpenMutexA(SYNCHRONIZE, FALSE, GAME_RUNNING);
+    if (g) CloseHandle(g);
+    return g != NULL;
+}
+#endif
 static int vk_warm_only(void) {
     static int v = -1;
     if (v < 0) { const char *e = getenv("SSBU_VK_WARM_ONLY"); v = e && *e == '1'; }
@@ -4801,8 +4907,7 @@ static void vk_warm_only_run(void) {
     int stopped = 0;
     watchdog_pause(1);
     while (warm_running && !stopped) {
-        HANDLE g = OpenMutexA(SYNCHRONIZE, FALSE, GAME_RUNNING);
-        if (g) { CloseHandle(g); stopped = 1; break; }
+        if (gfx_game_running()) { stopped = 1; break; }
         static u64 said;
         if (GetTickCount64() - said >= 2000) {   /* (tools/shader_aot.py's bar reads these) */
             said = GetTickCount64();
@@ -4945,7 +5050,7 @@ static void warm_pair_want(WarmGroup *g, u64 key, LONG seq, LONG mine) {
 
 /* A fighter (its ui_chara hash40) or the stage (its ui_stage hash40) of the match being set up: its group made before
  * the others'. first: the match's first one (the earlier match's groups are no longer its). Any thread. */
-void vk_match_want(u64 key, int first) {
+void vk_match_want(unsigned long long key, int first) {
     if (!warm_ngroups || !warm_nrecords) return;
     LONG seq = InterlockedIncrement(&warm_want_seq);
     if (first) InterlockedExchange(&warm_match_seq, seq);
@@ -4966,7 +5071,7 @@ void vk_match_want(u64 key, int first) {
 /* (gfx_warm_hint) pick 1: a human player's fighter or the stage of the match being set up, counted in warm_picks.txt as the
  * match is waited for. pick 0: the stage the stage screen has chosen - its group, and its pairs with the fighters played
  * before, made right after common, before the match is set up. Any thread. */
-void vk_warm_hint(u64 key, int pick) {
+void vk_warm_hint(unsigned long long key, int pick) {
     if (!key) return;
     if (pick) {
         AcquireSRWLockExclusive(&warm_picks_lock);
@@ -5093,7 +5198,12 @@ static void warm_start(void) {
     if (!warm_ngroups) { warm_shader_slots = 0; return; }
     warm_z24 = depth_format(0x14);
     if (warm_z24 != VK_FORMAT_D24_UNORM_S8_UINT) fprintf(stderr, "[vulkan] warm start: the list's D24S8 depth made as this card's D32S8\n");
+#ifdef _WIN32
     MEMORYSTATUSEX m = {sizeof m};
+    u64 ram = GlobalMemoryStatusEx(&m) ? m.ullTotalPhys : 0;
+#else
+    u64 ram = (u64)sysconf(_SC_PHYS_PAGES) * (u64)sysconf(_SC_PAGESIZE);
+#endif
     /* A start warms from the list until the process has grown by this much: the pipelines hold driver memory that only
      * goes away with the process. A third of the PC's memory (1 GB at least); WARM_CAPPED_MB on a card whose driver's
      * compiler crashed during a warm start before ("<list>.capped", above): on a 16 GB RTX 5070 laptop one start made
@@ -5102,12 +5212,14 @@ static void warm_start(void) {
      * an RTX 5000 Ada 6,682 in one start. The rest are made at their first use. SSBU_SHADER_PREWARM_MB sets it. */
     int capped = GetFileAttributesA(warm_capped) != INVALID_FILE_ATTRIBUTES;
     warm_budget = 1024ull << 20;
-    if (GlobalMemoryStatusEx(&m) && m.ullTotalPhys / 3 > warm_budget) warm_budget = m.ullTotalPhys / 3;
+    if (ram / 3 > warm_budget) warm_budget = ram / 3;
     if (capped) warm_budget = (u64)WARM_CAPPED_MB << 20;
     if (getenv("SSBU_SHADER_PREWARM_MB")) warm_budget = strtoull(getenv("SSBU_SHADER_PREWARM_MB"), NULL, 10) << 20;
     if (capped) fprintf(stderr, "[vulkan] warm start: this card's driver crashed in a warm start before (%s): at most %llu MB of pipelines\n",
                         warm_capped, (unsigned long long)(warm_budget >> 20));
+#ifdef _WIN32
     rt_crash_module_hook = warm_crash_note;
+#endif
     if (vk_warm_only()) warm_budget = 0;   /* (its pipelines are given back as they are made: warm_one) */
     warm_bytes0 = private_bytes();
     warm_t0 = rt_clock_ns();
@@ -6597,13 +6709,22 @@ static void vk_report_compiles(void (*line)(const char *text)) {
 static void vk_status_lines(void) {
     /* the drawing thread's own run time (preemption left out: a steadier measure than the times above on a busy
      * computer) per draw since the last status */
-    static HANDLE dh;
     static ULONG64 last_cycles, last_draws;
+#ifdef _WIN32
+    static HANDLE dh;
     if (!dh && draw_thread) dh = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, draw_thread);
     ULONG64 cycles = 0;
     if (dh && QueryThreadCycleTime(dh, &cycles) && vk_stat_draws > last_draws)
         fprintf(stderr, "[status] vulkan drawing thread: %.0f cycles a draw (%.2f G cycles for %llu draws)\n", (double)(cycles - last_cycles) / (double)(vk_stat_draws - last_draws),
                 (cycles - last_cycles) / 1e9, vk_stat_draws - last_draws);
+#else   /* (Linux: its processor time, in nanoseconds: the clock pthread_getcpuclockid names a thread by, made from its id) */
+    ULONG64 cycles = 0;
+    struct timespec ts;
+    if (draw_thread && !clock_gettime((clockid_t)(~(unsigned)draw_thread << 3 | 6), &ts)) cycles = (ULONG64)ts.tv_sec * 1000000000ull + (ULONG64)ts.tv_nsec;
+    if (cycles && vk_stat_draws > last_draws)
+        fprintf(stderr, "[status] vulkan drawing thread: %.0f ns a draw (%.2f s for %llu draws)\n", (double)(cycles - last_cycles) / (double)(vk_stat_draws - last_draws),
+                (cycles - last_cycles) / 1e9, (unsigned long long)(vk_stat_draws - last_draws));
+#endif
     last_cycles = cycles;
     last_draws = vk_stat_draws;
     if (memo_on() == 2)
@@ -6652,8 +6773,9 @@ static void vk_status_lines(void) {
 }
 
 /* The output (monitor) the window is on, referenced, for display pacing (gpu_display.c waits for its
- * refreshes): DXGI's, which needs no Direct3D device; NULL if none matches. */
+ * refreshes): DXGI's, which needs no Direct3D device; NULL if none matches. (Linux: none, nothing waits for them there.) */
 static void *vk_display_output(void) {
+#ifdef _WIN32
     if (!window) return NULL;
     HMONITOR mon = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     IDXGIFactory1 *factory;
@@ -6671,6 +6793,9 @@ static void *vk_display_output(void) {
     }
     IDXGIFactory1_Release(factory);
     return found;
+#else
+    return NULL;
+#endif
 }
 
 /* The pipeline cache to its file (written aside, then put in place): by a maker at most once a minute while
@@ -6686,7 +6811,7 @@ static void pipeline_cache_save(void) {
     if (!data) return;
     if (vkGetPipelineCacheData(device, pipeline_cache, &size, data) == VK_SUCCESS) {
         char tmp[1100];
-        snprintf(tmp, sizeof tmp, "%s.%lu.tmp", pipeline_cache_path, GetCurrentProcessId());
+        snprintf(tmp, sizeof tmp, "%s.%lu.tmp", pipeline_cache_path, (unsigned long)GetCurrentProcessId());
         FILE *f = fopen(tmp, "wb");
         if (f) {
             int ok = fwrite(data, 1, size, f) == size;
@@ -7080,19 +7205,34 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
      * full pace on every core through the player's matches. Kept for the process's life. SSBU_VK_GAME_MUTEX=0: as before.
      * Not the warm-only pass: it is no game, and ends when one starts.) */
     { const char *off = getenv("SSBU_VK_GAME_MUTEX"); if (!(off && *off == '0') && !vk_warm_only()) CreateMutexA(NULL, FALSE, GAME_RUNNING); }
+#else   /* (the same for Linux: gpu_d3d11.c's WARM_GAME_LOCK) */
+    { const char *off = getenv("SSBU_VK_GAME_MUTEX"); if (!(off && *off == '0') && !vk_warm_only()) gfx_game_lock_take(); }
 #endif
     vkCreateInstance_ = (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
     if (!vkCreateInstance_) { snprintf(why, size, "the Vulkan loader lacks vkCreateInstance"); return NULL; }
+#ifdef _WIN32
     const char *iext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    uint32_t niext = 2;
+#else   /* (what SDL's window needs: VK_KHR_surface and the window system's own, Wayland's or X11's) */
+    const char *iext[8];
+    uint32_t niext = rt_vulkan_extensions(iext, sizeof iext / sizeof *iext);
+    if (!niext) { snprintf(why, size, "SDL names no Vulkan extensions for the game's window"); return NULL; }
+#endif
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "OpenSmash", 1, "OpenSmash runtime", 1, VK_API_VERSION_1_1};
-    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, 0, NULL, 2, iext};
+    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, 0, NULL, niext, iext};
     VkResult r = vkCreateInstance_(&ici, NULL, &instance);
     if (r != VK_SUCCESS) { snprintf(why, size, "vkCreateInstance failed (%d)", (int)r); return NULL; }
 #define LOAD_I(name) vk##name = (PFN_vk##name)gipa(instance, "vk" #name);
     VK_INSTANCE_FUNCS(LOAD_I)
 #undef LOAD_I
+#ifdef _WIN32
+    vkCreateWin32SurfaceKHR = (PFN_vkCreateWin32SurfaceKHR)gipa(instance, "vkCreateWin32SurfaceKHR");
     VkWin32SurfaceCreateInfoKHR wci = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, GetModuleHandleW(NULL), window};
-    if (!vkCreateWin32SurfaceKHR || vkCreateWin32SurfaceKHR(instance, &wci, NULL, &vk_surface) != VK_SUCCESS) {
+    int surface = vkCreateWin32SurfaceKHR && vkCreateWin32SurfaceKHR(instance, &wci, NULL, &vk_surface) == VK_SUCCESS;
+#else
+    int surface = rt_vulkan_surface(instance, &vk_surface);
+#endif
+    if (!surface) {
         snprintf(why, size, "no Vulkan surface on the game's window");
         return start_undo();
     }
@@ -7192,12 +7332,10 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     /* (the GPU's time per frame: its end on the CPU's clock, ft_end_qpc) */
     timestamp_bits = fams[queue_family].timestampValidBits;
     const char *calibrated = NULL;
-#ifdef _WIN32
     if (gpu_timestamps_on() && timestamp_bits) {
         if (has_ext(dext, ndext, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) calibrated = VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
         else if (has_ext(dext, ndext, "VK_KHR_calibrated_timestamps")) calibrated = "VK_KHR_calibrated_timestamps";
     }
-#endif
     if (calibrated) want_ext[nwant++] = calibrated;
     VkPhysicalDeviceFeatures have, enable;
     vkGetPhysicalDeviceFeatures(physical, &have);
@@ -7226,7 +7364,6 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
 #define LOAD_D(name) vk##name = (PFN_vk##name)vkGetDeviceProcAddr(device, "vk" #name);
     VK_DEVICE_FUNCS(LOAD_D)
 #undef LOAD_D
-#ifdef _WIN32
     if (calibrated) {   /* (the GPU's time per frame: the performance counter's domain, if the driver can put its clock on it) */
         int ext = calibrated[3] == 'E';
         PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains = (PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT)gipa(instance,
@@ -7235,11 +7372,10 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
         uint32_t ndom = 8;
         int dev_dom = 0, qpc_dom = 0;
         if (domains && domains(physical, &ndom, dom) >= VK_SUCCESS)
-            for (uint32_t i = 0; i < ndom && i < 8; i++) { dev_dom |= dom[i] == VK_TIME_DOMAIN_DEVICE_EXT; qpc_dom |= dom[i] == VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT; }
+            for (uint32_t i = 0; i < ndom && i < 8; i++) { dev_dom |= dom[i] == VK_TIME_DOMAIN_DEVICE_EXT; qpc_dom |= dom[i] == FT_CPU_DOMAIN; }
         if (dev_dom && qpc_dom)
             ft_calibrate = (PFN_vkGetCalibratedTimestampsEXT)vkGetDeviceProcAddr(device, ext ? "vkGetCalibratedTimestampsEXT" : "vkGetCalibratedTimestampsKHR");
     }
-#endif
     if (!vkCmdBeginRenderingKHR || !vkCmdEndRenderingKHR) { snprintf(why, size, "%s: the driver lacks vkCmdBeginRenderingKHR", card); return start_undo(); }
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     limits = props.limits;
@@ -7325,7 +7461,11 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
             card, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), VK_API_VERSION_PATCH(props.apiVersion),
             driver, props.driverVersion, float_controls ? ", float controls" : "", nframes, render_scale, have_immediate ? " immediate" : "",
             have_mailbox ? " mailbox" : "");
+#ifdef _WIN32
     rt_crash_module_hook = warm_crash_note;   /* (a driver crash: the warm start's marker, or lost_note outside it) */
+#else
+    gfx_exit_at_once();
+#endif
     makers_start();
     warm_start();
     if (limits_vendor == 0x10de) nv_cache_check(1);
@@ -7349,7 +7489,7 @@ void vk_warm_hint(unsigned long long key, int pick) { (void)key; (void)pick; }
 
 const struct GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
     (void)automatic;
-    snprintf(why, size, "this program has no Vulkan back end (Windows builds with the Vulkan headers have it)");
+    snprintf(why, size, "this program has no Vulkan back end (Windows and Linux builds with the Vulkan headers have it)");
     return NULL;
 }
 

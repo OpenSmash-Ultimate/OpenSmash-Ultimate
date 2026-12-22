@@ -5,7 +5,8 @@
 The same recompiled game as the Windows build, as a native x86-64 Linux program. It is
 **experimental**.
 
-- The renderer is still the Direct3D 11 one, running on Vulkan through **DXVK**.
+- The renderer is the Direct3D 11 one, running on Vulkan through **DXVK**. The game's own Vulkan
+  renderer, without DXVK, can be chosen instead ([`renderer`](#settings), experimental).
 - Shaders are compiled by **vkd3d-shader** when they aren't already in the shader cache. The
   cache from the Windows build comes with this folder.
 - The window, controllers and sound use **SDL2**.
@@ -508,7 +509,7 @@ log names each pad as it connects, with its type and GUID.
 | `pacing = display` | Follows the monitor's refreshes on Windows; on Linux, it's the clock. |
 | `latency`, `hide_cursor` | As on Windows: 1–3 frames the GPU may work ahead, and hiding the idle mouse pointer. |
 | `render_scale` | As on Windows: draws the picture this many times bigger than 1920 × 1080 (`0.5`–`4`, or `auto` to match the screen at start). On a software Vulkan driver such as llvmpipe, keep `1`. |
-| `renderer` | `dxvk` (default): Direct3D 11 through DXVK, as above. `vulkan` asks for the Vulkan renderer that is in development; the Linux build has no Vulkan renderer of its own yet, so the log says so and DXVK draws. |
+| `renderer` | `dxvk` (default): Direct3D 11 through DXVK, as above. `vulkan` (experimental on Linux): the game's own Vulkan renderer, without DXVK, the one Windows uses by default. Prepare Shaders does not make its shaders on Linux yet, so each is made the first time something needs it: until then that part of the picture is left out, for a moment, once. They are kept for the next starts. If Vulkan cannot start, DXVK draws and the log says why (a `[gfx] renderer = ...` line). Also in the in-game settings menu, Display > Renderer. |
 
 **Shaders:** this folder carries the Windows build's compiled shaders that the game has used. Any
 other shader is compiled the first time it's needed, so a new effect can show a moment late once.
@@ -612,6 +613,7 @@ The third-party parts go in `linux-toolchain/`, next to the checkout (or in the 
 | `dxvk-headers/include/native/` | `include/native` from the DXVK 3.1.1 source, with mingw-directx-headers in its `directx/` folder (the commit DXVK 3.1.1 uses, `9df86f2`). |
 | `src/vkd3d-2.1/` | The vkd3d 2.1 source. |
 | `src/SPIRV-Headers-<version>/` | SPIRV-Headers, for example `vulkan-sdk-1.4.363.0`. |
+| `glslang/` | Optional: Khronos' glslang 16.6.0 for Linux (`glslang-16.6.0-linux-x86_64-release.tar.gz` from glslang's releases), for the Vulkan renderer's shaders: `build_linux.py` makes `lib/libssbu_glslang.so` from it ([`build_glslang.py`](../tools/linux/build_glslang.py)). Without it that renderer translates with vkd3d-shader. |
 | `winflexbison/` | win_flex_bison 2.5.25 (`win_bison.exe`, `win_flex.exe` and `data/`), for vkd3d's parsers. |
 | `dxvk-win/dxvk-3.1.1/` | Optional: DXVK 3.1.1 for Windows, for `tools/linux/wintest.py`. |
 

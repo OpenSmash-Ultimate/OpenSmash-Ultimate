@@ -57,7 +57,8 @@ GEN = os.path.join(OUT, "gen")
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.path.join(DXVK_INCLUDE, "windows"),
                     "-I", os.path.join(DXVK_INCLUDE, "directx"), "-I", os.path.join(SYSROOT, "usr", "include", "SDL2"),
-                    "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN]
+                    "-I", os.path.join(VKD3D_SRC, "include"), "-I", os.path.join(REPO, "third_party", "vulkan-headers", "include"),
+                    "-I", GEN]
 # Newer compilers (clang 21+, GCC 14+) make some long-standing warnings errors: a 0.6.0 source that passed
 # CI's clang 18 stopped Steam Deck and CachyOS players' builds (0.6.1: hle_rb_state.c, long long * for
 # Linux's LONG64 *, which is long *). Kept warnings here (toolchain.py's -w hides them), so that a compiler
@@ -66,7 +67,10 @@ RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.pa
 RUNTIME_LENIENT = ["-Wno-error=incompatible-pointer-types", "-Wno-error=int-conversion",
                    "-Wno-error=implicit-function-declaration", "-Wno-error=incompatible-function-pointer-types",
                    "-Wno-error=implicit-int", "-Wno-unknown-warning-option"]
-RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2"] + RUNTIME_LENIENT
+# (SSBU_HAVE_VULKAN: the Vulkan back end, renderer = vulkan; SSBU_HAVE_VKD3D: vkd3d-shader, linked below for DXVK's
+# shaders, can translate for it too when libssbu_glslang.so is missing: runtime/gpu_spirv.c)
+RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2",
+                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D"] + RUNTIME_LENIENT
 # --game-dll (tools/game_dll.py): the game's modules in LIBRARY, which the program's runtime, compiled to
 # (game_dll.DEFINE), loads; the library's objects of its own in LIBRARY_OBJ. A shared library's code is
 # position-independent (-fPIC, after toolchain.py's -fno-pic: the last one counts), and the game's
@@ -552,6 +556,8 @@ def main():
                          "run tools/linux/build_vkd3d.py linux")
     print(f"instruction set: {ISA} ({ISA_WHY})")
     dxvk_libs()
+    import build_glslang   # (here: only a build needs it, not strict_c_check.py, which takes this file's lists)
+    build_glslang.build(os.path.join(OUT, "lib"))   # (the Vulkan renderer's shader translator; without it, said, vkd3d-shader)
     if not modules():
         raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/recomp.py all)")
     print(f"game tree: {PORT}")

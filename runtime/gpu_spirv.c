@@ -1,7 +1,7 @@
 /* SPIR-V for the Vulkan back end (gpu_spirv.h: the binding map). DXBC through vkd3d-shader: the
  * same DXBC the Direct3D 11 back end makes and caches (gpu_shader.c's HLSL, gpu_shader_cache.h's
  * files, tools/shader_aot.py's cache filled ahead of time). Or the HLSL through glslang, in
- * ssbu_glslang.dll (tools/glslang_shim.c), loaded here at the first ask. */
+ * ssbu_glslang.dll (Linux: lib/libssbu_glslang.so; tools/glslang_shim.c both), loaded here at the first ask. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,10 +111,14 @@ int spirv_from_dxbc(const void *dxbc, size_t size, int stage, SpirvCode *out, ch
 }
 #endif
 
-/* ---- glslang (ssbu_glslang.dll) ---------------------------------------------------------- */
-#ifdef _WIN32
+/* ---- glslang (ssbu_glslang.dll, libssbu_glslang.so) ---------------------------------------- */
+#if defined(_WIN32) || defined(__linux__)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef __linux__
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 
 typedef int (*HlslToSpirv)(int stage, const char *hlsl, unsigned **words, size_t *count, char *log, size_t log_size);
 typedef void (*SpirvWordsFree)(unsigned *words);
@@ -124,6 +128,7 @@ static unsigned glslang_version;
 static char glslang_why[300];
 static INIT_ONCE glslang_once = INIT_ONCE_STATIC_INIT;
 
+#ifdef _WIN32
 /* The DLL beside the program (not one found elsewhere on the search path). */
 static BOOL CALLBACK glslang_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     (void)once; (void)arg; (void)ctx;
@@ -151,6 +156,34 @@ static BOOL CALLBACK glslang_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     if (version) glslang_version = version();   /* (a DLL from before it had one: 0) */
     return TRUE;
 }
+#else
+/* The library in lib/ beside the program, where DXVK's are (tools/linux/build_linux.py makes it). */
+static BOOL CALLBACK glslang_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
+    (void)once; (void)arg; (void)ctx;
+    char path[4096];
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 64);
+    path[n > 0 ? n : 0] = 0;
+    char *slash = strrchr(path, '/');
+    if (!slash) { snprintf(glslang_why, sizeof glslang_why, "the program's folder is unknown"); return TRUE; }
+    strcpy(slash + 1, "lib/libssbu_glslang.so");
+    void *m = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!m) {
+        const char *why = dlerror();
+        snprintf(glslang_why, sizeof glslang_why, "no libssbu_glslang.so in lib/ beside the program (tools/linux/build_linux.py makes it; %s)", why ? why : "?");
+        return TRUE;
+    }
+    glslang_compile = (HlslToSpirv)dlsym(m, "ssbu_hlsl_to_spirv");
+    glslang_free = (SpirvWordsFree)dlsym(m, "ssbu_spirv_free");
+    if (!glslang_compile || !glslang_free) {
+        glslang_compile = NULL;
+        snprintf(glslang_why, sizeof glslang_why, "libssbu_glslang.so is not this program's (its functions are missing)");
+        return TRUE;
+    }
+    unsigned (*version)(void) = (unsigned (*)(void))dlsym(m, "ssbu_glslang_version");
+    if (version) glslang_version = version();
+    return TRUE;
+}
+#endif
 
 int spirv_have_glslang(char *err, size_t err_size) {
     InitOnceExecuteOnce(&glslang_once, glslang_load, NULL, NULL);
@@ -184,7 +217,7 @@ int spirv_from_hlsl(const char *hlsl, int stage, SpirvCode *out, char *err, size
 }
 #else
 int spirv_have_glslang(char *err, size_t err_size) {
-    if (err_size) snprintf(err, err_size, "glslang's library is made for Windows only");
+    if (err_size) snprintf(err, err_size, "glslang's library is made for Windows and Linux only");
     return 0;
 }
 

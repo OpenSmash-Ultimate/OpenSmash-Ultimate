@@ -1156,8 +1156,9 @@ static void build(void)
                 " If Vulkan cannot start (its shaders come from ssbu_glslang.dll beside the game, which needs the Visual C++ runtime), or"
                 " stopped the game in its first seconds twice in a row, or lost the graphics device with this driver, Direct3D 11 draws and the log says why."
 #else
-                "DXVK: Direct3D 11 on Vulkan, the renderer the game is played and tested with. Vulkan: in development; until it can draw the game, "
-                "the game checks Vulkan at its start, says what it found in its log, and draws as before."
+                "DXVK: Direct3D 11 on Vulkan, the renderer the game is played and tested with. Vulkan: the game's own Vulkan renderer, without DXVK"
+                " (experimental on Linux). The first time something shows, parts of it can be missing for a moment while its shaders are made."
+                " If Vulkan cannot start, DXVK draws and the log says why."
 #endif
                 );
         snprintf(r->value, sizeof r->value, "%s", renderer_name(ds.renderer));

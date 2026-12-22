@@ -207,8 +207,9 @@ static const char DEFAULT_INI[] =
 #else
     "; renderer = dxvk | vulkan\n"
     ";   dxvk:   Direct3D 11 through DXVK, the renderer the game is played and tested with.\n"
-    ";   vulkan: the Vulkan renderer, in development. Until it can draw the game, the game checks Vulkan\n"
-    ";           on this PC at its start, says what it found in its log, and draws as before.\n"
+    ";   vulkan: the game's own Vulkan renderer, without DXVK (experimental on Linux). The first time something\n"
+    ";           shows, parts of it can be missing for a moment while its shaders are made. If Vulkan cannot\n"
+    ";           start, DXVK draws and the log says why.\n"
 #endif
     "renderer = " RENDERER_DEFAULT_NAME "\n"
 #endif

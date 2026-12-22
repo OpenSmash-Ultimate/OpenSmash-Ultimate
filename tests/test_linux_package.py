@@ -74,6 +74,17 @@ class PackageFontsTests(unittest.TestCase):
         for name in ('LICENSE-OFL-1.1.txt', 'README.md', 'nintendo_ext_003.ttf'):
             self.assertIn('ssbu-linux/third_party/fonts_open/' + name, names)
 
+    def test_vulkan_renderer(self):
+        """The Vulkan renderer's shader translator, when the build made it, and its warm start's lists where the program looks."""
+        self.package()
+        self.assertFalse((self.bundle / 'lib' / 'libssbu_glslang.so').exists())   # (none built: the package is made without)
+        (self.build / 'lib').mkdir()
+        (self.build / 'lib' / 'libssbu_glslang.so').write_bytes(b'made-up translator')
+        self.package()
+        self.assertEqual((self.bundle / 'lib' / 'libssbu_glslang.so').read_bytes(), b'made-up translator')
+        for name in ('vulkan_pipelines.warm', 'vulkan_pipelines.groups'):
+            self.assertEqual((self.bundle / 'media' / name).read_bytes(), (ROOT / 'media' / name).read_bytes())
+
     def test_with_firmware_fonts(self):
         fonts = self.port / 'dump' / 'fonts'
         fonts.mkdir()

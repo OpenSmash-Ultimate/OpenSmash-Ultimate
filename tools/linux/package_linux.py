@@ -167,6 +167,11 @@ def main():
     copied += copy(os.path.join(BUILD, "ssbu.syms"), os.path.join(BUNDLE, "ssbu.syms"))
     for so in ("libdxvk_d3d11.so.0", "libdxvk_dxgi.so.0"):
         copied += copy(os.path.join(DXVK_LIBS, so), os.path.join(BUNDLE, "lib", so))
+    glslang = os.path.join(BUILD, "lib", "libssbu_glslang.so")   # (the Vulkan renderer's shader translator, when the build made it)
+    if os.path.exists(glslang):
+        copied += copy(glslang, os.path.join(BUNDLE, "lib", "libssbu_glslang.so"))
+    for name in ("vulkan_pipelines.warm", "vulkan_pipelines.groups"):   # (its warm start's list, read from media/: gpu_vk.c)
+        copied += copy(os.path.join(REPO, "media", name), os.path.join(BUNDLE, "media", name))
 
     copied += copy_tree(modules, os.path.join(BUNDLE, "dump", "modules"), lambda f: f.endswith(".reloc.bin") or f == "aoc.cfg")
     # (the unlock tool reads which game version the save belongs to from main's build id)

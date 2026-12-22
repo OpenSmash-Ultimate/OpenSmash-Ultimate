@@ -87,6 +87,12 @@ const char *rt_data_dir;
 /* This thread is reading another thread's stack (debug_profile.c): a fault there is expected and
  * handled where it happens, not a crash. */
 __declspec(thread) int rt_probing;
+#ifdef __linux__
+/* Linux has no __try: a read that may meet guest memory the game gave back (gpu_vk.c's guest_read) names where to go
+ * on instead, and on_fault goes there, with the address. NULL: a fault is a crash. */
+__thread sigjmp_buf *rt_probe_env;
+__thread u64 rt_probe_fault;
+#endif
 
 /* ---- diagnostics ----------------------------------------------------------------- */
 static struct HostFn { u64 host, guest; } *by_host;   /* guest == 0 marks runtime code */
@@ -1515,6 +1521,10 @@ static void on_fault(int sig, siginfo_t *si, void *ucv) {
 #else
     int writing = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
     if (sig == SIGSEGV && writing && rt_ww_fault(si->si_addr)) return;
+    if (rt_probe_env && !writing && (sig == SIGSEGV || sig == SIGBUS)) {   /* (SA_NODEFER, an empty mask: no signal mask to put back) */
+        rt_probe_fault = (u64)si->si_addr;
+        siglongjmp(*rt_probe_env, 1);
+    }
     u64 addr = (u64)si->si_addr, pc = (u64)uc->uc_mcontext.gregs[REG_RIP];
     static volatile pid_t reporter;
     pid_t me = gettid(), none = 0;
