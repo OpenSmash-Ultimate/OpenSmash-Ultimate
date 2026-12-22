@@ -1784,6 +1784,9 @@ def link(dirs, exe, rt_dir=None, steps=None):
     failures, own = [], steps is None
     steps = steps or ladder.Ladder(progress.level_cost, "clang-cl", memory=ladder.memory_setting())
 
+    # (the build's compilers are done by now. 4 at a time, whatever the PC, until 0.6.4; at most one for 1.5 GB of RAM)
+    workers = max(4, min(os.cpu_count() or 4, 12, int((ladder.installed_mb() or 0) // 1536)))
+
     def compile_now(chosen):   # (as compile_dir: a file that fails to compile leaves no old object)
         record.forget([obj for _src, obj, _opt in chosen])
         for _src, obj, _opt in chosen:
@@ -1792,7 +1795,8 @@ def link(dirs, exe, rt_dir=None, steps=None):
         for flags, group in jobs.items():
             group = [job for job in group if job in chosen]
             if group:
-                failures.extend(cc.compile_each(group, 4, compiled=lambda job, _level: record.compiled(job[1], keys[job[1]]),
+                group.sort(key=lambda job: -os.path.getsize(job[0]))   # (the longest first: the last to end is not one of them)
+                failures.extend(cc.compile_each(group, workers, compiled=lambda job, _level: record.compiled(job[1], keys[job[1]]),
                                                 flags=None if flags is None else list(flags), steps=steps))
     def link_game():   # (the library: from the modules' objects, and its two small ones, alone)
         try:
