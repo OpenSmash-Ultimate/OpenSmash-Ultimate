@@ -88,6 +88,21 @@ class SaveDiskTests(unittest.TestCase):
         import trim
         self.assertEqual(set(B.SAVE_DISK["SSBU_TRIM"].split(",")), set(trim.WHAT))
 
+    def test_the_copy_the_game_reads_stays(self):
+        # (the game itself as an .nsz, its data read in place: that place is its plain copy)
+        import trim
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(trim.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            cache = Path(d, "dump", "nsz")
+            cache.mkdir(parents=True)
+            for n in ("Game.nsp", "Game.nsp.src", "Update.nsp", "Update.nsp.src", "Update.nsp.split"):
+                (cache / n).write_bytes(b"x")
+            modules(d, crypt=True)
+            Path(d, "dump", "modules", "romfs.crypt").write_text(f"{cache / 'Game.nsp'}\t0\t16\t0\t{'0' * 32}\t{'0' * 16}\n", encoding="utf-8")
+            self.assertEqual(trim.trim_nsp(d)[1], 3)
+            self.assertEqual(sorted(p.name for p in cache.iterdir()), ["Game.nsp", "Game.nsp.src"])
+            modules(d, crypt=True)
+            self.assertEqual(trim.trim_nsp(d)[1], 2)
+
     def test_the_installer_and_the_launcher_read_the_same_file(self):
         ps1 = (ROOT / "tools" / "install_opensmash.ps1").read_text(encoding="utf-8-sig")
         core = (ROOT / "OpenSmash.Core" / "DiskSpace.cs").read_text(encoding="utf-8")

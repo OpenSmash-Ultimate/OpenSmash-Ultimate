@@ -12,7 +12,8 @@ Usage:
         compile ladder compiled another way keeps its C (its key is made from the C: tools/ladder.py).
   nsp   the plain copy of a compressed package (dump\\nsz\\*.nsp, about 4 GB with a .nsz update): only read while
         the game's files are set up, so removed once they are (the program, data and DLC all in place). Setting
-        the folder up again from the game's files makes it again (a minute or two).
+        the folder up again from the game's files makes it again (a minute or two). Not the copy the game's data is
+        read from (the game itself given as an .nsz, with SSBU_DATA_IN_PLACE=1: romfs.crypt names it): that one stays.
   map   build\\ssbu.map (0.8 GB): only the profiler reads it. SSBU_LINK_MAP=0 stops the link writing a new one.
   img   build\\image-*.img (0.3 GB): each module's image as the C generator's workers read it (tools/recomp.py
         image_file), written again whenever the C is written; nothing else reads them.
@@ -96,8 +97,22 @@ def on_disk(path):
         return os.path.getsize(path)
 
 
+def data_files(tree):
+    """What the game's data is described with (tools/nca.py, tools/update.py), as one lowercase text: a file it names is
+    one the game reads."""
+    out = []
+    for n in ("romfs.cfg", "romfs.crypt", "romfs.layers", "romfs_base.cfg"):
+        try:
+            with open(os.path.join(tree, "dump", "modules", n), encoding="utf-8", errors="replace") as f:
+                out.append(f.read())
+        except OSError:
+            pass
+    return "\n".join(out).replace("/", "\\").lower()
+
+
 def trim_nsp(tree, dry=False):
-    """dump\\nsz's plain copies, once the game's files are all set up (build_game.py --check-ready)."""
+    """dump\\nsz's plain copies, once the game's files are all set up (build_game.py --check-ready), but those the game's
+    data is read from."""
     cache = os.path.join(tree, "dump", "nsz")
     if not os.path.isdir(cache):
         return 0, 0, None
@@ -106,8 +121,12 @@ def trim_nsp(tree, dry=False):
     if not ready:
         return 0, 0, "the game's files are not all set up yet"
     freed = count = 0
+    data = data_files(tree)
+    read = {n.lower() for n in os.listdir(cache) if n.lower().endswith(".nsp") and "\\nsz\\" + n.lower() in data}
     for n in os.listdir(cache):
         p = os.path.join(cache, n)
+        if any(n.lower().startswith(r) for r in read):
+            continue
         if os.path.isfile(p) and n.lower().endswith((".nsp", ".nsp.src", ".nsp.partial", ".nsp.split", ".nsp.body", ".nsp.tail")):
             freed += on_disk(p)   # (a split copy has a hole: tools/nsz.py)
             count += 1
