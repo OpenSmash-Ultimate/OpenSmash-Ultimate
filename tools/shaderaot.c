@@ -124,6 +124,27 @@ static void publish(const char *tmp, const char *path) {
     }
     if (!MoveFileExA(tmp, path, 0)) DeleteFileA(tmp);   /* (another process wrote it first) */
 }
+/* A file written, stored, dated and named through one handle: with the 65,000 of a preparation, opening each again for the
+ * date and again for the name (and the virus scanner's look at each opening) took longer than making it. */
+static int write_file(const char *tmp, const char *path, const void *data, size_t n) {
+    HANDLE h = CreateFileA(tmp, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    DWORD wrote;
+    int ok = WriteFile(h, data, (DWORD)n, &wrote, NULL) && wrote == n;
+    if (ok) {
+        store_compressed(h);
+        FILETIME t = {(DWORD)SHADER_CACHE_UNPLAYED, (DWORD)(SHADER_CACHE_UNPLAYED >> 32)};
+        SetFileTime(h, NULL, NULL, &t);
+        struct { FILE_RENAME_INFO info; WCHAR more[1200]; } to = {0};
+        int len = MultiByteToWideChar(CP_ACP, 0, path, -1, to.info.FileName, 1200);
+        to.info.FileNameLength = len > 0 ? (DWORD)(len - 1) * 2 : 0;
+        if (len > 0 && SetFileInformationByHandle(h, FileRenameInfo, &to, sizeof to)) { CloseHandle(h); return 1; }
+    }
+    CloseHandle(h);
+    if (ok && MoveFileExA(tmp, path, 0)) return 1;   /* (a disk that renames no open file) */
+    DeleteFileA(tmp);
+    return ok && exists(path);                       /* (another process wrote it first) */
+}
 #else
 static int exists(const char *path) { return access(path, F_OK) == 0; }
 static unsigned long process_id(void) { return (unsigned long)getpid(); }
@@ -225,16 +246,13 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
         return SPV_FAILED;
     }
     snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, process_id());
-    FILE *f = fopen(tmp, "wb");
-    size_t wrote = f ? fwrite(spv.code, 1, spv.size, f) : 0;
-    if (f && (fclose(f) || wrote != spv.size)) { DeleteFileA(tmp); f = NULL; }
+    int written = write_file(tmp, path, spv.code, spv.size);
     spirv_free(&spv);
-    if (!f) {
+    if (!written) {
         count.spirv_failed++;
         fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         return SPV_FAILED;
     }
-    publish(tmp, path);
     count.spirv++;
     return SPV_MADE;
 }
@@ -332,7 +350,9 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             /* (the alpha test's salt, as gpu_d3d11.c's find_shader_ex adds it to the cache key) */
             u64 file_hash = alpha ? (p->hash ^ 0x616C706861743032ull) * 1099511628211ull : p->hash;
             shader_cache_file(path, sizeof path, dir, stage, file_hash, vs_outputs, 0);
-            if (exists(path)) outcome = "existing";
+            int v = spirv_only ? spirv_to(p, stage, vs_outputs, alpha, file_hash, name, dir) : SPV_OFF;   /* (first: its own translation says the rest) */
+            if (v == SPV_TABLES) { count.tables++; outcome = "tables"; }
+            else if (v == SPV_EXISTING || v == SPV_MADE || exists(path)) outcome = "existing";
             else {
                 char *hlsl = alpha ? shader_hlsl_alpha_tested(p->bytes, p->size, vs_outputs, &info, zero_cbuf, NULL) : translate(p, vs_outputs, &info);
                 if (!hlsl) { count.translate_failed++; outcome = "untranslated"; }
@@ -343,7 +363,7 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             }
             /* (the Vulkan back end's file too; a key is "existing" when nothing was left to make) */
             if (outcome[0] == 'e' || outcome[0] == 'c') {
-                int v = spirv_to(p, stage, vs_outputs, alpha, file_hash, name, dir);
+                if (!spirv_only) v = spirv_to(p, stage, vs_outputs, alpha, file_hash, name, dir);
                 if (v == SPV_FAILED) outcome = "failed";
                 else if (v == SPV_MADE) outcome = "compiled";
             }

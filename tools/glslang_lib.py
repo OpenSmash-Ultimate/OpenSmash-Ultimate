@@ -40,7 +40,8 @@ LIBS = ("glslang.lib", "glslang-default-resource-limits.lib", "SPIRV-Tools-opt.l
 SHIM = os.path.join(TOOLS, "glslang_shim.c")
 STL_FALLBACK = os.path.join(TOOLS, "glslang_stl_fallback.c")
 STL_MISSING = "__std_find_first_of_trivial_pos_"
-HEADERS = [os.path.join(ROOT, "runtime", "gpu_spirv.h"), os.path.join(TOOLS, "spirv_simplify.h")]
+HEADERS = [os.path.join(ROOT, "runtime", "gpu_spirv.h"), os.path.join(TOOLS, "spirv_simplify.h"),
+           os.path.join(TOOLS, "hlsl_spirv.h")]
 DLL_NAME = "ssbu_glslang.dll"
 # what the DLL links of the C runtime besides the static libraries the program uses (deps\msvc keeps
 # them since tools/msvc_deps.py's VC_LIBS names them; Visual Studio always has them)
@@ -163,7 +164,7 @@ def build(dll, log=print):
 
 
 def prebuilt_key():
-    """What a prebuilt DLL must have been made from: glslang's version, the shim, the binding map and spirv_simplify.h."""
+    """What a prebuilt DLL must have been made from: glslang's version, the shim, the binding map, spirv_simplify.h and hlsl_spirv.h."""
     h = hashlib.sha256(VERSION.encode())
     for p in (SHIM, *HEADERS):
         with open(p, "rb") as f:
