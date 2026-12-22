@@ -24,7 +24,11 @@ use in the game then loads its DXBC instead of compiling it.
 
 The files are dated 2001-01-01 until the game first uses them, so the start's prewarm only
 makes the shaders the game has used. Programs with indirect branches are left out (their key
-depends on a draw's constant buffers), as are compute programs (on their launch's size).
+depends on a draw's constant buffers).
+Compute programs (the effects' particles, the main program's skinning) have no header to be found by and
+are named by their launch's size too: file_compute finds them by how they begin, and shaderaot --compute
+reads the size from their own code (Windows, the Vulkan renderer's SPIR-V only). Without their files, and the
+pipelines made of them, the drawing thread waits for each at its first launch, up to 250 ms in a fight.
 --dry translates without compiling and compares the keys with the cache that is there.
 
 On Linux, after a successful compile, the cache is drawn once by the game itself
@@ -168,6 +172,45 @@ def file_programs(data, step, start):
     return out
 
 
+# A compute program is code alone, without a header. The game's all begin by numbering their thread: S2R of the group's and
+# of the thread's number (this is the thread's, SR_TID.X, without the register it goes to), then ISCADD of the two.
+COMPUTE_THREAD = bytes.fromhex("17020000c8f0")
+PROGRAM_END = re.compile(rb"\x0f\x00[\x07\x87]\xff\xff\x0f\x40\xe2")   # (the branch to itself after a program's last instruction)
+COMPUTE_HEAD = 0x48   # (the thread's number is read within a program's first instructions)
+
+
+def file_compute(data, step):
+    """[(sure, bytes)] of what may be compute programs in one file's bytes. In effects and archives they are on 256-byte
+    boundaries: sure. In databases and executables on 8-byte ones, with nothing to say where: each place it could be
+    comes, not sure, and shaderaot keeps the one whose key the shipped list of pipelines names."""
+    out = []
+    at = data.find(COMPUTE_THREAD)
+    while at >= 0:
+        read = at - 2   # (the instruction's first byte)
+        if read >= 0 and read % 8 == 0:
+            if step == 256:
+                starts = [read & ~255] if 0 < read % 256 <= COMPUTE_HEAD else []
+            else:
+                starts = [k for k in range(read - 8, max(-1, read - COMPUTE_HEAD - 1), -8) if (read - k) // 8 % 4]
+            # (every fourth word from the first is a scheduling word: its top bit is 0)
+            starts = [k for k in starts if not data[k + 7] & 0x80]
+            for k in starts:
+                ends = (m.end() - k for m in PROGRAM_END.finditer(data, read, k + MAX_PROGRAM))
+                size = next((n for n in ends if n % 8 == 0 and (n // 8 - 1) % 4), 0)   # (not those bytes inside other words)
+                if size:
+                    out.append((step == 256, bytes(data[k:k + size])))
+        at = data.find(COMPUTE_THREAD, at + 1)
+    return out
+
+
+def add_compute(compute, data, step):
+    """file_compute's programs into compute, {digest: (sure, bytes)}."""
+    for sure, blob in file_compute(data, step):
+        key = hashlib.blake2b(blob, digest_size=16).digest()
+        if sure or key not in compute:
+            compute[key] = (sure, blob)
+
+
 def add_blobs(programs, ids, found):
     """add_file's second half: one file's programs, as [(digest, stage, bytes)], into programs/ids."""
     here = ([], [])
@@ -190,12 +233,12 @@ def list_jobs():
     return n if n > 0 else min(6, max(1, (os.cpu_count() or 2) // 2))
 
 
-def _scan_share(cfg, base, boxes):
+def _scan_share(cfg, base, boxes, with_compute=False):
     """(a worker of find_programs) The programs of these container files: ({digest: (stage, bytes)}, [[digest]] of each
-    file in order). A file that can't be read or decompressed raises: find_programs then does it all itself, with its
+    file in order, add_compute's of them all). A file that can't be read or decompressed raises: find_programs then does it all itself, with its
     retries and counts."""
     image = A.RomfsImage(cfg)
-    known, files = {}, []
+    known, files, compute = {}, [], {}
     try:
         for ext, (off, stored, size, flags) in boxes:
             data = image.read(base + off, stored)
@@ -208,14 +251,16 @@ def _scan_share(cfg, base, boxes):
                 known.setdefault(key, (stage, blob))
                 here.append(key)
             files.append(here)
+            if with_compute:
+                add_compute(compute, data, step)
     finally:
         image.close()
-    return known, files
+    return known, files, compute
 
 
-def scan_parallel(cfg, boxes, report):
-    """Each file's programs, in the files' order, by list_jobs() processes: an iterator of [(digest, stage, bytes)].
-    None when it is not worth it, or when any file could not be read."""
+def scan_parallel(cfg, boxes, report, compute=None):
+    """Each file's programs, in the files' order, by list_jobs() processes: an iterator of [(digest, stage, bytes)]; compute,
+    a dict: their compute programs into it. None when it is not worth it, or when any file could not be read."""
     jobs = list_jobs()
     if not cfg or jobs <= 1 or len(boxes) < 200:
         return None
@@ -234,17 +279,20 @@ def scan_parallel(cfg, boxes, report):
             share, held = [], 0
     if share:
         shares.append(share)
-    known, files = {}, []
+    known, files, launched = {}, [], {}
     try:
         with ProcessPoolExecutor(min(jobs, len(shares))) as pool:
-            for job in [pool.submit(_scan_share, cfg, base, share) for share in shares]:
-                more, some = job.result()
+            for job in [pool.submit(_scan_share, cfg, base, share, compute is not None) for share in shares]:
+                more, some, launches = job.result()
                 known.update((k, v) for k, v in more.items() if k not in known)
                 files += some
+                launched.update((k, v) for k, v in launches.items() if v[0] or k not in launched)
                 report(len(files))
     except Exception as e:   # (a disk's error, a damaged file, a process that could not start)
         print(f"  the shader files are read one at a time ({type(e).__name__}: {e})", flush=True)
         return None
+    if compute is not None:
+        compute.update((k, v) for k, v in launched.items() if v[0] or k not in compute)
     return ([(key, *known[key]) for key in here] for here in files)
 
 
@@ -258,13 +306,14 @@ def module_images(tree):
     return [p for p in paths if os.path.isfile(p)]
 
 
-def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, cfg=None):
+def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, cfg=None, compute=None):
     """Distinct programs: list of [stage, bytes, set of paired vertex program ids], and how many
     files could not be read. A file the disk can't read is left out (its shaders compile when the
     game first uses them, as without this tool); read_errors, a list, gets each such error.
     modules: executables' images, scanned too (their programs on 16-byte boundaries; one that
     isn't one - no end within MAX_PROGRAM - shaderaot leaves out). cfg: the romfs.cfg `arc` reads, for several
-    processes to read the files at once (scan_parallel): the same programs in the same order."""
+    processes to read the files at once (scan_parallel): the same programs in the same order. compute, a dict, gets the
+    compute programs (add_compute)."""
     programs, ids = [], {}
     unread, failing, seen = 0, 0, 0
     mods = list(modules)
@@ -291,9 +340,12 @@ def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, c
         progress("reading", 0, total)
     for path in mods:
         with open(path, "rb") as f:
-            add_file(programs, ids, f.read(), 16, 0)
+            data = f.read()
+        add_file(programs, ids, data, 16, 0)
+        if compute is not None:
+            add_compute(compute, data, 16)
         tick()
-    ready = scan_parallel(cfg, boxes, lambda done: progress("reading", len(mods) + done, total) if progress else None)
+    ready = scan_parallel(cfg, boxes, lambda done: progress("reading", len(mods) + done, total) if progress else None, compute)
     if ready is not None:
         for found in ready:
             add_blobs(programs, ids, found)
@@ -320,6 +372,8 @@ def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, c
                 continue
         step, start = (8, 0) if ext == "nushdb" else (256, 0x30)
         add_file(programs, ids, data, step, start)
+        if compute is not None:
+            add_compute(compute, data, step)
         tick()
     return programs, unread
 
@@ -339,7 +393,7 @@ def loose_files(paths):
     return sorted(set(out))
 
 
-def find_loose_programs(files):
+def find_loose_programs(files, compute=None):
     """Distinct programs of loose files, as find_programs makes them from data.arc."""
     programs, ids = [], {}
     for path in files:
@@ -347,6 +401,8 @@ def find_loose_programs(files):
             data = f.read()
         step, start = LOOSE_EXT[os.path.splitext(path)[1].lower()]
         add_file(programs, ids, data, step, start)
+        if compute is not None:
+            add_compute(compute, data, step)
     return programs
 
 
@@ -387,6 +443,21 @@ def write_pack(programs, path):
             pairs = sorted(pairs)
             f.write(struct.pack(f"<3I{len(pairs)}I", stage, len(blob), len(pairs), *pairs))
             f.write(blob)
+
+
+def compute_pack(pack):
+    """The compute programs' pack beside the others' (programs.pack: programs_compute.pack)."""
+    return os.path.splitext(pack)[0] + "_compute.pack"
+
+
+def write_compute_pack(compute, path):
+    """"SAOC", how many keys and programs, the compute keys the shipped list of pipelines names, then each program: sure
+    (file_compute), its length, its bytes."""
+    listed = sorted(listed_compute(os.path.join(ROOT, "media", "vulkan_pipelines.warm")))
+    with open(path, "wb") as f:
+        f.write(b"SAOC" + struct.pack(f"<2I{len(listed)}Q", len(listed), len(compute), *listed))
+        for sure, blob in compute.values():
+            f.write(struct.pack("<2I", sure, len(blob)) + blob)
 
 
 def build_tool(exe):
@@ -715,10 +786,11 @@ def prepare(a, tree, cache, t0):
     pack = os.path.join(work, "programs.pack")
     exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     listed = None if a.dry else kept_list(tree, pack, exe)
+    compute = None if LINUX or a.dry else {}
     try:
         programs, unread = ([], 0) if listed else find_programs(
             arc, read_errors, modules=module_images(tree), progress=report,
-            cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"))
+            cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"), compute=compute)
     except DiskGone as e:
         raise SystemExit(f"\nThe disk stopped answering: {READ_GIVE_UP} of the game's files running could not be read "
                          f"({e}). Check that it is still there (an SD card that came loose, a drive that went to sleep), "
@@ -732,6 +804,8 @@ def prepare(a, tree, cache, t0):
         if read_errors:
             print(read_error_text(read_errors, tree), flush=True)
         write_pack(programs, pack)
+        if compute is not None:
+            write_compute_pack(compute, compute_pack(pack))
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
@@ -800,7 +874,8 @@ def main_files(a):
     if not files:
         print("no .eff / .nushdb / .arc file in " + ", ".join(a.files))
         return 0
-    programs = find_loose_programs(files)
+    compute = None if LINUX or a.dry else {}
+    programs = find_loose_programs(files, compute)
     nvs = sum(1 for p in programs if p[0] == 0)
     print(f"{len(programs)} distinct programs ({nvs} vertex, {len(programs) - nvs} pixel) in {len(files)} files", flush=True)
     if not programs:
@@ -809,6 +884,8 @@ def main_files(a):
     os.makedirs(work, exist_ok=True)
     pack = os.path.join(work, "programs_files.pack")
     write_pack(programs, pack)
+    if compute is not None:
+        write_compute_pack(compute, compute_pack(pack))
     exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     build_tool(exe)
     global SPIRV
@@ -950,6 +1027,45 @@ def listed_keys(paths):
                 if stage in (0, 1) and not table:
                     found.add(key_of("vs" if stage == 0 else "ps", f"{hash_:016x}", f"{outputs:08x}"))
     return found
+
+
+def listed_compute(path):
+    """The compute programs a list of pipelines names (WarmRecord kind 2), as the hashes their files are named by."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return set()
+    if len(data) < WARM_LIST_HEAD.size:
+        return set()
+    magic, size = WARM_LIST_HEAD.unpack_from(data)[:2]
+    if magic != b"OSVKWRM\0" or size < 8 + WARM_KEY.size:
+        return set()
+    out = set()
+    for at in range(WARM_LIST_HEAD.size, len(data) - size + 1, size):
+        hash_, table, _outputs, stage = WARM_KEY.unpack_from(data, at + 8)
+        if data[at:at + 4] == b"\2\0\0\0" and stage == 2 and not table:
+            out.add(hash_)
+    return out
+
+
+def start_compute(exe, pack, cache):
+    """The compute programs' SPIR-V, by one process of its own beside the first shaders: 36 programs, a second or two. Returns
+    what waits for it. Anything that goes wrong leaves the game as without them: it makes each at its first launch."""
+    path = compute_pack(pack)
+    if not SPIRV or LINUX or not os.path.exists(path) or os.environ.get("SSBU_SHADER_COMPUTE") == "0":
+        return lambda: None
+    try:
+        p = subprocess.Popen([exe, path, cache, "--compute"], env=dict(os.environ, SSBU_SPV_STORE=stored_as()), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **low_priority())
+    except OSError as e:
+        print(f"the compute programs are left to the game ({e})", flush=True)
+        return lambda: None
+
+    def finish():
+        said = p.communicate()[0].strip()
+        print(said if said and not p.returncode else f"the compute programs are left to the game (exit code {p.returncode})", flush=True)
+    return finish
 
 
 def known_first(cache, keys):
@@ -1272,7 +1388,9 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None):
         # a match waits for those of its own fighters and stage, but not for a program in no list, whose first draw would
         # then translate it too, 15 ms)
         first, rest = known_first(cache, keys)
+        compute = start_compute(exe, pack, cache)
         made = run_spirv_pass(exe, pack, cache, first, jobs)
+        compute()
         if made:
             write_vulkan_ready(cache, SPIRV)   # (a game started from here on does not prepare them again: gpu_vk.c)
         if PREP:

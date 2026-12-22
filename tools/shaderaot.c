@@ -3,6 +3,7 @@
  * would, so that a program's first use loads its DXBC instead of compiling it.
  *
  * Usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]
+ *        shaderaot <compute pack> <cache dir> --compute
  *        shaderaot --spirv-version
  *   Part mode (the default, part 0 of 1): the process translates all vertex programs (their
  *   outputs are the paired pixel programs' inputs) and compiles the keys that are <part> modulo
@@ -27,6 +28,9 @@
  *   compile is nearly all of a key's time, and the Vulkan back end never reads the DXBC): what
  *   tools/shader_aot.py does first, so a PC that draws with Vulkan has its shaders in minutes; the
  *   DXBC follows in a second pass. The same keys are left out (not translated, jump tables).
+ *   --compute (Windows): the SPIR-V of the compute programs of a pack of their own (tools/shader_aot.py
+ *   write_compute_pack), under the names the game looks for at their first launch. Those hold the launch's
+ *   group size, which only the launch says: it is read from the program's own code (compute_group).
  *
  * Pack: "SAOT", u32 count; then per program u32 stage (0 vertex, 1 pixel), u32 length, u32 pairs,
  * u32 pair[pairs] (the vertex programs found before it in its containers), then its bytes
@@ -86,6 +90,7 @@ static u32 zero_cbuf(void *user, u32 bank, u32 offset) { (void)user; (void)bank;
 
 typedef struct Program {
     int stage; u32 length, npairs; const u32 *pairs; const u8 *bytes; u32 size; u64 hash; int ok; u32 outputs, ntables;
+    u32 local[3];              /* a compute program's group size (--compute) */
     int mine;                  /* a vertex program this part compiles */
     u32 nmasks, masks[16];     /* a pixel program's keys: its vertex programs' distinct output masks */
 } Program;
@@ -233,7 +238,7 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
     char *volatile hlsl = NULL;
     if (!setjmp(on_fatal))
         hlsl = alpha ? shader_translate_alpha_tested(SHADER_HLSL_GLSLANG, p->bytes, p->size, vs_outputs, &info, zero_cbuf, NULL)
-                     : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, NULL, 0, &info, zero_cbuf, NULL);
+                     : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, p->local, 0, &info, zero_cbuf, NULL);
     if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
     if (info.ntables) { free(hlsl); return SPV_TABLES; }   /* (its key depends on a draw's constant buffers) */
     SpirvCode spv;
@@ -416,6 +421,91 @@ static void read_vertex_share(const char *path, u32 total) {
     if (f) fclose(f);
 }
 
+#ifdef _WIN32
+/* A compute program's group size, from its code (at p, without a header): the game's programs number their threads with
+ * ISCADD d = (S2R ctaid.x << n) + S2R tid.x, so their groups are 1 << n threads in one dimension. 0 when a program does not
+ * say it like that, reads another dimension's numbers, or has shared memory (whose size its name holds too). */
+static int compute_group(const u8 *p, u32 size, u32 local[3]) {
+    u8 group[256] = {0}, thread[256] = {0};
+    int found = 0;
+    for (u32 a = 8; a + 8 <= size; a += 8) {
+        if (a / 8 % 4 == 0) continue;   /* (a scheduling word) */
+        u64 w;
+        memcpy(&w, p + a, 8);
+        u32 op = (u32)(w >> 48), d = w & 0xFF, sr = w >> 20 & 0xFF;
+        if ((op & 0xFFF8) == 0xF0C8) {   /* S2R */
+            if (sr == 0x20 || sr == 0x22 || sr == 0x23 || sr == 0x26 || sr == 0x27) return 0;   /* (tid, tid.yz, ctaid.yz) */
+            if (!found) { group[d] = sr == 0x25; thread[d] = sr == 0x21; }
+        } else if ((op & 0xFFF8) == 0xEF48 || (op & 0xFFF8) == 0xEF58 || op >> 8 == 0xEC || (op & 0xFF80) == 0xEE00) {
+            return 0;   /* (LDS, STS, ATOMS, ATOMS.CAS) */
+        } else if (!found && (op & 0xFFFE) == 0x5C18 && group[w >> 8 & 0xFF] && thread[w >> 20 & 0xFF]) {
+            local[0] = 1u << (w >> 39 & 31);
+            local[1] = local[2] = 1;
+            found = 1;
+        }
+    }
+    return found && local[0] <= 1024;
+}
+
+/* A compute program's size, group and the hash it is named by (gpu_vk.c's find_shader_new). code: 0x50 zero bytes, then the
+ * program's. 0: not a program, or not one whose group its code says. */
+static int compute_key(Program *p, u32 length, u64 *program_hash) {
+    if (setjmp(on_fatal)) return 0;
+    p->size = shader_size(p->bytes, 0x50 + length);
+    if (p->size <= 0x50 || !compute_group(p->bytes + 0x50, p->size - 0x50, p->local)) return 0;
+    u64 h = shader_program_hash(p->bytes + 0x50, p->size - 0x50);
+    h = (h ^ ((u64)p->local[0] | (u64)p->local[1] << 16 | (u64)p->local[2] << 32)) * 1099511628211ull;   /* (no shared memory) */
+    *program_hash = h;
+    p->hash = shader_cache_hash(h, p->bytes, p->size, SHADER_COMPUTE);
+    return 1;
+}
+
+/* --compute: each program of the pack, once. */
+static int make_compute(const char *file, const char *dir) {
+    char why[300], name[64];
+    spirv_on = spirv_have_glslang(why, sizeof why);
+    if (!spirv_on) { fprintf(stderr, "--compute: %s\n", why); return 3; }
+    unsigned long long began = clock_ms();
+    FILE *f = fopen(file, "rb");
+    if (!f) { fprintf(stderr, "cannot open %s\n", file); return 1; }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *pack = n >= 12 ? malloc((size_t)n) : NULL;
+    if (!pack || fread(pack, 1, (size_t)n, f) != (size_t)n || memcmp(pack, "SAOC", 4)) { fprintf(stderr, "bad pack\n"); return 1; }
+    fclose(f);
+    u32 nlisted, total, found = 0, there = 0, listed_found = 0;
+    memcpy(&nlisted, pack + 4, 4);
+    memcpy(&total, pack + 8, 4);
+    if (nlisted > ((size_t)n - 12) / 8) { fprintf(stderr, "bad pack\n"); return 1; }
+    const u8 *listed = pack + 12, *q = listed + 8ull * nlisted, *end = pack + n;
+    static u8 code[0x50 + MAX_SIZE];   /* (the translator reads a program behind 0x50 bytes of header: zeros, as the game's) */
+    for (u32 i = 0; i < total && end - q >= 8; i++) {
+        u32 sure, length;
+        memcpy(&sure, q, 4);
+        memcpy(&length, q + 4, 4);
+        const u8 *bytes = q + 8;
+        if (length > (size_t)(end - bytes)) break;
+        q = bytes + length;
+        if (length > MAX_SIZE) continue;
+        memcpy(code + 0x50, bytes, length);
+        Program p = {.stage = SHADER_COMPUTE, .bytes = code};
+        u64 program_hash;
+        if (!compute_key(&p, length, &program_hash)) continue;
+        snprintf(name, sizeof name, "cs_%016llx", (unsigned long long)program_hash);
+        int in_list = 0;
+        for (u32 k = 0; k < nlisted && !in_list; k++) in_list = !memcmp(listed + 8ull * k, &p.hash, 8);
+        if ((!sure && !in_list) || !add_key(&seen, p.hash)) continue;
+        found++;
+        listed_found += in_list;
+        there += spirv_to(&p, SHADER_COMPUTE, 0, 0, p.hash, name, dir) == SPV_EXISTING;
+    }
+    printf("compute programs: %u found (%u of the %u the game is known to use), %u there already, %u made in %.1f s%s\n", found, listed_found, nlisted,
+           there, count.spirv, (clock_ms() - began) / 1000.0, count.spirv_failed ? "; some could not be made" : "");
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
@@ -424,6 +514,7 @@ int main(int argc, char **argv) {
         printf("g%u.%08x\n", spv_version(), spirv_glslang_version());
         return 0;
     }
+    if (argc == 4 && !strcmp(argv[3], "--compute")) return make_compute(argv[1], argv[2]);
 #endif
     if (argc < 3) { fprintf(stderr, "usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]\n"); return 2; }
     const char *dir = argv[2];
