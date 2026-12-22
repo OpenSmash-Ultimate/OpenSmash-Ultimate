@@ -488,6 +488,10 @@
     "Send the logs with a report code.": "Protokolle mit einem Berichtscode senden.",
     "PLAY RANKED": "RANKED SPIELEN",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "Schließe zuerst das Spiel von SSBU Arena: OpenSmash wird danach aktualisiert.",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena wird eingerichtet. Aktualisiere OpenSmash, wenn es fertig ist."
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena wird eingerichtet. Aktualisiere OpenSmash, wenn es fertig ist.",
+    "The game's own code changed ({0}). Update once so Play runs the new code.": "Der Code des Spiels hat sich geändert ({0}). Einmal aktualisieren, damit Spielen den neuen Code ausführt.",
+    "OpenSmash was updated. Nothing in the game itself changed, so it was not rebuilt.": "OpenSmash wurde aktualisiert. Am Spiel selbst hat sich nichts geändert, daher wurde es nicht neu erstellt.",
+    "OpenSmash was updated. The game was rebuilt because its own code changed ({0}).": "OpenSmash wurde aktualisiert. Das Spiel wurde neu erstellt, weil sich sein Code geändert hat ({0}).",
+    "OpenSmash was updated. The game was rebuilt: {0}": "OpenSmash wurde aktualisiert. Das Spiel wurde neu erstellt: {0}"
   }
 }

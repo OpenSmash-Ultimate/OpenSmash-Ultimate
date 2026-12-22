@@ -103,6 +103,22 @@ static class Program
         if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + what); }
     }
 
+    // ---- why the game is built again, read back from tools/skyline.py's words (BuildReason.cs)
+    static void BuildReasonChecks()
+    {
+        string commit = "build/ssbu.exe is commit aaaaaaaaaa, the sources are at bbbbbbbbbb";
+        Check(BuildReason.ChangedFile("runtime/host.c changed since the game was built") == "runtime/host.c", "build reason: a changed file");
+        Check(BuildReason.ChangedFile("runtime/host.c is newer than it") == "runtime/host.c", "build reason: by date");
+        Check(BuildReason.ChangedFile("tools/recomp.py is newer than the game") == "tools/recomp.py", "build reason: by date, the link");
+        Check(BuildReason.ChangedFile(commit + " (tools/cc.py changed)") == "tools/cc.py", "build reason: by commit");
+        Check(BuildReason.ChangedFile(commit) == "" && BuildReason.ChangedFile(null) == "", "build reason: no file named");
+        Check(BuildReason.ChangedFile("dump/skyline/patches.txt is newer than the game") == "", "build reason: a mod's patch is not the game's code");
+        Check(BuildReason.OfUpdate("a\r\nthe game needs a build: runtime/host.c changed since the game was built\r\nb") == "runtime/host.c changed since the game was built",
+              "build reason: what an update built for");
+        Check(BuildReason.OfUpdate("    nothing that goes into the game changed: no build") == "", "build reason: an update that built nothing");
+        Check(BuildReason.OfUpdate("something else") == null && BuildReason.OfUpdate(null) == null, "build reason: not said");
+    }
+
     // ---- the commit the build says it was built from (BuildCommit.cs, tools/build_commit.py), on a made-up build
     static void BuildCommitChecks()
     {
@@ -1200,6 +1216,7 @@ static class Program
         InstallGuardChecks();
         FileChecks();
         BuildCommitChecks();
+        BuildReasonChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
 

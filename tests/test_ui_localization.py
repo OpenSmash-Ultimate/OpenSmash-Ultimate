@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -46,7 +47,8 @@ class CatalogTests(unittest.TestCase):
 
     def test_shipped_languages_cover_core_ui_and_glyphs(self):
         catalogs = dict(L.load_catalogs())
-        glyphs = set(L.catalog_glyphs(L.load_catalogs()))
+        glyphs = set(L.table_glyphs())
+        game = dict(L.game_catalogs(L.load_catalogs()))
         for code in ('de', 'es', 'fr', 'ja', 'ko', 'zh-CN'):
             with self.subTest(language=code):
                 messages = catalogs[code]['messages']
@@ -54,9 +56,33 @@ class CatalogTests(unittest.TestCase):
                     self.assertIn(source, messages)
                     self.assertTrue(messages[source])
                 self.assertGreaterEqual(len(messages), 150)
-                for cp in map(ord, catalogs[code]['name'] + ''.join(messages.values())):
+                for cp in map(ord, catalogs[code]['name'] + ''.join(game[code]['messages'].values())):
                     if cp >= 128:
                         self.assertIn(cp, glyphs)
+
+    def test_the_launchers_own_text_is_not_in_the_games_table(self):
+        """The table is part of the game: a changed one builds every player's game again."""
+        texts = {'Volume': 'Lautst\u00e4rke', 'Press %d keys': '%d Tasten', '3 frames': '3 Bilder', 'By {0}': 'Von {0}'}
+        literals = L.c_literals(r'''/* "By {0}" */ row("Vol" "ume", '"', "a\n\303\244"); f("Press %d "
+                                                   "keys"); f("%d frames"); // "Quit"''')
+        self.assertEqual(literals - {''}, {'Volume', 'a\n\u00e4', 'Press %d keys', '%d frames'})
+        catalogs = [('en', {'name': 'English', 'messages': {}}), ('de', {'name': 'Deutsch', 'messages': texts})]
+        table = L.generate(catalogs, literals)
+        for kept in ('"Volume"', '"VOLUME"', '"Press %d keys"', '"3 frames"'):
+            self.assertIn(kept, table)
+        self.assertNotIn('By {0}', table)
+        more = [catalogs[0], ('de', {'name': 'Deutsch', 'messages': {**texts, 'Quit': 'Beenden \u2603', 'By {0}': 'Mit {0}'}})]
+        self.assertEqual(L.generate(more, literals), table)   # (nor do its characters change the font)
+
+    def test_what_the_menu_translates_is_in_the_table(self):
+        """Every string gpu_menu.c hands to ui_text itself, that a catalog translates, is in the committed table."""
+        table = L.OUTPUT.read_text(encoding='utf-8')
+        menu = (ROOT / 'runtime/gpu_menu.c').read_text(encoding='utf-8')
+        given = {t for call in re.findall(r'ui_text\(((?:"(?:\\.|[^"\\])*"\s*)+)\)', menu) for t in L.c_literals(call)}
+        translated = dict(L.load_catalogs())['zh-CN']['messages']
+        given = {t for t in given if t in translated}
+        self.assertGreater(len(given), 20)
+        self.assertEqual([t for t in sorted(given) if '{' + L.c_string(t) + ', ' not in table], [])
 
     def test_literal_percent_is_not_a_printf_argument(self):
         self.assertEqual(L.placeholders('Push past 80% strength.'), ([], []))

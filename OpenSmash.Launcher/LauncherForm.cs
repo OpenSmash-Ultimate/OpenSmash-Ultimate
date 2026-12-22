@@ -1433,7 +1433,7 @@ namespace OpenSmash.Launcher
                     if (!quiet) UiLocale.Message(UiLocale.Text("The updater finished. GitHub could not be asked which version is the latest just now, so the update could not be confirmed; check again later.\n\n") + unverified, "OpenSmash");
                 }
                 else if (!quiet) UiLocale.Message(sourceChanged
-                    ? "OpenSmash was updated. The game was rebuilt if its inputs changed."
+                    ? UpdatedMessage(output)
                     : "OpenSmash is already up to date. No rebuild was needed.", "OpenSmash");
             }
             if (launcherSwapped && quiet && why.Length == 0)
@@ -4342,6 +4342,18 @@ namespace OpenSmash.Launcher
             return "";
         }
 
+        /// <summary>After an update: whether the game was built again, and for what (output: BuildGameAfterUpdateAsync's)</summary>
+        static string UpdatedMessage(string output)
+        {
+            string? why = OpenSmash.Core.BuildReason.OfUpdate(output);
+            if (why == null) return UiLocale.Text("OpenSmash was updated. The game was rebuilt if its inputs changed.");
+            if (why.Length == 0) return UiLocale.Text("OpenSmash was updated. Nothing in the game itself changed, so it was not rebuilt.");
+            string file = OpenSmash.Core.BuildReason.ChangedFile(why);
+            return file.Length > 0
+                ? UiLocale.Interpolate($"OpenSmash was updated. The game was rebuilt because its own code changed ({file}).")
+                : UiLocale.Interpolate($"OpenSmash was updated. The game was rebuilt: {why}");
+        }
+
         static string PluginUpdateWhy(List<string> waiting, string reason)
         {
             var parts = new List<string>();
@@ -4363,6 +4375,8 @@ namespace OpenSmash.Launcher
                     parts.Add("A community plugin the mods rely on isn't in the game yet.");
                 else if (reason.Contains("patches.txt"))
                     parts.Add("A mod patches the game's code. The game has to be updated once so that patch is in it.");
+                else if (OpenSmash.Core.BuildReason.ChangedFile(reason) is { Length: > 0 } file)
+                    parts.Add(UiLocale.Interpolate($"The game's own code changed ({file}). Update once so Play runs the new code."));
                 else if (reason.Contains("newer than"))
                     parts.Add("The game itself changed. It has to be linked once so Play uses the current code.");
                 else if (sameAsWaiting)
