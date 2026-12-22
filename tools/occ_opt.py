@@ -26,7 +26,7 @@ class In(ctypes.Structure):
                 ("entry", ctypes.c_void_p), ("pad", ctypes.c_void_p), ("npad", u64), ("tab", ctypes.c_void_p), ("ntab", u64),
                 ("targets", ctypes.c_void_p), ("word", ctypes.c_void_p), ("nword", u64), ("tag", ctypes.c_char_p),
                 ("path", ctypes.c_char_p), ("result", ctypes.c_void_p), ("stats", u64 * 8),
-                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64)]
+                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64), ("xfer", u64), ("open", u64), ("enter", ctypes.c_void_p), ("nenter", u64), ("reach", ctypes.c_void_p)]
 
 
 def digest():
@@ -81,7 +81,7 @@ def describe(lifter, w, img_pc=0):
         text, falls = lifter.insn(w, img_pc)
     except Unsupported:
         return 1, 0, 0, 0, 0, 0, None
-    if not falls or "goto" in text or "return" in text or "RT_SETJMP" in text:
+    if not falls or "goto" in text or "return" in text or "RT_SETJMP" in text or (lifter.xfer and "c->fpsr =" in text):
         return 2, 0, 0, 0, 0, 0, None
     use = defs = 0
     for m in _USE.finditer(text):
@@ -169,6 +169,13 @@ class Module:
         import cc
         s.isa = 2 if cc.ISA == "avx2" else 1   # (tools/isa.py; the oldest it builds for is x86-64-v2)
         s.count = os.environ.get("SSBU_OCC_COUNT") == "1"   # (measuring: tools/dev/occcount.py reads the counters)
+        s.xfer = self.L.xfer   # (a Skyline plugin: lift.FLAGS_IN, FLAGS_OUT)
+        s.open = getattr(self, "open", False)
+        s.reach = getattr(self, "reach", None)
+        enter = getattr(self, "enter", b"")
+        if enter:   # (occsweep.py: sorted u32 offsets)
+            s._enter = ctypes.create_string_buffer(enter, len(enter))
+            s.enter, s.nenter = ctypes.addressof(s._enter), len(enter) // 4
         if result is not None:
             s.result, s.missing, s.cmissing = ctypes.addressof(result), ctypes.addressof(missing), len(missing)
         return s
@@ -184,7 +191,9 @@ class Module:
         done = [a for (a, _z), r in zip(funcs, result) if not r]
         if s.nmissing > len(missing):
             raise RuntimeError("too many calls to nowhere")
-        return done, left, set(missing[:s.nmissing]), dict(zip(("insns", "bytes", "helper_calls", "traps"), s.stats))
+        if s.stats[4]:
+            print(f"occ_opt: {s.stats[4]} functions of {self.tag} failed the compiler's own check and stay on clang (the last: reason {s.stats[5]} at {s.stats[6]:x})", flush=True)
+        return done, left, set(missing[:s.nmissing]), dict(zip(("insns", "bytes", "helper_calls", "traps", "failed_check"), s.stats))
 
     def helpers(self):
         """{name: statement} of the words' helpers, for occ.helpers_c."""

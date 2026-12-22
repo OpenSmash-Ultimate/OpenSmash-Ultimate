@@ -39,10 +39,14 @@ typedef struct {
     const char *tag;                                          /* the module's, in its helpers' names */
     const char *path;                                         /* the object to write */
     u8 *result;                                               /* for each function: 0 compiled, 1 left to the C path */
-    u64 stats[8];                                             /* instructions, code bytes, helper calls, traps */
+    u64 stats[8];                                             /* instructions, code bytes, helper calls, traps, functions the check left out, the last one's reason and place */
     u32 *missing; u64 cmissing, nmissing;                     /* called or jumped to, and no function the module defines */
     u64 isa;                                                  /* what the objects may use: 0 SSE2, 1 up to SSE4.2, 2 AVX2 and FMA too */
     u64 count;                                                /* measuring: each function counts its entries and instructions (.occcnt) */
+    u64 xfer;                                                 /* a Skyline plugin: the flags cross calls (below, "plugins") */
+    u64 open;                                                 /* a test's (tools/dev/occsweep.py): the functions are g_<address>, every call to an f_<address> of the test's */
+    const u32 *enter; u64 nenter;                             /* and its (sorted): instructions the test can start a function at, chosen by the context's `thread` */
+    u8 *reach;                                                /* and, a byte a word, the ones it can get to */
 } In;
 
 /* ------------------------------------------------------------------ x86-64 */
@@ -86,13 +90,17 @@ typedef struct {
 typedef struct {
     i8 h[32];            /* guest register -> host register, or -1 */
     u32 dirty, konst, zx;   /* the context's slot is stale; the value is the constant k[]; bits 32-63 are zero */
-    u8 fl, spok;         /* where the flags are; the frame's SP copy (for the landing pads' filter) is current */
+    u8 fs;               /* the flags (bits 0-3: N Z C V) whose slots hold them now: only for the check (flags_ok) */
+    u8 fl, fctx, spok;   /* (fctx: a plugin's, the context's FPSR holds the flags too)
+                            /* where the flags are; the frame's SP copy (for the landing pads' filter) is current */
     i8 xv[6]; u8 xd;     /* xmm0-5 -> guest vector register, or -1; which are not in the context yet */
     u64 k[32];
+    /* only for the check (below): what is where by the code written, whatever the fields above say */
+    u32 tc, vc, th[16]; i8 tx[6];   /* the guest registers, and the vector ones, whose value the context has; those each host register has; the one in each xmm */
 } St;
-enum { FL_SLOT, FL_SUB, FL_ADD };
+enum { FL_SLOT, FL_SUB, FL_ADD, FL_CTX };               /* (FL_CTX: in FPSR alone, not read yet) */
 
-typedef struct { u32 first, end; u32 npred; u8 reach, fixed, loop; i32 loop_end; u64 in, use, def; St *st; i32 at; } Blk;
+typedef struct { u32 first, end; u32 npred; u8 reach, fixed, loop, fctx, whole, pad; i32 loop_end; u64 in, use, def; St *st; i32 at; } Blk;
 typedef struct { u32 at, target; } Fix;                       /* a rel32 at `at` to block `target` (or stub: | 1u << 31) */
 typedef struct { St *s; u32 target; i32 at; u32 back; i8 x; } Stub;   /* (back, x: a helper's, below: where it returns to, the result's xmm) */
 typedef struct { u32 at, sym; u16 type; } Rel;
@@ -119,13 +127,84 @@ typedef struct {
     Blk *b; u32 nb, cb; u32 *blk_of;                          /* instruction -> the block it leads, + 1 */
     Fix *fix; u32 nfix, cfix; Stub *stub; u32 nstub, cstub; Scope *sc; u32 nsc, csc; TabOut *to; u32 nto, cto; u32 *tl; u32 ntl, ctl;
     i32 fcmp;                                                 /* the fcmp whose comparison the next user of the flags makes, or -1 */
-    u32 vlock, stub_unwind;
+    u32 vlock, stub_unwind; u8 bad;                           /* (bad: the check below failed, the function is left to the C path) */
     u8 framed, creg, nsave, has_ex; u32 cs, avail, frame, slots;   /* cs: the callee-saved host registers in use */
     St s; u32 hm[16]; u32 lock; u32 i; u64 lb, lnow; u32 cur;
     St **arena; u32 narena, carena, arena_used;
 } J;
 
 #define GROW(p, n, c, more) do { if ((n) + (more) > (c)) { (c) = ((n) + (more)) * 2 + 64; (p) = realloc((p), (size_t)(c) * sizeof *(p)); if (!(p)) abort(); } } while (0)
+
+/* The check. The code written is followed as it is written: every host register, xmm and context slot it writes loses or
+   gets a guest register's value here, at the encoder, apart from what the compiler believes (St.h, dirty, xv, xd). Where a
+   value is then read for a guest register, handed to a callee or at the way out, or carried over a jump, the two must
+   agree; else the function goes to the C path. So a register or a slot read before it is written, on any way through the
+   function, is found when it is compiled, not when a run happens to go there. */
+#define WRONG(why) do { if (!j->bad) j->bad = (why), j->in->stats[5] = (why), j->in->stats[6] = j->in->base + j->start + 4ull * j->i; } while (0)
+enum { W_FLAGS = 1, W_HOST, W_SLOT, W_VSLOT, W_XMM, W_CALL, W_OUT, W_JUMP, W_HELP };
+static void loses(J *j, int h) { j->s.th[h & 15] = 0; }
+static void wrote_x(J *j, int x) { if (x < 6) j->s.tx[x] = -1; }
+static int gpr_op(u32 op) { return op <= 0xFF || op >> 4 == 0x0F4 || (op >= 0x0FAF && op <= 0x0FBF) || op >> 4 == 0x0F9 || op == 0x0F50; }
+static void ctx_op(J *j, int pfx, int w, u32 op, int reg, i32 d) {   /* an instruction with a context slot */
+    St *s = &j->s;
+    if (d < 256) {
+        u32 g = 1u << (d >> 3);
+        if (op == 0x89 && w) { if (s->th[reg] & g) s->tc |= g; else s->tc &= ~g; }
+        else if (op == 0x88 || op == 0x89 || op == 0xC6 || op == 0xC7) s->tc &= ~g;
+        else if (!(s->tc & g)) WRONG(W_SLOT);
+        if (op == 0x8B && w) s->th[reg] = g;
+    } else if (d < 768) {
+        int v = (d - 256) >> 4;
+        if (op == 0x0F29 && !pfx) { if (reg < 6 && s->tx[reg] == v) s->vc |= 1u << v; else s->vc &= ~(1u << v); }
+        else if (op == 0x0F11 || op == 0x0FD6 || op <= 0xFF) s->vc &= ~(1u << v);
+        else { if (!(s->vc >> v & 1)) WRONG(W_VSLOT); if (op == 0x0F28 && reg < 6) s->tx[reg] = (i8)v; }
+    }
+}
+static void did_m(J *j, int pfx, int w, u32 op, int reg, int base, int x, i32 d) {
+    if (gpr_op(op)) {
+        int group = (op >= 0x80 && op <= 0x83) || op == 0xC6 || op == 0xC7 || op == 0xF6 || op == 0xF7 || op == 0x0FBA || op >> 4 == 0x0F9;
+        int store = group || op == 0x88 || op == 0x89 || (op < 0x40 && ((op & 7) < 2 || op >> 3 == 7)) || op == 0x0FB0 || op == 0x0FB1;
+        if (!store) loses(j, reg);
+    } else if (op != 0x0F29 && op != 0x0F11 && op != 0x0FD6) wrote_x(j, reg);
+    if (base == j->creg && x < 0 && d >= 0) ctx_op(j, pfx, w, op, reg, d);
+}
+static void did_r(J *j, int pfx, int w, u32 op, int reg, int rm) {
+    St *s = &j->s;
+    if (op == 0x8B) {                                         /* (the low half alone: the value still, if the rest of it is zero) */
+        s->th[reg] = w ? s->th[rm] : s->th[rm] & s->zx;
+    } else if (op == 0x87) { u32 t = s->th[reg]; s->th[reg] = s->th[rm]; s->th[rm] = t; }
+    else if (op == 0x0F28) { i8 v = rm < 6 ? s->tx[rm] : -1; if (reg < 6) s->tx[reg] = v; }
+    else if (op == 0x0F7E && pfx == 0x66) loses(j, rm);
+    else if (op == 0x0F72 || op == 0x0F73) wrote_x(j, rm);
+    else if (op == 0x0F2E) {}
+    else if (!gpr_op(op)) wrote_x(j, reg);
+    else if ((op >= 0x80 && op <= 0x83)) { if (reg != 7) loses(j, rm); }
+    else if (op == 0xF6 || op == 0xF7) { if (reg >= 4) loses(j, 0), loses(j, 2); else if (reg >= 2) loses(j, rm); }
+    else if (op == 0xC1 || op == 0xD1 || op == 0xD3 || op == 0xC7 || op >> 4 == 0x0F9) loses(j, rm);
+    else if (op == 0x85 || op == 0x84 || op == 0x0FBA || op == 0xFF || (op < 0x40 && op >> 3 == 7)) {}
+    else loses(j, reg);
+}
+static void did_ri(J *j, int d, u64 v) {                      /* (a constant: of those the compiler says are that) */
+    u32 is = 0;
+    for (u32 m = j->s.konst; m; m &= m - 1) { int g = __builtin_ctz(m); if (j->s.k[g] == v) is |= 1u << g; }
+    j->s.th[d] = is;
+}
+/* The state block t starts with, as what is where: all the ways in must bring it, and its code counts on no more. */
+static void contract(St *o, u32 live) {
+    o->tc = live & ~o->dirty; o->vc = ~0u; memset(o->th, 0, sizeof o->th); memset(o->tx, -1, 6);
+    for (u32 m = live; m; m &= m - 1) { int g = __builtin_ctz(m); if (o->h[g] >= 0) o->th[o->h[g]] |= 1u << g; }
+}
+static void arrive(J *j, u32 t) {
+    if (j->b[t].fixed == 2) for (int g = 0; g < 32; g++) if (j->b[t].st->h[g] >= 0) WRONG(W_JUMP);
+    const St *o = j->b[t].st; const St *s = &j->s;
+    if (s->vc != ~0u) WRONG(W_JUMP);
+    for (u32 m = (u32)j->b[t].in; m; m &= m - 1) {
+        int g = __builtin_ctz(m);
+        if (o->h[g] >= 0 && !(s->th[o->h[g]] >> g & 1)) WRONG(W_JUMP);
+        if (!(o->dirty >> g & 1) && !(s->tc >> g & 1)) WRONG(W_JUMP);
+    }
+}
+static void wants(J *j, u32 regs, int why) { if (regs & ~j->s.tc || j->s.vc != ~0u) WRONG(why); }
 
 static void die(J *j, const char *what) { (void)j; fprintf(stderr, "occ_opt: %s\n", what); abort(); }
 
@@ -153,6 +232,7 @@ static void rm_m(J *j, int pfx, int w, u32 op, int reg, Mem m, int byte) {
     if (sib) b1(j, m.s << 6 | (m.x >= 0 ? m.x & 7 : 4) << 3 | (m.b & 7));
     if (mod == 1) b1(j, m.d & 0xFF);
     else if (mod == 2) b4(j, (u32)m.d);
+    did_m(j, pfx, w, op, reg, m.b, m.x, m.d);
 }
 static void rm_r(J *j, int pfx, int w, u32 op, int reg, int rm, int byte) {
     int rex = (w ? 8 : 0) | (reg >> 3 & 1) << 2 | (rm >> 3 & 1);
@@ -160,6 +240,7 @@ static void rm_r(J *j, int pfx, int w, u32 op, int reg, int rm, int byte) {
     if (rex || (byte && (reg >= 4 || rm >= 4))) b1(j, 0x40 | rex);
     opbytes(j, op);
     b1(j, 0xC0 | (reg & 7) << 3 | (rm & 7));
+    did_r(j, pfx, w, op, reg, rm);
 }
 static void mov_rr(J *j, int d, int s, int w) { rm_r(j, 0, w, 0x8B, d, s, 0); }
 static int fits32(i64 v) { return v == (i32)v; }
@@ -168,6 +249,7 @@ static void mov_ri(J *j, int d, u64 v) {
     if (v <= 0xFFFFFFFFu) { if (d >> 3) b1(j, 0x41); b1(j, 0xB8 | (d & 7)); b4(j, (u32)v); }
     else if (fits32((i64)v)) { rm_r(j, 0, 1, 0xC7, 0, d, 0); b4(j, (u32)v); }
     else { b1(j, 0x48 | (d >> 3 & 1)); b1(j, 0xB8 | (d & 7)); b8(j, v); }
+    did_ri(j, d, v);
 }
 /* sz: log2 of the bytes. A load zero-extends to 64 bits; signed: to 32 (zero above) or 64 */
 static void load(J *j, int d, Mem m, int sz, int sgn, int to64) {
@@ -185,6 +267,7 @@ static void store(J *j, Mem m, int s, int sz) {
 static void store_imm(J *j, Mem m, i64 v, int sz) {           /* (sz 3: v fits a signed 32-bit immediate) */
     if (sz == 0) { rm_m(j, 0, 0, 0xC6, 0, m, 0); b1(j, v & 0xFF); }
     else { rm_m(j, sz == 1 ? 0x66 : 0, sz == 3, 0xC7, 0, m, 0); if (sz == 1) { b1(j, v & 0xFF); b1(j, v >> 8 & 0xFF); } else b4(j, (u32)v); }
+    if (sz == 3 && m.b == j->creg && m.x < 0 && m.d >= 0 && m.d < 256) { int g = m.d >> 3; if (j->s.konst >> g & 1 && j->s.k[g] == (u64)v) j->s.tc |= 1u << g; }
 }
 static void lea(J *j, int d, Mem m, int w) {
     if (m.x < 0 && m.d == 0) { if (d != m.b || !w) mov_rr(j, d, m.b, w); return; }
@@ -240,7 +323,7 @@ static u32 fsym(J *j, const char *pre, u64 v) { char s[64]; snprintf(s, sizeof s
 static void call_sym(J *j, u32 sym) { b1(j, 0xE8); sym_ref(j, sym, 4); }
 static void jmp_sym(J *j, u32 sym) { b1(j, 0xE9); sym_ref(j, sym, 4); }
 static void rip_sym(J *j, u32 op, int reg, u32 sym, u32 add) {   /* op reg, [rip + sym + add] (64-bit) */
-    b1(j, 0x48 | (reg >> 3 & 1) << 2); opbytes(j, op); b1(j, 5 | (reg & 7) << 3);
+    b1(j, 0x48 | (reg >> 3 & 1) << 2); opbytes(j, op); b1(j, 5 | (reg & 7) << 3); loses(j, reg);
     sym_ref(j, sym, 4); memcpy(j->t + j->n - 4, &add, 4);
 }
 
@@ -543,13 +626,40 @@ help:
 static Mem G(J *j, int g) { return M(j->creg, GOFF(g)); }
 static Mem slot(J *j, int k) { return M(RSP, j->slots + 4 * k); }   /* nf zf cf vf */
 static void pend(J *j, u64 need) {                            /* the flags in EFLAGS that are needed, to their slots; EFLAGS stay */
-    if (j->s.fl == FL_SLOT) return;
+    if (j->s.fl == FL_SLOT || j->s.fl == FL_CTX) return;
     if (need & FN) setcc_m(j, S_, slot(j, 0));
     if (need & FZ) setcc_m(j, E_, slot(j, 1));
     if (need & FC) setcc_m(j, j->s.fl == FL_SUB ? AE_ : B_, slot(j, 2));
     if (need & FV) setcc_m(j, O_, slot(j, 3));
+    j->s.fs |= (u8)(need >> 32 & 15);
 }
-static void clob(J *j) { if (j->s.fl != FL_SLOT) { pend(j, j->lb & FLAGS); j->s.fl = FL_SLOT; } }   /* before anything that changes EFLAGS */
+/* The check: flags about to be read from their slots, here or in the block jumped to, are there. (A jump that forgot
+   them would only show in a run that takes it and then goes another way for it: no test of runs is sure to.) */
+static void flags_ok(J *j, u64 need) {
+    if (j->s.fl == FL_SLOT && j->fcmp < 0 && (need >> 32 & 15) & ~(u32)j->s.fs) WRONG(W_FLAGS);
+}
+/* plugins (tools/lift.py FLAGS_IN, FLAGS_OUT): a function gets the flags in bits 28-31 of the context's FPSR and leaves
+   them there at every call, tail call and return, and nothing is kept in host registers over a call. Most functions
+   never read what they get: which blocks start with FPSR current is known before (analyse: Blk.fctx), the flags are
+   loaded where something reads them, and written back only if an instruction has set them since. */
+#define FPSR 772
+#define THREAD 792                                            /* (Cpu.thread) */
+static void flags_load(J *j, u64 need) {                      /* FPSR's flags that are needed, to their slots (EFLAGS not kept) */
+    if (j->s.fl != FL_CTX) return;
+    for (int k = 0; k < 4; k++) if (need >> (32 + k) & 1) { rm_m(j, 0, 0, 0x0FBA, 4, M(j->creg, FPSR), 0); b1(j, 31 - k); setcc_m(j, B_, slot(j, k)); }
+    j->s.fl = FL_SLOT; j->s.fs |= (u8)(need >> 32 & 15);
+}
+static void flags_out(J *j) {                                 /* the flags to FPSR: rax is free */
+    if (!j->in->xfer || j->s.fctx) return;
+    pend(j, FLAGS); j->s.fl = FL_SLOT;
+    rm_m(j, 0, 0, 0x0FB6, RAX, slot(j, 0), 0);
+    for (int k = 1; k < 4; k++) { alu_rr(j, ADD, RAX, RAX, 0); rm_m(j, 0, 0, 0x0A, RAX, slot(j, k), 1); }
+    sh_ri(j, SHL, RAX, 28, 0);
+    rm_m(j, 0, 0, 0x81, AND, M(j->creg, FPSR), 0); b4(j, 0x0FFFFFFF);
+    rm_m(j, 0, 0, 0x09, RAX, M(j->creg, FPSR), 0);
+}
+#define EFLAGS_FREE(j) ((j)->s.fl == FL_SLOT || (j)->s.fl == FL_CTX)
+static void clob(J *j) { if (!EFLAGS_FREE(j)) { pend(j, j->lb & FLAGS); j->s.fl = FL_SLOT; } }   /* before anything that changes EFLAGS */
 
 static void unmap(J *j, int g) { int h = j->s.h[g]; if (h >= 0) { j->hm[h] &= ~(1u << g); j->s.h[g] = -1; } }
 static int alloc(J *j, int cs);
@@ -591,12 +701,12 @@ static int alloc(J *j, int cs) {
 }
 static int wants_cs(J *j, int g) { return g != ZR && PERSIST >> g & 1 && j->cs; }
 static void map(J *j, int g, int h) { unmap(j, g); j->s.h[g] = (i8)h; j->hm[h] |= 1u << g; }
-static void zero(J *j, int h) { if (j->s.fl == FL_SLOT) alu_rr(j, XOR, h, h, 0); else mov_ri(j, h, 0); }
+static void zero(J *j, int h) { if (EFLAGS_FREE(j)) alu_rr(j, XOR, h, h, 0); else mov_ri(j, h, 0); }
 /* The host register with guest register g's value, locked for this instruction. */
 static int use(J *j, int g) {
     St *s = &j->s; int h;
     if (g == ZR) { h = alloc(j, 0); zero(j, h); return h; }
-    if ((h = s->h[g]) >= 0) { j->lock |= 1u << h; return h; }
+    if ((h = s->h[g]) >= 0) { if (!(s->th[h] >> g & 1)) WRONG(W_HOST); j->lock |= 1u << h; return h; }
     h = alloc(j, wants_cs(j, g));
     if (s->konst >> g & 1) mov_ri(j, h, s->k[g]);
     else load(j, h, G(j, g), 3, 0, 0);
@@ -612,6 +722,8 @@ static int isk(J *j, int g, u64 *v) {
 static void def(J *j, int g, int h, int zx) {
     if (g == ZR) return;
     map(j, g, h);
+    for (int q = 0; q < 16; q++) j->s.th[q] &= ~(1u << g);
+    j->s.th[h] |= 1u << g; j->s.tc &= ~(1u << g);
     j->s.dirty |= 1u << g; j->s.konst &= ~(1u << g);
     if (zx) j->s.zx |= 1u << g; else j->s.zx &= ~(1u << g);
     if (g == SPG) j->s.spok = 0;
@@ -619,6 +731,8 @@ static void def(J *j, int g, int h, int zx) {
 static void defk(J *j, int g, u64 v) {
     if (g == ZR) return;
     unmap(j, g);
+    for (int q = 0; q < 16; q++) j->s.th[q] &= ~(1u << g);
+    j->s.tc &= ~(1u << g);
     j->s.dirty |= 1u << g; j->s.konst |= 1u << g; j->s.k[g] = v;
     if (v >> 32) j->s.zx &= ~(1u << g); else j->s.zx |= 1u << g;
     if (g == SPG) j->s.spok = 0;
@@ -656,6 +770,7 @@ static int valloc(J *j, int not1, int not2) {
 static int vuse(J *j, int v, int not1) {
     int x = vfind(j, v);
     if (x < 0) { x = valloc(j, not1, -1); rm_m(j, 0, 0, 0x0F28, x, M(j->creg, VOFF(v)), 0); j->s.xv[x] = (i8)v; }
+    else if (j->s.tx[x] != v) WRONG(W_XMM);
     return x;
 }
 static void vdef(J *j, int v, int x) {
@@ -663,6 +778,8 @@ static void vdef(J *j, int v, int x) {
     if (o >= 0 && o != x) { j->s.xv[o] = -1; j->s.xd &= ~(1 << o); }
     if (j->s.xv[x] >= 0 && j->s.xv[x] != v) vput(j, x);
     j->s.xv[x] = (i8)v; j->s.xd |= 1 << x;
+    for (int q = 0; q < 6; q++) if (j->s.tx[q] == v) j->s.tx[q] = -1;
+    j->s.tx[x] = (i8)v; j->s.vc &= ~(1u << v);
 }
 
 static St *newst(J *j);
@@ -693,7 +810,7 @@ static St *newst(J *j) {
     if (j->arena_used == j->narena) { GROW(j->arena, j->narena, j->carena, 1); j->arena[j->narena++] = malloc(sizeof(St)); }
     return j->arena[j->arena_used++];
 }
-static void empty(St *s) { memset(s, 0, sizeof *s); memset(s->h, -1, 32); memset(s->xv, -1, 6); }
+static void empty(St *s) { memset(s, 0, sizeof *s); memset(s->h, -1, 32); memset(s->xv, -1, 6); memset(s->tx, -1, 6); s->tc = s->vc = ~0u; }
 static void setstate(J *j, const St *s) {
     j->s = *s; memset(j->hm, 0, sizeof j->hm);
     for (int g = 0; g < 32; g++) if (s->h[g] >= 0) j->hm[s->h[g]] |= 1u << g;
@@ -749,6 +866,7 @@ static void join_state(J *j, u32 t, St *o) {
 static int same(J *j, const St *s, u32 t) {
     const St *o = j->b[t].st; u32 live = (u32)j->b[t].in;
     if (s->xd) return 0;
+    if (s->fl == FL_CTX && !j->b[t].fctx && j->b[t].in & FLAGS) return 0;
     for (u32 m = live; m; m &= m - 1) {
         int g = __builtin_ctz(m);
         if (o->h[g] >= 0 && o->h[g] != s->h[g]) return 0;
@@ -760,6 +878,7 @@ static int same(J *j, const St *s, u32 t) {
 static void conform(J *j, u32 t) {
     const St *o = j->b[t].st; St *s = &j->s; u32 live = (u32)j->b[t].in;
     vflush(j);
+    if (!j->b[t].fctx) flags_load(j, j->b[t].in & FLAGS);
     u32 big = 0;
     for (u32 m = live & s->dirty; m; m &= m - 1) {
         int g = __builtin_ctz(m);
@@ -799,7 +918,7 @@ static void conform(J *j, u32 t) {
         for (u32 m = big; m; m &= m - 1) {
             int g = __builtin_ctz(m);
             if (push) {                                       /* (no register free: two halves) */
-                store_imm(j, M(j->creg, GOFF(g)), (i32)s->k[g], 2); store_imm(j, M(j->creg, GOFF(g) + 4), (i32)(s->k[g] >> 32), 2);
+                store_imm(j, M(j->creg, GOFF(g)), (i32)s->k[g], 2); store_imm(j, M(j->creg, GOFF(g) + 4), (i32)(s->k[g] >> 32), 2); s->tc |= 1u << g;
             } else { mov_ri(j, h, s->k[g]); store(j, G(j, g), h, 3); }
         }
     }
@@ -818,8 +937,9 @@ static int settle(J *j, u32 t) {
     Blk *b = &j->b[t];
     if (b->st) return 0;
     b->st = newst(j);
-    if (b->npred == 1 && !b->fixed) { *b->st = j->s; return 1; }
-    join_state(j, t, b->st);
+    if (b->npred == 1 && !b->fixed) { *b->st = j->s; b->whole = 1; return 1; }
+    if (b->fixed == 2) empty(b->st);                          /* (a landing pad that is jumped to as well: an exception comes with everything in the context) */
+    else join_state(j, t, b->st);
     return 0;
 }
 static void reserve(J *j, u32 more) { GROW(j->t, j->n, j->cap, more); }
@@ -827,8 +947,11 @@ static void reserve(J *j, u32 more) { GROW(j->t, j->n, j->cap, more); }
 static void edge(J *j, u32 t, int cc) {
     Blk *b = &j->b[t];
     int whole = settle(j, t);
-    if (!whole) pend(j, b->in & FLAGS);                       /* (also a block with one way in that was written before it: its flags are in the slots) */
-    if (whole || same(j, &j->s, t)) { jump(j, cc, t); return; }
+    if (!whole) {                                              /* (also a block with one way in that was written before it: its flags are in the slots) */
+        pend(j, b->in & FLAGS);
+        if (j->s.fl != FL_CTX) { u8 fl = j->s.fl; j->s.fl = FL_SLOT; flags_ok(j, b->in); j->s.fl = fl; }
+    }
+    if (whole || same(j, &j->s, t)) { if (!whole) arrive(j, t); jump(j, cc, t); return; }
     if (cc >= 0) {
         GROW(j->stub, j->nstub, j->cstub, 1);
         St *c = newst(j); *c = j->s;
@@ -837,7 +960,7 @@ static void edge(J *j, u32 t, int cc) {
         return;
     }
     St keep = j->s; u32 hm[16]; memcpy(hm, j->hm, sizeof hm);
-    conform(j, t); jump(j, -1, t);
+    conform(j, t); arrive(j, t); jump(j, -1, t);
     j->s = keep; memcpy(j->hm, hm, sizeof hm);
 }
 
@@ -882,6 +1005,8 @@ static u32 callee(J *j, u32 target) {                         /* f_<address>, no
     return sym;
 }
 static void after_call(J *j, u64 lost) {
+    for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1) j->s.th[h] = 0; else j->s.th[h] &= ~(u32)lost;
+    j->s.tc |= (u32)lost; memset(j->s.tx, -1, 6); j->s.vc = ~0u;
     vdrop(j);
     for (u32 m = (u32)lost; m; m &= m - 1) unmap(j, __builtin_ctz(m));
     j->s.dirty &= ~(u32)lost; j->s.konst &= ~(u32)lost; j->s.zx &= ~(u32)lost;
@@ -902,7 +1027,7 @@ static void pad_end(J *j, const Pad *p, u32 begin) {
 }
 static void do_call(J *j, Ins *n, u32 pc) {
     const In *in = j->in; const Pad *p = pad_at(j, pc);
-    int exact = in->entry[j->start >> 2] & E_EXACT_CALLER;
+    int exact = in->xfer || in->entry[j->start >> 2] & E_EXACT_CALLER;
     int direct = n->op == I_BL, inside = direct && n->imm >= 0 && (u64)n->imm < in->img_len;
     if (inside && in->entry[n->imm >> 2] & E_EXACT) exact = 1;
     int t = -1;
@@ -921,7 +1046,9 @@ static void do_call(J *j, Ins *n, u32 pc) {
     vflush(j); clob(j);
     flush(j, (u32)mem);
     for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) evict(j, h);
+    if (n->op != I_SVC) flags_out(j);
     u32 at = pad_begin(j, p);
+    wants(j, (u32)n->use & (u32)mem, W_CALL);
     if (n->op == I_SVC) {
         mov_ri(j, RDX, (u64)n->imm); if (j->creg != RCX) mov_rr(j, RCX, j->creg, 1);
         call_sym(j, symbol(j, "rt_svc"));
@@ -934,6 +1061,7 @@ static void do_call(J *j, Ins *n, u32 pc) {
     } else { mov_rr(j, RCX, j->creg, 1); call_sym(j, callee(j, (u32)n->imm)); }
     pad_end(j, p, at);
     after_call(j, exact ? GALL : CALLER);
+    if (in->xfer && n->op != I_SVC) j->s.fl = FL_CTX;
 }
 static void do_tail(J *j, i64 target, int h) {                /* a jump to another function; h >= 0: `br`, the address in h */
     const In *in = j->in; int direct = 0;
@@ -941,6 +1069,7 @@ static void do_tail(J *j, i64 target, int h) {                /* a jump to anoth
         int stub = j->ins[j->i].sk;                            /* an import stub: its target kept in a cache (rt_target) */
         j->lock |= 1u << h; flush(j, ~0u); vflush(j);
         if (h != RCX) mov_rr(j, RCX, h, 1);
+        if (!stub) flags_out(j);
         if (stub) {
             char s[64]; snprintf(s, sizeof s, "occ_%s_target", in->tag);
             u32 d = symbol(j, "$cache"); j->sym[d].sect = 3;
@@ -948,11 +1077,12 @@ static void do_tail(J *j, i64 target, int h) {                /* a jump to anoth
             call_sym(j, symbol(j, s));
         } else call_sym(j, symbol(j, "rt_lookup"));
     } else {
-        flush(j, ~0u); vflush(j);
+        flush(j, ~0u); vflush(j); flags_out(j);
         if (target < 0 || (u64)target >= in->img_len) { mov_ri(j, RCX, in->base + (u64)target); call_sym(j, symbol(j, "rt_lookup")); }
         else if (hooked(j, (u32)target)) rip_sym(j, 0x8B, RAX, fsym(j, "rt_hook_", in->base + (u64)target), 8);
         else direct = 1;
     }
+    wants(j, ~0u, W_OUT);
     restore(j);
     if (direct) jmp_sym(j, callee(j, (u32)target));
     else { b1(j, 0x48); b1(j, 0xFF); b1(j, 0xE0); }           /* rex.w jmp rax: an epilogue's indirect tail jump, for the unwinder */
@@ -1033,7 +1163,7 @@ static Mem addr(J *j, Ins *n) {                               /* a load or store
         else { int t = alloc(j, 0); ext(j, t, x, n->sk); x = t; }
         if (n->sa <= 3) { Mem m = {(i8)b, (i8)x, (i8)n->sa, 0}; return m; }
         int t = alloc(j, 0); mov_rr(j, t, x, 1);
-        if (j->s.fl != FL_SLOT) clob(j);
+        if (!EFLAGS_FREE(j)) clob(j);
         sh_ri(j, SHL, t, n->sa, 1);
         Mem m = {(i8)b, (i8)t, 0, 0}; return m;
     }
@@ -1070,12 +1200,12 @@ static void addsub(J *j, Ins *n, int hb, i64 imm) {
             i64 v = n->sub ? -imm : imm;
             if (hb < 0) {
                 if (v == 0 && w) { if (rd != n->rn) def(j, rd, a, n->rn != ZR && j->s.zx >> n->rn & 1); return; }
-                if (j->s.fl == FL_SLOT && over(j, a, rd)) { take(j, a); if (v == 128) alu_ri(j, SUB, a, -128, w); else alu_ri(j, ADD, a, (i32)v, w); def(j, rd, a, !w); return; }
+                if (EFLAGS_FREE(j) && over(j, a, rd)) { take(j, a); if (v == 128) alu_ri(j, SUB, a, -128, w); else alu_ri(j, ADD, a, (i32)v, w); def(j, rd, a, !w); return; }
                 int d = over(j, a, rd) ? (take(j, a), a) : fresh(j, rd);
                 lea(j, d, M(a, v), w); def(j, rd, d, !w); return;
             }
-            if (j->s.fl == FL_SLOT && over(j, a, rd)) { take(j, a); alu_rr(j, ADD, a, hb, w); def(j, rd, a, !w); return; }
-            if (j->s.fl == FL_SLOT && over(j, hb, rd)) { take(j, hb); alu_rr(j, ADD, hb, a, w); def(j, rd, hb, !w); return; }
+            if (EFLAGS_FREE(j) && over(j, a, rd)) { take(j, a); alu_rr(j, ADD, a, hb, w); def(j, rd, a, !w); return; }
+            if (EFLAGS_FREE(j) && over(j, hb, rd)) { take(j, hb); alu_rr(j, ADD, hb, a, w); def(j, rd, hb, !w); return; }
             int d = fresh(j, rd); Mem m = {(i8)a, (i8)hb, 0, 0}; rm_m(j, 0, w, 0x8D, d, m, 0); def(j, rd, d, !w); return;
         }
         int d = copy(j, a, rd, w, blk); clob(j); alu_rr(j, SUB, d, hb, w); def(j, rd, d, !w);
@@ -1353,7 +1483,7 @@ static int insn(J *j, Ins *n, u32 pc) {
         if (rd == ZR) break;
         int d = copy(j, use(j, n->rn), rd, w, 0);
         if (w || d >> 3) b1(j, 0x40 | (w ? 8 : 0) | (d >> 3 & 1));
-        b1(j, 0x0F); b1(j, 0xC8 | (d & 7)); def(j, rd, d, !w); break;
+        b1(j, 0x0F); b1(j, 0xC8 | (d & 7)); loses(j, d); def(j, rd, d, !w); break;
     }
     case I_SHV: {                                              /* the count's low bits, as x86 takes it */
         static const u8 op[4] = {SHL, SHR, SAR, ROR};
@@ -1493,7 +1623,7 @@ static int insn(J *j, Ins *n, u32 pc) {
         if (n->sk == F_MLA || n->sk == F_MLS) {
             int o = vkeep(j, rd); d = vtemp(j); movaps(j, d, o);
             /* vfmadd231ps / pd d, a, b; vfnmadd231 for fmls */
-            b1(j, 0xC4); b1(j, 0xE0 | 2); b1(j, (n->sz == 3 ? 0x80 : 0) | (~a & 15) << 3 | 1); b1(j, n->sk == F_MLA ? 0xB8 : 0xBC); b1(j, 0xC0 | d << 3 | b);
+            b1(j, 0xC4); b1(j, 0xE0 | 2); b1(j, (n->sz == 3 ? 0x80 : 0) | (~a & 15) << 3 | 1); b1(j, n->sk == F_MLA ? 0xB8 : 0xBC); b1(j, 0xC0 | d << 3 | b); wrote_x(j, d);
         } else { d = vtemp(j); movaps(j, d, a); rm_r(j, u, 0, 0x0F00 | n->sk, d, b, 0); }
         if (half) rm_r(j, 0xF3, 0, 0x0F7E, d, d, 0);           /* (the upper half: zero, whatever its lanes were) */
         vfree(j, a); vfree(j, b);
@@ -1599,15 +1729,17 @@ static int insn(J *j, Ins *n, u32 pc) {
     case I_HELP: {
         const Word *q = word_info(j->in, n->w); char s[64];
         vflush(j); clob(j);
+        if ((n->use | n->def) & FLAGS) flags_load(j, (j->lb | n->use) & FLAGS);
         flush(j, (u32)(n->use | 0));
         for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) evict(j, h);
+        wants(j, (u32)n->use, W_HELP);
         mov_rr(j, RCX, j->creg, 1); lea(j, RDX, M(RSP, 0x20), 1);
         snprintf(s, sizeof s, "ow_%s_%08x", j->in->tag, n->w); call_sym(j, symbol(j, s));
         after_call(j, n->def & GALL); j->in->stats[2]++; (void)q;
         break;
     }
     case I_TRAP: flush(j, ~0u); vflush(j); trap_code(j, j->in->base + pc, -1, n->sk); return 0;
-    case I_RET: flush(j, ~0u); vflush(j); restore(j); b1(j, 0xC3); return 0;
+    case I_RET: flush(j, ~0u); vflush(j); flags_out(j); wants(j, ~0u, W_OUT); restore(j); b1(j, 0xC3); return 0;
     }
     (void)k2;
     return 1;
@@ -1627,6 +1759,7 @@ static int where(J *j, i64 t) {
 }
 static int is_branch(int op) { return op == I_B || op == I_BCOND || op == I_CBZ || op == I_TBZ; }
 
+static u32 enter_from(const In *in, u32 pc) { u64 lo = 0, hi = in->nenter; while (lo < hi) { u64 m = (lo + hi) / 2; if (in->enter[m] < pc) lo = m + 1; else hi = m; } return (u32)lo; }
 static int analyse(J *j) {
     const In *in = j->in; u32 n = j->nins = j->size / 4;
     if (n > j->cins) { j->cins = n * 2 + 256; free(j->ins); free(j->la); free(j->blk_of); j->ins = malloc(j->cins * sizeof(Ins)); j->la = malloc(j->cins * 8); j->blk_of = malloc((j->cins + 1) * 4); if (!j->ins || !j->la || !j->blk_of) abort(); }
@@ -1645,6 +1778,7 @@ static int analyse(J *j) {
         }
         if (is_branch(q->op) && where(j, q->imm) == 2) { q->op = I_TRAP; q->sk = 0; q->use = q->def = 0; }
         if (q->op == I_BL && q->imm >= 0 && (u64)q->imm < in->img_len && in->entry[q->imm >> 2] & E_SETJMP) return 0;
+        if (in->xfer && (is_branch(q->op) || q->op == I_BL) && (q->imm < 0 || (u64)q->imm >= in->img_len)) return 0;   /* (no flags cross there) */
         if (is_branch(q->op) && where(j, q->imm) == 0) j->blk_of[(q->imm - j->start) / 4] = 1;
         if (q->op == I_BR) {
             const Tab *t = tab_at(in, pc);
@@ -1672,6 +1806,11 @@ static int analyse(J *j) {
         int ends = is_branch(q->op) || q->op == I_BR || q->op == I_RET || q->op == I_TRAP;
         if (ends && i + 1 < n) j->blk_of[i + 1] = 1;
     }
+    u32 e0 = 0, e1 = 0;                                       /* (a test's: enter[e0..e1) are this function's) */
+    if (in->nenter) {
+        e0 = enter_from(in, j->start);
+        for (e1 = e0; e1 < in->nenter && in->enter[e1] < j->start + j->size; e1++) j->blk_of[(in->enter[e1] - j->start) / 4] = 1;
+    }
     /* blocks */
     j->nb = 0;
     for (u32 i = 0; i < n; i++) if (j->blk_of[i]) {
@@ -1684,16 +1823,18 @@ static int analyse(J *j) {
     /* reachable blocks and their ways in */
     u32 *work = malloc((j->nb + 1) * 4), nw = 0; work[nw++] = 0; j->b[0].reach = 1; j->b[0].npred = 1; j->b[0].fixed = 1;
 #define GO(x) do { u32 x_ = (x); j->b[x_].npred++; if (!j->b[x_].reach) { j->b[x_].reach = 1; work[nw++] = x_; } } while (0)
+    for (u32 k = e0; k < e1; k++) { u32 t = BLOCK(in->enter[k]); j->b[t].fixed = 2; GO(t); }
     while (nw) {
         u32 b = work[--nw]; Blk *q = &j->b[b]; Ins *l = &j->ins[q->end - 1];
         for (u32 i = q->first; i < q->end; i++) if (j->ins[i].op == I_BL || j->ins[i].op == I_BLR) {
-            const Pad *p = pad_at(j, j->start + 4 * i); if (p) { u32 t = BLOCK(p->lp); j->b[t].fixed = 2; GO(t); }
+            const Pad *p = pad_at(j, j->start + 4 * i); if (p) { u32 t = BLOCK(p->lp); j->b[t].fixed = 2; j->b[t].pad = 1; GO(t); }
         }
         if (is_branch(l->op) && where(j, l->imm) == 0) GO(BLOCK((u32)l->imm));
         if (l->op == I_BR && l->mode) { const Tab *t = tab_at(in, j->start + 4 * (q->end - 1)); for (u32 k = 0; k < t->n; k++) { u32 x = BLOCK(in->targets[t->first + k]); j->b[x].npred++; if (!j->b[x].fixed) j->b[x].fixed = 1; if (!j->b[x].reach) { j->b[x].reach = 1; work[nw++] = x; } } }
         if (l->op != I_B && l->op != I_BR && l->op != I_RET && l->op != I_TRAP && b + 1 < j->nb) GO(b + 1);
     }
     free(work);
+    if (in->reach) for (u32 b = 0; b < j->nb; b++) if (j->b[b].reach) memset(in->reach + j->start / 4 + j->b[b].first, 1, j->b[b].end - j->b[b].first);
     /* loops: a jump back makes its target a head; the loop, all up to the last such jump */
     int loops = 0;
     for (u32 b = 0; b < j->nb; b++) if (j->b[b].reach) {
@@ -1708,12 +1849,13 @@ static int analyse(J *j) {
             Ins *l = &j->ins[i];
             if (l->op == I_BL || l->op == I_BLR || l->op == I_SVC) {
                 const Pad *p = pad_at(j, j->start + 4 * i);
-                int ex = in->entry[j->start >> 2] & E_EXACT_CALLER || (l->op == I_BL && l->imm >= 0 && (u64)l->imm < in->img_len && in->entry[l->imm >> 2] & E_EXACT);
+                int ex = in->xfer || in->entry[j->start >> 2] & E_EXACT_CALLER || (l->op == I_BL && l->imm >= 0 && (u64)l->imm < in->img_len && in->entry[l->imm >> 2] & E_EXACT);
                 l->use |= p || ex ? GALL : CALLMEM; if (l->op != I_SVC) l->use &= ~(1ull << 30);
                 if (l->op == I_BLR) l->use |= bit(l->rn);
                 l->def = ex ? GALL : CALLER;
-            } else if (l->op == I_RET || l->op == I_TRAP || (l->op == I_BR && !l->mode)) l->use |= GALL;
-            else if (is_branch(l->op) && where(j, l->imm) == 1) l->use |= GALL;
+                if (in->xfer && l->op != I_SVC) l->use |= FLAGS, l->def |= FLAGS;
+            } else if (l->op == I_RET || l->op == I_TRAP || (l->op == I_BR && !l->mode)) l->use |= in->xfer && l->op != I_TRAP && !(l->op == I_BR && l->sk) ? GALL | FLAGS : GALL;
+            else if (is_branch(l->op) && where(j, l->imm) == 1) l->use |= in->xfer ? GALL | FLAGS : GALL;
         }
         if (q->end == n && !(j->ins[n - 1].op == I_B || j->ins[n - 1].op == I_BR || j->ins[n - 1].op == I_RET || j->ins[n - 1].op == I_TRAP)) q->in = GALL;   /* (runs off the end: below) */
         for (u32 i = q->end; i-- > q->first;) { Ins *l = &j->ins[i]; q->use = (q->use & ~l->def) | l->use; q->def |= l->def; }
@@ -1721,7 +1863,7 @@ static int analyse(J *j) {
 #define OUT(b, o) do { Blk *q_ = &j->b[b]; Ins *l_ = &j->ins[q_->end - 1]; o = 0; \
         if (is_branch(l_->op) && where(j, l_->imm) == 0) o |= j->b[BLOCK((u32)l_->imm)].in; \
         if (l_->op == I_BR && l_->mode) { const Tab *t_ = tab_at(in, j->start + 4 * (q_->end - 1)); for (u32 k_ = 0; k_ < t_->n; k_++) o |= j->b[BLOCK(in->targets[t_->first + k_])].in; } \
-        if (l_->op != I_B && l_->op != I_BR && l_->op != I_RET && l_->op != I_TRAP) { if ((b) + 1 < j->nb) o |= j->b[(b) + 1].in; else o |= GALL; } } while (0)
+        if (l_->op != I_B && l_->op != I_BR && l_->op != I_RET && l_->op != I_TRAP) { if ((b) + 1 < j->nb) o |= j->b[(b) + 1].in; else o |= in->xfer ? GALL | FLAGS : GALL; } } while (0)
     for (u32 b = 0; b < j->nb; b++) j->b[b].in = 0;
     for (int again = 1; again;) {
         again = 0;
@@ -1733,9 +1875,25 @@ static int analyse(J *j) {
         }
     }
     for (u32 b = 0; b < j->nb; b++) if (j->b[b].reach) {
-        if (j->b[b].fixed == 2 && j->b[b].in & FLAGS) return 0;   /* (flags read behind a landing pad: nothing the game's compiler writes) */
+        if (j->b[b].pad && j->b[b].in & FLAGS) return 0;   /* (flags read behind a landing pad: nothing the game's compiler writes) */
         u64 o; OUT(b, o);
         for (u32 i = j->b[b].end; i-- > j->b[b].first;) { j->la[i] = o; o = (o & ~j->ins[i].def) | j->ins[i].use; }
+    }
+    /* a plugin's: which blocks FPSR holds the flags at, on every way in */
+    if (in->xfer) {
+        for (u32 b = 0; b < j->nb; b++) j->b[b].fctx = j->b[b].reach && j->b[b].fixed != 2;
+        for (int again = 1; again;) {
+            again = 0;
+#define MEET(x) do { Blk *t_ = &j->b[x]; if (!now && t_->fctx) { t_->fctx = 0; again = 1; } } while (0)
+            for (u32 b = 0; b < j->nb; b++) if (j->b[b].reach) {
+                int now = j->b[b].fctx; Ins *l = &j->ins[j->b[b].end - 1];
+                for (u32 i = j->b[b].first; i < j->b[b].end; i++) if (j->ins[i].def & FLAGS) now = j->ins[i].op == I_BL || j->ins[i].op == I_BLR;
+                if (is_branch(l->op) && where(j, l->imm) == 0) MEET(BLOCK((u32)l->imm));
+                if (l->op == I_BR && l->mode) { const Tab *t = tab_at(in, j->start + 4 * (j->b[b].end - 1)); for (u32 k = 0; k < t->n; k++) MEET(BLOCK(in->targets[t->first + k])); }
+                if (l->op != I_B && l->op != I_BR && l->op != I_RET && l->op != I_TRAP && b + 1 < j->nb) MEET(b + 1);
+            }
+#undef MEET
+        }
     }
     /* registers and frame */
     u64 used = 0;
@@ -1751,8 +1909,8 @@ frame:
     j->framed = calls || need_frame;
     j->creg = j->framed || shifts ? RBX : RCX;
     static const u8 order[7] = {RDI, RSI, RBP, R14, R15, R12, R13};
-    int np = __builtin_popcountll(used & PERSIST), nn = __builtin_popcountll(used & ~PERSIST), want = calls ? np : 0, scr = j->creg == RCX ? 6 : 7;
-    if ((loops || n > 100) && nn + (calls ? 0 : np) > scr - 2) want += nn + (calls ? 0 : np) - (scr - 2);
+    int np = __builtin_popcountll(used & PERSIST), nn = __builtin_popcountll(used & ~PERSIST), kept = calls && !in->xfer, want = kept ? np : 0, scr = j->creg == RCX ? 6 : 7;
+    if ((loops || n > 100) && nn + (kept ? 0 : np) > scr - 2) want += nn + (kept ? 0 : np) - (scr - 2);
     if (want > 7) want = 7;
     j->cs = 0; for (int k = 0; k < want; k++) j->cs |= 1u << order[k];
     j->nsave = (u8)(want + (j->creg == RBX));
@@ -1783,7 +1941,7 @@ static void urel(J *j, u32 at, u32 sym) { GROW(j->urel, j->nurel, j->curel, 1); 
 
 static int function(J *j, Fn f) {
     In *in = j->in; j->start = f.start; j->size = f.size;
-    j->nfix = j->nstub = j->nsc = j->nto = j->ntl = 0; j->arena_used = 0; j->fcmp = -1; j->vlock = 0;
+    j->nfix = j->nstub = j->nsc = j->nto = j->ntl = 0; j->arena_used = 0; j->fcmp = -1; j->vlock = 0; j->bad = 0;
     if (!analyse(j)) return 0;
     reserve(j, 256);
     while (j->n & 15) b1(j, 0xCC);
@@ -1794,14 +1952,30 @@ static int function(J *j, Fn f) {
     if (j->creg == RBX) mov_rr(j, RBX, RCX, 1);
     empty(&j->s); memset(j->hm, 0, sizeof j->hm);
     if (j->framed) {
-        int flags = (j->b[0].in & FLAGS) != 0;                 /* the statement helpers read the flags' slots as 32-bit words */
+        int flags = (j->b[0].in & FLAGS) != 0 && !in->xfer;                 /* the statement helpers read the flags' slots as 32-bit words */
         for (u32 i = 0; i < j->nins && !flags; i++) if (j->ins[i].op == I_HELP && j->ins[i].use & FLAGS) flags = 1;
+        if (flags) j->s.fs = 15;
         if (flags) { store_imm(j, M(RSP, 0x20), 0, 3); store_imm(j, M(RSP, 0x28), 0, 3); }
         if (j->has_ex) for (int k = 0; k < 3; k++) store_imm(j, M(RSP, 0x30 + 8 * k), 0, 3);
-    } else if (j->b[0].in & FLAGS) for (int k = 0; k < 4; k++) store_imm(j, slot(j, k), 0, 2);
+    } else if (j->b[0].in & FLAGS && !in->xfer) { j->s.fs = 15; for (int k = 0; k < 4; k++) store_imm(j, slot(j, k), 0, 2); }
+    if (in->nenter) {                                         /* a test's: start where the context's `thread` says, its flags from there too */
+        u32 e0 = enter_from(in, j->start), k0 = e0;
+        if (e0 < in->nenter && in->enter[e0] < j->start + j->size) {
+            rm_m(j, 0, 0, 0x83, CMP, M(j->creg, THREAD), 0); b1(j, 0); b1(j, 0x74); u32 skip = j->n; b1(j, 0);
+            for (int k = 0; k < 4; k++) store_imm(j, slot(j, k), 0, 2);
+            for (int k = 0; k < 4; k++) { rm_m(j, 0, 0, 0x0FBA, 4, M(j->creg, THREAD + 4), 0); b1(j, 31 - k); setcc_m(j, B_, slot(j, k)); }
+            b1(j, 0xEB); u32 over_ = j->n; b1(j, 0); j->t[skip] = (u8)(j->n - skip - 1);
+            b1(j, 0xE9); u32 on = j->n; b4(j, 0); j->t[over_] = (u8)(j->n - over_ - 1);
+            for (; e0 < in->nenter && in->enter[e0] < j->start + j->size; e0++) {
+                reserve(j, 64); rm_m(j, 0, 0, 0x81, CMP, M(j->creg, THREAD), 0); b4(j, e0 - k0 + 1); jump(j, E_, BLOCK(in->enter[e0]));
+            }
+            i32 v = (i32)(j->n - on - 4); memcpy(j->t + on, &v, 4);
+        }
+    }
+    if (in->xfer) j->s.fl = FL_CTX, j->s.fctx = 1;
     j->lb = j->lnow = GALL; j->i = 0;
     /* the first block, when a jump leads back to it: a state of its own */
-    if (j->b[0].loop || j->b[0].npred > 1) { j->b[0].fixed = 1; settle(j, 0); conform(j, 0); setstate(j, j->b[0].st); }
+    if (j->b[0].loop || j->b[0].npred > 1) { j->b[0].fixed = 1; settle(j, 0); conform(j, 0); flags_ok(j, j->b[0].in); arrive(j, 0); contract(j->b[0].st, (u32)j->b[0].in); setstate(j, j->b[0].st); j->s.fs = (u8)(j->b[0].in >> 32 & 15); }
     else { j->b[0].st = newst(j); *j->b[0].st = j->s; }
     if (in->count) { GROW(j->cnt, j->ncnt, j->ccnt, 4); memset(j->cnt + j->ncnt, 0, 32); j->cnt[j->ncnt] = in->base + f.start; j->ncnt += 4; }
     int falls = 1;                                             /* whether the code just emitted runs on into the next block */
@@ -1814,17 +1988,19 @@ static int function(J *j, Fn f) {
             if (q->fixed == 2) { if (!q->st) { q->st = newst(j); empty(q->st); } }   /* a landing pad: everything in the context */
             if (falls && !(q->npred == 1 && !q->fixed)) {
                 j->lb = j->lnow = q->in;
-                pend(j, q->in & FLAGS); j->s.fl = FL_SLOT;
+                pend(j, q->in & FLAGS); if (j->s.fl != FL_CTX) j->s.fl = FL_SLOT;
+                flags_ok(j, q->in);
                 if (!q->st) { q->st = newst(j); join_state(j, b, q->st); }
-                conform(j, b);
+                conform(j, b); arrive(j, b);
             }
             if (falls && q->npred == 1 && !q->fixed) {}
-            else { if (!q->st) { q->st = newst(j); empty(q->st); if (q->loop) { St z; empty(&z); setstate(j, &z); join_state(j, b, q->st); } } setstate(j, q->st); }
+            else { if (!q->st) { q->st = newst(j); empty(q->st); if (q->loop) { St z; empty(&z); setstate(j, &z); join_state(j, b, q->st); } } if (!q->whole) contract(q->st, (u32)q->in); setstate(j, q->st); if (!q->whole) j->s.fs = (u8)(q->in >> 32 & 15); }
         }
         q->at = (i32)j->n; falls = 1;
+        if (in->xfer) { j->s.fctx = q->fctx; if (q->fctx) j->s.fl = FL_CTX; }
         if (in->count) {
             u32 sym = symbol(j, "$cnt"), at = 8 * (j->ncnt - 4); j->sym[sym].sect = 6;
-            pend(j, q->in & FLAGS); j->s.fl = FL_SLOT;
+            pend(j, q->in & FLAGS); if (j->s.fl != FL_CTX) j->s.fl = FL_SLOT;
             for (int k = !b ? 1 : 2; k < 3; k++) {             /* add qword [rip + counter], n */
                 u32 more = at + 8 * (u32)k; b1(j, 0x48); b1(j, 0x81); b1(j, 5); sym_ref(j, sym, 8); memcpy(j->t + j->n - 4, &more, 4); b4(j, k == 1 ? 1 : q->end - q->first);
             }
@@ -1834,6 +2010,8 @@ static int function(J *j, Fn f) {
             reserve(j, 4096);
             j->i = i; j->lock = j->vlock = 0; j->lnow = j->la[i]; j->lb = (j->la[i] & ~n->def) | n->use;
             in->stats[0]++;
+            if (n->op == I_BCOND || n->op == I_CSEL || n->op == I_FCSEL || n->op == I_CCMP || n->op == I_ADC) flags_load(j, (j->lb | n->use) & FLAGS);
+            if (n->op != I_BL && n->op != I_BLR && n->op != I_BR && n->op != I_RET && (n->op == I_BCOND || !is_branch(n->op))) flags_ok(j, n->op == I_BCOND ? cond_use(n->cond) : n->use);
             if (is_branch(n->op) || n->op == I_BR) {
                 int cc = -1, parity = 0; j->lb |= j->la[i] & FLAGS;
                 if (n->op == I_BCOND) cc = j->fcmp >= 0 ? fcc(j, n->cond, &parity) : cc_of(j, n->cond);
@@ -1862,7 +2040,7 @@ static int function(J *j, Fn f) {
                     clob(j);
                     /* one state for all the targets */
                     St *o = newst(j); u64 live = 0; vflush(j);
-                    for (u32 k = 0; k < t->n; k++) live |= j->b[BLOCK(in->targets[t->first + k])].in;
+                    for (u32 k = 0; k < t->n; k++) { Blk *q_ = &j->b[BLOCK(in->targets[t->first + k])]; live |= q_->in; if (!q_->fctx && q_->in & FLAGS) { flags_load(j, FLAGS); flags_ok(j, q_->in); } }
                     /* (first the constants not in the context yet: writing one may take a register from another value) */
                     for (int again_ = 1; again_;) {
                         again_ = 0;
@@ -1874,6 +2052,7 @@ static int function(J *j, Fn f) {
                         if (r >= 0 && !(taken >> r & 1)) { o->h[g] = (i8)r; taken |= 1u << r; if (j->s.dirty >> g & 1) o->dirty |= 1u << g; }
                         else if (j->s.dirty >> g & 1) put(j, g);
                     }
+                    contract(o, 0); memcpy(o->th, j->s.th, sizeof o->th); o->tc = j->s.tc; o->vc = j->s.vc;
                     mov_ri(j, x, in->base + lo); mov_rr(j, y, h, 1); alu_rr(j, SUB, y, x, 1);
                     alu_ri(j, CMP, y, (i32)(hi - lo), 1);
                     u32 mx = j->nstub; GROW(j->stub, j->nstub, j->cstub, 1); j->stub[j->nstub].target = ~0u; j->stub[j->nstub].at = h; { St *c = newst(j); *c = j->s; j->stub[j->nstub++].s = c; }
@@ -1893,7 +2072,8 @@ static int function(J *j, Fn f) {
                         u32 tb = BLOCK(in->targets[t->first + k]), go = tb; Blk *tq = &j->b[tb];
                         if (tq->fixed == 2 && !tq->st) { tq->st = newst(j); empty(tq->st); }
                         if (!tq->st) { if (tq->loop) { tq->st = newst(j); join_state(j, tb, tq->st); } else tq->st = o; }
-                        if (tq->st != o && !same(j, o, tb)) { GROW(j->stub, j->nstub, j->cstub, 1); j->stub[j->nstub].s = o; j->stub[j->nstub].target = tb; go = 1u << 31 | j->nstub++; }
+                        if (tq->st != o && !same(j, o, tb)) { GROW(j->stub, j->nstub, j->cstub, 1); St *c = newst(j); *c = *o; j->stub[j->nstub].s = c; j->stub[j->nstub].target = tb; go = 1u << 31 | j->nstub++; }
+                        else arrive(j, tb);
                         j->tl[j->ntl + (in->targets[t->first + k] - lo) / 4] = go;
                     }
                     j->ntl += cnt; j->n += 4 * cnt; setstate(j, &keep);
@@ -1927,6 +2107,9 @@ static int function(J *j, Fn f) {
                 mov_ri(j, RDX, in->base + pc); mov_rr(j, RCX, j->creg, 1); rip_sym(j, 0x8D, R8, j->str_at[5] - 1, 0); call_sym(j, symbol(j, "rt_trap")); b1(j, 0xCC); falls = 0; break; }
             falls = insn(j, n, pc);
             if (!falls) break;
+            if (n->def & FLAGS && n->op != I_BL && n->op != I_BLR) j->s.fs = n->op == I_HELP ? (u8)(j->s.fs | n->def >> 32 & 15) : j->s.fl == FL_SLOT && j->fcmp < 0 ? (u8)(j->la[i] >> 32 & 15) : 0;
+            if (in->xfer && (n->op == I_BL || n->op == I_BLR)) j->s.fs = 0;
+            if (in->xfer && n->def & FLAGS) j->s.fctx = n->op == I_BL || n->op == I_BLR;
             for (u32 m = (u32)~j->lnow; m; m &= m - 1) { int g = __builtin_ctz(m); if (j->s.h[g] >= 0) unmap(j, g); }
             j->s.dirty &= (u32)j->lnow; j->s.konst &= (u32)j->lnow;
             if (!(j->lnow & FLAGS)) j->s.fl = FL_SLOT;
@@ -1940,10 +2123,11 @@ static int function(J *j, Fn f) {
     }
     for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target != ~2u) {
         Stub st = j->stub[k]; reserve(j, 4096); j->vlock = 0;
-        j->stub[k].at = (i32)j->n; setstate(j, st.s); j->lock = 0; j->lb = j->lnow = GALL; j->i = j->nins - 1; j->cur = j->nb - 1; j->s.fl = FL_SLOT;
+        j->stub[k].at = (i32)j->n; setstate(j, st.s); j->lock = 0; j->lb = j->lnow = GALL; j->i = j->nins - 1; j->cur = j->nb - 1;
+        if (j->s.fl != FL_CTX && !(in->xfer && st.target == ~1u)) j->s.fl = FL_SLOT;   /* (a plugin's tail call writes them out from where they are) */
         if (st.target == ~0u) { j->lock = 1u << st.at; flush(j, ~0u); vflush(j); trap_code(j, 0, st.at, 3); }
         else if (st.target == ~1u) { j->i = (u32)st.at; do_tail(j, j->ins[st.at].imm, -1); }
-        else { conform(j, st.target); jump(j, -1, st.target); }
+        else { conform(j, st.target); arrive(j, st.target); jump(j, -1, st.target); }
     }
     /* the calls for NaN results (again()). In a leaf they are functions of their own to the unwinder: jumped into with
        the leaf's stack as it was at its entry, they make a frame, call, take it down and jump back */
@@ -1958,7 +2142,11 @@ static int function(J *j, Fn f) {
         mov_ri(j, RDX, j->ins[st.at].w);
         snprintf(name, sizeof name, "occ_%s_fp", in->tag); call_sym(j, symbol(j, name));
         if (j->creg == RCX) load(j, RCX, M(RSP, 0x20), 3, 0, 0);
-        for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) load(j, h, G(j, __builtin_ctz(j->hm[h])), 3, 0, 0);
+        for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) {
+            int g = __builtin_ctz(j->hm[h]);
+            if (!(j->la[st.at] >> g & 1)) j->s.tc |= 1u << g;  /* (for the check: nobody needs it any more) */
+            load(j, h, G(j, g), 3, 0, 0);
+        }
         for (int x = 0; x < 6; x++) if (st.s->xv[x] >= 0 && x != st.x) rm_m(j, 0, 0, 0x0F28, x, M(j->creg, VOFF(st.s->xv[x])), 0);
         rm_m(j, 0, 0, 0x0F28, st.x, M(j->creg, VOFF(j->ins[st.at].rd)), 0);
         if (!j->framed) alu_ri(j, ADD, RSP, 0x28, 1);
@@ -1999,7 +2187,7 @@ static int function(J *j, Fn f) {
         }
         GROW(j->pd, j->npd, j->cpd, 1); j->pd[j->npd].begin = begin; j->pd[j->npd].end = end; j->pd[j->npd++].unwind = ui;
     }
-    u32 s = fsym(j, "f_", in->base + f.start); j->sym[s].sect = 1; j->sym[s].value = begin;
+    u32 s = fsym(j, in->open ? "g_" : "f_", in->base + f.start); j->sym[s].sect = 1; j->sym[s].value = begin;
     in->stats[1] += j->n - begin;
     return 1;
 }
@@ -2083,7 +2271,15 @@ __declspec(dllexport) u64 occ_scan(const In *in, u32 *out, u64 cap) {
 __declspec(dllexport) u64 occ_compile(In *in) {
     J *j = calloc(1, sizeof *j); u64 done = 0; j->in = in;
     for (u64 k = 0; k < in->nfn; k++) {
-        in->result[k] = !function(j, in->fn[k]);
+        u32 n = j->n, nrel = j->nrel, un = j->un, nurel = j->nurel, npd = j->npd, ncnt = j->ncnt; u64 nmissing = in->nmissing;
+        in->result[k] = !function(j, in->fn[k]) || j->bad;
+        if (j->bad) {                                          /* (as if it had not been written) */
+            j->n = n; j->nrel = nrel; j->un = un; j->nurel = nurel; j->npd = npd; j->ncnt = ncnt; in->nmissing = nmissing;
+            for (int a = 0; a < 8; a++) for (int b = 0; b < 3; b++) if (j->plain_unwind[a][b] > un) j->plain_unwind[a][b] = 0;
+            if (j->stub_unwind > un) j->stub_unwind = 0;
+            u32 s = fsym(j, in->open ? "g_" : "f_", in->base + in->fn[k].start); j->sym[s].sect = 0; j->sym[s].value = 0;
+            in->stats[4]++;
+        }
         done += !in->result[k];
     }
     if (done && !write_object(j)) done = ~0ull;

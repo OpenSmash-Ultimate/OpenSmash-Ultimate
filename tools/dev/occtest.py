@@ -11,6 +11,8 @@ leaf (default): functest.py's test - leaf functions (no calls out) run from rand
 calls: functions with calls, landing pads and indirect branches, no reference emulator: every function they call is a
   stub that mixes the registers into x0-x18 and v0-v7 deterministically (and rt_lookup gives a stub for any address),
   so the C path's exe and occ's must leave byte-identical states, memory included.
+  --plugin 1: the module is a Skyline plugin, built the way recomp.build builds one (no register cache, the flags
+  crossing calls in FPSR, jumps into the middle of a table of code); the stubs then see and change every register and the flags.
 Exit code 0: no differences."""
 import os
 import random
@@ -22,6 +24,9 @@ from collections import Counter
 from multiprocessing import Pool
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+PLUGIN = "--plugin" in sys.argv and sys.argv[sys.argv.index("--plugin") + 1] == "1"
+if PLUGIN:   # (before tools/lift.py is loaded, here and in the test's own processes)
+    os.environ.update(SSBU_REGCACHE="0", SSBU_DYNAMIC_JUMPS="1", SSBU_FLAGS_XFER="1")
 import cc
 import occ
 import functest as FT
@@ -232,7 +237,14 @@ def calls_mode():
         image_path = os.path.join(work, "words.bin")
         with open(image_path, "wb") as f:
             f.write(image)
-    funcs = sorted((a, sizes[a]) for a, s in found.items() if "eh" in s and 8 <= sizes[a] <= 4 * int(arg("--max-size", "3000")))
+    top = 4 * int(arg("--max-size", "3000"))
+    funcs = sorted((a, sizes[a]) for a, s in found.items() if "eh" in s and 8 <= sizes[a] <= top)
+    if PLUGIN:
+        import recomp
+        found, funcs = recomp.functions(mod)
+        for f, sites in recomp.adr_landing_pads(mod, funcs).items():
+            pads.setdefault(f, []).extend(sites)
+        funcs = [f for f in funcs if f[1] <= top]
     rng.shuffle(funcs)
     lifter = Lifter(mod.image, set(found), base, pads=pads)
     if arg("--ran", "0") == "1":   # (only the functions the coverage list has: the ones that run in play)
@@ -264,7 +276,7 @@ def calls_mode():
           + "".join(f"void f_{base + a:x}(Cpu *c) {{ occt_stub(c, 0x{base + a:X}ull); }}\n" for a in sorted(ext))
           + "const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[] = {\n"
           + "".join(f"    {{0x{base + a:X}ull, f_{base + a:x}}},\n" for a, _s, _c, _k in chosen)
-          + f"}};\nconst u32 rt_func_count = {len(chosen)};\n")
+          + f"}};\nconst u32 rt_func_count = {len(chosen)}, occt_plugin = {int(PLUGIN)};\n")
     cc.compile_one(os.path.join(os.path.dirname(os.path.abspath(__file__)), "occtest_calls.c"), harness)
     cc.compile_one(table, table[:-2] + ".obj")
     csrc, per = [], max(1, len(chosen) // (jobs * 3))
