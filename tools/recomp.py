@@ -1347,7 +1347,9 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
             chunks.append(cur)
         return chunks
     # (SSBU_OCC, tools/occ_build.py: the functions our own compiler takes, in objects of their own)
-    to_occ = occ_build.chosen(name, path, funcs) if os.environ.get("SSBU_FLAGS_XFER") != "1" else set()
+    to_occ = occ_build.chosen(name, path, funcs)
+    if occ_build.tier() == 1 and os.environ.get("SSBU_FLAGS_XFER") == "1":   # (a plugin's flags: only tools/occ_opt.c)
+        to_occ = set()
     hot = bool(to_occ) and occ_build.mode() == "hot"
     chunks = split([f for f in funcs if f[0] not in to_occ], min(per_file, occ_build.HOT_PER_FILE) if hot else per_file)
     own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])

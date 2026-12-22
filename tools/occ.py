@@ -107,9 +107,10 @@ def helpers_c(tag, helpers, support=True):
     return "".join(out)
 
 
-def eligible(lifter, start, size, inline=(), patches=()):
-    """Why a function must stay on the C path, or None."""
-    if lifter.xfer:
+def eligible(lifter, start, size, inline=(), patches=(), plugins=False):
+    """Why a function must stay on the C path, or None. plugins: the caller's compiler passes a plugin's flags on
+    (tools/occ_opt.c does, this file does not)."""
+    if lifter.xfer and not plugins:
         return "plugin flags transfer"
     if start in lifter.forward:
         return "replaced or wrapped natively"

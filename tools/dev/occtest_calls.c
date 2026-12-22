@@ -17,24 +17,30 @@
 
 #include "recomp.h"
 
+#ifndef HEAP
 #define HEAP 0x7E00000000ull      /* where the pattern's pointers point: 4 MB */
+#endif
+#ifndef HEAP_MASK
 #define HEAP_MASK 0x3FFFF0ull
+#endif
 #define EH_CODE 0xE0000003u
 #define HANG 0xE0000005u
 
 extern const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[];
-extern const u32 rt_func_count;
+extern const u32 rt_func_count, occt_plugin;
 
 struct In { u32 idx, throws; u64 x[31], sp, v[64]; };
 struct Out { u64 x[31], sp, v[64], fault, calls, trace, writes, written, cycles; };
 
 static u64 calls, trace, budget, base, image_size;
 static u32 throws;
+static int rich;   /* (occsweep.c: memory with little but pointers in it) */
 static u8 *pristine_image;
 
 static u64 mix(u64 h) { h ^= h >> 31; h *= 0x7FB5D329728EA185ull; h ^= h >> 27; h *= 0x81DADEF4BC2DD44Dull; return h ^ h >> 33; }
 static u64 pattern(u64 a) {   /* the 8-byte slot at a, before anything wrote it */
     u64 h = mix(a);
+    if (rich && (h & 31) < 29) return HEAP + (h >> 8 & HEAP_MASK);
     switch (h & 15) {
     case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7: return HEAP + (h >> 8 & HEAP_MASK);
     case 8: case 9: return (h >> 8 & 15) | (h >> 16 & 15) << 32;
@@ -68,7 +74,7 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS *e) {
 }
 
 _Noreturn void rt_trap(Cpu *c, u64 pc, const char *why) {
-    (void)c;
+    (void)c; if (getenv("OCCTEST_DUMP")) printf("trap at %llx: %s\n", pc, why);
     trace = mix(trace ^ pc);
     while (*why) trace = mix(trace ^ (u8)*why++);
     RaiseException(0xE0000001, 0, 0, NULL);
@@ -77,21 +83,41 @@ _Noreturn void rt_trap(Cpu *c, u64 pc, const char *why) {
 
 /* Every callee: mixes the argument registers into x0-x17 and v0-v7 (x18 and up kept, as a callee keeps x19-x28), and
  * now and then throws the guest exception a landing site takes. */
-struct Ret { u64 x[18], v[16]; };
+struct Ret { u64 x[18], v[16], more[12]; };
+/* A Skyline plugin's callee (LLVM's outlined helpers) finds every register in the context and may change any, and the
+ * flags come and go in FPSR (tools/lift.py). */
+static void plugin_change(Cpu *c, const u64 *m) { for (int i = 0; i < 10; i++) c->x[19 + i] = m[i]; c->fpsr = (u32)m[10]; }
 static struct Ret rets[401];
-static int replay;
+static int replay, dump;
 void occt_stub(Cpu *c, u64 addr) {
-    if (replay) { if (calls > 400) RaiseException(0xE0000004, 0, 0, NULL); struct Ret *r = &rets[calls++ % 401]; memcpy(c->x, r->x, sizeof r->x); memcpy(c->v, r->v, sizeof r->v); return; }
+    if (replay) { if (calls > 400) RaiseException(0xE0000004, 0, 0, NULL); struct Ret *r = &rets[calls++ % 401]; memcpy(c->x, r->x, sizeof r->x); memcpy(c->v, r->v, sizeof r->v); if (occt_plugin) plugin_change(c, r->more); return; }
+    if (dump) {   /* (OCCTEST_DUMP: what each callee sees) */
+        printf("call %llu to %llx fpsr %08x sp %llx\n", calls, addr, c->fpsr, c->sp);
+        for (int i = 0; i < 31; i++) printf(" x%d %llx", i, c->x[i]);
+        for (int i = 0; i < 32; i++) printf(" v%d %llx:%llx", i, c->v[i].d[1], c->v[i].d[0]);
+        printf("\n");
+    }
     u64 h = mix(addr ^ calls << 48);
     for (int i = 0; i < 18; i++) h = mix(h ^ c->x[i]);
     for (int i = 0; i < 8; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
     h = mix(h ^ c->sp ^ c->x[29] * 5 ^ c->x[30] * 7);
+    if (occt_plugin) {
+        for (int i = 18; i < 29; i++) h = mix(h ^ c->x[i]);
+        for (int i = 8; i < 32; i++) h = mix(h ^ c->v[i].d[0] ^ c->v[i].d[1] * 3);
+        h = mix(h ^ c->fpsr);
+    }
     calls++;
     trace = mix(trace ^ h);
     if (calls > budget) RaiseException(0xE0000004, 0, 0, NULL);   /* (a loop that keeps calling: stopped) */
     if (throws && h % throws == 0) RaiseException(EH_CODE, 0, 0, NULL);
     for (int i = 0; i < 18; i++) c->x[i] = pattern(h + 8 * i);
     for (int i = 0; i < 8; i++) { c->v[i].d[0] = pattern(h + 800 + 8 * i); c->v[i].d[1] = pattern(h + 1600 + 8 * i); }
+    if (occt_plugin) {
+        u64 *m = rets[calls - 1].more;
+        for (int i = 0; i < 10; i++) m[i] = mix(h + i) & 3 ? c->x[19 + i] : pattern(h + 2400 + 8 * i);
+        m[10] = (c->fpsr & 0x0FFFFFFF) | (u32)(h >> 7) << 28;
+        plugin_change(c, m);
+    }
     memcpy(rets[calls - 1].x, c->x, sizeof rets->x); memcpy(rets[calls - 1].v, c->v, sizeof rets->v);
 }
 
@@ -114,12 +140,17 @@ static volatile LONG64 started, serial;
 static volatile int hung;
 static HANDLE runner;
 static ULONGLONG patience = 300;   /* (ms; OCCTEST_WAIT) */
+static ULONGLONG spent(void) {   /* the runner's own CPU time in ms: on a busy PC a run may stand still for long */
+    FILETIME a, b, k, u;
+    GetThreadTimes(runner, &a, &b, &k, &u);
+    return (((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 10000 + 1;
+}
 static DWORD WINAPI watch(void *arg) {
     (void)arg;
     for (;;) {
         Sleep(30);
         LONG64 s = serial, t = started;
-        if (!t || GetTickCount64() - t < patience) continue;
+        if (!t || spent() - t < patience) continue;
         SuspendThread(runner);
         CONTEXT now = {.ContextFlags = CONTEXT_CONTROL};
         GetThreadContext(runner, &now);
@@ -128,6 +159,7 @@ static DWORD WINAPI watch(void *arg) {
     }
 }
 
+static u32 flags_of(const struct In *in) { return occt_plugin ? (u32)mix(in->x[0] ^ in->x[7] ^ in->v[3]) & 0xF800009F : 0; }   /* a plugin's FPSR */
 static u64 took;
 static u64 call(GuestFn *fn, Cpu *cpu) {
     __try {
@@ -146,7 +178,7 @@ static __declspec(noinline) u64 run(GuestFn *fn, Cpu *cpu) {
     hung = 0;
     RtlCaptureContext(&home);
     if (!hung) {
-        serial++; started = GetTickCount64();
+        serial++; started = spent();
         r = call(fn, cpu);
         started = 0;
     }
@@ -164,7 +196,7 @@ static u64 bench(GuestFn *fn, const struct In *in, int rounds) {
     for (int k = 0; k < rounds; k++) {
         for (int i = 0; i < nwrote; i++) *wrote[i] = was[i];
         memset(&cpu, 0, sizeof cpu);
-        memcpy(cpu.x, in->x, sizeof cpu.x); cpu.sp = in->sp; memcpy(cpu.v, in->v, sizeof cpu.v);
+        memcpy(cpu.x, in->x, sizeof cpu.x); cpu.sp = in->sp; memcpy(cpu.v, in->v, sizeof cpu.v); cpu.fpsr = flags_of(in);
         calls = 0;
         if (run(fn, &cpu)) { best = 0; break; }
         if (took < best) best = took;
@@ -175,6 +207,7 @@ static u64 bench(GuestFn *fn, const struct In *in, int rounds) {
 
 int main(int argc, char **argv) {
     if (argc < 5) { fprintf(stderr, "usage: occtest_calls <image> <base> <in.bin> <out.bin>\n"); return 2; }
+    dump = getenv("OCCTEST_DUMP") != NULL;
     if (getenv("OCCTEST_WAIT")) patience = (ULONGLONG)atoi(getenv("OCCTEST_WAIT"));
     base = _strtoui64(argv[2], NULL, 16);
     HANDLE file = CreateFileA(argv[1], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -206,10 +239,11 @@ int main(int argc, char **argv) {
         memcpy(cpu.x, in[t].x, sizeof cpu.x);
         cpu.sp = in[t].sp;
         memcpy(cpu.v, in[t].v, sizeof cpu.v);
+        cpu.fpsr = flags_of(&in[t]);
         struct Out *o = &out[t];
         calls = trace = 0; budget = 400; throws = in[t].throws;
         o->fault = run(rt_funcs[in[t].idx].fn, &cpu);
-        o->calls = calls; o->trace = trace;
+        o->calls = calls; o->trace = occt_plugin ? mix(trace ^ cpu.fpsr) : trace;
         memcpy(o->x, cpu.x, sizeof cpu.x);
         o->sp = cpu.sp;
         memcpy(o->v, cpu.v, sizeof cpu.v);

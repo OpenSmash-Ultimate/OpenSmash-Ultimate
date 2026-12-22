@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Every function of a module that occ (tools/occ_opt.c) compiles, checked against an interpreter that runs the lifter's
+own C statements, with a record of what the runs reached.
+
+Usage: occsweep.py <dump folder> --work DIR [--modules main,sdk,...|all] [--rounds 8] [--states 16] [--jobs 12]
+                   [--source occ_opt.c] [--only addr,...] [--max N] [--minutes N] [--resume]
+
+tools/dev/occtest.py compares a sample of the functions with clang's code. This one leaves none out: the reference needs no
+compile of the functions (occsweep.c interprets the guest code; only the distinct statements are compiled), so a module
+takes seconds, not the game's whole build. A run stops at a bad access or never takes a branch, however many states it is
+given; so in each further round a branch of each function that only went one way is turned round in the guest code (cbz for
+cbnz, eq for ne: the same instruction to the compiler, the same way through its code), for both sides, with the branches
+turned that were when a run got there, and the same states run again: they go the same way to it, and then the other one.
+That does not get far into a long function. So from round --turning (6) on, runs also start in the middle: occ's code of the
+round has an entry (occ_opt.c, In.enter) at some of the blocks not yet run and of the blocks before them, others each round,
+taken with everything in the context and any flags, as the interpreter starts there too. An entry changes the code of its
+own block's head and of the jumps to it, so what a run did in the block it started in does not count; the blocks after it are
+as they are in the game.
+--minutes: no new round after that long; what is known is kept in <work>/<module>/state.npz, and --resume goes on from it.
+Printed: the functions run, the share of instructions and of branch ways that a run which agreed went over, and every
+difference. A function the scripts have in common is checked once. Exit code 0: no difference."""
+import ctypes
+import glob
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+HERE = os.path.dirname(os.path.abspath(__file__))
+XFER = ("SSBU_REGCACHE", "SSBU_DYNAMIC_JUMPS", "SSBU_FLAGS_XFER")
+import cc
+import occ
+import occ_opt
+
+NUMBER = re.compile(r"(?<![\w.])(?<![pP][+-])(0x[0-9A-Fa-f]+|\d+)(ull|ll|u|)(?![\w.])")
+KIND = {"ull": "p[{}]", "ll": "(i64)p[{}]", "u": "(u32)p[{}]", "": "(int)p[{}]"}
+HEAD = occ.HELPER_HEAD + occ.HELPER_MACROS
+START = time.time()
+templates, constant = {}, set()   # statement with its numbers as arguments -> name; those that must keep them
+
+
+def arg(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+def write(path, text):
+    with open(path, "w", newline="\n") as f:
+        f.write(text)
+
+
+def shape(text):
+    """(the statement with its numbers taken out, the numbers)."""
+    nums = []
+
+    def out(m):
+        v = int(m.group(1), 0)
+        kind = "u" if m.group(2) == "" and v > 0x7FFFFFFF else m.group(2)
+        nums.append(v & (1 << 64) - 1)
+        return KIND[kind].format(len(nums) - 1)
+    return NUMBER.sub(out, text), nums
+
+
+class Sweep:
+    def __init__(self, path, image, base, work, seen, jobs):
+        import recomp
+        from eh import landing_pads
+        from lift import Lifter
+        from nso import Module
+        self.name, self.image, self.base, self.jobs = os.path.basename(path).removesuffix(".nro"), image, base, jobs
+        self.work = os.path.join(work, self.name)
+        os.makedirs(self.work, exist_ok=True)
+        mod = Module(path)
+        found, funcs = recomp.functions(mod)
+        pads = landing_pads(mod)
+        self.plugin = recomp.plugin_like(mod, found, recomp.sizes_of(mod))
+        if self.plugin:
+            for f, sites in recomp.adr_landing_pads(mod, funcs).items():
+                pads.setdefault(f, []).extend(sites)
+        self.img = bytes(mod.image).ljust((len(mod.image) + 3) & ~3, b"\0")
+        self.words = np.frombuffer(self.img, "<u4")
+        self.total = len(funcs)
+        only = {int(a, 16) - base for a in arg("--only", "").split(",") if a}
+        same = self.words.copy()   # (what differs between two scripts' copies of a function: where its calls and pages are)
+        same[(same & 0x7C000000) == 0x14000000] &= 0xFC000000
+        pages = (same & 0x1F000000) == 0x10000000
+        same[pages] &= 0x9F00001F
+        keep = []
+        for a, z in funcs:
+            if z < 4 or (only and a not in only):
+                continue
+            key = hashlib.blake2b(same[a // 4:(a + z) // 4].tobytes() + bytes([a in pads]), digest_size=16).digest()
+            if key not in seen or only:
+                seen.add(key)
+                keep.append((a, z // 4 * 4))
+        self.funcs = keep[:int(arg("--max", "10000000"))]
+        old = {k: os.environ.get(k) for k in XFER}
+        if self.plugin:
+            os.environ.update(SSBU_REGCACHE="0", SSBU_DYNAMIC_JUMPS="1", SSBU_FLAGS_XFER="1")
+        import lift
+        lift.DYNAMIC_JUMPS = self.plugin
+        try:
+            self.lifter = Lifter(self.img, set(found), base, pads=pads)
+            self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in self.funcs])
+            self.module.open = True
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.entries = found
+        self.inside = np.zeros(len(self.words), bool)
+        for a, z in self.funcs:
+            self.inside[a // 4:(a + z) // 4] = True
+        self.blocks()
+
+    def blocks(self):
+        """Where a run may start: the first instruction of every block and the one after every call (a script is thousands of
+        calls in a row, and a run ends at the first bad pointer); and the blocks that lead to each."""
+        w, n = self.words.astype("i8"), len(self.words)
+        at = np.arange(n)
+        off = np.zeros(n, "i8")
+        wide = (w & 0x7C000000) == 0x14000000
+        near = ((w & 0x7E000000) == 0x34000000) | ((w & 0xFF000010) == 0x54000000)
+        bit = (w & 0x7E000000) == 0x36000000
+        jump = wide & (w >> 31 == 0) | near | bit
+        off[wide] = ((w[wide] & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
+        off[near] = ((w[near] >> 5 & 0x7FFFF) ^ 0x40000) - 0x40000
+        off[bit] = ((w[bit] >> 5 & 0x3FFF) ^ 0x2000) - 0x2000
+        func = np.full(n, -1)
+        for k, (a, z) in enumerate(self.funcs):
+            func[a // 4:(a + z) // 4] = k
+        self.func = func
+        lead, to = np.zeros(n + 1, bool), at + off
+        good = jump & (func >= 0) & (to >= 0) & (to < n)
+        good[good] = func[to[good]] == func[good]
+        lead[to[good]] = True
+        lead[1:][jump | ((w & 0xFC000000) == 0x94000000) | ((w & 0xFFFFFC1F) == 0xD63F0000) | ((w & 0xFFFFFC1F) == 0xD65F0000) | ((w & 0xFFFFFC1F) == 0xD61F0000)] = True
+        tabs, targets = np.frombuffer(self.module.tabs, "<u4").reshape(-1, 4), np.frombuffer(self.module.targets, "<u4")
+        arcs = [(at[good], to[good])]
+        for pc, first, count, _p in tabs.tolist():
+            if func[pc // 4] >= 0:
+                t = targets[first:first + count] // 4
+                lead[t] = True
+                arcs.append((np.full(len(t), pc // 4), t))
+        lead = lead[:n]
+        for a, _z in self.funcs:
+            lead[a // 4] = True
+        self.block = np.cumsum(lead) - 1   # (of every word; outside a function it means nothing)
+        self.leader = np.nonzero(lead)[0]
+        self.arcs = [np.concatenate(x) for x in zip(*arcs)]
+
+    def prepare(self, lib):
+        """The files occsweep.c reads and the objects every round links."""
+        from a64 import Unsupported
+        L, w = self.lifter, self.words
+        plain = self.inside.copy()
+        for mask, value in ((0x7C000000, 0x14000000), (0x7E000000, 0x34000000), (0x7E000000, 0x36000000), (0xFF000010, 0x54000000),
+                            (0xFF000000, 0xD4000000), (0xFFFFF01F, 0xD503201F), (0xFFFFFC1F, 0xD63F0000), (0xFFFFFC1F, 0xD65F0000),
+                            (0xFFFFFC1F, 0xD61F0000), (0x1F000000, 0x10000000), (0x3B000000, 0x18000000)):
+            plain &= (w & mask) != value
+        distinct, back = np.unique(w[plain], return_inverse=True)
+        word_of = np.zeros(len(w), "<u4")
+        word_of[plain] = back
+        rows, args, mine, new = [], [], {}, []
+        for x in distinct.tolist():
+            L.i = 0
+            try:
+                text = L.insn(x, 0)[0]
+            except Unsupported:
+                rows += [0xFFFFFFFF, 0]
+                continue
+            if "rt_trap" in text:
+                rows += [0xFFFFFFFE, 0]
+                continue
+            if "goto" in text or "return" in text:
+                raise SystemExit(f"{x:08x}: {text}")
+            t, nums = shape(text)
+            if t in constant:
+                t, nums = text, []
+            if t not in templates:
+                templates[t] = f"T_{hashlib.sha1(t.encode()).hexdigest()[:16]}"
+                new.append((t, text))
+            k = mine.setdefault(templates[t], len(mine))
+            rows += [k, len(args)]
+            args += nums
+        self.compile_templates(new, lib)
+        dump = {"fns": struct.pack(f"<{2 * len(self.funcs)}I", *(x for f in self.funcs for x in f)), "pads": self.module.pads,
+                "tabs": self.module.tabs, "targets": self.module.targets, "word_of": word_of.tobytes(),
+                "words": np.array(rows, "<u4").tobytes(), "args": np.array(args, "<u8").tobytes(), "entry": bytes(self.module.entry)}
+        for n, data in dump.items():
+            with open(os.path.join(self.work, n + ".bin"), "wb") as f:
+                f.write(data)
+        obj = os.path.join(self.work, "round.obj")
+        reach = ctypes.create_string_buffer(len(self.words))
+        self.module.reach = ctypes.addressof(reach)
+        self.done, self.left, _m, stats = self.module.compile(self.funcs, obj)
+        self.module.reach = None
+        self.inside &= np.frombuffer(reach.raw, "u1") > 0   # (what no way leads to is not in the code)
+        done, tag, base = set(self.done), f"{self.base:x}", self.base
+        near = {a for a in self.entries if 0 <= a < len(self.img)}
+        table = [HEAD.replace("#define", "//"), "void occt_stub(Cpu *c, u64 addr);\n"]
+        table += [f"void f_{base + a:x}(Cpu *c) {{ occt_stub(c, 0x{base + a:X}ull); }}\n" for a in sorted(near)]
+        table += [f"GuestFn g_{base + a:x};\n" for a in self.done]
+        table.append("GuestFn *const sweep_code[] = {" + ", ".join(f"g_{base + a:x}" if a in done else "0" for a, _z in self.funcs) + "};\n")
+        table.append("typedef void Stmt(Cpu *c, OccF *f, const u64 *p);\n" + "".join(f"Stmt {n};\n" for n in mine))
+        table.append("Stmt *const sweep_fn[] = {" + ", ".join(mine) + ", 0};\n")
+        table.append("const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[] = {{0, 0}};\n"
+                     f"const u32 rt_func_count = {len(self.funcs)}, occt_plugin = {int(self.plugin)};\n")
+        src = [os.path.join(self.work, "table.c")]
+        write(src[0], "".join(table))
+        helpers = sorted(self.module.helpers().items())
+        for n in range(0, max(1, len(helpers)), 1500):
+            src.append(os.path.join(self.work, f"help{n}.c"))
+            write(src[-1], occ.helpers_c(tag, dict(helpers[n:n + 1500]), support=not n))
+        self.objects = cc.compile_many(src, self.jobs, "/O1")
+        return stats
+
+    def compile_templates(self, new, lib):
+        """New statements into the library all the modules share. One that takes no variable where it has a number keeps it."""
+        def one(n, some):
+            path = os.path.join(lib["dir"], f"t{n:04d}.c")
+            while True:
+                write(path, HEAD + "".join(f"void {templates[t]}(Cpu *c, OccF *f, const u64 *p) {{ {t} }}\n" for t, _o in some))
+                r = subprocess.run([cc.CLANG, "/c", "/O2", *cc.CFLAGS, "-ferror-limit=0", path, "/Fo" + path[:-2] + ".obj"], capture_output=True, text=True)
+                if not r.returncode:
+                    return path[:-2] + ".obj"
+                first = 1 + HEAD.count("\n")
+                bad = {int(m) - first for m in re.findall(r"t\d{4}\.c\((\d+)", r.stdout + r.stderr)}
+                bad = {b for b in bad if 0 <= b < len(some)}
+                raise SystemExit("these statements take no variable: " + "\n".join(some[b][0] for b in sorted(bad)[:20]) + (r.stdout + r.stderr)[:1500])
+        jobs = []
+        for k in range(0, len(new), 400):
+            jobs.append((lib["n"], new[k:k + 400]))
+            lib["n"] += 1
+        with ThreadPoolExecutor(self.jobs) as pool:
+            lib["objects"] += pool.map(lambda j: one(*j), jobs)
+
+    def build(self, lib, code, todo, enter=()):
+        """The program with occ's code for these guest words, and entries at these."""
+        path, obj, exe = (os.path.join(self.work, n) for n in ("code.bin", "round.obj", "sweep.exe"))
+        code.tofile(path)
+        todo.astype("u1").tofile(path + ".todo")
+        self.module.enter = (np.asarray(enter, "<u4") * 4).astype("<u4").tobytes()
+        with open(path + ".enter", "wb") as f:
+            f.write(self.module.enter)
+        ctypes.memmove(self.module.img, code.tobytes(), len(self.img))
+        now, _left, _m, stats = self.module.compile(self.funcs, obj)
+        if stats["failed_check"] or now != self.done:
+            raise SystemExit(f"{self.name}: other functions left out than before ({stats})")
+        cc.link([lib["harness"], *self.objects, *lib["objects"], obj], exe, ["/OPT:NOREF", "/HIGHENTROPYVA"])
+        return exe, path
+
+    def turn(self, turned):
+        """The guest code with these branches the other way round."""
+        code, bcond = self.words.copy(), (self.words & 0xFF000010) == 0x54000000
+        code[turned & bcond] ^= 1
+        code[turned & ~bcond] ^= 1 << 24
+        return code
+
+    def replay(self, lib, kept, times=6):
+        """Each difference kept (and each run where the reference did not repeat itself), again: the same function, state and
+        turned branches, alone, in a fresh process each time. All go to differences.json, with what came of it."""
+        def save():
+            with open(os.path.join(self.work, "differences.json"), "w") as f:
+                json.dump(kept, f, indent=1)
+        save()
+        times_of = {}
+        for d in kept:
+            if "again" in d or "--noreplay" in sys.argv:   # (an earlier run's)
+                continue
+            times_of[d["address"]] = times_of.get(d["address"], 0) + 1
+            if times_of[d["address"]] > 3:   # (three of a function)
+                continue
+            a = int(d["address"], 16) - self.base
+            k = next(i for i, f in enumerate(self.funcs) if f[0] == a)
+            turned, todo = np.zeros(len(self.words), bool), np.zeros(len(self.funcs), bool)
+            turned[np.array(d["turned"], "i8") // 4] = True
+            todo[k] = True
+            exe, path = self.build(lib, self.turn(turned), todo, [x // 4 for x in d["enter"]])
+            out, d["again"] = os.path.join(self.work, "cov.replay"), []
+            for _ in range(times):
+                q = subprocess.run([exe, self.image, f"{self.base:x}", self.work, str(k), str(k + 1), str(d["state"] + 1), str(d["seed"]), path, str(int(self.plugin)), out],
+                                   capture_output=True, text=True)
+                hit = [ln.split()[0] for ln in q.stdout.splitlines() if ln.startswith(("DIFF", "ONCE", "SELF")) and int(ln.split()[2]) == d["state"]]
+                d["again"].append(hit[0] if hit else "same" if not q.returncode else hex(q.returncode & 0xFFFFFFFF))
+            print(f"   replay {d['kind']} {d['address']} round {d['round']} state {d['state']}: {d['again']}", flush=True)
+        save()
+
+    def run(self, lib, rounds, states, seed):
+        w, t0 = self.words, time.time()
+        cond = self.inside & (((w & 0x7E000000) == 0x34000000) | ((w & 0x7E000000) == 0x36000000) | (((w & 0xFF000010) == 0x54000000) & ((w & 15) < 14)))
+        anywhere, got, turned = np.zeros(len(w), "u1"), np.zeros(len(w), "u1"), np.zeros(len(w), bool)
+        diffs, runs, kept, first = {}, np.zeros(6, "i8"), [], 0
+        history, met, func = np.zeros(len(w), "u8"), np.zeros(len(w), "u1"), self.func
+        turning, starts = int(arg("--turning", "6")), np.array([a // 4 for a, _z in self.funcs])
+        order = np.array([a // 4 for a, _z in self.funcs]), np.array([z // 4 for _a, z in self.funcs])
+        done = np.isin(order[0] * 4, np.array(self.done))
+        state = os.path.join(self.work, "state.npz")
+        if "--resume" in sys.argv and os.path.exists(state):
+            old = np.load(state)
+            if len(old["got"]) != len(w) or int(old["seed"]) != seed:
+                raise SystemExit(f"{state}: another module's or seed's")
+            got, anywhere, history, met, runs, first = old["got"], old["anywhere"], old["history"], old["met"], old["runs"], int(old["round"])
+            if os.path.exists(os.path.join(self.work, "differences.json")):
+                kept = json.load(open(os.path.join(self.work, "differences.json")))
+                diffs = {int(d["address"], 16): f"round {d['round']}: {d['line']}" for d in kept if d["kind"] != "SELF"}
+        for r in range(first, rounds):
+            if time.time() - START > 60 * float(arg("--minutes", "1e9")):
+                break
+            rng = np.random.default_rng((seed, r))
+            strong = got | got >> 4 if r < turning + 4 else got & 15   # (later: what no run to the end of the function has been over)
+            full = (strong & 1 > 0) & (~cond | ((strong & 6) == 6))
+            unfull = self.inside & ~full
+            need = np.concatenate([[0], np.cumsum(unfull)])
+            todo = done & (need[order[0] + order[1]] > need[order[0]])
+            if not todo.any():
+                break
+            enter = ()
+            if r >= turning:   # starts at blocks not done with and at those before them, and the ways not seen
+                turned = cond & (strong & 1 > 0) & ((strong & 6) != 6) & (rng.random(len(w)) < 0.5)
+                turned |= cond & (strong & 1 == 0) & (rng.random(len(w)) < 0.3)
+                wanted = np.zeros(len(self.leader) + 1, bool)
+                wanted[self.block[unfull]] = True
+                before = wanted.copy()
+                before[:-1] |= wanted[1:]
+                before[self.block[self.arcs[0]]] |= wanted[self.block[self.arcs[1]]]
+                pick = before[:-1] & (rng.random(len(self.leader)) < (0.3, 0.12, 0.5, 0.05)[r % 4])
+                enter = self.leader[pick]
+                enter = enter[self.inside[enter] & ~np.isin(enter, starts) & (func[enter] >= 0)]
+                enter = enter[todo[func[enter]]]
+            elif r:
+                one_way = cond & (strong & 1 > 0) & ((strong & 6) != 6)
+                at = np.nonzero(one_way)[0]
+                at = at[np.lexsort((rng.random(len(at)), func[at]))]
+                pick = at[np.concatenate([[True], func[at][1:] != func[at][:-1]])] if len(at) else at   # (one a function)
+                when = np.zeros(len(self.funcs), "u1")
+                when[func[pick]] = met[pick]
+                turned = cond & ((history >> when[func].astype("u8")) & 1 > 0)
+                turned[pick] ^= True
+                turned ^= one_way & (rng.random(len(w)) < (0.0, 0.15, 0.04, 0.4)[r % 4])   # (and some more: a long function has hundreds)
+            history |= turned.astype("u8") << np.uint64(r)
+            exe, path = self.build(lib, self.turn(turned), todo, enter)
+            entered = np.bincount(func[enter], minlength=len(self.funcs)) if len(enter) else np.zeros(len(self.funcs), "i8")
+            size = np.where(todo, order[1] + 40 + 200 * entered, 0).cumsum()
+            cuts = np.unique(np.searchsorted(size, np.linspace(0, size[-1], min(self.jobs * 6, self.jobs + int(todo.sum()) // 60) + 1)[1:-1]))
+            parts = list(zip([0, *cuts.tolist()], [*cuts.tolist(), len(self.funcs)]))
+            fresh = np.zeros(len(w), "u1")
+
+            def part(p):
+                a, b = p
+                while a < b:
+                    out = os.path.join(self.work, f"cov{p[0]}.bin")
+                    for _try in range(30):   # (now and then Windows has put something of its own where the image must go)
+                      with open(out + ".at", "w") as err:
+                        q = subprocess.run([exe, self.image, f"{self.base:x}", self.work, str(a), str(b), str(states), str(seed), path, str(int(self.plugin)), out],
+                                           stdout=subprocess.PIPE, stderr=err, text=True)
+                      if q.returncode != 2 or "cannot map the image" not in open(out + ".at").read():
+                          break
+                    for line in q.stdout.splitlines():
+                        if line.startswith(("trap", "call ", " x0")):
+                            print("    " + line[:200])
+                        elif line.startswith(("DIFF", "ONCE", "SELF")):
+                            what, _k, state, addr = line.split()[:4]
+                            a_ = int(addr, 16) - self.base
+                            z_ = dict(self.funcs)[a_]
+                            forced = (np.nonzero(turned[a_ // 4:(a_ + z_) // 4])[0] * 4 + a_).tolist()
+                            kept.append({"module": self.name, "address": addr, "kind": what, "round": r, "state": int(state), "seed": seed, "turned": forced,
+                                         "enter": [int(x) * 4 for x in enter if a_ <= x * 4 < a_ + z_] if len(enter) else [], "line": line})
+                            if what != "SELF":
+                                diffs.setdefault(int(addr, 16), f"round {r}: {line}")
+                        elif line.startswith("RUNS"):
+                            runs[:] += [int(x) for x in line.split()[1::2]]
+                    data, at = np.fromfile(out, "u1"), 0
+                    stop = b
+                    if q.returncode:   # (it ended: a stray write into the program itself; on with the one after it)
+                        last = open(out + ".at").read().split()
+                        stop = int(last[-1]) if last and last[-1].isdigit() else a
+                        ended.append((self.funcs[stop][0] + self.base, q.returncode & 0xFFFFFFFF))
+                        diffs.setdefault(self.funcs[stop][0] + self.base, f"round {r}: {self.funcs[stop][0] + self.base:x}: the program ended with {q.returncode & 0xFFFFFFFF:#x}")
+                    for k in range(a, stop):
+                        s, n = order[0][k], order[1][k]
+                        if at + n > len(data):
+                            break
+                        fresh[s:s + n] |= data[at:at + n]
+                        at += n
+                    os.remove(out)
+                    a = stop + 1 if q.returncode else b
+            ended = []
+            with ThreadPoolExecutor(self.jobs) as pool:
+                list(pool.map(part, parts))
+            met[((fresh | fresh >> 4) & 1 > 0) & ((got | got >> 4) & 1 == 0)] = r
+            anywhere |= fresh
+            if len(enter):   # (the block a run started in)
+                own = np.zeros(len(self.leader), bool)
+                own[self.block[enter]] = True
+                fresh[own[self.block]] = 0
+            got |= fresh
+            np.savez(state, got=got, anywhere=anywhere, history=history, met=met, runs=runs, round=r + 1, seed=seed)
+            strong = got | got >> 4
+            ways = cond & (strong & 1 > 0)
+            line = (f"  round {r}: {int(todo.sum()):,} functions; {len(enter):,} entries; so far {100 * (strong[self.inside] & 1).mean():.2f} % of instructions "
+                    f"({100 * (((anywhere | anywhere >> 4)[self.inside] & 1) > 0).mean():.2f} % with the blocks started in), "
+                    f"{50 * (((strong[cond] >> 1) & 1).mean() + ((strong[cond] >> 2) & 1).mean()):.2f} % of branch ways (to the end of a run {100 * (got[self.inside] & 1).mean():.2f}, {50 * ((got[cond] >> 1 & 1).mean() + (got[cond] >> 2 & 1).mean()):.2f}); {len(diffs)} functions differ; {time.time() - t0:.0f} s"
+                    + (f"; ended {len(ended)}: {[(hex(a), hex(c)) for a, c in ended[:3]]}" if ended else ""))
+            print(line, flush=True)
+        ran = np.concatenate([[0], np.cumsum(((got | got >> 4) & 1) > 0)])
+        never = [a for (a, z), d in zip(self.funcs, done) if d and ran[(a + z) // 4] == ran[a // 4]]
+        self.replay(lib, kept)
+        ctypes.memmove(self.module.img, self.img, len(self.img))
+        return diffs, runs, got, cond, never
+
+
+def main():
+    dump, work = sys.argv[1], arg("--work")
+    jobs, rounds, states, seed = int(arg("--jobs", "12")), int(arg("--rounds", "8")), int(arg("--states", "16")), int(arg("--seed", "1"))
+    if rounds > 64:
+        raise SystemExit("--rounds: 64 at most")
+    if arg("--source"):
+        occ_opt.SOURCE = arg("--source")
+    import recomp
+    from occtest import nro_base
+    paths = [os.path.join(dump, "exefs", n) for n in ("main", "subsdk0", "sdk")] + sorted(glob.glob(os.path.join(dump, "nro", "*.nro")))
+    want = set(arg("--modules", "all").split(","))
+    paths = [p for p in paths if "all" in want or os.path.basename(p).removesuffix(".nro") in want or os.path.basename(p).removesuffix(".nro").removeprefix("lua2cpp_") in want
+             or ("scripts" in want and "lua2cpp_" in p)]
+    os.makedirs(os.path.join(work, "lib"), exist_ok=True)
+    lib = {"dir": os.path.join(work, "lib"), "n": 0, "objects": [], "harness": os.path.join(work, "occsweep.obj")}
+    cc.compile_one(os.path.join(HERE, "occsweep.c"), lib["harness"])
+    seen, unfinished, bad, t0, sums = set(), [], 0, time.time(), np.zeros(8, "i8")
+    for p in paths:
+        name, base = os.path.basename(p).removesuffix(".nro"), 0
+        base = recomp.MODULES.get(name) or nro_base(p)
+        s = Sweep(p, os.path.join(dump, "modules", name + ".reloc.bin"), base, work, seen, jobs)
+        if not s.funcs:
+            continue
+        summary = os.path.join(s.work, "summary.json")
+        if "--resume" in sys.argv and os.path.exists(summary):
+            old = json.load(open(summary))
+            if old["rounds"] >= rounds:
+                sums += old["sums"]
+                bad += old["sums"][7]
+                continue
+        if time.time() - START > 60 * float(arg("--minutes", "1e9")):
+            print(f"== {name}: not begun, no time", flush=True)
+            unfinished.append(name)
+            continue
+        stats = s.prepare(lib)
+        print(f"== {name}: {s.total:,} functions, {len(s.funcs):,} to run ({len(s.left)} left to clang{', a plugin' if s.plugin else ''}), {stats['insns']:,} instructions, "
+              f"{len(templates):,} statements; {time.time() - t0:.0f} s", flush=True)
+        diffs, runs, got, cond, never = s.run(lib, rounds, states, seed)
+        strong = got | got >> 4
+        mine = [len(s.done), int(s.inside.sum()), int((strong[s.inside] & 1).sum()), int((got[s.inside] & 1).sum()), 2 * int(cond.sum()),
+                 int((strong[cond] >> 1 & 1).sum() + (strong[cond] >> 2 & 1).sum()), len(never), len(diffs)]
+        sums += mine
+        reached = int(np.load(os.path.join(s.work, "state.npz"))["round"])
+        if reached >= rounds:
+            with open(summary, "w") as f:
+                json.dump({"rounds": rounds, "sums": mine}, f)
+        else:
+            unfinished.append(f"{name} after round {reached}")
+        print(f"   {runs[0]:,} runs: agreed to the end {runs[1]:,}, to the same bad access {runs[2]:,}, no verdict {runs[3]:,}, differ {runs[4]:,}, own memory {runs[5]:,}; "
+              f"functions no run went into {len(never)}: {[hex(base + a) for a in never[:4]]}", flush=True)
+        for a, line in sorted(diffs.items())[:int(arg("--show", "12"))]:
+            print("   " + line[:420], flush=True)
+        bad += len(diffs)
+    if sums[1]:
+        print(f"TOTAL {sums[0]:,} functions, {sums[1]:,} instructions: run {100 * sums[2] / sums[1]:.2f} % (to the end of an agreeing run {100 * sums[3] / sums[1]:.2f} %), "
+              f"branch ways {100 * sums[5] / max(1, sums[4]):.2f} %; never entered {sums[6]:,}; DIFFERENT {sums[7]:,} functions; {time.time() - t0:.0f} s")
+    if unfinished:
+        print(f"NOT FINISHED ({len(unfinished)}): {', '.join(unfinished[:8])}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -72,7 +72,7 @@ def emit(lifter, funcs, defined, path):
         import occ_native
         return occ.emit_object(lifter, funcs, path, occ_native.Native())
     import occ_opt
-    left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z)] if why}
+    left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z, plugins=True)] if why}
     some = [f for f in funcs if f[0] not in left]
     if not some:
         return [], left, {}, {"insns": 0, "traps": 0, "callees": set()}
