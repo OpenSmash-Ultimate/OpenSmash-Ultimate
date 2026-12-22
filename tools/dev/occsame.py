@@ -132,7 +132,11 @@ def module(tree, path, work):
     os.environ.pop("SSBU_OWN_EXPORTS", None)
     with open(os.path.join(dump, "skyline", "plugins.json"), encoding="utf-8") as f:   # (recomp.standard_plugins, of this tree)
         if os.path.splitext(os.path.basename(path))[0] in {r["module"] for r in json.load(f).values()}:
-            os.environ.update(SSBU_OWN_EXPORTS="1", SSBU_OCC="all")   # (all: the lists may not have it yet)
+            os.environ["SSBU_OWN_EXPORTS"] = "1"
+            import coldcode
+            import occ_build
+            if not all(os.path.splitext(os.path.basename(path))[0] in coldcode._load(x) for x in (occ_build.HOT, occ_build.UNTESTED)):
+                os.environ["SSBU_OCC"] = "all"   # (the lists do not have it yet)
     sys.argv = ["occsame.py", dump]
     import modcache
     import occ_opt
