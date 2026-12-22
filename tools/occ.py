@@ -99,9 +99,9 @@ def support_c(tag):
             f"GuestFn *occ_{tag}_target(u64 a, RtCache *k) {{ return rt_target(a, k); }}\n" + FP_C.replace("@", tag))
 
 
-def helpers_c(tag, helpers):
-    """The module's helper file: support functions and one function per distinct statement."""
-    out = [HELPER_HEAD, support_c(tag), HELPER_MACROS]
+def helpers_c(tag, helpers, support=True):
+    """A helper file of the module: the support functions (in one of its files) and one function per distinct statement."""
+    out = [HELPER_HEAD, support_c(tag) if support else "", HELPER_MACROS]
     for name, stmt in sorted(helpers.items()):
         out.append(f"void {name}(Cpu *c, OccF *f) {{ {stmt} }}\n")
     return "".join(out)

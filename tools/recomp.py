@@ -1348,7 +1348,8 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
         return chunks
     # (SSBU_OCC, tools/occ_build.py: the functions our own compiler takes, in objects of their own)
     to_occ = occ_build.chosen(name, path, funcs) if os.environ.get("SSBU_FLAGS_XFER") != "1" else set()
-    chunks = split([f for f in funcs if f[0] not in to_occ], per_file)
+    hot = bool(to_occ) and occ_build.mode() == "hot"
+    chunks = split([f for f in funcs if f[0] not in to_occ], min(per_file, occ_build.HOT_PER_FILE) if hot else per_file)
     own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])
     defined = {a for a, _ in funcs}
     missing, manifest, bad, unresolved, problems = set(), [], 0, [], []
@@ -1359,7 +1360,8 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     # every generated file, which may be gone - tools/trim.py)
     write_if_changed(os.path.join(outdir, "inline_hooks.txt"), "".join(f"{o:x}\n" for o in sorted(inline)))
     executed, big = None, 0
-    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(NRO_DIR):
+    # (with the hot list what is left to clang is hot: all of it optimised, whatever the coverage list says)
+    if not hot and os.path.dirname(os.path.abspath(path)) == os.path.abspath(NRO_DIR):
         import coldcode
         executed, big = coldcode.marks(name, path, [a for a, _ in funcs])
         if executed is not None:
@@ -1394,8 +1396,9 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     if objects:
         import occ
         tag = occ.module_tag(base)
-        write_if_changed(os.path.join(outdir, occ_build.HELPERS), occ.helpers_c(tag, helpers))
-        manifest.append((occ_build.HELPERS, 6 * len(helpers) + 50, 10))
+        for file, text, n in occ_build.helper_files(tag, helpers):
+            write_if_changed(os.path.join(outdir, file), text)
+            manifest.append((file, 20 * n + 50, 10))
     occ_build.write_listing(outdir, objects)
     table, imports, relocs = module_table(mod, name, base, funcs, missing, hooks)
     write_if_changed(os.path.join(outdir, "g_module.c"), table)

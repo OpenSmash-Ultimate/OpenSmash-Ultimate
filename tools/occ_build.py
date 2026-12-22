@@ -32,9 +32,10 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
 HOT = os.path.join(TOOLS, "coverage", "13.0.5_hot.txt")
 LISTING = "occ.tsv"
-HELPERS = "g_occ.c"
+HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SUFFIX = "_occ.obj"
 PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
+HOT_PER_FILE = 12000   # (... and a C file of the hot functions: few enough that the longest file does not end alone)
 
 
 def mode(env=None):
@@ -128,7 +129,20 @@ def chosen(name, path, funcs, log=print, env=None):
         return set(starts)
     e = _entry(name, env)
     ran = coldcode.listed(name, path, starts, e, log) if e else None
-    return set() if ran is None else set(starts) - ran
+    if ran is None:
+        return set()
+    # (a script function clang would only get unoptimised, coldcode.big_threshold: ours is the faster code)
+    big = coldcode.big_threshold(env) if m == "hot" and coldcode.big_scope(name, env) else 0
+    return set(starts) - ran | ({a for a, size in funcs if size // 4 > big} if big else set())
+
+
+def helper_files(tag, helpers):
+    """[(file name, its C, helpers in it)]: the module's helper functions, a file for each HELPERS_PER_FILE of them."""
+    import occ
+    names = sorted(helpers)
+    parts = [names[i:i + HELPERS_PER_FILE] for i in range(0, len(names), HELPERS_PER_FILE)] or [[]]
+    return [(HELPERS if not n else HELPERS.replace(".c", f"{n}.c"),
+             occ.helpers_c(tag, {k: helpers[k] for k in part}, support=not n), len(part)) for n, part in enumerate(parts)]
 
 
 def keep_if_same(new, path):
