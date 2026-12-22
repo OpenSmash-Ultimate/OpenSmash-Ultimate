@@ -1156,6 +1156,9 @@ static class Program
                   && File.ReadAllText(Path.Combine(inst, "dump", "build_folders.txt")).StartsWith("game=" + moved + "\n")
                   && File.Exists(Path.Combine(mods, "romfs.crypt.before-relink")), "game source: relinked, every line pointed at the new place");
             Check(!FileCheck.Check(inst).Any(p => p.Area == "Game data"), "file check: the game data whole again after the relink");
+            // (the set-up run again from another file: the file of before keeps its line in romfs.crypt, nothing reads it)
+            File.AppendAllText(Path.Combine(mods, "romfs.crypt"), xci + "\t" + nca + "\t8192\t" + nca + "\t" + new string('0', 32) + "\t" + new string('0', 16) + "\n");
+            Check(GameSource.Sources(inst).SequenceEqual(new[] { to }) && GameSource.Missing(inst).Count == 0, "game source: a file only an earlier set-up read is not asked for");
             Directory.Delete(groot, true);
         }
 
