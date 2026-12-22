@@ -42,7 +42,7 @@ HEAD = """# The functions that take the time of fights, rollback and online play
 # others by our own compiler (tools/occ_build.py, SSBU_OCC=1). A line a module: its name, its file's SHA-256, the
 # offsets (hex, from the module's start) of its hot functions; a module with none goes to our compiler whole.
 # Counted in the running game (tools/dev/occcount.py) and chosen by tools/dev/occhot.py. Addresses only, no game
-# content.
+# content. The plugins are not in it: they stay on clang until tools/dev/occsweep.py has been over them.
 """
 
 
@@ -87,6 +87,8 @@ def main():
     with open(out, "w", encoding="ascii", newline="\n") as f:
         f.write(HEAD)
         for n in paths:
+            if n not in ("main", "subsdk0", "sdk") and not n.startswith("lua2cpp_"):   # (a plugin: on clang until occsweep.py has been over it)
+                continue
             with open(paths[n], "rb") as m:
                 sha = hashlib.sha256(m.read()).hexdigest()
             f.write(" ".join([n, sha, *(f"{o:x}" for o in sorted(of[n]))]) + "\n")
