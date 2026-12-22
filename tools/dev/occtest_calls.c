@@ -46,7 +46,7 @@ static u64 pattern(u64 a) {   /* the 8-byte slot at a, before anything wrote it 
     case 8: case 9: return (h >> 8 & 15) | (h >> 16 & 15) << 32;
     case 10: case 11: { f32 f[2] = {(f32)(i32)(h >> 8 & 255) / 16 - 8, (f32)(i32)(h >> 16 & 255) / 16 - 8}; u64 v; memcpy(&v, f, 8); return v; }
     case 12: { f64 d = (f64)(i32)(h >> 8 & 1023) / 8 - 64; u64 v; memcpy(&v, &d, 8); return v; }
-    case 13: return h;
+    case 13: return h >> 8 & 1 ? h : h >> 9 & 1 ? 0x7FF8000000000321ull ^ (h >> 10 & 1) << 63 : 0x7FC000057FA00006ull ^ (h >> 10 & 1) << 31;   /* (anything, a NaN) */
     default: return 0;
     }
 }
