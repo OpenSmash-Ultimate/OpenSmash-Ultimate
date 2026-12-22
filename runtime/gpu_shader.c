@@ -2015,29 +2015,53 @@ static void put_finish(Str *out, int msl) {
              "  return o;\n}\n", msl ? "  o.psize_ = 1.0f;\n" : "");
 }
 
-/* VERTEX_FETCH for glslang: given the five words it reads rather than the buffer (a Buffer<uint> passed to a
- * function, glslang's SPIR-V read nothing through it on NVIDIA), read by put_fetch_words. */
-static void put_vertex_fetch_words(Str *out) {
-    static const char HEAD[] = "uint4 decode_attr(%s b, uint addr, uint fmt) {\n";
-    static const char LOADS[] = "  uint4 w = b.Load4(base); uint w4 = b.Load(base + 16u);\n";
-    const char *at = strstr(VERTEX_FETCH, LOADS);
-    if (!at || strncmp(VERTEX_FETCH, HEAD, sizeof HEAD - 1)) rt_fatal("VERTEX_FETCH changed: put_vertex_fetch_words no longer fits it");
-    put(out, "uint4 decode_attr(uint4 w, uint w4, uint addr, uint fmt) {\n");
-    Str mid = {0};
-    put(&mid, "%.*s", (int)(at - VERTEX_FETCH - (sizeof HEAD - 1)), VERTEX_FETCH + sizeof HEAD - 1);
-    put(out, "%s", mid.s);
-    put(out, at + sizeof LOADS - 1, "[unroll] ");
-    free(mid.s);
-}
+/* What VERTEX_FETCH reads, for glslang: given the five words rather than the buffer (a Buffer<uint> passed to a
+ * function, glslang's SPIR-V read nothing through it on NVIDIA), and without its loop, its switches and its array. A
+ * vertex program has this once for each attribute, and unrolled the loop was most of the program: 18 KB of GPU code and
+ * 200 registers on a Radeon, two thirds of a second to make a pipeline with nine attributes. Every format, alignment
+ * and component gives the same bits (tests/test_vertex_fetch.py).
+ *   The format's part is the same for a whole draw: which sizes (0x01 to 0x34) are known, have 32 or 16 bits a component
+ * (0x30: 10, 10, 10, 2; the rest 8), and have a second, third and fourth component, as a bit for each size.
+ *   The words are put together at the address first (sh: 0 to 24 bits into the first), so each component is at a fixed
+ * place. (x << 1) << (31 - sh) is x << (32 - sh), and 0 when sh is 0. */
+static const char VERTEX_FETCH_WORDS[] =
+    "uint4 decode_attr(uint4 w, uint w4, uint addr, uint fmt) {\n"
+    "  uint size = (fmt >> 21) & 0x3Fu, type = (fmt >> 27) & 7u, at = size & 31u;\n"
+    "  bool low = size < 32u, b10 = size == 0x30u;\n"
+    "  bool known = (((low ? 0x290C843Eu : 0x1D0000u) >> at) & 1u) != 0u;\n"
+    "  bool b32 = low && ((0x40016u >> at) & 1u) != 0u, b16 = low && ((0x8008028u >> at) & 1u) != 0u;\n"
+    "  bool4 has = bool4(true, (((low ? 0x108843Eu : 0xD0000u) >> at) & 1u) != 0u,\n"
+    "                    (((low ? 0x8042Eu : 0x90000u) >> at) & 1u) != 0u, (((low ? 0x40Au : 0x90000u) >> at) & 1u) != 0u);\n"
+    "  uint sh = (addr & 3u) * 8u;\n"
+    "  uint4 a = (w >> sh) | ((uint4(w.yzw, w4) << 1u) << (31u - sh));\n"
+    "  uint4 v = b32 ? a : b16 ? uint4(a.x & 0xFFFFu, a.x >> 16u, a.y & 0xFFFFu, a.y >> 16u)\n"
+    "          : b10 ? uint4(a.x & 0x3FFu, (a.x >> 10u) & 0x3FFu, (a.x >> 20u) & 0x3FFu, a.x >> 30u)\n"
+    "          : uint4(a.x & 0xFFu, (a.x >> 8u) & 0xFFu, (a.x >> 16u) & 0xFFu, a.x >> 24u);\n"
+    "  uint4 up = b32 ? uint4(0u, 0u, 0u, 0u) : b16 ? uint4(16u, 16u, 16u, 16u) : b10 ? uint4(22u, 22u, 22u, 30u) : uint4(24u, 24u, 24u, 24u);\n"
+    "  float4 scale = b32 ? float4(4294967295.0f, 4294967295.0f, 4294967295.0f, 4294967295.0f) : b16 ? float4(65535.0f, 65535.0f, 65535.0f, 65535.0f)\n"
+    "               : b10 ? float4(1023.0f, 1023.0f, 1023.0f, 3.0f) : float4(255.0f, 255.0f, 255.0f, 255.0f);\n"
+    "  int4 sv = asint(v << up) >> up;\n"
+    "  bool is_sn = type == 1u, is_un = type == 2u, is_ss = type == 6u, conv = is_sn || is_un || is_ss || type == 5u;\n"
+    "  float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f);\n"
+    "  float4 f = (is_sn || is_ss ? float4(sv) : float4(v)) / (is_sn ? scale * 0.5f - 0.5f : is_un ? scale : one);\n"
+    "  if (is_sn) f = max(f, -one);\n"
+    "  uint4 r = conv ? asuint(f) : type == 7u && b16 ? asuint(f16tof32(v)) : type == 3u ? asuint(sv) : v;\n"
+    "  uint4 o = has ? r : uint4(0u, 0u, 0u, conv || type == 7u ? 0x3F800000u : 1u);\n"
+    "  o = (fmt >> 31u) != 0u ? o.zyxw : o;\n"
+    "  return known ? o : uint4(0u, 0u, 0u, 0x3F800000u);\n"
+    "}\n";
+static void put_vertex_fetch_words(Str *out) { put_bytes(out, VERTEX_FETCH_WORDS, sizeof VERTEX_FETCH_WORDS - 1); }
 static void put_fetch_words(Str *out, u32 n) {
     put(out, "uint4 fetch%u(uint vid, uint iid) {\n"
-             "  uint4 a = params.attr[%u];\n"
-             "  if ((a.x & 0x40u) != 0u || a.w == 0u) return uint4(0u, 0u, 0u, 0x3F800000u);\n"
+             "  uint4 a = params.attr[%u], o = uint4(0u, 0u, 0u, 0x3F800000u);\n"
+             "  if ((a.x & 0x40u) == 0u && a.w != 0u) {\n"
              /* (never a division by 0, even in the branch not taken: undefined in SPIR-V, NVIDIA's compiler took
               * the divisor for nonzero and the instanced branch always - every vertex read from index -1) */
-             "  uint index = a.z != 0u ? params.base.y + iid / max(a.z, 1u) : vid;\n"
-             "  uint addr = index * a.y + ((a.x >> 7) & 0x3FFFu), i_ = addr >> 2u;\n"
-             "  return decode_attr(uint4(vb%u[i_], vb%u[i_ + 1u], vb%u[i_ + 2u], vb%u[i_ + 3u]), vb%u[i_ + 4u], addr, a.x);\n"
+             "    uint index = a.z != 0u ? params.base.y + iid / max(a.z, 1u) : vid;\n"
+             "    uint addr = index * a.y + ((a.x >> 7) & 0x3FFFu), i_ = addr >> 2u;\n"
+             "    o = decode_attr(uint4(vb%u[i_], vb%u[i_ + 1u], vb%u[i_ + 2u], vb%u[i_ + 3u]), vb%u[i_ + 4u], addr, a.x);\n"
+             "  }\n"
+             "  return o;\n"
              "}\n", n, n, n, n, n, n, n);
 }
 
