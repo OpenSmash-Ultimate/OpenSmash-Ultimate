@@ -4292,6 +4292,9 @@ static void warm_groups_open(void) {
             }
     }
     free(sg);
+    const char *only = getenv("SSBU_VK_WARM_ONLY"), *first = getenv("SSBU_VK_WARM_FIRST");
+    if (rest != WG_BOOT && only && *only == '1' && first && *first == '1')   /* (vk_warm_only_run: these two groups and no more) */
+        for (u32 g = 2; g < warm_ngroups; g++) warm_groups[g].n = 0;
     if (rest != WG_BOOT) {
         u32 nf = 0, ns = 0, np = 0, pr = 0, fr = 0, sr = 0, mr = 0;
         for (u32 g = 2; g < warm_ngroups; g++) {
@@ -5018,7 +5021,10 @@ static void pipeline_cache_save(void);
  * (measured 2026-11-17, RTX 2080 SUPER: 7,900 pipelines in 150 s on 10 threads, 5,600 never made). Here every listed
  * pipeline is made once, no memory budget (each is given back at once: the driver's cache has it), all threads; a game
  * started meanwhile ends this at once (it holds GAME_RUNNING), and what was made stays made. The same exe at the same
- * path then finds them in milliseconds. */
+ * path then finds them in milliseconds.
+ * SSBU_VK_WARM_FIRST=1 with it: the menus' and any fight's groups alone (2,695 of the shipped 18,325 records) - what every first
+ * match needs, made in about a minute; its fighters' and stage's the match waits for itself, a second or two
+ * (gfx_match_wait), until the whole pass has been through behind the launcher. Without a groups file, every record. */
 #define GAME_RUNNING "Local\\ssbu-game-running"   /* (gpu_d3d11.c's WARM_GAME; tools/shader_aot.py pauses for it) */
 static int vk_warm_only(void) {
     static int v = -1;
