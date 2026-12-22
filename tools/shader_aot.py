@@ -687,7 +687,7 @@ def prepare(a, tree, cache, t0):
             if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
                 drop_unused_translation(cache, SPIRV)
             import compact
-            compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True))
+            compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True), busy=lambda: game_running(cache))
         except Exception as e:
             print(f"  (nothing compressed: {e})", flush=True)
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")

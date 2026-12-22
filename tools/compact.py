@@ -156,9 +156,10 @@ def batches(files):
     return out
 
 
-def compress(files, algo=DEFAULT_ALGO, workers=None):
+def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
     """compact.exe on files, in batches run by `workers` processes at once (jobs()); files already compressed are
-    skipped by compact itself. Errors on single files (one in use, say) are ignored: they stay as they were."""
+    left out. Errors on single files (one in use, say) are ignored: they stay as they were. busy(): while it is true
+    (a game runs) no batch is started."""
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
     work = batches([p for p in files if not stored(p)])
     if not work:
@@ -167,6 +168,8 @@ def compress(files, algo=DEFAULT_ALGO, workers=None):
 
     def one(item):
         folder, names = item
+        while busy and busy():
+            time.sleep(1.0)
         subprocess.run([exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], cwd=folder,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
 
@@ -180,7 +183,7 @@ def compress(files, algo=DEFAULT_ALGO, workers=None):
         list(pool.map(one, work))
 
 
-def compact(tree, what, dry=False, algo=DEFAULT_ALGO, log=print):
+def compact(tree, what, dry=False, algo=DEFAULT_ALGO, log=print, busy=None):
     """Compress `what` (names of WHAT) of a tree; the bytes given back. Nothing off Windows."""
     if sys.platform != "win32":
         return 0
@@ -190,7 +193,7 @@ def compact(tree, what, dry=False, algo=DEFAULT_ALGO, log=print):
         files = [p for folder, pats, rec in targets(tree, name) for p in files_of(folder, pats, rec)]
         logical, before = sizes(files)
         if not dry and files:
-            compress(files, algo)
+            compress(files, algo, busy=busy)
         after = sizes(files)[1] if not dry else before
         total += before - after
         log(f"  {name}: {len(files):,} files, {logical / 2**30:.2f} GB, on disk {before / 2**30:.2f} -> "
@@ -224,7 +227,7 @@ def setting(tree):
     return wanted(value)
 
 
-def run_from_env(tree, only=None, log=print):
+def run_from_env(tree, only=None, log=print, busy=None):
     """For the build and the shader preparation: compress what setting() names (of `only`, when given).
     Never fails: a problem is said and nothing more."""
     try:
@@ -235,7 +238,7 @@ def run_from_env(tree, only=None, log=print):
             return 0
         log("  storing files compressed by Windows (SSBU_COMPACT: " + ", ".join(sorted(what)) + ")")
         freed = compact(tree, what, algo=os.environ.get("SSBU_COMPACT_ALGO", DEFAULT_ALGO).strip().lower() or DEFAULT_ALGO,
-                        log=log)
+                        log=log, busy=busy)
         log(f"  {freed / 2**30:.2f} GB given back")
         return freed
     except Exception as e:   # (never a reason to fail what worked)
