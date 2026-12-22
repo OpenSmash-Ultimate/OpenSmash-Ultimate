@@ -487,6 +487,10 @@
     "Send the logs with a report code.": "レポートコード付きでログを送信します。",
     "PLAY RANKED": "ランク戦をプレイ",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "先に SSBU Arena のゲームを閉じてください。その後 OpenSmash が更新されます。",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena をセットアップ中です。完了したら OpenSmash を更新してください。"
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena をセットアップ中です。完了したら OpenSmash を更新してください。",
+    "The game's own code changed ({0}). Update once so Play runs the new code.": "ゲームのコードが変更されました（{0}）。一度アップデートすると、プレイで新しいコードが使われます。",
+    "OpenSmash was updated. Nothing in the game itself changed, so it was not rebuilt.": "OpenSmash をアップデートしました。ゲーム本体に変更はないため、再ビルドしていません。",
+    "OpenSmash was updated. The game was rebuilt because its own code changed ({0}).": "OpenSmash をアップデートしました。ゲームのコードが変更されたため、再ビルドしました（{0}）。",
+    "OpenSmash was updated. The game was rebuilt: {0}": "OpenSmash をアップデートし、ゲームを再ビルドしました: {0}"
   }
 }

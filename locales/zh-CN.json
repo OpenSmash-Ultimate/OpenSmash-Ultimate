@@ -1276,6 +1276,10 @@
     "Send the logs with a report code.": "发送日志并附上报告代码。",
     "PLAY RANKED": "开始排位",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "请先关闭 SSBU Arena 的游戏：之后 OpenSmash 会更新。",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena 正在设置中。完成后请更新 OpenSmash。"
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena 正在设置中。完成后请更新 OpenSmash。",
+    "The game's own code changed ({0}). Update once so Play runs the new code.": "游戏代码已有变化（{0}）。更新一次，让“开始游戏”运行新代码。",
+    "OpenSmash was updated. Nothing in the game itself changed, so it was not rebuilt.": "OpenSmash 已更新。游戏本身没有变化，因此没有重新构建。",
+    "OpenSmash was updated. The game was rebuilt because its own code changed ({0}).": "OpenSmash 已更新。游戏代码有变化（{0}），已重新构建。",
+    "OpenSmash was updated. The game was rebuilt: {0}": "OpenSmash 已更新，游戏已重新构建：{0}"
   }
 }

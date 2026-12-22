@@ -1287,6 +1287,24 @@ def unbuilt_mod_plugin(tree):
     return None
 
 
+def changed_source(tree, exe, than=None, skip=None, by_date=False):
+    """Why a file of runtime/ or tools/ that goes into the program (all but skip: NOT_BUILT) means exe must be built
+    again, or None. A file newer than exe (than: another time), whose content is not what exe was linked from
+    (tools/build_commit.py load_inputs); without that record, or by_date, any newer one."""
+    import build_commit
+    than = os.path.getmtime(exe) if than is None else than
+    skip = NOT_BUILT if skip is None else skip
+    files = None if by_date else build_commit.load_inputs(exe)
+    for rel, path in build_commit._listed(tree):
+        if rel.startswith(skip) or os.path.getmtime(path) <= than:
+            continue
+        if files is None:
+            return f"{rel} is newer than the game"
+        if not build_commit.unchanged(tree, rel, files):
+            return f"{rel} changed since the game was built"
+    return None
+
+
 def game_link_reason(tree, mods=True):
     """Why the program itself must be linked again, or None. On Windows a mod plugin's own file is not
     a reason: the game loads that at start. On macOS and Linux it is compiled into the program.
@@ -1296,15 +1314,9 @@ def game_link_reason(tree, mods=True):
     if not exe:
         return "the game isn't built"
     built = os.path.getmtime(exe)
-    for top in ("runtime", "tools"):
-        for dp, dirs, files in os.walk(os.path.join(tree, top)):
-            dirs[:] = [d for d in dirs if not d.startswith((".", "__pycache__"))]
-            for n in files:
-                rel = os.path.relpath(os.path.join(dp, n), tree).replace(os.sep, "/")
-                if n.startswith(".") or ".before-" in n or n.endswith((".orig", ".pyc")) or rel.startswith(NOT_BUILT):
-                    continue
-                if os.path.getmtime(os.path.join(dp, n)) > built:
-                    return f"{rel} is newer than the game"
+    why = changed_source(tree, exe)
+    if why:
+        return why
     p = Paths(tree)
     patches = os.path.join(p.skyline, "patches.txt")
     if mods and os.path.exists(patches) and os.path.getmtime(patches) > built:
@@ -1380,15 +1392,19 @@ NOT_BUILT = ("tools/modmanager/", "tools/weblauncher/", "tools/app_window.py", "
              "tools/csk.py", "tools/miis.py", "tools/unlock_all.py", "tools/install_opensmash.ps1", "tools/install_windowsmash.ps1",
              "tools/update.py", "tools/arc.py", "tools/prc.py", "tools/msbt.py",
              "tools/skyline.py", "tools/shader_aot.py", "tools/find_python.bat", "tools/hdr.py", "tools/hdr_motion.py", "tools/hdr_menu.py",
-             "tools/arc_workspace.py", "tools/nro_repair.py")
+             "tools/arc_workspace.py", "tools/nro_repair.py",
+             # (run on their own, beside the game or before and after its build: nothing of them is in the program)
+             "tools/hdr_queue.py", "tools/hdr_pin.json", "tools/online_files.py", "tools/discord_fetch.py",
+             "tools/data_location.py", "tools/complete_save_masks.py", "tools/fighter_mod.py", "tools/fighter_skin.py",
+             "tools/css_layout.py", "tools/shader_prewarm_list.py", "tools/shaderaot.c", "tools/trim.py")
 # (0.6.2) Another system's build files are not part of this one's program: 0.6.1 changed tools/linux/ only (and runtime
 # sources under #ifdef __linux__), and every Windows game was rebuilt for it. runtime/*.c stay: they build everywhere.
-if os.name == "nt":
-    NOT_BUILT += ("tools/linux/", "tools/mac/", "runtime/linux/", "runtime/macos/")
-elif sys.platform == "darwin":
-    NOT_BUILT += ("tools/linux/",)
-else:
-    NOT_BUILT += ("tools/mac/", "runtime/macos/")
+OTHER_SYSTEMS = {"windows": ("tools/linux/", "tools/mac/", "runtime/linux/", "runtime/macos/",
+                             "tools/localization.py"),   # (only the table it makes; the others make their font with it)
+                 "macos": ("tools/linux/",),
+                 "linux": ("tools/mac/", "runtime/macos/")}
+_EVERYWHERE = NOT_BUILT
+NOT_BUILT += OTHER_SYSTEMS["windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"]
 # (SSBU_UPDATE_GATE, on unless 0) Nor these: the commit the sources are at, which the installer's updater writes last,
 # so at EVERY update (tools/install_opensmash.ps1 Update-FromZip) - with it, an update that changed only the launcher
 # rebuilt: build_game.py's steps, the plugins built in again and their test boot (a minute or more) - and the
@@ -1401,6 +1417,12 @@ NOT_BUILT_UPDATE = ("tools/source_version.txt", "tools/release/", "tools/build_a
                     "tools/Unlock-All-Fighters.ps1")
 if os.environ.get("SSBU_UPDATE_GATE", "1").strip() != "0":
     NOT_BUILT += NOT_BUILT_UPDATE
+    _EVERYWHERE += NOT_BUILT_UPDATE
+
+
+def not_built(system):
+    """NOT_BUILT of a build for "windows", "linux" or "macos"."""
+    return _EVERYWHERE + OTHER_SYSTEMS[system]
 
 
 def plugin_refresh_reason(tree):
@@ -1426,9 +1448,10 @@ def needs_build(tree):
     standard plugin isn't fetched, or a plugin that runs isn't compiled in (current)."""
     programs = [os.path.join(tree, "build-mac", "OpenSmash.app", "Contents", "MacOS", "ssbu"), os.path.join(tree, "build", "ssbu.exe"),
                 os.path.join(tree, "build-linux", "ssbu")]
-    built = max((os.path.getmtime(x) for x in programs if os.path.exists(x)), default=0)
-    if not built:
+    exe = max((x for x in programs if os.path.exists(x)), key=os.path.getmtime, default=None)
+    if not exe:
         return "it isn't built"
+    built = os.path.getmtime(exe)
     # (SSBU_BUILD_COMMIT_CHECK, on unless 0) the commit build/ssbu.exe says it was built from, against the sources':
     # an update whose build was skipped or failed left a program its dates call current (tools/build_commit.py)
     import build_commit
@@ -1441,15 +1464,9 @@ def needs_build(tree):
     gone = nro_repair.missing(os.path.join(tree, "dump", "nro"))
     if gone:
         return f"dump/nro/{gone[0]}.nro is missing" + (f" (and {len(gone) - 1} more)" if len(gone) > 1 else "")
-    for top in ("runtime", "tools"):
-        for dp, dirs, files in os.walk(os.path.join(tree, top)):
-            dirs[:] = [d for d in dirs if not d.startswith((".", "__pycache__"))]
-            for n in files:
-                rel = os.path.relpath(os.path.join(dp, n), tree).replace(os.sep, "/")
-                if n.startswith(".") or ".before-" in n or n.endswith((".orig", ".pyc")) or rel.startswith(NOT_BUILT):
-                    continue
-                if os.path.getmtime(os.path.join(dp, n)) > built:
-                    return f"{rel} is newer than it"
+    why = changed_source(tree, exe)
+    if why:
+        return why
     p = Paths(tree)
     patches = os.path.join(p.skyline, "patches.txt")
     if os.path.exists(patches) and os.path.getmtime(patches) > built:
