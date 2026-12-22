@@ -867,6 +867,20 @@ def known_first(cache, keys):
     return [k for k in keys if k.key in known], [k for k in keys if k.key not in known]
 
 
+def stored_as():
+    """How a SPIR-V file is stored as it is made (tools/shaderaot.c, SSBU_SPV_STORE): as tools/compact.py would after them all
+    when "Save disk space" stores the shaders. Measured on 8,153 files, a Ryzen 5 3600: 2 % more processor time, no run over
+    them later. "" for plain: nothing to store, or lzx, which costs too much to wait for (compact.py does it at the end)."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import compact
+        algo = os.environ.get("SSBU_COMPACT_ALGO", "").strip().lower() or compact.DEFAULT_ALGO
+        return algo if algo.startswith("xpress") and "shaders" in compact.setting(ROOT) else ""
+    except Exception:   # (never a reason to fail the shaders)
+        return ""
+
+
 def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     """The first pass (spirv_first): the keys without a SPIR-V file yet, through the same queue and workers, each
     making only that file. True unless a worker died. `rest`: the ones left after those the game is known to use."""
@@ -882,7 +896,8 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     jobs = max(1, min(jobs, len(todo)))
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
-    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), stdin=subprocess.PIPE,   # noqa: E731
+    env = dict(os.environ, SSBU_SPV_STORE=stored_as())
+    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()
     totals = serve(exe, pack, cache, todo, jobs, {}, said_to_lock(Progress(sys.stdout, window=None)), popen=popen, paused=game_running)
@@ -1069,7 +1084,9 @@ def run_queue(exe, pack, cache, jobs, dry):
     keys = keys + drawn
     if spirv_first() and not dry:
         # (what the game is known to draw with first - a fifth of the programs - then its first pipelines: from there on a
-        # player waits for nothing. The rest goes on behind: a program in no list is translated at its first draw, 15 ms)
+        # player waits for nothing. Behind it, while no game runs: the rest of the programs, before the other pipelines -
+        # a match waits for those of its own fighters and stage, but not for a program in no list, whose first draw would
+        # then translate it too, 15 ms)
         first, rest = known_first(cache, keys)
         made = run_spirv_pass(exe, pack, cache, first, jobs)
         if made:
@@ -1081,10 +1098,9 @@ def run_queue(exe, pack, cache, jobs, dry):
         if made and rest:
             pipeline_warm(cache, first=True)
             print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
+            made = run_spirv_pass(exe, pack, cache, rest, jobs, rest=True)
         if made:
             pipeline_warm(cache)
-        if made and rest:
-            made = run_spirv_pass(exe, pack, cache, rest, jobs, rest=True)
         if os.environ.get("SSBU_SHADER_VULKAN_ONLY") == "1":   # (for measuring the first pass alone: no DXBC pass)
             print("the Direct3D 11 pass is left out (SSBU_SHADER_VULKAN_ONLY=1)", flush=True)
             return False

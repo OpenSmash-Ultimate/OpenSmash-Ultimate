@@ -71,6 +71,15 @@ def allocated(path):
         return 0
 
 
+def stored(path):
+    """Whether a file is compressed already (the shaders are, as they are made): it takes less than its size on the disk.
+    compact.exe finds that out itself, but opens each to do so: 6 s for 65,000 shaders."""
+    try:
+        return allocated(path) < os.path.getsize(path)
+    except OSError:
+        return False
+
+
 def files_of(folder, patterns, recursive):
     if not os.path.isdir(folder):
         return []
@@ -151,7 +160,7 @@ def compress(files, algo=DEFAULT_ALGO, workers=None):
     """compact.exe on files, in batches run by `workers` processes at once (jobs()); files already compressed are
     skipped by compact itself. Errors on single files (one in use, say) are ignored: they stay as they were."""
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
-    work = batches(files)
+    work = batches([p for p in files if not stored(p)])
     if not work:
         return
     flags = 0x00004000 if sys.platform == "win32" else 0   # (BELOW_NORMAL_PRIORITY_CLASS: the PC stays usable)
