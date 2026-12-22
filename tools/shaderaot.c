@@ -99,10 +99,25 @@ static char *translate(Program *p, u32 vs_outputs, ShaderInfo *info) {
 static int exists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
 static unsigned long process_id(void) { return GetCurrentProcessId(); }
 
+/* SSBU_SPV_STORE=xpress4k, xpress8k or xpress16k (tools/shader_aot.py, where "Save disk space" stores the shaders): a file just
+ * written is stored compressed by Windows at once, as tools/compact.py would after them all. It reads as before. A file it gains nothing on, or a disk that cannot, stays plain. */
+static void store_compressed(HANDLE h) {
+    static int algorithm = -2;
+    if (algorithm == -2) {
+        const char *e = getenv("SSBU_SPV_STORE");
+        algorithm = !e ? -1 : !strcmp(e, "xpress4k") ? 0 : !strcmp(e, "xpress8k") ? 2 : !strcmp(e, "xpress16k") ? 3 : -1;
+    }
+    LARGE_INTEGER size;
+    if (algorithm < 0 || !GetFileSizeEx(h, &size) || size.QuadPart < 8192) return;   /* (compact.py's MIN_SIZE) */
+    DWORD backing[5] = {1, 2, 1, (DWORD)algorithm, 0}, got;   /* WOF_EXTERNAL_INFO {version, WOF_PROVIDER_FILE}, FILE_PROVIDER_EXTERNAL_INFO_V1 */
+    DeviceIoControl(h, 0x9030C /* FSCTL_SET_EXTERNAL_BACKING */, backing, sizeof backing, NULL, 0, &got, NULL);
+}
+
 /* A file written just now, dated as not yet used (SHADER_CACHE_UNPLAYED), then given its name. */
 static void publish(const char *tmp, const char *path) {
-    HANDLE h = CreateFileA(tmp, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(tmp, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (h != INVALID_HANDLE_VALUE) {
+        store_compressed(h);
         FILETIME t = {(DWORD)SHADER_CACHE_UNPLAYED, (DWORD)(SHADER_CACHE_UNPLAYED >> 32)};
         SetFileTime(h, NULL, NULL, &t);
         CloseHandle(h);

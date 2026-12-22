@@ -71,7 +71,7 @@ class CompactSettingTests(unittest.TestCase):
         used = []
         with tree() as d, mock.patch.object(C, "files_of", lambda folder, _p, _r: [folder]), \
                 mock.patch.object(C, "sizes", lambda files: (0, 0)), \
-                mock.patch.object(C, "compress", lambda files, algo: used.append(algo)), mock.patch.object(C.sys, "platform", "win32"):
+                mock.patch.object(C, "compress", lambda files, algo, **_k: used.append(algo)), mock.patch.object(C.sys, "platform", "win32"):
             C.compact(d, {"obj", "deps", "dll", "shaders"}, log=lambda _m: None)
             self.assertEqual(used, ["xpress16k"] * 4)
             used.clear()
@@ -107,6 +107,24 @@ class CompactWindowsTests(unittest.TestCase):
                 self.assertLess(C.allocated(str(obj)), before)
                 obj.write_bytes(b"new")   # (written again: plain, and still right)
                 self.assertEqual(obj.read_bytes(), b"new")
+
+    def test_a_stored_file_is_left_out_and_nothing_starts_while_a_game_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = [os.path.join(d, n) for n in ("a.spv", "b.spv")]
+            for p in files:
+                Path(p).write_bytes(b"OpenSmash shader " * 5000)
+            looks = []
+
+            def busy():   # (a game for the first two looks)
+                looks.append(C.stored(files[0]))
+                return len(looks) < 3
+            with mock.patch.object(C.time, "sleep") as sleep:
+                C.compress(files[:1], "xpress16k", busy=busy)
+            self.assertEqual((looks, sleep.call_count), ([False] * 3, 2))
+            if C.stored(files[0]):   # (a disk that can)
+                with mock.patch.object(C.subprocess, "run") as run:
+                    C.compress(files, "xpress16k")
+                self.assertEqual(run.call_args.args[0][-1], "b.spv")
 
 
 if __name__ == "__main__":

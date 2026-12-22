@@ -49,6 +49,7 @@ of an earlier run, which is the floor: 450 CPU-minutes over 14, with the two lon
 """
 import argparse
 import collections
+import glob
 import hashlib
 import os
 import re
@@ -773,7 +774,7 @@ def prepare(a, tree, cache, t0):
             if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
                 drop_unused_translation(cache, SPIRV)
             import compact
-            compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True))
+            compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True), busy=lambda: game_running(cache))
         except Exception as e:
             print(f"  (nothing compressed: {e})", flush=True)
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
@@ -913,19 +914,77 @@ def spirv_keys(cache, spirv):
     return have
 
 
-def run_spirv_pass(exe, pack, cache, keys, jobs):
+WARM_LIST_HEAD = struct.Struct("<8s6I")   # (runtime/gpu_vk.c WarmHeader: magic, record size, key size, SPIR-V version, library, list version, 0)
+WARM_KEY = struct.Struct("<QQII")         # (WarmKey: the program's hash, its table's, the vertex program's outputs, the stage)
+
+
+def listed_keys(paths):
+    """The keys of the programs that lists of pipelines name (runtime/gpu_vk.c's warm list, WarmRecord: kind, checksum, the
+    vertex program, the pixel program, the state): what the game is known to draw with. A list that isn't one is left out."""
+    found = set()
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if len(data) < WARM_LIST_HEAD.size:
+            continue
+        magic, size = WARM_LIST_HEAD.unpack_from(data)[:2]
+        if magic != b"OSVKWRM\0" or size < 8 + 2 * WARM_KEY.size:
+            continue
+        for at in range(WARM_LIST_HEAD.size, len(data) - size + 1, size):
+            for program in (at + 8, at + 8 + WARM_KEY.size):
+                hash_, table, outputs, stage = WARM_KEY.unpack_from(data, program)
+                if stage in (0, 1) and not table:
+                    found.add(key_of("vs" if stage == 0 else "ps", f"{hash_:016x}", f"{outputs:08x}"))
+    return found
+
+
+def known_first(cache, keys):
+    """(the keys the game is known to draw with, the others): the shipped list's programs (media/vulkan_pipelines.warm: play
+    of every fighter and stage, 13,000 of the 65,000 programs in the game's files), this PC's own lists' and those its games
+    made at a first draw. SSBU_SHADER_KNOWN_FIRST=0, or no list: everything at once, as 0.6.4."""
+    if os.environ.get("SSBU_SHADER_KNOWN_FIRST", "1").strip() == "0":
+        return keys, []
+    known = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *glob.glob(os.path.join(glob.escape(cache), "vulkan_*.warm"))])
+    if not known:
+        return keys, []
+    known |= {k.key for k in drawn_keys(cache)}
+    return [k for k in keys if k.key in known], [k for k in keys if k.key not in known]
+
+
+def stored_as():
+    """How a SPIR-V file is stored as it is made (tools/shaderaot.c, SSBU_SPV_STORE): as tools/compact.py would after them all
+    when "Save disk space" stores the shaders. Measured on 8,153 files, a Ryzen 5 3600: 2 % more processor time, no run over
+    them later. "" for plain: nothing to store, or lzx, which costs too much to wait for (compact.py does it at the end)."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import compact
+        algo = os.environ.get("SSBU_COMPACT_ALGO", "").strip().lower() or compact.DEFAULT_ALGO
+        return algo if algo.startswith("xpress") and "shaders" in compact.setting(ROOT) else ""
+    except Exception:   # (never a reason to fail the shaders)
+        return ""
+
+
+def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     """The first pass (spirv_first): the keys without a SPIR-V file yet, through the same queue and workers, each
-    making only that file. True unless a worker died."""
+    making only that file. True unless a worker died. `rest`: the ones left after those the game is known to use."""
     have = spirv_keys(cache, SPIRV)
     todo = [k for k in keys if not cached(k, have)]
-    print(f"the Vulkan renderer's shaders first: {len(keys) - len(todo):,} of {len(keys):,} are there, {len(todo):,} to make "
-          "(the game can be played once these are done; Direct3D 11's follow)", flush=True)
+    if rest:
+        print(f"the rest of the Vulkan renderer's shaders, in no list of what the game draws: {len(todo):,} to make", flush=True)
+    else:
+        print(f"the Vulkan renderer's shaders first: {len(keys) - len(todo):,} of {len(keys):,} are there, {len(todo):,} to make "
+              "(the game can be played once these are done; Direct3D 11's follow)", flush=True)
     if not todo:
         return True
     jobs = max(1, min(jobs, len(todo)))
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
-    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), stdin=subprocess.PIPE,   # noqa: E731
+    env = dict(os.environ, SSBU_SPV_STORE=stored_as())
+    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()
     totals = serve(exe, pack, cache, todo, jobs, {}, said_to_lock(Progress(sys.stdout, window=None)), popen=popen, paused=game_running)
@@ -1013,7 +1072,7 @@ def d3d11_first_warm(root=None):
     return ""
 
 
-def pipeline_warm(cache, game=None, limit=3600.0):
+def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
     no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
     just made and ends (runtime/gpu_vk.c vk_warm_only_run). The driver keeps what it compiled by the exe's path, so
@@ -1021,7 +1080,8 @@ def pipeline_warm(cache, game=None, limit=3600.0):
     waited: 18 s before the first frame and up to 120 s before each of the first matches (measured 2026-11-17).
     At idle priority; it ends by itself when a game starts (and is started again here once that game has closed),
     and after `limit` seconds whatever happens (a PC whose game does not draw with Vulkan ends at once). Done once
-    for an exe path (PIPELINE_DONE). SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
+    for an exe path (PIPELINE_DONE). `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
+    about a minute; the whole list's follow in a second call. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
     warm_strict). True when it finished."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
@@ -1047,10 +1107,11 @@ def pipeline_warm(cache, game=None, limit=3600.0):
         pass
     data = os.path.join(ROOT, "dump", "aot", "warm_data")   # (a save of its own: the player's is not opened)
     os.makedirs(data, exist_ok=True)
-    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
+    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="1" if first else "0", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
                SSBU_VOLUME="0", SSBU_SKIP_MOVIES="1", SSBU_DATA_ROOT=data, SSBU_CWD=ROOT)
     flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    print("the graphics driver's pipelines: made now, in the background, so the first matches do not wait for them "
+    print("the graphics driver's pipelines of the menus and of any fight: made now (about a minute)" if first else
+          "the graphics driver's pipelines: made now, in the background, so the first matches do not wait for them "
           "(some minutes; it stops while the game runs)", flush=True)
     t0 = time.time()
     said = -1
@@ -1086,8 +1147,9 @@ def pipeline_warm(cache, game=None, limit=3600.0):
         reader.join(5.0)
         if p.returncode == 0 and "line" in result:
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
-            with open(marker, "w", encoding="utf-8", newline="\n") as f:
-                f.write(os.path.normcase(game) + "\n")
+            if not first:
+                with open(marker, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(os.path.normcase(game) + "\n")
             return True
         if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here, or has no list)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
@@ -1108,13 +1170,22 @@ def run_queue(exe, pack, cache, jobs, dry):
         print(f"{len(drawn):,} more keys the game compiled at a first draw ({DRAWN_KEYS})", flush=True)
     keys = keys + drawn
     if spirv_first() and not dry:
-        made = run_spirv_pass(exe, pack, cache, keys, jobs)
+        # (what the game is known to draw with first - a fifth of the programs - then its first pipelines: from there on a
+        # player waits for nothing. Behind it, while no game runs: the rest of the programs, before the other pipelines -
+        # a match waits for those of its own fighters and stage, but not for a program in no list, whose first draw would
+        # then translate it too, 15 ms)
+        first, rest = known_first(cache, keys)
+        made = run_spirv_pass(exe, pack, cache, first, jobs)
         if made:
             write_vulkan_ready(cache, SPIRV)   # (a game started from here on does not prepare them again: gpu_vk.c)
         if PREP:
             PREP.say("rest")
         if vulkan_part_only():
             return None if made else False
+        if made and rest:
+            pipeline_warm(cache, first=True)
+            print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
+            made = run_spirv_pass(exe, pack, cache, rest, jobs, rest=True)
         if made:
             pipeline_warm(cache)
         if os.environ.get("SSBU_SHADER_VULKAN_ONLY") == "1":   # (for measuring the first pass alone: no DXBC pass)
@@ -1180,7 +1251,8 @@ def run_queue(exe, pack, cache, jobs, dry):
 #                     that run instead of starting a second one; a second run of this tool waits for the first.
 #   game_waits.lock   held by a game while it waits: the run does not pause for that game (game_running), it is the
 #                     one the game is waiting for.
-#   vulkan_ready.txt  "spirv <names>", written as soon as every SPIR-V file is made (complete.txt comes after
+#   vulkan_ready.txt  "spirv <names>", written as soon as the SPIR-V of every program the game is known to draw with is
+#                     made (known_first; the rest follow behind, complete.txt comes after them and after
 #                     Direct3D 11's, an hour later): the game reads either, so it does not prepare again what is there.
 PREPARE_LOCK = "prepare.lock"
 GAME_WAITS = "game_waits.lock"

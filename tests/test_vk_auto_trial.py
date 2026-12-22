@@ -1,0 +1,57 @@
+"""renderer = auto's trial (runtime/gpu_vk.c vk_backend_start, vulkan_auto_trial.txt): a start that shows no 600 frames is a
+strike, two give Direct3D 11; Prepare Shaders' windowless passes are none."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import cc  # noqa: E402
+
+
+@unittest.skipUnless(os.name == "nt", "the renderer's own code, built for Windows")
+class AutoTrialTests(unittest.TestCase):
+    def test_strikes(self):
+        source = (ROOT / "runtime" / "gpu_vk.c").read_text(encoding="utf-8")
+        start = source.index("#define TRIAL_STRIKES")
+        block = source[start:source.index("\nstatic const GfxBackend *start_backend(char *why, size_t size, int automatic) {", start)]
+        harness = r"""
+#include <windows.h>
+#include <stdio.h>
+typedef struct { int x; } GfxBackend;
+static int warm_only, fails;
+static int vk_warm_only(void) { return warm_only; }
+static const char *cache_dir(void) { return "."; }
+static void start_undo(void) {}
+""" + block + r"""
+static const GfxBackend *start_backend(char *why, size_t size, int automatic) { static GfxBackend b; return fails ? NULL : &b; }
+static int start(int warm, int automatic) { char why[600]; warm_only = warm; trial_open = 0; return vk_backend_start(why, sizeof why, automatic) != NULL; }
+int main(void) {
+    for (int i = 0; i < 3; i++) if (!start(1, 1) || trial_read()) return 1;   /* (passes: never a strike) */
+    if (!start(0, 1) || trial_read() != 1) return 2;                          /* (a game closed early) */
+    if (!start(1, 1) || trial_read() != 1) return 3;
+    if (!start(0, 1) || trial_read() != 2) return 4;
+    if (start(0, 1) || start(1, 1) || trial_read() != 2) return 5;            /* (given up: Direct3D 11) */
+    if (!start(0, 0) || trial_read()) return 6;                               /* (asked for by name) */
+    if (!start(0, 1)) return 7;
+    trial_passed();
+    if (trial_read()) return 8;
+    fails = 1;
+    if (start(0, 1) || trial_read()) return 9;                                /* (declined: no strike) */
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            src, exe = Path(d, "trial.c"), Path(d, "trial.exe")
+            src.write_text(harness, encoding="utf-8")
+            built = subprocess.run([cc.CLANG, "/nologo", "-Wno-everything", *cc.LINK_FLAGS, str(src), "/Fo" + d + os.sep, "/Fe" + str(exe),
+                                    "/link", *cc.LINK_OPTIONS], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertEqual(subprocess.run([str(exe)], cwd=d).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

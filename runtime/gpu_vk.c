@@ -1515,12 +1515,7 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
         submit(f->acquired, swap_ready[index]);
         if (ft_pool) ft_present[f - frames] = 1;
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_ready[index], 1, &swapchain, &index, NULL};
-        static int gated;
-        if (!gated) {   /* (the first present: the warm start's pipelines made first, vk_warm_gate) */
-            gated = 1;
-            vk_warm_gate();
-            vk_gated = 1;
-        }
+        if (!vk_gated) { vk_warm_gate(); vk_gated = 1; }   /* (the first present: the warm start's pipelines made first) */
         display_before_present();   /* (gpu_display.c: the loading animation stops) */
         VkResult pr = vkQueuePresentKHR(queue, &pi);
         present_spacing();
@@ -1529,6 +1524,9 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
         if ((pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) && !shown++) display_show_window();
     } else {
         vk_stat_presents_skipped++;
+        /* (a first frame with no window to show it in - started minimized, a locked PC - too: until the gate every warm thread
+         * works as if something waited for it, and that went on through the fights) */
+        if (!vk_gated) { vk_warm_gate(); vk_gated = 1; }
         display_frame_unshown();   /* (gpu_display.c, SSBU_LOADING_ANIM_STOP: the loading animation stops here too) */
         submit(VK_NULL_HANDLE, VK_NULL_HANDLE);
         if (ft_pool) ft_present[f - frames] = 1;
@@ -3857,8 +3855,8 @@ static VkPipeline get_pipeline(const PipeKey *k, const VShader *vs, const VShade
 /* ---- the warm list ------------------------------------------------------------------------------------ */
 /* "<shader cache>/vulkan_<vendor>_<device>.warm": a header, then a record for each pipeline the game drew
  * with whose programs are glslang's, and each of its compute programs, in the order of their first use.
- * It is for the SPIR-V files of one translator and one ssbu_glslang.dll (the header says which: another
- * starts the list again, as it makes its SPIR-V again). Records are added as pipelines are made, each
+ * The header says which translator and ssbu_glslang.dll wrote it last; another one keeps the records
+ * (warm_head_fits) and writes its own there. Records are added as pipelines are made, each
  * with a checksum: a torn or doubled one is left out when the list is read, and the file written again
  * without it. The list holds WARM_RECORDS at most (the shipped records and the card's own: 32,768 since the shipped list
  * passed 16,384 with Fountain of Dreams' reflections, #395); SSBU_VK_WARM=0 makes nothing from it at the start (it is
@@ -3990,6 +3988,17 @@ static void warm_shader_put(const WarmKey *k) {
     }
 }
 
+/* Whether a list's records are this build's: their layout alone. They name the game's own programs and pipeline states, not
+ * SPIR-V, so another translator or ssbu_glslang.dll makes its files again but keeps the lists, the card's and the shipped one
+ * (before, a new library left every pipeline to its first draw until new lists were played together). */
+static int warm_head_fits(const void *list, const WarmHeader *head) {
+    WarmHeader h;
+    memcpy(&h, list, sizeof h);
+    h.spv_version = head->spv_version;
+    h.library = head->library;
+    return !memcmp(&h, head, sizeof h);
+}
+
 /* The list read (its good records, once each: warm_records, and the table of their programs), the file put
  * right if it was not, and opened for more. */
 static void warm_list_open(void) {
@@ -4047,12 +4056,14 @@ static void warm_list_open(void) {
     u8 *ship = NULL;
     if (slash) { strcpy(slash + 1, "vulkan_pipelines.warm"); ship = read_file(shipped, &ship_size); }
     if (!ship) ship = read_file("media/vulkan_pipelines.warm", &ship_size);
-    /* (made on NVIDIA, under the plain SPIR-V version: its records name programs and pipeline states, not SPIR-V,
-     * so it serves the exact-f32tof16 names as well, #353 - taken with this start's header) */
-    WarmHeader plain = head;
-    plain.spv_version = SHADER_CACHE_SPV_VERSION;
-    if (ship && (ship_size < sizeof head || (memcmp(ship, &head, sizeof head) && memcmp(ship, &plain, sizeof head)))) { free(ship); ship = NULL; }
+    /* (made on NVIDIA under one translator: its records serve every card and translator, #353 - taken with this start's header) */
+    if (ship && (ship_size < sizeof head || !warm_head_fits(ship, &head))) { free(ship); ship = NULL; }
     if (ship) memcpy(ship, &head, sizeof head);
+    int renamed = 0;
+    if (data && size >= sizeof head && memcmp(data, &head, sizeof head) && warm_head_fits(data, &head)) {
+        memcpy(data, &head, sizeof head);   /* (another translator's: written again below, under this one's header) */
+        renamed = 1;
+    }
     int joined = 0, fresh = 0;
     if (ship) {
         if (data && size >= sizeof head && !memcmp(data, &head, sizeof head)) {
@@ -4077,7 +4088,7 @@ static void warm_list_open(void) {
             fprintf(stderr, "[vulkan] warm start: the shipped list of pipelines, %u records (none for this card yet)\n", (u32)((size - sizeof head) / sizeof(WarmRecord)));
         }
     }
-    int rewrite = !data || joined || recovered_header;
+    int rewrite = !data || joined || recovered_header || renamed;
     u32 n = 0;
     if (data && (size < sizeof head || memcmp(data, &head, sizeof head))) { size = 0; rewrite = 1; }
     else if (data) {
@@ -4292,6 +4303,9 @@ static void warm_groups_open(void) {
             }
     }
     free(sg);
+    const char *only = getenv("SSBU_VK_WARM_ONLY"), *first = getenv("SSBU_VK_WARM_FIRST");
+    if (rest != WG_BOOT && only && *only == '1' && first && *first == '1')   /* (vk_warm_only_run: these two groups and no more) */
+        for (u32 g = 2; g < warm_ngroups; g++) warm_groups[g].n = 0;
     if (rest != WG_BOOT) {
         u32 nf = 0, ns = 0, np = 0, pr = 0, fr = 0, sr = 0, mr = 0;
         for (u32 g = 2; g < warm_ngroups; g++) {
@@ -5018,7 +5032,10 @@ static void pipeline_cache_save(void);
  * (measured 2026-11-17, RTX 2080 SUPER: 7,900 pipelines in 150 s on 10 threads, 5,600 never made). Here every listed
  * pipeline is made once, no memory budget (each is given back at once: the driver's cache has it), all threads; a game
  * started meanwhile ends this at once (it holds GAME_RUNNING), and what was made stays made. The same exe at the same
- * path then finds them in milliseconds. */
+ * path then finds them in milliseconds.
+ * SSBU_VK_WARM_FIRST=1 with it: the menus' and any fight's groups alone (2,695 of the shipped 18,325 records) - what every first
+ * match needs, made in about a minute; its fighters' and stage's the match waits for itself, a second or two
+ * (gfx_match_wait), until the whole pass has been through behind the launcher. Without a groups file, every record. */
 #define GAME_RUNNING "Local\\ssbu-game-running"   /* (gpu_d3d11.c's WARM_GAME; tools/shader_aot.py pauses for it) */
 static int vk_warm_only(void) {
     static int v = -1;
@@ -7389,7 +7406,9 @@ static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name)
  * starts in a row that did not reach their 600th frame ("strikes N"). Written before anything of Vulkan's is made
  * (a driver or a layer crashing in vkCreateInstance or vkCreateDevice counts too), put back as it was when the start
  * declines or fails (Direct3D 11 then draws, and that is no strike), taken away at the 600th frame shown. Two strikes:
- * auto takes Direct3D 11 until renderer = vulkan, which takes the file away, or a run of it reaches its 600th frame. */
+ * auto takes Direct3D 11 until renderer = vulkan, which takes the file away, or a run of it reaches its 600th frame.
+ * Prepare Shaders' windowless passes (vk_warm_only) are not counted: each left a strike until 0.6.4, so a player whose first
+ * game closed early got Direct3D 11 from then on, and two passes in one preparation gave it to everybody. */
 #define TRIAL_STRIKES 2
 static char trial_path[1100];
 static int trial_open, trial_before;   /* (a trial running; the strikes before it) */
@@ -7435,7 +7454,8 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
                      "closed early): Direct3D 11. Settings > Display > Renderer = vulkan tries Vulkan again", trial_before, trial_path);
             return NULL;
         }
-        if (trial_write(trial_before + 1)) trial_open = 1;
+        if (vk_warm_only()) {}   /* (Prepare Shaders' pass shows no frame: it is no start that failed) */
+        else if (trial_write(trial_before + 1)) trial_open = 1;
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);
     }
     const GfxBackend *b = start_backend(why, size, automatic);
