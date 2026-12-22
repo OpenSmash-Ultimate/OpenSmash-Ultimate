@@ -169,7 +169,8 @@ PRIORITY = 0x00004000   # (BELOW_NORMAL_PRIORITY_CLASS: the PC stays usable; --b
 def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
     """compact.exe on files, in batches run by `workers` processes at once (jobs()); files already compressed are
     left out. Errors on single files (one in use, say) are ignored: they stay as they were. busy(): while it is true
-    (a game runs) no batch is started."""
+    (a game runs) no batch is started, and one at work is stopped and done again after it: the file compact.exe was at
+    stays as it was, Windows changes over to the compressed copy once it is whole. What busy() raises ends it all."""
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
     work = batches([p for p in files if not stored(p)])
     if not work:
@@ -178,10 +179,26 @@ def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
 
     def one(item):
         folder, names = item
-        while busy and busy():
-            time.sleep(1.0)
-        subprocess.run([exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], cwd=folder,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        cmd, how = [exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], dict(cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        if not busy:
+            subprocess.run(cmd, **how)
+            return
+        while True:
+            while busy():
+                time.sleep(1.0)
+            p = subprocess.Popen(cmd, **how)
+            try:
+                while True:
+                    try:
+                        p.wait(timeout=0.5)
+                        return
+                    except subprocess.TimeoutExpired:
+                        if busy():
+                            break
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
 
     workers = max(1, min(workers or jobs(), len(work)))
     if workers == 1:

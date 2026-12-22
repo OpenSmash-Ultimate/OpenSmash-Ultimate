@@ -91,6 +91,36 @@ class KnownFirstTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows stores files compressed")
+class StoreBesideTests(unittest.TestCase):
+    def run_it(self, env=None, skip="Vulkan", store=None, game=lambda _c=None: False):
+        said = []
+        with mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "LINUX", False), mock.patch.object(S, "STORED", None), \
+                mock.patch.object(S, "dxbc_skip", return_value=skip), mock.patch.object(S, "game_running", side_effect=game), \
+                mock.patch.object(S, "store_shaders", side_effect=store or (lambda _t, _c, log, _b: (log("stored"), True)[1])) as call, \
+                mock.patch("builtins.print", side_effect=lambda *a, **_k: said.append(a[0])):
+            S.store_beside("tree", "cache")()
+            return call.call_count, S.STORED, said
+
+    def test_beside_the_last_pipelines_and_said_after_them(self):
+        self.assertEqual(self.run_it(), (1, True, ["stored"]))
+
+    def test_not_before_the_direct3d_11_pass_nor_when_off(self):
+        self.assertEqual(self.run_it(skip=""), (0, None, []))
+        self.assertEqual(self.run_it({"SSBU_SHADER_STORE_BESIDE": "0"}), (0, None, []))
+
+    def test_a_game_ends_it_and_it_counts_as_not_done(self):
+        def store(_tree, _cache, _log, busy):
+            for _ in range(200):   # (compact.py's wait for the game to close)
+                try:
+                    busy()
+                except InterruptedError:
+                    return True
+                S.time.sleep(0.05)
+            return False
+        self.assertEqual(self.run_it(store=store, game=lambda _c=None: True), (1, False, []))
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows stores files compressed")
 class StoredAsTests(unittest.TestCase):
     def test_as_compact_would_when_it_is_quick(self):
         for env, want in (({"SSBU_COMPACT": "shaders", "SSBU_COMPACT_ALGO": "xpress16k"}, "xpress16k"),

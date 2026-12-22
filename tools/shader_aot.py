@@ -754,7 +754,7 @@ def prepare(a, tree, cache, t0):
                 found = found or discover(exe, pack, cache)
                 if not unread:
                     keep_list(tree, pack, exe, *found, len(programs) or listed[2])
-            ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early)
+            ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early, store=tree)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
         return 1
     if a.early:
@@ -786,14 +786,8 @@ def prepare(a, tree, cache, t0):
         print("warm: skipped (--no-warm): the game makes the driver's pipeline and GPU code at first use", flush=True)
     else:
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
-    if not a.dry and ok and not LINUX and not game_running(cache):
-        try:   # (SSBU_COMPACT, or "Save disk space": the shader files stored compressed by Windows; never fails the run)
-            if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
-                drop_unused_translation(cache, SPIRV)
-            import compact
-            compact.run_from_env(tree, only=("shaders",), log=lambda m: print(m, flush=True), busy=lambda: game_running(cache))
-        except Exception as e:
-            print(f"  (nothing compressed: {e})", flush=True)
+    if not a.dry and ok and not LINUX and not (STORED and DXBC_SKIPPED) and not game_running(cache):
+        store_shaders(tree, cache, lambda m: print(m, flush=True), lambda: game_running(cache))
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
 
@@ -1214,9 +1208,54 @@ def kept_list(tree, pack, exe):
     return None
 
 
-def run_queue(exe, pack, cache, jobs, dry, found=None, early=False):
+STORED = False   # (this run stored the shader files beside the last pipelines: store_beside)
+
+
+def store_shaders(tree, cache, log, busy):
+    """SSBU_COMPACT, or "Save disk space": the shader files and the pack stored compressed by Windows. Never fails the run."""
+    try:
+        if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
+            drop_unused_translation(cache, SPIRV, log)
+        import compact
+        compact.run_from_env(tree, only=("shaders",), log=log, busy=busy)
+        return True
+    except Exception as e:
+        log(f"  (nothing compressed: {e})")
+        return False
+
+
+def store_beside(tree, cache):
+    """store_shaders beside the last pipelines (SSBU_SHADER_STORE_BESIDE=0: after them, as before): by then every
+    SPIR-V file is there, stored as it was made, and nothing reads or writes the pack any more, so what is left is the pack
+    (0.4 GB) and the look at 65,000 files, 13 s at the end of a first install. Not when the Direct3D 11 pass follows, which
+    reads the pack and makes files of its own. Returns what ends it: called after the pipelines, it waits for the rest,
+    but for a game that started meanwhile it gives up, and the next preparation does it."""
+    if tree is None or LINUX or sys.platform != "win32" or os.environ.get("SSBU_SHADER_STORE_BESIDE") == "0" or not dxbc_skip(cache):
+        return lambda stopped=False: None
+    said, done, stop = [], [], threading.Event()
+
+    def busy():
+        if stop.is_set():
+            raise InterruptedError("a game started")
+        return game_running(cache)
+    thread = threading.Thread(target=lambda: done.append(store_shaders(tree, cache, said.append, busy)), daemon=True)
+    thread.start()
+
+    def finish(stopped=False):
+        global STORED
+        while thread.is_alive():
+            if stopped or game_running(cache):
+                stop.set()
+            thread.join(0.5)
+        STORED = done == [True] and not stop.is_set()
+        for line in said:   # (after the pipelines' own lines, not among them)
+            print(line, flush=True)
+    return finish
+
+
+def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None):
     """Discovery once (found: done already), then the keys not cached yet through N workers pulling from one queue.
-    early: the known shaders' SPIR-V alone."""
+    early: the known shaders' SPIR-V alone. store: the tree whose shader files are stored beside the last pipelines."""
     if not found:
         print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
     keys, untranslated = found or discover(exe, pack, cache)
@@ -1245,7 +1284,13 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False):
             print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
             made = run_spirv_pass(exe, pack, cache, rest, jobs, rest=True)
         if made:
-            pipeline_warm(cache)
+            finish = store_beside(store, cache)
+            try:
+                pipeline_warm(cache)
+            except BaseException:   # (Ctrl+C)
+                finish(True)
+                raise
+            finish()
         if os.environ.get("SSBU_SHADER_VULKAN_ONLY") == "1":   # (for measuring the first pass alone: no DXBC pass)
             print("the Direct3D 11 pass is left out (SSBU_SHADER_VULKAN_ONLY=1)", flush=True)
             return False

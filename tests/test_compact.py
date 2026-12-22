@@ -1,5 +1,6 @@
 """tools/compact.py: the install's read-mostly files stored compressed by Windows (SSBU_COMPACT, "Save disk space")."""
 from pathlib import Path
+import hashlib
 import os
 import sys
 import tempfile
@@ -9,6 +10,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import compact as C  # noqa: E402
+
+
+def digest(f):
+    h = hashlib.sha256()
+    while block := f.read(1 << 20):
+        h.update(block)
+    return h.hexdigest()
 
 
 def tree(save_disk=None):
@@ -141,6 +149,36 @@ class CompactWindowsTests(unittest.TestCase):
                 with mock.patch.object(C.subprocess, "run") as run:
                     C.compress(files, "xpress16k")
                 self.assertEqual(run.call_args.args[0][-1], "b.spv")
+
+    def test_a_game_that_starts_stops_a_file_half_way_and_it_stays_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            pack = os.path.join(d, "programs.pack")
+            block = os.urandom(512) + bytes(1536)
+            with open(pack, "wb") as f:
+                for i in range(100_000):   # (200 MB: about a second's work)
+                    f.write(i.to_bytes(4, "little") + block[4:])
+            with open(pack, "rb") as f:
+                whole = digest(f)
+            looks, stored = [], []
+
+            def busy():   # (no game at first, one at the second look, which then never ends)
+                looks.append(1)
+                if len(looks) > 2:
+                    stored.append(C.stored(pack))
+                    raise InterruptedError("a game started")
+                return len(looks) == 2
+            with mock.patch.object(C.subprocess.Popen, "wait", autospec=True, side_effect=self.short_wait(C.subprocess.Popen.wait)), \
+                    mock.patch.object(C.time, "sleep"), self.assertRaises(InterruptedError):
+                C.compress([pack], "xpress16k", workers=1, busy=busy)
+            with open(pack, "rb") as f:
+                self.assertEqual(digest(f), whole)
+            C.compress([pack], "xpress16k", busy=lambda: False)   # (and the next run does it)
+            with open(pack, "rb") as f:
+                self.assertEqual(digest(f), whole)
+
+    @staticmethod
+    def short_wait(real):
+        return lambda self, timeout=None: real(self, 0.05 if timeout == 0.5 else timeout)
 
 
 if __name__ == "__main__":
