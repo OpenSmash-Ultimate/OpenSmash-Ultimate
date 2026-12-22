@@ -20,7 +20,7 @@ build that worked (obj, c, deps, dll) and tools/shader_aot.py after a preparatio
 SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,dll); with "Save disk space" on and SSBU_COMPACT not set, those four
 (0.6.4: dll too - measured with the standby list emptied, a Ryzen 5 3600 with a SATA SSD: the first frame 10.3 s
 against 10.1-10.2 s plain, the first match the same, the game's memory the same; 0.73 GB less).
-Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: lzx, xpress16k, xpress8k or xpress4k for everything; not set, each kind's own (ALGO).
+Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: xpress16k (default), lzx (smaller, 5 to 30 times the processor time), xpress8k, xpress4k.
 SSBU_COMPACT_JOBS: how many compact.exe processes run at once (default half the processors, at most 8).
 "Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py)."""
 import fnmatch
@@ -36,11 +36,12 @@ sys.path.insert(0, HERE)   # (tools/save_disk.py, under any Python: the installe
 WHAT = ("obj", "c", "shaders", "deps", "dll")
 ALL = ("obj", "c", "shaders", "deps")            # ("all": not dll, which costs at each start)
 ALGOS = ("lzx", "xpress8k", "xpress16k", "xpress4k")
-DEFAULT_ALGO = "lzx"
-# What only a build reads is stored the quick way: a Ryzen 5 3600 (12 threads) stores the objects, 2.14 GB, in 2.4 s
-# (19 s of processor time) with xpress16k and in 53 s (637) with lzx, in 0.58 GB against 0.42; the compiler, 0.52 GB, in
-# 1.4 s against 12.5, in 0.19 GB against 0.14. The files are the same to whoever reads them.
-ALGO = {"obj": "xpress16k", "c": "xpress16k", "deps": "xpress16k"}
+DEFAULT_ALGO = "xpress16k"
+# (lzx until 0.6.4.) Ryzen 5 3600, SATA SSD, processor seconds in brackets: the objects, 2.14 GB, in 2.4 s (19) against
+# lzx's 53 (637), 0.58 GB on the disk against 0.42; the compiler, 0.52 GB, 1.4 s against 12.5, 0.19 GB against 0.14; the
+# game library, 0.92 GB, 12.5 s (32) against 42 (276), 0.32 GB against 0.20, read back with nothing cached in 0.9 s
+# against 1.3; a sample of the shaders, 0.72 GB, 8 s (51) against 27 (244), 0.24 GB against 0.18, read back in 4.7 s
+# against 4.8 to 5.2. The files are the same to whoever reads them.
 MIN_SIZE = 8192                                   # (smaller files save at most a cluster or two)
 
 
@@ -176,8 +177,7 @@ def compress(files, algo=DEFAULT_ALGO, workers=None):
 
 
 def compact(tree, what, dry=False, algo=None, log=print):
-    """Compress `what` (names of WHAT) of a tree; the bytes given back. algo: for all of it, else each kind's (ALGO).
-    Nothing off Windows."""
+    """Compress `what` (names of WHAT) of a tree; the bytes given back. Nothing off Windows."""
     if sys.platform != "win32":
         return 0
     total = 0
@@ -186,7 +186,7 @@ def compact(tree, what, dry=False, algo=None, log=print):
         files = [p for folder, pats, rec in targets(tree, name) for p in files_of(folder, pats, rec)]
         logical, before = sizes(files)
         if not dry and files:
-            compress(files, algo or ALGO.get(name, DEFAULT_ALGO))
+            compress(files, algo or DEFAULT_ALGO)
         after = sizes(files)[1] if not dry else before
         total += before - after
         log(f"  {name}: {len(files):,} files, {logical / 2**30:.2f} GB, on disk {before / 2**30:.2f} -> "
