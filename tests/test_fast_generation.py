@@ -137,12 +137,51 @@ class CompilerComing(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
     def test_without_our_compiler_the_build_is_clangs(self):
         import occ_opt
-        with mock.patch.dict(os.environ, SSBU_OCC='1'), mock.patch.object(occ_opt, 'dll', side_effect=OSError('blocked')):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(occ_build, 'BLOCKED', os.path.join(d, 'occ', 'blocked.txt')), \
+                mock.patch.dict(os.environ, SSBU_OCC='1'), mock.patch.object(occ_opt, 'dll', side_effect=OSError('blocked')):
             os.environ.pop('SSBU_OCC_TIER', None)
             said = []
             occ_build.prepare(said.append)
             self.assertEqual(occ_build.mode(), '')
-            self.assertIn('blocked', said[0])
+            self.assertEqual(len(said), 2)
+            self.assertIn('takes longer', said[0])   # (the player's sentence, then the reason)
+            self.assertIn('blocked', said[1])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'SSBU_OCC is for Windows builds')
+    def test_blocked_once_is_tried_again(self):
+        import occ_opt
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(occ_build, 'BLOCKED', os.path.join(d, 'occ', 'blocked.txt')), \
+                mock.patch.dict(os.environ), mock.patch.object(occ_opt, 'dll') as dll:
+            def build(works):
+                """A build of a folder that clang made whole: (our compiler is on, the folder stayed clang's without trying,
+                each try's `anew`, what was said)."""
+                for n in ('SSBU_OCC', 'SSBU_OCC_TIER'):
+                    os.environ.pop(n, None)
+                dll.reset_mock(side_effect=True)
+                if not works:
+                    dll.side_effect = OSError('[WinError 4551] blocked')
+                said = []
+                stayed = occ_build.stay_on_clang(['main'], lambda names: True, said.append)
+                occ_build.prepare(said.append)
+                return bool(occ_build.mode()), stayed, [c.kwargs.get('anew') for c in dll.call_args_list], said
+            self.assertEqual(build(True)[:3], (False, True, []))       # clang's for another reason: stays
+            occ_build._note_blocked('blocked at the first build')
+            on, stayed, tried, said = build(False)                     # still blocked: tried, clang's again
+            self.assertEqual((on, stayed, tried, len(said)), (False, False, [True], 2))
+            del os.environ['SSBU_OCC']
+            self.assertFalse(boot_c.compiler_there(None))              # (the C beside the data: left to the build itself)
+            on, stayed, tried, said = build(True)                      # works now
+            self.assertEqual((on, stayed, tried, len(said)), (True, False, [True], 1))
+            self.assertFalse(os.path.exists(occ_build.BLOCKED))
+            # stopped half way through a build: the next one does without it, the one after tries it again
+            os.environ['SSBU_OCC'] = '1'
+            dll.side_effect = OSError('removed')
+            with self.assertRaisesRegex(RuntimeError, 'Start the build again'):
+                occ_build.emit(None, [], {}, 'x')
+            on, _stayed, tried, said = build(True)
+            self.assertEqual((on, tried), (False, []))
+            self.assertIn('removed', said[1])
+            self.assertEqual(build(True)[:3], (True, False, [True]))
 
 
 if __name__ == '__main__':

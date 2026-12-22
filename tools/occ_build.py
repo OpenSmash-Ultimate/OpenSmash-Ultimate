@@ -12,8 +12,9 @@ A module the list does not hold (a mod's, another game version's), or whose file
 clang whole.
 
 SSBU_OCC: unset or 1: all but the hot functions (SSBU_OCC_HOT=<file> reads another list). 0: off, clang makes everything,
-as it does when this compiler cannot be built or loaded on a PC (prepare). Unset, a build folder that clang made whole
-stays so while its C is current (stay_on_clang): nothing is built again for the setting alone. cold: only the
+as it does when this compiler cannot be built or loaded on a PC (prepare): that is written down (BLOCKED) and the next
+build tries again. Unset, another build folder that clang made whole stays so while its C is current (stay_on_clang):
+nothing is built again for the setting alone. cold: only the
 functions the coverage list (tools/coldcode.py) never saw run. all: every function occ can take (for the tests: the
 game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a comma list with or without the lua2cpp_
 prefix (unset or all: every one). Windows x64 builds only (the objects are COFF with Windows unwind data).
@@ -37,6 +38,8 @@ LISTING = "occ.tsv"
 HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SUFFIX = "_occ.obj"
 PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
+BLOCKED = os.path.join(os.path.dirname(TOOLS), "build", "occ", "blocked.txt")   # (why our compiler did not run at the last build)
+DURING = "during the build: "   # (... it began to, and was stopped later)
 HOT_PER_FILE = 12000   # (... and a C file of the hot functions: few enough that the longest file does not end alone)
 
 
@@ -54,10 +57,10 @@ def tier(env=None):
 
 def stay_on_clang(names, current, log=print):
     """SSBU_OCC not set, and a folder whose C clang was given whole, by these same tools (current(names): is that of any of
-    these modules, asked with SSBU_OCC=0; a build this version made before, or one where prepare() found no compiler of
-    ours): off for this process and those it starts, so the folder is neither built again nor half of each kind. True
-    when that was decided here."""
-    if not mode() or os.environ.get("SSBU_OCC", "").strip():
+    these modules, asked with SSBU_OCC=0; a build this version made before): off for this process and those it starts, so
+    the folder is neither built again nor half of each kind. True when that was decided here. Not a folder that is
+    clang's because ours was blocked (BLOCKED): prepare() tries again, and only if it works is the game built again."""
+    if not mode() or os.environ.get("SSBU_OCC", "").strip() or os.path.exists(BLOCKED):
         return False
     names = [n for n in names if fingerprint_tag(n)]
     os.environ["SSBU_OCC"] = "0"
@@ -68,18 +71,53 @@ def stay_on_clang(names, current, log=print):
     return False
 
 
+def _reason(e):
+    return (str(e).splitlines() or [type(e).__name__])[0]
+
+
+def _note_blocked(why):
+    try:
+        os.makedirs(os.path.dirname(BLOCKED), exist_ok=True)
+        with open(BLOCKED, "w", encoding="utf-8", newline="\n") as f:
+            f.write(why + "\n")
+    except OSError:
+        pass
+
+
 def prepare(log=print):
     """Before a build's fingerprints are asked for: our compiler itself compiled (tools/occ_opt.c, 2 s, once), not by each
-    of the generator's processes at the same time. When it cannot be made or loaded here, SSBU_OCC is off for this
-    process and those it starts: the whole game through clang, as before."""
+    of the generator's processes at the same time. When it cannot be made or loaded here (Smart App Control, an
+    antivirus), SSBU_OCC is off for this process and those it starts: the whole game through clang, as before. The reason
+    is kept in BLOCKED, and the next build tries again, with the compiler made anew. One stopped half way through a build
+    (emit) is not tried by the build right after, which would end the same way, but by the one after that."""
     if not mode() or tier() == 1:
         return
     try:
-        import occ_opt
-        occ_opt.dll()
-    except (OSError, RuntimeError, AttributeError) as e:
-        log(f"  our own code compiler cannot be used here ({str(e).splitlines()[0]}): the whole game goes through clang, which takes longer")
+        with open(BLOCKED, encoding="utf-8") as f:
+            before = f.read().strip()
+    except (OSError, ValueError):
+        before = None
+    why = None
+    if before and before.startswith(DURING):
+        why = before[len(DURING):]
+    else:
+        try:
+            import occ_opt
+            occ_opt.dll(anew=before is not None)
+        except (OSError, RuntimeError, AttributeError) as e:
+            why = _reason(e)
+    if why is not None:
+        log("  OpenSmash's own fast compiler could not run on this PC, so this build uses the slower one and takes longer; "
+            "the next build will try the fast one again.")
+        log(f"  (the reason: {why})")
+        _note_blocked(why)
         os.environ["SSBU_OCC"] = "0"
+    elif before is not None:
+        log("  OpenSmash's own fast compiler works on this PC now: the game is built with it once, and later updates are quicker.")
+        try:
+            os.remove(BLOCKED)
+        except OSError:
+            pass
 
 
 def emit(lifter, funcs, defined, path):
@@ -90,6 +128,12 @@ def emit(lifter, funcs, defined, path):
         import occ_native
         return occ.emit_object(lifter, funcs, path, occ_native.Native())
     import occ_opt
+    try:
+        occ_opt.dll()
+    except (OSError, RuntimeError, AttributeError) as e:
+        _note_blocked(DURING + _reason(e))
+        raise RuntimeError("OpenSmash's own fast compiler was stopped during the build. Start the build again: it goes on "
+                           f"with the slower one. ({_reason(e)})") from e
     left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z, plugins=True)] if why}
     some = [f for f in funcs if f[0] not in left]
     if not some:

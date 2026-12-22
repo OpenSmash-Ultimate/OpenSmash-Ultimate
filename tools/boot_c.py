@@ -53,6 +53,8 @@ def compiler_there(coming):
     """tools/occ_opt.c needs the compiler, which a first install may still be downloading (coming: a pipe tools/build_game.py
     writes "ready" to; closed without it, the download failed and the build says so). Whether to go on."""
     import occ_build
+    if occ_build.mode() and os.path.exists(occ_build.BLOCKED):
+        return False   # (our compiler was blocked at the last build: the build itself tries it again, and says how it went)
     if coming and occ_build.mode():
         if coming.readline().strip() != b"ready":
             return False

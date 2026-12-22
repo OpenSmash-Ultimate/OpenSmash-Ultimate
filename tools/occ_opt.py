@@ -37,11 +37,17 @@ def digest():
 _dll = {}
 
 
-def dll(folder=None):
-    """The compiler, built in `folder` (default build/occ) unless this source's is there."""
+def dll(folder=None, anew=False):
+    """The compiler, built in `folder` (default build/occ) unless this source's is there. anew: made again even so (the
+    one there did not load)."""
     folder = folder or os.path.join(os.path.dirname(TOOLS), "build", "occ")
     path = os.path.join(folder, f"occ_opt_{digest()}.dll")
     if path not in _dll:
+        if anew and os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         if not os.path.exists(path):
             import cc
             os.makedirs(folder, exist_ok=True)
