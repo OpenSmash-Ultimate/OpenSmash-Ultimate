@@ -827,7 +827,7 @@ static void reserve(J *j, u32 more) { GROW(j->t, j->n, j->cap, more); }
 static void edge(J *j, u32 t, int cc) {
     Blk *b = &j->b[t];
     int whole = settle(j, t);
-    if (!whole && !(b->npred == 1 && !b->fixed)) pend(j, b->in & FLAGS);
+    if (!whole) pend(j, b->in & FLAGS);                       /* (also a block with one way in that was written before it: its flags are in the slots) */
     if (whole || same(j, &j->s, t)) { jump(j, cc, t); return; }
     if (cc >= 0) {
         GROW(j->stub, j->nstub, j->cstub, 1);
