@@ -104,7 +104,7 @@ def _load(path):
                     if not line.strip() or line.startswith("#"):
                         continue
                     parts = line.split()
-                    if len(parts) < 3:
+                    if len(parts) < 2:
                         continue
                     try:
                         offsets = frozenset(int(p, 16) for p in parts[2:])
