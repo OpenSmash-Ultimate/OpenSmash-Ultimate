@@ -2382,11 +2382,37 @@ function Step-Launcher {
     }
 }
 
+function Start-Compact {
+    <# "Save disk space" after a first build (tools\compact.py: the game library, the objects and the compiler stored compressed
+       by Windows, ~17 s) in the background beside the shaders, not before them: SSBU_COMPACT_LATER, which Main sets and
+       build_game.py reads. Returns the process, or $null. #>
+    if ($env:SSBU_COMPACT_LATER -ne '1') { return $null }
+    $pre = @($Script:Python | Select-Object -Skip 1)
+    $line = Join-CommandLine ($pre + @((Join-Path $Root 'tools\compact.py'), '--setting', '--beside'))
+    try {
+        $p = Start-Process -FilePath $Script:Python[0] -ArgumentList $line -NoNewWindow -PassThru `
+            -RedirectStandardOutput (Join-Path $Root 'build\compact.log') -RedirectStandardError (Join-Path $Root 'build\compact_errors.log')
+        $null = $p.Handle   # (kept open, or ExitCode is not there later)
+        return $p
+    } catch { return $null }   # (Wait-Compact then does it in the foreground)
+}
+
+function Wait-Compact {
+    param($Process)
+    if ($env:SSBU_COMPACT_LATER -ne '1') { return }
+    if ($Process) {
+        $Process.WaitForExit()
+        Get-Content -LiteralPath (Join-Path $Root 'build\compact.log') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+    }
+    if (-not $Process -or $Process.ExitCode -ne 0) { $null = Invoke-Python @((Join-Path $Root 'tools\compact.py'), '--setting') }
+}
+
 function Step-Shaders {
     param([hashtable]$Answers, [bool]$Built)
     Write-Step '[10/10] Shaders'
     if (-not $Answers.Shaders) { Write-Info 'not wanted (`python tools\shader_aot.py` does it any time)'; return }
     if ($DryRun -or -not $Built) { Write-Would 'ask low, medium, or high, then compile the shaders in this window'; return }
+    $compact = Start-Compact
     Write-Host ''
     Write-Host 'How hard should this PC work on the shaders? low keeps it usable, high finishes sooner.'
     Write-Host 'SHADER_PRIORITY?'
@@ -2400,6 +2426,7 @@ function Step-Shaders {
     if ((Invoke-Python $py) -ne 0) {
         Write-Warn 'the shader compile stopped (see above). What finished is kept; `python tools\shader_aot.py` runs the rest.'
     }
+    Wait-Compact $compact
 }
 
 function Main {
@@ -2452,6 +2479,12 @@ function Main {
         Step-Codecs
         $answers = Step-GameFiles
         Step-Extras $answers
+        # (what "Save disk space" compresses after the build: beside the shaders when they follow; SSBU_COMPACT_LATER=0: before them)
+        # (and the shaders' list and the known ones begun beside the link: recomp.py early_shaders; SSBU_SHADERS_EARLY=0: after the build)
+        if ($answers.Shaders -and -not $DryRun -and -not $SkipBuild) {
+            if (-not $env:SSBU_COMPACT_LATER) { $env:SSBU_COMPACT_LATER = '1' }
+            if (-not $env:SSBU_SHADERS_EARLY) { $env:SSBU_SHADERS_EARLY = '1' }
+        }
         $built = Step-Build $answers
         if ($built) { Step-StaleShaders }
         # the launcher before the shaders (an hour or more on some PCs): the game can be played while they compile,

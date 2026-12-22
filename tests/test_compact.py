@@ -79,6 +79,22 @@ class CompactSettingTests(unittest.TestCase):
                 C.run_from_env(d, log=lambda _m: None)
             self.assertEqual(used, ["lzx", "lzx"])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_beside_the_shaders_the_library_first_and_never_under_a_game(self):
+        calls, before = [], C.PRIORITY
+        try:
+            with tree() as d, mock.patch.object(C, "run_from_env", lambda t, only=None, busy=None: calls.append((only, busy, C.PRIORITY))):
+                with mock.patch.object(sys, "argv", ["compact.py", "--tree", d, "--setting", "--beside"]):
+                    self.assertEqual(C.main(), 0)
+                C.PRIORITY = before
+                with mock.patch.object(sys, "argv", ["compact.py", "--tree", d, "--setting"]):
+                    self.assertEqual(C.main(), 0)
+        finally:
+            C.PRIORITY = before
+        self.assertEqual([(only, prio) for only, _busy, prio in calls],
+                         [(("dll",), 0x40), (("obj", "c", "deps"), 0x40), (("obj", "c", "deps", "dll"), 0x4000)])
+        self.assertEqual([busy is not None for _only, busy, _prio in calls], [True, True, False])
+
     def test_targets_name_what_the_docstring_says(self):
         for name in C.WHAT:
             self.assertTrue(C.targets("x", name))

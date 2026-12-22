@@ -1998,8 +1998,8 @@ def build(a):
         if not MACOS:
             log("  for {}: {}".format(*instruction_set()))
         jobs = gen_jobs = a.jobs
+        gb = installed_ram_gb()
         if not jobs:
-            gb = installed_ram_gb()
             budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0" and not MACOS
             jobs, gen_jobs = jobs_for_pc(gb, os.cpu_count(), budget) if gb else (4, 4)
             log(f"  {jobs} jobs at a time, for {gb:.0f} GB of RAM" + (f" and {os.cpu_count()} processor threads" if jobs != gen_jobs else "")
@@ -2020,6 +2020,12 @@ def build(a):
                        *(["--game-dll"] if dll else [])],
                       "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
                       "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
+            if os.environ.get("SSBU_SHADERS_EARLY") == "1":   # (the installer's, before the shaders: recomp.py early_shaders)
+                if os.path.exists(EXE) or (gb or 0) < 12:   # (not over an install that was; the link itself wants the memory)
+                    del os.environ["SSBU_SHADERS_EARLY"]
+                else:
+                    import glslang_lib
+                    glslang_lib.ensure(os.path.join(os.path.dirname(EXE), glslang_lib.DLL_NAME), log=log)
             run(*recomp)
             if data_check and data_check.finish():
                 run(*recomp)
@@ -2049,7 +2055,8 @@ def build(a):
         # never a reason to fail a build that worked; the shaders are done by tools/shader_aot.py when it finishes)
         try:
             import compact
-            compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
+            if os.environ.get("SSBU_COMPACT_LATER") != "1":   # (1: the installer runs it beside the shaders' preparation)
+                compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
         except Exception as e:   # (an update cut short that left tools/compact.py out, say: the build still worked)
             log(f"  (nothing compressed: {e})")
     # (Discord's files: tools/online_files.py)

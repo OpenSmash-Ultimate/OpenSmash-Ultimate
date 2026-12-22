@@ -4,6 +4,8 @@
 Usage:
   compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, dll, or all
   compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, dll of it)
+  compact.py --setting --beside            the same beside the shaders' preparation of a first install (tools/install_opensmash.ps1):
+                                           at idle priority, nothing new started while a game runs
 
   obj      the build's objects (build\\**\\*.obj, about 2.3 GB): only the link reads them, after an update
   c        the generated C, where it is kept (build\\**\\*.c, about 6 GB; SSBU_TRIM=c removes it instead)
@@ -161,6 +163,9 @@ def batches(files):
     return out
 
 
+PRIORITY = 0x00004000   # (BELOW_NORMAL_PRIORITY_CLASS: the PC stays usable; --beside: IDLE_PRIORITY_CLASS)
+
+
 def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
     """compact.exe on files, in batches run by `workers` processes at once (jobs()); files already compressed are
     left out. Errors on single files (one in use, say) are ignored: they stay as they were. busy(): while it is true
@@ -169,7 +174,7 @@ def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
     work = batches([p for p in files if not stored(p)])
     if not work:
         return
-    flags = 0x00004000 if sys.platform == "win32" else 0   # (BELOW_NORMAL_PRIORITY_CLASS: the PC stays usable)
+    flags = PRIORITY if sys.platform == "win32" else 0
 
     def one(item):
         folder, names = item
@@ -251,6 +256,7 @@ def run_from_env(tree, only=None, log=print, busy=None):
 
 
 def main():
+    global PRIORITY
     args = sys.argv[1:]
     tree = ROOT
     algo = None
@@ -263,7 +269,12 @@ def main():
         algo = args[k + 1].lower()
         del args[k:k + 2]
     if "--setting" in args:   # (the installer, after an update that needed no build: what the setting names, if anything)
-        run_from_env(tree, only=("obj", "c", "deps", "dll"))
+        busy = None
+        if "--beside" in args and sys.platform == "win32":
+            from shader_aot import game_running
+            PRIORITY, busy = 0x00000040, game_running
+        for part in (("dll",), ("obj", "c", "deps")) if busy else (("obj", "c", "deps", "dll"),):   # (the game's library before a game is likely to start)
+            run_from_env(tree, only=part, busy=busy)
         return 0
     dry = "--dry" in args
     names = " ".join(a for a in args if not a.startswith("--"))

@@ -2163,6 +2163,23 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         return compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out)
 
 
+def early_shaders():
+    """(SSBU_SHADERS_EARLY=1, tools/build_game.py's for a first install that prepares the shaders next) The link, the new
+    library's first load and the plugins' test boot leave most processors idle for the better part of a minute: the
+    shaders' list and the known ones (tools/shader_aot.py --early) are made meanwhile, at idle priority. The
+    installer's own run waits for this one and goes on from what it made. Never a reason to fail a build."""
+    if os.environ.pop("SSBU_SHADERS_EARLY", "") != "1" or sys.platform != "win32":
+        return
+    import subprocess
+    try:
+        with open(os.path.join(ROOT, "build", "shaders_early.log"), "w", encoding="utf-8") as log:
+            subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "shader_aot.py"), "--early", "--priority", "low"], cwd=ROOT,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, PYTHONIOENCODING="utf-8"), creationflags=0x00000040)   # (IDLE_PRIORITY_CLASS)
+    except OSError as e:
+        print(f"(the shaders are not begun beside the link: {e})")
+
+
 def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out):
     """build_all's compile and link, once every module's C is written: every module's stale files in one pool, each
     module's stamp (fps) as soon as its files are compiled, then the link. (A function of its own, out of the
@@ -2195,6 +2212,7 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out):
                   "moves or character won't work - send the message above to OpenSmash")
             left_out.append(names[d])
         shown.begin("link")
+        early_shaders()
         ok = link([t for n, t in targets.items() if n not in left_out], exe, steps=steps)
         shown.end("link")
         return ok

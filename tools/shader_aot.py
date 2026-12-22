@@ -51,6 +51,7 @@ import argparse
 import collections
 import glob
 import hashlib
+import json
 import os
 import re
 import struct
@@ -650,6 +651,8 @@ def main():
                     "when ssbu_glslang.dll is there; SSBU_AOT_SPIRV=0 does the same)")
     ap.add_argument("--forget-stale", action="store_true", help="only remove complete.txt when its SPIR-V names are not "
                     "the ones the built game reads, so that the launcher asks for Prepare Shaders again")
+    ap.add_argument("--early", action="store_true", help="beside the end of a first build (tools/build_game.py): the list and the "
+                    "known shaders alone, going on from which the installer's own run starts")
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
     a = ap.parse_args()
@@ -667,6 +670,8 @@ def main():
         os.environ["SSBU_EXACT_F16"] = "1"   # (the translation this PC's game reads: see amd_only_auto)
         print("every graphics card here is AMD's: the Vulkan shaders are made in the translation an AMD card's game reads "
               "(#353; SSBU_SHADER_AMD_AUTO=0: the plain one, as 0.6.3)", flush=True)
+    if a.early:
+        os.environ["SSBU_AOT_EARLY"] = "1"
     if a.files:
         return main_files(a)
     tree = ROOT
@@ -705,24 +710,28 @@ def prepare(a, tree, cache, t0):
         if PREP and total:
             PREP.say("list", done * 100 // total)
 
+    work = os.path.join(tree, "dump", "aot")
+    os.makedirs(work, exist_ok=True)
+    pack = os.path.join(work, "programs.pack")
+    exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
+    listed = None if a.dry else kept_list(tree, pack, exe)
     try:
-        programs, unread = find_programs(
+        programs, unread = ([], 0) if listed else find_programs(
             arc, read_errors, modules=module_images(tree), progress=report,
             cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"))
     except DiskGone as e:
         raise SystemExit(f"\nThe disk stopped answering: {READ_GIVE_UP} of the game's files running could not be read "
                          f"({e}). Check that it is still there (an SD card that came loose, a drive that went to sleep), "
                          "then run this again: what is done stays done.")
-    nvs = sum(1 for p in programs if p[0] == 0)
-    print(f"{len(programs)} distinct programs ({nvs} vertex, {len(programs) - nvs} pixel) in {time.time() - t0:.0f} s"
-          + (f"; {unread} files could not be read" if unread else ""), flush=True)
-    if read_errors:
-        print(read_error_text(read_errors, tree), flush=True)
-    work = os.path.join(tree, "dump", "aot")
-    os.makedirs(work, exist_ok=True)
-    pack = os.path.join(work, "programs.pack")
-    write_pack(programs, pack)
-    exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
+    if listed:
+        print(f"{listed[2]} distinct programs, listed while the game was built", flush=True)
+    else:
+        nvs = sum(1 for p in programs if p[0] == 0)
+        print(f"{len(programs)} distinct programs ({nvs} vertex, {len(programs) - nvs} pixel) in {time.time() - t0:.0f} s"
+              + (f"; {unread} files could not be read" if unread else ""), flush=True)
+        if read_errors:
+            print(read_error_text(read_errors, tree), flush=True)
+        write_pack(programs, pack)
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
@@ -740,9 +749,17 @@ def prepare(a, tree, cache, t0):
         if a.parts and not a.dry:
             ok = run_parts(exe, pack, cache, jobs)
         else:
-            ok = run_queue(exe, pack, cache, jobs, a.dry)
+            found = listed[:2] if listed else None
+            if a.early:
+                found = found or discover(exe, pack, cache)
+                if not unread:
+                    keep_list(tree, pack, exe, *found, len(programs) or listed[2])
+            ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
         return 1
+    if a.early:
+        print(f"done in {time.time() - t0:.0f} s: the list and the known shaders", flush=True)
+        return 0
     if ok is None:   # (vulkan_part_only: the game goes on; the launcher's Prepare Shaders makes the rest)
         print(f"done in {time.time() - t0:.0f} s: the Vulkan renderer's shaders are prepared; the graphics driver's pipelines "
               "and Direct3D 11's shaders are left to the launcher's Prepare Shaders", flush=True)
@@ -1160,15 +1177,56 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     return False
 
 
-def run_queue(exe, pack, cache, jobs, dry):
-    """Discovery once, then the keys not cached yet through N workers pulling from one queue."""
-    print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
-    keys, untranslated = discover(exe, pack, cache)
+LIST_KEPT = "list.json"   # (in dump/aot, beside the pack: --early's list, for the run that follows it)
+LIST_HOURS = 6.0
+
+
+def list_inputs(tree, pack, exe):
+    """What a kept list stands for: the game's data (romfs.cfg and the files beside it), its executables, the pack and the tool."""
+    folder = os.path.join(tree, "dump", "modules")
+    with open(os.path.join(folder, "romfs.cfg"), "rb") as f:
+        out = [hashlib.sha256(f.read()).hexdigest()]
+    for path in [*(os.path.join(folder, n) for n in ("romfs_patch.bin", "romfs.layers")), *module_images(tree), pack, exe]:
+        st = os.stat(path) if os.path.exists(path) else None
+        out.append([os.path.basename(path), st.st_size, st.st_mtime_ns] if st else [os.path.basename(path)])
+    return out
+
+
+def keep_list(tree, pack, exe, keys, untranslated, programs):
+    path = os.path.join(os.path.dirname(pack), LIST_KEPT)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"inputs": list_inputs(tree, pack, exe), "keys": [list(k) for k in keys], "untranslated": untranslated, "programs": programs}, f)
+    os.replace(path + ".tmp", path)
+
+
+def kept_list(tree, pack, exe):
+    """(keys, untranslated, how many programs) of the list --early kept, taken once and only for the same inputs, else None."""
+    path = os.path.join(os.path.dirname(pack), LIST_KEPT)
+    try:
+        fresh = time.time() - os.path.getmtime(path) < LIST_HOURS * 3600
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        os.remove(path)
+        if fresh and kept["inputs"] == json.loads(json.dumps(list_inputs(tree, pack, exe))) and kept["keys"]:
+            return [Key(*k) for k in kept["keys"]], kept["untranslated"], kept["programs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def run_queue(exe, pack, cache, jobs, dry, found=None, early=False):
+    """Discovery once (found: done already), then the keys not cached yet through N workers pulling from one queue.
+    early: the known shaders' SPIR-V alone."""
+    if not found:
+        print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
+    keys, untranslated = found or discover(exe, pack, cache)
     known = {k.key for k in keys}
     drawn = [k for k in drawn_keys(cache) if k.key not in known]   # (the variants the game drew that the files don't say)
     if drawn:
         print(f"{len(drawn):,} more keys the game compiled at a first draw ({DRAWN_KEYS})", flush=True)
     keys = keys + drawn
+    if early and not spirv_first():
+        return None
     if spirv_first() and not dry:
         # (what the game is known to draw with first - a fifth of the programs - then its first pipelines: from there on a
         # player waits for nothing. Behind it, while no game runs: the rest of the programs, before the other pipelines -
@@ -1180,7 +1238,7 @@ def run_queue(exe, pack, cache, jobs, dry):
             write_vulkan_ready(cache, SPIRV)   # (a game started from here on does not prepare them again: gpu_vk.c)
         if PREP:
             PREP.say("rest")
-        if vulkan_part_only():
+        if early or vulkan_part_only():
             return None if made else False
         if made and rest:
             pipeline_warm(cache, first=True)
@@ -1769,7 +1827,7 @@ def game_running(cache=None):
     beside the game until this lock (#589 made the launcher's background run every player's case: a Steam Deck's
     menus and first matches shared its 4 cores with it). Not when the game itself started it (--by-game): then the
     game waits for the compile, with its progress on the loading screen."""
-    if os.environ.get("SSBU_AOT_BY_GAME"):
+    if os.environ.get("SSBU_AOT_BY_GAME") or os.environ.get("SSBU_AOT_EARLY"):   # (--early: the plugins' test boot is no game to make room for)
         return False
     if sys.platform != "win32":
         if not LINUX:
