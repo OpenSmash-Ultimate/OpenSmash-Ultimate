@@ -4146,7 +4146,9 @@ static void warm_list_open(void) {
  *                                         pipelines no other stage needs (#395), not made behind the menus for everyone.
  *                                         (with a fighter: probable, not waited for, as a maybe group)
  * Records in no group (a card's own, what the runs that wrote the file did not draw: 5,662 of the 13,663 in the first
- * file, many of them drawn in the four-player matches of the sweep) are the rest: any match may need them. The first frame
+ * file, many of them drawn in the four-player matches of the sweep) are the rest: any match may need them.
+ * Compute programs (kind 2, a few dozen small ones) are in the common group too, whoever they were first seen with: a launch
+ * of one that is not ready is waited for by the drawing thread, up to 250 ms (find_shader_new). The first frame
  * waits for the boot group alone; the other groups are made behind the menus, in this order: a match being set up first
  * (the player records' fighters and the stage, and their pairs: gfx_match_want, hle_fight_test.c), then common, then the
  * likely ones (the fighters and stages this PC's players picked most, warm_picks; a stage as the stage screen picks it:
@@ -4282,8 +4284,15 @@ static void warm_groups_open(void) {
                 else hi = mid;
             }
             int any = 0;
+            if (have && warm_records[i].kind == 2) {   /* (a compute program: also with what any fight needs, see above) */
+                WarmGroup *g = &warm_groups[WG_COMMON];
+                if (!pass) g->n++;
+                else if (g->n < g->cap) g->idx[g->n++] = i;
+                any = 1;
+            }
             for (size_t j = lo; have && sum && j < nsg && sg[j].sum == sum; j++) {
                 if (j > lo && sg[j].group == sg[j - 1].group) continue;   /* (a line repeated) */
+                if (warm_records[i].kind == 2 && sg[j].group == WG_COMMON) continue;   /* (there already) */
                 WarmGroup *g = &warm_groups[sg[j].group];
                 if (!pass) g->n++;
                 else if (g->n < g->cap) g->idx[g->n++] = i;
