@@ -1326,7 +1326,8 @@ def game_level(biggest, landing):
     whether it has exception landing sites. Very large functions make the optimiser superlinear: those are
     built at a lower level. One of over 50,000 full of landing sites (the lua2cpp item and fighter tables, up
     to 210,000 instructions with 41,000 sites) is one-off set-up code, which takes the
-    optimiser minutes even at /O1 (346 s of CPU for the longest, a Ryzen 7 7840HS): at /Od, as on Linux and macOS."""
+    optimiser minutes even at /O1 (346 and 444 s of CPU for the longest, measured twice, a Ryzen 7 7840HS; about
+    5 s at /Od): at /Od, as on Linux and macOS."""
     if landing and biggest > 50000:
         return "/Od"
     return "/O1" if biggest > 20000 else "/O2"

@@ -266,8 +266,9 @@ class Lifter(SimdMixin):
         elif falls:
             body.append((None, f'rt_trap(c, {const(self.base + self.fend)}, "fell off the end of a function");', False))
         decl = []
-        if REGCACHE and len(self.words) <= REGCACHE_MAX and not any(start <= o < self.fend for o in self.inline) and not switch:
-            # (not where a code patch switches: the register cache reads one instruction a statement)
+        one_each = not switch and all(len(ws) == 1 for ws in here.values())
+        if REGCACHE and len(self.words) <= REGCACHE_MAX and not any(start <= o < self.fend for o in self.inline) and one_each:
+            # (not where a code patch switches or is of several words: the register cache reads one instruction a statement)
             decl, cached = regcache.apply([(pc, mark_syncs(s, pc in self.exact_sites), f) for pc, s, f in body], self.leaders,
                                           bool(self.sites) or any("rt_setjmp" in s for _pc, s, _f in body),
                                           start in self.exact_callers)
