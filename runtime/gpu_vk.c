@@ -5832,6 +5832,14 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     }
     params.base[0] = regs[M_GLOBAL_BASE_VERTEX];
     params.base[1] = regs[M_GLOBAL_BASE_INSTANCE] + instance_counter;
+    if (vs->glslang)   /* (its text has them worked out: the others' reads them as they are) */
+        for (u32 mask = vs->info.inputs; mask; mask &= mask - 1) {
+            static AttrMemo memo[32];   /* (the drawing thread's) */
+            static int told;
+            u32 n = (u32)__builtin_ctz(mask), *a = params.attr[n], raw[4];
+            memcpy(raw, a, sizeof raw);
+            if (!shader_attr_words(a, raw, params.base[1], &memo[n]) && !told++) fprintf(stderr, "[vulkan] a vertex format drawn with red and blue as they are: %08x\n", raw[0]);
+        }
     PHASE(3);
     if (gpu_time_ms > 0) memset(draw_tex, 0, sizeof draw_tex);
     if (motion_active()) {   /* (gpu_motion.c: the draw, known by what it draws) */

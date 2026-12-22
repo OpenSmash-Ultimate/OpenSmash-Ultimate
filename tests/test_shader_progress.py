@@ -55,7 +55,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(S.cache_version(), 10)
         self.assertEqual(S.dxbc_version(), 1002)
         spv = S.SPV_VERSION.search(header)
-        self.assertEqual(S.cache_version() * 100 + int(spv.group(1)), 1002)
+        self.assertEqual(S.cache_version() * 100 + int(spv.group(1)), 1003)
         self.assertEqual(S.marker_text(10, None, 1002), 'version 10\ndxbc v1002\n')
         self.assertEqual(S.marker_text(10, 'g1002.01100600', 1002),
                          'version 10\ndxbc v1002\nspirv g1002.01100600\n')

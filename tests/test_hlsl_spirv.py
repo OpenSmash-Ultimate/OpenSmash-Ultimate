@@ -51,6 +51,7 @@ uint4 fetch0(uint vid, uint iid) {
   if ((a.x & 0x40u) == 0u && a.w != 0u) {
     uint index = a.z != 0u ? params.base.y + iid / max(a.z, 1u) : vid, sh = (index & 3u) * 8u;
     uint4 v = (a >> sh) | ((uint4(a.yzw, index) << 1u) << (31u - sh));
+    v = (v >> (uint4(0u, 5u, 10u, 31u) & 31u)) & 0xFFFFu;
     float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f), scale = low ? float4(255.0f, 255.0f, 255.0f, 3.0f) : one;
     float4 f = (low ? float4(asi_(v)) : float4(v)) / (low ? scale * 0.5f - 0.5f : one);
     if (low) f = max(f, -one);
@@ -320,6 +321,32 @@ int4 tld_(int4 v, uint k) { float s = tsc_(k); return int4(tc_(v.x, s), tc_(v.y,
     discard;''', 1)
         self.assertIn('params.frag[1]', body)
         self.same(1, head + 'PSOut main(' + body)
+
+    def test_a_constant_is_read_once(self):   # (spirv_simplify.h: again only where nothing above it read it, or where the program writes memory)
+        body = '''VSOut main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+  VSOut o = (VSOut)0; o.pos.w = 1.0f;
+  uint r0 = cb1[5u], r1 = 0u;
+  if (r0 > vid) { r1 = cb1[5u] + cb1[6u]; } else { r1 = cb1[5u] * cb1[6u]; }
+  WRITE
+  [loop] for (uint k = 0u; k < 9u; k++) { r1 = r1 * 3u + cb1[5u] + cb1[7u]; if (r1 > 70000u) break; }
+  o.pos.x = asfloat(r1 + cb1[5u] + cb1[6u] + cb1[7u]);
+  return o;
+}
+'''
+        head = CASTS + PARAMS % ''
+
+        def fetches(words):
+            n, i = 0, 5
+            while i < len(words):
+                n, i = n + (words[i] & 0xFFFF == 95), i + (words[i] >> 16)   # OpImageFetch
+            return n
+        for by in (GLSLANG, OWN):
+            words, why = self.translate(by, 0, head + body.replace('WRITE', ''))
+            self.assertIsNotNone(words, why)
+            self.assertEqual(fetches(words), 1 + 3 + 2)
+        words, why = self.translate(GLSLANG, 0, head + 'RWByteAddressBuffer gm0 : register(u0);\n' + body.replace('WRITE', 'gm0.Store(r0, r1);'))
+        self.assertIsNotNone(words, why)
+        self.assertEqual(fetches(words), 5 + 3 + 2)
 
     def test_what_it_does_not_know_goes_to_glslang(self):
         for stage, text in ((1, PIXEL.replace('floor(', 'tan(')), (0, VERTEX.replace('uint r1 = 0u;', 'uint r1 = 7u % 4u;')),

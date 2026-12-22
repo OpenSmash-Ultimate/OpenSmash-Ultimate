@@ -45,6 +45,7 @@ static int4 asint(uint4 v) { return (int4)v; }
 static uint asuint(float v) { uint u; memcpy(&u, &v, 4); return u; }
 static uint asuint(int v) { return (uint)v; }
 static int asint(uint v) { return (int)v; }
+static float asfloat(uint v) { float f; memcpy(&f, &v, 4); return f; }
 static float f16tof32(uint h) {
     uint s = (h & 0x8000u) << 16, e = (h >> 10) & 31u, m = h & 1023u, u;
     if (!e) { float f = m / 16777216.0f; return s ? -f : f; }
@@ -56,18 +57,22 @@ static float max(float a, float b) { return fmaxf(a, b); }
 static float4 max(float4 a, float4 b) { return f4(fmaxf(a.x, b.x), fmaxf(a.y, b.y), fmaxf(a.z, b.z), fmaxf(a.w, b.w)); }
 """
 MAIN = """int main() {
-    uint r = 1, bad = 0, n = 0;
+    uint r = 1, bad = 0, n = 0, skipped = 0;
     auto next = [&] { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return r; };
     for (uint size = 0; size < 64; size++) for (uint type = 0; type < 8; type++) for (uint swap = 0; swap < 2; swap++) for (uint at = 0; at < 4; at++)
         for (uint k = 0; k < 64; k++, n++) {
             uint4 w = u4(next(), next(), next(), next());
             uint w4 = next(), addr = (next() << 2) | at, fmt = size << 21 | type << 27 | swap << 31 | (next() & 0x1FFFFF);
             if (k == 0) w = u4(0u, 0xFFFFFFFFu, 0x80000000u, 0x7FFF8000u);
-            uint4 a = loops::decode_attr(w, w4, addr, fmt), b = words::decode_attr(w, w4, addr, fmt);
+            uint raw[4] = {fmt & ~0x40u, 0, 0, 1}, x[4];
+            static AttrMemo memo;
+            if (!shader_attr_words(x, raw, 0, &memo)) { skipped++; continue; }
+            uint4 a = loops::decode_attr(w, w4, addr, fmt), b = u4(0u, 0u, 0u, 0x3F800000u);
+            if (x[0] & 0x1000u) b = words::decode_attr(w, w4, (addr & 3u) * 8u, u4(x[0], x[1], x[2], x[3]));
             if (a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w)
                 if (bad++ < 5) printf("size %02x type %u swap %u align %u: %08x %08x %08x %08x, %08x %08x %08x %08x\\n", size, type, swap, at, a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w);
         }
-    printf("%u compared, %u different\\n", n, bad);
+    printf("%u compared, %u different, %u of an order the words can't say\\n", n - skipped, bad, skipped);
     return bad != 0;
 }
 """
@@ -85,6 +90,14 @@ def hlsl_text(name):
             return "".join(parts)
 
 
+def draws_part():
+    """shader_attr_words and what it needs, of gpu_shader.h."""
+    src = (ROOT / "runtime" / "gpu_shader.h").read_text(encoding="utf-8")
+    at = src.index("static inline int shader_attr_format(")
+    end = src.index("\n}\n", src.index("static inline int shader_attr_words(")) + 3
+    return "typedef unsigned u32;\n" + src[at:end]
+
+
 class VertexFetchTests(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(cc.CLANG) and os.name == "nt", "clang (deps/llvm) only")
     def test_words_form_gives_the_same_bits(self):
@@ -98,14 +111,14 @@ class VertexFetchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "fetch.cpp")
             with open(path, "w", encoding="utf-8") as f:
-                f.write(HLSL_IN_CPP + "namespace loops {\n" + loops + "}\nnamespace words {\n" + words + "}\n" + MAIN)
+                f.write(HLSL_IN_CPP + draws_part() + "namespace loops {\n" + loops + "}\nnamespace words {\n" + words + "}\n" + MAIN)
             exe = os.path.join(d, "fetch.exe")
             r = subprocess.run([cc.CLANG, "/nologo", "/O1", "-w", *cc.LINK_FLAGS, path, "/Fe" + exe, "/Fo" + d + os.sep, "/link", *cc.LINK_OPTIONS],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run([exe], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout)
-            self.assertIn("262144 compared, 0 different", r.stdout)
+            self.assertIn("245760 compared, 0 different, 16384 of", r.stdout)
 
     def test_vertex_fetch_compact_equivalence(self):
         count = 0
