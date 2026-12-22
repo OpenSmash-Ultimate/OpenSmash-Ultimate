@@ -1681,22 +1681,18 @@ class BootC:
     written for other hook points, is written then. SSBU_BOOT_C_EARLY=0: all in the build, as before."""
     def __init__(self, jobs, compiler=None):
         self.jobs, self.compiler, self.proc, self.lines = jobs, compiler, None, b""   # (compiler: its CompilerDownload)
-        self.marker = os.path.join(ROOT, "build", "boot_c.running")   # (there while it runs: the build looks)
 
     @staticmethod
     def wanted():
         return not LINUX and not MACOS and os.environ.get("SSBU_BOOT_C_EARLY", "1").strip() != "0"
 
     def start(self):
-        os.makedirs(os.path.dirname(self.marker), exist_ok=True)
         self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "boot_c.py"), os.path.join("dump", "exefs"),
                                       "--out", "build", "--jobs", str(self.jobs),
                                       *(["--compiler-coming"] if self.compiler else [])], cwd=ROOT,
                                      stdin=subprocess.PIPE if self.compiler else None, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         atexit.register(self.stop)   # (a build that fails does not leave it running)
-        with open(self.marker, "w"):
-            pass
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
         if self.compiler:
@@ -1704,11 +1700,6 @@ class BootC:
 
     def read(self):
         self.lines = self.proc.stdout.read()
-        self.proc.wait()
-        os.remove(self.marker)
-
-    def running(self):
-        return bool(self.proc) and self.thread.is_alive()
 
     def say_ready(self):
         """(SSBU_OCC: the program's C needs the compiler, tools/boot_c.py compiler_there) Once it is downloaded."""
@@ -2002,6 +1993,8 @@ def build(a):
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             if not listed:
                 plugins_first(a.jobs, fetching)
+            if boot_c:
+                boot_c.finish()
         if not MACOS:
             log("  for {}: {}".format(*instruction_set()))
         jobs = gen_jobs = a.jobs
@@ -2027,14 +2020,7 @@ def build(a):
                        *(["--game-dll"] if dll else [])],
                       "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
                       "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
-            if boot_c and boot_c.running():   # (it writes the rest meanwhile: recomp.py boot_c_running)
-                os.environ["SSBU_BOOT_C_RUNNING"] = boot_c.marker
-            try:
-                run(*recomp)
-            finally:
-                os.environ.pop("SSBU_BOOT_C_RUNNING", None)
-            if boot_c:
-                boot_c.finish()
+            run(*recomp)
             if data_check and data_check.finish():
                 run(*recomp)
             data_check = None

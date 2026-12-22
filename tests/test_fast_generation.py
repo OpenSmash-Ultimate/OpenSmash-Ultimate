@@ -90,18 +90,6 @@ class Kept(unittest.TestCase):
         self.assertEqual(recomp.tail_graph(mod, {0: 4, 8: 4}, native={0}), {})
 
 
-class Beside(unittest.TestCase):
-    def test_the_early_c_is_waited_for_only_while_it_runs(self):
-        with tempfile.TemporaryDirectory() as d:
-            marker = os.path.join(d, 'boot_c.running')
-            with mock.patch.dict(os.environ, SSBU_BOOT_C_RUNNING=marker):
-                self.assertFalse(recomp.boot_c_running())
-                open(marker, 'w').close()
-                self.assertTrue(recomp.boot_c_running())
-            os.environ.pop('SSBU_BOOT_C_RUNNING', None)
-            self.assertFalse(recomp.boot_c_running())
-
-
 class Eligible(unittest.TestCase):
     def test_eligible(self):
         lifter = types.SimpleNamespace(xfer=False, forward={}, hookable=set(), patches={0x14: [0]}, inline={0x40, 0x20})
