@@ -173,6 +173,15 @@ if HAVE_VKD3D:
 NO_CRASH_FILES = "-fno-crash-diagnostics"
 
 
+def compiler_key():
+    """What compiles the game and the runtime, for their objects' keys (objcache.compiler_id): clang-cl, and with
+    deps\\msvc which C runtime and Windows SDK that holds (TOOLCHAIN says their versions; Microsoft's channel gives
+    the newest on the day). The keys do not say where the install stands, so an object moved to an install with
+    another C runtime's headers is told by this."""
+    import objcache
+    return objcache.compiler_id(CLANG) + ("\n" + TOOLCHAIN if WINSYSROOT else "")
+
+
 def compile_one(src, obj, opt="/O2"):
     r = subprocess.run([CLANG, "/c", opt, *CFLAGS, src, "/Fo" + obj], capture_output=True, text=True)
     if r.returncode:

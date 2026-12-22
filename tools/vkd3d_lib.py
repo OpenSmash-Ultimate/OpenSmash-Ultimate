@@ -31,6 +31,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import objcache  # noqa: E402
+
 ROOT = os.path.dirname(TOOLS)
 DIR = os.environ.get("SSBU_VKD3D_DIR") or os.path.join(ROOT, "deps", "vkd3d")
 PART_NAMES = ("vkd3d 2.1", "SPIRV-Headers")
@@ -173,12 +175,12 @@ def flags(target):
 
 def command(target):
     import cc
-    return subprocess.list2cmdline([cc.CLANG, *flags(target)]) + "\n"
+    return subprocess.list2cmdline([objcache.placed(a) for a in (cc.CLANG, *flags(target))]) + "\n"   # (the same in a moved install)
 
 
 def is_current(target):
     stamp = LIB[:-4] + ".flags"
-    if not have() or not os.path.isfile(stamp) or open(stamp).read() != command(target):
+    if not have() or not os.path.isfile(stamp) or objcache.placed(open(stamp).read()) != command(target):
         return False
     return os.path.getmtime(LIB) >= max(os.path.getmtime(s) for s in sources())
 

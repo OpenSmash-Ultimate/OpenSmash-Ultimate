@@ -80,7 +80,7 @@ def trim_c(folder, dry=False):
     back = objcache.Record(folder, scan=(objcache.HOOK_SLOTS,), log=lambda _m: None)
     try:
         for src in go:
-            back.sources[os.path.abspath(src)][2]
+            back.sources[back.place(os.path.abspath(src))][2]
     except (KeyError, IndexError, TypeError):
         os.remove(marker)
         return 0, 0, "the record did not keep the sources' digests"

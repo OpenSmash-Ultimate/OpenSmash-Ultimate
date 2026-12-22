@@ -7,8 +7,12 @@ An object is current when the key it was compiled with is this build's. The key 
   - the content of the runtime headers it is built with (header_files: for the generated C,
     recomp.h or module.h and what they include from runtime/; a file with hook slots
     includes hookable.h too: game_headers),
-  - the compiler: its path and what it prints for --version (compiler_id, once per build),
+  - the compiler: its program's content and what it prints for --version (compiler_id, once per build),
   - the whole compile command: optimisation level, instruction set, defines, include folders.
+Neither says where the install folder stands: a path inside it is keyed from the folder (placed), and
+the record names a source from its build folder (Record.place). So a whole install moved to another
+folder or drive, or renamed, compiles nothing again; before, its path was in every key and a move
+compiled everything again.
 So another flag, header or compiler compiles the objects built with it again, and a file saved
 again unchanged does not: the decision goes by content, never by date. (An object the compile
 ladder compiled another way, tools/ladder.py, is keyed on the command it was compiled with, its
@@ -33,6 +37,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -66,6 +71,40 @@ def sha(*parts):
     for p in parts:
         h.update(p.encode("utf-8", "surrogateescape") + b"\0")
     return h.hexdigest()
+
+
+# The install folder, as Windows spells it on disk (tools/cc.py's ROOT, which the commands name) and as it was
+# given (a junction's name, other capitals): a path in either is the same place in it.
+_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOTS = tuple(dict.fromkeys((os.path.realpath(_HERE), _HERE)))
+INSTALL = "<install>"
+
+
+@functools.lru_cache(maxsize=None)
+def _root_pattern(root):
+    parts = [re.escape(p) for p in re.split(r"[\\/]" if os.name == "nt" else "/", root.rstrip("\\/"))]
+    # (the whole folder name only: C:\Game is not in C:\Game2's or C:\Game 2's path)
+    return re.compile((r"[\\/]" if os.name == "nt" else "/").join(parts) + r"(?=[\\/]|$)",
+                      re.M | (re.I if os.name == "nt" else 0))
+
+
+def placed(text):
+    """`text` (an argument of a command, a line a tool prints) with the install folder in it as INSTALL: what a key
+    or a stamp keeps of it, the same wherever the install stands. A path outside the install stays whole."""
+    for root in ROOTS:
+        if root.strip("\\/"):
+            text = _root_pattern(root).sub(INSTALL, text)
+    return text
+
+
+def place(path, folder):
+    """A file's path from `folder`, the same in a moved install; whole when it is on another drive."""
+    if not os.path.isabs(path):
+        return path   # (one given so already)
+    try:
+        return os.path.relpath(path, folder)
+    except ValueError:
+        return path
 
 
 def file_sha(path, scan=()):
@@ -126,16 +165,29 @@ def digest_files(paths):
 
 @functools.lru_cache(maxsize=None)
 def compiler_id(compiler):
-    """The compiler's path and what it prints for --version: another compiler, or another version at
-    the same path, compiles everything again. Run once per build. `compiler`: its path, or a tuple
-    of the arguments that run it."""
+    """What the compiler is: its program's name and content (SHA-256: 113 MB of clang-cl, a tenth of a
+    second) and what it prints for --version. Another compiler, or another version at the same path,
+    compiles everything again; the same one in another folder does not (its "InstalledDir:" line is left
+    out). One whose program cannot be read is known by its path. Run once per build. `compiler`: its
+    path, or a tuple of the arguments that run it."""
     args = [compiler] if isinstance(compiler, str) else list(compiler)
     try:
         r = subprocess.run([*args, "--version"], capture_output=True, text=True, errors="replace", timeout=120)
         said = (r.stdout + r.stderr).strip()
     except (OSError, subprocess.SubprocessError) as e:
         said = f"(could not run it: {e})"
-    return " ".join(args) + "\n" + said
+    said = "\n".join(line.rstrip() for line in said.splitlines() if not line.startswith("InstalledDir:"))
+    return "\n".join([*map(_program, args), placed(said)])
+
+
+def _program(arg):
+    """One of the arguments that run a compiler, for its key: a program's (or script's) name and content,
+    anything else as it is."""
+    path = arg if os.path.isfile(arg) else shutil.which(arg)
+    try:
+        return f"{os.path.basename(arg)} {file_sha(path)[0]}" if path else placed(arg)
+    except OSError:
+        return placed(arg)
 
 
 def _retried(do):
@@ -189,7 +241,8 @@ class Record:
             if not isinstance(data, dict) or data.get("version") != VERSION:
                 raise ValueError(f"not version {VERSION}'s")
             self.objects = {k: v for k, v in data["objects"].items() if isinstance(v, dict)}
-            self.sources = {k: v for k, v in data["sources"].items() if isinstance(v, list) and len(v) == 4}
+            # (an older version's record names them by their whole paths)
+            self.sources = {self.place(k): v for k, v in data["sources"].items() if isinstance(v, list) and len(v) == 4}
         except FileNotFoundError:
             if adopt_by_date is not None:
                 self.adopt_ns = max((os.stat(h).st_mtime_ns for h in adopt_by_date), default=0)
@@ -205,40 +258,46 @@ class Record:
     def name(self, obj):
         return os.path.relpath(obj, self.folder)
 
+    def place(self, path):
+        """A source's name in the record: its path from the build folder, so that a moved install finds the
+        digests of the C it no longer has (TRIMMED)."""
+        return place(path, self.folder)
+
     def source(self, path):
         """(SHA-256 of a source's content, which of `scan` it holds); read again only when its size
         or time changed."""
         path = os.path.abspath(path)
+        name = self.place(path)
         try:
             st = os.stat(path)
         except FileNotFoundError:
             # (a trimmed folder, TRIMMED: the digest recorded before the source was removed; anywhere else, and
             # for a source the record does not know, the error it always was)
             with self.lock:
-                was = self.sources.get(path) if self.trimmed else None
+                was = self.sources.get(name) if self.trimmed else None
                 if was and isinstance(was[3], dict) and all(s.decode() in was[3] for s in self.scan):
-                    self.seen_sources.add(path)
+                    self.seen_sources.add(name)
                     return was[2], {s for s in self.scan if was[3][s.decode()]}
             raise
         with self.lock:
-            self.seen_sources.add(path)
-            was = self.sources.get(path)
+            self.seen_sources.add(name)
+            was = self.sources.get(name)
         if was and was[0] == st.st_size and was[1] == st.st_mtime_ns and isinstance(was[3], dict) \
                 and all(s.decode() in was[3] for s in self.scan):
             return was[2], {s for s in self.scan if was[3][s.decode()]}
         digest, found = file_sha(path, self.scan)
         with self.lock:
-            self.sources[path] = [st.st_size, st.st_mtime_ns, digest, {s.decode(): s in found for s in self.scan}]
+            self.sources[name] = [st.st_size, st.st_mtime_ns, digest, {s.decode(): s in found for s in self.scan}]
             if time.time_ns() - st.st_mtime_ns < RECENT_NS:
-                self.recent.add(path)   # (this build trusts it; the record does not keep it)
+                self.recent.add(name)   # (this build trusts it; the record does not keep it)
             else:
-                self.recent.discard(path)
+                self.recent.discard(name)
         return digest, found
 
     def entry(self, sources, command, compiler, headers):
         """The key of an object compiled from `sources` (their content) by `command` (a list), with
         `compiler` (compiler_id) and runtime headers whose digest_files is `headers`; with its parts."""
-        parts = {"compiler": sha(compiler), "command": sha(*command), "headers": headers,
+        parts = {"compiler": sha(compiler), "command": sha(*map(placed, command)), "headers": headers,
                  "source": sha(*(self.source(p)[0] for p in sources))}
         entry = {"key": sha(*(parts[p] for p in PARTS)), **{p: parts[p][:16] for p in PARTS}}
         if self.adopt_ns is not None:

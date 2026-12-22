@@ -1448,9 +1448,10 @@ def plan(outdir, times=None):
     includes recomp.h, one with hook slots hookable.h too, g_module.c module.h (_emit, module_table;
     objcache.game_headers). The key's command names the file and its object by their names in the
     folder: the folder spelled another way (build/main, .\\build\\main, a full path), or moved,
-    compiles nothing again. times: the build folder's ladder.Times (read when not given), which the
-    estimates go by. In the manifest's order (with SSBU_LONGEST_FIRST=1, once one of them is
-    measured, the longest first: ladder.longest_first)."""
+    or the whole install moved (objcache.placed), compiles nothing again. times: the build
+    folder's ladder.Times (read when not given), which the estimates go by. In the manifest's
+    order (with SSBU_LONGEST_FIRST=1, once one of them is measured, the longest first:
+    ladder.longest_first)."""
     import cc
     with open(os.path.join(outdir, "manifest.tsv")) as f:
         rows = [line.split("\t") for line in f.read().splitlines()]
@@ -1460,7 +1461,7 @@ def plan(outdir, times=None):
              if isa.adopts(build_folder(outdir), cc.ISA, isa.CLANG_CL[cc.ISA], isa.LEGACY_CLANG_CL) else None)
     record = objcache.Record(outdir, scan=(objcache.HOOK_SLOTS,), adopt_by_date=adopt,
                              adopt_found={objcache.HOOK_SLOTS: objcache.header_files(cc.RUNTIME, "hookable.h")})
-    compiler = objcache.compiler_id(cc.CLANG)
+    compiler = cc.compiler_key()
     headers = {h: objcache.digest_files(objcache.header_files(cc.RUNTIME, *h)) for h in objcache.GAME_HEADERS}
     times = times or ladder.Times(build_folder(outdir))
     above = ladder.optnone_setting()
@@ -1763,17 +1764,19 @@ def _without_date(obj):
 
 
 def _library_inputs(objs, lib):
-    """A digest of what the game library is linked from: the link command, and each object's path with its size and
-    time (an object is only ever written by its compile), or for the library's two own small ones their content."""
+    """A digest of what the game library is linked from: the link command, and each object's path from the library's
+    folder (a moved install links nothing again) with its size and time (an object is only ever written by its
+    compile), or for the library's two own small ones their content."""
     import cc
-    h = hashlib.sha256("\0".join(cc.library_command("objects.rsp", lib)).encode("utf-8", "surrogateescape"))
+    h = hashlib.sha256("\0".join(map(objcache.placed, cc.library_command("objects.rsp", lib))).encode("utf-8", "surrogateescape"))
+    folder = os.path.dirname(os.path.abspath(lib))
     for n, o in enumerate(objs):
         st = os.stat(o)
         if n < 2:   # (game_tables.obj, nro_table.obj: compiled again whenever a runtime header changes, to the same code)
             what = hashlib.sha256(_without_date(o)).hexdigest()
         else:
             what = f"{st.st_size}\0{st.st_mtime_ns}"
-        h.update(f"\n{os.path.abspath(o)}\0{what}".encode("utf-8", "surrogateescape"))
+        h.update(f"\n{objcache.place(os.path.abspath(o), folder)}\0{what}".encode("utf-8", "surrogateescape"))
     return h.hexdigest()
 
 
@@ -1832,7 +1835,7 @@ def link(dirs, exe, rt_dir=None, steps=None):
     os.makedirs(rt_dir, exist_ok=True)
     # An object is compiled again when its source, a runtime header, the compiler or its compile command
     # changes (objcache.py): cc.CFLAGS change as SDL3, libopus or libvpx come and go.
-    record, compiler = objcache.Record(rt_dir), objcache.compiler_id(cc.CLANG)
+    record, compiler = objcache.Record(rt_dir), cc.compiler_key()
     headers = objcache.digest_files([os.path.join(cc.RUNTIME, n) for n in os.listdir(cc.RUNTIME) if n.endswith(".h")])
     jobs, keys, why = {}, {}, Counter()   # (jobs: by their flags, None for cc.CFLAGS)
     print(f"instruction set: {cc.ISA} ({cc.ISA_WHY})")

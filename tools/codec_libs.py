@@ -39,6 +39,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)   # (for cc, also when this runs on its own under a Python that does not add it: recomp.py)
+import objcache  # noqa: E402
+
 ROOT = os.path.dirname(TOOLS)
 THIRD_PARTY = os.path.join(ROOT, "third_party")
 OPUS = os.path.join(THIRD_PARTY, "opus")
@@ -144,9 +146,10 @@ def windows_flags(root, includes, defines, target):
 
 
 def windows_command(root, includes, defines, target):
-    """What a Windows library's .flags records: the compiler and its flags."""
+    """What a Windows library's .flags records: the compiler and its flags, a path in the install from its folder
+    (objcache.placed: a moved install builds none again)."""
     import cc
-    return subprocess.list2cmdline([cc.CLANG, *windows_flags(root, includes, defines, target)]) + "\n"
+    return subprocess.list2cmdline([objcache.placed(a) for a in (cc.CLANG, *windows_flags(root, includes, defines, target))]) + "\n"
 
 
 def build_lib(name, lib, root, folders, includes, defines, jobs, log, target):
@@ -275,7 +278,8 @@ def static_is_current(lib, root, folders, includes, command):
             built_with = f.read()
     except OSError:
         return False
-    return built_with == command and is_current(lib, root, folders, includes)
+    # (one an older version wrote names the install's folder: read as this one would write it)
+    return command in (built_with, objcache.placed(built_with)) and is_current(lib, root, folders, includes)
 
 
 def build_static(out, clang, cflags, ar, which=("opus", "libvpx"), jobs=16, force=False, log=print, arch="arm64"):

@@ -22,9 +22,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import cc  # noqa: E402
+import codec_libs  # noqa: E402
 import isa  # noqa: E402
 import objcache  # noqa: E402
 import recomp  # noqa: E402
+import trim  # noqa: E402
 
 REAL_RUN, REAL_POPEN = subprocess.run, subprocess.Popen
 # The made-up compiler. --version prints version.txt beside it. Otherwise it compiles the one source
@@ -165,6 +167,19 @@ class FakeCompiler:
                                    Popen=lambda args, *a, **kw: REAL_POPEN(self.command(args), *a, **kw))
 
 
+def patiently(step, *args, seconds=10):
+    """step(*args), tried again while Windows refuses it: a folder is neither renamed nor deleted while an antivirus
+    still has a file in it open (the tests' folders are in %TEMP%)."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return step(*args)
+        except PermissionError:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.05)
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='objcache-test-')
@@ -177,7 +192,7 @@ class Folder(unittest.TestCase):
 
     def tearDown(self):
         objcache.compiler_id.cache_clear()
-        self.tmp.cleanup()
+        patiently(self.tmp.cleanup)
 
 
 # ---- the record ------------------------------------------------------------------------------
@@ -568,7 +583,7 @@ class WindowsBuildTests(Folder):
             for spelling in ('./build/main', os.path.join('build', 'main'), str(self.module)):
                 with self.subTest(spelling):
                     self.assertEqual(self.compile(spelling), (True, []))
-        os.rename(self.dir / 'build', self.dir / 'moved')
+        patiently(os.rename, self.dir / 'build', self.dir / 'moved')
         self.assertEqual(self.compile(self.dir / 'moved' / 'main'), (True, []))
 
     def test_the_game_is_compiled_without_the_runtime_s_libraries(self):
@@ -737,6 +752,166 @@ class WindowsBuildTests(Folder):
 
 
 # ---- the Linux build -------------------------------------------------------------------------
+class MovedInstallTests(Folder):
+    """A whole install - runtime/, deps/ with the compiler, build/ - moved to another folder: no object, codec
+    library or game library is made again, also where the generated C is gone (tools/trim.py); one changed byte in
+    the compiler, a flag, a header or another C runtime still compiles everything again."""
+    EVERY = ['g0000.c /O2', 'g0001.c /O2', 'g_module.c /O1']
+
+    def setUp(self):
+        super().setUp()
+        self.defines = []
+        install = self.dir / 'Open Smash'
+        patiently(os.rename, self.runtime, self.dir / 'runtime.new')
+        install.mkdir()
+        patiently(os.rename, self.dir / 'runtime.new', install / 'runtime')
+        write(install / 'runtime' / 'host.h', '#pragma once\n#include "module.h"\n')
+        write(install / 'runtime' / 'host.c', '#include "host.h"\n#include "host_more.inc"\nint host;\n')
+        write(install / 'runtime' / 'host_more.inc', 'static int more;\n')
+        write(install / 'runtime' / 'cpu_check.c', '#include "cpu_check.h"\n')
+        write(install / 'deps' / 'llvm' / 'bin' / 'clang-cl.exe', 'the compiler, 1\n')
+        module = install / 'build' / 'main'
+        write(module / 'manifest.tsv', 'g0000.c\t40000\t5000\ng0001.c\t30000\t5000\n')
+        write(module / 'g0000.c', '#include "recomp.h"\nvoid f_7100000000(void) {}\n')
+        write(module / 'g0001.c', '#include "recomp.h"\n#include "hookable.h"\nvoid f_7100001000(void) {}\n')
+        write(install / 'runtime' / 'hookable.h', '#pragma once\n')
+        write(module / 'g_module.c', '#include "module.h"\n')
+        write(module / 'module.txt', 'main\n')
+        self.toolchain = 'deps\\msvc (MSVC 14.52.37025, Windows SDK 10.0.26100.0)'
+        self.stands(install)
+
+    def stands(self, install):
+        """The build's settings as tools/cc.py has them for an install in this folder."""
+        self.install = install
+        self.cc.name = str(install / 'deps' / 'llvm' / 'bin' / 'clang-cl.exe')
+        self.cc.version(f'fake clang version 23.1.3\nTarget: x86_64-pc-windows-msvc\nInstalledDir: {os.path.dirname(self.cc.name)}\n'
+                        'Build config: +alloc:rpmalloc')
+
+    @contextlib.contextmanager
+    def tools(self):
+        i = self.install
+        objcache.compiler_id.cache_clear()
+        base = ['/nologo', '/arch:AVX2', *self.defines, '/winsysroot', str(i / 'deps' / 'msvc')]
+        flags = [*base, '/I', str(i / 'runtime')]
+        with mock.patch.multiple(cc, CLANG=self.cc.name, WINSYSROOT=str(i / 'deps' / 'msvc'), TOOLCHAIN=self.toolchain, ISA='avx2',
+                                 GAME_CFLAGS=flags, CFLAGS=[*flags, '/I', str(i / 'deps' / 'SDL3')], CHECK_CFLAGS=flags, SDL3_DLL=None,
+                                 RUNTIME=str(i / 'runtime'), base_cflags=lambda target: base, LINK_OPTIONS=['/winsysroot:' + base[-1]],
+                                 link=lambda objs, exe, options=(): Path(exe).write_bytes(b'MZ')), \
+                mock.patch.object(objcache, 'ROOTS', (str(i),)), self.cc.patch(), contextlib.redirect_stdout(io.StringIO()):
+            yield
+
+    def build(self):
+        """The game's and the runtime's files compiled by a build now."""
+        with self.tools():
+            module = str(self.install / 'build' / 'main')
+            self.needs_c = recomp.c_needed(module)
+            self.assertTrue(recomp.compile_dir(module, 1))
+            game = self.cc.runs()
+            self.assertTrue(recomp.link([], str(self.install / 'build' / 'ssbu.exe'), None))
+            return game, self.cc.runs()
+
+    def move(self, name):
+        to = self.dir / name / 'deeper'
+        to.parent.mkdir()
+        patiently(os.rename, self.install, to)
+        self.stands(to)
+
+    def test_moved_compiles_nothing_and_a_change_everything(self):
+        game, runtime = self.build()
+        self.assertEqual(game, self.EVERY)
+        self.assertIn('host.c /O2', runtime)
+        self.assertEqual(self.build(), ([], []))
+        self.move('elsewhere')
+        self.assertEqual(self.build(), ([], []))
+        write(self.install / 'deps' / 'llvm' / 'bin' / 'clang-cl.exe', 'the compiler, 2\n')   # (one byte; it says the same version)
+        self.assertEqual(self.build(), (self.EVERY, runtime))
+        self.assertEqual(self.build(), ([], []))
+        self.defines.append('/DMORE')
+        self.assertEqual(self.build(), (self.EVERY, runtime))
+        self.toolchain = self.toolchain.replace('37025', '37026')
+        self.assertEqual(self.build(), (self.EVERY, runtime))
+        write(self.install / 'runtime' / 'lanes.h', '#pragma once\ntypedef struct { u32 s[4]; } V128; /* two */\n')
+        self.assertEqual(self.build(), (self.EVERY, runtime))
+        self.assertEqual(self.build(), ([], []))
+
+    def test_moved_and_changed_at_once(self):
+        """The move itself never hides a change: the other compiler, flag or C runtime is of the new folder."""
+        for change in ('compiler', 'flag', 'C runtime'):
+            with self.subTest(change):
+                self.build()
+                self.move(change.replace(' ', '_'))
+                if change == 'compiler':
+                    write(self.install / 'deps' / 'llvm' / 'bin' / 'clang-cl.exe', 'the compiler, 3\n')
+                elif change == 'flag':
+                    self.defines.append('/DOTHER')
+                else:
+                    self.toolchain = self.toolchain.replace('37025', '37099')
+                self.assertEqual(self.build()[0], self.EVERY)
+
+    def test_moved_without_its_generated_c(self):
+        self.build()
+        module = self.install / 'build' / 'main'
+        self.assertEqual(trim.trim_c(str(module))[1:], (2, None))   # (g_module.c stays)
+        self.assertFalse((module / 'g0000.c').exists())
+        self.assertEqual(self.build(), ([], []))
+        self.move('elsewhere')
+        self.assertEqual(self.build(), ([], []))
+        self.assertFalse(self.needs_c)
+        self.defines.append('/DMORE')
+        with self.tools():
+            self.assertTrue(recomp.c_needed(str(self.install / 'build' / 'main')))
+
+    def test_a_record_with_whole_paths(self):
+        """An older version's record names the sources by their whole paths: read as its own, digests kept."""
+        self.build()
+        module = self.install / 'build' / 'main'
+        path = module / objcache.RECORD
+        data = json.loads(path.read_text())
+        self.assertEqual(sorted(data['sources']), ['g0000.c', 'g0001.c', 'g_module.c'])
+        self.assertNotIn(str(self.dir.name), path.read_text())
+        self.assertNotIn(str(self.dir.name), (self.install / 'build' / 'rt' / objcache.RECORD).read_text())
+        data['sources'] = {str(module / n): v for n, v in data['sources'].items()}
+        path.write_text(json.dumps(data))
+        with mock.patch.object(objcache, 'file_sha', side_effect=AssertionError('a source was read again')):
+            record = objcache.Record(str(module), scan=(objcache.HOOK_SLOTS,))
+            self.assertEqual(record.source(str(module / 'g0001.c'))[1], {objcache.HOOK_SLOTS})
+
+    def test_codecs_and_game_library(self):
+        lib = self.install / 'build' / 'ssbu_game.dll'
+        def objs():
+            return [str(self.install / 'build' / d / n) for d, n in (('rt', 'game_tables.obj'), ('rt', 'nro_table.obj'), ('main', 'g0000.obj'))]
+        for o in objs():
+            write(o, 'object')
+        write(lib, 'the library')
+        def command():
+            return codec_libs.windows_command(str(self.install / 'third_party' / 'opus'), ('include',), ('A',), 'avx2')
+        with self.tools():
+            recomp.library_stamp(str(lib), objs())
+            self.assertTrue(recomp.library_kept(objs(), str(lib)))
+            before = command()
+        self.assertNotIn(self.dir.name, before)
+        self.move('elsewhere')
+        lib = self.install / 'build' / 'ssbu_game.dll'
+        with self.tools():
+            self.assertTrue(recomp.library_kept(objs(), str(lib)))
+            self.assertEqual(command(), before)
+            write(self.install / 'build' / 'main' / 'g0000.obj', 'object 2')
+            self.assertFalse(recomp.library_kept(objs(), str(lib)))
+            self.defines.append('/DMORE')
+        with self.tools():
+            self.assertNotEqual(command(), before)
+
+    def test_placed(self):
+        with mock.patch.object(objcache, 'ROOTS', (os.path.join(os.sep, 'games', 'Smash'),)):
+            here = os.path.join(os.sep, 'games', 'Smash')
+            self.assertEqual(objcache.placed(here), '<install>')
+            self.assertEqual(objcache.placed('/Fo' + os.path.join(here, 'build', 'a.obj')), '/Fo' + os.path.join('<install>', 'build', 'a.obj'))
+            for other in (here + '2', here + ' 2', os.path.join(os.sep, 'games', 'Other', 'x')):   # (a folder beside it is not in it)
+                self.assertEqual(objcache.placed(other), other)
+        with mock.patch.object(objcache, 'ROOTS', (os.sep,)):   # (never a whole drive)
+            self.assertEqual(objcache.placed(os.path.join(os.sep, 'x')), os.path.join(os.sep, 'x'))
+
+
 class LinuxBuildTests(Folder):
     """build_linux.py's game and runtime jobs, with tools/linux/toolchain.py (its clang the made-up compiler)."""
     def setUp(self):
