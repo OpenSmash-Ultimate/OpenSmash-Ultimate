@@ -7,7 +7,8 @@
  *   1. the functions of one block, and main's body, put where they are called;
  *   2. the local variables that are only read and written whole made values (SSA; Braun et al. 2013, "Simple and
  *      Efficient Construction of Static Single Assignment Form"); struct and array ones split into their members first;
- *   3. bitcasts of bitcasts and the same calculation twice in a block folded; what nothing uses left out.
+ *   3. bitcasts of bitcasts and the same calculation twice in a block folded; the same constant or attribute word read
+ *      again below a block that read it (every pc of a dispatch loop has the blocks above it); what nothing uses left out.
  * The helpers with branches (decode_attr, fetch#, comp_) stay functions: the driver puts them in line itself, and the
  * files are smaller than the legalized ones.
  *
@@ -22,7 +23,7 @@
 typedef struct SvBuf { uint32_t *w; size_t n, cap; } SvBuf;
 typedef struct SvFunc { uint32_t id, start, end, label, body, nblocks, nreturns, last_return, ncalls, caller, nparams, inlined, wanted; } SvFunc;   /* where it is in the module; body: after its first label */
 typedef struct SvPhi { uint32_t id, var, block, ops; } SvPhi;   /* ops: into Sv.pool, one for each of its block's predecessors */
-typedef struct SvBlock { uint32_t label, first, end, preds, npreds, filled; } SvBlock;   /* first, end: instructions; preds: into Sv.predpool */
+typedef struct SvBlock { uint32_t label, first, end, preds, npreds, filled, above; } SvBlock;   /* first, end: instructions; preds: into Sv.predpool; above: its immediate dominator */
 typedef struct Sv {
     const uint32_t *a;      /* the module */
     size_t n;
@@ -34,7 +35,7 @@ typedef struct Sv {
     uint32_t *func;         /* a function: its number + 1 */
     uint32_t *glob;         /* where in the module its type, constant or global variable is */
     uint32_t *var;          /* a local variable that is made values: its number + 1 */
-    uint8_t *live;
+    uint8_t *live, written;  /* written: the program has something it may write to: a storage buffer or image */
     SvFunc *f; uint32_t nf, fcap;
     SvBuf out, vars, body, split;  /* the new module; the function's variables; its instructions; those rewritten by sv_split */
     SvBuf globals;          /* pointer types and undefined values this adds */
@@ -117,7 +118,7 @@ static uint32_t sv_kind(uint32_t op) {
     if (op >= 207 && op <= 215) return SV_RESULT | SV_PURE | SV_SAME;                                 /* derivatives */
     if (op >= 227 && op <= 242 && op != 228) return SV_RESULT;                                        /* atomics */
     switch (op) {
-    case 12: case SV_CHAIN: case 79: case SV_CONSTRUCT: case SV_EXTRACT: case SV_INSERT: return SV_RESULT | SV_PURE | SV_SAME;   /* 12: extended (GLSL.std.450) */
+    case 12: case SV_CHAIN: case 77: case 79: case SV_CONSTRUCT: case SV_EXTRACT: case SV_INSERT: return SV_RESULT | SV_PURE | SV_SAME;   /* 12: extended (GLSL.std.450) */
     case 86: case 87: case 88: case 89: case 90: case 95: case 96: case 97: case 98: case 100: case 103: case 104: case 105: case 106: case 107:
     case SV_LOAD: return SV_RESULT | SV_PURE;
     case SV_CALL: case SV_VARIABLE: case 60: return SV_RESULT;
@@ -470,7 +471,7 @@ static int sv_blocks(Sv *s, uint32_t label) {
             if (inside) return 0;   /* (a block without its last instruction) */
             if (!s->nb == (op == SV_LABEL)) return 0;   /* (the first one's label isn't in body; the others begin with theirs) */
             if (!SV_GROW(s->b, s->nb + 1, s->bcap)) return 0;
-            s->b[s->nb] = (SvBlock){s->nb ? s->body.w[i + 1] : label, s->nins, 0, 0, 0, 0};
+            s->b[s->nb] = (SvBlock){s->nb ? s->body.w[i + 1] : label, s->nins, 0, 0, 0, 0, 0};
             s->place[s->b[s->nb].label] = s->nb + 1;
             s->nb++;
             inside = 1;
@@ -499,7 +500,31 @@ static int sv_blocks(Sv *s, uint32_t label) {
             if (!SV_GROW(s->predpool, s->npredpool + 1, s->predcap)) return 0;
         }
     }
+    /* The nearest block that every way to a block goes through (it is written before the block, and what goes back
+     * to a loop's head is below that head). Where the ways in don't tell, the function's first block: right for any. */
+    for (uint32_t b = 1; b < s->nb; b++) {
+        uint32_t up = ~0u, back = 0, last = s->b[b].end - 1;
+        int loop = last > s->b[b].first && (s->body.w[s->ins[last - 1]] & 0xFFFF) == 246;
+        for (uint32_t k = 0; k < s->b[b].npreds; k++) {
+            uint32_t p = s->predpool[s->b[b].preds + k];
+            if (p >= b) { back++; continue; }
+            if (up == ~0u) up = p;
+            while (up != p) { if (up > p) up = s->b[up].above; else p = s->b[p].above; }
+        }
+        s->b[b].above = up == ~0u || back > (uint32_t)loop ? 0 : up;
+    }
     return 1;
+}
+/* A load or a buffer's fetch from what nothing writes meanwhile: the same operands, the same value. */
+static int sv_read_only(const Sv *s, const uint32_t *w) {
+    uint32_t op = w[0] & 0xFFFF;
+    if (op == 95) return !s->written;
+    if (op != SV_LOAD) return 0;
+    uint32_t v = w[3], g = s->glob[v];
+    if (g) return (s->a[g] & 0xFFFF) == SV_VARIABLE && s->a[g + 3] == 0;   /* a texture, a sampler */
+    const uint32_t *d = s->def[v] && !(s->def[v] & SV_PHI) ? s->body.w + s->ins[s->def[v] - 1] : NULL;
+    if (!d || (d[0] & 0xFFFF) != SV_CHAIN || !(g = s->glob[d[3]]) || (s->a[g] & 0xFFFF) != SV_VARIABLE) return 0;
+    return s->a[g + 3] == 0 || (s->a[g + 3] == 2 && !s->written);
 }
 
 static uint32_t *sv_def(Sv *s, uint32_t id) {   /* an id's instruction in this function, or NULL */
@@ -605,14 +630,19 @@ static void sv_function(Sv *s, const SvFunc *f) {
             if (!(kind & SV_RESULT)) continue;
             s->def[w[2]] = i + 1;
             uint32_t same = sv_fold(s, w);
-            if (!same && kind & SV_SAME) {
+            int wide = sv_read_only(s, w);   /* (these for every block below, the rest for its own block) */
+            if (!same && (kind & SV_SAME || wide)) {
                 uint32_t h = w[0] * 0x9E3779B1u ^ w[1];
                 for (uint32_t k = 3; k < len; k++) h = (h ^ w[k]) * 0x9E3779B1u, h ^= h >> 15;
                 for (h &= slots - 1; s->seen[h]; h = (h + 1) & (slots - 1)) {
                     uint32_t j = s->seen[h] - 1;
-                    if (j < s->b[b].first) continue;   /* (another block's) */
+                    if (j < s->b[b].first && !wide) continue;
                     const uint32_t *o = s->body.w + s->ins[j];
-                    if (o[0] == w[0] && o[1] == w[1] && !memcmp(o + 3, w + 3, (size_t)(len - 3) * 4)) { same = o[2]; break; }
+                    if (o[0] == w[0] && o[1] == w[1] && !memcmp(o + 3, w + 3, (size_t)(len - 3) * 4)) {
+                        uint32_t c = b;
+                        while (j < s->b[c].first && c) c = s->b[c].above;
+                        if (j >= s->b[c].first && j < s->b[c].end) { same = o[2]; break; }
+                    }
                 }
                 if (!same) s->seen[h] = i + 1;
             }
@@ -735,12 +765,14 @@ static int spirv_simplify(const uint32_t *words, size_t count, uint32_t **result
             if (!f->nblocks) goto done;
             in = 0;
         } else if (op == SV_RETURN || op == SV_RETURN_VALUE) f->nreturns++;
+        else if (op == 99 || (op >= 227 && op <= 242)) s.written = 1;
         last_op = op;
         i += len;
     }
     if (in || !entry || !s.func[entry]) goto done;
     for (size_t i = 5; i < s.globals_end; i += words[i] >> 16)   /* (a decoration of a value - precise - would have to follow it) */
         if ((words[i] & 0xFFFF) == 71 && !s.glob[words[i + 1]]) goto done;
+        else if (((words[i] & 0xFFFF) == 71 && words[i + 2] == 3) || ((words[i] & 0xFFFF) == SV_VARIABLE && words[i + 3] == 12)) s.written = 1;   /* BufferBlock, StorageBuffer */
     for (uint32_t k = 0; k < s.nf; k++)
         for (uint32_t i = s.f[k].body; i < s.f[k].end; i += words[i] >> 16)
             if ((words[i] & 0xFFFF) == SV_CALL) {

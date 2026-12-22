@@ -63,7 +63,7 @@ static inline void shader_cache_file(char *out, size_t n, const char *dir, int s
  * alone). `library` is what made the SPIR-V (gpu_spirv.h's spirv_glslang_version: the shim's
  * revision and glslang's version, in hex), so that another ssbu_glslang.dll - a newer glslang, a
  * changed shim - never reads this one's files: it makes its own. */
-#define SHADER_CACHE_SPV_VERSION (SHADER_CACHE_VERSION * 100 + 2)
+#define SHADER_CACHE_SPV_VERSION (SHADER_CACHE_VERSION * 100 + 3)
 /* The SPIR-V of the exact-f32tof16 translation (gpu_shader.h shader_exact_f16: AMD cards, #353) is another, under
  * names of its own: version SHADER_CACHE_SPV_VERSION + this. Every other card's names stay as they are. */
 #define SHADER_CACHE_SPV_EXACT_F16 50

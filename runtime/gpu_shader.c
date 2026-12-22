@@ -2160,47 +2160,33 @@ static void put_finish(Str *out, int msl) {
  * vertex program has this once for each attribute, and unrolled the loop was most of the program: 18 KB of GPU code and
  * 200 registers on a Radeon, two thirds of a second to make a pipeline with nine attributes. Every format, alignment
  * and component gives the same bits (tests/test_vertex_fetch.py).
- *   The format's part is the same for a whole draw: which sizes (0x01 to 0x34) are known, have 32 or 16 bits a component
- * (0x30: 10, 10, 10, 2; the rest 8), and have a second, third and fourth component, as a bit for each size.
+ *   The format's part is the same for a whole draw, so the draw works it out (shader_attr_words, gpu_shader.h: what a's
+ * words are).
  *   The words are put together at the address first (sh: 0 to 24 bits into the first), so each component is at a fixed
  * place. (x << 1) << (31 - sh) is x << (32 - sh), and 0 when sh is 0. A component's word is picked, its bits moved to
- * the word's top (left) and back down (up), with its sign or without: shorter than
- * every width's own form made and one picked (3.6 % of a Radeon's vertex code). */
+ * the word's top and back down (up), with its sign or without. */
 static const char VERTEX_FETCH_WORDS[] =
-    "uint4 decode_attr(uint4 w, uint w4, uint addr, uint fmt) {\n"
-    "  uint size = (fmt >> 21) & 0x3Fu, type = (fmt >> 27) & 7u, at = size & 31u;\n"
-    "  bool low = size < 32u, b10 = size == 0x30u;\n"
-    "  bool known = (((low ? 0x290C843Eu : 0x1D0000u) >> at) & 1u) != 0u;\n"
-    "  bool b32 = low && ((0x40016u >> at) & 1u) != 0u, b16 = low && ((0x8008028u >> at) & 1u) != 0u;\n"
-    "  bool4 has = bool4(true, (((low ? 0x108843Eu : 0xD0000u) >> at) & 1u) != 0u,\n"
-    "                    (((low ? 0x8042Eu : 0x90000u) >> at) & 1u) != 0u, (((low ? 0x40Au : 0x90000u) >> at) & 1u) != 0u);\n"
-    "  uint sh = (addr & 3u) * 8u;\n"
-    "  uint4 a = (w >> sh) | ((uint4(w.yzw, w4) << 1u) << (31u - sh));\n"
-    "  uint4 left = b32 ? uint4(0u, 0u, 0u, 0u) : b16 ? uint4(16u, 0u, 16u, 0u) : b10 ? uint4(22u, 12u, 2u, 0u) : uint4(24u, 16u, 8u, 0u);\n"
-    "  uint4 up = b32 ? uint4(0u, 0u, 0u, 0u) : b16 ? uint4(16u, 16u, 16u, 16u) : b10 ? uint4(22u, 22u, 22u, 30u) : uint4(24u, 24u, 24u, 24u);\n"
-    "  float4 scale = b32 ? float4(4294967295.0f, 4294967295.0f, 4294967295.0f, 4294967295.0f) : b16 ? float4(65535.0f, 65535.0f, 65535.0f, 65535.0f)\n"
-    "               : b10 ? float4(1023.0f, 1023.0f, 1023.0f, 3.0f) : float4(255.0f, 255.0f, 255.0f, 255.0f);\n"
-    "  uint4 t = (b32 ? a : b16 ? a.xxyy : a.xxxx) << left, v = t >> up;\n"
-    "  int4 sv = asint(t) >> up;\n"
-    "  bool is_sn = type == 1u, is_un = type == 2u, is_ss = type == 6u, conv = is_sn || is_un || is_ss || type == 5u;\n"
-    "  float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f);\n"
-    "  float4 f = (is_sn || is_ss ? float4(sv) : float4(v)) / (is_sn ? scale * 0.5f - 0.5f : is_un ? scale : one);\n"
-    "  if (is_sn) f = max(f, -one);\n"
-    "  uint4 r = conv ? asuint(f) : type == 7u && b16 ? asuint(f16tof32(v)) : type == 3u ? asuint(sv) : v;\n"
-    "  uint4 o = has ? r : uint4(0u, 0u, 0u, conv || type == 7u ? 0x3F800000u : 1u);\n"
-    "  o = (fmt >> 31u) != 0u ? o.zyxw : o;\n"
-    "  return known ? o : uint4(0u, 0u, 0u, 0x3F800000u);\n"
+    "uint4 decode_attr(uint4 w, uint w4, uint sh, uint4 a) {\n"
+    "  bool b32 = (a.x & 1u) != 0u, b16 = (a.x & 2u) != 0u;\n"
+    "  uint4 t = (w >> sh) | ((uint4(w.yzw, w4) << 1u) << (31u - sh)), up = (a.w >> uint4(15u, 15u, 15u, 20u)) & 31u;\n"
+    "  t = (b32 ? t : b16 ? t.xxyy : t.xxxx) << ((a.w >> uint4(0u, 5u, 10u, 31u)) & 31u);\n"
+    "  uint4 v = (a.x & 4u) != 0u ? asuint(asint(t) >> up) : t >> up;\n"
+    "  float s = asfloat(a.z);\n"
+    "  float4 f = ((a.x & 32u) != 0u ? float4(v) : float4(asint(v))) / float4(s, s, s, (a.w >> 25u) != 0u ? float(a.w >> 25u) : s);\n"
+    "  if ((a.x & 16u) != 0u) f = max(f, float4(-1.0f, -1.0f, -1.0f, -1.0f));\n"
+    "  v = (a.x & 8u) != 0u ? asuint(f) : (a.x & 64u) != 0u ? asuint(f16tof32(v)) : v;\n"
+    "  bool4 has = bool4((a.x & 128u) != 0u, (a.x & 256u) != 0u, (a.x & 512u) != 0u, (a.x & 1024u) != 0u);\n"
+    "  return has ? v : uint4(0u, 0u, 0u, (a.x & 2048u) != 0u ? 0x3F800000u : 1u);\n"
     "}\n";
 static void put_vertex_fetch_words(Str *out) { put_bytes(out, VERTEX_FETCH_WORDS, sizeof VERTEX_FETCH_WORDS - 1); }
+/* (The branch is never dropped for a flag of the draw's: with it each attribute's part stays a block of its own, and a
+ * Radeon's driver makes the pipeline in 180 ms, 225 as one block.) */
 static void put_fetch_words(Str *out, u32 n) {
     put(out, "uint4 fetch%u(uint vid, uint iid) {\n"
              "  uint4 a = params.attr[%u], o = uint4(0u, 0u, 0u, 0x3F800000u);\n"
-             "  if ((a.x & 0x40u) == 0u && a.w != 0u) {\n"
-             /* (never a division by 0, even in the branch not taken: undefined in SPIR-V, NVIDIA's compiler took
-              * the divisor for nonzero and the instanced branch always - every vertex read from index -1) */
-             "    uint index = a.z != 0u ? params.base.y + iid / max(a.z, 1u) : vid;\n"
-             "    uint addr = index * a.y + ((a.x >> 7) & 0x3FFFu), i_ = addr >> 2u;\n"
-             "    o = decode_attr(uint4(vb%u[i_], vb%u[i_ + 1u], vb%u[i_ + 2u], vb%u[i_ + 3u]), vb%u[i_ + 4u], addr, a.x);\n"
+             "  if ((a.x & 0x1000u) != 0u) {\n"
+             "    uint addr = vid * (a.x >> 20u) + a.y, i_ = addr >> 2u;\n"
+             "    o = decode_attr(uint4(vb%u[i_], vb%u[i_ + 1u], vb%u[i_ + 2u], vb%u[i_ + 3u]), vb%u[i_ + 4u], (addr & 3u) * 8u, a);\n"
              "  }\n"
              "  return o;\n"
              "}\n", n, n, n, n, n, n, n);

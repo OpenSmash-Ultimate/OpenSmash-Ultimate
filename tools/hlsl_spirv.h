@@ -558,6 +558,10 @@ static HsVal hs_binary_op(Hs *h, uint32_t op, HsVal *a, HsVal *b) {
         }
         return v;
     }
+    if ((op == '&' || op == '|' || op == '^') && na != nb) {   /* (as glslang: a constant for each component there, not a vector made of one) */
+        if (a->k == HS_V_CONST) hs_convert(h, a, HS_VEC(HS_BASE(a->t), na = n));
+        if (b->k == HS_V_CONST) hs_convert(h, b, HS_VEC(HS_BASE(b->t), nb = n));
+    }
     uint32_t x = hs_id(h, a), y = hs_id(h, b);
     if (op == '*' && base == HS_FLOAT && na != nb) return hs_made(t, na == 1 ? hs_op2(h, 142, t, y, x) : hs_op2(h, 142, t, x, y));
     if (na < n) x = hs_smear(h, HS_VEC(HS_BASE(a->t), n), x);
