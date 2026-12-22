@@ -9,7 +9,9 @@ Which side a function is on is only a matter of speed: tools/coverage/13.0.5_hot
 file's SHA-256, the offsets of its hot functions) lists the functions that take the time of a fight, a rollback and
 online play, as counted in the running game (tools/dev/occcount.py, occhot.py); those stay on clang, the rest go to occ.
 A module the list does not hold (a mod's, another game version's), or whose file is not the listed one, stays on
-clang whole.
+clang whole. So do the functions of tools/coverage/13.0.5_untested.txt: those with a way through our compiler that no test
+has been over (tools/dev/occuntested.py makes it). That list is one compiler's: with another tools/occ_opt.c than it was made
+with, every module stays on clang until it is made again.
 
 SSBU_OCC: unset or 0: off. 1: all but the hot functions (SSBU_OCC_HOT=<file> reads another list). cold: only the
 functions the coverage list (tools/coldcode.py) never saw run. all: every function occ can take (for the tests: the
@@ -31,6 +33,7 @@ import coldcode
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
 HOT = os.path.join(TOOLS, "coverage", "13.0.5_hot.txt")
+UNTESTED = os.path.join(TOOLS, "coverage", "13.0.5_untested.txt")
 LISTING = "occ.tsv"
 HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SUFFIX = "_occ.obj"
@@ -80,6 +83,22 @@ def _entry(name, env=None):
 
 
 @functools.lru_cache(maxsize=None)
+def _compiler_listed():
+    """Whether the list of untested functions was made with this tools/occ_opt.c."""
+    import occ_opt
+    try:
+        with open(UNTESTED, encoding="ascii", errors="replace") as f:
+            return any(line.split() == ["#", "compiler", occ_opt.digest()] for line in f if line.startswith("#"))
+    except OSError:
+        return False
+
+
+def _untested(name):
+    """The module's entry in that list, None without one (occ takes nothing of it then)."""
+    return coldcode._load(UNTESTED).get(name) if _compiler_listed() else None
+
+
+@functools.lru_cache(maxsize=None)
 def _tools_digest():
     """The compiler's own sources, and the runtime headers whose layout it writes into code (Cpu, RtHook)."""
     import cc
@@ -102,6 +121,9 @@ def fingerprint_tag(name, env=None):
     if m == "all":
         return f"\nocc all {tier(env)}{counted} {_tools_digest()}"
     e = _entry(name, env)
+    if m == "hot" and e:
+        u = _untested(name)
+        return f"\nocc {m} {e[1]} {u[1]} {tier(env)}{counted} {_tools_digest()}" if u else ""
     return f"\nocc {m} {e[1]} {tier(env)}{counted} {_tools_digest()}" if e else ""
 
 
@@ -117,9 +139,18 @@ def chosen(name, path, funcs, log=print, env=None):
     ran = coldcode.listed(name, path, starts, e, log) if e else None
     if ran is None:
         return set()
+    if m == "hot":
+        if not _compiler_listed():
+            log(f"{name}: tools/occ_opt.c is not the one {os.path.basename(UNTESTED)} was made with (tools/dev/occuntested.py): all of it by clang")
+            return set()
+        untested = coldcode.listed(name, path, starts, _untested(name), log)
+        if untested is None:
+            return set()
+    else:
+        untested = set()
     # (a script function clang would only get unoptimised, coldcode.big_threshold: ours is the faster code)
     big = coldcode.big_threshold(env) if m == "hot" and coldcode.big_scope(name, env) else 0
-    return set(starts) - ran | ({a for a, size in funcs if size // 4 > big} if big else set())
+    return (set(starts) - ran | ({a for a, size in funcs if size // 4 > big} if big else set())) - untested
 
 
 def helper_files(tag, helpers):
