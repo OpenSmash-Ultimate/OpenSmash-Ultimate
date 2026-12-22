@@ -3857,8 +3857,8 @@ static VkPipeline get_pipeline(const PipeKey *k, const VShader *vs, const VShade
 /* ---- the warm list ------------------------------------------------------------------------------------ */
 /* "<shader cache>/vulkan_<vendor>_<device>.warm": a header, then a record for each pipeline the game drew
  * with whose programs are glslang's, and each of its compute programs, in the order of their first use.
- * It is for the SPIR-V files of one translator and one ssbu_glslang.dll (the header says which: another
- * starts the list again, as it makes its SPIR-V again). Records are added as pipelines are made, each
+ * The header says which translator and ssbu_glslang.dll wrote it last; another one keeps the records
+ * (warm_head_fits) and writes its own there. Records are added as pipelines are made, each
  * with a checksum: a torn or doubled one is left out when the list is read, and the file written again
  * without it. The list holds WARM_RECORDS at most (the shipped records and the card's own: 32,768 since the shipped list
  * passed 16,384 with Fountain of Dreams' reflections, #395); SSBU_VK_WARM=0 makes nothing from it at the start (it is
@@ -3990,6 +3990,17 @@ static void warm_shader_put(const WarmKey *k) {
     }
 }
 
+/* Whether a list's records are this build's: their layout alone. They name the game's own programs and pipeline states, not
+ * SPIR-V, so another translator or ssbu_glslang.dll makes its files again but keeps the lists, the card's and the shipped one
+ * (before, a new library left every pipeline to its first draw until new lists were played together). */
+static int warm_head_fits(const void *list, const WarmHeader *head) {
+    WarmHeader h;
+    memcpy(&h, list, sizeof h);
+    h.spv_version = head->spv_version;
+    h.library = head->library;
+    return !memcmp(&h, head, sizeof h);
+}
+
 /* The list read (its good records, once each: warm_records, and the table of their programs), the file put
  * right if it was not, and opened for more. */
 static void warm_list_open(void) {
@@ -4047,12 +4058,14 @@ static void warm_list_open(void) {
     u8 *ship = NULL;
     if (slash) { strcpy(slash + 1, "vulkan_pipelines.warm"); ship = read_file(shipped, &ship_size); }
     if (!ship) ship = read_file("media/vulkan_pipelines.warm", &ship_size);
-    /* (made on NVIDIA, under the plain SPIR-V version: its records name programs and pipeline states, not SPIR-V,
-     * so it serves the exact-f32tof16 names as well, #353 - taken with this start's header) */
-    WarmHeader plain = head;
-    plain.spv_version = SHADER_CACHE_SPV_VERSION;
-    if (ship && (ship_size < sizeof head || (memcmp(ship, &head, sizeof head) && memcmp(ship, &plain, sizeof head)))) { free(ship); ship = NULL; }
+    /* (made on NVIDIA under one translator: its records serve every card and translator, #353 - taken with this start's header) */
+    if (ship && (ship_size < sizeof head || !warm_head_fits(ship, &head))) { free(ship); ship = NULL; }
     if (ship) memcpy(ship, &head, sizeof head);
+    int renamed = 0;
+    if (data && size >= sizeof head && memcmp(data, &head, sizeof head) && warm_head_fits(data, &head)) {
+        memcpy(data, &head, sizeof head);   /* (another translator's: written again below, under this one's header) */
+        renamed = 1;
+    }
     int joined = 0, fresh = 0;
     if (ship) {
         if (data && size >= sizeof head && !memcmp(data, &head, sizeof head)) {
@@ -4077,7 +4090,7 @@ static void warm_list_open(void) {
             fprintf(stderr, "[vulkan] warm start: the shipped list of pipelines, %u records (none for this card yet)\n", (u32)((size - sizeof head) / sizeof(WarmRecord)));
         }
     }
-    int rewrite = !data || joined || recovered_header;
+    int rewrite = !data || joined || recovered_header || renamed;
     u32 n = 0;
     if (data && (size < sizeof head || memcmp(data, &head, sizeof head))) { size = 0; rewrite = 1; }
     else if (data) {

@@ -26,6 +26,7 @@ static WarmRecord *warm_records;
 static u32 warm_nrecords;
 static int warm_record_ok(WarmRecord *r) { return r->value != 0; }
 static int warm_see(WarmRecord *r) { return 1; }
+static int renamed;
 static int check(int joined, int recovered_header, int present, int valid) {
     unsigned int head = 42;
     unsigned int bytes[] = {42, valid};
@@ -40,6 +41,8 @@ int main(void) {
     if (!check(0, 0, 0, 1)) return 3;
     if (check(0, 0, 1, 1)) return 4;
     if (!check(0, 0, 1, 0)) return 5;
+    renamed = 1;
+    if (!check(0, 0, 1, 1)) return 6;
     puts("ok"); return 0;
 }
 '''
@@ -56,6 +59,39 @@ int main(void) {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_list_serves_every_translator_but_one_layout(self):
+        source = (ROOT / 'runtime/gpu_vk.c').read_text()
+        header = next(line for line in source.splitlines() if line.startswith('typedef struct WarmHeader'))
+        start = source.index('static int warm_head_fits(')
+        block = source[start:source.index('\n}\n', start) + 3]
+        harness = r'''
+#include <stdio.h>
+#include <string.h>
+typedef unsigned int u32;
+''' + header + block + r'''
+int main(void) {
+    WarmHeader now = {"OSVKWRM", 440, 384, 1002, 11, 1, 0}, list = now;
+    if (!warm_head_fits(&list, &now)) return 1;
+    list.library = 12; list.spv_version = 1001;
+    if (!warm_head_fits(&list, &now)) return 2;
+    if (now.library != 11 || list.library != 12) return 3;
+    list = now; list.list_version = 2; if (warm_head_fits(&list, &now)) return 4;
+    list = now; list.record_size = 448; if (warm_head_fits(&list, &now)) return 5;
+    list = now; list.key_size = 392; if (warm_head_fits(&list, &now)) return 6;
+    list = now; list.magic[0] = 'X'; if (warm_head_fits(&list, &now)) return 7;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            src, exe = Path(directory) / 'head.c', Path(directory) / 'head.exe'
+            src.write_text(harness)
+            built = subprocess.run(
+                [cc.CLANG, '/nologo', *cc.LINK_FLAGS, str(src), '/Fo' + directory + os.sep, '/Fe' + str(exe),
+                 '/link', *cc.LINK_OPTIONS] if os.name == 'nt' else ['cc', '-std=c11', str(src), '-o', str(exe)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertEqual(subprocess.run([str(exe)]).returncode, 0)
 
     def test_headerless_recovery_keeps_backup(self):
         source = (ROOT / 'runtime/gpu_vk.c').read_text()
