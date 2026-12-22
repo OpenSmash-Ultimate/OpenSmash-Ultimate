@@ -22,6 +22,7 @@ difference. A function the scripts have in common is checked once. Exit code 0: 
 import ctypes
 import glob
 import hashlib
+import json
 import os
 import re
 import struct
@@ -119,7 +120,8 @@ class Sweep:
         self.blocks()
 
     def blocks(self):
-        """The first instruction of every block (a superset of what occ has), and the blocks that lead to each."""
+        """Where a run may start: the first instruction of every block and the one after every call (a script is thousands of
+        calls in a row, and a run ends at the first bad pointer); and the blocks that lead to each."""
         w, n = self.words.astype("i8"), len(self.words)
         at = np.arange(n)
         off = np.zeros(n, "i8")
@@ -138,7 +140,7 @@ class Sweep:
         good = jump & (func >= 0) & (to >= 0) & (to < n)
         good[good] = func[to[good]] == func[good]
         lead[to[good]] = True
-        lead[1:][jump | ((w & 0xFFFFFC1F) == 0xD65F0000) | ((w & 0xFFFFFC1F) == 0xD61F0000)] = True
+        lead[1:][jump | ((w & 0xFC000000) == 0x94000000) | ((w & 0xFFFFFC1F) == 0xD63F0000) | ((w & 0xFFFFFC1F) == 0xD65F0000) | ((w & 0xFFFFFC1F) == 0xD61F0000)] = True
         tabs, targets = np.frombuffer(self.module.tabs, "<u4").reshape(-1, 4), np.frombuffer(self.module.targets, "<u4")
         arcs = [(at[good], to[good])]
         for pc, first, count, _p in tabs.tolist():
@@ -264,13 +266,14 @@ class Sweep:
     def replay(self, lib, kept, times=6):
         """Each difference kept (and each run where the reference did not repeat itself), again: the same function, state and
         turned branches, alone, in a fresh process each time. All go to differences.json, with what came of it."""
-        import json
         def save():
             with open(os.path.join(self.work, "differences.json"), "w") as f:
                 json.dump(kept, f, indent=1)
         save()
         times_of = {}
         for d in kept:
+            if "again" in d or "--noreplay" in sys.argv:   # (an earlier run's)
+                continue
             times_of[d["address"]] = times_of.get(d["address"], 0) + 1
             if times_of[d["address"]] > 3:   # (three of a function)
                 continue
@@ -304,11 +307,14 @@ class Sweep:
             if len(old["got"]) != len(w) or int(old["seed"]) != seed:
                 raise SystemExit(f"{state}: another module's or seed's")
             got, anywhere, history, met, runs, first = old["got"], old["anywhere"], old["history"], old["met"], old["runs"], int(old["round"])
+            if os.path.exists(os.path.join(self.work, "differences.json")):
+                kept = json.load(open(os.path.join(self.work, "differences.json")))
+                diffs = {int(d["address"], 16): f"round {d['round']}: {d['line']}" for d in kept if d["kind"] != "SELF"}
         for r in range(first, rounds):
             if time.time() - START > 60 * float(arg("--minutes", "1e9")):
                 break
             rng = np.random.default_rng((seed, r))
-            strong = got | got >> 4
+            strong = got | got >> 4 if r < turning + 4 else got & 15   # (later: what no run to the end of the function has been over)
             full = (strong & 1 > 0) & (~cond | ((strong & 6) == 6))
             unfull = self.inside & ~full
             need = np.concatenate([[0], np.cumsum(unfull)])
@@ -342,7 +348,7 @@ class Sweep:
             exe, path = self.build(lib, self.turn(turned), todo, enter)
             entered = np.bincount(func[enter], minlength=len(self.funcs)) if len(enter) else np.zeros(len(self.funcs), "i8")
             size = np.where(todo, order[1] + 40 + 200 * entered, 0).cumsum()
-            cuts = np.unique(np.searchsorted(size, np.linspace(0, size[-1], self.jobs * 6 + 1)[1:-1]))
+            cuts = np.unique(np.searchsorted(size, np.linspace(0, size[-1], min(self.jobs * 6, self.jobs + int(todo.sum()) // 60) + 1)[1:-1]))
             parts = list(zip([0, *cuts.tolist()], [*cuts.tolist(), len(self.funcs)]))
             fresh = np.zeros(len(w), "u1")
 
@@ -350,9 +356,12 @@ class Sweep:
                 a, b = p
                 while a < b:
                     out = os.path.join(self.work, f"cov{p[0]}.bin")
-                    with open(out + ".at", "w") as err:
+                    for _try in range(30):   # (now and then Windows has put something of its own where the image must go)
+                      with open(out + ".at", "w") as err:
                         q = subprocess.run([exe, self.image, f"{self.base:x}", self.work, str(a), str(b), str(states), str(seed), path, str(int(self.plugin)), out],
                                            stdout=subprocess.PIPE, stderr=err, text=True)
+                      if q.returncode != 2 or "cannot map the image" not in open(out + ".at").read():
+                          break
                     for line in q.stdout.splitlines():
                         if line.startswith(("trap", "call ", " x0")):
                             print("    " + line[:200])
@@ -373,6 +382,7 @@ class Sweep:
                         last = open(out + ".at").read().split()
                         stop = int(last[-1]) if last and last[-1].isdigit() else a
                         ended.append((self.funcs[stop][0] + self.base, q.returncode & 0xFFFFFFFF))
+                        diffs.setdefault(self.funcs[stop][0] + self.base, f"round {r}: {self.funcs[stop][0] + self.base:x}: the program ended with {q.returncode & 0xFFFFFFFF:#x}")
                     for k in range(a, stop):
                         s, n = order[0][k], order[1][k]
                         if at + n > len(data):
@@ -396,7 +406,7 @@ class Sweep:
             ways = cond & (strong & 1 > 0)
             line = (f"  round {r}: {int(todo.sum()):,} functions; {len(enter):,} entries; so far {100 * (strong[self.inside] & 1).mean():.2f} % of instructions "
                     f"({100 * (((anywhere | anywhere >> 4)[self.inside] & 1) > 0).mean():.2f} % with the blocks started in), "
-                    f"{50 * (((strong[cond] >> 1) & 1).mean() + ((strong[cond] >> 2) & 1).mean()):.2f} % of branch ways; {len(diffs)} functions differ; {time.time() - t0:.0f} s"
+                    f"{50 * (((strong[cond] >> 1) & 1).mean() + ((strong[cond] >> 2) & 1).mean()):.2f} % of branch ways (to the end of a run {100 * (got[self.inside] & 1).mean():.2f}, {50 * ((got[cond] >> 1 & 1).mean() + (got[cond] >> 2 & 1).mean()):.2f}); {len(diffs)} functions differ; {time.time() - t0:.0f} s"
                     + (f"; ended {len(ended)}: {[(hex(a), hex(c)) for a, c in ended[:3]]}" if ended else ""))
             print(line, flush=True)
         ran = np.concatenate([[0], np.cumsum(((got | got >> 4) & 1) > 0)])
@@ -422,20 +432,38 @@ def main():
     os.makedirs(os.path.join(work, "lib"), exist_ok=True)
     lib = {"dir": os.path.join(work, "lib"), "n": 0, "objects": [], "harness": os.path.join(work, "occsweep.obj")}
     cc.compile_one(os.path.join(HERE, "occsweep.c"), lib["harness"])
-    seen, bad, t0, sums = set(), 0, time.time(), np.zeros(8, "i8")
+    seen, unfinished, bad, t0, sums = set(), [], 0, time.time(), np.zeros(8, "i8")
     for p in paths:
         name, base = os.path.basename(p).removesuffix(".nro"), 0
         base = recomp.MODULES.get(name) or nro_base(p)
         s = Sweep(p, os.path.join(dump, "modules", name + ".reloc.bin"), base, work, seen, jobs)
         if not s.funcs:
             continue
+        summary = os.path.join(s.work, "summary.json")
+        if "--resume" in sys.argv and os.path.exists(summary):
+            old = json.load(open(summary))
+            if old["rounds"] >= rounds:
+                sums += old["sums"]
+                bad += old["sums"][7]
+                continue
+        if time.time() - START > 60 * float(arg("--minutes", "1e9")):
+            print(f"== {name}: not begun, no time", flush=True)
+            unfinished.append(name)
+            continue
         stats = s.prepare(lib)
         print(f"== {name}: {s.total:,} functions, {len(s.funcs):,} to run ({len(s.left)} left to clang{', a plugin' if s.plugin else ''}), {stats['insns']:,} instructions, "
               f"{len(templates):,} statements; {time.time() - t0:.0f} s", flush=True)
         diffs, runs, got, cond, never = s.run(lib, rounds, states, seed)
         strong = got | got >> 4
-        sums += [len(s.done), int(s.inside.sum()), int((strong[s.inside] & 1).sum()), int((got[s.inside] & 1).sum()), 2 * int(cond.sum()),
+        mine = [len(s.done), int(s.inside.sum()), int((strong[s.inside] & 1).sum()), int((got[s.inside] & 1).sum()), 2 * int(cond.sum()),
                  int((strong[cond] >> 1 & 1).sum() + (strong[cond] >> 2 & 1).sum()), len(never), len(diffs)]
+        sums += mine
+        reached = int(np.load(os.path.join(s.work, "state.npz"))["round"])
+        if reached >= rounds:
+            with open(summary, "w") as f:
+                json.dump({"rounds": rounds, "sums": mine}, f)
+        else:
+            unfinished.append(f"{name} after round {reached}")
         print(f"   {runs[0]:,} runs: agreed to the end {runs[1]:,}, to the same bad access {runs[2]:,}, no verdict {runs[3]:,}, differ {runs[4]:,}, own memory {runs[5]:,}; "
               f"functions no run went into {len(never)}: {[hex(base + a) for a in never[:4]]}", flush=True)
         for a, line in sorted(diffs.items())[:int(arg("--show", "12"))]:
@@ -444,6 +472,8 @@ def main():
     if sums[1]:
         print(f"TOTAL {sums[0]:,} functions, {sums[1]:,} instructions: run {100 * sums[2] / sums[1]:.2f} % (to the end of an agreeing run {100 * sums[3] / sums[1]:.2f} %), "
               f"branch ways {100 * sums[5] / max(1, sums[4]):.2f} %; never entered {sums[6]:,}; DIFFERENT {sums[7]:,} functions; {time.time() - t0:.0f} s")
+    if unfinished:
+        print(f"NOT FINISHED ({len(unfinished)}): {', '.join(unfinished[:8])}")
     return 1 if bad else 0
 
 

@@ -206,6 +206,12 @@ static void arrive(J *j, u32 t) {
 }
 static void wants(J *j, u32 regs, int why) { if (regs & ~j->s.tc || j->s.vc != ~0u) WRONG(why); }
 
+/* For tools/dev/occcases.c, which counts the ways through this file: what the code below is for, from here on */
+#ifndef FOR
+#define FOR(j, what, i) ((void)0)
+#endif
+enum { FOR_FUNCTION, FOR_DECODE, FOR_CODE, FOR_NEXT, FOR_STUB };   /* the function; instruction i's decoding, its code, the way from i into the next block; stub i */
+
 static void die(J *j, const char *what) { (void)j; fprintf(stderr, "occ_opt: %s\n", what); abort(); }
 
 /* ------------------------------------------------------------------ encoder */
@@ -1769,7 +1775,7 @@ static int analyse(J *j) {
     int calls = 0, need_frame = 0, shifts = 0, nans = 0;
     for (u32 i = 0; i < n; i++) {
         u32 pc = j->start + 4 * i, w; memcpy(&w, in->img + pc, 4);
-        Ins *q = &j->ins[i]; decode(in, pc, w, q);
+        Ins *q = &j->ins[i]; FOR(j, FOR_DECODE, i); decode(in, pc, w, q);
         if (q->op == I_HELP) {
             const Word *x = word_info(in, w);
             if (!x || x->kind == 2) return 0;
@@ -1806,6 +1812,7 @@ static int analyse(J *j) {
         int ends = is_branch(q->op) || q->op == I_BR || q->op == I_RET || q->op == I_TRAP;
         if (ends && i + 1 < n) j->blk_of[i + 1] = 1;
     }
+    FOR(j, FOR_FUNCTION, 0);
     u32 e0 = 0, e1 = 0;                                       /* (a test's: enter[e0..e1) are this function's) */
     if (in->nenter) {
         e0 = enter_from(in, j->start);
@@ -1985,6 +1992,7 @@ static int function(J *j, Fn f) {
         reserve(j, 4096);
         j->cur = b; j->i = q->first; j->lock = 0;
         if (b) {
+            FOR(j, FOR_NEXT, q->first - 1);
             if (q->fixed == 2) { if (!q->st) { q->st = newst(j); empty(q->st); } }   /* a landing pad: everything in the context */
             if (falls && !(q->npred == 1 && !q->fixed)) {
                 j->lb = j->lnow = q->in;
@@ -2007,6 +2015,7 @@ static int function(J *j, Fn f) {
         }
         for (u32 i = q->first; i < q->end; i++) {
             Ins *n = &j->ins[i]; u32 pc = j->start + 4 * i;
+            FOR(j, FOR_CODE, i);
             reserve(j, 4096);
             j->i = i; j->lock = j->vlock = 0; j->lnow = j->la[i]; j->lb = (j->la[i] & ~n->def) | n->use;
             in->stats[0]++;
@@ -2115,6 +2124,7 @@ static int function(J *j, Fn f) {
             if (!(j->lnow & FLAGS)) j->s.fl = FL_SLOT;
         }
     }
+    FOR(j, FOR_NEXT, j->nins - 1);
     if (falls) {                                               /* the last instruction runs on: into the next function, or nowhere */
         u32 end = j->start + j->size; j->lock = 0; j->lb = j->lnow = GALL; j->i = j->nins - 1;
         reserve(j, 4096);
@@ -2122,6 +2132,7 @@ static int function(J *j, Fn f) {
         else { flush(j, ~0u); vflush(j); trap_code(j, in->base + end, -1, 4); }
     }
     for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target != ~2u) {
+        FOR(j, FOR_STUB, k);
         Stub st = j->stub[k]; reserve(j, 4096); j->vlock = 0;
         j->stub[k].at = (i32)j->n; setstate(j, st.s); j->lock = 0; j->lb = j->lnow = GALL; j->i = j->nins - 1; j->cur = j->nb - 1;
         if (j->s.fl != FL_CTX && !(in->xfer && st.target == ~1u)) j->s.fl = FL_SLOT;   /* (a plugin's tail call writes them out from where they are) */
@@ -2133,6 +2144,7 @@ static int function(J *j, Fn f) {
        the leaf's stack as it was at its entry, they make a frame, call, take it down and jump back */
     u32 leaf_end = j->framed ? 0 : j->n;
     for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target == ~2u) {
+        FOR(j, FOR_STUB, k);
         Stub st = j->stub[k]; char name[64]; reserve(j, 4096);
         j->stub[k].at = (i32)j->n; setstate(j, st.s);
         if (!j->framed) alu_ri(j, SUB, RSP, 0x28, 1);
@@ -2156,6 +2168,7 @@ static int function(J *j, Fn f) {
             GROW(j->pd, j->npd, j->cpd, 1); j->pd[j->npd].begin = (u32)j->stub[k].at; j->pd[j->npd].end = j->n; j->pd[j->npd++].unwind = j->stub_unwind - 1;
         }
     }
+    FOR(j, FOR_FUNCTION, 0);
     for (u32 k = 0; k < j->nfix; k++) {
         u32 t = j->fix[k].target; i32 to = t >> 31 ? j->stub[t & 0x7FFFFFFF].at : j->b[t].at;
         if (to < 0) die(j, "a jump to a block that was not written");

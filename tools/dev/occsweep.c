@@ -37,8 +37,13 @@ static const void *load(const char *dir, const char *name, u64 *bytes) {
 }
 
 /* ------------------------------------------------------------------ the reference */
+static u32 here;                                               /* the instruction the reference is at */
 static u32 from; static int with_flags;                        /* where this run starts, and whether with flags */
-enum { RAN = 1, TOOK = 2, PASSED = 4 };
+enum { RAN = 1, TOOK = 2, PASSED = 4, ODD = 8 };              /* (ODD: a floating-point result with a NaN, a jump table missed) */
+static int nan_in(const V128 *v, int wide) {
+    for (int i = 0; i < (wide ? 2 : 4); i++) if (wide ? (v->d[i] & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull : ((v->d[i / 2] >> (i % 2 * 32)) & 0x7FFFFFFF) > 0x7F800000) return 1;
+    return 0;
+}
 #define TOO_LONG 0xE0000006u
 static Fn cur; static u8 now[1 << 20]; static u64 steps;
 static int guarded(Cpu *c, u64 to, int look, u64 sp, u64 lp) {
@@ -77,6 +82,7 @@ static void interpret(Cpu *c) {
             rt_trap(c, base + end, "fell off the end of a function");
         }
         if (++steps > 60000) RaiseException(TOO_LONG, 0, 0, NULL);
+        here = pc;
         u32 w = code[pc >> 2]; u8 *mark = &now[(pc - cur.start) >> 2]; *mark |= RAN;
         int rn = w >> 5 & 31, rt = w & 31, take = -1; i64 to = 0;
         if ((w >> 26 & 31) == 5) {
@@ -118,7 +124,7 @@ static void interpret(Cpu *c) {
             if (t && !t->n) rt_trap(c, base + pc, "jump table could not be resolved statically");
             if (t) {
                 while (k < t->n && base + targets[t->first + k] != v) k++;
-                if (k == t->n) rt_trap(c, v, "jump table miss");
+                if (k == t->n) { *mark |= ODD; rt_trap(c, v, "jump table miss"); }
                 pc = targets[t->first + k]; continue;
             }
             const u32 *a = &code[cur.start >> 2];
@@ -146,6 +152,7 @@ static void interpret(Cpu *c) {
         if (q->stmt == ~0u) rt_trap(c, base + pc, "unsupported");
         if (q->stmt == ~1u) rt_trap(c, base + pc, "udf");
         sweep_fn[q->stmt](c, &f, args + q->args);
+        if (((w & 0x5F200000) == 0x1E200000 || (w & 0x9E000000) == 0x0E000000) && nan_in(&c->v[rt], w >> 22 & 1)) *mark |= ODD;
         pc += 4;
     }
 }
@@ -156,10 +163,30 @@ static void interpret(Cpu *c) {
 static u8 *shadows[2]; static u64 fault_at;
 #define shadow shadows[rich]
 static u64 regions[512], extra[2048]; static int nregions, nextra;
+/* An address that cannot be (bits 47-63 not all the same) is reported as ~0, but as 0 where rbp or rsp is the base (the
+ * processor calls it a stack fault). So for a 0: the address the instruction really made, from its bytes and the registers. */
+static u64 address_made(const CONTEXT *x) {
+    const u8 *p = (const u8 *)x->Rip; const u64 *g = &x->Rax; int rex = 0;
+    while (*p == 0x66 || *p == 0xF2 || *p == 0xF3 || *p == 0xF0) p++;
+    if ((*p & 0xF0) == 0x40) rex = *p++;
+    if (*p == 0x0F) { p++; if (*p == 0x38 || *p == 0x3A) p++; }
+    p++;
+    int mod = *p >> 6, rm = *p++ & 7; u64 a = 0; i32 d = 0;
+    if (mod == 3 || (mod == 0 && rm == 5)) return 0;
+    if (rm == 4) {
+        int sib = *p++, i = (sib >> 3 & 7) | (rex & 2) << 2, b = (sib & 7) | (rex & 1) << 3;
+        if (i != 4) a = g[i] << (sib >> 6);
+        if (mod == 0 && (sib & 7) == 5) return 0;
+        a += g[b];
+    } else a = g[rm | (rex & 1) << 3];
+    if (mod == 1) d = (i8)*p; else if (mod == 2) memcpy(&d, p, 4);
+    return a + (u64)(i64)d;
+}
 static LONG CALLBACK on_page(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     u64 a = r->ExceptionInformation[1], p = a & ~(PAGE - 1), g = a & ~0xFFFFull;
+    if (!a && r->ExceptionInformation[0] != 8) { u64 m = address_made(e->ContextRecord); if ((u64)((i64)(m << 16) >> 16) != m) a = ~0ull; }
     fault_at = a;
     if (r->ExceptionInformation[0] == 8 || a < 0x10000 || a >= 0x7FFFFFFE0000ull) return EXCEPTION_CONTINUE_SEARCH;
     if (a >= base && a < base + image_size) {
@@ -205,9 +232,11 @@ static void start_state(Cpu *c, u64 seed) {
         c->x[i] = k < (few == 0 ? 90 : few == 1 ? 60 : 35) ? p : k < (few == 2 ? 85 : 95) ? h >> 20 & 15 : odd[h >> 30 & 7];
     }
     c->sp = HEAP + HEAP_SIZE / 2;
+    int odd_ = mix(seed ^ 21) % 5 == 0;                        /* (a fifth of the states: NaNs, quiet and signalling, in half of the vector registers) */
     for (int i = 0; i < 64; i++) {
         u64 h = mix(seed * 64 + 0x5000 + (u64)i), v = pattern(h);
         if ((h >> 40 & 15) == 0) v = 0x7FC000007F800000ull; else if ((h >> 40 & 15) == 1) v = h;
+        if (odd_ && h >> 50 & 1) v = h >> 52 & 1 ? 0x7FF8000000000123ull ^ (h >> 53 & 1) << 63 : 0x7FA000017FC00002ull ^ (h >> 53 & 1) << 31;
         c->v[i / 2].d[i & 1] = v;
     }
     if (plugin) c->fpsr = (u32)mix(seed ^ 5) & 0xF800009F;
@@ -231,12 +260,20 @@ static int same_end(const struct End *a, const struct End *b) {
     return !memcmp(a->c.x, b->c.x, sizeof a->c.x) && a->c.sp == b->c.sp && !memcmp(a->c.v, b->c.v, sizeof a->c.v) && a->c.fpsr == b->c.fpsr;
 }
 static int same_way(const struct End *a, const struct End *b) { return a->calls == b->calls && a->trace == b->trace && a->written == b->written && a->writes == b->writes; }
+/* A load into the zero register, which occ does not make (nor does clang): the one bad access of the reference that may be missing. */
+static int no_load(u32 pc) {
+    u32 w = code[pc >> 2]; int rt = (w & 31) == 31, rt2 = (w >> 10 & 31) == 31;
+    if ((w & 0x3A000000) == 0x28000000 && !(w >> 26 & 1)) return w >> 22 & 1 && (rt || rt2);   /* ldp */
+    if ((w & 0x3A000000) == 0x38000000 && !(w >> 26 & 1)) return w >> 22 & 3 && rt;            /* ldr */
+    if ((w & 0x3F000000) == 0x08000000) return w >> 22 & 1 && rt;                                /* ldar, ldxr */
+    return 0;
+}
 /* 0 agrees to the end, 1 agrees to a bad access both make, 2 no verdict, 3 differs */
-static int verdict(const struct End *r, const struct End *o) {
+static int verdict(const struct End *r, const struct End *o, u32 pc) {
     if (r->fault == TOO_LONG || r->fault == HANG || r->fault == EXCEPTION_STACK_OVERFLOW) return 2;
     if (r->fault == EXCEPTION_ACCESS_VIOLATION) {
         if (o->fault == EXCEPTION_ACCESS_VIOLATION && o->at == r->at && o->calls == r->calls) return same_way(r, o) ? 1 : 3;
-        return 2;                                              /* (a load whose value nobody needs is not made) */
+        return no_load(pc) ? 2 : 3;
     }
     if (r->fault != o->fault || !same_way(r, o)) return 3;
     return r->fault || same_end(r, o) ? 0 : 3;
@@ -281,14 +318,15 @@ int main(int argc, char **argv) {
             memset(now, 0, n);
             one(interpret, seed, way, &r); runs++;
             if (r.fault == TOO_LONG) { kinds[2]++; goto next; }
+            u32 pc = here;
             one(sweep_code[k], seed, way, &o);
-            int v = verdict(&r, &o);
+            int v = verdict(&r, &o, pc);
             if (v == 3) {                                      /* (a stray pointer into this process: only what differs again counts) */
                 one(interpret, seed, way, &x); int again = same_way(&r, &x) && r.fault == x.fault && same_end(&r, &x);
                 one(sweep_code[k], seed, way, &x);
                 if (!again) { own++; printf("SELF %u %u %llx from %llx | %llx/%llx at %llx/%llx calls %llu/%llu trace %llx/%llx written %llu/%llu %llx/%llx\n", k, s, base + cur.start, base + from, r.fault, x.fault, r.at, x.at, r.calls, x.calls, r.trace, x.trace, r.written, x.written, r.writes, x.writes); goto next; }
-                printf("%s %u %u %llx from %llx ref fault %llx calls %llu trace %llx written %llu/%llx | occ fault %llx calls %llu trace %llx written %llu/%llx |", verdict(&r, &x) == 3 ? "DIFF" : "ONCE", k, s, base + cur.start, base + from,
-                       r.fault, r.calls, r.trace, r.written, r.writes, o.fault, o.calls, o.trace, o.written, o.writes);
+                printf("%s %u %u %llx from %llx at %llx ref fault %llx@%llx calls %llu trace %llx written %llu/%llx | occ fault %llx@%llx calls %llu trace %llx written %llu/%llx |", verdict(&r, &x, pc) == 3 ? "DIFF" : "ONCE", k, s, base + cur.start, base + from, base + pc,
+                       r.fault, r.at, r.calls, r.trace, r.written, r.writes, o.fault, o.at, o.calls, o.trace, o.written, o.writes);
                 if (!r.fault && !o.fault) {
                     int m = 0;
                     for (int i = 0; i < 31 && m < 4; i++) if (r.c.x[i] != o.c.x[i]) printf(" x%d %llx/%llx", i, r.c.x[i], o.c.x[i]), m++;
