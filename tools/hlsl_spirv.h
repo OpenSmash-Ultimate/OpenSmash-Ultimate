@@ -627,6 +627,18 @@ static HsVal hs_make(Hs *h, uint32_t t) {   /* type(...), the parenthesis open *
 
 static uint32_t hs_parse_type(Hs *h);
 
+/* The type of a function: one for each signature (a module may not declare the same one twice). */
+static uint32_t hs_fn_type(Hs *h, uint32_t ret, const uint32_t *params, uint32_t n) {
+    for (size_t i = 0; i < h->glob.n; i += h->glob.w[i] >> 16) {
+        const uint32_t *w = h->glob.w + i;
+        if (w[0] == ((3 + n) << 16 | 33) && w[2] == ret && !memcmp(w + 3, params, n * 4)) return w[1];
+    }
+    uint32_t id = h->bound++, *w = hs_put(h, &h->glob, 33, 3 + n);
+    w[1] = id;
+    w[2] = ret;
+    memcpy(w + 3, params, n * 4);
+    return id;
+}
 static void hs_params(Hs *h, HsFunc *f) {   /* the parameters' types, for its callers */
     uint32_t back = h->p;
     h->p = f->tok;
@@ -642,12 +654,8 @@ static void hs_params(Hs *h, HsFunc *f) {   /* the parameters' types, for its ca
     h->p = back;
     uint32_t x[10], ret = hs_type(h, f->ret);
     for (uint32_t i = 0; i < f->nparams; i++) x[i] = hs_pointer(h, f->param[i], HS_PTR_FUNCTION);
-    f->type_id = h->bound++;
+    f->type_id = hs_fn_type(h, ret, x, f->nparams);
     f->id = h->bound++;
-    uint32_t *w = hs_put(h, &h->glob, 33, 3 + f->nparams);
-    w[1] = f->type_id;
-    w[2] = ret;
-    memcpy(w + 3, x, f->nparams * 4);
     if (h->nqueue < sizeof h->queue / sizeof *h->queue) h->queue[h->nqueue++] = (uint32_t)(f - h->fn);
 }
 static HsVal hs_call(Hs *h, HsFunc *f) {   /* the parenthesis open */
@@ -1327,8 +1335,7 @@ static uint32_t hs_io(Hs *h, uint32_t t, int out, uint32_t builtin, uint32_t at)
 /* The entry point: the stage's inputs into variables, main called with copies of them, its result to the outputs. */
 static void hs_entry(Hs *h, uint32_t entry) {
     HsFunc *f = &h->fn[h->main_fn];
-    uint32_t in[8], x[9], nothing = hs_type(h, HS_VOID), fn_type = h->bound++;
-    hs_put3(h, &h->glob, 33, fn_type, nothing);
+    uint32_t in[8], x[9], nothing = hs_type(h, HS_VOID), fn_type = hs_fn_type(h, nothing, x, 0);
     f->asked = 1;
     hs_params(h, f);
     if (h->why) return;
