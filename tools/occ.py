@@ -21,6 +21,7 @@ Frame: push rbx; sub rsp, 0x50 (the unwind info says so: .pdata / .xdata, so hos
 exceptions, rt_eh_filter - unwind through these frames as through clang's). rbx = c; [rsp+0x20] = OccF.
 A call that may unwind into a landing pad of the function goes through occ_<module>_padcall, a C helper whose
 __try / __except is the C path's own; it returns whether the pad was taken."""
+import bisect
 import hashlib
 import os
 import struct
@@ -114,11 +115,12 @@ def eligible(lifter, start, size, inline=(), patches=()):
         return "replaced or wrapped natively"
     if start in lifter.hookable:
         return "hookable"
-    end = start + size
-    if any(start <= o < end for o in lifter.patches):
-        return "code patch"
-    if any(start <= o < end for o in lifter.inline):
-        return "inline hook point"
+    if not hasattr(lifter, "occ_points"):   # (sorted once: a few hundred of each, asked for every function)
+        lifter.occ_points = sorted(lifter.patches), sorted(lifter.inline)
+    for some, why in zip(lifter.occ_points, ("code patch", "inline hook point")):
+        k = bisect.bisect_left(some, start)
+        if k < len(some) and some[k] < start + size:
+            return why
     if size < 4:
         return "empty"
     return None

@@ -1679,8 +1679,8 @@ class BootC:
     there: the first minute of the build, and the data's steps leave most of the processor idle. It runs at a lower
     priority than theirs. Whatever comes of it the build that follows is the same: a module whose C is not there, or was
     written for other hook points, is written then. SSBU_BOOT_C_EARLY=0: all in the build, as before."""
-    def __init__(self, jobs):
-        self.jobs, self.proc, self.lines = jobs, None, b""
+    def __init__(self, jobs, compiler=None):
+        self.jobs, self.compiler, self.proc, self.lines = jobs, compiler, None, b""   # (compiler: its CompilerDownload)
 
     @staticmethod
     def wanted():
@@ -1688,14 +1688,28 @@ class BootC:
 
     def start(self):
         self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "boot_c.py"), os.path.join("dump", "exefs"),
-                                      "--out", "build", "--jobs", str(self.jobs)], cwd=ROOT, stdout=subprocess.PIPE,
+                                      "--out", "build", "--jobs", str(self.jobs),
+                                      *(["--compiler-coming"] if self.compiler else [])], cwd=ROOT,
+                                     stdin=subprocess.PIPE if self.compiler else None, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         atexit.register(self.stop)   # (a build that fails does not leave it running)
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
+        if self.compiler:
+            threading.Thread(target=self.say_ready, daemon=True).start()
 
     def read(self):
         self.lines = self.proc.stdout.read()
+
+    def say_ready(self):
+        """(SSBU_OCC: the program's C needs the compiler, tools/boot_c.py compiler_there) Once it is downloaded."""
+        self.compiler.thread.join()
+        try:
+            if self.compiler.code == 0:
+                self.proc.stdin.write(b"ready\n")
+            self.proc.stdin.close()
+        except OSError:   # (it ended before)
+            pass
 
     stop = DataCheck.stop
 
@@ -1859,7 +1873,7 @@ def build(a):
     if PluginsFetch.wanted(a):
         if BootC.wanted() and not romfs_done:   # (nothing to do it beside otherwise)
             gb = installed_ram_gb()
-            boot_c = BootC(min(a.jobs or 99, jobs_for_ram(gb) if gb else 4))   # (as many writers as the build's: gen_jobs)
+            boot_c = BootC(min(a.jobs or 99, jobs_for_ram(gb) if gb else 4), compiler)   # (as many writers as the build's: gen_jobs)
         fetching = PluginsFetch(then=boot_c.start if boot_c else None)
 
     log(shown("\n[5/9] The fonts: your firmware's (dump\\fonts), or the open ones without it"))

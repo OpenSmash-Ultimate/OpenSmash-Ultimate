@@ -471,7 +471,15 @@ def tail_graph(mod, sizes, entries=None, native=()):
     native_only) runs none of its own code, so its jumps are left out: they would only make
     more calls exact than need be."""
     from lift import tail_calls
-    return tail_calls(mod.image, sorted((a, s) for a, s in sizes.items() if a not in native), entries or set(sizes))
+    asked = (dict(sizes), set(entries or sizes), set(native))
+    known = getattr(mod, "tail_graph", None)   # (hook_imports asks for it, then the module's build: read once)
+    if not known or known[0] != asked:
+        known = asked, tail_calls(mod.image, sorted((a, s) for a, s in sizes.items() if a not in native), entries or set(sizes))
+        try:
+            mod.tail_graph = known
+        except AttributeError:
+            pass
+    return known[1]
 
 
 def module_graph(name, mod):
@@ -637,8 +645,8 @@ def _init(image_path, entries, base, forward, setjmp=None, pads=None, exact_call
     lift.VCACHE = {"", "0"}.isdisjoint({os.environ.get("SSBU_VCACHE", "0")}) and (2 if os.environ.get("SSBU_VCACHE") == "2" else 1)
     lift.ICACHE = os.environ.get("SSBU_ICACHE", "0") not in ("", "0")
     lift.DYNAMIC_JUMPS = os.environ.get("SSBU_DYNAMIC_JUMPS") == "1"
-    f = open(image_path, "rb")
-    _state["img"] = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    with open(image_path, "rb") as f:
+        _state["img"] = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     _state["args"] = (entries, base, forward, setjmp, pads, exact_callees, exact_callers, hookable, patches, inline)
 
 
@@ -838,6 +846,21 @@ def setjmp_targets(mod):
     return targets
 
 
+class _Here:
+    """multiprocessing.Pool for one job: the work done in this process (build_all's own pool has a process a module)."""
+    def __init__(self, _jobs, init, args):
+        init(*args)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        _state.pop("img").close()
+
+    def imap_unordered(self, f, tasks):
+        return map(f, tasks)
+
+
 def _lifter():
     return Lifter(_state["img"], *_state["args"])
 
@@ -864,7 +887,7 @@ def _cover(funcs):
 
 
 def _emit(args):
-    index, funcs, outdir, to_occ = args
+    index, funcs, outdir, to_occ = (*args, False)[:4]   # (to_occ: for our own compiler)
     lifter = _lifter()
     if to_occ:   # (a chunk for our own compiler: what it leaves, if anything, goes on as C)
         obj = f"g{index:04d}{occ_build.SUFFIX}"
@@ -875,9 +898,9 @@ def _emit(args):
         compiled = (obj if done else None, helpers, sum(s for a, s in funcs if a not in left) // 4, len(done), left)
         rest = [f for f in funcs if f[0] in left]
         if not rest:
-            return None, stats["callees"] - {a for a, _ in funcs}, 0, 0, stats["traps"], lifter.unresolved, [], [], compiled
+            return None, stats["callees"] - {a for a, _ in funcs}, 0, 0, stats["traps"], lifter.unresolved, [], compiled, []
         r = _emit((index, rest, outdir, False))
-        return (r[0], (r[1] | stats["callees"]) - {a for a, _ in funcs}, r[2], r[3], r[4] + stats["traps"], *r[5:8], compiled)
+        return (r[0], (r[1] | stats["callees"]) - {a for a, _ in funcs}, r[2], r[3], r[4] + stats["traps"], *r[5:7], compiled, r[8])
     own = {a for a, _ in funcs}
     bodies, ext, bad = [], set(), 0
     for start, size in funcs:
@@ -920,7 +943,7 @@ def _emit(args):
         write_if_changed(os.path.join(outdir, fname), text)
         rows.append((fname, sum(s for _, s in pfuncs) // 4, max((s for _, s in pfuncs), default=0) // 4))
     # (name, ... problems last: as before the split, for the callers that read only those)
-    return name, ext - own, rows[0][1], rows[0][2], bad, lifter.unresolved, rows, problems, None
+    return name, ext - own, rows[0][1], rows[0][2], bad, lifter.unresolved, rows, None, problems
 
 
 def branch_target(w, pc):
@@ -1002,7 +1025,14 @@ def load(path):
 
 
 def functions(mod):
-    """({entry: sources}, [(entry, size)]) with every function of a module that has code."""
+    """({entry: sources}, [(entry, size)]) with every function of a module that has code (found once a Module)."""
+    known = getattr(mod, "functions", None)
+    if known is None:
+        known = mod.functions = _functions(mod)
+    return known
+
+
+def _functions(mod):
     found, sizes = discover(mod)
     if plugin_like(mod, found, sizes):
         tail_entries(mod, found)
@@ -1040,6 +1070,11 @@ def functions(mod):
         if end > a:
             extra.append((a, end - a))
     return found, sorted(funcs + extra)
+
+
+def boot_module(path):
+    """The Module of main, subsdk0 or sdk, from the unpacked image a build before it left (image_file), if it is there."""
+    return Module(path, os.path.join(ROOT, "build"))
 
 
 def image_file(mod):
@@ -1139,20 +1174,21 @@ def emit(path, roots, out, depth, sample=0):
     print(f"wrote {out}: {len(bodies)} functions, {len(stubs)} stubs")
 
 
-def unwind_tables(path):
+def unwind_tables(path, mod=None):
     """For a module without an unwind table (a Skyline plugin): (offset, bytes, header size) of
     the ones tools/plugin_eh.py makes, which go after its image; else None."""
-    mod, found, funcs = load(path)
+    mod = mod or Module(path)
+    found, funcs = functions(mod)
     if not plugin_like(mod, found, sizes_of(mod)):
         return None
     import plugin_eh
     return plugin_eh.tables(mod, funcs)
 
 
-def image(path, out):
-    mod, base = Module(path), base_of(path)
+def image(path, out, mod=None):
+    mod, base = mod or Module(path), base_of(path)
     img = bytearray(mod.image) + bytes(mod.mem_end - len(mod.image))
-    eh = unwind_tables(path) if path.endswith(".nro") else None
+    eh = unwind_tables(path, mod) if path.endswith(".nro") else None
     if eh:
         import plugin_eh
         at, data, hdr_size = eh
@@ -1196,7 +1232,7 @@ def module_table(mod, name, base, funcs, missing, hooks=()):
     out.append("static const RtReloc relocs[] = {\n")
     out += [f"    {{0x{o:X}ull, {a}, {i}}},\n" for o, a, i in relocs]
     out.append("    {0, 0, 0}\n};\n\n")
-    eh = unwind_tables(mod.path) if mod.path.endswith(".nro") else None
+    eh = unwind_tables(mod.path, mod) if mod.path.endswith(".nro") else None
     size = eh[0] + len(eh[1]) if eh else mod.mem_end
     out.append(f"const RtModule rt_module_{name} = {{\n"
                f'    "{name}", 0x{base:X}ull, 0x{size:X}ull, 0x{mod.text.end:X}ull, 0x{base + mod.dyn.get(12, 0):X}ull,\n'
@@ -1220,9 +1256,11 @@ def forwards(mod, base, found, funcs, name):
     return forward
 
 
-def build(path, outdir, jobs, per_file, imports=None):
-    """imports: hook_imports, for this module's import stubs (none: the stubs are not exact)."""
-    mod, found, funcs = load(path)
+def build(path, outdir, jobs, per_file, imports=None, mod=None):
+    """imports: hook_imports, for this module's import stubs (none: the stubs are not exact). mod: its Module, when it
+    was read already."""
+    mod = mod or Module(path)
+    found, funcs = functions(mod)
     # A module without an unwind table (a Skyline plugin) is LLVM's code with its machine
     # outliner's helpers, which a `bl` reaches and which use the caller's callee-saved registers
     # as their own: lift.py's register cache (callee-saved registers kept in C locals across a
@@ -1314,7 +1352,9 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])
     defined = {a for a, _ in funcs}
     missing, manifest, bad, unresolved, problems = set(), [], 0, [], []
-    inline = set(inline_points(name)) & {pc for a, size in funcs for pc in range(a, a + size, 4)}
+    points = sorted(set(inline_points(name)))   # (those at an instruction of a function)
+    inline = {pc for a, size in funcs for pc in points[bisect.bisect_left(points, a):bisect.bisect_left(points, a + size)]
+              if not (pc - a) & 3}
     # (the inline hook points this C is written with: tools/skyline.py stale_hooks reads them here rather than in
     # every generated file, which may be gone - tools/trim.py)
     write_if_changed(os.path.join(outdir, "inline_hooks.txt"), "".join(f"{o:x}\n" for o in sorted(inline)))
@@ -1325,12 +1365,12 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
         if executed is not None:
             print(f"{name}: {len(set(executed) & defined):,} of {len(defined):,} functions executed in play (coverage list); "
                   "the others compiled unoptimised (SSBU_COLD_O0)")
-    with Pool(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
+    with (Pool if jobs > 1 else _Here)(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
                             slots, patches, inline, executed, big, defined if to_occ else ())) as pool:
         tasks = [(i, c, outdir, i >= len(chunks)) for i, c in enumerate(chunks + own_chunks)]
         objects, helpers, own_insns, own_funcs, own_left = [], {}, 0, 0, Counter()
         done, total, started, last = 0, max(1, len(tasks)), time.time(), 0.0
-        for _name, ext, _insns, _biggest, b, unres, rows, probs, own in pool.imap_unordered(_emit, tasks):
+        for _name, ext, _insns, _biggest, b, unres, rows, own, probs in pool.imap_unordered(_emit, tasks):
             if own:
                 objects += [own[0]] if own[0] else []
                 helpers.update(own[1])
@@ -1630,8 +1670,45 @@ def _generate(args):
     nso, target, jobs, per_file, imports = args
     text = io.StringIO()
     with contextlib.redirect_stdout(text):
-        build(nso, target, jobs, per_file, imports)
+        mod = Module(nso)
+        module_image(nso, mod)
+        build(nso, target, jobs, per_file, imports, mod)
     return "".join(line + "\n" for line in text.getvalue().splitlines() if line and not line.lstrip().startswith("["))
+
+
+def module_image(nso, mod=None):
+    """dump/modules/<module>.reloc.bin (image), made unless it is there and newer than the module."""
+    img = os.path.join(ROOT, "dump", "modules", module_key(nso) + ".reloc.bin")
+    if not os.path.exists(img) or os.path.getmtime(img) < os.path.getmtime(nso):
+        image(nso, img, mod)
+
+
+def kept_imports(mods, known, make=True):
+    """hook_imports of main, subsdk0 and sdk, kept in build/hook_imports.json for the next process of the same build
+    (tools/boot_c.py, then recomp.py all). It is made from the three modules and by what their fingerprints cover, so
+    those name it. make: whether to work it out when it is not there (else None)."""
+    path = os.path.join(ROOT, "build", "hook_imports.json")
+    key = [[name, mods[name].build_id, known[name][0]] for name in BOOT_MODULES if name in mods]
+    try:
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        if kept["key"] == key:
+            return kept["imports"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if not make:
+        return None
+    return keep_imports(mods, known, hook_imports(mods))
+
+
+def keep_imports(mods, known, imports):
+    path = os.path.join(ROOT, "build", "hook_imports.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    key = [[name, mods[name].build_id, known[name][0]] for name in BOOT_MODULES if name in mods]
+    with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"key": key, "imports": imports}, f)
+    os.replace(path + ".tmp", path)
+    return imports
 
 
 def one_queue():
@@ -2004,10 +2081,11 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     of a usual file: tools/build_game.py gives the compilers more, within tools/ladder.py's budget)."""
     if not compile_c:
         os.environ["SSBU_OCC"] = "0"   # (the C alone, for another platform's build: all of it)
+    occ_build.prepare()
     gen = max(1, min(jobs, gen_jobs or jobs))
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
     paths = module_paths(exefs)
-    mods = {name: Module(path) for name, path in paths.items()}
+    mods = {name: boot_module(path) if name in BOOT_MODULES else Module(path) for name, path in paths.items()}
     check(exefs, mods)
     targets = {name: os.path.join(out, "nro", name) if os.path.dirname(nso) == NRO_DIR else os.path.join(out, name)
                for name, nso in paths.items()}
@@ -2025,7 +2103,8 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     build_ids = {name: mod.build_id for name, mod in mods.items()}
     # (for the modules whose C is generated again; the names come from the boot modules, 13.0.5's,
     # so a module whose C is current has them already)
-    imports = hook_imports(mods) if generate else {}
+    imports = kept_imports(mods, known) if generate else {}
+    boot = {name: mod for name, mod in mods.items() if name in BOOT_MODULES}
     del mods   # (the compilers want the memory)
     exe = os.path.join(out, "ssbu.exe")
     with progress.Line(shown.status, title=f"building {os.path.basename(exe)}" if compile_c else "writing the game's C"):
@@ -2040,25 +2119,29 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         # function, which one process writes for minutes) are written several at a time, each by a process of its own
         # with 2 workers, instead of one after the other with every worker waiting for the slowest file. The C written
         # is the same: each module's is made from that module alone, by the same code.
+        # (SSBU_OCC: a plugin too, and each fighter by one process, with no workers of its own to start)
         pool, waiting, own_way = None, {}, plugin_modules()   # (a plugin is written its own way: one at a time, as before)
-        for name, nso in gen_order(paths, own_way):
+        occ = bool(occ_build.mode())
+        for name, nso in gen_order(paths, () if occ else own_way):
             target, build_id, base = targets[name], build_ids[name], MODULES[name]
-            img = os.path.join(ROOT, "dump", "modules", name + ".reloc.bin")
-            if not os.path.exists(img) or os.path.getmtime(img) < os.path.getmtime(nso):
-                image(nso, img)
             current = c_current(target, build_id, name, known[name]) and not (compile_c and c_needed(target))
             # An up-to-date fighter is not named on the bar. A plugin build links every module, but
             # only the ones whose hooks changed (main, the shared lua, the mod's own plugin) are rewritten.
             if not current:
-                if parallel_gen() and gen >= 4 and os.path.dirname(nso) == NRO_DIR and name not in own_way:
+                if parallel_gen() and gen >= 4 and os.path.dirname(nso) == NRO_DIR and (occ or name not in own_way):
                     if pool is None:
                         from concurrent.futures import ProcessPoolExecutor
-                        pool = ProcessPoolExecutor(max(2, min(gen, 16) // 2))
-                    waiting[name] = pool.submit(_generate, (nso, target, 2, 40000, imports))
+                        pool = ProcessPoolExecutor(min(gen, 16) if occ else max(2, min(gen, 16) // 2))
+                    # (mostly our own compiler's: a module is a second or two of one process, a plugin a few more)
+                    waiting[name] = pool.submit(_generate, (nso, target, 1 if occ and occ_build.fingerprint_tag(name) else 2, 40000, imports))
                     continue
                 shown.begin("gen", name)
-                build(nso, target, gen, 40000, imports)
+                mod = boot.pop(name, None) or Module(nso)
+                module_image(nso, mod)
+                build(nso, target, gen, 40000, imports, mod)
+                del mod
             else:
+                module_image(nso, boot.pop(name, None))
                 print(f"{name}: C up to date (build id {build_id[:16]}, same tools)")
                 reused += 1
             written(name)

@@ -49,6 +49,20 @@ def tier(env=None):
     return 1 if (env or os.environ).get("SSBU_OCC_TIER", "").strip() == "1" else 2
 
 
+def prepare(log=print):
+    """Before a build's fingerprints are asked for: our compiler itself compiled (tools/occ_opt.c, 2 s, once), not by each
+    of the generator's processes at the same time. When it cannot be made or loaded here, SSBU_OCC is off for this
+    process and those it starts: the whole game through clang, as before."""
+    if not mode() or tier() == 1:
+        return
+    try:
+        import occ_opt
+        occ_opt.dll()
+    except (OSError, RuntimeError, AttributeError) as e:
+        log(f"  our own code compiler cannot be used here ({str(e).splitlines()[0]}): the whole game goes through clang, which takes longer")
+        os.environ["SSBU_OCC"] = "0"
+
+
 def emit(lifter, funcs, defined, path):
     """The object of funcs ([(start, size)]) by the tier asked for: (done, {left: why}, {helper: statement}, stats: insns,
     traps, callees)."""
