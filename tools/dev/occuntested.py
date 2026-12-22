@@ -2,7 +2,7 @@
 """The functions with a way through our compiler (tools/occ_opt.c) that no test has been over: tools/coverage/13.0.5_untested.txt,
 which tools/occ_build.py leaves to clang.
 
-Usage: occuntested.py <dump folder> --work DIR[!FILE][,DIR] --cover FILE[,FILE] --cache DIR [--out FILE] [--jobs 2]
+Usage: occuntested.py <dump folder> --work DIR[!FILE][,DIR] --cache DIR [--cover FILE[,FILE]] [--out FILE] [--jobs 2] [--values]
 
 A case is the set of the compiler's branches one guest instruction takes (occcases.py). It is tested when a run that agreed
 went over code made that way (occcover.py: --cover its cover.npz), or when a run of the sweep that agreed went over an
@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import coldcode
+import lift
 import occ_build
 import occ_opt
 import occcases
@@ -37,7 +38,8 @@ from occtest import nro_base
 
 arg = occcases.arg
 HEAD = """# The functions of 13.0.5 with a way through our own compiler (tools/occ_opt.c) that no test has been over: they stay on
-# clang (tools/occ_build.py, SSBU_OCC=1). Made by tools/dev/occuntested.py, never by hand. A line a module: its name, its
+# clang (tools/occ_build.py, SSBU_OCC=1). A way: what is computed and how; which register or slot has a value the compiler
+# checks itself, in every function. Made by tools/dev/occuntested.py --values, never by hand. A line a module: its name, its
 # file's SHA-256, the offsets (hex, from the module's start). A module that is not here, another file, or another compiler
 # than the one below: nothing of it goes to our compiler. Addresses only, no game content.
 """
@@ -60,10 +62,15 @@ def module(dump, state):
     path = next(p for p in (os.path.join(dump, "exefs", name), os.path.join(dump, "nro", name + ".nro")) if os.path.exists(p))
     mod = Module(path)
     found, funcs = recomp.functions(mod)
-    if recomp.plugin_like(mod, found, recomp.sizes_of(mod)):
-        raise SystemExit(f"{name}: a plugin")
-    base = recomp.MODULES.get(name) or nro_base(path)
-    L = Lifter(bytes(mod.image).ljust((len(mod.image) + 3) & ~3, b"\0"), set(found), base, pads=landing_pads(mod), **occsweep.as_built(dump, mod, name, base, found, funcs))
+    base, pads = recomp.MODULES.get(name) or nro_base(path), landing_pads(mod)
+    plugin = recomp.plugin_like(mod, found, recomp.sizes_of(mod))
+    for k, v in zip(occsweep.XFER, "011"):   # (as in occsweep.Sweep; read when the Module is made)
+        os.environ.update({k: v}) if plugin else os.environ.pop(k, None)
+    lift.DYNAMIC_JUMPS = plugin
+    if plugin:
+        for f, sites in recomp.adr_landing_pads(mod, funcs).items():
+            pads.setdefault(f, []).extend(sites)
+    L = Lifter(bytes(mod.image).ljust((len(mod.image) + 3) & ~3, b"\0"), set(found), base, pads=pads, **({} if plugin else occsweep.as_built(dump, mod, name, base, found, funcs)))
     return path, L, [f for f in funcs if f[1] >= 4]
 
 
@@ -91,7 +98,7 @@ def left(dump, state, cache, kept, mark):
     with open(kept + ".new", "w") as f:
         json.dump({"mark": mark, "base": f"{L.base:x}", "sha": coldcode.file_sha256(path), "functions": len(funcs), "insns": sum(z // 4 for _a, z in funcs),
                    "left": [[a, z // 4] for a, z in funcs if others[a // 4]], "cases": len(c), "uses": int(c["used"].sum()),
-                   "keys": {f"{int(x['key']):x}": int(x["used"]) for x in c}}, f)
+                   "keys": {f"{int(x['key']):x}": [int(x["used"]), int(x["kind"]), int(x["op"]), int(x["word"]), int(x["some"][0])] for x in c}}, f)
     os.replace(kept + ".new", kept)
 
 
@@ -103,10 +110,10 @@ def main():
             void[w.split("!")[0]] = {int(a, 16) for a in open(w.split("!")[1]).read().split(",")}
     os.makedirs(cache, exist_ok=True)
     t0, digest = time.time(), occ_opt.digest()
-    tested = [np.load(f)["tested"] for f in arg("--cover").split(",")]
+    tested = [np.load(f)["tested"] for f in arg("--cover", "").split(",") if f]
     states = [x for w in works for x in sorted(glob.glob(os.path.join(w, "*", "state.npz")), key=os.path.getsize, reverse=True)]
     byname = {os.path.basename(os.path.dirname(x)): x for x in states}
-    with ProcessPoolExecutor(int(arg("--jobs", "2"))) as pool:
+    with ProcessPoolExecutor(int(arg("--jobs", "2")), initializer=sys.argv.extend, initargs=(["--values"] if "--values" in sys.argv else [],)) as pool:
         files, wait = [], []
         for state in states:
             folder = os.path.dirname(os.path.dirname(state))

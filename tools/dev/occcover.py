@@ -31,7 +31,7 @@ from occtest import nro_base
 
 arg = occsweep.arg
 KINDS = occcases.KINDS
-CASE = [("key", "u8"), ("pc", "u8"), ("used", "u4"), ("tested", "u4"), ("kind", "u4"), ("size", "u4"), ("some", "u8", 4)]
+CASE = [("key", "u8"), ("pc", "u8"), ("used", "u4"), ("tested", "u4"), ("kind", "u4"), ("size", "u4"), ("some", "u8", 4), ("op", "u4"), ("word", "u4")]
 RAN, TOOK, PASSED, ODD = 1, 2, 4, 8
 
 

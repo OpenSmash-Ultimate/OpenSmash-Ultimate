@@ -22,7 +22,7 @@ static void *grow(void *p, size_t n);
 #undef realloc
 #define QUIET __attribute__((no_sanitize("coverage")))
 
-typedef struct { u64 key, pc; u32 used, tested; u32 kind, size; u64 some[4]; } Case;   /* (some: of its uses, any four) */
+typedef struct { u64 key, pc; u32 used, tested; u32 kind, size; u64 some[4]; u32 op, word; } Case;   /* (some: of its uses, any four) */
 static u32 nguard; static const u64 *table; static u32 *stamp, now_stamp, *list, nlist;
 static u32 *e_used, *e_tested; static u64 *e_at;           /* by kind (FOR_NEXT + 2 of them), then by number */
 static const u8 *got; static Case *cases; static u64 ncases, ccases;
@@ -84,7 +84,7 @@ told:;
         for (u32 k = 0; k < ngrown; k++) for (u32 e = grown[k] - 1; e <= grown[k] && e < nlist; e++) { u64 x = stir(list[e] * 0x9E3779B97F4A7C15ull + (u64)kind + 1); b -= x; if (e < grown[k]) a -= x; }
         if (ngrown && (is_known(a) || is_known(b))) tell = 0; else { u8 *o = &others[j->start / 4]; if (*o < 255) ++*o; }
     }
-    if (tell) { Case *c = case_of(h | 1); c->used++; c->kind = (u32)kind; c->size = nlist; if (ok) c->tested++;
+    if (tell) { Case *c = case_of(h | 1); c->used++; c->kind = (u32)kind; c->size = nlist; if (n) c->op = n->op, c->word = n->w; if (ok) c->tested++;
         { static u64 dice = 1; u64 at = j->in->base + j->start + 4 * i; dice = stir(dice + 0x9E3779B97F4A7C15ull); if (c->used <= 4) c->some[c->used - 1] = at; else if (dice % c->used < 4) c->some[dice % c->used] = at; }
         if (!c->pc || (ok && c->tested == 1)) c->pc = j->in->base + j->start + 4 * i; }
 }

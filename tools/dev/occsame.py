@@ -9,10 +9,13 @@ patches and plugins, tools/hooks.txt, the hot list, its chunks), only the C of t
 every function of its objects is compared with the one the sweep compiles: its code with every call, jump table, text and
 helper it names, its unwind data and its landing pads. Then every copy of a function that the sweep checked once (scripts
 have most of theirs in common) with the first one: the same code but for addresses in its own module.
---out: the addresses of the functions that differ, for occsweep.py --only @FILE. Exit code 0: none."""
+(A copy that is not has another jump table, or something else after its end: 6 of 258,642. The sweep takes it for the first one, so
+it is in --out, to be swept on its own.)
+all: main, subsdk0, sdk and the scripts; the plugins by name. --out: the addresses of the functions that differ, for occsweep.py --only @FILE. Exit code 0: none."""
 import contextlib
 import hashlib
 import io
+import json
 import os
 import pickle
 import struct
@@ -124,8 +127,12 @@ class Every(set):
 def module(tree, path, work):
     """One module, both ways."""
     t0 = time.time()
-    os.environ.update(SSBU_OCC="1")
+    os.environ["SSBU_OCC"] = "1"
     dump = os.path.join(tree, "dump")
+    os.environ.pop("SSBU_OWN_EXPORTS", None)
+    with open(os.path.join(dump, "skyline", "plugins.json"), encoding="utf-8") as f:   # (recomp.standard_plugins, of this tree)
+        if os.path.splitext(os.path.basename(path))[0] in {r["module"] for r in json.load(f).values()}:
+            os.environ.update(SSBU_OWN_EXPORTS="1", SSBU_OCC="all")   # (all: the lists may not have it yet)
     sys.argv = ["occsame.py", dump]
     import modcache
     import occ_opt
@@ -228,9 +235,9 @@ def main():
     os.makedirs(work, exist_ok=True)
     nro = os.path.join(tree, "dump", "nro")
     paths = [os.path.join(tree, "dump", "exefs", n) for n in ("main", "sdk", "subsdk0")] + sorted(
-        (os.path.join(nro, n) for n in os.listdir(nro) if n.startswith("lua2cpp_") and n.endswith(".nro")), key=os.path.getsize, reverse=True)
+        (os.path.join(nro, n) for n in os.listdir(nro) if n.endswith(".nro")), key=os.path.getsize, reverse=True)
     want = set(arg("--modules", "all").split(","))
-    paths = [p for p in paths if "all" in want or os.path.basename(p).removesuffix(".nro") in want]
+    paths = [p for p in paths if ("all" in want and not (p.endswith(".nro") and not os.path.basename(p).startswith("lua2cpp_"))) or os.path.basename(p).removesuffix(".nro") in want]
     rows, bases = [], {}
     with ProcessPoolExecutor(int(arg("--jobs", "10"))) as pool:
         for f in as_completed([pool.submit(module, tree, p, work) for p in paths]):

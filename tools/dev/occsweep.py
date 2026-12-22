@@ -133,7 +133,7 @@ class Sweep:
         lift.DYNAMIC_JUMPS = self.plugin
         try:
             self.lifter = Lifter(self.img, set(found), base, pads=pads, **more)
-            self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in self.funcs])
+            self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in funcs])
             self.module.open = True
         finally:
             for k, v in old.items():
@@ -241,7 +241,7 @@ class Sweep:
         table += [f"GuestFn g_{base + a:x};\n" for a in self.done]
         table.append("GuestFn *const sweep_code[] = {" + ", ".join(f"g_{base + a:x}" if a in done else "0" for a, _z in self.funcs) + "};\n")
         table.append("typedef void Stmt(Cpu *c, OccF *f, const u64 *p);\n" + "".join(f"Stmt {n};\n" for n in mine))
-        table.append("Stmt *const sweep_fn[] = {" + ", ".join(mine) + ", 0};\n")
+        table.append("Stmt *const sweep_fn[] = {" + ", ".join([*mine, "0"]) + "};\n")
         table.append("const struct RtFunc { u64 addr; GuestFn *fn; } rt_funcs[] = {{0, 0}};\n"
                      f"const u32 rt_func_count = {len(self.funcs)}, occt_plugin = {int(self.plugin)};\n")
         src = [os.path.join(self.work, "table.c")]

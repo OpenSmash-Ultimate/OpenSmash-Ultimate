@@ -12,6 +12,7 @@ import collections
 import ctypes
 import glob
 import os
+import re
 import subprocess
 import sys
 
@@ -28,18 +29,44 @@ u32p, u64p = ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint64)
 
 
 class Case(ctypes.Structure):
-    _fields_ = [("key", ctypes.c_uint64), ("pc", ctypes.c_uint64), ("used", ctypes.c_uint32), ("tested", ctypes.c_uint32), ("kind", ctypes.c_uint32), ("size", ctypes.c_uint32), ("some", ctypes.c_uint64 * 4)]
+    _fields_ = [("key", ctypes.c_uint64), ("pc", ctypes.c_uint64), ("used", ctypes.c_uint32), ("tested", ctypes.c_uint32), ("kind", ctypes.c_uint32), ("size", ctypes.c_uint32), ("some", ctypes.c_uint64 * 4), ("op", ctypes.c_uint32), ("word", ctypes.c_uint32)]
 
 
 def arg(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 
 
+# What has no say in the code that is written: names' numbers, and the compiler's check of itself (it only refuses). Counted,
+# the same way through the rest would be a case for each of theirs: a callee named before in the object or not, or
+# (occcover.py --only) one that is not among the chosen functions.
+NO_SAY = ("symbol", "fsym", "callee", "str_sym", "loses", "wrote_x", "gpr_op", "ctx_op", "did_m", "did_r", "did_ri", "contract", "arrive", "wants", "flags_ok")
+# --values: only what says which operation is done on which values. Which register or slot has a value, and its way there, is
+# what the compiler checks itself in every function (occ_opt.c WRONG); the bytes of one x86 instruction depend on nothing around it.
+PLACES = ("unmap", "alloc", "put", "evict", "wants_cs", "map", "use", "def", "defk", "over", "take", "fresh", "copy", "vput", "vflush", "vdrop", "vfind", "valloc",
+          "vuse", "vdef", "vkeep", "vtemp", "vfree", "newst", "empty", "setstate", "join_state", "same", "conform", "fixup", "jump", "settle", "reserve", "flush")
+BYTES = ("b1", "b4", "b8", "M", "G", "slot", "opbytes", "rm_m", "rm_r", "mov_rr", "fits32", "mov_ri", "load", "store", "store_imm", "lea", "alu_rr", "alu_ri", "alu_mi8", "test_rr",
+         "sh_ri", "unary", "setcc_r", "setcc_m", "sym_ref", "call_sym", "jmp_sym", "rip_sym", "movaps")
+ARITHMETIC = {"I_" + n for n in ("ADDI ADDR ADDX LOGI LOGR MOVK BFM EXTR MADD MADDL MULH ADC CCMP CSEL REV SHV FARITH VARITH FCMP FCSEL FABS FNEG SCVTF VLOGIC VCVT VNOT").split()}
+
+
+def op_names():
+    """The names of the compiler's own instruction numbers (its enum I_...)."""
+    text = re.search(r"enum \{\s*(I_NOP,.*?)\}", open(occ_opt.SOURCE, encoding="utf-8").read(), re.S).group(1)
+    return [n.strip() for n in text.split(",") if n.strip()]
+
+
 def build(folder):
-    path = os.path.join(folder, "occcases.dll")
+    path, ignore = os.path.join(folder, "occcases.dll"), os.path.join(folder, "nosay.txt")
+    if not arg("--every-branch"):
+        source = open(occ_opt.SOURCE, encoding="utf-8").read()
+        gone = [n for n in NO_SAY + PLACES + BYTES if not re.search(rf"^static [\w *]*\b{n}\(", source, re.M)]
+        if gone:
+            raise SystemExit(f"occcases.py NO_SAY: not in the compiler: {gone}")
+    with open(ignore, "w") as f:
+        f.write("" if arg("--every-branch") else "".join(f"fun:{n}\n" for n in NO_SAY + (PLACES + BYTES if "--values" in sys.argv else ())))
     win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []
     obj = path[:-4] + ".obj"   # (compiled and linked apart: the driver would ask for a sanitizer's library, the functions it calls are in occcases.c)
-    for cmd in (["/c", "/Od", "/Z7", "/MT", "/D_CRT_SECURE_NO_WARNINGS", "/W0", "-fsanitize-coverage=trace-pc-guard,pc-table", os.path.join(HERE, "occcases.c"), "/Fo" + obj],
+    for cmd in (["/c", "/Od", "/Z7", "/MT", "/D_CRT_SECURE_NO_WARNINGS", "/W0", "-fsanitize-coverage=trace-pc-guard,pc-table", "-fsanitize-coverage-ignorelist=" + ignore, os.path.join(HERE, "occcases.c"), "/Fo" + obj],
                 ["/c", "/MT", "/DENDS", os.path.join(HERE, "occcases.c"), "/Fo" + path[:-4] + "_ends.obj"],
                 ["/MT", "/LD", obj, path[:-4] + "_ends.obj", "/Fe" + path, "/link", "/DEBUG", "/NODEFAULTLIB:clang_rt.ubsan_standalone.lib", "/PDB:" + path[:-4] + ".pdb"]):
         r = subprocess.run([cc.CLANG, "/nologo", *win, *cmd], capture_output=True, text=True, errors="replace")
