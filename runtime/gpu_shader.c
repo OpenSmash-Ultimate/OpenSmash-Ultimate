@@ -2163,7 +2163,9 @@ static void put_finish(Str *out, int msl) {
  *   The format's part is the same for a whole draw: which sizes (0x01 to 0x34) are known, have 32 or 16 bits a component
  * (0x30: 10, 10, 10, 2; the rest 8), and have a second, third and fourth component, as a bit for each size.
  *   The words are put together at the address first (sh: 0 to 24 bits into the first), so each component is at a fixed
- * place. (x << 1) << (31 - sh) is x << (32 - sh), and 0 when sh is 0. */
+ * place. (x << 1) << (31 - sh) is x << (32 - sh), and 0 when sh is 0. A component's word is picked, its bits moved to
+ * the word's top (left) and back down (up), with its sign or without: shorter than
+ * every width's own form made and one picked (3.6 % of a Radeon's vertex code). */
 static const char VERTEX_FETCH_WORDS[] =
     "uint4 decode_attr(uint4 w, uint w4, uint addr, uint fmt) {\n"
     "  uint size = (fmt >> 21) & 0x3Fu, type = (fmt >> 27) & 7u, at = size & 31u;\n"
@@ -2174,13 +2176,12 @@ static const char VERTEX_FETCH_WORDS[] =
     "                    (((low ? 0x8042Eu : 0x90000u) >> at) & 1u) != 0u, (((low ? 0x40Au : 0x90000u) >> at) & 1u) != 0u);\n"
     "  uint sh = (addr & 3u) * 8u;\n"
     "  uint4 a = (w >> sh) | ((uint4(w.yzw, w4) << 1u) << (31u - sh));\n"
-    "  uint4 v = b32 ? a : b16 ? uint4(a.x & 0xFFFFu, a.x >> 16u, a.y & 0xFFFFu, a.y >> 16u)\n"
-    "          : b10 ? uint4(a.x & 0x3FFu, (a.x >> 10u) & 0x3FFu, (a.x >> 20u) & 0x3FFu, a.x >> 30u)\n"
-    "          : uint4(a.x & 0xFFu, (a.x >> 8u) & 0xFFu, (a.x >> 16u) & 0xFFu, a.x >> 24u);\n"
+    "  uint4 left = b32 ? uint4(0u, 0u, 0u, 0u) : b16 ? uint4(16u, 0u, 16u, 0u) : b10 ? uint4(22u, 12u, 2u, 0u) : uint4(24u, 16u, 8u, 0u);\n"
     "  uint4 up = b32 ? uint4(0u, 0u, 0u, 0u) : b16 ? uint4(16u, 16u, 16u, 16u) : b10 ? uint4(22u, 22u, 22u, 30u) : uint4(24u, 24u, 24u, 24u);\n"
     "  float4 scale = b32 ? float4(4294967295.0f, 4294967295.0f, 4294967295.0f, 4294967295.0f) : b16 ? float4(65535.0f, 65535.0f, 65535.0f, 65535.0f)\n"
     "               : b10 ? float4(1023.0f, 1023.0f, 1023.0f, 3.0f) : float4(255.0f, 255.0f, 255.0f, 255.0f);\n"
-    "  int4 sv = asint(v << up) >> up;\n"
+    "  uint4 t = (b32 ? a : b16 ? a.xxyy : a.xxxx) << left, v = t >> up;\n"
+    "  int4 sv = asint(t) >> up;\n"
     "  bool is_sn = type == 1u, is_un = type == 2u, is_ss = type == 6u, conv = is_sn || is_un || is_ss || type == 5u;\n"
     "  float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f);\n"
     "  float4 f = (is_sn || is_ss ? float4(sv) : float4(v)) / (is_sn ? scale * 0.5f - 0.5f : is_un ? scale : one);\n"

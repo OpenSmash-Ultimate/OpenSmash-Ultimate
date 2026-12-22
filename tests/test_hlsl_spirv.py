@@ -242,7 +242,7 @@ def canonical(words):
             glob[a[1]] = hash((op, glob[a[0]], tuple(a[2:]) if op == 43 else tuple(glob[x] for x in a[2:])))
     out = [sorted(fixed), sorted(glob[x] for x in interface)]
     queue, number = [entry], {entry: 'f0'}
-    literal = {12: (3,), 61: (), 79: range(4, 99), 81: range(3, 99), 82: range(4, 99), 87: (4,), 88: (4,), 247: (1,), 246: (2,), 54: (2,), 59: (2,)}
+    literal = {12: (3,), 61: (), 79: range(4, 99), 81: range(3, 99), 82: range(4, 99), 87: (4,), 88: (4,), 96: (5,), 247: (1,), 246: (2,), 54: (2,), 59: (2,)}
     for f in queue:
         for op, a in funcs[f]:
             row = [op]
@@ -302,6 +302,24 @@ class HlslSpirvTests(unittest.TestCase):
         text = PIXEL.replace('#define f32tof16 f2h_\n', '')
         self.assertIn('f32tof16(t1.z)', text)
         self.same(1, text)
+
+    def test_a_scaled_picture(self):   # (gpu_shader.c's put_scale: functions of one name; a gather's offset)
+        head, body = PIXEL.split('PSOut main(')
+        head += '''float tsc_(uint k) { uint q = params.swz[8 + (k >> 2)][k & 3u] >> 16; return q != 0u ? float(q) / 4096.0f : 1.0f; }
+int2 toff_(int2 o, uint k) { float s = tsc_(k); return s == 1.0f ? o : int2(round(float2(o) * s)); }
+int tc_(int v, float s) { return s == 1.0f ? v : int(floor((float(v) + 0.5f) * s - 0.5f)); }
+int2 tld_(int2 v, uint k) { float s = tsc_(k); return int2(tc_(v.x, s), v.y); }
+int3 tld_(int3 v, uint k) { float s = tsc_(k); return int3(tc_(v.x, s), tc_(v.y, s), v.z); }
+int4 tld_(int4 v, uint k) { float s = tsc_(k); return int4(tc_(v.x, s), tc_(v.y, s), v.z, v.w); }
+'''
+        body = body.replace('  if (p0) {\n    discard;', '''  r1 = asu_(tex0.GatherGreen(smp0, float2(asfloat(r0), asfloat(r1)), toff_(int2(asi_(r0) >> 26, asi_(r1) >> 3), 0u)).y);
+  r0 = asu_(tex0.GatherRed(smp0, float2(asfloat(r0), asfloat(r1)), toff_(int2(1, -2), 3u)).x);
+  r1 = asu_(tld_(int3(asi_(r0), asi_(r1), 0), 1u).y) + asu_(tld_(int2(asi_(r1), 0), 2u).x);
+  r0 = asu_((params.frag[0] != 0 ? params.frag[1] - i.pos.y : i.pos.y));
+  if (p0) {
+    discard;''', 1)
+        self.assertIn('params.frag[1]', body)
+        self.same(1, head + 'PSOut main(' + body)
 
     def test_what_it_does_not_know_goes_to_glslang(self):
         for stage, text in ((1, PIXEL.replace('floor(', 'tan(')), (0, VERTEX.replace('uint r1 = 0u;', 'uint r1 = 7u % 4u;')),
