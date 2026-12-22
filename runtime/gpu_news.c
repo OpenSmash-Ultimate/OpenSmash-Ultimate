@@ -366,10 +366,14 @@ static void scene_now(char name[32], u32 *hash) {
 /* The camera part elsewhere in the game's memory: 9, 9 parts whose matrix is at the top pose (its depth aside: it
  * moves in as the menu comes up). Every match, not the first: a freed earlier copy keeps its look (freed memory is
  * not cleared), so the live one is told apart later by its moving. How many (at most CAMERA_MAX) put in out.
+ * *n_menu: how many 9, 9 menu parts exist at ANY pose (matrix scale 5..15, depth -15000..-5000) — when MainMenuScene
+ * is entered directly on a sub-screen (e.g. Games & More after Training) and b is another layout, out is 0 while
+ * *n_menu > 0, which distinguishes "in a sub-screen" from "layout not found / other game version".
  * (~0.25 s: the news thread only.) */
 #define CAMERA_MAX 32
-static int camera_search(u64 out[CAMERA_MAX]) {
-    int n_out = 0;
+static int camera_search(u64 out[CAMERA_MAX], int *n_menu) {
+    int n_out = 0, menu_hits = 0;
+    u64 prev_menu = 0;
     static u8 buf[1 << 20];
     u8 *base = P(u8, 0);
     MEMORY_BASIC_INFORMATION mi;
@@ -387,17 +391,25 @@ static int camera_search(u64 out[CAMERA_MAX]) {
                 memcpy(&sc, buf + i + 0x48, 8);
                 if (sc != CAMERA_SCALE) continue;
                 memcpy(m, buf + i + 0x70, sizeof m);
+                int fin = 1;
+                for (int j = 0; j < 12; j++) if (!isfinite(m[j])) { fin = 0; break; }
+                if (!fin) continue;
+                u64 at = (u64)((u8 *)mi.BaseAddress + off + i - base);
+                float rsc = hypotf(m[0], m[1]);
+                if (rsc >= 5.0f && rsc <= 15.0f && m[11] <= -5000.0f && m[11] >= -15000.0f && at != prev_menu) {
+                    prev_menu = at;
+                    menu_hits++;
+                }
                 if (fabsf(m[0] - 9) < 0.05f && fabsf(m[5] - 9) < 0.05f && fabsf(m[1]) < 0.05f && fabsf(m[4]) < 0.05f && fabsf(m[3] + 323) < 1 &&
                     fabsf(m[7] - 326) < 1 && fabsf(m[10] - 1) < 0.05f) {
-                    u64 at = (u64)((u8 *)mi.BaseAddress + off + i - base);
                     if (n_out && out[n_out - 1] == at) continue;   /* (the overlap seen twice) */
-                    out[n_out++] = at;
-                    if (n_out == CAMERA_MAX) return n_out;
+                    if (n_out < CAMERA_MAX) out[n_out++] = at;
                 }
             }
             if (n < sizeof buf) break;
         }
     }
+    if (n_menu) *n_menu = menu_hits;
     return n_out;
 }
 
@@ -421,12 +433,12 @@ static int menu_top_now(float *v, int fresh) {
      * live camera moves: its depth eases in, it turns or slides off top), 0 until one has. */
     static u64 cand[CAMERA_MAX], live;
     static float first[CAMERA_MAX][12];
-    static int ncand, misses;
-    static ULONGLONG searched;   /* (when camera_search last ran; the wait before the next: 1 s for 4 misses, then doubled per miss up to 16 s) */
+    static int ncand, misses, menu_seen, seen_b;
+    static ULONGLONG searched;   /* (when camera_search last ran; 500 ms while menu parts exist off-top, else 1 s for 4 misses then doubled up to 16 s) */
     u64 q = 0, X = 0, S = 0, back = 0, s88 = 0, b = 0, part = 0, scale;
     float m[12];
     *v = NAN;
-    if (fresh) ncand = 0, live = 0, searched = 0, misses = 0;
+    if (fresh) ncand = 0, live = 0, searched = 0, misses = 0, menu_seen = 0, seen_b = 0;
     if (scene_read(SCENE_ROOT, &q, 8) && scene_read(q + 0x20, &X, 8) && scene_read(X + 0x148, &S, 8) && scene_read(S + 0x78, &back, 8) &&
         back == X && scene_read(S + 0x88, &s88, 8) && scene_read(s88 + 0x58, &b, 8))
         for (int k = 0; k < 7 && !part; k++)
@@ -438,6 +450,10 @@ static int menu_top_now(float *v, int fresh) {
         *v = d;
         return d < 1;
     }
+    if (b && !seen_b) {   /* (layout just appeared: re-scan immediately instead of waiting out the first-poll cooldown) */
+        seen_b = 1;
+        if (!live && !ncand) searched = 0;
+    }
     int k2 = 0;   /* (the found parts still 9, 9 stay) */
     for (int k = 0; k < ncand; k++)
         if (scene_read(cand[k] + 0x48, &scale, 8) && scale == CAMERA_SCALE) {
@@ -447,20 +463,22 @@ static int menu_top_now(float *v, int fresh) {
         } else if (cand[k] == live)
             live = 0;
     ncand = k2;
-    ULONGLONG now = GetTickCount64(), wait = misses < 4 ? 1000 : misses < 8 ? 1000ull << (misses - 3) : 16000;
+    ULONGLONG now = GetTickCount64(), wait = (!ncand && menu_seen) ? 500 : misses < 4 ? 1000 : misses < 8 ? 1000ull << (misses - 3) : 16000;
     if (!live && (!searched || now - searched >= wait)) {   /* (until one moves: the live part may not exist at the first search) */
         searched = now;
         u64 got[CAMERA_MAX];
-        int n = camera_search(got), added = 0;
+        int n_menu = 0;
+        int n = camera_search(got, &n_menu), added = 0;
+        menu_seen = n_menu > 0;
         for (int k = 0; k < n && ncand < CAMERA_MAX; k++) {
             int known = 0;
             for (int j = 0; j < ncand; j++) known |= cand[j] == got[k];
             if (!known && !isnan(camera_off(got[k], first[ncand]))) cand[ncand++] = got[k], added++;
         }
-        fprintf(stderr, "[news] camera search: %d found, %d new, %d kept\n", n, added, ncand);
-        misses = added ? 0 : misses + 1;
+        fprintf(stderr, "[news] camera search: %d found, %d new, %d kept, %d menu\n", n, added, ncand, n_menu);
+        misses = (added || (!ncand && menu_seen)) ? 0 : misses + 1;
     }
-    if (!ncand) return 1;
+    if (!ncand) return menu_seen ? 0 : 1;   /* (menu parts present at off-top poses -> in a sub-screen, e.g. Games & More after Training) */
     /* With a live one: it alone. Before one has moved: the top screen when any found part is at the top pose (a
      * freed copy caught mid-move would otherwise hold the tab off). */
     float best = NAN;
