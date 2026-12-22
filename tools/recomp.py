@@ -1683,6 +1683,13 @@ def module_image(nso, mod=None):
         image(nso, img, mod)
 
 
+def boot_c_running():
+    """tools/boot_c.py is still writing main's, subsdk0's and the SDK's C beside this build (tools/build_game.py's BootC
+    removes the file when it ends): the other modules are written meanwhile, and those three looked at last."""
+    marker = os.environ.get("SSBU_BOOT_C_RUNNING", "")
+    return bool(marker) and os.path.exists(marker)
+
+
 def kept_imports(mods, known, make=True):
     """hook_imports of main, subsdk0 and sdk, kept in build/hook_imports.json for the next process of the same build
     (tools/boot_c.py, then recomp.py all). It is made from the three modules and by what their fingerprints cover, so
@@ -2103,6 +2110,9 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     build_ids = {name: mod.build_id for name, mod in mods.items()}
     # (for the modules whose C is generated again; the names come from the boot modules, 13.0.5's,
     # so a module whose C is current has them already)
+    beside = boot_c_running()
+    while beside and generate and kept_imports(mods, known, make=False) is None and boot_c_running():
+        time.sleep(0.1)   # (it is working them out)
     imports = kept_imports(mods, known) if generate else {}
     boot = {name: mod for name, mod in mods.items() if name in BOOT_MODULES}
     del mods   # (the compilers want the memory)
@@ -2122,7 +2132,12 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         # (SSBU_OCC: a plugin too, and each fighter by one process, with no workers of its own to start)
         pool, waiting, own_way = None, {}, plugin_modules()   # (a plugin is written its own way: one at a time, as before)
         occ = bool(occ_build.mode())
-        for name, nso in gen_order(paths, () if occ else own_way):
+        order = gen_order(paths, () if occ else own_way)
+        if beside:
+            order.sort(key=lambda kv: kv[0] in BOOT_MODULES)
+        for name, nso in order:
+            while name in BOOT_MODULES and boot_c_running():
+                time.sleep(0.1)
             target, build_id, base = targets[name], build_ids[name], MODULES[name]
             current = c_current(target, build_id, name, known[name]) and not (compile_c and c_needed(target))
             # An up-to-date fighter is not named on the bar. A plugin build links every module, but

@@ -726,13 +726,13 @@ class GenerateOnlyTests(unittest.TestCase):
                 return []
             compiled = []
             g.update(
-                TREE=tmp, NRO_DIR=os.path.join(tmp, 'nro'),
+                ROOT=tmp, TREE=tmp, NRO_DIR=os.path.join(tmp, 'nro'),
                 module_paths=lambda e: {'main': os.path.join(e, 'main'), 'sdk': os.path.join(e, 'sdk')},
-                check=lambda e, mods=None: 0, tools_fingerprint=lambda: 'fp', image=lambda nso, img: done.append(('image', nso)),
-                Module=lambda nso: types.SimpleNamespace(build_id='b' * 64, text=types.SimpleNamespace(mem=0, end=4000)),
+                check=lambda e, mods=None: 0, tools_fingerprint=lambda: 'fp', image=lambda nso, img, mod=None: done.append(('image', nso)),
+                Module=lambda nso, unpacked=None: types.SimpleNamespace(build_id='b' * 64, text=types.SimpleNamespace(mem=0, end=4000)),
                 MODULES={'main': 1, 'sdk': 2}, stale_files=lambda target: [],
                 hook_imports=lambda mods, graphs=None: {},   # (tools/hooks.txt's exact callees: not this test's, and it lists one now)
-                build=lambda nso, target, jobs, per_file, imports=None: done.append(('build', os.path.basename(target))),
+                build=lambda nso, target, jobs, per_file, imports=None, mod=None: done.append(('build', os.path.basename(target))),
                 compile_dirs=compile_dirs,
                 link=lambda dirs, exe, steps=None: done.append(('link', exe)) or True,
                 modcache=types.SimpleNamespace(build_info=lambda t: None, find_built=lambda *x: None, by_meaning=lambda: False,

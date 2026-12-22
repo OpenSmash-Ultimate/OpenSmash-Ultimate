@@ -1023,7 +1023,7 @@ class VersionFileTests(unittest.TestCase):
         self.arc = types.ModuleType('arc')
         self.arc.Arc = lambda cfg: types.SimpleNamespace(version=0x0D0005)   # (data.arc 13.0.5)
         nso = types.ModuleType('nso')
-        nso.Module = lambda path: types.SimpleNamespace(build_id='ABCD')
+        nso.build_id = lambda path: 'ABCD'
         patcher = mock.patch.dict(sys.modules, {'arc': self.arc, 'nso': nso})
         patcher.start()
         self.addCleanup(patcher.stop)

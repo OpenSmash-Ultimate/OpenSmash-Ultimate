@@ -45,6 +45,7 @@ class Unpacked(unittest.TestCase):
             path = os.path.join(d, 'main')
             small_nso(path)
             plain = nso.Module(path)
+            self.assertEqual(nso.build_id(path), plain.build_id)
             img = os.path.join(d, f'image-{plain.build_id[:16]}.img')
             real = nso.Module._load_unpacked
             took = []
@@ -87,6 +88,18 @@ class Kept(unittest.TestCase):
         self.assertEqual(recomp.tail_graph(mod, {0: 4, 8: 4}), {0: {8}})
         self.assertEqual(recomp.tail_graph(mod, {0: 4, 8: 4}), {0: {8}})
         self.assertEqual(recomp.tail_graph(mod, {0: 4, 8: 4}, native={0}), {})
+
+
+class Beside(unittest.TestCase):
+    def test_the_early_c_is_waited_for_only_while_it_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            marker = os.path.join(d, 'boot_c.running')
+            with mock.patch.dict(os.environ, SSBU_BOOT_C_RUNNING=marker):
+                self.assertFalse(recomp.boot_c_running())
+                open(marker, 'w').close()
+                self.assertTrue(recomp.boot_c_running())
+            os.environ.pop('SSBU_BOOT_C_RUNNING', None)
+            self.assertFalse(recomp.boot_c_running())
 
 
 class Eligible(unittest.TestCase):

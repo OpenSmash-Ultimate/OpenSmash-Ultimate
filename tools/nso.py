@@ -74,6 +74,15 @@ class Segment:
         return self.mem <= addr < self.end
 
 
+def build_id(path):
+    """A module's build id, as Module has it, from its header alone (main takes seconds to unpack)."""
+    with open(path, "rb") as f:
+        raw = f.read(0x60)
+    if raw[:4] != b"NSO0" and raw[0x10:0x14] != b"NRO0":
+        raise ValueError(f"{path}: not an NSO")
+    return raw[0x40:0x60].hex().rstrip("0").upper() or "0"
+
+
 class Module:
     """A decompressed NSO laid out at its link-time addresses (base 0)."""
 
