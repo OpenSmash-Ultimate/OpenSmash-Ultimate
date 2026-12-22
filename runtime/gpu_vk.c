@@ -7408,7 +7408,9 @@ static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name)
  * starts in a row that did not reach their 600th frame ("strikes N"). Written before anything of Vulkan's is made
  * (a driver or a layer crashing in vkCreateInstance or vkCreateDevice counts too), put back as it was when the start
  * declines or fails (Direct3D 11 then draws, and that is no strike), taken away at the 600th frame shown. Two strikes:
- * auto takes Direct3D 11 until renderer = vulkan, which takes the file away, or a run of it reaches its 600th frame. */
+ * auto takes Direct3D 11 until renderer = vulkan, which takes the file away, or a run of it reaches its 600th frame.
+ * Prepare Shaders' windowless passes (vk_warm_only) are not counted: each left a strike until 0.6.4, so a player whose first
+ * game closed early got Direct3D 11 from then on, and two passes in one preparation gave it to everybody. */
 #define TRIAL_STRIKES 2
 static char trial_path[1100];
 static int trial_open, trial_before;   /* (a trial running; the strikes before it) */
@@ -7454,7 +7456,8 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
                      "closed early): Direct3D 11. Settings > Display > Renderer = vulkan tries Vulkan again", trial_before, trial_path);
             return NULL;
         }
-        if (trial_write(trial_before + 1)) trial_open = 1;
+        if (vk_warm_only()) {}   /* (Prepare Shaders' pass shows no frame: it is no start that failed) */
+        else if (trial_write(trial_before + 1)) trial_open = 1;
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);
     }
     const GfxBackend *b = start_backend(why, size, automatic);
