@@ -4,6 +4,7 @@
  *
  * Usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]
  *        shaderaot <compute pack> <cache dir> --compute
+ *        shaderaot <pack> <cache dir> <part> <parts> --inputs
  *        shaderaot --spirv-version
  *   Part mode (the default, part 0 of 1): the process translates all vertex programs (their
  *   outputs are the paired pixel programs' inputs) and compiles the keys that are <part> modulo
@@ -31,6 +32,9 @@
  *   --compute (Windows): the SPIR-V of the compute programs of a pack of their own (tools/shader_aot.py
  *   write_compute_pack), under the names the game looks for at their first launch. Those hold the launch's
  *   group size, which only the launch says: it is read from the program's own code (compute_group).
+ *
+ *   --inputs: "in <hash> <inputs>" on stdout for each of this part's pixel programs, the vertex outputs its code reads:
+ *   by them tools/shader_aot.py tells which of a program's vertex outputs are likely (likely_keys). Nothing is made.
  *
  * Pack: "SAOT", u32 count; then per program u32 stage (0 vertex, 1 pixel), u32 length, u32 pairs,
  * u32 pair[pairs] (the vertex programs found before it in its containers), then its bytes
@@ -506,6 +510,25 @@ static int make_compute(const char *file, const char *dir) {
 }
 #endif
 
+/* --inputs: what each distinct pixel program reads of its vertex program's outputs, this part's. One that cannot be translated is
+ * left out: shader_aot.py then makes every key of it. */
+static int print_inputs(Program *prog, u32 total) {
+    for (volatile u32 i = 0; i < total; i++) {
+        Program *p = &prog[i];
+        if (p->stage != SHADER_PIXEL || p->length <= 0x50) continue;
+        if (setjmp(on_fatal)) continue;
+        p->size = shader_size(p->bytes, p->length);
+        if (p->size <= 0x50 || p->size >= MAX_SIZE) continue;
+        p->hash = shader_cache_hash(shader_program_hash(p->bytes, p->size), p->bytes, p->size, SHADER_PIXEL);
+        if (!first_time(p->hash)) continue;
+        ShaderInfo info;
+        char *hlsl = translate(p, 0xFFFFFFFFu, &info);
+        if (hlsl) printf("in %016llx %08x\n", (unsigned long long)p->hash, info.inputs);
+        free(hlsl);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
@@ -518,7 +541,7 @@ int main(int argc, char **argv) {
 #endif
     if (argc < 3) { fprintf(stderr, "usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]\n"); return 2; }
     const char *dir = argv[2];
-    int dry = 0, serve = 0, positional = 0, spirv = 0;
+    int dry = 0, serve = 0, positional = 0, spirv = 0, inputs = 0;
     const char *share = NULL, **shares = calloc((size_t)argc, sizeof *shares);
     u32 share_first = 0, share_every = 1, nshares = 0;
     part = 0;
@@ -526,6 +549,7 @@ int main(int argc, char **argv) {
     for (int a = 3; a < argc; a++) {
         if (!strcmp(argv[a], "--dry")) dry = 1;
         else if (!strcmp(argv[a], "--serve")) serve = 1;
+        else if (!strcmp(argv[a], "--inputs")) inputs = 1;
         else if (!strcmp(argv[a], "--vertex-share") && a + 3 < argc) {
             share_first = (u32)atoi(argv[a + 1]);
             share_every = (u32)atoi(argv[a + 2]);
@@ -590,6 +614,7 @@ int main(int argc, char **argv) {
     ShaderInfo info;
     char path[1200], name[64];
     if (serve) return serve_keys(prog, total, dir);
+    if (inputs) return print_inputs(prog, total);
     if (share) return write_vertex_share(prog, total, share_first, share_every, share);
     known = calloc(total ? total : 1, sizeof *known);
     for (u32 s = 0; s < nshares; s++) read_vertex_share(shares[s], total);
