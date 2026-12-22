@@ -63,13 +63,19 @@ namespace OpenSmash.Core
             return list;
         }
 
-        /// <summary>the game's own files the data is read from in place: the files romfs.crypt names (distinct, in its order).
-        /// Empty when the data is a copy of the installer's own (no romfs.crypt).</summary>
+        /// <summary>the game's own files the data is read from in place: the files romfs.crypt names (distinct, in its order)
+        /// that romfs.cfg reads. A file the set-up was run from before keeps its line in romfs.crypt: not asked for any more
+        /// (its line pointed at the new file as well had the game decrypt that one twice). Empty when the data is a copy of
+        /// the installer's own (no romfs.crypt).</summary>
         public static List<string> Sources(string root)
         {
+            string[] read = null;
+            try { read = File.ReadAllLines(Path.Combine(Modules(root), "romfs.cfg")); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             var out_ = new List<string>();
             foreach (var c in ReadCrypt(root))
-                if (!out_.Any(p => Same(p, c.File))) out_.Add(c.File);
+                if (!out_.Any(p => Same(p, c.File)) && (read == null || read.Any(l => l.Trim().Length > 2 && Same(l, c.File)))) out_.Add(c.File);
             return out_;
         }
 
