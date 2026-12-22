@@ -300,6 +300,9 @@ def c_stale(table):
     since reaches the plugin only when its C is made again. (SSBU_GEN_FINGERPRINT, on unless 0) Older than its
     files but made by a recompiler that does the same (tools/modcache.py meaning: an update that changed only
     recomp.py's link step, a comment or a message) is current: generator.txt beside it says which one made it.
+    The game's build leaves a g_module.c that came out the same alone, with its old date, so the module's stamp
+    (module.txt, written once its C and objects are current) counts as its date too: without that, an update whose
+    recompiler changed wrote the C of the standard plugins twice and linked the game twice.
     Without that, every mod plugin was translated again at every update that touched recomp.py. 0: by date only."""
     made_by = max(os.path.getmtime(os.path.join(HERE, n)) for n in RECOMPILER if os.path.exists(os.path.join(HERE, n)))
     if not os.path.exists(table):
@@ -309,7 +312,9 @@ def c_stale(table):
         return os.path.getmtime(table) < made_by
     mark = os.path.join(os.path.dirname(table), "generator.txt")
     now = modcache.fingerprint("plugin C", legacy=False)
-    if os.path.getmtime(table) >= made_by:   # (made by these very files: say so, for a later recompiler that does the same)
+    stamp = os.path.join(os.path.dirname(table), "module.txt")
+    made = max(os.path.getmtime(x) for x in (table, stamp) if os.path.exists(x))
+    if made >= made_by:   # (made by these very files: say so, for a later recompiler that does the same)
         try:
             with open(mark, encoding="utf-8") as f:
                 if f.read().strip() == now:
