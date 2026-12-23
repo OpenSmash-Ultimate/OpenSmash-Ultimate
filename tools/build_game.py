@@ -2019,11 +2019,9 @@ def build(a):
         if LINUX:
             build_linux_program(jobs, dll, gen_jobs)
         elif MACOS:
-            if ahead:
-                ahead.finish()
-            build_mac_program(jobs, dll, gen_jobs)
+            build_mac_program(jobs, dll, gen_jobs if a.jobs else mac_writers(gen_jobs), ahead)
             if data_check and data_check.finish():
-                build_mac_program(jobs, dll, gen_jobs)
+                build_mac_program(jobs, dll, gen_jobs if a.jobs else mac_writers(gen_jobs))
             data_check = None
         else:
             import cc
@@ -2146,10 +2144,17 @@ class MacAhead:
             self.proc.wait()
 
 
-def build_mac_program(jobs, dll=False, gen_jobs=None):
+def mac_writers(gen_jobs):
+    """The processes writing the game's C: a processor each with our own compiler (tools/mac/gen_mac.py), whose twenty take 2 GB
+    together (measured); as many as the memory holds of clang's (gen_jobs)."""
+    ours = os.uname().machine == "arm64" and os.environ.get("SSBU_OCC", "").strip() != "0"
+    return max(gen_jobs, os.cpu_count() or 1) if ours else gen_jobs
+
+
+def build_mac_program(jobs, dll=False, gen_jobs=None, ahead=None):
     """build-mac/OpenSmash.app: the game's C generated into build/, then compiled and linked for
     macOS, with the Mac kept from sleeping while this runs (an idle Mac would stop the build). dll:
-    --game-dll. gen_jobs: the processes writing the C, where they are fewer than the compilers."""
+    --game-dll. gen_jobs: the processes writing the C, where they are not as many as the compilers. ahead: a MacAhead."""
     rebuild = '"launchers/Build OpenSmash.command"'
     if not os.path.isfile(os.path.join(ROOT, "launchers", "Build OpenSmash.command")):
         rebuild = (os.path.relpath(sys.executable, ROOT) if sys.executable.startswith(ROOT + os.sep) else sys.executable) + \
@@ -2165,6 +2170,8 @@ def build_mac_program(jobs, dll=False, gen_jobs=None):
     run([sys.executable, os.path.join("tools", "mac", "gen_mac.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
          "--jobs", str(gen_jobs or jobs)],
         "The game's code could not be turned into C (see above). " + retry)
+    if ahead:
+        ahead.finish()
     log("  compiling it for macOS:")
     run([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--port", ROOT, "--jobs", str(jobs),
          *(["--game-dll"] if dll else [])],
