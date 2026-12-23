@@ -4,6 +4,7 @@ build gives our own compiler, set up as the build sets them up, a part at a time
 
   occarm_game.py <module> [--part N] [--size N] [--states N] [--each N] [--only <file>] [--out <dir>] [--keep]
   occarm_game.py report [--out <dir>]
+  occarm_game.py <module> --time [--each N] [--out <dir>]     every N-th function: our code's time against clang -O2's of the same function
 
   --size   instructions a part (default 130,000); --part: which (default 0)
   --only   a JSON file {module: [function offsets]}: only these (the game's modules hold many copies of the same functions)
@@ -13,9 +14,11 @@ build gives our own compiler, set up as the build sets them up, a part at a time
 A module with a function that differs, or an instruction that computes and no run reached: `report` lists them."""
 import glob
 import json
+import math
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -23,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import occarm as bench  # noqa: E402
 import occarm_programs as programs  # noqa: E402
+import lift  # noqa: E402
 import gen_mac  # noqa: E402,F401  (the macOS split)
 import occ  # noqa: E402
 import occ_build  # noqa: E402
@@ -56,11 +60,12 @@ def module_sample(name, only=None):
     boot = {n: rc.boot_module(paths[n]) for n in rc.BOOT_MODULES}
     imports = rc.kept_imports(boot, rc.module_fingerprints(boot))
     mod = boot.get(name) or rc.Module(path)
-    caught = []
+    caught, plugin = [], []
 
     class Here:
         def __init__(self, _jobs, _init, args):
             caught.append(args)
+            plugin.append(os.environ.get("SSBU_FLAGS_XFER") == "1")
             raise Caught
     was, rc._Here = rc._Here, Here
     scratch = os.path.join(rc.ROOT, "build", "occ", f"caught-{name}-{os.getpid()}")
@@ -76,10 +81,11 @@ def module_sample(name, only=None):
         img = f.read()
     funcs = rc.functions(mod)[1]
     how = dict(forward=forward, setjmp=setjmp, pads=pads, exact_callees=callees, exact_callers=callers, hookable=slots, patches=patches, inline=inline)
-    s = programs.Sample(img, funcs, base, entries, {a for a, _ in funcs}, loaded(mod, base), **how)
+    s = programs.Sample(img, funcs, base, entries, {a for a, _ in funcs}, loaded(mod, base), xfer=plugin[0], **how)
     s.every = funcs
+    lift.DYNAMIC_JUMPS = plugin[0]   # (as recomp.build has them for a plugin)
     ours, L = occ_build.chosen(name, path, funcs, lambda *a: None), s.lifter()
-    s.funcs = [(a, z) for a, z in funcs if a in ours and not occ.eligible(L, a, z)]
+    s.funcs = [(a, z) for a, z in funcs if a in ours and not occ.eligible(L, a, z, plugins=True)]
     whole = sum(z for _a, z in s.funcs) // 4
     if only is not None:
         s.funcs = [f for f in s.funcs if f[0] in only]
@@ -95,6 +101,29 @@ def split(funcs, size):
         parts[-1].append((a, z))
         count += z // 4
     return parts
+
+
+def timed(s, out, name, states=6, rounds=5):
+    """Our code against today's (the lifter's C, clang -O2), one after the other `rounds` times over, the order turned each time."""
+    exe = bench.build(s, os.path.join(out, f"time-{name}"), today=True)["exe"]
+    best = {}
+    for r in range(rounds):
+        for ours in ((0, 1) if r % 2 else (1, 0)):
+            env = {**os.environ, "TIME": exe + ".time", **({"OURS": "1"} if ours else {})}
+            subprocess.run([exe, str(states), "0", "0", "1", os.devnull], env=env, stdout=subprocess.DEVNULL, check=True)
+            with open(exe + ".time") as f:
+                for a, st, ns in map(str.split, f):
+                    best[a, st, ours] = min(best.get((a, st, ours), 1e18), float(ns))
+    each = {}
+    for a, st, ours in best:
+        if not ours and (a, st, 1) in best:
+            t = each.setdefault(a, [0.0, 0.0])
+            t[0] += best[a, st, 0]
+            t[1] += best[a, st, 1]
+    ratio = sorted(o / c for c, o in each.values())
+    n = len(ratio)
+    print(f"{name}: {n:,} functions that return; ours against clang -O2: total {sum(o for _c, o in each.values()) / sum(c for c, _o in each.values()):.3f}, "
+          f"mean {math.exp(sum(map(math.log, ratio)) / n):.3f}, 10 % {ratio[n // 10]:.3f}, middle {ratio[n // 2]:.3f}, 90 % {ratio[n * 9 // 10]:.3f}")
 
 
 def report(out):
@@ -133,6 +162,9 @@ def main():
             only = set(json.load(f).get(name, []))
     t0 = time.time()
     s, whole = module_sample(name, only)
+    if "--time" in sys.argv:
+        s.funcs = s.funcs[::bench.option("--each", 1)]
+        return timed(s, out, name)
     parts = split(s.funcs, size)
     s.funcs = parts[part]
     work = os.path.join(out, f"work-{name}-{part}")

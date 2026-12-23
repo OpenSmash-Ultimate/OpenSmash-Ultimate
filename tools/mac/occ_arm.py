@@ -30,7 +30,7 @@ class In(ctypes.Structure):
     _fields_ = [("img", ptr), ("img_len", u64), ("base", u64), ("fn", ptr), ("nfn", u64), ("entry", ptr), ("pad", ptr),
                 ("npad", u64), ("tab", ptr), ("ntab", u64), ("targets", ptr), ("bad", ptr), ("nbad", u64),
                 ("path", ctypes.c_char_p), ("prefix", ctypes.c_char_p), ("result", ptr), ("stats", u64 * 8),
-                ("missing", ptr), ("cmissing", u64), ("nmissing", u64), ("fault", u64), ("way", ptr), ("cway", u64), ("nway", u64), ("stops", u64)]
+                ("missing", ptr), ("cmissing", u64), ("nmissing", u64), ("fault", u64), ("way", ptr), ("cway", u64), ("nway", u64), ("stops", u64), ("xfer", u64)]
 
 
 STATS = ("insns", "host", "functions", "slots", "frames", "context", "traps", "again")
@@ -155,7 +155,7 @@ class Module:
         s.fn, s.pad, s.tab, s.targets, s.bad = map(ctypes.addressof, s._keep)
         s.img, s.img_len, s.base, s.entry = ctypes.addressof(shared.img), len(shared.img), self.L.base, ctypes.addressof(shared.entry)
         s.nfn, s.npad, s.ntab, s.nbad = len(self.funcs), self.npad, self.ntab, getattr(self, "nbad", 0)
-        s.path, s.prefix = os.fsencode(path), prefix
+        s.path, s.prefix, s.xfer = os.fsencode(path), prefix, int(self.L.xfer)
         return s
 
     def compile(self, path, prefix="f_", fault=0, stops=False):

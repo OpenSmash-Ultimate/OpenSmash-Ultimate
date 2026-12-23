@@ -124,6 +124,7 @@ static void stub(Cpu *c, u64 what, int exact) {
         for (int i = 19; i < 30; i++) c->x[i] = word(r + i);
         threw++; throw_signal(lp, c->sp + (mix(r + 557) % 8 == 0 ? 16 : 0));
     }
+    c->fpsr ^= (u32)(mix(r + 9) & 0xF0000000);                  /* (a plugin's flags, back from the call; nothing's elsewhere) */
     __asm__ volatile("msr nzcv, %0" ::"r"(mix(r) << 28 & 0xF0000000) : "cc");
 }
 void stub_named(Cpu *c, u64 a) { stub(c, a, is_exact(a)); }
@@ -186,15 +187,16 @@ static void run(GuestFn *f, u64 at, u32 bases, const Way *y, u32 budget, int ms,
     for (int i = 0; i < npages; i++) munmap((void *)pages[i].at, PG);
 }
 /* TIME=<file>: how long each function takes from each state it returns from, its calls returning at once: {address, state,
- * ns a call} lines (the least of 7 rounds of about 40 us) */
+ * ns a call} lines (the least of 7 rounds of about 40 us). OURS=1: our compiler's code, not the C's */
 static double now(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 static void time_one(FILE *f, int s) {
+    static int ours = -1; if (ours < 0) ours = getenv("OURS") != 0;
     static union { Cpu c; unsigned char b[sizeof(Cpu) + 256]; } room __attribute__((aligned(256))); Cpu *c = (Cpu *)(room.b + 128 + _Alignof(Cpu)); static Cpu was;
     struct itimerval t = {{0, 0}, {0, 200000}}, z = {{0}}; volatile double best = 1e18; volatile long n = 1; volatile int round = -14;
     timing = 1; npages = 0; why = 0; begin(&was, row->bases, 0); setitimer(ITIMER_VIRTUAL, &t, 0);
     if (!sigsetjmp(out, 0)) {
         for (; round < 7; round++) {
-            double a = now(); for (long i = 0; i < n; i++) { *c = was; ncalls = 0; if (call_checked(row->g, c, 0)) { why = ILL; break; } } a = now() - a;
+            double a = now(); for (long i = 0; i < n; i++) { *c = was; ncalls = 0; if (call_checked(ours ? row->h : row->g, c, 0)) { why = ILL; break; } } a = now() - a;
             if (round == -14) continue;                           /* (the pages it touches come) */
             if (round < 0 && a < 40000) n = a < 2000 ? n * 4 : (long)(n * 44000 / a) + 1; else if (round < 0) round = -1; else if (a / n < best) best = a / n;
         }

@@ -1,6 +1,6 @@
 """Our own macOS compiler (tools/mac/occ_arm.c) against the lifter's C, function by function, from made-up states.
 
-  occarm.py corpus|words|mix|pads [--seed N] [--count N] [--size N] [--states N] [--each N] [--fault N] [--level -O0|-O2]
+  occarm.py corpus|words|mix|pads|plugin [--seed N] [--count N] [--size N] [--states N] [--each N] [--fault N] [--level -O0|-O2]
             [--today] [--work DIR]
   occarm.py faults            every planted mistake (occ_arm.c FAULT): each must be found
   occarm.py show <sample's folder> <function address> [state]     one function's differences
@@ -60,7 +60,8 @@ FAULTS = {1: "a callee-saved register is not written back before a call", 2: "an
           27: "clrex does nothing", 28: "blr x30", 29: "an index register's extension", 30: "a system call's number",
           31: "a return without x19-x28", 32: "a register the next block wants in the context is not", 33: "a landing pad's address",
           34: "x19-x28 not read back after a hooked call", 35: "arithmetic on a constant", 36: "a register without a host register not stored", 37: "a store-exclusive narrower than its load compares the whole of what was loaded",
-          38: "the flags not put back after a call", 39: "the flags not put back at a landing pad"}
+          38: "the flags not put back after a call", 39: "the flags not put back at a landing pad",
+          40: "a plugin's flags not handed on", 41: "a plugin's flags not taken back"}
 
 
 def write(path, text):
@@ -97,7 +98,7 @@ class Reference(lift.Lifter):
 
 def reference(sample, done, ways, today, exact=None):
     """[(offset, its C, its callees)], g_<address> each. ways: {offset: [instruction]}."""
-    lift.REGCACHE, lift.VCACHE, lift.ICACHE = today, False, False
+    lift.REGCACHE, lift.VCACHE, lift.ICACHE = today and not sample.xfer, False, False
     L = sample.lifter(Reference)
     out, first = [], 0
     for a, size in done:
@@ -113,7 +114,7 @@ def reference(sample, done, ways, today, exact=None):
         if not today:
             head, rest = code.split("\n", 2)[:2], code.split("\n", 2)[2]
             jump = " ".join(f"case {k}: goto E_{k};" for k in sorted(L.ways))
-            code = "\n".join(head + [f"    if (enter_ != ~0u) {{ {lift.FLAGS_IN} c->fpsr &= 0x0FFFFFFFu; switch (enter_) {{ {jump} }} }}", rest])
+            code = "\n".join(head + [f"    if (enter_ != ~0u) {{ {lift.FLAGS_IN} {f'if (enter_ != {first - size // 4}) ' if L.xfer else ''}c->fpsr &= 0x0FFFFFFFu; switch (enter_) {{ {jump} }} }}", rest])
         out.append((a, code, callees))
     return out
 
@@ -121,6 +122,7 @@ def reference(sample, done, ways, today, exact=None):
 def Plain(L, exact=None):
     """exact: a name of nan_ops.SETS, those instructions as themselves."""
     p = (nan_ops.patch(lift.Lifter, nan_ops.SETS[exact]) if exact in nan_ops.SETS else lift.Lifter)(L.img, L.entries, L.base, pads=L.pads, exact_callees=L.exact_callees, exact_callers=L.exact_callers)
+    p.xfer = L.xfer
     return p
 
 
@@ -206,7 +208,7 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
                 if hit:
                     mine.append(f"{{0x{BASE + a + 4 * i + 4:x}ull, 0x{BASE + hit[1]:x}ull}}")
         lps = sorted({x[2] & ~ANY_SP for x in L.pads.get(a, [])})[:8]
-        rows.append(f"{{0x{BASE + a:x}ull, g_{BASE + a:x}, h_{BASE + a:x}, {int(a in L.pads)}, {int(a in L.exact_callers)}, "
+        rows.append(f"{{0x{BASE + a:x}ull, g_{BASE + a:x}, h_{BASE + a:x}, {int(a in L.pads)}, {int(a in L.exact_callers or L.xfer)}, "
                     f"{bases(struct.unpack_from(f'<{size // 4}I', img, a))}u, {firsts[a]}, {size // 4}, {n}, {0 if today else len(ways[a])}, {len(sites)}, {len(mine)}, "
                     f"{len(lps)}, {{{', '.join(f'0x{BASE + x:x}ull' for x in lps) or 0}}}}},\n")
         sites += mine
@@ -299,13 +301,13 @@ def option(name, default):
     return type(default)(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
 
 
-SAMPLES = (("pads", 1), ("mix", 1), ("words", 1), ("corpus", 1))   # (faults: the quickest first)
+SAMPLES = (("pads", 1), ("mix", 1), ("words", 1), ("plugin", 1), ("corpus", 1))   # (faults: the quickest first)
 
 
 def faults(work, only=()):
     """Each planted mistake on the samples until one shows it: {fault: (sample, runs that differ) or None}."""
     found = {}
-    made = {k: programs.sample(k, s, 400 if k in ("mix", "pads") else 40, work=WORK) for k, s in SAMPLES}
+    made = {k: programs.sample(k, s, 400 if k in ("mix", "pads", "plugin") else 40, work=WORK) for k, s in SAMPLES}
     for k, s in SAMPLES:   # (the reference's objects, once)
         b = build(made[k], os.path.join(work, f"faults-{k}"))
         total = run(b, 2, 2)[0]
@@ -336,7 +338,7 @@ def main():
         exe = next(os.path.join(sys.argv[2], n) for n in (("compares", ) if "--stops" in sys.argv else ("compare", "comparet")) if os.path.exists(os.path.join(sys.argv[2], n)))
         subprocess.run([exe, "24", "8", "0", "1", os.devnull, *[x for x in sys.argv[3:] if x != "--stops"]])
         return True
-    if what not in ("corpus", "words", "mix", "pads"):
+    if what not in ("corpus", "words", "mix", "pads", "plugin"):
         sys.exit(__doc__)
     seed, today, level, fault = option("--seed", 1), "--today" in sys.argv, option("--level", "-O0"), option("--fault", 0)
     name = f"{what}-{seed}" + ("-today" + "-exact" * ("--exact-nan" in sys.argv) + (f"-{option('--ops', '')}" if "--ops" in sys.argv else "") if today else level if level != "-O0" else "") + (f"-{option('--size', 0)}" if "--size" in sys.argv else "")

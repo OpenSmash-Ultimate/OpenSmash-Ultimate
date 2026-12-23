@@ -42,6 +42,9 @@ class SameAsTheC(unittest.TestCase):
     def test_landing_pads(self):
         self.assertEqual(self.compared('pads', 80), (0, []))
 
+    def test_a_plugin(self):   # (its flags cross calls)
+        self.assertEqual(self.compared('plugin', 80), (0, []))
+
     def test_a_jump_too_far_for_its_form(self):
         """A test-and-branch reaches 32 KB: a function where one does not is made again, with long jumps."""
         with tempfile.TemporaryDirectory() as d:
@@ -52,7 +55,7 @@ class SameAsTheC(unittest.TestCase):
         self.assertEqual((total['wrong'], lines), (0, []))
 
     def test_a_planted_mistake_is_seen(self):
-        for fault, kind in ((1, 'pads'), (13, 'mix')):
+        for fault, kind in ((1, 'pads'), (13, 'mix'), (40, 'plugin'), (41, 'plugin')):
             self.assertGreater(self.compared(kind, 80, fault)[0], 0, occarm.FAULTS[fault])
 
     def test_the_object(self):
@@ -111,7 +114,7 @@ print(sorted(occ_build.chosen("unknown", "right", funcs, quiet)))
 os.environ["SSBU_FLAGS_XFER"] = "1"
 print(sorted(occ_build.chosen("known", "right", funcs, quiet)))
 '''
-        self.assertEqual(self.run_there(code), ['[64, 80, 96, 112]', '[]', '[]', '[]'])
+        self.assertEqual(self.run_there(code), ['[64, 80, 96, 112]', '[]', '[]', '[64, 80, 96, 112]'])   # (a plugin: the same split)
 
     def test_no_compiler(self):
         """Ours cannot be made: the build goes on with clang alone and says so."""

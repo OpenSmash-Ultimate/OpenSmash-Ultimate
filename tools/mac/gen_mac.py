@@ -11,7 +11,7 @@ an edit there would have every Windows and Linux install write the whole game's 
 
 Which functions go where is Windows' split (tools/occ_build.py): the hot ones and the untested ones of tools/coverage's lists
 stay on clang -O2, as does a module the lists do not hold or whose file is another; the rest is ours, in objects beside the
-module's C (g####_occ.obj, listed in occ.tsv), which build_mac.py links. A Skyline plugin's module stays on clang whole.
+module's C (g####_occ.obj, listed in occ.tsv), which build_mac.py links.
 
 SSBU_OCC: unset or 1: that. 0: off, clang makes everything. all: every function ours can take (for the tests). Unset, a
 build folder that clang made whole stays so while its C is current. Apple silicon only; elsewhere it is off.
@@ -71,7 +71,7 @@ def prepare(log=print):
 def emit(lifter, funcs, defined, path):
     """occ_build.emit: the object of funcs. No helper functions: what this compiler has no form for is left to clang."""
     import occ
-    left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z)] if why}
+    left = {a: why for a, z in funcs for why in [occ.eligible(lifter, a, z, plugins=True)] if why}
     some = [f for f in funcs if f[0] not in left]
     if not some:
         return [], left, {}, {"insns": 0, "traps": 0, "callees": set()}
@@ -81,9 +81,7 @@ def emit(lifter, funcs, defined, path):
 
 
 def chosen(name, path, funcs, log=print, env=None):
-    """occ_build.chosen, less what no test of this compiler has been over. A plugin's flags cross its calls: clang's."""
-    if os.environ.get("SSBU_FLAGS_XFER") == "1":
-        return set()
+    """occ_build.chosen, less what no test of this compiler has been over."""
     import coldcode
     ours = chosen_there(name, path, funcs, log, env)
     e = coldcode._load(UNTESTED).get(name) if ours and mode(env) == "hot" else None

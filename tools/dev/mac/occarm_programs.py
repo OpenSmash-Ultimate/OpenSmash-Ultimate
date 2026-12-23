@@ -28,14 +28,17 @@ class Sample:
     """An image and the functions of it to compare. lifter(): a new Lifter set up for it. entries: every function start of the
     image, when funcs is a part of them; defined: those the module's build defines."""
 
-    def __init__(self, img, funcs, base=BASE, entries=None, defined=None, memory=None, **how):
+    def __init__(self, img, funcs, base=BASE, entries=None, defined=None, memory=None, xfer=False, **how):
         self.img, self.funcs, self.base, self.how = img, funcs, base, how
+        self.xfer = xfer              # (a Skyline plugin's: its flags cross calls)
         self.memory = memory or img   # (what the image's addresses hold when the code runs)
         self.entries = entries or {a for a, _ in funcs}
         self.defined = defined or self.entries
 
     def lifter(self, kind=Lifter):
-        return kind(self.img, self.entries, self.base, **self.how)
+        L = kind(self.img, self.entries, self.base, **self.how)
+        L.xfer = self.xfer
+        return L
 
 
 # ---------------------------------------------------------------------------------- compiled code
@@ -296,13 +299,13 @@ def sample(kind, seed=1, count=0, size=0, work=None):
     rng = random.Random(f"p{seed}")
     if kind == "words":
         return Sample(*pack(words(seed, count or 150), rng))
-    fs, data = mix(seed, count or 1200, size, kind == "pads")
+    fs, data = mix(seed, count or 1200, size, kind in ("pads", "plugin"))
     img, funcs = pack(fs, rng, data)
     pads = {}
-    for (a, _s), ws in zip(funcs, fs) if kind == "pads" else ():
+    for (a, _s), ws in zip(funcs, fs) if kind in ("pads", "plugin") else ():
         calls = [i for i, w in enumerate(ws) if w >> 26 == 0x25 or w & 0xFFFFFC1F == 0xD63F0000]
         if calls and rng.random() < .8:
             pads[a] = [(a + 4 * i, a + 4 * i + 4, (a + 4 * rng.choice([q + 1 for q in calls])) | (ANY_SP if rng.random() < .2 else 0))
                        for i in calls if rng.random() < .8] or [(a, a, a)]
     some = [a for a, _ in funcs]
-    return Sample(img, funcs, pads=pads, exact_callees=set(rng.sample(some, len(some) // 25)), exact_callers=set(rng.sample(some, len(some) // 25)))
+    return Sample(img, funcs, xfer=kind == "plugin", pads=pads, exact_callees=set(rng.sample(some, len(some) // 25)), exact_callers=set(rng.sample(some, len(some) // 25)))

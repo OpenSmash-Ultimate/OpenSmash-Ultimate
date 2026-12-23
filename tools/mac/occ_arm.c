@@ -46,6 +46,7 @@ typedef struct {
                                           * first instruction, where in the function's code the way in is (bytes); and what is live there:
                                           * the general registers, the vector registers, the flags */
     u64 stops;                           /* OCC_TEST: each block counts down the word before the context, and at 0 stops (occ_stopped) */
+    u64 xfer;                            /* a Skyline plugin: the flags pass through the context (flagsout, flagsin) */
 } In;
 #ifdef OCC_TEST
 #define FAULT(n) (j->in->fault == (n))
@@ -590,8 +591,17 @@ static void docall(J *j, u32 pc, u32 sym, int reg) {   /* (sym 0: through reg) *
 static void padsp(J *j, u32 pc) {                                                      /* (the pad compares SP: in its home before the call) */
     const Pad *p = pad_at(j->in, pc); if (p && !FAULT(7) && inside(j, p->lp) && !(j->inreg >> SP & 1)) fill(j, SP);
 }
+/* a plugin's flags go out of a function at its calls and returns and come in after a call and at the entry, in the top bits of the
+ * context's FPSR (tools/lift.py FLAGS_IN, FLAGS_OUT) */
+static void flagsout(J *j) {
+    if (!j->in->xfer) return;
+    e(j, 0xD53B4200 | T0); e(j, 0xD35CFC00 | T0 << 5 | T0); e(j, 0xB9400000 | 772 / 4 << 10 | j->ctx << 5 | T1);   /* mrs, lsr #28, ldr */
+    e(j, 0x33040C00 | T0 << 5 | T1); if (!FAULT(40)) e(j, 0xB9000000 | 772 / 4 << 10 | j->ctx << 5 | T1);            /* bfi #28, #4, str */
+}
+static void flagsin(J *j) { e(j, 0xB9400000 | 772 / 4 << 10 | j->ctx << 5 | T0); if (!FAULT(41)) e(j, 0xD51B4200 | T0); }
 static void tail(J *j, u32 t) {
     if (j->in->entry[t >> 2] & (E_HOOKABLE | E_SETJMP)) { j->left = LEFT_HOOK; return; }
+    flagsout(j);
     sync(j, ~0ull); mov(j, 0, j->ctx); epilogue(j); ext(j, X_B, S_FIXED + t / 4);
 }
 
@@ -704,12 +714,16 @@ static int ends(Ins *x) { return x->k == K_B || x->k == K_BR || x->k == K_RET ||
 static void function(J *j, const Fn *f) {
     In *in = j->in; u32 n = j->n = f->size / 4; j->start = f->start; j->left = 0; j->nc = j->nfix = j->next = j->nsite = j->ntabs = 0;
     GROW(j->i, 0, j->cap, n + 1); j->blk_of = realloc(j->blk_of, 4 * (n + 2)); memset(j->blk_of, 0, 4 * (n + 2));
-    int calls = 0; u64 used = 0; u32 cnt[32] = {0}; j->careful = (in->entry[f->start >> 2] & E_CAREFUL) != 0; j->hasex = 0; j->exact = (in->entry[f->start >> 2] & E_EXACT_CALLER) != 0;
+    int calls = 0; u64 used = 0; u32 cnt[32] = {0}; j->careful = (in->entry[f->start >> 2] & E_CAREFUL) != 0; j->hasex = 0; j->exact = in->xfer || (in->entry[f->start >> 2] & E_EXACT_CALLER) != 0;   /* (a plugin's outlined helpers use their caller's registers) */
 #define LEAD(pc) do { u32 q_ = (pc); if (q_ < n) j->blk_of[q_] = 1; } while (0)
     LEAD(0);
     for (u32 q = 0; q < n; q++) {
         Ins *x = &j->i[q]; u32 pc = f->start + 4 * q; memset(x, 0, sizeof *x); memcpy(&x->w, in->img + pc, 4); decode(j, x, pc);
         if (x->k == K_LEAVE) { j->left = LEFT_FORM; return; }
+        if (in->xfer) {
+            if (x->k == K_BL || x->k == K_BLR) x->fr = x->fw = 1;
+            if (x->k == K_RET || (x->k == K_BR && !tab_at(in, pc)) || ((x->k == K_B || x->k == K_BCOND || x->k == K_CBZ || x->k == K_TBZ) && !inside(j, x->target))) x->fr = 1;
+        }
         if ((x->k == K_B || x->k == K_BCOND || x->k == K_CBZ || x->k == K_TBZ) && x->target >= in->img_len) { j->left = LEFT_TARGET; return; }
         for (int i = 0; i < x->nf; i++) cnt[x->f[i].g]++;
         used |= x->use | x->def; if (x->k == K_MEM && x->rn < 32) cnt[x->rn]++;
@@ -763,10 +777,12 @@ static void function(J *j, const Fn *f) {
     for (int more = 1, last = 0; more || !last;) { last = !more; more = 0; for (u32 b = j->nb; b--;) {
         Blk *k = &j->b[b]; int o = 0; for (int s = 0; s < k->nsucc; s++) o |= fl[3 * k->succ[s] + 2];
         if (k->tab != ~0u) for (u32 i = 0; i < in->tab[k->tab].n; i++) o |= fl[3 * j->blk_of[(in->targets[in->tab[k->tab].first + i] - f->start) / 4] + 2];
+        if (in->xfer && b == j->nb - 1 && !ends(&j->i[n - 1])) o = 1;
         int v = fl[3 * b] | (o && !fl[3 * b + 1]);
         if (j->careful || last) { v = o; for (u32 q = k->end; q-- > k->first;) {
             Ins *x = &j->i[q]; int call = x->k == K_BL || x->k == K_BLR || x->k == K_SVC || x->k == K_TICKS;
             const Pad *p = j->careful && (x->k == K_BL || x->k == K_BLR) ? pad_at(in, f->start + 4 * q) : 0;
+            if (in->xfer && (x->k == K_BL || x->k == K_BLR)) v = 0;                    /* (the callee's come back) */
             if (p && inside(j, p->lp)) v |= fl[3 * j->blk_of[(p->lp - f->start) / 4] + 2];
             if (call && last && v) x->keep = 1, keeps = 1;
             if (x->fw) v = 0;
@@ -813,7 +829,7 @@ static void function(J *j, const Fn *f) {
     /* code */
     prologue(j); if (j->framed) mov(j, j->ctx, 0);
     mb(j); if (j->hasex) { stx(j, 31, 31, j->exslot); stx(j, 31, 31, j->exslot + 8); }
-    if (flin && !FAULT(4)) e(j, 0xD51B421F);                                                        /* msr nzcv, xzr */
+    if (in->xfer) flagsin(j); else if (flin && !FAULT(4)) e(j, 0xD51B421F);                                                        /* msr nzcv, xzr */
     j->inreg = j->dirty = j->konst = 0; j->ag[0] = j->ag[1] = -1; j->alast = 0;
     conform(j, j->b[0].H, 0);
     for (u32 b = 0; b < j->nb; b++) {
@@ -829,7 +845,9 @@ static void function(J *j, const Fn *f) {
 #endif
         for (u32 q = k->first; q < k->end; q++) { x = &j->i[q];
             if (x->keep) { e(j, 0xD53B4200 | T0); stx(j, T0, 31, j->flslot); }          /* mrs x14, nzcv */
-            insn(j, x, f->start + 4 * q, next); if (x->keep && !FAULT(38)) { ldx(j, T0, 31, j->flslot); e(j, 0xD51B4200 | T0); }
+            int over = x->k == K_BL || x->k == K_BLR;
+            if (in->xfer && (over || x->k == K_RET || (x->k == K_BR && !tab_at(in, f->start + 4 * q)))) flagsout(j);
+            insn(j, x, f->start + 4 * q, next); if (in->xfer && over) flagsin(j); else if (x->keep && !FAULT(38)) { ldx(j, T0, 31, j->flslot); e(j, 0xD51B4200 | T0); }
             if (j->left) { free(fl); return; } }
         if (ends(x)) continue;
         if (next != ~0u) { if (x->k != K_BCOND && x->k != K_CBZ && x->k != K_TBZ && x->k != K_TRAP) conform(j, wantH(j, next), wantC(j, next)); }
@@ -849,7 +867,7 @@ static void function(J *j, const Fn *f) {
         prologue(j); if (j->framed) mov(j, j->ctx, 0);
         mb(j); if (j->hasex) { stx(j, 31, 31, j->exslot); stx(j, 31, 31, j->exslot + 8); }
         j->inreg = j->dirty = j->konst = 0; j->ag[0] = j->ag[1] = -1; conform(j, j->b[b].H, 0);
-        e(j, 0xB9400000 | 772 / 4 << 10 | j->ctx << 5 | T0); e(j, 0xD51B4200 | T0); e(j, 0x12006C00 | T0 << 5 | T0); e(j, 0xB9000000 | 772 / 4 << 10 | j->ctx << 5 | T0);
+        e(j, 0xB9400000 | 772 / 4 << 10 | j->ctx << 5 | T0); e(j, 0xD51B4200 | T0); if (!in->xfer || b) { e(j, 0x12006C00 | T0 << 5 | T0); e(j, 0xB9000000 | 772 / 4 << 10 | j->ctx << 5 | T0); }   /* (a plugin's stay there at its start: an import stub hands them on so) */
         go(j, 0x14000000, 0, b);
     }
 #endif
