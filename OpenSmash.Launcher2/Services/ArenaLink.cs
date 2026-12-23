@@ -100,19 +100,20 @@ internal sealed class ArenaLink
         "deadzone" or "outer_zone" or "trigger_threshold" or "invert_lx" or "invert_ly" or "invert_rx" or "invert_ry"
             => ("Controls", "All controllers"),
         "rumble" or "rumble_strength" => ("Controls", "All controllers"),
-        "replays_page" => ("Game", "Replays"),
-        "bench_page" => ("Display & Graphics", "Graphics"),
-        "help_page" or "telemetry" => ("Privacy", ""),
+        // (the tabs are SettingsLayout's: it places the rows it lists by key, these are where the others go)
+        "replays_page" => ("General", "Replays"),
+        "bench_page" => ("Graphics", "Quality"),
+        "help_page" or "telemetry" or "crash_reports" => ("General", "Privacy"),
         _ => group switch
         {
-            "online" => ("Online", "Connection"),
-            "replays" => ("Game", "Replays"),
-            "video" => ("Display & Graphics", "Graphics"),
-            "audio" => ("Game", "General"),
+            "online" => ("Online", "Server"),
+            "replays" => ("General", "Replays"),
+            "video" => ("Graphics", "Quality"),
+            "audio" => ("Audio", ""),
             "controllers" => ("Controls", "Ranked"),
-            "saves" => ("Game", "Save data"),
-            "files" => ("Game", "Game files"),
-            _ => ("Game", groupTitle),
+            "saves" => ("General", "Saves"),
+            "files" => ("General", "Game files"),
+            _ => ("General", groupTitle),
         },
     };
 

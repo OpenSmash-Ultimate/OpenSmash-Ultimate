@@ -81,10 +81,67 @@
           <TextBlock Text="{Binding Description}" FontSize="22" Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="680" HorizontalAlignment="Left" />
           <TextBlock Classes="help" Text="{Binding Detail}" FontSize="16" Margin="0,10,0,0" MaxWidth="680" HorizontalAlignment="Left"
                      IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-          <!-- where it plays online, and Change: Settings > Online -->
-          <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0" IsVisible="{Binding HasOnlineLine}">
+          <!-- where it plays online, and Change: Settings > Online. On the official servers, the server picker first:
+               Auto or a region, each with its ping (OpenSmash.Core ServerRegion) -->
+          <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,10,0,0">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                <Binding Path="HasOnlineLine" />
+                <Binding Path="HasServerPicker" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
+            <Button x:Name="ServerPicker" Classes="server-picker" IsVisible="{Binding HasServerPicker}" VerticalAlignment="Center"
+                    ToolTip.Tip="{Binding ServerTip}">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <StackPanel Classes="bars" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                  <Rectangle Height="5" Classes.on="{Binding CurrentServer.Bar1, FallbackValue=False}" />
+                  <Rectangle Height="8" Classes.on="{Binding CurrentServer.Bar2, FallbackValue=False}" />
+                  <Rectangle Height="11" Classes.on="{Binding CurrentServer.Bar3, FallbackValue=False}" />
+                  <Rectangle Height="14" Classes.on="{Binding CurrentServer.Bar4, FallbackValue=False}" />
+                </StackPanel>
+                <TextBlock VerticalAlignment="Center">
+                  <Run Text="{Binding CurrentServer.Label, FallbackValue=''}" FontWeight="SemiBold" />
+                  <Run Text="{Binding CurrentServer.DotMs, FallbackValue=''}" Foreground="{DynamicResource TextMutedBrush}" />
+                </TextBlock>
+                <c:Icon Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft" Opened="Servers_Opened">
+                  <StackPanel Spacing="6" Margin="4" MinWidth="300">
+                    <TextBlock Classes="label" Text="{Binding ServerTitle}" Margin="10,0,0,4" />
+                    <ItemsControl ItemsSource="{Binding Servers}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ServerChoiceViewModel">
+                          <Button Classes="server-choice" Classes.on="{Binding IsCurrent}" Command="{Binding ChooseCommand}" Click="ServerChoice_Click">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                              <StackPanel Classes="bars" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                <Rectangle Height="5" Classes.on="{Binding Bar1}" />
+                                <Rectangle Height="8" Classes.on="{Binding Bar2}" />
+                                <Rectangle Height="11" Classes.on="{Binding Bar3}" />
+                                <Rectangle Height="14" Classes.on="{Binding Bar4}" />
+                              </StackPanel>
+                              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Note}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                           IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                              </StackPanel>
+                              <TextBlock Grid.Column="2" Text="{Binding MsText}" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <Panel Grid.Column="3" Width="16" VerticalAlignment="Center">
+                                <c:Icon Data="{x:Static c:Icons.Check}" Width="16" Height="16" Foreground="{DynamicResource AccentBrush}"
+                                        IsVisible="{Binding IsCurrent}" />
+                              </Panel>
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
             <TextBlock Classes="help" FontSize="16" Text="{Binding OnlineLine}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="600" />
-            <Button Classes="link" FontSize="15" Command="{Binding ChangeOnlineCommand}" VerticalAlignment="Center">
+            <Button Classes="link" FontSize="15" Command="{Binding ChangeOnlineCommand}" VerticalAlignment="Center"
+                    IsVisible="{Binding ShowsChange}">
               <TextBlock Text="{Binding ChangeText}" Foreground="{DynamicResource AccentBrush}" />
             </Button>
           </StackPanel>

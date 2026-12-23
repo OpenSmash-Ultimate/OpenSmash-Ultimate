@@ -14,4 +14,12 @@ public sealed partial class PlayView : UserControl
             if (e.Key == Key.Escape && !e.Handled && DataContext is ViewModels.PlayViewModel model && model.Escape()) e.Handled = true;
         };
     }
+
+    // (the server picker: the pings again when it opens, if they're old; a choice closes it)
+    void Servers_Opened(object? sender, System.EventArgs e)
+    {
+        if (DataContext is ViewModels.PlayViewModel model) model.ServersOpened();
+    }
+
+    void ServerChoice_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ServerPicker.Flyout?.Hide();
 }

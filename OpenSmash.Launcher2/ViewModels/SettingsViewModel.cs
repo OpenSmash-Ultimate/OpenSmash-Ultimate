@@ -124,7 +124,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
         // (Online: where the game plays now, over the rows; Back to Public is the Online mode row's own change)
         if (service != null && online != null) _online = new OnlineSummaryViewModel(online, () => Change("lobby", "auto"));
         // (the everyday tabs, then Advanced: rows few players need, Services/AdvancedRows.cs)
-        foreach (string tab in SettingCatalog.Tabs.Append(AdvancedRows.Tab))
+        foreach (string tab in SettingsLayout.Tabs.Append(AdvancedRows.Tab))
             Tabs.Add(new SettingsTabViewModel(tab, null, tab switch
             {
                 "Controls" when service != null => new ControllerViewModel(service.Root),

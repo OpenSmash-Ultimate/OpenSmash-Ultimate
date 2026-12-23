@@ -20,6 +20,8 @@ string project = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
 Environment.SetEnvironmentVariable("OPENSMASH_SETUP_REPORTS", "0");
 // (mods' GameBanana pictures: only the ones kept in the copy show; none is downloaded)
 Environment.SetEnvironmentVariable("OPENSMASH_MOD_ART", "0");
+// (the Play page's server picker: no lobby is asked; NA East answers in 44 ms, EU in 120, South America not at all)
+OpenSmash.Core.ServerRegion.Asker = (region, _) => region.Id switch { "na-east" => [44, 45, 43], "eu" => [118, 120, 121], _ => [] };
 // SSBU Arena's rows come from a saved `SSBU-Arena.exe --settings-get` line, never from an install: what a change would
 // send is kept in ArenaLink.Sent and printed.
 int jsonAt = Array.IndexOf(args, "--arena-json");
@@ -74,6 +76,42 @@ foreach (var mode in model.Play.Modes)
 {
     model.Play.SelectedMode = mode;
     Capture("play-" + mode.Title.ToLowerInvariant());
+}
+// the server picker (the official servers): the stubbed pings, its list open, then NA East chosen and back to Auto
+{
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "vanilla");
+    for (int i = 0; i < 20 && !model.Play.Servers.Any(x => x.Ms >= 0); i++) { Thread.Sleep(150); Settle(); }
+    Console.WriteLine($"server picker: shown {model.Play.HasServerPicker}, button [{model.Play.CurrentServer?.Label} {model.Play.CurrentServer?.DotMs}] line [{model.Play.OnlineLine}]");
+    foreach (var server in model.Play.Servers)
+        Console.WriteLine($"  {server.Id}: {server.Label} [{server.Note}] {server.MsText} bars {server.Bars}{(server.IsCurrent ? " (current)" : "")}");
+    if (!model.Play.HasServerPicker || !model.Play.Servers.Any(x => x.Ms >= 0)) { Console.Error.WriteLine("server picker: not shown or not measured"); failures++; }
+    var picker = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "ServerPicker");
+    if (picker?.Flyout is { } flyout)
+    {
+        flyout.ShowAt(picker);
+        Capture("play-server-picker");
+        flyout.Hide();
+    }
+    else { Console.Error.WriteLine("server picker: no button"); failures++; }
+    string Region() => OpenSmash.Core.ServerRegion.Setting(project);
+    void Choose(string id, string shot)
+    {
+        model.Play.Servers.First(x => x.Id == id).ChooseCommand.Execute(null);
+        Settle();
+        Console.WriteLine($"server picker: chose {id}: setting [{Region()}] button [{model.Play.CurrentServer?.Label} {model.Play.CurrentServer?.DotMs}] change shown {model.Play.ShowsChange}");
+        if (Region() != id) { Console.Error.WriteLine($"server picker: {id} was not kept"); failures++; }
+        Capture(shot);
+    }
+    Choose("eu", "play-server-eu");
+    Choose(OpenSmash.Core.ServerRegion.Auto, "play-server-auto");
+    Choose("na-east", "play-server-na-east");
+}
+// the top bar's theme palette
+{
+    var palette = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("theme"));
+    Console.WriteLine($"themes: {model.Themes.Count}, current [{model.Themes.FirstOrDefault(t => t.IsCurrent)?.Name}]");
+    if (palette?.Flyout is { } flyout && model.HasThemes) { flyout.ShowAt(palette); Capture("theme-palette"); flyout.Hide(); }
+    else { Console.Error.WriteLine("theme palette: no button or no themes"); failures++; }
 }
 model.Show("Mods");
 Capture("mods");
@@ -158,9 +196,11 @@ if (args.Contains("--write-check"))
     }
     var window_ = (ChoiceRowViewModel)Row("window");
     window_.Selected = window_.Options.First(o => o != window_.Selected);
-    var theme = (ChoiceRowViewModel)Row("theme_preset");
-    theme.Selected = theme.Options.First(o => o.Label == "Nord");
-    Capture("settings-display-nord");
+    // (the theme: the top bar's palette, no row in Settings)
+    model.Themes.First(t => t.Name == "Nord").ChooseCommand.Execute(null);
+    Settle();
+    Console.WriteLine($"theme chosen: [{model.Themes.FirstOrDefault(t => t.IsCurrent)?.Name}]");
+    Capture("settings-graphics-nord");
     var volume = (SliderRowViewModel)Row("volume");
     volume.Value = 55;
     Thread.Sleep(600);

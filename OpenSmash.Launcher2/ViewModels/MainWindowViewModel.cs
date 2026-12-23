@@ -18,6 +18,17 @@ internal sealed partial class NavItemViewModel(string english, PageViewModel pag
     [ObservableProperty] private bool _hasDot;
 }
 
+/// <summary>A theme in the top bar's palette: its colors, and whether it is the one in use.</summary>
+internal sealed partial class ThemeChoiceViewModel(string id, string name, IBrush background, IBrush accent, Action<string> choose) : ObservableObject
+{
+    public string Id { get; } = id;
+    public string Name { get; } = name;
+    public IBrush Background { get; } = background;
+    public IBrush Accent { get; } = accent;
+    [ObservableProperty] private bool _isCurrent;
+    [RelayCommand] void Choose() => choose(Id);
+}
+
 internal sealed partial class MainWindowViewModel : ObservableObject
 {
     public ObservableCollection<NavItemViewModel> Nav { get; } = new();
@@ -55,13 +66,43 @@ internal sealed partial class MainWindowViewModel : ObservableObject
         _ => UiText.T("Accounts are not available in this build."),
     };
 
+    /// <summary>The themes, in the top bar's palette button (the launcher's look: not a setting of the game).</summary>
+    public ObservableCollection<ThemeChoiceViewModel> Themes { get; } = new();
+    public bool HasThemes => Themes.Count > 0;
+    public string ThemeTitle => UiText.T("Theme");
+    readonly SettingsService? _settings;
+
+    void LoadThemes()
+    {
+        Themes.Clear();
+        if (_settings == null) return;
+        var (values, labels) = _settings.Choices("theme_preset");
+        for (int i = 0; i < values.Length; i++)
+            if (_settings.ThemeFor(values[i]) is { } theme)
+                Themes.Add(new ThemeChoiceViewModel(values[i], UiText.T(labels != null && i < labels.Length ? labels[i] : theme.Name),
+                    Brush.Parse(theme.Background), Brush.Parse(theme.Accent), ChooseTheme));
+        string current = _settings.Value("theme_preset");
+        foreach (var t in Themes) t.IsCurrent = t.Id == current;
+        OnPropertyChanged(nameof(HasThemes));
+    }
+
+    void ChooseTheme(string id)
+    {
+        Settings.Change("theme_preset", id);
+        string current = _settings?.Value("theme_preset") ?? id;
+        foreach (var t in Themes) t.IsCurrent = t.Id == current;
+    }
+
     public MainWindowViewModel(SettingsService? service, PlayService? play = null)
     {
+        _settings = service;
         _account = play?.Account;
         // (where the game plays online and how busy it is there: Settings > Online's card and the Play page, asked while either shows it)
         string? root = service?.Root ?? play?.Root;
         var online = root != null ? new OnlineStatus(root, _account) : null;
         Settings = new SettingsViewModel(service, online);
+        LoadThemes();
+        UiText.Changed += LoadThemes;
         Play = new PlayViewModel(play, service, OpenSettings, online);
         if (_account != null) _account.Changed += () => Dispatcher.UIThread.Post(AccountChanged);
         Nav.Add(new NavItemViewModel("Play", Play));

@@ -40,6 +40,14 @@ launcher runs (so a page comes back scrolled where it was).
 4. Add it to `tests/launcher2_screens/Program.cs` (`model.Show("Mods"); Capture("mods");`) and look at the pictures at
    the three sizes below.
 
+### Where a setting goes
+
+Settings has six tabs, named for what a player looks for: General (language, saves, privacy, replays), Graphics
+(window, quality, on screen), Audio, Controls, Online (server, in a match) and Advanced. The rows come from the shared
+`OpenSmash.Launcher/SettingCatalog.cs` (left as the other launchers use it); `Services/SettingsLayout.cs` places them
+here, by key, in its `Places` list's order, SSBU Arena's rows too (`arena:<id>`). A new row: one line there. The theme
+is not a row: it is the palette button in the top bar (`MainWindowViewModel.Themes`).
+
 ### A screen inside Settings
 
 Settings shows either its rows or one **panel**: a class deriving from `PanelViewModel` (a `PageViewModel` with a
@@ -150,7 +158,9 @@ Settings shows and changes the line from before HDR (it does not call this out: 
 players from the accounts service every 5 minutes, open rooms from the lobby's `/status.json` every minute, the
 player's ranked row when signed in), only while Settings > Online or Play is shown. Settings > Online's card
 (`ViewModels/OnlineSummaryViewModel.cs`) says the mode in plain words and how matches connect; Play says where each
-start plays, with a Change link. The netcode rows the game's menu has are on Advanced > Online: Rollback netcode
+start plays: on the official servers, with the server picker (Auto or a region, each with its ping and bars:
+`ServerRegion.MeasureAll`, again when the list opens after a minute; Auto writes `auto`, which Settings' region row
+cannot); elsewhere with a Change link to Settings > Online. The netcode rows the game's menu has are on Advanced > Online: Rollback netcode
 (`online_rollback.txt`) and Room browser and matchmaking (netplay version 3, `online_protocol.txt`). Input delay is
 automatic and is not a row.
 

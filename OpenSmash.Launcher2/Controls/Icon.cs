@@ -70,6 +70,7 @@ public static class Icons
     public static readonly Geometry Share = P("M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M8.59 13.51l6.83 3.98 M15.41 6.51l-6.82 3.98");
     public static readonly Geometry Refresh = P("M23 4v6h-6 M1 20v-6h6 M3.51 9a9 9 0 0 1 14.85-3.36L23 10 M1 14l4.64 4.36A9 9 0 0 0 20.49 15");
     public static readonly Geometry Check = P("M20 6L9 17l-5-5");
+    public static readonly Geometry Speaker = P("M11 5L6 9H2v6h4l5 4V5z M15.54 8.46a5 5 0 0 1 0 7.07 M19.07 4.93a10 10 0 0 1 0 14.14");
     public static readonly Geometry Palette = P("M12 22a10 10 0 1 1 10-10c0 2.5-2 3.5-4 3.5h-2a2 2 0 0 0-1.5 3.3A2 2 0 0 1 12 22z M7.5 10.5h.01 M10.5 7h.01 M15 7.5h.01 M17 11h.01");
     public static readonly Geometry Sparkle = P("M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z");
     public static readonly Geometry Music = P("M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z");
@@ -77,14 +78,14 @@ public static class Icons
     public static readonly Geometry More = P("M5 12h.01 M12 12h.01 M19 12h.01");
     public static readonly Geometry User = P("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z");
 
-    /// <summary>The icon of a Settings tab (SettingCatalog.Tabs) or a Mods tab.</summary>
+    /// <summary>The icon of a Settings tab (SettingsLayout.Tabs) or a Mods tab.</summary>
     public static Geometry ForTab(string tab) => tab switch
     {
-        "Game" => Sliders,
-        "Display & Graphics" => Monitor,
+        "General" => Gear,
+        "Graphics" => Monitor,
+        "Audio" => Speaker,
         "Controls" => Gamepad,
         "Online" => Wifi,
-        "Privacy" => Shield,
         "Advanced" => Wrench,
         "Update" => Download,
         "Game files" => Folder,

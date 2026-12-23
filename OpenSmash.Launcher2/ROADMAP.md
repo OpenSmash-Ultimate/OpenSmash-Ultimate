@@ -8,12 +8,13 @@ this file covers what is not built yet, in the order we plan to build it.
 
 Built and checked on a sandbox copy with `tests/launcher2_screens`:
 
-- **Settings:** every SettingCatalog row, SSBU Arena's settings, the Advanced tab, controller panels (pads, remap,
-  sticks), and Online (where you play, its numbers, rollback and the room browser protocol).
+- **Settings:** every SettingCatalog row, SSBU Arena's settings, in six tabs (General, Graphics, Audio, Controls,
+  Online, Advanced), controller panels (pads, remap, sticks), and Online (where you play, its numbers, rollback and
+  the room browser protocol). The theme is a palette in the top bar.
 - **Manage install:** Update, Game files, Storage, SSBU Arena.
 - **Play:** Ranked, Vanilla, Modded (presets) and HDR. Also private rooms, the Yuzu room, sign-in, Ranked's
   leaderboard and its fixes, the last mode, Back to the game, Report a problem, setup reports, the update check
-  and shaders at start, and the online numbers in the bottom strip.
+  and shaders at start, the online numbers in the bottom strip, and the server picker (Auto or a region, with pings).
 - **Mods:** Installed (switches, groups, costume colors, presets edited from the list, Check mods, share codes
   and lists, new mods), Plugins, Presets, and Browse mods (GameBanana in a web view).
 

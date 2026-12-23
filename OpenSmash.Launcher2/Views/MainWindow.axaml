@@ -52,6 +52,36 @@
           </ListBox>
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <!-- (the theme: the launcher's colors, a palette of swatches; the launcher's look, not a setting of the game) -->
+            <Button Classes="chrome theme" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip.Tip="{Binding ThemeTitle}"
+                    IsVisible="{Binding HasThemes}">
+              <c:Icon Data="{x:Static c:Icons.Palette}" Width="22" Height="22" />
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <StackPanel Spacing="12" Margin="6">
+                    <TextBlock Classes="label" Text="{Binding ThemeTitle}" />
+                    <ItemsControl ItemsSource="{Binding Themes}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ThemeChoiceViewModel">
+                          <Button Classes="theme-swatch" Classes.on="{Binding IsCurrent}" Command="{Binding ChooseCommand}" ToolTip.Tip="{Binding Name}">
+                            <StackPanel Spacing="6" HorizontalAlignment="Center">
+                              <Border Classes="swatch" Background="{Binding Background}" HorizontalAlignment="Center">
+                                <Ellipse Width="18" Height="18" Fill="{Binding Accent}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                              </Border>
+                              <TextBlock Text="{Binding Name}" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center"
+                                         TextWrapping="Wrap" MaxWidth="84" />
+                            </StackPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
             <!-- (the OpenSmash account: sign in in the browser, or sign out; ViewModels/MainWindowViewModel.cs) -->
             <Button Classes="account" Margin="0,0,12,0" VerticalAlignment="Center" Command="{Binding AccountCommand}"
                     ToolTip.Tip="{Binding AccountTip}">

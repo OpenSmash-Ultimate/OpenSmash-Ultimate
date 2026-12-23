@@ -59,6 +59,7 @@ internal sealed class SettingsService
             if (_rows[i].Help == "Applies the next time you press Play.") { _rows[i] = AdvancedRows.Copy(_rows[i]); _rows[i].Help = ""; }
         Relabel();
         AdvancedRows.MoveInto(_rows);
+        SettingsLayout.Arrange(_rows);
         if (OperatingSystem.IsWindows()) _rows.Add(RollbackRow);   // (Linux: not a choice yet, the game's menu says so; macOS: none)
         _rows.Add(ProtocolRow);
         foreach (var row in _rows) { _specs[row.Key] = row; _choices[row.Key] = (row.Values, row.Labels); }
@@ -130,6 +131,7 @@ internal sealed class SettingsService
         foreach (var spec in Arena!.Specs())
         {
             AdvancedRows.Place(spec);
+            SettingsLayout.Place(spec);
             // (after the last row under the same heading of the same tab; else at the end of the tab)
             int at = _rows.FindLastIndex(r => r.Tab == spec.Tab && r.Section == spec.Section);
             if (at < 0) at = _rows.FindLastIndex(r => r.Tab == spec.Tab);
@@ -456,6 +458,19 @@ internal sealed class SettingsService
         if (result.State is ChangeState.Saved or ChangeState.Pending && Arena != null && (ArenaShared.ArenaIdOf(key) != null || PadRows.Has(key)) && !_changed.Contains(key))
             Arena.SetShared(key, Value(key));
         return result;
+    }
+
+    /// <summary>The Play page's Auto (the nearest region): no choice of the region row, which shows the region Auto plays
+    /// on, so server_region.txt gets "auto" here, and SSBU Arena its "auto" too.</summary>
+    public ChangeResult ChooseAutoRegion()
+    {
+        if (GameRunning()) return new ChangeResult(ChangeState.Refused, "Close the game before changing its settings.");
+        var failed = TryWrite(() => ServerRegion.SetSetting(Root, ServerRegion.Auto));
+        if (failed != null) return failed;
+        _values["region"] = OnlineSettings.RegionShown(Root);
+        _stamp = Stamp();
+        Arena?.SetShared("region", "");
+        return ChangeResult.Saved;
     }
 
     ChangeResult ChangeOwn(string key, string value)

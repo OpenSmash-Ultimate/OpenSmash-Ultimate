@@ -21,6 +21,27 @@ internal sealed partial class PlayModeViewModel(string id, string title, Geometr
     public string English { get; } = title;
 }
 
+/// <summary>A server region in the Play page's picker: Auto (the nearest) or one of the official lobbies, with its ping and
+/// signal bars (4: under 60 ms, 3: under 100, 2: under 160, 1: slower, 0: not measured or no answer).</summary>
+internal sealed partial class ServerChoiceViewModel(string id, string label, Action<string> choose) : ObservableObject
+{
+    public string Id { get; } = id;
+    public string Label { get; } = label;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(MsText), nameof(DotMs), nameof(Bar1), nameof(Bar2), nameof(Bar3), nameof(Bar4))] private int _ms = -1;
+    [ObservableProperty] private bool _isCurrent;
+    /// <summary>Auto's line: the region it picks now.</summary>
+    [ObservableProperty] private string _note = "";
+    public string MsText => Ms >= 0 ? Ms + " ms" : "";
+    /// <summary>The picker's button: "· 44 ms" after the region.</summary>
+    public string DotMs => Ms >= 0 ? "·  " + MsText : "";
+    public int Bars => Ms < 0 ? 0 : Ms < 60 ? 4 : Ms < 100 ? 3 : Ms < 160 ? 2 : 1;
+    public bool Bar1 => Bars >= 1;
+    public bool Bar2 => Bars >= 2;
+    public bool Bar3 => Bars >= 3;
+    public bool Bar4 => Bars >= 4;
+    [RelayCommand] void Choose() => choose(Id);
+}
+
 /// <summary>A launch preset in the Modded picker (All my mods, or one made on the Mods page).</summary>
 internal sealed record PresetChoice(string Id, string Name, int Count)
 {
@@ -81,6 +102,17 @@ internal sealed partial class PlayViewModel : PageViewModel
 
     // ---- where the start plays online (Change: Settings > Online), and how busy it is there (the strip at the bottom)
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOnlineLine))] private string _onlineLine = "";
+    /// <summary>The server picker (the official servers: Auto or a region, with pings), by the online line.</summary>
+    public ObservableCollection<ServerChoiceViewModel> Servers { get; } = new();
+    [ObservableProperty] private bool _hasServerPicker;
+    /// <summary>The online line's Change (Settings > Online): not by the picker, which changes it there, nor on HDR.</summary>
+    [ObservableProperty] private bool _showsChange;
+    /// <summary>The picker's button: the region it plays on now, with its ping and bars.</summary>
+    [ObservableProperty] private ServerChoiceViewModel? _currentServer;
+    public string ServerTitle => UiText.T("Server");
+    public string ServerTip => UiText.T("Where you play online: Auto picks the nearest. The bars and times are your ping to each.");
+    DateTime _measuredAt = DateTime.MinValue;
+    int[]? _measured;
     public bool HasOnlineLine => OnlineLine.Length > 0;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasLive))] private string _liveText = "";
     public bool HasLive => LiveText.Length > 0;
@@ -207,6 +239,66 @@ internal sealed partial class PlayViewModel : PageViewModel
 
     public override void OnWindowActivated() => Refresh();
 
+    // ---------------------------------------------------------------- the server picker
+
+    void LoadServers(OnlinePlace place)
+    {
+        string root = _play!.Root;
+        if (Servers.Count == 0)
+        {
+            // (Auto, then each region: the short names the strip uses; Settings' row has the regions only)
+            Servers.Add(new ServerChoiceViewModel(ServerRegion.Auto, UiText.T("Auto"), ChooseServer));
+            foreach (var region in ServerRegion.All) Servers.Add(new ServerChoiceViewModel(region.Id, UiText.T(region.Label), ChooseServer));
+        }
+        string current = ServerRegion.Setting(root);
+        var (picked, pickedMs) = ServerRegion.AutoPick(root);
+        if (_measured != null && ServerRegion.Pick(_measured, picked) is { } now) (picked, pickedMs) = (now, _measured[Array.IndexOf(ServerRegion.All, now)]);
+        foreach (var server in Servers)
+        {
+            server.IsCurrent = server.Id == current;
+            if (server.Id != ServerRegion.Auto) continue;
+            server.Note = picked != null ? string.Format(UiText.T("Nearest: {0}"), UiText.T(picked.Label)) : UiText.T("The nearest region");
+            server.Ms = pickedMs;
+        }
+        var chosen = Servers.FirstOrDefault(x => x.IsCurrent) ?? Servers[0];
+        // (the button: Auto says the region it picks, "Auto (NA East) · 44 ms")
+        CurrentServer = chosen.Id == ServerRegion.Auto && picked != null
+            ? new ServerChoiceViewModel(chosen.Id, string.Format(UiText.T("Auto ({0})"), UiText.T(picked.Label)), ChooseServer) { Ms = pickedMs }
+            : chosen;
+        if (DateTime.UtcNow - _measuredAt > TimeSpan.FromMinutes(2)) _ = MeasureServersAsync();
+    }
+
+    /// <summary>Each region's ping (the launcher's own measure: OpenSmash.Core ServerRegion, a few UDP asks to each lobby).</summary>
+    public async Task MeasureServersAsync()
+    {
+        _measuredAt = DateTime.UtcNow;
+        int[] ms;
+        try { ms = await ServerRegion.MeasureAll(); }
+        catch (Exception e) { AppLog.Write("play: ping: " + e.Message); return; }
+        Dispatcher.UIThread.Post(() =>
+        {
+            _measured = ms;
+            for (int i = 0; i < ServerRegion.All.Length; i++)
+                if (Servers.FirstOrDefault(x => x.Id == ServerRegion.All[i].Id) is { } server) server.Ms = ms[i];
+            Refresh();
+        });
+    }
+
+    public void ServersOpened()
+    {
+        if (DateTime.UtcNow - _measuredAt > TimeSpan.FromSeconds(60)) _ = MeasureServersAsync();
+    }
+
+    void ChooseServer(string id)
+    {
+        if (_settings == null || _play == null) return;
+        // (Auto is no choice of Settings' row, which shows the region Auto plays on: the file is written here)
+        var result = id == ServerRegion.Auto ? _settings.ChooseAutoRegion() : _settings.Change("region", id);
+        if (result.State == ChangeState.Refused) AppLog.Write("play: server: " + result.Message);
+        _online?.Kick();
+        Refresh();
+    }
+
     public override void OnHidden()
     {
         if (_shown) { _shown = false; _online?.Stop(); }
@@ -252,12 +344,20 @@ internal sealed partial class PlayViewModel : PageViewModel
             : place != null ? string.Format(UiText.T("Online: {0}"), place.Short) : "";
         OnlineLine = online;
         Live(place);
+        // (the official servers: the region is the picker's, the line says the rest; HDR's queue has its own region)
+        HasServerPicker = !room && place is { Official: true } && SelectedMode.Id != "hdr" && _settings != null;
+        ShowsChange = !HasServerPicker && SelectedMode.Id != "hdr";
+        if (HasServerPicker)
+        {
+            LoadServers(place!);
+            OnlineLine = place!.Lobby == "private" ? place.Mode + "  ·  " + string.Format(UiText.T("code {0}"), place.Code) : place.Mode;
+        }
         switch (SelectedMode.Id)
         {
             case "ranked":
                 HasPrivate = false;
                 RankedHero();
-                OnlineLine = place != null && _online != null ? RankedFacts(place, _online) : "";
+                OnlineLine = place != null && _online != null ? RankedFacts(place, _online, server: !HasServerPicker) : "";
                 break;
             case "vanilla":
                 Heading = UiText.T("Vanilla").ToUpperInvariant();
@@ -334,9 +434,10 @@ internal sealed partial class PlayViewModel : PageViewModel
     }
 
     // Ranked: SSBU Arena's servers in this region (the ping), and the player's tier, rating and rank once placed.
-    static string RankedFacts(OnlinePlace place, OnlineStatus online)
+    static string RankedFacts(OnlinePlace place, OnlineStatus online, bool server = true)
     {
-        var parts = new List<string> { string.Format(UiText.T("Server: {0}"), place.Ms >= 0 ? place.ServerText : place.RegionLabel) };
+        var parts = new List<string>();
+        if (server) parts.Add(string.Format(UiText.T("Server: {0}"), place.Ms >= 0 ? place.ServerText : place.RegionLabel));
         if (online.Ranked is { } r)
         {
             if (r.Tier.Length > 0) parts.Add(r.Tier);
