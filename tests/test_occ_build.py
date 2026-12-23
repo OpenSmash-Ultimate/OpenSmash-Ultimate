@@ -105,6 +105,17 @@ class Chosen(unittest.TestCase):
         for name, some in occ_build.SLOW.items():
             self.assertLessEqual(set(some), hot[name][2])
 
+    def test_shipped_linux_list(self):
+        """Linux reads its own list; one that is only the Windows functions (PROVISIONAL) is not for a build that takes our compiler by itself."""
+        occ_build.sys.platform = "linux"
+        self.assertEqual(occ_build.untested_list(), occ_build.UNTESTED_LINUX)
+        occ_build._compiler_listed.cache_clear()
+        self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it with --sysv 1, then tools/dev/occuntested.py --sysv 1")
+        hot, untested = coldcode._load(occ_build.HOT), coldcode._load(occ_build.UNTESTED_LINUX)
+        self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
+        with open(occ_build.UNTESTED_LINUX, encoding="ascii") as f:
+            self.assertFalse("PROVISIONAL" in f.read() and occ_build.LINUX_DEFAULT != "0")
+
     def test_slow_file(self):
         (insns, seconds), other = occ_build.SLOW["main"][0x36924B0], occ_build.slow_file
         self.assertEqual(other("main", insns, insns), seconds)

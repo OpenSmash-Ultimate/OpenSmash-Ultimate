@@ -40,6 +40,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
 HOT = os.path.join(TOOLS, "coverage", "13.0.5_hot.txt")
 UNTESTED = os.path.join(TOOLS, "coverage", "13.0.5_untested.txt")
+UNTESTED_LINUX = os.path.join(TOOLS, "coverage", "13.0.5_untested_linux.txt")   # (System V code: other registers, other ways through the compiler)
 LISTING = "occ.tsv"
 HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SYSTEM = os.environ.get("SSBU_OCC_SYSTEM", "")   # (whose objects: this system's unless set)
@@ -69,6 +70,10 @@ def linux():
 
 def suffix():
     return "_occ.o" if linux() else "_occ.obj"
+
+
+def untested_list():
+    return UNTESTED_LINUX if linux() else UNTESTED
 
 
 def slow_file(module, insns, biggest):
@@ -192,7 +197,7 @@ def _compiler_listed():
     """Whether the list of untested functions was made with this tools/occ_opt.c."""
     import occ_opt
     try:
-        with open(UNTESTED, encoding="ascii", errors="replace") as f:
+        with open(untested_list(), encoding="ascii", errors="replace") as f:
             return any(line.split() == ["#", "compiler", occ_opt.digest()] for line in f if line.startswith("#"))
     except OSError:
         return False
@@ -200,7 +205,7 @@ def _compiler_listed():
 
 def _untested(name):
     """The module's entry in that list, None without one (occ takes nothing of it then)."""
-    return coldcode._load(UNTESTED).get(name) if _compiler_listed() else None
+    return coldcode._load(untested_list()).get(name) if _compiler_listed() else None
 
 
 @functools.lru_cache(maxsize=None)
@@ -246,7 +251,7 @@ def chosen(name, path, funcs, log=print, env=None):
         return set()
     if m == "hot":
         if not _compiler_listed():
-            log(f"{name}: tools/occ_opt.c is not the one {os.path.basename(UNTESTED)} was made with (tools/dev/occuntested.py): all of it by clang")
+            log(f"{name}: tools/occ_opt.c is not the one {os.path.basename(untested_list())} was made with (tools/dev/occuntested.py): all of it by clang")
             return set()
         untested = coldcode.listed(name, path, starts, _untested(name), log)
         if untested is None:

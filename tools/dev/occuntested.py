@@ -2,7 +2,7 @@
 """The functions with a way through our compiler (tools/occ_opt.c) that no test has been over: tools/coverage/13.0.5_untested.txt,
 which tools/occ_build.py leaves to clang.
 
-Usage: occuntested.py <dump folder> --work DIR[!FILE][,DIR] --cache DIR [--cover FILE[,FILE]] [--out FILE] [--jobs 2] [--values]
+Usage: occuntested.py <dump folder> --work DIR[!FILE][,DIR] --cache DIR [--cover FILE[,FILE]] [--out FILE] [--jobs 2] [--values] [--sysv 1]
 
 A case is the set of the compiler's branches one guest instruction takes (occcases.py). It is tested when a run that agreed
 went over code made that way (occcover.py: --cover its cover.npz), or when a run of the sweep that agreed went over an
@@ -57,6 +57,11 @@ def counter(cache):
     return _count[0], os.path.join(cache, f"p{os.getpid()}", "cases.obj")
 
 
+def sysv():
+    """--sysv 1: the Linux build's list (13.0.5_untested_linux.txt), from sweeps with the same switch."""
+    return "--sysv" in sys.argv and arg("--sysv") == "1"
+
+
 def module(dump, state):
     name = os.path.basename(os.path.dirname(state))
     path = next(p for p in (os.path.join(dump, "exefs", name), os.path.join(dump, "nro", name + ".nro")) if os.path.exists(p))
@@ -83,7 +88,9 @@ def swept(dump, state, cache, kept, void):
     for a, z in some:
         if a + L.base in void:
             got[a // 4:(a + z) // 4] = 0
-    c = count(occ_opt.Module(L, some, [a for a, _z in some]), some, (got | got >> 4) & 15, obj)
+    m = occ_opt.Module(L, some, [a for a, _z in some])
+    m.sysv = sysv()
+    c = count(m, some, (got | got >> 4) & 15, obj)
     np.save(kept, np.unique(c["key"][c["tested"] > 0]))
 
 
@@ -93,6 +100,7 @@ def left(dump, state, cache, kept, mark):
     tested = np.load(os.path.join(cache, "tested.npy"))
     path, L, funcs = module(dump, state)
     m = occ_opt.Module(L, funcs, [a for a, _z in funcs])
+    m.sysv = sysv()
     others = np.zeros(len(m.img) // 4 + 1, "u1")
     c = count(m, funcs, np.zeros(len(others), "u1"), obj, (tested, others))
     with open(kept + ".new", "w") as f:
@@ -113,7 +121,7 @@ def main():
     tested = [np.load(f)["tested"] for f in arg("--cover", "").split(",") if f]
     states = [x for w in works for x in sorted(glob.glob(os.path.join(w, "*", "state.npz")), key=os.path.getsize, reverse=True)]
     byname = {os.path.basename(os.path.dirname(x)): x for x in states}
-    with ProcessPoolExecutor(int(arg("--jobs", "2")), initializer=sys.argv.extend, initargs=(["--values"] if "--values" in sys.argv else [],)) as pool:
+    with ProcessPoolExecutor(int(arg("--jobs", "2")), initializer=sys.argv.extend, initargs=(["--values"] * ("--values" in sys.argv) + ["--sysv", "1"] * sysv(),)) as pool:
         files, wait = [], []
         for state in states:
             folder = os.path.dirname(os.path.dirname(state))
