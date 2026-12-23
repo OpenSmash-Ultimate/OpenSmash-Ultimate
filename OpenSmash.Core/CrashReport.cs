@@ -42,16 +42,21 @@ namespace OpenSmash.Core
         /// <summary>what of play.log is sent: with a limit, its start and end within it (HeadAndTail); with 0, its last MaxLog bytes</summary>
         public static string LogPart(string path, int limit) =>
             limit > 0 ? HeadAndTail(path, limit, Math.Min(LogHead, limit / 4)) : Tail(path, MaxLog);
-        static readonly string[] Kinds = { "crash", "freeze", "rollback" };
+        static readonly string[] Kinds = { "crash", "freeze", "rollback" }, KindsStopped = { "crash", "freeze", "rollback", Stopped };
+        /// <summary>stopped_*.txt: the game ended itself and said why (runtime/host.c rt_fatal, exit code 3): the graphics device lost,
+        /// a file it needs missing. Sent by a pre-release only (BetaReport.cs).</summary>
+        public const string Stopped = "stopped";
+        /// <summary>a stable version sends those too, under the players' crash report setting: off, the owner decides</summary>
+        public const bool StoppedFromStable = false;
 
-        /// <summary>the newest report written since the game started, or null</summary>
-        public static string NewReport(string root, DateTime startedUtc)
+        /// <summary>the newest report written since the game started, or null; stopped: also one of a game that ended itself</summary>
+        public static string NewReport(string root, DateTime startedUtc, bool stopped = false)
         {
             try
             {
                 var dir = new DirectoryInfo(Path.Combine(root, "reports"));
                 if (!dir.Exists) return null;
-                return dir.GetFiles("*.txt").Where(f => Kinds.Any(k => f.Name.StartsWith(k + "_", StringComparison.OrdinalIgnoreCase)) && f.LastWriteTimeUtc > startedUtc)
+                return dir.GetFiles("*.txt").Where(f => (stopped ? KindsStopped : Kinds).Any(k => f.Name.StartsWith(k + "_", StringComparison.OrdinalIgnoreCase)) && f.LastWriteTimeUtc > startedUtc)
                           .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
             }
             catch { return null; }
@@ -125,15 +130,16 @@ namespace OpenSmash.Core
             var lines = report.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(10).ToList();
             string why = lines.FirstOrDefault(l => l.StartsWith("Why:", StringComparison.Ordinal));
             string first = why != null && why.Length > 4 ? why.Substring(4).Trim() : lines.FirstOrDefault() ?? kind;
+            if (kind == Stopped) first = Regex.Replace(first, @"^\*\*\* stopped during [^:]{1,60}: ", "");   // (the reason alone)
             return first.Length > 300 ? first.Substring(0, 300) : first;
         }
 
         /// <summary>what is sent after a game: the newest report it wrote (kind from its name, its file); else, with
         /// exitCode an abnormal one (ExitCodeReport.Abnormal) and OPENSMASH_EXIT_REPORT on, a crash report made from
         /// the exit code (file null); else null. windows/mac: what kind of exit code it is.</summary>
-        public static (string Kind, string File, int? ExitCode)? Pending(string root, DateTime startedUtc, int? exitCode, bool windows, bool mac, string exitVariable)
+        public static (string Kind, string File, int? ExitCode)? Pending(string root, DateTime startedUtc, int? exitCode, bool windows, bool mac, string exitVariable, bool stopped = false)
         {
-            string file = NewReport(root, startedUtc);
+            string file = NewReport(root, startedUtc, stopped);
             if (file != null) return (Path.GetFileName(file).Split('_')[0].ToLowerInvariant(), file, null);
             if (exitCode is int code && ExitCodeReport.On(exitVariable) && ExitCodeReport.Abnormal(code, windows, mac)) return ("crash", null, code);
             return null;
@@ -143,10 +149,10 @@ namespace OpenSmash.Core
         /// when known (a report is made from it when the game crashed without writing one: ExitCodeReport); logPath: its
         /// log (default build\play.log).</summary>
         public static async Task<bool> SendIfAnyAsync(Account account, string root, DateTime startedUtc, bool enabled, string commit, Action<string> log,
-                                                      int? exitCode = null, string logPath = null)
+                                                      int? exitCode = null, string logPath = null, int? pid = null)
         {
             bool windows = OperatingSystem.IsWindows(), mac = OperatingSystem.IsMacOS();
-            var pending = Pending(root, startedUtc, exitCode, windows, mac, Environment.GetEnvironmentVariable(ExitCodeReport.Variable));
+            var pending = Pending(root, startedUtc, exitCode, windows, mac, Environment.GetEnvironmentVariable(ExitCodeReport.Variable), StoppedFromStable);
             if (pending == null) return false;
             string file = pending.Value.File;
             string playLog = logPath ?? Path.Combine(root, "build", "play.log");
@@ -156,8 +162,10 @@ namespace OpenSmash.Core
             try
             {
                 string kind = pending.Value.Kind;
+                var fault = file == null ? await Task.Run(() => FaultEvent.Find(pid, startedUtc, ExitCodeReport.EventWait)) : null;
+                if (fault != null) log("crash report: " + fault);
                 string report = Clean(file != null ? HeadAndTail(file, MaxReport, ReportHead)
-                                                   : ExitCodeReport.Text(pending.Value.ExitCode.Value, windows, mac, playLog), root);
+                                                   : ExitCodeReport.Text(pending.Value.ExitCode.Value, windows, mac, playLog, fault), root);
                 string logText = File.Exists(playLog) ? Clean(LogPart(playLog, ParseLogLimit(Environment.GetEnvironmentVariable(LogVariable))), root) : null;
                 string first = Title(report, kind);
                 var gpu = logText == null ? null : Regex.Match(logText, @"(?:Vulkan|D3D11|device)[^\r\n]{0,20}:\s*([^\r\n(]{4,80})");

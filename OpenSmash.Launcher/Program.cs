@@ -306,6 +306,10 @@ namespace OpenSmash.Launcher
             void Write(string? line)
             {
                 if (line == null) return;
+                // (0.6.4) the game started again: opened while it runs, so that its exit code can be read at its end
+                if (System.Text.RegularExpressions.Regex.Match(line, @"^\[settings\] started again as process (\d{1,9})$") is { Success: true } again)
+                    try { var p = Process.GetProcessById(int.Parse(again.Groups[1].Value)); _ = p.SafeHandle; s_again.AddOrUpdate(proc, p); }
+                    catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
                 lock (logLock)
                 {
                     try { File.AppendAllText(log, line + Environment.NewLine); } catch { }
@@ -322,11 +326,15 @@ namespace OpenSmash.Launcher
         /// (and HasExited) come with proc's own end, the first of them; WaitForExit() with no time limit waits for the end
         /// of the redirected output too, which a game started again keeps open until it ends (and all its lines are in
         /// the log by then).</summary>
-        /// <returns>proc's exit code (a game started again from its settings: the first one's, 0), null if not known</returns>
+        /// <returns>the exit code of the last of them, null if not known. (0.6.4: before, the first one's, always 0 for a game
+        /// started again from its settings: such a game's crash made no report.)</returns>
         public static Task<int?> Ended(Process proc) => Task.Run(() =>
         {
-            try { proc.WaitForExit(); return (int?)proc.ExitCode; }
+            try { proc.WaitForExit(); var last = Last(proc); if (last != proc) last.WaitForExit(); return (int?)last.ExitCode; }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return null; }
         });
+        /// <summary>proc, or the game started again from its settings after it</summary>
+        public static Process Last(Process proc) => s_again.TryGetValue(proc, out var p) ? p : proc;
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Process, Process> s_again = new();
     }
 }

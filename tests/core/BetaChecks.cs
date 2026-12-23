@@ -160,6 +160,119 @@ static class BetaChecks
             Played(started.AddSeconds(-60), log0); BetaReport.CollectGame(root, started, 0, null, null, Log, null);
             check(Directory.GetFiles(Path.Combine(mine, "queue")).Length == 1, "beta data: files of before this game are not taken (its log is)");
 
+            // ---- a crash that left no report: the fight it cut off, and Windows' own word on the place (FaultEvent.cs)
+            string Event(string exe, string pid, bool named, string module = "C:\\Users\\Mario Rossi\\x\\ssbu.exe", string at = "2026-12-23T14:55:01.1234567Z", string path = null)
+            {
+                string[] names = { "AppName", "AppVersion", "AppTimeStamp", "ModuleName", "ModuleVersion", "ModuleTimeStamp", "ExceptionCode", "FaultingOffset", "ProcessId", "ProcessCreationTime", "AppPath", "ModulePath" },
+                         values = { exe, "0.0.0.0", "6b2bc71f", module, "3.2.1.0", "6b2bcf7e", "c0000409", "00000000002b9a05", pid, "1db55", path ?? "C:\\Users\\Mario Rossi\\x\\" + exe, module };
+                return "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>1000</EventID><TimeCreated SystemTime='" + at + "'/></System><EventData>" +
+                       string.Concat(names.Zip(values, (n, v) => "<Data" + (named ? " Name='" + n + "'" : "") + ">" + v + "</Data>")) + "</EventData></Event>";
+            }
+            JsonElement[] Crashed(int? pid, bool clean, int exit, bool cut = true)
+            {
+                foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
+                Played(DateTime.UtcNow, log0);
+                if (!clean) File.WriteAllText(P("reports", "perf_session.json"), Summary.Replace("\"clean_exit\":true", "\"clean_exit\":false"));
+                if (cut) File.WriteAllText(P("reports", "perf_fight_now.json"), Fight(3));
+                var sv = new Server();
+                BetaReport.CollectGame(root, started, exit, null, null, Log, null, pid);
+                check(!File.Exists(P("reports", "perf_fight_now.json")), "beta data: the fight's snapshot is used once");
+                BetaReport.SendQueueAsync(root, Log, service, new HttpClient(sv)).Wait();
+                return sv.Items.ToArray();
+            }
+            string Kinds(JsonElement[] x) => string.Join(" ", x.Select(i => i.GetProperty("kind").GetString()));
+            const int FastFail = unchecked((int)0xC0000409);
+            string asked = null;
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            foreach (bool named in new[] { true, false })
+            {
+                FaultEvent.Source = q => { asked = q; return new[] { Event("other.exe", "0x574", named), Event("ssbu.exe", "0x575", named), Event("ssbu.exe", named ? "0x574" : "574", named) }; };
+                var c = Crashed(0x574, false, FastFail);
+                check(!OperatingSystem.IsWindows() || Kinds(c) == "session fight fight fight crash log log", "beta data: a crash without a report: the cut fight is sent too: " + Kinds(c));
+                if (!OperatingSystem.IsWindows()) break;
+                var f3 = c[3].GetProperty("data"); var k = c[4].GetProperty("data");
+                check(f3.GetProperty("n").GetInt32() == 3 && f3.GetProperty("end").GetString() == "crash" && f3.GetProperty("rollback").GetBoolean(), "beta data: ... as the fight ended by the crash");
+                check(k.GetProperty("fault_event").GetString() == "found" && k.GetProperty("fault_module").GetString() == "ssbu.exe" && k.GetProperty("fault_offset").GetString() == "0x2b9a05"
+                      && k.GetProperty("fault_code").GetString() == "0xC0000409" && k.GetProperty("fault_version").GetString() == "v3.2.1.0", "beta data: the place Windows names, the game's own process only" + (named ? "" : " (values without names)"));
+                check(!c.Any(i => i.GetRawText().Contains("Mario Rossi")) && c[5].GetProperty("text").GetString().Contains("0xC0000409 in ssbu.exe +0x2b9a05 (version v3.2.1.0)"), "beta data: ... the file's name without its folder, in the report too");
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                check(asked.Contains("Data='ssbu.exe'") && asked.Contains("EventID=1000") && wait.ElapsedMilliseconds < 4000, "beta data: only the game's events are asked for, and one there already is not waited for");
+                FaultEvent.Source = _ => { asked = "again"; return Array.Empty<string>(); };
+                var c = FaultEvent.Find(0x574, started, TimeSpan.FromMilliseconds(300));
+                check(c.State == "none" && c.Module == null, "beta data: no event: said so");
+                FaultEvent.Source = _ => throw new System.ComponentModel.Win32Exception(5);
+                check(FaultEvent.Find(0x574, started, TimeSpan.FromMilliseconds(300)).State == "unreadable" && FaultEvent.Find(null, started, TimeSpan.Zero) == null, "beta data: a log that cannot be read; no process known");
+                FaultEvent.Source = null;
+                string real = FaultEvent.Find(Environment.ProcessId, started, TimeSpan.FromSeconds(5)).State;
+                check(real == "none", "beta data: Windows' own log can be asked, and has nothing of this process: " + real);
+            }
+            // ---- a game that ended itself and said why (rt_fatal, exit code 3: 0.6.4-rc.2's first graphics device lost had no row of its own)
+            {
+                string f = P("reports", "stopped_20261223_110808.txt");
+                Played(DateTime.UtcNow, log0); foreach (string q in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(q);
+                File.WriteAllText(P("reports", "perf_session.json"), Summary.Replace("\"clean_exit\":true", "\"clean_exit\":false"));
+                File.WriteAllText(f, "\n*** stopped during nnMain: the graphics device was lost while submitting a frame (Vulkan, VK_ERROR_DEVICE_LOST). By " + Me + "\nguest backtrace (innermost first):\n");
+                // (Windows' System log: only the two events of a driver that stopped responding, only around the loss, only number and time)
+                string Sys(string by, int id, double s, string says = "Error occurred on GPUID: 100") => "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='" + by + "'/><EventID Qualifiers='0'>" + id + "</EventID><TimeCreated SystemTime='"
+                    + File.GetLastWriteTimeUtc(f).AddSeconds(s).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'") + "'/><Computer>" + Me + "</Computer></System><EventData><Data>\\Device\\Video3</Data><Data>" + says + "</Data><Binary>00000000020030</Binary></EventData></Event>";
+                string driverAsked = null;
+                FaultEvent.Source = q => { driverAsked = q; return new[] { Sys("nvlddmkm", 153, -2, "Resetting TDR occurred on GPUID:100"), Sys("nvlddmkm", 153, -1.5), Sys("Display", 4101, 1), Sys("nvlddmkm", 14, -1), Sys("nvlddmkm", 153, -300) }; };
+                var sv = new Server(); BetaReport.CollectGame(root, started, 3, null, new[] { Me }, Log, null, 0x574);
+                BetaReport.SendQueueAsync(root, Log, service, new HttpClient(sv)).Wait(); var c = sv.Items.ToArray();
+                check(Kinds(c) == "session fight fight crash log log", "beta data: a game that stopped by itself: a crash row and its report: " + Kinds(c));
+                var k = c[3].GetProperty("data");
+                check(k.GetProperty("what").GetString() == "stopped" && k.GetProperty("why").GetString().StartsWith("the graphics device was lost while submitting a frame (Vulkan, VK_ERROR_DEVICE_LOST)") && k.GetProperty("exit_code").GetInt32() == 3
+                      && k.GetProperty("gpu").GetString() == "NVIDIA GeForce RTX 3060 Ti" && k.GetProperty("gpu_driver").GetString() == "621.47" && k.GetProperty("renderer").GetString() == "vulkan" && !k.TryGetProperty("fault_event", out _),
+                      "beta data: ... with its reason, card, driver and renderer: " + k.GetRawText());
+                check(k.GetProperty("fault_driver").GetString() == "153 reset 4101" && DateTime.Parse(k.GetProperty("fault_driver_time").GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal) is var dt
+                      && Math.Abs((dt - File.GetLastWriteTimeUtc(f)).TotalSeconds + 2) < 1.5 && driverAsked.Contains("EventID=4101") && !sv.Items.Any(i => i.GetRawText().Contains("GPUID")), "beta data: ... and Windows' word that the graphics driver stopped responding, number, one word and time only");
+                foreach (var (says, word) in new[] { ("UCodeReset TDR occurred on GPUID:a00", "reset"), ("Error occurred on GPUID: 700", "other"), ("Errore su GPUID: 700", "unknown"), ("", "unknown") })
+                {
+                    FaultEvent.Source = _ => new[] { Sys("nvlddmkm", 153, 0, says) };
+                    check(FaultEvent.Driver(File.GetLastWriteTimeUtc(f), TimeSpan.Zero)?.Ids == "153 " + word, "beta data: event 153 \"" + says + "\": " + word);
+                }
+                FaultEvent.Source = _ => Array.Empty<string>();
+                check(FaultEvent.Driver(DateTime.UtcNow, TimeSpan.Zero) is ("none", null), "beta data: no such event: said so");
+                FaultEvent.Source = _ => throw new System.ComponentModel.Win32Exception(5);
+                check(FaultEvent.Driver(DateTime.UtcNow, TimeSpan.Zero) is ("unreadable", null), "beta data: the System log cannot be read: said so");
+                FaultEvent.Source = null;
+                string system = FaultEvent.Driver(DateTime.UtcNow.AddYears(-20), TimeSpan.FromSeconds(1))?.Ids;
+                check(system == "none", "beta data: Windows' own System log can be asked: " + system);
+                driverAsked = null; FaultEvent.Source = q => { driverAsked = q; return Array.Empty<string>(); };
+                File.WriteAllText(f, "\n*** stopped during nnMain: cannot compile a built-in shader\n");
+                Played(DateTime.UtcNow, log0); BetaReport.CollectGame(root, started, 3, null, new[] { Me }, Log, null, 0x574);
+                check(driverAsked == null, "beta data: stopped for another reason: the System log is not read");
+                foreach (string q in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(q);
+                check(c[4].GetProperty("text").GetString().Contains("*** stopped during nnMain") && c[5].GetProperty("data").GetProperty("crashed").GetBoolean() && !c.Any(i => i.GetRawText().Contains(Me)), "beta data: ... the report cleaned like the logs, the log marked as a crash's");
+                check(CrashReport.NewReport(root, started) == null && CrashReport.Pending(root, started, 3, true, false, null) == null, "a stable version sends no such report, as before");
+                File.Delete(f);
+            }
+            asked = null; FaultEvent.Source = q => { asked = q; return Array.Empty<string>(); };
+            check(Kinds(Crashed(0x574, false, 0)) == "session fight fight fight log" && asked == null, "beta data: not closed cleanly, exit code 0: the cut fight, and Windows is not asked");
+            check(Kinds(Crashed(0x574, true, 0)) == "session fight fight log" && asked == null, "beta data: a clean end: no cut fight, Windows is not asked");
+            check(BetaReport.GameEnvironment(root) != null && !File.Exists(P("reports", "perf_fight_now.json")), "beta data: an old snapshot goes before the next game");
+            // ... and the crashes of the last days that no launcher looked up: this install's, each once
+            foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
+            string own = P("build", "ssbu.exe").ToUpperInvariant(); string When(double days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'");
+            string[] past = { Event("ssbu.exe", "0x10", true, "C:\\Users\\Mario Rossi\\x\\ssbu_game.dll", When(0.1), own), Event("ssbu.exe", "0x11", true, at: When(1), path: own),
+                              Event("ssbu.exe", "0x12", true, at: When(1), path: "D:\\another\\build\\ssbu.exe"), Event("other.exe", "0x13", true, at: When(1), path: own), Event("ssbu.exe", "0x14", true, at: When(8), path: own) };
+            FaultEvent.Source = q => { asked = q; return past; };
+            Off("crash_reports.txt", true); asked = null;
+            check(BetaReport.LookBack(root, Log) == 0 && asked == null, "beta data: crash reports off: Windows' log is not read"); Off("crash_reports.txt", false);
+            SemVer.TryParse("0.6.4-rc.9", out BetaReport.TestVersion);
+            check(BetaReport.LookBack(root, Log) == 0 && asked == null, "beta data: nor before this version told the player"); SemVer.TryParse("0.6.4-rc.1", out BetaReport.TestVersion);
+            check(BetaReport.LookBack(root, Log) == 2 && BetaReport.LookBack(root, Log) == 0, "beta data: earlier crashes: this install's two of the last 7 days, once");
+            var back = new Server();
+            check(await BetaReport.SendQueueAsync(root, Log, service, new HttpClient(back)) && back.Items.Count == 2 && back.Items.All(i => i.GetProperty("kind").GetString() == "crash" && !i.GetRawText().Contains("Rossi") && !i.GetRawText().Contains("build")),
+                  "beta data: ... sent without a folder or a name");
+            var b0 = back.Items[0].GetProperty("data");
+            check(b0.GetProperty("what").GetString() == "event" && b0.GetProperty("fault_module").GetString() == "ssbu_game.dll" && b0.GetProperty("fault_stamp").GetString() == "6b2bcf7e" && b0.GetProperty("fault_exe_stamp").GetString() == "6b2bc71f"
+                  && b0.GetProperty("fault_offset").GetString() == "0x2b9a05" && b0.GetProperty("fault_time").GetString().EndsWith("Z") && back.Items.All(i => i.GetProperty("session").ValueKind == JsonValueKind.Null), "beta data: ... with the time, the place and whose build it was");
+            FaultEvent.Source = null;
+            foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
+
             // ---- planted names, tags, codes, addresses, folders, keys: every kind of data
             foreach (var (n, c) in new[] { (Other, Code), ("Zoë", "geheim"), ("Zoë left the network", "geheim) (x"), ("Zoë: direct", "geheim: 5") })
             {

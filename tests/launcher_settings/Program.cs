@@ -534,7 +534,20 @@ static partial class Tests
         string text = File.ReadAllText(log);
         Check(text.Contains("starting the game again") && text.Contains("started again") && text.Contains("*** host exception (made up)"),
             "restart: the restarted game's lines are in the log at its end: " + text);
-        Check(ended.Result == 0, "restart: the exit code known is the first process's, 0: " + ended.Result);
+        Check(ended.Result == 0, "restart: a game that does not say the new process (before 0.6.4): the first one's exit code, 0: " + ended.Result);
+        // (0.6.4) the game says the new process's number: its exit code is the one known at the end, not the first one's 0
+        var later = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (string a in new[] { "/d", "/c", "ping -n 4 127.0.0.1 >nul & exit -1073740791" }) later.ArgumentList.Add(a);
+        using var again = System.Diagnostics.Process.Start(later)!;
+        var says = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (string a in new[] { "/d", "/c", "echo [settings] started again as process " + again.Id + "& exit 0" }) says.ArgumentList.Add(a);
+        using var one = GameFolder.StartLogged(says, Path.Combine(dir, "again.log"))!;
+        var endOfBoth = GameFolder.Ended(one);
+        Check(endOfBoth.Wait(30000) && endOfBoth.Result == unchecked((int)0xC0000409) && GameFolder.Last(one).Id == again.Id && one.ExitCode == 0,
+            "restart: the restarted game's own exit code and process are known at the end: " + (endOfBoth.IsCompleted ? endOfBoth.Result : null));
         // (v0.5.5) the exit code of a game that ended abnormally, for a report made from it (OpenSmash.Core ExitCodeReport)
         var crashed = new System.Diagnostics.ProcessStartInfo("cmd.exe")
         {

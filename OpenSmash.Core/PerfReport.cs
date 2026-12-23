@@ -64,8 +64,7 @@ namespace OpenSmash.Core
             if (log != null)
             {   // (the game's own lines: its graphics card, driver and renderer; never a path or a name)
                 SetDrawn(p, Drawn(new StringReader(log)));
-                var r = Regex.Match(log, @"renderer:\s*(vulkan|d3d11|direct3d 11|metal|d3d12)", RegexOptions.IgnoreCase);
-                if (r.Success) p["renderer"] = r.Groups[1].Value.ToLowerInvariant().Replace("direct3d 11", "d3d11");
+                if (Renderer(new StringReader(log)) is { } r) p["renderer"] = r;
             }
             p.Remove("gpus"); p.Remove("gpu_from");   // (a pre-release's own: this summary has the fields it always had)
             return p;
@@ -131,6 +130,20 @@ namespace OpenSmash.Core
             for (string l; read < 64L << 20 && (l = log.ReadLine()) != null; read += l.Length + 1)
                 if (l.Contains("] drawing with ", StringComparison.Ordinal) && DrawingWith.Match(l) is { Success: true } m) found = (m.Groups[1].Value.Trim(), m.Groups[2].Value);
             return found;
+        }
+        /// <summary>which renderer drew, by the same line: vulkan or d3d11, or null</summary>
+        public static string Renderer(TextReader log)
+        {
+            string found = null;
+            long read = 0;
+            for (string l; read < 64L << 20 && (l = log.ReadLine()) != null; read += l.Length + 1)
+                if (l.Contains("] drawing with ", StringComparison.Ordinal) && DrawingWith.IsMatch(l)) found = l.StartsWith("[vulkan]", StringComparison.Ordinal) ? "vulkan" : "d3d11";
+            return found;
+        }
+        internal static string RendererIn(string file)
+        {
+            try { using var r = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return Renderer(r); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         }
         internal static (string Name, string Driver)? DrawnIn(string file)
         {

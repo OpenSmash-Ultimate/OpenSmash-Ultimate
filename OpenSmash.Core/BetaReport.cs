@@ -31,7 +31,7 @@ namespace OpenSmash.Core
 {
     public static class BetaReport
     {
-        public const string Variable = "OPENSMASH_BETA_DATA", FightsVariable = "SSBU_PERF_FIGHTS", FightsFile = "perf_fights.jsonl";
+        public const string Variable = "OPENSMASH_BETA_DATA", FightsVariable = "SSBU_PERF_FIGHTS", FightsFile = "perf_fights.jsonl", FightNowFile = "perf_fight_now.json";
         public const int MaxFiles = 200, MaxDays = 7, MaxLog = 560 * 1024, MaxItems = 40;
         public const long MaxQueue = 10 << 20;
         const int MaxBody = 3_500_000;   // (bytes of a request before gzip; the server takes 4,000,000)
@@ -58,7 +58,7 @@ namespace OpenSmash.Core
         public static Dictionary<string, string> GameEnvironment(string root)
         {
             if (!Sessions(root)) return null;
-            try { File.Delete(Path.Combine(root, "reports", FightsFile)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            foreach (string f in new[] { FightsFile, FightNowFile }) try { File.Delete(Path.Combine(root, "reports", f)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             return new Dictionary<string, string> { [FightsVariable] = "1" };
         }
 
@@ -87,7 +87,7 @@ namespace OpenSmash.Core
         public static void SetTold() { Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, "told.txt"), Version + "\n"); }
         /// <summary>what the player is told, once, at a pre-release's first start; null: nothing to tell</summary>
         public static string Notice(string turnOff = null) => !Active || Told ? null :
-            "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs. " +
+            "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs. If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. " +
             "Player names, e-mail and internet addresses, room codes and folder names are taken out first.\n\n" +
             (turnOff ?? "To turn it off: Settings > Send performance summaries, Send crash reports, Send setup error reports.") + "\n\nYour tester code: " + TesterCode();
         /// <summary>the three settings off, as their rows write them (a launcher without those rows)</summary>
@@ -172,34 +172,37 @@ namespace OpenSmash.Core
             var p = PerfReport.Pc();
             if (log == null) return p;
             PerfReport.SetDrawn(p, PerfReport.Drawn(new StringReader(log)));
-            var r = Regex.Match(log, @"renderer:?\s*(?:is )?(vulkan|d3d11|direct3d 11|metal)", RegexOptions.IgnoreCase);
-            if (r.Success) p["renderer"] = r.Groups[1].Value.ToLowerInvariant().Replace("direct3d 11", "d3d11");
+            if (PerfReport.Renderer(new StringReader(log)) is { } r) p["renderer"] = r;
             return p;
         }
 
         // ------------------------------------------------------------------ after a game
         /// <summary>after a game in a pre-release: its session, its fights, a crash and the cleaned log, into the queue; then the queue is
         /// sent, for wait at most (the rest at the next start). names: this player's own. Never throws.</summary>
-        public static async Task AfterGameAsync(string root, DateTime startedUtc, int? exitCode, string commit, IEnumerable<string> names, Action<string> log, string logPath = null, TimeSpan? wait = null)
+        public static async Task AfterGameAsync(string root, DateTime startedUtc, int? exitCode, string commit, IEnumerable<string> names, Action<string> log, string logPath = null, TimeSpan? wait = null, int? pid = null)
         {
             if (!Active) return;
-            try { CollectGame(root, startedUtc, exitCode, commit, names, log, logPath); }
+            try { await Task.Run(() => CollectGame(root, startedUtc, exitCode, commit, names, log, logPath, pid)); }
             catch (Exception e) { log("test data: not collected: " + e.Message); }
+            await Task.Run(() => LookBack(root, log));   // (told only at this start: nothing was looked up then)
             var sending = SendQueueAsync(root, log);
             await Task.WhenAny(sending, Task.Delay(wait ?? TimeSpan.FromSeconds(8)));
         }
 
-        internal static void CollectGame(string root, DateTime startedUtc, int? exitCode, string commit, IEnumerable<string> names, Action<string> log, string logPath)
+        /// <summary>pid: the game's process, for Windows' own word on a crash that left no report (FaultEvent.cs); null: not asked</summary>
+        internal static void CollectGame(string root, DateTime startedUtc, int? exitCode, string commit, IEnumerable<string> names, Action<string> log, string logPath, int? pid = null)
         {
             bool windows = OperatingSystem.IsWindows(), mac = OperatingSystem.IsMacOS();
-            string session = Guid.NewGuid().ToString("D"), summary = Path.Combine(root, "reports", PerfReport.FileName), fights = Path.Combine(root, "reports", FightsFile);
+            string session = Guid.NewGuid().ToString("D"), summary = Path.Combine(root, "reports", PerfReport.FileName), fights = Path.Combine(root, "reports", FightsFile),
+                   now = Path.Combine(root, "reports", FightNowFile);
             string playLog = logPath ?? Path.Combine(root, "build", "play.log");
             string text = File.Exists(playLog) ? LogText(playLog) : null;
             var own = Names(root, names);
             var pc = Pc(text);
             PerfReport.SetDrawn(pc, PerfReport.DrawnIn(playLog));   // (the whole log: text is its start and its end)
+            if (PerfReport.RendererIn(playLog) is { } drew) pc["renderer"] = drew;
             var items = new List<Item>();
-            var pending = CrashReport.Pending(root, startedUtc, exitCode, windows, mac, Environment.GetEnvironmentVariable(ExitCodeReport.Variable));
+            var pending = CrashReport.Pending(root, startedUtc, exitCode, windows, mac, Environment.GetEnvironmentVariable(ExitCodeReport.Variable), stopped: true);
             if (Sessions(root))
             {
                 var data = File.Exists(summary) && File.GetLastWriteTimeUtc(summary) > startedUtc ? SessionData(File.ReadAllText(summary)) : null;
@@ -212,16 +215,34 @@ namespace OpenSmash.Core
                 }
                 if (File.Exists(fights) && File.GetLastWriteTimeUtc(fights) > startedUtc)
                     items.AddRange(File.ReadLines(fights).Take(100).Select(FightData).Where(d => d != null).Select(d => new Item("fight", session, With(d, pc))));
+                // (the fight a crash cut off: the game's last look at it, at most 5 s old - runtime/debug_perf_session.c. A game that ended
+                // by itself has written that fight's own line, and none is taken from here.)
+                if (File.Exists(now) && File.GetLastWriteTimeUtc(now) > startedUtc && (data == null || data["crashed"] is true) && FightData(File.ReadAllText(now)) is { } cut)
+                {
+                    cut["end"] = pending != null ? "crash" : "cut";
+                    items.Add(new Item("fight", session, With(cut, pc)));
+                }
             }
-            foreach (string f in new[] { summary, fights }) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            foreach (string f in new[] { summary, fights, now }) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (Logs(root))
             {
                 if (pending is { } c)
                 {
-                    string report = c.File != null ? CrashReport.HeadAndTail(c.File, CrashReport.MaxReport, CrashReport.ReportHead) : ExitCodeReport.Text(c.ExitCode.Value, windows, mac, playLog);
+                    var fault = c.File == null ? FaultEvent.Find(pid, startedUtc, ExitCodeReport.EventWait) : null;
+                    if (fault != null) log("test data: " + fault);
+                    string report = c.File != null ? CrashReport.HeadAndTail(c.File, CrashReport.MaxReport, CrashReport.ReportHead) : ExitCodeReport.Text(c.ExitCode.Value, windows, mac, playLog, fault);
                     report = BetaClean.Log(report, root, own);
                     var d = new Dictionary<string, object> { ["what"] = c.Kind, ["why"] = CrashReport.Title(report, c.Kind), ["fight"] = items.Count(i => i.Kind == "fight") };
                     if (exitCode != null) d["exit_code"] = exitCode.Value;
+                    if (fault != null) { SetFault(d, fault); if (fault.State == "found") Seen(new[] { fault.Key }); }
+                    // (a lost graphics device: whether its driver had stopped responding, by Windows' own word - a hang - or not)
+                    if (c.File != null && c.Kind == CrashReport.Stopped && report.Contains("the graphics device was lost") && ExitCodeReport.On(Environment.GetEnvironmentVariable(ExitCodeReport.Variable))
+                        && FaultEvent.Driver(File.GetLastWriteTimeUtc(c.File), ExitCodeReport.EventWait) is { } driver)
+                    {
+                        d["fault_driver"] = driver.Ids;
+                        if (driver.Time is { } at) d["fault_driver_time"] = at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                        log("test data: Windows' System log, graphics driver stopped responding: " + driver.Ids);
+                    }
                     items.Add(new Item("crash", session, With(d, pc)));
                     items.Add(LogItem("crash", session, report, false, true));
                 }
@@ -230,6 +251,53 @@ namespace OpenSmash.Core
             Enqueue(items, commit);
             if (items.Count > 0) log("test data: " + string.Join(", ", items.GroupBy(i => i.Kind).Select(g => g.Count() + " " + g.Key)) + " to send");
         }
+
+        static void SetFault(Dictionary<string, object> d, FaultEvent f)
+        {
+            d["fault_event"] = f.State;
+            if (f.State != "found") return;
+            foreach (var (k, v) in new[] { ("fault_module", f.Module), ("fault_version", f.Version != null ? "v" + f.Version : null),   // ("v": else 3.2.1.0 is taken for an address)
+                                           ("fault_offset", f.Offset), ("fault_code", f.Code), ("fault_stamp", f.Stamp), ("fault_exe_stamp", f.GameStamp),
+                                           ("fault_time", f.Time.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) })
+                if (v != null) d[k] = v;
+        }
+
+        /// <summary>the crashes of this install's game that Windows wrote down in the last LookBackDays, each sent once: those of a version that
+        /// did not look (0.6.4-rc.2), of a game started again from its settings, or whose launcher was closed. Only while crash reports are on.</summary>
+        public static int LookBack(string root, Action<string> log)
+        {
+            if (!Logs(root) || !Told || !ExitCodeReport.On(Environment.GetEnvironmentVariable(ExitCodeReport.Variable))) return 0;
+            try
+            {
+                var seen = Seen(Array.Empty<string>());
+                var events = FaultEvent.Before(Path.Combine(root, "build", FaultEvent.Game), DateTime.UtcNow.AddDays(-LookBackDays)).Where(f => !seen.Contains(f.Key)).Take(20).ToList();
+                if (events.Count == 0) return 0;
+                var pc = Pc(null);
+                Enqueue(events.Select(f =>
+                {
+                    var d = new Dictionary<string, object> { ["what"] = "event", ["why"] = f.ToString() };
+                    SetFault(d, f);
+                    return new Item("crash", null, With(d, pc));
+                }).ToList(), null);   // (no commit: the files here may be a later version's; fault_exe_stamp says which it was)
+                Seen(events.Select(f => f.Key));
+                log("test data: " + events.Count + " earlier crash" + (events.Count == 1 ? "" : "es") + " found in Windows' event log, to send");
+                return events.Count;
+            }
+            catch (Exception e) { log("test data: earlier crashes not looked up: " + e.Message); return 0; }
+        }
+        const int LookBackDays = 7;
+        /// <summary>the events already taken, with more added to them</summary>
+        static HashSet<string> Seen(IEnumerable<string> more)
+        {
+            string f = Path.Combine(Folder, "events_seen.txt");
+            var l = (File.Exists(f) ? File.ReadAllLines(f) : Array.Empty<string>()).Where(x => x.Length > 0).ToList();
+            int had = l.Count;
+            l.AddRange(more.Where(k => !l.Contains(k)).ToList());
+            if (l.Count > had) { Directory.CreateDirectory(Folder); File.WriteAllLines(f, l.Skip(Math.Max(0, l.Count - 200))); }
+            return l.ToHashSet(StringComparer.Ordinal);
+        }
+        /// <summary>at the launcher's start: what waits is sent, with the crashes nobody had looked up. Never throws.</summary>
+        public static Task<bool> AtStartAsync(string root, Action<string> log) { LookBack(root, log); return SendQueueAsync(root, log); }
 
         static Dictionary<string, object> With(Dictionary<string, object> a, Dictionary<string, object> pc)
         {
