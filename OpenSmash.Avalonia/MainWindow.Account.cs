@@ -177,6 +177,11 @@ public sealed partial class MainWindow
     /// none before: OPENSMASH_EXIT_REPORT=0 keeps it so.</summary>
     internal async Task<bool> AccountCrashReport(string root, DateTime started, int exit, string log)
     {
+        if (_backgroundActions && BetaReport.Active)
+        {   // (a pre-release: everything of the session in the test data's own place, signed in or not)
+            await BetaReport.AfterGameAsync(root, started, exit, Updater.InstalledCommit(root), new[] { _account?.Me?.Username }, s => Updater.Log(root, s), log);
+            return false;
+        }
         if (!ExitCodeReport.On(Environment.GetEnvironmentVariable(ExitCodeReport.Variable)) || _account == null || !AccountMode) return false;
         bool on;
         try { string f = Path.Combine(root, "config", "crash_reports.txt"); on = !(File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase)); }

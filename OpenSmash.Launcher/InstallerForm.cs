@@ -868,8 +868,10 @@ namespace OpenSmash.Launcher
             }
         }
 
+        BetaInstall? _beta;
         void HandleLine(string line)
         {
+            _beta?.Line(line);
             if (line.Trim() == "SHADER_PRIORITY?")
             {
                 Log("Choose how hard this PC works on the shaders.");
@@ -1018,6 +1020,7 @@ namespace OpenSmash.Launcher
             _running = true; _succeeded = false; _stoppedByUser = false;
             SetupReports.Where = "installer window: " + kind;
             _jobStart = DateTime.Now;
+            _beta = dry || kind is not ("install" or "update") ? null : BetaInstall.Start(_repo, kind, GameFolder.Version(_repo));   // (a pre-release's own data: null in a stable one)
             _logScroll = 0;
             ResetSteps();
             if (kind == "update") AddStep("update", "Update from GitHub", 15);
@@ -1101,6 +1104,14 @@ namespace OpenSmash.Launcher
                 StartScans();
             }
             Log($"=== finished, exit code {code}, {(ok ? "ok" : "not ok")}", toScreen: false);
+            if (_beta is { } beta)
+            {
+                _beta = null;
+                FlushLogFile();
+                var step = _steps.FirstOrDefault(s => s.State == "fail");
+                _ = beta.FinishAsync(ok, code, _stoppedByUser ? "stopped" : _errMsg, step == null ? null : (step.Id + " " + step.Title).Trim(), new[] { Path.Combine(_repo, "install.log"), _logFile },
+                                     OpenSmash.Core.Updater.InstalledCommit(_repo), null, s => OpenSmash.Core.Updater.Log(_repo, s));
+            }
             _dirty = true;
         }
 

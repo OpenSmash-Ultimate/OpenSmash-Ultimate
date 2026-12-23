@@ -121,6 +121,7 @@ public sealed partial class MainWindow
         Exception? failureError=null;string stage="sources";   // (v0.5.5: the report's error and the step it stopped in)
         var p=RequireProject();
         string launcherBefore=LauncherStamp();
+        BetaStart(p,"update");   // (a pre-release's own data: MainWindow.BetaData.cs)
         try
         {
             string before=await LocalSourceCommit(),fingerprint=UpdateState.LauncherFingerprint(p);
@@ -148,6 +149,7 @@ public sealed partial class MainWindow
         }
         catch(Exception error){failure=error.Message;failureError=error;}
         finally{_updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();}
+        BetaOver(p,failure.Length==0,null,failure,failure.Length>0?stage:"",p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"));
         if(_closed)return;
         if(failure.Length>0)
         {

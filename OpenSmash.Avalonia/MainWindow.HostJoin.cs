@@ -15,6 +15,11 @@ public sealed partial class MainWindow
 {
     IReadOnlyDictionary<string, string>? WithPrivatePlay(IReadOnlyDictionary<string, string>? ticket)
     {
+        if (_backgroundActions && _project != null && OpenSmash.Core.BetaReport.GameEnvironment(_project.Root) is { } beta)
+        {   // (a pre-release: fight by fight; MainWindow.BetaData.cs)
+            if (ticket != null) foreach (var entry in ticket) beta[entry.Key] = entry.Value;
+            ticket = beta;
+        }
         if (Surface.PrivatePlay == null) return ticket;
         var all = new Dictionary<string, string>(Surface.PrivatePlay);
         if (ticket != null) foreach (var entry in ticket) all[entry.Key] = entry.Value;

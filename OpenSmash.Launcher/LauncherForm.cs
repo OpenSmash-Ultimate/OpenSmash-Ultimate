@@ -336,6 +336,7 @@ namespace OpenSmash.Launcher
                     await BootUpdateAsync();
                     if (IsDisposed || _closingForUpdate) return;
                 }
+                BetaData.AtStart(_repo, this);   // (a pre-release: what it sends, said once; then what waits is sent)
                 // (0.6.4, Save disk space by default: the game file the data is read from moved or gone - said now, and asked for)
                 if (GameFolder.IsBuilt(_repo)) GameSourceReady(atStart: true);
                 AskShadersIfNeeded();
@@ -1240,8 +1241,21 @@ namespace OpenSmash.Launcher
             return (recompiles ? "Recompiling the game" : "Building the game") + " — " + pct + "%" + (left.Success ? " · " + left.Value : "");
         }
 
+        OpenSmash.Core.BetaInstall? _betaInstall;   // (an update under way in a pre-release: its times and steps)
+        Task _betaInstallSaved = Task.CompletedTask;
+
+        void BetaUpdateOver(string why, string output)
+        {
+            var b = _betaInstall;
+            _betaInstall = null;
+            if (b != null)
+                _betaInstallSaved = b.FinishAsync(why.Length == 0, null, why, null, new[] { Path.Combine(_repo, "install.log"), UpdateOutputLog(_repo) }, OpenSmash.Core.Updater.InstalledCommit(_repo),
+                                                  new[] { _account?.Me?.Username }, s => OpenSmash.Core.Updater.Log(_repo, s), output);
+        }
+
         void NoteGameBuildLine(string line)
         {
+            _betaInstall?.Line(line);
             if (string.IsNullOrWhiteSpace(line)) return;
             string detail = line.Trim();
             float progress = -1;
@@ -1320,10 +1334,11 @@ namespace OpenSmash.Launcher
                 beforeLauncherFingerprint = ReleaseMode ? "" : await Task.Run(() => LauncherBuildInputsFingerprint(_repo));   // (a release brings its launcher built: no sources needed)
                 string script = GameFolder.Installer(_repo);
                 if (!File.Exists(script)) throw new FileNotFoundException("tools\\install_opensmash.ps1 is missing.");
+                _betaInstall = OpenSmash.Core.BetaInstall.Start(_repo, "update", GameFolder.Version(_repo));   // (a pre-release's own data: null in a stable one)
                 string installer = File.ReadAllText(script);
                 if (!InstallerTakesUpdateOnly(installer)) await RefreshOldInstallerAsync(script);
                 else await RefreshInstallerWithoutShortUnpackAsync(script, installer);
-                var result = await Task.Run(() => RunPowerShellUpdate(script));
+                var result = await Task.Run(() => RunPowerShellUpdate(script, onLine: _betaInstall == null ? null : _betaInstall.Line));
                 output = result.Output;
                 SaveUpdateOutput(_repo, result.Code, output);   // (0.6.2, A014D85F: "OPEN THE LOG" had nothing of this)
                 launcherSwapped = output.Contains("The launcher was updated too");   // (the installer put the latest release's OpenSmash.exe here)
@@ -1395,9 +1410,11 @@ namespace OpenSmash.Launcher
                     if (File.Exists(GameBuildPendingPath)) File.Delete(GameBuildPendingPath);
                     if (File.Exists(LauncherBuildPendingPath))
                     {
+                        BetaUpdateOver("", output);
                         ScheduleLauncherBuildAndRestart();
                         MessageBox.Show(this, "The game is current. OpenSmash will close briefly to rebuild the launcher, then reopen.",
                             "OpenSmash update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        await Task.WhenAny(_betaInstallSaved, Task.Delay(8000));
                         Close();
                         return;
                     }
@@ -1412,6 +1429,7 @@ namespace OpenSmash.Launcher
             }
 
             _updateApplying = false;
+            BetaUpdateOver(why, output);
             _lastUpdateFailed = why.Length > 0; _lastUpdateWhy = why;
             bool quiet = BootScreenOn;   // (0.6.0: the start screen says it, no message box)
             if (why.Length > 0)
@@ -1446,6 +1464,7 @@ namespace OpenSmash.Launcher
             if (launcherSwapped && quiet && why.Length == 0)
             {   // (0.6.0: the installer put the release's launcher here: it is started, as after a self-update)
                 OpenSmash.Core.Updater.Log(_repo, "the installer replaced the launcher: starting it");
+                await Task.WhenAny(_betaInstallSaved, Task.Delay(8000));
                 try { OpenSmash.Core.Updater.StartUpdated("--updated"); CloseForNewLauncher(); return; } catch { }
             }
             if (launcherSwapped && !_closingForUpdate)

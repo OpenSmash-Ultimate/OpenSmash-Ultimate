@@ -163,6 +163,14 @@ namespace OpenSmash.Launcher
                     Updater.Log(_repo, "crash: " + hint.Text);
                     try { BeginInvoke(new Action(() => CrashModHint(hint.Mod, hint.Text))); } catch (InvalidOperationException) { }
                 }
+                // (a pre-release: its session, fights and cleaned logs by themselves, signed in or not, in the test data's own place -
+                // OpenSmash.Core BetaReport.cs - and not in the two below, whose room is all players')
+                if (BetaReport.Active)
+                {
+                    await BetaReport.AfterGameAsync(_repo, started, exit, BuildCommit.Reported(_repo), new[] { _account?.Me?.Username }, s => Updater.Log(_repo, s));
+                    if (_account != null) try { BeginInvoke(new Action(() => _ = AccountLoadGsp())); } catch (InvalidOperationException) { }
+                    return;
+                }
                 if (_account == null) return;
                 bool on = !FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt"));
                 var crash = CrashReport.SendIfAnyAsync(_account, _repo, started, on, BuildCommit.Reported(_repo), s => Updater.Log(_repo, s), exit);

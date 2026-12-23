@@ -109,6 +109,7 @@ namespace OpenSmash.Launcher
             if (!GameFolder.IsBuilt(repo) || args.Contains("--installer", StringComparer.OrdinalIgnoreCase))
             {
                 LauncherForm.NameReleaseForInstaller(repo);   // (v0.5.0: a release's install takes its prebuilt runtime)
+                BetaData.Tell(repo);   // (a pre-release: what it sends, said before the first install)
                 using var installer = new InstallerForm(workDir, repo);
                 UiLocale.Attach(installer);
                 Application.Run(installer);
@@ -222,6 +223,7 @@ namespace OpenSmash.Launcher
             foreach (string v in ClearedVars) psi.EnvironmentVariables.Remove(v);
             psi.EnvironmentVariables[OpenSmash.Core.VersionInfo.EnvName] = OpenSmash.Core.VersionInfo.Launcher;   // (the game's Esc menu shows it)
             if (onlinePassFile != null) psi.EnvironmentVariables["SSBU_ONLINE_TICKET_FILE"] = onlinePassFile;   // (v0.5.0: the account's lobby ticket)
+            if (OpenSmash.Core.BetaReport.GameEnvironment(repo) is { } beta) foreach (var (key, value) in beta) psi.EnvironmentVariables[key] = value;   // (a pre-release: fight by fight)
             if (extraEnv != null) foreach (var (key, value) in extraEnv) psi.EnvironmentVariables[key] = value;   // (Host / Join)
             var proc = StartLogged(psi, log);
             if (proc != null) try { AllowSetForegroundWindow(proc.Id); } catch { }

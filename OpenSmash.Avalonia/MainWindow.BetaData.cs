@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A pre-release's own data in the shared launcher (OpenSmash.Core BetaReport.cs: a stable version does nothing of it): the message at its
+// first start with its own way to turn it off (this launcher has no rows for those settings), an install, an update, a game.
+using OpenSmash.Core;
+
+namespace OpenSmash;
+
+public sealed partial class MainWindow
+{
+    BetaInstall? _beta;
+
+    /// <summary>told once; told before: what waits is sent. Another message on screen: the next start.</summary>
+    void BetaAtStart()
+    {
+        if (!_backgroundActions || _project == null || !BetaReport.Active) return;
+        string root = _project.Root;
+        try
+        {
+            string? text = BetaReport.Notice("Press TURN OFF to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.");
+            if (text == null) { _ = Task.Run(() => BetaReport.SendQueueAsync(root, s => Updater.Log(root, s))); return; }
+            if (Surface.HasPrompt) return;
+            Surface.Choose("TEST VERSION", text, "OK", "TURN OFF", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Updater.Log(root, "test data: " + e.Message); }
+    }
+
+    void BetaStart(Project p, string flow) => _beta = _backgroundActions ? BetaInstall.Start(p.Root, flow, FirstLineOf(p.PathIn("version.txt"))) : null;
+
+    void BetaOver(Project p, bool ok, int? exit, string error, string step, params string[] logs)
+    {
+        var b = _beta;
+        _beta = null;
+        if (b != null)
+            _ = b.FinishAsync(ok, exit, error, step, logs.Prepend(p.PathIn("install.log")), Updater.InstalledCommit(p.Root), new[] { _account?.Me?.Username }, s => Updater.Log(p.Root, s));
+    }
+
+    static string? FirstLineOf(string file)
+    {
+        try { return File.Exists(file) ? File.ReadLines(file).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && l[0] is not (';' or '#')) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+}

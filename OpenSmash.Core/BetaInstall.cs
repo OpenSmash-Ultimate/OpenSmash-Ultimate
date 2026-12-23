@@ -40,7 +40,28 @@ namespace OpenSmash.Core
                 _d["file_system"] = drive.DriveFormat; _d["drive"] = drive.DriveType.ToString().ToLowerInvariant();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+            foreach (string d in new[] { root, Path.Combine(root, "build", "logs") })   // (logs that grow over the installs: only what this one adds is sent)
+                try { if (Directory.Exists(d)) foreach (var f in new DirectoryInfo(d).GetFiles("*.log")) _was[f.FullName] = f.Length; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             _timer = new Timer(_ => Free(), null, 2000, 2000);
+        }
+
+        readonly Dictionary<string, long> _was = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        const int LogMost = 256 * 1024, LogHead = 64 * 1024;
+
+        /// <summary>what this install added to a log: whole up to LogMost, else its first LogHead and its end</summary>
+        string Added(string path)
+        {
+            using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            long from = _was.TryGetValue(Path.GetFullPath(path), out long w) && w <= f.Length ? w : 0, n = f.Length - from;
+            string Read(long at, int count)
+            {
+                var b = new byte[count]; int got = 0, k;
+                f.Position = at;
+                while (got < count && (k = f.Read(b, got, count - got)) > 0) got += k;
+                return Encoding.UTF8.GetString(b, 0, got);
+            }
+            return n <= LogMost ? Read(from, (int)n) : Read(from, LogHead) + "\n... (" + (n - LogMost) + " bytes left out)\n" + Read(f.Length - (LogMost - LogHead), LogMost - LogHead);
         }
 
         double Free()
@@ -54,7 +75,7 @@ namespace OpenSmash.Core
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return -1; }
         }
 
-        static readonly Regex Step = new Regex(@"^\[(\d{1,2}/\d{1,2})\] (.{1,70})"), Ready = new Regex(@"^\s*(\S+)'s prebuilt runtime is in place|, and (\S+)'s prebuilt runtime is in place"),
+        static readonly Regex Step = new Regex(@"^\[(\d{1,2}/\d{1,2})\] (.{1,70})"), Ready = new Regex(@"^\s*(\S+)'s prebuilt runtime is in place|, and (\S+)'s prebuilt runtime is in place|^\s*\S+: the runtime is in place \("), Linked = new Regex(@"^linked [\d,]+ objects into \S*ssbu\.exe\b"),
             NotReady = new Regex(@"the prebuilt runtime of \S+ could not be put in place(?: \((.*)\))?"), Tool = new Regex(@"ssbu_glslang\S*: the prebuilt one of"), NoTool = new Regex(@"\(no prebuilt ssbu_glslang\S*: (.*); building it here\)"),
             Own = new Regex(@"by our own compiler in ([\d,]+) objects"), Clang = new Regex(@"this folder's program was compiled by clang alone"), OwnWhy = new Regex(@"^\s*\(the reason: (.*)\)\s*$"),
             Done = new Regex(@"Done in ([\d.]+) s: .*\(downloads: ([\d,.]+) MB\)"), Got = new Regex(@"([\d.,]+) MB in ([\d.]+) ?s\b"), Shaders = new Regex(@"^\s*shaders: ([\d,]+) files");
@@ -74,6 +95,7 @@ namespace OpenSmash.Core
                 if (line.StartsWith("The game is ready: it can be played", StringComparison.Ordinal)) _d.TryAdd("playable_s", Math.Round(at));
                 else if ((m = NotReady.Match(line)).Success) { _d["runtime"] = "built"; if (m.Groups[1].Success) _d["runtime_why"] = m.Groups[1].Value; }
                 else if (Ready.IsMatch(line)) _d["runtime"] = "ready";
+                else if (Linked.IsMatch(line)) _d["runtime"] = "built";
                 else if (Tool.IsMatch(line)) _d["shader_tool"] = "ready";
                 else if ((m = NoTool.Match(line)).Success) { _d["shader_tool"] = "built"; _d["shader_tool_why"] = m.Groups[1].Value; }
                 else if (Own.IsMatch(line)) _d["compiler"] = "own";
@@ -112,6 +134,7 @@ namespace OpenSmash.Core
             var own = BetaReport.Names(_root, names);
             double total = (ended - _t0).TotalSeconds;
             var steps = _steps.Select((s, i) => new Dictionary<string, object> { ["n"] = BetaClean.Text(s.Name, _root, own), ["s"] = Math.Round((i + 1 < _steps.Count ? _steps[i + 1].At : total) - s.At, 1) }).ToArray();
+            if (ok) _d.TryAdd("playable_s", Math.Round(total));   // (an update says no "ready to play" of its own)
             _d["flow"] = _flow; _d["ok"] = ok; _d["total_s"] = Math.Round(total); _d["steps"] = steps;
             if (!string.IsNullOrEmpty(_from)) _d["from_version"] = _from;
             if (exitCode != null) _d["exit_code"] = exitCode.Value;
@@ -128,7 +151,7 @@ namespace OpenSmash.Core
             var items = new List<BetaReport.Item> { new BetaReport.Item("install", session, _d) };
             var text = new StringBuilder();
             foreach (string f in (logs ?? Array.Empty<string>()).Where(f => File.Exists(f)).Distinct(StringComparer.OrdinalIgnoreCase))
-                try { text.Append("===== ").Append(Path.GetFileName(f)).Append('\n').Append(CrashReport.HeadAndTail(f, 256 * 1024, 64 * 1024)).Append('\n'); }
+                try { text.Append("===== ").Append(Path.GetFileName(f)).Append('\n').Append(Added(f)).Append('\n'); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (!string.IsNullOrEmpty(output)) text.Append("===== output\n").Append(SetupReport.Bound(output, 128 * 1024)).Append('\n');
             if (text.Length > 0) items.Add(BetaReport.LogItem("install", session, BetaClean.Install(text.ToString(), _root, own), false, false, ok));

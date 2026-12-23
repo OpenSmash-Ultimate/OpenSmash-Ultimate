@@ -96,9 +96,10 @@ typedef struct {
 static Times screens[SCREENS];
 static Fight cur, done;
 static volatile long done_state;           /* done: 0 free, 1 to be written, 2 being written */
+static volatile unsigned flag_stage;
 static volatile long flag_on, flag_online; /* the ready-go flag, and an online match at its last rise */
 static int in_fight, off_frames, fights_n, lines_n;
-static struct { unsigned long long stage, chara[8]; unsigned stage_id; double t; volatile long fresh, loading; } setup;
+static struct { unsigned long long stage, chara[8]; double t; volatile long fresh, loading; } setup;
 static double load_max;
 static long long skipped_before;
 static int async_kick(void);
@@ -136,7 +137,9 @@ static void fight_write(void) {
         lines_n++;
         fprintf(f, "{\"n\":%d,\"online\":%s,\"rollback\":%s,\"mode\":\"%s%s\",", x->n, x->online || x->have_net ? "true" : "false", x->have_net ? "true" : "false",
                 x->have_net ? "rollback" : x->online ? "online" : "offline", x->again ? "_again" : "");
-        fprintf(f, "\"stage\":\"%010llx\",\"stage_id\":%u,\"fighters\":[", x->stage, x->stage_id);
+        fprintf(f, "\"stage\":\"%010llx\",", x->stage);
+        if (x->stage_id != ~0u) fprintf(f, "\"stage_id\":%u,", x->stage_id);
+        fprintf(f, "\"fighters\":[");
         for (int i = 0, k = 0; i < 8; i++) {
             char key[48];
             if (x->chara[i] && fighter_key && fighter_key(x->chara[i], key, sizeof key)) fprintf(f, "%s\"%s\"", k++ ? "," : "", key);
@@ -196,26 +199,26 @@ static void fight_frame(double now, double dt) {
             fights_n++;
             cur.load_ms = now - setup.t; cur.load_max = load_max;
         } else { cur.again = 1; if (!fights_n) fights_n = 1; }   /* (no new set-up: a sudden death, a training or a replayed start) */
-        cur.n = fights_n; cur.stage = setup.stage; cur.stage_id = setup.stage_id;
+        cur.n = fights_n; cur.stage = setup.stage; cur.stage_id = flag_stage;
         memcpy(cur.chara, setup.chara, sizeof cur.chara);
         cur.online = (int)flag_online; cur.t_go = cur.t_end = now;
         setup.loading = 0; load_max = 0; off_frames = 0; in_fight = 1;
     }
 }
 /* hle_fight_test.c, the game's thread: a player's record is built for the next fight (idx 0, the first: with its stage) */
-void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage, unsigned stage_id) {
+void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage) {
     if (!is_on() || !fights_on || idx < 0 || idx > 7) return;
     if (idx == 0) {
         memset(setup.chara, 0, sizeof setup.chara);
-        setup.stage = stage; setup.stage_id = stage_id; setup.t = now_ms();
+        setup.stage = stage; setup.t = now_ms();
         InterlockedExchange(&setup.loading, 1); InterlockedExchange(&setup.fresh, 1);
     }
     setup.chara[idx] = chara;
 }
 void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t cap)) { fighter_key = key; }
 /* ... and its ready-go flag has changed */
-void perf_fight_flag(int fight, int online) {
-    if (fight) InterlockedExchange(&flag_online, online);
+void perf_fight_flag(int fight, int online, unsigned stage_id) {
+    if (fight) { flag_stage = stage_id; InterlockedExchange(&flag_online, online); }
     InterlockedExchange(&flag_on, fight);
 }
 /* hle_rb_core.c: a round trip measured; the fight over, with what the rollback says of it (skipped: since the game's start) */

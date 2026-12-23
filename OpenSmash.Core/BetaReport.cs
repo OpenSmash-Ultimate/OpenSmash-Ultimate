@@ -86,9 +86,16 @@ namespace OpenSmash.Core
         }
         public static void SetTold() { Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, "told.txt"), Version + "\n"); }
         /// <summary>what the player is told, once, at a pre-release's first start; null: nothing to tell</summary>
-        public static string Notice() => !Active || Told ? null :
+        public static string Notice(string turnOff = null) => !Active || Told ? null :
             "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs. " +
-            "Player names, e-mail and internet addresses, room codes and folder names are taken out first.\n\nTo turn it off: Settings > Send performance summaries, Send crash reports, Send setup error reports.";
+            "Player names, e-mail and internet addresses, room codes and folder names are taken out first.\n\n" +
+            (turnOff ?? "To turn it off: Settings > Send performance summaries, Send crash reports, Send setup error reports.") + "\n\nYour tester code: " + TesterCode();
+        /// <summary>the three settings off, as their rows write them (a launcher without those rows)</summary>
+        public static void TurnOff(string root)
+        {
+            Directory.CreateDirectory(Path.Combine(root, "config"));
+            foreach (string f in new[] { PerfReport.SettingFile, SetupReport.CrashSettingFile, SetupReport.SettingFile }) File.WriteAllText(Path.Combine(root, "config", f), "off\n");
+        }
 
         // ------------------------------------------------------------------ the fields that are sent (the server's lists: beta-send schema.ts)
         static readonly string[] FrameNumbers = { "frames", "ft_p50", "ft_p95", "ft_p99", "ft_max", "late", "late_pct" };
@@ -315,15 +322,19 @@ namespace OpenSmash.Core
                     foreach (var f in files.ToList())
                     {
                         if (batch.Count >= most) break;
-                        string v, c, id, item;
+                        string v, c, id, item, kind, name;
                         try
                         {
                             using var gz = new GZipStream(f.OpenRead(), CompressionMode.Decompress);
                             using var doc = JsonDocument.Parse(gz);
                             v = doc.RootElement.GetProperty("version").GetString(); c = doc.RootElement.GetProperty("commit").GetString();
                             item = doc.RootElement.GetProperty("item").GetRawText(); id = doc.RootElement.GetProperty("item").GetProperty("id").GetString();
+                            kind = doc.RootElement.GetProperty("item").GetProperty("kind").GetString();
+                            name = kind == "log" ? doc.RootElement.GetProperty("item").GetProperty("data").GetProperty("name").GetString() : null;
                         }
                         catch (Exception e) when (e is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException) { files.Remove(f); Drop(f); continue; }
+                        // (turned off since it was collected: never sent)
+                        if (!(kind is "session" or "fight" ? Sessions(root) : kind == "install" || name == "install" ? Installs(root) : Logs(root))) { files.Remove(f); Drop(f); continue; }
                         int k = Encoding.UTF8.GetByteCount(item);
                         if (batch.Count > 0 && (v != version || c != commit || size + k > MaxBody)) break;
                         if (batch.Count > 0) body.Append(',');

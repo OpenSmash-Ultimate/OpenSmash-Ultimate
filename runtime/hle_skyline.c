@@ -432,7 +432,22 @@ HLE(sky_memcpy) {
 }
 
 HLE(skyline_tcp_send_raw) {   /* (data, size): the plugin's println! */
-    fwrite(G2H(c->x[0]), 1, c->x[1], stderr);
+    const char *s = G2H(c->x[0]);
+    size_t n = (size_t)c->x[1];
+    /* (a pre-release sends its log, OpenSmash.Core BetaClean.cs: a plugin's line without a tag of its own is marked as the guest's,
+     * whose text is hidden there - it may say a player's name. Any other start: written as it comes) */
+    static int mark = -1;
+    static volatile char last = '\n';
+    if (mark < 0) { const char *e = getenv("SSBU_PERF_FIGHTS"); mark = e && !strcmp(e, "1"); }
+    if (mark && n) {
+        for (size_t i = 0, end; i < n; i = end) {
+            for (end = i; end < n && s[end] != '\n'; end++) {}
+            if (end < n) end++;
+            if (last == '\n' && s[i] != '[' && s[i] != '\n' && s[i] != '\r') fputs("[guest] ", stderr);
+            fwrite(s + i, 1, end - i, stderr);
+            last = s[end - 1];
+        }
+    } else fwrite(s, 1, n, stderr);
     fflush(stderr);
     c->x[0] = 0;
 }

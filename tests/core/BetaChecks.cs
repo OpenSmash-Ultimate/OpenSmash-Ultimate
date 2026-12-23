@@ -187,9 +187,17 @@ static class BetaChecks
             s = new Server(); http = new HttpClient(s);
             Played(DateTime.UtcNow, log0 + string.Join("\n", PlantedLines(Other, Code)), crash: true);
             BetaReport.CollectGame(root, started, 5, null, new[] { "Luigi Verdi" }, Log, null);
+            File.WriteAllText(P("install.log"), "an older install, OLDER-RUN\n");
             var bi = new BetaInstall(root, "install", "0.6.3");
             string setup = "online name: " + Me + "\n  game: D:\\my private folder\\Smash.nsp\n  keys: C:\\Users\\Luigi Verdi\\keys\ninstall_opensmash.ps1 -NoWizard -Game 'D:\\my private folder' -OnlineName 'Mario Rossi'\nmail mario.rossi@example.com 93.184.216.34\n" + Me + " again\nERROR: no room on D:";
-            File.WriteAllText(P("install.log"), setup);
+            File.AppendAllText(P("install.log"), setup);
+            foreach (var (l, want) in new[] { ("linked 736 objects into build\\ssbu.exe (881 MB) in 21s", "built"), ("v0.6.4-rc.1: the runtime is in place (build\\ssbu.exe; the old one is ssbu_old.exe)", "ready"),
+                                              ("v0.6.4-rc.1's prebuilt runtime is in place: none compiled here (40s)", "ready"), ("the game library is the one linked from these objects, and v0.6.4-rc.1's prebuilt runtime is in place: x", "ready") })
+            {
+                var one = new BetaInstall(root, "update", "0.6.3"); one.Line(l);
+                var got = one.Items(true, DateTime.UtcNow.AddSeconds(60), 80, 0, null, null, null, null, null)[0].Data;
+                check((string)got["runtime"] == want && Convert.ToDouble(got["playable_s"]) == Convert.ToDouble(got["total_s"]), "beta data: \"" + l.Substring(0, 30) + "\": runtime " + want + "; an update is playable at its end");
+            }
             foreach (string l in new[] { "[1/10] Get the newest OpenSmash", "[9/10] Build the game", "[1/9] Check the tools", "  Done in 53 s: 560 MB in deps\\llvm and deps\\msvc (downloads: 576 MB).", "  glslang 16.6.0 from GitHub: 13.1 MB in 1s", "  the prebuilt runtime of v0.6.4 could not be put in place (HTTP 404 at C:\\Users\\Luigi Verdi\\x 93.184.216.34): the runtime is compiled here",
                          "  ssbu_glslang.dll: the prebuilt one of glslang-16", "main: 97 files, 56 MB of C; 1,000 functions, 2,000 instructions by our own compiler in 12 objects, 3", "The game is ready: it can be played from now on (OpenSmash.exe).", "[10/10] Shaders", "  shaders: 27,242 files, 1.30 GB, on disk 0.49 -> 0.49 GB (5 s)" }) bi.Line(l);
             BetaReport.Enqueue(bi.Items(false, DateTime.UtcNow.AddSeconds(100), 80, 1, "no room on D:\\my private folder", "Build the game for " + Me, new[] { P("install.log") }, new[] { "Mario Rossi" }, "output of Mario Rossi at 93.184.216.34"), null);
@@ -200,6 +208,7 @@ static class BetaChecks
                 check(Left(t).Count == 0, "beta data: nothing planted left in the " + i.GetProperty("kind").GetString() + " " + (i.GetProperty("data").TryGetProperty("name", out var nm) ? nm.GetString() : "") + " " + string.Join(", ", Left(t)));
             }
             items = s.Items;
+            check(!s.Bodies[0].Contains("OLDER-RUN") && s.Bodies[0].Contains("no room on D:"), "beta data: of install.log only what this install added");
             check(string.Join(" ", items.Select(i => i.GetProperty("kind").GetString())) == "session fight fight crash log log install log", "beta data: all kinds there");
             var ins = items[6].GetProperty("data");
             check(!ins.GetProperty("ok").GetBoolean() && ins.GetProperty("total_s").GetDouble() >= 99 && ins.GetProperty("steps").GetArrayLength() == 4 && ins.GetProperty("playable_s").GetDouble() < 5 && ins.GetProperty("download_mb").GetDouble() == 589.1 && ins.GetProperty("download_mbps").GetDouble() == 10.9
@@ -221,6 +230,14 @@ static class BetaChecks
             check(await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 5, "beta data: a request refused goes item by item, the bad one dropped, the others sent (" + s.Bodies.Count + " requests)");
             s = new Server(); http = new HttpClient(s); Put(50, new string('b', 40)); Put(2, new string('c', 40));
             check(await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 3 && s.Items.Count == 52, "beta data: 40 items a request, one commit each");
+            // turned off after it was collected: what waits is dropped, never sent; the other kinds go
+            s = new Server(); http = new HttpClient(s); Put(2); BetaReport.Enqueue(new[] { BetaReport.LogItem("play", null, "x", false, false), BetaReport.LogItem("install", null, "x", false, false, true) }, null);
+            Off("telemetry.txt", true);
+            check(await BetaReport.SendQueueAsync(root, Log, service, http) && s.Items.Count == 2 && s.Items.All(i => i.GetProperty("kind").GetString() == "log"), "beta data: a setting turned off meanwhile: what waits of it is dropped");
+            Put(1); BetaReport.TurnOff(root);
+            s = new Server(); http = new HttpClient(s); BetaReport.Enqueue(new[] { BetaReport.LogItem("play", null, "x", false, false), BetaReport.LogItem("install", null, "x", false, false, true) }, null);
+            check(await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 0 && !BetaReport.Sessions(root) && !BetaReport.Logs(root) && !BetaReport.Installs(root), "beta data: TURN OFF: nothing more");
+            foreach (string f in new[] { "telemetry.txt", "crash_reports.txt", "setup_reports.txt" }) Off(f, false);
             File.WriteAllText(Path.Combine(mine, "queue", "2026_x.gz"), "not gzip"); Put(1);
             check(await BetaReport.SendQueueAsync(root, Log, service, http) && Waiting() == 0, "beta data: a damaged file does not stop the others");
             Put(250); check(Waiting() == BetaReport.MaxFiles, "beta data: 200 files at most"); BetaReport.Trim(DateTime.UtcNow.AddDays(8)); check(Waiting() == 0, "beta data: a week at most");

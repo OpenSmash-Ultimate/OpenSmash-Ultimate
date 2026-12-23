@@ -26,14 +26,14 @@ void perf_rb_catch(int depth, double ms);
 void perf_shader_wait(double ms);
 static int key(unsigned long long c, char *out, size_t cap) { snprintf(out, cap, "%s", c == 1 ? "mario" : "fox"); return c != 9; }
 static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
-static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage, 7); perf_fight_setup(1, 2, 0, 0); perf_fight_setup(2, 9, 0, 0); perf_fight_setup(9, 9, 0, 0); }
+static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage); perf_fight_setup(1, 2, 0); perf_fight_setup(2, 9, 0); perf_fight_setup(9, 9, 0); }
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
     perf_fight_keys(key);
     if (cost) {   /* what a frame costs with it: the bench's number (tests print it, no limit but a loose one) */
         LARGE_INTEGER f, a, b;
         QueryPerformanceFrequency(&f);
-        perf_frame_shown(); setup(0); perf_fight_flag(1, 0); perf_frame_shown();
+        perf_frame_shown(); setup(0); perf_fight_flag(1, 0, ~0u); perf_frame_shown();
         QueryPerformanceCounter(&a);
         for (int i = 0; i < 1000000; i++) { perf_frame_shown(); perf_rb_catch(2, 3.0); perf_fight_rtt(50); }
         QueryPerformanceCounter(&b);
@@ -44,20 +44,20 @@ int main(int argc, char **argv) {
     /* the first: rollback, online */
     setup(0); show(10);
     perf_rb_catch(9, 9); perf_fight_rtt(400);   /* (before GO: not the fight's) */
-    perf_fight_flag(1, 1); show(30);
-    perf_fight_flag(0, 1); show(3); perf_fight_flag(1, 1);   /* (a rollback took the end back) */
+    perf_fight_flag(1, 1, 7); show(30);
+    perf_fight_flag(0, 1, 7); show(3); perf_fight_flag(1, 1, 7);   /* (a rollback took the end back) */
     for (int i = 0; i < 100; i++) { perf_rb_catch(i == 7 ? 6 : 2, i < 99 ? 3 : 20); perf_fight_rtt(i < 90 ? 60 : 90); }
     perf_shader_wait(12); show(30);
-    perf_fight_flag(0, 1);
+    perf_fight_flag(0, 1, 7);
     PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal"};
     perf_fight_net(&n);
     show(100);
     /* the second: offline, another stage */
-    setup(1); show(10); perf_fight_flag(1, 0); show(20); perf_fight_flag(0, 0); show(100);
+    setup(1); show(10); perf_fight_flag(1, 0, ~0u); show(20); perf_fight_flag(0, 0, 0); show(100);
     /* the same match's sudden death */
-    perf_fight_flag(1, 0); show(10); perf_fight_flag(0, 0); show(100);
+    perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(100);
     /* the third: rollback again, the counters of the skipped refreshes go on; closed in it */
-    setup(0); show(5); perf_fight_flag(1, 1); show(10);
+    setup(0); show(5); perf_fight_flag(1, 1, 7); show(10);
     n.slipped = 45; n.desyncs = 0; n.end = 0; perf_fight_net(&n);
     if (argc > 1) perf_session_clean_exit();
     return 0;
@@ -115,6 +115,7 @@ class PerfFights(unittest.TestCase):
         self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
         self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)
         self.assertNotIn('load_s', c)
+        self.assertNotIn('stage_id', b, 'not known: left out')
         self.assertEqual((d['slipped'], d['desyncs'], 'desync_frame' in d), (5, 0, False))
         self.assertEqual((s['fights'], s['clean_exit'], sorted(s['screens'])), (3, True, ['fight', 'load', 'menu']))
         self.assertEqual(sum(x['frames'] for x in s['screens'].values()), s['frames'] - 1)

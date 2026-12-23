@@ -96,7 +96,7 @@ int rb_ra_predicting(void);   /* (hle_rb_core.c: a run-ahead frame, thrown away 
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {
     (void)c; (void)args; (void)unused;
     LONG on = ready_go(), was = InterlockedExchange(&fight_flag, on);
-    if (!was != !on) perf_fight_flag(on != 0, net_match_now());   /* (debug_perf_session.c: a pre-release's fight by fight) */
+    if (!was != !on) perf_fight_flag(on != 0, net_match_now(), ld32(GAME_ADDR(MATCH_BLOCK) + 0x420));   /* (debug_perf_session.c: a pre-release's fight by fight) */
     /* (only a ready-go that stays cleared ends the fight: one cleared on a predicted frame, or by a "GAME!" a rollback
      * undoes, is set again at the next frame end and takes the end back) */
     if (rb_ra_predicting()) return;
@@ -493,7 +493,7 @@ static void shaders_record(Cpu *c, const u64 args[8], void *ctx) {
         gfx_match_want(ld64(rec) & 0xFFFFFFFFFFull, 0);
         if (ld8(rec + 0xa) == 0) gfx_warm_hint(ld64(rec) & 0xFFFFFFFFFFull, 1);
     }
-    perf_fight_setup(idx, rec && (i8)ld8(rec + 8) >= 0 ? ld64(rec) & 0xFFFFFFFFFFull : 0, ld64(stage_choice()) & 0xFFFFFFFFFFull, ld32(GAME_ADDR(MATCH_BLOCK) + 0x420));
+    perf_fight_setup(idx, rec && (i8)ld8(rec + 8) >= 0 ? ld64(rec) & 0xFFFFFFFFFFull : 0, ld64(stage_choice()) & 0xFFFFFFFFFFull);
     InterlockedExchange(&shaders_pending, 1);
 }
 static void shaders_end(Cpu *c, const u64 args[8], void *ctx) {

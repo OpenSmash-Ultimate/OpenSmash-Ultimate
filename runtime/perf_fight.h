@@ -9,9 +9,9 @@ typedef struct {
     unsigned long long match;                   /* the same number on both sides' PCs, 0 when no seed was agreed */
     const char *end;                            /* "normal", "time", "left" or NULL */
 } PerfFightNet;
-void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage, unsigned stage_id);
+void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage);
 void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t cap));
-void perf_fight_flag(int fight, int online);
+void perf_fight_flag(int fight, int online, unsigned stage_id);   /* (stage_id: ~0u not known) */
 void perf_fight_rtt(double ms);
 void perf_fight_net(const PerfFightNet *n);
 #endif
