@@ -47,6 +47,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -775,11 +776,12 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def install_sdl3_framework(dmg, dest):
+def install_sdl3_framework(dmg, dest, checked=False):
     """SDL3.framework (the macOS one of the DMG's SDL3.xcframework, symbolic links and signature
-    kept by ditto) and SDL's licence into dest, made afresh."""
+    kept by ditto) and SDL's licence into dest, made afresh. checked: the DMG's SHA-256 is the release's, so macOS
+    need not read it through for its own checksums (seconds, the first time)."""
     mount = tempfile.mkdtemp(prefix="opensmash-sdl3-")
-    code, said = output(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, dmg])
+    code, said = output(["hdiutil", "attach", *(["-noverify"] if checked else []), "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, dmg])
     if code != 0:
         os.rmdir(mount)
         raise Stop(f"{os.path.basename(dmg)} could not be opened (hdiutil: {said.splitlines()[-1] if said else code}). "
@@ -830,15 +832,42 @@ def check_tools():
             info(line)
 
 
-def step_sdl3(a):
+class Sdl3Ahead:
+    """SDL3's DMG downloaded while Python is made ready: the two wait for nothing of each other. Whatever comes of it, step 5
+    goes as it would have: what is not there it downloads, and says why it cannot."""
+
+    def __init__(self):
+        self.asset = None
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            releases, _err = il.api(SDL_RELEASES)
+            asset = select_sdl3_asset(releases if isinstance(releases, list) else [])
+            if asset and asset["sha256"]:
+                self.asset = asset
+                il.download(asset["url"], os.path.join(DOWNLOADS, asset["name"]), f"SDL3 {asset['version']}", asset["sha256"])
+        except Exception:   # (Stop: no network, a download cut short)
+            pass
+
+    def found(self):
+        """The release's DMG it chose, once it is done with it; or None."""
+        self.thread.join()
+        return self.asset
+
+
+def step_sdl3(a, ahead=None):
     step_header(5, "SDL3 (the window, controllers and sound)")
     if sdl3_ready():
         v = sdl3_version(FRAMEWORK)
         info(f"deps/SDL3: already there{' (SDL ' + v + ')' if v else ''}")
         check_tools()
         return
-    releases, err = il.api(SDL_RELEASES)
-    asset = select_sdl3_asset(releases if isinstance(releases, list) else [])
+    asset, err = ahead and ahead.found(), None
+    if not asset:
+        releases, err = il.api(SDL_RELEASES)
+        asset = select_sdl3_asset(releases if isinstance(releases, list) else [])
     if not asset:
         if err:
             info(f"GitHub's release list could not be read ({err[1]}): taking SDL {SDL_FALLBACK['version']}")
@@ -851,7 +880,7 @@ def step_sdl3(a):
     if not (os.path.isfile(dmg) and (not asset["sha256"] or sha256_of(dmg) == asset["sha256"])):
         il.download(asset["url"], dmg, f"SDL3 {asset['version']}", asset["sha256"])
     info("SHA-256 matches the release" if asset["sha256"] else "the release lists no SHA-256 for it; taking the download as it is")
-    install_sdl3_framework(dmg, SDL_DIR)
+    install_sdl3_framework(dmg, SDL_DIR, checked=bool(asset["sha256"]))
     os.remove(dmg)
     info(f"deps/SDL3: SDL {sdl3_version(FRAMEWORK) or asset['version']}")
     check_tools()
@@ -1096,7 +1125,8 @@ def step_build(a, files):
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
          ", then the build: a few minutes, more on an older Mac. The Mac stays awake meanwhile; "
          "it can be used, but more slowly"))
-    if subprocess.run(cmd, cwd=ROOT).returncode:
+    # (SSBU_TOOLS_CHECKED: step 5 has just checked them, in the same way)
+    if subprocess.run(cmd, cwd=ROOT, env={**os.environ, "SSBU_TOOLS_CHECKED": "1"}).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run Install OpenSmash.command again: "
                    "it carries on where it stopped.")
     return not a.skip_build and os.path.isdir(APP)
@@ -1180,23 +1210,55 @@ def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     return True
 
 
-def step_opensmash_launcher(a):
+class LauncherAhead:
+    """step_opensmash_launcher's download while the game is built: the network's two seconds, of which the build needs nothing.
+    (Not where the launcher is built here with the .NET SDK: the processors are the game's then.)"""
+
+    def __init__(self):
+        self.said, self.failed, self.thread = [], None, threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        import launcher_fetch
+        try:
+            launcher_fetch.ensure(ROOT, how="release", log=self.said.append)
+        except Exception as e:   # (said at its step)
+            self.failed = e
+
+    def finish(self):
+        self.thread.join()
+        for line in self.said:
+            info(line)
+        if self.failed:
+            raise self.failed
+
+
+def launcher_ahead():
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import launcher_fetch
+    return None if launcher_fetch.can_build(ROOT) else LauncherAhead()
+
+
+def step_opensmash_launcher(a, ahead=None):
     """(v0.5.0) the OpenSmash launcher (OpenSmash.Avalonia.app: Windows' launcher, with the account sign-in the official
     lobbies need) into this folder: built here with the .NET SDK, else the newest release's (tools/launcher_fetch.py).
     Not needed to play: when neither works OpenSmash Launcher.command opens the web launcher, and nothing stops."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import launcher_fetch
     try:
-        launcher_fetch.ensure(ROOT, log=info, dry_run=a.dry_run)
+        if ahead:
+            ahead.finish()
+        else:
+            launcher_fetch.ensure(ROOT, log=info, dry_run=a.dry_run)
     except Exception as e:   # (never the setup's end: the web launcher is there)
         info(f"the OpenSmash launcher: not now ({type(e).__name__}: {e}); the web launcher stays")
 
 
-def step_launchers(a, files):
+def step_launchers(a, files, ahead=None):
     step_header(8, "Launchers")
     if not a.dry_run:
         make_executable()
-    step_opensmash_launcher(a)
+    step_opensmash_launcher(a, ahead)
     info("in this folder: Play SSBU.command (online); in launchers/: Play SSBU Offline, Host SSBU Netplay, "
          "Join SSBU Netplay, Unlock All Fighters, Build OpenSmash (.command)")
     if not files.get("launcher"):
@@ -1307,16 +1369,18 @@ def main(argv=None):
             return 0
         step_check_mac()
         step_tools(a)
+        sdl3 = None if a.dry_run or sdl3_ready() else Sdl3Ahead()
         step_python(a)
         if a.dry_run and not os.path.isfile(venv_python()):
             print("\n(dry run) the later steps need OpenSmash's Python; stopping here")
             return 0
-        step_sdl3(a)
+        step_sdl3(a, sdl3)
         _code, said = output([FIREWALL, "--getglobalstate"])
         firewall = firewall_state(said)
         files = step_files(a, firewall)
+        launcher = None if a.dry_run else launcher_ahead()
         built = step_build(a, files)
-        app = step_launchers(a, files)
+        app = step_launchers(a, files, launcher)
         step_firewall(a, files, firewall)
         print()
         if not built:

@@ -1427,6 +1427,46 @@ class OpenTests(unittest.TestCase):
         self.assertNotIn('SSBU_NET_RELAY', env)
 
 
+class AheadTests(unittest.TestCase):
+    """What the installer fetches beside another step changes nothing but the time."""
+    ASSET = {'version': '3.4.18', 'name': 'SDL3-3.4.18.dmg', 'url': 'https://example.invalid/x.dmg', 'sha256': 'a' * 64}
+
+    def test_sdl3(self):
+        got = []
+        with mock.patch.object(im.il, 'api', lambda url: ([], None)), mock.patch.object(im, 'select_sdl3_asset', lambda r: self.ASSET), \
+                mock.patch.object(im.il, 'download', lambda *a: got.append(a)):
+            self.assertEqual(im.Sdl3Ahead().found(), self.ASSET)
+        self.assertEqual(got, [(self.ASSET['url'], os.path.join(im.DOWNLOADS, self.ASSET['name']), 'SDL3 3.4.18', 'a' * 64)])
+
+        def fails(*a):
+            raise im.Stop('no network')
+        with mock.patch.object(im.il, 'api', fails):
+            self.assertIsNone(im.Sdl3Ahead().found())   # (step 5 asks again, and says why)
+        # (a release that lists no SHA-256 is step 5's own to take)
+        with mock.patch.object(im.il, 'api', lambda url: ([], None)), \
+                mock.patch.object(im, 'select_sdl3_asset', lambda r: {**self.ASSET, 'sha256': None}), mock.patch.object(im.il, 'download', fails):
+            self.assertIsNone(im.Sdl3Ahead().found())
+
+    def test_launcher(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+        import launcher_fetch
+        said, args = [], types.SimpleNamespace(dry_run=False)
+        with mock.patch.object(im, 'info', said.append), mock.patch.object(launcher_fetch, 'can_build', lambda root: False), \
+                mock.patch.object(launcher_fetch, 'ensure', lambda root, how, log: log(f'{how}: there')):
+            im.step_opensmash_launcher(args, im.launcher_ahead())
+        self.assertEqual(said, ['release: there'])
+
+        def breaks(*a, **k):
+            raise ValueError('made up')
+        with mock.patch.object(im, 'info', said.append), mock.patch.object(launcher_fetch, 'can_build', lambda root: False), \
+                mock.patch.object(launcher_fetch, 'ensure', breaks):
+            im.step_opensmash_launcher(args, im.launcher_ahead())
+        self.assertIn('made up', said[-1])
+        with mock.patch.object(launcher_fetch, 'can_build', lambda root: True):   # (.NET: built at its step)
+            self.assertIsNone(im.launcher_ahead())
+
+
 @unittest.skipUnless(BASH, 'needs bash')
 class ScriptSyntaxTests(unittest.TestCase):
     def test_bash_syntax(self):

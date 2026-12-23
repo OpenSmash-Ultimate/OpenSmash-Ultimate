@@ -382,7 +382,10 @@ def check_tools(fetch=True, accept=False):
         check_linux_tools()
         return None
     if MACOS:
-        check_mac_tools()
+        if os.environ.pop("SSBU_TOOLS_CHECKED", "") == "1":   # (Install OpenSmash.command's step 5, a moment ago)
+            log("  the compiler, SDL3 and Metal: checked above")
+        else:
+            check_mac_tools()
         return None
     import cc
     problem = windows_compiler_problem(cc)
