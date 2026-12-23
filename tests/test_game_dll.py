@@ -701,7 +701,10 @@ class BuildGame(unittest.TestCase):
         tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2')
         fake_subprocess = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith('_')})
         fake_subprocess.Popen = lambda args, **kw: None   # (caffeinate, on a Mac)
-        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc)
+        # (Discord's file goes into the app before build_mac.py, which signs it; nothing is downloaded here)
+        signed_before = []
+        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc,
+                       online_files=lambda log: signed_before.append(any(c[1].endswith('build_mac.py') for c in self.calls)))
         for dll in (False, True):
             self.calls.clear()
             self.ns['build_linux_program'](4, dll)
@@ -713,6 +716,7 @@ class BuildGame(unittest.TestCase):
             for name, commands in by_tool.items():
                 for command in commands:
                     self.assertEqual('--game-dll' in command, dll and name in ('build_linux.py', 'build_mac.py'), command)
+        self.assertEqual(signed_before, [False, False])
 
     def test_current_with_its_library(self):
         """On macOS (build_is_current's other checks are test_mac_build.py's): the program alone is current without the

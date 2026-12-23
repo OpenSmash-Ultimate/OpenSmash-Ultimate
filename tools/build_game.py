@@ -2166,12 +2166,19 @@ def build_mac_program(jobs, dll=False, gen_jobs=None, ahead=None):
     except OSError:
         pass
     log("  this takes a few minutes, more on an older Mac; if it stops, run this again to carry on")
+    # (Discord's file is part of what the app's signature covers: there before build_mac.py signs, fetched meanwhile)
+    said = []
+    online = threading.Thread(target=online_files, args=(said.append,), daemon=True)
+    online.start()
     log("  the game's code, as C and by OpenSmash's own compiler:")
     run([sys.executable, os.path.join("tools", "mac", "gen_mac.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
          "--jobs", str(gen_jobs or jobs)],
         "The game's code could not be turned into C (see above). " + retry)
     if ahead:
         ahead.finish()
+    online.join()
+    for line in said:
+        log(line)
     log("  compiling it for macOS:")
     run([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--port", ROOT, "--jobs", str(jobs),
          *(["--game-dll"] if dll else [])],
