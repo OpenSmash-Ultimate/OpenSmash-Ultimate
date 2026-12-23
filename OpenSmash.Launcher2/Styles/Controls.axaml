@@ -199,13 +199,65 @@
     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
   </Style>
+  <!-- the hero's facts as chips (the mods on, the online mode, Ranked's tier, rating and rank), a muted one quieter -->
+  <Style Selector="Border.hero-chip">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="12,6" />
+  </Style>
+  <Style Selector="Border.hero-chip TextBlock">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.hero-chip.muted">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.hero-chip.muted TextBlock">
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <!-- the options over the hero's buttons: SERVER, PRESET, each a small label over its control, a rule between -->
+  <Style Selector="Border.hero-options">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Padding" Value="18,14" />
+  </Style>
+  <Style Selector="StackPanel.hero-field">
+    <Setter Property="Spacing" Value="8" />
+  </Style>
+  <Style Selector="TextBlock.field-label">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1.2" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="Rectangle.field-rule">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Fill" Value="{DynamicResource LineBrush}" />
+    <Setter Property="Margin" Value="22,4" />
+  </Style>
+  <Style Selector="ComboBox.hero-preset">
+    <Setter Property="Width" Value="260" />
+    <Setter Property="MinHeight" Value="40" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="FontSize" Value="15" />
+  </Style>
+
   <!-- the server picker by the online line: signal bars, "NA East · 44 ms", a chevron; its list, a row per region -->
   <Style Selector="Button.server-picker">
     <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
-    <Setter Property="Padding" Value="14,7" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="MinHeight" Value="40" />
+    <Setter Property="MinWidth" Value="240" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="FontSize" Value="15" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>

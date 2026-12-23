@@ -57,6 +57,14 @@ internal sealed record PresetChoice(string Id, string Name, int Count)
 /// <summary>A small link under the hero's buttons: its action id and its words.</summary>
 internal sealed record HeroLink(string Id, string Text);
 
+/// <summary>A fact under the mode's description, as a chip: the mods on, the online mode, Ranked's tier, rating and rank.
+/// An icon or a colored dot before the text; muted: a quieter one (a version).</summary>
+internal sealed record HeroChip(string Text, Geometry? Icon = null, IBrush? Dot = null, bool Muted = false)
+{
+    public bool HasIcon => Icon != null;
+    public bool HasDot => Dot != null;
+}
+
 internal sealed partial class PlayViewModel : PageViewModel
 {
     readonly PlayService? _play;
@@ -90,6 +98,12 @@ internal sealed partial class PlayViewModel : PageViewModel
     public string ManageModsText => UiText.T("Manage mods and presets");
     /// <summary>Small links under the buttons (Ranked: Send logs, Details, Cancel; HDR: What is HDR?).</summary>
     public ObservableCollection<HeroLink> Links { get; } = new();
+    public ObservableCollection<HeroChip> Chips { get; } = new();
+    public bool HasChips => Chips.Count > 0;
+    /// <summary>The options card over the buttons: the server picker, Modded's preset.</summary>
+    public bool HasOptions => HasServerPicker || IsModded;
+    public string ServerLabel => UiText.T("Server").ToUpperInvariant();
+    public string PresetFieldLabel => UiText.T("Preset").ToUpperInvariant();
     public bool HasLinks => Links.Count > 0;
     [ObservableProperty] private PresetChoice? _selectedPreset;
     public ObservableCollection<PresetChoice> Presets { get; } = new();
@@ -339,6 +353,8 @@ internal sealed partial class PlayViewModel : PageViewModel
         IsModded = SelectedMode.Id == "modded";
         HasPrivate = !room && !busy && _play.Built;
         var place = _online?.Place();
+        var chips = new List<HeroChip>();
+        var (modsOn, modsAll) = _play.ModCounts();
         string online = room
             ? string.Format(UiText.T("Online: the Yuzu room {0}"), Room?.ServerText ?? "")
             : place != null ? string.Format(UiText.T("Online: {0}"), place.Short) : "";
@@ -350,14 +366,21 @@ internal sealed partial class PlayViewModel : PageViewModel
         if (HasServerPicker)
         {
             LoadServers(place!);
-            OnlineLine = place!.Lobby == "private" ? place.Mode + "  ·  " + string.Format(UiText.T("code {0}"), place.Code) : place.Mode;
+            OnlineLine = "";
+            chips.Add(place!.Lobby == "private"
+                ? new HeroChip(place.Mode + "  ·  " + string.Format(UiText.T("code {0}"), place.Code), Icons.Users)
+                : new HeroChip(place.Mode, Icons.Globe));
         }
         switch (SelectedMode.Id)
         {
             case "ranked":
                 HasPrivate = false;
                 RankedHero();
-                OnlineLine = place != null && _online != null ? RankedFacts(place, _online, server: !HasServerPicker) : "";
+                OnlineLine = "";
+                // (Ranked plays on its own servers: the online mode is not its)
+                chips.Clear();
+                if (place != null && _online != null) chips.AddRange(RankedChips(place, _online, server: !HasServerPicker));
+                if (_arena?.State.Version is { } arenaVersion) chips.Add(new HeroChip("SSBU Arena v" + arenaVersion, Muted: true));
                 break;
             case "vanilla":
                 Heading = UiText.T("Vanilla").ToUpperInvariant();
@@ -371,18 +394,18 @@ internal sealed partial class PlayViewModel : PageViewModel
                 Heading = UiText.T("Modded").ToUpperInvariant();
                 Description = UiText.T("Your mods and plugins. Online, the players you meet need the same ones.");
                 HasPresets = Presets.Count > 1;
-                var (on, all) = _play.ModCounts();
                 string preset = SelectedPreset is { Id: not LaunchPresets.AllId } p
-                    ? string.Format(UiText.T("Preset \"{0}\": {1}."), p.Name.TrimEnd(' ', '★'), p.CountText)
-                    : string.Format(UiText.T("{0} of {1} mods on."), on, all);
-                Detail = preset;
+                    ? string.Format(UiText.T("{0} in the preset"), p.CountText)
+                    : string.Format(UiText.T("{0} of {1} mods on"), modsOn, modsAll);
+                Detail = "";
+                chips.Insert(0, new HeroChip(preset, Icons.Layers));
                 PrimaryText = UiText.T(room ? "Join the room" : "Play modded");
                 CanPrimary = !busy && !_play.HdrBusy;
                 break;
             }
             case "hdr":
                 HdrHero(busy);
-                if (!room && place != null) OnlineLine = string.Format(UiText.T("Online: {0}"), HdrPlace(place));
+                if (!room && place != null) { OnlineLine = ""; chips.Add(new HeroChip(HdrPlace(place), Icons.Globe)); }
                 break;
         }
         if (busy && SelectedMode.Id != "ranked") CanPrimary = false;
@@ -392,7 +415,8 @@ internal sealed partial class PlayViewModel : PageViewModel
         string version = _play.GameVersion();
         IsReady = _play.Built;
         ReadyText = UiText.T(_play.Playing ? "PLAYING" : _play.Built ? "READY" : "NOT BUILT");
-        var (modsOn, _) = _play.ModCounts();
+        SetChips(chips);
+        OnPropertyChanged(nameof(HasOptions));
         var parts = new List<string>();
         if (version.Length > 0) parts.Add(string.Format(UiText.T("Game {0}"), version));
         parts.Add("OpenSmash " + InstallVersion.Text(_play.Root));
@@ -434,17 +458,23 @@ internal sealed partial class PlayViewModel : PageViewModel
     }
 
     // Ranked: SSBU Arena's servers in this region (the ping), and the player's tier, rating and rank once placed.
-    static string RankedFacts(OnlinePlace place, OnlineStatus online, bool server = true)
+    static IEnumerable<HeroChip> RankedChips(OnlinePlace place, OnlineStatus online, bool server)
     {
-        var parts = new List<string>();
-        if (server) parts.Add(string.Format(UiText.T("Server: {0}"), place.Ms >= 0 ? place.ServerText : place.RegionLabel));
-        if (online.Ranked is { } r)
-        {
-            if (r.Tier.Length > 0) parts.Add(r.Tier);
-            parts.Add(string.Format(UiText.T("{0} rating"), RankedBoard.RatingShown(r)));
-            parts.Add(string.Format(UiText.T("Rank #{0}"), r.Rank));
-        }
-        return string.Join("  ·  ", parts);
+        if (server) yield return new HeroChip(place.Ms >= 0 ? place.ServerText : place.RegionLabel, Icons.Wifi);
+        if (online.Ranked is not { } r) yield break;
+        if (r.Tier.Length > 0)
+            yield return new HeroChip(r.Tier, Dot: r.TierColor is { } c && Color.TryParse(c, out var color) ? new SolidColorBrush(color) : Brushes.Gray);
+        yield return new HeroChip(string.Format(UiText.T("{0} rating"), RankedBoard.RatingShown(r)), Icons.Star);
+        yield return new HeroChip(string.Format(UiText.T("Rank #{0}"), r.Rank), Icons.Trophy);
+    }
+
+    // (only when they changed: Refresh runs on every online update)
+    void SetChips(List<HeroChip> chips)
+    {
+        if (chips.Select(c => c.Text).SequenceEqual(Chips.Select(c => c.Text))) return;
+        Chips.Clear();
+        foreach (var chip in chips) Chips.Add(chip);
+        OnPropertyChanged(nameof(HasChips));
     }
 
     void HdrHero(bool busy)
@@ -530,7 +560,8 @@ internal sealed partial class PlayViewModel : PageViewModel
             ArenaStateKind.UpdateAvailable when s.UpdateRequired => $"An update is needed to play ({version} → v{s.LatestVersion}).",
             ArenaStateKind.Error when s.Offer == ArenaOffer.SignIn => "Sign in to OpenSmash to play Ranked online, or play offline.",
             ArenaStateKind.Error => s.Message is { Length: > 0 } m ? m : ArenaViewModel.ErrorText(s.ErrorName),
-            _ => version + "  ·  " + (signedIn ? $"Signed in as {name}." : "Online needs your OpenSmash account."),
+            // (the version is a chip, the account is in the top bar)
+            _ => signedIn ? "" : "Online needs your OpenSmash account.",
         });
         void Main(string id, string text, bool on = true) { plan.Primary = id; plan.PrimaryText = text; plan.PrimaryOn = on; }
         void Second(string id, string text) { plan.Secondary = id; plan.SecondaryText = text; }
