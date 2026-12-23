@@ -45,6 +45,11 @@
 int gfx_window_focused(void);
 void gfx_closing(void); /* (gpu_d3d11.c) the game is about to end */
 #ifdef _WIN32
+#define D3D11_WORDS "Direct3D 11"
+#else
+#define D3D11_WORDS "DXVK"
+#endif
+#ifdef _WIN32
 int gfx_adapter_names(char names[][64], int max); /* (gpu_d3d11.c) the graphics cards, fastest first */
 #endif
 
@@ -1155,17 +1160,20 @@ static void build(void)
                 "auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. direct3d11 or vulkan: that one on any card."
                 " If Vulkan cannot start (its shaders come from ssbu_glslang.dll beside the game, which needs the Visual C++ runtime), or"
                 " stopped the game in its first seconds twice in a row, or lost the graphics device with this driver, Direct3D 11 draws and the log says why."
+#elif defined(__linux__)
+                "auto: Vulkan, and DXVK (Direct3D 11 on Vulkan) if Vulkan cannot start, or stopped the game in its first seconds twice in a row;"
+                " the log says why. direct3d11: DXVK. vulkan: Vulkan."
 #else
                 "DXVK: Direct3D 11 on Vulkan, the renderer the game is played and tested with. Vulkan: in development; until it can draw the game, "
                 "the game checks Vulkan at its start, says what it found in its log, and draws as before."
 #endif
                 );
         snprintf(r->value, sizeof r->value, "%s", renderer_name(ds.renderer));
-#ifdef _WIN32
+#ifndef __APPLE__
         /* (auto says which one it picked: a player on an NVIDIA card read "auto" as Vulkan, 2026-11-10. Only while the
          * setting is the one this start began with: display_renderer() is what the renderer was chosen from.) */
         if (ds.renderer == RENDERER_DEFAULT && display_renderer() == RENDERER_DEFAULT)
-            snprintf(r->value, sizeof r->value, "auto (%s)", gfx_renderer() == RENDERER_VULKAN ? "Vulkan" : "Direct3D 11");
+            snprintf(r->value, sizeof r->value, "auto (%s)", gfx_renderer() == RENDERER_VULKAN ? "Vulkan" : D3D11_WORDS);
 #endif
         note_env(r, "SSBU_RENDERER");
 #endif
@@ -1950,8 +1958,8 @@ static void change(const Row *row, int dir)
         break;
     }
     case R_RENDERER:
-    { /* the system's own (Windows: auto), then vulkan; on Windows direct3d11 too */
-#ifdef _WIN32
+    { /* the system's own (auto), then vulkan; on Windows and Linux direct3d11 too */
+#ifndef __APPLE__
         static const int ORDER[] = {RENDERER_DEFAULT, RENDERER_D3D11, RENDERER_VULKAN};
         int at = ds.renderer == RENDERER_D3D11 ? 1 : ds.renderer == RENDERER_VULKAN ? 2 : 0;
         int next = ORDER[cycle(at, 3, dir)];

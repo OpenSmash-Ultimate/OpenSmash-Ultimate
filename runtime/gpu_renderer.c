@@ -30,11 +30,16 @@ void gfx_renderer_chosen(int renderer, const char *why) {
     snprintf(failed, sizeof failed, "%s", why ? why : "");
     if (renderer == RENDERER_VULKAN)
         fprintf(stderr, "[gfx] renderer = %s: the Vulkan back end draws (docs/TECHNICAL.md, \"A second back end: Vulkan\")\n",
-                display_renderer() == RENDERER_VULKAN ? "vulkan" : "auto (an AMD, NVIDIA or Intel card)");
+                display_renderer() == RENDERER_VULKAN ? "vulkan" :
+#ifdef _WIN32
+                "auto (an AMD, NVIDIA or Intel card)");
+#else
+                "auto");
+#endif
 }
 
 int gfx_renderer_start(void *window) {
-#ifdef _WIN32
+#ifndef __APPLE__
     if (display_renderer() == RENDERER_DEFAULT && tried) {   /* (auto: gpu_backend.c's choice tried Vulkan) */
         fprintf(stderr, "[gfx] renderer = auto: %s. " DEFAULT_WORDS " draws\n", failed);
         return drawing = RENDERER_DEFAULT;

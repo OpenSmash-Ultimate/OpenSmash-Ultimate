@@ -9,6 +9,10 @@
 #include "gpu_spirv.h"
 
 #ifdef SSBU_HAVE_VKD3D
+#ifndef _WIN32
+#define COBJMACROS
+#include <windows.h>   /* (before vkd3d's own HRESULT) */
+#endif
 #include <vkd3d_types.h>
 #undef VKD3D_IMPORT
 #define VKD3D_IMPORT   /* (a static library: tools/vkd3d_lib.py) */
@@ -181,6 +185,50 @@ int spirv_from_hlsl(const char *hlsl, int stage, SpirvCode *out, char *err, size
     out->size = count * 4;
     glslang_free(words);
     return 1;
+}
+#elif defined(SSBU_OWN_SPIRV)
+/* Linux: tools/glslang_shim.c's own translator (hlsl_spirv.h, which knows gpu_shader.c's dialect: all of the game's
+ * 65,234 programs) is linked in, without glslang. A program it doesn't know - a mod's, say - goes the long way through
+ * vkd3d-shader: HLSL to DXBC, DXBC to SPIR-V (SSBU_HLSL=vkd3d: every program, to test it). */
+#include <windows.h>
+#include <d3dcompiler.h>
+#include <stdint.h>
+int ssbu_hlsl_to_spirv(int stage, const char *hlsl, uint32_t **words, size_t *count, char *log, size_t log_size);
+unsigned ssbu_glslang_version(void);
+
+int spirv_have_glslang(char *err, size_t err_size) { (void)err; (void)err_size; return 1; }
+unsigned spirv_glslang_version(void) { return ssbu_glslang_version(); }
+
+static int spirv_the_long_way(const char *hlsl, int stage, SpirvCode *out, char *err, size_t err_size) {
+    ID3DBlob *code = NULL, *errors = NULL;
+    HRESULT hr = D3DCompile(hlsl, strlen(hlsl), NULL, NULL, NULL, "main", stage == 0 ? "vs_5_0" : stage == 1 ? "ps_5_0" : "cs_5_0", 0, 0, &code, &errors);
+    int ok = 0;
+    if (SUCCEEDED(hr) && code) ok = spirv_from_dxbc(ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), stage, out, err, err_size);
+    else if (err_size) snprintf(err, err_size, "vkd3d-shader: %s", errors ? (const char *)ID3D10Blob_GetBufferPointer(errors) : "no code");
+    if (code) ID3D10Blob_Release(code);
+    if (errors) ID3D10Blob_Release(errors);
+    return ok;
+}
+
+int spirv_from_hlsl(const char *hlsl, int stage, SpirvCode *out, char *err, size_t err_size) {
+    static int by = -1;
+    if (by < 0) { const char *e = getenv("SSBU_HLSL"); by = e && !strcmp(e, "vkd3d") ? 2 : e && !strcmp(e, "own") ? 1 : 0; }
+    uint32_t *words = NULL;
+    size_t count = 0;
+    char why[300] = "";
+    out->code = NULL;
+    out->size = 0;
+    if (by != 2) {
+        if (ssbu_hlsl_to_spirv(stage, hlsl, &words, &count, why, sizeof why) && words && count) {
+            out->code = (void *)words;
+            out->size = count * 4;
+            return 1;
+        }
+        free(words);
+        if (err_size) snprintf(err, err_size, "%s", why);
+        if (by == 1) return 0;
+    }
+    return spirv_the_long_way(hlsl, stage, out, err, err_size);
 }
 #else
 int spirv_have_glslang(char *err, size_t err_size) {

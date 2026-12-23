@@ -166,6 +166,9 @@ int rt_video_init(void) {
     return 1;
 }
 
+/* (tools/shader_aot.py's start that only makes the graphics driver's pipelines: its window is never shown) */
+static int warm_only(void) { const char *v = getenv("SSBU_VK_WARM_ONLY"); return v && *v == '1'; }
+
 int rt_window_init(void) {
     video_hints();
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");   /* positional, as hle_pad.c expects */
@@ -184,7 +187,7 @@ int rt_window_init(void) {
     mode = display_window_mode();
     window = SDL_CreateWindow("Super Smash Bros. Ultimate (native)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
-                              (mode == DISPLAY_WINDOWED ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
+                              (warm_only() ? SDL_WINDOW_HIDDEN : mode == DISPLAY_WINDOWED ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
     if (!window) {
         fprintf(stderr, "[gfx] cannot create the window: %s\n", SDL_GetError());
         return 0;
@@ -279,3 +282,25 @@ void gfx_set_status(const char *text) {
     if (!window) return;
     SDL_SetWindowTitle(window, text && *text ? text : "Super Smash Bros. Ultimate (native)");
 }
+
+#ifdef __linux__
+/* The Vulkan back end's surface on the window (gpu_vk.c): SDL's, for whichever video driver it runs on. The name of
+ * the extension it takes beside VK_KHR_surface, the surface itself, and the window's size in pixels. */
+int rt_vulkan_surface_ext(const char **name) {
+    const char *names[8];
+    unsigned n = 8;
+    if (!window || !SDL_Vulkan_GetInstanceExtensions(window, &n, names)) return 0;
+    for (unsigned i = 0; i < n; i++)
+        if (strcmp(names[i], "VK_KHR_surface")) { *name = names[i]; return 1; }
+    return 0;
+}
+int rt_vulkan_surface(void *instance, void *out) {
+    if (SDL_Vulkan_CreateSurface(window, (VkInstance)instance, (VkSurfaceKHR *)out)) return 1;
+    fprintf(stderr, "[vulkan] no surface: %s\n", SDL_GetError());
+    return 0;
+}
+void rt_window_pixels(int *w, int *h) {
+    *w = *h = 0;
+    if (window) SDL_Vulkan_GetDrawableSize(window, w, h);
+}
+#endif

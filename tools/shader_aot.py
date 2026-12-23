@@ -55,6 +55,7 @@ import argparse
 import collections
 import concurrent.futures
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -85,7 +86,10 @@ import bigdir   # noqa: E402
 from progress import bar, time_left   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LINUX = sys.platform.startswith("linux")   # (compiled with vkd3d-shader there, with fxc on Windows)
+HOST_LINUX = sys.platform.startswith("linux")
+# On Linux the game draws with Vulkan, from the same SPIR-V as on Windows; DXVK (Direct3D 11) draws when Vulkan can't here or
+# display.ini says so. LINUX: this run prepares DXVK's shaders (vkd3d-shader's DXBC, then warm_pass). main() decides (dxvk_draws).
+LINUX = False
 # macOS draws with Metal, which makes its own cache as it plays (OpenSmash.Avalonia/Shaders.cs, #542): there is nothing
 # to prepare there, and the Windows branch below would look for clang-cl (the setup stopped at 99%, "No such file or
 # directory: 'clang-cl'"). main() says so and ends with 0, so the setup finishes.
@@ -433,7 +437,7 @@ def read_error_text(errors, tree=None):
     dump = os.path.join(os.path.abspath(tree or ROOT), "dump") + os.sep
     if any(os.path.abspath(f).startswith(dump) for f in files):
         lines.append("That file is a copy OpenSmash made: delete it and run the installer again to make it afresh.")
-    if LINUX:
+    if HOST_LINUX:
         lines.append("The system's own record of the error: sudo dmesg | grep -i error")
     return "\n".join(lines)
 
@@ -482,15 +486,16 @@ def write_compute_pack(compute, path):
 def build_tool(exe):
     sources = [os.path.join(ROOT, "tools", "shaderaot.c"), os.path.join(ROOT, "runtime", "gpu_shader.c")]
     headers = [os.path.join(ROOT, "runtime", n) for n in ("host.h", "gpu_shader.h", "gpu_shader_cache.h")]
-    if LINUX:
-        sources.append(os.path.join(ROOT, "runtime", "linux", "d3dcompile_vkd3d.c"))
-    else:   # (--spirv: the Vulkan back end's translator, through ssbu_glslang.dll beside the tool)
-        sources.append(os.path.join(ROOT, "runtime", "gpu_spirv.c"))
-        headers.append(os.path.join(ROOT, "runtime", "gpu_spirv.h"))
+    if HOST_LINUX:   # (--spirv: the same translator as Windows', linked in; vkd3d-shader for what it doesn't know, and for DXVK)
+        sources += [os.path.join(ROOT, "runtime", "linux", "d3dcompile_vkd3d.c"), os.path.join(ROOT, "tools", "glslang_shim.c")]
+        headers += [os.path.join(ROOT, "tools", n) for n in ("hlsl_spirv.h", "spirv_simplify.h")]
+    # (--spirv: the Vulkan back end's translator; on Windows through ssbu_glslang.dll beside the tool)
+    sources.append(os.path.join(ROOT, "runtime", "gpu_spirv.c"))
+    headers.append(os.path.join(ROOT, "runtime", "gpu_spirv.h"))
     if os.path.exists(exe) and os.path.getmtime(exe) > max(os.path.getmtime(p) for p in sources + headers):
         return
     os.makedirs(os.path.dirname(exe), exist_ok=True)
-    if LINUX:
+    if HOST_LINUX:
         build_tool_linux(exe, sources)
         return
     import cc
@@ -512,8 +517,9 @@ def spirv_names(exe, log=print):
     if LINUX or os.environ.get("SSBU_AOT_SPIRV") == "0":
         return None
     try:
-        import glslang_lib
-        if glslang_lib.have():
+        if not HOST_LINUX:
+            import glslang_lib
+        if not HOST_LINUX and glslang_lib.have():
             glslang_lib.build(os.path.join(os.path.dirname(exe), glslang_lib.DLL_NAME), log=lambda *_: None)
         r = subprocess.run([exe, "--spirv-version"], capture_output=True, text=True, timeout=60)
     except (OSError, SystemExit, subprocess.SubprocessError, ImportError):
@@ -543,7 +549,7 @@ def build_tool_linux(exe, sources):
     includes = ["-I", os.path.join(ROOT, "runtime", "linux", "include"), "-I", os.path.join(T.DXVK_INCLUDE, "windows"),
                 "-I", os.path.join(T.DXVK_INCLUDE, "directx"), "-I", os.path.join(T.SYSROOT, "usr", "include", "SDL2"),
                 "-I", os.path.join(T.VKD3D_SRC, "include")]
-    r = subprocess.run([T.CLANG, "-O2", *T.CFLAGS, "-D_GNU_SOURCE", "-D_REENTRANT", *includes, *sources, vkd3d, "-fuse-ld=lld",
+    r = subprocess.run([T.CLANG, "-O2", *T.CFLAGS, "-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG", *includes, *sources, vkd3d, "-fuse-ld=lld",
                         "-no-pie", "-lm", "-lpthread", "-ldl", "-o", exe], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit("cannot build shaderaot:\n" + (r.stdout + r.stderr)[-3000:])
@@ -553,7 +559,7 @@ def default_jobs():
     """One process per core but two (the PC stays usable), and as many as the RAM holds: each
     reads the whole pack of programs (about 0.4 GB) and translates them."""
     jobs = max(1, (os.cpu_count() or 2) - 2)
-    if LINUX:
+    if HOST_LINUX:
         try:
             gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / (1 << 30)
             jobs = min(jobs, max(1, int(gb // 2)))
@@ -594,7 +600,7 @@ def low_priority():
     """Popen's arguments for the compile workers: the --priority main applied, else below normal."""
     if _POPEN_PRIORITY is not None:
         return dict(_POPEN_PRIORITY)
-    if LINUX:
+    if HOST_LINUX:
         return {"preexec_fn": lambda: os.nice(10)}
     return {"creationflags": getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)}
 
@@ -765,7 +771,10 @@ def main():
     if a.files:
         return main_files(a)
     tree = ROOT
-    global _POPEN_PRIORITY, PRIORITY_SAID, PREP
+    global _POPEN_PRIORITY, PRIORITY_SAID, PREP, LINUX
+    LINUX = dxvk_draws(os.path.join(tree, "dump", "shadercache"))
+    if a.by_game and HOST_LINUX:
+        go_with_parent()
     _POPEN_PRIORITY, PRIORITY_SAID = apply_priority(a.priority), a.priority
     t0 = time.time()
     cache = os.path.join(tree, "dump", "shadercache")
@@ -783,6 +792,8 @@ def main():
     try:
         if a.warm_only and LINUX:
             return 0 if warm_pass(cache, False) else 1
+        if a.warm_only and HOST_LINUX:   # (the launcher, when the driver's pipelines were cut short: warm_state)
+            return 0 if pipelines_linux(cache) else 1
         return prepare(a, tree, cache, t0)
     finally:
         if PREP:
@@ -803,7 +814,7 @@ def prepare(a, tree, cache, t0):
     work = os.path.join(tree, "dump", "aot")
     os.makedirs(work, exist_ok=True)
     pack = os.path.join(work, "programs.pack")
-    exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
+    exe = os.path.join(ROOT, "build-linux", "shaderaot") if HOST_LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     listed = None if a.dry else kept_list(tree, pack, exe)
     compute = None if LINUX or a.dry else {}
     try:
@@ -867,6 +878,8 @@ def prepare(a, tree, cache, t0):
         print("warm: skipped (--dry)", flush=True)
     elif not ok:
         print("warm: skipped: the compile did not finish", flush=True)
+    elif HOST_LINUX and not LINUX:   # (run_queue made the driver's pipelines)
+        state = "warmed" if warm_state(cache)[0] == "done" else "not warmed"
     elif not LINUX:
         why = d3d11_first_warm(tree)
         if why and start_driver_warm(cache):
@@ -880,7 +893,7 @@ def prepare(a, tree, cache, t0):
         print("warm: skipped (--no-warm): the game makes the driver's pipeline and GPU code at first use", flush=True)
     else:
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
-    if not a.dry and ok and not LINUX and not (STORED and DXBC_SKIPPED) and not game_running(cache):
+    if not a.dry and ok and not HOST_LINUX and not (STORED and DXBC_SKIPPED) and not game_running(cache):
         store_shaders(tree, cache, lambda m: print(m, flush=True), lambda: game_running(cache))
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
@@ -906,7 +919,7 @@ def main_files(a):
     write_pack(programs, pack)
     if compute is not None:
         write_compute_pack(compute, compute_pack(pack))
-    exe = os.path.join(ROOT, "build-linux", "shaderaot") if LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
+    exe = os.path.join(ROOT, "build-linux", "shaderaot") if HOST_LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
@@ -932,7 +945,7 @@ def start_driver_warm(cache, game=None):
     the first match already finds the shaders it needs (the game's own list first). The exe decides: with no AMD card it
     exits at once. It must be the exe the game runs as (the driver's cache goes by the exe), so build\\ssbu.exe. Returns
     the process, or None."""
-    if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
+    if HOST_LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return None
     game = game or os.path.join(ROOT, "build", "ssbu.exe")
     if not os.path.exists(game):
@@ -956,7 +969,7 @@ def run_parts(exe, pack, cache, jobs):
     that are its by hash (shaderaot <part> <parts>)."""
     procs = [subprocess.Popen(tool_command(exe, pack, cache, str(i), str(jobs)), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                               text=True, **low_priority()) for i in range(jobs)]
-    print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if LINUX else "closing this window") + ": "
+    print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if HOST_LINUX else "closing this window") + ": "
           "what is done stays done)", flush=True)
     try:
         parts = follow(procs, Progress(sys.stdout))
@@ -1007,7 +1020,7 @@ def dxbc_skip(cache, root=None):
         return ""
     if value in ("0", "off", "no"):
         return "SSBU_SHADER_DXBC=0"
-    if renderer_is_d3d11(root) or drew_with_d3d11(root) or auto_trial_failed(cache):
+    if not HOST_LINUX and (renderer_is_d3d11(root) or drew_with_d3d11(root) or auto_trial_failed(cache)):   # (Linux: dxvk_draws said it)
         return ""
     return "this PC draws with Vulkan"
 
@@ -1248,8 +1261,6 @@ def renderer_is_d3d11(root=None):
     SSBU_RENDERER over config/display.ini's renderer (the port's own display.ini before config/ existed, SSBU_DISPLAY
     for a file of its own). "d3d11" is the old spelling of auto, unless renderer_menu (the settings menu's last choice)
     says otherwise. Auto, vulkan, an unknown value or no file: False (the game may draw with Vulkan)."""
-    if LINUX:
-        return False   # (DXVK's Direct3D 11 there: no warm start at all)
     env = os.environ.get("SSBU_RENDERER", "").strip().lower()
     if env:
         return env in D3D11_NAMES
@@ -1276,6 +1287,41 @@ def renderer_is_d3d11(root=None):
 PLAY_LOG_HEAD = 256 * 1024   # (the game's start, where it says which renderer draws: runtime/gpu_renderer.c, gpu_d3d11.c)
 
 
+VULKAN_FAILED = "vulkan_failed.txt"   # (Linux: runtime/gpu_vk.c, there while DXVK draws because Vulkan could not start here)
+
+
+def dxvk_draws(cache, root=None):
+    """Linux: whether the game draws with DXVK here, so its shaders are the ones to prepare: display.ini says direct3d11, or
+    Vulkan could not start (VULKAN_FAILED) or was given up (auto_trial_failed). SSBU_LINUX_DXVK=1/0: said by hand."""
+    if not HOST_LINUX:
+        return False
+    said = os.environ.get("SSBU_LINUX_DXVK", "").strip()
+    if said in ("0", "1"):
+        return said == "1"
+    return renderer_is_d3d11(root) or os.path.exists(os.path.join(cache, VULKAN_FAILED)) or auto_trial_failed(cache)
+
+
+def go_with_parent():
+    """Linux: this process ends when the one that started it does (a game closed while it prepares its shaders)."""
+    import ctypes
+    import signal
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGTERM), 0, 0, 0)   # (PR_SET_PDEATHSIG)
+    except (OSError, AttributeError):
+        pass
+
+
+def pipelines_linux(cache):
+    """pipeline_warm over the whole list, and how it went for the launcher (warm_state, which it reads: Shaders.cs WarmPending)."""
+    word, failed = warm_state(cache)
+    failed = failed if word == "pending" else 0
+    warm_state(cache, f"pending {failed}")   # (still so when it is cut short: the launcher takes it up again)
+    ok = pipeline_warm(cache)
+    failed += not ok
+    warm_state(cache, "done" if ok else "failed" if failed >= WARM_TRIES else f"pending {failed}")   # (failed: the game makes them as it runs)
+    return ok
+
+
 def drew_with_d3d11(root=None):
     """True when the last game (build\\play.log, else play.prev.log) drew with Direct3D 11: "[gfx] Direct3D 11 ready" in
     its start - an auto or vulkan setting that fell back (no Vulkan driver, Vulkan refused), as well as direct3d11."""
@@ -1299,7 +1345,7 @@ def d3d11_first_warm(root=None):
     frames over 50 ms in its first 2.5 minutes (Present waiting for the driver's compiles, up to 1.4 s) against 10-13
     with the cache warm. AMD keeps that cache by the exe's path, so it is build\\ssbu.exe, the game's own. Not for a
     game that draws with Vulkan (its pass is pipeline_warm; nothing more runs beside it). The reason in words, or ''."""
-    if LINUX or os.environ.get("SSBU_D3D11_FIRST_WARM", "").strip() == "0":
+    if HOST_LINUX or os.environ.get("SSBU_D3D11_FIRST_WARM", "").strip() == "0":
         return ""
     if renderer_is_d3d11(root):
         return "the game is set to draw with Direct3D 11"
@@ -1330,7 +1376,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
         print("the graphics driver's pipelines: left out, the game is set to draw with Direct3D 11 (display.ini's renderer)",
               flush=True)
         return False
-    game = os.path.abspath(game or os.path.join(ROOT, "build", "ssbu.exe"))
+    game = os.path.abspath(game or (os.path.join(ROOT, "build-linux", "ssbu") if HOST_LINUX else os.path.join(ROOT, "build", "ssbu.exe")))
     marker = os.path.join(cache, PIPELINE_DONE)
     done = os.path.normcase(game) + "\n" + (f"spirv {SPIRV}\n" if SPIRV else "")   # (0.6.3 wrote the path alone: made once more)
     if not os.path.exists(game):
@@ -1346,6 +1392,8 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     os.makedirs(data, exist_ok=True)
     env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="1" if first else "0", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
                SSBU_VOLUME="0", SSBU_SKIP_MOVIES="1", SSBU_DATA_ROOT=data, SSBU_CWD=ROOT)
+    if HOST_LINUX:   # (it is no game: the power profile stays; the same renderer as the game's, whatever the shell's environment)
+        env.update(SSBU_POWER_PROFILE="0")
     flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     print("the graphics driver's pipelines of the menus and of any fight: made now (about a minute)" if first else
           "the graphics driver's pipelines: made now, in the background, so the first matches do not wait for them "
@@ -1357,7 +1405,8 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
             time.sleep(2.0)
         try:
             p = subprocess.Popen([game, os.path.join("dump", "modules")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", creationflags=flags)
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
+                                 **({"preexec_fn": lambda: os.nice(max(0, 10 - os.nice(0)))} if HOST_LINUX else {"creationflags": flags}))
         except OSError as e:
             print(f"the graphics driver's pipelines: not made ({e})", flush=True)
             return False
@@ -1515,7 +1564,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
         if made:
             finish = store_beside(store, cache)
             try:
-                pipeline_warm(cache)
+                pipelines_linux(cache) if HOST_LINUX else pipeline_warm(cache)
             except BaseException:   # (Ctrl+C)
                 finish(True)
                 raise
@@ -1548,7 +1597,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
     totals["untranslated"] = untranslated   # (the discovery pass's: the workers add any of their own)
     if todo:
         jobs = max(1, min(jobs, len(todo)))
-        print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if LINUX else "closing this window") + ": "
+        print(f"compiling with {jobs} processes at {PRIORITY_SAID} priority (stop it with " + ("Ctrl+C" if HOST_LINUX else "closing this window") + ": "
               "what is done stays done)", flush=True)
 
         kept = []   # (what the last save wrote: said once the bar's line is complete, or the stop said)
@@ -1599,6 +1648,15 @@ def share_on():
 def display_vendors():
     """The PCI vendor ids (lower-case hex) of the display adapters Windows has present, [] when not known (not Windows,
     or the query failed). Virtual and basic adapters (no PCI vendor) are left out."""
+    if HOST_LINUX:
+        found = []
+        for path in sorted(glob.glob("/sys/class/drm/card[0-9]*/device/vendor")):
+            try:
+                with open(path) as f:
+                    found.append(f.read().strip().lower().removeprefix("0x"))
+            except OSError:
+                pass
+        return found
     if sys.platform != "win32":
         return []
     try:
@@ -1617,7 +1675,7 @@ def amd_only_auto(vendors=None):
     game's first start made its own (another 65,000 files and ~12 minutes before the menu). When every display adapter
     present is AMD's, the preparation makes the AMD translation instead. SSBU_EXACT_F16 set by hand wins; with another
     vendor's card present (a laptop's) the plain one is made, as before."""
-    if os.environ.get("SSBU_EXACT_F16") is not None or os.environ.get("SSBU_SHADER_AMD_AUTO", "1").strip() == "0" or LINUX:
+    if os.environ.get("SSBU_EXACT_F16") is not None or os.environ.get("SSBU_SHADER_AMD_AUTO", "1").strip() == "0" or LINUX:   # (LINUX: DXVK's have none)
         return False
     vendors = display_vendors() if vendors is None else vendors
     return bool(vendors) and all(v == "1002" for v in vendors)
@@ -1740,6 +1798,8 @@ def held(path):
 
 def game_waits(cache):
     """A game is waiting for the Vulkan renderer's shaders (it holds game_waits.lock: gpu_vk.c prep_main)."""
+    if HOST_LINUX:
+        return share_on() and flocked(os.path.join(cache, GAME_WAITS), os.O_RDWR)
     return os.name == "nt" and share_on() and held(os.path.join(cache, GAME_WAITS))
 
 
@@ -2077,11 +2137,11 @@ GAME_LOCK = "game.lock"   # (Linux: runtime/gpu_d3d11.c WARM_GAME_LOCK, in the s
 PAUSE_POLL = 1.0   # seconds between looks at whether the game still runs
 
 
-def game_holds_lock(cache):
-    """Linux: whether a game holds <cache>/game.lock now (shared, flock): then it cannot be taken exclusively."""
+def flocked(path, mode=os.O_RDONLY):
+    """Linux: whether a process holds `path` now (flock, shared or not): then it cannot be taken exclusively."""
     import fcntl
     try:
-        fd = os.open(os.path.join(cache, GAME_LOCK), os.O_RDONLY)
+        fd = os.open(path, mode)
     except OSError:
         return False
     try:
@@ -2095,6 +2155,11 @@ def game_holds_lock(cache):
     return False
 
 
+def game_holds_lock(cache):
+    """Linux: whether a game holds <cache>/game.lock now (each holds it shared)."""
+    return flocked(os.path.join(cache, GAME_LOCK))
+
+
 def game_running(cache=None):
     """Whether the game runs (Windows: its mutex is there; Linux: it holds game.lock in the shader cache). The
     compile pauses meanwhile: its workers on every core left the game nothing as it started. On Linux they went on
@@ -2104,7 +2169,7 @@ def game_running(cache=None):
     if os.environ.get("SSBU_AOT_BY_GAME") or os.environ.get("SSBU_AOT_EARLY"):   # (--early: the plugins' test boot is no game to make room for)
         return False
     if sys.platform != "win32":
-        if not LINUX:
+        if not HOST_LINUX or (PREP and game_waits(PREP.cache)):   # (a game waiting for this very run: as on Windows, below)
             return False
         return game_holds_lock(cache or (PREP.cache if PREP else os.path.join(ROOT, "dump", "shadercache")))
     if PREP and game_waits(PREP.cache):   # (a game waits for this very run, with its progress on the loading screen)

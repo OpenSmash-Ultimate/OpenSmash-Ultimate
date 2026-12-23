@@ -5,8 +5,8 @@ namespace OpenSmash;
 public sealed partial class MainWindow
 {
     CancellationTokenSource? _shaderCancel;
-    // Linux: the shaders are compiled, but the warm pass after it (tools/shader_aot.py warm_state: DXVK's and the driver's
-    // code, which a match's first draws otherwise wait for) was cut short: this launcher closed, or the PC turned off.
+    // Linux: the shaders are compiled, but the pass after it (tools/shader_aot.py warm_state: the graphics driver's
+    // pipelines, or DXVK's, which a match's first draws otherwise wait for) was cut short: this launcher closed, or the PC turned off.
     // An install from before warm.state has only warm.done, written when a pass had ended.
     bool WarmPending()
     {
@@ -19,7 +19,7 @@ public sealed partial class MainWindow
     bool ShadersCompiled()
     {
         // macOS draws with Metal, which makes its own cache as it plays: tools/shader_aot.py prepares Direct3D 11 / Vulkan
-        // programs (fxc on Windows, vkd3d-shader on Linux) and has nothing to do there (#542).
+        // programs and has nothing to do there (#542).
         if(OperatingSystem.IsMacOS())return true;
         var p=RequireProject();string marker=p.PathIn("dump","shadercache","complete.txt"),header=p.PathIn("runtime","gpu_shader_cache.h");
         if(!File.Exists(marker)||!File.Exists(header))return false;
@@ -32,6 +32,8 @@ public sealed partial class MainWindow
         string renderer=Surface.GetSetting("renderer");
         // Auto may fall back from Vulkan to Direct3D 11 on Windows: its programs must be this DXBC revision's too (#567),
         // so only an explicit Vulkan, or a system with no Direct3D, asks for the SPIR-V alone.
+        // Linux draws with Vulkan too, and with DXVK (Direct3D 11) when asked or when Vulkan can't here (Core.ShaderWarm.Dxvk).
+        if(OperatingSystem.IsLinux()&&!Core.ShaderWarm.Dxvk(renderer,p.PathIn("dump","shadercache")))return text.Contains(want);
         if(renderer!="direct3d11"&&File.Exists(p.PathIn("build","ssbu_glslang.dll")))
         {
             if(!text.Contains(want))return false;

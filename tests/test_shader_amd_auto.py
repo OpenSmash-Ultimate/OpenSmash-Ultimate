@@ -94,7 +94,7 @@ class DxbcSkipTests(unittest.TestCase):
             os.makedirs(os.path.join(d, "config"))
             for name, text in (files or {}).items():
                 Path(d, name).write_text(text, encoding="utf-8")
-            with mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "LINUX", linux):
+            with mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "LINUX", linux), mock.patch.object(S, "HOST_LINUX", linux):
                 for k in ("SSBU_SHADER_DXBC", "SSBU_RENDERER", "SSBU_DISPLAY"):
                     if k not in (env or {}):
                         os.environ.pop(k, None)
@@ -113,7 +113,7 @@ class DxbcSkipTests(unittest.TestCase):
     def test_the_switch(self):
         self.assertEqual(self.run_skip(env={"SSBU_SHADER_DXBC": "1"}), "")
         self.assertTrue(self.run_skip({"config/display.ini": "renderer = direct3d11\n"}, env={"SSBU_SHADER_DXBC": "0"}))
-        self.assertEqual(self.run_skip(linux=True), "")   # (Linux: vkd3d-shader's own pass, as before)
+        self.assertEqual(self.run_skip(linux=True), "")   # (Linux drawing with DXVK: vkd3d-shader's own pass)
 
     def test_the_marker_leaves_dxbc_out(self):
         self.assertNotIn("dxbc", S.marker_text(10, "g1052.01100600", None))

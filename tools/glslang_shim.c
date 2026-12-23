@@ -15,21 +15,30 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef SSBU_NO_GLSLANG   /* (Linux: hlsl_spirv.h alone, linked into the program and shaderaot; what it doesn't know goes through vkd3d-shader, gpu_spirv.c) */
+#define __declspec(x)
+#define GLSLANG_VERSION_MAJOR 16   /* (the names of the cache's files: as Windows' glslang, tools/glslang_lib.py) */
+#define GLSLANG_VERSION_MINOR 6
+#define GLSLANG_VERSION_PATCH 0
+#else
 #include <windows.h>
 
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/build_info.h>
 #include <glslang/Public/resource_limits_c.h>
+#endif
 
 #include "../runtime/gpu_spirv.h"
 #include "hlsl_spirv.h"
 #include "spirv_simplify.h"
 
+#ifndef SSBU_NO_GLSLANG
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static BOOL CALLBACK start(PINIT_ONCE o, PVOID arg, PVOID *ctx) {
     (void)o; (void)arg; (void)ctx;
     return glslang_initialize_process() != 0;
 }
+#endif
 
 __declspec(dllexport) void ssbu_spirv_free(uint32_t *words) { free(words); }
 
@@ -105,11 +114,18 @@ __declspec(dllexport) int ssbu_hlsl_to_spirv_by(int by, int stage, const char *h
     if (by != BY_GLSLANG) {
         const char *why;
         if (own(stage, hlsl, words, count, &why)) return 1;
+#ifdef SSBU_NO_GLSLANG
+        by = BY_OWN;
+#endif
         if (by == BY_OWN) {
             if (log_size) snprintf(log, log_size, "hlsl_spirv.h: %s", why);
             return 0;
         }
     }
+#ifdef SSBU_NO_GLSLANG
+    if (log_size) snprintf(log, log_size, "this build has no glslang");
+    return 0;
+#else
     if (!InitOnceExecuteOnce(&once, start, NULL, NULL)) {
         if (log_size) snprintf(log, log_size, "glslang could not start");
         return 0;
@@ -187,6 +203,7 @@ done:
     if (pr) glslang_program_delete(pr);
     glslang_shader_delete(sh);
     return ok;
+#endif
 }
 __declspec(dllexport) int ssbu_hlsl_to_spirv(int stage, const char *hlsl, uint32_t **words, size_t *count, char *log, size_t log_size) {
     return ssbu_hlsl_to_spirv_by(translator(), stage, hlsl, words, count, log, log_size);

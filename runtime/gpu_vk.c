@@ -26,9 +26,24 @@
 
 #include "gpu_vk.h"
 
-#if defined(SSBU_HAVE_VULKAN) && defined(_WIN32)
+#if defined(SSBU_HAVE_VULKAN) && (defined(_WIN32) || defined(__linux__))
 #define COBJMACROS
+#ifdef _WIN32
 #include <dxgi.h>
+#define DIR_SEP '\\'
+#define DIR_SEP_S "\\"
+#else
+#include "linux/include/vk_compat.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+#define DIR_SEP '/'
+#define DIR_SEP_S "/"
+#endif
 
 #include "display.h"
 #include "gpu_aspect.h"
@@ -49,16 +64,23 @@
 #include "pad.h"
 
 #define VK_NO_PROTOTYPES
+#ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include <vulkan/vulkan.h>
 
 extern u64 gfx_stat_clears, gfx_stat_presented, gfx_stat_blits;   /* (gpu_d3d11.c's counters, printed by host.c: either back end counts) */
 
 /* ---- the Vulkan functions used ------------------------------------------------------------ */
+#ifdef _WIN32
+#define X_WIN32(X) X(CreateWin32SurfaceKHR)
+#else
+#define X_WIN32(X)
+#endif
 #define VK_INSTANCE_FUNCS(X) X(DestroyInstance) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceProperties) \
     X(GetPhysicalDeviceFeatures) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceMemoryProperties) \
     X(GetPhysicalDeviceFormatProperties) X(EnumerateDeviceExtensionProperties) X(CreateDevice) X(GetDeviceProcAddr) \
-    X(CreateWin32SurfaceKHR) X(DestroySurfaceKHR) X(GetPhysicalDeviceSurfaceSupportKHR) \
+    X_WIN32(X) X(DestroySurfaceKHR) X(GetPhysicalDeviceSurfaceSupportKHR) \
     X(GetPhysicalDeviceSurfaceCapabilitiesKHR) X(GetPhysicalDeviceSurfaceFormatsKHR) X(GetPhysicalDeviceSurfacePresentModesKHR) \
     X(GetPhysicalDeviceFeatures2)
 #define VK_DEVICE_FUNCS(X) X(GetDeviceQueue) X(DeviceWaitIdle) X(QueueSubmit) X(QueueWaitIdle) \
@@ -1622,12 +1644,14 @@ static __declspec(noinline) int guest_cmp_raw(const void *a, const void *b, size
 static u64 vk_stat_gone_reads;   /* (reads that found guest memory gone: the status lines) */
 static _Thread_local struct { u64 batch, fault; u32 n; uintptr_t page[32]; } gone;   /* (host pages found gone in submission `batch`) */
 
+#ifdef _WIN32
 static int gone_filter(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     gone.fault = r->NumberParameters >= 2 ? (u64)r->ExceptionInformation[1] : 0;
     return EXCEPTION_EXECUTE_HANDLER;
 }
+#endif
 static void gone_fresh(void) {
     if (gone.batch != gpu_stat_batches) { gone.batch = gpu_stat_batches; gone.n = 0; }
 }
@@ -1646,16 +1670,23 @@ static int gone_in(const void *p, size_t n) {
         if (gone.page[i] >= lo && gone.page[i] <= hi) return 1;
     return 0;
 }
+#ifndef _WIN32
+#include "linux/include/read_guard.h"
+#endif
 /* n bytes of guest memory at host address src into dst: 0 (dst partly written) if any of it is gone. */
 static int guest_read(void *dst, const void *src, size_t n) {
     volatile int ok = 1;
     int was = rt_probing;
     rt_probing = 1;
+#ifndef _WIN32
+    if (!(ok = rt_guarded(dst, src, n, 0, NULL))) gone.fault = rt_read_guard.fault;
+#else
     __try {
         guest_copy_raw(dst, src, n);   /* (a call of its own: a fault inside __try is only caught reliably in a callee) */
     } __except (gone_filter(GetExceptionInformation())) {
         ok = 0;
     }
+#endif
     rt_probing = was;
     if (!ok) gone_note();
     return ok;
@@ -1666,11 +1697,17 @@ static int guest_same(const void *a, const void *src, size_t n) {
     volatile int same = 0, ok = 1;
     int was = rt_probing;
     rt_probing = 1;
+#ifndef _WIN32
+    int eq = 0;
+    if (!(ok = rt_guarded((void *)a, src, n, 1, &eq))) gone.fault = rt_read_guard.fault;
+    same = eq;
+#else
     __try {
         same = !guest_cmp_raw(a, src, n);
     } __except (gone_filter(GetExceptionInformation())) {
         ok = 0;
     }
+#endif
     rt_probing = was;
     if (!ok) { gone_note(); return 0; }
     return same;
@@ -4042,12 +4079,8 @@ static void warm_list_open(void) {
      * closed during the shader loading, tests) left most pipelines to their first draw - the owner's play.log 2026-11-11:
      * 643 listed, every other pipeline made during play. Records both lists have are warmed once (warm_see). */
     char shipped[MAX_PATH + 64] = "";
-#ifdef _WIN32
     DWORD k = GetModuleFileNameA(NULL, shipped, MAX_PATH);
-#else
-    DWORD k = 0;
-#endif
-    char *slash = k && k < MAX_PATH ? strrchr(shipped, '\\') : NULL;
+    char *slash = k && k < MAX_PATH ? strrchr(shipped, DIR_SEP) : NULL;
     size_t ship_size = 0;
     u8 *ship = NULL;
     if (slash) { strcpy(slash + 1, "vulkan_pipelines.warm"); ship = read_file(shipped, &ship_size); }
@@ -4215,11 +4248,9 @@ static void warm_groups_open(void) {
     char path[MAX_PATH + 64] = "";
     size_t size = 0;
     char *text = NULL;
-#ifdef _WIN32
     DWORD k = GetModuleFileNameA(NULL, path, MAX_PATH);
-    char *slash = k && k < MAX_PATH ? strrchr(path, '\\') : NULL;
+    char *slash = k && k < MAX_PATH ? strrchr(path, DIR_SEP) : NULL;
     if (slash) { strcpy(slash + 1, "vulkan_pipelines.groups"); text = (char *)read_file(path, &size); }
-#endif
     if (!text) { snprintf(path, sizeof path, "media/vulkan_pipelines.groups"); text = (char *)read_file(path, &size); }
     const char *off = getenv("SSBU_VK_WARM_GROUPS");
     if (text && off && *off == '0') { free(text); text = NULL; }
@@ -4362,11 +4393,18 @@ static u64 warm_budget, warm_bytes0, warm_t0;
 int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag) */
 
 static u64 private_bytes(void) {   /* (as gpu_d3d11.c's) */
+#ifndef _WIN32
+    unsigned long long all = 0, resident = 0, shared = 0;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (f) { if (fscanf(f, "%llu %llu %llu", &all, &resident, &shared) != 3) resident = shared = 0; fclose(f); }
+    return (resident - shared) * (u64)sysconf(_SC_PAGESIZE);
+#else
     typedef struct { DWORD cb, faults; SIZE_T peak_ws, ws, a, b, c, d, pagefile, peak_pagefile, private_usage; } Counters;
     static BOOL (WINAPI *get)(HANDLE, Counters *, DWORD);
     if (!get) get = (BOOL (WINAPI *)(HANDLE, Counters *, DWORD))(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
     Counters c = {sizeof c};
     return get && get(GetCurrentProcess(), &c, sizeof c) ? c.private_usage : 0;
+#endif
 }
 
 /* ---- preparing the shader cache at a start: the SPIR-V this back end draws from ----------------------- */
@@ -4423,6 +4461,16 @@ static int prep_other(char *rec, size_t size) {
     char path[1200];
     snprintf(path, sizeof path, "%s/prepare.lock", cache_dir());
     rec[0] = 0;
+#ifndef _WIN32   /* (its second line is the holder's process: shader_aot.py PrepareLock) */
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char pid[32] = "";
+    if (!fgets(rec, (int)size, f) || !fgets(pid, sizeof pid, f)) pid[0] = 0;
+    fclose(f);
+    int who = atoi(pid);
+    if (who <= 0) return pid[0] == 0 && rec[0] == 0;   /* (just made, not written yet: asked again) */
+    return !kill(who, 0) || errno == EPERM;
+#else
     HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
     DWORD got = 0;
@@ -4430,13 +4478,27 @@ static int prep_other(char *rec, size_t size) {
     rec[got] = 0;
     CloseHandle(h);
     return !DeleteFileA(path);
+#endif
 }
 
 /* game_waits.lock, held while this start waits for the shaders (it goes with the handle, or with the process). */
 static HANDLE prep_waits_open(void) {
     char path[1200];
     snprintf(path, sizeof path, "%s/game_waits.lock", cache_dir());
+#ifndef _WIN32   /* (held with flock: shader_aot.py game_waits tries it) */
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB)) { close(fd); fd = -1; }
+    return fd < 0 ? INVALID_HANDLE_VALUE : (HANDLE)(intptr_t)(fd + 1);
+#else
     return CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+#endif
+}
+static void prep_waits_close(HANDLE h) {
+#ifndef _WIN32
+    close((int)(intptr_t)h - 1);
+#else
+    CloseHandle(h);
+#endif
 }
 
 static void prep_share(int pct);
@@ -4467,18 +4529,18 @@ static int prep_follow(HANDLE *waits) {
 static int prep_tool(char *root, size_t root_size) {
     char path[1200];
     snprintf(root, root_size, ".");
-    snprintf(path, sizeof path, "tools\\shader_aot.py");
+    snprintf(path, sizeof path, "tools" DIR_SEP_S "shader_aot.py");
     if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 1;
     char exe[MAX_PATH] = "";
     DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
     if (!n || n >= MAX_PATH) return 0;
-    char *slash = strrchr(exe, '\\');
+    char *slash = strrchr(exe, DIR_SEP);
     if (!slash) return 0;
     *slash = 0;                                   /* ("...\OpenSmash-Ultimate-main\build") */
-    slash = strrchr(exe, '\\');
+    slash = strrchr(exe, DIR_SEP);
     if (slash) *slash = 0;                        /* ("...\OpenSmash-Ultimate-main") */
     snprintf(root, root_size, "%s", exe);
-    snprintf(path, sizeof path, "%s\\tools\\shader_aot.py", root);
+    snprintf(path, sizeof path, "%s" DIR_SEP_S "tools" DIR_SEP_S "shader_aot.py", root);
     return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -4534,9 +4596,74 @@ static void prep_note_from(const char *line) {
     prep_share(10 + v * 89 / 100);   /* (the compile: from the tenth on, to 99) */
 }
 
+#ifndef _WIN32
+static volatile pid_t prep_child;   /* (the preparation this start runs: it ends with the game) */
+static void prep_child_stop(void) { pid_t c = prep_child; if (c > 0) kill(-c, SIGTERM); }
+#endif
 /* Runs the tool with its output read line by line (the progress above), until it ends. 1 when the cache is
  * complete afterwards. */
 static int prep_run(const char *root) {
+#ifndef _WIN32
+    char py[1300], tool[1300];
+    snprintf(py, sizeof py, "%s/deps/venv/bin/python", root);   /* (the installer's own, with the packages the tool imports) */
+    if (access(py, X_OK)) snprintf(py, sizeof py, "python3");
+    snprintf(tool, sizeof tool, "tools/shader_aot.py");
+    int out[2];
+    if (pipe2(out, O_CLOEXEC)) return 0;
+    /* (--by-game: the tool pauses while a game runs, and this one is the game, waiting for it; it ends when its parent does) */
+    char *argv[] = {py, "-u", tool, "--priority", "low", "--no-warm", "--by-game", NULL};
+    extern char **environ;
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    sigset_t none;
+    pid_t child = 0;
+    sigemptyset(&none);
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+    posix_spawn_file_actions_adddup2(&fa, out[1], 2);
+    posix_spawn_file_actions_addchdir_np(&fa, root);
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK);   /* (its own group, stopped as one) */
+    posix_spawnattr_setsigmask(&at, &none);
+    int failed = posix_spawnp(&child, py, &fa, &at, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    close(out[1]);
+    if (failed) {
+        fprintf(stderr, "[vulkan] preparing shaders: cannot run the tool (%s): the programs are translated at their first use\n", strerror(failed));
+        close(out[0]);
+        return 0;
+    }
+    prep_child = child;
+    fprintf(stderr, "[vulkan] preparing shaders: %s %s (in %s)\n", py, tool, root);
+    char chunk[4096], line[600];
+    size_t used = 0;
+    int status = 0, ended = 0;
+    for (;;) {   /* (until it has ended and what it wrote is read: a worker may hold the pipe's end longer) */
+        struct pollfd pf = {out[0], POLLIN, 0};
+        int ready = poll(&pf, 1, 50);
+        if (ready <= 0) {
+            if (ended) break;
+            ended = waitpid(child, &status, WNOHANG) == child;
+            continue;
+        }
+        ssize_t got = read(out[0], chunk, sizeof chunk);
+        if (got <= 0) break;
+        for (ssize_t i = 0; i < got; i++) {
+            char ch = chunk[i];
+            if (ch == '\n' || used + 1 >= sizeof line) { line[used] = 0; if (used) prep_note_from(line); used = 0; }
+            if (ch != '\n') line[used++] = ch;
+        }
+    }
+    if (used) { line[used] = 0; prep_note_from(line); }
+    close(out[0]);
+    if (!ended) waitpid(child, &status, 0);
+    prep_child = 0;
+    int ready = shader_cache_prepared();
+    fprintf(stderr, "[vulkan] preparing shaders: the tool ended with code %d: %s\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+            ready ? "the cache is ready" : "the cache is still incomplete (the next start goes on, what is done stays done)");
+    return ready;
+#else
     char py[1200], cmd[2600], cwd[MAX_PATH * 2];
     /* SSBU_VK_PREP_VENV (1 = default, 0 = as before): the installer's own Python first, deps\venv\Scripts\python.exe, which
      * has the packages the tool imports (zstandard for arc.py). Before, only deps\python\python.exe was looked for, which a
@@ -4644,6 +4771,7 @@ static int prep_run(const char *root) {
     fprintf(stderr, "[vulkan] preparing shaders: the tool ended with code %lu: %s\n", (unsigned long)code,
             ready ? "the cache is ready" : "the cache is still incomplete (the next start goes on, what is done stays done)");
     return ready;
+#endif
 }
 
 /* The preparation, on a thread of its own: the loading animation keeps drawing (the vsync thread) while the warm
@@ -4663,7 +4791,7 @@ static DWORD WINAPI prep_main(void *arg) {
         prep_tries(1);
         if (prep_run(root)) prep_tries(-1);
     } else fprintf(stderr, "[vulkan] preparing shaders: tools\\shader_aot.py is not here, so the game translates each program at its first use\n");
-    if (waits != INVALID_HANDLE_VALUE) CloseHandle(waits);
+    if (waits != INVALID_HANDLE_VALUE) prep_waits_close(waits);
     display_loading_note(NULL);
     InterlockedExchange(&prep_state, 2);
     watchdog_pause(0);
@@ -5103,6 +5231,25 @@ static void pipeline_cache_save(void);
  * match needs, made in about a minute; its fighters' and stage's the match waits for itself, a second or two
  * (gfx_match_wait), until the whole pass has been through behind the launcher. Without a groups file, every record. */
 #define GAME_RUNNING "Local\\ssbu-game-running"   /* (gpu_d3d11.c's WARM_GAME; tools/shader_aot.py pauses for it) */
+#ifndef _WIN32   /* (Linux: <cache>/game.lock, which every game holds shared while it runs: gpu_d3d11.c WARM_GAME_LOCK) */
+static int game_lock_fd = -1;
+static void game_lock_hold(void) {
+    char path[1200];
+    if (game_lock_fd >= 0) return;
+    snprintf(path, sizeof path, "%s/game.lock", cache_dir());
+    game_lock_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (game_lock_fd >= 0 && flock(game_lock_fd, LOCK_SH | LOCK_NB)) { close(game_lock_fd); game_lock_fd = -1; }
+}
+static int game_locked(void) {   /* (a game runs now: it cannot be taken exclusively) */
+    char path[1200];
+    snprintf(path, sizeof path, "%s/game.lock", cache_dir());
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int busy = flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK;
+    close(fd);
+    return busy;
+}
+#endif
 static int vk_warm_only(void) {
     static int v = -1;
     if (v < 0) { const char *e = getenv("SSBU_VK_WARM_ONLY"); v = e && *e == '1'; }
@@ -5113,8 +5260,12 @@ static void vk_warm_only_run(void) {
     int stopped = 0;
     watchdog_pause(1);
     while (warm_running && !stopped) {
+#ifndef _WIN32
+        if (game_locked()) { stopped = 1; break; }
+#else
         HANDLE g = OpenMutexA(SYNCHRONIZE, FALSE, GAME_RUNNING);
         if (g) { CloseHandle(g); stopped = 1; break; }
+#endif
         static u64 said;
         if (GetTickCount64() - said >= 2000) {   /* (tools/shader_aot.py's bar reads these) */
             said = GetTickCount64();
@@ -5258,7 +5409,7 @@ static void warm_pair_want(WarmGroup *g, u64 key, LONG seq, LONG mine) {
 
 /* A fighter (its ui_chara hash40) or the stage (its ui_stage hash40) of the match being set up: its group made before
  * the others'. first: the match's first one (the earlier match's groups are no longer its). Any thread. */
-void vk_match_want(u64 key, int first) {
+void vk_match_want(unsigned long long key, int first) {
     if (!warm_ngroups || !warm_nrecords) return;
     LONG seq = InterlockedIncrement(&warm_want_seq);
     if (first) InterlockedExchange(&warm_match_seq, seq);
@@ -5279,7 +5430,7 @@ void vk_match_want(u64 key, int first) {
 /* (gfx_warm_hint) pick 1: a human player's fighter or the stage of the match being set up, counted in warm_picks.txt as the
  * match is waited for. pick 0: the stage the stage screen has chosen - its group, and its pairs with the fighters played
  * before, made right after common, before the match is set up. Any thread. */
-void vk_warm_hint(u64 key, int pick) {
+void vk_warm_hint(unsigned long long key, int pick) {
     if (!key) return;
     if (pick) {
         AcquireSRWLockExclusive(&warm_picks_lock);
@@ -6994,6 +7145,9 @@ static void vk_status_lines(void) {
 /* The output (monitor) the window is on, referenced, for display pacing (gpu_display.c waits for its
  * refreshes): DXGI's, which needs no Direct3D device; NULL if none matches. */
 static void *vk_display_output(void) {
+#ifndef _WIN32
+    return NULL;   /* (no DXGI: gpu_display.c paces without it on Linux) */
+#else
     if (!window) return NULL;
     HMONITOR mon = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     IDXGIFactory1 *factory;
@@ -7011,6 +7165,7 @@ static void *vk_display_output(void) {
     }
     IDXGIFactory1_Release(factory);
     return found;
+#endif
 }
 
 /* The pipeline cache to its file (written aside, then put in place): by a maker at most once a minute while
@@ -7598,6 +7753,14 @@ static void trial_undo(void) {   /* (the start declined or failed: no strike) */
     else DeleteFileA(trial_path);
 }
 
+#ifndef _WIN32
+static void exit_now(int code, void *unused) {
+    (void)unused;
+    prep_child_stop();
+    fflush(NULL);
+    _exit(code);
+}
+#endif
 static const GfxBackend *start_backend(char *why, size_t size, int automatic);
 
 const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
@@ -7615,6 +7778,17 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);
     }
     const GfxBackend *b = start_backend(why, size, automatic);
+#ifndef _WIN32   /* (for tools/shader_aot.py dxvk_draws and the launcher: DXVK's shaders are the ones to prepare) */
+    if (!vk_warm_only()) {
+        char failed[1200];
+        snprintf(failed, sizeof failed, "%s/vulkan_failed.txt", cache_dir());
+        if (b) remove(failed);
+        else {
+            FILE *f = fopen(failed, "wb");
+            if (f) { fprintf(f, "%s\n", why); fclose(f); }
+        }
+    }
+#endif
     if (!b) {
         trial_undo();
         start_undo();   /* (whatever return left something: the device, the surface on the window Direct3D 11 now draws in, the instance) */
@@ -7634,11 +7808,20 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
      * game holds this. The Vulkan start never made it, so with Vulkan drawing - the default - the compile went on at
      * full pace on every core through the player's matches. Kept for the process's life. SSBU_VK_GAME_MUTEX=0: as before.
      * Not the warm-only pass: it is no game, and ends when one starts.) */
+#ifndef _WIN32
+    if (!vk_warm_only()) game_lock_hold();
+#else
     { const char *off = getenv("SSBU_VK_GAME_MUTEX"); if (!(off && *off == '0') && !vk_warm_only()) CreateMutexA(NULL, FALSE, GAME_RUNNING); }
+#endif
 #endif
     vkCreateInstance_ = (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
     if (!vkCreateInstance_) { snprintf(why, size, "the Vulkan loader lacks vkCreateInstance"); return NULL; }
+#ifdef _WIN32
     const char *iext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+    const char *iext[2] = {VK_KHR_SURFACE_EXTENSION_NAME, NULL};
+    if (!rt_vulkan_surface_ext(&iext[1])) { snprintf(why, size, "SDL names no Vulkan surface extension"); return NULL; }
+#endif
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "OpenSmash", 1, "OpenSmash runtime", 1, VK_API_VERSION_1_1};
     VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, 0, NULL, 2, iext};
     VkResult r = vkCreateInstance_(&ici, NULL, &instance);
@@ -7646,11 +7829,15 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
 #define LOAD_I(name) vk##name = (PFN_vk##name)gipa(instance, "vk" #name);
     VK_INSTANCE_FUNCS(LOAD_I)
 #undef LOAD_I
+#ifdef _WIN32
     VkWin32SurfaceCreateInfoKHR wci = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, GetModuleHandleW(NULL), window};
     if (!vkCreateWin32SurfaceKHR || vkCreateWin32SurfaceKHR(instance, &wci, NULL, &vk_surface) != VK_SUCCESS) {
         snprintf(why, size, "no Vulkan surface on the game's window");
         return start_undo();
     }
+#else
+    if (!rt_vulkan_surface((void *)instance, &vk_surface)) { snprintf(why, size, "no Vulkan surface on the game's window"); return start_undo(); }
+#endif
 
     /* the card: display.ini's gpu, else the fastest kind */
     VkPhysicalDevice devs[16];
@@ -7882,6 +8069,10 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
             driver, props.driverVersion, float_controls ? ", float controls" : "", nframes, render_scale, have_immediate ? " immediate" : "",
             have_mailbox ? " mailbox" : "");
     rt_crash_module_hook = warm_crash_note;   /* (a driver crash: the warm start's marker, or lost_note outside it) */
+#ifndef _WIN32
+    static int registered;   /* (as gpu_d3d11.c's exit_now: no destructors under the driver's running threads) */
+    if (!registered++) on_exit(exit_now, NULL);
+#endif
     makers_start();
     warm_start();
     if (limits_vendor == 0x10de) nv_cache_check(1);

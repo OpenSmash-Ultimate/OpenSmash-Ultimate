@@ -59,7 +59,8 @@ GEN = os.path.join(OUT, "gen")
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.path.join(DXVK_INCLUDE, "windows"),
                     "-I", os.path.join(DXVK_INCLUDE, "directx"), "-I", os.path.join(SYSROOT, "usr", "include", "SDL2"),
-                    "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN]
+                    "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN,
+                    "-I", os.path.join(REPO, "third_party", "vulkan-headers", "include")]
 if KIT:   # (libvpx's headers with it: codec_lib)
     RUNTIME_INCLUDES += ["-I", os.path.join(REPO, "third_party", "libvpx")]
 # Newer compilers (clang 21+, GCC 14+) make some long-standing warnings errors: a 0.6.0 source that passed
@@ -70,7 +71,12 @@ if KIT:   # (libvpx's headers with it: codec_lib)
 RUNTIME_LENIENT = ["-Wno-error=incompatible-pointer-types", "-Wno-error=int-conversion",
                    "-Wno-error=implicit-function-declaration", "-Wno-error=incompatible-function-pointer-types",
                    "-Wno-error=implicit-int", "-Wno-unknown-warning-option"]
-RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2"] + RUNTIME_LENIENT
+RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2",
+                   # the Vulkan back end (gpu_vk.c), with OpenSmash's own shader translator (tools/glslang_shim.c) and
+                   # vkd3d-shader behind it; it draws unless it can't, then DXVK's Direct3D 11 does
+                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG"] + RUNTIME_LENIENT
+SPIRV_SHIM = os.path.join(REPO, "tools", "glslang_shim.c")
+SPIRV_SHIM_HEADERS = [os.path.join(REPO, "tools", n) for n in ("hlsl_spirv.h", "spirv_simplify.h")]
 # --game-dll (tools/game_dll.py): the game's modules in LIBRARY, which the program's runtime, compiled to
 # (game_dll.DEFINE), loads; the library's objects of its own in LIBRARY_OBJ. A shared library's code is
 # position-independent (-fPIC, after toolchain.py's -fno-pic: the last one counts), and the game's
@@ -287,6 +293,7 @@ def runtime_sources():
     decode = os.path.join(os.path.dirname(RUNTIME), "ssbu-recomp", "runtime", "tex_decode.c")
     if os.path.isfile(decode):
         sources.append(decode)
+    sources.append(SPIRV_SHIM)
     return sources
 
 
@@ -295,7 +302,8 @@ def runtime_jobs():
     rt_out = os.path.join(OUT, "rt")
     font = os.path.join(GEN, "overlay_font.h")
     headers = objcache.digest_files([os.path.join(RUNTIME, n) for n in os.listdir(RUNTIME) if n.endswith(".h")]
-                                    + [os.path.join(RUNTIME, "linux", "include", "windows.h")]
+                                    + [os.path.join(RUNTIME, "linux", "include", n) for n in ("windows.h", "vk_compat.h", "read_guard.h")]
+                                    + SPIRV_SHIM_HEADERS
                                     + ([font] if os.path.exists(font) else []))
     record, why = objcache.Record(rt_out), Counter()
     sources = runtime_sources()
