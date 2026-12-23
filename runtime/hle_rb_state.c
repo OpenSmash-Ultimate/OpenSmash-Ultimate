@@ -2605,6 +2605,18 @@ static int stk_keep(void) {
     return v;
 }
 
+/* The parked threads as a save's stack buffer was sized for them. A thread's in_park can be out of date: release() wakes it, it clears
+ * the flag itself once it runs, and a hold begun before that counts it. Such a thread runs during the save and may leave its park
+ * or park again between the sizing and the copies, which then went past the buffer's end. So only a thread that was counted,
+ * and is parked at the same place still, is copied; another is taken as not parked: it is not in the state, whose load is then refused
+ * and an older one tried (check()), as for any thread that was not in a save. */
+typedef struct StkSeen { u64 rsp, base; } StkSeen;
+static StkSeen stk_seen[sizeof recs / sizeof *recs];   /* (rsp 0: not counted) */
+static long long stk_moved, stk_full;   /* (threads left out: moved since they were counted; no room left - never, by the sizing) */
+static void stk_left_out(long long *n, u32 i, const char *why) {
+    if (++*n <= 10 || !(*n % 100)) fprintf(stderr, "[rb] save %lld: thread %u left out of the state: %s (%lld times so far)\n", saves + 1, i, why, *n);
+}
+
 static void slot_free(Slot *s) {
     if (s->freed) fprintf(stderr, "[rb] DOUBLE slot_free: slot %d, have %d, head %d, count %d, size %d, net %p\n",
                           (int)(s - ring), s->have, ring_head, ring_count, ring_size, s->net);
@@ -2897,28 +2909,39 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     s->nthr = (u32)nrecs;
     s->main_base = stack_base();
     s->main_n = s->main_base - s->main.Rsp;
-    u8 *at = NULL;
+    u8 *at = NULL, *end = NULL;
+    u64 stacks_n = 0;
+    for (u32 i = 0; i < s->nthr; i++) {   /* (each thread's place read once, here: stk_seen) */
+        stk_seen[i].rsp = 0;
+        if (recs[i]->kthread == c->thread || !recs[i]->in_park) continue;
+        stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = recs[i]->now.Rsp;
+        stacks_n += (stk_seen[i].base - stk_seen[i].rsp + 15) & ~15ull;
+    }
     if (stk_keep()) {
-        u64 recs_n = (s->nthr * sizeof *s->thr + 15) & ~15ull, need = recs_n + s->main_n;
-        for (u32 i = 0; i < s->nthr; i++) if (recs[i]->kthread != c->thread && recs[i]->in_park) need += (recs[i]->base - recs[i]->now.Rsp + 15) & ~15ull;
+        u64 recs_n = (s->nthr * sizeof *s->thr + 15) & ~15ull, need = recs_n + stacks_n + s->main_n;
         if (need > s->stk_cap) {   /* (half as much again: the stacks differ by some KB from save to save) */
             free(s->stk);
             s->stk_cap = need + need / 2;
             s->stk = malloc(s->stk_cap);
         }
         at = s->stk;
-        if (at) { s->thr = (ThrSave *)at; memset(at, 0, recs_n); at += recs_n; }
+        if (at) { end = at + s->stk_cap; s->thr = (ThrSave *)at; memset(at, 0, recs_n); at += recs_n; }
     }
     if (!at) s->thr = calloc(s->nthr ? s->nthr : 1, sizeof *s->thr);
     for (u32 i = 0; i < s->nthr; i++) {
         RbThread *t = recs[i];
-        if (t->kthread == c->thread || !t->in_park) continue;
+        if (t->kthread == c->thread) continue;
+        if (!stk_seen[i].rsp) { if (t->in_park) stk_left_out(&stk_moved, i, "it parked after the buffer was sized"); continue; }
         ThrSave *ts = &s->thr[i];
         ts->saved = t->now; ts->saved_base = t->base; ts->saved_fiber = t->fiber;
-        ts->n = t->base - t->now.Rsp;
-        if (at) { ts->stack = at; at += (ts->n + 15) & ~15ull; }
-        else ts->stack = malloc(ts->n);
-        memcpy(ts->stack, (void *)(uintptr_t)t->now.Rsp, ts->n);
+        if (!t->in_park || ts->saved.Rsp != stk_seen[i].rsp || ts->saved_base != stk_seen[i].base) { stk_left_out(&stk_moved, i, "it ran on since it was counted"); continue; }
+        ts->n = ts->saved_base - ts->saved.Rsp;
+        if (at) {
+            u64 room = (ts->n + 15) & ~15ull;
+            if (room + s->main_n > (u64)(end - at)) { stk_left_out(&stk_full, i, "no room in the stack buffer"); continue; }
+            ts->stack = at; at += room;
+        } else ts->stack = malloc(ts->n);
+        memcpy(ts->stack, (void *)(uintptr_t)ts->saved.Rsp, ts->n);
         ts->in_save = 1;
         thread_bytes += ts->n;
         s->threads++;
