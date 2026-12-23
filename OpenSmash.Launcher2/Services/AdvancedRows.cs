@@ -23,6 +23,12 @@ internal static class AdvancedRows
         ("latency", "Latency"),
         ("low_latency", "Latency"),
         ("background", "Controllers"),
+        ("pad_layout", "Controllers"),
+        ("pad_style", "Controllers"),
+        ("pad_invert_lx", "Controllers"),
+        ("pad_invert_ly", "Controllers"),
+        ("pad_invert_rx", "Controllers"),
+        ("pad_invert_ry", "Controllers"),
         ("pads", "Controllers"),
         ("show_advanced", "In-game menu"),
         // (SSBU Arena with follow_opensmash and the graphics rows: its feat/follow-opensmash-settings; older ones do not send them)
@@ -65,5 +71,5 @@ internal static class AdvancedRows
 
     // (SettingSpec is a plain class of fields: a member-wise copy is a full one)
     static readonly MethodInfo Clone = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
-    static SettingSpec Copy(SettingSpec spec) => (SettingSpec)Clone.Invoke(spec, null)!;
+    internal static SettingSpec Copy(SettingSpec spec) => (SettingSpec)Clone.Invoke(spec, null)!;
 }

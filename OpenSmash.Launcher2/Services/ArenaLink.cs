@@ -109,7 +109,7 @@ internal sealed class ArenaLink
             "replays" => ("Game", "Replays"),
             "video" => ("Display & Graphics", "Graphics"),
             "audio" => ("Game", "General"),
-            "controllers" => ("Controls", "Controllers"),
+            "controllers" => ("Controls", "SSBU Arena"),
             "saves" => ("Game", "Save data"),
             "files" => ("Game", "Game files"),
             _ => ("Game", groupTitle),

@@ -11,13 +11,29 @@ internal sealed partial class RemapButtonViewModel(RemapViewModel owner, string 
 {
     public string Button { get; } = button;
     public string Label { get; } = UiText.T(PadProfile.ButtonLabel(button));
+    /// <summary>The button as its cap reads ("A", "ZL", "+").</summary>
+    public string Glyph { get; } = button switch
+    {
+        "PLUS" => "+", "MINUS" => "\u2212", "LSTICK" => "LS", "RSTICK" => "RS",
+        "UP" => "\u2191", "DOWN" => "\u2193", "LEFT" => "\u2190", "RIGHT" => "\u2192",
+        _ => button,
+    };
+    /// <summary>What the button does with the game's own controls as they come (the game's Options > Controls changes that).</summary>
+    public string Action { get; } = UiText.T(button switch
+    {
+        "A" => "Attack", "B" => "Special", "X" or "Y" => "Jump", "L" or "R" => "Grab", "ZL" or "ZR" => "Shield",
+        "PLUS" => "Pause", "MINUS" => "Select", _ => PadProfile.ButtonLabel(button),
+    });
+    /// <summary>On the row's chip: the pad's button for it, or that its press is waited for.</summary>
+    public string ChipText => IsCapturing ? UiText.T("Press a button…") : Shown;
+    partial void OnShownChanged(string value) => OnPropertyChanged(nameof(ChipText));
     [ObservableProperty] private string _shown = "";
     [ObservableProperty] private bool _isCapturing;
     /// <summary>Set by this pad's own section (not the pad's defaults, or another section such as its type's).</summary>
     [ObservableProperty] private bool _isOwn;
     public string DefaultText => UiText.T("Default");
     public string SetText => IsCapturing ? UiText.T("Press…") : UiText.T("Set");
-    partial void OnIsCapturingChanged(bool value) => OnPropertyChanged(nameof(SetText));
+    partial void OnIsCapturingChanged(bool value) { OnPropertyChanged(nameof(SetText)); OnPropertyChanged(nameof(ChipText)); }
 
     [RelayCommand] void Set() => owner.BeginCapture(Button);
     [RelayCommand] void Default() => owner.Write(Button, null);
@@ -36,11 +52,18 @@ internal sealed partial class RemapViewModel : PadPanelViewModel
 
     public override string Title => UiText.T("Button layout");
     public ObservableCollection<RemapButtonViewModel> Buttons { get; } = new();
-    [ObservableProperty] private string _dpadText = "";
-    [ObservableProperty] private string _tauntText = "";
-    public string ResetText => UiText.T("Reset controller");
-    public string OpenText => UiText.T("Open controllers.ini");
-    public string HelpText => UiText.T("Press Set beside a button, then the button on your controller that should do it. Saved for this model of controller, on any port.");
+    [ObservableProperty] private bool _dpadOn;
+    [ObservableProperty] private bool _tauntsOn;
+    bool _showing;
+    public string DpadText => UiText.T("D-pad moves the fighter");
+    public string TauntText => UiText.T("Left stick taunts");
+    public string PadsText => UiText.T("Your controllers").ToUpperInvariant();
+    public string ButtonsText => UiText.T("Buttons").ToUpperInvariant();
+    public string ResetText => UiText.T("Reset to default");
+    public string HelpText => UiText.T("Click a button's box, then press the button on your controller that should do it. Saved for this model of controller, on any port.");
+    public string ActionsText => UiText.T("Named by what each does with the game's own controls; the game's Options > Controls changes those.");
+    public string ConnectText => UiText.T("Connect a controller to set its buttons. It shows here as soon as the game can use it.");
+    public string PadName => SelectedPad?.Name ?? "";
 
     public RemapViewModel(string root, Func<IPadSource>? makeSource = null) : base(root, makeSource)
     {
@@ -73,14 +96,20 @@ internal sealed partial class RemapViewModel : PadPanelViewModel
             row.Shown = shown + (from == "" || own ? "" : "  (" + from + ")");
             row.IsOwn = own;
         }
-        DpadText = UiText.T("D-pad moves") + ": " + Switch(ini, "dpad_moves");
-        TauntText = UiText.T("Stick taunts") + ": " + Switch(ini, "stick_taunts");
+        _showing = true;
+        DpadOn = On(ini, "dpad_moves");
+        TauntsOn = On(ini, "stick_taunts");
+        _showing = false;
+        OnPropertyChanged(nameof(PadName));
         OnPropertyChanged(nameof(Ready));
     }
 
-    string Switch(string ini, string key) =>
-        Pad is { } pad && PadProfile.Effective(ini, pad.Guid, pad.Name, pad.Type, key).Value.Equals("on", StringComparison.OrdinalIgnoreCase)
-            ? UiText.T("On") : UiText.T("Off");
+    bool On(string ini, string key) =>
+        Pad is { } pad && PadProfile.Effective(ini, pad.Guid, pad.Name, pad.Type, key).Value.Equals("on", StringComparison.OrdinalIgnoreCase);
+
+    // (the two switches, turned by hand: written at once)
+    partial void OnDpadOnChanged(bool value) { if (!_showing) Write("dpad_moves", value ? "on" : "off"); }
+    partial void OnTauntsOnChanged(bool value) { if (!_showing) Write("stick_taunts", value ? "on" : "off"); }
 
     public void BeginCapture(string button)
     {

@@ -28,6 +28,9 @@ AppBuilder.Configure<App>()
     .With(new FontManagerOptions { DefaultFamilyName = "avares://OpenSmash.Launcher2/Assets/Fonts#Inter" })
     .SetupWithoutStarting();
 
+// The controller panels read a simulated pad (never the PC's own: SDL is not opened)
+var pad = new FakePads();
+PadPanelViewModel.TestSource = () => pad;
 var model = App.CreateViewModel(project, "off", arena);
 arena?.LoadAsync().GetAwaiter().GetResult();
 // --size WxH: the window's size in logical pixels (1280x720 is a 1920x1080 screen at 150% scaling); default 1440x900
@@ -93,16 +96,12 @@ foreach (var tab in model.Settings.Tabs.ToList())
 }
 
 // The controller screens, with a simulated pad (never the PC's own: SDL is not opened)
-var pad = new FakePads();
-PadPanelViewModel.TestSource = () => pad;
 model.Settings.ShowTab("Controls");
-model.Settings.Run("remap");
 Settle();
-Capture("settings-remap");
-var remap = (RemapViewModel)model.Settings.Screen!;
+var remap = (RemapViewModel)model.Settings.SelectedTab!.Top!;
 remap.BeginCapture("A");
+Settle();
 Capture("settings-remap-capture");
-model.Settings.Escape();
 model.Settings.Escape();
 model.Settings.Run("sticks");
 Thread.Sleep(50);
@@ -193,9 +192,8 @@ if (args.Contains("--write-check"))
     // Button layout: A set to the pad's bottom face button, D-pad moves on; Calibrate sticks: the left dead zone to 12.
     // Both land in the pad's own [device <GUID>] section of controllers.ini.
     model.Settings.ShowTab("Controls");
-    model.Settings.Run("remap");
     Settle();
-    var remapW = (RemapViewModel)model.Settings.Screen!;
+    var remapW = (RemapViewModel)model.Settings.SelectedTab!.Top!;
     remapW.BeginCapture("A");
     pad.Held.Add("south");
     for (int i = 0; i < 4; i++) { Thread.Sleep(30); Settle(); }

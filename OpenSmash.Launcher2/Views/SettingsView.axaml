@@ -123,12 +123,17 @@
           <!-- a Manage install tab, or a screen: its own panel (ViewLocator pairs FooViewModel with Views/FooView) -->
           <ContentControl Content="{Binding Body}" IsVisible="{Binding !ShowsRows}" />
 
+          <!-- over a tab's rows: its own panel (Controls: the controllers and their buttons) -->
+          <ContentControl Content="{Binding Top}" IsVisible="{Binding HasTop}" />
+
+          <!-- the rows, each heading's in a box of their own -->
           <ItemsControl ItemsSource="{Binding Sections}" IsVisible="{Binding ShowsRows}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SettingsSectionViewModel">
                 <StackPanel>
-                  <TextBlock Classes="section" Text="{Binding Heading}" IsVisible="{Binding HasHeading}" Margin="0,24,0,0" />
-                  <ItemsControl ItemsSource="{Binding Rows}">
+                  <TextBlock Classes="section" Text="{Binding Heading}" IsVisible="{Binding HasHeading}" Margin="0,26,0,0" />
+                  <Border Classes="group" Margin="0,12,0,0">
+                  <ItemsControl Classes="rows" ItemsSource="{Binding Rows}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:SettingRowViewModel">
                         <Border Classes="row" Classes.dimmed="{Binding !IsEnabled}">
@@ -151,6 +156,7 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  </Border>
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

@@ -12,6 +12,8 @@ internal sealed class PadChoiceViewModel(PadDevice pad)
 {
     public PadDevice Pad { get; } = pad;
     public string Name { get; } = pad.Name;
+    /// <summary>The kind of pad as the game sees it ("xbox", "ps5"...), under its name on its card.</summary>
+    public string Kind { get; } = pad.Type.Length > 0 ? UiText.T("Connected") + "  ·  " + pad.Type : UiText.T("Connected");
     public override string ToString() => Name;
 }
 
@@ -70,6 +72,9 @@ internal abstract partial class PadPanelViewModel : PanelViewModel
         }
         if (Source != null && Source.Problem != "") SetStatus(UiText.T(Source.Problem), true);
         Scan();
+        // (shown again with the same pads: its values as the file has them now, and usable again)
+        OnPropertyChanged(nameof(Ready));
+        PadChanged();
         _timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Input, (_, _) => Tick());
         _timer.Start();
     }

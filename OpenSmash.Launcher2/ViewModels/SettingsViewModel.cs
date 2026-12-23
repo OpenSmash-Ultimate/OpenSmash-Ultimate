@@ -18,9 +18,11 @@ internal sealed partial class SideNavHeading(string english) : SideNavEntry
     [ObservableProperty] private string _title = UiText.T(english).ToUpperInvariant();
 }
 
-/// <summary>A tab: SettingCatalog's rows for it, or (Panel set) a panel of its own (Update, Storage...).</summary>
-internal sealed partial class SettingsTabViewModel(string id, PanelViewModel? panel = null) : SideNavEntry
+/// <summary>A tab: SettingCatalog's rows for it, or (Panel set) a panel of its own (Update, Storage...). Top is a panel
+/// shown over the tab's rows (Controls: the connected controllers and their buttons).</summary>
+internal sealed partial class SettingsTabViewModel(string id, PanelViewModel? panel = null, PanelViewModel? top = null) : SideNavEntry
 {
+    public PanelViewModel? Top { get; } = top;
     public string Id { get; } = id;
     public Geometry Icon { get; } = Icons.ForTab(id);
     public PanelViewModel? Panel { get; } = panel;
@@ -30,7 +32,7 @@ internal sealed partial class SettingsTabViewModel(string id, PanelViewModel? pa
 /// <summary>Rows under one heading of a tab (SettingCatalog.Headings: a tab whose rows are all in one section has none).</summary>
 internal sealed class SettingsSectionViewModel(string heading, IReadOnlyList<SettingRowViewModel> rows)
 {
-    public string Heading { get; } = heading;
+    public string Heading { get; } = heading.ToUpperInvariant();
     public bool HasHeading => Heading.Length > 0;
     public IReadOnlyList<SettingRowViewModel> Rows { get; } = rows;
 }
@@ -72,6 +74,11 @@ internal sealed partial class SettingsViewModel : PageViewModel
     /// <summary>What the right side shows: a screen, a tab's panel, or (null) the tab's rows.</summary>
     public PanelViewModel? Body => Screen ?? SelectedTab?.Panel;
     public bool ShowsRows => Body == null;
+    /// <summary>The panel over the tab's rows (Controls' controllers), when the rows are what is shown.</summary>
+    public PanelViewModel? Top => Body == null ? SelectedTab?.Top : null;
+    public bool HasTop => Top != null;
+    // (the panel that is on screen now: it reads the pads only while it is)
+    PanelViewModel? Active => Body ?? Top;
     public bool HasBack => Screen != null;
     public string BodyTitle => Screen?.Title ?? SelectedTab?.Title ?? "";
     public bool NoticeIsError => NoticeKind == NoticeKind.Error;
@@ -80,7 +87,8 @@ internal sealed partial class SettingsViewModel : PageViewModel
     {
         _service = service;
         // (the everyday tabs, then Advanced: rows few players need, Services/AdvancedRows.cs)
-        foreach (string tab in SettingCatalog.Tabs.Append(AdvancedRows.Tab)) Tabs.Add(new SettingsTabViewModel(tab));
+        foreach (string tab in SettingCatalog.Tabs.Append(AdvancedRows.Tab))
+            Tabs.Add(new SettingsTabViewModel(tab, null, tab == "Controls" && service != null ? new RemapViewModel(service.Root) : null));
         foreach (var tab in Tabs) Nav.Add(tab);
         if (service != null)
         {
@@ -142,12 +150,14 @@ internal sealed partial class SettingsViewModel : PageViewModel
     {
         OnPropertyChanged(nameof(Body));
         OnPropertyChanged(nameof(ShowsRows));
+        OnPropertyChanged(nameof(Top));
+        OnPropertyChanged(nameof(HasTop));
         OnPropertyChanged(nameof(HasBack));
         OnPropertyChanged(nameof(BodyTitle));
         BackText = SelectedTab?.Title ?? "";
-        if (ReferenceEquals(_shownBody, Body)) return;
+        if (ReferenceEquals(_shownBody, Active)) return;
         _shownBody?.OnHidden();
-        _shownBody = Body;
+        _shownBody = Active;
         if (_visible) _shownBody?.OnShown();
     }
 
@@ -157,7 +167,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
     /// <summary>Escape on the page: a screen's own use first (a capture cancelled), else back to the tab.</summary>
     public bool Escape()
     {
-        if (Screen == null) return false;
+        if (Screen == null) return Top?.Escape() == true;   // (a button waiting for its press is let go)
         if (!Screen.Escape()) Screen = null;
         return true;
     }
@@ -244,7 +254,6 @@ internal sealed partial class SettingsViewModel : PageViewModel
         if (_service == null) return;
         switch (key)
         {
-            case "remap": Screen = new RemapViewModel(_service.Root); return;
             case "sticks": Screen = new SticksViewModel(_service.Root); return;
             case "game_files": ShowTab("Game files"); return;
             case "preload_shaders":
@@ -284,7 +293,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
     public override void OnShown()
     {
         _visible = true;
-        Body?.OnShown();
+        Active?.OnShown();
         Shaders?.Refresh();
         ReloadIfChanged();
     }
@@ -292,12 +301,12 @@ internal sealed partial class SettingsViewModel : PageViewModel
     public override void OnHidden()
     {
         _visible = false;
-        Body?.OnHidden();
+        Active?.OnHidden();
     }
 
     public override void OnWindowActivated()
     {
-        Body?.OnWindowActivated();
+        Active?.OnWindowActivated();
         Shaders?.Refresh();
         ReloadIfChanged();
     }
