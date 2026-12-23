@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PS = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -1302,6 +1303,62 @@ class InstallerDecisionTests(unittest.TestCase):
                  f"store = (Test-VenvBase '3.13.3' '{store}'); none = (Test-VenvBase '3.13.3' ''); minor = $PythonMinor }}")
         self.assertEqual(got['minor'], '3.14')
         self.assertEqual([got[k] for k in ('ok', 'top', 'new', 'old', 'store', 'none')], [True, True, False, False, False, False])
+
+    def test_a_damaged_python_is_told_from_a_whole_one(self):
+        # (0.6.4-rc.2) it answers with its version, but its zipfile has no ZipFile: deps\\venv was made from it, at every try.
+        # Damaged here through PYTHONPATH, which Clear-PythonVariables then takes away.
+        with tempfile.TemporaryDirectory() as top:
+            (Path(top) / 'zipfile.py').write_text('')
+            got = ps(f"$(& {{ $py = @('{sys.executable}'); [Environment]::SetEnvironmentVariable('PYTHONPATH', '{top}'); "
+                     "$env:PYTHONIOENCODING = 'utf-8'; $bad = Get-PythonFault $py; $runs = [bool](Test-PythonCommand $py); "
+                     "Clear-PythonVariables; @{ bad = $bad; runs = $runs; ok = (Get-PythonFault $py); "
+                     "more = (Get-PythonFault $py 'import no_such_module'); kept = $env:PYTHONIOENCODING; path = $env:PYTHONPATH } })")
+        self.assertIn("cannot import name 'ZipFile'", got['bad'])
+        self.assertIn('no_such_module', got['more'])
+        self.assertEqual((got['runs'], got['ok'], got['kept'], got['path']), (True, None, 'utf-8', None))
+
+    PYTHON_MOCKS = ("$DryRun = $false; $global:said = @(); function Write-Step { }; function Write-Info { }; "
+                    "function Write-Warn { param($t) $global:said += $t }; "
+                    "function Get-PythonOutput { @{ Code = 0; Output = '' } }; ")
+
+    def python_step(self, top, fault, packages):
+        """Step-Python with a Python on the PC: `fault`, what its venv lacks; `packages`, whether they go into the venv."""
+        return ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; "
+                       "function New-FakeVenv { New-Item -ItemType Directory -Force -Path (Join-Path $args[2] 'Scripts') | Out-Null; "
+                       "[IO.File]::WriteAllText((Join-Path $args[2] 'Scripts\\python.exe'), ''); $global:LASTEXITCODE = 0 }; "
+                       "function Find-VenvBase { @{ Command = @('py'); Version = '3.14.6'; Exe = 'New-FakeVenv' } }; "
+                       f"function Test-PythonCommand {{ '3.14.6' }}; function Get-PythonFault {{ {fault} }}; "
+                       "function Install-OwnPython { @{ Command = @('own'); Version = '3.14.8' } }; "
+                       f"function Add-PythonPackages {{ if ($Script:Python[0] -ne 'own' -and -not {packages}) {{ throw 'pip failed.' }} }}; "
+                       "Step-Python; 'uses=' + $Script:Python[0] + ' said=' + $global:said.Count")
+
+    def test_python_step_leaves_a_python_that_does_not_work(self):
+        for fault, packages, own in (('$null', '$true', False), ("'ImportError: x'", '$true', True), ('$null', '$false', True)):
+            with self.subTest(fault=fault, packages=packages), tempfile.TemporaryDirectory() as top:
+                out = self.python_step(top, fault, packages)
+                venv = Path(top) / 'deps' / 'venv'
+                self.assertEqual('uses=own said=1' in out, own, out)
+                self.assertEqual((venv / '.opensmash-ready').exists(), not own, out)
+                self.assertEqual(venv.exists(), not own, out)            # (a retry must not find the broken one)
+
+    def test_own_python_is_unpacked_again_when_damaged(self):
+        for bad, told in ((1, 'uses=3.14.8'), (2, 'does not work after two downloads')):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as top:
+                source = Path(top) / 'source.zip'
+                with zipfile.ZipFile(source, 'w') as z:
+                    z.writestr('python.exe', '')
+                    z.writestr('python314._pth', 'python314.zip\n#import site\n')
+                (Path(top) / 'deps' / 'python').mkdir(parents=True)
+                (Path(top) / 'deps' / 'python' / 'old.txt').write_text('')
+                out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:got = 0; function Get-Text {{ '' }}; "
+                              f"function Invoke-Download {{ param($u, $to) $global:got++; Copy-Item '{source}' $to }}; "
+                              "function Test-PythonCommand { '3.14.8' }; "
+                              f"function Get-PythonFault {{ if ($global:got -le {bad}) {{ 'ImportError: x' }} }}; "
+                              "try { 'uses=' + (Install-OwnPython).Version } catch { $_.Exception.Message }; 'downloads=' + $global:got")
+                self.assertIn(told, out)
+                self.assertIn('downloads=2', out)
+                self.assertFalse((Path(top) / 'deps' / 'python' / 'old.txt').exists())
+                self.assertIn('\nimport site', (Path(top) / 'deps' / 'python' / 'python314._pth').read_text())
 
     def test_toml_check_before_python_311(self):
         check = re.search(r"^\$TomlCheck = '(.*)'\r?$", SCRIPT.read_text(encoding='utf-8'), re.M).group(1).replace("''", "'")

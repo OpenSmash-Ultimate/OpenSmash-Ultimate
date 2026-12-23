@@ -19,9 +19,11 @@ Steps, each skipped when it is already done, so running it again carries on wher
                isa.txt keeps, and a family without SSE4.2 stops it), the installed RAM, the free
                space on this drive (about 8 GB for the build). A failed check stops with a plain
                message.
-  3. python    a Python 3.10 or newer with the packages (deps\python, then python on the PATH, then
-               the py launcher); otherwise python.org's embeddable Python 3.14 into deps\python, with
-               pip and requirements.txt. Every later Python call uses the one found.
+  3. python    a Python of OpenSmash's own with the packages (requirements.txt): deps\venv, made from a
+               Python 3.10 to 3.14 on this PC when that one is whole (Get-PythonFault); otherwise, or when
+               the venv or its packages fail, python.org's embeddable Python 3.14 in deps\python. One of
+               these two that is damaged is made again. The PC's PYTHONPATH, PYTHONHOME and the like are
+               ignored. Every later Python call uses the one found.
   4. compiler  clang-cl, found and tried by tools\build_game.py --check; otherwise first the compiler
                without Visual Studio: tools\msvc_deps.py install puts LLVM (from GitHub) and
                Microsoft's C runtime and Windows SDK (from Microsoft's servers, once you accept
@@ -1473,6 +1475,35 @@ function Step-CheckPc {
 }
 
 # ---- step 3: Python -----------------------------------------------------------------------------------
+# (0.6.4-rc.2, three tries on one PC: "cannot import name 'ZipFile' from 'zipfile'": a Python on the PC with files missing answered
+# with its version, deps\venv was made from it, and every retry kept that one.) So a Python is asked for what pip and the tools use.
+$PythonCheck = 'from zipfile import ZipFile; from concurrent.futures import ThreadPoolExecutor; import ssl, ctypes, hashlib, json, subprocess, tempfile, urllib.request, email.message, importlib.metadata; hashlib.sha256()'
+
+function Clear-PythonVariables {
+    <# The PC's variables that make a Python take its modules from elsewhere or start differently, for this run and the programs it
+       starts only (the launcher does the same: Program.cs). PYTHONIOENCODING and PYTHONUTF8 stay: the launcher sets them. #>
+    foreach ($n in 'PYTHONHOME', 'PYTHONPATH', 'PYTHONPLATLIBDIR', 'PYTHONSAFEPATH', 'PYTHONSTARTUP', 'PYTHONEXECUTABLE', 'PYTHONINSPECT',
+                   'PYTHONOPTIMIZE', 'PYTHONCASEOK', 'PYTHONWARNINGS', 'PYTHONVERBOSE') { [Environment]::SetEnvironmentVariable($n, $null) }
+}
+
+function Get-PythonFault {
+    <# What a Python that runs lacks: the last line of its own error ("ImportError: cannot import name ..."), or $null when it is whole.
+       $More: also asked for ('import venv, ensurepip': one deps\venv is made from). #>
+    param([string[]]$Command, [string]$More = '')
+    $pre = @()
+    if ($Command.Count -gt 1) { $pre = @($Command[1..($Command.Count - 1)]) }
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $Command[0] @pre '-c' ($PythonCheck + $(if ($More) { "; $More" })) 2>&1 | ForEach-Object { "$_" }
+        if ($LASTEXITCODE -eq 0) { return $null }
+        $last = @($out | Where-Object { "$_".Trim() })
+        if ($last.Count) { return $last[-1].Trim() }
+        return "exit code $LASTEXITCODE"
+    } catch { return $_.Exception.Message }
+    finally { $ErrorActionPreference = $old }
+}
+
 function Test-VenvBase {
     <# Whether deps\venv may be made from this Python (its version text and python.exe): 3.10 up to $PythonMinor,
        the newest the tools are tested on (and the one deps\python gets), and not the Microsoft Store's, whose
@@ -1485,19 +1516,25 @@ function Test-VenvBase {
 }
 
 function Find-OwnPython {
-    <# OpenSmash's own Python, if it runs: deps\venv, else deps\python (a PC that had no Python). #>
+    <# OpenSmash's own Python, if it runs and is whole: deps\venv, else deps\python (a PC that had no Python, or a damaged one). #>
     $venvPy = Join-Path $Root 'deps\venv\Scripts\python.exe'
     if (Test-Path -LiteralPath $venvPy) {
         $v = Test-PythonCommand @($venvPy)
-        if ($v) { return @{ Command = @($venvPy); Version = $v } }
+        $fault = $null
+        if ($v) { $fault = Get-PythonFault @($venvPy) }
+        if ($v -and -not $fault) { return @{ Command = @($venvPy); Version = $v } }
         if ($DryRun) { Write-Would 'remove deps\venv, which does not run any more, and make it again'; return $null }
-        Write-Warn 'deps\venv does not run any more (the Python it was made from was removed?): making it again'
+        if ($fault) { Write-Warn "deps\venv is damaged ($fault): making it again" }
+        else { Write-Warn 'deps\venv does not run any more (the Python it was made from was removed?): making it again' }
         Remove-Item -LiteralPath (Join-Path $Root 'deps\venv') -Recurse -Force
     }
     $own = Join-Path $Root 'deps\python\python.exe'
     if (Test-Path -LiteralPath $own) {
         $v = Test-PythonCommand @($own)
-        if ($v) { return @{ Command = @($own); Version = $v } }
+        $fault = $null
+        if ($v) { $fault = Get-PythonFault @($own) }
+        if ($v -and -not $fault) { return @{ Command = @($own); Version = $v } }
+        if ($fault) { Write-Warn "deps\python is damaged ($fault): setting it up again" }   # (Install-OwnPython removes it first)
     }
     return $null
 }
@@ -1516,7 +1553,10 @@ function Find-VenvBase {
         $ErrorActionPreference = 'Continue'
         $exe = ((& $c[0] @pre '-c' 'import sys; print(sys.executable)' 2>$null) | Out-String).Trim()
         $ErrorActionPreference = $old
-        if (Test-VenvBase $v $exe) { return @{ Command = $c; Version = $v; Exe = $exe } }
+        if (-not (Test-VenvBase $v $exe)) { continue }
+        $fault = Get-PythonFault $c 'import venv, ensurepip'
+        if ($fault) { Write-Info "Python $v ($exe) on this PC is damaged or incomplete ($fault): not used, and left as it is"; continue }
+        return @{ Command = $c; Version = $v; Exe = $exe }
     }
     return $null
 }
@@ -1533,60 +1573,45 @@ function Test-PythonPackages {
 
 $Py7zr = 'py7zr==1.1.4'   # (pinned: update after checking a newer one)
 
-function Step-Python {
-    Write-Step '[3/10] Python'
-    # The tools' packages go into a Python of OpenSmash's own (deps\venv, as on Linux and macOS), not into one
-    # installed on the PC: pip there can need administrator rights, and the launcher could later pick another.
-    $found = Find-OwnPython
-    if (-not $found) {
-        $base = Find-VenvBase
-        if ($base -and $DryRun) { Write-Would "make deps\venv from Python $($base.Version) ($($base.Exe)) and install requirements.txt there"; return }
-        if ($base) {
-            Write-Info "Python $($base.Version) ($($base.Exe)): making deps\venv from it; the packages go there, not into that Python"
-            $venv = Join-Path $Root 'deps\venv'
-            $old = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            & $base.Exe -m venv $venv | Out-Host
-            $ErrorActionPreference = $old
-            $venvPy = Join-Path $venv 'Scripts\python.exe'
-            $v = Test-PythonCommand @($venvPy)
-            if (-not $v) { throw "deps\venv could not be made from Python $($base.Version) (see above)." }
-            $found = @{ Command = @($venvPy); Version = $v }
-        }
-    }
-    if ($found) {
-        $Script:Python = $found.Command
-        Write-Info "Python $($found.Version): $($found.Command -join ' ')"
-    } else {
-        $target = Join-Path $Root 'deps\python'
-        $listing = ''
-        try { $listing = Get-Text $PythonFtp } catch { Write-Warn "python.org's listing could not be read ($($_.Exception.Message)); taking $PythonFallbackVersion" }
-        $pick = Get-PythonEmbedUrl $listing $PythonMinor $PythonFallbackVersion
-        if ($DryRun) {
-            Write-Would "download Python $($pick.Version) (embeddable, $($pick.Url)) into deps\python, add pip, and install requirements.txt there"
-            return
-        }
-        Write-Info "no Python 3.10 or newer found: setting up Python $($pick.Version) in deps\python (touches nothing else on the PC)"
-        $zip = Join-Path $Root "deps\python-$($pick.Version)-embed-amd64.zip"
+function Install-OwnPython {
+    <# python.org's embeddable Python into deps\python, checked (Get-PythonFault); one that came out damaged is downloaded and unpacked
+       once more. Touches nothing else on the PC. #>
+    $target = Join-Path $Root 'deps\python'
+    $listing = ''
+    try { $listing = Get-Text $PythonFtp } catch { Write-Warn "python.org's listing could not be read ($($_.Exception.Message)); taking $PythonFallbackVersion" }
+    $pick = Get-PythonEmbedUrl $listing $PythonMinor $PythonFallbackVersion
+    Write-Info "setting up Python $($pick.Version) in deps\python (touches nothing else on the PC)"
+    $zip = Join-Path $Root "deps\python-$($pick.Version)-embed-amd64.zip"
+    foreach ($round in 1, 2) {
         if (-not (Test-Path -LiteralPath $zip)) { Invoke-Download $pick.Url $zip "Python $($pick.Version)" }
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-        Expand-Zip $zip $target
+        $fault = $null
+        try { Expand-Zip $zip $target } catch { $fault = $_.Exception.Message }   # (a file an antivirus took, a cut download)
         Remove-Item -LiteralPath $zip -Force
-        # the embeddable Python ignores site-packages until its ._pth file says "import site"
-        foreach ($pth in Get-ChildItem -LiteralPath $target -Filter 'python3*._pth') {
-            $text = [IO.File]::ReadAllText($pth.FullName)
-            [IO.File]::WriteAllText($pth.FullName, $text.Replace('#import site', 'import site'))
-        }
-        $Script:Python = @((Join-Path $target 'python.exe'))
         $v = $null
-        foreach ($try in 1..5) {   # (a just-extracted program can be busy for a moment: the antivirus looks at it first)
-            $v = Test-PythonCommand $Script:Python
-            if ($v) { break }
-            Start-Sleep -Seconds 2
+        if (-not $fault) {
+            # the embeddable Python ignores site-packages until its ._pth file says "import site"
+            foreach ($pth in Get-ChildItem -LiteralPath $target -Filter 'python3*._pth') {
+                $text = [IO.File]::ReadAllText($pth.FullName)
+                [IO.File]::WriteAllText($pth.FullName, $text.Replace('#import site', 'import site'))
+            }
+            $own = @((Join-Path $target 'python.exe'))
+            foreach ($try in 1..5) {   # (a just-extracted program can be busy for a moment: the antivirus looks at it first)
+                $v = Test-PythonCommand $own
+                if ($v) { break }
+                Start-Sleep -Seconds 2
+            }
+            $fault = if ($v) { Get-PythonFault $own } else { 'python.exe does not run' }
         }
-        if (-not $v) { throw "deps\python\python.exe does not run after extracting $($pick.Url)." }
-        Write-Info "Python $v in deps\python"
+        if (-not $fault) { Write-Info "Python $v in deps\python"; return @{ Command = $own; Version = $v } }
+        if ($round -eq 1) { Write-Warn "deps\python came out damaged ($fault): once more, from a new download" }
     }
+    throw ("deps\python does not work after two downloads of $($pick.Url) ($fault). An antivirus may have taken files from it: " +
+           'add the OpenSmash folder as an exclusion, then try again.')
+}
+
+function Add-PythonPackages {
+    <# pip and requirements.txt into the chosen Python; throws when that fails. #>
     # pip, for the embeddable Python (the others have it)
     $pip = Get-PythonOutput @('-m', 'pip', '--version')
     if ($pip.Code -ne 0) {
@@ -1608,6 +1633,54 @@ function Step-Python {
         if ((Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'), $Py7zr)) -ne 0 -and
             (Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'))) -ne 0) { throw 'pip could not install the packages (see above).' }
         if (-not (Test-PythonPackages)) { throw 'The packages are still missing after pip install.' }
+    }
+}
+
+function Step-Python {
+    Write-Step '[3/10] Python'
+    # The tools' packages go into a Python of OpenSmash's own (deps\venv, as on Linux and macOS), not into one
+    # installed on the PC: pip there can need administrator rights, and the launcher could later pick another.
+    # Every Python is checked first (Get-PythonFault). One on the PC that is damaged, that deps\venv cannot be made from or that the
+    # packages do not go into is left alone, and python.org's embeddable one is used instead, in deps\python.
+    $venv = Join-Path $Root 'deps\venv'
+    $found = Find-OwnPython
+    if (-not $found) {
+        $base = Find-VenvBase
+        if ($base -and $DryRun) { Write-Would "make deps\venv from Python $($base.Version) ($($base.Exe)) and install requirements.txt there"; return }
+        if ($base) {
+            Write-Info "Python $($base.Version) ($($base.Exe)): making deps\venv from it; the packages go there, not into that Python"
+            $old = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & $base.Exe -m venv $venv | Out-Host
+            $made = $LASTEXITCODE
+            $ErrorActionPreference = $old
+            $venvPy = Join-Path $venv 'Scripts\python.exe'
+            $v = Test-PythonCommand @($venvPy)
+            $fault = if (-not $v) { 'it does not run' } elseif ($made -ne 0) { "exit code $made" } else { Get-PythonFault @($venvPy) }
+            if ($fault) {
+                Write-Warn "deps\venv could not be made from Python $($base.Version) ($fault): OpenSmash uses a Python of its own instead"
+                if (Test-Path -LiteralPath $venv) { Remove-Item -LiteralPath $venv -Recurse -Force }
+            } else { $found = @{ Command = @($venvPy); Version = $v } }
+        }
+    }
+    if ($found) {
+        Write-Info "Python $($found.Version): $($found.Command -join ' ')"
+    } else {
+        if ($DryRun) { Write-Would "download Python $PythonMinor (embeddable, from python.org) into deps\python, add pip, and install requirements.txt there"; return }
+        $found = Install-OwnPython
+    }
+    $Script:Python = @($found.Command)
+    try { Add-PythonPackages }
+    catch {
+        # (a venv of the PC's Python only: with our own, trying again changes nothing. No network fails the same way here, and
+        # Install-OwnPython then says so)
+        if ($DryRun -or $Script:Python[0] -ne (Join-Path $venv 'Scripts\python.exe')) { throw }
+        Write-Warn "$($_.Exception.Message) OpenSmash uses a Python of its own instead of deps\venv."
+        $found = Install-OwnPython
+        $Script:Python = @($found.Command)
+        Add-PythonPackages
+        # (the launcher and find_python.bat would take it first; a file of it in use: the next run of this step sees to it)
+        try { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction Stop } catch { Write-Warn "deps\venv could not be removed: $($_.Exception.Message)" }
     }
     # deps\venv is the tools' Python only from here on, with its packages in (the launcher and find_python.bat look for this file)
     if (-not $DryRun -and $Script:Python.Count -eq 1 -and $Script:Python[0] -eq (Join-Path $Root 'deps\venv\Scripts\python.exe')) {
@@ -2588,6 +2661,7 @@ function Main {
         Write-Host "  $Root"
         if ($DryRun) { Write-Host '  dry run: saying what each step would do, doing nothing' -ForegroundColor DarkGray }
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Clear-PythonVariables
         if ($PythonOnly) {
             Step-Python
             return 0

@@ -17,6 +17,12 @@ namespace OpenSmash.Launcher
         [STAThread]
         static void Main(string[] args)
         {
+            // The PC's variables that send a Python to other modules or start it differently, off for this program and what it starts
+            // (the tools, the game's Mods menu); the installer does the same (install_opensmash.ps1, Clear-PythonVariables).
+            foreach (string name in new[] { "PYTHONHOME", "PYTHONPATH", "PYTHONPLATLIBDIR", "PYTHONSAFEPATH", "PYTHONSTARTUP", "PYTHONEXECUTABLE",
+                "PYTHONINSPECT", "PYTHONOPTIMIZE", "PYTHONCASEOK", "PYTHONWARNINGS", "PYTHONVERBOSE" })
+                Environment.SetEnvironmentVariable(name, null);
+
             // Test entry points (ProjectSetup.RunHeadless): no window, no single-instance check.
             if (ProjectSetup.IsHeadless(args)) { Environment.ExitCode = ProjectSetup.RunHeadless(args); return; }
 
