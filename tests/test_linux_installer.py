@@ -719,7 +719,7 @@ class GenerateOnlyTests(unittest.TestCase):
                 open(os.path.join(exefs, n), 'wb').close()
             stamps = []
 
-            def compile_dirs(targets, jobs, shown=None, steps=None, fatal=None, done=None, longest=False):   # (one pool: every module)
+            def compile_dirs(targets, jobs, shown=None, steps=None, fatal=None, done=None, longest=False, made=None):   # (one pool: every module)
                 for t in targets:
                     done(t)   # (build_all's stamp writer, not the list above)
                 compiled.append([os.path.basename(t) for t in targets])

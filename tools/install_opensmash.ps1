@@ -175,7 +175,28 @@ if (Test-SaveDisk) {
     if ($null -eq $env:SSBU_TRIM) { $env:SSBU_TRIM = 'c,nsp,map,img' }
     if ($null -eq $env:SSBU_LINK_MAP) { $env:SSBU_LINK_MAP = '0' }   # (no map at all: 0.8 GB less at the peak)
 }
-if ([string]$env:SSBU_DATA_IN_PLACE -eq '1') { $NeedDiskGb = 16 }   # (a clean install took 8.0 GB at its worst moment; about 14.5 when OpenSmash's own compiler cannot run and all of it goes through clang)
+# (what a setup with the data read in place takes: Get-SetupNeedGb)
+function Test-DriveCompresses {
+    <# Whether Windows can store files of this folder's drive compressed ("Save disk space"): NTFS alone. #>
+    param([string]$Path)
+    try { return (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Path))).DriveFormat -eq 'NTFS' } catch { return $false }
+}
+function Get-SetupNeedGb {
+    <# (0.6.4) The free space a setup needs, in GB, with the game's data read in place: 8 (at its worst moment about 6 are in
+       use), when OpenSmash's own compiler makes most of the game and Windows stores the build's files compressed. More on a
+       drive without that ($Compresses), and more when that compiler cannot run here ($Slow: all of the game is then built
+       from 5.7 GB of C). Whether it can is only known once the build tries it: tools\disk_room.py asks for the rest then. #>
+    param([bool]$Compresses, [bool]$Slow)
+    if ($Compresses) { if ($Slow) { return 11 } else { return 8 } }
+    if ($Slow) { return 18 } else { return 11 }
+}
+function Test-SlowCompiler {
+    <# Whether OpenSmash's own compiler is known not to run on this PC: it did not at the last build (tools\occ_build.py), or
+       Smart App Control is on, which blocks a program made a minute ago. #>
+    param([string]$Folder, $SmartAppControl)
+    if ($SmartAppControl -eq 1) { return $true }
+    return (Test-Path -LiteralPath (Join-Path $Folder 'build\occ\blocked.txt'))
+}
 $MinRamGb = 4        # (below 8 GB the build runs one compile at a time and the game is told to use less memory)
 $LowRamGb = 8
 $FirewallRuleName = 'WindowSmash (ssbu.exe)'
@@ -632,10 +653,29 @@ function Get-UpdateDiskNeedGb {
        grown back to a full build's size at most ($BuildGb: the objects, and the generated C again where Save disk
        space removed it), never more than the setup's own figure. 0.5.7 asked the setup's 60 GB (45 with the data in
        place) less dump\ and build\, so a trimmed build or data read in place were asked for 20-40 GB they never use. #>
-    param([double]$SetupNeedGb, [double]$DumpGb, [double]$BuildFolderGb, [bool]$Prepared, [double]$BuildGb = 35)
+    param([double]$SetupNeedGb, [double]$DumpGb, [double]$BuildFolderGb, [bool]$Prepared, [double]$BuildGb = 35, [double]$LeastGb = 0)
     $setup = Get-DiskNeedGb $SetupNeedGb ($DumpGb + $BuildFolderGb)
-    if (-not $Prepared) { return $setup }
-    return [math]::Min($setup, (Get-DiskNeedGb $BuildGb $BuildFolderGb))
+    if (-not $Prepared) { return [math]::Max($LeastGb, $setup) }
+    return [math]::Max($LeastGb, [math]::Min($setup, (Get-DiskNeedGb $BuildGb $BuildFolderGb)))
+}
+
+function Get-LeastDiskGb {
+    <# (0.6.4) With the data read in place: the free space asked for however much of the setup is there already. dump\ and build\
+       are counted by their files' sizes, more than what stored-compressed ones take, and what is there does not say what is
+       still to be written: a setup stopped before the link has the library (0.9 GB) and the shaders before it; an update
+       writes the objects and the library again. $Slow: the C for the slower compiler too. 0 for a finished setup run again. #>
+    param([bool]$Update, [bool]$Built, [bool]$Slow)
+    if ($Update) { if ($Slow) { return 6.5 } else { return 3.5 } }
+    if ($Built) { return 0 }
+    if ($Slow) { return 6.5 } else { return 3 }
+}
+
+function Get-FullDiskAdvice {
+    <# After a step that failed: what to say when the drive of $Path is as good as full ($FreeGb: its free space), else ''. #>
+    param([string]$Path, $FreeGb = $null)
+    if ($null -eq $FreeGb) { try { $FreeGb = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Path))).AvailableFreeSpace / 1GB } catch { return '' } }
+    if ($FreeGb -ge 1) { return '' }
+    return ("The disk is full: only {0:N1} GB are free on {1}. Free at least {2:N0} GB more there, then run OpenSmash.exe again: it carries on where it stopped, nothing is lost." -f $FreeGb, [IO.Path]::GetPathRoot($Path), (3 - $FreeGb))
 }
 
 function Get-UpdateDiskVerdict {
@@ -1386,6 +1426,13 @@ function Step-CheckPc {
         Write-Warn "$ramGb GB of RAM: less than $LowRamGb GB. The game is built one file at a time (an hour or more) - close other programs while it builds, and keep Windows' page file on (the default). The game itself uses about 4 GB in a match."
     } elseif ($ramGb -lt 16) { Write-Warn "$ramGb GB of RAM: enough, but the build will be slow (16 GB is comfortable)" } else { Write-Info "$ramGb GB of RAM" }
 
+    $least = 0.0
+    if ([string]$env:SSBU_DATA_IN_PLACE -eq '1') {
+        $slow = Test-SlowCompiler $Root (Get-SmartAppControlState)
+        $NeedDiskGb = Get-SetupNeedGb ((Test-SaveDisk) -and (Test-DriveCompresses $Root)) $slow
+        $least = Get-LeastDiskGb ([bool]$BuildAfterUpdate) (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu.exe')) $slow
+        if ($slow) { Write-Info 'OpenSmash''s own fast compiler could not run on this PC at the last build, or Smart App Control will stop it: the space is counted for the slower one' }
+    }
     $drive = [IO.Path]::GetPathRoot($Root)
     $psDrive = $null
     if ($drive -match '^[A-Za-z]:') { $psDrive = Get-PSDrive -Name $drive.Substring(0, 1) -ErrorAction SilentlyContinue }
@@ -1397,10 +1444,10 @@ function Step-CheckPc {
             if (Test-Path -LiteralPath $p) { $held[$d] = (Get-FolderBytes $p) / 1GB }
         }
         $nsz = if ($BuildAfterUpdate) { 0.0 } else { Get-NszGameGb $Game }
-        $need = Get-DiskNeedGb ($NeedDiskGb + $nsz) ($held.dump + $held.build)
+        $need = [math]::Max($least, (Get-DiskNeedGb ($NeedDiskGb + $nsz) ($held.dump + $held.build)))
         if ($nsz -gt 0) { Write-Info ("your game is compressed (.nsz): {0:N1} GB of the space is for a plain copy of it, which the game reads" -f $nsz) }
         if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_FULL -ne '1') {   # (SSBU_UPDATE_DISK_FULL=1: the setup's figure, as 0.5.7)
-            $need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)
+            $need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root) -LeastGb $least
         }
         if ($BuildAfterUpdate -and $free -lt $need -and -not $DryRun) {
             $back = Remove-UpdateLeftovers $Root   # (0.6.2: what earlier updates left, before the space is weighed)
@@ -1737,6 +1784,14 @@ function Step-Compiler {
 }
 
 # ---- step 5: SDL3 ----------------------------------------------------------------------------------------
+function Remove-SdlSymbols {
+    <# SDL3's own debugging files (lib\*\*.pdb, 20 MB): nothing here reads them. #>
+    param([string]$Dir)
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Dir 'lib') -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue)) {
+        try { Remove-Item -LiteralPath $f.FullName -Force } catch { }
+    }
+}
+
 function Step-Sdl3 {
     Write-Step '[5/10] SDL3 (controllers other than Xbox pads)'
     $dir = Join-Path $Root 'deps\SDL3'
@@ -1748,6 +1803,7 @@ function Step-Sdl3 {
             $ma = [regex]::Match($t, '#define SDL_MAJOR_VERSION\s+(\d+)'); $mi = [regex]::Match($t, '#define SDL_MINOR_VERSION\s+(\d+)'); $mc = [regex]::Match($t, '#define SDL_MICRO_VERSION\s+(\d+)')
             if ($ma.Success -and $mi.Success -and $mc.Success) { $v = " $($ma.Groups[1].Value).$($mi.Groups[1].Value).$($mc.Groups[1].Value)" }
         }
+        Remove-SdlSymbols $dir
         Write-Info "deps\SDL3: already there$v"
         return
     }
@@ -1770,6 +1826,7 @@ function Step-Sdl3 {
     if (-not $inner) { throw "$($asset.Name) does not hold include\SDL3 as expected." }
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
     Move-Item -LiteralPath $inner.FullName -Destination $dir
+    Remove-SdlSymbols $dir
     Remove-Item -LiteralPath $extract -Recurse -Force
     Remove-Item -LiteralPath $zip -Force
     Write-Info "deps\SDL3: SDL3 $($asset.Version)"
@@ -2498,6 +2555,8 @@ function Step-Shaders {
     $py = @((Join-Path $Root 'tools\shader_aot.py'), '--priority', $choice)
     if ((Invoke-Python $py) -ne 0) {
         Write-Warn 'the shader compile stopped (see above). What finished is kept; `python tools\shader_aot.py` runs the rest.'
+        $full = Get-FullDiskAdvice $Root
+        if ($full) { Write-Warn $full }
     }
     Wait-Compact $compact
 }
@@ -2583,6 +2642,8 @@ function Main {
         Write-Host ''
         Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
         if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray }
+        $full = Get-FullDiskAdvice $Root
+        if ($full) { Write-Host $full -ForegroundColor Yellow }
         # (the launcher's installer window keeps its own copy, build\logs\installer_window.log; the transcript may be off)
         if ([string]$_.Exception.Message -match 'Application Control policy|WinError 4551|\b4551\b|C0E90002') { Write-Host $SmartAppControlAdvice -ForegroundColor Yellow }
         # (0.6.2: the full path, always - "see build\bootstrap.log" sent players to the wrong folder)

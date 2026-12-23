@@ -18,6 +18,7 @@ Usage:
   img   build\\image-*.img (0.3 GB): each module's image as the C generator's workers read it (tools/recomp.py
         image_file), written again whenever the C is written; nothing else reads them.
 
+The build does c and img itself on the way, module by module (tools/tidy.py): what is left of them goes here.
 Nothing of the game's data, the objects or the program is touched. tools/build_game.py runs this after a build
 that worked when SSBU_TRIM names what (SSBU_TRIM=c,nsp,map,img); without it nothing is removed, as before."""
 import os
