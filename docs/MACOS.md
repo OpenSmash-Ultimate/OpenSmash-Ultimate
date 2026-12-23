@@ -320,8 +320,8 @@ the OpenSmash folder:
 
 `tools/build_game.py` prepares the game tree as on Windows ([setup guide](BUILDING.md)), then generates
 the game's C (`tools/mac/gen_mac.py all`: `tools/recomp.py`, and on Apple silicon our own compiler,
-`tools/mac/occ_arm.c`, for the functions that are not hot, straight to objects; `SSBU_OCC=0` turns it
-off) and compiles and links it with Apple's clang (`tools/mac/build_mac.py`) into
+`tools/mac/occ_arm.c`, for nearly all functions, straight to objects; `SSBU_OCC=split` leaves the hot ones
+to clang, as on Windows, and `SSBU_OCC=0` all of them) and compiles and links it with Apple's clang (`tools/mac/build_mac.py`) into
 `build-mac/OpenSmash.app`, signed for this Mac. The installer itself is `tools/mac/install_mac.py`; the
 launchers share `tools/mac/launch.sh`.
 

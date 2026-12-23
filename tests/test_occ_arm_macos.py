@@ -92,13 +92,16 @@ class InTheBuild(unittest.TestCase):
     def test_the_switch(self):
         say = 'print(occ_build.mode(), bool(occ_build.fingerprint_tag("main")))'
         self.assertEqual(self.run_there(say), ['hot True'])
+        self.assertEqual(self.run_there(say, SSBU_OCC='split'), ['hot True'])
+        self.assertNotEqual(*(self.run_there('print(occ_build.fingerprint_tag("main"))', SSBU_OCC=w) for w in ('1', 'split')))
         self.assertEqual(self.run_there(say, SSBU_OCC='0'), [' False'])
         self.assertEqual(self.run_there(say, SSBU_OCC='all'), ['all True'])
         # (recomp.py's build_all sets SSBU_OCC to 0 when it writes the C alone: the word given at the start holds)
         self.assertEqual(self.run_there(say, SSBU_OCC='0', SSBU_OCC_MAC='1'), ['hot True'])
 
     def test_who_makes_what(self):
-        """Windows' split: hot and untested functions, and every function of a module the lists do not hold, are clang's."""
+        """Ours takes all of a module the lists hold but what its own list names; with split, Windows' hot and untested ones are
+        clang's too. A module the lists do not hold, or whose file is another, is clang's whole."""
         code = '''
 funcs = [(16 * i, 16) for i in range(8)]
 real, asked = coldcode.listed, []
@@ -114,7 +117,9 @@ print(sorted(occ_build.chosen("unknown", "right", funcs, quiet)))
 os.environ["SSBU_FLAGS_XFER"] = "1"
 print(sorted(occ_build.chosen("known", "right", funcs, quiet)))
 '''
-        self.assertEqual(self.run_there(code), ['[64, 80, 96, 112]', '[]', '[]', '[64, 80, 96, 112]'])   # (a plugin: the same split)
+        every = '[0, 16, 32, 64, 80, 96, 112]'
+        self.assertEqual(self.run_there(code), [every, '[]', '[]', every])   # (the last one a plugin: the same)
+        self.assertEqual(self.run_there(code, SSBU_OCC='split'), ['[64, 80, 96, 112]', '[]', '[]', '[64, 80, 96, 112]'])
 
     def test_no_compiler(self):
         """Ours cannot be made: the build goes on with clang alone and says so."""
