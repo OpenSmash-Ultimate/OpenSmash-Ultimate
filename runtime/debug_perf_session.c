@@ -247,6 +247,7 @@ void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stag
     }
     setup.chara[idx] = chara;
 }
+int perf_loading(void) { return setup.loading != 0; }   /* (gpu_vk.c: a slow present then says nothing) */
 void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t cap)) { fighter_key = key; }
 /* ... and its ready-go flag has changed */
 void perf_fight_flag(int fight, int online, unsigned stage_id) {

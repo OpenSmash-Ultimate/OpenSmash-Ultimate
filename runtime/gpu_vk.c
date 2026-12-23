@@ -47,6 +47,7 @@
 #include "gpu_overlay.h"
 #include "net.h"
 #include "pad.h"
+#include "perf_fight.h"
 
 #define VK_NO_PROTOTYPES
 #define VK_USE_PLATFORM_WIN32_KHR
@@ -1191,6 +1192,43 @@ static void present_spacing_report(void) {
             (double)pres_sum / pres_n / 100.0, (unsigned long long)pres_n, pres_min / 100.0, pres_max / 100.0, pres_worst / 100.0);
     pres_n = pres_sum = pres_min = pres_max = pres_worst = 0;
 }
+/* A PC whose present step blocks (an Arc B580 at 15 frames a second in 0.6.4-rc.3: 43-61 ms in here every frame, the card and
+ * the processor idle, and the log could not say in which call). Once per game: when PS_WINDOW of play in a row has its frames
+ * more than PS_APART apart on average and more than PS_STEP of each inside the present step, the parts of that step are said.
+ * Left out: a frame that comes more than PS_BREAK after the one before, or late while the window has not the focus or a match
+ * loads (the window starts again there); a frame less than 5 ms after the one before is not counted. Costs a few looks at
+ * the clock a frame; the focus is looked at for late frames only. SSBU_VK_PRESENT_TEST_MS=<ms>: a wait in the present, to test it. */
+#define PS_WINDOW 10000000000ull
+#define PS_APART 30000000ull
+#define PS_STEP 20000000ull
+#define PS_BREAK 250000000ull
+enum { PS_BEFORE, PS_ACQUIRE, PS_RECORD, PS_SUBMIT, PS_SHOW, PS_AFTER, PS_PARTS };
+typedef struct PresentSlow { u64 at, n, apart, waited, sum[PS_PARTS], most[PS_PARTS]; } PresentSlow;
+/* One frame shown: t[0] the step's begin, t[1 + part] each part's end; `away`: its time says nothing. 1: slow, the numbers in s. */
+static int present_slow_add(PresentSlow *s, const u64 t[1 + PS_PARTS], u64 waited, int away) {
+    u64 apart = s->at ? t[1 + PS_SHOW] - s->at : 0, step = 0;
+    s->at = t[1 + PS_SHOW];
+    if (!apart || apart > PS_BREAK || (away && apart > PS_APART)) { u64 at = s->at; memset(s, 0, sizeof *s); s->at = at; return 0; }
+    if (apart < 5000000) return 0;
+    s->n++; s->apart += apart; s->waited += waited;
+    for (int i = 0; i < PS_PARTS; i++) {
+        u64 d = t[1 + i] - t[i];
+        s->sum[i] += d;
+        if (d > s->most[i]) s->most[i] = d;
+    }
+    if (s->apart < PS_WINDOW) return 0;
+    for (int i = 0; i < PS_PARTS; i++) step += s->sum[i];
+    if (s->apart > PS_APART * s->n && step > PS_STEP * s->n) return 1;
+    u64 at = s->at; memset(s, 0, sizeof *s); s->at = at;
+    return 0;
+}
+static u64 ps_t[1 + PS_PARTS];   /* (this frame's; [0] 0: no frame shown in it) */
+static u32 present_test_ms(void) {
+    static int ms = -1;
+    if (ms < 0) { const char *e = getenv("SSBU_VK_PRESENT_TEST_MS"); ms = e && atoi(e) > 0 ? atoi(e) : 0; if (ms > 200) ms = 200; }
+    return (u32)ms;
+}
+static void present_slow(u64 waited);   /* (after vk_present_) */
 static int have_immediate, have_mailbox, recreate = 1, shown;
 static VkFormat swap_format = VK_FORMAT_B8G8R8A8_UNORM;
 
@@ -1410,11 +1448,38 @@ static int depth_sampling;
 static volatile u64 vk_last_guest;   /* (vk_present_again) the frame shown last */
 static volatile LONG vk_presented_once;
 static void vk_present(u64 guest, u32 width, u32 height) {
-    u64 t0 = rt_clock_ns();
+    u64 t0 = rt_clock_ns(), w0 = vk_ns_wait;
     vk_last_guest = guest;
     vk_presented_once = 1;
+    memset(ps_t, 0, sizeof ps_t);
     vk_present_(guest, width, height);
-    InterlockedAdd64((volatile LONG64 *)&vk_ns_present, (LONG64)(rt_clock_ns() - t0));
+    u64 t1 = rt_clock_ns();
+    InterlockedAdd64((volatile LONG64 *)&vk_ns_present, (LONG64)(t1 - t0));
+    if (ps_t[1 + PS_SHOW]) { ps_t[0] = t0; ps_t[1 + PS_AFTER] = t1; present_slow(vk_ns_wait - w0); }
+}
+static void lost_guests(void);
+static void present_slow(u64 waited) {
+    static PresentSlow s;
+    static int said;
+    if (said) return;
+    int late = s.at && ps_t[1 + PS_SHOW] - s.at > PS_APART;
+    if (!present_slow_add(&s, ps_t, waited, late && (!gfx_window_focused() || perf_loading()))) return;
+    said = 1;
+    static const char *const modes[] = {"windowed", "borderless", "fullscreen"}, *const paces[] = {"clock", "vrr", "display"};
+    DisplaySettings d;
+    display_settings(&d);
+    double n = (double)s.n * 1e6;
+    u64 step = 0;
+    for (int i = 0; i < PS_PARTS; i++) step += s.sum[i];
+#define PS(p) s.sum[p] / n, s.most[p] / 1e6
+    fprintf(stderr, "[vulkan] slow presents: %.1f ms apart over %llu frames, %.1f ms of it in the present step (average / longest ms: before %.1f / %.1f, "
+                    "acquire %.1f / %.1f, recording %.1f / %.1f, submit %.1f / %.1f, vkQueuePresentKHR %.1f / %.1f, after %.1f / %.1f; waiting for the GPU %.1f); "
+                    "swap chain %ux%u %s, %u images, %s, %d Hz monitor, %s pacing\n",
+            s.apart / n, (unsigned long long)s.n, step / n, PS(PS_BEFORE), PS(PS_ACQUIRE), PS(PS_RECORD), PS(PS_SUBMIT), PS(PS_SHOW), PS(PS_AFTER), s.waited / n,
+            swap_w, swap_h, mode_name(present_mode), nswap, (unsigned)d.mode < 3 ? modes[d.mode] : "?", display_fifo_tearfree_hz(),
+            (unsigned)d.pacing < 3 ? paces[d.pacing] : "?");
+#undef PS
+    lost_guests();
 }
 void hitch_present(void);   /* debug_profile.c (SSBU_HITCH's frame accounting, as gpu_d3d11.c's present) */
 void watchdog_frame(void);   /* debug_watchdog.c (the freeze watchdog's "a frame was shown", without starting it: once the rollback
@@ -1439,7 +1504,9 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
     Frame *f = &frames[frame_at];
     VkCommandBuffer c = outside();
     uint32_t index = 0;
+    ps_t[1 + PS_BEFORE] = rt_clock_ns();
     VkResult ar = swapchain ? vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, f->acquired, VK_NULL_HANDLE, &index) : VK_ERROR_OUT_OF_DATE_KHR;
+    ps_t[1 + PS_ACQUIRE] = rt_clock_ns();
     int showing = ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR;
     if (ar == VK_SUBOPTIMAL_KHR || ar == VK_ERROR_OUT_OF_DATE_KHR) recreate = 1;
     Surface *src = find_color(guest);
@@ -1517,12 +1584,16 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
             vkCmdBlitImage(c, src->image, VK_IMAGE_LAYOUT_GENERAL, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
         }
         image_layout(c, img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        ps_t[1 + PS_RECORD] = rt_clock_ns();
         submit(f->acquired, swap_ready[index]);
         if (ft_pool) ft_present[f - frames] = 1;
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_ready[index], 1, &swapchain, &index, NULL};
         if (!vk_gated) { vk_warm_gate(); vk_gated = 1; }   /* (the first present: the warm start's pipelines made first) */
         display_before_present();   /* (gpu_display.c: the loading animation stops) */
+        ps_t[1 + PS_SUBMIT] = rt_clock_ns();
+        if (present_test_ms()) Sleep(present_test_ms());
         VkResult pr = vkQueuePresentKHR(queue, &pi);
+        ps_t[1 + PS_SHOW] = rt_clock_ns();
         present_spacing();
         if (pr == VK_SUBOPTIMAL_KHR || pr == VK_ERROR_OUT_OF_DATE_KHR) recreate = 1;
         else check(pr, "showing a frame");
