@@ -170,6 +170,17 @@ static double now_ms(void) {
     return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
 }
 
+/* Between two looks at a count other threads are about to reach. macOS: sched_yield lowers this thread below every other
+ * for up to 10 ms there, so on a busy Mac a load took 10-30 ms more; the processor's own pause for the first looks. */
+#ifdef __APPLE__
+static void spin_look(u32 *looks) {
+    if ((*looks)++ < 200) for (int i = 0; i < 40; i++) YieldProcessor();
+    else SwitchToThread();
+}
+#else
+static void spin_look(u32 *looks) { (void)looks; SwitchToThread(); }
+#endif
+
 static void *current_fiber(void) { return IsThreadAFiber() ? GetCurrentFiber() : NULL; }
 static u64 stack_base(void) { return (u64)((NT_TIB *)NtCurrentTeb())->StackBase; }
 
@@ -294,6 +305,7 @@ static int hold(void *self, u32 *n) {
     kernel_rb_wake_all();
     *n = others(self);
     double t0 = now_ms();
+    u32 looks = 0;
     double limit = rb_park_quick_ms > 0 ? rb_park_quick_ms : park_limit_ms;
     while (parked_now(self) < *n) {
         if (now_ms() - t0 > limit) {
@@ -302,7 +314,7 @@ static int hold(void *self, u32 *n) {
             release();
             return 0;
         }
-        SwitchToThread();
+        spin_look(&looks);
     }
     return 1;
 }
@@ -3185,7 +3197,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     for (LONG i = 0; i < nrecs; i++) { recs[i]->abort = 0; recs[i]->ld = (u32)i < s->nthr ? &s->thr[i] : NULL; }
     step("threads to their scratch stacks");
     park_set(load_ev);
-    while ((u32)on_scratch < n) SwitchToThread();
+    for (u32 looks = 0; (u32)on_scratch < n;) spin_look(&looks);
     for (LONG i = 0; i < nrecs; i++)
         if (recs[i]->in_park && recs[i]->kthread != c->thread && !(recs[i]->ld && recs[i]->ld->in_save)) recs[i]->abort = 1;
     park_reset(load_ev);
@@ -3279,7 +3291,7 @@ void rb_load(Cpu *c, u64 frame) {
 /* In rb_save's frame as at the save, after a load. */
 static void finish_load(void) {
     step("back in the save's frame");
-    while ((u32)copied < loading->threads) SwitchToThread();
+    for (u32 looks = 0; (u32)copied < loading->threads;) spin_look(&looks);
     park_reset(copy_ev);
     kernel_rb_load_done();   /* (every stack the save's again: the signals that came during the load wake their waiters now) */
     double lt_back = now_ms();

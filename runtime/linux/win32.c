@@ -486,8 +486,13 @@ void rt_thread_signal_stack(void) {
     if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
 }
 
+/* Where this thread's part of its stack starts: thread_start's frame, for NtCurrentTeb (below). What lies above it
+ * is the system's (glibc: the thread's own structure and thread-local variables), never the rollback's to put back. */
+static __thread void *entry_frame;
+
 static void *thread_start(void *arg) {
     Obj *o = arg;
+    entry_frame = __builtin_frame_address(0);
     o->tid = self_tid();
     rt_thread_signal_stack();
     DWORD code = o->fn(o->param);
@@ -1717,9 +1722,19 @@ BOOL IsDebuggerPresent(void) {
  * What the rollback (hle_rb_state.c, hle_rb_core.c) needs beyond the waits, threads and fibers
  * above. macOS builds this file too, with its own captured contexts (macos/fiber_arm64.S). */
 
+#ifdef __APPLE__
+/* (macos/fiber.c's, where it is linked: the tests that build this file alone have no fibers) */
+__attribute__((weak)) int rt_fiber_stack(void **base, void **limit) { (void)base; (void)limit; return 0; }
+#endif
+
 /* This thread's stack bounds, as the TEB's (StackBase the top, StackLimit the bottom). Filled
  * once per thread, on first use: Linux from pthread_getattr_np, macOS from the thread's stack
- * address and size. gpu_vk_landing.c and hle_rb_state.c's stack_base() read them. */
+ * address and size. gpu_vk_landing.c and hle_rb_state.c's stack_base() read them.
+ * The top of a thread CreateThread made is its entry function's frame, not the end of the block: glibc keeps the
+ * thread's own structure (struct pthread) and its thread-local variables at the end of the same block, and
+ * pthread_getattr_np counts them in. The rollback saves the stack up to StackBase and puts it back at a load: with
+ * them inside, a load put an old copy of glibc's own data back (the crash in the next wait, Linux 0.6.0).
+ * tests/test_thread_stack.py checks it. */
 void *NtCurrentTeb(void) {
     static __thread NT_TIB tib;
     static __thread int filled;
@@ -1758,7 +1773,7 @@ void *NtCurrentTeb(void) {
         return &tib;
     }
 #endif
-    tib.StackBase = thread_base;
+    tib.StackBase = entry_frame ? entry_frame : thread_base;
     tib.StackLimit = thread_limit;
     return &tib;
 }
