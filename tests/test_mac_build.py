@@ -835,15 +835,27 @@ class BuildOnMacTests(unittest.TestCase):
     def tools_run(self):
         return [next((Path(a).name for a in c if a.endswith('.py')), c[0]) for c in self.calls]
 
+    def test_memory_budget(self):
+        """The compilers running at once stay within the Mac's memory less 3 GB, as on Windows and Linux."""
+        new_ladder = load_build_mac(['--port', str(self.port)], stub_toolchain())['new_ladder']
+        import ladder
+        with mock.patch.dict(os.environ, {}), mock.patch.object(ladder, 'installed_mb', lambda: 8192.0):
+            os.environ.pop('SSBU_COMPILE_MEMORY_MB', None)
+            self.assertEqual(new_ladder().memory, 5120)
+            os.environ['SSBU_COMPILE_MEMORY_MB'] = '2500'
+            self.assertEqual(new_ladder().memory, 2500)
+            os.environ['SSBU_COMPILE_MEMORY_MB'] = '0'
+            self.assertIsNone(new_ladder().memory)
+
     def test_step_9(self):
         self.ns['build'](self.args)
         self.assertEqual(self.tools_run(), ['arc.py', 'gen_mac.py', 'build_mac.py'])
         recomp, mac = self.calls[1:]
         self.assertEqual(Path(recomp[1]).relative_to('tools'), Path('mac', 'gen_mac.py'))   # (recomp.py's C, and our own compiler)
         self.assertEqual(recomp[2], 'all')
-        self.assertEqual(recomp[recomp.index('--jobs') + 1], '4')   # (8 GB of RAM)
+        self.assertEqual(recomp[recomp.index('--jobs') + 1], '4')   # (8 GB of RAM: the writers)
         self.assertEqual(mac[mac.index('--port') + 1], str(self.port))
-        self.assertEqual(mac[mac.index('--jobs') + 1], '4')
+        self.assertEqual(mac[mac.index('--jobs') + 1], str(max(4, min(8, os.cpu_count()))))   # (and within ladder.py's memory budget)
         self.assertEqual(Path(mac[1]).relative_to('tools'), Path('mac', 'build_mac.py'))
         self.assertEqual(self.popens, [['caffeinate', '-i', '-w', str(os.getpid())]])   # (kept awake while it builds)
         text = '\n'.join(self.logged)

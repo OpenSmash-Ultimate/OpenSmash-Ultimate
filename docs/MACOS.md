@@ -108,7 +108,7 @@ The installer's options, for a Terminal window in the OpenSmash folder
 | `--online-name <name>` | The name other players see (up to 32 characters). |
 | `--no-wizard` | Ask in the Terminal window instead of in dialogs. |
 | `--yes` | Take the folders found or named, without asking. |
-| `--jobs <n>` | How many files to compile at a time. The default goes by the memory: 4 under 16 GB, 8 with 16 GB, 16 with 32 GB or more. |
+| `--jobs <n>` | How many files to compile at a time. The default goes by the Mac's processor and its memory (3 GB of it are left for everything else). |
 | `--skip-build` | Everything but compiling the game. |
 | `--no-update` | Don't look for a newer OpenSmash. |
 | `--dry-run` | Say what each step would do, and do nothing. |

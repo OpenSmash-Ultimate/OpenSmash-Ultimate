@@ -601,8 +601,9 @@ def runtime_objects():
 
 def new_ladder():
     """A build's compile ladder (tools/ladder.py), its compilers at the priority run() gives them; its
-    time limits go by the Linux build's cost model (progress.clang_cost) at this Mac's pace."""
-    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1])
+    time limits go by the Linux build's cost model (progress.clang_cost) at this Mac's pace; no more at once
+    than the Mac's memory holds, 3 GB left for the rest (ladder.memory_setting, SSBU_COMPILE_MEMORY_MB)."""
+    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1], memory=ladder.memory_setting())
 
 
 def compile_all(jobs, what, compiled=None):

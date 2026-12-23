@@ -2002,14 +2002,14 @@ def build(a):
         jobs = gen_jobs = a.jobs
         gb = installed_ram_gb()
         if not jobs:
-            budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0" and not MACOS
+            budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0"
             jobs, gen_jobs = jobs_for_pc(gb, os.cpu_count(), budget) if gb else (4, 4)
             log(f"  {jobs} jobs at a time, for {gb:.0f} GB of RAM" + (f" and {os.cpu_count()} processor threads" if jobs != gen_jobs else "")
                 if gb else f"  {jobs} jobs at a time (the RAM size is unknown)")
         if LINUX:
             build_linux_program(jobs, dll, gen_jobs)
         elif MACOS:
-            build_mac_program(jobs, dll)
+            build_mac_program(jobs, dll, gen_jobs)
         else:
             import cc
             if not cc.SDL3_DLL:
@@ -2104,10 +2104,10 @@ def build_linux_program(jobs, dll=False, gen_jobs=None):
         "The build failed (see above). " + retry)
 
 
-def build_mac_program(jobs, dll=False):
+def build_mac_program(jobs, dll=False, gen_jobs=None):
     """build-mac/OpenSmash.app: the game's C generated into build/, then compiled and linked for
     macOS, with the Mac kept from sleeping while this runs (an idle Mac would stop the build). dll:
-    --game-dll."""
+    --game-dll. gen_jobs: the processes writing the C, where they are fewer than the compilers."""
     rebuild = '"launchers/Build OpenSmash.command"'
     if not os.path.isfile(os.path.join(ROOT, "launchers", "Build OpenSmash.command")):
         rebuild = (os.path.relpath(sys.executable, ROOT) if sys.executable.startswith(ROOT + os.sep) else sys.executable) + \
@@ -2122,7 +2122,7 @@ def build_mac_program(jobs, dll=False):
         "runtime/recomp.h changed; if it stops, run this again to carry on")
     log("  the game's code, as C and by OpenSmash's own compiler:")
     run([sys.executable, os.path.join("tools", "mac", "gen_mac.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
-         "--jobs", str(jobs)],
+         "--jobs", str(gen_jobs or jobs)],
         "The game's code could not be turned into C (see above). " + retry)
     log("  compiling it for macOS:")
     run([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--port", ROOT, "--jobs", str(jobs),
