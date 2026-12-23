@@ -1611,6 +1611,8 @@ def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, l
         with lock:
             left[d] -= 1
             last = not left[d]
+        if last:   # (nothing of this folder compiles any more: what is left half written is a killed build's)
+            ladder.remove_abandoned(d)
         if last and done:
             done(d)
 

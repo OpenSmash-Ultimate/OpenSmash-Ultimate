@@ -65,6 +65,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
+import bigdir
+
 LIMIT_ENV, OPTNONE_ENV, ORDER_ENV = "SSBU_COMPILE_LIMIT", "SSBU_OPTNONE_ABOVE", "SSBU_LONGEST_FIRST"
 # The memory budget (Memory): SSBU_COMPILE_MEMORY_MB=<MB> for the compilers running at once; 0: none, the files
 # start strictly in order, as before; unset: this PC's RAM less RESERVE_MB. A generated file is taken to need
@@ -462,6 +464,17 @@ def remove_partial(obj):
                 break
             except OSError:
                 time.sleep(0.1 * (attempt + 1))
+
+
+def remove_abandoned(folder, ext=".obj"):
+    """The compiler's temporary files (remove_partial) of a build that was killed whole: nobody was left to remove them, and
+    no later build did. Called once every file of the folder has compiled. One still held is left for the next time."""
+    for name in bigdir.listdir(folder):
+        if name.endswith(ext + ".tmp"):
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
 
 
 # ---- the optnone header -----------------------------------------------------------------------------------

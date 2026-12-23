@@ -427,6 +427,8 @@ class CompileReportTests(unittest.TestCase):
                 self.assertTrue(recomp.compile_dir(d, 4))   # (every file)
             for n in ('g0001.c', 'g_module.c'):   # g0000.obj up to date, these two not
                 Path(d, n).write_text('int y;\n')
+            Path(d, 'g0001-1fc88950.obj.tmp').write_text('half')   # (clang's, of a build that was killed)
+            Path(d, 'g0001.c.tmp').write_text('not an object')
             todo = recomp.stale_files(d)
             self.assertEqual([(os.path.basename(t[0]), t[2]) for t in todo], [('g0001.c', '/O1'), ('g_module.c', '/O1')])
             self.assertAlmostEqual(todo[0][3], P.file_cost(210157, 210157))
@@ -438,6 +440,7 @@ class CompileReportTests(unittest.TestCase):
             self.assertEqual(b.done, {('compile', os.path.basename(d))})
             self.assertEqual(len(b.samples), 2)
             self.assertEqual(recomp.stale_files(d), [])
+            self.assertEqual([n for n in os.listdir(d) if n.endswith('.tmp')], ['g0001.c.tmp'])
 
     def compile_three(self, fatal=None):
         """compile_dirs over folders a, b, c (b's g0001.c does not compile), one compiler: (what it
