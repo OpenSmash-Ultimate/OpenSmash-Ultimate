@@ -102,7 +102,7 @@ internal sealed class ArenaLink
         "rumble" or "rumble_strength" => ("Controls", "Vibration"),
         "replays_page" => ("Game", "Replays"),
         "bench_page" => ("Display & Graphics", "Graphics"),
-        "help_page" => ("Privacy", ""),
+        "help_page" or "telemetry" => ("Privacy", ""),
         _ => group switch
         {
             "online" => ("Online", "Connection"),

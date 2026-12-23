@@ -25,6 +25,12 @@ internal static class AdvancedRows
         ("background", "Controllers"),
         ("pads", "Controllers"),
         ("show_advanced", "In-game menu"),
+        // (SSBU Arena with follow_opensmash and the graphics rows: its feat/follow-opensmash-settings; older ones do not send them)
+        ("arena:follow_opensmash", "SSBU Arena"),
+        ("arena:vsync", "SSBU Arena"),
+        ("arena:resolution_scale", "SSBU Arena"),
+        ("arena:anisotropic_filtering", "SSBU Arena"),
+        ("arena:frame_time_overlay", "SSBU Arena"),
         ("arena:repair_files", "SSBU Arena's files"),
         ("arena:repair_code", "SSBU Arena's files"),
         ("arena:prepare_shaders", "SSBU Arena's files"),
