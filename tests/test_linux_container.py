@@ -88,6 +88,8 @@ class ContainerTests(unittest.TestCase):
         self.assertNotIn("INSTALLER", out)
 
     def test_silverblue_uses_its_toolbox(self):
+        if shutil.which("distrobox"):
+            self.skipTest("a real distrobox is here, and it comes first")
         self.system(SILVERBLUE, ostree=True)
         self.tool("toolbox")
         _code, _out, ran = self.run_script("install-opensmash.sh", answer="yes\n")
@@ -113,6 +115,14 @@ class ContainerTests(unittest.TestCase):
         self.assertRegex(out, r'bash ".*/install-opensmash.sh"')
         code, _out, ran = self.run_script("install-opensmash.sh", "--yes", "--container")
         self.assertEqual((code, len(ran)), (0, 2))
+
+    def test_install_log_is_written_once(self):
+        self.system(ARCH)
+        self.run_script("install-opensmash.sh", "--one")
+        self.assertEqual((self.root / "install.log").read_text().strip(), "INSTALLER --one")
+        code, out, _ran = self.run_script("install-opensmash.sh", "--two", env={"SSBU_INSTALL_LOG": "0"})
+        self.assertEqual((code, out.strip()), (0, "INSTALLER --two"))
+        self.assertEqual((self.root / "install.log").read_text().strip(), "INSTALLER --one")
 
     def test_steamos_gets_arch(self):
         self.system(STEAMOS)
@@ -167,6 +177,56 @@ class ContainerTests(unittest.TestCase):
         self.system(ARCH)
         code, out, _ = self.run_script("tools/linux/container.sh", self.root.as_posix(), "echo", "as it is")
         self.assertEqual((code, out.strip()), (0, "as it is"))
+
+
+@unittest.skipIf(os.name == "nt", "the Linux installer")
+class ThroughInstallShTests(unittest.TestCase):
+    """install_linux.py started without install-opensmash.sh (an older installer that updated itself, an older
+    tools/linux/install.sh): it goes on through the script, once."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "Open Smash"
+        for rel in ("tools/linux/install_linux.py", "tools/linux/container.sh", "install-opensmash.sh",
+                    "OpenSmash.Avalonia/Layout/linux/install.sh", "OpenSmash.Avalonia/Layout/linux/play.sh"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, self.root / rel)
+
+    def run_main(self, *args, env=None, updated=False, image=True):
+        code = ("import sys, os; sys.path[:0] = [sys.argv[1] + '/tools/linux', sys.argv[2]]\n"
+                "import install_linux as i\n"
+                "i.ROOT = sys.argv[1]; i.image_system = lambda: %r; i.step_update = lambda a: %r\n"
+                "i.os.execvp = lambda f, c: (print('EXEC', *c[2:], os.environ['SSBU_INSTALL_LOG']), sys.exit(0))\n"
+                "i.step_check_pc = lambda: (print('STEP 2'), sys.exit(0))\n"
+                "i.main(sys.argv[3:])" % (image, updated))
+        e = {k: v for k, v in os.environ.items() if not k.startswith("SSBU_")}
+        r = subprocess.run([sys.executable, "-c", code, str(self.root), str(ROOT / "tools"), *args],
+                           env={**e, **(env or {})}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines()[-1]
+
+    def test_started_directly(self):
+        self.assertEqual(self.run_main("--yes", "--no-update"), "EXEC --yes --no-update 0")
+
+    def test_only_when_there_is_something_to_ask(self):
+        self.assertEqual(self.run_main("--yes", env={"SSBU_INSTALL_SH": "1"}), "STEP 2")
+        self.assertEqual(self.run_main("--yes", image=False), "STEP 2")
+        self.assertEqual(self.run_main("--yes", env={"SSBU_CONTAINER": "0"}), "STEP 2")
+        for option in ("--host-packages", "--no-packages"):
+            self.assertEqual(self.run_main(option), "STEP 2")
+
+    def test_after_an_update(self):
+        for image in (True, False):
+            self.assertEqual(self.run_main("--yes", env={"SSBU_INSTALL_SH": "1"}, updated=True, image=image), "EXEC --yes --no-update 0")
+
+    def test_the_launchers_old_script_is_replaced(self):
+        own = self.root / "tools/linux/install.sh"
+        own.write_text("#!/bin/sh\n# 0.6.2's: knows no container\n")
+        self.run_main("--yes")
+        self.assertEqual(own.read_text(), (ROOT / "OpenSmash.Avalonia/Layout/linux/install.sh").read_text())
+        self.assertTrue(os.access(own, os.X_OK))
+        self.assertFalse((self.root / "tools/linux/play.sh").exists())   # (not there: not made)
 
 
 if __name__ == "__main__":

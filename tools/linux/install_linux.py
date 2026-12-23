@@ -1348,6 +1348,51 @@ def step_build(a, files):
     return not a.skip_build
 
 
+LAYOUT = {"tools/linux/" + n: "OpenSmash.Avalonia/Layout/linux/" + n for n in ("install.sh", "play.sh")}
+
+
+def refresh_layout(root=None):
+    """tools/linux/install.sh and play.sh are the launcher's: it wrote them once, from its own copy, and they are not in
+    GitHub's ZIP, so no update ever replaced them. One of 0.6.2 or older knows no container: on an image-based system
+    each install from the launcher then stopped at the packages (a Bazzite handheld, 0.6.4-rc.3). Those that are there
+    are brought to this source's."""
+    root = root or ROOT
+    for own, source in LAYOUT.items():
+        try:
+            with open(os.path.join(root, source), "rb") as f:
+                new = f.read().replace(b"\r\n", b"\n")
+            with open(os.path.join(root, own), "rb") as f:
+                old = f.read()
+            if old != new:
+                write_atomic(os.path.join(root, own), new)
+                os.chmod(os.path.join(root, own), 0o755)
+        except OSError:
+            pass   # (not there: the launcher writes it when it needs it)
+
+
+def image_system():
+    """Whether container.sh may have something to ask here: a system that comes as an image, outside a container."""
+    return (os.path.exists("/run/ostree-booted") or os_release(read_text("/etc/os-release")).get("ID") == "steamos") and not in_container()
+
+
+def through_install_sh(a, args):
+    """The command that starts this again through install-opensmash.sh, which asks about the container first; None when it
+    came from there (SSBU_INSTALL_SH) or there is nothing to ask. An older installer that updated itself, or an older
+    install.sh, starts this file directly."""
+    script = os.path.join(ROOT, "install-opensmash.sh")
+    if (os.environ.get("SSBU_INSTALL_SH") or os.environ.get("SSBU_CONTAINER") == "0" or a.update_only or a.dry_run
+            or a.no_packages or a.host_packages or not os.path.isfile(script) or not image_system()):
+        return None
+    return ["bash", script, *args]
+
+
+def start_install_sh(command):
+    """(never returns) install.log: the install.sh this runs under writes it already"""
+    sys.stdout.flush()
+    os.environ.update(SSBU_INSTALL_SH="1", SSBU_INSTALL_LOG="0")   # (the first also when the script is an older one: no going round)
+    os.execvp(command[0], command)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="install-opensmash.sh", description="Set up OpenSmash on Linux in one go.")
     ap.add_argument("--game", help="the folder with the game's files (found or asked)")
@@ -1372,6 +1417,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.check_packages:
         return 0 if build_ready(build_tools()) and not missing_headers(None, os.path.exists) else 1
+    given = list(argv if argv is not None else sys.argv[1:])
+    if not a.dry_run:
+        refresh_layout()
+    again = through_install_sh(a, given)
+    if again:
+        start_install_sh(again)
     print("OpenSmash setup (Linux)")
     print(f"  {ROOT}")
     if a.dry_run:
@@ -1379,7 +1430,10 @@ def main(argv=None):
     try:
         if step_update(a):
             step("Starting the updated installer")
-            args = [x for x in (argv if argv is not None else sys.argv[1:]) if x != "--no-update"]
+            args = [x for x in given if x != "--no-update"]
+            script = os.path.join(ROOT, "install-opensmash.sh")
+            if os.path.isfile(script):   # (what the new version asks or needs before this file: the container)
+                start_install_sh(["bash", script, *args, "--no-update"])
             os.execv(sys.executable, [sys.executable, "-u", os.path.join(ROOT, "tools", "linux", "install_linux.py"),
                                       *args, "--no-update"])
         if a.update_only:
