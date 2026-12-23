@@ -696,8 +696,8 @@ class BuildGame(unittest.TestCase):
             self.assertEqual(self.ns['game_library'](), str(self.port.joinpath(*library)))
 
     def test_handed_to_the_build(self):
-        """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py), which is
-        the same either way."""
+        """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py;
+        gen_mac.py on a Mac), which is the same either way."""
         tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2')
         fake_subprocess = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith('_')})
         fake_subprocess.Popen = lambda args, **kw: None   # (caffeinate, on a Mac)
@@ -709,7 +709,7 @@ class BuildGame(unittest.TestCase):
             by_tool = {}
             for c in self.calls:
                 by_tool.setdefault(Path(c[1]).name, []).append(c)
-            self.assertEqual(sorted(by_tool), ['build_linux.py', 'build_mac.py', 'build_vkd3d.py', 'recomp.py'])
+            self.assertEqual(sorted(by_tool), ['build_linux.py', 'build_mac.py', 'build_vkd3d.py', 'gen_mac.py', 'recomp.py'])
             for name, commands in by_tool.items():
                 for command in commands:
                     self.assertEqual('--game-dll' in command, dll and name in ('build_linux.py', 'build_mac.py'), command)

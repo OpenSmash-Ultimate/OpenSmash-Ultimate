@@ -5,8 +5,8 @@ tools/mac/toolchain.py).
 Usage: build_mac.py [--port <tree>] [--out <dir>] [--jobs N] [--runtime-only] [--link-only] [--replace] [--game-dll]
 
 The recompiled game is the C tools/recomp.py generates into <tree>/build/{main,subsdk0,sdk,nro/*}
-(recomp.py all --generate-only); this compiles it, with the runtime, into <out> (default
-<tree>/build-mac). <tree> is a game tree, a folder with dump/ and build/ at its top: the port's
+(gen_mac.py all), and the objects our own compiler wrote beside it (occ.tsv names them); this
+compiles and links it, with the runtime, into <out> (default <tree>/build-mac). <tree> is a game tree, a folder with dump/ and build/ at its top: the port's
 own (the default), or another laid out the same way (tools/mac/boottest's made-up game). Files
 with exception landing
 sites (guest C++ try/catch) are compiled as C++ (see recomp.h). The runtime is runtime/*.c without
@@ -187,8 +187,17 @@ def manifest_rows(src_dir):
     return rows + [["g_module.c", "0", "0"]]
 
 
+def own_objects(src_dir):
+    """The objects of the functions our own compiler took (tools/mac/gen_mac.py): beside the module's C, named in occ.tsv."""
+    try:
+        with open(os.path.join(src_dir, "occ.tsv"), encoding="ascii") as f:
+            return [os.path.join(src_dir, line.split("\t")[0]) for line in f if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
 def game_objects(src_dir, out_dir):
-    return [os.path.join(out_dir, fname[:-2] + ".o") for fname, _i, _b in manifest_rows(src_dir)]
+    return [os.path.join(out_dir, fname[:-2] + ".o") for fname, _i, _b in manifest_rows(src_dir)] + own_objects(src_dir)
 
 
 def game_opt(fname, biggest, cxx):
@@ -556,6 +565,12 @@ def library_sources():
     return out
 
 
+def landing_source():
+    """tools/mac/occ_landed.cpp, which our own compiler's code calls where a guest exception lands: (source, object, flags). It
+    goes where that code goes, into the program or the library, and names the exception's type as that side's C++ does."""
+    return (os.path.join(HERE, "occ_landed.cpp"), os.path.join(OBJ, "rt", "occ_landed.o"), ["-I", RUNTIME] + (GAME_DLL_CXX if GAME_DLL else []))
+
+
 def runtime_command():
     """What the runtime's objects were compiled with: all of them again when it changes."""
     return subprocess.list2cmdline([CLANG, *CFLAGS, *RUNTIME_INCLUDES, *RUNTIME_DEFINES]) + "\n"
@@ -574,7 +589,7 @@ def runtime_jobs():
         if every or needs(obj, src, *headers):
             jobs.append((src, obj, "-O2", RUNTIME_INCLUDES + RUNTIME_DEFINES
                          + (GAME_DLL_CXX if GAME_DLL and src.endswith(".cpp") else [])))
-    for src, obj, flags in generated_sources() + (library_sources() if GAME_DLL else []):
+    for src, obj, flags in generated_sources() + (library_sources() if GAME_DLL else []) + [landing_source()]:
         if every or needs(obj, src, *headers):
             jobs.append((src, obj, "-O1", flags))
     return jobs
@@ -735,6 +750,7 @@ def link_errors(out):
 
 def link():
     objs, library = runtime_objects(), [obj for _src, obj, _f in library_sources()] if GAME_DLL else None
+    (objs if library is None else library).append(landing_source()[1])
     for _name, src_dir, out_dir in modules():
         (objs if library is None else library).extend(game_objects(src_dir, out_dir))
     absent = [o for o in objs + (library or []) if not os.path.isfile(o)]
@@ -809,7 +825,7 @@ def main():
         raise SystemExit(f"SDL3.framework is not in {SDL3_DIR}: Install OpenSmash.command downloads it "
                          "(SSBU_SDL3_DIR names another folder holding one)")
     if not modules() and "--runtime-only" not in sys.argv:
-        raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/recomp.py all --generate-only)")
+        raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/mac/gen_mac.py all)")
     print(f"game tree: {PORT}")
     if "--runtime-only" not in sys.argv:
         use_tree()

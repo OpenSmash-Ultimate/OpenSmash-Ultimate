@@ -318,15 +318,17 @@ the OpenSmash folder:
    ```
 
 `tools/build_game.py` prepares the game tree as on Windows ([setup guide](BUILDING.md)), then generates
-the game's C (`tools/recomp.py all --generate-only`) and compiles and links it with Apple's clang
-(`tools/mac/build_mac.py`) into `build-mac/OpenSmash.app`, signed for this Mac. The installer itself is
-`tools/mac/install_mac.py`; the launchers share `tools/mac/launch.sh`.
+the game's C (`tools/mac/gen_mac.py all`: `tools/recomp.py`, and on Apple silicon our own compiler,
+`tools/mac/occ_arm.c`, for the functions that are not hot, straight to objects; `SSBU_OCC=0` turns it
+off) and compiles and links it with Apple's clang (`tools/mac/build_mac.py`) into
+`build-mac/OpenSmash.app`, signed for this Mac. The installer itself is `tools/mac/install_mac.py`; the
+launchers share `tools/mac/launch.sh`.
 
 ## For developers
 
 - **The build:** `tools/mac/build_mac.py [--port <tree>] [--out <dir>] [--jobs N] [--runtime-only]
-  [--link-only] [--replace]` compiles the C that `tools/recomp.py all --generate-only` wrote into
-  `<tree>/build/` (on a Mac, `recomp.py all` only generates it), with the runtime, and links
+  [--link-only] [--replace]` compiles the C that `tools/mac/gen_mac.py all` wrote into
+  `<tree>/build/`, with the runtime, and links them and our own compiler's objects (beside the C) into
   `<tree>/build-mac/OpenSmash.app` (the program is `Contents/MacOS/ssbu`). It compiles again a
   file whose source changed, a game object whose C is not the file it was compiled from
   (`obj/game_sources.tsv`), and everything

@@ -450,8 +450,9 @@ class BuildMacTests(unittest.TestCase):
             first = self.ns['runtime_jobs']()
         self.assertTrue(first)
         for src, obj, opt, flags in first:
-            self.assertEqual(opt, '-O1' if os.path.dirname(src) == self.ns['GEN'] else '-O2')
-            if not src.endswith('nro_table.c'):
+            landing = src == self.ns['landing_source']()[0]   # (it goes with the game's code, maybe in the library)
+            self.assertEqual(opt, '-O1' if landing or os.path.dirname(src) == self.ns['GEN'] else '-O2')
+            if not landing and not src.endswith('nro_table.c'):
                 self.assertEqual(flags, self.ns['RUNTIME_INCLUDES'] + self.ns['RUNTIME_DEFINES'])
             write(obj)
             later = time.time() + 3600
@@ -836,9 +837,10 @@ class BuildOnMacTests(unittest.TestCase):
 
     def test_step_9(self):
         self.ns['build'](self.args)
-        self.assertEqual(self.tools_run(), ['arc.py', 'recomp.py', 'build_mac.py'])
+        self.assertEqual(self.tools_run(), ['arc.py', 'gen_mac.py', 'build_mac.py'])
         recomp, mac = self.calls[1:]
-        self.assertIn('--generate-only', recomp)
+        self.assertEqual(Path(recomp[1]).relative_to('tools'), Path('mac', 'gen_mac.py'))   # (recomp.py's C, and our own compiler)
+        self.assertEqual(recomp[2], 'all')
         self.assertEqual(recomp[recomp.index('--jobs') + 1], '4')   # (8 GB of RAM)
         self.assertEqual(mac[mac.index('--port') + 1], str(self.port))
         self.assertEqual(mac[mac.index('--jobs') + 1], '4')

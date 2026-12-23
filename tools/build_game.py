@@ -61,8 +61,8 @@ On macOS (what Install OpenSmash.command runs), step 1 checks the Command Line T
 (tools/mac/toolchain.py), SDL3.framework in deps/SDL3 and the codecs' sources, and builds and runs
 a test program as the game is built: C++ exceptions through C, SDL3, a Metal device, then compiles
 the runtime's sources for their errors against the SDK (an older SDK lacks parts of them); step 9
-builds build-mac/OpenSmash.app: the C generated into build/ (tools/recomp.py all
---generate-only), compiled and linked for macOS (tools/mac/build_mac.py), with the Mac kept awake
+builds build-mac/OpenSmash.app: the C generated into build/ (tools/mac/gen_mac.py all:
+recomp.py's), compiled and linked for macOS (tools/mac/build_mac.py), with the Mac kept awake
 meanwhile.
 """
 import argparse
@@ -2120,9 +2120,9 @@ def build_mac_program(jobs, dll=False):
         pass
     log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
-    log("  the game's code, as C:")
-    run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
-         "--jobs", str(jobs), "--generate-only"],
+    log("  the game's code, as C and by OpenSmash's own compiler:")
+    run([sys.executable, os.path.join("tools", "mac", "gen_mac.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
+         "--jobs", str(jobs)],
         "The game's code could not be turned into C (see above). " + retry)
     log("  compiling it for macOS:")
     run([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--port", ROOT, "--jobs", str(jobs),
