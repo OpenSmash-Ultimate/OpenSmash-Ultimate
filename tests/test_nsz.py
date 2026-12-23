@@ -112,7 +112,7 @@ class NszTests(unittest.TestCase):
             self.assertGreater(len(said), made, 'made again once the .nsz changed')
 
 
-@unittest.skipUnless(sys.platform == 'win32', 'Windows only')
+@unittest.skipUnless(sys.platform in ('win32', 'darwin'), 'Windows and macOS')
 class SplitTests(unittest.TestCase):
     """A split plain copy: one section decrypted in a file of its own, a hole in its place (nsz.Split)."""
     END = 0x4000 + 0x28000   # (the hole ends inside the encrypted section: both kinds of piece)

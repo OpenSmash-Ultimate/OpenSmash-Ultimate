@@ -158,7 +158,10 @@ def ncz_to_nca(src, start, size, dst, body=None, end=0):
 
 
 def make_sparse(f):
-    """The open file marked sparse (Windows; the parts never written take no disk). False where it can't be."""
+    """The open file marked sparse (Windows; the parts never written take no disk). False where it can't be. APFS leaves
+    out what was never written of any file; a Mac's disk that does not (exFAT) holds zeros there, which read the same."""
+    if sys.platform == "darwin":
+        return True
     if sys.platform != "win32":
         return False
     import ctypes
@@ -174,7 +177,7 @@ def make_sparse(f):
 def split_wanted(env=os.environ):
     """Whether an update's plain copy is made split: only in a build that removes the copy as soon as the game data is
     set up (SSBU_TRIM with nsp: "Save disk space", on by default). SSBU_NSZ_SPLIT=0: never, as before."""
-    return (sys.platform == "win32" and env.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
+    return (sys.platform in ("win32", "darwin") and env.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
             and "nsp" in env.get("SSBU_TRIM", "").lower().replace(",", " ").split())
 
 
