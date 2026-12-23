@@ -5595,6 +5595,10 @@ static void warm_start(void) {
     /* every processor but two while the first frame (or a fight's) waits; a quarter of them behind the menus */
     u32 cpus = rt_cpu_count();
     warm_threads_all = cpus > 3 ? cpus - 2 : 1;
+#ifndef _WIN32
+    if (vk_warm_only()) warm_threads_all = cpus;   /* (Prepare Shaders' step, nothing else runs: it has a low priority of its own) */
+#endif
+    if (getenv("SSBU_VK_WARM_THREADS") && atoi(getenv("SSBU_VK_WARM_THREADS")) > 0) warm_threads_all = (u32)atoi(getenv("SSBU_VK_WARM_THREADS"));
     if (warm_threads_all > 32) warm_threads_all = 32;
     warm_threads_bg = cpus / 4 ? cpus / 4 : 1;
     /* (Integrated graphics share the processor's power budget: the menus' compiles take the GPU's clocks with them. A

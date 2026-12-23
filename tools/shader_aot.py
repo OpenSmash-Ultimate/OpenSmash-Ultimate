@@ -1549,7 +1549,8 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
         # then translate it too, 15 ms)
         first, rest = known_first(cache, keys)
         compute = start_compute(exe, pack, cache)
-        made = run_spirv_pass(exe, pack, cache, first, jobs)
+        # (Linux: every core for these, some seconds that the player waits for; the rest leaves two free)
+        made = run_spirv_pass(exe, pack, cache, first, max(jobs, min(os.cpu_count() or 1, 2 * default_jobs())) if HOST_LINUX else jobs)
         compute()
         if made:
             write_vulkan_ready(cache, SPIRV)   # (a game started from here on does not prepare them again: gpu_vk.c)
