@@ -1222,6 +1222,7 @@ static void destroy_swapchain(void) {
 static int make_swapchain(void) {
     destroy_swapchain();
     recreate = 0;
+    u64 t0 = rt_clock_ns();
     VkSurfaceCapabilitiesKHR caps;
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, vk_surface, &caps) != VK_SUCCESS) return 0;
     VkExtent2D ext = caps.currentExtent;
@@ -1269,6 +1270,8 @@ static int make_swapchain(void) {
         return 0;
     }
     nswap = n;
+    double took = (rt_clock_ns() - t0) / 1e9;   /* (the driver's work alone, a few ms) */
+    if (took >= 1) fprintf(stderr, "[vulkan] the driver took %.1f s to make the swap chain\n", took);
     VkSemaphoreCreateInfo sem = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
     for (u32 i = 0; i < nswap; i++) vkCreateSemaphore(device, &sem, NULL, &swap_ready[i]);
     swap_w = ext.width;
@@ -4955,6 +4958,38 @@ static int warm_work_left(void) {
 /* (the threads that work behind the menus too, not only while something waits for the list: an id below warm_threads_bg,
  * or a resting one that took over when none of those was left, so a pair wanted later is made without a wait) */
 static volatile LONG warm_workers;
+/* The shader loading's progress before the game's first present too (from there on vk_warm_gate shows it): the window and its
+ * animation are there a second after the start, the first present only once the game has loaded its own things - 8 s, and 90 s
+ * were seen on a busy PC - and until then nothing said what was going on. Only once the loading has taken WARM_NOTE_AFTER_MS:
+ * a start whose pipelines the driver has is through in two seconds, and shows no number as before. */
+#define WARM_NOTE_AFTER_MS 3000
+static SRWLOCK warm_note_lock = SRWLOCK_INIT;
+static int warm_note_over;   /* (under the lock: the first present has come, or every first needed record is made) */
+static void warm_note_early(void) {
+    static int last = -1;
+    const WarmGroup *b = &warm_groups[WG_BOOT];
+    if (warm_note_over || !warm_ngroups || !b->n || (rt_clock_ns() - warm_t0) / 1000000 < WARM_NOTE_AFTER_MS || !TryAcquireSRWLockExclusive(&warm_note_lock)) return;
+    if (!warm_note_over) {
+        int pct = (int)((long long)b->done * 100 / b->n);
+        char note[64];
+        if (pct >= 100) {
+            warm_note_over = 1;
+            if (last >= 0) display_loading_note(NULL);
+        } else if (pct != last) {
+            snprintf(note, sizeof note, "Shaders %d%%", pct);
+            display_loading_note(note);
+            last = pct;
+        }
+    }
+    ReleaseSRWLockExclusive(&warm_note_lock);
+}
+static void warm_note_end(void) {   /* (vk_warm_gate: the note is its own from here) */
+    AcquireSRWLockExclusive(&warm_note_lock);
+    warm_note_over = 1;
+    display_loading_note(NULL);
+    ReleaseSRWLockExclusive(&warm_note_lock);
+}
+
 static SRWLOCK warm_marker_lock = SRWLOCK_INIT;   /* (the last thread out deletes the marker, a restart writes it: one at a time) */
 
 static DWORD WINAPI warm_main(void *arg) {
@@ -4991,6 +5026,7 @@ again:
         } else
             while (warm_taken[i] == 1) Sleep(1);
         InterlockedIncrement(&warm_groups[g].done);
+        warm_note_early();
     }
     if (worker) { InterlockedDecrement(&warm_workers); worker = 0; }
     if (!InterlockedDecrement(&warm_running)) {
@@ -5106,6 +5142,7 @@ static void vk_warm_gate(void) {
     const char *set = getenv("SSBU_SHADER_PREWARM_WAIT");
     double limit_s = set && *set ? atof(set) : 0;
     prepare_wait();   /* (the loading screen shows "Preparing shaders N%" while a cold cache is made) */
+    warm_note_end();
     if ((set && *set && limit_s <= 0) || !warm_running || !warm_nrecords || !warm_ngroups) { InterlockedExchange(&warm_urgent, 0); return; }
     u64 t0 = GetTickCount64();
     watchdog_pause(1);
@@ -7007,6 +7044,19 @@ static void pipeline_cache_save(void) {
     fprintf(stderr, "[vulkan] pipeline cache saved: %.1f MB in %.0f ms (at %.1f s)\n", size / 1048576.0, (rt_clock_ns() - t0) / 1e6, rt_now_ns() / 1e9);
 }
 static volatile LONG saving;
+/* Why the driver will not take a saved pipeline cache (the header every driver writes: VkPipelineCacheHeaderVersionOne), NULL
+ * when it is this card's and this driver's. */
+static const char *pipeline_cache_not_ours(const void *data, size_t size) {
+    VkPhysicalDeviceProperties p;
+    u32 h[4];
+    if (size < 16 + VK_UUID_SIZE) return "too short to be one";
+    memcpy(h, data, sizeof h);
+    vkGetPhysicalDeviceProperties(physical, &p);
+    if (h[0] < 16 + VK_UUID_SIZE || h[1] != VK_PIPELINE_CACHE_HEADER_VERSION_ONE) return "not a pipeline cache of a kind known here";
+    if (h[2] != p.vendorID || h[3] != p.deviceID) return "made on another graphics card";
+    if (memcmp((const u8 *)data + 16, p.pipelineCacheUUID, VK_UUID_SIZE)) return "made by another version of the graphics driver";
+    return NULL;
+}
 static void save_job(Job *j) { (void)j; pipeline_cache_save(); InterlockedExchange(&saving, 0); }
 static void pipeline_cache_drop_tick(void);
 static void pipeline_cache_tick(void) {
@@ -7292,7 +7342,16 @@ static int draw_objects(void) {
         pcci.initialDataSize = 0;
         if (vkCreatePipelineCache(device, &pcci, NULL, &pipeline_cache) != VK_SUCCESS) pipeline_cache = VK_NULL_HANDLE;
     }
-    if (initial_size) fprintf(stderr, "[vulkan] pipeline cache: %.1f MB from %s\n", initial_size / 1048576.0, pipeline_cache_path);
+    if (initial_size) {
+        /* (The driver says nothing when it does not take the file: it starts empty, and every pipeline is made again. Its header
+         * names the card and the driver it is from - vkCreatePipelineCache checks the same - so the log can say why.) */
+        const char *why = pipeline_cache_not_ours(initial, initial_size);
+        if (!why && !pcci.initialDataSize) why = "the driver returned an error for it";
+        if (why)
+            fprintf(stderr, "[vulkan] pipeline cache: %s (%.1f MB) refused: %s. Every pipeline is made again, this once\n", pipeline_cache_path,
+                    initial_size / 1048576.0, why);
+        else fprintf(stderr, "[vulkan] pipeline cache: %.1f MB from %s\n", initial_size / 1048576.0, pipeline_cache_path);
+    }
     if (pipeline_cache && pcci.initialDataSize) pipeline_cache_kept = initial_size;
     free(initial);
 
