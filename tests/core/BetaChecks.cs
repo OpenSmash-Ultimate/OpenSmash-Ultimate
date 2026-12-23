@@ -104,7 +104,8 @@ static class BetaChecks
             if (crash) File.WriteAllText(P("reports", "crash_20261223_100000.txt"), "OpenSmash crash report\nWhy: read of 0 by " + Me + "\n" + log);
             foreach (string f in Directory.GetFiles(P("reports"))) File.SetLastWriteTimeUtc(f, at);
         }
-        string log0 = "display: the game's first present 4.2 s after the process started, 1.0 s after the window was made\n[online] mods: 5 applied (dump/mods/applied.json): a mod set of 5 entries\n[boot] renderer: vulkan\n";
+        string log0 = "display: the game's first present 4.2 s after the process started, 1.0 s after the window was made\n[online] mods: 5 applied (dump/mods/applied.json): a mod set of 5 entries\n[boot] renderer: vulkan\n" +
+                      "[vulkan] drawing with NVIDIA GeForce RTX 3060 Ti (Vulkan 1.4.357, driver 621.47, 0x9b4bc000), float controls: 3 frames in flight, render scale 1.33\n";
         try
         {
             // ---- a stable version: nothing, as before
@@ -148,6 +149,8 @@ static class BetaChecks
                   && Guid.TryParse(BetaReport.TesterId(), out _), "beta data: the request says the version, the commit and the random id");
             check(string.Join(" ", items.Select(i => i.GetProperty("kind").GetString())) == "session fight fight log", "beta data: a session, its two fights (a line cut by a crash is left out), its log");
             check(items.Select(i => i.GetProperty("session").GetString()).Distinct().Count() == 1, "beta data: tied by the session's id");
+            check(items.Where(i => i.GetProperty("kind").GetString() != "log").Select(i => i.GetProperty("data")).All(d => d.GetProperty("gpu").GetString() == "NVIDIA GeForce RTX 3060 Ti" && d.GetProperty("gpu_driver").GetString() == "621.47" && d.GetProperty("gpu_from").GetString() == "drawn"),
+                  "beta data: session and fights name the card the game drew with, whatever cards this PC has");
             var d0 = items[0].GetProperty("data"); var d2 = items[2].GetProperty("data");
             check(d0.GetProperty("frames").GetDouble() == 18600 && d0.GetProperty("boot_s").GetDouble() == 4.2 && d0.GetProperty("mods").GetInt32() == 5 && !d0.GetProperty("crashed").GetBoolean() && d0.GetProperty("renderer").GetString() == "vulkan"
                   && d0.GetProperty("screens").GetProperty("fight").GetProperty("frames").GetDouble() == 9000 && d0.TryGetProperty("os", out _), "beta data: the session's numbers, start time, mods, screens and PC kind");

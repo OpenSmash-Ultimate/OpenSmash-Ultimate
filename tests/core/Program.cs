@@ -1186,13 +1186,22 @@ static class Program
         // ---- the session's performance summary
         string perf = "{\"schema\":1,\"clean_exit\":true,\"session_s\":300,\"frames\":18000,\"ft_p50\":16.62,\"ft_p99\":21.5,\"stutters\":3," +
                       "\"hist\":{\"<8\":0,\"<12\":1,\">=100\":2},\"rb_rollbacks\":120,\"path\":\"C:/Users/someone\",\"name\":\"someone\"}";
-        var pp = PerfReport.Payload(perf, new Dictionary<string, object> { ["cpu"] = "Test CPU", ["ram_gb"] = 16.0 }, "[vulkan] device: Test GPU (driver 1)\nrenderer: vulkan\n", "0.5.0", "abc");
-        Check(pp != null && (double)pp["frames"] == 18000 && (string)pp["cpu"] == "Test CPU" && (string)pp["gpu"] == "Test GPU" && (string)pp["renderer"] == "vulkan" &&
+        var pp = PerfReport.Payload(perf, new Dictionary<string, object> { ["cpu"] = "Test CPU", ["ram_gb"] = 16.0 }, "[vulkan] drawing with Test GPU(TM) 5 (Vulkan 1.4.357, driver 621.47, 0x9b4bc000), float controls: 3 frames in flight\nrenderer: vulkan\n", "0.5.0", "abc");
+        Check(pp != null && (double)pp["frames"] == 18000 && (string)pp["cpu"] == "Test CPU" && (string)pp["gpu"] == "Test GPU(TM) 5" && (string)pp["gpu_driver"] == "621.47" && !pp.ContainsKey("gpu_from") && (string)pp["renderer"] == "vulkan" &&
               (bool)pp["crashed"] == false && !pp.ContainsKey("path") && !pp.ContainsKey("name") && ((Dictionary<string, long>)pp["hist"])[">=100"] == 2, "performance summary payload");
         Check(!System.Text.Json.JsonSerializer.Serialize(pp).Contains("someone"), "performance summary: unknown fields dropped");
         Check(PerfReport.Payload(perf.Replace("\"session_s\":300", "\"session_s\":20"), null, null, "0.5.0", "abc") == null, "performance summary: short sessions are not sent");
         Check(PerfReport.Payload("not json", null, null, "0.5.0", "abc") == null, "performance summary: not a summary");
+        // the card is the one the game drew with, not the first of the PC's list (a processor's own graphics beside a card: a tester's rows, 23/12)
+        var two = new Dictionary<string, object> { ["gpus"] = "AMD Radeon(TM) Graphics; NVIDIA GeForce RTX 3060 Ti", ["gpu_from"] = "list" };
+        Check(!PerfReport.Payload(perf, two, "no such line", "0.5.0", "abc").ContainsKey("gpu"), "performance summary: two cards and no word of which: none named");
+        const string d3d = "[gfx] drawing with AMD Radeon RX 6800 XT (vendor 0x1002, driver 32.0.21042.62, feature level 11.1, concurrent creates yes, command lists yes)";
+        Check(PerfReport.Drawn(new StringReader("[vulkan] drawing with NVIDIA GeForce RTX 3060 Ti (Vulkan 1.4.357, driver 621.47, 0x9b4bc000)\n[boot] x\n")) == ("NVIDIA GeForce RTX 3060 Ti", "621.47") &&
+              PerfReport.Drawn(new StringReader("[vulkan] drawing with A (B) C (Vulkan 1.1.0, driver 2.0.353, 0x1)\n" + d3d + "\n")) == ("AMD Radeon RX 6800 XT", "32.0.21042.62") && PerfReport.Drawn(new StringReader("[status] vulkan (X): 5 frames")) == null,
+              "the card the game drew with: its log's last such line");
         var pc = PerfReport.Pc();
+        if (OperatingSystem.IsWindows()) Console.WriteLine("this PC's cards: " + pc.GetValueOrDefault("gpus") + ", driver " + pc.GetValueOrDefault("gpu_driver"));
+        Check(!pc.ContainsKey("gpus") || (string)pc["gpu_from"] == "list" && pc.ContainsKey("gpu") == !((string)pc["gpus"]).Contains("; "), "this PC's cards: one is named only where there is one");
         Check(pc.ContainsKey("cpu_threads") && !System.Text.Json.JsonSerializer.Serialize(pc).Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase), "this PC's kind has no user name");
         string troot = Path.Combine(Path.GetTempPath(), "os-core-perf-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(troot);

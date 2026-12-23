@@ -171,6 +171,7 @@ namespace OpenSmash.Core
         {
             var p = PerfReport.Pc();
             if (log == null) return p;
+            PerfReport.SetDrawn(p, PerfReport.Drawn(new StringReader(log)));
             var r = Regex.Match(log, @"renderer:?\s*(?:is )?(vulkan|d3d11|direct3d 11|metal)", RegexOptions.IgnoreCase);
             if (r.Success) p["renderer"] = r.Groups[1].Value.ToLowerInvariant().Replace("direct3d 11", "d3d11");
             return p;
@@ -196,6 +197,7 @@ namespace OpenSmash.Core
             string text = File.Exists(playLog) ? LogText(playLog) : null;
             var own = Names(root, names);
             var pc = Pc(text);
+            PerfReport.SetDrawn(pc, PerfReport.DrawnIn(playLog));   // (the whole log: text is its start and its end)
             var items = new List<Item>();
             var pending = CrashReport.Pending(root, startedUtc, exitCode, windows, mac, Environment.GetEnvironmentVariable(ExitCodeReport.Variable));
             if (Sessions(root))
