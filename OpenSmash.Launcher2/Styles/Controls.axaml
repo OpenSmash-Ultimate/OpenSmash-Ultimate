@@ -173,6 +173,16 @@
   <Style Selector="Button.primary:disabled">
     <Setter Property="Opacity" Value="0.55" />
   </Style>
+  <!-- the same, field-sized (Install, Update, Add DLC files): the main thing to press in a panel -->
+  <Style Selector="Button.primary.compact">
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="MinWidth" Value="140" />
+    <Setter Property="Padding" Value="22,0" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
 
   <!-- a field-sized button in a settings row (Edit controllers.ini) -->
   <Style Selector="Button.secondary">
@@ -375,6 +385,72 @@
     <Setter Property="Height" Value="30" />
   </Style>
 
+  <!-- ============================================================ Manage install panels, controller screens -->
+  <!-- the side nav's group heading ("MANAGE INSTALL"): a line, then small letters; not a tab -->
+  <Style Selector="ListBox.sidenav > ListBoxItem.heading">
+    <Setter Property="Padding" Value="20,18,20,4" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem.heading /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="TextBlock.nav-heading">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1.5" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+  </Style>
+  <!-- a box round a panel's main state (Update, SSBU Arena, DLC) -->
+  <Style Selector="Border.panel">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Padding" Value="26,22" />
+  </Style>
+  <Style Selector="Border.panel.bad">
+    <Setter Property="BorderBrush" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <Style Selector="TextBlock.help.bad">
+    <Setter Property="Foreground" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <!-- a mapping this pad's own section sets (Button layout), not the pad's default -->
+  <Style Selector="TextBlock.help.own">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <!-- a small button in a list row (Set, Default) -->
+  <Style Selector="Button.small">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="MinWidth" Value="64" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.small.quiet">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="Button.small.capturing">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.small:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <!-- Remove SSBU Arena: a plain button with the danger color -->
+  <Style Selector="Button.secondary.danger-text">
+    <Setter Property="Foreground" Value="{DynamicResource BadBrush}" />
+  </Style>
+
   <!-- ============================================================ narrow and short windows
        Like CSS @container queries: "topbar" is the top bar, "page" the page area (MainWindow.axaml). They are last in
        this file on purpose: in Avalonia the later of two matching styles wins (not the more specific one, as in CSS). -->
@@ -396,7 +472,10 @@
   <ContainerQuery Name="page" Query="max-width:1080">
     <!-- (the tabs by their icons only; the name is the icon's tooltip) -->
     <Style Selector="ListBox.sidenav"><Setter Property="Width" Value="68" /></Style>
-    <Style Selector="TextBlock.tab-label"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="TextBlock.tab-label, TextBlock.nav-heading"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="ListBox.sidenav > ListBoxItem.heading"><Setter Property="Padding" Value="20,10,20,0" /></Style>
+    <!-- (Button layout's sixteen buttons in one column) -->
+    <Style Selector="UniformGrid.remap-grid"><Setter Property="Columns" Value="1" /></Style>
   </ContainerQuery>
   <ContainerQuery Name="page" Query="max-width:1240">
     <Style Selector="TextBlock.display.hero"><Setter Property="FontSize" Value="92" /></Style>

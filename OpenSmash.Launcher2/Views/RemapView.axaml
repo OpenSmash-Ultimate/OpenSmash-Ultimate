@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.RemapView"
+             x:DataType="vm:RemapViewModel">
+  <!-- Settings > Controls > Button layout (ViewModels/RemapViewModel.cs) -->
+  <StackPanel Spacing="18" Margin="0,22,0,0">
+    <TextBlock Classes="help" Text="{Binding HelpText}" TextWrapping="Wrap" MaxWidth="760" HorizontalAlignment="Left" />
+
+    <!-- the pad, and the file itself -->
+    <WrapPanel ItemSpacing="12" LineSpacing="12">
+      <ComboBox Classes="setting" Width="360" ItemsSource="{Binding Pads}" SelectedItem="{Binding SelectedPad}"
+                IsVisible="{Binding HasPads}" PlaceholderText="{Binding NoPadText}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:PadChoiceViewModel">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <Border Classes="notice" IsVisible="{Binding !HasPads}" Padding="16,10">
+        <TextBlock Text="{Binding NoPadText}" FontSize="15" />
+      </Border>
+      <Button Classes="secondary" Content="{Binding ResetText}" Command="{Binding ResetPadCommand}" IsEnabled="{Binding Ready}" />
+      <Button Classes="secondary" Content="{Binding OpenText}" Command="{Binding OpenFileCommand}" />
+    </WrapPanel>
+
+    <!-- the sixteen console buttons -->
+    <ItemsControl ItemsSource="{Binding Buttons}" IsEnabled="{Binding Ready}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate><UniformGrid Classes="remap-grid" Columns="2" ColumnSpacing="32" /></ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:RemapButtonViewModel">
+          <Border Classes="row" Padding="0,10">
+            <Grid ColumnDefinitions="150,*,Auto" ColumnSpacing="12">
+              <TextBlock Classes="label" FontSize="16" Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap" />
+              <TextBlock Grid.Column="1" Classes="help" Classes.own="{Binding IsOwn}" Text="{Binding Shown}"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Shown}" />
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                <Button Classes="small" Classes.capturing="{Binding IsCapturing}" Content="{Binding SetText}" Command="{Binding SetCommand}" />
+                <Button Classes="small quiet" Content="{Binding DefaultText}" Command="{Binding DefaultCommand}" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <WrapPanel ItemSpacing="12" LineSpacing="12" IsEnabled="{Binding Ready}">
+      <Button Classes="secondary" Content="{Binding DpadText}" Command="{Binding ToggleDpadCommand}" />
+      <Button Classes="secondary" Content="{Binding TauntText}" Command="{Binding ToggleTauntsCommand}" />
+    </WrapPanel>
+
+    <TextBlock Classes="help" Classes.bad="{Binding StatusBad}" Text="{Binding Status}" TextWrapping="Wrap" />
+    <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding AppliesText}" />
+  </StackPanel>
+</UserControl>

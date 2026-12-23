@@ -86,7 +86,49 @@ if (tall) window.Height = 2400;   // (tall enough for a whole tab; --no-tall kee
 foreach (var tab in model.Settings.Tabs.ToList())
 {
     model.Settings.SelectedTab = tab;
+    if (tab.Panel != null) { Thread.Sleep(300); Settle(); }
+    // (Update looks at GitHub once: its answer is waited for, up to a minute)
+    for (int i = 0; i < 240 && tab.Panel is UpdateViewModel { Busy: true }; i++) { Thread.Sleep(250); Settle(); }
     Capture("settings-" + tab.Id.ToLowerInvariant().Replace(" & ", "-").Replace(' ', '-'));
+}
+
+// The controller screens, with a simulated pad (never the PC's own: SDL is not opened)
+var pad = new FakePads();
+PadPanelViewModel.TestSource = () => pad;
+model.Settings.ShowTab("Controls");
+model.Settings.Run("remap");
+Settle();
+Capture("settings-remap");
+var remap = (RemapViewModel)model.Settings.Screen!;
+remap.BeginCapture("A");
+Capture("settings-remap-capture");
+model.Settings.Escape();
+model.Settings.Escape();
+model.Settings.Run("sticks");
+Thread.Sleep(50);
+Settle();
+Capture("settings-sticks");
+var sticks = (SticksViewModel)model.Settings.Screen!;
+sticks.Left.CalibrateCommand.Execute(null);
+pad.Left = (30000, 2000);
+for (int i = 0; i < 6; i++) { Thread.Sleep(20); Settle(); }
+Capture("settings-sticks-calibrating");
+model.Settings.Escape();
+model.Settings.Escape();
+
+// The SSBU Arena tab with no SSBU Arena installed (a made-up install_path.txt that is not there): its look reads
+// GitHub's release list, nothing is installed or run.
+if (OperatingSystem.IsWindows())
+{
+    // --arena-install <install_path.txt | default>: an installed SSBU Arena instead, looked at only (--os-status)
+    int installAt = Array.IndexOf(args, "--arena-install");
+    string? installFile = installAt < 0 ? Path.Combine(output, "no-arena", "install_path.txt")
+        : args[installAt + 1] == "default" ? null : args[installAt + 1];
+    var link = ArenaLink.Create(project, installFile)!;
+    model.Settings.Screen = new ArenaViewModel(link);
+    for (int i = 0; i < 120 && ((ArenaViewModel)model.Settings.Screen).Heading is "SSBU Arena" or "Install not finished" && i < 120; i++) { Thread.Sleep(250); Settle(); }
+    Capture("settings-ssbu-arena");
+    model.Settings.Screen = null;
 }
 // --write-check changes a few rows the way the page does (through the rows' properties), so the folder's diff shows what a
 // change writes. Only run it against a copy.
@@ -136,6 +178,31 @@ if (args.Contains("--write-check"))
         Capture("settings-online-yuzu");
     }
 
+    // Button layout: A set to the pad's bottom face button, D-pad moves on; Calibrate sticks: the left dead zone to 12.
+    // Both land in the pad's own [device <GUID>] section of controllers.ini.
+    model.Settings.ShowTab("Controls");
+    model.Settings.Run("remap");
+    Settle();
+    var remapW = (RemapViewModel)model.Settings.Screen!;
+    remapW.BeginCapture("A");
+    pad.Held.Add("south");
+    for (int i = 0; i < 4; i++) { Thread.Sleep(30); Settle(); }
+    pad.Held.Clear();
+    remapW.ToggleDpadCommand.Execute(null);
+    Console.WriteLine("remap: " + remapW.Status);
+    model.Settings.Run("sticks");
+    Settle();
+    var sticksW = (SticksViewModel)model.Settings.Screen!;
+    sticksW.Left.Deadzone = 12;
+    Console.WriteLine("sticks: " + sticksW.Status);
+    model.Settings.Screen = null;
+    // Storage's Save disk space (config\save_disk.txt)
+    model.Settings.ShowTab("Storage");
+    Settle();
+    var storage = (StorageViewModel)model.Settings.Body!;
+    storage.SaveDisk = !storage.SaveDisk;
+    Console.WriteLine("storage: " + storage.Status);
+
     if (arena != null)
     {
         // an SSBU Arena row, and a row both games have (written to OpenSmash's file, then sent to SSBU Arena)
@@ -154,3 +221,16 @@ if (args.Contains("--write-check"))
     }
 }
 return failures;
+
+/// <summary>One made-up pad: what it holds and where its sticks are is set by the harness.</summary>
+sealed class FakePads : OpenSmash.Launcher.IPadSource
+{
+    public readonly HashSet<string> Held = new();
+    public (int X, int Y) Left = (9000, -6000), Right = (0, 0);
+    static readonly OpenSmash.Launcher.PadDevice Pad = new(7, "Xbox Series X Controller", "xboxone", "0300d2c75e040000120b000015057200");
+    public string Problem => "";
+    public IReadOnlyList<OpenSmash.Launcher.PadDevice> Pads() => [Pad];
+    public ISet<string> Pressed(uint id) => new HashSet<string>(Held);
+    public (int X, int Y) Stick(uint id, bool right) => right ? Right : Left;
+    public void Dispose() { }
+}

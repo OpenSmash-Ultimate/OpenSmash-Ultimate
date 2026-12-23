@@ -22,6 +22,17 @@
     <!-- (the Yuzu room's saved room, config/yuzu_client.json: the Windows launcher's, no window code) -->
     <Compile Include="../OpenSmash.Launcher/YuzuRoomSettings.cs" Link="Shared/YuzuRoomSettings.cs" />
     <Compile Include="../OpenSmash.Avalonia/Core/ThemePresets.cs" Link="Shared/ThemePresets.cs" />
+    <!-- (the controller pages: the game's own SDL read the way the game reads it, controllers.ini's [device ...]
+         sections, and the stick measurement; none of them draws anything) -->
+    <Compile Include="../OpenSmash.Avalonia/PadProbe.cs" Link="Shared/PadProbe.cs" />
+    <Compile Include="../OpenSmash.Avalonia/PadProbeSdl2.cs" Link="Shared/PadProbeSdl2.cs" />
+    <Compile Include="../OpenSmash.Avalonia/PadProfile.cs" Link="Shared/PadProfile.cs" />
+    <Compile Include="../OpenSmash.Launcher/StickCalibration.cs" Link="Shared/StickCalibration.cs" />
+    <!-- (the OpenSmash folder's programs: its Python, the game, the setup script; and how they are run) -->
+    <Compile Include="../OpenSmash.Avalonia/Core/Project.cs" Link="Shared/Project.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/Commands.cs" Link="Shared/Commands.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/ProcessRunner.cs" Link="Shared/ProcessRunner.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/ShaderWarm.cs" Link="Shared/ShaderWarm.cs" />
     <ProjectReference Include="../OpenSmash.Core/OpenSmash.Core.csproj" />
   </ItemGroup>
 

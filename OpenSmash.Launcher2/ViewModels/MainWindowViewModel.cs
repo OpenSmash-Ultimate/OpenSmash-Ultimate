@@ -54,6 +54,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject
     partial void OnSelectedNavChanged(NavItemViewModel? value)
     {
         if (value == null) return;
+        if (CurrentPage != null && CurrentPage != value.Page) CurrentPage.OnHidden();
         CurrentPage = value.Page;
         value.Page.OnShown();
     }

@@ -66,15 +66,23 @@
     <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*" IsVisible="{Binding HasProject}">
 
       <!-- the tabs -->
-      <ListBox Classes="sidenav" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" VerticalAlignment="Top">
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="vm:SettingsTabViewModel">
+      <!-- the tabs; "Manage install" heads the install's own tabs (a heading cannot be chosen: SettingsView.axaml.cs) -->
+      <ListBox Classes="sidenav" ItemsSource="{Binding Nav}" SelectedItem="{Binding SelectedEntry}" VerticalAlignment="Top"
+               ContainerPrepared="Nav_ContainerPrepared">
+        <ListBox.DataTemplates>
+          <DataTemplate DataType="vm:SettingsTabViewModel">
             <StackPanel Orientation="Horizontal" Spacing="18" ToolTip.Tip="{Binding Title}">
               <c:Icon Data="{Binding Icon}" Width="26" Height="26" />
               <TextBlock Classes="tab-label" Text="{Binding Title}" VerticalAlignment="Center" />
             </StackPanel>
           </DataTemplate>
-        </ListBox.ItemTemplate>
+          <DataTemplate DataType="vm:SideNavHeading">
+            <StackPanel Spacing="14">
+              <Rectangle Height="1" Fill="{DynamicResource LineBrush}" />
+              <TextBlock Classes="nav-heading" Text="{Binding Title}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.DataTemplates>
       </ListBox>
 
       <Rectangle Grid.Column="1" Width="1" Fill="{DynamicResource LineBrush}" Margin="28,4,0,48" />
@@ -82,9 +90,13 @@
       <!-- the chosen tab's rows -->
       <ScrollViewer Grid.Column="2" Classes="tab-body">
         <StackPanel MaxWidth="1180" HorizontalAlignment="Stretch">
+          <!-- a screen opened from a row says where Back goes ("‹ Controls") -->
+          <Button Classes="link" Command="{Binding BackCommand}" IsVisible="{Binding HasBack}" Padding="0" Margin="0,0,0,8">
+            <TextBlock Text="{Binding BackText}" />
+          </Button>
           <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
-            <TextBlock Classes="page-title" Text="{Binding SelectedTab.Title, FallbackValue=''}" />
-            <Button Grid.Column="1" Classes="link" Command="{Binding ResetDefaultsCommand}" VerticalAlignment="Center">
+            <TextBlock Classes="page-title" Text="{Binding BodyTitle}" />
+            <Button Grid.Column="1" Classes="link" Command="{Binding ResetDefaultsCommand}" VerticalAlignment="Center" IsVisible="{Binding ShowsRows}">
               <TextBlock Text="{Binding ResetText}" TextDecorations="Underline" />
             </Button>
           </Grid>
@@ -94,7 +106,10 @@
             <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" FontSize="15" />
           </Border>
 
-          <ItemsControl ItemsSource="{Binding Sections}">
+          <!-- a Manage install tab, or a screen: its own panel (ViewLocator pairs FooViewModel with Views/FooView) -->
+          <ContentControl Content="{Binding Body}" IsVisible="{Binding !ShowsRows}" />
+
+          <ItemsControl ItemsSource="{Binding Sections}" IsVisible="{Binding ShowsRows}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SettingsSectionViewModel">
                 <StackPanel>

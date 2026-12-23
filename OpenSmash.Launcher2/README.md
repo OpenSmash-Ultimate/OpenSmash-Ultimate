@@ -32,6 +32,7 @@ one), and colors are `{DynamicResource AccentBrush}` and friends, so they follow
 2. `Views/ModsView.axaml` (+ `.axaml.cs` with `InitializeComponent()`), `x:DataType="vm:ModsViewModel"`. The outer panel
    takes `Classes="page"` for the page margins (smaller in small windows), and the title `Classes="display"`.
 3. In `MainWindowViewModel`, put it in the top bar: `Nav.Add(new NavItemViewModel("Mods", new ModsViewModel(...)))`.
+   `OnHidden()` is called when another page is chosen or the window closes (stop timers, release controllers there).
 
 Nothing to register: `ViewLocator.cs` finds `Views/ModsView` from the name `ModsViewModel`, and keeps the view while the
 launcher runs (so a page comes back scrolled where it was).
@@ -39,11 +40,30 @@ launcher runs (so a page comes back scrolled where it was).
 4. Add it to `tests/launcher2_screens/Program.cs` (`model.Show("Mods"); Capture("mods");`) and look at the pictures at
    the three sizes below.
 
+### A screen inside Settings
+
+Settings shows either its rows or one **panel**: a class deriving from `PanelViewModel` (a `PageViewModel` with a
+`Title`, and `Escape()` for the Esc key), drawn by its own `Views/...View.axaml` like any page.
+
+- A tab of its own in the side list: `new SettingsTabViewModel("Storage", new StorageViewModel(root))` in
+  `SettingsViewModel` (Update, Game files, Storage and SSBU Arena are made this way, under the "Manage install" heading).
+- A screen opened by a row's button (Back returns to the tab): in `SettingsViewModel.Run(key)`,
+  `Screen = new RemapViewModel(root);` (Button layout and Calibrate sticks).
+- Controller screens derive from `PadPanelViewModel`: it lists the pads (read through the game's own SDL3), polls them
+  every 16 ms while shown, and writes `config/controllers.ini`.
+
 ## Shared pieces a page can use
 
 - **Background work**: `var job = Jobs.Instance.Start("Downloading", cancel: ...)`, then `job.Report("12 of 40 files",
   30)`, `job.Finish()` or `job.Fail("why")`. A card at the bottom right shows it, whichever page is open.
-- **A question**: `if (await Dialogs.Instance.ConfirmAsync("Remove this mod?", "...", "Remove", danger: true))`.
+- **A question**: `if (await Dialogs.Instance.ConfirmAsync("Remove this mod?", "...", "Remove", danger: true))`;
+  `ConfirmWithCheckAsync(...)` adds a check box ("Keep my saves") and returns both answers.
+- **Picking files or a folder**: `Pickers.FolderAsync(title)`, `Pickers.FilesAsync(title, "Game files", "*.nsp")`.
+- **Running a tool of the project**: `Tools.Project(root)` (null unless it is a full OpenSmash folder), then
+  `Tools.RunAsync(project, Tools.Python(project, "tools/x.py", args), "x.log", line => ..., cancel)`: it returns the exit
+  code and the last lines, and keeps a log in `build\logs`.
+- **Shaders**: `ShaderService` (one, in `SettingsViewModel.Shaders`) compiles them in the background and says how far
+  along it is; Update runs it after updating.
 - **A notice on a page**: `Border Classes="notice"` (or `notice error`), as Settings uses.
 - **Cards**: `Border Classes="card"`.
 - **Text**: `UiText.T("English text")` translates through `locales/*.json` (English when a language lacks it).
@@ -59,6 +79,10 @@ dotnet run --project tests/launcher2_screens -- <copy of an OpenSmash folder> <o
     [--arena-json <saved SSBU-Arena.exe --settings-get line>] [--size 1280x720] [--no-tall] [--theme "Solarized Light"] [--write-check]
 ```
 
+`--arena-install <SSBU Arena folder | default>` adds the SSBU Arena tab, reading that install's state (read only: it
+installs, updates and removes nothing). Controller screens are drawn with a pretend Xbox pad (`FakePads` in the
+harness), so no pad needs to be plugged in.
+
 Worth checking each change at `1440x900`, `1280x720` (a 1080p screen at 150 %) and `1000x620` (the smallest window),
 and with a light theme. `--write-check` changes a few settings the way the page does: run it on a copy and `git diff`
 the copy to see exactly what was written.
@@ -66,8 +90,4 @@ the copy to see exactly what was written.
 ## Not built yet
 
 - Play (the button is there, greyed out), Mods, News.
-- Settings rows still greyed out: Add DLC or change game files, Button layout, Calibrate sticks, Preload shaders (each
-  is a screen or a job of its own).
-- What the Windows launcher has under Settings > Manage install: Update, DLC, Storage; and SSBU Arena's install, update
-  and remove.
 - Signing in (the top bar shows "Not signed in").

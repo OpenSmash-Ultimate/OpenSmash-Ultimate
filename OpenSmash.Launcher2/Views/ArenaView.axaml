@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.ArenaView"
+             x:DataType="vm:ArenaViewModel">
+  <!-- Settings > Manage install > SSBU Arena (ViewModels/ArenaViewModel.cs) -->
+  <StackPanel Spacing="18" Margin="0,22,0,0" MaxWidth="900" HorizontalAlignment="Left">
+    <TextBlock Classes="help" Text="{Binding AboutText}" TextWrapping="Wrap" />
+    <Border Classes="panel" Classes.bad="{Binding IsError}">
+      <StackPanel Spacing="10">
+        <WrapPanel ItemSpacing="14">
+          <TextBlock Classes="page-title" Text="{Binding Heading}" />
+          <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding VersionText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{Binding VersionText}" />
+          </Border>
+        </WrapPanel>
+        <TextBlock Classes="help" FontSize="16" Text="{Binding Line}" TextWrapping="Wrap" IsVisible="{Binding Line, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Classes="help" Text="{Binding More}" TextWrapping="Wrap" IsVisible="{Binding More, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <StackPanel Spacing="8" IsVisible="{Binding IsWorking}">
+          <ProgressBar Value="{Binding Percent}" IsIndeterminate="{Binding IsIndeterminate}" Height="6" MinWidth="0" />
+          <TextBlock Classes="help" Text="{Binding ProgressText}" TextWrapping="Wrap" />
+        </StackPanel>
+        <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding InstallDir}"
+                   IsVisible="{Binding InstallDir, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" />
+        <WrapPanel ItemSpacing="12" LineSpacing="12" Margin="0,8,0,0">
+          <Button Classes="primary compact" Content="{Binding MainText}" Command="{Binding MainCommand}" IsVisible="{Binding HasMain}" />
+          <Button Classes="secondary" Content="{Binding ChooseFolderText}" Command="{Binding ChooseFolderCommand}" IsVisible="{Binding CanChooseFolder}" />
+          <Button Classes="secondary" Content="{Binding CancelText}" Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" />
+          <Button Classes="secondary" Content="{Binding OpenSettingsText}" Command="{Binding OpenSettingsCommand}" IsVisible="{Binding CanOpenSettings}" />
+          <Button Classes="link" Content="{Binding DetailsText}" Command="{Binding ToggleDetailsCommand}" IsVisible="{Binding HasDetails}" VerticalAlignment="Center" />
+        </WrapPanel>
+        <TextBlock Classes="help" Text="{Binding Details}" TextWrapping="Wrap" IsVisible="{Binding ShowDetails}" FontFamily="Consolas,Menlo,monospace" FontSize="13" />
+      </StackPanel>
+    </Border>
+    <TextBlock Classes="help" FontSize="16" Classes.bad="{Binding IsError}" Text="{Binding Note}" TextWrapping="Wrap"
+               IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <Button Classes="secondary danger-text" Content="{Binding RemoveText}" Command="{Binding RemoveCommand}" IsVisible="{Binding CanRemove}" HorizontalAlignment="Left" Margin="0,18,0,0" />
+  </StackPanel>
+</UserControl>

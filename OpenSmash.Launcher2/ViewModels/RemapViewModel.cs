@@ -1,0 +1,161 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using OpenSmash.Launcher;
+using OpenSmash.Launcher2.Services;
+
+namespace OpenSmash.Launcher2.ViewModels;
+
+/// <summary>One console button of the Button layout screen: what it is now, Set (then press the pad's button), Default.</summary>
+internal sealed partial class RemapButtonViewModel(RemapViewModel owner, string button) : ObservableObject
+{
+    public string Button { get; } = button;
+    public string Label { get; } = UiText.T(PadProfile.ButtonLabel(button));
+    [ObservableProperty] private string _shown = "";
+    [ObservableProperty] private bool _isCapturing;
+    /// <summary>Set by this pad's own section (not the pad's defaults, or another section such as its type's).</summary>
+    [ObservableProperty] private bool _isOwn;
+    public string DefaultText => UiText.T("Default");
+    public string SetText => IsCapturing ? UiText.T("Press…") : UiText.T("Set");
+    partial void OnIsCapturingChanged(bool value) => OnPropertyChanged(nameof(SetText));
+
+    [RelayCommand] void Set() => owner.BeginCapture(Button);
+    [RelayCommand] void Default() => owner.Write(Button, null);
+}
+
+/// <summary>
+/// Settings > Controls > Button layout (OpenSmash.Avalonia's Visuals/RemapArtwork.cs RemapState, the Windows launcher's
+/// RemapPage.cs): pick a pad, press Set beside a console button, then the pad's button for it. Written to the pad's
+/// [device &lt;GUID&gt;] section of controllers.ini.
+/// </summary>
+internal sealed partial class RemapViewModel : PadPanelViewModel
+{
+    ISet<string> _before = new HashSet<string>();
+    DateTime _captureUntil;
+    string? _capturing;
+
+    public override string Title => UiText.T("Button layout");
+    public ObservableCollection<RemapButtonViewModel> Buttons { get; } = new();
+    [ObservableProperty] private string _dpadText = "";
+    [ObservableProperty] private string _tauntText = "";
+    public string ResetText => UiText.T("Reset controller");
+    public string OpenText => UiText.T("Open controllers.ini");
+    public string HelpText => UiText.T("Press Set beside a button, then the button on your controller that should do it. Saved for this model of controller, on any port.");
+
+    public RemapViewModel(string root, Func<IPadSource>? makeSource = null) : base(root, makeSource)
+    {
+        foreach (string b in PadProfile.Buttons) Buttons.Add(new RemapButtonViewModel(this, b));
+        Show();
+    }
+
+    protected override bool CanRescan => _capturing == null;
+
+    protected override void Stopping() => EndCapture();
+
+    protected override void PadChanged()
+    {
+        EndCapture();
+        Show();
+    }
+
+    /// <summary>The rows and switches as the pad's sections say now.</summary>
+    void Show()
+    {
+        var pad = Pad;
+        string ini = pad == null ? "" : IniText();
+        foreach (var row in Buttons)
+        {
+            if (pad == null) { row.Shown = ""; row.IsOwn = false; continue; }
+            var (value, from) = PadProfile.Effective(ini, pad.Guid, pad.Name, pad.Type, row.Button);
+            string shown = string.Join(" + ", value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => UiText.T(PadProfile.SourceLabel(s))));
+            bool own = from.Equals(PadProfile.SectionFor(pad.Guid), StringComparison.OrdinalIgnoreCase);
+            row.Shown = shown + (from == "" || own ? "" : "  (" + from + ")");
+            row.IsOwn = own;
+        }
+        DpadText = UiText.T("D-pad moves") + ": " + Switch(ini, "dpad_moves");
+        TauntText = UiText.T("Stick taunts") + ": " + Switch(ini, "stick_taunts");
+        OnPropertyChanged(nameof(Ready));
+    }
+
+    string Switch(string ini, string key) =>
+        Pad is { } pad && PadProfile.Effective(ini, pad.Guid, pad.Name, pad.Type, key).Value.Equals("on", StringComparison.OrdinalIgnoreCase)
+            ? UiText.T("On") : UiText.T("Off");
+
+    public void BeginCapture(string button)
+    {
+        if (!Ready || Pad is not { } pad) return;
+        EndCapture();
+        _capturing = button;
+        _before = Source!.Pressed(pad.Id);
+        _captureUntil = DateTime.UtcNow.AddSeconds(8);
+        Buttons.First(b => b.Button == button).IsCapturing = true;
+        SetStatus(string.Format(UiText.T("Press a button for {0}. Esc to cancel."), UiText.T(PadProfile.ButtonLabel(button))), false);
+    }
+
+    void EndCapture()
+    {
+        _capturing = null;
+        foreach (var row in Buttons) row.IsCapturing = false;
+    }
+
+    public override bool Escape()
+    {
+        if (_capturing == null) return false;
+        EndCapture();
+        SetStatus(UiText.T("Cancelled."), false);
+        return true;
+    }
+
+    protected override void Poll()
+    {
+        if (_capturing == null || Pad is not { } pad || Source == null) return;
+        var now = Source.Pressed(pad.Id);
+        string? pressed = PadProfile.NewlyPressed(_before, now);
+        _before = new HashSet<string>(_before.Intersect(now));   // (let go since: pressing it again counts)
+        if (pressed != null)
+        {
+            string button = _capturing;
+            EndCapture();
+            Write(button, pressed);
+        }
+        else if (DateTime.UtcNow > _captureUntil)
+        {
+            EndCapture();
+            SetStatus(UiText.T("No button pressed. Try again."), false);
+        }
+    }
+
+    public void Write(string key, string? value)
+    {
+        if (Pad is not { } pad) return;
+        string text = PadProfile.Set(IniText(), PadProfile.SectionFor(pad.Guid), key, value, pad.Name + " (" + pad.Type + ")");
+        if (!Save(text)) return;
+        if (PadProfile.Buttons.Contains(key))
+            SetStatus(value == null
+                ? string.Format(UiText.T("{0} is back to default."), UiText.T(PadProfile.ButtonLabel(key)))
+                : string.Format(UiText.T("{0} is now {1}."), UiText.T(PadProfile.ButtonLabel(key)), UiText.T(PadProfile.SourceLabel(value))), false);
+        else SetStatus(UiText.T("Saved."), false);
+        Show();
+    }
+
+    void Toggle(string key)
+    {
+        if (Pad is not { } pad) return;
+        bool on = PadProfile.Effective(IniText(), pad.Guid, pad.Name, pad.Type, key).Value.Equals("on", StringComparison.OrdinalIgnoreCase);
+        Write(key, on ? "off" : "on");
+    }
+
+    [RelayCommand] void ToggleDpad() => Toggle("dpad_moves");
+    [RelayCommand] void ToggleTaunts() => Toggle("stick_taunts");
+
+    [RelayCommand]
+    void ResetPad()
+    {
+        if (Pad is not { } pad) return;
+        string text = IniText();
+        foreach (string k in PadProfile.Buttons.Concat(PadProfile.Switches)) text = PadProfile.Set(text, PadProfile.SectionFor(pad.Guid), k, null);
+        if (Save(text)) SetStatus(UiText.T("Controller reset."), false);
+        Show();
+    }
+}

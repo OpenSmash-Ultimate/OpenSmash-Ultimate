@@ -38,6 +38,8 @@ public sealed partial class MainWindow : Window
             sent = true;
             Close();
         };
+        // (a controller page open at the end lets go of the pads)
+        Closed += (_, _) => (DataContext as MainWindowViewModel)?.CurrentPage?.OnHidden();
     }
 
     // Windows: the window keeps its native frame (resizing at the edges, snap layouts, the shadow) but draws its own title

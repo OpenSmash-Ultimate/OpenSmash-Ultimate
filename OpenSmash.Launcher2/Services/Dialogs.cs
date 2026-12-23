@@ -16,12 +16,25 @@ internal sealed partial class Dialogs : ObservableObject
 
     [ObservableProperty] private Dialog? _current;
 
-    public Task<bool> ConfirmAsync(string title, string message, string confirm, bool danger = false)
+    public Task<bool> ConfirmAsync(string title, string message, string confirm, bool danger = false) =>
+        Ask(title, message, confirm, danger, null, false).Result;
+
+    /// <summary>A question with a box to tick ("Keep my saves"): whether it was confirmed, and whether the box was ticked.</summary>
+    public async Task<(bool Yes, bool Checked)> ConfirmWithCheckAsync(string title, string message, string confirm, string check,
+        bool isChecked, bool danger = false)
+    {
+        var dialog = Ask(title, message, confirm, danger, check, isChecked);
+        bool yes = await dialog.Result;
+        return (yes, dialog.IsChecked);
+    }
+
+    Dialog Ask(string title, string message, string confirm, bool danger, string? check, bool isChecked)
     {
         Current?.Answer(false);   // (one question at a time: an earlier one is answered no)
-        var dialog = new Dialog(this, UiText.T(title), UiText.T(message), UiText.T(confirm), danger);
+        var dialog = new Dialog(this, UiText.T(title), message, UiText.T(confirm), danger,
+            check == null ? "" : UiText.T(check), isChecked);
         Current = dialog;
-        return dialog.Result;
+        return dialog;
     }
 
     internal void Close(Dialog dialog)
@@ -30,8 +43,12 @@ internal sealed partial class Dialogs : ObservableObject
     }
 }
 
-internal sealed partial class Dialog(Dialogs owner, string title, string message, string confirmText, bool isDanger) : ObservableObject
+internal sealed partial class Dialog(Dialogs owner, string title, string message, string confirmText, bool isDanger,
+    string checkText = "", bool isChecked = false) : ObservableObject
 {
+    public string CheckText { get; } = checkText;
+    public bool HasCheck => CheckText.Length > 0;
+    [ObservableProperty] private bool _isChecked = isChecked;
     readonly TaskCompletionSource<bool> _result = new();
 
     public string Title { get; } = title;

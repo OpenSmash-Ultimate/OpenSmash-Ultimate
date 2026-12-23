@@ -115,7 +115,8 @@
             <Border Classes="dialog">
               <StackPanel Spacing="14">
                 <TextBlock Classes="page-title" Text="{Binding Title}" TextWrapping="Wrap" />
-                <TextBlock Classes="help" FontSize="16" Text="{Binding Message}" />
+                <TextBlock Classes="help" FontSize="16" Text="{Binding Message}" TextWrapping="Wrap" />
+                <CheckBox IsVisible="{Binding HasCheck}" IsChecked="{Binding IsChecked}" Content="{Binding CheckText}" FontSize="16" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,14,0,0">
                   <Button Classes="secondary" Command="{Binding CancelCommand}" Content="{Binding CancelText}" />
                   <Button Classes="secondary confirm" Classes.danger="{Binding IsDanger}" Command="{Binding ConfirmCommand}"

@@ -139,7 +139,7 @@ internal sealed class SettingsService
     {
         _ when OnlineKeys.Contains(key) => OnlineSettings.Listed(key, Lobby, RegionOverride),
         "aspect" or "view" => !OperatingSystem.IsMacOS(),   // (the wider shapes are not on macOS yet: gpu_display.c)
-        "preload_shaders" => false,                         // (only while shaders are pending: comes with the Play page)
+        "preload_shaders" => !OperatingSystem.IsMacOS(),    // (Metal makes its own cache as the game plays: nothing to compile)
         _ => true,
     };
 
@@ -151,7 +151,6 @@ internal sealed class SettingsService
         _ when OnlineKeys.Contains(key) => OnlineSettings.Shown(key, Lobby, RegionOverride),
         "view" => Value("aspect") != "16:9",
         "motion" => Value("frame_rate") != "60",
-        "game_files" or "preload_shaders" or "remap" or "sticks" => false,   // (their pages are not in this launcher yet)
         _ => true,
     };
 

@@ -28,6 +28,10 @@ internal sealed class ArenaLink
     DateTime _loadedAt = DateTime.MinValue;
     bool _loading, _sending;
 
+    /// <summary>SSBU-Arena.exe's hand-off itself (install, update, remove: the SSBU Arena tab). One for the launcher: a setup
+    /// it starts is followed by the same one (a second would see setup.pid and follow it as another launcher's).</summary>
+    public ArenaHandoff? Handoff => _handoff;
+
     /// <summary>SSBU Arena's rows as last read (null: not installed, too old, or not read yet).</summary>
     public ArenaSettings? Settings { get; private set; }
 

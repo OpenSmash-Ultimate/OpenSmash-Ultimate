@@ -47,10 +47,10 @@ internal abstract partial class SettingRowViewModel : ObservableObject
         Refreshing = true;
         try
         {
-            IsEnabled = service.Enabled(Key);
+            IsEnabled = service.Enabled(Key) && Owner.Usable(Key);
             Badge = UiText.T(service.Badge(Key));
-            // (a row both games have says so when SSBU Arena's side differs)
-            string help = UiText.T(Spec.Help), note = UiText.T(service.Note(Key));
+            // (a row both games have says so when SSBU Arena's side differs; a button row may say how things stand)
+            string help = UiText.T(Spec.Help), note = UiText.T(service.Note(Key) is { Length: > 0 } n ? n : Owner.Status(Key) ?? "");
             Help = note.Length == 0 ? help : help.Length == 0 ? note : help + " " + note;
             Load(service);
         }
@@ -196,11 +196,11 @@ internal sealed partial class TextRowViewModel : SettingRowViewModel
 
 internal sealed partial class ButtonRowViewModel : SettingRowViewModel
 {
-    public string ButtonText => UiText.T(Spec.Labels is { Length: > 0 } l ? l[0] : "Open");
+    public string ButtonText => UiText.T(Owner.ButtonText(Key) ?? (Spec.Labels is { Length: > 0 } l ? l[0] : "Open"));
 
     public ButtonRowViewModel(SettingsViewModel owner, SettingSpec spec) : base(owner, spec) { }
 
-    protected override void Load(SettingsService service) { }
+    protected override void Load(SettingsService service) => OnPropertyChanged(nameof(ButtonText));
 
     public override void Retranslate()
     {

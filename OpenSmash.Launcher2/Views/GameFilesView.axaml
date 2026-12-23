@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.GameFilesView"
+             x:DataType="vm:GameFilesViewModel">
+  <!-- Settings > Manage install > Game files (ViewModels/GameFilesViewModel.cs) -->
+  <StackPanel Spacing="16" Margin="0,22,0,0" MaxWidth="980" HorizontalAlignment="Left">
+    <Border Classes="notice" Classes.error="{Binding StatusBad}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontSize="15" />
+    </Border>
+
+    <TextBlock Classes="section" Text="{Binding DlcHeading}" />
+    <Border Classes="panel">
+      <StackPanel Spacing="10">
+        <TextBlock Classes="page-title" Text="{Binding DlcCount}" />
+        <TextBlock Classes="help" FontSize="16" Text="{Binding DlcText}" TextWrapping="Wrap" />
+        <WrapPanel ItemSpacing="12" LineSpacing="12" Margin="0,8,0,0">
+          <Button Classes="primary compact" Content="{Binding AddFilesText}" Command="{Binding AddDlcFilesCommand}" IsEnabled="{Binding CanAddDlc}" />
+          <Button Classes="secondary" Content="{Binding AddFolderText}" Command="{Binding AddDlcFolderCommand}" IsEnabled="{Binding CanAddDlc}" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+
+    <TextBlock Classes="section" Text="{Binding FoldersHeading}" Margin="0,14,0,0" />
+    <ItemsControl ItemsSource="{Binding Folders}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:GameFolderViewModel">
+          <Border Classes="row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+              <StackPanel Spacing="5" VerticalAlignment="Center">
+                <TextBlock Classes="label" Text="{Binding Label}" />
+                <TextBlock Classes="help" Text="{Binding Help}" TextWrapping="Wrap" />
+                <TextBlock Classes="help" Foreground="{DynamicResource TextBrush}" Text="{Binding Shown}" TextWrapping="Wrap" />
+                <TextBlock Classes="help" Classes.bad="{Binding IsBad}" Text="{Binding State}"
+                           IsVisible="{Binding State, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
+              <Button Grid.Column="1" Classes="secondary" Content="{Binding ChangeText}" Command="{Binding ChangeCommand}" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <TextBlock Classes="help" Text="{Binding RebuildHelp}" TextWrapping="Wrap" />
+    <WrapPanel ItemSpacing="12" LineSpacing="12">
+      <Button Classes="secondary" Content="{Binding CheckText}" Command="{Binding CheckCommand}" IsEnabled="{Binding CanCheck}" />
+      <Button Classes="secondary" Content="{Binding RebuildText}" Command="{Binding RebuildCommand}" IsEnabled="{Binding CanRebuild}" />
+    </WrapPanel>
+  </StackPanel>
+</UserControl>
