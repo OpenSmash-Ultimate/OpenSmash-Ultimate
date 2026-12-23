@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A pre-release's own data (OpenSmash.Core BetaReport.cs, BetaInstall.cs, BetaClean.cs), without a network: a stable version does nothing
+// of it; the settings and the switch; what is taken from the game's files and the setup's lines; the queue (limits, refused, no network,
+// this day's limit); and names, tags, room codes, addresses, folders and keys planted in every kind of data, none of which may be left.
+// BETA_DUMP=<file>: the requests written there too (for the server's own checker).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using OpenSmash.Core;
+
+static class BetaChecks
+{
+    sealed class Server : HttpMessageHandler
+    {
+        public readonly List<string> Bodies = new List<string>();
+        public Func<JsonElement, (int Status, string Said)> Answer = _ => (200, "ok");   // (Said: every item's status, or per item "a,b,c")
+        public bool Down;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage rq, CancellationToken ct)
+        {
+            if (Down) throw new HttpRequestException("no network");
+            using var gz = new GZipStream(new MemoryStream(await rq.Content.ReadAsByteArrayAsync(ct)), CompressionMode.Decompress);
+            using var r = new StreamReader(gz, Encoding.UTF8);
+            string body = r.ReadToEnd();
+            Bodies.Add(body);
+            using var doc = JsonDocument.Parse(body);
+            var (status, said) = Answer(doc.RootElement);
+            var ids = doc.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString()).ToList();
+            var all = said.Split(',');
+            string json = JsonSerializer.Serialize(new { items = ids.Select((id, k) => new { id, status = all[k % all.Length] }) });
+            return new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(status == 200 ? json : "{\"error\":\"x\"}") };
+        }
+        public List<JsonElement> Items => Bodies.SelectMany(b => JsonDocument.Parse(b).RootElement.GetProperty("items").EnumerateArray()).ToList();
+    }
+
+    // planted: none of it may be left, in any kind of data
+    const string Other = "Zoë: (the) Quick's \"Fox\"", OtherTag = "ZOETAG", Me = "Mario Rossi", Code = "geheim room 7";
+    static readonly string[] Planted =
+    {
+        "Zoë", "Quick's", "ZOETAG", "Mario Rossi", "geheim", "93.184.216", "2606:2800", "1946", "fe80::93b8", "mario.rossi@", "eyJhbGci", "ghp_aaaa", "sb_secret_", "hunter2hunter2",
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "a4:c3:f0", "A4C3F0123456", "HXW10012345678", "FriendsMii", "my private folder", "Luigi Verdi",
+    };
+    static List<string> Left(string t) => Planted.Where(p => t.Contains(p, StringComparison.OrdinalIgnoreCase)).ToList();
+    static string Unescaped(string json) => Regex.Unescape(json.Replace("\\\"", "\"").Replace("\\\\", "/").Replace("\\/", "/"));
+
+    /// <summary>every line of play.log that says a name, a tag, a code or an address, as the runtime writes it</summary>
+    internal static string[] PlantedLines(string n, string c)
+    {
+        const string A = "93.184.216.34:5000", B = "[2606:2800:220:1::1946]:5000";
+        return new[]
+        {
+            "[net] online as " + Me + " (change it in the settings: Esc)", "[net] ldn: network created by " + n + " (8 players at most)", "[net] ldn: " + n + " joined as node 1", "[net] ldn: " + n + " left the network",
+            "[net] ldn: joining " + n + "'s network: joined", "[net] joined the lobby on " + A + " as 10.13.0.2 (lobby code " + c + "), protocol 3", "[net] joined room " + c + " on " + A + " as 10.13.0.2 (2 players)",
+            "[net] relay: " + n + " joined room " + c + " as 10.13.0.3", "[net] relay: " + n + " left room " + c, "[net] relay: refused " + n + " in room " + c + ": the host has another game version",
+            "[net] match: searching for an opponent (lobby code " + c + ")", "[net] match: matched with " + n + ": this game hosts (Local Wireless > Create Room)", "[net] match: " + n + "'s room is open", "[net] match: the other player cancelled or left: " + n,
+            "[net] rooms of lobby code " + c + ": 3 (1 this game can join)", "[net] room code for friends: " + c + " (on this network: " + c + ")", "[net] hosting the relay on UDP port 39420, room " + c, "[net] joining from Discord: lobby " + A + ", the room of " + n,
+            "[net] lan: room " + c + " not announced on this network (SSBU_NET_LAN=0): players here join with the room code or address", "[net] lan: announcing room " + c + " on this network (UDP port 39421)",
+            "[net] lan: heard " + n + "'s room " + c + " (2 players) at " + A, "[net] lan: found " + n + "'s room " + c + " on this network at " + A + "; joining",
+            "[net] " + n + "'s hellos come from " + A + ", not the address the lobby saw (its router changes ports): answering there", "[net] " + n + ": introduced, at " + A + " (or on this network); punching through",
+            "[net] " + n + ": direct, via its outside address " + A + " (23 ms)", "[net] " + n + ": the direct path opened (mid-match): off the relay", "[net] direct path to " + n + " went quiet; using the relay",
+            "[net] no direct path to " + n + ": " + n + "'s router changes ports (symmetric NAT) and yours lets in only what it sent to: UPnP or NAT-PMP on in " + n + "'s router lets it through; through the lobby's relay (you -> the lobby -> " + n + ": a longer ping)",
+            "[net] no direct path to " + n + ": a router or firewall blocks it; through the lobby's relay (you -> the lobby -> " + n + ": a longer ping)", "[net] (12 hellos to " + n + "'s guessed ports)",
+            "[net] peer " + n + ": direct 23 ms; in 100 direct + 2 relayed, out 90 direct + 1 relayed, 0 dropped", "[net] ping badge: 1 player (" + n + ": 62 ms, relayed, quality 2)", "[net] the relay refused: " + n + " is not allowed",
+            "[net] UPnP: port 39420 opened; friends join " + A + " (LAN address 192.168.1.20)", "[net] STUN: the relay is " + A + " outside the router (port 39420 here)", "[net] sendto(3, 120 bytes, 93.184.216.34:5000) from port 1 = 120",
+            "[net] a line of a later version about " + n, "[online] NEX login to " + A, "[online] a later line with " + n, "[nex] arena ID of gathering 7: " + c, "[nex] UNHANDLED protocol 1 method 2 from pid 1234: 4d6172696f " + n,
+            "[discord] connected as " + n, "[discord] join: the room of " + n + " on " + A + " (lobby code \"" + c + "\")", "[yuzu] joined " + A + " as " + n + ", virtual IP 192.168.4.2 (room protocol 1)", "[results] match played ({\"id\":\"0011\",\"player\":\"" + n + "\"}) with the account's ticket: the lobby answered HTTP 200: hello " + n,
+            "[swkbd] \"" + n + "\" (1 to 10 characters): typed on the on-screen keyboard", "[mii] miis/FriendsMii.bin is not a Mii OpenSmash can use: skipped", "[guest] " + n,
+            "[rb] name tags: this game's player plays with tag \"" + OtherTag + "\" (slot 3): sent with its choice", "[rb] name tags: player 2's tag \"" + n + "\" put in this PC's free slot 4 for the match",
+            "[rb] link: UDP port 39422, player 2 at " + A + " (my private folder.example)", "[rb] link: the other game's address \"my private folder\" is not one (error 11001)", "[rb] link: player 2 found at " + B, "[rb] link: a later line about " + n,
+            "[input] player 1: \"Wireless Controller\" (PS4, GUID 030000004c, serial a4:c3:f0:12:34:56, path A4C3F0123456)", "[input] Switch 2 controller A4C3F0123456 (Pro Controller 2) in Sync, connecting", "[input] Pro Controller 2 HXW10012345678 connected over Bluetooth (port 1)",
+            "[settings] config/online_server.txt: auto " + c, "[settings] config\\netplay.ini: [net] name = " + n, "[some new part] " + n + " said hello", "a plugin's own line: hello " + n, "[fight] later: " + n + " won",
+            "mail mario.rossi@example.com token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz ghp_" + new string('a', 30) + " sb_secret_abcdefgh123 password = hunter2hunter2",
+            "::ffff:93.184.216.34 and fe80::93b8%12 and 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "C:\\Users\\Luigi Verdi\\saves\\x",
+        };
+    }
+
+    public static async Task Run(Action<bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "os_beta_" + Guid.NewGuid().ToString("N")), root = Path.Combine(dir, "game"), mine = Path.Combine(dir, "local");
+        foreach (string d in new[] { "config", "build", "reports" }) Directory.CreateDirectory(Path.Combine(root, d));
+        // (by hand: BETA_CLEAN=<a play.log>;<...>: cleaned beside this program's temporary files, <file>.clean, to be read)
+        foreach (string f in (Environment.GetEnvironmentVariable("BETA_CLEAN") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) File.WriteAllText(f + ".clean", BetaClean.Log(File.ReadAllText(f), root, null));
+        var said = new List<string>();
+        void Log(string s) => said.Add(s);
+        var service = AccountService.Load(null);
+        BetaReport.TestFolder = mine;
+        string P(params string[] p) => Path.Combine(new[] { root }.Concat(p).ToArray());
+        void Off(string file, bool off) { if (off) File.WriteAllText(P("config", file), "off\n"); else File.Delete(P("config", file)); }
+        const string Summary = "{\"schema\":1,\"clean_exit\":true,\"session_s\":310,\"frames\":18600,\"ft_p50\":16.6,\"ft_p95\":17.1,\"ft_p99\":18.2,\"ft_max\":70.1,\"late_pct\":0.4,\"stutters\":2,\"hist\":{\"<8\":0,\"<17.5\":18000,\">=100\":1,\"Mario Rossi\":4},\"fights\":2,\"screens\":{\"fight\":{\"frames\":9000,\"ft_p50\":16.6},\"menu\":{\"frames\":9000},\"Mario Rossi\":{\"frames\":1}},\"player\":\"Mario Rossi\"}";
+        string Fight(int n) => "{\"n\":" + n + ",\"online\":true,\"rollback\":true,\"mode\":\"rollback\",\"stage\":\"battlefield\",\"match\":\"00112233aabbccdd\",\"fighters\":[\"mario\",\"Mario Rossi\",\"ice_climber\"],\"length_s\":120.5,\"ft_p50\":16.67,\"frames\":7200,\"rb_rollbacks\":531,\"delay\":3,\"rtt_p50\":62,\"desyncs\":1,\"desync_frame\":7,\"end\":\"normal\",\"name\":\"Zoë\",\"hist\":{\"<17.5\":7000}}";
+        void Played(DateTime at, string log, bool crash = false)
+        {
+            File.WriteAllText(P("reports", "perf_session.json"), Summary);
+            File.WriteAllText(P("reports", "perf_fights.jsonl"), Fight(1) + "\n" + Fight(2) + "\n{\"n\":3,\"cut");
+            File.WriteAllText(P("build", "play.log"), log);
+            if (crash) File.WriteAllText(P("reports", "crash_20261223_100000.txt"), "OpenSmash crash report\nWhy: read of 0 by " + Me + "\n" + log);
+            foreach (string f in Directory.GetFiles(P("reports"))) File.SetLastWriteTimeUtc(f, at);
+        }
+        string log0 = "display: the game's first present 4.2 s after the process started, 1.0 s after the window was made\n[online] mods: 5 applied (dump/mods/applied.json): a mod set of 5 entries\n[boot] renderer: vulkan\n";
+        try
+        {
+            // ---- a stable version: nothing, as before
+            var started = DateTime.UtcNow.AddSeconds(-5);
+            foreach (string v in new[] { "0.6.4", "0.0.0", "1.0.0" })
+            {
+                SemVer.TryParse(v, out BetaReport.TestVersion);
+                Played(DateTime.UtcNow, log0);
+                var s0 = new Server();
+                await BetaReport.AfterGameAsync(root, started, 0, null, null, Log);
+                BetaReport.Enqueue(new[] { new BetaReport.Item("fight", null, new Dictionary<string, object> { ["n"] = 1 }) }, null);
+                check(!BetaReport.Active && !BetaReport.Sessions(root) && !BetaReport.Logs(root) && !BetaReport.Installs(root) && BetaReport.GameEnvironment(root) == null && BetaReport.Notice() == null
+                      && BetaInstall.Start(root, "install", null) == null && !await BetaReport.SendQueueAsync(root, Log, service, new HttpClient(s0)) && s0.Bodies.Count == 0
+                      && !Directory.Exists(mine) && File.ReadAllText(P("reports", "perf_session.json")) == Summary && File.Exists(P("reports", "perf_fights.jsonl")) && said.Count == 0,
+                      "beta data: " + v + " is no pre-release: nothing written, asked for, said or sent, the game's files left for the launcher as before");
+            }
+            // ---- a pre-release: on, the settings and the switch
+            SemVer.TryParse("0.6.4-rc.1", out BetaReport.TestVersion);
+            check(BetaReport.Active && BetaReport.Sessions(root) && BetaReport.Logs(root) && BetaReport.Installs(root), "beta data: on by default in 0.6.4-rc.1");
+            Off("telemetry.txt", true); check(!BetaReport.Sessions(root) && BetaReport.GameEnvironment(root) == null && BetaReport.Logs(root), "beta data: performance summaries off: no sessions, the game counts no fights"); Off("telemetry.txt", false);
+            Off("crash_reports.txt", true); check(!BetaReport.Logs(root) && BetaReport.Sessions(root), "beta data: crash reports off: no logs"); Off("crash_reports.txt", false);
+            Off("setup_reports.txt", true); check(!BetaReport.Installs(root) && BetaInstall.Start(root, "install", null) == null, "beta data: setup reports off: no installs"); Off("setup_reports.txt", false);
+            Environment.SetEnvironmentVariable(BetaReport.Variable, "0"); check(!BetaReport.Active && BetaReport.Notice() == null, "beta data: OPENSMASH_BETA_DATA=0 turns all of it off"); Environment.SetEnvironmentVariable(BetaReport.Variable, null);
+            check(BetaReport.GameEnvironment(root)["SSBU_PERF_FIGHTS"] == "1" && !File.Exists(P("reports", "perf_fights.jsonl")), "beta data: the game is asked to count its fights; an old file of them goes first");
+
+            // ---- told first
+            var s = new Server(); var http = new HttpClient(s);
+            Played(DateTime.UtcNow, log0);
+            BetaReport.CollectGame(root, started, 0, new string('a', 40), null, Log, null);
+            check(!await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 0, "beta data: nothing is sent before the player was told");
+            string notice = BetaReport.Notice();
+            check(notice != null && notice.Contains("test version") && notice.Contains("Settings >"), "beta data: the message says what is sent and where to turn it off");
+            BetaReport.SetTold(); check(BetaReport.Told && BetaReport.Notice() == null, "beta data: told once");
+            SemVer.TryParse("0.6.4-rc.2", out BetaReport.TestVersion); check(BetaReport.Notice() != null, "beta data: and once more by the next pre-release"); SemVer.TryParse("0.6.4-rc.1", out BetaReport.TestVersion);
+
+            // ---- a session
+            check(await BetaReport.SendQueueAsync(root, Log, service, http) && Directory.GetFiles(Path.Combine(mine, "queue")).Length == 0, "beta data: sent, and the queue is empty");
+            var body = JsonDocument.Parse(s.Bodies.Single()).RootElement;
+            var items = s.Items;
+            check(body.GetProperty("schema").GetInt32() == 1 && body.GetProperty("version").GetString() == "0.6.4-rc.1" && body.GetProperty("commit").GetString().Length == 40 && body.GetProperty("tester").GetString() == BetaReport.TesterId()
+                  && Guid.TryParse(BetaReport.TesterId(), out _), "beta data: the request says the version, the commit and the random id");
+            check(string.Join(" ", items.Select(i => i.GetProperty("kind").GetString())) == "session fight fight log", "beta data: a session, its two fights (a line cut by a crash is left out), its log");
+            check(items.Select(i => i.GetProperty("session").GetString()).Distinct().Count() == 1, "beta data: tied by the session's id");
+            var d0 = items[0].GetProperty("data"); var d2 = items[2].GetProperty("data");
+            check(d0.GetProperty("frames").GetDouble() == 18600 && d0.GetProperty("boot_s").GetDouble() == 4.2 && d0.GetProperty("mods").GetInt32() == 5 && !d0.GetProperty("crashed").GetBoolean() && d0.GetProperty("renderer").GetString() == "vulkan"
+                  && d0.GetProperty("screens").GetProperty("fight").GetProperty("frames").GetDouble() == 9000 && d0.TryGetProperty("os", out _), "beta data: the session's numbers, start time, mods, screens and PC kind");
+            check(d2.GetProperty("n").GetInt32() == 2 && d2.GetProperty("fighters").GetArrayLength() == 2 && d2.GetProperty("match").GetString() == "00112233aabbccdd" && d2.GetProperty("desync_frame").GetInt32() == 7 && d2.GetProperty("online").GetBoolean() && !d2.TryGetProperty("name", out _),
+                  "beta data: the second fight's numbers; a fighter that is no key and an unknown field left out");
+            check(!File.Exists(P("reports", "perf_session.json")) && !File.Exists(P("reports", "perf_fights.jsonl")), "beta data: the game's files are used once");
+            Played(started.AddSeconds(-60), log0); BetaReport.CollectGame(root, started, 0, null, null, Log, null);
+            check(Directory.GetFiles(Path.Combine(mine, "queue")).Length == 1, "beta data: files of before this game are not taken (its log is)");
+
+            // ---- planted names, tags, codes, addresses, folders, keys: every kind of data
+            foreach (var (n, c) in new[] { (Other, Code), ("Zoë", "geheim"), ("Zoë left the network", "geheim) (x"), ("Zoë: direct", "geheim: 5") })
+            {
+                var lines = PlantedLines(n, c);
+                string clean = BetaClean.Log(string.Join("\n", lines), root, new[] { Me });
+                var outLines = clean.Split('\n');
+                check(Left(clean).Count == 0 && outLines.Length == lines.Length, "beta data: play.log with the player \"" + n + "\": nothing left " + string.Join(", ", Left(clean)));
+                foreach (var (a, b) in lines.Zip(outLines)) if (Left(b).Count > 0) check(false, "left in: " + b);
+                if (n == Other)
+                {
+                    foreach (string keep in new[] { "[net] <name>: direct, via its outside address <address> (23 ms)", "[net] peer <name>: direct 23 ms; in 100 direct + 2 relayed, out 90 direct + 1 relayed, 0 dropped", "[net] ping badge: 1 player (<name>: 62 ms, relayed, quality 2)",
+                                 "[net] joined the lobby on <address> as 10.13.0.2 (lobby code <code>), protocol 3", "[net] <hidden>", "[<hidden>]", "[rb] name tags: this game's player plays with tag \"<name>\" (slot 3): sent with its choice", "a plugin's own line: hello <name>", "[fight] later: <name> won",
+                                 "[results] match played (<text>) with the account's ticket: the lobby answered HTTP 200<text>", "[rb] link: player 2 found at [<address>]:5000" })
+                        check(outLines.Contains(keep), "beta data: kept: " + keep);
+                    int hidden = outLines.Count(l => l.EndsWith("<hidden>", StringComparison.Ordinal));
+                    check(hidden <= 10, "beta data: the known lines keep their sense, " + hidden + " of " + lines.Length + " hidden whole");
+                }
+            }
+            const string plain = "[rb] net mode (player 1): 5400 hashes compared with the peer's, 0 DIFFERENT (in sync); messages 5500 sent (0 failed), 5400 received\n[vulkan] device: AMD Radeon RX 6800 XT (driver 32.0.21025.1024)\n[status] 30 s into play; GPU: 100 submissions\n[net] server region: Auto (EU, 23 ms)\n[net] online step: state 4, delay 2 (base 1)\n  thread 12 (priority 44): waiting on a condition\n  main+0x35c4580\n[boot] built with clang version 23.1.3.0 on Windows 10.0.26100";
+            check(BetaClean.Log(plain, root, new[] { "Player One" }) == plain, "beta data: lines without a name stay as they are, versions and drivers too");
+            foreach (var x in JsonSerializer.Deserialize<string[][]>(Addresses)) check(BetaClean.Text(x[0], null) == x[1] && BetaClean.Addresses(x[0]) == x[1], "beta data: " + x[0] + " -> " + BetaClean.Text(x[0], null));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            foreach (string u in new[] { "x", "a@", "1.", "a.a@a.", "C:/Users/", "[net] " }) BetaClean.Log(string.Concat(Enumerable.Repeat(u, 560000 / u.Length)), root, new[] { Me });
+            check(clock.ElapsedMilliseconds < 20000, "beta data: 6 logs of 560 KB in one line each: " + clock.ElapsedMilliseconds + " ms");
+
+            File.WriteAllText(P("config", "online_name.txt"), "# your name\n" + Me + "\n");
+            foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
+            s = new Server(); http = new HttpClient(s);
+            Played(DateTime.UtcNow, log0 + string.Join("\n", PlantedLines(Other, Code)), crash: true);
+            BetaReport.CollectGame(root, started, 5, null, new[] { "Luigi Verdi" }, Log, null);
+            var bi = new BetaInstall(root, "install", "0.6.3");
+            string setup = "online name: " + Me + "\n  game: D:\\my private folder\\Smash.nsp\n  keys: C:\\Users\\Luigi Verdi\\keys\ninstall_opensmash.ps1 -NoWizard -Game 'D:\\my private folder' -OnlineName 'Mario Rossi'\nmail mario.rossi@example.com 93.184.216.34\n" + Me + " again\nERROR: no room on D:";
+            File.WriteAllText(P("install.log"), setup);
+            foreach (string l in new[] { "[1/10] Get the newest OpenSmash", "[9/10] Build the game", "[1/9] Check the tools", "  Done in 53 s: 560 MB in deps\\llvm and deps\\msvc (downloads: 576 MB).", "  glslang 16.6.0 from GitHub: 13.1 MB in 1s", "  the prebuilt runtime of v0.6.4 could not be put in place (HTTP 404 at C:\\Users\\Luigi Verdi\\x 93.184.216.34): the runtime is compiled here",
+                         "  ssbu_glslang.dll: the prebuilt one of glslang-16", "main: 97 files, 56 MB of C; 1,000 functions, 2,000 instructions by our own compiler in 12 objects, 3", "The game is ready: it can be played from now on (OpenSmash.exe).", "[10/10] Shaders", "  shaders: 27,242 files, 1.30 GB, on disk 0.49 -> 0.49 GB (5 s)" }) bi.Line(l);
+            BetaReport.Enqueue(bi.Items(false, DateTime.UtcNow.AddSeconds(100), 80, 1, "no room on D:\\my private folder", "Build the game for " + Me, new[] { P("install.log") }, new[] { "Mario Rossi" }, "output of Mario Rossi at 93.184.216.34"), null);
+            check(await BetaReport.SendQueueAsync(root, Log, service, http), "beta data: a crash and a failed install sent");
+            foreach (var i in s.Items)
+            {
+                string t = Unescaped(i.GetRawText());
+                check(Left(t).Count == 0, "beta data: nothing planted left in the " + i.GetProperty("kind").GetString() + " " + (i.GetProperty("data").TryGetProperty("name", out var nm) ? nm.GetString() : "") + " " + string.Join(", ", Left(t)));
+            }
+            items = s.Items;
+            check(string.Join(" ", items.Select(i => i.GetProperty("kind").GetString())) == "session fight fight crash log log install log", "beta data: all kinds there");
+            var ins = items[6].GetProperty("data");
+            check(!ins.GetProperty("ok").GetBoolean() && ins.GetProperty("total_s").GetDouble() >= 99 && ins.GetProperty("steps").GetArrayLength() == 4 && ins.GetProperty("playable_s").GetDouble() < 5 && ins.GetProperty("download_mb").GetDouble() == 589.1 && ins.GetProperty("download_mbps").GetDouble() == 10.9
+                  && ins.GetProperty("compiler").GetString() == "own" && ins.GetProperty("runtime").GetString() == "built" && ins.GetProperty("runtime_why").GetString().StartsWith("HTTP 404") && ins.GetProperty("shader_tool").GetString() == "ready" && ins.GetProperty("shader_files").GetDouble() == 27242
+                  && ins.GetProperty("free_before_gb").GetDouble() > 0 && ins.GetProperty("free_least_gb").GetDouble() > 0 && ins.GetProperty("free_after_gb").GetDouble() == 80 && ins.GetProperty("from_version").GetString() == "0.6.3" && ins.GetProperty("error_code").GetString().Length == 8, "beta data: the install's numbers");
+            if (Environment.GetEnvironmentVariable("BETA_DUMP") is { Length: > 0 } dump) File.WriteAllLines(dump, s.Bodies);
+
+            // ---- the queue: no network, limits, refusals
+            void Put(int n, string commit = null) => BetaReport.Enqueue(Enumerable.Range(1, n).Select(i => new BetaReport.Item("fight", null, new Dictionary<string, object> { ["n"] = i })), commit);
+            int Waiting() => Directory.GetFiles(Path.Combine(mine, "queue")).Length;
+            s = new Server { Down = true }; http = new HttpClient(s); Put(3);
+            check(!await BetaReport.SendQueueAsync(root, Log, service, http) && Waiting() == 3, "beta data: no network: kept");
+            s.Down = false; s.Answer = _ => (500, "");
+            check(!await BetaReport.SendQueueAsync(root, Log, service, http) && Waiting() == 3, "beta data: the server in trouble: kept");
+            s.Answer = _ => (200, "ok,limit,full");
+            check(!await BetaReport.SendQueueAsync(root, Log, service, http) && Waiting() == 1, "beta data: this day's limit: that item waits, one there is no room for goes");
+            s.Answer = _ => (200, "have"); check(await BetaReport.SendQueueAsync(root, Log, service, http) && Waiting() == 0, "beta data: the next start sends it");
+            s = new Server { Answer = b => (b.GetProperty("items").EnumerateArray().Any(i => i.GetProperty("data").GetProperty("n").GetInt32() == 2) ? 400 : 200, "ok") }; http = new HttpClient(s); Put(4);
+            check(await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 5, "beta data: a request refused goes item by item, the bad one dropped, the others sent (" + s.Bodies.Count + " requests)");
+            s = new Server(); http = new HttpClient(s); Put(50, new string('b', 40)); Put(2, new string('c', 40));
+            check(await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 3 && s.Items.Count == 52, "beta data: 40 items a request, one commit each");
+            File.WriteAllText(Path.Combine(mine, "queue", "2026_x.gz"), "not gzip"); Put(1);
+            check(await BetaReport.SendQueueAsync(root, Log, service, http) && Waiting() == 0, "beta data: a damaged file does not stop the others");
+            Put(250); check(Waiting() == BetaReport.MaxFiles, "beta data: 200 files at most"); BetaReport.Trim(DateTime.UtcNow.AddDays(8)); check(Waiting() == 0, "beta data: a week at most");
+        }
+        finally
+        {
+            BetaReport.TestVersion = null; BetaReport.TestFolder = null;
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    // (the server's cleaning is held to the same examples: beta-send tests/addresses.json)
+    const string Addresses = @"[[""sendto 93.184.216.34:5000 ok"",""sendto <address> ok""],[""from 93.184.216.34."",""from <address>.""],[""(93.184.216.34)"",""(<address>)""],[""LAN 192.168.1.20, port 5"",""LAN <address>, port 5""],
+        [""driver 32.0.21025.1024"",""driver 32.0.21025.1024""],[""NVIDIA 617.42"",""NVIDIA 617.42""],[""version 10.0.26100.1"",""version 10.0.26100.1""],[""clang version 23.1.3.0"",""clang version 23.1.3.0""],[""driver: 31.0.15.111"",""driver: 31.0.15.111""],
+        [""driver server 93.184.216.34"",""driver server <address>""],[""version 93.184.216.34:5000"",""version <address>""],[""as 10.13.0.2 and 127.0.0.1:39420"",""as 10.13.0.2 and 127.0.0.1:39420""],
+        [""at 2606:2800:220:1:248:1893:25c8:1946"",""at <address>""],[""at [2606:2800:220:1:248:1893:25c8:1946]:5000"",""at [<address>]:5000""],[""at 2606:2800:220::1946: no answer"",""at <address>: no answer""],[""from:fe80::1%12 x"",""from:<address> x""],
+        [""::ffff:93.184.216.34"",""<address>""],[""[::ffff:93.184.216.34]:5000"",""[<address>]:5000""],[""::1 and 12:34:56 and std::vector and lib::lua_bind"",""::1 and 12:34:56 and std::vector and lib::lua_bind""],[""23/12 08:50:11.123"",""23/12 08:50:11.123""],
+        [""pad a4:c3:f0:12:34:56 on"",""pad <device> on""],[""2026-12-23 08-50-11"",""2026-12-23 08-50-11""]]";
+}

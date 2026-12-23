@@ -1,0 +1,17 @@
+/* A fight's numbers for a pre-release's launcher (debug_perf_session.c, SSBU_PERF_FIGHTS=1; without it these do nothing). */
+#ifndef PERF_FIGHT_H
+#define PERF_FIGHT_H
+#include <stddef.h>
+typedef struct {
+    int delay;                                  /* input delay, frames */
+    long long waits, slipped, desyncs, resyncs;
+    long long first_desync;                     /* the fight's frame of the first difference (desyncs > 0) */
+    unsigned long long match;                   /* the same number on both sides' PCs, 0 when no seed was agreed */
+    const char *end;                            /* "normal", "time", "left" or NULL */
+} PerfFightNet;
+void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage, unsigned stage_id);
+void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t cap));
+void perf_fight_flag(int fight, int online);
+void perf_fight_rtt(double ms);
+void perf_fight_net(const PerfFightNet *n);
+#endif

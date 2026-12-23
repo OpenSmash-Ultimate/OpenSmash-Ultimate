@@ -75,6 +75,7 @@ int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fig
 #include "frame_hooks.h"
 #include "kernel_watch.h"   /* (kernel_rb_switch) */
 #include "runahead.h"
+#include "perf_fight.h"   /* (a pre-release's fight by fight: debug_perf_session.c) */
 #include "net_backend.h"
 #include "net_results.h"   /* (the lobby's count of matches played: online_report_match) */
 #include "mastery_tag.h"   /* (the results' tag shows mastery points: hle_mastery_tag.c) */
@@ -321,6 +322,7 @@ static void dcd_pre_fight(int deferred);
 static void dcd_pre_drop(const char *why);
 static void ms_fight_start(void);   /* (OpenSmash mastery points: what this game saw of the match, below) */
 static void ms_fight_end(void);
+static void perf_net_over(void);   /* (debug_perf_session.c: a pre-release's fight by fight, below) */
 static void auto_cost_fight_end(void);   /* (0.6.0 Auto delay v5: this PC's rollback cost, below) */
 static void ms_gn_frame(void);
 static void ms_sample(void);
@@ -334,6 +336,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             int hold = sd_hold_begin(c);   /* (a tie: the match goes on with a sudden death, the same match's next fight) */
             summary(hold ? "fight over (a sudden death may follow)" : "fight over"); S.in_fight = 0; rb_pin(0); gc_skipf_summary();
             { void perf_rb_fight(int desyncs); perf_rb_fight(net_mode == 2 ? (int)net_desyncs : 0); }   /* (debug_perf_session.c) */
+            if (net_mode == 2) perf_net_over();
             auto_cost_fight_end();   /* (0.6.0 Auto delay v5: the fight's catch-ups -> this PC's rollback cost for the next Auto pick) */
             if (!hold) online_restore();   /* (an Online match: the game's own set-up back for its results) */
             { void rb_state_map_fight(int on); rb_state_map_fight(0); }   /* (hle_rb_state.c: the alias area writable again) */
@@ -1902,6 +1905,7 @@ static void net_receive(u32 key) {
             if (rtt < net_rtt_min_s) net_rtt_min_s = rtt;
             net_rtt_sum += rtt; net_rtt_n++;
             net_ping_sample(&ping_hist[p], now_ms(), rtt);
+            perf_fight_rtt(rtt);
         }
         if (ack > net_acked_by[p]) net_acked_by[p] = ack;
         if (m.frame > net_heard[p]) net_heard[p] = m.frame;
@@ -5285,6 +5289,14 @@ static void ms_fight_end(void) {
         k += (size_t)snprintf(t + k, sizeof t - k, "%sP%d %d stocks (last at %u) place %d", i ? ", " : "", i + 1, MS.st[i], MS.out_lf[i], MS.place[i]);
     fprintf(stderr, "[rb] mastery: %s over at logic frame %u: %s; the match: end %s, left P%d (0 none)\n", MS.fight_sd ? "the sudden death" : "the fight",
             lf, t, END[MS.end], MS.left + 1);
+}
+/* a rollback fight is over: what it was like, for a pre-release's launcher. match: the agreed seed, mixed, so that both sides'
+ * reports of one fight can be put side by side (the other side's version is in its own report: no message carries it). */
+static void perf_net_over(void) {
+    static const char *const END[3] = {"normal", "time", "left"};
+    PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
+                      hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, MS.ready && MS.end >= 0 && MS.end < 3 ? END[MS.end] : NULL};
+    perf_fight_net(&n);
 }
 /* (#686) An Online match rollback left to the game's own netcode (3 or more players, or the other game's rollback off):
  * its fight read here too, as rollback's (ms_sample from the safe point; nothing written), from the fighters' flag on while

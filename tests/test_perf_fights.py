@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""runtime/debug_perf_session.c, SSBU_PERF_FIGHTS=1 (a pre-release's launcher): a line of reports/perf_fights.jsonl for each fight, with only
+that fight's numbers, the second fight of a session too, one with no set-up of its own, one the game is closed in; and without the switch
+the session's file as it always was and no other. Windows with clang-cl only (run on its source, without a game)."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+import cc  # noqa: E402
+
+HAVE = sys.platform == 'win32' and bool(cc.CLANG) and os.path.exists(cc.CLANG)
+
+SOURCE = r'''#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include "perf_fight.h"
+void perf_frame_shown(void);
+void perf_session_clean_exit(void);
+void perf_rb_catch(int depth, double ms);
+void perf_shader_wait(double ms);
+static int key(unsigned long long c, char *out, size_t cap) { snprintf(out, cap, "%s", c == 1 ? "mario" : "fox"); return c != 9; }
+static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
+static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage, 7); perf_fight_setup(1, 2, 0, 0); perf_fight_setup(2, 9, 0, 0); perf_fight_setup(9, 9, 0, 0); }
+int main(int argc, char **argv) {
+    int cost = argc > 1 && !strcmp(argv[1], "cost");
+    perf_fight_keys(key);
+    if (cost) {   /* what a frame costs with it: the bench's number (tests print it, no limit but a loose one) */
+        LARGE_INTEGER f, a, b;
+        QueryPerformanceFrequency(&f);
+        perf_frame_shown(); setup(0); perf_fight_flag(1, 0); perf_frame_shown();
+        QueryPerformanceCounter(&a);
+        for (int i = 0; i < 1000000; i++) { perf_frame_shown(); perf_rb_catch(2, 3.0); perf_fight_rtt(50); }
+        QueryPerformanceCounter(&b);
+        printf("%.1f\n", (double)(b.QuadPart - a.QuadPart) * 1e9 / (double)f.QuadPart / 1e6);
+        return 0;
+    }
+    show(20);
+    /* the first: rollback, online */
+    setup(0); show(10);
+    perf_rb_catch(9, 9); perf_fight_rtt(400);   /* (before GO: not the fight's) */
+    perf_fight_flag(1, 1); show(30);
+    perf_fight_flag(0, 1); show(3); perf_fight_flag(1, 1);   /* (a rollback took the end back) */
+    for (int i = 0; i < 100; i++) { perf_rb_catch(i == 7 ? 6 : 2, i < 99 ? 3 : 20); perf_fight_rtt(i < 90 ? 60 : 90); }
+    perf_shader_wait(12); show(30);
+    perf_fight_flag(0, 1);
+    PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal"};
+    perf_fight_net(&n);
+    show(100);
+    /* the second: offline, another stage */
+    setup(1); show(10); perf_fight_flag(1, 0); show(20); perf_fight_flag(0, 0); show(100);
+    /* the same match's sudden death */
+    perf_fight_flag(1, 0); show(10); perf_fight_flag(0, 0); show(100);
+    /* the third: rollback again, the counters of the skipped refreshes go on; closed in it */
+    setup(0); show(5); perf_fight_flag(1, 1); show(10);
+    n.slipped = 45; n.desyncs = 0; n.end = 0; perf_fight_net(&n);
+    if (argc > 1) perf_session_clean_exit();
+    return 0;
+}
+'''
+
+
+@unittest.skipUnless(HAVE, 'Windows with clang-cl only')
+class PerfFights(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory(prefix='perffights ')
+        tmp = cls.dir.name
+        src, cls.exe = os.path.join(tmp, 't.c'), os.path.join(tmp, 't.exe')
+        Path(src).write_text(SOURCE)
+        r = subprocess.run([cc.CLANG, '/nologo', '/O2', '/W3', '-D_CRT_SECURE_NO_WARNINGS', *cc.LINK_FLAGS, '/I', str(ROOT / 'runtime'), src,
+                            str(ROOT / 'runtime' / 'debug_perf_session.c'), '/Fe' + cls.exe, '/Fo' + tmp + os.sep, '/link', *cc.LINK_OPTIONS],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'warning' not in r.stdout + r.stderr, r.stdout + r.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def run_it(self, *args, **env):
+        cwd = tempfile.mkdtemp(dir=self.dir.name)
+        e = {k: v for k, v in os.environ.items() if not k.startswith(('SSBU_PERF', 'OPENSMASH_CLEAN'))}
+        e.update(env)
+        r = subprocess.run([self.exe, *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rep = Path(cwd) / 'reports'
+        fights = rep / 'perf_fights.jsonl'
+        return (json.loads((rep / 'perf_session.json').read_text()) if (rep / 'perf_session.json').exists() else None,
+                [json.loads(x) for x in fights.read_text().splitlines()] if fights.exists() else None, r.stdout)
+
+    def test_off(self):
+        s, f, _ = self.run_it('quit')
+        self.assertIsNone(f)
+        self.assertEqual(sorted(s), sorted(['schema', 'clean_exit', 'session_s', 'frames', 'ft_p50', 'ft_p95', 'ft_p99', 'ft_max', 'late_pct', 'stutters', 'hist', 'shader_compiles',
+                                            'shader_hitch_ms', 'rb_fights', 'rb_rollbacks', 'rb_frames_again', 'rb_depth_max', 'rb_tick_p50', 'rb_tick_p99', 'rb_over_pct', 'rb_desyncs',
+                                            'commit_peak_mb', 'ram_avail_min_mb']), "a stable launcher's file has the fields of 0.6.3")
+        self.assertEqual(self.run_it('quit', SSBU_PERF_FIGHTS='1', SSBU_PERF_SESSION='0')[:2], (None, None))
+
+    def test_fights(self):
+        s, f, _ = self.run_it('quit', SSBU_PERF_FIGHTS='1')
+        self.assertEqual([(x['n'], x['mode'], x.get('end')) for x in f], [(1, 'rollback', 'normal'), (2, 'offline', None), (2, 'offline_again', None), (3, 'rollback', 'quit')])
+        a, b, c, d = f
+        self.assertEqual({k: a[k] for k in ('online', 'rollback', 'stage', 'stage_id', 'fighters', 'rb_rollbacks', 'rb_frames_again', 'rb_depth_max', 'rb_tick_p50', 'rb_tick_p99', 'rb_over',
+                                            'rtt_p50', 'rtt_p95', 'delay', 'waits', 'slipped', 'desyncs', 'desync_frame', 'resyncs', 'match', 'shader_compiles')},
+                         {'online': True, 'rollback': True, 'stage': '11aabbccdd', 'stage_id': 7, 'fighters': ['mario', 'fox'], 'rb_rollbacks': 100, 'rb_frames_again': 204, 'rb_depth_max': 6,
+                          'rb_tick_p50': 3.12, 'rb_tick_p99': 20.12, 'rb_over': 1, 'rtt_p50': 60, 'rtt_p95': 90, 'delay': 3, 'waits': 5, 'slipped': 40, 'desyncs': 2, 'desync_frame': 7, 'resyncs': 1,
+                          'match': '00112233aabbccdd', 'shader_compiles': 1})
+        self.assertTrue(55 <= a['frames'] <= 62 and sum(a['hist'].values()) == a['frames'], a)
+        self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
+        self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)
+        self.assertNotIn('load_s', c)
+        self.assertEqual((d['slipped'], d['desyncs'], 'desync_frame' in d), (5, 0, False))
+        self.assertEqual((s['fights'], s['clean_exit'], sorted(s['screens'])), (3, True, ['fight', 'load', 'menu']))
+        self.assertEqual(sum(x['frames'] for x in s['screens'].values()), s['frames'] - 1)
+        self.assertGreaterEqual(s['screens']['load']['frames'], 20)
+
+    def test_cost(self):
+        off, on = (float(self.run_it('cost', **e)[2]) for e in ({}, {'SSBU_PERF_FIGHTS': '1'}))
+        print(f'\na frame, a rollback and a round trip counted: {off:.0f} ns without, {on:.0f} ns with the fights')
+        self.assertLess(on, 5000)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A pre-release's install or update, measured (BetaReport.cs): the launcher gives it every line the setup says, and at the end how it went.
+// The steps' times come from the setup's own step lines ("[7/10] Your game files"), the rest from lines it writes anyway, so the setup's
+// scripts are the same as in a stable version. The free space is looked at every 2 seconds (its lowest is what a tester's disk needs).
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace OpenSmash.Core
+{
+    public sealed class BetaInstall : IDisposable
+    {
+        readonly string _root, _flow, _from;
+        readonly DateTime _t0 = DateTime.UtcNow;
+        readonly Dictionary<string, object> _d = new Dictionary<string, object>();
+        readonly List<(string Name, double At)> _steps = new List<(string, double)>();
+        readonly object _lock = new object();
+        readonly Timer _timer;
+        double _least = double.MaxValue, _downloaded, _downloadS;
+        bool _done;
+
+        /// <summary>null unless this is a pre-release and the player's setting is on. flow: install, update, build</summary>
+        public static BetaInstall Start(string root, string flow, string from) => root != null && BetaReport.Installs(root) ? new BetaInstall(root, flow, from) : null;
+
+        internal BetaInstall(string root, string flow, string from)
+        {
+            _root = root; _flow = flow; _from = from;
+            double free = Free();
+            if (free >= 0) _d["free_before_gb"] = Math.Round(free, 2);
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root)));
+                _d["file_system"] = drive.DriveFormat; _d["drive"] = drive.DriveType.ToString().ToLowerInvariant();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+            _timer = new Timer(_ => Free(), null, 2000, 2000);
+        }
+
+        double Free()
+        {
+            try
+            {
+                double gb = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_root))).AvailableFreeSpace / 1073741824.0;
+                lock (_lock) if (gb < _least) _least = gb;
+                return gb;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return -1; }
+        }
+
+        static readonly Regex Step = new Regex(@"^\[(\d{1,2}/\d{1,2})\] (.{1,70})"), Ready = new Regex(@"^\s*(\S+)'s prebuilt runtime is in place|, and (\S+)'s prebuilt runtime is in place"),
+            NotReady = new Regex(@"the prebuilt runtime of \S+ could not be put in place(?: \((.*)\))?"), Tool = new Regex(@"ssbu_glslang\S*: the prebuilt one of"), NoTool = new Regex(@"\(no prebuilt ssbu_glslang\S*: (.*); building it here\)"),
+            Own = new Regex(@"by our own compiler in ([\d,]+) objects"), Clang = new Regex(@"this folder's program was compiled by clang alone"), OwnWhy = new Regex(@"^\s*\(the reason: (.*)\)\s*$"),
+            Done = new Regex(@"Done in ([\d.]+) s: .*\(downloads: ([\d,.]+) MB\)"), Got = new Regex(@"([\d.,]+) MB in ([\d.]+) ?s\b"), Shaders = new Regex(@"^\s*shaders: ([\d,]+) files");
+
+        static double Num(string s) => double.TryParse(s.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : 0;
+
+        /// <summary>a line the setup said (any thread)</summary>
+        public void Line(string line)
+        {
+            if (string.IsNullOrEmpty(line) || line.Length > 2000) return;
+            lock (_lock)
+            {
+                if (_done) return;
+                double at = (DateTime.UtcNow - _t0).TotalSeconds;
+                Match m;
+                if (line[0] == '[') { if ((m = Step.Match(line)).Success && _steps.Count < 40) _steps.Add((m.Groups[2].Value.Trim(), at)); return; }
+                if (line.StartsWith("The game is ready: it can be played", StringComparison.Ordinal)) _d.TryAdd("playable_s", Math.Round(at));
+                else if ((m = NotReady.Match(line)).Success) { _d["runtime"] = "built"; if (m.Groups[1].Success) _d["runtime_why"] = m.Groups[1].Value; }
+                else if (Ready.IsMatch(line)) _d["runtime"] = "ready";
+                else if (Tool.IsMatch(line)) _d["shader_tool"] = "ready";
+                else if ((m = NoTool.Match(line)).Success) { _d["shader_tool"] = "built"; _d["shader_tool_why"] = m.Groups[1].Value; }
+                else if (Own.IsMatch(line)) _d["compiler"] = "own";
+                else if (Clang.IsMatch(line)) { _d["compiler"] = "clang"; _d["compiler_why"] = "compiled by clang before"; }
+                else if ((m = OwnWhy.Match(line)).Success) { _d.TryAdd("compiler", "clang"); _d["compiler_why"] = m.Groups[1].Value; }
+                else if ((m = Done.Match(line)).Success) { _downloaded += Num(m.Groups[2].Value); _downloadS += Num(m.Groups[1].Value); }
+                else if ((m = Got.Match(line)).Success) { _downloaded += Num(m.Groups[1].Value); _downloadS += Num(m.Groups[2].Value); }
+                else if ((m = Shaders.Match(line)).Success) _d["shader_files"] = Num(m.Groups[1].Value);
+                else if (line.Contains("storing files compressed by Windows", StringComparison.Ordinal)) _d["save_disk"] = true;
+                else if (line.Contains(".nsz (a patch", StringComparison.OrdinalIgnoreCase)) _d["nsz"] = true;
+            }
+        }
+
+        /// <summary>the setup ended: its numbers and its cleaned logs into the queue, then sent. The folder's size is counted first, in the
+        /// background. Never throws.</summary>
+        public Task FinishAsync(bool ok, int? exitCode, string error, string failedStep, IEnumerable<string> logs, string commit, IEnumerable<string> names, Action<string> log, string output = null)
+        {
+            lock (_lock) { if (_done) return Task.CompletedTask; _done = true; }
+            _timer.Dispose();
+            var ended = DateTime.UtcNow;
+            return Task.Run(async () =>
+            {
+                try
+                {
+                    double after = Free();
+                    BetaReport.Enqueue(Items(ok, ended, after, exitCode, error, failedStep, logs, names, output), commit);
+                    log("test data: 1 " + _flow + " to send");
+                }
+                catch (Exception e) { log("test data: the " + _flow + " not collected: " + e.Message); }
+                await BetaReport.SendQueueAsync(_root, log);
+            });
+        }
+
+        internal List<BetaReport.Item> Items(bool ok, DateTime ended, double after, int? exitCode, string error, string failedStep, IEnumerable<string> logs, IEnumerable<string> names, string output)
+        {
+            var own = BetaReport.Names(_root, names);
+            double total = (ended - _t0).TotalSeconds;
+            var steps = _steps.Select((s, i) => new Dictionary<string, object> { ["n"] = BetaClean.Text(s.Name, _root, own), ["s"] = Math.Round((i + 1 < _steps.Count ? _steps[i + 1].At : total) - s.At, 1) }).ToArray();
+            _d["flow"] = _flow; _d["ok"] = ok; _d["total_s"] = Math.Round(total); _d["steps"] = steps;
+            if (!string.IsNullOrEmpty(_from)) _d["from_version"] = _from;
+            if (exitCode != null) _d["exit_code"] = exitCode.Value;
+            if (!string.IsNullOrEmpty(failedStep)) _d["failed_step"] = BetaClean.Text(failedStep, _root, own);
+            if (!ok && !string.IsNullOrEmpty(error)) _d["error_code"] = error == "stopped" ? "stopped" : SetupReport.Code(SetupReport.KindFor(_flow == "update" ? "update" : "install", failedStep, error), error, _root);
+            if (_downloaded > 0) { _d["download_mb"] = Math.Round(_downloaded, 1); if (_downloadS > 0) _d["download_mbps"] = Math.Round(_downloaded / _downloadS, 1); }   // (MB a second)
+            if (_least < double.MaxValue) _d["free_least_gb"] = Math.Round(_least, 2);
+            if (after >= 0) _d["free_after_gb"] = Math.Round(after, 2);
+            double size = SizeGb(_root);
+            if (size > 0) _d["size_gb"] = Math.Round(size, 2);
+            foreach (string k in new[] { "runtime_why", "shader_tool_why", "compiler_why" }) if (_d.TryGetValue(k, out var why)) _d[k] = BetaClean.Text((string)why, _root, own);
+            foreach (var kv in PerfReport.Pc()) if (kv.Value != null) _d.TryAdd(kv.Key, kv.Value);
+            string session = Guid.NewGuid().ToString("D");
+            var items = new List<BetaReport.Item> { new BetaReport.Item("install", session, _d) };
+            var text = new StringBuilder();
+            foreach (string f in (logs ?? Array.Empty<string>()).Where(f => File.Exists(f)).Distinct(StringComparer.OrdinalIgnoreCase))
+                try { text.Append("===== ").Append(Path.GetFileName(f)).Append('\n').Append(CrashReport.HeadAndTail(f, 256 * 1024, 64 * 1024)).Append('\n'); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (!string.IsNullOrEmpty(output)) text.Append("===== output\n").Append(SetupReport.Bound(output, 128 * 1024)).Append('\n');
+            if (text.Length > 0) items.Add(BetaReport.LogItem("install", session, BetaClean.Install(text.ToString(), _root, own), false, false, ok));
+            return items;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetCompressedFileSizeW(string name, out uint high);
+
+        /// <summary>what the folder takes on the disk (Windows: as stored, compressed files too), without what links to elsewhere</summary>
+        internal static double SizeGb(string root)
+        {
+            long n = 0;
+            try
+            {
+                var o = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", o))
+                {
+                    if (OperatingSystem.IsWindows() && (f.Attributes & (FileAttributes.Compressed | FileAttributes.SparseFile)) != 0) { uint lo = GetCompressedFileSizeW(f.FullName, out uint hi); n += lo == 0xFFFFFFFF ? f.Length : ((long)hi << 32) + lo; }
+                    else n += f.Length;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return n / 1073741824.0;
+        }
+
+        public void Dispose() { lock (_lock) _done = true; _timer.Dispose(); }
+    }
+}

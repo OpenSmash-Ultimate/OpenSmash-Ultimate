@@ -459,6 +459,7 @@ static class Program
     {
         if (ArenaChecks.Fake(args) is int fakeArena) return fakeArena;   // (this program standing in for SSBU-Arena.exe: ArenaChecks.cs)
         await SetupReportChecks.Run(Check);   // (v0.5.5: SetupReportChecks.cs)
+        await BetaChecks.Run(Check);   // (0.6.4: a pre-release's own data, BetaChecks.cs)
         await ArenaChecks.Run(Check);   // (SSBU Arena for the Ranked card: ArenaChecks.cs)
         // ---- versions
         Check(SemVer.Parse("0.5.0") > SemVer.Parse("0.5.0-rc.2"), "release newer than its rc");
