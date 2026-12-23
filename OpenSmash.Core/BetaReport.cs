@@ -230,7 +230,7 @@ namespace OpenSmash.Core
                 {
                     var fault = c.File == null ? FaultEvent.Find(pid, startedUtc, ExitCodeReport.EventWait) : null;
                     if (fault != null) log("test data: " + fault);
-                    string report = c.File != null ? CrashReport.HeadAndTail(c.File, CrashReport.MaxReport, CrashReport.ReportHead) : ExitCodeReport.Text(c.ExitCode.Value, windows, mac, playLog, fault);
+                    string report = c.File != null ? CrashReport.HeadAndTail(c.File, CrashReport.MaxReport, CrashReport.ReportHead, CrashReport.FightLines) : ExitCodeReport.Text(c.ExitCode.Value, windows, mac, playLog, fault);
                     report = BetaClean.Log(report, root, own);
                     var d = new Dictionary<string, object> { ["what"] = c.Kind, ["why"] = CrashReport.Title(report, c.Kind), ["fight"] = items.Count(i => i.Kind == "fight") };
                     if (exitCode != null) d["exit_code"] = exitCode.Value;
@@ -309,8 +309,8 @@ namespace OpenSmash.Core
             return a;
         }
 
-        /// <summary>a log's text: whole up to MaxLog, else its first quarter and its end</summary>
-        static string LogText(string path) => CrashReport.HeadAndTail(path, MaxLog, MaxLog / 4);
+        /// <summary>a log's text: whole up to MaxLog, else its first quarter, the rollback fights' own lines and its end</summary>
+        static string LogText(string path) => CrashReport.HeadAndTail(path, MaxLog, MaxLog / 4, CrashReport.FightLines);
         internal static Item LogItem(string name, string session, string text, bool cut, bool crashed, bool? ok = null)
         {
             string t = SetupReport.Bound(text, MaxLog);

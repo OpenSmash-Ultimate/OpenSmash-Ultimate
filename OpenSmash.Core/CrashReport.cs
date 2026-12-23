@@ -94,8 +94,9 @@ namespace OpenSmash.Core
 
         /// <summary>the file whole when it has max bytes at most; else its first lines (about head bytes: where a report says
         /// what happened, a rollback report's "Why:"), a line "... N bytes omitted ...", and its last lines, max bytes in all.
-        /// (Before, a long report's last max bytes only were sent: a rollback report's kept [rb] lines pushed out its "Why:".)</summary>
-        public static string HeadAndTail(string path, int max, int head)
+        /// (Before, a long report's last max bytes only were sent: a rollback report's kept [rb] lines pushed out its "Why:".)
+        /// keep: lines of the part left out that are sent all the same, the newest first to stay, a quarter of max at most.</summary>
+        public static string HeadAndTail(string path, int max, int head, Regex keep = null)
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             long length = fs.Length;
@@ -106,12 +107,54 @@ namespace OpenSmash.Core
             int nl = Array.LastIndexOf(a, (byte)'\n');
             int aLen = nl >= 0 ? nl + 1 : a.Length;   // (whole lines, unless the first is longer than head)
             int room = max - aLen - markRoom;
+            byte[] kept = keep == null ? Array.Empty<byte>() : Kept(fs, aLen, length, ref room, max / 4, markRoom, keep);
             byte[] b = Read(fs, length - room, room);
             nl = Array.IndexOf(b, (byte)'\n');
             int bStart = nl >= 0 && nl + 1 < b.Length ? nl + 1 : 0;   // (whole lines too)
-            long omitted = length - aLen - (b.Length - bStart);
+            long omitted = length - aLen - kept.Length - (b.Length - bStart);
             return Encoding.UTF8.GetString(a, 0, aLen) + "\n... " + omitted.ToString(CultureInfo.InvariantCulture) + " bytes omitted ...\n\n" +
+                   (kept.Length > 0 ? Encoding.UTF8.GetString(kept) + "\n... of the part left out, the lines above were kept ...\n\n" : "") +
                    Encoding.UTF8.GetString(b, bStart, b.Length - bStart);
+        }
+
+        /// <summary>what a cut play log keeps of its middle: each rollback fight's start, its pace every ten seconds, its long waits, its
+        /// slow catch-ups and its end (runtime/hle_rb_core.c). A test log of 23/12 had two of its three fights in the part left out.</summary>
+        public static readonly Regex FightLines = new Regex(@"^(\d\d:\d\d:\d\d\.\d{3} )?\[rb\] (fight start: fight|net pace,|long waits?\b|slow catch-up|loop mode done|time sync:|report: |net mode \(player|net mode: (\d+ players,|the link then|player \d+ is gone|DESYNC|logic frame \d+))",
+            RegexOptions.CultureInvariant);
+
+        // the lines from `from` to the end part that keep names, most bytes with their mark, the newest ones when there are more. The end part
+        // (the file's last room bytes) gives them their place, so a line it no longer holds is looked at too: by its place in the file.
+        static byte[] Kept(FileStream fs, long from, long length, ref int room, int most, int mark, Regex keep)
+        {
+            const long look = 64L * 1024 * 1024;   // (looked through at most: the newest part)
+            long to = length - room + most;
+            var found = new List<(long At, byte[] Line)>();
+            var line = new MemoryStream();
+            var buf = new byte[1 << 16];
+            long at = Math.Max(from, to - look), start = at;
+            fs.Seek(at, SeekOrigin.Begin);
+            for (int n; at < to && (n = fs.Read(buf, 0, (int)Math.Min(buf.Length, to - at))) > 0; at += n)
+                for (int i = 0, from1 = 0; i < n; i++)
+                {
+                    if (buf[i] != '\n') { if (i == n - 1) line.Write(buf, from1, n - from1); continue; }
+                    line.Write(buf, from1, i + 1 - from1);
+                    if (line.Length <= 2000 && keep.IsMatch(Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length))) found.Add((start, line.ToArray()));
+                    line.SetLength(0);
+                    from1 = i + 1;
+                    start = at + from1;
+                }
+            for (int before, size = 0; ;)
+            {
+                int left = room - (size > 0 ? size + mark : 0);
+                var part = found.Where(f => f.At <= length - left).ToList();
+                int first = part.Count, now = 0;
+                while (first > 0 && now + part[first - 1].Line.Length <= most - mark) now += part[--first].Line.Length;
+                before = size;
+                size = Math.Max(size, now);   // (only ever more: it ends)
+                if (size != before) continue;
+                room = left;
+                return part.Skip(first).SelectMany(f => f.Line).ToArray();
+            }
         }
 
         static byte[] Read(FileStream fs, long at, int count)
