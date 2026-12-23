@@ -447,7 +447,19 @@ static int sm_steady_between(u64 a, u64 b) {   /* a steady page in [a, b) */
     return 0;
 }
 static volatile int sm_on;             /* the protection is on: in a fight */
-static int sm_want = -1, sm_group = 16;
+/* The pages a fault opens at once, the saves a neighbour of the written page stays open unchanged and those a page does
+ * (SSBU_RB_SM_GROUP, _COLD_NEAR, _COLD). Linux: a fault or a protection costs more there, so fewer pages are opened and
+ * they are closed later: 16 faults a save instead of 68, 0.3 ms of them instead of 1.8 (an i5-7400, one fight). */
+#ifdef __linux__
+#define SM_GROUP_DEF 4
+#define SM_NEAR_DEF 30
+#define SM_COLD_DEF 120
+#else
+#define SM_GROUP_DEF 16
+#define SM_NEAR_DEF 2
+#define SM_COLD_DEF 30
+#endif
+static int sm_want = -1, sm_group = SM_GROUP_DEF;
 static SRWLOCK sm_lock = SRWLOCK_INIT;
 static PVOID sm_veh;
 static volatile LONG64 sm_faults, sm_opened, sm_sys_opened, sm_fault_ticks;   /* (sm_fault_ticks: QPC ticks inside sm_fault, round 5's profile) */
@@ -1494,7 +1506,7 @@ static void gpu_reprotect_now(void) {
  * and a hot page found unchanged at SSBU_RB_SM_COLD saves in a row (default 30) is made read-only again (cold) at the
  * end of the save, every thread held and the page the shadow's own: a write to it faults it hot again. So the pages
  * compared are those written lately: the fight's state, as the game writes it, and what the frame writes besides. */
-static int sm_cmp = -1, sm_cold_after = 30;
+static int sm_cmp = -1, sm_cold_after = SM_COLD_DEF;
 /* (round 7) SSBU_RB_SM_COOL_GPU (on by default; =0: off): the GPU's own pages are made cold again too (they never were: a fight's
  * 2700 to 9600 hot pages of GPU memory stayed compared at every save and load, though under half are written each
  * save). Its thread's write to a cold page faults it hot as any thread's, and is in its log as before. */
@@ -1977,9 +1989,9 @@ static int sm_alloc(void) {
         if (st && *st) SM_STEADY = atoi(st);
         if (id && *id) SM_IDLE = atoi(id);
         const char *g = getenv("SSBU_RB_SM_GROUP");
-        if (g && *g) { int v = atoi(g); sm_group = v >= 1 && v <= 512 && !(v & (v - 1)) ? v : 16; }
+        if (g && *g) { int v = atoi(g); sm_group = v >= 1 && v <= 512 && !(v & (v - 1)) ? v : SM_GROUP_DEF; }
         const char *nr = getenv("SSBU_RB_SM_COLD_NEAR");
-        sm_cold_near = !nr || !*nr ? 2 : atoi(nr) > 0 ? atoi(nr) : 0;   /* (test/os-opt: 2 by default; =0 off) */
+        sm_cold_near = !nr || !*nr ? SM_NEAR_DEF : atoi(nr) > 0 ? atoi(nr) : 0;   /* (test/os-opt: 2 by default, Linux 30; =0 off) */
         if (sm_cold_near > 250) sm_cold_near = 250;
         if (sm_cold_near) sm_near = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     }
@@ -2129,10 +2141,9 @@ static void sm_end(void) {
 /* (hle_rb_core.c) A fight's savestates begin (1: the next save turns the state map on) or end (0: off now). */
 void rb_state_map_fight(int on) {
 #ifndef _WIN32
-    /* (Linux: the faults reach sm_fault through host.c's signal handler, rt_veh_fault. Off unless asked for,
-     * until its fights are measured. Never with the write watch that protects pages itself: a page opened here
-     * would be written without that watch seeing it) */
-    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = e && *e && *e != '0' && !strncmp(rt_ww_mode(), "kernel", 6); }
+    /* (Linux: the faults reach sm_fault through host.c's signal handler, rt_veh_fault. Never with the write watch that
+     * protects pages itself: a page opened here would be written without that watch seeing it) */
+    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0') && !strncmp(rt_ww_mode(), "kernel", 6); }
 #else
     if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
 #endif
