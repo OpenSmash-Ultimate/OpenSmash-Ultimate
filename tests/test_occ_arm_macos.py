@@ -1,0 +1,148 @@
+"""OpenSmash's own compiler for Apple silicon (tools/mac/occ_arm.c) and its place in the macOS build (tools/mac/gen_mac.py), on
+made-up code. The long runs are tools/dev/mac/occarm.py's, and tools/mac/boottest/boottest.py --generated starts a whole game."""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PATHS = [os.path.join(ROOT, 'tools', 'mac'), os.path.join(ROOT, 'tools')]
+sys.path[:0] = [os.path.join(ROOT, 'tools', 'dev', 'mac'), *PATHS]
+
+import occ_arm  # noqa: E402
+
+HERE = occ_arm.supported()
+if HERE:
+    import occarm  # noqa: E402
+    import occarm_programs as programs  # noqa: E402
+
+
+@unittest.skipUnless(HERE, 'for Apple silicon')
+class SameAsTheC(unittest.TestCase):
+    """Its code and the lifter's C, statement by statement, on the same registers and memory."""
+
+    def compared(self, kind, count, fault=0, stops=False, seed=11):
+        with tempfile.TemporaryDirectory() as d:
+            b = occarm.build(programs.sample(kind, seed, count), d, fault, stops=stops)
+            total, _how, lines, _marks = occarm.run(b, 3, 2)
+        self.assertGreater(total['same'], 300 if fault else 1000)
+        return total['wrong'], lines
+
+    def test_single_instructions(self):
+        self.assertEqual(self.compared('words', 6), (0, []))
+
+    def test_programs(self):
+        self.assertEqual(self.compared('mix', 80), (0, []))
+
+    def test_programs_stopped_at_each_block(self):
+        self.assertEqual(self.compared('mix', 80, stops=True), (0, []))
+
+    def test_landing_pads(self):
+        self.assertEqual(self.compared('pads', 80), (0, []))
+
+    def test_a_planted_mistake_is_seen(self):
+        for fault, kind in ((1, 'pads'), (13, 'mix')):
+            self.assertGreater(self.compared(kind, 80, fault)[0], 0, occarm.FAULTS[fault])
+
+    def test_the_object(self):
+        """x18 is the system's; the same code twice is the same object; a build's object has no more than the runtime's names."""
+        s = programs.sample('pads', 12, 60)
+        with tempfile.TemporaryDirectory() as d:
+            made = []
+            for n in ('a_occ.obj', 'b_occ.obj'):
+                path = os.path.join(d, n)
+                done, left, _missing, stats = occ_arm.Module(s.lifter(), s.funcs, {a for a, _ in s.funcs}).compile(path)
+                self.assertEqual((len(done), left), (len(s.funcs), {}))
+                self.assertEqual(stats['insns'], sum(z for _a, z in s.funcs) // 4)
+                with open(path, 'rb') as f:
+                    made.append(f.read())
+            self.assertEqual(*made)
+            code = subprocess.run(['xcrun', 'llvm-objdump', '-d', '--no-show-raw-insn', path], capture_output=True, text=True, check=True).stdout
+            names = subprocess.run(['nm', '-u', path], capture_output=True, text=True, check=True).stdout.split()
+        self.assertGreater(len(re.findall(r'\bx17\b', code)), 10)
+        self.assertEqual(re.findall(r'\b[xw]18\b', code), [])
+        self.assertEqual([n for n in names if not n.startswith(('_f_71', '_rt_', '_occ_', '__ZT', '___gxx'))], [])
+
+
+@unittest.skipUnless(HERE, 'for Apple silicon')
+class InTheBuild(unittest.TestCase):
+    """gen_mac.py's part of the generator, in a process of its own: importing it patches tools/occ_build.py."""
+
+    def run_there(self, code, **env):
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith('SSBU_')}, **env}
+        r = subprocess.run([sys.executable, '-c', f'import sys; sys.path[:0] = {PATHS!r}\nimport gen_mac, occ_build, coldcode, os\n' + code],
+                           env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split('\n')[:-1]
+
+    def test_the_switch(self):
+        say = 'print(occ_build.mode(), bool(occ_build.fingerprint_tag("main")))'
+        self.assertEqual(self.run_there(say), ['hot True'])
+        self.assertEqual(self.run_there(say, SSBU_OCC='0'), [' False'])
+        self.assertEqual(self.run_there(say, SSBU_OCC='all'), ['all True'])
+        # (recomp.py's build_all sets SSBU_OCC to 0 when it writes the C alone: the word given at the start holds)
+        self.assertEqual(self.run_there(say, SSBU_OCC='0', SSBU_OCC_MAC='1'), ['hot True'])
+
+    def test_who_makes_what(self):
+        """Windows' split: hot and untested functions, and every function of a module the lists do not hold, are clang's."""
+        code = '''
+funcs = [(16 * i, 16) for i in range(8)]
+real, asked = coldcode.listed, []
+occ_build._entry = lambda name, env=None: (1, "h", {0, 16}) if name == "known" else None
+occ_build._untested = lambda name: (1, "u", {32}) if name == "known" else None
+coldcode.listed = lambda name, path, starts, e, log=print: e[2] if e and path == "right" else None
+gen_mac.coldcode_load = coldcode._load
+coldcode._load = lambda path: {"known": (1, "m", {48})} if path == gen_mac.UNTESTED else gen_mac.coldcode_load(path)
+quiet = lambda *a: None
+print(sorted(occ_build.chosen("known", "right", funcs, quiet)))
+print(sorted(occ_build.chosen("known", "another file", funcs, quiet)))
+print(sorted(occ_build.chosen("unknown", "right", funcs, quiet)))
+os.environ["SSBU_FLAGS_XFER"] = "1"
+print(sorted(occ_build.chosen("known", "right", funcs, quiet)))
+'''
+        self.assertEqual(self.run_there(code), ['[64, 80, 96, 112]', '[]', '[]', '[]'])
+
+    def test_no_compiler(self):
+        """Ours cannot be made: the build goes on with clang alone and says so."""
+        lines = self.run_there('''
+def no(*a, **k): raise RuntimeError("made up")
+gen_mac.occ_arm.dll = no
+occ_build.prepare()
+print(occ_build.mode() or "off")''')
+        self.assertEqual(lines[-1], 'off')
+        self.assertIn('made up', lines[-2])
+
+    def test_the_shared_generator_is_as_it_is(self):
+        """recomp.py by itself (what Windows and Linux run) knows nothing of it."""
+        import occ_build
+        self.assertNotIn('gen_mac', occ_build.emit.__module__)
+        for name in ('recomp.py', 'occ_build.py', 'modcache.py', 'lift.py'):
+            with open(os.path.join(ROOT, 'tools', name), encoding='utf-8') as f:
+                self.assertNotRegex(f.read(), r'occ_arm|gen_mac', name)
+
+
+@unittest.skipUnless(HERE, 'for Apple silicon')
+class MachineCodeGame(unittest.TestCase):
+    """The boot test's modules as machine code (tools/mac/boottest/assemble.py) read back by the generator's own readers."""
+
+    def test_modules(self):
+        sys.path.insert(0, os.path.join(ROOT, 'tools', 'mac', 'boottest'))
+        import assemble
+        import boottest
+        import eh
+        import recomp
+        import toolchain
+        with tempfile.TemporaryDirectory() as d:
+            for name, functions in (('main', 14), ('subsdk0', 2), ('sdk', 6)):
+                assemble.module(name, d, os.path.join(d, 'exefs'), boottest.image(name), toolchain.CLANG)
+                mod = recomp.Module(os.path.join(d, 'exefs', name))
+                found, funcs = recomp.functions(mod)
+                self.assertEqual(len(funcs), functions, name)
+                self.assertFalse(recomp.plugin_like(mod, found, recomp.sizes_of(mod)))
+                self.assertEqual(bool(eh.landing_pads(mod)), name == 'main')
+
+
+if __name__ == '__main__':
+    unittest.main()
