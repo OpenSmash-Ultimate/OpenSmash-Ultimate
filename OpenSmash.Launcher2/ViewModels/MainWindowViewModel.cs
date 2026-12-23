@@ -14,6 +14,8 @@ internal sealed partial class NavItemViewModel(string english, PageViewModel pag
     public string English { get; } = english;
     public PageViewModel Page { get; } = page;
     [ObservableProperty] private string _title = UiText.T(english);
+    /// <summary>Something waits on the page (Settings: an update).</summary>
+    [ObservableProperty] private bool _hasDot;
 }
 
 internal sealed partial class MainWindowViewModel : ObservableObject
@@ -71,6 +73,21 @@ internal sealed partial class MainWindowViewModel : ObservableObject
             foreach (var item in Nav) item.Title = UiText.T(item.English);
             AccountChanged();
         };
+    }
+
+    /// <summary>The launcher's start (App): the update check and the shaders, in the background; a newer release puts a dot
+    /// on Settings and on its Update tab.</summary>
+    public async Task StartBackgroundWorkAsync()
+    {
+        if (Settings.Update is { } update)
+            update.AvailabilityChanged += () => Dispatcher.UIThread.Post(() =>
+            {
+                Nav.First(n => n.English == "Settings").HasDot = update.Available;
+                if (Settings.UpdateTab != null) Settings.UpdateTab.HasDot = update.Available;
+            });
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        try { await Settings.StartBackgroundWorkAsync(); }
+        catch (Exception error) { AppLog.Write("start: " + error.Message); }
     }
 
     void AccountChanged()

@@ -172,6 +172,7 @@ internal sealed class PlayService
             return false;
         }
         if (!Built) { await Tell("The game is not built yet", "Run the installer first (Settings > Update > Repair)."); return false; }
+        await StaleCheckAsync();
 
         // HDR's workspace for an HDR start; the one from before for every other one (nothing of HDR leaks into them)
         bool hdr = start.Mode == PlayMode.Hdr;
@@ -266,11 +267,31 @@ internal sealed class PlayService
         {
             string why = failure ?? LogTail(log);
             if (SmartAppControl.BlockedExit(exit)) why = UiText.T(SmartAppControl.Advice);
-            await OnUi(() => Tell("The game stopped as it was starting", why.Length > 0 ? why : UiText.T("It closed before its window opened.")));
+            if (why.Length == 0) why = UiText.T("It closed before its window opened.");
+            // (a game that could not use its game library, or ended before its first log line: a game_start_error report)
+            if (StaleGame.StartFailure(Root, log, exit) is { } start && SetupReports.Send(start) is { Length: > 0 } report) why += "\n\n" + UiText.T(report);
+            await OnUi(() => Tell("The game stopped as it was starting", why));
         }
         else if (exit is int crash && unchecked((uint)crash) >= 0xC0000000)
             await OnUi(() => Tell("The game crashed", GameExitReport.Describe(crash, log)));
         await Account.AfterGameAsync(started, exit);
+    }
+
+    bool _staleSaid;
+
+    // A game not rebuilt after an update (or a launcher not updated with its game): said once a run, and reported
+    // (stale_game); the start goes on, as in the Windows launcher (LauncherForm.CheckStaleGame).
+    async Task StaleCheckAsync()
+    {
+        if (_staleSaid) return;
+        StaleGame.Finding? found;
+        try { found = StaleGame.Check(Root, null); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        if (found == null) return;
+        _staleSaid = true;
+        AppLog.Write("stale game: " + found.Detail);
+        string report = SetupReports.Send(StaleGame.Failure(Root, found));
+        await Tell("The game is out of date", UiText.T(found.Message) + (report.Length > 0 ? "\n\n" + UiText.T(report) : ""));
     }
 
     static Task OnUi(Func<Task> work) => Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(work);

@@ -202,7 +202,7 @@ internal sealed partial class ArenaViewModel : PanelViewModel
     static string List(string[] items) =>
         string.Join("\n", items.Take(10).Select(i => "  " + i)) + (items.Length > 10 ? "\n  " + string.Format(UiText.T("... and {0} more"), items.Length - 10) : "");
 
-    static string DetailLines(ArenaState s)
+    internal static string DetailLines(ArenaState s)
     {
         var lines = new List<string>();
         if (s.Message is { Length: > 0 } m) lines.Add(ArenaHandoff.WithFullLogPaths(m, s.InstallDir));
@@ -271,7 +271,7 @@ internal sealed partial class ArenaViewModel : PanelViewModel
         _ => "Preparing",
     };
 
-    static string ErrorText(string? name) => name switch
+    internal static string ErrorText(string? name) => name switch
     {
         "bad_arguments" => "OpenSmash asked SSBU Arena something it does not know. Update OpenSmash.",
         "busy" => "SSBU Arena is open or busy. Close its window, then retry.",
@@ -288,6 +288,14 @@ internal sealed partial class ArenaViewModel : PanelViewModel
         "build_failed" => "Compiling the game failed. Retry: it goes on where it stopped.",
         "not_installed" => "SSBU Arena is not installed.",
         "not_supported" => "SSBU Arena runs on Windows only (not under Wine, Proton or CrossOver).",
+        "online_settings" => "Ranked's online settings need a look before it can play online.",
+        "game_files" => "Some of Ranked's game files are missing or changed. Repair them, then play.",
+        "codecs" => "Ranked's video codecs are missing. Install them, then play.",
+        "arena_menu" => "Ranked's own menu did not load. Repair it, or play with the game's original menu.",
+        "game_code" => "Ranked's game code is out of date or damaged. Rebuild it, then play.",
+        "shared_data" => "Ranked lost its link to OpenSmash's game files. Link them again.",
+        "no_pass" => "Ranked could not get an online pass from your account. Try again.",
+        "launch_failed" => "Ranked's game did not start. Try again, or send the logs.",
         _ => "Something went wrong in SSBU Arena. Retry, or send the logs.",
     };
 

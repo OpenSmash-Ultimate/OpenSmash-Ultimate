@@ -41,8 +41,10 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:NavItemViewModel">
                 <Grid RowDefinitions="*,Auto" Height="{DynamicResource HeaderHeight}">
-                  <TextBlock Text="{Binding Title}" FontSize="{DynamicResource NavSize}" FontWeight="Medium"
-                             VerticalAlignment="Center" HorizontalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontSize="{DynamicResource NavSize}" FontWeight="Medium" VerticalAlignment="Center" />
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Top" Margin="0,4,0,0" IsVisible="{Binding HasDot}" />
+                  </StackPanel>
                   <Border Grid.Row="1" Classes="underline" />
                 </Grid>
               </DataTemplate>

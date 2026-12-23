@@ -15,6 +15,8 @@ if (args.Length < 2)
     return 2;
 }
 string project = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
+// (a test run never sends a setup error report: its failures are made on purpose)
+Environment.SetEnvironmentVariable("OPENSMASH_SETUP_REPORTS", "0");
 // SSBU Arena's rows come from a saved `SSBU-Arena.exe --settings-get` line, never from an install: what a change would
 // send is kept in ArenaLink.Sent and printed.
 int jsonAt = Array.IndexOf(args, "--arena-json");
@@ -226,6 +228,18 @@ if (args.Contains("--write-check"))
         Settle();
         arena.FlushAsync().GetAwaiter().GetResult();
         foreach (string sent in arena.Sent) Console.WriteLine("would send to SSBU Arena: " + sent);
+    }
+}
+// --ranked-plan: Ranked's buttons for every error SSBU Arena can answer with (OpenSmash.Core ArenaCodes), signed in and not.
+if (args.Contains("--ranked-plan"))
+{
+    foreach (var field in typeof(OpenSmash.Core.Arena.ArenaCodes).GetFields().Where(f => f.IsLiteral && f.FieldType == typeof(int)))
+    {
+        int code = (int)field.GetValue(null)!;
+        if (code == 0) continue;
+        var state = OpenSmash.Core.Arena.ArenaCard.Failed(new OpenSmash.Core.Arena.ArenaState(), code, "");
+        var plan = PlayViewModel.Plan(state, signedIn: true, canSignIn: true, signingIn: false, "Tester#0001");
+        Console.WriteLine($"{field.Name,-22} {state.Offer,-20} [{plan.Primary}:{plan.PrimaryText}] [{plan.Secondary}:{plan.SecondaryText}] links [{string.Join(", ", plan.Links.Select(l => l.Id))}]  {plan.Detail}");
     }
 }
 // --online-check: Settings > Online's card and the Play page's online line, against a copy: an HDR queue code left as a

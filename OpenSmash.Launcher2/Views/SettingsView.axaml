@@ -94,6 +94,7 @@
               <Border Classes="nav-bar" />
               <c:Icon Data="{Binding Icon}" Width="22" Height="22" />
               <TextBlock Classes="tab-label" Text="{Binding Title}" VerticalAlignment="Center" />
+              <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" IsVisible="{Binding HasDot}" />
             </StackPanel>
           </DataTemplate>
           <DataTemplate DataType="vm:SideNavHeading">

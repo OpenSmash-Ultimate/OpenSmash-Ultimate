@@ -33,6 +33,9 @@ internal sealed record PresetChoice(string Id, string Name, int Count)
 /// Ranked), a private room (Host or Join by code) for Vanilla, Modded and HDR, and the Yuzu room when Settings > Online
 /// says so. The starts themselves are Services/PlayService.cs; Ranked is SSBU Arena's (ArenaLink.Handoff.PlayAsync).
 /// </summary>
+/// <summary>A small link under the hero's buttons: its action id and its words.</summary>
+internal sealed record HeroLink(string Id, string Text);
+
 internal sealed partial class PlayViewModel : PageViewModel
 {
     readonly PlayService? _play;
@@ -59,6 +62,9 @@ internal sealed partial class PlayViewModel : PageViewModel
     [ObservableProperty] private bool _hasManage;
     [ObservableProperty] private string _manageText = "";
     [ObservableProperty] private bool _hasPresets;
+    /// <summary>Small links under the buttons (Ranked: Send logs, Details, Cancel; HDR: What is HDR?).</summary>
+    public ObservableCollection<HeroLink> Links { get; } = new();
+    public bool HasLinks => Links.Count > 0;
     [ObservableProperty] private PresetChoice? _selectedPreset;
     public ObservableCollection<PresetChoice> Presets { get; } = new();
 
@@ -102,6 +108,8 @@ internal sealed partial class PlayViewModel : PageViewModel
     public string BackText => UiText.T("Back");
     public string PlayLogText => UiText.T("Play log");
     public string GameFilesText => UiText.T("Check game files");
+    public string ReportText => UiText.T("Report a problem");
+    public string ReportTip => UiText.T("Opens build\\play.log in its folder and the bug form on GitHub.");
     public string NoProjectText => UiText.T("No OpenSmash folder was found. Start the launcher with --project followed by your OpenSmash folder.");
     public bool HasProject => _play != null;
 
@@ -121,7 +129,10 @@ internal sealed partial class PlayViewModel : PageViewModel
             new("modded", "Modded", Icons.Layers),
             new("hdr", "HDR", Icons.Zap),
         ];
-        _selectedMode = Modes[play?.Arena?.Handoff == null ? 1 : 0];
+        // (the mode played last, as every launcher keeps it: build\launch_mode.txt)
+        string? lastMode = play != null ? LastMode.Load(play.Root) : null;
+        _selectedMode = Modes.FirstOrDefault(m => m.Id == lastMode && (m.Id != "ranked" || play?.Arena?.Handoff != null))
+                        ?? Modes[play?.Arena?.Handoff == null ? 1 : 0];
         PrivateRoom = new PrivateRoomViewModel(this, play?.Root);
         if (play != null && OperatingSystem.IsWindows())
         {
@@ -224,6 +235,7 @@ internal sealed partial class PlayViewModel : PageViewModel
         }
         bool busy = _play.Busy || _play.Playing;
         bool room = _play.RoomMode;
+        Links.Clear();
         HasSecondary = false;
         HasManage = false;
         HasPresets = false;
@@ -268,7 +280,7 @@ internal sealed partial class PlayViewModel : PageViewModel
                 break;
         }
         if (busy && SelectedMode.Id != "ranked") CanPrimary = false;
-        if (_play.Playing && SelectedMode.Id != "ranked") PrimaryText = UiText.T("The game is running");
+        if (_play.Playing && SelectedMode.Id != "ranked") { PrimaryText = UiText.T("Back to the game"); CanPrimary = true; HasPrivate = false; }
         if (!_play.Built && SelectedMode.Id != "ranked") { CanPrimary = false; HasPrivate = false; }
 
         string version = _play.GameVersion();
@@ -279,7 +291,9 @@ internal sealed partial class PlayViewModel : PageViewModel
         if (version.Length > 0) parts.Add(string.Format(UiText.T("Game {0}"), version));
         parts.Add("OpenSmash " + VersionInfo.Launcher);
         parts.Add(string.Format(UiText.T(modsOn == 1 ? "{0} mod on" : "{0} mods on"), modsOn));
+        if (_play.Built) parts.Add(UiText.T("F1 opens the game's menu"));
         StatusText = string.Join("   ·   ", parts);
+        OnPropertyChanged(nameof(HasLinks));
     }
 
     // "● NA East · 37 players · 4 open rooms" in the strip at the bottom (the official servers), or where it plays instead.
@@ -330,6 +344,7 @@ internal sealed partial class PlayViewModel : PageViewModel
     {
         var hdr = _play!.Hdr();
         Heading = "HEWDRAW REMIX";
+        Links.Add(new HeroLink("hdr-about", UiText.T("What is HDR?")));
         Description = UiText.T("The competitive overhaul. It runs alone: your other mods stay off while you play it.");
         CanPrimary = !busy;
         switch (hdr.Phase)
@@ -361,87 +376,111 @@ internal sealed partial class PlayViewModel : PageViewModel
         }
     }
 
+    // Ranked's buttons are SSBU Arena's state: an action each (RankedAction), as the Windows launcher's RANKED card has
+    // them (LauncherForm.Arena.cs ArenaButtons): a fix of its own for each error SSBU Arena offers one for.
+    string _rankedPrimary = "", _rankedSecondary = "";
+    bool _rankedOffline;
+
     void RankedHero()
     {
         Heading = UiText.T("Ranked 1v1").ToUpperInvariant();
         Description = UiText.T("Online ranked matches on SSBU Arena's servers, with your rating and tier.");
-        Detail = "";
-        if (_arena == null)
-        {
-            Detail = UiText.T(OperatingSystem.IsWindows() ? "Ranked is not set up on this PC." : "Ranked plays on Windows only for now.");
-            PrimaryText = UiText.T("Play Ranked");
-            CanPrimary = false;
-            return;
-        }
-        var s = _arena.State;
         var account = _play!.Account;
-        bool signedIn = account.SignedIn;
+        var plan = _arena == null
+            ? new RankedPlan(OperatingSystem.IsWindows() ? "Ranked is not set up on this PC." : "Ranked plays on Windows only for now.")
+            : Plan(_arena.State, account.SignedIn, account.Available, account.Busy, account.Name);
+        Detail = UiText.T(plan.Detail);
+        (_rankedPrimary, PrimaryText, CanPrimary) = (plan.Primary, UiText.T(plan.PrimaryText), plan.PrimaryOn);
+        (_rankedSecondary, SecondaryText, HasSecondary) = (plan.Secondary, UiText.T(plan.SecondaryText), plan.Secondary.Length > 0);
+        foreach (var (id, text) in plan.Links) Links.Add(new HeroLink(id, UiText.T(text)));
+        if (_play.Busy || _play.Playing) { CanPrimary = false; HasSecondary = false; }
+    }
+
+    /// <summary>What Ranked's hero says and which buttons it has, for SSBU Arena's state (English: translated when shown).</summary>
+    internal sealed record RankedPlan(string Detail)
+    {
+        public string Primary { get; set; } = "";
+        public string PrimaryText { get; set; } = "Play Ranked";
+        public bool PrimaryOn { get; set; }
+        public string Secondary { get; set; } = "";
+        public string SecondaryText { get; set; } = "";
+        public List<(string Id, string Text)> Links { get; } = new();
+    }
+
+    internal static RankedPlan Plan(ArenaState s, bool signedIn, bool canSignIn, bool signingIn, string name)
+    {
+        bool v2 = s.Protocol >= 2;
         string version = s.Version == null ? "" : "v" + s.Version;
+        var plan = new RankedPlan(s.Kind switch
+        {
+            ArenaStateKind.Checking => "Looking at Ranked's install…",
+            ArenaStateKind.NotSupported => "Ranked plays on Windows only for now.",
+            ArenaStateKind.NotInstalled => "Ranked is not set up yet: it is built from your OpenSmash files (about 4 GB).",
+            ArenaStateKind.Incomplete => "Ranked's setup did not finish. It goes on where it stopped.",
+            ArenaStateKind.Installing => s.Progress is { } progress ? $"{progress.Title ?? "Setting up…"} · {progress.Percent:0}%" : "Setting up…",
+            ArenaStateKind.Starting => s.Progress?.Title is { Length: > 0 } step ? step : "Starting…",
+            ArenaStateKind.Playing => s.Play?.Online == false ? "Playing offline." : "Playing online.",
+            ArenaStateKind.UpdateAvailable when s.UpdateRequired => $"An update is needed to play ({version} → v{s.LatestVersion}).",
+            ArenaStateKind.Error when s.Offer == ArenaOffer.SignIn => "Sign in to OpenSmash to play Ranked online, or play offline.",
+            ArenaStateKind.Error => s.Message is { Length: > 0 } m ? m : ArenaViewModel.ErrorText(s.ErrorName),
+            _ => version + "  ·  " + (signedIn ? $"Signed in as {name}." : "Online needs your OpenSmash account."),
+        });
+        void Main(string id, string text, bool on = true) { plan.Primary = id; plan.PrimaryText = text; plan.PrimaryOn = on; }
+        void Second(string id, string text) { plan.Secondary = id; plan.SecondaryText = text; }
+        void Link(string id, string text) => plan.Links.Add((id, text));
+        void SignInOrPlay()
+        {
+            if (signedIn) Main("play", "Play Ranked");
+            else Main("signin", signingIn ? "Signing in…" : "Sign in to play", canSignIn && !signingIn);
+            if (v2) Second("offline", "Play offline");
+        }
         switch (s.Kind)
         {
-            case ArenaStateKind.Checking:
-                Detail = UiText.T("Looking at Ranked's install…");
-                PrimaryText = UiText.T("Play Ranked");
-                CanPrimary = false;
-                break;
-            case ArenaStateKind.NotSupported:
-                Detail = UiText.T("Ranked plays on Windows only for now.");
-                PrimaryText = UiText.T("Play Ranked");
-                CanPrimary = false;
-                break;
-            case ArenaStateKind.NotInstalled:
-            case ArenaStateKind.Incomplete:
-                Detail = UiText.T(s.Kind == ArenaStateKind.Incomplete ? "Ranked's setup did not finish." : "Ranked is not set up yet: it is built from your OpenSmash files.");
-                PrimaryText = UiText.T(s.Kind == ArenaStateKind.Incomplete ? "Finish setting up Ranked" : "Set up Ranked");
-                CanPrimary = true;
-                break;
+            case ArenaStateKind.NotInstalled: Main("install", "Set up Ranked"); break;
+            case ArenaStateKind.Incomplete: Main("install", "Finish setting up Ranked"); break;
             case ArenaStateKind.Installing:
-                Detail = s.Progress is { } progress ? $"{progress.Title} · {progress.Percent:0}%" : UiText.T("Setting up…");
-                PrimaryText = UiText.T("Setting up Ranked…");
-                CanPrimary = false;
+                Main("", s.Operation == "update" ? "Updating Ranked…" : "Setting up Ranked…", false);
+                Link("cancel", "Cancel");
                 break;
-            case ArenaStateKind.Starting:
-                Detail = s.Progress?.Title is { Length: > 0 } step ? UiText.T(step) : UiText.T("Starting…");
-                PrimaryText = UiText.T("Starting…");
-                CanPrimary = false;
-                break;
-            case ArenaStateKind.Playing:
-                Detail = UiText.T(s.Play?.Online == false ? "Playing offline." : "Playing online.");
-                PrimaryText = UiText.T("Ranked is running");
-                CanPrimary = false;
-                break;
-            case ArenaStateKind.Error when s.Offer == ArenaOffer.SignIn:
-                Detail = UiText.T("Sign in to OpenSmash to play Ranked online, or play offline.");
-                PrimaryText = UiText.T(account.Busy ? "Signing in…" : "Sign in");
-                CanPrimary = account.Available && !account.Busy;
-                HasSecondary = true;
-                SecondaryText = UiText.T("Play offline");
-                break;
+            case ArenaStateKind.Starting: Main("", "Starting…", false); Link("cancel", "Cancel"); break;
+            case ArenaStateKind.Playing: Main("", "Ranked is running", false); break;
+            case ArenaStateKind.UpdateAvailable when s.UpdateRequired: Main("update", "Update Ranked"); break;
             case ArenaStateKind.Error:
-                Detail = UiText.T(s.Message ?? "Something went wrong.");
-                PrimaryText = UiText.T(s.Installed && s.Ready ? "Play Ranked" : "Open Ranked's settings");
-                CanPrimary = true;
-                HasSecondary = s.Installed && s.Ready;
-                SecondaryText = UiText.T("Play offline");
+                switch (s.Offer)
+                {
+                    case ArenaOffer.Retry: case ArenaOffer.RetryLater: case ArenaOffer.CloseArena: case ArenaOffer.CloseGame:
+                    case ArenaOffer.FreeSpace: case ArenaOffer.FinishOpenSmashSetup: case ArenaOffer.NewTicket:
+                        Main("retry", "Try again"); break;
+                    case ArenaOffer.OtherFolder: Main("folder", "Choose a folder…"); break;
+                    case ArenaOffer.RepairOpenSmashFiles: Main("verify", "Check game files"); Second("retry", "Try again"); break;
+                    case ArenaOffer.Install: Main("install", "Set up Ranked"); break;
+                    case ArenaOffer.OpenSettings: Main("settings", "Ranked's online settings"); break;
+                    case ArenaOffer.RepairFiles:
+                        Main("fix", "Repair");
+                        if (s.ErrorCode == ArenaCodes.ArenaMenu) Second("origmenu", "Play with the original menu");
+                        break;
+                    case ArenaOffer.InstallCodecs: Main("fix", "Install codecs"); break;
+                    case ArenaOffer.RepairCode: Main("fix", "Rebuild Ranked"); break;
+                    case ArenaOffer.Setup: Main("install", "Link the game files again"); break;
+                    case ArenaOffer.SignIn:
+                        Main("signin", signingIn ? "Signing in…" : "Sign in", canSignIn && !signingIn);
+                        if (v2) Second("offline", "Play offline");
+                        break;
+                    default:
+                        if (s.Installed && s.Ready) SignInOrPlay();
+                        else Main("retry", "Try again");
+                        break;
+                }
+                if (s.Installed && v2) Link("logs", "Send logs");
+                if (s.Message is { Length: > 0 } || s.ErrorCode != null) Link("details", "Details");
                 break;
-            case ArenaStateKind.UpdateAvailable when s.UpdateRequired:
-                Detail = string.Format(UiText.T("An update is needed to play ({0} → v{1})."), version, s.LatestVersion);
-                PrimaryText = UiText.T("Update Ranked");
-                CanPrimary = true;
-                break;
+            case ArenaStateKind.Checking: case ArenaStateKind.NotSupported: break;
             default:   // Ready, or an update that can wait
-                Detail = (s.Kind == ArenaStateKind.UpdateAvailable
-                             ? string.Format(UiText.T("{0}: v{1} is out (Settings > SSBU Arena)."), version, s.LatestVersion)
-                             : version)
-                         + (signedIn ? "  ·  " + string.Format(UiText.T("Signed in as {0}."), account.Name)
-                                     : "  ·  " + UiText.T("Online needs your OpenSmash account."));
-                PrimaryText = UiText.T(signedIn ? "Play Ranked" : account.Busy ? "Signing in…" : "Sign in to play");
-                CanPrimary = signedIn || (account.Available && !account.Busy);
-                HasSecondary = true;
-                SecondaryText = UiText.T("Play offline");
+                SignInOrPlay();
+                if (s.Kind == ArenaStateKind.UpdateAvailable) Link("update", $"Update to v{s.LatestVersion}");
                 break;
         }
-        if (_play.Busy || _play.Playing) { CanPrimary = false; HasSecondary = false; }
+        return plan;
     }
 
     // ---------------------------------------------------------------- the buttons
@@ -450,9 +489,10 @@ internal sealed partial class PlayViewModel : PageViewModel
     async Task Primary()
     {
         if (_play == null || !CanPrimary) return;
+        if (SelectedMode.Id != "ranked" && await BackToGame()) return;
         switch (SelectedMode.Id)
         {
-            case "ranked": await RankedPrimary(); break;
+            case "ranked": await RankedAction(_rankedPrimary); break;
             case "vanilla":
             case "modded":
                 if (_play.RoomMode) { OpenRoom(); break; }
@@ -470,7 +510,7 @@ internal sealed partial class PlayViewModel : PageViewModel
     async Task Secondary()
     {
         if (_play == null) return;
-        if (SelectedMode.Id == "ranked") await PlayRanked(offline: true);
+        if (SelectedMode.Id == "ranked") await RankedAction(_rankedSecondary);
         else if (SelectedMode.Id == "hdr") await _play.InstallHdrAsync();
     }
 
@@ -480,29 +520,93 @@ internal sealed partial class PlayViewModel : PageViewModel
         if (_play != null && SelectedMode.Id == "hdr") await _play.UninstallHdrAsync();
     }
 
-    async Task RankedPrimary()
+    // Play while the game runs: its window to the front instead (the Windows launcher's BringGameToFront). True when it was.
+    async Task<bool> BackToGame()
     {
-        var s = _arena!.State;
-        if (s.Kind is ArenaStateKind.NotInstalled or ArenaStateKind.Incomplete
-            || (s.Kind == ArenaStateKind.UpdateAvailable && s.UpdateRequired)
-            || (s.Kind == ArenaStateKind.Error && s.Offer != ArenaOffer.SignIn && !(s.Installed && s.Ready)))
-        {
-            _openSettings("SSBU Arena");
-            return;
-        }
-        if (!_play!.Account.SignedIn)
-        {
-            await _play.Account.SignInAsync();
-            if (!_play.Account.SignedIn)
-            {
-                if (_play.Account.Problem.Length > 0) await Dialogs.Instance.TellAsync("Not signed in", UiText.T(_play.Account.Problem));
-                return;
-            }
-        }
-        await PlayRanked(offline: false);
+        if (_play == null || !(_play.Playing || Tools.GameRunning(_play.Root))) return false;
+        if (!Tools.BringGameToFront(_play.Root))
+            await Dialogs.Instance.TellAsync("Not now", UiText.T("The game is running already, but its window could not be brought forward. Close it first to start another way."));
+        return true;
     }
 
-    async Task PlayRanked(bool offline)
+    [RelayCommand]
+    async Task Link(string id)
+    {
+        switch (id)
+        {
+            case "hdr-about": Tools.Open("https://github.com/HDR-Development/HewDraw-Remix"); break;
+            default: await RankedAction(id); break;
+        }
+    }
+
+    /// <summary>One of Ranked's buttons (RankedHero says which is where).</summary>
+    async Task RankedAction(string id)
+    {
+        if (_arena == null || _play == null || id.Length == 0) return;
+        var s = _arena.State;
+        try
+        {
+            switch (id)
+            {
+                case "install": await _arena.InstallAsync(); break;
+                case "update":
+                    if (s.GameRunning || _arena.Busy) { await Dialogs.Instance.TellAsync("Not now", UiText.T("Close SSBU Arena's game first.")); break; }
+                    await _arena.UpdateAsync();
+                    break;
+                case "folder":
+                    if (await Pickers.FolderAsync(UiText.T("Where SSBU Arena is installed (about 4 GB)")) is { } dir) await _arena.InstallAsync(dir);
+                    break;
+                case "cancel": _arena.Cancel(); break;
+                case "play": await PlayRanked(offline: false); break;
+                case "offline": await PlayRanked(offline: true); break;
+                case "origmenu": await PlayRanked(_rankedOffline, originalMenu: true); break;
+                case "signin":
+                    await _play.Account.SignInAsync();
+                    if (_play.Account.SignedIn) await PlayRanked(offline: false);
+                    else if (_play.Account.Problem.Length > 0) await Dialogs.Instance.TellAsync("Not signed in", UiText.T(_play.Account.Problem));
+                    break;
+                case "retry":
+                    string op = s.Operation ?? "";
+                    if (op == "install") await _arena.InstallAsync();
+                    else if (op == "update") await _arena.UpdateAsync();
+                    else if (op == "play") await PlayRanked(_rankedOffline);
+                    else if (op.StartsWith("action:", StringComparison.Ordinal)) await Fix(op[7..], thenPlay: false);
+                    else await _arena.RefreshAsync(forceRelease: true);
+                    break;
+                case "fix":
+                    await Fix(s.ErrorAction ?? s.Offer switch
+                    {
+                        ArenaOffer.InstallCodecs => "install-codecs",
+                        ArenaOffer.RepairCode => "repair-code",
+                        _ => "repair-files",
+                    }, thenPlay: s.Operation == "play");
+                    break;
+                case "verify": _openSettings("Game files"); break;
+                case "settings": _openSettings("Online"); break;
+                case "logs":
+                    var page = await _arena.OpenPageAsync("settings:help", new ArenaAccount(_play.Account.Account));
+                    if (page.ErrorCode is int code)
+                        await Dialogs.Instance.TellAsync("SSBU Arena", UiText.T(code == ArenaCodes.Busy ? "Close SSBU Arena's window first." : ArenaViewModel.ErrorText(ArenaCodes.Name(code))));
+                    break;
+                case "details": await Dialogs.Instance.TellAsync("SSBU Arena", ArenaViewModel.DetailLines(s)); break;
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("ranked " + id + ": " + error);
+            await Dialogs.Instance.TellAsync("Ranked", error.Message);
+        }
+        Refresh();
+    }
+
+    // An SSBU Arena action (repair, codecs, rebuild); asked by a Play's error, Play again after it.
+    async Task Fix(string action, bool thenPlay)
+    {
+        var end = await _arena!.RunActionAsync(action);
+        if (thenPlay && end.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable && !end.UpdateRequired) await PlayRanked(_rankedOffline);
+    }
+
+    async Task PlayRanked(bool offline, bool originalMenu = false)
     {
         if (_play == null || _arena == null) return;
         if (_play.Playing || Tools.GameRunning(_play.Root))
@@ -513,7 +617,14 @@ internal sealed partial class PlayViewModel : PageViewModel
         // (Ranked never plays with HDR's workspace: the normal one back first)
         await _play.LeaveHdrAsync(step => Working = step);
         Working = "";
-        var end = await _arena.PlayAsync(new ArenaAccount(_play.Account.Account), new ArenaPlayOptions { Offline = offline });
+        _rankedOffline = offline;
+        LastMode.Save(_play.Root, "ranked");
+        var end = await _arena.PlayAsync(new ArenaAccount(_play.Account.Account), new ArenaPlayOptions
+        {
+            Offline = offline, AllowOriginalMenu = originalMenu,
+            // (OpenSmash's "Send crash reports" is SSBU Arena's too: off here, nothing is uploaded)
+            UploadCrash = !LastMode.SaysOff(Path.Combine(_play.Root, "config", "crash_reports.txt")),
+        });
         if (end.Kind == ArenaStateKind.Error && end.Offer != ArenaOffer.SignIn && end.Message is { Length: > 0 } message)
             await Dialogs.Instance.TellAsync("Ranked did not start", ArenaHandoff.WithFullLogPaths(message, end.InstallDir));
         else if (end.Play?.HintMessage is { Length: > 0 } hint)
@@ -525,6 +636,8 @@ internal sealed partial class PlayViewModel : PageViewModel
     {
         if (_play == null) return;
         IsPrivateOpen = false;
+        if (await BackToGame()) return;
+        LastMode.Save(_play.Root, start.Mode switch { PlayMode.Hdr => "hdr", PlayMode.Modded => "modded", _ => "vanilla" });
         await _play.PlayAsync(start, step => Dispatcher.UIThread.Post(() => Working = step));
         Working = "";
         LoadPresets();
@@ -559,6 +672,25 @@ internal sealed partial class PlayViewModel : PageViewModel
     }
 
     [RelayCommand] void OpenGameFiles() => _openSettings("Game files");
+
+    // Report a problem: play.log shown in its folder (Explorer selects it; crash reports are in build\reports) and the
+    // bug form with this version filled in, as the Windows launcher's strip does (LauncherForm.Report.cs).
+    [RelayCommand]
+    void Report()
+    {
+        if (_play == null) return;
+        string build = Path.Combine(_play.Root, "build"), log = Path.Combine(build, "play.log");
+        try
+        {
+            if (OperatingSystem.IsWindows() && File.Exists(log))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{log}\"" })?.Dispose();
+            else Tools.Open(Directory.Exists(build) ? build : _play.Root);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { AppLog.Write("report: " + e.Message); }
+        string version = Core.Updater.Current?.ToString() ?? "";
+        Tools.Open("https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/issues/new?template=bug_report.yml"
+                   + (version.Length > 0 ? "&version=" + Uri.EscapeDataString(version) : ""));
+    }
 
     /// <summary>Escape: a panel open over the hero closes.</summary>
     public bool Escape()

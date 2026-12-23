@@ -119,9 +119,25 @@
             <TextBlock Classes="help" Text="{Binding Working}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
           </StackPanel>
 
-          <Button Classes="link" FontSize="15" Margin="2,18,0,0" Command="{Binding ManageCommand}" IsVisible="{Binding HasManage}">
-            <TextBlock Text="{Binding ManageText}" Foreground="{DynamicResource TextMutedBrush}" />
-          </Button>
+          <!-- small links: Ranked's Send logs / Details / Cancel / Update, HDR's What is HDR? and Remove HDR -->
+          <StackPanel Orientation="Horizontal" Spacing="22" Margin="2,18,0,0">
+            <ItemsControl ItemsSource="{Binding Links}" IsVisible="{Binding HasLinks}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="22" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:HeroLink">
+                  <Button Classes="link" FontSize="15" CommandParameter="{Binding Id}"
+                          Command="{Binding $parent[UserControl].((vm:PlayViewModel)DataContext).LinkCommand, FallbackValue={x:Null}}">
+                    <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextMutedBrush}" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Classes="link" FontSize="15" Command="{Binding ManageCommand}" IsVisible="{Binding HasManage}">
+              <TextBlock Text="{Binding ManageText}" Foreground="{DynamicResource TextMutedBrush}" />
+            </Button>
+          </StackPanel>
         </StackPanel>
 
         <!-- ======================== Private room: Host or Join by code (ViewModels/PlayViewModel.cs PrivateRoomViewModel) -->
@@ -266,6 +282,7 @@
           </StackPanel>
           <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
             <Button Classes="link" FontSize="14" Command="{Binding OpenPlayLogCommand}"><TextBlock Text="{Binding PlayLogText}" /></Button>
+            <Button Classes="link" FontSize="14" Command="{Binding ReportCommand}" ToolTip.Tip="{Binding ReportTip}"><TextBlock Text="{Binding ReportText}" /></Button>
             <Button Classes="link" FontSize="14" Command="{Binding OpenGameFilesCommand}"><TextBlock Text="{Binding GameFilesText}" /></Button>
           </StackPanel>
         </Grid>

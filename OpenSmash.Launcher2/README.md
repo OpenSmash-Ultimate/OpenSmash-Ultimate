@@ -98,6 +98,9 @@ the game, so it refuses a folder whose `tools\os_mods.py` is not a stand-in: mak
 (it records its arguments in `build\fake_tools.txt`) and a stand-in `build\ssbu.exe` (records its arguments and
 `SSBU_*` variables in `build\fake_game_runs.txt`, prints `[gfx] window ready`, exits with `build\fake_exit.txt`'s code).
 
+`--ranked-plan` prints Ranked's buttons for every error SSBU Arena can answer with (`ArenaCodes`): which fix each
+one offers. No SSBU Arena is needed. Test runs never send setup error reports (`OPENSMASH_SETUP_REPORTS=0`).
+
 `--online-check` reads Settings > Online's card on the copy (an HDR queue code left as a Friends code, then Back to
 Public; HDR mode's queue line with its `dump\hdr\queue.json` mark), prints the Play page's online lines, and switches
 Advanced's Rollback netcode and Room browser rows off and on again. Run it on a copy: it writes `online_server.txt`.
@@ -113,9 +116,23 @@ launcher minimizes when the game's window opens and comes back when it ends; a g
 crashed is said, and the crash and performance reports go out after it (signed in, and on in the settings).
 `ViewModels/PlayViewModel.cs` has the modes, the Private room panel (Host / Join by code, with the router and host
 checks) and the Yuzu room panel (Settings > Online's Yuzu room: `tools\yuzu_client.ps1` connects and starts the game).
-Ranked is SSBU Arena's `--play` (`ArenaHandoff.PlayAsync`), after HDR's workspace is left; at its right is the ranked
+The page opens on the mode played last (`build\launch_mode.txt`, the other launchers' file). Play while the game runs
+brings its window forward. Report a problem (bottom strip) shows `build\play.log` in its folder and opens the bug form.
+A game that stops as it starts, or that was not rebuilt after an update (`StaleGame`), sends a setup error report
+when the player has them on (`Services/SetupReports.cs`, as the Windows launcher: the update's and the rebuild's
+failures, and this launcher's own crashes in `build\launcher_crash.log`, are reported the same way).
+Ranked is SSBU Arena's `--play` (`ArenaHandoff.PlayAsync`), after HDR's workspace is left. Its buttons follow SSBU
+Arena's state (`PlayViewModel.Plan`): a fix of its own for each error it offers one for (Repair, Install codecs,
+Rebuild, Link again, Check game files, Choose a folder, Try again, Play with the original menu), with Send logs,
+Details and Cancel as links; at its right is the ranked
 leaderboard (`ViewModels/LeaderboardViewModel.cs`: the accounts service's public `ranked_board`, top 10 for every region
 or one, the player's own row marked or pinned under them, Full leaderboard opens ssbuarena.com's).
+
+## At the start
+
+A few seconds after it opens, the launcher looks for an OpenSmash update (a dot on Settings and on its Update tab when
+there is one) and prepares the shaders in the background when they are not done (`OPENSMASH_SHADERS_AUTO=0`: not by
+itself), as the Windows launcher does.
 
 ## Online
 

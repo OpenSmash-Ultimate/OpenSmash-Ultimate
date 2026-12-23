@@ -62,6 +62,35 @@ internal static class Tools
     public static string Tail(IReadOnlyList<string> lines, int count = 4) =>
         string.Join("\n", lines.Where(l => l.Trim().Length > 0).TakeLast(count));
 
+    /// <summary>The game's window of this folder, brought to the front (restored when minimized). False when it has none
+    /// yet, or not on Windows. As the Windows launcher does when Play is pressed while the game runs.</summary>
+    public static bool BringGameToFront(string root)
+    {
+        if (!OperatingSystem.IsWindows() || Project(root) is not { } p) return false;
+        string exe = Path.GetFullPath(p.GameExecutable);
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (!string.Equals(process.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase)) continue;
+                    IntPtr window = process.MainWindowHandle;
+                    if (window == IntPtr.Zero) continue;
+                    ShowWindow(window, 9);   // (SW_RESTORE)
+                    SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002);   // (HWND_TOP, no move, no size: never left topmost)
+                    return SetForegroundWindow(window);
+                }
+                catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            }
+        }
+        return false;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+
     public static void Open(string path)
     {
         if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();

@@ -281,7 +281,9 @@ internal sealed partial class GameFilesViewModel : PanelViewModel
             else
             {
                 job.Fail(UiText.T("The rebuild stopped. Completed work is kept."));
-                SetStatus(UiText.T("The rebuild stopped. Completed work is kept.") + "\n" + Tools.Tail(last), true);
+                string output = string.Join("\n", last);
+                string report = SetupReports.Failed("build", "launcher2 Game files > Rebuild", "exit " + exit + ": " + SetupReports.ErrorLine(output), exit, output);
+                SetStatus(UiText.T("The rebuild stopped. Completed work is kept.") + "\n" + Tools.Tail(last) + (report.Length > 0 ? "\n" + UiText.T(report) : ""), true);
             }
         }
         catch (OperationCanceledException) { job.Finish(UiText.T("Stopped. Completed work is kept.")); SetStatus("", false); }

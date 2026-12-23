@@ -27,6 +27,8 @@ internal sealed partial class SettingsTabViewModel(string id, PanelViewModel? pa
     public Geometry Icon { get; } = Icons.ForTab(id);
     public PanelViewModel? Panel { get; } = panel;
     [ObservableProperty] private string _title = UiText.T(id);
+    /// <summary>Something waits here (Update: a newer release).</summary>
+    [ObservableProperty] private bool _hasDot;
 }
 
 /// <summary>Rows under one heading of a tab (SettingCatalog.Headings: a tab whose rows are all in one section has none).
@@ -73,6 +75,23 @@ internal sealed partial class SettingsViewModel : PageViewModel
     [ObservableProperty] private string _resetText = "";
 
     public bool HasProject => _service != null;
+    /// <summary>Manage install > Update (null without an OpenSmash folder).</summary>
+    public UpdateViewModel? Update { get; }
+    public SettingsTabViewModel? UpdateTab { get; }
+
+    /// <summary>The launcher's start, a few seconds in: the update check, and the shaders prepared in the background when
+    /// they are not done (low priority; shader_aot.py pauses while the game runs and goes on where it stopped), as the
+    /// Windows launcher does at its start (OPENSMASH_SHADERS_AUTO=0: not by itself).</summary>
+    public async Task StartBackgroundWorkAsync()
+    {
+        if (_service == null) return;
+        if (Shaders is { } shaders && Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO") != "0")
+        {
+            shaders.Refresh();
+            if (shaders.Available && !shaders.Done && !shaders.Running && !Tools.GameRunning(_service.Root)) shaders.Start();
+        }
+        if (Update != null) await Update.CheckAtStartAsync();
+    }
     public ArenaLink? Arena => _service?.Arena;
     public string ProjectPath => _service?.Root ?? "";
     public string AppliesText => UiText.T("Every change is saved at once, and applies the next time the game starts.");
@@ -118,7 +137,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
             Nav.Add(new SideNavHeading("Manage install"));
             foreach (var tab in new[]
             {
-                new SettingsTabViewModel("Update", new UpdateViewModel(service.Root, Shaders)),
+                (UpdateTab = new SettingsTabViewModel("Update", Update = new UpdateViewModel(service.Root, Shaders))),
                 new SettingsTabViewModel("Game files", new GameFilesViewModel(service.Root)),
                 new SettingsTabViewModel("Storage", new StorageViewModel(service.Root)),
             }.Concat(service.Arena is { Handoff: not null } arena ? [new SettingsTabViewModel("SSBU Arena", new ArenaViewModel(arena))] : []))

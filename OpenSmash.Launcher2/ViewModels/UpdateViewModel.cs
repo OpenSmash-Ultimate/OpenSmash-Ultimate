@@ -36,7 +36,13 @@ internal sealed partial class UpdateViewModel(string root, ShaderService? shader
     public bool CanCheck => !Busy && !IsDevCopy;
     public bool CanUpdate => !Busy && Available;
     partial void OnBusyChanged(bool value) { OnPropertyChanged(nameof(CanCheck)); OnPropertyChanged(nameof(CanUpdate)); }
-    partial void OnAvailableChanged(bool value) => OnPropertyChanged(nameof(CanUpdate));
+    partial void OnAvailableChanged(bool value) { OnPropertyChanged(nameof(CanUpdate)); AvailabilityChanged?.Invoke(); }
+
+    /// <summary>A newer release was found, or the update was done (the dots on Settings and on Update follow).</summary>
+    public event Action? AvailabilityChanged;
+
+    /// <summary>The launcher's start: one look at GitHub, as the Windows launcher looks at its start (a git checkout: none).</summary>
+    public Task CheckAtStartAsync() => CanCheck ? Check() : Task.CompletedTask;
 
     public override void OnShown()
     {
@@ -194,7 +200,9 @@ internal sealed partial class UpdateViewModel(string root, ShaderService? shader
             Updater.Log(root, "launcher2: update stopped in " + stage + ": " + error.Message);
             job.Fail(UiText.T("The update did not finish. Completed work is kept."));
             Heading = UiText.T("The update did not finish");
-            Message = error.Message + "\n\n" + UiText.T("Completed work is kept: Update goes on from there. Logs: build\\logs\\source_update.log, update_game_build.log, install.log.");
+            string report = SetupReports.Failed(stage == "rebuild" ? "rebuild" : "update", "launcher2 update to " + _release.Tag + ", " + stage, error.Message, ex: error);
+            Message = error.Message + "\n\n" + UiText.T("Completed work is kept: Update goes on from there. Logs: build\\logs\\source_update.log, update_game_build.log, install.log.")
+                      + (report.Length > 0 ? "\n\n" + UiText.T(report) : "");
             IsBad = true;
         }
         finally

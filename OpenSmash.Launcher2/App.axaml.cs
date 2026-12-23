@@ -17,6 +17,7 @@ public sealed partial class App : Application
         Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
             AppLog.Write("error: " + e.Exception);
+            SetupReports.Handle(e.Exception, "window thread");   // (build\launcher_crash.log, and a launcher_crash report)
             Jobs.Instance.Start("Something went wrong").Fail(e.Exception.Message);
             e.Handled = true;
         };
@@ -24,10 +25,13 @@ public sealed partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            SetupReports.InstallCrashHandlers();
             var model = CreateViewModel(Program.Options.Project, Program.Options.Arena);
             desktop.MainWindow = new MainWindow { DataContext = model };
             // (the account of this PC's last session, as the other launchers left it in config\session.dat)
             _ = model.ResumeAccountAsync();
+            // (a few seconds in: the update check, and the shaders when they are not prepared yet)
+            _ = model.StartBackgroundWorkAsync();
             // (SSBU Arena's rows come in once SSBU-Arena.exe has answered: a second or so)
             _ = model.Settings.Arena?.LoadAsync();
         }
@@ -43,6 +47,7 @@ public sealed partial class App : Application
         if (root != null)
         {
             AppLog.Start(root);
+            SetupReports.Root = root;
             var link = arenaLink ?? ArenaLink.Create(root, arena);
             try { service = new SettingsService(root, link); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
