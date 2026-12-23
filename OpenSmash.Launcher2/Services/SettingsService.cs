@@ -51,15 +51,12 @@ internal sealed class SettingsService
                                                      && (OperatingSystem.IsWindows() || !s.Key.StartsWith("room_"))));
         ExtraRows.InsertInto(_rows);
         PadRows.InsertInto(_rows);
-        _rows.RemoveAll(r => r.Key == "remap");   // (the buttons are on the Controls tab itself: ViewModels/RemapViewModel.cs)
-        // (Calibrate sticks heads the sticks' own rows; a copy, as SettingCatalog is the other launchers' too)
-        if (_rows.FindIndex(r => r.Key == "sticks") is var at and >= 0 && _rows.Any(r => r.Key == "pad_deadzone"))
-        {
-            var sticks = AdvancedRows.Copy(_rows[at]);
-            sticks.Section = "Sticks and triggers";
-            _rows.RemoveAt(at);
-            _rows.Insert(_rows.FindIndex(r => r.Key == "pad_deadzone"), sticks);
-        }
+        // (Button layout and Calibrate sticks are the Controls tab's controller panel itself: ViewModels/ControllerViewModel.cs)
+        _rows.RemoveAll(r => r.Key is "remap" or "sticks");
+        // ("Applies the next time you press Play." is so of nearly every row: said once, under each tab, not on two of them.
+        // Copies: SettingCatalog is the other launchers' too)
+        for (int i = 0; i < _rows.Count; i++)
+            if (_rows[i].Help == "Applies the next time you press Play.") { _rows[i] = AdvancedRows.Copy(_rows[i]); _rows[i].Help = ""; }
         AdvancedRows.MoveInto(_rows);
         foreach (var row in _rows) { _specs[row.Key] = row; _choices[row.Key] = (row.Values, row.Labels); }
         var languages = UiText.Languages;

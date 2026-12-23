@@ -95,25 +95,28 @@ foreach (var tab in model.Settings.Tabs.ToList())
     Capture("settings-" + tab.Id.ToLowerInvariant().Replace(" & ", "-").Replace(' ', '-'));
 }
 
+// Advanced with every heading unfolded (they start folded)
+model.Settings.ShowTab("Advanced");
+Settle();
+foreach (var section in model.Settings.Sections) section.IsExpanded = true;
+Settle();
+Capture("settings-advanced-open");
+
 // The controller screens, with a simulated pad (never the PC's own: SDL is not opened)
 model.Settings.ShowTab("Controls");
 Settle();
-var remap = (RemapViewModel)model.Settings.SelectedTab!.Top!;
-remap.BeginCapture("A");
+var controller = (ControllerViewModel)model.Settings.SelectedTab!.Top!;
+controller.Remap.BeginCapture("A");
 Settle();
 Capture("settings-remap-capture");
 model.Settings.Escape();
-model.Settings.Run("sticks");
-Thread.Sleep(50);
-Settle();
-Capture("settings-sticks");
-var sticks = (SticksViewModel)model.Settings.Screen!;
-sticks.Left.CalibrateCommand.Execute(null);
+controller.Remap.IsOpen = false;
+controller.Sticks.Left.CalibrateCommand.Execute(null);
 pad.Left = (30000, 2000);
 for (int i = 0; i < 6; i++) { Thread.Sleep(20); Settle(); }
 Capture("settings-sticks-calibrating");
 model.Settings.Escape();
-model.Settings.Escape();
+pad.Left = (0, 0);
 
 // The SSBU Arena tab with no SSBU Arena installed (a made-up install_path.txt that is not there): its look reads
 // GitHub's release list, nothing is installed or run.
@@ -139,7 +142,10 @@ if (args.Contains("--write-check"))
         {
             model.Settings.SelectedTab = tab;
             Settle();
-            if (model.Settings.Sections.SelectMany(s => s.Rows).FirstOrDefault(r => r.Spec.Key == key) is { } row) return row;
+            // (a switch shown in a group row is found through the group)
+            var rows = model.Settings.Sections.SelectMany(s => s.Rows)
+                .SelectMany(r => r is SwitchGroupRowViewModel g ? g.Toggles.Select(t => (SettingRowViewModel)t.Row) : [r]);
+            if (rows.FirstOrDefault(r => r.Spec.Key == key) is { } row) return row;
         }
         throw new InvalidOperationException("no row " + key);
     }
@@ -193,19 +199,15 @@ if (args.Contains("--write-check"))
     // Both land in the pad's own [device <GUID>] section of controllers.ini.
     model.Settings.ShowTab("Controls");
     Settle();
-    var remapW = (RemapViewModel)model.Settings.SelectedTab!.Top!;
-    remapW.BeginCapture("A");
+    var controllerW = (ControllerViewModel)model.Settings.SelectedTab!.Top!;
+    controllerW.Remap.BeginCapture("A");
     pad.Held.Add("south");
     for (int i = 0; i < 4; i++) { Thread.Sleep(30); Settle(); }
     pad.Held.Clear();
-    remapW.ToggleDpadCommand.Execute(null);
-    Console.WriteLine("remap: " + remapW.Status);
-    model.Settings.Run("sticks");
-    Settle();
-    var sticksW = (SticksViewModel)model.Settings.Screen!;
-    sticksW.Left.Deadzone = 12;
-    Console.WriteLine("sticks: " + sticksW.Status);
-    model.Settings.Screen = null;
+    controllerW.Remap.DpadOn = true;
+    Console.WriteLine("remap: " + controllerW.Status);
+    controllerW.Sticks.Left.Deadzone = 12;
+    Console.WriteLine("sticks: " + controllerW.Status);
     // Storage's Save disk space (config\save_disk.txt)
     model.Settings.ShowTab("Storage");
     Settle();

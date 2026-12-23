@@ -211,3 +211,26 @@ internal sealed partial class ButtonRowViewModel : SettingRowViewModel
     [RelayCommand]
     void Run() => Owner.Run(Key);
 }
+
+/// <summary>One toggle of a group row: a member switch's short name, bound to that switch's own row.</summary>
+internal sealed class GroupToggleViewModel(SwitchRowViewModel row, string shortLabel)
+{
+    public SwitchRowViewModel Row { get; } = row;
+    public string Label { get; } = UiText.T(shortLabel);
+}
+
+/// <summary>Switches shown together as one row of toggles (Services/RowGroups.cs); each toggle writes its own setting.</summary>
+internal sealed class SwitchGroupRowViewModel : SettingRowViewModel
+{
+    public IReadOnlyList<GroupToggleViewModel> Toggles { get; }
+
+    public SwitchGroupRowViewModel(SettingsViewModel owner, SettingSpec spec, IReadOnlyList<GroupToggleViewModel> toggles) : base(owner, spec)
+        => Toggles = toggles;
+
+    // (the tag and whether it can be used: its members', as the group itself is no setting)
+    protected override void Load(SettingsService service)
+    {
+        Badge = Toggles.Select(t => t.Row.Badge).FirstOrDefault(b => b.Length > 0) ?? "";
+        IsEnabled = Toggles.Any(t => t.Row.IsEnabled);
+    }
+}

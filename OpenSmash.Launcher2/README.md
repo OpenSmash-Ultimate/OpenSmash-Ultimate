@@ -47,12 +47,14 @@ Settings shows either its rows or one **panel**: a class deriving from `PanelVie
 
 - A tab of its own in the side list: `new SettingsTabViewModel("Storage", new StorageViewModel(root))` in
   `SettingsViewModel` (Update, Game files, Storage and SSBU Arena are made this way, under the "Manage install" heading).
-- A screen opened by a row's button (Back returns to the tab): in `SettingsViewModel.Run(key)`,
-  `Screen = new SticksViewModel(root);` (Calibrate sticks).
-- A panel over a tab's rows: the third argument of `SettingsTabViewModel` (`Top`). Controls has one, `RemapViewModel`:
-  the connected controllers as cards and the chosen one's buttons (click a button's box, press the pad's button).
-- Rows under one heading are drawn in one box (`Border.group` in `Styles/Controls.axaml`).
-- Controller screens derive from `PadPanelViewModel`: it lists the pads (read through the game's own SDL3), polls them
+- A screen opened by a row's button (Back returns to the tab): set `Screen` in `SettingsViewModel.Run(key)`.
+- A panel over a tab's rows: the third argument of `SettingsTabViewModel` (`Top`). Controls has one,
+  `ControllerViewModel`: the connected controllers as cards, the chosen one's sticks (live, calibrated: `SticksViewModel`)
+  and its buttons (click a button's box, press the pad's button: `RemapViewModel`). Both are `PadPart`s of the panel.
+- Rows under one heading are drawn in one box (`Border.group` in `Styles/Controls.axaml`); the heading folds it
+  (Advanced's and ranked's files start folded). Switches that belong together are one row of toggles
+  (`Services/RowGroups.cs`: the stick inverts, which matches ranked records).
+- Controller panels derive from `PadPanelViewModel`: it lists the pads (read through the game's own SDL3), polls them
   every 16 ms while shown, and writes `config/controllers.ini`.
 
 ## Shared pieces a page can use

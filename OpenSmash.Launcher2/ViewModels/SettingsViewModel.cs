@@ -29,12 +29,19 @@ internal sealed partial class SettingsTabViewModel(string id, PanelViewModel? pa
     [ObservableProperty] private string _title = UiText.T(id);
 }
 
-/// <summary>Rows under one heading of a tab (SettingCatalog.Headings: a tab whose rows are all in one section has none).</summary>
-internal sealed class SettingsSectionViewModel(string heading, IReadOnlyList<SettingRowViewModel> rows)
+/// <summary>Rows under one heading of a tab (SettingCatalog.Headings: a tab whose rows are all in one section has none).
+/// A heading folds its rows away and back (remembered while the launcher runs).</summary>
+internal sealed partial class SettingsSectionViewModel(string heading, IReadOnlyList<SettingRowViewModel> rows, bool expanded,
+    Action<bool> remember) : ObservableObject
 {
     public string Heading { get; } = heading.ToUpperInvariant();
     public bool HasHeading => Heading.Length > 0;
     public IReadOnlyList<SettingRowViewModel> Rows { get; } = rows;
+    [ObservableProperty] private bool _isExpanded = expanded || heading.Length == 0;
+    /// <summary>Folded: how many rows are inside ("3 settings").</summary>
+    public string CountText { get; } = string.Format(UiText.T(rows.Count == 1 ? "{0} setting" : "{0} settings"), rows.Count);
+    partial void OnIsExpandedChanged(bool value) => remember(value);
+    [RelayCommand] void Toggle() => IsExpanded = !IsExpanded;
 }
 
 internal enum NoticeKind { None, Info, Error }
@@ -45,6 +52,9 @@ internal sealed partial class SettingsViewModel : PageViewModel
 {
     readonly SettingsService? _service;
     readonly Dictionary<string, SettingRowViewModel> _rows = new();
+    readonly Dictionary<string, SwitchGroupRowViewModel> _groups = new();
+    // (tab + heading -> unfolded, as the player left it this run)
+    readonly Dictionary<string, bool> _expanded = new();
 
     /// <summary>Every tab: the everyday ones (rows), then Manage install's (panels).</summary>
     public ObservableCollection<SettingsTabViewModel> Tabs { get; } = new();
@@ -65,6 +75,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
     public bool HasProject => _service != null;
     public ArenaLink? Arena => _service?.Arena;
     public string ProjectPath => _service?.Root ?? "";
+    public string AppliesText => UiText.T("Every change is saved at once, and applies the next time the game starts.");
     public string NoProjectText => UiText.T("No OpenSmash folder was found. Start the launcher with --project followed by your OpenSmash folder.");
     public bool HasNotice => NoticeKind != NoticeKind.None;
 
@@ -88,7 +99,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
         _service = service;
         // (the everyday tabs, then Advanced: rows few players need, Services/AdvancedRows.cs)
         foreach (string tab in SettingCatalog.Tabs.Append(AdvancedRows.Tab))
-            Tabs.Add(new SettingsTabViewModel(tab, null, tab == "Controls" && service != null ? new RemapViewModel(service.Root) : null));
+            Tabs.Add(new SettingsTabViewModel(tab, null, tab == "Controls" && service != null ? new ControllerViewModel(service.Root) : null));
         foreach (var tab in Tabs) Nav.Add(tab);
         if (service != null)
         {
@@ -213,12 +224,46 @@ internal sealed partial class SettingsViewModel : PageViewModel
     void BuildSections()
     {
         if (_service == null || SelectedTab == null) { Sections.Clear(); _shownKeys = []; return; }
-        var specs = _service.Rows.Where(r => r.Tab == SelectedTab.Id && _service.Listed(r.Key)).ToArray();
+        var specs = ShownSpecs(SelectedTab.Id);
         _shownKeys = specs.Select(s => s.Key).ToArray();
         bool several = specs.Select(s => s.Section).Distinct().Count() > 1;
         Sections.Clear();
+        _groups.Clear();
+        string tab = SelectedTab.Id;
         foreach (var run in Runs(specs))
-            Sections.Add(new SettingsSectionViewModel(several ? UiText.T(run[0].Section) : "", run.Select(s => _rows[s.Key]).ToList()));
+        {
+            string section = run[0].Section, id = tab + "/" + section;
+            bool open = _expanded.TryGetValue(id, out bool was) ? was : OpenAtFirst(tab, section);
+            Sections.Add(new SettingsSectionViewModel(several ? UiText.T(section) : "", Grouped(run), open, v => _expanded[id] = v));
+        }
+    }
+
+    // The rows a tab lists now: a row that does nothing with the others as they are (Wide view at 16:9, Motion between
+    // frames at 60 FPS) is left out rather than shown greyed.
+    SettingSpec[] ShownSpecs(string tab) => _service!.Rows
+        .Where(r => r.Tab == tab && _service.Listed(r.Key) && !(r.Key is "view" or "motion" && !_service.Enabled(r.Key))).ToArray();
+
+    // Unfolded at first: the everyday headings; folded: Advanced's, and ranked's own files.
+    static bool OpenAtFirst(string tab, string section) => tab != AdvancedRows.Tab && section != "Ranked game files";
+
+    // A heading's rows, with the switches that belong together as one row of toggles (Services/RowGroups.cs).
+    List<SettingRowViewModel> Grouped(List<SettingSpec> run)
+    {
+        var rows = new List<SettingRowViewModel>();
+        var done = new HashSet<string>();
+        foreach (var spec in run)
+        {
+            if (RowGroups.Of(spec.Key) is not { } g) { rows.Add(_rows[spec.Key]); continue; }
+            if (!done.Add(g.Key)) continue;
+            var toggles = g.Members.Where(m => run.Any(r => r.Key == m.Key) && _rows[m.Key] is SwitchRowViewModel)
+                .Select(m => new GroupToggleViewModel((SwitchRowViewModel)_rows[m.Key], m.Short)).ToList();
+            if (toggles.Count < 2) { rows.AddRange(toggles.Select(t => (SettingRowViewModel)t.Row)); continue; }
+            var group = new SwitchGroupRowViewModel(this, RowGroups.Spec(g, spec), toggles);
+            group.Refresh(_service!);
+            _groups[g.Key] = group;
+            rows.Add(group);
+        }
+        return rows;
     }
 
     // (rows next to each other under the same heading)
@@ -237,7 +282,8 @@ internal sealed partial class SettingsViewModel : PageViewModel
     {
         if (_service == null) return;
         foreach (var row in _rows.Values) row.Refresh(_service);
-        var keys = SelectedTab == null ? [] : _service.Rows.Where(r => r.Tab == SelectedTab.Id && _service.Listed(r.Key)).Select(r => r.Key).ToArray();
+        foreach (var group in _groups.Values) group.Refresh(_service);
+        var keys = SelectedTab == null ? [] : ShownSpecs(SelectedTab.Id).Select(r => r.Key).ToArray();
         if (!keys.SequenceEqual(_shownKeys)) BuildSections();   // (a lobby choice shows or hides rows)
     }
 
@@ -254,7 +300,6 @@ internal sealed partial class SettingsViewModel : PageViewModel
         if (_service == null) return;
         switch (key)
         {
-            case "sticks": Screen = new SticksViewModel(_service.Root); return;
             case "game_files": ShowTab("Game files"); return;
             case "preload_shaders":
                 if (Shaders!.Running) Shaders.Stop();

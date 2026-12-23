@@ -52,6 +52,20 @@
                KeyDown="TextBox_KeyDown" />
     </DataTemplate>
 
+    <!-- switches shown together (Services/RowGroups.cs): a toggle each, its own setting -->
+    <DataTemplate DataType="vm:SwitchGroupRowViewModel">
+      <ItemsControl ItemsSource="{Binding Toggles}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" HorizontalAlignment="Right" /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:GroupToggleViewModel">
+            <ToggleButton Classes="toggle-chip" Content="{Binding Label}" IsChecked="{Binding Row.IsOn}" IsEnabled="{Binding Row.IsEnabled}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:ButtonRowViewModel">
       <Button Classes="secondary" Content="{Binding ButtonText}" Command="{Binding RunCommand}" />
     </DataTemplate>
@@ -131,8 +145,16 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SettingsSectionViewModel">
                 <StackPanel>
-                  <TextBlock Classes="section" Text="{Binding Heading}" IsVisible="{Binding HasHeading}" Margin="0,26,0,0" />
-                  <Border Classes="group" Margin="0,12,0,0">
+                  <!-- the heading folds its rows away and back -->
+                  <Button Classes="section-head" Command="{Binding ToggleCommand}" IsVisible="{Binding HasHeading}" Margin="0,22,0,0"
+                          Classes.folded="{Binding !IsExpanded}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <c:Icon Classes="chevron" Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
+                      <TextBlock Classes="section" Text="{Binding Heading}" VerticalAlignment="Center" />
+                      <TextBlock Classes="section count" Text="{Binding CountText}" VerticalAlignment="Center" IsVisible="{Binding !IsExpanded}" />
+                    </StackPanel>
+                  </Button>
+                  <Border Classes="group" Margin="0,10,0,0" IsVisible="{Binding IsExpanded}">
                   <ItemsControl Classes="rows" ItemsSource="{Binding Rows}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:SettingRowViewModel">
@@ -162,7 +184,9 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
 
-          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,24,0,0" Opacity="0.8">
+          <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding AppliesText}" Margin="0,24,0,0"
+                     IsVisible="{Binding ShowsRows}" />
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0" Opacity="0.8">
             <c:Icon Data="{x:Static c:Icons.Folder}" Width="16" Height="16" Foreground="{DynamicResource TextDimBrush}" />
             <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding ProjectPath}" />
           </StackPanel>

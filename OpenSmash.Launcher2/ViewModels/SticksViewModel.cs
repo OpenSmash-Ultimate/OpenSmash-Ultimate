@@ -41,20 +41,18 @@ internal sealed partial class StickViewModel(SticksViewModel owner, int index) :
 /// StickPage.cs): each stick's Dead zone and Range, set by hand or measured by Calibrate (let go, then roll it round the
 /// edge: StickCalibration.cs), saved in the pad's [device &lt;GUID&gt;] section of controllers.ini (StickZones).
 /// </summary>
-internal sealed partial class SticksViewModel : PadPanelViewModel
+internal sealed partial class SticksViewModel : PadPart
 {
     readonly StickCalibration _cal = new();
 
-    public override string Title => UiText.T("Calibrate sticks");
     public StickViewModel Left { get; }
     public StickViewModel Right { get; }
     [ObservableProperty] private string _prompt = "";
-    public string ResetText => UiText.T("Reset sticks");
-    public string HelpText => UiText.T("Dead zone: how far round the centre is ignored (a drifting stick needs some). Range: how far counts as all the way. Calibrate measures both for one stick.");
+    public string HelpText => UiText.T("Dead zone: how far round the centre is ignored (a drifting stick needs some). Range: how far counts as all the way. Calibrate measures both.");
 
     bool Measuring => _cal.Now is StickCalibration.Step.LetGo or StickCalibration.Step.Roll;
 
-    public SticksViewModel(string root, Func<IPadSource>? makeSource = null) : base(root, makeSource)
+    public SticksViewModel(ControllerViewModel host) : base(host)
     {
         Left = new StickViewModel(this, 0);
         Right = new StickViewModel(this, 1);
@@ -63,15 +61,15 @@ internal sealed partial class SticksViewModel : PadPanelViewModel
 
     StickViewModel Of(int k) => k == 0 ? Left : Right;
 
-    protected override bool CanRescan => !Measuring;
+    protected internal override bool CanRescan => !Measuring;
 
-    protected override void Stopping()
+    protected internal override void Stopping()
     {
         _cal.Cancel();
         ShowCalibration();
     }
 
-    protected override void PadChanged()
+    protected internal override void PadChanged()
     {
         _cal.Cancel();
         SetStatus("", false);
@@ -117,16 +115,15 @@ internal sealed partial class SticksViewModel : PadPanelViewModel
         return true;
     }
 
-    [RelayCommand]
-    void Reset()
+    internal void Reset()
     {
         if (Pad is not { } pad) return;
         _cal.Cancel();
-        if (Save(StickZones.Clear(IniText(), pad))) { SetStatus(UiText.T("Sticks reset."), false); LoadSliders(); }
+        if (Save(StickZones.Clear(IniText(), pad))) LoadSliders();
         ShowCalibration();
     }
 
-    protected override void Poll()
+    protected internal override void Poll()
     {
         if (Pad is not { } pad || Source == null)
         {

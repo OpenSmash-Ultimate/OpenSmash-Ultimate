@@ -98,8 +98,8 @@ internal sealed class ArenaLink
     static (string Tab, string Section) Place(string group, string groupTitle, ArenaSetting s) => s.Id switch
     {
         "deadzone" or "outer_zone" or "trigger_threshold" or "invert_lx" or "invert_ly" or "invert_rx" or "invert_ry"
-            => ("Controls", "Sticks and triggers"),
-        "rumble" or "rumble_strength" => ("Controls", "Vibration"),
+            => ("Controls", "All controllers"),
+        "rumble" or "rumble_strength" => ("Controls", "All controllers"),
         "replays_page" => ("Game", "Replays"),
         "bench_page" => ("Display & Graphics", "Graphics"),
         "help_page" or "telemetry" => ("Privacy", ""),

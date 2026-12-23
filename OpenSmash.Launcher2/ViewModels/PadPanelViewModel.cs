@@ -155,6 +155,13 @@ internal abstract partial class PadPanelViewModel : PanelViewModel
         StatusBad = bad;
     }
 
+    // (for the parts of a panel: ControllerViewModel's buttons and sticks)
+    internal PadDevice? CurrentPad => Pad;
+    internal IPadSource? CurrentSource => Source;
+    internal string ReadIni() => IniText();
+    internal bool WriteIni(string text) => Save(text);
+    internal void Say(string text, bool bad) => SetStatus(text, bad);
+
     /// <summary>Opens controllers.ini in the system's editor (made with the game's first lines when it is not there yet).</summary>
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     void OpenFile()

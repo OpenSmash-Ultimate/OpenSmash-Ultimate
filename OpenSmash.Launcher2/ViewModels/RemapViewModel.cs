@@ -44,38 +44,36 @@ internal sealed partial class RemapButtonViewModel(RemapViewModel owner, string 
 /// RemapPage.cs): pick a pad, press Set beside a console button, then the pad's button for it. Written to the pad's
 /// [device &lt;GUID&gt;] section of controllers.ini.
 /// </summary>
-internal sealed partial class RemapViewModel : PadPanelViewModel
+internal sealed partial class RemapViewModel : PadPart
 {
     ISet<string> _before = new HashSet<string>();
     DateTime _captureUntil;
     string? _capturing;
 
-    public override string Title => UiText.T("Button layout");
     public ObservableCollection<RemapButtonViewModel> Buttons { get; } = new();
     [ObservableProperty] private bool _dpadOn;
     [ObservableProperty] private bool _tauntsOn;
     bool _showing;
     public string DpadText => UiText.T("D-pad moves the fighter");
     public string TauntText => UiText.T("Left stick taunts");
-    public string PadsText => UiText.T("Your controllers").ToUpperInvariant();
-    public string ButtonsText => UiText.T("Buttons").ToUpperInvariant();
-    public string ResetText => UiText.T("Reset to default");
-    public string HelpText => UiText.T("Click a button's box, then press the button on your controller that should do it. Saved for this model of controller, on any port.");
+    /// <summary>The sixteen buttons unfolded (folded at first: most players never change them).</summary>
+    [ObservableProperty] private bool _isOpen;
+    [ObservableProperty] private string _buttonsText = "";
+    public string HelpText => UiText.T("Click a button's box, then press the button on your controller that should do it.");
     public string ActionsText => UiText.T("Named by what each does with the game's own controls; the game's Options > Controls changes those.");
-    public string ConnectText => UiText.T("Connect a controller to set its buttons. It shows here as soon as the game can use it.");
-    public string PadName => SelectedPad?.Name ?? "";
+    [RelayCommand] void ToggleOpen() => IsOpen = !IsOpen;
 
-    public RemapViewModel(string root, Func<IPadSource>? makeSource = null) : base(root, makeSource)
+    public RemapViewModel(ControllerViewModel host) : base(host)
     {
         foreach (string b in PadProfile.Buttons) Buttons.Add(new RemapButtonViewModel(this, b));
         Show();
     }
 
-    protected override bool CanRescan => _capturing == null;
+    protected internal override bool CanRescan => _capturing == null;
 
-    protected override void Stopping() => EndCapture();
+    protected internal override void Stopping() => EndCapture();
 
-    protected override void PadChanged()
+    protected internal override void PadChanged()
     {
         EndCapture();
         Show();
@@ -100,8 +98,8 @@ internal sealed partial class RemapViewModel : PadPanelViewModel
         DpadOn = On(ini, "dpad_moves");
         TauntsOn = On(ini, "stick_taunts");
         _showing = false;
-        OnPropertyChanged(nameof(PadName));
-        OnPropertyChanged(nameof(Ready));
+        int changed = pad == null ? 0 : Buttons.Count(b => b.IsOwn);
+        ButtonsText = UiText.T("Buttons").ToUpperInvariant() + (changed == 0 ? "" : "  ·  " + string.Format(UiText.T("{0} changed"), changed));
     }
 
     bool On(string ini, string key) =>
@@ -116,6 +114,7 @@ internal sealed partial class RemapViewModel : PadPanelViewModel
         if (!Ready || Pad is not { } pad) return;
         EndCapture();
         _capturing = button;
+        IsOpen = true;
         _before = Source!.Pressed(pad.Id);
         _captureUntil = DateTime.UtcNow.AddSeconds(8);
         Buttons.First(b => b.Button == button).IsCapturing = true;
@@ -136,7 +135,7 @@ internal sealed partial class RemapViewModel : PadPanelViewModel
         return true;
     }
 
-    protected override void Poll()
+    protected internal override void Poll()
     {
         if (_capturing == null || Pad is not { } pad || Source == null) return;
         var now = Source.Pressed(pad.Id);
@@ -168,23 +167,13 @@ internal sealed partial class RemapViewModel : PadPanelViewModel
         Show();
     }
 
-    void Toggle(string key)
+    internal void ResetPad()
     {
         if (Pad is not { } pad) return;
-        bool on = PadProfile.Effective(IniText(), pad.Guid, pad.Name, pad.Type, key).Value.Equals("on", StringComparison.OrdinalIgnoreCase);
-        Write(key, on ? "off" : "on");
-    }
-
-    [RelayCommand] void ToggleDpad() => Toggle("dpad_moves");
-    [RelayCommand] void ToggleTaunts() => Toggle("stick_taunts");
-
-    [RelayCommand]
-    void ResetPad()
-    {
-        if (Pad is not { } pad) return;
+        EndCapture();
         string text = IniText();
         foreach (string k in PadProfile.Buttons.Concat(PadProfile.Switches)) text = PadProfile.Set(text, PadProfile.SectionFor(pad.Guid), k, null);
-        if (Save(text)) SetStatus(UiText.T("Controller reset."), false);
+        Save(text);
         Show();
     }
 }
