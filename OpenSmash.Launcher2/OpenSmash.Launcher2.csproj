@@ -33,6 +33,10 @@
     <Compile Include="../OpenSmash.Avalonia/Core/Commands.cs" Link="Shared/Commands.cs" />
     <Compile Include="../OpenSmash.Avalonia/Core/ProcessRunner.cs" Link="Shared/ProcessRunner.cs" />
     <Compile Include="../OpenSmash.Avalonia/Core/ShaderWarm.cs" Link="Shared/ShaderWarm.cs" />
+    <!-- (the game's start: its output to build\play.log, watched until its window opens and until it ends) -->
+    <Compile Include="../OpenSmash.Avalonia/Core/GameLaunch.cs" Link="Shared/GameLaunch.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/GameLaunch.Windows.cs" Link="Shared/GameLaunch.Windows.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/GameExitReport.cs" Link="Shared/GameExitReport.cs" />
     <ProjectReference Include="../OpenSmash.Core/OpenSmash.Core.csproj" />
   </ItemGroup>
 

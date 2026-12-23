@@ -38,6 +38,26 @@ public sealed partial class MainWindow : Window
             sent = true;
             Close();
         };
+        // (the game's window opened: the launcher steps aside, minimized, and comes back when the game ends)
+        WindowState before = WindowState.Normal;
+        bool aside = false;
+        DataContextChanged += (_, _) =>
+        {
+            if (DataContext is not MainWindowViewModel model) return;
+            model.Play.StepAside += () =>
+            {
+                if (aside) return;
+                aside = true;
+                before = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+                WindowState = WindowState.Minimized;
+            };
+            model.Play.ComeBack += () =>
+            {
+                if (aside && WindowState == WindowState.Minimized) WindowState = before;
+                aside = false;
+                Activate();
+            };
+        };
         // (a controller page open at the end lets go of the pads)
         Closed += (_, _) => (DataContext as MainWindowViewModel)?.CurrentPage?.OnHidden();
     }

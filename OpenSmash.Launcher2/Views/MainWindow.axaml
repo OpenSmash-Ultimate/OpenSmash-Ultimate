@@ -50,14 +50,18 @@
           </ListBox>
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-            <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,0,20,0" VerticalAlignment="Center">
-              <Border Classes="avatar">
-                <TextBlock Text="{Binding AccountInitial}" FontWeight="Bold" FontSize="17"
-                           Foreground="{DynamicResource AccentForegroundBrush}"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Border>
-              <TextBlock Classes="account-name" Text="{Binding AccountName}" FontSize="18" VerticalAlignment="Center" />
-            </StackPanel>
+            <!-- (the OpenSmash account: sign in in the browser, or sign out; ViewModels/MainWindowViewModel.cs) -->
+            <Button Classes="account" Margin="0,0,12,0" VerticalAlignment="Center" Command="{Binding AccountCommand}"
+                    ToolTip.Tip="{Binding AccountTip}">
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <Border Classes="avatar">
+                  <TextBlock Text="{Binding AccountInitial}" FontWeight="Bold" FontSize="17"
+                             Foreground="{DynamicResource AccentForegroundBrush}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Classes="account-name" Text="{Binding AccountName}" FontSize="18" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
             <StackPanel Orientation="Horizontal" IsVisible="{Binding CustomChrome}" Margin="0,0,12,0" Spacing="2">
               <Rectangle Width="1" Height="30" Fill="{DynamicResource LineStrongBrush}" Margin="0,0,10,0" />
               <Button Classes="chrome" Click="Minimize_Click" ToolTip.Tip="Minimize">
@@ -118,7 +122,8 @@
                 <TextBlock Classes="help" FontSize="16" Text="{Binding Message}" TextWrapping="Wrap" />
                 <CheckBox IsVisible="{Binding HasCheck}" IsChecked="{Binding IsChecked}" Content="{Binding CheckText}" FontSize="16" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,14,0,0">
-                  <Button Classes="secondary" Command="{Binding CancelCommand}" Content="{Binding CancelText}" />
+                  <Button Classes="secondary" Command="{Binding CancelCommand}" Content="{Binding CancelText}" IsVisible="{Binding HasCancel}" />
+                  <Button Classes="secondary" Command="{Binding OtherCommand}" Content="{Binding OtherText}" IsVisible="{Binding HasOther}" />
                   <Button Classes="secondary confirm" Classes.danger="{Binding IsDanger}" Command="{Binding ConfirmCommand}"
                           Content="{Binding ConfirmText}" IsDefault="True" />
                 </StackPanel>

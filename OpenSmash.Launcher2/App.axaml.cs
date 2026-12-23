@@ -26,6 +26,8 @@ public sealed partial class App : Application
         {
             var model = CreateViewModel(Program.Options.Project, Program.Options.Arena);
             desktop.MainWindow = new MainWindow { DataContext = model };
+            // (the account of this PC's last session, as the other launchers left it in config\session.dat)
+            _ = model.ResumeAccountAsync();
             // (SSBU Arena's rows come in once SSBU-Arena.exe has answered: a second or so)
             _ = model.Settings.Arena?.LoadAsync();
         }
@@ -37,13 +39,16 @@ public sealed partial class App : Application
     {
         string? root = ProjectFolder.Find(project);
         SettingsService? service = null;
+        PlayService? play = null;
         if (root != null)
         {
             AppLog.Start(root);
-            try { service = new SettingsService(root, arenaLink ?? ArenaLink.Create(root, arena)); }
+            var link = arenaLink ?? ArenaLink.Create(root, arena);
+            try { service = new SettingsService(root, link); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { System.Diagnostics.Trace.WriteLine(error); }
+            play = new PlayService(root, new AccountLink(root), link);
         }
-        return new MainWindowViewModel(service);
+        return new MainWindowViewModel(service, play);
     }
 }

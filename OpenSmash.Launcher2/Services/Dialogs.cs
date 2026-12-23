@@ -19,6 +19,27 @@ internal sealed partial class Dialogs : ObservableObject
     public Task<bool> ConfirmAsync(string title, string message, string confirm, bool danger = false) =>
         Ask(title, message, confirm, danger, null, false).Result;
 
+    /// <summary>Something to read, with one button (OK).</summary>
+    public async Task TellAsync(string title, string message)
+    {
+        var dialog = Ask(title, message, "OK", false, null, false);
+        dialog.HasCancel = false;
+        await dialog.Result;
+    }
+
+    /// <summary>A question with two ways forward and Cancel: 1 the first (confirm), 2 the second (other), 0 cancelled.</summary>
+    public async Task<int> ChooseAsync(string title, string message, string confirm, string other) =>
+        (await ChooseWithCheckAsync(title, message, confirm, other)).Choice;
+
+    public async Task<(int Choice, bool Checked)> ChooseWithCheckAsync(string title, string message, string confirm, string other,
+        string? check = null)
+    {
+        var dialog = Ask(title, message, confirm, false, check, false);
+        dialog.OtherText = UiText.T(other);
+        int choice = await dialog.Choice;
+        return (choice, dialog.IsChecked);
+    }
+
     /// <summary>A question with a box to tick ("Keep my saves"): whether it was confirmed, and whether the box was ticked.</summary>
     public async Task<(bool Yes, bool Checked)> ConfirmWithCheckAsync(string title, string message, string confirm, string check,
         bool isChecked, bool danger = false)
@@ -49,21 +70,33 @@ internal sealed partial class Dialog(Dialogs owner, string title, string message
     public string CheckText { get; } = checkText;
     public bool HasCheck => CheckText.Length > 0;
     [ObservableProperty] private bool _isChecked = isChecked;
-    readonly TaskCompletionSource<bool> _result = new();
+    readonly TaskCompletionSource<int> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public string Title { get; } = title;
     public string Message { get; } = message;
     public string ConfirmText { get; } = confirmText;
     public string CancelText { get; } = UiText.T("Cancel");
     public bool IsDanger { get; } = isDanger;
-    public Task<bool> Result => _result.Task;
+    public Task<bool> Result => Confirmed();
+    async Task<bool> Confirmed() => await _result.Task.ConfigureAwait(false) == 1;
+    /// <summary>1 confirmed, 2 the other button, 0 cancelled.</summary>
+    public Task<int> Choice => _result.Task;
 
-    [RelayCommand] void Confirm() => Answer(true);
-    [RelayCommand] void Cancel() => Answer(false);
+    /// <summary>A second way forward beside the confirm button ("Play anyway"); "" for none.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOther))] private string _otherText = "";
+    public bool HasOther => OtherText.Length > 0;
+    /// <summary>A message with one button has no Cancel (Escape still closes it).</summary>
+    [ObservableProperty] private bool _hasCancel = true;
 
-    internal void Answer(bool yes)
+    [RelayCommand] void Confirm() => Answer(1);
+    [RelayCommand] void Other() => Answer(2);
+    [RelayCommand] void Cancel() => Answer(0);
+
+    internal void Answer(bool yes) => Answer(yes ? 1 : 0);
+
+    void Answer(int choice)
     {
         owner.Close(this);
-        _result.TrySetResult(yes);
+        _result.TrySetResult(choice);
     }
 }

@@ -228,6 +228,172 @@ if (args.Contains("--write-check"))
         foreach (string sent in arena.Sent) Console.WriteLine("would send to SSBU Arena: " + sent);
     }
 }
+// --play-check: the Play page's starts, against a copy whose tools\os_mods.py and build\ssbu.exe are stand-ins (they record
+// how they were called in build\fake_tools.txt and build\fake_game_runs.txt). Never against a real install: it starts the
+// game. Dialogs are answered from a list (1 the confirm button, 2 the other one, 0 Cancel) and printed.
+if (args.Contains("--play-check"))
+{
+    string fakeTools = Path.Combine(project, "tools", "os_mods.py");
+    if (!File.Exists(fakeTools) || !File.ReadAllText(fakeTools).Contains("stand-in"))
+    {
+        Console.Error.WriteLine("--play-check needs a copy with the stand-in tools\\os_mods.py: it starts the game");
+        return 3;
+    }
+    window.Height = size[1];
+    var answers = new Queue<int>();
+    string? captureDialog = null;
+    Dialogs.Instance.PropertyChanged += (_, e) =>
+    {
+        if (e.PropertyName != nameof(Dialogs.Current) || Dialogs.Instance.Current is not { } d) return;
+        Console.WriteLine("  dialog: " + d.Title + " | " + d.Message.Replace('\n', ' '));
+        int answer = answers.Count > 0 ? answers.Dequeue() : 1;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (captureDialog != null) { Capture(captureDialog); captureDialog = null; }
+            if (answer == 1) d.ConfirmCommand.Execute(null);
+            else if (answer == 2) d.OtherCommand.Execute(null);
+            else d.CancelCommand.Execute(null);
+        });
+    };
+    int aside = 0, back = 0;
+    model.Play.StepAside += () => aside++;
+    model.Play.ComeBack += () => back++;
+    string build = Path.Combine(project, "build");
+    long toolsAt = 0, runsAt = 0;
+    void Print()
+    {
+        foreach (var (file, label) in new[] { ("fake_tools.txt", "tool"), ("fake_game_runs.txt", "game") })
+        {
+            string path = Path.Combine(build, file);
+            if (!File.Exists(path)) continue;
+            string text = File.ReadAllText(path);
+            ref long at = ref (label == "tool" ? ref toolsAt : ref runsAt);
+            foreach (string line in text[(int)Math.Min(at, text.Length)..].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                if (!line.StartsWith("run ") && line != "----") Console.WriteLine("  " + label + ": " + line.TrimEnd('\r'));
+            at = text.Length;
+        }
+    }
+    void Pump(Func<bool> done, string what, int ms = 60000)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!done() && clock.ElapsedMilliseconds < ms) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(20); }
+        if (!done()) { Console.Error.WriteLine("timed out: " + what); failures++; }
+    }
+    void Press(string scenario, string mode, string? preset = null, string? captureBefore = null)
+    {
+        Console.WriteLine("== " + scenario);
+        model.Show("Play");
+        model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == mode);
+        if (preset != null) model.Play.SelectedPreset = model.Play.Presets.First(p => p.Name.StartsWith(preset));
+        Settle();
+        if (captureBefore != null) Capture(captureBefore);
+        int backBefore = back;
+        long started = Length("fake_game_runs.txt");
+        bool runs = model.Play.CanPrimary;
+        Console.WriteLine("  button: " + model.Play.PrimaryText + (runs ? "" : " (off)") + " | " + model.Play.Detail.Replace('\n', ' '));
+        var task = model.Play.PrimaryCommand.ExecuteAsync(null);
+        Pump(() => task.IsCompleted, scenario);
+        // (a game that started: until it ended)
+        // (a game that started: until it ended, and its message, if any, was answered)
+        if (Length("fake_game_runs.txt") > started) Pump(() => back > backBefore, scenario + ": the game's end", 20000);
+        Thread.Sleep(500);
+        Settle();
+        Print();
+    }
+    long Length(string name) => File.Exists(Path.Combine(build, name)) ? new FileInfo(Path.Combine(build, name)).Length : 0;
+    void Flags(string json) => File.WriteAllText(Path.Combine(build, "fake_flags.json"), json);
+    void Set(string name, string? value)
+    {
+        string path = Path.Combine(build, name);
+        if (value == null) File.Delete(path); else File.WriteAllText(path, value);
+    }
+    string ModsJson() => File.ReadAllText(Path.Combine(project, "mods", "mods.json")).Replace("\n", "").Replace(" ", "");
+    Set("fake_secs.txt", "1");
+    Flags("{}");
+
+    Press("Vanilla", "vanilla", captureBefore: "play-vanilla-ready");
+    Press("Modded, the Tourney preset (Alpha only)", "modded", "Tourney", captureBefore: "play-modded-preset");
+    Console.WriteLine("  mods.json: " + ModsJson());
+    Flags("{\"needs_build\": \"the runtime changed\"}");
+    answers.Enqueue(1);   // Update and play
+    captureDialog = "play-dialog-plugins";
+    Press("Modded, All my mods back, plugins to build (Update and play)", "modded", "All my mods");
+    Console.WriteLine("  mods.json: " + ModsJson());
+    Flags("{\"needs_build\": \"the runtime changed\"}");
+    answers.Enqueue(0);   // Cancel
+    Press("Modded, plugins to build (Cancel)", "modded");
+    Flags("{}");
+
+    Console.WriteLine("== HDR: install");
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "hdr");
+    Settle();
+    Capture("play-hdr-not-installed");
+    Console.WriteLine("  button: " + model.Play.PrimaryText + " | " + model.Play.Detail.Replace('\n', ' '));
+    var install = model.Play.PrimaryCommand.ExecuteAsync(null);
+    Thread.Sleep(500);
+    Settle();
+    Capture("play-hdr-installing");
+    Pump(() => install.IsCompleted, "HDR's install");
+    Print();
+    Flags("{\"hdr_unready\": true}");
+    Press("HDR, its plugins not ready", "hdr", captureBefore: "play-hdr-ready");
+    Console.WriteLine("  mods.json: " + ModsJson());
+    Flags("{}");
+    Press("Vanilla after HDR (its workspace left)", "vanilla");
+    Console.WriteLine("  mods.json: " + ModsJson());
+
+    Console.WriteLine("== Private room: Host (the router check off), and Join's checks");
+    OpenSmash.Core.IniFile.Set(Path.Combine(project, "config", "launcher.ini"), "opensmash", "upnp_warn", "off");
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "modded");
+    model.Play.OpenPrivateCommand.Execute(null);
+    Settle();
+    Capture("play-private-host");
+    model.Play.PrivateRoom.JoinCommand.Execute(null);
+    model.Play.PrivateRoom.Code = "hello";
+    var bad = model.Play.PrivateRoom.StartCommand.ExecuteAsync(null);
+    Pump(() => bad.IsCompleted, "a bad code");
+    Settle();
+    Console.WriteLine("  join with \"hello\": " + model.Play.PrivateRoom.Error);
+    Capture("play-private-join-error");
+    model.Play.PrivateRoom.HostCommand.Execute(null);
+    int hostBack = back;
+    var host = model.Play.PrivateRoom.StartCommand.ExecuteAsync(null);
+    Pump(() => host.IsCompleted && back > hostBack, "hosting");
+    Print();
+    // (Join without the host check, which would reach the address in the code: the start itself)
+    int joinBack = back;
+    var join = model.Play.Start(new PlayStart(PlayMode.Vanilla, Private: true, Host: false, Code: "1A2B3-C4D5E"));
+    Pump(() => join.IsCompleted && back > joinBack, "joining");
+    Print();
+
+    Set("fake_early.txt", "x");
+    Set("fake_exit.txt", "3");
+    captureDialog = "play-dialog-early-exit";
+    Press("The game stops before its window", "vanilla");
+    Set("fake_early.txt", null);
+    Set("fake_exit.txt", "-1073741819");
+    Press("The game crashes (0xC0000005)", "vanilla");
+    Set("fake_exit.txt", null);
+
+    Console.WriteLine("== Yuzu room (Settings > Online)");
+    OpenSmash.Core.OnlineSettings.SaveRoomMode(Path.Combine(project, "config", "launcher.ini"), true);
+    File.WriteAllText(Path.Combine(project, "config", "yuzu_client.json"), "{\"server\": \"room.example:24872\", \"nickname\": \"harness\", \"proxy_profile\": \"eden\"}");
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "modded");
+    model.Play.OnShown();
+    Settle();
+    Console.WriteLine("  button: " + model.Play.PrimaryText + " | " + model.Play.Detail.Replace('\n', ' '));
+    model.Play.PrimaryCommand.Execute(null);
+    Settle();
+    Capture("play-yuzu-room");
+    var check = model.Play.Room!.CheckCommand.ExecuteAsync(null);
+    Pump(() => check.IsCompleted, "the room's check");
+    Settle();
+    Console.WriteLine("  check setup: " + model.Play.Room.Status);
+    Capture("play-yuzu-room-check");
+    OpenSmash.Core.OnlineSettings.SaveRoomMode(Path.Combine(project, "config", "launcher.ini"), false);
+    model.Play.CloseRoomCommand.Execute(null);
+    Console.WriteLine("step aside " + aside + ", come back " + back);
+}
 return failures;
 
 /// <summary>One made-up pad: what it holds and where its sticks are is set by the harness.</summary>

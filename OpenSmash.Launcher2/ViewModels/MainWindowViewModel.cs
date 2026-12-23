@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using OpenSmash.Launcher2.Controls;
 using OpenSmash.Launcher2.Services;
 
@@ -32,13 +34,30 @@ internal sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>The window draws its own title bar (minimize, maximize, close) on Windows; elsewhere the system's.</summary>
     public bool CustomChrome { get; } = OperatingSystem.IsWindows();
 
-    public string AccountName => UiText.T("Not signed in");
-    public string AccountInitial => "?";
+    readonly AccountLink? _account;
 
-    public MainWindowViewModel(SettingsService? service)
+    /// <summary>The OpenSmash account (top bar): its name, or what pressing it does.</summary>
+    public string AccountName => _account switch
+    {
+        { Busy: true } => UiText.T("Signing in… (cancel)"),
+        { SignedIn: true } a => a.Name,
+        { Available: true } => UiText.T("Sign in"),
+        _ => UiText.T("Not signed in"),
+    };
+    public string AccountInitial => _account is { SignedIn: true } a && a.Name.Length > 0 ? a.Name[..1].ToUpperInvariant() : "?";
+    public string AccountTip => _account switch
+    {
+        { SignedIn: true } => UiText.T("Signed in. Press to sign out."),
+        { Available: true } => UiText.T("Sign in to OpenSmash in your browser: online lobbies, Ranked, crash reports."),
+        _ => UiText.T("Accounts are not available in this build."),
+    };
+
+    public MainWindowViewModel(SettingsService? service, PlayService? play = null)
     {
         Settings = new SettingsViewModel(service);
-        Play = new PlayViewModel();
+        _account = play?.Account;
+        Play = new PlayViewModel(play, service, OpenSettings);
+        if (_account != null) _account.Changed += () => Dispatcher.UIThread.Post(AccountChanged);
         Nav.Add(new NavItemViewModel("Play", Play));
         Nav.Add(new NavItemViewModel("Mods", new PlaceholderViewModel("Mods", "Installed mods, plugins and presets come here.")));
         Nav.Add(new NavItemViewModel("News", new PlaceholderViewModel("News", "Release notes and announcements come here.")));
@@ -47,8 +66,39 @@ internal sealed partial class MainWindowViewModel : ObservableObject
         UiText.Changed += () =>
         {
             foreach (var item in Nav) item.Title = UiText.T(item.English);
-            OnPropertyChanged(nameof(AccountName));
+            AccountChanged();
         };
+    }
+
+    void AccountChanged()
+    {
+        OnPropertyChanged(nameof(AccountName));
+        OnPropertyChanged(nameof(AccountInitial));
+        OnPropertyChanged(nameof(AccountTip));
+    }
+
+    /// <summary>The account button: sign in (the browser), cancel a sign-in that waits, or sign out.</summary>
+    [RelayCommand]
+    async Task Account()
+    {
+        if (_account == null || !_account.Available) return;
+        if (_account.Busy) { _account.CancelSignIn(); return; }
+        if (_account.SignedIn)
+        {
+            if (await Dialogs.ConfirmAsync("Sign out?", string.Format(UiText.T("Signed in as {0}. Online lobbies and Ranked need the account."), _account.Name), "Sign out"))
+                await _account.SignOutAsync();
+            return;
+        }
+        await _account.SignInAsync();
+        if (!_account.SignedIn && _account.Problem.Length > 0 && _account.Problem != "Sign-in cancelled.")
+            await Dialogs.TellAsync("Not signed in", UiText.T(_account.Problem));
+    }
+
+    /// <summary>Settings, at a tab (the Play page's "Set up Ranked", "Room settings", "Check game files").</summary>
+    void OpenSettings(string tab)
+    {
+        Show("Settings");
+        Settings.ShowTab(tab);
     }
 
     partial void OnSelectedNavChanged(NavItemViewModel? value)
@@ -58,6 +108,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject
         CurrentPage = value.Page;
         value.Page.OnShown();
     }
+
+    public Task ResumeAccountAsync() => _account?.ResumeAsync() ?? Task.CompletedTask;
 
     /// <summary>The window came back to the front.</summary>
     public void WindowActivated() => CurrentPage?.OnWindowActivated();
@@ -73,32 +125,4 @@ internal sealed class PlaceholderViewModel(string title, string message) : PageV
 {
     public string Title { get; } = UiText.T(title).ToUpperInvariant();
     public string Message { get; } = UiText.T(message);
-}
-
-/// <summary>One of the Play page's modes (Ranked, Vanilla, Modded, HDR).</summary>
-internal sealed class PlayModeViewModel(string title, Geometry icon, string heading, string description, string action)
-{
-    public string Title { get; } = title;
-    public Geometry Icon { get; } = icon;
-    public string Heading { get; } = heading;
-    public string Description { get; } = description;
-    public string Action { get; } = action;
-}
-
-/// <summary>The Play page, laid out as the mock; launching is not wired up yet.</summary>
-internal sealed partial class PlayViewModel : PageViewModel
-{
-    public IReadOnlyList<PlayModeViewModel> Modes { get; } =
-    [
-        new("Ranked", Icons.Trophy, "RANKED 1V1", "Launch SSBU Arena and select Ranked to compete.", "Launch Ranked"),
-        new("Vanilla", Icons.Gamepad, "VANILLA", "The game as it shipped, online with rollback netcode.", "Play"),
-        new("Modded", Icons.Layers, "MODDED", "Your mods and plugins, offline or in a private lobby.", "Play modded"),
-        new("HDR", Icons.Zap, "HEWDRAW REMIX", "The competitive overhaul, on HDR's own lobbies.", "Play HDR"),
-    ];
-
-    [ObservableProperty] private PlayModeViewModel _selectedMode;
-
-    public string NotWired => "Play is not wired up in the new launcher yet: use the current launcher to start the game.";
-
-    public PlayViewModel() => _selectedMode = Modes[0];
 }

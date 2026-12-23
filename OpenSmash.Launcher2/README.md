@@ -92,7 +92,25 @@ Worth checking each change at `1440x900`, `1280x720` (a 1080p screen at 150 %) a
 and with a light theme. `--write-check` changes a few settings the way the page does: run it on a copy and `git diff`
 the copy to see exactly what was written.
 
+`--play-check` presses the Play page's buttons (Vanilla, a preset, the plugin question, HDR's install and start, Host,
+Join, a game that stops at once, a crash, the Yuzu room) and prints what the tools and the game were given. It starts
+the game, so it refuses a folder whose `tools\os_mods.py` is not a stand-in: make a copy with a stand-in `os_mods.py`
+(it records its arguments in `build\fake_tools.txt`) and a stand-in `build\ssbu.exe` (records its arguments and
+`SSBU_*` variables in `build\fake_game_runs.txt`, prints `[gfx] window ready`, exits with `build\fake_exit.txt`'s code).
+
+## Play
+
+`Services/PlayService.cs` starts the game the way the Windows launcher does: HDR's workspace entered or left, the
+Modded preset switched on (`os_mods.py switch`), plugins that need building asked about, `os_mods.py vanilla` or
+`apply`, `online_files.py`, the account's lobby ticket (`Services/AccountLink.cs`, the shared `config\session.dat`),
+then `build\ssbu.exe` through `GameLaunch` (linked from OpenSmash.Avalonia) with its output in `build\play.log`. The
+launcher minimizes when the game's window opens and comes back when it ends; a game that stopped at its start or
+crashed is said, and the crash and performance reports go out after it (signed in, and on in the settings).
+`ViewModels/PlayViewModel.cs` has the modes, the Private room panel (Host / Join by code, with the router and host
+checks) and the Yuzu room panel (Settings > Online's Yuzu room: `tools\yuzu_client.ps1` connects and starts the game).
+Ranked is SSBU Arena's `--play` (`ArenaHandoff.PlayAsync`), after HDR's workspace is left.
+
 ## Not built yet
 
-- Play (the button is there, greyed out), Mods, News.
-- Signing in (the top bar shows "Not signed in").
+- Mods, News.
+- Ranked's own pages (leaderboard, replays, name tags): SSBU Arena's window still has them.
