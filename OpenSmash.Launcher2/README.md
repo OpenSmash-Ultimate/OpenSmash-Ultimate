@@ -152,3 +152,6 @@ automatic and is not a row.
 
 - Mods, News.
 - Ranked's replays and name tags: SSBU Arena's window still has them.
+- Shipping as OpenSmash.exe, first run, the account card, Discord, controller navigation.
+
+ROADMAP.md has the plan and order for all of these.
