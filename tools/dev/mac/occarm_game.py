@@ -2,11 +2,12 @@
 """occarm.py's comparison on the modules of a game dump (dump/exefs, dump/nro beside this tools/ folder): the functions the macOS
 build gives our own compiler, set up as the build sets them up, a part at a time.
 
-  occarm_game.py <module> [--part N] [--size N] [--states N] [--each N] [--only <file>] [--out <dir>] [--keep]
+  occarm_game.py <module> [--part N] [--size N] [--states N] [--each N] [--more N] [--only <file>] [--out <dir>] [--keep]
   occarm_game.py report [--out <dir>]
   occarm_game.py <module> --time [--each N] [--out <dir>]     every N-th function: our code's time against clang -O2's of the same function
 
   --size   instructions a part (default 130,000); --part: which (default 0)
+  --more   new states for what no run reached yet (default 24; more: also up to a stop)
   --only   a JSON file {module: [function offsets]}: only these (the game's modules hold many copies of the same functions)
   --out    where each part's result goes, <module>-<part>.json: {functions, instructions, ended, stopped, runs, different,
            unreached}. It names addresses of the game's code: never into the repository.
@@ -175,8 +176,12 @@ def main():
     b = bench.build(s, work)
     t2 = time.time()
     got = bench.run(b, bench.option("--states", 4), bench.option("--each", 2))
-    got = bench.merge(got, bench.run(b, 24, 24, got[3]))
-    got = bench.merge(got, bench.run(bench.build(s, work, stops=True), 6, 4))
+    more = bench.option("--more", 24)
+    got = bench.merge(got, bench.run(b, more, more, got[3]))
+    b2 = bench.build(s, work, stops=True)
+    got = bench.merge(got, bench.run(b2, 6, 4))
+    if more > 24:   # (then up to a stop too, where the function's end is hard to come to)
+        got = bench.merge(got, bench.run(b2, more, more, got[3]))
     bench.report(f"{name} {part + 1}/{len(parts)}", b, got, time.time() - t2, lambda x: print(x, flush=True))
     marks, missed = got[3], bench.unreached(b, got[3])
     r = {"module": name, "part": part, "parts": len(parts), "functions": len(b["done"]), "instructions": len(marks), "whole": whole,
