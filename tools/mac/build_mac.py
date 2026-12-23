@@ -52,6 +52,7 @@ import game_dll  # noqa: E402
 import localization  # noqa: E402
 import ladder  # noqa: E402
 import progress  # noqa: E402
+import signing  # noqa: E402
 import tidy  # noqa: E402
 
 
@@ -740,6 +741,12 @@ def bundle():
     icns = app_icon()
     if icns:
         shutil.copyfile(icns, os.path.join(contents, "Resources", "opensmash.icns"))
+    if not os.path.exists(LIBRARY):   # (a --game-dll build's own gigabyte is in the library)
+        why = signing.sign_app(APP, EXE, CODESIGN, CLANG, TARGET, os.path.join(OUT, "ssbu.unsigned"))
+        if not why:
+            os.utime(APP)
+            return True
+        print(f"(signed by codesign alone: {why[:500]})")
     r = subprocess.run([CODESIGN, "--force", "--deep", "--sign", "-", APP], capture_output=True, text=True)
     if r.returncode:
         print(f"could not sign {APP}:\n{(r.stdout + r.stderr)[:2000]}")
