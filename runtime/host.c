@@ -1385,6 +1385,27 @@ static void last_chance_line(EXCEPTION_POINTERS *e, const char *how) {
     DWORD wrote;
     if (n > 0) WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)(n < (int)sizeof line ? n : (int)sizeof line - 1), &wrote, NULL);
 }
+/* (0.6.4) What Windows holds this process to, which a player's own settings can add to (Exploit protection), and the Windows it is: one
+ * line at the start. Control Flow Guard forced on ended the game at a fight's first rollback (hle_rb_state.c limits_scratch) with
+ * nothing in the log that told such a PC from another. */
+static void protections_line(void) {
+    static const struct { int policy; const char *name; } P[] = {{ProcessControlFlowGuardPolicy, "control flow guard"}, {ProcessUserShadowStackPolicy, "shadow stack"},
+        {ProcessStrictHandleCheckPolicy, "strict handles"}, {ProcessDynamicCodePolicy, "dynamic code"}};
+    LONG (WINAPI *version)(OSVERSIONINFOW *) = (LONG (WINAPI *)(OSVERSIONINFOW *))(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
+    OSVERSIONINFOW v = {sizeof v};
+    DWORD rev = 0, size = sizeof rev;
+    if (version) version(&v);
+    HMODULE adv = LoadLibraryA("advapi32.dll");   /* (not among the libraries linked) */
+    LSTATUS (WINAPI *value)(HKEY, LPCSTR, LPCSTR, DWORD, DWORD *, void *, DWORD *) = adv ? (LSTATUS (WINAPI *)(HKEY, LPCSTR, LPCSTR, DWORD, DWORD *, void *, DWORD *))(void *)GetProcAddress(adv, "RegGetValueA") : NULL;
+    if (value) value(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "UBR", RRF_RT_REG_DWORD, NULL, &rev, &size);
+    fprintf(stderr, "[host] Windows build %lu, revision %lu; protections:", v.dwBuildNumber, rev);
+    for (int i = 0; i < 4; i++) {
+        DWORD f = 0;
+        if (GetProcessMitigationPolicy(GetCurrentProcess(), P[i].policy, &f, sizeof f)) fprintf(stderr, "%s %s %#lx", i ? "," : "", P[i].name, f);
+        else fprintf(stderr, "%s %s ?", i ? "," : "", P[i].name);
+    }
+    fprintf(stderr, "\n");
+}
 static LONG WINAPI last_chance_first(EXCEPTION_POINTERS *e) {   /* (a vectored handler, the last one: codes that always end the process) */
     DWORD code = e->ExceptionRecord->ExceptionCode;
     if (!rt_probing && (code == 0xC0000374 || code == 0xC0000409 || code == 0xC0000420 || code == 0xC0000602 || code == 0xC000041D))
@@ -2697,6 +2718,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     crash_reporter_start();
     AddVectoredExceptionHandler(1, on_fault);
+    protections_line();
     int exit_report = exit_report_on();
     if (exit_report) { AddVectoredExceptionHandler(0, last_chance_first); SetUnhandledExceptionFilter(last_chance_unhandled); }
     if (getenv("SSBU_DEBUG_CAMERA_HUNT")) { AddVectoredExceptionHandler(1, hunt_fault); frame_hook_add(FRAME_HOOK_END, 300, NULL, hunt_scan, NULL); }

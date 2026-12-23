@@ -137,6 +137,26 @@ static double now_ms(void) {
 static void *current_fiber(void) { return IsThreadAFiber() ? GetCurrentFiber() : NULL; }
 static u64 stack_base(void) { return (u64)((NT_TIB *)NtCurrentTeb())->StackBase; }
 
+/* The thread's stack limits in its TEB, set to the scratch stack while it runs there and back to its own before it leaves.
+ * With Control Flow Guard on for the process (this exe is built without it, but Windows' exploit protection can force it on)
+ * RtlRestoreContext checks the new stack pointer against these limits and ends the process with a fail-fast (0xC0000409, code
+ * 13: no handler runs, nothing is logged): the first load of a fight ended the game. */
+#ifdef _WIN32
+static __declspec(thread) void *own_stack[2];   /* StackBase, StackLimit */
+static void limits_scratch(u8 *scratch) {
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    own_stack[0] = tib->StackBase; own_stack[1] = tib->StackLimit;
+    tib->StackBase = scratch + SCRATCH; tib->StackLimit = scratch;
+}
+static void limits_own(void) {
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    tib->StackBase = own_stack[0]; tib->StackLimit = own_stack[1];
+}
+#else
+static void limits_scratch(u8 *scratch) { (void)scratch; }
+static void limits_own(void) { }
+#endif
+
 /* A context that runs fn(arg) on the top of a scratch stack (as if just called: Rsp 8 mod 16, with
  * its home space). fn never returns. */
 static void run_on_scratch(const CONTEXT *like, u8 *scratch, void (*fn)(void *), void *arg) {
@@ -151,6 +171,7 @@ static void run_on_scratch(const CONTEXT *like, u8 *scratch, void (*fn)(void *),
     c.Rdi = (u64)(uintptr_t)arg;   /* (System V: the first argument) */
 #endif
     c.ContextFlags = CONTEXT_FULL;
+    limits_scratch(scratch);
     RtlRestoreContext(&c, NULL);
 }
 
@@ -158,9 +179,10 @@ static void thread_on_scratch(void *p) {
     RbThread *t = p;
     InterlockedIncrement(&on_scratch);
     WaitForSingleObject(copy_ev, INFINITE);
-    if (t->abort) { InterlockedIncrement(&copied); RtlRestoreContext(&t->now, NULL); }
+    if (t->abort) { InterlockedIncrement(&copied); limits_own(); RtlRestoreContext(&t->now, NULL); }
     memcpy((void *)(uintptr_t)t->ld->saved.Rsp, t->ld->stack, t->ld->n);
     InterlockedIncrement(&copied);   /* (after this, copy_ev may be reset: this thread no longer waits on it) */
+    limits_own();
     RtlRestoreContext(&t->ld->saved, NULL);
 }
 
@@ -2946,6 +2968,7 @@ static void main_on_scratch(void *unused) {
     (void)unused;
     memcpy((void *)(uintptr_t)loading->main.Rsp, loading->main_stack, loading->main_n);
     rb_resumed = 1;
+    limits_own();
     RtlRestoreContext(&loading->main, NULL);
 }
 
