@@ -91,11 +91,14 @@ _container_image() {   # <system>
     echo "registry.fedoraproject.org/fedora-toolbox:$v"
 }
 
-_host_ready() {   # <root>: all the build needs is on the system already (layered before, or part of the image)
+_host_ready() { _installer_says "$1" --check-packages; }   # <root>: all the build needs is on the system already (layered before, or part of the image)
+_kit_ready() { _installer_says "$1" --check-kit; }   # <root>: or OpenSmash's build kit brings it (tools/linux/kit.py): no container is needed
+
+_installer_says() {   # <root> <option>
     local p
     for p in "$1/deps/venv/bin/python" python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
         if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
-            "$p" "$1/tools/linux/install_linux.py" --check-packages >/dev/null 2>&1
+            "$p" "$1/tools/linux/install_linux.py" "$2" >/dev/null 2>&1
             return
         fi
     done
@@ -117,6 +120,7 @@ container_setup() {
     system="$(container_image_system)"
     [ -n "$system" ] || return 0
     _host_ready "$root" && return 0
+    [ -z "$yes" ] && _kit_ready "$root" && return 0
     tool="$(container_tool)"
     image="$(_container_image "$system")"
     echo

@@ -25,6 +25,7 @@ crashes on, or a generated one that runs over its time limit, is compiled again 
 (tools/ladder.py: <out>/ladder_report.txt lists them); <out>/compile_times.json keeps what each
 generated file took, for the next build's time left and time limits (its order too, only with
 SSBU_LONGEST_FIRST=1)."""
+import ctypes
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ import threading
 import time
 from collections import Counter
 
-from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_NM, REPO,
+from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, KIT, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_AR, LLVM_NM, REPO,
                        RUNTIME, SYSROOT, TARGET, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_command, default_port,
                        read_port_stamp, run, same_path, wrapped, write_port_stamp)
 
@@ -59,6 +60,8 @@ GEN = os.path.join(OUT, "gen")
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.path.join(DXVK_INCLUDE, "windows"),
                     "-I", os.path.join(DXVK_INCLUDE, "directx"), "-I", os.path.join(SYSROOT, "usr", "include", "SDL2"),
                     "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN]
+if KIT:   # (libvpx's headers with it: codec_lib)
+    RUNTIME_INCLUDES += ["-I", os.path.join(REPO, "third_party", "libvpx")]
 # Newer compilers (clang 21+, GCC 14+) make some long-standing warnings errors: a 0.6.0 source that passed
 # CI's clang 18 stopped Steam Deck and CachyOS players' builds (0.6.1: hle_rb_state.c, long long * for
 # Linux's LONG64 *, which is long *). Kept warnings here (toolchain.py's -w hides them), so that a compiler
@@ -490,11 +493,26 @@ def link():
             if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
+        own_sdl2()
     if HOST_LINUX:   # (the commit it is built from, for its log and reports, as tools/recomp.py's link does)
         import build_commit
         build_commit.record(exe)
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
     return library is None or link_library(library)
+
+
+def own_sdl2():
+    """The build kit's SDL2 in lib/ beside the program where the system has none; the system's is used where it is."""
+    import kit
+    dst = os.path.join(OUT, "lib", kit.SDL2)
+    if os.path.exists(dst):
+        os.remove(dst)
+    if not KIT:
+        return
+    try:
+        ctypes.CDLL(kit.SDL2)
+    except OSError:
+        shutil.copy2(kit.SDL2_LIB, dst)
 
 
 def link_library(objs):
@@ -535,7 +553,12 @@ def link_only():
 def codec_lib(name):
     """libopus or libvpx for the link: cross-compiling, the sysroot's static library; on Linux,
     the system's static one if it has one (then the program needs no copy at run time), else its
-    shared one."""
+    shared one. With the build kit, ours from third_party/ (tools/codec_libs.py), static too."""
+    if KIT:
+        import codec_libs
+        which = {"opus": "opus", "vpx": "libvpx"}[name]
+        return codec_libs.build_static(OUT, CLANG, CFLAGS, LLVM_AR, which=(which,), jobs=JOBS,
+                                       log=lambda m: print(m, flush=True), arch=ISA)[0]
     if not HOST_LINUX:
         return os.path.join(SYSROOT, "usr", "lib", "x86_64-linux-gnu", f"lib{name}.a")
     r = subprocess.run([CLANG, f"-print-file-name=lib{name}.a"], capture_output=True, text=True)

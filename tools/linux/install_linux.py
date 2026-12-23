@@ -50,6 +50,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))   # (isa.py: what the game is compiled for)
 import isa  # noqa: E402
+sys.path.insert(1, HERE)
+import kit  # noqa: E402
 REPO_OWNER, REPO_NAME, BRANCH = "OpenSmash-Ultimate", "OpenSmash-Ultimate", "main"
 REPO_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}"
 SOURCE_VERSION = os.path.join("tools", "source_version.txt")   # "<commit> <date>": GitHub's ZIP fills it in
@@ -780,6 +782,8 @@ def build_tools():
         have.add("python")
     if os.path.isfile(os.path.join(sysconfig.get_path("include"), "Python.h")):
         have.add("python.h")
+    if kit.here():
+        return have | {"llvm", "c++", "bison", "flex", "sdl2", "opus", "vpx"}
     here = os.path.dirname(os.path.abspath(__file__))
     # (the folder toolchain.py picks, or its SystemExit when clang, ld.lld, llvm-ar and llvm-nm are not all there)
     found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import toolchain; print(toolchain.CLANG)",
@@ -970,12 +974,40 @@ def step_headers(manager, a):
                "this again with --no-packages.")
 
 
+def step_kit(a):
+    """The build kit into deps/linux-kit (kit.py), on a system that comes as an image: nothing is added to the system, and
+    no container is needed."""
+    info("this system comes as an image, so nothing is added to it: the build uses a kit of its own (clang, headers and libraries)")
+    if a.dry_run:
+        would(f"put it into {os.path.relpath(kit.FOLDER, ROOT)}")
+        return
+    path = kit.archive()
+    if not os.path.isfile(path) or kit.digest(path) != kit.SHA256:
+        if not kit.URL:
+            raise Stop(f"{path} is not the build kit this OpenSmash uses ({kit.NAME}, SHA-256 {kit.SHA256[:12]}...).")
+        path = os.path.join(TOOLCHAIN, "downloads", kit.NAME)
+        download(kit.URL, path, "the build kit", kit.SHA256)
+    extract_part(path, kit.FOLDER, "linux-kit/")
+    if not kit.here():
+        raise Stop(f"the build kit did not unpack into {kit.FOLDER}. Run this again.")
+    info(f"the build kit: unpacked into {os.path.relpath(kit.FOLDER, ROOT)}")
+
+
 def step_packages(a):
     step("[3/8] Packages from your distribution")
     fields = os_release(read_text("/etc/os-release"))
     manager = package_manager(fields, lambda tool: shutil.which(INSTALL[tool][0]) is not None,
                               image_based=os.path.exists("/run/ostree-booted"))
     have = build_tools()
+    if not build_ready(have) and image_system() and not (a.host_packages or a.no_packages) and kit.offered():
+        step_kit(a)
+        if a.dry_run:
+            return
+        have = build_tools()
+    if kit.here() and build_ready(have):
+        info(f"what the build needs: OpenSmash's build kit ({os.path.relpath(kit.FOLDER, ROOT)}; what is in it: KIT.txt there)")
+        say_vulkan(a)
+        return
     here = served(have)
     if not manager and build_ready(have):
         info(f"{fields.get('PRETTY_NAME', 'this distribution')}: what the build needs is there")
@@ -1046,6 +1078,10 @@ def step_packages(a):
             raise Stop(f"These packages are still not installed: {', '.join(still)} (see above). Install them (or what "
                        "your distribution calls them) yourself, then run this again with --no-packages.")
     step_headers(manager, a)
+    say_vulkan(a)
+
+
+def say_vulkan(a):
     if not a.dry_run and not vulkan_ready():
         info("note: no Vulkan driver is installed. The game draws through Vulkan: install your graphics card's driver "
              "(Mesa's covers AMD and Intel, and has a software one, lavapipe; NVIDIA has its own)")
@@ -1412,11 +1448,15 @@ def main(argv=None):
     ap.add_argument("--host-packages", action="store_true", help="on an image-based system: add the packages to the system itself "
                     "instead of a container (rpm-ostree's layering; can break the system's updates)")
     ap.add_argument("--check-packages", action="store_true", help="only say, by the exit code, whether what the build needs is there")
+    ap.add_argument("--check-kit", action="store_true", help="only say, by the exit code, whether the build kit can be used here "
+                    "(tools/linux/kit.py: no container is needed then)")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)
     if a.check_packages:
-        return 0 if build_ready(build_tools()) and not missing_headers(None, os.path.exists) else 1
+        return 0 if build_ready(build_tools()) and (kit.here() or not missing_headers(None, os.path.exists)) else 1
+    if a.check_kit:
+        return 0 if kit.offered() and "python" in build_tools() else 1
     given = list(argv if argv is not None else sys.argv[1:])
     if not a.dry_run:
         refresh_layout()

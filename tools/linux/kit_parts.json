@@ -1,0 +1,507 @@
+{
+ "ubuntu": "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/",
+ "llvm": {
+  "version": "23.1.8",
+  "licence": "Apache-2.0 WITH LLVM-exception",
+  "url": "https://mirrors.kernel.org/pub/tools/llvm/files/llvm-23.1.8-x86_64.tar.xz",
+  "sha256": "ef4a96c6c9efecfd76c628c7a49c2c46190a1f00446520afb6a2fb975059a9fd",
+  "source": "https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8"
+ },
+ "sdl2": {
+  "version": "2.32.10",
+  "licence": "Zlib",
+  "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
+  "sha256": "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165"
+ },
+ "shipped": [
+  {
+   "name": "libc6",
+   "version": "2.35-0ubuntu3.18",
+   "source": "glibc",
+   "file": "pool/main/g/glibc/libc6_2.35-0ubuntu3.18_amd64.deb",
+   "sha256": "cbed4dfa159019c759edae73ece1af67817e163686ad8925a26c90849ba1660a",
+   "licence": "LGPL-2.1-or-later"
+  },
+  {
+   "name": "libc6-dev",
+   "version": "2.35-0ubuntu3.18",
+   "source": "glibc",
+   "file": "pool/main/g/glibc/libc6-dev_2.35-0ubuntu3.18_amd64.deb",
+   "sha256": "4f1ca098ff488496629324ffcd8a5ad2b4dc5763078f3a511a2918fca0119d74",
+   "licence": "LGPL-2.1-or-later"
+  },
+  {
+   "name": "linux-libc-dev",
+   "version": "5.15.0-204.214",
+   "source": "linux",
+   "file": "pool/main/l/linux/linux-libc-dev_5.15.0-204.214_amd64.deb",
+   "sha256": "c0a5e8f8714df4956ad4b90d4a611ed5fb0ff5493d23469a4628c09b9740214f",
+   "licence": "GPL-2.0-only WITH Linux-syscall-note"
+  },
+  {
+   "name": "libstdc++6",
+   "version": "12.3.0-1ubuntu1~22.04.3",
+   "source": "gcc-12",
+   "file": "pool/main/g/gcc-12/libstdc++6_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+   "sha256": "29ef3d289b272704b75141906c8f683db0f2bdb0942061366691333bfb289bdc",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1"
+  },
+  {
+   "name": "libstdc++-12-dev",
+   "version": "12.3.0-1ubuntu1~22.04.3",
+   "source": "gcc-12",
+   "file": "pool/universe/g/gcc-12/libstdc++-12-dev_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+   "sha256": "250f538cb3a5dfbbb767e16cb3d840a2b113de1582bec155ea97600740a6ed1e",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1"
+  },
+  {
+   "name": "libgcc-s1",
+   "version": "12.3.0-1ubuntu1~22.04.3",
+   "source": "gcc-12",
+   "file": "pool/main/g/gcc-12/libgcc-s1_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+   "sha256": "d383e642d83263147f7b4b69fb92cf1036e5246c6be3accf10b77f986684589a",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1"
+  },
+  {
+   "name": "libgcc-12-dev",
+   "version": "12.3.0-1ubuntu1~22.04.3",
+   "source": "gcc-12",
+   "file": "pool/main/g/gcc-12/libgcc-12-dev_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+   "sha256": "a9933d9949219f3a0598bf48390091f45c03c036fe736de38f33b7c60eddca0e",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1"
+  },
+  {
+   "name": "zlib1g",
+   "version": "1:1.2.11.dfsg-2ubuntu9.2",
+   "source": "zlib",
+   "file": "pool/main/z/zlib/zlib1g_1.2.11.dfsg-2ubuntu9.2_amd64.deb",
+   "sha256": "9dc17e51a1be2d9ed63b7b84ef0e4e29c5abe6f1bc62cb03e7181483cce8a2f2",
+   "licence": "Zlib"
+  },
+  {
+   "name": "libzstd1",
+   "version": "1.4.8+dfsg-3build1",
+   "source": "libzstd",
+   "file": "pool/main/libz/libzstd/libzstd1_1.4.8+dfsg-3build1_amd64.deb",
+   "sha256": "ae7db00ce8b093e50c994518b90203544e063b4bc574836a048bb142b950b2c9",
+   "licence": "BSD-3-Clause"
+  }
+ ],
+ "sdl2_headers": [
+  {
+   "name": "libx11-dev",
+   "version": "2:1.7.5-1ubuntu0.4",
+   "source": "libx11",
+   "file": "pool/main/libx/libx11/libx11-dev_1.7.5-1ubuntu0.4_amd64.deb",
+   "sha256": "edaea90f35d53c48272a7a4b9d9bb01a6040570f1dede9de876f1450703d2e9c"
+  },
+  {
+   "name": "libx11-6",
+   "version": "2:1.7.5-1ubuntu0.4",
+   "source": "libx11",
+   "file": "pool/main/libx/libx11/libx11-6_1.7.5-1ubuntu0.4_amd64.deb",
+   "sha256": "6fcad3c4020a87caad67cc4141a82372ed474c050e6eeb9d434594590760430e"
+  },
+  {
+   "name": "x11proto-dev",
+   "version": "2021.5-1",
+   "source": "xorgproto",
+   "file": "pool/main/x/xorgproto/x11proto-dev_2021.5-1_all.deb",
+   "sha256": "7cb2471a23ea50e197cec019d0596840b6ddd714e8deb75e427472e820e83548"
+  },
+  {
+   "name": "libxext-dev",
+   "version": "2:1.3.4-1build1",
+   "source": "libxext",
+   "file": "pool/main/libx/libxext/libxext-dev_1.3.4-1build1_amd64.deb",
+   "sha256": "3ecc871072ee30cdf166409b8e264c631b917f93bc340d54c0a47dec9cca2147"
+  },
+  {
+   "name": "libxext6",
+   "version": "2:1.3.4-1build1",
+   "source": "libxext",
+   "file": "pool/main/libx/libxext/libxext6_1.3.4-1build1_amd64.deb",
+   "sha256": "875ec849749511dff61c8cc5a775f6f93427b9c3f392fdcec6925f14428e89cd"
+  },
+  {
+   "name": "libxcursor-dev",
+   "version": "1:1.2.0-2build4",
+   "source": "libxcursor",
+   "file": "pool/main/libx/libxcursor/libxcursor-dev_1.2.0-2build4_amd64.deb",
+   "sha256": "7f45bdccf60c15056a08aaac5ce46a88f415ccb20a1b78d933fbc7138463a4a9"
+  },
+  {
+   "name": "libxcursor1",
+   "version": "1:1.2.0-2build4",
+   "source": "libxcursor",
+   "file": "pool/main/libx/libxcursor/libxcursor1_1.2.0-2build4_amd64.deb",
+   "sha256": "4ea5fa73bc989f5b8cbeecfdb650e142920859837279d0a64891cb80aff9dfc8"
+  },
+  {
+   "name": "libxi-dev",
+   "version": "2:1.8-1ubuntu0.1",
+   "source": "libxi",
+   "file": "pool/main/libx/libxi/libxi-dev_1.8-1ubuntu0.1_amd64.deb",
+   "sha256": "0cd284885efb99f6c1d0d395bd5798ae3837a0e6bb558430597e1e2a25b9af66"
+  },
+  {
+   "name": "libxi6",
+   "version": "2:1.8-1ubuntu0.1",
+   "source": "libxi",
+   "file": "pool/main/libx/libxi/libxi6_1.8-1ubuntu0.1_amd64.deb",
+   "sha256": "da49147edb32d3e0c54e65a742fd6c858bdff6be7e13dd63af65fcb40f4d2413"
+  },
+  {
+   "name": "libxrandr-dev",
+   "version": "2:1.5.2-1build1",
+   "source": "libxrandr",
+   "file": "pool/main/libx/libxrandr/libxrandr-dev_1.5.2-1build1_amd64.deb",
+   "sha256": "c1a8e74cb5eac5c6d641fc3d366316143834a6bfdc486268546b0dc7faa17822"
+  },
+  {
+   "name": "libxrandr2",
+   "version": "2:1.5.2-1build1",
+   "source": "libxrandr",
+   "file": "pool/main/libx/libxrandr/libxrandr2_1.5.2-1build1_amd64.deb",
+   "sha256": "5fbce1f1ec150c715fd83eeef5626363580218db09cedc8ac888b172476b0c82"
+  },
+  {
+   "name": "libxss-dev",
+   "version": "1:1.2.3-1build2",
+   "source": "libxss",
+   "file": "pool/main/libx/libxss/libxss-dev_1.2.3-1build2_amd64.deb",
+   "sha256": "272d5c1d600630b4f047e9b6981fbd5b8dceb267deb007e442ca5e9f961d6c0c"
+  },
+  {
+   "name": "libxss1",
+   "version": "1:1.2.3-1build2",
+   "source": "libxss",
+   "file": "pool/main/libx/libxss/libxss1_1.2.3-1build2_amd64.deb",
+   "sha256": "9c7de4bbe5ebbae7e351ac31683e56320066e569f18f77b2d7a4a5a5454e7c8f"
+  },
+  {
+   "name": "libxfixes-dev",
+   "version": "1:6.0.0-1",
+   "source": "libxfixes",
+   "file": "pool/main/libx/libxfixes/libxfixes-dev_6.0.0-1_amd64.deb",
+   "sha256": "2504131bb60678e238dc6dc9af244793263ee245d420b0e43e8f0243b26de024"
+  },
+  {
+   "name": "libxfixes3",
+   "version": "1:6.0.0-1",
+   "source": "libxfixes",
+   "file": "pool/main/libx/libxfixes/libxfixes3_6.0.0-1_amd64.deb",
+   "sha256": "f627555440060edf19801d77d369c99547cf47123fe4e30c5bdb8b664f0b4467"
+  },
+  {
+   "name": "libxrender-dev",
+   "version": "1:0.9.10-1ubuntu0.22.04.1",
+   "source": "libxrender",
+   "file": "pool/main/libx/libxrender/libxrender-dev_0.9.10-1ubuntu0.22.04.1_amd64.deb",
+   "sha256": "a3d3b3ce4b8c28f48e464f9ffa674c3a61b1f5ccc238906b6efd0028971fe98b"
+  },
+  {
+   "name": "libxrender1",
+   "version": "1:0.9.10-1ubuntu0.22.04.1",
+   "source": "libxrender",
+   "file": "pool/main/libx/libxrender/libxrender1_0.9.10-1ubuntu0.22.04.1_amd64.deb",
+   "sha256": "ce28aa1271c0c7cfd8e86c73b38a4e9d5267f146679498baa1f8a2b0afaae6ab"
+  },
+  {
+   "name": "libxinerama-dev",
+   "version": "2:1.1.4-3",
+   "source": "libxinerama",
+   "file": "pool/main/libx/libxinerama/libxinerama-dev_1.1.4-3_amd64.deb",
+   "sha256": "afc359f712fedddc6c62c7b420c5d3641044a786649a3c3c842eedadb3456a84"
+  },
+  {
+   "name": "libxcb1-dev",
+   "version": "1.14-3ubuntu3",
+   "source": "libxcb",
+   "file": "pool/main/libx/libxcb/libxcb1-dev_1.14-3ubuntu3_amd64.deb",
+   "sha256": "ca0c2bb04bd1e21a9087f03b28ff9f3aa8f77eb7294dc5be867bc9336c8bc9cc"
+  },
+  {
+   "name": "libxkbcommon-dev",
+   "version": "1.4.0-1",
+   "source": "libxkbcommon",
+   "file": "pool/main/libx/libxkbcommon/libxkbcommon-dev_1.4.0-1_amd64.deb",
+   "sha256": "91e5558fabc92f671146e5022256dd4334e095c910589d579c5cd33fe61a42ac"
+  },
+  {
+   "name": "libxkbcommon0",
+   "version": "1.4.0-1",
+   "source": "libxkbcommon",
+   "file": "pool/main/libx/libxkbcommon/libxkbcommon0_1.4.0-1_amd64.deb",
+   "sha256": "a0470edb237d52b71ad41f755c043164abed01423585ed5ea19525b3baaf84f7"
+  },
+  {
+   "name": "libwayland-dev",
+   "version": "1.20.0-1ubuntu0.1",
+   "source": "wayland",
+   "file": "pool/main/w/wayland/libwayland-dev_1.20.0-1ubuntu0.1_amd64.deb",
+   "sha256": "376ff93591901b1f0b16558b6cf21aa45f82dd3d7253df95ad7804e52335beee"
+  },
+  {
+   "name": "libwayland-client0",
+   "version": "1.20.0-1ubuntu0.1",
+   "source": "wayland",
+   "file": "pool/main/w/wayland/libwayland-client0_1.20.0-1ubuntu0.1_amd64.deb",
+   "sha256": "2c06ef99bc387136e6357014fcb9fa6f47e0cb4e54d9b5ee10c750743a216e5a"
+  },
+  {
+   "name": "libwayland-cursor0",
+   "version": "1.20.0-1ubuntu0.1",
+   "source": "wayland",
+   "file": "pool/main/w/wayland/libwayland-cursor0_1.20.0-1ubuntu0.1_amd64.deb",
+   "sha256": "23a4253600cd8f75161747d3c4dcfc37c92a0074455b3883c46caef7aade34da"
+  },
+  {
+   "name": "libwayland-egl1",
+   "version": "1.20.0-1ubuntu0.1",
+   "source": "wayland",
+   "file": "pool/main/w/wayland/libwayland-egl1_1.20.0-1ubuntu0.1_amd64.deb",
+   "sha256": "1b95b4ed225a6ab3c6a5e35e76eefa6896625e9d6cf139f0ea594ececb8348d0"
+  },
+  {
+   "name": "libdecor-0-dev",
+   "version": "0.1.0-3build1",
+   "source": "libdecor-0",
+   "file": "pool/main/libd/libdecor-0/libdecor-0-dev_0.1.0-3build1_amd64.deb",
+   "sha256": "cb343b184e06f54e2fee380a54efc801b38f95866c2b30395505ffe951083755"
+  },
+  {
+   "name": "libdrm-dev",
+   "version": "2.4.113-2~ubuntu0.22.04.1",
+   "source": "libdrm",
+   "file": "pool/main/libd/libdrm/libdrm-dev_2.4.113-2~ubuntu0.22.04.1_amd64.deb",
+   "sha256": "9e6d24b88a938a673e79426b47e0c3abbea8a00434926a5a84caa3bc70efa293"
+  },
+  {
+   "name": "libgbm-dev",
+   "version": "23.2.1-1ubuntu3.1~22.04.4",
+   "source": "mesa",
+   "file": "pool/main/m/mesa/libgbm-dev_23.2.1-1ubuntu3.1~22.04.4_amd64.deb",
+   "sha256": "5a57775a3f82f17fc98e91fe0b7718a49b2863eb8850b025eb82c5ac6b7db487"
+  },
+  {
+   "name": "libegl-dev",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libegl-dev_1.4.0-1_amd64.deb",
+   "sha256": "2a1f5391086b08e84eafdc60243e49795e6182c3fe170b28c8abc4cd7026a2b1"
+  },
+  {
+   "name": "libgl-dev",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libgl-dev_1.4.0-1_amd64.deb",
+   "sha256": "6cda0891ca38204ab3a9a2a9279ecb99989ab100d6e48101306efce28f0759a2"
+  },
+  {
+   "name": "libgles-dev",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libgles-dev_1.4.0-1_amd64.deb",
+   "sha256": "3d0736ef74706d83fdfdab26f0841c902d43d3653c908dae23d6489751ba3b76"
+  },
+  {
+   "name": "libglvnd-core-dev",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libglvnd-core-dev_1.4.0-1_amd64.deb",
+   "sha256": "85d752919e06e1f8a6ef113c668f8c7f69229bb13d7a2f34c2a45a0abe22991a"
+  },
+  {
+   "name": "libpulse-dev",
+   "version": "1:15.99.1+dfsg1-1ubuntu2.2",
+   "source": "pulseaudio",
+   "file": "pool/main/p/pulseaudio/libpulse-dev_15.99.1+dfsg1-1ubuntu2.2_amd64.deb",
+   "sha256": "a2d2e885db20560acc4764f434f4fca567f004b0292338496dc36263e57c176d"
+  },
+  {
+   "name": "libasound2-dev",
+   "version": "1.2.6.1-1ubuntu1.3",
+   "source": "alsa-lib",
+   "file": "pool/main/a/alsa-lib/libasound2-dev_1.2.6.1-1ubuntu1.3_amd64.deb",
+   "sha256": "cc674a1b625d95c9641b12b3adc6fbab87d55bfceea6ef19d9c39b7d20582c11"
+  },
+  {
+   "name": "libpipewire-0.3-dev",
+   "version": "0.3.48-1ubuntu3.2",
+   "source": "pipewire",
+   "file": "pool/main/p/pipewire/libpipewire-0.3-dev_0.3.48-1ubuntu3.2_amd64.deb",
+   "sha256": "fe0d3c5a5a058d62940bdf74184066b8b72fc57c07f5d83ac695bfac5b8b97d7"
+  },
+  {
+   "name": "libspa-0.2-dev",
+   "version": "0.3.48-1ubuntu3.2",
+   "source": "pipewire",
+   "file": "pool/main/p/pipewire/libspa-0.2-dev_0.3.48-1ubuntu3.2_amd64.deb",
+   "sha256": "0de7aefcae02f630b6ee8a9be32f825b6a08668a4a2dcca554fa49b7bd5d23bc"
+  },
+  {
+   "name": "libudev-dev",
+   "version": "249.11-0ubuntu3.23",
+   "source": "systemd",
+   "file": "pool/main/s/systemd/libudev-dev_249.11-0ubuntu3.23_amd64.deb",
+   "sha256": "7e056a0e8bd49a4a16e3b9490707443fbd918a828f51284ea473776e4f94d956"
+  },
+  {
+   "name": "libdbus-1-dev",
+   "version": "1.12.20-2ubuntu4.1",
+   "source": "dbus",
+   "file": "pool/main/d/dbus/libdbus-1-dev_1.12.20-2ubuntu4.1_amd64.deb",
+   "sha256": "2ac0848b6b6089e8ec369513a266d3eb84950233bf3e39602de53e159cbdf7d9"
+  },
+  {
+   "name": "libffi-dev",
+   "version": "3.4.2-4",
+   "source": "libffi",
+   "file": "pool/main/libf/libffi/libffi-dev_3.4.2-4_amd64.deb",
+   "sha256": "41995a2341a425d2bf74be3ade3a73e66922be181f7b60ae29d6762c37493fc2"
+  },
+  {
+   "name": "libpulse0",
+   "version": "1:15.99.1+dfsg1-1ubuntu2.2",
+   "source": "pulseaudio",
+   "file": "pool/main/p/pulseaudio/libpulse0_15.99.1+dfsg1-1ubuntu2.2_amd64.deb",
+   "sha256": "3d8558023cb427e6e1d0b52e604c831261716ba102a0169679652051948fef76"
+  },
+  {
+   "name": "libasound2",
+   "version": "1.2.6.1-1ubuntu1.3",
+   "source": "alsa-lib",
+   "file": "pool/main/a/alsa-lib/libasound2_1.2.6.1-1ubuntu1.3_amd64.deb",
+   "sha256": "d4832415054aa1577949057b69c49f7871a0af969e206c7985a99bcd0dca5294"
+  },
+  {
+   "name": "libpipewire-0.3-0",
+   "version": "0.3.48-1ubuntu3.2",
+   "source": "pipewire",
+   "file": "pool/main/p/pipewire/libpipewire-0.3-0_0.3.48-1ubuntu3.2_amd64.deb",
+   "sha256": "e0e1b8d194994c0859a9131284344fc30101a0b00aaa823576f2096fa24bdfe5"
+  },
+  {
+   "name": "libdecor-0-0",
+   "version": "0.1.0-3build1",
+   "source": "libdecor-0",
+   "file": "pool/main/libd/libdecor-0/libdecor-0-0_0.1.0-3build1_amd64.deb",
+   "sha256": "52cf70767da9e0b23fa6873c6345811c037084f5c4ffe640e28d5758489da2b2"
+  },
+  {
+   "name": "libdrm2",
+   "version": "2.4.113-2~ubuntu0.22.04.1",
+   "source": "libdrm",
+   "file": "pool/main/libd/libdrm/libdrm2_2.4.113-2~ubuntu0.22.04.1_amd64.deb",
+   "sha256": "555925f1caedfd98d89bae3bc11b4fe3401c2c4817dbbafcab25e1144582e946"
+  },
+  {
+   "name": "libgbm1",
+   "version": "23.2.1-1ubuntu3.1~22.04.4",
+   "source": "mesa",
+   "file": "pool/main/m/mesa/libgbm1_23.2.1-1ubuntu3.1~22.04.4_amd64.deb",
+   "sha256": "10d37ffd63f8f98fc9a1ad5b32abc7a9da760f4ed85c806d98f10a61c17f8ef5"
+  },
+  {
+   "name": "libudev1",
+   "version": "249.11-0ubuntu3.23",
+   "source": "systemd",
+   "file": "pool/main/s/systemd/libudev1_249.11-0ubuntu3.23_amd64.deb",
+   "sha256": "e6bf821bc82eb05ba44692242a4da43b34b65ce137c0c4a46986bb122a4624ef"
+  },
+  {
+   "name": "libdbus-1-3",
+   "version": "1.12.20-2ubuntu4.1",
+   "source": "dbus",
+   "file": "pool/main/d/dbus/libdbus-1-3_1.12.20-2ubuntu4.1_amd64.deb",
+   "sha256": "6a5171696c3b05aca273d637d9c0501c8033fda64a971e09fd545bc1ab72ca1e"
+  },
+  {
+   "name": "libxcb1",
+   "version": "1.14-3ubuntu3",
+   "source": "libxcb",
+   "file": "pool/main/libx/libxcb/libxcb1_1.14-3ubuntu3_amd64.deb",
+   "sha256": "9258f04136434e7a0ccd76041505421934284209693373cfa9c24acb3a641ec5"
+  },
+  {
+   "name": "libxau6",
+   "version": "1:1.0.9-1build5",
+   "source": "libxau",
+   "file": "pool/main/libx/libxau/libxau6_1.0.9-1build5_amd64.deb",
+   "sha256": "551fa4101394af894f5f401285eeca9756da94bb31ecb08ed36a549ec580cd10"
+  },
+  {
+   "name": "libxdmcp6",
+   "version": "1:1.1.3-0ubuntu5",
+   "source": "libxdmcp",
+   "file": "pool/main/libx/libxdmcp/libxdmcp6_1.1.3-0ubuntu5_amd64.deb",
+   "sha256": "6f6c869dcfc072fa77d24b72ba127bdf15d606bdffbeba4314fb39f4f324363d"
+  },
+  {
+   "name": "libegl1",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libegl1_1.4.0-1_amd64.deb",
+   "sha256": "4a35c0e925e15a076e7ce11d7c76f8ecb16615fc347c2c09afa4c205a7ca8ec4"
+  },
+  {
+   "name": "libglvnd0",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libglvnd0_1.4.0-1_amd64.deb",
+   "sha256": "6956d8be93b160b439a043141a061adfd54561d877423a956ace84d2fb3bfb4e"
+  },
+  {
+   "name": "libxinerama1",
+   "version": "2:1.1.4-3",
+   "source": "libxinerama",
+   "file": "pool/main/libx/libxinerama/libxinerama1_1.1.4-3_amd64.deb",
+   "sha256": "be0caa6259a6c8d5ff75d2bd410a4cf6126b1d4dcb6a04b9c33f388d639f7b07"
+  },
+  {
+   "name": "wayland-protocols",
+   "version": "1.25-1",
+   "source": "wayland-protocols",
+   "file": "pool/main/w/wayland-protocols/wayland-protocols_1.25-1_all.deb",
+   "sha256": "bc149b96f0f61b8ac32cca970d38a7d7972852abb41cee96755c4c37736d33e1"
+  },
+  {
+   "name": "libgl1",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libgl1_1.4.0-1_amd64.deb",
+   "sha256": "4fb2bbff94bb1a59bbdb40041e7a8ab58db2a003a151f4055357af03f0b78666"
+  },
+  {
+   "name": "libglx-dev",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libglx-dev_1.4.0-1_amd64.deb",
+   "sha256": "98bc8061e0cc40bc553df71d84f4c653c8188ed4aabc9315aae99926948af7e4"
+  },
+  {
+   "name": "libopengl-dev",
+   "version": "1.4.0-1",
+   "source": "libglvnd",
+   "file": "pool/main/libg/libglvnd/libopengl-dev_1.4.0-1_amd64.deb",
+   "sha256": "825d0374431335bb4693a8f6e5a650353fd680838d6dc988fb9e232ffa0d95a1"
+  }
+ ],
+ "licence_texts": [
+  {
+   "name": "gcc-12-base",
+   "version": "12.3.0-1ubuntu1~22.04.3",
+   "source": "gcc-12",
+   "file": "pool/main/g/gcc-12/gcc-12-base_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+   "sha256": "7f9253b7e0976f0526fc21346c73ee006e185a7b2f2f865048ea78a2af55bc8d"
+  },
+  {
+   "name": "base-files",
+   "version": "12ubuntu4.7",
+   "source": "base-files",
+   "file": "pool/main/b/base-files/base-files_12ubuntu4.7_amd64.deb",
+   "sha256": "543f50e12da693710e1d606af61029fa599cde7eb0eaee2c0e34fa47848f4533"
+  }
+ ]
+}

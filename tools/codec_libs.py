@@ -223,7 +223,15 @@ def build(which=("opus", "libvpx"), jobs=16, force=False, log=print, target=None
 # ---- the macOS build: clang and ar ------------------------------------------------------------
 def static_libraries(out, arch="arm64"):
     """name -> (library, root, folders, includes, defines, have) of the static libraries a
-    clang build for `arch` makes in out/codecs (macOS: arm64)."""
+    clang build for `arch` makes in out/codecs (macOS: arm64; Linux with the build kit, tools/linux/kit.py:
+    the instruction set, tools/isa.py)."""
+    if arch in ("avx2", "x86-64-v2"):
+        # (opus as on Windows; libvpx with config-arm64/: portable C with POSIX threads, and nothing of arm64 in it)
+        codecs = os.path.join(out, "codecs")
+        opus = OPUS_DEFINES if arch == "avx2" else OPUS_DEFINES_V2
+        return {"opus": (os.path.join(codecs, "libopus.a"), OPUS, OPUS_FOLDERS, OPUS_INCLUDES, opus, have_opus),
+                "libvpx": (os.path.join(codecs, "libvpx.a"), VPX, VPX_FOLDERS, VPX_INCLUDES_ARM64, (),
+                           lambda: have_vpx("config-arm64"))}
     if arch != "arm64":
         raise ValueError(f"no codec configuration for {arch}")
     codecs = os.path.join(out, "codecs")
@@ -242,10 +250,12 @@ def static_flags(cflags, root, includes, defines):
     return flags + ["-D" + d for d in defines]
 
 
-def build_static_lib(name, lib, root, folders, flags, clang, ar, jobs, log):
+def build_static_lib(name, lib, root, folders, flags, clang, ar, jobs, log, defines=None):
     objdir = os.path.join(os.path.dirname(lib), name)
     os.makedirs(objdir, exist_ok=True)
     srcs = sources(root, folders)
+    if defines is not None:
+        srcs = [s for s in srcs if wanted(s, defines)]
     t0 = time.time()
 
     def one(src):
@@ -295,7 +305,8 @@ def build_static(out, clang, cflags, ar, which=("opus", "libvpx"), jobs=16, forc
         command = subprocess.list2cmdline([clang, *flags]) + "\n"
         if force or not static_is_current(lib, root, folders, includes, command):
             log(f"  building {name} from {os.path.relpath(root, ROOT)}")
-            build_static_lib(name, lib, root, folders, flags, clang, ar, jobs, log)
+            build_static_lib(name, lib, root, folders, flags, clang, ar, jobs, log,
+                             None if arch == "arm64" or name != "opus" else defines)
             with open(lib + ".flags", "w", encoding="utf-8", newline="\n") as f:
                 f.write(command)
         libs.append(lib)

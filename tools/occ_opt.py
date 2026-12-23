@@ -71,7 +71,9 @@ def dll(folder=None, anew=False):
             os.makedirs(folder, exist_ok=True)
             tmp = os.path.join(folder, f"tmp_{os.getpid()}")
             if HOST_LINUX:
-                command = [linux_clang(), "-O2", "-shared", "-fPIC", "-fvisibility=hidden", "-w", SOURCE, "-o", tmp + ext]
+                clang = linux_clang()
+                from toolchain import TARGET   # (none, but for the build kit's: tools/linux/kit.py)
+                command = [clang, *TARGET, *(["-fuse-ld=lld"] if TARGET else []), "-O2", "-shared", "-fPIC", "-fvisibility=hidden", "-w", SOURCE, "-o", tmp + ext]
             else:
                 win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []
                 command = [cc.CLANG, "/nologo", "/O2", "/MT", "/LD", "/D_CRT_SECURE_NO_WARNINGS", "/W3", *win, SOURCE,

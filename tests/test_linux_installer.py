@@ -747,7 +747,7 @@ class CheckToolsTests(unittest.TestCase):
         # SDL2's headers gone (SteamOS): the check says which file, before trying the compiler
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_check')['build'].__globals__
         tc = types.SimpleNamespace(DXVK_LIBS='dxvk', DXVK_INCLUDE='include', VKD3D_SRC='vkd3d', TOOLCHAIN='deps',
-                                   CLANG='/usr/bin/clang', TARGET=[])
+                                   CLANG='/usr/bin/clang', TARGET=[], KIT=False)
         ns.update(linux_toolchain=lambda: tc, log=lambda msg='': None)
         with unittest.mock.patch('shutil.which', return_value='/usr/bin/bison'), \
                 unittest.mock.patch('os.path.exists', side_effect=lambda p: not p.endswith('SDL.h')), \

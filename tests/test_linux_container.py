@@ -39,6 +39,7 @@ class ContainerTests(unittest.TestCase):
         # (the installer proper: says it ran; --check-packages: what FAKE_READY says)
         (self.root / "tools/linux/install_linux.py").write_text(
             "import os, sys\nif '--check-packages' in sys.argv: sys.exit(0 if os.environ.get('FAKE_READY') else 1)\n"
+            "if '--check-kit' in sys.argv: sys.exit(0 if os.environ.get('FAKE_KIT') else 1)\n"
             "print('INSTALLER', *sys.argv[1:])\n", newline="\n")
         self.tool("python3", f'exec "{Path(sys.executable).as_posix()}" "$@"')
 
@@ -145,6 +146,17 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "INSTALLER --two"))
         self.assertEqual((self.root / "install.log").read_text().strip(), "INSTALLER --one")
 
+    def test_the_build_kit_needs_no_container(self):
+        self.tool("distrobox")
+        for system in (BAZZITE, STEAMOS):
+            self.system(system, ostree=system is BAZZITE)
+            code, out, ran = self.run_script("install-opensmash.sh", "--yes", env={"FAKE_KIT": "1"})
+            self.assertEqual((code, ran, self.noted()), (0, [], None), out)
+            self.assertIn("INSTALLER --yes", out)
+        # (a container asked for is made all the same)
+        code, _out, ran = self.run_script("install-opensmash.sh", "--container", env={"FAKE_KIT": "1"})
+        self.assertEqual((code, len(ran)), (0, 2))
+
     def test_steamos_gets_arch(self):
         self.system(STEAMOS)
         self.tool("distrobox")
@@ -209,7 +221,7 @@ class ThroughInstallShTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "Open Smash"
-        for rel in ("tools/linux/install_linux.py", "tools/linux/container.sh", "install-opensmash.sh",
+        for rel in ("tools/linux/install_linux.py", "tools/linux/container.sh", "tools/linux/kit.py", "install-opensmash.sh",
                     "OpenSmash.Avalonia/Layout/linux/install.sh", "OpenSmash.Avalonia/Layout/linux/play.sh"):
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.root / rel)

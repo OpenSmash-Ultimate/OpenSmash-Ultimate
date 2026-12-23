@@ -104,6 +104,10 @@ bash install-opensmash.sh
 ```
 
 1. If what the build needs is there already, it goes on without a container.
+   So it does with the build kit: compiler, headers and libraries in one file, unpacked to `deps/linux-kit/`, with
+   nothing added to the system. The kit isn't offered for download yet: `SSBU_KIT_FILE=<path>` names a copy
+   (`tools/linux/make_kit.py` makes one), which must have the SHA-256 in `tools/linux/kit.py`. `SSBU_KIT=0` leaves it
+   out. `deps/linux-kit/KIT.txt` lists its parts with their versions, licences and sources.
 2. Otherwise it says what it would make (a container named `opensmash`: Fedora of your version, or Arch on SteamOS;
    about 500 MB to download, then its packages, about 4 GB of disk in all) and asks. *No* changes nothing. `--container` answers yes.
 3. It then installs the packages in the container and builds there.
