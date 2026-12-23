@@ -67,6 +67,9 @@ def module_sample(name, only=None):
             caught.append(args)
             plugin.append(os.environ.get("SSBU_FLAGS_XFER") == "1")
             raise Caught
+
+        def __exit__(self, *_a):   # (gen_mac.py wraps recomp.py's)
+            pass
     was, rc._Here = rc._Here, Here
     scratch = os.path.join(rc.ROOT, "build", "occ", f"caught-{name}-{os.getpid()}")
     try:

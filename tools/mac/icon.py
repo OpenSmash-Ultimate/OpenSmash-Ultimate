@@ -1,7 +1,8 @@
 """OpenSmash's icon as macOS wants it: an .icns with the exact pictures of media/opensmash.ico (the launchers' icon on every system)
 and the same one at 512 pixels for Retina screens: opensmash_icon_512.png here, which is ssbu-recomp/media's with its outline drawn
-again, opaque to the edge (macOS 26 and newer put an icon with half-transparent edges into a grey frame). For the game's app (build_mac.py),
-Play SSBU (install_mac.py) and the launcher's app (tools/publish_avalonia.py). Only the standard library is used."""
+again and its half-transparent pixels filled with the tile's black (macOS 26 and newer put an icon with half-transparent edges into
+a grey frame). For the game's app (build_mac.py), Play SSBU (install_mac.py) and the launcher's app (tools/publish_avalonia.py).
+Only the standard library is used."""
 import os
 import struct
 import subprocess
