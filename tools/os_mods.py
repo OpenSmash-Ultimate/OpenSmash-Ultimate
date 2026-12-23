@@ -280,6 +280,8 @@ def status(tree):
             m["group_thumb"] = g["thumb"]
     with skyline.cached_inlining_only():   # (the page never waits on the compiler: the build asks it)
         data["needs_build"] = skyline.game_link_reason(tree.root) or ""
+        # (a hook of a plugin that's on is not in the game yet: the launcher offers no PLAY ANYWAY then)
+        data["must_update"] = bool(data["needs_build"]) and skyline.hooks_need_update(tree.root)
     # (Play without mods asks only for this one: 30 mods turned on but not built don't hold up the plain game)
     data["needs_build_vanilla"] = data["needs_build"] and (skyline.game_link_reason(tree.root, mods=False) or "")
     data["needs_refresh"] = skyline.plugin_refresh_reason(tree.root) or ""
@@ -501,7 +503,12 @@ def main(argv):
             skyline.sync(tree.root, log, skyline.build_jobs())
             skyline.cache_mod_plugins(tree.root, skyline.build_jobs(), log)
             skyline.probe_and_apply(tree.root, log)
-            return result(True)
+            # (the test start listed the plugins' hooks: one that is not in the game needs the update, and "refreshed"
+            # alone read as if all was done)
+            if not skyline.hooks_need_update(tree.root):
+                return result(True)
+            log("a plugin's hook is not in the game yet: updating the game")
+            cmd = "build"
         if cmd == "build":
             if recomp_busy():
                 raise mods.Error("plugins are already being built into the game")

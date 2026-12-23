@@ -157,7 +157,7 @@ async function play(mode, extra) {
       const waiting = r.waiting && r.waiting.length ? "\n\nWaiting: " + r.waiting.join(", ") : "";
       const choice = await ask("The game needs a build first",
         `${r.reason}.${waiting}\n\nBuilding takes a few minutes (longer after an update). Without it, a moveset's fighter plays as the original.`,
-        [["build", "Build, then play", true], ["anyway", "Play anyway"], [null, "Cancel"]]);
+        [["build", "Build, then play", true], ...(r.must ? [] : [["anyway", "Play anyway"]]), [null, "Cancel"]]);
       if (choice) return play(mode, { [choice]: true });
       return;
     }

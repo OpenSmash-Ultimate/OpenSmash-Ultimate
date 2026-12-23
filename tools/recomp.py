@@ -1521,10 +1521,15 @@ def game_key(record, src, compiler, headers):
 def c_needed(outdir):
     """Whether a module folder whose C was removed after it compiled (tools/trim.py --c, objcache.TRIMMED)
     needs it back: an object of it is to be compiled (a flag, a header or the compiler changed) and its
-    source is gone, or the record no longer knows a source. build_all then writes the module's C again
-    (the same C: the objects whose source and command did not change stay)."""
+    source is gone, or the record no longer knows a source; or a plugin hooks a function of which nobody knows
+    whether clang copied it (removed by a version before tools/copied.py: written again, it is known). build_all then
+    writes the module's C again (the same C: the objects whose source and command did not change stay)."""
     if not os.path.exists(os.path.join(outdir, objcache.TRIMMED)):
         return False
+    if os.name == "nt":
+        import skyline
+        if skyline.copies_unknown(TREE, outdir):
+            return True
     try:
         return any(not os.path.isfile(src) for src, _obj, _opt, _cost in plan(outdir)[0])
     except (FileNotFoundError, KeyError, ValueError):

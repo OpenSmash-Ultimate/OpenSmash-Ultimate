@@ -172,11 +172,66 @@ static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg)
     note_inline_point(at);
 }
 
+/* Whether this build of the game runs an inline hook at `at`: the module's list of the points its C was written
+ * with (build/<module>/inline_hooks.txt, tools/recomp.py). 1 also when there is no list to say (another way of
+ * building it, a build from before the list). */
+static int inline_point_built(u64 at) {
+    static struct { char module[64]; u64 *at; u32 n; int known; } lists[16];
+    static u32 lists_n;
+    static SRWLOCK lock = SRWLOCK_INIT;
+    char where[96];
+    rt_describe(at, where, sizeof where);
+    char *plus = strchr(where, '+');
+    if (!plus || strncmp(plus, "+0x", 3) || plus - where >= (ptrdiff_t)sizeof lists[0].module) return 1;
+    *plus = 0;
+    u64 offset = strtoull(plus + 3, NULL, 16);
+    int built = 1;
+    AcquireSRWLockExclusive(&lock);
+    u32 i = 0;
+    while (i < lists_n && strcmp(lists[i].module, where)) i++;
+    if (i == lists_n && lists_n < sizeof lists / sizeof *lists) {
+        char path[1200], line[64];
+        snprintf(lists[i].module, sizeof lists[i].module, "%s", where);
+        snprintf(path, sizeof path, "%s/../../build/%s/inline_hooks.txt", rt_data_dir, where);
+        FILE *f = fopen(path, "r");
+        if (!f) {
+            snprintf(path, sizeof path, "%s/../../build/nro/%s/inline_hooks.txt", rt_data_dir, where);
+            f = fopen(path, "r");
+        }
+        lists[i].known = f != NULL;
+        while (f && fgets(line, sizeof line, f)) {
+            if (!(lists[i].n & 255)) {
+                u64 *more = realloc(lists[i].at, (lists[i].n + 256) * sizeof *more);
+                if (!more) { lists[i].known = 0; break; }
+                lists[i].at = more;
+            }
+            lists[i].at[lists[i].n++] = strtoull(line, NULL, 16);
+        }
+        if (f) fclose(f);
+        lists_n++;
+    }
+    if (i < lists_n && lists[i].known) {
+        built = 0;
+        for (u32 k = 0; k < lists[i].n && !built; k++) built = lists[i].at[k] == offset;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return built;
+}
+
 HLE(A64InlineHook) {
     char a[96], b[96], s[96];
     u64 at = c->x[0], site = cave_site(at);
     LOG("A64InlineHook at %s -> %s%s%s", rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b),
         site ? ": a code cave, so at the call that branches to it, " : "", site ? rt_describe(site, s, sizeof s) : "");
+    if (!inline_point_built(site ? site : at)) {
+        /* (0.6.4-rc.3: the Training Modpack added to an installed game, started without the update: its hook never
+         * ran, what it makes was missing, and the log did not say why) */
+        char who[96];
+        size_t n = plugin_of(c->x[1], who, sizeof who);
+        LOG("plugin %.*s: its hook at %s is NOT in this build of the game and never runs: update the plugins once "
+            "(Mods > REBUILD PLUGINS, or UPDATE PLUGINS at Play)", n ? (int)n : 1, n ? who : "?",
+            rt_describe(site ? site : at, a, sizeof a));
+    }
     add_inline_hook(site ? site : at, c->x[1], NULL, 0);
 }
 

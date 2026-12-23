@@ -749,6 +749,7 @@ class App:
         mods = [m for m in data.get("mods", []) if not m["name"].startswith(":")]
         on = [m for m in mods if m.get("enabled")]
         return {"available": True, "installed": len(mods), "on": len(on), "modded": bool(data.get("modded")),
+                "must_update": bool(data.get("must_update")),
                 "needs_build": data.get("needs_build") or "", "needs_build_vanilla": data.get("needs_build_vanilla") or "",
                 "waiting": sorted({m.get("title") or m["name"] for m in on if m.get("code") == "waiting"}),
                 "names": [m.get("title") or m["name"] for m in on][:12]}
@@ -826,8 +827,9 @@ class App:
         if status.get("available"):
             vanilla = mode == "vanilla"
             reason = status["needs_build_vanilla"] if vanilla else status["needs_build"]
-            if reason and not body.get("build") and not body.get("anyway"):
-                return {"ask_build": True, "reason": reason, "waiting": status["waiting"]}
+            must = bool(reason) and not vanilla and bool(status.get("must_update"))   # (a plugin's hook isn't in the game)
+            if reason and not body.get("build") and (must or not body.get("anyway")):
+                return {"ask_build": True, "reason": reason, "waiting": status["waiting"], "must": must}
             cmds = []
             py = venv_python(self.root)
             os_mods = os.path.join(self.root, "tools", "os_mods.py")

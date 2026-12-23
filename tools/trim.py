@@ -9,7 +9,8 @@ Usage:
         a runtime-only update still only links). A later build that has to compile from it (another compiler, flag
         or runtime header; a changed lifter writes it again anyway) writes that module's C again first
         (tools/recomp.py c_needed): the price is the time to write it, minutes, on those updates only. A file the
-        compile ladder compiled another way keeps its C (its key is made from the C: tools/ladder.py).
+        compile ladder compiled another way keeps its C (its key is made from the C: tools/ladder.py). Who calls whom
+        in each file is written down first (tools/copied.py): a plugin's hook may ask later.
   nsp   the plain copy of a compressed package (dump\\nsz\\*.nsp, about 4 GB with a .nsz update): only read while
         the game's files are set up, so removed once they are (the program, data and DLC all in place). Setting
         the folder up again from the game's files makes it again (a minute or two). Not the copy the game's data is
@@ -28,6 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import copied   # noqa: E402
 import objcache   # noqa: E402
 
 WHAT = ("c", "nsp", "map", "img")
@@ -71,6 +73,10 @@ def trim_c(folder, dry=False):
     freed = sum(os.path.getsize(p) for p in go)
     if dry:
         return freed, len(go), None
+    try:
+        copied.write(folder, names)
+    except (OSError, ValueError) as e:
+        return 0, 0, f"the list of its calls could not be written ({e})"
     record.recent.clear()   # (their digests are kept, however new the files: they are not written again)
     record.keep_all()
     record.save()

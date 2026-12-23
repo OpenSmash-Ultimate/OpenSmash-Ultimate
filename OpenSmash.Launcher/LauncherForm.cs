@@ -177,6 +177,7 @@ namespace OpenSmash.Launcher
         // No-mods setup prompt, and the same card for a plugin that still needs building.
         bool _showSetupPrompt = false;
         bool _pluginPrompt;
+        bool _pluginMustUpdate, _pluginPromptMust;   // (os_mods status: must_update - a hook of a plugin that's on isn't in the game: no PLAY ANYWAY)
         string _pluginPromptKind = "update";   // "update": link the game. "refresh": rebuild a plugin DLL.
         string _pluginPromptText = "";
         string _pluginRefreshReason = "";
@@ -1644,6 +1645,7 @@ namespace OpenSmash.Launcher
             bool modded = _modsModded;
             string reason = _pluginBuildReason;
             string vanillaReason = _vanillaBuildReason;
+            bool must = _pluginMustUpdate;
             string refresh = _pluginRefreshReason;
             string json = "";
             try
@@ -1656,6 +1658,7 @@ namespace OpenSmash.Launcher
                     modded = root.TryGetProperty("modded", out var md) && md.ValueKind == JsonValueKind.True;
                     reason = root.TryGetProperty("needs_build", out var nb) ? nb.GetString() ?? "" : "";
                     vanillaReason = root.TryGetProperty("needs_build_vanilla", out var nv) ? nv.GetString() ?? "" : reason;   // (older tools: needs_build)
+                    must = root.TryGetProperty("must_update", out var mu) && mu.ValueKind == JsonValueKind.True;
                     refresh = root.TryGetProperty("needs_refresh", out var nr) ? nr.GetString() ?? "" : "";
                     if (root.TryGetProperty("plugins", out var plugins) && plugins.ValueKind == JsonValueKind.Array)
                     {
@@ -1730,6 +1733,7 @@ namespace OpenSmash.Launcher
             if (!parsed) return;
             _modsModded = modded;
             _pluginBuildReason = reason;
+            _pluginMustUpdate = must;
             _vanillaBuildReason = vanillaReason;
             _pluginRefreshReason = refresh;
             _stdPlugins = pluginsSeen;
@@ -4353,6 +4357,7 @@ namespace OpenSmash.Launcher
             string why = full ? PluginUpdateWhy(waiting, reason) : PluginRefreshWhy(waiting, _pluginRefreshReason);
             if (why.Length == 0) return "play";
             _pluginPromptKind = full ? "update" : "refresh";
+            _pluginPromptMust = full && !vanilla && _pluginMustUpdate;
             _pluginPromptText = why;
             _pluginPrompt = true;
             PlayPopup();
@@ -4387,7 +4392,11 @@ namespace OpenSmash.Launcher
             bool sameAsWaiting = reason.Contains("isn't translated") || reason.Contains("isn't recompiled");
             if (!string.IsNullOrEmpty(reason) && !(waiting.Count > 0 && sameAsWaiting))
             {
-                if (reason.Contains("hooks a function"))
+                if (reason.Contains("copied into its callers"))
+                    parts.Add("A mod hooks a function the game also runs from copies inside other functions. The game has to be updated once so the hook reaches those too.");
+                else if (reason.Contains("hook reaches every call"))
+                    parts.Add("A mod hooks a function of the game. This build of the game does not say whether the hook reaches every place that uses it: the game has to be updated once.");
+                else if (reason.Contains("hooks a function"))
                     parts.Add("A mod hooks the middle of a function. The game has to be updated once so that hook can run.");
                 else if (reason.StartsWith("the plugin "))
                     parts.Add(reason.Substring("the plugin ".Length).Replace(" isn't in the game", "") + UiLocale.Text(" was added. The game has to be updated once so that plugin can run."));

@@ -42,6 +42,7 @@ RECOMPILER = ("recomp.py", "lift.py", "lift_simd.py", "regcache.py", "plugin_eh.
 sys.path.insert(0, HERE)
 ROOT = os.path.dirname(HERE)
 
+import copied  # noqa: E402
 import progress  # noqa: E402  (a neighbour: after HERE is on sys.path, for python -P)
 
 # Game functions runtime/hle_skyline.c hooks itself that the game also calls directly (the CSK
@@ -781,7 +782,7 @@ def _hook_sources(tree):
 
 
 # (bump when what _stale_hooks decides changes: an answer cached by an earlier version is asked again)
-HOOKS_CHECK_VERSION = 2
+HOOKS_CHECK_VERSION = 3   # (3: a module whose C is gone - versions before said that nothing was copied)
 
 
 def _hooks_sig(tree):
@@ -803,7 +804,8 @@ def _hooks_sig(tree):
         rec = os.path.join(folder, "plugin_patches.txt")
         if os.path.exists(rec):
             newest = max(newest, os.stat(rec).st_mtime_ns)
-        parts.append(f"{mod}:{newest}")
+        calls = os.path.join(folder, copied.RECORD)
+        parts.append(f"{mod}:{newest}" + (f":{os.stat(calls).st_mtime_ns}" if os.path.exists(calls) else ""))
     return "|".join(parts)
 
 
@@ -821,6 +823,45 @@ def copied_hooks(tree):
     caller in the same file. The patch at the function's start does not reach that copy, so the
     module's C is generated again with the function behind its dispatcher (recomp.py hookable)."""
     return _hooks_state(tree)["copied"]
+
+
+def unknown_hooks(tree):
+    """The modules of copied_hooks of which it is only not known whether the hooked function was copied:
+    their C was removed by a version that kept no list of its calls (tools/copied.py). An update writes one."""
+    return _hooks_state(tree)["unknown"]
+
+
+LEFT = os.path.join("build", "work", "hooks_left.json")
+
+
+def _note_left(tree):
+    """After a build that linked for the plugins' hooks: what is still missing (a point in no function of the game,
+    say) no further build adds either. Kept with the lists and the C it was built from, so it is not asked again."""
+    path = os.path.join(tree, LEFT)
+    try:
+        if stale_hooks(tree):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"sig": _hooks_sig(tree)}, f)
+        elif os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def hooks_left(tree):
+    """Whether the last build already tried to add the hooks that are missing, and could not."""
+    try:
+        with open(os.path.join(tree, LEFT), encoding="utf-8") as f:
+            return json.load(f)["sig"] == _hooks_sig(tree)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def hooks_need_update(tree):
+    """A plugin that is on has a hook or a code patch that this build of the game does not run, and an update adds
+    it: starting without that update leaves the plugin half working (0.6.4-rc.3: the Training Modpack looked for a pane
+    its missing hook had not made, and ended the game)."""
+    return bool(program(tree)) and bool(stale_hooks(tree)) and not hooks_left(tree)
 
 
 _ASK_ONLY = threading.local()
@@ -849,13 +890,14 @@ def _hooks_state(tree):
             saved = json.load(f)
         # (an answer made without the compiler (cached_inlining_only) serves only another such ask)
         ok = saved.get("sig") == sig or (getattr(_ASK_ONLY, "on", False) and saved.get("sig") == sig + ASK_ONLY_SIG)
-        if ok and isinstance(saved.get("mods"), list) and isinstance(saved.get("copied"), list):
+        if ok and all(isinstance(saved.get(k), list) for k in ("mods", "copied", "unknown")):
             return saved
     except (OSError, ValueError, AttributeError):
         pass
     _ASK_ONLY.missed = False
-    mods, copied = _stale_hooks(tree)
-    out = {"sig": sig + (ASK_ONLY_SIG if getattr(_ASK_ONLY, "missed", False) else ""), "mods": mods, "copied": copied}
+    mods, in_callers, unknown = _stale_hooks(tree)
+    out = {"sig": sig + (ASK_ONLY_SIG if getattr(_ASK_ONLY, "missed", False) else ""), "mods": mods, "copied": in_callers,
+           "unknown": unknown}
     try:
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         with open(cache, "w", encoding="utf-8") as f:
@@ -939,37 +981,96 @@ def inlined_functions(tree, src):
     return set(found)
 
 
-def _copied_targets(tree, folder, base, offsets):
-    """Of a module's function hook targets (offsets), the addresses of those its C has no dispatcher
-    for yet that the compiler copied into a caller (inlined_functions; one that did not compile:
-    taken as copied)."""
+def _no_dispatcher(folder, base, offsets):
+    """{name: address} of a module's function hook targets (offsets) its C has no dispatcher for."""
     with open(os.path.join(folder, "g_module.c"), encoding="utf-8") as f:
         table = f.read()
-    names = {f"f_{base + o:x}": base + o for o in offsets if f"f_{base + o:x}_orig" not in table}
+    return {f"f_{base + o:x}": base + o for o in offsets if f"f_{base + o:x}_orig" not in table}
+
+
+def _c_gone(folder):
+    """Whether some of a module folder's generated C was removed (tools/trim.py)."""
+    try:
+        with open(os.path.join(folder, "manifest.tsv"), encoding="utf-8") as f:
+            names = [line.split("\t")[0] for line in f.read().splitlines() if line.strip()]
+    except OSError:
+        return False
+    return any(not os.path.isfile(os.path.join(folder, n)) for n in names)
+
+
+def _seed_targets(mod):
+    """The function hooks of the standard plugins (SEED): listed before the game is first written, so one of them
+    without a dispatcher is one no rebuild gives any (a function the runtime wraps)."""
+    out = set()
+    with contextlib.suppress(OSError), open(os.path.join(SEED, "hooks.txt"), encoding="utf-8") as f:
+        for line in f:
+            p = line.split()
+            if len(p) == 2 and p[0] == mod:
+                out.add(int(p[1], 16))
+    return out
+
+
+def _unknown_targets(mod, base, names):
+    """Of the targets `names` ({name: address}, _no_dispatcher) of a module whose C is gone and that has no list of
+    its calls (tools/copied.py): those of which it is not known whether they were copied."""
+    seed = _seed_targets(mod)
+    return {a for a in names.values() if a - base not in seed}
+
+
+def copies_unknown(tree, folder):
+    """Whether a plugin hooks a function of this module folder of which nobody knows if clang copied it: its C is
+    gone and what is there does not say (tools/recomp.py c_needed writes the C again then, and with it the list)."""
+    mod = os.path.basename(os.path.normpath(folder))
+    offsets = hook_targets(Paths(tree)).get(mod)
+    base = _module_base(tree, mod) if offsets and os.path.exists(os.path.join(folder, "g_module.c")) else None
+    if not base or not _c_gone(folder):
+        return False
+    names = _no_dispatcher(folder, base, offsets)
+    return bool(_unknown_targets(mod, base, names)) and copied.functions(folder, {n[2:] for n in names}) is None
+
+
+def _module_base(tree, mod):
+    import recomp as rc
+    rc.TREE = tree
+    return rc.MODULES.get(mod) or rc.nro_modules().get(mod)
+
+
+def _copied_targets(tree, mod, folder, base, offsets):
+    """(copied, unknown): of a module's function hook targets (offsets), the addresses of those its C has no
+    dispatcher for yet that the compiler copied into a caller (inlined_functions; one that did not compile:
+    taken as copied), and of those nobody knows it of. With the C gone (tools/trim.py) the list of its calls
+    and its objects answer (tools/copied.py)."""
+    names = _no_dispatcher(folder, base, offsets)
+    if names and _c_gone(folder):
+        found = copied.functions(folder, {n[2:] for n in names})
+        if found is None:
+            return set(), _unknown_targets(mod, base, names)
+        return {names["f_" + n] for n in found}, set()
     by_file = {}
     for name, src in _defined_in(folder, names).items():
         by_file.setdefault(src, set()).add(names[name])
     out = set()
     for src, addrs in sorted(by_file.items()):
-        copied = inlined_functions(tree, src)
-        out |= addrs if copied is None else addrs & copied
-    return out
+        inlined = inlined_functions(tree, src)
+        out |= addrs if inlined is None else addrs & inlined
+    return out, set()
 
 
 def _stale_hooks(tree):
-    """(stale_hooks, copied_hooks)."""
-    import recomp as rc
-    rc.TREE = tree
-    out, copied = [], []
+    """(stale_hooks, copied_hooks, unknown_hooks)."""
+    out, in_callers, unknown = [], [], []
     functions = hook_targets(Paths(tree)) if os.name == "nt" else {}
     for mod, folder, inline, patches in _hook_sources(tree):
         table = os.path.join(folder, "g_module.c")
-        base = rc.MODULES.get(mod) or rc.nro_modules().get(mod) if os.path.exists(table) else None
+        base = _module_base(tree, mod) if os.path.exists(table) else None
         if not base:
             continue
-        if functions.get(mod) and _copied_targets(tree, folder, base, functions[mod]):
+        found, unsure = _copied_targets(tree, mod, folder, base, functions[mod]) if functions.get(mod) else ((), ())
+        if found or unsure:
             out.append(mod)
-            copied.append(mod)
+            in_callers.append(mod)
+            if not found:
+                unknown.append(mod)
             continue
         rec = os.path.join(folder, "plugin_patches.txt")
         if patches.get(mod, "") != (open(rec, encoding="utf-8").read() if os.path.exists(rec) else ""):
@@ -990,7 +1091,7 @@ def _stale_hooks(tree):
                     have |= {int(h, 16) for h in re.findall(r"rt_inline_hook\(c, 0x([0-9A-Fa-f]+)ull\)", open(os.path.join(folder, n), encoding="utf-8").read())}
             if any(base + o not in have for o in inline[mod]):
                 out.append(mod)
-    return out, copied
+    return out, in_callers, unknown
 
 
 def programs(tree, platform=None):
@@ -1424,6 +1525,8 @@ def game_link_reason(tree, mods=True):
         if name and name not in dynamic and not built_in(tree, name):
             return f"the standard plugin {name} isn't in the game"
     if mods and stale_hooks(tree):
+        if set(stale_hooks(tree)) <= set(unknown_hooks(tree)):
+            return "not known whether a plugin's hook reaches every call in this build of the game"
         if set(stale_hooks(tree)) <= set(copied_hooks(tree)):
             return "a plugin hooks a function the game copied into its callers"
         return "a plugin hooks a function the game has no slot for"
@@ -1464,6 +1567,7 @@ def build(tree, jobs, log=print, again=True):
     if again and (stale_hooks(tree) or game_link_reason(tree)):
         log("the plugins asked for more hook points: building once more")
         return build(tree, jobs, log, again=False)
+    _note_left(tree)
     return 0
 
 
