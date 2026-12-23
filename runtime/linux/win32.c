@@ -952,36 +952,81 @@ BOOL VirtualProtect(LPVOID address, SIZE_T size, DWORD protect, PDWORD old) {
     return mprotect((void *)(uintptr_t)lo, hi - lo, prot_of(protect)) ? fail_errno() : TRUE;
 }
 
-/* From /proc/self/maps: the mapping holding the address (committed, if readable or writable),
- * or the free gap before the next one. */
+/* The mapping holding the address (committed, if readable or writable), or the free gap before the
+ * next one. Asked with PROCMAP_QUERY (Linux 6.11: one mapping, found by its address); a kernel
+ * without it answers with /proc/self/maps read from its start, a line at a time. Neither allocates:
+ * the rollback's fault handler asks too (rt_veh_fault). */
+struct rt_procmap_query {   /* (linux/fs.h of 6.11; the sysroot's headers predate it) */
+    u64 size, query_flags, query_addr, vma_start, vma_end, vma_flags, vma_page_size, vma_offset, inode;
+    u32 dev_major, dev_minor, vma_name_size, build_id_size;
+    u64 vma_name_addr, build_id_addr;
+};
+#define RT_PROCMAP_QUERY _IOWR('f', 17, struct rt_procmap_query)
+#define RT_PROCMAP_READABLE 1
+#define RT_PROCMAP_WRITABLE 2
+#define RT_PROCMAP_COVERING_OR_NEXT 0x10
+
+/* The mapping holding a, or the next one: 1, with where it is and whether it is readable or
+ * writable; 0: none from there on; -1: not known. */
+static int maps_read(u64 a, u64 *lo, u64 *hi, int *r, int *w) {
+    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC), found = 0;
+    if (fd < 0) return -1;
+    char buf[4096];
+    u64 v[2] = {0, 0};
+    int part = 0, perm = 0;   /* (of a line: 0 the start, 1 the end, 2 the permissions, 3 the rest) */
+    for (ssize_t n; !found && ((n = read(fd, buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR));)
+        for (ssize_t i = 0; i < n && !found; i++) {
+            char c = buf[i];
+            if (c == '\n') { part = perm = 0; v[0] = v[1] = 0; }
+            else if (part < 2) {
+                if (c == '-' || c == ' ') part++;
+                else v[part] = v[part] << 4 | (u64)(c <= '9' ? c - '0' : c - 'a' + 10);
+            } else if (part == 2) {
+                if (perm == 0) *r = c == 'r';
+                else { *w = c == 'w'; part = 3; if (v[1] > a) { *lo = v[0]; *hi = v[1]; found = 1; } }
+                perm++;
+            }
+        }
+    close(fd);
+    return found;
+}
+static int map_at_or_after(u64 a, u64 *lo, u64 *hi, int *r, int *w) {
+    static int maps = -1;   /* (kept open: -2, the kernel has no such question) */
+    int fd = __atomic_load_n(&maps, __ATOMIC_ACQUIRE);
+    if (fd == -1) {
+        int mine = open("/proc/self/maps", O_RDONLY | O_CLOEXEC), none = -1;
+        if (mine < 0) return -1;
+        if (__atomic_compare_exchange_n(&maps, &none, mine, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) fd = mine;
+        else { close(mine); fd = none; }
+    }
+    if (fd >= 0) {
+        struct rt_procmap_query q = {.size = sizeof q, .query_flags = RT_PROCMAP_COVERING_OR_NEXT, .query_addr = a};
+        if (!ioctl(fd, RT_PROCMAP_QUERY, &q)) {
+            *lo = q.vma_start; *hi = q.vma_end;
+            *r = (q.vma_flags & RT_PROCMAP_READABLE) != 0; *w = (q.vma_flags & RT_PROCMAP_WRITABLE) != 0;
+            return 1;
+        }
+        if (errno == ENOENT) return 0;
+        __atomic_store_n(&maps, -2, __ATOMIC_RELEASE);   /* (left open: another thread may be asking) */
+    }
+    return maps_read(a, lo, hi, r, w);
+}
 SIZE_T VirtualQuery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T length) {
     if (length < sizeof *info) return 0;
-    u64 a = (u64)(uintptr_t)address & ~(PAGE - 1);
-    FILE *f = fopen("/proc/self/maps", "r");
-    if (!f) return 0;
-    char line[512];
-    u64 next = ~0ull;
+    u64 a = (u64)(uintptr_t)address & ~(PAGE - 1), lo = 0, hi = 0;
+    int r = 0, w = 0;
     memset(info, 0, sizeof *info);
-    while (fgets(line, sizeof line, f)) {
-        unsigned long long lo, hi;
-        char perms[8] = "";
-        if (sscanf(line, "%llx-%llx %7s", &lo, &hi, perms) != 3) continue;
-        if (a >= lo && a < hi) {
-            info->BaseAddress = info->AllocationBase = (void *)(uintptr_t)lo;
-            info->RegionSize = hi - lo;
-            int r = perms[0] == 'r', w = perms[1] == 'w';
-            info->State = r || w ? MEM_COMMIT : MEM_RESERVE;
-            info->Protect = w ? PAGE_READWRITE : r ? PAGE_READONLY : PAGE_NOACCESS;
-            info->Type = MEM_PRIVATE;
-            fclose(f);
-            return sizeof *info;
-        }
-        if (lo > a && lo < next) next = lo;
+    if (map_at_or_after(a, &lo, &hi, &r, &w) <= 0) return 0;
+    if (a >= lo) {
+        info->BaseAddress = info->AllocationBase = (void *)(uintptr_t)lo;
+        info->RegionSize = hi - lo;
+        info->State = r || w ? MEM_COMMIT : MEM_RESERVE;
+        info->Protect = w ? PAGE_READWRITE : r ? PAGE_READONLY : PAGE_NOACCESS;
+        info->Type = MEM_PRIVATE;
+        return sizeof *info;
     }
-    fclose(f);
-    if (next == ~0ull) return 0;
     info->BaseAddress = (void *)(uintptr_t)a;
-    info->RegionSize = next - a;
+    info->RegionSize = lo - a;
     info->State = MEM_FREE;
     info->Protect = PAGE_NOACCESS;
     return sizeof *info;
@@ -1903,10 +1948,10 @@ BOOL GetProcessAffinityMask(HANDLE process, DWORD_PTR *process_affinity_mask, DW
 }
 
 /* Vectored exception handlers: the handlers added, in the order they would be called (one
- * added with first=1 before the ones added after it, as Windows does). The list is kept here;
- * no signal dispatch walks it - on Linux the faults are reported by host.c's signal handler,
- * and the handlers are for the rollback's own bookkeeping (hle_rb_state.c's sm_fault) and for
- * the reports Windows runs through the kernel (host.c and gpu_vk_landing.c, Windows only). */
+ * added with first=1 before the ones added after it, as Windows does). On Linux host.c's signal
+ * handler hands them the writes that fault (rt_veh_fault, below) before it reports one: the
+ * rollback's state map (hle_rb_state.c's sm_fault) is the one there is. Windows' own reports
+ * (host.c, gpu_vk_landing.c) are not registered here. */
 typedef struct VehNode {
     PVEH_FILTER fn;
     struct VehNode *next;
@@ -1921,7 +1966,7 @@ PVOID AddVectoredExceptionHandler(ULONG first, PVEH_FILTER handler) {
     node->fn = handler;
     pthread_mutex_lock(&veh_lock);
     node->next = first ? veh_head : NULL;   /* (first: before the ones added after it) */
-    if (first) { veh_head = node; if (!veh_tail) veh_tail = node; }   /* (the first one in an empty list is the tail too) */
+    if (first) { __atomic_store_n(&veh_head, node, __ATOMIC_RELEASE); if (!veh_tail) veh_tail = node; }   /* (the first one in an empty list is the tail too) */
     else {
         if (veh_tail) veh_tail->next = node;
         else veh_head = node;
@@ -1946,6 +1991,37 @@ BOOL RemoveVectoredExceptionHandler(PVOID handle) {
     free(node);
     return TRUE;
 }
+
+#ifndef __APPLE__
+/* (from host.c's fault handler) A write to `address` faulted at `pc`: 1 if a handler took it (the
+ * write goes again), 0 if none did - a real crash, reported as ever. It runs inside the signal, on
+ * the thread that wrote, so nothing here locks or allocates (the list is only ever added to while
+ * the game runs), and a handler may only take a lock that no thread holds while it writes guest
+ * memory: sm_fault's sm_lock is one. errno and the last error are the interrupted code's. */
+int rt_veh_fault(void *address, u64 pc, u64 sp) {
+    VehNode *v = __atomic_load_n(&veh_head, __ATOMIC_ACQUIRE);
+    if (!v) return 0;
+    int e = errno, took = 0;
+    DWORD le = last_error;
+    CONTEXT cx;   /* (where it was, to read: nothing is put back from it) */
+    memset(&cx, 0, sizeof cx);
+    cx.ContextFlags = CONTEXT_CONTROL;
+    cx.Rip = pc;
+    cx.Rsp = sp;
+    EXCEPTION_RECORD rec;
+    memset(&rec, 0, sizeof rec);
+    rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+    rec.ExceptionAddress = (void *)(uintptr_t)pc;
+    rec.NumberParameters = 2;
+    rec.ExceptionInformation[0] = 1;   /* (a write) */
+    rec.ExceptionInformation[1] = (ULONG_PTR)address;
+    EXCEPTION_POINTERS ep = {&rec, &cx};
+    for (; v && !took; v = v->next) took = v->fn(&ep) == EXCEPTION_CONTINUE_EXECUTION;
+    errno = e;
+    last_error = le;
+    return took;
+}
+#endif
 
 /* No window system here: the message goes to stderr (hle_env.c's error dialog, hle_rb_core.c's
  * net_gone_box, host.c's fatal reports) and answers OK. */

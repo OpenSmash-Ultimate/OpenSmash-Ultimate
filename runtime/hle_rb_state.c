@@ -2129,9 +2129,10 @@ static void sm_end(void) {
 /* (hle_rb_core.c) A fight's savestates begin (1: the next save turns the state map on) or end (0: off now). */
 void rb_state_map_fight(int on) {
 #ifndef _WIN32
-    /* (Linux: no vectored exception handlers yet, and a cold page's write would fault past the
-     * blocking handler: the state map stays off unless someone asks for it explicitly) */
-    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = e && *e != '0'; }
+    /* (Linux: the faults reach sm_fault through host.c's signal handler, rt_veh_fault. Off unless asked for,
+     * until its fights are measured. Never with the write watch that protects pages itself: a page opened here
+     * would be written without that watch seeing it) */
+    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = e && *e && *e != '0' && !strncmp(rt_ww_mode(), "kernel", 6); }
 #else
     if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
 #endif
