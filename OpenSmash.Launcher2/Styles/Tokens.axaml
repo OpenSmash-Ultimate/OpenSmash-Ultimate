@@ -1,0 +1,52 @@
+<!--
+  Design tokens: fonts, sizes and the default colors.
+
+  The colors here are only the starting values (the OpenSmash palette). Services/ThemeService.cs replaces them with the
+  palette chosen in Settings > Theme, so refer to them with {DynamicResource ...} so the change shows at once.
+  The color names are listed at the top of ThemeService.cs.
+-->
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- Fonts: Anton for the big headings and the wordmark, Inter for everything else. -->
+  <FontFamily x:Key="DisplayFont">avares://OpenSmash.Launcher2/Assets/Fonts#Anton</FontFamily>
+  <FontFamily x:Key="BodyFont">avares://OpenSmash.Launcher2/Assets/Fonts#Inter</FontFamily>
+
+  <!-- Type sizes -->
+  <x:Double x:Key="DisplaySize">76</x:Double>        <!-- SETTINGS, MODS, RANKED 1V1 -->
+  <x:Double x:Key="WordmarkSize">28</x:Double>
+  <x:Double x:Key="PageTitleSize">34</x:Double>      <!-- the chosen settings tab -->
+  <x:Double x:Key="NavSize">19</x:Double>
+  <x:Double x:Key="LabelSize">18</x:Double>
+  <x:Double x:Key="HelpSize">14</x:Double>
+  <x:Double x:Key="SectionSize">12</x:Double>
+
+  <!-- Spacing and shapes -->
+  <x:Double x:Key="HeaderHeight">68</x:Double>
+  <Thickness x:Key="PageMargin">96,44,96,0</Thickness>
+  <CornerRadius x:Key="ControlRadius">8</CornerRadius>
+  <CornerRadius x:Key="PillRadius">10</CornerRadius>
+  <x:Double x:Key="FieldWidth">300</x:Double>
+  <x:Double x:Key="FieldHeight">48</x:Double>
+
+  <!-- Default colors (the OpenSmash palette) -->
+  <SolidColorBrush x:Key="AccentBrush" Color="#FF3B30" />
+  <SolidColorBrush x:Key="AccentHoverBrush" Color="#FF5D54" />
+  <SolidColorBrush x:Key="AccentPressedBrush" Color="#D93229" />
+  <SolidColorBrush x:Key="AccentSoftBrush" Color="#2EFF3B30" />
+  <SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="BackgroundBrush" Color="#050505" />
+  <SolidColorBrush x:Key="SurfaceBrush" Color="#101010" />
+  <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#1A1A1A" />
+  <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#232323" />
+  <SolidColorBrush x:Key="TextBrush" Color="#F4F4F2" />
+  <SolidColorBrush x:Key="TextMutedBrush" Color="#A0A09E" />
+  <SolidColorBrush x:Key="TextDimBrush" Color="#6E6E6C" />
+  <SolidColorBrush x:Key="LineBrush" Color="#1CF4F4F2" />
+  <SolidColorBrush x:Key="LineStrongBrush" Color="#3DF4F4F2" />
+  <SolidColorBrush x:Key="GoodBrush" Color="#4ADE80" />
+  <SolidColorBrush x:Key="WarnBrush" Color="#FBBF24" />
+  <SolidColorBrush x:Key="BadBrush" Color="#F87171" />
+  <Color x:Key="AccentColor">#FF3B30</Color>
+  <Color x:Key="TextColor">#F4F4F2</Color>
+</ResourceDictionary>

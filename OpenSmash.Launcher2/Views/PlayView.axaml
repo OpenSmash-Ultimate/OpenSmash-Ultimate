@@ -1,0 +1,51 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             xmlns:c="using:OpenSmash.Launcher2.Controls"
+             x:Class="OpenSmash.Launcher2.Views.PlayView"
+             x:DataType="vm:PlayViewModel">
+  <Panel>
+    <!-- the background art: the current launcher's slashes, drawn in the palette's colors -->
+    <c:SlashBackground Accent="{DynamicResource AccentColor}" Foreground="{DynamicResource TextColor}" IsHitTestVisible="False" />
+    <!-- (a shade on the left, so the text reads over the art) -->
+    <Border IsHitTestVisible="False">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Offset="0" Color="#D0000000" />
+          <GradientStop Offset="0.45" Color="#60000000" />
+          <GradientStop Offset="1" Color="#00000000" />
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <Grid RowDefinitions="Auto,*" Margin="52,24,52,0">
+      <!-- the modes -->
+      <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:PlayModeViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <c:Icon Data="{Binding Icon}" Width="26" Height="26" />
+              <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Medium" VerticalAlignment="Center" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- the chosen mode -->
+      <StackPanel Grid.Row="1" VerticalAlignment="Center" Spacing="0" MaxWidth="640" HorizontalAlignment="Left" Margin="20,0,0,40">
+        <TextBlock Classes="display" FontSize="112" Text="{Binding SelectedMode.Heading}" />
+        <TextBlock Text="{Binding SelectedMode.Description}" FontSize="22" Margin="0,4,0,32" TextWrapping="Wrap" />
+        <Button Classes="primary" Width="420" HorizontalAlignment="Left" IsEnabled="False" ToolTip.Tip="{Binding NotWired}">
+          <StackPanel Orientation="Horizontal" Spacing="16">
+            <c:Icon Data="{x:Static c:Icons.Play}" Width="26" Height="26" />
+            <TextBlock Text="{Binding SelectedMode.Action}" />
+          </StackPanel>
+        </Button>
+        <TextBlock Classes="help" Text="{Binding NotWired}" Margin="2,16,0,0" />
+      </StackPanel>
+    </Grid>
+  </Panel>
+</UserControl>

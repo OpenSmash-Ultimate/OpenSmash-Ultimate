@@ -1,0 +1,75 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+        xmlns:c="using:OpenSmash.Launcher2.Controls"
+        x:Class="OpenSmash.Launcher2.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="OpenSmash"
+        Width="1440" Height="810" MinWidth="1000" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BackgroundBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        FontFamily="{DynamicResource BodyFont}">
+
+  <Panel x:Name="Root">
+    <Grid RowDefinitions="Auto,*">
+
+      <!-- ======================== top bar: brand, pages, account, window buttons. Dragging it moves the window. -->
+      <Border x:Name="TitleBar" Grid.Row="0" Height="{DynamicResource HeaderHeight}" Background="Transparent"
+              BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="*,Auto,*">
+
+          <StackPanel Orientation="Horizontal" Spacing="12" Margin="40,0,0,0" VerticalAlignment="Center">
+            <Image Source="{DynamicResource EmblemImage}" Width="36" Height="36" />
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="wordmark" Text="OPENSMASH" />
+              <TextBlock Classes="wordmark dim" Text="-ULTIMATE" />
+            </StackPanel>
+          </StackPanel>
+
+          <ListBox Grid.Column="1" Classes="topnav" ItemsSource="{Binding Nav}" SelectedItem="{Binding SelectedNav}"
+                   ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:NavItemViewModel">
+                <Grid RowDefinitions="*,Auto" Height="{DynamicResource HeaderHeight}">
+                  <TextBlock Text="{Binding Title}" FontSize="{DynamicResource NavSize}" FontWeight="Medium"
+                             VerticalAlignment="Center" HorizontalAlignment="Center" />
+                  <Border Grid.Row="1" Classes="underline" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,0,20,0" VerticalAlignment="Center">
+              <Border Classes="avatar">
+                <TextBlock Text="{Binding AccountInitial}" FontWeight="Bold" FontSize="17"
+                           Foreground="{DynamicResource AccentForegroundBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock Text="{Binding AccountName}" FontSize="18" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" IsVisible="{Binding CustomChrome}" Margin="0,0,12,0" Spacing="2">
+              <Rectangle Width="1" Height="30" Fill="{DynamicResource LineStrongBrush}" Margin="0,0,10,0" />
+              <Button Classes="chrome" Click="Minimize_Click" ToolTip.Tip="Minimize">
+                <c:Icon Data="{x:Static c:Icons.Minimize}" Width="20" Height="20" />
+              </Button>
+              <Button Classes="chrome" Click="Maximize_Click" ToolTip.Tip="Maximize">
+                <c:Icon x:Name="MaximizeIcon" Data="{x:Static c:Icons.Maximize}" Width="18" Height="18" />
+              </Button>
+              <Button Classes="chrome close" Click="Close_Click" ToolTip.Tip="Close">
+                <c:Icon Data="{x:Static c:Icons.Close}" Width="20" Height="20" />
+              </Button>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ======================== the page (its view is picked in App.axaml's DataTemplates) -->
+      <ContentControl Grid.Row="1" Content="{Binding CurrentPage}" />
+    </Grid>
+  </Panel>
+</Window>

@@ -1,0 +1,137 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             xmlns:c="using:OpenSmash.Launcher2.Controls"
+             xmlns:m="using:Avalonia.Media"
+             x:Class="OpenSmash.Launcher2.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+
+  <!-- The control at the right of a row, by the row's kind (ViewModels/SettingRowViewModels.cs). -->
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:ChoiceRowViewModel">
+      <ComboBox Classes="setting" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:OptionViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <!-- (a theme's three colors) -->
+              <ItemsControl ItemsSource="{Binding Swatches}" IsVisible="{Binding HasSwatches}" VerticalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="-4" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="m:IBrush">
+                    <Ellipse Width="16" Height="16" Fill="{Binding}" Stroke="{DynamicResource LineStrongBrush}" StrokeThickness="1" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:SwitchRowViewModel">
+      <!-- Fluent keeps a 12-unit gap after the track for its On/Off text; the negative margin lines the track up with the fields' right edge. -->
+      <LayoutTransformControl LayoutTransform="scale(1.35)" Margin="0,0,-16,0">
+        <ToggleSwitch IsChecked="{Binding IsOn}" OnContent="" OffContent="" MinWidth="0" Padding="0" />
+      </LayoutTransformControl>
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:SliderRowViewModel">
+      <StackPanel Orientation="Horizontal" Spacing="16">
+        <Slider Classes="setting" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value}"
+                SmallChange="{Binding Step}" TickFrequency="{Binding Step}" IsSnapToTickEnabled="True"
+                LargeChange="10" VerticalAlignment="Center" />
+        <TextBlock Text="{Binding ValueText}" Width="56" FontSize="17" VerticalAlignment="Center" TextAlignment="Right" />
+      </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:TextRowViewModel">
+      <TextBox Classes="setting" Text="{Binding Text, UpdateSourceTrigger=LostFocus}" PlaceholderText="{Binding Placeholder}"
+               KeyDown="TextBox_KeyDown" />
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:ButtonRowViewModel">
+      <Button Classes="secondary" Content="{Binding ButtonText}" Command="{Binding RunCommand}" />
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <Grid RowDefinitions="Auto,*" Margin="{DynamicResource PageMargin}">
+    <TextBlock Classes="display" Text="{Binding PageTitle}" Margin="0,0,0,20" />
+
+    <TextBlock Grid.Row="1" Classes="help" FontSize="17" MaxWidth="720" HorizontalAlignment="Left"
+               Text="{Binding NoProjectText}" IsVisible="{Binding !HasProject}" />
+
+    <Grid Grid.Row="1" ColumnDefinitions="300,Auto,*" IsVisible="{Binding HasProject}">
+
+      <!-- the tabs -->
+      <ListBox Classes="sidenav" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" VerticalAlignment="Top">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SettingsTabViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="18">
+              <c:Icon Data="{Binding Icon}" Width="26" Height="26" />
+              <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Medium" VerticalAlignment="Center" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <Rectangle Grid.Column="1" Width="1" Fill="{DynamicResource LineBrush}" Margin="28,4,0,48" />
+
+      <!-- the chosen tab's rows -->
+      <ScrollViewer Grid.Column="2" Padding="52,0,16,48">
+        <StackPanel MaxWidth="1180" HorizontalAlignment="Stretch">
+          <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+            <TextBlock Classes="page-title" Text="{Binding SelectedTab.Title, FallbackValue=''}" />
+            <Button Grid.Column="1" Classes="link" Command="{Binding ResetDefaultsCommand}" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ResetText}" TextDecorations="Underline" />
+            </Button>
+          </Grid>
+          <Rectangle Height="1" Fill="{DynamicResource LineStrongBrush}" Margin="0,22,0,0" />
+
+          <Border Classes="notice" Classes.error="{Binding NoticeIsError}" IsVisible="{Binding HasNotice}" Margin="0,18,0,0">
+            <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" FontSize="15" />
+          </Border>
+
+          <ItemsControl ItemsSource="{Binding Sections}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SettingsSectionViewModel">
+                <StackPanel>
+                  <TextBlock Classes="section" Text="{Binding Heading}" IsVisible="{Binding HasHeading}" Margin="0,30,0,2" />
+                  <ItemsControl ItemsSource="{Binding Rows}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SettingRowViewModel">
+                        <Border Classes="row" Classes.dimmed="{Binding !IsEnabled}">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="40">
+                            <StackPanel VerticalAlignment="Center" Spacing="5">
+                              <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock Classes="label" Text="{Binding Label}" VerticalAlignment="Center" />
+                                <!-- "SSBU Arena": that game's setting; "Both games": one row, written to both -->
+                                <Border Classes="badge" IsVisible="{Binding HasBadge}" VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding Badge}" />
+                                </Border>
+                              </StackPanel>
+                              <TextBlock Classes="help" Text="{Binding Help}" IsVisible="{Binding HasHelp}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ContentControl Grid.Column="1" Content="{Binding}" IsEnabled="{Binding IsEnabled}"
+                                            VerticalAlignment="Center" HorizontalAlignment="Right" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,28,0,0" Opacity="0.8">
+            <c:Icon Data="{x:Static c:Icons.Folder}" Width="16" Height="16" Foreground="{DynamicResource TextDimBrush}" />
+            <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding ProjectPath}" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>

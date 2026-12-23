@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The new launcher (feat/launcher-v2): Avalonia with XAML views and view models, beside OpenSmash.Launcher (WinForms)
+       and OpenSmash.Avalonia (hand-painted), which stay as they are until this one does everything they do. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>OpenSmash.Launcher2</AssemblyName>
+    <RootNamespace>OpenSmash.Launcher2</RootNamespace>
+    <ApplicationManifest>../OpenSmash.Avalonia/app.manifest</ApplicationManifest>
+    <ApplicationIcon>../media/opensmash.ico</ApplicationIcon>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Launcher2.Screens" />
+    <!-- The Settings rows (names, tabs, choices, help) and the game's defaults: shared with both other launchers. -->
+    <Compile Include="../OpenSmash.Launcher/SettingDefaults.cs" Link="Shared/SettingDefaults.cs" />
+    <Compile Include="../OpenSmash.Launcher/SettingCatalog.cs" Link="Shared/SettingCatalog.cs" />
+    <!-- (the Yuzu room's saved room, config/yuzu_client.json: the Windows launcher's, no window code) -->
+    <Compile Include="../OpenSmash.Launcher/YuzuRoomSettings.cs" Link="Shared/YuzuRoomSettings.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/ThemePresets.cs" Link="Shared/ThemePresets.cs" />
+    <ProjectReference Include="../OpenSmash.Core/OpenSmash.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fonts and the emblem come from OpenSmash.Avalonia's assets (one copy in the repo). -->
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/Anton-Regular.ttf" Link="Assets/Fonts/Anton-Regular.ttf" />
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/Inter-Regular.ttf" Link="Assets/Fonts/Inter-Regular.ttf" />
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/Inter-Bold.ttf" Link="Assets/Fonts/Inter-Bold.ttf" />
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/emblem-white.png" Link="Assets/emblem-white.png" />
+    <EmbeddedResource Include="../locales/*.json" LogicalName="Locales.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../media/opensmash.ico" LogicalName="opensmash.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+</Project>

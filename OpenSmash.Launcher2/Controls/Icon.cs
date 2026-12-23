@@ -1,0 +1,68 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Media;
+
+namespace OpenSmash.Launcher2.Controls;
+
+/// <summary>A line icon: a path drawn in a 24 x 24 box with a round 1.8 stroke, scaled to the control's size and drawn in
+/// the inherited Foreground (so it follows the text color of the button or row it sits in).</summary>
+public sealed class Icon : Control
+{
+    public static readonly StyledProperty<Geometry?> DataProperty = AvaloniaProperty.Register<Icon, Geometry?>(nameof(Data));
+    public static readonly StyledProperty<IBrush?> ForegroundProperty = TemplatedControl.ForegroundProperty.AddOwner<Icon>();
+    public static readonly StyledProperty<double> StrokeThicknessProperty = AvaloniaProperty.Register<Icon, double>(nameof(StrokeThickness), 1.8);
+
+    static Icon() => AffectsRender<Icon>(DataProperty, ForegroundProperty, StrokeThicknessProperty);
+
+    public Icon() { Width = 20; Height = 20; }
+
+    public Geometry? Data { get => GetValue(DataProperty); set => SetValue(DataProperty, value); }
+    public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
+    public double StrokeThickness { get => GetValue(StrokeThicknessProperty); set => SetValue(StrokeThicknessProperty, value); }
+
+    public override void Render(DrawingContext context)
+    {
+        if (Data == null || Foreground == null) return;
+        double scale = Math.Min(Bounds.Width, Bounds.Height) / 24;
+        var pen = new Pen(Foreground, StrokeThickness, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        double dx = (Bounds.Width - 24 * scale) / 2, dy = (Bounds.Height - 24 * scale) / 2;
+        using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(dx, dy)))
+            context.DrawGeometry(null, pen, Data);
+    }
+}
+
+/// <summary>The icons the launcher draws (24 x 24, stroke only). Use from XAML: Data="{x:Static c:Icons.Monitor}".</summary>
+public static class Icons
+{
+    static Geometry P(string data) => Geometry.Parse(data);
+
+    public static readonly Geometry Sliders = P("M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6");
+    public static readonly Geometry Monitor = P("M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8 20h8 M12 16v4");
+    public static readonly Geometry Gamepad = P("M6 11h4 M8 9v4 M15 12h.01 M18 10h.01 M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.6 5.4A3 3 0 0 0 5.08 17.3l.94-.94A2 2 0 0 1 7.44 16h9.12a2 2 0 0 1 1.41.59l.94.94a3 3 0 0 0 2.98-3.31l-.6-5.4A4 4 0 0 0 17.32 5z");
+    public static readonly Geometry Wifi = P("M5 12.55a11 11 0 0 1 14.08 0 M1.42 9a16 16 0 0 1 21.16 0 M8.53 16.11a6 6 0 0 1 6.95 0 M12 20h.01");
+    public static readonly Geometry Shield = P("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
+    public static readonly Geometry Trophy = P("M8 21h8 M12 17v4 M7 4h10v5a5 5 0 0 1-10 0z M17 5h3v2a3 3 0 0 1-3 3 M7 5H4v2a3 3 0 0 0 3 3");
+    public static readonly Geometry Layers = P("M12 2l10 5-10 5L2 7z M2 17l10 5 10-5 M2 12l10 5 10-5");
+    public static readonly Geometry Zap = P("M13 2L3 14h9l-1 8 10-12h-9z");
+    public static readonly Geometry Play = P("M7 4l13 8-13 8z");
+    public static readonly Geometry Gear = P("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z");
+    public static readonly Geometry Signal = P("M4 20v-3 M9 20v-7 M14 20v-11 M19 20V5");
+    public static readonly Geometry Minimize = P("M5 12h14");
+    public static readonly Geometry Maximize = P("M5 5h14v14H5z");
+    public static readonly Geometry Restore = P("M8 8h11v11H8z M5 16V5h11");
+    public static readonly Geometry Close = P("M6 6l12 12 M18 6L6 18");
+    public static readonly Geometry Info = P("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16v-4 M12 8h.01");
+    public static readonly Geometry Folder = P("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z");
+
+    /// <summary>The icon of a Settings tab (SettingCatalog.Tabs).</summary>
+    public static Geometry ForTab(string tab) => tab switch
+    {
+        "Game" => Sliders,
+        "Display & Graphics" => Monitor,
+        "Controls" => Gamepad,
+        "Online" => Wifi,
+        "Privacy" => Shield,
+        _ => Gear,
+    };
+}
