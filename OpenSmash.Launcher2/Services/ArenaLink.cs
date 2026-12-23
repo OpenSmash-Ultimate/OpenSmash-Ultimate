@@ -25,8 +25,7 @@ internal sealed class ArenaLink
     readonly ArenaSettings? _recorded;          // (tests: rows read from a saved --settings-get line, changes not sent)
     readonly Dictionary<string, object> _pending = new();
     readonly DispatcherTimer _flush;
-    DateTime _loadedAt = DateTime.MinValue, _armedAt;
-    string? _armed;   // (the action pressed once and waiting for its second press)
+    DateTime _loadedAt = DateTime.MinValue;
     bool _loading, _sending;
 
     /// <summary>SSBU Arena's rows as last read (null: not installed, too old, or not read yet).</summary>
@@ -275,17 +274,10 @@ internal sealed class ArenaLink
                 { return new ChangeResult(ChangeState.Failed, error.Message); }
                 return ChangeResult.Saved;
             case ArenaSettingType.Action when s.Action != null:
-                // (an action that throws work away asks for a second press: deleted shaders take minutes to make again)
-                if (s.Action.StartsWith("delete", StringComparison.Ordinal) && (_armed != s.Id || DateTime.UtcNow - _armedAt > TimeSpan.FromSeconds(6)))
-                {
-                    (_armed, _armedAt) = (s.Id, DateTime.UtcNow);
-                    return new ChangeResult(ChangeState.Pending, "Press Start again to confirm: " + s.Label + ". " + FirstSentence(s.Help));
-                }
-                _armed = null;
                 if (_handoff == null) { Sent.Add("action:" + s.Action); return ChangeResult.Saved; }
                 if (_handoff.Busy) return new ChangeResult(ChangeState.Refused, "SSBU Arena is busy with something else. Try again when it is done.");
-                _ = RunActionAsync(s);
-                return new ChangeResult(ChangeState.Pending, s.Label + ": started.");
+                _ = RunActionAsync(s);   // (its progress: a card at the bottom right, Services/Jobs.cs)
+                return ChangeResult.Saved;
             case ArenaSettingType.Page when s.Page != null:
                 if (_handoff == null) { Sent.Add("page:" + s.Page); return ChangeResult.Saved; }
                 _ = OpenPageAsync(s);
@@ -296,17 +288,20 @@ internal sealed class ArenaLink
 
     async Task RunActionAsync(ArenaSetting s)
     {
-        void OnProgress(object? sender, ArenaProgress p) =>
-            Notice?.Invoke(new ChangeResult(ChangeState.Pending, s.Label + ": " + (p.Title ?? p.Phase) + (p.Indeterminate ? "" : " " + Math.Round(p.Percent) + "%")));
-        _handoff!.Progress += OnProgress;
+        // (an action that throws work away is asked about first: deleted shaders take minutes to make again)
+        if (s.Action!.StartsWith("delete", StringComparison.Ordinal)
+            && !await Dialogs.Instance.ConfirmAsync(s.Label + "?", FirstSentence(s.Help), "Delete", danger: true))
+            return;
+        var job = Jobs.Instance.Start(s.Label, cancel: _handoff!.Cancel);
+        void OnProgress(object? sender, ArenaProgress p) => job.Report(p.Title ?? p.Phase ?? "", p.Indeterminate ? null : p.Percent);
+        _handoff.Progress += OnProgress;
         try
         {
-            var state = await _handoff.RunActionAsync(s.Action!);
-            Notice?.Invoke(state.Kind == ArenaStateKind.Error
-                ? new ChangeResult(ChangeState.Failed, state.Message ?? "SSBU Arena stopped.")
-                : new ChangeResult(ChangeState.Pending, s.Label + ": done."));
+            var state = await _handoff.RunActionAsync(s.Action);
+            if (state.Kind == ArenaStateKind.Error) job.Fail(state.Message ?? "SSBU Arena stopped.");
+            else job.Finish();
         }
-        catch (Exception error) { Notice?.Invoke(new ChangeResult(ChangeState.Failed, error.Message)); }
+        catch (Exception error) { job.Fail(error.Message); }
         finally { _handoff.Progress -= OnProgress; }
     }
 

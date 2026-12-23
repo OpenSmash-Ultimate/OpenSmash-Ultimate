@@ -13,6 +13,15 @@ public sealed partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // (an error nothing else caught: written to the log and shown as a failed job, and the launcher goes on)
+        Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            AppLog.Write("error: " + e.Exception);
+            Jobs.Instance.Start("Something went wrong").Fail(e.Exception.Message);
+            e.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Write("fatal: " + e.ExceptionObject);
+
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var model = CreateViewModel(Program.Options.Project, Program.Options.Arena);
@@ -30,6 +39,7 @@ public sealed partial class App : Application
         SettingsService? service = null;
         if (root != null)
         {
+            AppLog.Start(root);
             try { service = new SettingsService(root, arenaLink ?? ArenaLink.Create(root, arena)); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { System.Diagnostics.Trace.WriteLine(error); }

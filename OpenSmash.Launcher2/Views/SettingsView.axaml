@@ -57,21 +57,21 @@
     </DataTemplate>
   </UserControl.DataTemplates>
 
-  <Grid RowDefinitions="Auto,*" Margin="{DynamicResource PageMargin}">
+  <Grid RowDefinitions="Auto,*" Classes="page">
     <TextBlock Classes="display" Text="{Binding PageTitle}" Margin="0,0,0,20" />
 
     <TextBlock Grid.Row="1" Classes="help" FontSize="17" MaxWidth="720" HorizontalAlignment="Left"
                Text="{Binding NoProjectText}" IsVisible="{Binding !HasProject}" />
 
-    <Grid Grid.Row="1" ColumnDefinitions="300,Auto,*" IsVisible="{Binding HasProject}">
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*" IsVisible="{Binding HasProject}">
 
       <!-- the tabs -->
       <ListBox Classes="sidenav" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" VerticalAlignment="Top">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:SettingsTabViewModel">
-            <StackPanel Orientation="Horizontal" Spacing="18">
+            <StackPanel Orientation="Horizontal" Spacing="18" ToolTip.Tip="{Binding Title}">
               <c:Icon Data="{Binding Icon}" Width="26" Height="26" />
-              <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Medium" VerticalAlignment="Center" />
+              <TextBlock Classes="tab-label" Text="{Binding Title}" VerticalAlignment="Center" />
             </StackPanel>
           </DataTemplate>
         </ListBox.ItemTemplate>
@@ -80,7 +80,7 @@
       <Rectangle Grid.Column="1" Width="1" Fill="{DynamicResource LineBrush}" Margin="28,4,0,48" />
 
       <!-- the chosen tab's rows -->
-      <ScrollViewer Grid.Column="2" Padding="52,0,16,48">
+      <ScrollViewer Grid.Column="2" Classes="tab-body">
         <StackPanel MaxWidth="1180" HorizontalAlignment="Stretch">
           <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
             <TextBlock Classes="page-title" Text="{Binding SelectedTab.Title, FallbackValue=''}" />
@@ -105,13 +105,14 @@
                         <Border Classes="row" Classes.dimmed="{Binding !IsEnabled}">
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="40">
                             <StackPanel VerticalAlignment="Center" Spacing="5">
-                              <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Classes="label" Text="{Binding Label}" VerticalAlignment="Center" />
+                              <!-- (a long name wraps, and its tag goes under it when the row is narrow) -->
+                              <WrapPanel ItemSpacing="10" LineSpacing="4">
+                                <TextBlock Classes="label" Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 <!-- "SSBU Arena": that game's setting; "Both games": one row, written to both -->
                                 <Border Classes="badge" IsVisible="{Binding HasBadge}" VerticalAlignment="Center">
                                   <TextBlock Text="{Binding Badge}" />
                                 </Border>
-                              </StackPanel>
+                              </WrapPanel>
                               <TextBlock Classes="help" Text="{Binding Help}" IsVisible="{Binding HasHelp}" TextWrapping="Wrap" />
                             </StackPanel>
                             <ContentControl Grid.Column="1" Content="{Binding}" IsEnabled="{Binding IsEnabled}"

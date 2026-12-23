@@ -22,7 +22,12 @@ public sealed partial class MainWindow : Window
         if (OperatingSystem.IsWindows()) UseOwnTitleBar();
         TitleBar.PointerPressed += TitleBar_PointerPressed;
         // (back in front after the game or an editor changed the settings files: show what they say now)
-        Activated += (_, _) => (DataContext as MainWindowViewModel)?.Settings.ReloadIfChanged();
+        Activated += (_, _) => (DataContext as MainWindowViewModel)?.WindowActivated();
+        // (Escape answers a question shown over the window with no)
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && Services.Dialogs.Instance.Current is { } dialog) { dialog.CancelCommand.Execute(null); e.Handled = true; }
+        };
         // (a change to SSBU Arena is sent half a second after the last one: closing sends it first)
         bool sent = false;
         Closing += async (_, e) =>

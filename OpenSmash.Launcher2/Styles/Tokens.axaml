@@ -47,6 +47,11 @@
   <SolidColorBrush x:Key="GoodBrush" Color="#4ADE80" />
   <SolidColorBrush x:Key="WarnBrush" Color="#FBBF24" />
   <SolidColorBrush x:Key="BadBrush" Color="#F87171" />
+  <LinearGradientBrush x:Key="PageShadeBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+    <GradientStop Offset="0" Color="#D1050505" />
+    <GradientStop Offset="0.45" Color="#61050505" />
+    <GradientStop Offset="1" Color="#00050505" />
+  </LinearGradientBrush>
   <Color x:Key="AccentColor">#FF3B30</Color>
   <Color x:Key="TextColor">#F4F4F2</Color>
 </ResourceDictionary>

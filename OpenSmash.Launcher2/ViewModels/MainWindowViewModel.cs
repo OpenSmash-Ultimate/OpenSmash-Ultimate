@@ -7,10 +7,10 @@ using OpenSmash.Launcher2.Services;
 namespace OpenSmash.Launcher2.ViewModels;
 
 /// <summary>A page of the top bar: Play, Mods, News, Settings.</summary>
-internal sealed partial class NavItemViewModel(string english, object page) : ObservableObject
+internal sealed partial class NavItemViewModel(string english, PageViewModel page) : ObservableObject
 {
     public string English { get; } = english;
-    public object Page { get; } = page;
+    public PageViewModel Page { get; } = page;
     [ObservableProperty] private string _title = UiText.T(english);
 }
 
@@ -21,7 +21,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject
     public PlayViewModel Play { get; }
 
     [ObservableProperty] private NavItemViewModel? _selectedNav;
-    [ObservableProperty] private object? _currentPage;
+    [ObservableProperty] private PageViewModel? _currentPage;
+
+    /// <summary>Background work, shown at the bottom right whichever page is open (Services/Jobs.cs).</summary>
+    public Jobs Jobs => Jobs.Instance;
+
+    /// <summary>The question over the window, if one is asked (Services/Dialogs.cs).</summary>
+    public Dialogs Dialogs => Dialogs.Instance;
 
     /// <summary>The window draws its own title bar (minimize, maximize, close) on Windows; elsewhere the system's.</summary>
     public bool CustomChrome { get; } = OperatingSystem.IsWindows();
@@ -47,8 +53,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedNavChanged(NavItemViewModel? value)
     {
-        if (value != null) CurrentPage = value.Page;
+        if (value == null) return;
+        CurrentPage = value.Page;
+        value.Page.OnShown();
     }
+
+    /// <summary>The window came back to the front.</summary>
+    public void WindowActivated() => CurrentPage?.OnWindowActivated();
 
     public void Show(string english)
     {
@@ -57,7 +68,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject
 }
 
 /// <summary>A page that is not built yet.</summary>
-internal sealed class PlaceholderViewModel(string title, string message)
+internal sealed class PlaceholderViewModel(string title, string message) : PageViewModel
 {
     public string Title { get; } = UiText.T(title).ToUpperInvariant();
     public string Message { get; } = UiText.T(message);
@@ -74,7 +85,7 @@ internal sealed class PlayModeViewModel(string title, Geometry icon, string head
 }
 
 /// <summary>The Play page, laid out as the mock; launching is not wired up yet.</summary>
-internal sealed partial class PlayViewModel : ObservableObject
+internal sealed partial class PlayViewModel : PageViewModel
 {
     public IReadOnlyList<PlayModeViewModel> Modes { get; } =
     [

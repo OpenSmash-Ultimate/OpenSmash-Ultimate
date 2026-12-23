@@ -1,15 +1,12 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
-             xmlns:v="using:OpenSmash.Launcher2.Views"
+             xmlns:local="using:OpenSmash.Launcher2"
              x:Class="OpenSmash.Launcher2.App"
              RequestedThemeVariant="Dark">
 
-  <!-- Which view shows which page: the window's content is a view model, and these pick its view. -->
+  <!-- Which view shows which page: FooViewModel shows as Views/FooView, found by name (ViewLocator.cs). -->
   <Application.DataTemplates>
-    <DataTemplate DataType="vm:PlayViewModel"><v:PlayView /></DataTemplate>
-    <DataTemplate DataType="vm:SettingsViewModel"><v:SettingsView /></DataTemplate>
-    <DataTemplate DataType="vm:PlaceholderViewModel"><v:PlaceholderView /></DataTemplate>
+    <local:ViewLocator />
   </Application.DataTemplates>
 
   <Application.Resources>

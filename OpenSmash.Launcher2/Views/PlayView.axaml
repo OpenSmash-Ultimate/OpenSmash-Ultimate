@@ -7,16 +7,8 @@
   <Panel>
     <!-- the background art: the current launcher's slashes, drawn in the palette's colors -->
     <c:SlashBackground Accent="{DynamicResource AccentColor}" Foreground="{DynamicResource TextColor}" IsHitTestVisible="False" />
-    <!-- (a shade on the left, so the text reads over the art) -->
-    <Border IsHitTestVisible="False">
-      <Border.Background>
-        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
-          <GradientStop Offset="0" Color="#D0000000" />
-          <GradientStop Offset="0.45" Color="#60000000" />
-          <GradientStop Offset="1" Color="#00000000" />
-        </LinearGradientBrush>
-      </Border.Background>
-    </Border>
+    <!-- (a shade on the left in the theme's background color, so the text reads over the art: ThemeService.cs) -->
+    <Border IsHitTestVisible="False" Background="{DynamicResource PageShadeBrush}" />
 
     <Grid RowDefinitions="Auto,*" Margin="52,24,52,0">
       <!-- the modes -->
@@ -35,9 +27,10 @@
       </ListBox>
 
       <!-- the chosen mode -->
-      <StackPanel Grid.Row="1" VerticalAlignment="Center" Spacing="0" MaxWidth="640" HorizontalAlignment="Left" Margin="20,0,0,40">
-        <TextBlock Classes="display" FontSize="112" Text="{Binding SelectedMode.Heading}" />
-        <TextBlock Text="{Binding SelectedMode.Description}" FontSize="22" Margin="0,4,0,32" TextWrapping="Wrap" />
+      <StackPanel Grid.Row="1" VerticalAlignment="Center" Spacing="0" MaxWidth="760" HorizontalAlignment="Left" Margin="20,0,0,40">
+        <!-- (a long name, HEWDRAW REMIX, goes onto two lines rather than being cut off) -->
+        <TextBlock Classes="display hero" Text="{Binding SelectedMode.Heading}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding SelectedMode.Description}" FontSize="22" Margin="0,4,0,32" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" />
         <Button Classes="primary" Width="420" HorizontalAlignment="Left" IsEnabled="False" ToolTip.Tip="{Binding NotWired}">
           <StackPanel Orientation="Horizontal" Spacing="16">
             <c:Icon Data="{x:Static c:Icons.Play}" Width="26" Height="26" />

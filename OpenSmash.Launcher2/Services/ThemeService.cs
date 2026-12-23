@@ -64,6 +64,13 @@ public static class ThemeService
         Put("Good", Color.Parse(light ? "#15803D" : "#4ADE80"));
         Put("Warn", Color.Parse(light ? "#B45309" : "#FBBF24"));
         Put("Bad", Color.Parse(light ? "#B91C1C" : "#F87171"));
+        // (the shade a page lays over its art so text reads on it: the background's own color, fading out to the right)
+        r["PageShadeBrush"] = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+            GradientStops = { new GradientStop(WithAlpha(background, 0.82), 0), new GradientStop(WithAlpha(background, 0.38), 0.45), new GradientStop(WithAlpha(background, 0), 1) },
+        };
 
         // (Fluent's toggle switch and list colors, set to the palette's: the defaults are Windows blue)
         r["ToggleSwitchFillOn"] = r["AccentBrush"];

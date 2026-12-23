@@ -27,7 +27,7 @@ internal enum NoticeKind { None, Info, Error }
 
 /// <summary>Settings: the tabs of SettingCatalog down the left, the chosen tab's rows on the right. Every change is
 /// written at once (SettingsService); a change the files cannot take yet (a private lobby without its code) says why.</summary>
-internal sealed partial class SettingsViewModel : ObservableObject
+internal sealed partial class SettingsViewModel : PageViewModel
 {
     readonly SettingsService? _service;
     readonly Dictionary<string, SettingRowViewModel> _rows = new();
@@ -161,7 +161,10 @@ internal sealed partial class SettingsViewModel : ObservableObject
         Show(result.State == ChangeState.Saved ? new ChangeResult(ChangeState.Pending, "This tab is back to its defaults.") : result);
     }
 
-    /// <summary>The window came back to the front: what the game's menu or an editor changed meanwhile is shown.</summary>
+    public override void OnShown() => ReloadIfChanged();
+    public override void OnWindowActivated() => ReloadIfChanged();
+
+    /// <summary>What the game's menu, an editor or SSBU Arena's own window changed meanwhile is shown.</summary>
     public void ReloadIfChanged()
     {
         _service?.Arena?.ReloadIfStale();

@@ -16,6 +16,10 @@
     <Setter Property="FontSize" Value="{DynamicResource DisplaySize}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
   </Style>
+  <!-- the Play page's big mode name -->
+  <Style Selector="TextBlock.display.hero">
+    <Setter Property="FontSize" Value="112" />
+  </Style>
   <Style Selector="TextBlock.wordmark">
     <Setter Property="FontFamily" Value="{DynamicResource DisplayFont}" />
     <Setter Property="FontSize" Value="{DynamicResource WordmarkSize}" />
@@ -78,8 +82,23 @@
     <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
   </Style>
 
+
+  <!-- ============================================================ pages -->
+  <!-- Grid.page / StackPanel.page: a page's outer margin (smaller in narrow or short windows: the end of this file). -->
+  <Style Selector=":is(Panel).page">
+    <Setter Property="Margin" Value="{DynamicResource PageMargin}" />
+  </Style>
+
   <!-- ============================================================ settings side nav -->
+  <Style Selector="TextBlock.tab-label">
+    <Setter Property="FontSize" Value="20" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="ScrollViewer.tab-body">
+    <Setter Property="Padding" Value="52,0,16,48" />
+  </Style>
   <Style Selector="ListBox.sidenav">
+    <Setter Property="Width" Value="300" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="0" />
@@ -302,4 +321,89 @@
     <Setter Property="CornerRadius" Value="19" />
     <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
   </Style>
+
+  <!-- ============================================================ cards, dialogs, progress -->
+  <!-- Border.card: a raised box (the background job cards at the bottom right; later mods, news) -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Padding" Value="18,14" />
+    <Setter Property="BoxShadow" Value="0 8 24 0 #66000000" />
+  </Style>
+  <Style Selector="Border.card.failed">
+    <Setter Property="BorderBrush" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <Style Selector="ProgressBar">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource LineBrush}" />
+    <Setter Property="MinHeight" Value="4" />
+  </Style>
+  <!-- Panel.scrim: the dimmed window behind a dialog; Border.dialog: the dialog -->
+  <Style Selector="Panel.scrim">
+    <Setter Property="Background" Value="#A6000000" />
+  </Style>
+  <Style Selector="Border.dialog">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="32,28" />
+    <Setter Property="Width" Value="520" />
+    <Setter Property="BoxShadow" Value="0 20 60 0 #99000000" />
+  </Style>
+  <!-- the dialog's yes button: the accent, or red when it throws something away -->
+  <Style Selector="Button.confirm">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="Button.confirm.danger">
+    <Setter Property="Background" Value="#DC2626" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+  <Style Selector="Button.confirm:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="Button.confirm.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#EF4444" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+  <Style Selector="Button.chrome.small">
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="30" />
+  </Style>
+
+  <!-- ============================================================ narrow and short windows
+       Like CSS @container queries: "topbar" is the top bar, "page" the page area (MainWindow.axaml). They are last in
+       this file on purpose: in Avalonia the later of two matching styles wins (not the more specific one, as in CSS). -->
+  <ContainerQuery Name="topbar" Query="max-width:1240">
+    <Style Selector="TextBlock.account-name"><Setter Property="IsVisible" Value="False" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="topbar" Query="max-width:1100">
+    <Style Selector="TextBlock.brand-suffix"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="StackPanel.brand"><Setter Property="Margin" Value="28,0,16,0" /></Style>
+    <Style Selector="ListBox.topnav > ListBoxItem"><Setter Property="Padding" Value="16,0" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1240">
+    <Style Selector=":is(Panel).page"><Setter Property="Margin" Value="48,32,48,0" /></Style>
+    <Style Selector="ListBox.sidenav"><Setter Property="Width" Value="250" /></Style>
+    <Style Selector="TextBlock.tab-label"><Setter Property="FontSize" Value="17" /></Style>
+    <Style Selector="ScrollViewer.tab-body"><Setter Property="Padding" Value="36,0,16,48" /></Style>
+    <Style Selector="ComboBox.setting, TextBox.setting"><Setter Property="Width" Value="260" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1080">
+    <!-- (the tabs by their icons only; the name is the icon's tooltip) -->
+    <Style Selector="ListBox.sidenav"><Setter Property="Width" Value="68" /></Style>
+    <Style Selector="TextBlock.tab-label"><Setter Property="IsVisible" Value="False" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1240">
+    <Style Selector="TextBlock.display.hero"><Setter Property="FontSize" Value="92" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-height:700">
+    <Style Selector="TextBlock.display"><Setter Property="FontSize" Value="54" /></Style>
+    <Style Selector="TextBlock.display.hero"><Setter Property="FontSize" Value="76" /></Style>
+    <Style Selector=":is(Panel).page"><Setter Property="Margin" Value="48,20,48,0" /></Style>
+  </ContainerQuery>
 </Styles>

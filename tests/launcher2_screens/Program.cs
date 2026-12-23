@@ -30,7 +30,14 @@ AppBuilder.Configure<App>()
 
 var model = App.CreateViewModel(project, "off", arena);
 arena?.LoadAsync().GetAwaiter().GetResult();
-var window = new MainWindow { DataContext = model, Width = 1440, Height = 900 };
+// --size WxH: the window's size in logical pixels (1280x720 is a 1920x1080 screen at 150% scaling); default 1440x900
+int sizeAt = Array.IndexOf(args, "--size");
+var size = sizeAt >= 0 ? args[sizeAt + 1].Split('x').Select(double.Parse).ToArray() : [1440, 900];
+bool tall = !args.Contains("--no-tall");
+// --theme "<name>": a built-in palette first (written to the folder, as choosing it on the page does)
+int themeAt = Array.IndexOf(args, "--theme");
+if (themeAt >= 0) model.Settings.Change("theme_preset", "builtin:" + args[themeAt + 1]);
+var window = new MainWindow { DataContext = model, Width = size[0], Height = size[1] };
 window.Show();
 int failures = 0;
 
@@ -46,16 +53,36 @@ void Capture(string name)
     using var frame = window.CaptureRenderedFrame();
     if (frame == null) { Console.Error.WriteLine("no frame: " + name); failures++; return; }
     string path = Path.Combine(output, name + ".png");
+#pragma warning disable CS0618   // (the PNG default; the newer overload wants encoder options it does not need)
     frame.Save(path);
+#pragma warning restore CS0618
     Console.WriteLine(path);
 }
 
 model.Show("Play");
-Capture("play");
+foreach (var mode in model.Play.Modes)
+{
+    model.Play.SelectedMode = mode;
+    Capture("play-" + mode.Title.ToLowerInvariant());
+}
 model.Show("Mods");
 Capture("mods");
+
+// the shared pieces every page uses: a background job's card, and a question over the window
+var job = Jobs.Instance.Start("Check and repair", cancel: () => { });
+job.Report("Checking the game files", 42);
+var failed = Jobs.Instance.Start("Make the stage backgrounds");
+failed.Fail("The game files are not there: run Check and repair first.");
+Capture("overlay-jobs");
+job.Finish();
+failed.DismissCommand.Execute(null);
+var asked = Dialogs.Instance.ConfirmAsync("Delete the shaders?", "The next Play prepares them again (about 10 minutes).", "Delete", danger: true);
+Capture("overlay-dialog");
+Dialogs.Instance.Current!.CancelCommand.Execute(null);
+if (asked.Result) { Console.Error.WriteLine("the dialog's Cancel answered yes"); failures++; }
+Jobs.Instance.All.Clear();
 model.Show("Settings");
-window.Height = 2400;   // (tall enough for a whole tab)
+if (tall) window.Height = 2400;   // (tall enough for a whole tab; --no-tall keeps the window's own height)
 foreach (var tab in model.Settings.Tabs.ToList())
 {
     model.Settings.SelectedTab = tab;
