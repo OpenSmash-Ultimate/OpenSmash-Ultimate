@@ -68,7 +68,7 @@ internal sealed partial class PlayViewModel : PageViewModel
     [ObservableProperty] private double _workingPercent;
     [ObservableProperty] private bool _workingIndeterminate = true;
 
-    // ---- where the start plays online (Change: Settings > Online), and how busy it is there (by the modes)
+    // ---- where the start plays online (Change: Settings > Online), and how busy it is there (the strip at the bottom)
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOnlineLine))] private string _onlineLine = "";
     public bool HasOnlineLine => OnlineLine.Length > 0;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasLive))] private string _liveText = "";
@@ -78,6 +78,7 @@ internal sealed partial class PlayViewModel : PageViewModel
     public LeaderboardViewModel? Board { get; }
     public bool ShowsBoard => Board != null && SelectedMode.Id == "ranked" && !IsPrivateOpen && !IsRoomOpen;
     [ObservableProperty] private bool _isLive;
+    [ObservableProperty] private string _liveTip = "";
     public string ChangeText => UiText.T("Change");
 
     // ---- the strip at the bottom
@@ -281,20 +282,21 @@ internal sealed partial class PlayViewModel : PageViewModel
         StatusText = string.Join("   ·   ", parts);
     }
 
-    // "● ONLINE NOW · NA EAST · 37 PLAYERS · 4 OPEN ROOMS" by the modes (the official servers), or where it plays instead.
+    // "● NA East · 37 players · 4 open rooms" in the strip at the bottom (the official servers), or where it plays instead.
     void Live(OnlinePlace? place)
     {
         if (place == null || _online == null) { (LiveText, IsLive) = ("", false); return; }
+        LiveTip = UiText.T("Settings > Online");
         if (!place.Official)
         {
-            LiveText = place.Lobby == "offline" ? UiText.T("Offline").ToUpperInvariant() : place.Mode.ToUpperInvariant();
+            LiveText = place.Mode;
             IsLive = place.Lobby != "offline";
             return;
         }
         string numbers = _online.NumbersText(place, brief: true);
         IsLive = _online.Asked && !_online.LobbyDown;
-        LiveText = (IsLive ? UiText.T("Online now") + "  ·  " + place.RegionLabel + (numbers.Length > 0 ? "  ·  " + numbers : "")
-                           : numbers.Length > 0 ? numbers : place.RegionLabel).ToUpperInvariant();
+        LiveText = IsLive ? place.RegionLabel + (numbers.Length > 0 ? "  ·  " + numbers : "") : numbers.Length > 0 ? numbers : place.RegionLabel;
+        LiveTip = IsLive ? UiText.T("Online now on the official servers") : numbers;
     }
 
     // What HDR's start plays on (OpenSmash.Core HdrQueue): its own Quickplay queue on the official servers, else the

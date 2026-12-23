@@ -51,15 +51,8 @@
     <Grid RowDefinitions="Auto,*,Auto">
       <!-- the modes -->
       <!-- how busy the official servers are, where the start plays (OnlineStatus), at the right of the modes -->
-      <Grid ColumnDefinitions="Auto,*" Margin="52,24,52,0">
-      <!-- (a narrow window cuts the line short rather than running it into the modes) -->
-      <DockPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="24,0,0,0" IsVisible="{Binding HasLive}"
-                 ToolTip.Tip="{Binding LiveText}">
-        <Ellipse DockPanel.Dock="Left" Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" Margin="0,0,8,0" />
-        <TextBlock Text="{Binding LiveText}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
-                   TextTrimming="CharacterEllipsis" />
-      </DockPanel>
-      <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left">
+      <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left"
+               Margin="52,24,52,0">
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
         </ListBox.ItemsPanel>
@@ -72,7 +65,6 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
-      </Grid>
 
       <Grid Grid.Row="1" Margin="72,0,52,24" ColumnDefinitions="*,Auto">
 
@@ -261,12 +253,18 @@
 
       <!-- ======================== READY · the game's version · the mods on; the play log and the game files check -->
       <Border Grid.Row="2" Classes="play-strip">
-        <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
           <Ellipse Classes="ready-dot" Classes.on="{Binding IsReady}" VerticalAlignment="Center" />
           <TextBlock Grid.Column="1" Text="{Binding ReadyText}" FontWeight="Bold" FontSize="14" Margin="10,0,18,0" VerticalAlignment="Center" />
           <TextBlock Grid.Column="2" Classes="help" FontSize="14" Text="{Binding StatusText}" VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
+          <!-- how busy the official servers are (OnlineStatus), or where the game plays instead -->
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="18,0,28,0"
+                      IsVisible="{Binding HasLive}" ToolTip.Tip="{Binding LiveTip}">
+            <Ellipse Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" />
+            <TextBlock Classes="help" FontSize="14" Text="{Binding LiveText}" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
             <Button Classes="link" FontSize="14" Command="{Binding OpenPlayLogCommand}"><TextBlock Text="{Binding PlayLogText}" /></Button>
             <Button Classes="link" FontSize="14" Command="{Binding OpenGameFilesCommand}"><TextBlock Text="{Binding GameFilesText}" /></Button>
           </StackPanel>
