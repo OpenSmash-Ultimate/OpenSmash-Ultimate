@@ -46,6 +46,24 @@ namespace OpenSmash.Core
             return File.Exists(Path.Combine(modules, "romfs.cfg")) && !File.Exists(Path.Combine(modules, "romfs.crypt"));
         }
 
+        /// <summary>the free space a new install asks for, in GB, with the setting off (tools\install_opensmash.ps1 $NeedDiskGb)</summary>
+        public const double CopyNeedGb = 45;
+
+        /// <summary>the same with it on (Get-SetupNeedGb there, the same four figures): 8 when Windows stores the build's files
+        /// compressed and OpenSmash's own compiler makes most of the game; more without either</summary>
+        public static double SetupNeedGb(bool compresses, bool slow) => compresses ? (slow ? 11 : 8) : (slow ? 18 : 11);
+
+        /// <summary>whether Windows can store files of this folder's drive compressed: NTFS alone (Test-DriveCompresses)</summary>
+        public static bool Compresses(string path)
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path)) ?? "").DriveFormat == "NTFS"; }
+            catch { return false; }
+        }
+
+        /// <summary>whether OpenSmash's own compiler is known not to run here (Test-SlowCompiler)</summary>
+        public static bool SlowCompiler(string root) =>
+            SmartAppControl.On(SmartAppControl.State()) || File.Exists(Path.Combine(root, "build", "occ", "blocked.txt"));
+
         public static void SetSaving(string root, bool on)
         {
             Directory.CreateDirectory(Path.Combine(root, "config"));

@@ -1103,6 +1103,13 @@ static class Program
         File.WriteAllText(Path.Combine(droot, "config", "save_disk.txt"), "ON \r\n");
         Check(DiskSpace.Saving(droot), "save disk space: read whatever the case and line ending");
         Check(DiskSpace.DataInPlace == "SSBU_DATA_IN_PLACE" && DiskSpace.Trim == "SSBU_TRIM" && DiskSpace.TrimWhat == "c,nsp,map,img", "save disk space: the build's own switches");
+        // (the installer's own figures, tests/test_installer.py Get-SetupNeedGb: the window and the setup ask for the same)
+        Check(DiskSpace.SetupNeedGb(true, false) == 8 && DiskSpace.SetupNeedGb(true, true) == 11 && DiskSpace.SetupNeedGb(false, false) == 11
+              && DiskSpace.SetupNeedGb(false, true) == 18 && DiskSpace.CopyNeedGb == 45, "save disk space: the free space a setup asks for");
+        Check(!DiskSpace.Compresses(@"\\nowhere\x"), "save disk space: a drive that cannot be asked counts as one that does not compress");
+        Directory.CreateDirectory(Path.Combine(droot, "build", "occ"));
+        File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");
+        Check(DiskSpace.SlowCompiler(droot), "save disk space: our compiler blocked at the last build: the space for the slower one");
         Directory.Delete(droot, true);
 
         // the game file the data is read from in place, moved (GameSource.cs): found missing, a wrong file refused, the

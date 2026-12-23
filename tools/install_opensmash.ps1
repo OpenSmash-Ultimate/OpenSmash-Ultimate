@@ -17,7 +17,7 @@ Steps, each skipped when it is already done, so running it again carries on wher
                isa.py; when Windows cannot be asked, the processor's name: SSBU_ISA=avx2 is set for
                the build when it says AVX2, unless SSBU_ISA chose for the last build, which build\
                isa.txt keeps, and a family without SSE4.2 stops it), the installed RAM, the free
-               space on this drive (about 16 GB for the build). A failed check stops with a plain
+               space on this drive (about 8 GB for the build). A failed check stops with a plain
                message.
   3. python    a Python 3.10 or newer with the packages (deps\python, then python on the PATH, then
                the py launcher); otherwise python.org's embeddable Python 3.14 into deps\python, with

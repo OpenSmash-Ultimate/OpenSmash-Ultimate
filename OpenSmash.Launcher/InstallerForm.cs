@@ -71,7 +71,6 @@ namespace OpenSmash.Launcher
         sealed class Check { public string Level = "", What = "", Msg = ""; }
         List<Check> _checks = new();
         string _checkNote = "Checking this PC\u2026";
-        double _buildGb = 8.0, _dumpGb = 17.0;     // precheck.py sends its own numbers
 
         // Background processes
         Proc? _scanFind, _scanPre, _job;
@@ -149,7 +148,7 @@ namespace OpenSmash.Launcher
             AddField("prodkeys", "PROD.KEYS", "REQUIRED", "Your console keys: needed to read package files.");
             AddField("firmware", "FIRMWARE", "OPTIONAL", "Only the fonts change. With your firmware: the console's own fonts, Chinese / Japanese / Korean text included. Without: open-source fonts (same game, Asian characters missing).");
             AddField("dlc", "DLC", "OPTIONAL", "Extra packages (costumes, fighters, spirits). Not needed to run: they only unlock their content.");
-            AddField("buildloc", "INSTALL TO", "ABOUT 16 GB", "Where the game's data and the build go: about 16 GB free while it installs, about 7 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
+            AddField("buildloc", "INSTALL TO", "ABOUT 8 GB", "Where the game's data and the build go: about 8 GB free while it installs, about 6 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
             _f["buildloc"].Value = buildDir;
 
             Text = "OpenSmash-Ultimate";
@@ -274,40 +273,36 @@ namespace OpenSmash.Launcher
             catch { return null; }
         }
 
-        // Save disk space (on by default in a new install since 0.6.4, OpenSmash.Core DiskSpace): the game's data read from
-        // the game's own file, so no unpacked copy - only the update applied over it and the modules (measured: 4.6 GB);
-        // the build's peak is its C and objects before the trim and the compression (measured 10.5 GB with the compiler, when
-        // clang makes all of it). A clean install took 8.0 GB at its worst moment and 6.7 GB once done; about 14.5 when
-        // OpenSmash's own compiler cannot run. The sum is the installer's own figure (tools\install_opensmash.ps1, $NeedDiskGb).
-        const double SlimBuildGb = 11.0, SlimDataGb = 5.0;
-
-        // The same sum as precheck.py check_disk (Save disk space off), or the measured one (on).
+        // What the installer's own check asks for (tools\install_opensmash.ps1, the same figures: OpenSmash.Core DiskSpace), so the
+        // line here never says "not enough" where the setup would go on. Save disk space on: the game's data is read from the
+        // game's own file (a clean install took 6.4 GB at its worst moment and 6.1 GB once done, 23/12/2026); off: with its
+        // unpacked copy.
         (double Gb, string Text) GetNeedGB()
         {
             string loc = GetChosenBuild(), b = Val("base");
-            bool slim = OpenSmash.Core.DiskSpace.Saving(loc);
-            double buildGb = slim ? SlimBuildGb : _buildGb, dumpGb = slim ? SlimDataGb : _dumpGb;
-            double n = buildGb;
-            var parts = new List<string> { $"build {buildGb:N0} GB" };
-            bool haveDump = IsDir(b) || File.Exists(Path.Combine(loc, "dump", "romfs", "data.arc"));
-            if (!haveDump)
+            bool slim = DiskSpace.Saving(loc);
+            double n;
+            var parts = new List<string>();
+            if (slim)
             {
-                n += dumpGb; parts.Add(slim ? UiLocale.Interpolate($"game data {dumpGb:N0} GB (read from your game file)") : UiLocale.Interpolate($"unpacked game {dumpGb:N0} GB"));
-                double t = 0;
-                // (Save disk space: an update's plain copy goes before the build, whose peak is larger; the game's own, an
-                // .nsz of more than 6 GB, stays: its data is read from there)
-                foreach (var p in new[] { b, Val("update") })
-                    if (p.EndsWith(".nsz", StringComparison.OrdinalIgnoreCase) && IsFile(p) && (!slim || new FileInfo(p).Length > 6L << 30)) t += new FileInfo(p).Length;
-                if (t > 0 && slim)
-                {
-                    double tg = Math.Round(t * 1.25 / 1073741824.0, 1);
-                    n += tg; parts.Add(UiLocale.Interpolate($"{tg:N0} GB for a plain copy of the .nsz"));
-                }
-                else if (t > 0)
-                {
-                    double tg = Math.Round(t * 1.25 / 1073741824.0, 1);
-                    n += tg; parts.Add(UiLocale.Interpolate($"{tg:N0} GB for a while to decompress the .nsz"));
-                }
+                n = DiskSpace.SetupNeedGb(DiskSpace.Compresses(loc), DiskSpace.SlowCompiler(loc));
+                parts.Add(UiLocale.Interpolate($"{n:N0} GB for the build, the game read from your game file"));
+            }
+            else
+            {
+                const double copyGb = 17;
+                n = DiskSpace.CopyNeedGb - copyGb;
+                parts.Add($"build {n:N0} GB");
+                if (IsDir(b) || File.Exists(Path.Combine(loc, "dump", "romfs", "data.arc"))) return (n, parts[0]);
+                n += copyGb;
+                parts.Add(UiLocale.Interpolate($"unpacked game {copyGb:N0} GB"));
+            }
+            // (an .nsz of more than 6 GB holds the game itself: its data is read from a plain copy, which stays; an update's
+            // copy goes before the build and is in the figures above - Get-NszGameGb)
+            if (b.EndsWith(".nsz", StringComparison.OrdinalIgnoreCase) && IsFile(b) && new FileInfo(b).Length is > (6L << 30) and var size)
+            {
+                double tg = Math.Round(size * 1.25 / 1073741824.0, 1);
+                n += tg; parts.Add(UiLocale.Interpolate($"{tg:N0} GB for a plain copy of the .nsz"));
             }
             return (n, string.Join(" + ", parts));
         }
@@ -480,7 +475,7 @@ namespace OpenSmash.Launcher
         {
             using var d = new FolderBrowserDialog
             {
-                Description = "Install location: a folder on a drive with about 16 GB free (the game's data and the build go there)",
+                Description = "Install location: a folder on a drive with about 8 GB free (the game's data and the build go there)",
                 UseDescriptionForTitle = true,
                 ShowNewFolderButton = true
             };
@@ -592,11 +587,6 @@ namespace OpenSmash.Launcher
                     foreach (var c in doc.RootElement.EnumerateArray())
                     {
                         res.Add(new Check { Level = Str(c, "level"), What = Str(c, "what"), Msg = Str(c, "msg") });
-                        if (Str(c, "what") == "Disk space" && Num(c, "build_gb") is double bg)
-                        {
-                            _buildGb = bg;
-                            _dumpGb = Num(c, "dump_gb") ?? _dumpGb;
-                        }
                         var m = Regex.Match(Str(c, "msg"), @"--jobs (\d+)");
                         if (Str(c, "what") == "Memory" && m.Success && int.TryParse(m.Groups[1].Value, out int j) && j >= 1 && j <= 64)
                         {
