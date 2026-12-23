@@ -67,6 +67,7 @@ meanwhile.
 """
 import argparse
 import atexit
+import contextlib
 import errno
 import filecmp
 import hashlib
@@ -75,6 +76,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -533,14 +535,14 @@ class DataCheck:
 
     @staticmethod
     def wanted():
-        return not LINUX and not MACOS and os.environ.get("SSBU_VERIFY_LATER", "1").strip() != "0"
+        return not LINUX and os.environ.get("SSBU_VERIFY_LATER", "1").strip() != "0"
 
     def start(self):
         self.started, self.before = time.time(), self.digest()
         env = dict(os.environ)
         env.setdefault("SSBU_VERIFY_JOBS", "2")   # (the disk is its limit; the processors are the build's)
         self.proc = subprocess.Popen(self.args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                     encoding="utf-8", errors="replace")
+                                     encoding="utf-8", errors="replace", **({"start_new_session": True} if MACOS else {}))
         atexit.register(self.stop)   # (a build that fails does not leave it running)
         self.thread = threading.Thread(target=self.follow, daemon=True)
         self.thread.start()
@@ -569,6 +571,10 @@ class DataCheck:
 
     def stop(self):
         if self.proc.poll() is None:   # (with its worker processes)
+            if MACOS:   # (a session of its own: start)
+                with contextlib.suppress(OSError):
+                    os.killpg(self.proc.pid, signal.SIGTERM)
+                return
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
 
@@ -1858,6 +1864,7 @@ def build(a):
     if old:
         upgrade_old_folder(old, game, the_program()[2], keys)
 
+    ahead = MacAhead(getattr(a, "game_dll", False)) if MACOS and not a.prepare_only and not (exefs_done and romfs_done) else None
     log(shown("\n[4/9] Copy the game's program (dump\\exefs)"))
     if exefs_done:
         if game:
@@ -2009,7 +2016,12 @@ def build(a):
         if LINUX:
             build_linux_program(jobs, dll, gen_jobs)
         elif MACOS:
+            if ahead:
+                ahead.finish()
             build_mac_program(jobs, dll, gen_jobs)
+            if data_check and data_check.finish():
+                build_mac_program(jobs, dll, gen_jobs)
+            data_check = None
         else:
             import cc
             if not cc.SDL3_DLL:
@@ -2104,6 +2116,33 @@ def build_linux_program(jobs, dll=False, gen_jobs=None):
         "The build failed (see above). " + retry)
 
 
+class MacAhead:
+    """macOS: the part of the build that no game file changes (the runtime and the codecs: build_mac.py --ahead) compiled while
+    the game's files are read, which leaves most processors idle. Whatever comes of it the build is the same: what is not
+    there, or not up to date, it compiles as before. SSBU_RUNTIME_AHEAD=0: nothing ahead."""
+    def __init__(self, dll=False):
+        self.proc = None
+        if os.environ.get("SSBU_RUNTIME_AHEAD", "").strip() == "0":
+            return
+        try:
+            self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--ahead", "--port", ROOT,
+                                          *(["--game-dll"] if dll else [])],
+                                         cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            return
+        atexit.register(self.stop)
+        log("  the program's own part is compiled in the background meanwhile")
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:   # (with its compilers)
+            with contextlib.suppress(OSError):
+                os.killpg(self.proc.pid, signal.SIGTERM)
+
+    def finish(self):
+        if self.proc:
+            self.proc.wait()
+
+
 def build_mac_program(jobs, dll=False, gen_jobs=None):
     """build-mac/OpenSmash.app: the game's C generated into build/, then compiled and linked for
     macOS, with the Mac kept from sleeping while this runs (an idle Mac would stop the build). dll:
@@ -2118,8 +2157,7 @@ def build_mac_program(jobs, dll=False, gen_jobs=None):
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
-    log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
-        "runtime/recomp.h changed; if it stops, run this again to carry on")
+    log("  this takes a few minutes, more on an older Mac; if it stops, run this again to carry on")
     log("  the game's code, as C and by OpenSmash's own compiler:")
     run([sys.executable, os.path.join("tools", "mac", "gen_mac.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
          "--jobs", str(gen_jobs or jobs)],

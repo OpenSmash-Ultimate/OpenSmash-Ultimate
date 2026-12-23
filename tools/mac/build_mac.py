@@ -576,7 +576,8 @@ def runtime_command():
     return subprocess.list2cmdline([CLANG, *CFLAGS, *RUNTIME_INCLUDES, *RUNTIME_DEFINES]) + "\n"
 
 
-def runtime_jobs():
+def runtime_jobs(ahead=False):
+    """The runtime's files to compile; ahead: those alone that do not depend on the game's modules."""
     stamp = os.path.join(OBJ, "rt", "cflags.txt")
     try:
         with open(stamp, encoding="utf-8") as f:
@@ -589,7 +590,7 @@ def runtime_jobs():
         if every or needs(obj, src, *headers):
             jobs.append((src, obj, "-O2", RUNTIME_INCLUDES + RUNTIME_DEFINES
                          + (GAME_DLL_CXX if GAME_DLL and src.endswith(".cpp") else [])))
-    for src, obj, flags in generated_sources() + (library_sources() if GAME_DLL else []) + [landing_source()]:
+    for src, obj, flags in ([] if ahead else generated_sources() + (library_sources() if GAME_DLL else [])) + [landing_source()]:
         if every or needs(obj, src, *headers):
             jobs.append((src, obj, "-O1", flags))
     return jobs
@@ -825,20 +826,23 @@ def main():
     if not os.path.isfile(os.path.join(SDL3_FRAMEWORK, "Headers", "SDL.h")):
         raise SystemExit(f"SDL3.framework is not in {SDL3_DIR}: Install OpenSmash.command downloads it "
                          "(SSBU_SDL3_DIR names another folder holding one)")
-    if not modules() and "--runtime-only" not in sys.argv:
+    ahead = "--ahead" in sys.argv   # (tools/build_game.py's, while the game's files are read: what the game does not change)
+    if not modules() and "--runtime-only" not in sys.argv and not ahead:
         raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/mac/gen_mac.py all)")
     print(f"game tree: {PORT}")
-    if "--runtime-only" not in sys.argv:
+    if "--runtime-only" not in sys.argv and not ahead:
         use_tree()
     if "--link-only" not in sys.argv:
         STEPS = new_ladder()
         try:
             overlay_font()
-            compiled = compile_all(runtime_jobs(), "runtime")
+            compiled = compile_all(runtime_jobs(ahead), "runtime")
             with open(os.path.join(OBJ, "rt", "cflags.txt"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(runtime_command())   # (a file that did not compile has no object: it is tried again)
             if not compiled:
                 return False
+            if ahead:
+                return bool(codecs())
             if "--runtime-only" in sys.argv:
                 return True
             CLEAN = tidy.from_env(PORT)
