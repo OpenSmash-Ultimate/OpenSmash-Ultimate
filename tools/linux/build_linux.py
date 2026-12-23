@@ -43,6 +43,7 @@ import game_dll  # noqa: E402
 import isa  # noqa: E402
 import ladder  # noqa: E402
 import objcache  # noqa: E402
+import occ_build  # noqa: E402
 import progress  # noqa: E402
 
 
@@ -101,6 +102,13 @@ def modules():
         found += [(n, os.path.join(nro, n), os.path.join(OUT, "nro", n)) for n in sorted(os.listdir(nro))
                   if os.path.exists(os.path.join(nro, n, "manifest.tsv"))]
     return [m for m in found if os.path.exists(os.path.join(m[1], "manifest.tsv"))]
+
+
+def module_objects(src_dir):
+    """The names of the objects a module's C makes (its folder may hold others: with another division of its functions into
+    files, or with OpenSmash's own compiler, tools/occ_build.py, on or off, an older build had more)."""
+    with open(os.path.join(src_dir, "manifest.tsv")) as f:
+        return {line.split("\t")[0][:-2] + ".o" for line in f.read().splitlines() if line} | {"g_module.o"}
 
 
 def use_tree():
@@ -205,6 +213,9 @@ def game_jobs():
             jobs.append(job)
             ESTIMATES[job[0]], INFOS[obj] = info.estimate, info
         record.save()   # (the sources' digests: the next build reads only the files that changed)
+        old = [n for n in os.listdir(out_dir) if n.startswith("g") and n.endswith(".o")] if os.path.isdir(out_dir) else []
+        for n in set(old) - module_objects(src_dir):   # (gigabytes, once most functions go to our own compiler)
+            os.remove(os.path.join(out_dir, n))
     if objcache.summary(why):
         print(f"game: {objcache.summary(why)}")
     return jobs
@@ -446,8 +457,12 @@ def link():
     rt_out = os.path.join(OUT, "rt")
     objs += sorted(os.path.join(rt_out, n) for n in os.listdir(rt_out) if n.endswith(".o"))
     library = sorted(os.path.join(LIBRARY_OBJ, n) for n in os.listdir(LIBRARY_OBJ) if n.endswith(".o")) if GAME_DLL else None
-    for _name, _src, out_dir in modules():
-        (objs if library is None else library).extend(sorted(os.path.join(out_dir, n) for n in os.listdir(out_dir) if n.endswith(".o")))
+    for name, src_dir, out_dir in modules():
+        ours, why = occ_build.linux_objects(src_dir, ISA)
+        if why:
+            print(f"link failed\n{name}: {why}")
+            return False
+        (objs if library is None else library).extend([os.path.join(out_dir, n) for n in sorted(module_objects(src_dir))] + ours)
     if os.path.exists(LIBRARY):   # (a --game-dll build's: made again below, or not wanted)
         os.remove(LIBRARY)
     exe = os.path.join(OUT, "ssbu")

@@ -31,6 +31,8 @@ typedef int8_t i8; typedef int32_t i32; typedef int64_t i64;
 #define EXPORT __declspec(dllexport)
 #else
 #define EXPORT __attribute__((visibility("default")))
+#define valloc occ_valloc       /* (glibc's stdlib.h has functions of these names) */
+#define setstate occ_setstate
 #endif
 
 /* ------------------------------------------------------------------ interface (occ_opt.py's ctypes structures) */
@@ -2212,11 +2214,6 @@ static int function(J *j, Fn f) {
         GROW(j->stub, j->nstub, j->cstub, 1); memset(&j->stub[j->nstub], 0, sizeof(Stub));
         j->stub[j->nstub].target = ~3u; j->stub[j->nstub].at = (i32)BLOCK(j->sc[k].lp); j->sc[k].land = j->nstub++;
     }
-    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target == ~3u) {
-        char name[64]; u32 t = (u32)j->stub[k].at; reserve(j, 64);
-        j->stub[k].at = (i32)j->n; mov_rr(j, RDI, RAX, 1);
-        snprintf(name, sizeof name, "occ_%s_caught", in->tag); call_sym(j, symbol(j, name)); jump(j, -1, t);
-    }
     for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target != ~2u && j->stub[k].target != ~3u) {
         FOR(j, FOR_STUB, k);
         Stub st = j->stub[k]; reserve(j, 4096); j->vlock = 0;
@@ -2258,6 +2255,11 @@ static int function(J *j, Fn f) {
             if (!j->stub_unwind) { static const u8 ui[8] = {1, 4, 1, 0, 4, 0x42, 0, 0}; GROW(j->u, j->un, j->ucap, 8); memcpy(j->u + j->un, ui, 8); j->stub_unwind = j->un + 1; j->un += 8; }
             GROW(j->pd, j->npd, j->cpd, 1); j->pd[j->npd].begin = (u32)j->stub[k].at; j->pd[j->npd].end = j->n; j->pd[j->npd++].unwind = j->stub_unwind - 1;
         }
+    }
+    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target == ~3u) {                /* (last: what is before them is what the convention makes in a Windows object too) */
+        char name[64]; u32 t = (u32)j->stub[k].at; reserve(j, 64);
+        j->stub[k].at = (i32)j->n; mov_rr(j, RDI, RAX, 1);
+        snprintf(name, sizeof name, "occ_%s_caught", in->tag); call_sym(j, symbol(j, name)); jump(j, -1, t);
     }
     FOR(j, FOR_FUNCTION, 0);
     for (u32 k = 0; k < j->nfix; k++) {

@@ -48,6 +48,7 @@ XFER = ("SSBU_REGCACHE", "SSBU_DYNAMIC_JUMPS", "SSBU_FLAGS_XFER")
 import cc
 import occ
 import occ_opt
+from occtest import as_built
 
 NUMBER = re.compile(r"(?<![\w.])(?<![pP][+-])(0x[0-9A-Fa-f]+|\d+)(ull|ll|u|)(?![\w.])")
 KIND = {"ull": "p[{}]", "ll": "(i64)p[{}]", "u": "(u32)p[{}]", "": "(int)p[{}]"}
@@ -102,21 +103,6 @@ def abi_header(folder):
 def abi_helpers(text):
     """occ.helpers_c's functions, declared so."""
     return re.sub(r"^(void ow_|void occ_\w+_fp\(|GuestFn \*occ_\w+_target\()", r"__attribute__((sysv_abi)) \1", text, flags=re.M) if SYSV else text
-
-
-_mods = {}
-
-
-def as_built(dump, mod, name, base, found, funcs):
-    """What the build tells the Lifter of this module beside its functions: where setjmp is, and the callees that see all of
-    their caller's registers (tools/hooks.txt; recomp._build)."""
-    import recomp
-    from nso import Module
-    if dump not in _mods:
-        _mods[dump] = recomp.hook_imports({n: Module(os.path.join(dump, "exefs", n)) for n in ("main", "subsdk0", "sdk")})
-    native = recomp.native_only(recomp.forwards(mod, base, found, funcs, name))
-    callees, callers = recomp.resolve_hooks(mod, base, dict(funcs), name, set(found), _mods[dump], native)
-    return {"setjmp": recomp.setjmp_targets(mod), "exact_callees": callees, "exact_callers": callers}
 
 
 class Sweep:

@@ -20,7 +20,10 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(TOOLS, "occ_opt.c")
 E_ENTRY, E_HOOKABLE, E_EXACT, E_SETJMP, E_EXACT_CALLER, E_DEFINED = 1, 2, 4, 8, 16, 32
 u8, u32, u64 = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_uint64
-LINUX = sys.platform.startswith("linux")   # (which convention and object file, unless a Module is told: Module.sysv, .elf)
+HOST_LINUX = sys.platform.startswith("linux")
+# The convention and the object format, unless a Module is told (Module.sysv, .elf): the system's, or SSBU_OCC_SYSTEM=linux
+# where the Linux build is made on Windows.
+LINUX = os.environ.get("SSBU_OCC_SYSTEM", sys.platform).startswith("linux")
 
 
 class In(ctypes.Structure):
@@ -39,11 +42,24 @@ def digest():
 _dll = {}
 
 
+def linux_clang():
+    """The clang the Linux build compiles with (tools/linux/toolchain.py)."""
+    folder = os.path.join(TOOLS, "linux")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    try:
+        from toolchain import CLANG
+    except SystemExit as e:   # (none on this PC: the build itself says so)
+        raise RuntimeError(str(e)) from e
+    return CLANG
+
+
 def dll(folder=None, anew=False):
     """The compiler, built in `folder` (default build/occ) unless this source's is there. anew: made again even so (the
     one there did not load)."""
     folder = folder or os.path.join(os.path.dirname(TOOLS), "build", "occ")
-    path = os.path.join(folder, f"occ_opt_{digest()}.dll")
+    ext = ".so" if HOST_LINUX else ".dll"
+    path = os.path.join(folder, f"occ_opt_{digest()}{ext}")
     if path not in _dll:
         if anew and os.path.exists(path):
             try:
@@ -54,19 +70,23 @@ def dll(folder=None, anew=False):
             import cc
             os.makedirs(folder, exist_ok=True)
             tmp = os.path.join(folder, f"tmp_{os.getpid()}")
-            win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []
-            r = subprocess.run([cc.CLANG, "/nologo", "/O2", "/MT", "/LD", "/D_CRT_SECURE_NO_WARNINGS", "/W3", *win, SOURCE,
-                                "/Fo" + tmp + ".obj", "/Fe" + tmp + ".dll"], capture_output=True, text=True, errors="replace")
+            if HOST_LINUX:
+                command = [linux_clang(), "-O2", "-shared", "-fPIC", "-fvisibility=hidden", "-w", SOURCE, "-o", tmp + ext]
+            else:
+                win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []
+                command = [cc.CLANG, "/nologo", "/O2", "/MT", "/LD", "/D_CRT_SECURE_NO_WARNINGS", "/W3", *win, SOURCE,
+                           "/Fo" + tmp + ".obj", "/Fe" + tmp + ext]
+            r = subprocess.run(command, capture_output=True, text=True, errors="replace")
             if r.returncode:
                 raise RuntimeError(f"tools/occ_opt.c did not compile:\n{r.stdout}{r.stderr}")
             try:
-                os.replace(tmp + ".dll", path)
+                os.replace(tmp + ext, path)
             except OSError:   # (another process put it there first)
                 if not os.path.exists(path):
                     raise
-            for ext in (".obj", ".lib", ".exp"):
-                if os.path.exists(tmp + ext):
-                    os.remove(tmp + ext)
+            for more in (".obj", ".lib", ".exp"):
+                if os.path.exists(tmp + more):
+                    os.remove(tmp + more)
         d = ctypes.CDLL(path)
         d.occ_scan.restype = d.occ_compile.restype = u64
         d.occ_scan.argtypes = [ctypes.POINTER(In), ctypes.c_void_p, u64]
@@ -172,7 +192,7 @@ class Module:
         keep = [ctypes.create_string_buffer(b, len(b) or 1) for b in (self._fn, self.pads, self.tabs, self.targets, getattr(self, "words", b""))]
         s.fn, s.pad, s.tab, s.targets, s.word = (ctypes.addressof(k) for k in keep)
         s.nfn, s.npad, s.ntab, s.nword = len(funcs), self.npad, self.ntab, getattr(self, "nword", 0)
-        s.entry, s.tag, s.path = ctypes.addressof(self.entry), self.tag.encode(), os.fsencode(path) if LINUX else path.encode("mbcs")
+        s.entry, s.tag, s.path = ctypes.addressof(self.entry), self.tag.encode(), os.fsencode(path) if HOST_LINUX else path.encode("mbcs")
         s._keep = keep
         import cc
         s.isa = 2 if cc.ISA == "avx2" else 1   # (tools/isa.py; the oldest it builds for is x86-64-v2)
