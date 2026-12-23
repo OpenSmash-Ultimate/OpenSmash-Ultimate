@@ -23,6 +23,7 @@
 #include "fight_test.h"
 #include "input_seq.h"
 #include "pad.h"
+#include "perf_fight.h"
 
 static int failures, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -143,6 +144,11 @@ int rb_ra_predicting(void) { return 0; }   /* (hle_rb_core.c: run-ahead, off her
 int net_match_on(void) { return 0; }       /* (hle_rb_core.c: no networked match here) */
 int input_seq2_on(void) { return 0; }      /* (hle_hid.c: player 2's sequence, SSBU_SEQ2: off here) */
 int input_seq_on(void) { return 0; }       /* (hle_hid.c: SSBU_SEQ, off here) */
+int net_match_now(void) { return 0; }      /* (host.c: no online match here) */
+int results_fighter_key(uint64_t ui_chara, char *out, size_t cap) { (void)ui_chara; if (cap) *out = 0; return 0; }   /* (net_results.c) */
+void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage) { (void)idx; (void)chara; (void)stage; }   /* (debug_perf_session.c: tests/test_perf_fights.py) */
+void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t cap)) { (void)key; }
+void perf_fight_flag(int fight, int online, unsigned stage_id) { (void)fight; (void)online; (void)stage_id; }
 int pad_get(u32 slot, PadState *out) { (void)slot; (void)out; return 0; }   /* (hle_pad.c: no pad on any slot here) */
 static LPTHREAD_START_ROUTINE thread_fn;
 static int threads;

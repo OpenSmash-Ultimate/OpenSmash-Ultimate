@@ -10,12 +10,21 @@ import coldcode  # noqa: E402
 import occ_build  # noqa: E402
 import occ_opt  # noqa: E402
 
+class OnWindows:
+    """occ_build's sys as on Windows, the one system our own compiler is for (occ_build.mode): its lists are tested everywhere."""
+    platform = "win32"
+
+    def __getattr__(self, name):
+        return getattr(sys, name)
+
+
 FUNCS = [(a, 0x10) for a in (0x10, 0x20, 0x30, 0x40)]
 
 
 class Chosen(unittest.TestCase):
     def setUp(self):
         self.dir, self.was = tempfile.mkdtemp(), occ_build.UNTESTED
+        occ_build.sys = OnWindows()
         self.module = os.path.join(self.dir, "main")
         with open(self.module, "wb") as f:
             f.write(b"module bytes")
@@ -24,8 +33,13 @@ class Chosen(unittest.TestCase):
         self.untested(occ_opt.digest(), f"main {self.sha} 30\n")
 
     def tearDown(self):
-        occ_build.UNTESTED = self.was
+        occ_build.UNTESTED, occ_build.sys = self.was, sys
         occ_build._compiler_listed.cache_clear()
+
+    def test_not_on_another_system(self):
+        occ_build.sys = OnWindows()
+        occ_build.sys.platform = "linux"
+        self.assertEqual((self.chosen(), occ_build.fingerprint_tag("main", self.env)), (set(), ""))
 
     def write(self, name, text):
         path = os.path.join(self.dir, name)

@@ -32,7 +32,7 @@ static double ft_max, shader_wait_ms, refresh_ms = 1000.0 / 60.0;
 static unsigned rb_fights, rb_desyncs, rb_depth_max;
 static unsigned long long rb_over;   /* (catch-ups longer than a refresh) */
 static unsigned long long commit_peak_mb, avail_min_mb = ~0ull;
-static volatile long busy;
+static volatile LONG busy;
 
 static double now_ms(void) {
     LARGE_INTEGER c;
@@ -95,11 +95,11 @@ typedef struct {
 } Fight;
 static Times screens[SCREENS];
 static Fight cur, done;
-static volatile long done_state;           /* done: 0 free, 1 to be written, 2 being written */
+static volatile LONG done_state;           /* done: 0 free, 1 to be written, 2 being written */
 static volatile unsigned flag_stage;
-static volatile long flag_on, flag_online; /* the ready-go flag, and an online match at its last rise */
+static volatile LONG flag_on, flag_online; /* the ready-go flag, and an online match at its last rise */
 static int in_fight, off_frames, fights_n, lines_n;
-static struct { unsigned long long stage, chara[8]; double t; volatile long fresh, loading; } setup;
+static struct { unsigned long long stage, chara[8]; double t; volatile LONG fresh, loading; } setup;
 static double load_max;
 static long long skipped_before;
 static int async_kick(void);
