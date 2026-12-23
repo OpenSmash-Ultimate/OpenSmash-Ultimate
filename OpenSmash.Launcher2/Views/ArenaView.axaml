@@ -4,7 +4,7 @@
              x:Class="OpenSmash.Launcher2.Views.ArenaView"
              x:DataType="vm:ArenaViewModel">
   <!-- Settings > Manage install > SSBU Arena (ViewModels/ArenaViewModel.cs) -->
-  <StackPanel Spacing="18" Margin="0,22,0,0" MaxWidth="900" HorizontalAlignment="Left">
+  <StackPanel Spacing="14" Margin="0,16,0,0" MaxWidth="900" HorizontalAlignment="Left">
     <TextBlock Classes="help" Text="{Binding AboutText}" TextWrapping="Wrap" />
     <Border Classes="panel" Classes.bad="{Binding IsError}">
       <StackPanel Spacing="10">

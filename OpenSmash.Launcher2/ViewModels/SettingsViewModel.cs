@@ -143,7 +143,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowsRows));
         OnPropertyChanged(nameof(HasBack));
         OnPropertyChanged(nameof(BodyTitle));
-        BackText = "‹  " + (SelectedTab?.Title ?? "");
+        BackText = SelectedTab?.Title ?? "";
         if (ReferenceEquals(_shownBody, Body)) return;
         _shownBody?.OnHidden();
         _shownBody = Body;
@@ -174,7 +174,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
         foreach (var tab in Tabs) tab.Title = UiText.T(tab.Id);
         foreach (var heading in Nav.OfType<SideNavHeading>()) heading.Title = UiText.T(heading.English).ToUpperInvariant();
         OnPropertyChanged(nameof(BodyTitle));
-        BackText = "‹  " + (SelectedTab?.Title ?? "");
+        BackText = SelectedTab?.Title ?? "";
         foreach (var row in _rows.Values) row.Retranslate();
         if (_service != null) foreach (var row in _rows.Values) row.Refresh(_service);
         BuildSections();

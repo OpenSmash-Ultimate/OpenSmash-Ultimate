@@ -4,19 +4,19 @@
              x:Class="OpenSmash.Launcher2.Views.UpdateView"
              x:DataType="vm:UpdateViewModel">
   <!-- Settings > Manage install > Update (ViewModels/UpdateViewModel.cs) -->
-  <StackPanel Spacing="18" Margin="0,22,0,0" MaxWidth="900" HorizontalAlignment="Left">
+  <StackPanel Spacing="14" Margin="0,16,0,0" MaxWidth="900" HorizontalAlignment="Left">
     <Border Classes="panel" Classes.bad="{Binding IsBad}">
       <StackPanel Spacing="10">
         <TextBlock Classes="page-title" Text="{Binding Heading}" TextWrapping="Wrap" />
         <TextBlock Classes="help" FontSize="16" Text="{Binding Message}" TextWrapping="Wrap" IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Height="4" MinWidth="0" />
-        <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding Versions}" TextWrapping="Wrap" />
+        <TextBlock Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding Versions}" TextWrapping="Wrap" IsVisible="{Binding Versions, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
           <Button Classes="primary compact" Content="{Binding UpdateText}" Command="{Binding UpdateCommand}" IsVisible="{Binding Available}" IsEnabled="{Binding CanUpdate}" />
           <Button Classes="secondary" Content="{Binding CheckText}" Command="{Binding CheckCommand}" IsEnabled="{Binding CanCheck}" IsVisible="{Binding !IsDevCopy}" />
         </StackPanel>
       </StackPanel>
     </Border>
-    <TextBlock Classes="help" Text="{Binding NoteText}" TextWrapping="Wrap" />
+    <TextBlock Classes="help" Text="{Binding NoteText}" TextWrapping="Wrap" IsVisible="{Binding NoteText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
   </StackPanel>
 </UserControl>

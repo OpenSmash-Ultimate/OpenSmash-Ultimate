@@ -15,19 +15,19 @@
   <!-- Type sizes -->
   <x:Double x:Key="DisplaySize">76</x:Double>        <!-- SETTINGS, MODS, RANKED 1V1 -->
   <x:Double x:Key="WordmarkSize">28</x:Double>
-  <x:Double x:Key="PageTitleSize">34</x:Double>      <!-- the chosen settings tab -->
+  <x:Double x:Key="PageTitleSize">30</x:Double>      <!-- the chosen settings tab -->
   <x:Double x:Key="NavSize">19</x:Double>
-  <x:Double x:Key="LabelSize">18</x:Double>
+  <x:Double x:Key="LabelSize">16</x:Double>
   <x:Double x:Key="HelpSize">14</x:Double>
   <x:Double x:Key="SectionSize">12</x:Double>
 
   <!-- Spacing and shapes -->
   <x:Double x:Key="HeaderHeight">68</x:Double>
-  <Thickness x:Key="PageMargin">96,44,96,0</Thickness>
+  <Thickness x:Key="PageMargin">80,28,80,0</Thickness>
   <CornerRadius x:Key="ControlRadius">8</CornerRadius>
   <CornerRadius x:Key="PillRadius">10</CornerRadius>
   <x:Double x:Key="FieldWidth">300</x:Double>
-  <x:Double x:Key="FieldHeight">48</x:Double>
+  <x:Double x:Key="FieldHeight">44</x:Double>
 
   <!-- Default colors (the OpenSmash palette) -->
   <SolidColorBrush x:Key="AccentBrush" Color="#FF3B30" />

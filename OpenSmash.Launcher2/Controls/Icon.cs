@@ -55,6 +55,7 @@ public static class Icons
     public static readonly Geometry Info = P("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16v-4 M12 8h.01");
     public static readonly Geometry Download = P("M12 3v12 M7 10l5 5 5-5 M5 21h14");
     public static readonly Geometry Drive = P("M22 12H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z M6 16h.01 M10 16h.01");
+    public static readonly Geometry ArrowLeft = P("M19 12H5 M12 19l-7-7 7-7");
     public static readonly Geometry Folder = P("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z");
 
     /// <summary>The icon of a Settings tab (SettingCatalog.Tabs).</summary>

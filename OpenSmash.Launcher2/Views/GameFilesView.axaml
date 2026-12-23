@@ -4,7 +4,7 @@
              x:Class="OpenSmash.Launcher2.Views.GameFilesView"
              x:DataType="vm:GameFilesViewModel">
   <!-- Settings > Manage install > Game files (ViewModels/GameFilesViewModel.cs) -->
-  <StackPanel Spacing="16" Margin="0,22,0,0" MaxWidth="980" HorizontalAlignment="Left">
+  <StackPanel Spacing="14" Margin="0,16,0,0" MaxWidth="980" HorizontalAlignment="Left">
     <Border Classes="notice" Classes.error="{Binding StatusBad}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
       <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontSize="15" />
     </Border>

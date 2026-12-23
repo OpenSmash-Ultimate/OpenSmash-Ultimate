@@ -5,7 +5,7 @@
              x:Class="OpenSmash.Launcher2.Views.StorageView"
              x:DataType="vm:StorageViewModel">
   <!-- Settings > Manage install > Storage (ViewModels/StorageViewModel.cs) -->
-  <StackPanel Spacing="18" Margin="0,22,0,0" MaxWidth="900" HorizontalAlignment="Left">
+  <StackPanel Spacing="14" Margin="0,16,0,0" MaxWidth="900" HorizontalAlignment="Left">
     <TextBlock Classes="help" Text="{Binding IntroText}" TextWrapping="Wrap" />
     <ItemsControl ItemsSource="{Binding Folders}">
       <ItemsControl.ItemTemplate>
@@ -46,6 +46,6 @@
         </LayoutTransformControl>
       </Grid>
     </Border>
-    <TextBlock Classes="help" Classes.bad="{Binding StatusBad}" Text="{Binding Status}" TextWrapping="Wrap" />
+    <TextBlock Classes="help" Classes.bad="{Binding StatusBad}" Text="{Binding Status}" TextWrapping="Wrap" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
   </StackPanel>
 </UserControl>
