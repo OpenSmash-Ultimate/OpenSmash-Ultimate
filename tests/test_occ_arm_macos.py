@@ -42,6 +42,15 @@ class SameAsTheC(unittest.TestCase):
     def test_landing_pads(self):
         self.assertEqual(self.compared('pads', 80), (0, []))
 
+    def test_a_jump_too_far_for_its_form(self):
+        """A test-and-branch reaches 32 KB: a function where one does not is made again, with long jumps."""
+        with tempfile.TemporaryDirectory() as d:
+            b = occarm.build(programs.sample('mix', 5, 2, 9000), d, 100)
+            self.assertGreater(b['stats']['again'], 0)
+            total, _how, lines, _marks = occarm.run(b, 3, 1)
+        self.assertGreater(total['same'], 300)
+        self.assertEqual((total['wrong'], lines), (0, []))
+
     def test_a_planted_mistake_is_seen(self):
         for fault, kind in ((1, 'pads'), (13, 'mix')):
             self.assertGreater(self.compared(kind, 80, fault)[0], 0, occarm.FAULTS[fault])

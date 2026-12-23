@@ -39,7 +39,7 @@ typedef struct {
     const u32 *bad; u64 nbad;            /* sorted: words of the FP / SIMD space the lifter does not know (a trap there) */
     const char *path; const char *def;   /* the object; the prefix of the functions defined ("f_", a test's "h_") */
     u8 *result;                          /* for each function: 0 done, else why it is left (LEFT_*) */
-    u64 stats[8];                        /* guest instructions, host instructions, functions, slot-homed registers, frames, loads and stores of the context, traps */
+    u64 stats[8];                        /* guest instructions, host instructions, functions, slot-homed registers, frames, loads and stores of the context, traps, made again with long jumps */
     u32 *missing; u64 cmissing, nmissing; /* the functions called that the module does not define (E_DEFINED) */
     u64 fault;                           /* a planted fault (OCC_TEST) */
     u32 *way; u64 cway, nway;            /* OCC_TEST: for each block of each function done six words: the function's place in fn, the block's
@@ -89,7 +89,7 @@ typedef struct {
     /* the state */
     u64 inreg, dirty, konst; u64 k[32]; i32 ag[2]; u8 alast;
     const char *why[16]; u32 nwhy;
-    u8 left; int t1;
+    u8 left, far; int t1;                /* far: every conditional jump over a long one (a nearer one did not reach) */
 } J;
 #define GROW(p, n, c, m) do { if ((n) + (m) > (c)) { (c) = ((n) + (m)) * 2 + 64; (p) = realloc((p), (size_t)(c) * sizeof *(p)); if (!(p)) abort(); } } while (0)
 
@@ -607,7 +607,7 @@ static void jump(J *j, Ins *x, u32 pc, u32 next) {
     u32 w = x->w; int r = x->k == K_BCOND ? 0 : rd(j, x->nf ? x->f[0].g : ZR, T0);
     if (x->k != K_BCOND) w = (w & ~31u) | (u32)r;
     if (FAULT(14) && x->k == K_CBZ) w &= ~(1u << 31);
-    int kind = x->k == K_TBZ ? 2 : 1, lng = !here || (kind == 2 ? j->n > 1200 : j->n > 40000);
+    int kind = x->k == K_TBZ ? 2 : 1, lng = !here || j->far || (kind == 2 ? j->n > 1200 && !FAULT(100) : j->n > 40000);   /* (FAULT(100): no mistake, the second try's test) */
     if (!lng) { go(j, w & (kind == 2 ? ~(0x3FFFu << 5) : ~(0x7FFFFu << 5)), kind, tb); return; }
     /* the other way round, over a long jump */
     if (!FAULT(13)) w = x->k == K_BCOND ? w ^ 1 : w ^ 1u << 24;
@@ -850,8 +850,8 @@ static void function(J *j, const Fn *f) {
     for (u32 q = 0; q < j->nfix; q++) {
         Fix *x = &j->fix[q]; i64 d = (i64)j->b[x->blk].at - x->at;
         if (x->kind == 0) j->c[x->at] |= (u32)d & 0x3FFFFFF;
-        else if (x->kind == 1) { if (d != sx((u64)d, 19)) abort(); j->c[x->at] |= ((u32)d & 0x7FFFF) << 5; }
-        else if (x->kind == 2) { if (d != sx((u64)d, 14)) abort(); j->c[x->at] |= ((u32)d & 0x3FFF) << 5; }
+        else if (x->kind == 1) { if (d != sx((u64)d, 19)) { if (j->far) abort(); j->far = 1; return; } j->c[x->at] |= ((u32)d & 0x7FFFF) << 5; }
+        else if (x->kind == 2) { if (d != sx((u64)d, 14)) { if (j->far) abort(); j->far = 1; return; } j->c[x->at] |= ((u32)d & 0x3FFF) << 5; }
         else j->c[x->at] = (u32)(((i64)j->b[x->blk].at - j->c[x->at]) * 4);
     }
 }
@@ -861,7 +861,9 @@ static void function(J *j, const Fn *f) {
 uint64_t occ_compile(In *in) {
     J *j = calloc(1, sizeof *j); if (!j) abort(); j->in = in; j->o = obj_new(in); in->nmissing = 0;
     for (u64 q = 0; q < in->nfn; q++) {
-        function(j, &in->fn[q]); in->result[q] = j->left; if (j->left) continue;
+        u64 ways = in->nway; j->far = 0; function(j, &in->fn[q]);
+        if (j->far) { in->nway = ways; function(j, &in->fn[q]); in->stats[7]++; }
+        in->result[q] = j->left; if (j->left) continue;
         in->stats[0] += j->n; in->stats[1] += j->nc; in->stats[2]++; put(j, &in->fn[q]);
     }
     int bad = in->stats[2] ? obj_write(j->o, in->path) : 0; obj_free(j->o);

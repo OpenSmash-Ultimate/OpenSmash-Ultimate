@@ -33,7 +33,7 @@ class In(ctypes.Structure):
                 ("missing", ptr), ("cmissing", u64), ("nmissing", u64), ("fault", u64), ("way", ptr), ("cway", u64), ("nway", u64), ("stops", u64)]
 
 
-STATS = ("insns", "host", "functions", "slots", "frames", "context", "traps")
+STATS = ("insns", "host", "functions", "slots", "frames", "context", "traps", "again")
 
 
 def supported():
