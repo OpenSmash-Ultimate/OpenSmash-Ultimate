@@ -4,7 +4,7 @@ OpenSmash.exe, tools/install_opensmash.ps1, and of tools/linux/install_linux.py,
 platform-neutral helpers it uses: the update, the downloads, the folder checks).
 
 Usage: Install OpenSmash.command [--game <dir>] [--keys <dir>] [--firmware <dir> | --no-firmware] [--online-name <name>]
-                                   [--jobs N] [--skip-build] [--no-update] [--no-wizard] [--yes] [--dry-run]
+                                   [--jobs N] [--skip-build] [--no-update] [--no-wizard] [--no-launcher] [--yes] [--dry-run]
 
   1. update     the newest OpenSmash from GitHub (the BRANCH below): a git checkout of it is
                 pulled; a ZIP download gets the files of the newer commit (tools/source_version.txt
@@ -203,10 +203,10 @@ def location_warnings(root, home, exists=os.path.exists, filesystem=None):
     for name in ("Desktop", "Documents"):
         if inside(root, os.path.join(home, name)) and exists(os.path.join(cloud, "com~apple~CloudDocs", name)):
             out.append(f"this folder is in {name}, which iCloud Drive keeps in sync: it would upload the build too "
-                       "(around 30 GB). Better: move OpenSmash to your home folder (for example ~/OpenSmash) and "
+                       "(some GB). Better: move OpenSmash to your home folder (for example ~/OpenSmash) and "
                        "run it there.")
     if inside(root, cloud):
-        out.append("this folder is in iCloud Drive, which would upload the build too (around 30 GB). Better: move "
+        out.append("this folder is in iCloud Drive, which would upload the build too (some GB). Better: move "
                    "OpenSmash to your home folder (for example ~/OpenSmash) and run it there.")
     if inside(root, os.path.join(home, "Downloads")):
         out.append("this folder is in Downloads: macOS asks the game (and Terminal) for access to that folder, and "
@@ -1043,7 +1043,7 @@ def step_files(a, firewall):
     name_file = il.config_file("online_name.txt", ROOT)
     name = clean_name(a.online_name or read_text(name_file).strip()) or f"Player{int.from_bytes(os.urandom(2), 'big') % 9000 + 1000}"
     # (--yes: no question that needs an answer, the administrator's password included)
-    options = {"launcher": True, "firewall": firewall == "on" and not a.yes}
+    options = {"launcher": not a.no_launcher, "firewall": firewall == "on" and not a.yes}
     checks = Checks()
     if a.dry_run:
         if found["game"] and found["keys"]:
@@ -1286,6 +1286,7 @@ def main(argv=None):
     ap.add_argument("--no-update", action="store_true", help="don't look for a newer OpenSmash")
     ap.add_argument("--update-only", action="store_true", help="only get the newest OpenSmash (the launcher's Update)")
     ap.add_argument("--no-wizard", action="store_true", help="ask in this window instead of in dialogs")
+    ap.add_argument("--no-launcher", action="store_true", help=f"no {LAUNCHER_NAME} in ~/Applications and on the Desktop (with the dialogs: not ticked)")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)

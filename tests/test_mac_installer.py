@@ -345,7 +345,7 @@ class CertificateTests(unittest.TestCase):
 
 def arguments(**kw):
     base = dict(game=None, keys=None, firmware=None, online_name=None, jobs=None, skip_build=False, no_update=False,
-                no_wizard=False, yes=False, dry_run=False)
+                no_wizard=False, no_launcher=False, yes=False, dry_run=False)
     base.update(kw)
     return types.SimpleNamespace(**base)
 
@@ -721,6 +721,14 @@ class TerminalTests(unittest.TestCase):
             self.assertIsNone(folders['firmware'])
             self.assertIn(im.FIRMWARE_OPTIONAL, out.getvalue())
             self.assertIn('  firmware: (none) - optional: the open fonts\n', out.getvalue())
+
+    def test_yes_without_the_launcher(self):
+        for no in (False, True):
+            a = arguments(yes=True, no_launcher=no, game=self.dirs['My Game'], keys=self.dirs['My Keys'], firmware='')
+            with mock.patch.object(im, 'ROOT', self.top), mock.patch.object(im, 'Checks', OptionalFirmwareChecks), \
+                    mock.patch.object(im, 'detected_folders', lambda: {'game': None, 'keys': None, 'firmware': None}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(im.step_files(a, 'off')['launcher'], not no)
 
     def test_yes_without_firmware(self):
         # none found, or --no-firmware over the one found: no firmware, and the build is told so
