@@ -79,7 +79,8 @@ internal sealed partial class SettingsViewModel : PageViewModel
     public SettingsViewModel(SettingsService? service)
     {
         _service = service;
-        foreach (string tab in SettingCatalog.Tabs) Tabs.Add(new SettingsTabViewModel(tab));
+        // (the everyday tabs, then Advanced: rows few players need, Services/AdvancedRows.cs)
+        foreach (string tab in SettingCatalog.Tabs.Append(AdvancedRows.Tab)) Tabs.Add(new SettingsTabViewModel(tab));
         foreach (var tab in Tabs) Nav.Add(tab);
         if (service != null)
         {

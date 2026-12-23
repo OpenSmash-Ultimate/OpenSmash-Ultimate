@@ -50,6 +50,7 @@ internal sealed class SettingsService
         _rows.AddRange(SettingCatalog.All.Where(s => s.Key is not ("room_password" or "online_delay")
                                                      && (OperatingSystem.IsWindows() || !s.Key.StartsWith("room_"))));
         ExtraRows.InsertInto(_rows);
+        AdvancedRows.MoveInto(_rows);
         foreach (var row in _rows) { _specs[row.Key] = row; _choices[row.Key] = (row.Values, row.Labels); }
         var languages = UiText.Languages;
         _choices["ui_language"] = (languages.Select(l => l.Code).ToArray(), languages.Select(l => l.Name).ToArray());
@@ -79,6 +80,7 @@ internal sealed class SettingsService
         foreach (var old in _rows.Where(r => r.Key.StartsWith(ArenaLink.Prefix)).ToList()) { _rows.Remove(old); _specs.Remove(old.Key); }
         foreach (var spec in Arena!.Specs())
         {
+            AdvancedRows.Place(spec);
             // (after the last row under the same heading of the same tab; else at the end of the tab)
             int at = _rows.FindLastIndex(r => r.Tab == spec.Tab && r.Section == spec.Section);
             if (at < 0) at = _rows.FindLastIndex(r => r.Tab == spec.Tab);
