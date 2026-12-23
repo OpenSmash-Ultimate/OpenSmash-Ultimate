@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
     perf_fight_net(&n);
     show(100);
     /* the second: offline, another stage */
-    setup(1); show(10); perf_fight_flag(1, 0, ~0u); show(20); perf_fight_flag(0, 0, 0); show(100);
+    setup(1); show(10); perf_fight_flag(1, 0, ~0u); show(12); Sleep(90); show(8); perf_fight_flag(0, 0, 0); show(100);
     /* the same match's sudden death */
     perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(100);
     /* the third: rollback again, the counters of the skipped refreshes go on; closed in it */
@@ -115,6 +115,7 @@ class PerfFights(unittest.TestCase):
         self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
         self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)
         self.assertNotIn('load_s', c)
+        self.assertEqual((b['ft_max_at'], b['ft_max'] >= 80), (12, True), 'the longest frame, counted from the first after GO')
         self.assertNotIn('stage_id', b, 'not known: left out')
         self.assertEqual((d['slipped'], d['desyncs'], 'desync_frame' in d), (5, 0, False))
         self.assertEqual((s['fights'], s['clean_exit'], sorted(s['screens'])), (3, True, ['fight', 'load', 'menu']))

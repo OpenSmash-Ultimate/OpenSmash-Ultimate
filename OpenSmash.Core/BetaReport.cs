@@ -106,7 +106,7 @@ namespace OpenSmash.Core
         }).ToArray();
         static readonly string[] FightNumbers = FrameNumbers.Concat(new[]
         {
-            "n", "length_s", "load_s", "load_ft_max", "stutters", "shader_compiles", "shader_hitch_ms", "rb_rollbacks", "rb_frames_again", "rb_depth_max", "rb_tick_p50", "rb_tick_p99", "rb_over",
+            "n", "ft_max_at", "length_s", "load_s", "load_ft_max", "stutters", "shader_compiles", "shader_hitch_ms", "rb_rollbacks", "rb_frames_again", "rb_depth_max", "rb_tick_p50", "rb_tick_p99", "rb_over",
             "slipped", "waits", "delay", "rtt_p50", "rtt_p95", "desyncs", "desync_frame", "resyncs", "commit_mb", "ram_avail_mb", "stage_id",
         }).ToArray();
 

@@ -90,7 +90,7 @@ typedef struct {
     double t_go, t_end, load_ms, load_max, shader_ms;
     Times ft;
     unsigned rbt[FT_BUCKETS], rtt[RTT_MS], depth_max;
-    unsigned long long shaders, rollbacks, again_frames, over, rtts;
+    unsigned long long shaders, rollbacks, again_frames, over, rtts, max_at;   /* (max_at: the longest frame, counted from the first after GO) */
     PerfFightNet net;
 } Fight;
 static Times screens[SCREENS];
@@ -147,6 +147,7 @@ static void fight_write(void) {
         fprintf(f, "],\"length_s\":%.1f,", (x->t_end - x->t_go) / 1000.0);
         if (!x->again) fprintf(f, "\"load_s\":%.2f,\"load_ft_max\":%.1f,", x->load_ms / 1000.0, x->load_max);
         times_print(f, &x->ft);
+        if (x->max_at) fprintf(f, ",\"ft_max_at\":%llu", x->max_at);
         fprintf(f, ",\"late_pct\":%.3f,\"stutters\":%llu,", x->ft.frames ? 100.0 * (double)x->ft.late / (double)x->ft.frames : 0.0, x->ft.stutters);
         hist_print(f, x->ft.hist);
         fprintf(f, "\"shader_compiles\":%llu,\"shader_hitch_ms\":%.0f,", x->shaders, x->shader_ms);
@@ -187,7 +188,10 @@ static void fight_frame(double now, double dt) {
     if (setup.loading && now - setup.t > 120000) setup.loading = 0;   /* (a set-up that led to no fight) */
     if (dt >= 0) {
         times_add(&screens[fight ? SCREEN_FIGHT : setup.loading ? SCREEN_LOAD : SCREEN_MENU], dt);
-        if (in_fight && fight) times_add(&cur.ft, dt);
+        if (in_fight && fight) {
+            if (dt > cur.ft.max) cur.max_at = cur.ft.frames + 1;
+            times_add(&cur.ft, dt);
+        }
         else if (setup.loading && dt > load_max) load_max = dt;
     }
     if (in_fight) {
