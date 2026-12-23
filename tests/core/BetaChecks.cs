@@ -256,6 +256,36 @@ static class BetaChecks
             // ... and the crashes of the last days that no launcher looked up: this install's, each once
             foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
             string own = P("build", "ssbu.exe").ToUpperInvariant(); string When(double days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'");
+            // (the library that crashed: a small one of the same form, its code from 0x400 on)
+            byte[] Library(uint linked, byte code, byte rest)
+            {
+                var b = new byte[0x400 + 5000 + 300];
+                void At(int at, uint v) => BitConverter.GetBytes(v).CopyTo(b, at);
+                b[0] = (byte)'M'; b[1] = (byte)'Z'; At(0x3C, 0x80); At(0x80, 0x4550); At(0x84, 0x00028664); At(0x88, linked); b[0x94] = 0xF0;
+                int s1 = 0x80 + 24 + 0xF0;
+                Encoding.ASCII.GetBytes(".rdata").CopyTo(b, s1); At(s1 + 16, 300); At(s1 + 20, 0x400 + 5000);
+                Encoding.ASCII.GetBytes(".text").CopyTo(b, s1 + 40); At(s1 + 56, 5000); At(s1 + 60, 0x400);
+                for (int i = 0; i < 5000; i++) b[0x400 + i] = (byte)(code + i * 7);
+                for (int i = 0; i < 300; i++) b[0x400 + 5000 + i] = rest;
+                return b;
+            }
+            string PutLibrary(byte[] b) { File.WriteAllBytes(P("build", "ssbu_game.dll"), b); return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b.AsSpan(0x400, 5000))).ToLowerInvariant().Substring(0, 16); }
+            string sumA = PutLibrary(Library(0x6b2bcf7f, 1, 1)); string gotA = GameCode.Sum(root);
+            string sumB = PutLibrary(Library(0x6b2bcf7e, 1, 222)); string gotB = GameCode.Sum(root);
+            check(gotA == sumA && gotB == sumB && sumA == sumB && PutLibrary(Library(0x6b2bcf7e, 2, 222)) != sumA, "beta data: the code's checksum: the same for another link time and other data, another for other code: " + gotA);
+            PutLibrary(Library(0x6b2bcf7e, 3, 222)); check(GameCode.Sum(root, "6b2bc71f") == null && GameCode.Sum(root, "6b2bcf7e") != null, "beta data: ... only of the library that crashed, by its link time");
+            PutLibrary(Library(0x6b2bcf7e, 4, 222)); check(GameCode.Sum(root, null, 0) == null, "beta data: ... given up on a slow disk");
+            File.WriteAllText(P("build", "ssbu_game.dll"), "MZ"); check(GameCode.Sum(root) == null, "beta data: ... no library: none");
+            File.Delete(P("build", "ssbu_game.dll")); check(GameCode.Sum(root) == null, "beta data: ... no file: none");
+            sumB = PutLibrary(Library(0x6b2bcf7e, 1, 222));
+            {
+                foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
+                Played(DateTime.UtcNow, log0, true);
+                var sv = new Server(); BetaReport.CollectGame(root, started, 1, null, new[] { Me }, Log, null, 0x574);
+                BetaReport.SendQueueAsync(root, Log, service, new HttpClient(sv)).Wait();
+                check(sv.Items.Count(i => i.GetProperty("data").TryGetProperty("fault_code_sum", out var v) && v.GetString() == sumB && i.GetProperty("kind").GetString() == "crash") == 1, "beta data: a crash report of the game's own: the checksum in its row, nowhere else");
+                foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue")).Concat(Directory.GetFiles(P("reports"), "crash_*.txt"))) File.Delete(f);
+            }
             string[] past = { Event("ssbu.exe", "0x10", true, "C:\\Users\\Mario Rossi\\x\\ssbu_game.dll", When(0.1), own), Event("ssbu.exe", "0x11", true, at: When(1), path: own),
                               Event("ssbu.exe", "0x12", true, at: When(1), path: "D:\\another\\build\\ssbu.exe"), Event("other.exe", "0x13", true, at: When(1), path: own), Event("ssbu.exe", "0x14", true, at: When(8), path: own) };
             FaultEvent.Source = q => { asked = q; return past; };
@@ -270,6 +300,8 @@ static class BetaChecks
             var b0 = back.Items[0].GetProperty("data");
             check(b0.GetProperty("what").GetString() == "event" && b0.GetProperty("fault_module").GetString() == "ssbu_game.dll" && b0.GetProperty("fault_stamp").GetString() == "6b2bcf7e" && b0.GetProperty("fault_exe_stamp").GetString() == "6b2bc71f"
                   && b0.GetProperty("fault_offset").GetString() == "0x2b9a05" && b0.GetProperty("fault_time").GetString().EndsWith("Z") && back.Items.All(i => i.GetProperty("session").ValueKind == JsonValueKind.Null), "beta data: ... with the time, the place and whose build it was");
+            check(b0.GetProperty("fault_code_sum").GetString() == sumB && !back.Items[1].GetProperty("data").TryGetProperty("fault_code_sum", out _), "beta data: ... the checksum with the crash in the game's library, not with the one in ssbu.exe");
+            File.Delete(P("build", "ssbu_game.dll"));
             FaultEvent.Source = null;
             foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
 

@@ -234,7 +234,9 @@ namespace OpenSmash.Core
                     report = BetaClean.Log(report, root, own);
                     var d = new Dictionary<string, object> { ["what"] = c.Kind, ["why"] = CrashReport.Title(report, c.Kind), ["fight"] = items.Count(i => i.Kind == "fight") };
                     if (exitCode != null) d["exit_code"] = exitCode.Value;
-                    if (fault != null) { SetFault(d, fault); if (fault.State == "found") Seen(new[] { fault.Key }); }
+                    if (fault != null) { SetFault(d, fault, root); if (fault.State == "found") Seen(new[] { fault.Key }); }
+                    // (the game wrote the report itself, with places in its library: the same, of the library it just ran)
+                    if (c.File != null && c.Kind != CrashReport.Stopped && GameCode.Sum(root) is { } sum) d["fault_code_sum"] = sum;
                     // (a lost graphics device: whether its driver had stopped responding, by Windows' own word - a hang - or not)
                     if (c.File != null && c.Kind == CrashReport.Stopped && report.Contains("the graphics device was lost") && ExitCodeReport.On(Environment.GetEnvironmentVariable(ExitCodeReport.Variable))
                         && FaultEvent.Driver(File.GetLastWriteTimeUtc(c.File), ExitCodeReport.EventWait) is { } driver)
@@ -252,7 +254,7 @@ namespace OpenSmash.Core
             if (items.Count > 0) log("test data: " + string.Join(", ", items.GroupBy(i => i.Kind).Select(g => g.Count() + " " + g.Key)) + " to send");
         }
 
-        static void SetFault(Dictionary<string, object> d, FaultEvent f)
+        static void SetFault(Dictionary<string, object> d, FaultEvent f, string root)
         {
             d["fault_event"] = f.State;
             if (f.State != "found") return;
@@ -260,6 +262,8 @@ namespace OpenSmash.Core
                                            ("fault_offset", f.Offset), ("fault_code", f.Code), ("fault_stamp", f.Stamp), ("fault_exe_stamp", f.GameStamp),
                                            ("fault_time", f.Time.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) })
                 if (v != null) d[k] = v;
+            // (in the game's own library: whether its code is everybody's, GameCode.cs - of the very file that crashed, by its link time)
+            if (GameCode.Library.Equals(f.Module, StringComparison.OrdinalIgnoreCase) && f.Stamp != null && GameCode.Sum(root, f.Stamp) is { } sum) d["fault_code_sum"] = sum;
         }
 
         /// <summary>the crashes of this install's game that Windows wrote down in the last LookBackDays, each sent once: those of a version that
@@ -276,7 +280,7 @@ namespace OpenSmash.Core
                 Enqueue(events.Select(f =>
                 {
                     var d = new Dictionary<string, object> { ["what"] = "event", ["why"] = f.ToString() };
-                    SetFault(d, f);
+                    SetFault(d, f, root);
                     return new Item("crash", null, With(d, pc));
                 }).ToList(), null);   // (no commit: the files here may be a later version's; fault_exe_stamp says which it was)
                 Seen(events.Select(f => f.Key));
