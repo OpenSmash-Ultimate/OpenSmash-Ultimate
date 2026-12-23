@@ -137,7 +137,7 @@ static class BetaChecks
             BetaReport.CollectGame(root, started, 0, new string('a', 40), null, Log, null);
             check(!await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 0, "beta data: nothing is sent before the player was told");
             string notice = BetaReport.Notice();
-            check(notice != null && notice.Contains("test version") && notice.Contains("Settings >"), "beta data: the message says what is sent and where to turn it off");
+            check(notice != null && notice.Contains("test version") && notice.Contains("Settings >") && notice.Contains("Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay"), "beta data: the message says what is sent and where to turn it off");
             BetaReport.SetTold(); check(BetaReport.Told && BetaReport.Notice() == null, "beta data: told once");
             SemVer.TryParse("0.6.4-rc.2", out BetaReport.TestVersion); check(BetaReport.Notice() != null, "beta data: and once more by the next pre-release"); SemVer.TryParse("0.6.4-rc.1", out BetaReport.TestVersion);
 
