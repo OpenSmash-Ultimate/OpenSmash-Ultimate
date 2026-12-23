@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """OpenSmash's own compiler (tools/occ_opt.c) on a Linux PC: everything there is to prove and to measure, in one command that can be stopped and run again.
 
-Usage: occ_linux_check.py --work DIR [--jobs N] [--save DIR] [--steps compiler,exceptions,...] [--again STEP] [--pairs 3] [--seconds 60]
+Usage: occ_linux_check.py --work DIR [--jobs N] [--save DIR] [--steps compiler,exceptions,...] [--again STEP] [--want FILE] [--clang] [--pairs 3] [--seconds 60]
        occ_linux_check.py --make-list          (on any system: writes tools/dev/occ_linux_objects.tsv, by this source)
+       occ_linux_check.py --make-build-list DIR   (writes tools/dev/occ_linux_build.tsv, from DIR/build as SSBU_OCC_SYSTEM=linux recomp.py all --generate-only made it)
 
-Run it in an OpenSmash folder set up by install-opensmash.sh (its dump/ and its tools), with nothing else at work. The steps, each written down in
-<work>/done.json when it has passed, and skipped then (--again: this one once more); the first that fails ends it (stack aside: nothing after it needs it):
+Run it in an OpenSmash folder set up by install-opensmash.sh (its dump/ and its tools: --skip-build --no-update is enough), with nothing else at work. The steps, each written down in
+<work>/done.json when it has passed, and skipped then (--again: this one once more); the first that fails ends it (but for stack and same-build):
   stack       what the rollback saves of a thread's stack (tools/dev/stacktest.c): with the top runtime/linux/win32.c had until 0.6.4-rc.3 the system's own
               thread data must be found in it, with today's none.
   compiler    tools/occ_opt.c compiled here by the system's clang writes, for whole modules and both instruction sets, the very objects that were
-              checked on Windows (occ_linux_objects.tsv: their SHA-256; occsweep.py --sysv 1 ran that code).
+              checked on Windows (occ_linux_objects.tsv: their SHA-256; occsweep.py --sysv 1 runs that code).
   exceptions  occ_linux_eh.py: guest exceptions through mixed chains of occ's, clang's and C++ frames, with the system's own unwinder; its --faults too.
   build-occ   the game with our compiler, <work>/occ/build-linux/ssbu, and what it took.
-  build-clang the same by clang alone (SSBU_OCC=0), hours on a small PC: a stopped build goes on where it was.
-  fight       one scripted, repeatable fight (docs/TESTING-RUNS.md) twice with each: the same fight, frame for frame, in all four runs.
-  speed       the same fight as fast as it goes, in turns (occ, clang, clang, occ, ...): the frames' times and the processor time a frame.
---save: a folder with save/ in it (python3 tools/dev/rb_bench.py save DIR makes it from a save that has been to the main menu); the last two need it.
+  same-build  its generated C and our objects, module by module, are those the same source made on Windows (occ_linux_build.tsv: SHA-256).
+  build-clang (--clang) the game by clang alone (SSBU_OCC=0), hours on a small PC: a stopped build goes on where it was.
+  fight       one scripted, repeatable fight (docs/TESTING-RUNS.md) twice: the same fight, frame for frame; and the same as --want's, the fight hash of the
+              same fight run on another PC (<work>/fight_occ0.hash there), and as clang's own two runs with --clang.
+  speed       (--clang) the same fight as fast as it goes, in turns (occ, clang, clang, occ, ...): the frames' times and the processor time a frame.
+Without --jobs: as many as tools/build_game.py takes for this PC's memory and processors.
+--save: a folder with save/ in it (python3 tools/dev/rb_bench.py save DIR makes it from a save that has been to the main menu); fight and speed need it.
 What to send back: <work>/report.txt (no names, no paths outside the work folder, no address)."""
 import hashlib
 import json
@@ -33,7 +37,9 @@ ROOT = os.path.dirname(TOOLS)
 sys.path[:0] = [TOOLS, HERE]
 LIST = os.path.join(HERE, "occ_linux_objects.tsv")
 MODULES = ("lua2cpp_mario", "lua2cpp_common", "subsdk0", "sdk", "main")
-STEPS = ("stack", "compiler", "exceptions", "build-occ", "build-clang", "fight", "speed")
+BUILT = os.path.join(HERE, "occ_linux_build.tsv")
+STEPS = ("stack", "compiler", "exceptions", "build-occ", "same-build", "build-clang", "fight", "speed")
+CLANG_STEPS = ("build-clang", "speed")   # (only with --clang, or named in --steps)
 FIGHT = """@fight 520
 60:SRIGHT/50 10:A 25:A 40:SLEFT/50 10:B 40:X 30:SLEFT/30 10:A 40:SRIGHT/20 5:A 60:Y/4 20:A 40:SDOWN/20 10:X
 60:SRIGHT/50 10:A 25:A 40:SLEFT/50 10:B 40:X 30:SLEFT/30 10:A 40:SRIGHT/20 5:A 60:Y/4 20:A 40:SUP/6 10:X """
@@ -87,11 +93,51 @@ def make_list():
         f.write("\n".join(rows) + "\n")
 
 
+def built(build):
+    """{module: (its file's SHA-256, its base, instruction set, objects, SHA-256 of our objects, C files, SHA-256 of the C)} of a build folder of Linux."""
+    import occ_build
+    import recomp
+    out = {}
+    paths = recomp.module_paths(os.path.join(ROOT, "dump", "exefs") if arg("--dump") is None else os.path.join(arg("--dump"), "exefs"))
+    for name, path in paths.items():
+        folder = next((d for d in (os.path.join(build, name), os.path.join(build, "nro", name)) if os.path.exists(os.path.join(d, "manifest.tsv"))), None)
+        if not folder:
+            continue
+        with open(os.path.join(folder, "manifest.tsv")) as f:
+            code = sorted([x.split("\t")[0] for x in f if x.strip()] + ["g_module.c"])
+        listing = os.path.join(folder, occ_build.LISTING)
+        rows = [x.split("\t") for x in open(listing, encoding="ascii").read().splitlines()] if os.path.exists(listing) else []
+        sums = []
+        for names in (sorted(x[0] for x in rows), code):
+            h = hashlib.sha256()
+            for n in names:
+                with open(os.path.join(folder, n), "rb") as f:
+                    h.update(n.encode() + b"\0" + hashlib.sha256(f.read().replace(b"\r\n", b"\n") if n.endswith(".c") else f.read()).digest())
+            sums.append((len(names), h.hexdigest()))
+        with open(path, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        out[name] = (sha, f"{recomp.base_of(path):x}", rows[0][2] if rows else "-", str(sums[0][0]), sums[0][1], str(sums[1][0]), sums[1][1])
+    return out
+
+
+def make_build_list(tree):
+    import occ_opt
+    with open(BUILT, "w", encoding="ascii", newline="\n") as f:
+        f.write(f"# tools/dev/occ_linux_check.py: the Linux build's C and objects, by tools/occ_opt.c {occ_opt.digest()}: module, its file's SHA-256, its address, "
+                "instruction set, our objects, their SHA-256, C files, their SHA-256.\n")
+        for name, row in sorted(built(os.path.join(tree, "build")).items()):
+            f.write("\t".join((name, *row)) + "\n")
+
+
 class Check:
     def __init__(self):
         self.work = os.path.abspath(arg("--work") or sys.exit(__doc__))
         os.makedirs(self.work, exist_ok=True)
-        self.jobs = arg("--jobs", str(max(2, (os.cpu_count() or 4))))
+        import build_game
+        import ladder
+        self.memory = ladder.installed_mb()
+        jobs, writers = build_game.jobs_for_pc(self.memory / 1024, os.cpu_count() or 4)
+        self.jobs, self.writers = arg("--jobs", str(min(jobs, os.cpu_count() or 4))), arg("--gen-jobs", str(min(writers, os.cpu_count() or 4)))
         self.state = os.path.join(self.work, "done.json")
         self.done = json.load(open(self.state)) if os.path.exists(self.state) else {}
 
@@ -178,8 +224,15 @@ class Check:
         vkd3d-shader are this folder's."""
         tree, env, t = os.path.join(self.work, arm), {"SSBU_OCC": "1" if arm == "occ" else "0"}, time.time()
         os.makedirs(tree, exist_ok=True)
+        import build_game
+        import isa
+        tc = build_game.linux_toolchain()
+        vkd3d = os.path.join(tc.VKD3D_BUILD, "linux")   # (as tools/build_game.py's build_linux_program: --prepare-only leaves it out)
+        if not os.path.isfile(os.path.join(vkd3d, "libvkd3d-shader.a")) or (isa.recorded(vkd3d) or (None,))[0] != tc.ISA:
+            if self.run("vkd3d", [sys.executable, os.path.join("tools", "linux", "build_vkd3d.py"), "linux"]):
+                return False
         times = self.done.setdefault("seconds", {}).setdefault(arm, {})
-        for part, cmd in (("write", [os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", os.path.join(tree, "build"), "--jobs", self.jobs, "--generate-only"]),
+        for part, cmd in (("write", [os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", os.path.join(tree, "build"), "--jobs", self.writers, "--generate-only"]),
                           ("compile", [os.path.join("tools", "linux", "build_linux.py"), "--port", tree, "--out", os.path.join(tree, "build-linux"), "--jobs", self.jobs])):
             t = time.time()
             code = self.run("build-" + arm, [sys.executable, *cmd], env)
@@ -188,16 +241,41 @@ class Check:
             if code:
                 return False
         exe = os.path.join(tree, "build-linux", "ssbu")
-        self.say(f"  {arm}: the C {times['write']:.0f} s, compiled and linked {times['compile']:.0f} s with {self.jobs} jobs; the program {os.path.getsize(exe) / 2**20:,.0f} MB")
+        self.say(f"  {arm}: the C {times['write']:.0f} s, with {self.writers} writers, compiled and linked {times['compile']:.0f} s with {self.jobs} jobs; the biggest process {self.biggest():,.0f} MB; the program {os.path.getsize(exe) / 2**20:,.0f} MB")
         if arm == "occ":
             import glob
-            import isa
             import occ_build
             target = isa.recorded(os.path.join(tree, "build-linux"))[0]
             some = sum(len(occ_build.linux_objects(d, target)[0]) for d in glob.glob(os.path.join(tree, "build", "*")) + glob.glob(os.path.join(tree, "build", "nro", "*")) if os.path.isdir(d))
             self.say(f"  objects of our compiler in it: {some}")
             return some > 0
         return True
+
+    def biggest(self):
+        """The most memory one process of those that ended had, in MB. (the link's, as a rule: most of it its files, which the system can drop)"""
+        import resource
+        return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
+
+    def same_build(self):
+        import occ_opt
+        if not os.path.exists(BUILT):
+            self.say("  no occ_linux_build.tsv here: NOT COMPARED")
+            return False
+        with open(BUILT, encoding="ascii") as f:
+            head, rows = f.readline(), {x.split("\t")[0]: tuple(x.rstrip("\n").split("\t")[1:]) for x in f}
+        if occ_opt.digest() not in head:
+            self.say("  occ_linux_build.tsv is of another tools/occ_opt.c")
+            return False
+        got, same, other, bad = built(os.path.join(self.work, "occ", "build")), 0, [], []
+        for name, row in got.items():
+            if name not in rows or rows[name][:3] != row[:3]:
+                other.append(name)   # (another file, another address or another instruction set: other code by right)
+            elif rows[name] == row:
+                same += 1
+            else:
+                bad.append(name + (" (our objects)" if rows[name][3:5] != row[3:5] else " (the C)"))
+        self.say(f"  {same} modules the same, byte for byte; not compared {len(other)} {other[:8]}; DIFFERENT {len(bad)} {bad[:8]}")
+        return not bad and {"main", "sdk", "subsdk0"} <= set(got) - set(other)
 
     def game(self, arm, tag, extra, seconds=1800):
         """One run of the arm's program with a fresh copy of the save: (exit code, seconds of processor time)."""
@@ -227,17 +305,26 @@ class Check:
         return code, after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
 
     def fight(self):
-        logs, ok = [], True
-        for arm in ("occ", "clang", "occ", "clang"):
-            tag = f"fight_{arm}{sum(arm in x for x in logs)}"
-            logs.append(os.path.join(self.work, tag + ".hash"))
-            ok &= not self.game(arm, tag, {"SSBU_FIGHT_HASH": logs[-1]})[0]
-            if not ok:
+        want, runs = arg("--want"), {}
+        if want and not os.path.isfile(want):
+            raise SystemExit("--want: no such file")
+        arms = ("occ", "clang") if "build-clang" in self.done else ("occ",)
+        for tag in [f"fight_{arm}{k}" for k in (0, 1) for arm in arms]:
+            runs[tag] = os.path.join(self.work, tag + ".hash")
+            if self.game(tag[6:-1], tag, {"SSBU_FIGHT_HASH": runs[tag]})[0]:
                 return False
-        for a, b, what in ((1, 3, "clang twice"), (0, 2, "ours twice"), (0, 1, "ours against clang's")):
-            r = subprocess.run([sys.executable, os.path.join(HERE, "fight_hash_diff.py"), logs[a], logs[b]], capture_output=True, text=True)
+        pairs = [("ours twice", runs["fight_occ0"], runs["fight_occ1"])]
+        if len(arms) > 1:
+            pairs += [("clang twice", runs["fight_clang0"], runs["fight_clang1"]), ("ours against clang's", runs["fight_occ0"], runs["fight_clang0"])]
+        if want:
+            pairs += [("ours against the other PC's", runs["fight_occ0"], want)]
+        ok = True
+        for what, a, b in pairs:
+            r = subprocess.run([sys.executable, os.path.join(HERE, "fight_hash_diff.py"), a, b], capture_output=True, text=True)
             ok &= not r.returncode
             self.say(f"  {what}: " + (r.stdout.strip().splitlines() or ["?"])[-1] + ("" if not r.returncode else "  DIFFERENT\n" + r.stdout[:1500]))
+        if len(pairs) == 1:
+            self.say("  NOTE: compared with itself only: --want FILE for another PC's, --clang for clang's")
         return ok
 
     def speed(self):
@@ -266,8 +353,8 @@ class Check:
 
     def main(self):
         self.done.pop(arg("--again"), None)
-        steps = arg("--steps", ",".join(STEPS)).split(",")
-        self.say(f"\n== {time.strftime('%Y-%m-%d %H:%M')} {platform.system()} {platform.release()}, {' '.join(platform.libc_ver())}, Python {platform.python_version()}, {os.cpu_count()} processors")
+        steps = arg("--steps", ",".join(x for x in STEPS if x not in CLANG_STEPS or "--clang" in sys.argv)).split(",")
+        self.say(f"\n== {time.strftime('%Y-%m-%d %H:%M')} {platform.system()} {platform.release()}, {' '.join(platform.libc_ver())}, Python {platform.python_version()}, {os.cpu_count()} processors, {self.memory / 1024:.1f} GB")
         failed = 0
         for step in STEPS:
             if step not in steps:
@@ -277,10 +364,10 @@ class Check:
                 continue
             self.say(f"{step}:")
             t = time.time()
-            ok = self.build(step[6:]) if step.startswith("build-") else getattr(self, step)()
+            ok = self.build(step[6:]) if step.startswith("build-") else getattr(self, step.replace("-", "_"))()
             self.say(f"{step}: {'PASSED' if ok else 'FAILED'} in {time.time() - t:.0f} s")
             if not ok:
-                if step == "stack":
+                if step in ("stack", "same-build"):   # (nothing after them needs them)
                     failed = 1
                     continue
                 return 1
@@ -292,5 +379,7 @@ class Check:
 if __name__ == "__main__":
     if "--make-list" in sys.argv:
         make_list()
+    elif "--make-build-list" in sys.argv:
+        make_build_list(arg("--make-build-list"))
     else:
         sys.exit(Check().main())
