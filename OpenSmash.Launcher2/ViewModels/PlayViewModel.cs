@@ -21,6 +21,16 @@ internal sealed partial class PlayModeViewModel(string id, string title, Geometr
     public string English { get; } = title;
 }
 
+/// <summary>A launch preset in the Play page's preset pill's list.</summary>
+internal sealed partial class PresetOptionViewModel(PresetChoice choice, Action<PresetChoice> choose) : ObservableObject
+{
+    public PresetChoice Choice { get; } = choice;
+    public string Name => Choice.Name;
+    public string CountText => Choice.CountText;
+    [ObservableProperty] private bool _isCurrent;
+    [RelayCommand] void Choose() => choose(Choice);
+}
+
 /// <summary>A server region in the Play page's picker: Auto (the nearest) or one of the official lobbies, with its ping and
 /// signal bars (4: under 60 ms, 3: under 100, 2: under 160, 1: slower, 0: not measured or no answer).</summary>
 internal sealed partial class ServerChoiceViewModel(string id, string label, Action<string> choose) : ObservableObject
@@ -104,9 +114,12 @@ internal sealed partial class PlayViewModel : PageViewModel
     public bool HasOptions => HasServerPicker || IsModded;
     public string ServerLabel => UiText.T("Server").ToUpperInvariant();
     public string PresetFieldLabel => UiText.T("Preset").ToUpperInvariant();
+    public string PresetsTitle => UiText.T("Preset");
     public bool HasLinks => Links.Count > 0;
     [ObservableProperty] private PresetChoice? _selectedPreset;
     public ObservableCollection<PresetChoice> Presets { get; } = new();
+    /// <summary>The preset pill's list (Modded): the presets, the one played marked.</summary>
+    public ObservableCollection<PresetOptionViewModel> PresetOptions { get; } = new();
 
     /// <summary>What a start is doing now ("Applying the mods"); "" when nothing.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsWorking))] private string _working = "";
@@ -229,7 +242,11 @@ internal sealed partial class PlayViewModel : PageViewModel
         Refresh();
     }
 
-    partial void OnSelectedPresetChanged(PresetChoice? value) => Refresh();
+    partial void OnSelectedPresetChanged(PresetChoice? value)
+    {
+        foreach (var option in PresetOptions) option.IsCurrent = option.Choice == value;
+        Refresh();
+    }
 
     public override void OnShown()
     {
@@ -331,7 +348,10 @@ internal sealed partial class PlayViewModel : PageViewModel
         Presets.Add(new PresetChoice(LaunchPresets.AllId, UiText.T("All my mods"), presets.Base?.Mods.Count ?? on));
         foreach (var p in presets.Presets)
             Presets.Add(new PresetChoice(p.Id, p.Name + (presets.Default == p.Id ? "  ★" : ""), p.Mods.Count));
+        PresetOptions.Clear();
+        foreach (var choice in Presets) PresetOptions.Add(new PresetOptionViewModel(choice, c => SelectedPreset = c));
         SelectedPreset = Presets.FirstOrDefault(p => p.Id == keep) ?? Presets[0];
+        foreach (var option in PresetOptions) option.IsCurrent = option.Choice == SelectedPreset;
     }
 
     // ---------------------------------------------------------------- what the hero says

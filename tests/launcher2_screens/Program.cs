@@ -157,6 +157,30 @@ foreach (var mode in model.Play.Modes)
     Choose(OpenSmash.Core.ServerRegion.Auto, "play-server-auto");
     Choose("na-east", "play-server-na-east");
 }
+// Modded's preset pill: its list open, a click on another preset, then back to the one before
+{
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "modded");
+    Settle();
+    var pill = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "PresetPicker");
+    string before = model.Play.SelectedPreset?.Id ?? "";
+    Console.WriteLine($"preset pill: shown {pill?.IsEffectivelyVisible}, {model.Play.PresetOptions.Count} presets, current [{model.Play.SelectedPreset?.Name}]");
+    if (pill?.Flyout is Flyout flyout && model.Play.PresetOptions.Count > 1)
+    {
+        flyout.ShowAt(pill);
+        Capture("play-preset-picker");
+        Settle();
+        var other = (flyout.Content as Control)?.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => b.DataContext is PresetOptionViewModel { IsCurrent: false });
+        if (other != null) new Avalonia.Automation.Peers.ButtonAutomationPeer(other).Invoke();
+        Settle();
+        Console.WriteLine($"preset pill: clicked [{(other?.DataContext as PresetOptionViewModel)?.Name}]: current [{model.Play.SelectedPreset?.Name}], open {flyout.IsOpen}, chips [{string.Join(" | ", model.Play.Chips.Select(c => c.Text))}]");
+        if (other == null || model.Play.SelectedPreset?.Id == before) { Console.Error.WriteLine("preset pill: a click did not choose"); failures++; }
+        Capture("play-preset-chosen");
+        model.Play.SelectedPreset = model.Play.Presets.First(p => p.Id == before);
+        Settle();
+    }
+    else { Console.Error.WriteLine("preset pill: not there or no presets"); failures++; }
+}
 // the top bar's theme palette
 {
     var palette = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("theme"));

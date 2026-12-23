@@ -218,53 +218,36 @@
     <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
-  <!-- the options over the hero's buttons: SERVER, PRESET, each a small label over its control, a rule between -->
-  <Style Selector="Border.hero-options">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="16" />
-    <Setter Property="Padding" Value="18,14" />
-  </Style>
-  <Style Selector="StackPanel.hero-field">
-    <Setter Property="Spacing" Value="8" />
-  </Style>
-  <Style Selector="TextBlock.field-label">
+  <!-- the options over the hero's buttons, as pills: a small label inside, before the value (SERVER, PRESET) -->
+  <Style Selector="TextBlock.pill-label">
     <Setter Property="FontSize" Value="11" />
     <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="LetterSpacing" Value="1.2" />
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
-  <Style Selector="Rectangle.field-rule">
-    <Setter Property="Width" Value="1" />
-    <Setter Property="Fill" Value="{DynamicResource LineBrush}" />
-    <Setter Property="Margin" Value="22,4" />
-  </Style>
-  <Style Selector="ComboBox.hero-preset">
-    <Setter Property="Width" Value="260" />
-    <Setter Property="MinHeight" Value="40" />
-    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
-    <Setter Property="FontSize" Value="15" />
-  </Style>
-
-  <!-- the server picker by the online line: signal bars, "NA East · 44 ms", a chevron; its list, a row per region -->
-  <Style Selector="Button.server-picker">
-    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  <Style Selector="Button.hero-pill">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
-    <Setter Property="Padding" Value="14,0" />
-    <Setter Property="MinHeight" Value="40" />
-    <Setter Property="MinWidth" Value="240" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="16,0" />
+    <Setter Property="MinHeight" Value="44" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="FontSize" Value="15" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
-  <Style Selector="Button.server-picker:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Button.hero-pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
   </Style>
+  <Style Selector="Button.hero-pill.hero-icon">
+    <Setter Property="Width" Value="44" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+
+  <!-- the server picker by the online line: signal bars, "NA East · 44 ms", a chevron; its list, a row per region -->
   <Style Selector="StackPanel.bars Rectangle">
     <Setter Property="Width" Value="4" />
     <Setter Property="RadiusX" Value="1" />

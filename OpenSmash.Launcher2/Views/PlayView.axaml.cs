@@ -22,6 +22,9 @@ public sealed partial class PlayView : UserControl
     }
 
     // (closed after the click: a Button runs its Command after its Click handlers, and a list closed in one runs none)
+    void PresetChoice_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => PresetPicker.Flyout?.Hide());
+
     void ServerChoice_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(() => ServerPicker.Flyout?.Hide());
 }

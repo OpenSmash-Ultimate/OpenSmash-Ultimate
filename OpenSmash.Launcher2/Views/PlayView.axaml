@@ -108,25 +108,24 @@
             </Button>
           </StackPanel>
 
-          <!-- the options: the server (Auto or a region, with pings: OpenSmash.Core ServerRegion) and Modded's preset -->
-          <Border Classes="hero-options" Margin="0,26,0,0" HorizontalAlignment="Left" IsVisible="{Binding HasOptions}">
-            <StackPanel Orientation="Horizontal" Spacing="0">
-              <StackPanel Classes="hero-field" IsVisible="{Binding HasServerPicker}">
-                <TextBlock Classes="field-label" Text="{Binding ServerLabel}" />
-                <Button x:Name="ServerPicker" Classes="server-picker" ToolTip.Tip="{Binding ServerTip}">
-                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                    <StackPanel Classes="bars" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                      <Rectangle Height="5" Classes.on="{Binding CurrentServer.Bar1, FallbackValue=False}" />
-                      <Rectangle Height="8" Classes.on="{Binding CurrentServer.Bar2, FallbackValue=False}" />
-                      <Rectangle Height="11" Classes.on="{Binding CurrentServer.Bar3, FallbackValue=False}" />
-                      <Rectangle Height="14" Classes.on="{Binding CurrentServer.Bar4, FallbackValue=False}" />
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                      <Run Text="{Binding CurrentServer.Label, FallbackValue=''}" FontWeight="SemiBold" />
-                      <Run Text="{Binding CurrentServer.DotMs, FallbackValue=''}" Foreground="{DynamicResource TextMutedBrush}" />
-                    </TextBlock>
-                    <c:Icon Grid.Column="2" Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
-                  </Grid>
+          <!-- the options, as pills over the buttons: the server (Auto or a region, with pings: OpenSmash.Core ServerRegion),
+               Modded's preset, and the way to the Mods page -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,26,0,0" IsVisible="{Binding HasOptions}">
+            <Button x:Name="ServerPicker" Classes="hero-pill" IsVisible="{Binding HasServerPicker}" ToolTip.Tip="{Binding ServerTip}">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <StackPanel Classes="bars" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                  <Rectangle Height="5" Classes.on="{Binding CurrentServer.Bar1, FallbackValue=False}" />
+                  <Rectangle Height="8" Classes.on="{Binding CurrentServer.Bar2, FallbackValue=False}" />
+                  <Rectangle Height="11" Classes.on="{Binding CurrentServer.Bar3, FallbackValue=False}" />
+                  <Rectangle Height="14" Classes.on="{Binding CurrentServer.Bar4, FallbackValue=False}" />
+                </StackPanel>
+                <TextBlock Classes="pill-label" Text="{Binding ServerLabel}" />
+                <TextBlock VerticalAlignment="Center">
+                  <Run Text="{Binding CurrentServer.Label, FallbackValue=''}" FontWeight="SemiBold" />
+                  <Run Text="{Binding CurrentServer.DotMs, FallbackValue=''}" Foreground="{DynamicResource TextMutedBrush}" />
+                </TextBlock>
+                <c:Icon Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
+              </StackPanel>
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedLeft" Opened="Servers_Opened">
                   <StackPanel Spacing="6" Margin="4" MinWidth="300">
@@ -160,31 +159,51 @@
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
-                </Button>
+            </Button>
+            <Button x:Name="PresetPicker" Classes="hero-pill">
+              <Button.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="IsModded" />
+                  <Binding Path="HasPresets" />
+                </MultiBinding>
+              </Button.IsVisible>
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <c:Icon Data="{x:Static c:Icons.Layers}" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                <TextBlock Classes="pill-label" Text="{Binding PresetFieldLabel}" />
+                <TextBlock Text="{Binding SelectedPreset.Name, FallbackValue=''}" FontWeight="SemiBold" VerticalAlignment="Center"
+                           MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                <c:Icon Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
               </StackPanel>
-              <Rectangle Classes="field-rule">
-                <Rectangle.IsVisible>
-                  <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="HasServerPicker" />
-                    <Binding Path="IsModded" />
-                  </MultiBinding>
-                </Rectangle.IsVisible>
-              </Rectangle>
-              <!-- (Modded: which of the Mods page's presets this start plays, and the way to the Mods page) -->
-              <StackPanel Classes="hero-field" IsVisible="{Binding IsModded}">
-                <TextBlock Classes="field-label" Text="{Binding PresetFieldLabel}" />
-                <StackPanel Orientation="Horizontal" Spacing="14">
-                  <ComboBox Classes="hero-preset" ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" IsVisible="{Binding HasPresets}" />
-                  <Button Classes="link" FontSize="15" Command="{Binding ManageModsCommand}" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <c:Icon Data="{x:Static c:Icons.Layers}" Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
-                      <TextBlock Text="{Binding ManageModsText}" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </Button>
-                </StackPanel>
-              </StackPanel>
-            </StackPanel>
-          </Border>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft">
+                  <StackPanel Spacing="6" Margin="4" MinWidth="280">
+                    <TextBlock Classes="label" Text="{Binding PresetsTitle}" Margin="10,0,0,4" />
+                    <ItemsControl ItemsSource="{Binding PresetOptions}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PresetOptionViewModel">
+                          <Button Classes="server-choice" Classes.on="{Binding IsCurrent}" Command="{Binding ChooseCommand}" Click="PresetChoice_Click">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Text="{Binding CountText}" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <Panel Grid.Column="2" Width="16" VerticalAlignment="Center">
+                                <c:Icon Data="{x:Static c:Icons.Check}" Width="16" Height="16" Foreground="{DynamicResource AccentBrush}"
+                                        IsVisible="{Binding IsCurrent}" />
+                              </Panel>
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <!-- (the Mods page: its words as the tip, an icon for the button) -->
+            <Button Classes="hero-pill hero-icon" Command="{Binding ManageModsCommand}" IsVisible="{Binding IsModded}"
+                    ToolTip.Tip="{Binding ManageModsText}">
+              <c:Icon Data="{x:Static c:Icons.Sliders}" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+          </StackPanel>
 
           <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,22,0,0">
             <Button Classes="primary" MinWidth="380" Command="{Binding PrimaryCommand}" IsEnabled="{Binding CanPrimary}">
