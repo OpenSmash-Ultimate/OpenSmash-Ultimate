@@ -129,7 +129,7 @@ internal sealed partial class MyModsViewModel : PanelViewModel
     public override string Title => UiText.T("Installed");
     public ModsViewModel Page => _page;
 
-    public ObservableCollection<ModRowViewModel> Rows { get; } = new();
+    public RowList<ModRowViewModel> Rows { get; } = new();
     public ObservableCollection<ModFilterViewModel> Filters { get; } = new();
 
     /// <summary>The Preset list: All my mods (the switches turn mods on and off), or a launch preset (the switches choose
@@ -199,9 +199,10 @@ internal sealed partial class MyModsViewModel : PanelViewModel
 
     public override void OnShown()
     {
-        LoadPresets();
-        // (before the first read, the read makes the list when it is done)
-        if (_page.HasRead) Rebuild();
+        bool presetsChanged = LoadPresets();
+        // (before the first read, the read makes the list when it is done; after it, only a change makes it again: a
+        // long list takes a moment)
+        if (_page.HasRead && (presetsChanged || !ReferenceEquals(_page.Status, _builtFrom))) Rebuild();
     }
 
     /// <summary>The pictures of these mods read (decoded) on another thread, so that making the rows does not wait on them.</summary>
@@ -222,16 +223,24 @@ internal sealed partial class MyModsViewModel : PanelViewModel
         Rebuild();
     }
 
-    /// <summary>The presets again (config\launch_presets.json), keeping the one chosen.</summary>
-    public void LoadPresets()
+    /// <summary>The presets again (config\launch_presets.json), keeping the one chosen. True when they changed.</summary>
+    public bool LoadPresets()
     {
-        if (_page.Service == null) return;
+        if (_page.Service == null) return false;
         _presets = LaunchPresets.Load(_page.Service.Root);
+        string sign = string.Join("\n", _presets.Presets.Select(p => p.Id + "\t" + p.Name + "\t" + string.Join("\t", p.Mods)))
+            + "\n" + _presets.Default + "\n" + _presets.Applied + "\n" + (_presets.Base == null ? "" : string.Join("\t", _presets.Base.Mods));
         string keep = SelectedPreset?.Id ?? LaunchPresets.AllId;
+        var choices = new List<PresetChoice> { new(LaunchPresets.AllId, UiText.T("All my mods"), 0) };
+        foreach (var p in _presets.Presets) choices.Add(new PresetChoice(p.Id, p.Name + (_presets.Default == p.Id ? "  ★" : ""), p.Mods.Count));
+        // (the same presets as shown: the list is left alone, so showing the page makes no rows again)
+        bool changed = sign != _presetsSign;
+        _presetsSign = sign;
+        if (choices.Select(c => (c.Id, c.Name, c.Count)).SequenceEqual(Presets.Select(c => (c.Id, c.Name, c.Count)))) return changed;
         Presets.Clear();
-        Presets.Add(new PresetChoice(LaunchPresets.AllId, UiText.T("All my mods"), 0));
-        foreach (var p in _presets.Presets) Presets.Add(new PresetChoice(p.Id, p.Name + (_presets.Default == p.Id ? "  ★" : ""), p.Mods.Count));
+        foreach (var choice in choices) Presets.Add(choice);
         SelectedPreset = Presets.FirstOrDefault(p => p.Id == keep) ?? Presets[0];
+        return true;
     }
 
     /// <summary>Installed with a preset chosen (Presets' "Choose its mods").</summary>
@@ -242,6 +251,9 @@ internal sealed partial class MyModsViewModel : PanelViewModel
     }
 
     LaunchPreset? Editing => EditsPreset ? _presets.Find(SelectedPreset!.Id) : null;
+    // (what the list was made from: showing the page again makes it again only when they changed)
+    ModStatus? _builtFrom;
+    string? _presetsSign;
 
     // ---------------------------------------------------------------- the list
 
@@ -249,6 +261,7 @@ internal sealed partial class MyModsViewModel : PanelViewModel
     public void Rebuild()
     {
         var status = _page.Status;
+        _builtFrom = status;
         var editing = Editing;
         var mods = status?.Mods.Where(m => !status.HdrFolders.Contains(m.Name) && (editing == null || m.Name != ModsService.CodePatches)).ToList() ?? [];
         // (with a preset chosen, "on" is "in the preset")
@@ -307,7 +320,7 @@ internal sealed partial class MyModsViewModel : PanelViewModel
         // the search text, then All / On / Off / Warnings: a group stays with its parts; the counts are of what the text finds
         string text = Search.Trim();
         var counts = new int[4];
-        Rows.Clear();
+        var shown = new List<ModRowViewModel>(all.Count);
         foreach (var (row, find, parts) in all)
         {
             if (text.Length > 0 && !find.Contains(text, StringComparison.OrdinalIgnoreCase)) continue;
@@ -317,9 +330,11 @@ internal sealed partial class MyModsViewModel : PanelViewModel
             if (off) counts[2]++;
             if (row.ShowsWarning) counts[3]++;
             if (_filter == "on" && !on || _filter == "off" && !off || _filter == "warn" && !row.ShowsWarning) continue;
-            Rows.Add(row);
-            foreach (var part in parts) Rows.Add(part);
+            shown.Add(row);
+            shown.AddRange(parts);
         }
+        // (one change for the list, not one a row: a long list is made again at once)
+        Rows.ReplaceAll(shown);
         if (_filter == "warn" && counts[3] == 0) { _filter = "all"; Rebuild(); return; }
         // (a picture column only when some mod has a picture, or one is on its way from GameBanana)
         bool pictures = all.Any(x => x.Row.Thumb != null || ModArt.CachePath(_page.Service!.Root, x.Row.ImageUrl).Length > 0);
@@ -756,5 +771,18 @@ internal sealed partial class MyModsViewModel : PanelViewModel
     {
         _page.Remember(_page.NewMods);
         _page.NewModsHandled();
+    }
+}
+
+/// <summary>An ObservableCollection that can be filled again in one change (a Reset) rather than one a row.</summary>
+internal sealed class RowList<T> : ObservableCollection<T>
+{
+    public void ReplaceAll(IEnumerable<T> items)
+    {
+        Items.Clear();
+        foreach (var item in items) Items.Add(item);
+        OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
     }
 }

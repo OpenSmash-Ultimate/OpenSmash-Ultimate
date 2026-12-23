@@ -16,6 +16,10 @@ internal sealed partial class NavItemViewModel(string english, PageViewModel pag
     [ObservableProperty] private string _title = UiText.T(english);
     /// <summary>Something waits on the page (Settings: an update).</summary>
     [ObservableProperty] private bool _hasDot;
+    /// <summary>The page in the window: null until it is first chosen, then kept (hidden when another is chosen), so a
+    /// switch only shows and hides views: taking a page's controls out of the window and back costs 100 ms and more.</summary>
+    [ObservableProperty] private PageViewModel? _shownPage;
+    [ObservableProperty] private bool _isCurrent;
 }
 
 /// <summary>A theme in the top bar's palette: its colors, and whether it is the one in use.</summary>
@@ -176,6 +180,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject
     {
         if (value == null) return;
         if (CurrentPage != null && CurrentPage != value.Page) CurrentPage.OnHidden();
+        foreach (var item in Nav) item.IsCurrent = item == value;
+        value.ShownPage ??= value.Page;
         CurrentPage = value.Page;
         value.Page.OnShown();
     }

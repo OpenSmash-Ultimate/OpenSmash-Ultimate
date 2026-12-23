@@ -34,8 +34,10 @@ one), and colors are `{DynamicResource AccentBrush}` and friends, so they follow
 3. In `MainWindowViewModel`, put it in the top bar: `Nav.Add(new NavItemViewModel("Mods", new ModsViewModel(...)))`.
    `OnHidden()` is called when another page is chosen or the window closes (stop timers, release controllers there).
 
-Nothing to register: `ViewLocator.cs` finds `Views/ModsView` from the name `ModsViewModel`, and keeps the view while the
-launcher runs (so a page comes back scrolled where it was).
+Nothing to register: `ViewLocator.cs` finds `Views/ModsView` from the name `ModsViewModel`. The window makes a page's
+view the first time it is chosen and keeps it in the window, hidden while another page shows (`NavItemViewModel.ShownPage`,
+each page its own `page` size container), so a page comes back as it was left and a switch only shows and hides:
+taking a page's controls out of the window and back costs 100 ms and more.
 
 4. Add it to `tests/launcher2_screens/Program.cs` (`model.Show("Mods"); Capture("mods");`) and look at the pictures at
    the three sizes below.
@@ -119,6 +121,8 @@ Presets, Share and Browse's messages on the copy, and prints each `os_mods.py` c
 folder whose `tools\os_mods.py` is not the Mods stand-in (it says "Mods page checks"; it records its calls in
 `build\fake_tools.txt` and takes the mods' details from `build\fake_mods.json`). Browse's web view is not made in
 the harness (`OPENSMASH_WEBVIEW=0`); the page's messages are sent to its view model instead.
+`--mods-perf` (on a copy with the stand-in and many mods) times page switches with the Mods page read, and fails when
+the list makes all its rows rather than those in view.
 
 ## Play
 
@@ -184,7 +188,8 @@ behind it. Tabs:
 While a change runs, Play waits (`PlayService.ModsBusy`). Play's Modded mode links here ("Manage mods and presets").
 
 Kept quick for long lists: a spinner until the first `status` of the session answers; the rows are made only while
-in view (`VirtualizingStackPanel`); a group's "N parts" button puts its parts in or takes them out without making the
+in view (`VirtualizingStackPanel`: the list's own template passes `ItemsPanel` to its `ItemsPresenter`, or every row is
+made); showing the page again makes the list again only when the mods or the presets changed; a group's "N parts" button puts its parts in or takes them out without making the
 list again; pictures are decoded off the window's thread; a `status` that answers what the last one did changes nothing.
 Scrolling the list down folds the page's title and notes away (`ModsViewModel.IsCompact`).
 

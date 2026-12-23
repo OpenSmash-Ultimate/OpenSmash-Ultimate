@@ -112,7 +112,19 @@
 
       <!-- ======================== the page (its view is found by name: ViewLocator.cs). A container, so a page's
            styles can follow the space it has (ContainerQuery "page" in Styles/Controls.axaml). -->
-      <ContentControl Grid.Row="1" Content="{Binding CurrentPage}" Container.Name="page" Container.Sizing="WidthAndHeight" />
+      <!-- the pages: each made when first chosen and kept, the others hidden (NavItemViewModel.ShownPage). Each is a "page"
+           container of its own: a container's size queries are one list of every control under it, and a long one makes
+           each control taken out (a mod row scrolled away) slow. -->
+      <ItemsControl Grid.Row="1" ItemsSource="{Binding Nav}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><Panel /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:NavItemViewModel">
+            <ContentControl Content="{Binding ShownPage}" IsVisible="{Binding IsCurrent}" Container.Name="page" Container.Sizing="WidthAndHeight" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
     </Grid>
 
     <!-- ======================== background work, whichever page is open (Services/Jobs.cs) -->

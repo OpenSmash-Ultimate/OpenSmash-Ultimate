@@ -71,6 +71,44 @@ void Capture(string name)
     Console.WriteLine(path);
 }
 
+// --mods-perf: how long a page switch takes with the Mods page read (a copy with many mods: make_sandbox MODS_MANY).
+// "show" is the pages' own OnHidden/OnShown, "draw" the layout and a frame after it.
+if (args.Contains("--mods-perf"))
+{
+    window.Height = size[1];
+    model.Show("Mods");
+    for (int i = 0; i < 600 && !(model.Mods.HasRead && !model.Mods.IsLoading); i++) { Thread.Sleep(50); Settle(); }
+    for (int i = 0; i < 20; i++) { Thread.Sleep(50); Settle(); }
+    Console.WriteLine($"mods perf: {model.Mods.Mine?.Rows.Count} rows");
+    var modList = window.GetVisualDescendants().OfType<ItemsControl>().FirstOrDefault(c => c.Name == "ModList");
+    int made = modList?.GetRealizedContainers().Count() ?? 0;
+    Console.WriteLine($"  the list's panel: {modList?.ItemsPanelRoot?.GetType().Name}, rows made: {made}");
+    // (only the rows in view are made: all of them made is what made a page switch slow with a long list)
+    if (made > 60) { Console.Error.WriteLine($"mods perf: {made} rows made, the list does not virtualize"); failures++; }
+    string Time(string page)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        model.Show(page);
+        double shown = sw.Elapsed.TotalMilliseconds;
+        Settle();
+        using (window.CaptureRenderedFrame()) { }
+        return $"{page} {shown:F0}+{sw.Elapsed.TotalMilliseconds - shown:F0}";
+    }
+    {
+        var mine = model.Mods.Mine!;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        mine.LoadPresets();
+        double presets = sw.Elapsed.TotalMilliseconds;
+        mine.Rebuild();
+        double rebuild = sw.Elapsed.TotalMilliseconds - presets;
+        _ = model.Mods.RefreshAsync();
+        Console.WriteLine($"  the Installed tab: presets {presets:F0} ms, rows {rebuild:F0} ms, refresh starts {sw.Elapsed.TotalMilliseconds - presets - rebuild:F0} ms");
+        for (int i = 0; i < 40; i++) { Thread.Sleep(50); Settle(); }
+    }
+    for (int round = 0; round < 4; round++)
+        Console.WriteLine($"  round {round}: " + string.Join(", ", new[] { "Play", "Mods", "Settings", "Mods", "News", "Mods" }.Select(Time)) + " ms (show+draw)");
+    return failures;
+}
 model.Show("Play");
 foreach (var mode in model.Play.Modes)
 {

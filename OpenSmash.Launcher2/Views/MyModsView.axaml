@@ -116,7 +116,8 @@
         <ItemsControl.Template>
           <ControlTemplate>
             <ScrollViewer HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0">
-              <ItemsPresenter />
+              <!-- (the list's own panel, VirtualizingStackPanel: a template of one's own must pass it on) -->
+              <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
             </ScrollViewer>
           </ControlTemplate>
         </ItemsControl.Template>

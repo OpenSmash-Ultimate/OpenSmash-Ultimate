@@ -81,8 +81,11 @@ public sealed class SlashBackground : Control
             _ty += (_targetY - _ty) * Math.Min(1, 0.06 * frames);
             StepField(frames);
             InvalidateVisual();
+            _top.RequestAnimationFrame(OnFrame);
+            return;
         }
-        _top.RequestAnimationFrame(OnFrame);
+        // (its page hidden, kept in the window: a look four times a second, not a frame each 16 ms)
+        Avalonia.Threading.DispatcherTimer.RunOnce(() => _top?.RequestAnimationFrame(OnFrame), TimeSpan.FromMilliseconds(250));
     }
 
     double Time => _clock.Elapsed.TotalSeconds + (SkipEntrance ? 3 : 0);
