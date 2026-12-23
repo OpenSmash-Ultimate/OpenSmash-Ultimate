@@ -1,5 +1,6 @@
 """OpenSmash's icon as macOS wants it: an .icns with the exact pictures of media/opensmash.ico (the launchers' icon on every system)
-and the same one at 512 pixels, ssbu-recomp/media/opensmash_icon_512.png, for Retina screens. For the game's app (build_mac.py),
+and the same one at 512 pixels for Retina screens: opensmash_icon_512.png here, which is ssbu-recomp/media's with its outline drawn
+again, opaque to the edge (macOS 26 and newer put an icon with half-transparent edges into a grey frame). For the game's app (build_mac.py),
 Play SSBU (install_mac.py) and the launcher's app (tools/publish_avalonia.py). Only the standard library is used."""
 import os
 import struct
@@ -8,7 +9,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ICO = os.path.join(ROOT, "media", "opensmash.ico")
-LARGE = os.path.join(ROOT, "ssbu-recomp", "media", "opensmash_icon_512.png")
+LARGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opensmash_icon_512.png")
 PNG = b"\x89PNG\r\n\x1a\n"
 # (name in the .iconset, pixels; no 1024: nothing here is that large)
 ICONSET = (("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64), ("icon_128x128", 128),
