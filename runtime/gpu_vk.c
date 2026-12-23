@@ -312,9 +312,11 @@ static void lost_note(const char *what) {
     CloseHandle(f);
 }
 
+static void lost_report(const char *doing);   /* (with the reports, below) */
 static void check(VkResult r, const char *doing) {
     if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) return;
     if (r == VK_ERROR_DEVICE_LOST) {
+        lost_report(doing);
         lost_note("The graphics device was lost (VK_ERROR_DEVICE_LOST)");
         if (lost_written)   /* (another thread may still be writing it: then the plain message below) */
             rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST). Nothing can be drawn after that: start the game "
@@ -2416,6 +2418,7 @@ typedef struct VShader {
     int stage;
     volatile LONG state;   /* 0 being made, 1 ready, 2 failed */
     VkPipeline compute;    /* (a compute program's pipeline, made with it) */
+    u64 launched;          /* (the frame, its serial, of a compute program's last launch: lost_report) */
     u32 written_mask, learn_runs;   /* compute: storage buffers it was seen to write, over its first runs */
     VkShaderModule module;
     VkDescriptorUpdateTemplate tmpl;   /* (stage_set's writes for this program, made at its first set; 0 with tmpl_failed: none) */
@@ -6381,6 +6384,7 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, cs->compute);
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, cs_layout, 0, 1, &set, 0, NULL);
     vkCmdDispatch(c, grid[0], grid[1], grid[2]);
+    cs->launched = frames[frame_at].serial;
     sync_all(c);
     gpu_time_point(c, "launch", cs->hash);
     vk_stat_dispatched++;
@@ -6932,6 +6936,88 @@ static void vk_report_compiles(void (*line)(const char *text)) {
         line(text);
     }
     vk_landing_report(line);   /* (the landings past their stacks, and where a read past a top was: gpu_vk_landing.c) */
+}
+
+/* ---- a lost device: what the driver says of it ----------------------------------------------------------------
+ * VK_EXT_device_fault, where the driver has it (turned on at the start, vk_fault_info set; SSBU_VK_FAULT=0: not): the
+ * addresses the GPU faulted at or stood at, by kind, and the driver's own words. An address of an invalid read or write is a
+ * memory fault; none at all, or only instruction pointers, rather a program that ran too long. Then the programs of the
+ * frames the GPU may have been at, by their hashes (the names of their files in the shader cache). Nothing is written down for this while playing
+ * but a launch's frame: the draws' programs are those of the descriptor sets the frames made (set_slots). */
+static PFN_vkGetDeviceFaultInfoEXT vk_fault_info;
+/* The driver's text for the log: printable characters only, and none of it if it holds a path or this PC's or user's name. */
+static const char *fault_text(const char *in, char *out, size_t n) {
+    size_t k = 0;
+    for (; k + 1 < n && in[k]; k++) out[k] = in[k] >= 32 && in[k] < 127 ? in[k] : '?';
+    out[k] = 0;
+    if (strchr(out, '\\') || strstr(out, ":/")) return "(left out: it holds a path)";
+    static const char *const own[] = {"USERNAME", "COMPUTERNAME"};
+    for (int i = 0; i < 2; i++) {
+        const char *v = getenv(own[i]);
+        size_t len = v ? strlen(v) : 0;
+        for (size_t at = 0; len && at + len <= k; at++)
+            if (!_strnicmp(out + at, v, len)) return "(left out: it holds a name)";
+    }
+    return out;
+}
+static void lost_driver_words(void) {
+    static const char *const kinds[] = {"no address", "invalid read", "invalid write", "invalid execute", "instruction pointer (unknown)",
+                                        "instruction pointer (invalid)", "instruction pointer (fault)"};
+    enum { MOST = 32 };
+    static VkDeviceFaultAddressInfoEXT addr[MOST];
+    static VkDeviceFaultVendorInfoEXT vend[MOST];
+    static VkDeviceFaultInfoEXT info;
+    char text[VK_MAX_DESCRIPTION_SIZE + 1];
+    if (!vk_fault_info) { fprintf(stderr, "[vulkan] device lost: this driver has no VK_EXT_device_fault (or SSBU_VK_FAULT=0): nothing more is known\n"); return; }
+    VkDeviceFaultCountsEXT n = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT, NULL, 0, 0, 0};
+    VkResult r = vk_fault_info(device, &n, NULL);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) { fprintf(stderr, "[vulkan] device lost: the driver gave no fault report (%d)\n", (int)r); return; }
+    u32 naddr = n.addressInfoCount, nvend = n.vendorInfoCount;
+    if (n.addressInfoCount > MOST) n.addressInfoCount = MOST;
+    if (n.vendorInfoCount > MOST) n.vendorInfoCount = MOST;
+    n.vendorBinarySize = 0;   /* (never asked for: a dump may hold anything) */
+    info = (VkDeviceFaultInfoEXT){VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, NULL, "", addr, vend, NULL};
+    r = vk_fault_info(device, &n, &info);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) { fprintf(stderr, "[vulkan] device lost: the driver gave no fault report (%d)\n", (int)r); return; }
+    info.description[sizeof info.description - 1] = 0;
+    fprintf(stderr, "[vulkan] device lost, the driver says: \"%s\"; %u addresses, %u notes\n", fault_text(info.description, text, sizeof text), naddr, nvend);
+    for (u32 i = 0; i < n.addressInfoCount && i < MOST; i++) {
+        /* (the address is known to addressPrecision, a power of two: it lies in that block) */
+        u64 p = addr[i].addressPrecision ? addr[i].addressPrecision : 1, lo = addr[i].reportedAddress & ~(p - 1);
+        u32 t = (u32)addr[i].addressType;
+        fprintf(stderr, "[vulkan]   %s at %016llx to %016llx\n", t < sizeof kinds / sizeof *kinds ? kinds[t] : "address of another kind",
+                (unsigned long long)lo, (unsigned long long)(lo + p - 1));
+    }
+    for (u32 i = 0; i < n.vendorInfoCount && i < MOST; i++) {
+        vend[i].description[sizeof vend[i].description - 1] = 0;
+        fprintf(stderr, "[vulkan]   note: \"%s\" code %llx data %llx\n", fault_text(vend[i].description, text, sizeof text),
+                (unsigned long long)vend[i].vendorFaultCode, (unsigned long long)vend[i].vendorFaultData);
+    }
+}
+static void lost_report(const char *doing) {
+    static volatile LONG told;
+    if (InterlockedExchange(&told, 1)) return;
+    u64 now = frame_serial, from = now > nframes ? now - nframes : 0;   /* (the frames in flight, and the one recorded) */
+    fprintf(stderr, "[vulkan] device lost while %s, frame %llu (%llu shown)\n", doing, (unsigned long long)now, (unsigned long long)gfx_stat_presented);
+    lost_driver_words();
+    enum { PROGRAMS = 512 };
+    static const VShader *seen[PROGRAMS];
+    u32 n = 0;
+    for (u32 i = 0; set_slots && i < SET_SLOTS && n < PROGRAMS; i++) {
+        if (!set_slots[i].n || set_slots[i].serial < from) continue;
+        const VShader *s = (const VShader *)(uintptr_t)set_slots[i].key[0];
+        u32 k = 0;
+        while (k < n && seen[k] != s) k++;
+        if (k == n) seen[n++] = s;
+    }
+    for (u32 i = 0; i < nvshaders && n < PROGRAMS; i++)
+        if (vshaders[i] && vshaders[i]->launched && vshaders[i]->launched >= from) seen[n++] = vshaders[i];
+    fprintf(stderr, "[vulkan]   programs of the last %u frames (%u%s):", nframes + 1, n, n == PROGRAMS ? ", more left out" : "");
+    for (u32 i = 0; i < n; i++)
+        fprintf(stderr, "%s%s %016llx", i % 6 ? ", " : "\n[vulkan]     ", seen[i]->stage == SHADER_VERTEX ? "vs" : seen[i]->stage == SHADER_PIXEL ? "ps" : "cs",
+                (unsigned long long)seen[i]->hash);
+    fprintf(stderr, "\n");
+    fflush(stderr);
 }
 
 static void vk_status_lines(void) {
@@ -7724,6 +7810,10 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
      * which a device must be given to use them) */
     VkPhysicalDeviceShaderDrawParametersFeatures drawp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES};
     VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR, &drawp};
+    /* (what the driver knows of a lost device: lost_report) */
+    VkPhysicalDeviceFaultFeaturesEXT fault = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    const char *fault_env = getenv("SSBU_VK_FAULT");
+    if (has_ext(dext, ndext, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) && !(fault_env && *fault_env == '0')) drawp.pNext = &fault;
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &dynamic};
     if (vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(physical, &f2);
     if (!has_ext(dext, ndext, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) || !dynamic.dynamicRendering) {
@@ -7754,6 +7844,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     }
 #endif
     if (calibrated) want_ext[nwant++] = calibrated;
+    if (fault.deviceFault) want_ext[nwant++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     VkPhysicalDeviceFeatures have, enable;
     vkGetPhysicalDeviceFeatures(physical, &have);
     memset(&enable, 0, sizeof enable);
@@ -7776,11 +7867,14 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     VkPhysicalDeviceShaderDrawParametersFeatures drawp_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES, NULL, VK_TRUE};
     VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
                                                               drawp.shaderDrawParameters ? &drawp_on : NULL, VK_TRUE};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &dynamic_on, 0, 1, &qci, 0, NULL, nwant, want_ext, &enable};
+    VkPhysicalDeviceFaultFeaturesEXT fault_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, &dynamic_on, VK_TRUE, VK_FALSE};
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, fault.deviceFault ? (const void *)&fault_on : &dynamic_on, 0, 1, &qci, 0, NULL,
+                              nwant, want_ext, &enable};
     if ((r = vkCreateDevice(physical, &dci, NULL, &device)) != VK_SUCCESS) { snprintf(why, size, "%s: vkCreateDevice failed (%d)", card, (int)r); return start_undo(); }
 #define LOAD_D(name) vk##name = (PFN_vk##name)vkGetDeviceProcAddr(device, "vk" #name);
     VK_DEVICE_FUNCS(LOAD_D)
 #undef LOAD_D
+    vk_fault_info = fault.deviceFault ? (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT") : NULL;
 #ifdef _WIN32
     if (calibrated) {   /* (the GPU's time per frame: the performance counter's domain, if the driver can put its clock on it) */
         int ext = calibrated[3] == 'E';
