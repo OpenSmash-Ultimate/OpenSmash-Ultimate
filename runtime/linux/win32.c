@@ -1715,7 +1715,7 @@ BOOL IsDebuggerPresent(void) {
 
 /* ---- context, the TEB, vectored handlers, message boxes ------------------------------------------
  * What the rollback (hle_rb_state.c, hle_rb_core.c) needs beyond the waits, threads and fibers
- * above. macOS builds this file too: the captured contexts are x86-64's, the rest is portable. */
+ * above. macOS builds this file too, with its own captured contexts (macos/fiber_arm64.S). */
 
 /* This thread's stack bounds, as the TEB's (StackBase the top, StackLimit the bottom). Filled
  * once per thread, on first use: Linux from pthread_getattr_np, macOS from the thread's stack
@@ -1749,7 +1749,9 @@ void *NtCurrentTeb(void) {
     }
     /* (on a fiber, the TEB's stack is the fiber's, as Windows' switches it with the fiber: the
      * rollback copies the stack from Rsp up to StackBase, and on a fiber that is its own stack) */
-#ifndef __APPLE__
+#ifdef __APPLE__
+    if (rt_fiber_stack(&tib.StackBase, &tib.StackLimit)) return &tib;
+#else
     if (current_fiber && *(u64 *)(current_fiber->blk + 0x10)) {
         tib.StackBase = (void *)(uintptr_t)*(u64 *)(current_fiber->blk + 0x10);
         tib.StackLimit = (void *)(uintptr_t)*(u64 *)(current_fiber->blk + 0x18);
@@ -1834,7 +1836,7 @@ __attribute__((naked)) void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *re
         "retq $8\n\t"                     /* rip = [S-16]; rsp = S */
     );
 }
-#else
+#elif !defined(__APPLE__)   /* (macOS: macos/fiber_arm64.S) */
 /* (not x86-64: what can be said portably. The registers a suspended context holds cannot be
  * reached from C here, and RtlRestoreContext cannot resume one: it says so and stops, as
  * hle_rb_state.c's run_on_scratch expects a restore never to return.) */

@@ -1328,6 +1328,7 @@ static void enqueue_shader(Shader *s) { enqueue(&s->job, s->cached ? 0 : 1, s->c
 void gfx_status_lines(void) {}   /* (no lines of its own yet) */
 void gfx_match_want(unsigned long long key, int first) { (void)key; (void)first; }   /* (the Vulkan warm start's groups: none here) */
 void gfx_match_wait(void) {}
+void (*gfx_wait_hook)(void);   /* (called during that wait on Vulkan: none here) */
 void gfx_warm_hint(unsigned long long key, int pick) { (void)key; (void)pick; }
 int gfx_present_again(void) { return 0; }   /* (no frame shown again here: the software keyboard keeps its dialog) */
 void gfx_closing(void) {}   /* (no shaders to warm at the next start: Metal keeps its own cache) */
@@ -1773,11 +1774,24 @@ typedef struct WatchChunk { u64 newest, page[WATCH_CHUNK]; } WatchChunk;
 static WatchChunk *watch_chunks[ALIAS_SIZE / (WATCH_CHUNK * 0x1000ull)];
 static u64 watch_clock;   /* stamps given so far */
 
+/* (rollback netplay, SSBU_RB: the savestates ask too, from the game's main thread, so one at a time:
+ * watch_rb_take and the others below. Off, the GPU thread is the only one: no lock) */
+static SRWLOCK watch_lock = SRWLOCK_INIT;
+
 /* Take the write watch's news for guest pages [lo, hi) (4 KiB aligned, watched): resetting the
  * bits as they are read (under the shim's lock: a write is either reported now or news next time).
  * (Through the kernel, which shares the system's bits with the rollback ring when that is on:
  * kernel_watch.h.) */
+static void watch_take_locked(u64 lo, u64 hi);
 static void watch_take(u64 lo, u64 hi) {
+    static int shared = -1;
+    if (shared < 0) shared = kernel_rb_switch();
+    if (!shared) { watch_take_locked(lo, hi); return; }
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_take_locked(lo, hi);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+static void watch_take_locked(u64 lo, u64 hi) {
     static void *pages[65536];   /* (256 MB: the largest range asked about, in one call) */
     void *first;
     ULONG_PTR count = 1;
@@ -1811,6 +1825,67 @@ static u64 watch_next(u64 p, u64 hi, u64 seen) {
         p = ALIAS_BASE + (end << 12);
     }
     return hi;
+}
+
+double watch_prof_ms[2][2];     /* (gpu_watch.c's profile of the questions, for SSBU_RUNAHEAD's report: not kept here) */
+long long watch_prof_n[2][3];
+/* ---- rollback netplay's savestates (hle_rb_state.c): gpu_watch.c's functions, over these stamps.
+ * Guest addresses. The savestates ask about the whole alias area only as a fight's state map starts
+ * and for pages just made read-only; in the fight they compare instead. */
+u64 watch_rb_take(u64 lo, u64 hi) {
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_take_locked(lo, hi);
+    u64 now = watch_clock;
+    ReleaseSRWLockExclusive(&watch_lock);
+    return now;
+}
+u64 watch_rb_next(u64 p, u64 hi, u64 seen) { return watch_next(p, hi, seen); }
+u64 watch_rb_begin(void) { AcquireSRWLockExclusive(&watch_lock); return ++watch_clock; }
+void watch_rb_end(void) { ReleaseSRWLockExclusive(&watch_lock); }
+/* (between watch_rb_begin and watch_rb_end, on several threads at once) The pages of [lo, hi) written since their bits
+ * were last reset, asked without resetting them: a bit each set in `bits`, one a page of the alias area. */
+void watch_rb_dirty_scan(u64 lo, u64 hi, u64 *bits, void **pages) {
+    for (u64 at = lo; at < hi;) {
+        ULONG_PTR count = 65536;
+        ULONG granularity;
+        if (kernel_write_watch(WATCH_RENDERER, 0, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        for (ULONG_PTR k = 0; k < count; k++) {
+            u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
+            __atomic_fetch_or(&bits[p >> 6], 1ull << (p & 63), __ATOMIC_RELAXED);
+        }
+        if (count < 65536) return;
+        at = H2G(pages[count - 1]) + 0x1000;
+    }
+}
+void watch_rb_dirty(u64 lo, u64 hi, u64 *bits) {
+    static void *pages[65536];
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_rb_dirty_scan(lo, hi, bits, pages);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+void watch_rb_prepare(u64 lo, u64 hi) {
+    for (u64 p = (lo - ALIAS_BASE) >> 12; p < (hi - ALIAS_BASE + 0xFFF) >> 12; p = (p / WATCH_CHUNK + 1) * WATCH_CHUNK) {
+        WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+        if (!*c) *c = calloc(1, sizeof **c);
+    }
+}
+void watch_rb_scan(u64 lo, u64 hi, u64 stamp, void **pages) {
+    void *first;
+    ULONG_PTR count = 1;
+    ULONG granularity;
+    if (kernel_write_watch(WATCH_RENDERER, 0, G2H(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
+    for (u64 at = H2G(first); at < hi;) {
+        count = 65536;
+        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        for (ULONG_PTR k = 0; k < count; k++) {
+            u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
+            WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+            if (!*c && !(*c = calloc(1, sizeof **c))) continue;
+            (*c)->page[p % WATCH_CHUNK] = (*c)->newest = stamp;
+        }
+        if (count < 65536) return;
+        at = H2G(pages[count - 1]) + 0x1000;
+    }
 }
 
 /* Has guest memory [g, g + size) (watched) been written since *seen? (*seen moves on to now.) Ask
@@ -2176,7 +2251,7 @@ void gfx_resident_flush(u64 va, u64 bytes) {
             u64 g = gpu_va_to_guest(a);
             u32 w;
             memcpy(&w, r->buf->cpu + (a - r->va), 4);
-            if (g) st32(g, w);
+            if (g) { st32(g, w); gpu_rb_wrote(g, 4); }
         }
         if (r->guest >= ALIAS_BASE && r->guest + r->size <= ALIAS_BASE + ALIAS_SIZE) { resident_watch_reset(r); resident_snapshot(r); }
     }
@@ -4461,7 +4536,7 @@ void gfx_dispatch(const u32 *regs, const u32 *q) {
                 if (now[i] == was[i]) continue;
                 changed = 1;
                 u64 gg = gpu_va_to_guest(va_of[k] + 4ull * i);
-                if (gg) st32(gg, now[i]);
+                if (gg) { st32(gg, now[i]); gpu_rb_wrote(gg, 4); }
             }
             if (changed) {
                 cs->written_mask |= 1u << k;

@@ -1894,6 +1894,9 @@ static void map_module(u32 m, const char *dir) {
     if (image != G2H(mod->base))
         image = VirtualAlloc(G2H(mod->base), size, MEM_RESERVE | MEM_COMMIT | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_READWRITE);
     if (image != G2H(mod->base)) rt_fatal("cannot map %s at %#llx", mod->name, mod->base);
+#ifdef __APPLE__
+    rt_ww_prepare_write(image, mod->image_size);   /* (watched, SSBU_RB: read-only until written, and the system's own write is no fault to go on from) */
+#endif
     if (fread(image, 1, mod->image_size, f) < mod->text_size) rt_fatal("%s is truncated", path);
     fclose(f);
     /* code, read-only data, data: as the console maps them (plugins find a module's sections with

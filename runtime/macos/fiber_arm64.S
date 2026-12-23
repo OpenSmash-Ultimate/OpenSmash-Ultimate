@@ -59,3 +59,58 @@ _rt_fiber_trampoline:
     bl _rt_fiber_entry
     brk #0x1
     .cfi_endproc
+
+/* Rollback netplay's registers (hle_rb_state.c): RtlCaptureContext(CONTEXT *) records the caller's,
+ * as they will be when it returns; RtlRestoreContext(const CONTEXT *, NULL) resumes them, on the
+ * stack they name, and never returns. The CONTEXT is runtime/linux/include/windows.h's with its
+ * macOS part: the stack pointer at 0x98 (Rsp), x0 at 0xB0 (Rdi: a restored function's argument),
+ * the address to go on at 0xF8 (Rip), then x19-x30 at 0x100, d8-d15 at 0x160, FPCR at 0x1A0, FPSR
+ * at 0x1A8. A call keeps no other register of its caller's; x18 is the system's. */
+    .globl _RtlCaptureContext
+    .private_extern _RtlCaptureContext
+    .p2align 2
+_RtlCaptureContext:
+    mov w9, #0x7
+    movk w9, #0x10, lsl #16
+    str w9, [x0, #0x30]
+    mov x9, sp
+    str x9, [x0, #0x98]
+    str x0, [x0, #0xB0]
+    str x30, [x0, #0xF8]
+    stp x19, x20, [x0, #0x100]
+    stp x21, x22, [x0, #0x110]
+    stp x23, x24, [x0, #0x120]
+    stp x25, x26, [x0, #0x130]
+    stp x27, x28, [x0, #0x140]
+    stp x29, x30, [x0, #0x150]
+    stp d8, d9, [x0, #0x160]
+    stp d10, d11, [x0, #0x170]
+    stp d12, d13, [x0, #0x180]
+    stp d14, d15, [x0, #0x190]
+    mrs x9, fpcr
+    mrs x10, fpsr
+    stp x9, x10, [x0, #0x1A0]
+    ret
+
+    .globl _RtlRestoreContext
+    .private_extern _RtlRestoreContext
+    .p2align 2
+_RtlRestoreContext:
+    ldp x9, x10, [x0, #0x1A0]
+    msr fpcr, x9
+    msr fpsr, x10
+    ldp x19, x20, [x0, #0x100]
+    ldp x21, x22, [x0, #0x110]
+    ldp x23, x24, [x0, #0x120]
+    ldp x25, x26, [x0, #0x130]
+    ldp x27, x28, [x0, #0x140]
+    ldp x29, x30, [x0, #0x150]
+    ldp d8, d9, [x0, #0x160]
+    ldp d10, d11, [x0, #0x170]
+    ldp d12, d13, [x0, #0x180]
+    ldp d14, d15, [x0, #0x190]
+    ldr x9, [x0, #0x98]
+    ldr x16, [x0, #0xF8]
+    ldr x0, [x0, #0xB0]
+    mov sp, x9
+    br x16
