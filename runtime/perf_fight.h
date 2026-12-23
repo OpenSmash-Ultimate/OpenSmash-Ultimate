@@ -14,4 +14,5 @@ void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t c
 void perf_fight_flag(int fight, int online, unsigned stage_id);   /* (stage_id: ~0u not known) */
 void perf_fight_rtt(double ms);
 void perf_fight_net(const PerfFightNet *n);
+void perf_fight_live(const PerfFightNet *n);   /* (the same while the fight runs, once a second: a copy in memory, nothing else) */
 #endif

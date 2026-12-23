@@ -323,6 +323,7 @@ static void dcd_pre_drop(const char *why);
 static void ms_fight_start(void);   /* (OpenSmash mastery points: what this game saw of the match, below) */
 static void ms_fight_end(void);
 static void perf_net_over(void);   /* (debug_perf_session.c: a pre-release's fight by fight, below) */
+static void perf_net_live(void);
 static void auto_cost_fight_end(void);   /* (0.6.0 Auto delay v5: this PC's rollback cost, below) */
 static void ms_gn_frame(void);
 static void ms_sample(void);
@@ -2960,6 +2961,7 @@ static void net_step(Cpu *c, u64 frame) {
             double ex = rbn_sync_extra_ms(key + 1, 1000.0 / 60);
             if (ex > 0) { pace_excused = 1; net_ts_n++; net_ts_ms += ex; if (display_tick_stretch(ex)) InterlockedIncrement(&rb_vsync_skip); }
         }
+        if (S.frames % 60 == 1) perf_net_live();
         if (S.frames % 60 == 0) {
             static int report_at = -1;   /* (SSBU_RB_REPORT_AT=<fight frames>, tests: the rollbacks' cost so far, once, that many frames in) */
             if (report_at < 0) { const char *ra = getenv("SSBU_RB_REPORT_AT"); report_at = ra && atoi(ra) > 0 ? atoi(ra) : 0; }
@@ -5301,6 +5303,12 @@ static void perf_net_over(void) {
     PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, MS.ready && MS.end >= 0 && MS.end < 3 ? END[MS.end] : NULL};
     perf_fight_net(&n);
+}
+/* ... and while it runs, once a second: a copy in this program's memory, for a fight that a crash cuts off */
+static void perf_net_live(void) {
+    PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
+                      hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, NULL};
+    perf_fight_live(&n);
 }
 /* (#686) An Online match rollback left to the game's own netcode (3 or more players, or the other game's rollback off):
  * its fight read here too, as rollback's (ms_sample from the safe point; nothing written), from the fighters' flag on while

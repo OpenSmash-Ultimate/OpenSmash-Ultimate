@@ -102,7 +102,11 @@ static int in_fight, off_frames, fights_n, lines_n;
 static struct { unsigned long long stage, chara[8]; double t; volatile LONG fresh, loading; } setup;
 static double load_max;
 static long long skipped_before;
+static PerfFightNet live;                  /* the rollback's totals so far in the fight under way (perf_fight_live) */
+static volatile LONG live_on;
+#define NOW_FILE "reports\\perf_fight_now.json"
 static int async_kick(void);
+static void now_kick(double now);
 
 static void times_add(Times *t, double dt) {
     int b = (int)(dt / FT_STEP), h = 0;
@@ -123,60 +127,84 @@ static int rtt_pct(const Fight *x, double p) {
     return RTT_MS;
 }
 static int (*fighter_key)(unsigned long long ui_chara, char *out, size_t cap);
+/* a fight's line, and the file closed */
+static void fight_line(FILE *f, const Fight *x) {
+    fprintf(f, "{\"n\":%d,\"online\":%s,\"rollback\":%s,\"mode\":\"%s%s\",", x->n, x->online || x->have_net ? "true" : "false", x->have_net ? "true" : "false",
+            x->have_net ? "rollback" : x->online ? "online" : "offline", x->again ? "_again" : "");
+    fprintf(f, "\"stage\":\"%010llx\",", x->stage);
+    if (x->stage_id != ~0u) fprintf(f, "\"stage_id\":%u,", x->stage_id);
+    fprintf(f, "\"fighters\":[");
+    for (int i = 0, k = 0; i < 8; i++) {
+        char key[48];
+        if (x->chara[i] && fighter_key && fighter_key(x->chara[i], key, sizeof key)) fprintf(f, "%s\"%s\"", k++ ? "," : "", key);
+    }
+    fprintf(f, "],\"length_s\":%.1f,", (x->t_end - x->t_go) / 1000.0);
+    if (!x->again) fprintf(f, "\"load_s\":%.2f,\"load_ft_max\":%.1f,", x->load_ms / 1000.0, x->load_max);
+    times_print(f, &x->ft);
+    if (x->max_at) fprintf(f, ",\"ft_max_at\":%llu", x->max_at);
+    fprintf(f, ",\"late_pct\":%.3f,\"stutters\":%llu,", x->ft.frames ? 100.0 * (double)x->ft.late / (double)x->ft.frames : 0.0, x->ft.stutters);
+    hist_print(f, x->ft.hist);
+    fprintf(f, "\"shader_compiles\":%llu,\"shader_hitch_ms\":%.0f,", x->shaders, x->shader_ms);
+    if (x->rollbacks)
+        fprintf(f, "\"rb_rollbacks\":%llu,\"rb_frames_again\":%llu,\"rb_depth_max\":%u,\"rb_tick_p50\":%.2f,\"rb_tick_p99\":%.2f,\"rb_over\":%llu,",
+                x->rollbacks, x->again_frames, x->depth_max, pct(x->rbt, x->rollbacks, 0.50), pct(x->rbt, x->rollbacks, 0.99), x->over);
+    if (x->rtts) fprintf(f, "\"rtt_p50\":%d,\"rtt_p95\":%d,", rtt_pct(x, 0.50), rtt_pct(x, 0.95));
+    if (x->have_net) {
+        if (!x->rollbacks) fprintf(f, "\"rb_rollbacks\":0,");
+        fprintf(f, "\"delay\":%d,\"slipped\":%lld,\"waits\":%lld,\"desyncs\":%lld,\"resyncs\":%lld,", x->net.delay, x->net.slipped, x->net.waits, x->net.desyncs, x->net.resyncs);
+        if (x->net.desyncs > 0) fprintf(f, "\"desync_frame\":%lld,", x->net.first_desync);
+        if (x->net.match) fprintf(f, "\"match\":\"%016llx\",", x->net.match);
+    }
+    if (x->end_quit || x->net.end) fprintf(f, "\"end\":\"%s\",", x->end_quit ? "quit" : x->net.end);
+    unsigned long long commit = 0, avail = 0;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS pm;
+    MEMORYSTATUSEX ms;
+    pm.cb = sizeof pm; ms.dwLength = sizeof ms;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof pm)) commit = pm.PagefileUsage >> 20;
+    if (GlobalMemoryStatusEx(&ms)) avail = ms.ullAvailPhys >> 20;
+#endif
+    fprintf(f, "\"commit_mb\":%llu,\"ram_avail_mb\":%llu}\n", commit, avail);
+    fclose(f);
+}
 /* the line of the fight in done, if one waits */
 static void fight_write(void) {
     if (InterlockedCompareExchange(&done_state, 2, 1) != 1) return;
-    const Fight *x = &done;
 #ifdef _WIN32
     CreateDirectoryA("reports", NULL);
     FILE *f = lines_n < 200 ? fopen("reports\\perf_fights.jsonl", "a") : NULL;
 #else
     FILE *f = lines_n < 200 ? fopen("reports/perf_fights.jsonl", "a") : NULL;
 #endif
-    if (f) {
-        lines_n++;
-        fprintf(f, "{\"n\":%d,\"online\":%s,\"rollback\":%s,\"mode\":\"%s%s\",", x->n, x->online || x->have_net ? "true" : "false", x->have_net ? "true" : "false",
-                x->have_net ? "rollback" : x->online ? "online" : "offline", x->again ? "_again" : "");
-        fprintf(f, "\"stage\":\"%010llx\",", x->stage);
-        if (x->stage_id != ~0u) fprintf(f, "\"stage_id\":%u,", x->stage_id);
-        fprintf(f, "\"fighters\":[");
-        for (int i = 0, k = 0; i < 8; i++) {
-            char key[48];
-            if (x->chara[i] && fighter_key && fighter_key(x->chara[i], key, sizeof key)) fprintf(f, "%s\"%s\"", k++ ? "," : "", key);
-        }
-        fprintf(f, "],\"length_s\":%.1f,", (x->t_end - x->t_go) / 1000.0);
-        if (!x->again) fprintf(f, "\"load_s\":%.2f,\"load_ft_max\":%.1f,", x->load_ms / 1000.0, x->load_max);
-        times_print(f, &x->ft);
-        if (x->max_at) fprintf(f, ",\"ft_max_at\":%llu", x->max_at);
-        fprintf(f, ",\"late_pct\":%.3f,\"stutters\":%llu,", x->ft.frames ? 100.0 * (double)x->ft.late / (double)x->ft.frames : 0.0, x->ft.stutters);
-        hist_print(f, x->ft.hist);
-        fprintf(f, "\"shader_compiles\":%llu,\"shader_hitch_ms\":%.0f,", x->shaders, x->shader_ms);
-        if (x->rollbacks)
-            fprintf(f, "\"rb_rollbacks\":%llu,\"rb_frames_again\":%llu,\"rb_depth_max\":%u,\"rb_tick_p50\":%.2f,\"rb_tick_p99\":%.2f,\"rb_over\":%llu,",
-                    x->rollbacks, x->again_frames, x->depth_max, pct(x->rbt, x->rollbacks, 0.50), pct(x->rbt, x->rollbacks, 0.99), x->over);
-        if (x->rtts) fprintf(f, "\"rtt_p50\":%d,\"rtt_p95\":%d,", rtt_pct(x, 0.50), rtt_pct(x, 0.95));
-        if (x->have_net) {
-            if (!x->rollbacks) fprintf(f, "\"rb_rollbacks\":0,");
-            fprintf(f, "\"delay\":%d,\"slipped\":%lld,\"waits\":%lld,\"desyncs\":%lld,\"resyncs\":%lld,", x->net.delay, x->net.slipped, x->net.waits, x->net.desyncs, x->net.resyncs);
-            if (x->net.desyncs > 0) fprintf(f, "\"desync_frame\":%lld,", x->net.first_desync);
-            if (x->net.match) fprintf(f, "\"match\":\"%016llx\",", x->net.match);
-        }
-        if (x->end_quit || x->net.end) fprintf(f, "\"end\":\"%s\",", x->end_quit ? "quit" : x->net.end);
-        unsigned long long commit = 0, avail = 0;
+    if (f) { lines_n++; fight_line(f, &done); }
 #ifdef _WIN32
-        PROCESS_MEMORY_COUNTERS pm;
-        MEMORYSTATUSEX ms;
-        pm.cb = sizeof pm; ms.dwLength = sizeof ms;
-        if (GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof pm)) commit = pm.PagefileUsage >> 20;
-        if (GlobalMemoryStatusEx(&ms)) avail = ms.ullAvailPhys >> 20;
+    DeleteFileA(NOW_FILE);   /* (it has its own line now) */
 #endif
-        fprintf(f, "\"commit_mb\":%llu,\"ram_avail_mb\":%llu}\n", commit, avail);
-        fclose(f);
-    }
     InterlockedExchange(&done_state, 0);
 }
+/* The fight under way, for one that a crash cuts off (0.6.4-rc.2: an online fight's rollback numbers went with the crash they were wanted
+ * for): the same line in reports\perf_fight_now.json, a second after GO and then every NOW_MS, by the helper thread alone, from a copy of
+ * the numbers. The fight's threads do no more for it than before: the thread that shows the frames sets an event, the game's thread copies
+ * the rollback's few totals once a second (perf_fight_live). All of it is this program's own memory: no rollback saves or hashes it.
+ * Removed when the fight's own line is written; the launcher takes it only from a game that did not end by itself. Windows only: the
+ * others have no helper thread, and the frame thread writes no file in a fight. */
+#ifdef _WIN32
+#define NOW_MS 5000
+static void fight_now_write(void) {
+    static Fight x;
+    if (!in_fight || done_state) return;
+    x = cur;
+    if (live_on) { x.net = live; x.net.slipped -= skipped_before; x.have_net = 1; }
+    CreateDirectoryA("reports", NULL);
+    FILE *f = fopen(NOW_FILE ".tmp", "w");
+    if (!f) return;
+    fight_line(f, &x);
+    MoveFileExA(NOW_FILE ".tmp", NOW_FILE, MOVEFILE_REPLACE_EXISTING);
+}
+#endif
 static void fight_done(int quit) {
     in_fight = 0;
+    InterlockedExchange(&live_on, 0);
     if (done_state) return;   /* (the fight before still being written, a disk that answers after minutes: this one is not kept) */
     cur.end_quit = quit;
     done = cur;
@@ -195,7 +223,7 @@ static void fight_frame(double now, double dt) {
         else if (setup.loading && dt > load_max) load_max = dt;
     }
     if (in_fight) {
-        if (fight) { off_frames = 0; cur.t_end = now; }
+        if (fight) { off_frames = 0; cur.t_end = now; now_kick(now); }
         else if (++off_frames >= 60) { fight_done(0); if (!async_kick()) fight_write(); }
     } else if (fight) {
         memset(&cur, 0, sizeof cur);
@@ -234,6 +262,12 @@ void perf_fight_net(const PerfFightNet *n) {
     if (!is_on() || !fights_on) return;
     cur.net = *n; cur.net.slipped = n->slipped - skipped_before; skipped_before = n->slipped;
     cur.have_net = 1;
+    InterlockedExchange(&live_on, 0);
+}
+void perf_fight_live(const PerfFightNet *n) {
+    if (!fights_on) return;
+    live = *n;
+    InterlockedExchange(&live_on, 1);
 }
 
 /* The file, whole each time (written beside and renamed over: never half a file). clean: the game is closing by itself. */
@@ -307,12 +341,17 @@ void perf_session_clean_exit(void) {
  * write at the window's close stays where it was (the process ends right after it). */
 #ifdef _WIN32
 static HANDLE async_ev;
+static volatile LONG write_due, now_due;   /* (what the helper is asked for) */
 static DWORD WINAPI async_main(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"perf session writer");
-    for (;;) { WaitForSingleObject(async_ev, INFINITE); perf_session_write(0); }
+    for (;;) {
+        WaitForSingleObject(async_ev, INFINITE);
+        if (InterlockedExchange(&now_due, 0)) fight_now_write();
+        if (InterlockedExchange(&write_due, 0)) perf_session_write(0);
+    }
 }
-static int async_kick(void) {   /* 1: handed to the helper */
+static int async_on(void) {
     static int a = -1;
     if (a < 0) {
         const char *e = getenv("SSBU_PERF_SESSION_ASYNC");
@@ -324,12 +363,25 @@ static int async_kick(void) {   /* 1: handed to the helper */
             if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); } else a = 0;
         }
     }
-    if (!a) return 0;
+    return a;
+}
+static int async_kick(void) {   /* 1: handed to the helper */
+    if (!async_on()) return 0;
+    InterlockedExchange(&write_due, 1);
     SetEvent(async_ev);
     return 1;
 }
+static void now_kick(double now) {   /* (the thread that shows the frames, in a fight) */
+    static double next, go;
+    if (go != cur.t_go) { go = cur.t_go; next = go + 1000; }
+    if (now < next || !async_on()) return;
+    next = now + NOW_MS;
+    InterlockedExchange(&now_due, 1);
+    SetEvent(async_ev);
+}
 #else
 static int async_kick(void) { return 0; }
+static void now_kick(double now) { (void)now; }
 #endif
 
 /* SSBU_PERF_FRAMES=<file> (tests: tools/dev/stutter_run.py): every frame's time since the one before, in ms, a line
