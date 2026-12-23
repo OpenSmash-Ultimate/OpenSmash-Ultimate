@@ -1229,7 +1229,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     return not totals["died"]
 
 
-PIPELINE_DONE = "vulkan_pipelines.done"   # (in the cache folder: the exe path whose driver cache pipeline_warm filled)
+PIPELINE_DONE = "vulkan_pipelines.done"   # (in the cache folder: the exe path whose driver cache pipeline_warm filled, and the shaders it did so from)
 
 
 def warm_strict():
@@ -1316,7 +1316,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     waited: 18 s before the first frame and up to 120 s before each of the first matches (measured 2026-11-17).
     At idle priority; it ends by itself when a game starts (and is started again here once that game has closed),
     and after `limit` seconds whatever happens (a PC whose game does not draw with Vulkan ends at once). Done once
-    for an exe path (PIPELINE_DONE). `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
+    for an exe path and a version of the shaders (PIPELINE_DONE): an update that makes other SPIR-V needs other pipelines. `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
     about a minute; the whole list's follow in a second call. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
     warm_strict). True when it finished."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
@@ -1332,11 +1332,12 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
         return False
     game = os.path.abspath(game or os.path.join(ROOT, "build", "ssbu.exe"))
     marker = os.path.join(cache, PIPELINE_DONE)
+    done = os.path.normcase(game) + "\n" + (f"spirv {SPIRV}\n" if SPIRV else "")   # (0.6.3 wrote the path alone: made once more)
     if not os.path.exists(game):
         return False
     try:
         with open(marker, encoding="utf-8") as f:
-            if f.read().strip() == os.path.normcase(game):
+            if f.read() == done:
                 print("the graphics driver's pipelines: made before for this folder", flush=True)
                 return True
     except OSError:
@@ -1385,7 +1386,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
             if not first:
                 with open(marker, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(os.path.normcase(game) + "\n")
+                    f.write(done)
             return True
         if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here, or has no list)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)

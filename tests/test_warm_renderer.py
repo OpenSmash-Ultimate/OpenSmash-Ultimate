@@ -91,6 +91,33 @@ class WarmTests(unittest.TestCase):
     def test_a_game_that_may_draw_with_vulkan_starts_it(self):
         self.warm(False).assert_called_once()
 
+    def test_done_for_a_path_and_a_version_of_the_shaders(self):
+        """An update that made other shaders (AMD cards, 0.6.4) kept the marker of the version before: no pipelines were made."""
+        def starts(marker, spirv):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "LINUX", False), mock.patch.object(S, "SPIRV", spirv), \
+                    mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "game_running", return_value=False), \
+                    mock.patch.object(S.subprocess, "Popen", side_effect=OSError("not started in a test")) as popen, \
+                    mock.patch("builtins.print"):
+                with open(os.path.join(d, S.PIPELINE_DONE), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(marker)
+                self.assertEqual(S.pipeline_warm(d, game=__file__, limit=1.0), not popen.called)
+                return popen.called
+        path = os.path.normcase(os.path.abspath(__file__)) + "\n"
+        self.assertFalse(starts(path + "spirv g1053.01100600\n", "g1053.01100600"))
+        self.assertTrue(starts(path + "spirv g1052.01100600\n", "g1053.01100600"))
+        self.assertTrue(starts(path, "g1053.01100600"))   # (0.6.3's marker)
+        self.assertTrue(starts("c:\\other\\ssbu.exe\nspirv g1053.01100600\n", "g1053.01100600"))
+
+    def test_the_marker_a_whole_pass_writes(self):
+        game = mock.Mock(returncode=0, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"]))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "ROOT", d), mock.patch.object(S, "LINUX", False), \
+                mock.patch.object(S, "SPIRV", "g1053.01100600"), mock.patch.object(S, "renderer_is_d3d11", return_value=False), \
+                mock.patch.object(S, "game_running", return_value=False), mock.patch.object(S.subprocess, "Popen", return_value=game) as popen, \
+                mock.patch("builtins.print"):
+            self.assertTrue(S.pipeline_warm(d, game=__file__))
+            self.assertTrue(S.pipeline_warm(d, game=__file__))
+            popen.assert_called_once()
+
     def test_switched_off_it_starts_as_before(self):
         self.warm(True, {"SSBU_WARM_STRICT": "0"}).assert_called_once()
 
