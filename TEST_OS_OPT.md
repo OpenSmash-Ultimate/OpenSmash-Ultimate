@@ -20,8 +20,8 @@ Runtime (each one can be turned off, see below):
 |---|---|---|
 | `SSBU_MODS_GATE_FAST=1` | the CSK Collection's wait for mods at boot ends as soon as the plugins have had their turn | boot -1.0 s |
 | `SSBU_LOADING_ANIM_FAST=2`, `SSBU_LOADING_ANIM_STOP=1` | the loading animation draws its still parts once, and stops when nothing is shown | loading animation CPU -93 % |
-| `SSBU_VK_MOD_DROP=2` (AMD cards only) | the warm start's shader modules are given back to the driver in a fight | -0.9 GB RAM |
-| `SSBU_VK_CACHE_DROP=1` | the driver's pipeline cache leaves memory during a fight and comes back after it | -0.35 GB RAM |
+| `SSBU_VK_MOD_DROP=2` (AMD cards only) | the warm start's shader modules are given back to the driver while a match loads (offline, when memory is short) | -0.9 GB RAM |
+| `SSBU_VK_CACHE_DROP=2` | the driver's pipeline cache leaves memory while a match loads (offline, when memory is short) and comes back only if a pipeline was made since | -0.35 GB RAM |
 | `SSBU_RB_LAZY_FIRST=1` | rollback: the first save no longer copies all 2.1 GB of game memory | rollback match peak -1.4 GB private, -2 GB working set |
 | `SSBU_RB_KPOOL=1`, `SSBU_RB_LOAD_UNDO_SKIP=1`, `SSBU_RB_SM_COLD_NEAR=2` + `SSBU_RB_COOL_HASH=1`, `SSBU_RB_UNDO_NT=1` | rollback saves and loads do less work | save -1.1 ms, load -1.0 ms, -2.7 ms CPU a frame on 4 cores |
 | `SSBU_VI_DEQUEUE_WAIT_MS=2` (already in this branch's default) | the main thread waits for a free display buffer instead of spinning | -12.9 ms main-thread CPU a frame |

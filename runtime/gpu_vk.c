@@ -2553,8 +2553,8 @@ static void warm_list_compute(const WarmKey *k);
 /* ---- SSBU_VK_MOD_DROP: the warm start's shader modules given back to the driver in a fight -----------------------
  * (runtime round 1, after SSBU Arena's round 20.) The AMD driver keeps a copy of every module's SPIR-V while the module
  * lives, and the warm start makes ~13,000 of them; a pipeline already made does not need its modules. =2 (AMD only, its
- * driver is the one measured) or =1 (any card): 120 frames into each fight a thread at the lowest priority destroys
- * the modules the warm start loaded (warm_load) that no pipeline is being made with right now. Default 0: as before.
+ * driver is the one measured) or =1 (any card): while a match loads (memory_cleanup_start) a thread at the lowest priority
+ * destroys the modules the warm start loaded (warm_load) that no pipeline is being made with right now. =0: off.
  * Pipelines are found by a key holding their modules' handles, so a handle stays the name of its program for good:
  *  - a destroyed handle is "retired" (before it is destroyed) and any program module made later whose handle comes back
  *    the same as a retired one is kept aside unused and made again (mod_create), so no key ever names two programs;
@@ -2565,7 +2565,7 @@ static void warm_list_compute(const WarmKey *k);
  * Measured (RX 6800 XT, BF / FD / PS2): 12,889 modules, private memory and working set ~0.9 GB lower in the fight; AMD's driver hands
  * a freed handle out again at once (every module made again in the test below met a retired handle and was kept aside).
  * Test only: SSBU_VK_MOD_DROP_EARLY=<n> (a sweep at the n-th frame drawn too), SSBU_VK_MOD_DROP_TEST=<n> (every n-th pipeline of the
- * warm start left for play: with EARLY, the match makes those from modules made again), SSBU_VK_MOD_DROP_BATCH=<n> (mod_sweep). */
+ * warm start left for play: with EARLY, the match makes those from modules made again). */
 typedef struct ModRec { u64 id; WarmShader *w; LONG use, dropped; } ModRec;
 #define MOD_SLOTS (1u << 16)       /* (open addressing by handle; the warm list has 18,000 records at most for now) */
 #define MOD_RETIRED (1u << 17)
@@ -2621,7 +2621,7 @@ static void mod_drop_init(u32 vendor) {
     const char *t = getenv("SSBU_VK_MOD_DROP_TEST");   /* (test: every n-th pipeline of the warm start left for play, so that with
                                                         * SSBU_VK_MOD_DROP_EARLY the match makes it from modules made again) */
     mod_test_every = t && atoi(t) > 0 ? (u32)atoi(t) : 0;
-    fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP=%d: the warm start's shader modules are given back to the driver 120 frames into each fight\n", mode);
+    fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP=%d: the warm start's shader modules are given back to the driver while a match loads\n", mode);
 }
 /* A program module (warm start, draws): never one whose handle names an old program in a pipeline key. */
 static VkResult mod_create(const VkShaderModuleCreateInfo *ci, VkShaderModule *out) {
@@ -2680,68 +2680,61 @@ static void mod_give(VkShaderModule id, VkShaderModule made) {
     if (m && m->use > 0) m->use--;
     ReleaseSRWLockExclusive(&mod_lock);
 }
-static DWORD WINAPI mod_sweep(LPVOID unused) {
+/* MOD_BATCH at a time, a millisecond between: 12,900 take about a second. Until 23/12 they went 4 at a time over the fight's
+ * first ~6 s; the driver's heap is one lock, and the drawing thread waiting for it gave frames of 22-29 ms with a debug
+ * run's GPU timers on. Now they go while the match loads, and the sweep stops where it is as the fight begins: what is left
+ * goes at the next match's loading. Runs on the caller's thread. */
+#define MOD_BATCH 64
+static volatile LONG mod_gone;   /* (modules destroyed so far: with some gone, the pipeline cache is not dropped any more) */
+static void mod_sweep(int in_loading) {
+    u64 p0 = private_bytes(), t0 = rt_clock_ns();
+    VkShaderModule list[MOD_BATCH];
+    u32 at = 0, n = 0;
+    int cut = 0, full = 0;
+    while (at < MOD_SLOTS && !full && !(cut = in_loading && game_fight_on_vk())) {
+        u32 k = 0;
+        AcquireSRWLockExclusive(&mod_lock);
+        for (; at < MOD_SLOTS && k < MOD_BATCH; at++) {
+            ModRec *m = &mod_recs[at];
+            if (!m->id || m->dropped || m->use || m->w->state != WARM_READY) continue;
+            if (!mod_retire(m->id)) { full = 1; break; }
+            m->dropped = 1;
+            list[k++] = (VkShaderModule)(uintptr_t)m->id;
+        }
+        ReleaseSRWLockExclusive(&mod_lock);
+        for (u32 i = 0; i < k; i++) vkDestroyShaderModule(device, list[i], NULL);
+        n += k;
+        InterlockedExchangeAdd(&mod_gone, (LONG)k);
+        if (k) Sleep(1);
+    }
+    if (n || cut)
+        fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP: %u shader modules given back in %.1f ms%s; private %.0f -> %.0f MB; "
+                "made again so far %ld (%ld in a fight, %ld failed), %ld handles kept aside\n", n, (rt_clock_ns() - t0) / 1e6,
+                cut ? ", stopped as the fight began (the rest at the next match)" : "", p0 / 1048576.0, private_bytes() / 1048576.0,
+                mod_remade, mod_remade_fight, mod_remake_failed, mod_parked);
+}
+static DWORD WINAPI mod_sweep_thread(LPVOID unused) {   /* (SSBU_VK_MOD_DROP_EARLY, tests) */
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-    u64 p0 = private_bytes(), t0 = rt_clock_ns();
-    VkShaderModule *list = malloc(MOD_SLOTS * sizeof *list);
-    if (!list) { InterlockedExchange(&mod_sweeping, 0); return 0; }
-    u32 n = 0;
-    AcquireSRWLockExclusive(&mod_lock);
-    for (u32 i = 0; i < MOD_SLOTS; i++) {
-        ModRec *m = &mod_recs[i];
-        if (!m->id || m->dropped || m->use || m->w->state != WARM_READY) continue;
-        if (!mod_retire(m->id)) break;
-        m->dropped = 1;
-        list[n++] = (VkShaderModule)(uintptr_t)m->id;
-    }
-    u64 t_lock = rt_clock_ns() - t0;
-    ReleaseSRWLockExclusive(&mod_lock);
-    /* (4 at a time with a pause between, ~6 s in all: 12,876 in one go held the driver's heap long enough for a 321 ms frame on the
-     * drawing thread, and 16 at a time (~2.3 s) still gave one 22-35 ms frame in 2 of 5 fights; SSBU_VK_MOD_DROP_BATCH=<n> for a test) */
-    static int batch = -1;
-    if (batch < 0) { const char *b = getenv("SSBU_VK_MOD_DROP_BATCH"); batch = b && atoi(b) > 0 ? atoi(b) : 4; }
-    for (u32 i = 0; i < n; i++) {
-        vkDestroyShaderModule(device, list[i], NULL);
-        if ((i + 1) % (u32)batch == 0) Sleep(1);
-    }
-    free(list);
+    mod_sweep(0);
     InterlockedExchange(&mod_sweeping, 0);
-    u64 p1 = private_bytes();
-    fprintf(stderr, "[vulkan] SSBU_VK_MOD_DROP: %u shader modules given back in %.1f ms (%.2f ms under the lock); private %.0f -> %.0f MB; "
-            "made again so far %ld (%ld in a fight, %ld failed), %ld handles kept aside\n", n, (rt_clock_ns() - t0) / 1e6, t_lock / 1e6,
-            p0 / 1048576.0, p1 / 1048576.0, mod_remade, mod_remade_fight, mod_remake_failed, mod_parked);
     return 0;
 }
 int game_fight_on(void);   /* (hle_fight_test.c) */
 static int game_fight_on_vk(void) { return game_fight_on(); }
 static void mod_sweep_start(void) {
     if (InterlockedCompareExchange(&mod_sweeping, 1, 0)) return;   /* (a sweep still running does this one's work) */
-    HANDLE t = CreateThread(NULL, 0, mod_sweep, NULL, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, mod_sweep_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
     else InterlockedExchange(&mod_sweeping, 0);
 }
-/* The pipeline cache goes first (OpenSmash runtime round 4; part of SSBU_VK_CACHE_DROP since round 5): with both drops on
- * (SSBU_VK_MOD_DROP, SSBU_VK_CACHE_DROP), a fight's sweep waits for the pipeline cache's drop (up to 30 s). With the modules
- * given back first, the cache's destroy then took 1.5-2.2 s instead of 65-75 ms and the frames around it ran 50-233 ms (on
- * 12 processors and on 4 alike); dropping the modules only after it did not help (the destroy is slow once they are gone,
- * not beside the sweep). Without SSBU_VK_CACHE_DROP nothing waits (pc_drop_pending is 0). SSBU_VK_DROP_CACHE_FIRST=0 (tests
- * only): the old order, the modules first. */
-static int pc_drop_pending(void);   /* (below, with the cache drop) */
-static void mod_drop_tick(void) {   /* (each frame, the drawing thread) */
-    static u32 fight_frames, off_frames, frames;
-    static int cache_first = -1, swept;
-    static int early = -1;   /* (SSBU_VK_MOD_DROP_EARLY=<n>, test: also a sweep at the n-th frame drawn, at the menus, so the next
-                              * match's pipelines are made from modules made again: that path's test) */
+static void mod_drop_tick(void) {   /* (each frame, the drawing thread: a test's only) */
+    static u32 frames;
+    static int early = -1;   /* (SSBU_VK_MOD_DROP_EARLY=<n>: a sweep at the n-th frame drawn, at the menus, so the next match's
+                              * pipelines are made from modules made again: that path's test) */
     if (!mod_recs) return;
     if (early < 0) { const char *e = getenv("SSBU_VK_MOD_DROP_EARLY"); early = e ? atoi(e) : 0; }
     if (early > 0 && ++frames == (u32)early) mod_sweep_start();
-    if (cache_first < 0) { const char *e = getenv("SSBU_VK_DROP_CACHE_FIRST"); cache_first = !(e && *e == '0'); }
-    if (game_fight_on_vk()) {
-        off_frames = 0;
-        ++fight_frames;
-        if (fight_frames >= 120 && !swept && !(cache_first && fight_frames < 120 + 1800 && pc_drop_pending())) { swept = 1; mod_sweep_start(); }
-    } else if (++off_frames >= 60) fight_frames = 0, swept = 0;
 }
 
 typedef struct TranslationHeader {
@@ -5323,7 +5316,7 @@ void vk_warm_hint(u64 key, int pick) {
  * Once only compute programs are left (one can take the driver 5 s) it waits MATCH_WAIT_COMPUTE_S more: they are then made
  * during the match, as before they were listed (find_shader_new: 250 ms at the first launch, then left out until ready). */
 #define MATCH_WAIT_COMPUTE_S 3.0
-void vk_match_wait(void) {
+static void match_pipelines_wait(void) {
     AcquireSRWLockShared(&warm_list_lock);
     u32 listed = warm_nseen;
     ReleaseSRWLockShared(&warm_list_lock);
@@ -5363,6 +5356,12 @@ void vk_match_wait(void) {
     fprintf(stderr, "[vulkan] match shaders: the match waited %.1f s for %ld of its pipelines (the menus', any fight's, its fighters' "
             "and stage's), %ld compute programs of them not ready yet; %ld of %u listed made so far\n", (GetTickCount64() - t0) / 1000.0, before,
             compute, (long)warm_ndone, warm_nrecords);
+}
+
+static void memory_cleanup_start(void);   /* (below, with the pipeline cache's drop) */
+void vk_match_wait(void) {
+    match_pipelines_wait();
+    memory_cleanup_start();   /* (never waited for) */
 }
 
 /* The start's last step (the makers run): the list opened, and the warm threads started on it. */
@@ -7073,27 +7072,25 @@ static void pipeline_cache_tick(void) {
     job_add(&job);
 }
 
-/* SSBU_VK_CACHE_DROP=1 (OpenSmash runtime round 3, default off): the driver's copy of the pipeline cache out of memory in a
- * fight. The cache (vulkan_<vendor>_<device>.pipelines, ~400 MB here) stays in the process all game: AMD's driver keeps a
- * copy of it in the NT heap (~460 MB private), needed only to make pipelines the warm start did not make and to save the
- * file. A fight makes almost none (the warm start made the match's: 0 in a normal fight on this PC). So once a fight is
- * SSBU_VK_CACHE_DROP_AT frames old (300) and the warm start is over with nothing left for its budget, a thread of its own
- * at the lowest priority makes an empty cache, swaps it in under pc_lock held exclusive (every maker holds it shared)
- * and destroys the big one (86 ms on AMD: never on the drawing thread). Pipelines made meanwhile go into the small one.
- * When the fight is over (60 frames out of it) another such thread reads the file again, makes the big cache from it,
- * merges the small one in under the lock, swaps the big one back and destroys the small one. No save while dropped or
- * on its way back (the minute's saves are after fights anyway); a close meanwhile brings it back first, so the file
- * keeps every pipeline made. If the file cannot be read back, the cache in use is never saved (pc_lost): the file
- * stays as it was. */
+/* SSBU_VK_CACHE_DROP (OpenSmash runtime round 3): the driver's copy of the pipeline cache out of memory for a fight. The cache
+ * (vulkan_<vendor>_<device>.pipelines, ~300 MB here) stays in the process all game: AMD's driver keeps a copy of it in the
+ * NT heap, needed only to make pipelines the warm start did not make and to save the file. A fight makes almost none
+ * (the warm start made the match's: 0 in a normal fight on this PC). So while a match loads (memory_cleanup_start, below)
+ * an empty cache is made, swapped in under pc_lock held exclusive (every maker holds it shared) and the big one destroyed
+ * (40-70 ms on AMD: never on the drawing thread). Pipelines made meanwhile go into the small one. To bring it back, another
+ * such thread reads the file again, makes the big cache from it, merges the small one in under the lock, swaps the big one
+ * back and destroys the small one. No save while dropped or on its way back; a close meanwhile brings it back first, so
+ * the file keeps every pipeline made. If the file cannot be read back, the cache in use is never saved (pc_lost): the file
+ * stays as it was.
+ * =2 (the default): brought back after a fight only when a pipeline has been made since the drop. =1: after every fight.
+ * =0: never dropped. */
 static VkPipelineCache pc_play;   /* (the small cache while dropped) */
 static u64 pc_made_drop;          /* (pipelines made by then) */
-static DWORD WINAPI pc_drop_thread(void *arg) {
-    (void)arg;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+static void pc_drop(void) {   /* (pc_state 1, set by the caller) */
     u64 t0 = rt_clock_ns(), p0 = private_bytes();
     VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL};
     VkPipelineCache fresh = VK_NULL_HANDLE;
-    if (vkCreatePipelineCache(device, &pcci, NULL, &fresh) != VK_SUCCESS) { InterlockedExchange(&pc_state, 0); return 0; }
+    if (vkCreatePipelineCache(device, &pcci, NULL, &fresh) != VK_SUCCESS) { InterlockedExchange(&pc_state, 0); return; }
     u64 tl = rt_clock_ns();
     AcquireSRWLockExclusive(&pc_lock);
     VkPipelineCache old = pipeline_cache;
@@ -7105,9 +7102,8 @@ static DWORD WINAPI pc_drop_thread(void *arg) {
     if (old) vkDestroyPipelineCache(device, old, NULL);
     td = rt_clock_ns() - td;
     InterlockedExchange(&pc_state, 2);
-    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache dropped for the fight: private %.0f -> %.0f MB, destroyed in %.1f ms "
+    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache dropped before the fight: private %.0f -> %.0f MB, destroyed in %.1f ms "
             "(%.2f ms under the lock), %.1f ms in all, on its own thread\n", p0 / 1048576.0, private_bytes() / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
-    return 0;
 }
 /* (any thread; pc_state 2 or 3, this thread the one bringing it back) The file's cache made again, the small one merged in. */
 static void pc_restore(void) {
@@ -7159,7 +7155,7 @@ static DWORD WINAPI pc_restore_thread(void *arg) {
     pc_restore();
     return 0;
 }
-/* SSBU_VK_CACHE_DROP=2 (OpenSmash runtime round 4, default off): as 1, but the file's cache is read back only when a
+/* SSBU_VK_CACHE_DROP=2 (OpenSmash runtime round 4, the default since 23/12): as 1, but the file's cache is read back only when a
  * pipeline has been made since the drop. A fight that made none (the usual case: the warm start made the match's)
  * leaves the small cache in use through the menus and into the next fight - no 383 MB read, no ~0.9 s (1.7 s on 4
  * processors) of a thread making the big cache again, and the -0.4 GB stays. The first pipeline made out of a fight
@@ -7178,35 +7174,80 @@ static int pipeline_cache_back(void) {   /* (1: nothing to save - SSBU_VK_CACHE_
     if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) pc_restore();
     return 0;
 }
-static int pc_drop_pending(void) { return pc_drop_mode && !pc_lost && pc_state != 2; }   /* (SSBU_VK_DROP_CACHE_FIRST) */
-static void pipeline_cache_drop_tick(void) {   /* (each frame, the drawing thread) */
-    static int want = -1, at = 300;
-    static u32 fight_frames, off_frames;
-    if (want < 0) {
-        const char *e = getenv("SSBU_VK_CACHE_DROP"), *a = getenv("SSBU_VK_CACHE_DROP_AT");
-        want = !e || !*e || *e == '1' || *e == '2';   /* (test/os-opt: 1 by default; =0 off) */
-        pc_drop_mode = !want ? 0 : e && *e ? *e - '0' : 1;
-        if (a && atoi(a) > 0) at = atoi(a);
+static void pc_mode_read(void) {
+    static int read;
+    if (read) return;
+    const char *e = getenv("SSBU_VK_CACHE_DROP");
+    pc_drop_mode = e && *e ? (*e == '1' || *e == '2' ? *e - '0' : 0) : 2;
+    read = 1;
+}
+/* The way back after a fight (each frame, the drawing thread). After a fight only: while the match loads the drop has just
+ * been made. */
+static volatile int pc_fought;   /* (a fight since the last match was set up) */
+static void pipeline_cache_drop_tick(void) {
+    static u32 off_frames;
+    pc_mode_read();
+    if (!pc_drop_mode || pc_lost) return;
+    if (game_fight_on_vk()) { off_frames = 0; pc_fought = pc_state == 2; return; }
+    if (++off_frames < 60 || !pc_fought || pc_state != 2) return;
+    if (pc_drop_mode == 2 && pc_made_now() == pc_made_drop) {   /* (nothing made since the drop: stays dropped) */
+        if (off_frames == 60) fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP=2: the fight made no pipeline: the cache stays dropped (not read back)\n");
+        return;
     }
-    if (!want || pc_lost) return;
-    if (game_fight_on_vk()) {
-        off_frames = 0;
-        if (++fight_frames >= (u32)at && !pc_state && !saving && !warm_running && !warm_left_budget && pipeline_cache) {
-            InterlockedExchange(&pc_state, 1);
-            HANDLE t = CreateThread(NULL, 0, pc_drop_thread, NULL, 0, NULL);
-            if (t) CloseHandle(t); else InterlockedExchange(&pc_state, 0);
-        }
-    } else if (++off_frames >= 60) {
-        fight_frames = 0;
-        if (pc_drop_mode == 2 && pc_state == 2 && pc_made_now() == pc_made_drop) {   /* (nothing made since the drop: stays dropped) */
-            if (off_frames == 60) fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP=2: the fight made no pipeline: the cache stays dropped (not read back)\n");
-            return;
-        }
-        if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) {
-            HANDLE t = CreateThread(NULL, 0, pc_restore_thread, NULL, 0, NULL);
-            if (t) CloseHandle(t); else InterlockedExchange(&pc_state, 2);
-        }
+    if (net_match_now()) return;   /* (an online match may be loading: once it is over) */
+    if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) {
+        pc_fought = 0;
+        HANDLE t = CreateThread(NULL, 0, pc_restore_thread, NULL, 0, NULL);
+        if (t) CloseHandle(t); else InterlockedExchange(&pc_state, 2);
     }
+}
+
+/* ---- the memory given back before a fight (SSBU_VK_CACHE_DROP, SSBU_VK_MOD_DROP) ------------------------------
+ * As a match starts to load, its pipelines made (vk_match_wait), on a thread of its own at the lowest priority that nothing
+ * waits for: first the pipeline cache, then the shader modules. In that order: with modules gone, the cache's destroy takes
+ * 1.5-2.2 s instead of 40-70 ms and holds the drawing thread up (measured on an RX 6800 XT) - so once some are gone the cache
+ * is never dropped again in this run: one a fight brought back stays.
+ *  - Nothing of it starts in a fight: both parts look first, and the modules' stops as the fight begins.
+ *  - Not while the warm start still makes pipelines (they need both): the next match's loading does it.
+ *  - A warm start stopped at its memory limit (warm_left_budget: it does not go on in this run) is over too. The pipelines it
+ *    left are made at their first draw, from the cache: that one stays, and the modules go (one needed again is made again).
+ *  - Not for a networked match: this PC's loading must not get longer for the other players.
+ *  - Only while memory is short (memory_short), unless one of the two switches is set by hand. */
+static int memory_short(void) {   /* (less than a quarter of the memory free, or less than 6 GB) */
+    MEMORYSTATUSEX m = {sizeof m};
+    return !GlobalMemoryStatusEx(&m) || m.ullAvailPhys < m.ullTotalPhys / 4 || m.ullAvailPhys < 6ull << 30;
+}
+static volatile LONG memory_cleaning;
+static DWORD WINAPI memory_cleanup(LPVOID unused) {
+    (void)unused;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    if (pc_state == 1) {
+        if (game_fight_on_vk()) InterlockedExchange(&pc_state, 0);   /* (this thread came to run only in the fight: the next match's loading) */
+        else pc_drop();
+    }
+    /* (the cache not dropped this time - being saved, on its way back, or the fight had begun: the modules wait for it too.
+     * One that stays for good, warm_left_budget, does not hold them) */
+    if (mod_recs && (!pc_drop_mode || pc_lost || !pipeline_cache || pc_state == 2 || mod_gone || warm_left_budget)) mod_sweep(1);
+    InterlockedExchange(&memory_cleaning, 0);
+    return 0;
+}
+static void memory_cleanup_start(void) {   /* (the game's thread, as the match starts to load) */
+    static int forced = -1;
+    if (forced < 0) {
+        const char *c = getenv("SSBU_VK_CACHE_DROP"), *m = getenv("SSBU_VK_MOD_DROP");
+        forced = (c && *c) || (m && *m);
+    }
+    pc_mode_read();
+    if (!pc_drop_mode && !mod_recs) return;
+    const char *no = net_match_now() ? "a networked match" : warm_running ? "the warm start still makes pipelines"
+                     : !forced && !memory_short() ? "enough memory is free" : NULL;
+    if (no) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, %s\n", no); return; }
+    pc_fought = 0;
+    if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
+    if (pc_drop_mode && !pc_lost && !mod_gone && !saving && !warm_left_budget && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
+    HANDLE t = CreateThread(NULL, 0, memory_cleanup, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else { InterlockedCompareExchange(&pc_state, 0, 1); InterlockedExchange(&memory_cleaning, 0); }
 }
 
 /* (v0.5.5) At the close the cache is saved once, and not when it is the file's already: the Quit (the renderer's
