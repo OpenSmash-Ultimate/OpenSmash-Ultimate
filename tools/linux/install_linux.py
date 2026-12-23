@@ -571,6 +571,12 @@ def update_ref(env=None, root=None):
             channel = ""
     if channel.lower() == "main":
         return BRANCH, None
+    import launcher_fetch
+    if launcher_fetch.follows_testing(root):   # (0.6.4: the testing channel, as the Windows launcher's)
+        try:
+            return launcher_fetch.test_release(root)[0], None
+        except launcher_fetch.Error as e:
+            return None, str(e)
     rel, err = api(f"{REPO_API}/releases/latest")
     tag = (rel or {}).get("tag_name") or ""
     if tag.strip():
@@ -611,6 +617,21 @@ def step_update(a):
              f"could not ask GitHub for a newer version ({err[1]}); going on with this one")
         return False
     decision = update_decision(cmp.get("status"))
+    if release and decision in ("newer", "diverged") and not re.fullmatch(r"[0-9a-f]{40}", ref):
+        # (0.6.4) a pre-release's folder is newer than the latest release too: it goes to its own line's newest, never back
+        import launcher_fetch
+        try:
+            test = launcher_fetch.test_release(ROOT, local)
+        except launcher_fetch.Error as e:
+            info(f"this copy ({local[:7]}) is newer than {ref}, and GitHub did not say whether it is a test version ({e}); going on with this one")
+            return False
+        if test:
+            ref, sha = test
+            if sha == local:
+                info(f"up to date ({local[:7]}, test version {ref})")
+                return False
+            head, _ = api(f"{REPO_API}/commits/{sha}")
+            date = head["commit"]["committer"]["date"][:10] if head else time.strftime("%Y-%m-%d")
     if release and decision in ("newer", "diverged"):
         # (a copy that followed main - every Linux and macOS copy before this - is brought to the release, as the
         # Windows installer brings it to OPENSMASH_UPDATE_COMMIT: the launcher compares the game with the release)

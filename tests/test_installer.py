@@ -839,6 +839,19 @@ class InstallerDecisionTests(unittest.TestCase):
                  f"c = (Read-PublishedSha256 'Not Found'); d = (Read-PublishedSha256 '{h}0  x') }}")
         self.assertEqual(got, {'a': h, 'b': h, 'c': None, 'd': None})
 
+    def test_pre_release_launcher_stays(self):
+        # (0.6.4-rc.1: the install ended with v0.6.3's OpenSmash.exe in the place of the pre-release's)
+        cases = [('0.6.4-rc.2', 'v0.6.3', True), ('0.6.4-rc.2', 'v0.6.4', False), ('0.6.4-rc.2', 'v0.6.5', False), ('0.6.10-rc.1', 'v0.6.9', True),
+                 ('0.6.4-rc.2', 'v0.6.4-rc.3', False), ('0.6.3', 'v0.6.2', False), ('0.0.0-dev', 'v0.6.3', False), ('', 'v0.6.3', False),
+                 ('0.6.4-rc.2', 'main', False)]
+        out = ps_text('; '.join(f"'{i}=' + (Test-PreReleaseLauncherStays '{v}' '{t}')" for i, (v, t, _) in enumerate(cases)))
+        for i, (v, t, want) in enumerate(cases):
+            self.assertIn(f'{i}={want}', out, (v, t))
+        # the release the launcher names, only a pre-release's: a final one's as before (GitHub's latest; here: not asked)
+        mock = "function Invoke-Api { param($Url) @{ Ok = $true; Data = @{ tag_name = 'v0.6.3' } } }; "
+        for tag, want in (('v0.6.4-rc.2', 'v0.6.4-rc.2'), ('v0.6.2', 'v0.6.3'), ('', 'v0.6.3'), ('v0.6.4-rc.2; x', 'v0.6.3')):
+            self.assertIn('ref=' + want, ps_text(f"$Root = 'C:\\none'; $env:OPENSMASH_UPDATE_CHANNEL = ''; $env:OPENSMASH_RELEASE_TAG = '{tag}'; " + mock + "'ref=' + (Get-UpdateRef)"), tag)
+
     def test_launcher_exe_refresh(self):
         # An OpenSmash.exe that is not the latest release's is swapped for it (the old one kept as .old); the release's
         # own, a copy following main, and a git checkout are left alone. Downloads are made up.

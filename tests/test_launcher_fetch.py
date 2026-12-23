@@ -155,6 +155,67 @@ class LauncherFetch(unittest.TestCase):
         self.assertEqual(len(asked), 3)   # (only the manifest asked again)
         self.assertIsNotNone(lf.fetch_release(self.root, "linux-x64", get, force=True, log=logs.append))
 
+    def test_pre_release_order_and_choice(self):
+        order = ["v0.6.3", "v0.6.4-osopt.2", "v0.6.4-rc.2", "v0.6.4-rc.10", "v0.6.4", "v0.6.5-rc.1"]
+        self.assertEqual(sorted(reversed(order), key=lf.version_key), order)
+        self.assertEqual([lf.version_key(t) for t in ("test-os-opt.2", "glslang-16.6.0-e6", "launcher-main", "sr/llvm-9.0.0")], [None] * 4)
+        tags = {t: f"{i:040x}" for i, t in enumerate(["test-os-opt.2", "glslang-16.6.0-e6", "launcher-main", *order])}
+        out = set(tags)
+
+        def get(url):
+            if url == lf.REFS:   # (as git's answer: the first line with the capabilities, an annotated tag's own object and its commit)
+                return b"001e# service=git-upload-pack\n0000" + b"".join(
+                    b"003d" + b"9" * 40 + b" refs/tags/" + t.encode() + b"\n003f" + c.encode() + b" refs/tags/" + t.encode() + b"^{}\n" for t, c in tags.items())
+            tag = url.split("/download/")[1].split("/")[0]
+            if tag not in out:
+                raise lf.Error("HTTP Error 404: Not Found")
+            return json.dumps({"schema": 1, "commit": tags[tag]}).encode()
+
+        def goes(tag):
+            found = lf.test_release(self.root, tags[tag], get)
+            return found and found[0]
+        self.assertIsNone(goes("v0.6.3"))
+        self.assertEqual(goes("v0.6.4-rc.2"), "v0.6.4")           # (never 0.6.5-rc.1)
+        out -= {"v0.6.4"}                                         # (still a draft)
+        self.assertEqual(goes("v0.6.4-rc.2"), "v0.6.4-rc.10")
+        out -= {"v0.6.4-rc.10"}
+        self.assertEqual(goes("v0.6.4-rc.2"), "v0.6.4-rc.2")
+        os.makedirs(os.path.join(self.root, "config"))
+        with open(os.path.join(self.root, "config", "update_channel.txt"), "w") as f:
+            f.write("testing\n")
+        self.assertEqual(goes("v0.6.3"), "v0.6.5-rc.1")           # (chosen by the player)
+        out -= {"v0.6.5-rc.1", "v0.6.4-rc.2"}
+        with self.assertRaises(lf.Error):
+            goes("v0.6.4-rc.2")                                   # (taken back: said, never v0.6.3)
+
+    def test_pre_release_gets_its_own_launcher(self):
+        # (0.6.4-rc.1: a tester's folder got the latest stable release's launcher)
+        rc, old = "b" * 40, "a" * 40
+        os.makedirs(os.path.join(self.root, "tools"))
+        with open(os.path.join(self.root, "tools", "source_version.txt"), "w") as f:
+            f.write(rc + " 2026-12-23\n")
+        out = {"v0.6.3": ("0.6.3", old, b"old"), "v0.6.4-rc.2": ("0.6.4-rc.2", rc, LINUX)}
+
+        def get(url):
+            if url == lf.REFS:
+                return f"003d{old} refs/tags/v0.6.3\n003d{rc} refs/tags/v0.6.4-rc.2\n".encode()
+            tag = "v0.6.3" if url == lf.LATEST else url.split("/download/")[1].split("/")[0]
+            if tag not in out:
+                raise lf.Error("HTTP Error 404: Not Found")
+            version, commit, data = out[tag]
+            if not url.endswith(".json"):
+                return data
+            return json.dumps({"schema": 1, "version": version, "commit": commit, "launcher": {"linux-x64": {
+                "file": "OpenSmash-linux-x64.tar.gz", "sha256": hashlib.sha256(data).hexdigest()}}}).encode()
+        logs = []
+        self.assertIsNotNone(lf.fetch_release(self.root, "linux-x64", get, log=logs.append))
+        self.assertIn("0.6.4-rc.2", logs[-1])
+        self.assertEqual(self.read("OpenSmash-Launcher"), b"ELF launcher")
+        del out["v0.6.4-rc.2"]
+        with self.assertRaises(lf.Error):   # (taken back: the one here stays, not v0.6.3's)
+            lf.fetch_release(self.root, "linux-x64", get, force=True, log=logs.append)
+        self.assertEqual(self.read("OpenSmash-Launcher"), b"ELF launcher")
+
     def test_release_sha_mismatch_refused(self):
         get, _ = self.release(LINUX, sha="f" * 64)
         with self.assertRaises(lf.Error):

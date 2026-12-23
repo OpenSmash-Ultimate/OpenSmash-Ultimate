@@ -29,6 +29,11 @@
     <Copyright>GPL-3.0</Copyright>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(OpenSmashCommit)' != ''">
+    <!-- (0.6.4) the release's commit (release.yml): OpenSmash.Core Updater.OwnCommit -->
+    <AssemblyMetadata Include="OpenSmashCommit" Value="$(OpenSmashCommit)" />
+  </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="..\locales\*.json" LogicalName="Locales.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\media\opensmash.ico" LogicalName="opensmash.ico" />

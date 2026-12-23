@@ -28,11 +28,30 @@ namespace OpenSmash.Core
         {
             get
             {
+                if (TestCurrent != null) return TestCurrent;
                 var a = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
                 string info = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
                 if (SemVer.TryParse(info, out var v)) return v;
                 var n = a.GetName().Version;
                 return n == null ? new SemVer() : new SemVer { Major = n.Major, Minor = n.Minor, Patch = Math.Max(n.Build, 0) };
+            }
+        }
+
+        /// <summary>(tests) another version than this program's own</summary>
+        public static SemVer TestCurrent;
+
+        /// <summary>a pre-release of a version ("0.6.4-rc.2"); a local build (0.0.0-dev) is none</summary>
+        public static bool IsPreRelease(SemVer v) => v != null && v.IsPreRelease && (v.Major | v.Minor | v.Patch) != 0;
+
+        /// <summary>(0.6.4) the commit this launcher was built from (release.yml: -p:OpenSmashCommit), null for another build. In
+        /// a release it is also the commit of the files that belong to it (StaleGame: said when they are another version's)</summary>
+        public static string OwnCommit
+        {
+            get
+            {
+                string c = (Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly()).GetCustomAttributes<AssemblyMetadataAttribute>()
+                           .FirstOrDefault(x => x.Key == "OpenSmashCommit")?.Value?.Trim().ToLowerInvariant();
+                return c != null && c.Length == 40 && c.All(Uri.IsHexDigit) ? c : null;
             }
         }
 
@@ -66,8 +85,11 @@ namespace OpenSmash.Core
             return (variable ?? "").Trim() != "0";
         }
 
-        /// <summary>the channel this install follows: config/update_channel.txt "testing", else "stable"</summary>
-        public static string Channel(string root)
+        /// <summary>the channel this install follows: config/update_channel.txt "testing"; else, in a pre-release's launcher,
+        /// "prerelease" (its own version's pre-releases and every final version, Releases.Offered), whatever the file says: a
+        /// stable release is older than it, and it would leave its files beside this launcher (0.6.4-rc.1: a first install
+        /// fetched v0.6.3's). Else "stable": the final version's launcher is on it again by itself.</summary>
+        public static string Channel(string root, SemVer current = null)
         {
             try
             {
@@ -75,7 +97,7 @@ namespace OpenSmash.Core
                 if (root != null && File.Exists(f) && File.ReadAllText(f).Trim().Equals("testing", StringComparison.OrdinalIgnoreCase)) return "testing";
             }
             catch { }
-            return "stable";
+            return IsPreRelease(current ?? Current) ? "prerelease" : "stable";
         }
 
         public static void SetChannel(string root, string channel)
@@ -110,9 +132,10 @@ namespace OpenSmash.Core
 
         /// <summary>(0.6.0) never back to an older version: this copy's launcher (current: Current) is newer than the stable
         /// channel's latest release - a build not released yet, or a release taken back. No update then, automatic or not:
-        /// the copy plays as it is and Settings > Update says it is newer. The testing channel goes by the commit, as before.</summary>
+        /// the copy plays as it is and Settings > Update says it is newer. The testing channel goes by the commit, as before,
+        /// but a pre-release's launcher (0.6.4) never goes back: with GitHub's API at its limit only the stable release is found.</summary>
         public static bool NewerThanRelease(Release r, string root, SemVer current = null) =>
-            r != null && r.Version != null && Channel(root) != "testing" && (current ?? Current) > r.Version;
+            r != null && r.Version != null && (Channel(root, current) != "testing" || IsPreRelease(current ?? Current)) && (current ?? Current) > r.Version;
 
         /// <summary>what the update check found and did: build\launcher_update.log (appended; trimmed past 256 KB)</summary>
         public static void Log(string root, string s)

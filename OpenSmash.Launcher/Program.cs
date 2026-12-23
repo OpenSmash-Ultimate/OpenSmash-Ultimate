@@ -79,6 +79,34 @@ namespace OpenSmash.Launcher
             if (!ProjectSetup.IsProject(repo))
             {
                 string? found = ProjectSetup.FindProject(AppContext.BaseDirectory);
+                // (0.6.4) a test version started from Downloads: asked whether that install becomes the test version - its
+                // launcher too - or a new one is made (ProjectSetup.TakesOver). A git checkout: as before.
+                if (found != null && !Directory.Exists(Path.Combine(found, ".git"))
+                    && ProjectSetup.TakesOver(OpenSmash.Core.Updater.Current, ProjectSetup.LauncherVersion(found)))
+                {
+                    var answer = UiLocale.Message(UiLocale.Interpolate($"This is OpenSmash {OpenSmash.Core.Updater.Current}, a test version. OpenSmash is already in {found}.\n\nYes: update that OpenSmash to the test version. Its save, settings and mods stay.\nNo: leave it as it is and make a new install in another folder."),
+                                                  "OpenSmash", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    if (answer == DialogResult.No) found = null;
+                    else if (answer != DialogResult.Yes) return;
+                    else
+                    {
+                        bool put = false;
+                        try
+                        {
+                            ProjectSetup.PutLauncher(found, Environment.ProcessPath!);
+                            put = true;
+                            mutex.ReleaseMutex();
+                            mutex.Dispose();
+                            Process.Start(new ProcessStartInfo(Path.Combine(found, "OpenSmash.exe")) { WorkingDirectory = found, UseShellExecute = true });
+                        }
+                        catch (Exception ex)
+                        {
+                            if (put) OpenSmash.Core.Updater.RestoreOld(Path.Combine(found, "OpenSmash.exe"));   // (Windows did not let the new one start)
+                            UiLocale.Message(UiLocale.Interpolate($"The test version could not be put in {found}: {ex.Message}\n\nClose OpenSmash there and try again. Nothing was changed."), "OpenSmash");
+                        }
+                        return;
+                    }
+                }
                 if (found == null)
                 {
                     using var first = new FirstRunForm(workDir, ProjectSetup.DefaultFolder(repo));
@@ -113,6 +141,7 @@ namespace OpenSmash.Launcher
                 using var installer = new InstallerForm(workDir, repo);
                 UiLocale.Attach(installer);
                 Application.Run(installer);
+                Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT", null);   // (NameReleaseForInstaller's, for that install only)
                 if (!installer.Installed || !GameFolder.IsBuilt(repo)) return;
             }
             using var launcher = new LauncherForm(workDir, repo, GameFolder.BuildDir(repo));

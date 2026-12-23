@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // (v0.5.0) Updates from the release channel (OpenSmash.Core.Releases) instead of main's newest commit:
-// a player's copy (not a git checkout) follows config/update_channel.txt: "stable" (default: GitHub's latest release,
+// a player's copy (not a git checkout) follows config/update_channel.txt (a pre-release's launcher: Updater.Channel): "stable" (default: GitHub's latest release,
 // never a pre-release), "testing" (pre-releases too) or "main" (the old way: every commit of main, rebuilding the
 // launcher with the .NET SDK). A newer launcher replaces this exe by itself (SHA-256 checked, no SDK needed); the game
 // is brought to the release's commit by the installer (OPENSMASH_UPDATE_COMMIT) and rebuilt where it changed.
@@ -23,11 +23,24 @@ namespace OpenSmash.Launcher
             try
             {
                 if (Updater.Off || Directory.Exists(Path.Combine(repo, ".git"))) return;
-                string channel = File.Exists(Path.Combine(repo, "config", "update_channel.txt")) ? Updater.Channel(repo) : "stable";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var r = Releases.LatestAsync(channel, cts.Token).GetAwaiter().GetResult();
-                if (r != null && r.Commit == Updater.InstalledCommit(repo))
+                bool pre = Updater.IsPreRelease(Updater.Current);
+                string? have = Updater.InstalledCommit(repo);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(pre ? 30 : 15));
+                // (0.6.4) a pre-release's launcher: its own release first (its files are here after a first start), also
+                // when a newer one is out: files, runtime and launcher of one version, then the update
+                Release? r = null;
+                // (Task.Run: this is the window thread, which waits: an answer that wants it back would never come)
+                if (pre) { try { r = Task.Run(() => Releases.OwnAsync(cts.Token)).GetAwaiter().GetResult(); } catch (HttpRequestException) { } }
+                if (r == null || r.Commit != have) r = Task.Run(() => Releases.LatestAsync(Updater.Channel(repo), cts.Token)).GetAwaiter().GetResult() ?? r;
+                if (r != null && r.Commit == have)
                 {
+                    Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", r.Tag);
+                    Updater.WriteLobby(r, repo);
+                }
+                else if (pre && r != null && have != null && !(Updater.Current > r.Version))
+                {   // (a folder of another version, never built, with this OpenSmash.exe put in it: the installer brings its files
+                    // to the release first - Step-Update - so no old game is built under this version's number)
+                    Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT", r.Commit);
                     Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", r.Tag);
                     Updater.WriteLobby(r, repo);
                 }
@@ -46,9 +59,9 @@ namespace OpenSmash.Launcher
                 if (env.Length == 0 && File.Exists(old) && File.ReadAllText(old).Trim().Equals("main", StringComparison.OrdinalIgnoreCase)) return "main";
                 string f = Path.Combine(_repo, "config", "update_channel.txt");
                 string v = File.Exists(f) ? File.ReadAllText(f).Trim().ToLowerInvariant() : "";
-                return v == "testing" || v == "main" ? v : "stable";
+                return v == "main" ? v : Updater.Channel(_repo);
             }
-            catch { return "stable"; }
+            catch { return Updater.Channel(null); }
         }
 
         /// <summary>this copy follows releases: not a git checkout, not on the "main" channel, updates not turned off</summary>
@@ -98,14 +111,14 @@ namespace OpenSmash.Launcher
                 _updateState = "available";
                 _updateBehind = 1;
                 _updateMessage = UiLocale.Interpolate($"OpenSmash {_release.Version} is available.");
-                _updateDetail = (channel == "testing" ? "testing channel" : "stable channel") + (_release.Page != null ? "   ·   " + _release.Page : "");
+                _updateDetail = (channel == "stable" ? "stable channel" : "testing channel") + (_release.Page != null ? "   ·   " + _release.Page : "");
             }
             else
             {
                 _updateState = "uptodate";
                 _updateBehind = 0;
                 _updateMessage = UiLocale.Interpolate($"OpenSmash {_release.Version} is up to date.");
-                _updateDetail = channel == "testing" ? "testing channel" : "";
+                _updateDetail = channel == "stable" ? "" : "testing channel";
             }
         }
 

@@ -130,6 +130,10 @@ def main():
     source_properties = []
     if args.version:
         source_properties.append(f"-p:Version={args.version}")
+        # (0.6.4) the commit it is built from: OpenSmash.Core Updater.OwnCommit
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            source_properties.append(f"-p:OpenSmashCommit={head}")
     if args.source_manifest:
         manifest_path = args.source_manifest.resolve()
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

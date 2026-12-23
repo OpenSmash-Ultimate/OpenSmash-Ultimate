@@ -98,6 +98,122 @@ static class Program
         }
     }
 
+    // ---- (0.6.4) pre-releases: a made-up GitHub with everything the real one lists
+    static async Task PreReleaseChecks()
+    {
+        string repo = Releases.Repo, old = new string('3', 40), rc1 = new string('4', 40), rc2 = new string('5', 40);
+        string Man(string v, string c) => "{\"schema\":1,\"version\":\"" + v + "\",\"commit\":\"" + c + "\",\"channel\":\"" + (v.Contains('-') ? "testing" : "stable") +
+            "\",\"launcher\":{\"" + Releases.Platform + "\":{\"file\":\"OpenSmash.exe\",\"sha256\":\"" + new string('0', 64) + "\"}}}";
+        // (what is out: tag -> version, commit; the newest published first, as GitHub lists them)
+        var osopt = new[] { ("test-os-opt.2", "0.6.4-osopt.2", new string('8', 40)), ("test-os-opt.1", "0.6.4-osopt.1", new string('9', 40)) };
+        var now = new List<(string Tag, string V, string C)>(); string draft = null; bool apiDown = false, webDown = false; string webBase = "", latest = "v0.6.3";
+        void Out(params (string, string, string)[] r) { now = r.ToList(); }
+        var (web, wb) = Serve(path =>
+        {
+            if (webDown) return (503, null, "");
+            if (path == "/" + repo + "/releases/latest") return (302, "/" + repo + "/releases/tag/" + latest, "");
+            foreach (var r in now)
+                if (r.V != "" && path == "/" + repo + "/releases/download/" + r.Tag + "/" + Releases.ManifestName) return (200, null, Man(r.V, r.C));
+            return (404, null, "");
+        });
+        webBase = wb;
+        string Rel(string tag, string v, bool isDraft = false) => "{\"tag_name\":\"" + tag + "\",\"draft\":" + (isDraft ? "true" : "false") + ",\"prerelease\":" + (v.Contains('-') || v == "" ? "true" : "false") + ",\"html_url\":\"x\",\"assets\":[" +
+            (v == "" ? "{\"name\":\"ssbu_glslang.dll\",\"browser_download_url\":\"" + webBase + "/x\"}" : "{\"name\":\"" + Releases.ManifestName + "\",\"browser_download_url\":\"" + webBase + "/" + repo + "/releases/download/" + tag + "/" + Releases.ManifestName + "\"}") + "]}";
+        var (api, ab) = Serve(path =>
+        {
+            if (apiDown) return (403, null, "{\"message\":\"API rate limit exceeded\"}");
+            if (path == "/repos/" + repo + "/releases/latest") { var r = now.First(x => x.Tag == latest); return (200, null, Rel(r.Tag, r.V)); }
+            if (path.StartsWith("/repos/" + repo + "/releases?")) return (200, null, "[" + string.Join(",", (draft != null ? new[] { Rel(draft, "0.6.4-rc.9", true) } : Array.Empty<string>()).Concat(now.Select(r => Rel(r.Tag, r.V)))) + "]");
+            return (404, null, "{}");
+        });
+        string root = Path.Combine(Path.GetTempPath(), "os-core-pre-" + Guid.NewGuid().ToString("N"));
+        int oldRetry = Releases.PageRetryMs; Releases.PageRetryMs = 10;
+        void Files(string commit, string channel)
+        {
+            Directory.CreateDirectory(Path.Combine(root, "tools"));
+            File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), commit + " 2026-12-23\n");
+            if (Directory.Exists(Path.Combine(root, "config"))) Directory.Delete(Path.Combine(root, "config"), true);
+            if (channel != null) Updater.SetChannel(root, channel);
+        }
+        // (what the launcher of version v does in the folder: the release it finds, and whether launcher and game are updated)
+        async Task<string> Does(string v)
+        {
+            Updater.TestCurrent = SemVer.Parse(v);
+            var r = await Releases.LatestAsync(Updater.Channel(root));
+            return (r?.Version?.ToString() ?? "none") + (Updater.LauncherOutdated(r) ? " launcher" : "") + (Updater.GameOutdated(r, root) ? " game" : "");
+        }
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", ab);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", wb);
+            var beta = new[] { ("v0.6.4-rc.2", "0.6.4-rc.2", rc2), osopt[0], osopt[1], ("v0.6.3", "0.6.3", old), ("launcher-main", "", ""), ("glslang-16.6.0-e620c0da86a8", "", "") };
+            Out(beta); draft = "v0.6.4-rc.1";
+            string got;
+            foreach (string channel in new[] { null, "stable", "testing" })
+            {
+                Files(old, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2 game", "rc.2's launcher in a v0.6.3 folder (file: " + (channel ?? "none") + "): the game goes to rc.2 (" + got + ")");
+                Files(rc2, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2", "rc.2 complete (file: " + (channel ?? "none") + "): nothing to do (" + got + ")");
+            }
+            Files(old, null);
+            Check((got = await Does("0.6.3")) == "0.6.3", "0.6.3 on stable: offered nothing (" + got + ")");
+            Files(old, "testing");
+            Check((got = await Does("0.6.3")) == "0.6.4-rc.2 launcher game", "0.6.3 that chose testing: rc.2, not a test build, not the draft (" + got + ")");
+            // GitHub's API at its limit: github.com's pages; nothing older
+            apiDown = true;
+            foreach (string channel in new[] { null, "testing" })
+            {
+                Files(rc2, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2", "API at its limit, rc.2 complete: nothing to do (" + got + ")");
+                Files(old, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2 game", "API at its limit, rc.2's launcher in a v0.6.3 folder: still rc.2 (" + got + ")");
+            }
+            Files(old, null);
+            Check((got = await Does("0.6.3")) == "0.6.3", "API at its limit, 0.6.3 on stable: offered nothing (" + got + ")");
+            // rc.2 taken back: never back to v0.6.3
+            foreach (bool down in new[] { false, true })
+                foreach (string channel in new[] { null, "testing" })
+                {
+                    apiDown = down; Out(osopt[0], osopt[1], ("v0.6.3", "0.6.3", old)); Files(rc2, channel);
+                    got = await Does("0.6.4-rc.2");
+                    Check(!got.Contains("game") && !got.Contains("launcher"), "rc.2 taken back (API " + (down ? "down" : "up") + ", file " + (channel ?? "none") + "): the copy stays as it is (" + got + ")");
+                }
+            apiDown = webDown = true;
+            string why = ""; try { await Releases.LatestAsync("prerelease"); } catch (HttpRequestException e) { why = e.Message; }
+            Check(why.Contains("GitHub did not answer"), "nothing answers: it throws, no older version (" + why + ")");
+            apiDown = webDown = false;
+            // rc.3, then the final version, then the next version's pre-release
+            Out(new[] { ("v0.6.4-rc.3", "0.6.4-rc.3", rc1) }.Concat(beta).ToArray()); Files(rc2, null);
+            Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.3 launcher game", "rc.3 out: offered to rc.2 (" + got + ")");
+            string fin = new string('6', 40), next = new string('7', 40);
+            Out(new[] { ("v0.6.4", "0.6.4", fin) }.Concat(beta).ToArray()); latest = "v0.6.4"; Files(rc2, null);
+            Check((got = await Does("0.6.4-rc.2")) == "0.6.4 launcher game", "0.6.4 out: offered to rc.2 (" + got + ")");
+            Out(new[] { ("v0.6.5-rc.1", "0.6.5-rc.1", next), ("v0.6.4", "0.6.4", fin) }.Concat(beta).ToArray());
+            Check((got = await Does("0.6.4-rc.2")) == "0.6.4 launcher game", "0.6.5-rc.1 out too: rc.2 goes to 0.6.4 (" + got + ")");
+            Files(fin, null);
+            Check((got = await Does("0.6.4")) == "0.6.4" && Updater.Channel(root) == "stable", "the tester's 0.6.4 is on stable: 0.6.5-rc.1 is not offered (" + got + ")");
+            Files(fin, "testing");
+            Check((got = await Does("0.6.4")) == "0.6.5-rc.1 launcher game", "who chose testing gets 0.6.5-rc.1 (" + got + ")");
+            // versions
+            Check(!Updater.IsPreRelease(SemVer.Parse("0.0.0-dev")) && Updater.Channel(null, SemVer.Parse("0.0.0-dev")) == "stable", "a local build is no pre-release");
+            var v063 = SemVer.Parse("0.6.3"); var vrc2 = SemVer.Parse("0.6.4-rc.2");
+            Check(StaleGame.Check(vrc2, null, null, old, null, rc2)?.Reason == "sources_other", "rc.2's launcher, v0.6.3's files, GitHub not known: said");
+            Check(StaleGame.Check(vrc2, vrc2, rc2, old, null, rc2)?.Reason == "sources_behind", "... with the release known: said as before");
+            Check(StaleGame.Check(vrc2, v063, old, old, null, rc2) != null, "... with only v0.6.3 known: said");
+            Check(StaleGame.Check(vrc2, null, null, rc2, null, rc2) == null, "rc.2's launcher and files: nothing said");
+            Check(StaleGame.Check(v063, null, null, rc2, null, old) == null, "a final version's launcher: as before");
+        }
+        finally
+        {
+            Updater.TestCurrent = null; Releases.PageRetryMs = oldRetry;
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", null);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", null);
+            web.Stop(); api.Stop();
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
     static void Check(bool ok, string what)
     {
         if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + what); }
@@ -511,6 +627,7 @@ static class Program
 
             // ---- (0.6.0) game_build, and github.com's releases/latest page when the API does not answer
             await GitHubFallbackChecks(exe);
+            await PreReleaseChecks();
 
             // ---- installed commit, channel, game outdated
             string root = Path.Combine(dir, "install");
@@ -532,7 +649,7 @@ static class Program
             Updater.SetChannel(root, "stable");
             Directory.CreateDirectory(Path.Combine(root, ".git"));
             Check(!Updater.GameOutdated(r, root), "a git checkout is never changed");
-            Check(Updater.Channel(root) == "stable", "stable by default");
+            Check(Updater.Channel(root, SemVer.Parse("0.6.3")) == "stable", "stable by default");
             Updater.SetChannel(root, "testing");
             Check(Updater.Channel(root) == "testing", "testing kept");
             Updater.WriteLobby(r, root);

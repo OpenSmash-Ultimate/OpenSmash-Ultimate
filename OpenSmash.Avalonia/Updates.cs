@@ -80,6 +80,15 @@ public sealed partial class MainWindow
         string channel=Environment.GetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL")??"",file=RequireProject().PathIn("tools","update_channel.txt");
         if(channel.Length==0&&File.Exists(file))channel=File.ReadAllText(file).Trim();
         if(channel.Equals("main",StringComparison.OrdinalIgnoreCase))return "main";
+        // (0.6.4) the testing channel, or a pre-release's launcher (Updater.Channel): the releases it may have, as the Windows
+        // launcher. GitHub not answering: said (never compared with the stable release instead, which is older than this copy)
+        string line=Updater.Channel(RequireProject().Root);
+        if(line!="stable")
+        {
+            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            try{var found=await Releases.LatestAsync(line,limit.Token);if(found?.Tag!=null)return Uri.EscapeDataString(found.Tag);}
+            catch(Exception error) when(error is HttpRequestException or OperationCanceledException){throw new InvalidOperationException("Could not check for updates: GitHub did not say which release is the latest ("+error.Message+").");}
+        }
         string problem="its answer names no release";
         try{using var release=await GitHub("/releases/latest");string tag=release.RootElement.TryGetProperty("tag_name",out var name)?name.GetString()?.Trim()??"":"";if(tag.Length>0)return Uri.EscapeDataString(tag);}
         catch(HttpRequestException error) when(error.StatusCode==System.Net.HttpStatusCode.NotFound){return "main";}   // (no release yet)

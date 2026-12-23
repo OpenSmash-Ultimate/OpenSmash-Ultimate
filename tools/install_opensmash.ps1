@@ -229,6 +229,9 @@ function Get-UpdateRef {
     if (-not $ch) { $f = Join-Path $Root 'tools\update_channel.txt'; if (Test-Path -LiteralPath $f) { $ch = (Get-Content -LiteralPath $f -Raw).Trim() } }
     if ($ch -eq 'main') { return $UpdateBranch }
     if ($Script:UpdateRef) { return $Script:UpdateRef }   # (asked once a run: the launcher's refresh asks again)
+    # (0.6.4) a pre-release's launcher names its release here (OPENSMASH_RELEASE_TAG): that one, not the stable release,
+    # which is older. A final version's tag is not taken: RecompLauncher names one too, and its copies update as before.
+    if ([string]$env:OPENSMASH_RELEASE_TAG -match '^v\d+\.\d+\.\d+-[0-9A-Za-z.]+$') { $Script:UpdateRef = [string]$env:OPENSMASH_RELEASE_TAG; return $Script:UpdateRef }
     # Main only when there is no release (the API's 404). GitHub not answering (no network, the API's hourly limit) is
     # not main: github.com's releases/latest page is asked instead, and with no answer at all $null, "not known", so a
     # copy of the release is neither updated to main nor compared with it (Discord "Can't update", 2026-11-18).
@@ -2430,6 +2433,16 @@ function Invoke-UpdateGameBuild {
 }
 
 # ---- step 10: shaders --------------------------------------------------------------------------------------------
+function Test-PreReleaseLauncherStays {
+    <# (0.6.4) Whether the OpenSmash.exe here is a pre-release's of a version newer than the release $Tag: it then stays.
+       0.6.4-rc.1's install ended by putting v0.6.3's launcher in its place, as the latest release's. #>
+    param([string]$Version, [string]$Tag)
+    $v = [regex]::Match($Version, '^(\d+\.\d+\.\d+)-')
+    $t = [regex]::Match($Tag, '^v?(\d+\.\d+\.\d+)$')   # (a pre-release's tag: the launcher named it, OPENSMASH_RELEASE_TAG)
+    if (-not $v.Success -or -not $t.Success -or $v.Groups[1].Value -eq '0.0.0') { return $false }
+    return ([version]$v.Groups[1].Value) -gt ([version]$t.Groups[1].Value)
+}
+
 function Update-LauncherExe {
     <# OpenSmash.exe never replaced itself: v0.3.0-alpha.1 and alpha.2 have no updater, alpha.3 and later fetch the
        source only, and only a PC with the .NET SDK rebuilds one. So, on a copy that follows the versioned releases,
@@ -2459,6 +2472,8 @@ function Update-LauncherExe {
     if ($env:OPENSMASH_LAUNCHER_REBUILDS -eq '1') { return $false }
     $tag = Get-UpdateRef
     if (-not $tag) { Write-Warn "launcher: GitHub did not say which release is the latest ($($Script:UpdateRefProblem)); this one stays"; return $false }
+    $here = [string](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+    if (Test-PreReleaseLauncherStays $here $tag) { Write-Info "launcher: OpenSmash.exe $here is newer than ${tag}'s: it stays"; return $false }
     # following main (or no release yet): main's own build, published as the prerelease $MainLauncherTag
     $label = $tag
     if ($tag -eq $UpdateBranch) { $tag = $MainLauncherTag; $label = $UpdateBranch }
