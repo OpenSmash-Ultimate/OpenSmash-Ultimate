@@ -55,6 +55,51 @@ def shell_function(path, name):
     raise AssertionError(f'no function {name} in {path}')
 
 
+class RoomTests(unittest.TestCase):
+    """The free space asked for (as install_opensmash.ps1's Get-SetupNeedGb and Get-NszGameGb)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for p in (mock.patch.object(im, 'ROOT', str(self.root)), mock.patch.dict(os.environ), mock.patch.object(im, 'info', lambda text: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop('SSBU_OCC', None)
+        os.environ.pop('OPENSMASH_SAVE_DISK_DEFAULT', None)
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+
+    def game(self, name, gb):
+        path = write(self.root / 'game' / name, '')
+        os.truncate(path, int(gb * 2**30))   # (a file with a hole: it takes no room)
+
+    def test_need(self):
+        self.assertEqual(im.setup_need_gb(), 8)
+        os.environ['SSBU_OCC'] = '0'
+        self.assertEqual(im.setup_need_gb(), 13)
+        write(self.root / 'config' / 'save_disk.txt', 'off\n')
+        self.assertEqual(im.setup_need_gb(), 40)
+
+    def test_a_compressed_game(self):
+        self.game('update.nsz', 3.5)
+        self.game('a/b/c/deeper.nsz', 12)
+        self.assertEqual(im.setup_need_gb(str(self.root / 'game')), 8)
+        self.game('a/b/base.nsz', 12)
+        self.assertEqual(im.setup_need_gb(str(self.root / 'game')), 23)
+
+    def test_check(self):
+        def free(gb):
+            return mock.patch.object(im.shutil, 'disk_usage', lambda path: mock.Mock(free=gb * 2**30))
+        with free(8.1):
+            im.check_room()
+            self.game('base.nsz', 12)
+            with self.assertRaisesRegex(im.Stop, '23.0 GB there: free at least 14.9 GB more'):
+                im.check_room(str(self.root / 'game'))
+        with free(7), self.assertRaisesRegex(im.Stop, 'Only 7.0 GB are free'):
+            im.check_room()
+
+
 class CheckTests(unittest.TestCase):
     def test_macos_version(self):
         self.assertEqual(im.macos_version('14.6.1\n'), (14, 6))

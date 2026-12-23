@@ -66,7 +66,10 @@ APP = os.path.join(ROOT, "build-mac", "OpenSmash.app")   # the game (tools/mac/b
 STEPS = 9
 MIN_MACOS = (14, 0)
 MIN_SDK = (15, 0)   # (the oldest macOS SDK the runtime compiles with: tools/mac/toolchain.py's MIN_SDK)
-NEED_DISK_GB = 40   # (the C and the objects: 8 GB; the program: 2; the update's data: 4; a game to decrypt first: 17)
+# The free space a setup needs, as the Windows installer counts it (install_opensmash.ps1 Get-SetupNeedGb): 8 GB with "Save disk
+# space" on (the default: the game's data read in place), about 6 of them in use at the worst moment. Off: a decrypted copy of
+# the game too, and nothing given back. SLOW: clang writes and compiles all of the C (SSBU_OCC=0).
+NEED_DISK_GB, NEED_DISK_COPY_GB, NEED_DISK_SLOW_GB = 8, 40, 5
 MIN_RAM_GB = 8
 SDL_RELEASES = "https://api.github.com/repos/libsdl-org/SDL/releases?per_page=30"
 SDL_FALLBACK = {"version": "3.4.18", "name": "SDL3-3.4.18.dmg",   # when GitHub's API cannot be read
@@ -506,6 +509,47 @@ def filesystem_of(path):
     return None
 
 
+def nsz_game_gb(folder):
+    """The space the plain copy of a compressed game (.nsz) takes: the game's data is read from that copy, so it stays. An
+    .nsz of more than 6 GB holds the game itself; an update's copy is given back before the build (as Get-NszGameGb)."""
+    total, top = 0, os.path.abspath(folder or "")
+    for at, folders, names in os.walk(top) if folder else ():
+        if os.path.relpath(at, top).count(os.sep) >= 1:   # (two folders deep, as tools/gamefiles.py looks)
+            folders.clear()
+        for n in names:
+            if n.lower().endswith(".nsz"):
+                try:
+                    size = os.path.getsize(os.path.join(at, n))
+                except OSError:
+                    continue
+                total += size * 1.25 if size > 6 * 2**30 else 0
+    return total / 2**30
+
+
+def setup_need_gb(game=None):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import save_disk
+    need = NEED_DISK_GB if save_disk.saving(ROOT, write=False) else NEED_DISK_COPY_GB
+    if need == NEED_DISK_GB and os.environ.get("SSBU_OCC", "").strip() == "0":
+        need += NEED_DISK_SLOW_GB
+    return need + nsz_game_gb(game)
+
+
+def check_room(game=None):
+    """Stops the setup when the disk has too little room for what is still to be made; game: the folder chosen, once it is known."""
+    already = sum(il.folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-mac")
+                  if os.path.isdir(os.path.join(ROOT, d)))
+    free = shutil.disk_usage(ROOT).free / 2**30
+    need, copy = il.disk_need_gb(setup_need_gb(game), already), nsz_game_gb(game)
+    if copy:
+        info(f"your game is compressed (.nsz): {copy:,.1f} GB of the space is for a plain copy of it, which the game reads")
+    info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
+    if free < need:
+        raise Stop(f"Only {free:,.1f} GB are free on the disk with {ROOT}, and the build still needs {need:,.1f} GB there: "
+                   f"free at least {max(0.1, need - free):,.1f} GB more (System Settings > General > Storage), or move "
+                   "OpenSmash to a disk with room.")
+
+
 def step_check_mac():
     step_header(2, "Check this Mac")
     if os.geteuid() == 0:
@@ -532,15 +576,7 @@ def step_check_mac():
         raise Stop(f"This Mac has {ram:.0f} GB of memory; OpenSmash needs at least {MIN_RAM_GB} GB (16 GB is comfortable).")
     if ram is not None:
         info(f"{ram:.0f} GB of memory" + (": enough, but the build will be slow (16 GB is comfortable)" if ram < 15.5 else ""))
-    already = sum(il.folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-mac")
-                  if os.path.isdir(os.path.join(ROOT, d)))
-    free = shutil.disk_usage(ROOT).free / 2**30
-    need = il.disk_need_gb(NEED_DISK_GB, already)
-    info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
-    if free < need:
-        raise Stop(f"Only {free:,.1f} GB are free on the disk with {ROOT}, and the build still needs {need:,.1f} GB there: "
-                   f"free at least {max(0.1, need - free):,.1f} GB more (System Settings > General > Storage), or move "
-                   "OpenSmash to a disk with room.")
+    check_room()
     for text in location_warnings(os.path.realpath(ROOT), os.path.realpath(os.path.expanduser("~")),
                                   filesystem=filesystem_of(ROOT)):
         info("note: " + text)
@@ -1032,6 +1068,8 @@ def step_files(a, firewall):
     for key in ("game", "keys", "firmware"):
         info(f"{key}: {folders[key] or 'none: the open fonts'}")
     info(f"online name: {name}")
+    if nsz_game_gb(folders["game"]):   # (step 2 did not know of it)
+        check_room(folders["game"])
     return {**folders, "name": name, **options}
 
 

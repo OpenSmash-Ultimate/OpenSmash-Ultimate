@@ -42,7 +42,7 @@ opening and menus, at 60 fps; full matches haven't been yet.
 | **Mac** | One with Apple silicon: M1 or newer. Intel Macs can't run it. |
 | **macOS** | macOS 14 Sonoma or newer; on macOS 14, version 14.5 or newer, for the Command Line Tools the build needs. |
 | **Memory** | 8 GB at least; 16 GB or more builds much faster. |
-| **Free space** | About 40 GB on the disk OpenSmash goes on, plus room for your game files (about 17 GB). |
+| **Free space** | About 8 GB on the disk OpenSmash goes on, plus your game files (about 17 GB), which have to stay there: the game reads its data from them. About 18 GB more if your game is an `.nsz`, and 40 GB in all with *Save disk space* turned off. |
 | **Your game files** | The game (its `.nca` files, or an `.nsp` or `.xci`), with its **13.0.5 update** (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys (`prod.keys` and `title.keys`); and your firmware's `.nca` files. Ryujinx's and yuzu's forks' own folders work as they are, with the game updated to 13.0.5 there. |
 | **Apple's Command Line Tools** | Apple's free compiler, version 16 or newer (with the macOS 15 SDK or newer: an older SDK lacks parts of Metal the game uses). The installer has macOS install them when they are missing; Xcode isn't needed. |
 | **Time** | About 15 minutes of your own time, plus one to a few hours while the Mac builds the game. |
@@ -53,7 +53,7 @@ opening and menus, at 60 fps; full matches haven't been yet.
    **Code**, then **Download ZIP**. Double-click the ZIP in your Downloads folder to unpack it, then move
    the folder to your home folder (the one with your name, in Finder's **Go** menu) and call it
    `OpenSmash`. Keep it out of Desktop, Documents and Downloads: iCloud Drive may try to upload the
-   build (around 30 GB), and macOS asks for permission for those folders.
+   build (some GB), and macOS asks for permission for those folders.
 2. **Double-click `Install OpenSmash.command`** in that folder. The first time, macOS refuses to open
    it, because it was downloaded and isn't signed by a developer Apple knows: it says
    *"Install OpenSmash.command" Not Opened*. Click **Done**, then:
@@ -258,7 +258,7 @@ All of these are in the OpenSmash folder, unless the table says otherwise:
 | Settings | `controllers.ini`, `display.ini`, `online_server.txt`, `online_name.txt`, `online_direct.txt`, `online_protocol.txt`. |
 | The installer's log | `install.log` |
 | OpenSmash's own tools | `deps/`: `venv` (its Python), `python` (when the Mac had none), `SDL3`. |
-| The generated C and objects | `build/`, `build-mac/obj/` (around 30 GB). |
+| The generated C and objects | `build/`, `build-mac/obj/` (under 1 GB, stored compressed). |
 | Play SSBU | `~/Applications/Play SSBU.app`, and a link on the Desktop. It starts the game from this folder; if you move the folder, double-click `Install OpenSmash.command` in its new place to make Play SSBU again. |
 
 > [!TIP]
