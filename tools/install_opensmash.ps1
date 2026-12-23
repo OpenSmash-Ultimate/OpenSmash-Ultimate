@@ -2020,7 +2020,7 @@ function Show-Wizard {
     $form.MinimizeBox = $false
     $form.StartPosition = [Windows.Forms.FormStartPosition]::CenterScreen
     $form.Font = New-Object Drawing.Font('Segoe UI', 9.75)
-    $ico = Join-Path $Root 'docs\assets\opensmash.ico'
+    $ico = Join-Path $Root 'media\opensmash.ico'
     if (Test-Path -LiteralPath $ico) { $form.Icon = New-Object Drawing.Icon($ico) }
 
     $intro = New-Object Windows.Forms.Label

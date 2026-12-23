@@ -76,7 +76,7 @@ SDL_IN_DMG = os.path.join("SDL3.xcframework", "macos-arm64_x86_64", "SDL3.framew
 FIREWALL = "/usr/libexec/ApplicationFirewall/socketfilterfw"
 LAUNCHER_NAME = "Play SSBU"
 LAUNCHER_ID = "io.github.sno2207.windowsmash.play"
-ICON = os.path.join(ROOT, "docs", "assets", "opensmash.ico")
+ICON = os.path.join(ROOT, "media", "opensmash.ico")
 LAUNCHERS = ["Install OpenSmash.command", "Install WindowSmash.command", "Play SSBU.command", "launchers/Play SSBU Offline.command",
              "launchers/Host SSBU Netplay.command", "launchers/Join SSBU Netplay.command",
              "launchers/Unlock All Fighters.command", "launchers/Build OpenSmash.command",
@@ -226,7 +226,7 @@ def osascript_command(script, args):
 
 
 def ico_png(data):
-    """The biggest PNG picture in an .ico file (docs/assets/opensmash.ico holds a 256-pixel one), or None."""
+    """The biggest PNG picture in an .ico file (media/opensmash.ico holds a 256-pixel one), or None."""
     if len(data) < 6:
         return None
     _reserved, kind, count = struct.unpack_from("<HHH", data, 0)
@@ -1089,7 +1089,7 @@ def make_icns(ico, out):
 
 
 def launcher_icns():
-    """The game's own icon (the build makes it), else made from docs/assets/opensmash.ico."""
+    """The game's own icon (the build makes it), else made from media/opensmash.ico."""
     built = os.path.join(APP, "Contents", "Resources", "opensmash.icns")
     return built if os.path.isfile(built) else None
 

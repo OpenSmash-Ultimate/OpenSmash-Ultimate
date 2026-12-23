@@ -299,7 +299,7 @@ def desktop_entry(root):
     exec_line = " ".join(desktop_quote(a) for a in ("bash", posixpath.join(root, "play-ssbu.sh")))
     return ("[Desktop Entry]\nType=Application\nName=OpenSmash\nGenericName=Super Smash Bros. Ultimate\n"
             "Comment=Super Smash Bros. Ultimate, recompiled from your own copy\n"
-            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'docs', 'assets', 'opensmash.ico')}\n"
+            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'media', 'opensmash.ico')}\n"
             "Terminal=true\nCategories=Game;\n")
 
 
@@ -309,7 +309,7 @@ def launcher_desktop_entry(root):
     exec_line = " ".join(desktop_quote(a) for a in ("bash", posixpath.join(root, "opensmash-launcher.sh")))
     return ("[Desktop Entry]\nType=Application\nName=OpenSmash Launcher\nGenericName=Super Smash Bros. Ultimate\n"
             "Comment=Set up, update, play and mod OpenSmash (Super Smash Bros. Ultimate, recompiled from your own copy)\n"
-            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'docs', 'assets', 'opensmash.ico')}\n"
+            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'media', 'opensmash.ico')}\n"
             "Terminal=false\nCategories=Game;\n")
 
 

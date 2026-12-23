@@ -68,7 +68,7 @@ APP = os.path.join(OUT, "OpenSmash.app")
 OLD_APP = "WindowSmash.app"   # (the app's name before the rename: removed when this one is made)
 EXE = os.path.join(APP, "Contents", "MacOS", "ssbu")
 BUNDLE_ID = "io.github.sno2207.windowsmash"
-ICON = os.path.join(REPO, "docs", "assets", "opensmash.ico")
+ICON = os.path.join(REPO, "media", "opensmash.ico")
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "macos", "include"), "-I", os.path.join(RUNTIME, "linux", "include"),
                     "-I", RUNTIME, "-I", GEN, "-F", SDL3_DIR, "-I", os.path.join(REPO, "third_party", "libvpx")]
@@ -451,7 +451,7 @@ ICONSET = (("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon
 
 
 def app_icon():
-    """gen/opensmash.icns, the app's icon: docs/assets/opensmash.ico's 256-pixel picture at
+    """gen/opensmash.icns, the app's icon: media/opensmash.ico's 256-pixel picture at
     each size (sips), made into an .icns (iconutil); made once. None without one (the app then
     has the system's icon)."""
     icns = os.path.join(GEN, "opensmash.icns")
