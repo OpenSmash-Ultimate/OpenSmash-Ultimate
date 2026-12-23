@@ -45,7 +45,7 @@ opening and menus, at 60 fps; full matches haven't been yet.
 | **Free space** | About 8 GB on the disk OpenSmash goes on, plus your game files (about 17 GB), which have to stay there: the game reads its data from them. About 18 GB more if your game is an `.nsz`, and 40 GB in all with *Save disk space* turned off. |
 | **Your game files** | The game (its `.nca` files, or an `.nsp` or `.xci`), with its **13.0.5 update** (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys (`prod.keys` and `title.keys`); and your firmware's `.nca` files. Ryujinx's and yuzu's forks' own folders work as they are, with the game updated to 13.0.5 there. |
 | **Apple's Command Line Tools** | Apple's free compiler, version 16 or newer (with the macOS 15 SDK or newer: an older SDK lacks parts of Metal the game uses). The installer has macOS install them when they are missing; Xcode isn't needed. |
-| **Time** | About 15 minutes of your own time, plus one to a few hours while the Mac builds the game. |
+| **Time** | About 15 minutes of your own time, plus a few minutes while the Mac builds the game (2 minutes measured on an M4 MacBook Air; an older or smaller Mac takes longer). |
 
 ## Install and build
 
@@ -74,7 +74,7 @@ opening and menus, at 60 fps; full matches haven't been yet.
    **Change…** to pick another folder, your online name, or the options; then **Set up and build**.
    The folder window shows hidden folders too, so Ryujinx's (`~/Library/Application Support/Ryujinx`)
    can be picked.
-5. **Wait for the build.** The first one translates and compiles the whole game: one to a few hours,
+5. **Wait for the build.** The first one translates and compiles the whole game: a few minutes,
    depending on the Mac. The Mac stays awake meanwhile, and you can keep using it. If the build stops,
    double-click `Install OpenSmash.command` again: it carries on where it stopped. It's finished
    when the window says **Done**.
@@ -115,7 +115,7 @@ The installer's options, for a Terminal window in the OpenSmash folder
 | `--dry-run` | Say what each step would do, and do nothing. |
 
 **To update OpenSmash**, double-click `Install OpenSmash.command` again. It downloads the newest
-OpenSmash if there is one, and builds again what the update changed: minutes, not hours. Your game
+OpenSmash if there is one, and builds again what the update changed. Your game
 files, settings, save and online name stay as they are. A folder an older OpenSmash built from
 another game version is set up again as 13.0.5 once your game folder has the 13.0.5 update
 ([a folder built from another version](UPDATES.md#a-folder-built-from-another-version)).

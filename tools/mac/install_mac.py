@@ -1083,7 +1083,7 @@ def build_command(a, files):
         cmd += ["--jobs", str(a.jobs)]
     if a.skip_build:
         cmd.append("--prepare-only")
-    # (kept awake: a build of an hour or more is not stopped by the Mac going to sleep)
+    # (kept awake: a long build is not stopped by the Mac going to sleep)
     return (["caffeinate", "-i"] if shutil.which("caffeinate") else []) + cmd
 
 
@@ -1094,7 +1094,7 @@ def step_build(a, files):
         would("run: " + shlex.join(cmd))
         return False
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
-         ", then the build: one to a few hours the first time, minutes after an update. The Mac stays awake meanwhile; "
+         ", then the build: a few minutes, more on an older Mac. The Mac stays awake meanwhile; "
          "it can be used, but more slowly"))
     if subprocess.run(cmd, cwd=ROOT).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run Install OpenSmash.command again: "
