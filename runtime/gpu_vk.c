@@ -795,7 +795,7 @@ static void image_layout(VkCommandBuffer c, VkImage image, VkImageAspectFlags as
 
 /* Draws go into a rendering (dynamic rendering) kept open while the draws after it use the same
  * attachments; anything else recorded (clears, copies, blits, uploads) ends it first: outside(). */
-static struct { int active, depth_written, depth_sampled; u32 ncolor; VkImageView color[8], depth; VkImage images[9]; } rp;
+static struct { int active, depth_written, depth_sampled, depth_kept; u32 ncolor; VkImageView color[8], depth; VkImage images[9]; } rp;
 static void end_rendering(void) {
     if (!rp.active) return;
     VkCommandBuffer c = frames[frame_at].cmd;
@@ -6101,8 +6101,11 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     /* the rendering: the open one if it has these attachments, else a new one */
     VkImageView colors[8] = {0}, depth = zs ? surface_attachment(zs) : VK_NULL_HANDLE;
     for (u32 i = 0; i < ncolor; i++) colors[i] = rts[i] ? surface_attachment(rts[i]) : VK_NULL_HANDLE;
-    /* (soft particles read the depth, then a draw writes it: the reads finish first, or they see the new depth) */
-    ends |= rp.active && rp.depth_sampled && key.depth_write;
+    /* (soft particles read the depth, then a draw writes it: the reads finish first, or they see the new depth. And the draws
+     * that read it go into a rendering that never writes it - store op none, so nothing there is written while it is read, at
+     * its end either; one that may write depth or stencil ends that one first) */
+    ends |= rp.active && (rp.depth_sampled || rp.depth_kept) && (key.depth_write || key.stencil_test);
+    ends |= rp.active && samples_own_depth && !rp.depth_kept;
     if (rp.active && (ends || rp.ncolor != ncolor || rp.depth != depth || memcmp(rp.color, colors, sizeof colors))) end_rendering();
     VkCommandBuffer c = cmd();
     int began = !rp.active;
@@ -6115,7 +6118,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
                                                     VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
         da = (VkRenderingAttachmentInfoKHR){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR, NULL, depth, VK_IMAGE_LAYOUT_GENERAL,
                                              VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
-                                             VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
+                                             VK_ATTACHMENT_LOAD_OP_LOAD, samples_own_depth ? VK_ATTACHMENT_STORE_OP_NONE_KHR : VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfoKHR ri = {VK_STRUCTURE_TYPE_RENDERING_INFO_KHR, NULL, 0, {{0, 0}, {area_w, area_h}}, 1, 0, ncolor, ca,
                                  depth ? &da : NULL, depth && has_stencil(zfmt) ? &da : NULL};
         vkCmdBeginRenderingKHR(c, &ri);
@@ -6127,6 +6130,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         for (u32 i = 0; i < ncolor; i++) rp.images[i] = rts[i] ? rts[i]->image : VK_NULL_HANDLE;
         rp.images[8] = zs ? zs->image : VK_NULL_HANDLE;
         rp.depth_written = rp.depth_sampled = 0;
+        rp.depth_kept = samples_own_depth;
         vk_stat_passes++;
     }
     /* (state the command buffer already has is not set again: bound) */
