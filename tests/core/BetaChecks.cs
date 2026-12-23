@@ -291,7 +291,9 @@ static class BetaChecks
                     check(hidden <= 10, "beta data: the known lines keep their sense, " + hidden + " of " + lines.Length + " hidden whole");
                 }
             }
-            const string plain = "[rb] net mode (player 1): 5400 hashes compared with the peer's, 0 DIFFERENT (in sync); messages 5500 sent (0 failed), 5400 received\n[vulkan] device: AMD Radeon RX 6800 XT (driver 32.0.21025.1024)\n[status] 30 s into play; GPU: 100 submissions\n[net] server region: Auto (EU, 23 ms)\n[net] online step: state 4, delay 2 (base 1)\n  thread 12 (priority 44): waiting on a condition\n  main+0x35c4580\n[boot] built with clang version 23.1.3.0 on Windows 10.0.26100";
+            string plain = "[rb] net mode (player 1): 5400 hashes compared with the peer's, 0 DIFFERENT (in sync); messages 5500 sent (0 failed), 5400 received\n[vulkan] device: AMD Radeon RX 6800 XT (driver 32.0.21025.1024)\n[status] 30 s into play; GPU: 100 submissions\n[net] server region: Auto (EU, 23 ms)\n[net] online step: state 4, delay 2 (base 1)\n  thread 12 (priority 44): waiting on a condition\n  main+0x35c4580\n[boot] built with clang version 23.1.3.0 on Windows 10.0.26100";
+            // (0.6.4-rc.3: this line says whether Control Flow Guard is forced on, and its tag was in no list: hidden)
+            plain += "\n[host] Windows build 26100, revision 7462; protections: control flow guard 0x1, shadow stack 0, strict handles 0, dynamic code 0\n*** abort(), thread 73776, during nnMain; called from ssbu.exe +0x25caa0, kernel32.dll +0x2e8d7";
             check(BetaClean.Log(plain, root, new[] { "Player One" }) == plain, "beta data: lines without a name stay as they are, versions and drivers too");
             foreach (var x in JsonSerializer.Deserialize<string[][]>(Addresses)) check(BetaClean.Clean(x[0], null) == x[1] && BetaClean.Addresses(x[0]) == x[1], "beta data: " + x[0] + " -> " + BetaClean.Clean(x[0], null));
             // folders and game files, by the examples the server's rules are held to (beta-send tests/paths.json); cleaned twice, the same
