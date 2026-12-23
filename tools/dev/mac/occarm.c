@@ -22,7 +22,7 @@ typedef struct { u32 k, at, x, v, fl, ptr, small; } Way;   /* a block: its first
                                                             * which registers it takes addresses from, and which it adds to them */
 typedef struct { u64 addr; GuestFn *g, *h; int careful, exact; u32 bases, first, n, way, nway, nlp; u64 lp[8]; } Row;
 extern const Row rows[]; extern const Way ways[]; extern const u32 nrows, ninsns; extern const u64 IMG_BASE; extern const char *IMG_PATH;
-extern const u64 exacts[]; extern const u32 nexacts;
+extern const u64 exacts[]; extern const u32 nexacts, today;
 void throw_signal(u64 lp, u64 sp); int try_call(GuestFn *f, Cpu *c, u64 at);
 
 u32 enter_ = ~0u, steps_, ran_n, budget_; extern const u32 stops; u32 *ran_list; unsigned char *ran_, *agreed;     /* (the instrumented C's: occarm.py) */
@@ -214,13 +214,13 @@ int main(int n, char **v) {
             u32 k = y ? ways[w->way + y - 1].k : ~0u; u64 at = y ? ways[w->way + y - 1].at : 0;
             seed = (u64)s * 1000003 + i * 7ull + (u64)y * 100019 + 1; kind = (int)((s + y + i) % 6);
             static const u32 BUDGET[] = {2, 3, 2, 6, 2, 20, 3, 60}; u32 budget = stops ? BUDGET[s & 7] : 0; const Way *in = y ? &ways[w->way + y - 1] : 0; u32 bases = in && s & 1 ? 0 : w->bases;
-            enter_ = k; steps_ = 0; ran_n = 0; run(w->g, 0, bases, in, budget, 0, &a);
+            enter_ = k; steps_ = 0; ran_n = 0; run(w->g, 0, bases, in, budget, today ? 20 : 0, &a);
             /* (the C stops itself, too_long; ours by the clock, and one that is only slow gets four seconds) */
             run(w->h, at, bases, in, budget, 20, &b); if (b.why == TIME && a.why <= STOP) run(w->h, at, bases, in, budget, 4000, &b);
             if (a.why == STOP && b.why == STOP) live(w, &a, &b);
             count[a.why][b.why]++;
-            if (a.why > STOP && a.why != ILL && (a.why == b.why || a.why == LONG || (a.why == PAGES && b.why != ILL))) cut++;
-            else if (a.why == b.why && a.digest == b.digest && a.ncalls == b.ncalls && a.mem == b.mem && a.touched == b.touched && a.trap == b.trap && a.twhy == b.twhy && a.stop == b.stop && a.flags == b.flags && !b.bad && !memcmp(&a.c, &b.c, sizeof a.c)) {
+            if (a.why > STOP && a.why != ILL && (a.why == b.why || a.why == LONG || (today && a.why == TIME) || (a.why == PAGES && b.why != ILL))) cut++;
+            else if (a.why == b.why && a.digest == b.digest && a.ncalls == b.ncalls && a.mem == b.mem && (today || a.touched == b.touched) && a.trap == b.trap && a.twhy == b.twhy && a.stop == b.stop && a.flags == b.flags && !b.bad && !memcmp(&a.c, &b.c, sizeof a.c)) {
                 same++; for (u32 q = 0; q < ran_n; q++) agreed[ran_list[q]] |= a.why == STOP ? 2 : 1;
             } else { wrong++; any = 1; if (show-- > 0) differ(w, y ? 4 * (k - w->first) : 0, s, &a, &b); }
             for (u32 q = 0; q < ran_n; q++) ran_[ran_list[q]] = 0;

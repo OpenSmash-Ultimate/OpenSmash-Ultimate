@@ -208,7 +208,7 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
           "typedef struct { u64 addr; GuestFn *g, *h; int careful, exact; u32 bases, first, n, way, nway, nlp; u64 lp[8]; } Row;\n"
           + "".join(f"GuestFn g_{BASE + a:x}, h_{BASE + a:x};\n" for a, _ in done)
           + f'const u64 IMG_BASE = {BASE}ull; const char *IMG_PATH = "{work}/image.bin"; const u32 nrows = {len(done)}, ninsns = {first};\n'
-          + f"const u64 exacts[] = {{{', '.join(f'0x{BASE + a:x}ull' for a in exacts) or 0}}}; const u32 nexacts = {len(exacts)}, stops = {int(stops)};\n"
+          + f"const u64 exacts[] = {{{', '.join(f'0x{BASE + a:x}ull' for a in exacts) or 0}}}; const u32 nexacts = {len(exacts)}, stops = {int(stops)}, today = {int(today)};\n"
           + f"const Way ways[] = {{{', '.join(table) or '{0}'}}};\nconst Row rows[] = {{\n" + "".join(rows) + "};\n")
     own = flags[:flags.index("-fno-strict-aliasing") + 1] + ["-O2"]
     for name in ("occarm.c", "occarm_eh.cpp", "occ_landed.cpp"):   # (copies, so that each sample's objects are its own)
