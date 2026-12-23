@@ -19,22 +19,26 @@ clang makes everything. all: every function ours can take, of any module (for th
 build folder that clang made whole stays so while its C is current. Apple silicon only; elsewhere it is off.
 
 This file patches occ_build when it is imported, not only when it is run: the generator's worker processes import it too."""
+import contextlib
 import functools
 import hashlib
 import os
+import pickle
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path[:0] = [p for p in (HERE, TOOLS) if p not in sys.path]
 import occ_arm  # noqa: E402
+import lift  # noqa: E402
 import nan_ops  # noqa: E402
 import occ_build  # noqa: E402
 
 VAR = "SSBU_OCC_MAC"   # (SSBU_OCC as this was started with: recomp.py's build_all sets that one to 0 for the C alone)
 STORE = "SSBU_OCC_MAC_STORE"   # (generate_all's word to its processes: the objects are stored compressed)
 UNTESTED = os.path.join(TOOLS, "coverage", "13.0.5_untested_macos.txt")   # (functions with a way through this compiler no test has been over)
-chosen_there = occ_build.chosen
+chosen_there, tail_calls_there = occ_build.chosen, lift.tail_calls
 
 
 def mode(env=None):
@@ -106,6 +110,7 @@ def emit(lifter, funcs, defined, path):
 def chosen(name, path, funcs, log=print, env=None):
     """occ_build.chosen, with the lists' functions too (but for split), less what this compiler's own list names."""
     import coldcode
+    leave_first(sys.modules.get("recomp") or sys.modules["__main__"])
     ours = chosen_there(name, path, funcs, log, env)
     if ours and not split(env):   # (none: a module that stays on clang whole)
         ours = {a for a, _size in funcs}
@@ -125,7 +130,20 @@ def tools_digest():
     return h.hexdigest()[:16]
 
 
+def tail_calls(image, funcs, entries):
+    """lift.tail_calls, by our compiler's library when it is in use."""
+    if mode():
+        try:
+            calls = occ_arm.tail_calls(image, funcs, entries)
+        except (OSError, RuntimeError, AttributeError):
+            calls = None
+        if calls is not None:
+            return calls
+    return tail_calls_there(image, funcs, entries)
+
+
 def join():
+    lift.tail_calls = tail_calls
     occ_build.mode, occ_build.tier, occ_build.prepare, occ_build.emit = mode, lambda env=None: 2, prepare, emit
     occ_build.stay_on_clang, occ_build.chosen, occ_build._tools_digest = stay_on_clang, chosen, tools_digest
     occ_build._compiler_listed = lambda: True   # (the list of Windows' compiler stays on clang here too, whichever it was made with)
@@ -136,11 +154,73 @@ join()
 nan_ops.join()   # (the C clang gets: NaNs as Windows')
 
 
+def leave_first(rc):
+    """recomp.build in one process closes the module's image when it is done: our compiler, which reads that very one, leaves it first."""
+    here = getattr(rc, "_Here", None)
+    if here and not hasattr(here, "left_first"):
+        close = here.__exit__
+
+        def leave(self, *exc):
+            occ_arm.Shared.forget()
+            return close(self, *exc)
+        here.__exit__, here.left_first = leave, True
+
+
+def read_once(rc):
+    """The runtime's sources read once a process for the names and the wraps they hold, not again for each of 100 modules."""
+    for name in ("hle_names", "runtime_wraps"):
+        f = getattr(rc, name)
+        if not hasattr(f, "cache_info"):
+            setattr(rc, name, functools.cache(f))
+
+
+def one_of_many(args):
+    """(a process of build_all's own pool) recomp._generate"""
+    import recomp as rc
+    read_once(rc)
+    return rc._generate(args)
+
+
+def begin(init, path):
+    """(a process of pool's) init, with what the file holds"""
+    with open(path, "rb") as f:
+        args = pickle.load(f)
+    import recomp as rc
+    read_once(rc)
+    init(*args)
+
+
+@contextlib.contextmanager
+def pool(jobs, init, args):
+    """multiprocessing.Pool, with what its processes are given in a file. macOS starts each as a new Python, handed its
+    arguments through a pipe: main's (every function's address) do not fit one, so each start waited for that process to read
+    them, one after the other, and ten took 1.3 seconds."""
+    import multiprocessing
+    with tempfile.TemporaryDirectory(prefix="opensmash-gen-") as folder:
+        path = os.path.join(folder, "args")
+        with open(path, "wb") as f:
+            pickle.dump(args, f, pickle.HIGHEST_PROTOCOL)
+        with multiprocessing.Pool(jobs, begin, (init, path)) as p:
+            yield p
+
+
+def one_module(nso, target, per_file, imports):
+    """(a process of its own) recomp.build for a module, by this process alone; what it printed but its progress lines."""
+    import io
+    import recomp as rc
+    read_once(rc)
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        rc.build(nso, target, 1, per_file, imports, rc.Module(nso))
+    return "".join(line + "\n" for line in text.getvalue().splitlines() if line and not line.lstrip().startswith("["))
+
+
 def generate_all(rc, exefs, out, jobs, gen_jobs):
     """recomp.build_all, the C only; the disk it no longer needs is given back: the modules' images, and the C and our
     objects stored compressed ("Save disk space")."""
     import tidy
-    clean, from_env, stamp, order = None, tidy.from_env, rc.modcache.write_stamp, rc.gen_order
+    clean, from_env, stamp, order, build = None, tidy.from_env, rc.modcache.write_stamp, rc.gen_order, rc.build
+    beside, others = {}, None   # (subsdk0 and sdk, written while main is)
 
     def scripts_first(paths, plugins=()):
         """The scripts' modules are handed to their processes first, not after main, sdk and subsdk0: what precedes the writing
@@ -149,6 +229,23 @@ def generate_all(rc, exefs, out, jobs, gen_jobs):
         if not mode() or gen_jobs and gen_jobs < 4:
             return items
         return sorted(items, key=lambda kv: os.path.dirname(os.path.abspath(kv[1])) != os.path.abspath(rc.NRO_DIR))
+
+    def together(nso, target, workers, per_file, imports=None, mod=None):
+        """recomp.build. With main, in a folder with nothing in it, subsdk0 and sdk are begun too, by a process each: they
+        waited for main, and each for workers of its own."""
+        nonlocal others
+        name = os.path.basename(nso)
+        if name == "main" and mode() and workers >= 4:
+            from concurrent.futures import ProcessPoolExecutor
+            some = [n for n in ("sdk", "subsdk0") if not rc.modcache.build_info(os.path.join(out, n))]
+            if some:
+                others = ProcessPoolExecutor(len(some))
+                beside.update((n, others.submit(one_module, os.path.join(os.path.dirname(nso), n), os.path.join(out, n), per_file, imports))
+                              for n in some)
+        if name in beside:
+            sys.stdout.write(beside.pop(name).result())
+        else:
+            build(nso, target, workers, per_file, imports, mod)
 
     def mine(tree, log=print):   # (build_all asks for none when it does not compile)
         nonlocal clean
@@ -165,12 +262,19 @@ def generate_all(rc, exefs, out, jobs, gen_jobs):
     def stamped(target, *a, **k):   # (a module is written: with our own compiler build_all hands no C over)
         stamp(target, *a, **k)
         if clean and clean.objects and mode():
-            clean._do(clean._store, [os.path.join(target, n) for n in os.listdir(target) if n.startswith("g") and n.endswith((".c", occ_build.SUFFIX))])
-    tidy.from_env, rc.modcache.write_stamp, rc.gen_order = mine, stamped, scripts_first
+            some = (occ_build.SUFFIX,) if clean.c else (occ_build.SUFFIX, ".c")   # (the little C left is gone once it is compiled)
+            clean._do(clean._store, [os.path.join(target, n) for n in os.listdir(target) if n.startswith("g") and n.endswith(some)])
+    tidy.from_env, rc.modcache.write_stamp, rc.gen_order, rc.build = mine, stamped, scripts_first, together
+    there = rc._generate, rc.Pool, rc.hle_names, rc.runtime_wraps
+    rc._generate, rc.Pool = one_of_many, pool
+    read_once(rc)
     try:
         return rc.build_all(exefs, out, jobs, False, gen_jobs)
     finally:
-        tidy.from_env, rc.modcache.write_stamp, rc.gen_order = from_env, stamp, order
+        tidy.from_env, rc.modcache.write_stamp, rc.gen_order, rc.build = from_env, stamp, order, build
+        rc._generate, rc.Pool, rc.hle_names, rc.runtime_wraps = there
+        if others:
+            others.shutdown(wait=True, cancel_futures=True)
         if clean:
             clean.all_written()
             clean.finish()
@@ -191,6 +295,7 @@ def main():
     # (recomp.py's own `build`, which has no function to call)
     imports = None
     prepare()
+    rc.Pool = pool
     if any(kind in rc.EXACT_CALLEES for kind, _a in rc.hook_list()):
         exefs = rc.arg("--exefs", os.path.join(rc.ROOT, "dump", "exefs"))
         if not all(os.path.isfile(os.path.join(exefs, n)) for n in ("main", "subsdk0", "sdk")):

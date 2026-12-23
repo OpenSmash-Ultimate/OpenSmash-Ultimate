@@ -131,6 +131,28 @@ print(occ_build.mode() or "off")''')
         self.assertEqual(lines[-1], 'off')
         self.assertIn('made up', lines[-2])
 
+    def test_tail_calls(self):
+        """The jumps from function to function, found by our library as tools/lift.py finds them."""
+        lines = self.run_there('''
+import lift, random, struct
+r, found = random.Random(5), 0
+for _ in range(40):
+    n = 4000
+    def word(i):
+        t = r.randrange(-300, 300)
+        return r.choice([lambda: 5 << 26 | t & 0x3FFFFFF, lambda: 0x54 << 24 | (t & 0x7FFFF) << 5 | r.randrange(32), lambda: r.choice([0x34, 0x35, 0xB4, 0xB5]) << 24 | (t & 0x7FFFF) << 5,
+                         lambda: r.choice([0x36, 0x37, 0xB6, 0xB7]) << 24 | (t & 0x3FFF) << 5, lambda: r.getrandbits(32), lambda: 0xD65F03C0, lambda: 0xD4000001, lambda: 0xD4200000, lambda: 0, lambda: 0xE7FFDEFE])()
+    image, at, funcs = struct.pack(f"<{n}I", *map(word, range(n))), 0, []
+    while at < 4 * n - 400:
+        size = 4 * r.randrange(0, 40) + (r.randrange(4) if r.random() < .1 else 0)
+        funcs.append((at, size)); at += (size + 3 & ~3) + 4 * (r.random() < .3)
+    entries = {a for a, _ in funcs if r.random() < .8} | {r.randrange(-50, 5 * n) for _ in range(50)}
+    ours, there = gen_mac.occ_arm.tail_calls(image, funcs, entries), gen_mac.tail_calls_there(image, funcs, entries)
+    assert ours == there and lift.tail_calls is gen_mac.tail_calls
+    found += sum(map(len, ours.values()))
+print(found > 500, gen_mac.occ_arm.tail_calls(image, [(0, 4 * n + 4)], entries))''')
+        self.assertEqual(lines, ['True None'])
+
     def test_the_shared_generator_is_as_it_is(self):
         """recomp.py by itself (what Windows and Linux run) knows nothing of it."""
         import occ_build

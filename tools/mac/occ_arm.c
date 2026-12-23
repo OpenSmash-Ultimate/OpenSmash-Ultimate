@@ -916,3 +916,35 @@ uint64_t occ_words(const In *in, u32 *out, u64 cap) {
     }
     free(set); return n;
 }
+
+/* tools/lift.py's tail_calls: every (function, function it jumps to without a call) of fn's nfn (offset, size) pairs, ent the
+   entries in order; how many pairs there are, the first cap of them in out */
+static int is_entry(const i64 *ent, u64 n, i64 a) {
+    u64 lo = 0, all = n; while (n) { u64 h = n / 2; if (ent[lo + h] < a) lo += h + 1, n -= h + 1; else n = h; }
+    return lo < all && ent[lo] == a;
+}
+static int jumps_to(u32 w, i64 pc, i64 *to) {
+    if (w >> 26 == 5) *to = pc + ((i64)((u64)(w & 0x3FFFFFF) << 38) >> 36);
+    else if ((w >> 25 & 0x3F) == 0x1A || (w >> 24 == 0x54 && !(w >> 4 & 1))) *to = pc + ((i64)((u64)(w >> 5 & 0x7FFFF) << 45) >> 43);
+    else if ((w >> 25 & 0x3F) == 0x1B) *to = pc + ((i64)((u64)(w >> 5 & 0x3FFF) << 50) >> 48);
+    else return 0;
+    return 1;
+}
+uint64_t occ_tail_calls(const u8 *img, const i64 *fn, u64 nfn, const i64 *ent, u64 nent, i64 *out, u64 cap) {
+    u64 n = 0;
+#define ENTRY(a) is_entry(ent, nent, a)
+#define PAIR(a, t) do { if (n < cap) out[2 * n] = (a), out[2 * n + 1] = (t); n++; } while (0)
+    for (u64 q = 0; q < nfn; q++) {
+        i64 a = fn[2 * q], size = fn[2 * q + 1], end = a + size, t; u32 w = 0;
+        for (i64 pc = a; pc + 4 <= end; pc += 4) {
+            memcpy(&w, img + pc, 4);
+            if (jumps_to(w, pc, &t) && !(a <= t && t < end) && ENTRY(t)) PAIR(a, t);
+        }
+        if (size < 4 || !ENTRY(end)) continue;
+        i64 last = a + (size & ~3ll) - 4; int ends;                                       /* (w: the word there) */
+        if (w >> 26 == 5 || (w >> 24 == 0x54 && !(w >> 4 & 1) && (w & 15) >= 14)) { jumps_to(w, last, &t); ends = (a <= t && t < end) || ENTRY(t); }
+        else ends = (w & 0xFFFFFC1F) == 0xD65F0000 || (w & 0xFFFFFC1F) == 0xD61F0000 || (w >> 24 == 0xD4 && (w & 0xFFE0001F) != 0xD4000001) || !(w >> 16) || w == 0xE7FFDEFE;
+        if (!ends) PAIR(a, end);
+    }
+    return n;
+}

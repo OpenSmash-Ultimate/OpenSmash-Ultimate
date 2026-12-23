@@ -596,6 +596,17 @@ def runtime_jobs(ahead=False):
     return jobs
 
 
+def generator_tools():
+    """What the writing of the game's C begins with compiling, made ahead of it: our own compiler, and the disk's (tools/tidy.py)."""
+    import compact
+    import gen_mac
+    gen_mac.prepare(lambda line: None)
+    try:
+        compact.mac_tool()
+    except (OSError, RuntimeError):   # (said by the one that needs it)
+        pass
+
+
 def runtime_objects():
     return [obj for _src, obj in runtime_sources()] + [obj for _src, obj, _f in generated_sources()]
 
@@ -835,6 +846,8 @@ def main():
     if "--link-only" not in sys.argv:
         STEPS = new_ladder()
         try:
+            if ahead:
+                generator_tools()
             overlay_font()
             compiled = compile_all(runtime_jobs(ahead), "runtime")
             with open(os.path.join(OBJ, "rt", "cflags.txt"), "w", encoding="utf-8", newline="\n") as f:

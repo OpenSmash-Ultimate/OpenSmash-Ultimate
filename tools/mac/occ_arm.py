@@ -6,6 +6,7 @@ data), where each `br` of a jump table goes (Lifter.analyze_tables), and which w
 not know (it traps there, and so does the code made here). tools/occ_opt.py is Windows' counterpart.
 
 tools/mac/gen_mac.py joins it to the build."""
+import array
 import ctypes
 import hashlib
 import os
@@ -71,21 +72,82 @@ def dll(folder=None, test=False):
         d.occ_words.restype = d.occ_compile.restype = u64
         d.occ_words.argtypes = [ctypes.POINTER(In), ptr, u64]
         d.occ_compile.argtypes = [ctypes.POINTER(In)]
+        d.occ_tail_calls.restype, d.occ_tail_calls.argtypes = u64, [ctypes.c_char_p, ptr, u64, ptr, u64, ptr, u64]
         _dll[path] = d
     return _dll[path]
 
 
-class _Shared:
-    """What every object of a module shares, made once a lifter: the image, what each function start is, and which FP / SIMD
-    words the lifter does not know."""
+def tail_calls(image, funcs, entries):
+    """tools/lift.py's tail_calls, by the C file: main's two million jumps took Python two seconds, which the whole build
+    waited for. None where it does not serve (a function that is not all in the image)."""
+    if any(a < 0 or size < 0 or a + size > len(image) for a, size in funcs):
+        return None
+    fn, ent = array.array("q", [x for f in funcs for x in f]), array.array("q", sorted(entries))
+    count, room = dll().occ_tail_calls, len(funcs) + 1024
+    while True:
+        out = (ctypes.c_int64 * (2 * room))()
+        n = count(bytes(image), fn.buffer_info()[0], len(funcs), ent.buffer_info()[0], len(ent), out, room)
+        if n <= room:
+            break
+        room = n
+    calls, flat = {}, out[:2 * n]
+    for a, t in zip(flat[::2], flat[1::2]):
+        calls.setdefault(a, set()).add(t)
+    return calls
+
+
+class _View(ctypes.Structure):   # (Python's Py_buffer)
+    _fields_ = [("buf", ptr), ("obj", ptr), ("len", ctypes.c_ssize_t), ("itemsize", ctypes.c_ssize_t), ("readonly", ctypes.c_int),
+                ("ndim", ctypes.c_int), ("format", ptr), ("shape", ptr), ("strides", ptr), ("suboffsets", ptr), ("internal", ptr)]
+
+
+class _Bytes:
+    """Where an object's bytes are (an mmap of a module's image, or bytes), without a copy of them: main's image is 120 MB, and each
+    of the generator's processes had its own."""
+
+    def __init__(self, data):
+        self.view, self.len = _View(), 0
+        ctypes.pythonapi.PyObject_GetBuffer(ctypes.py_object(data), ctypes.byref(self.view), 0)   # (raises where it cannot)
+        self.at, self.len = self.view.buf, self.view.len
+
+    def release(self):
+        """(an mmap cannot be closed before)"""
+        if self.len:
+            self.at, self.len = None, 0
+            ctypes.pythonapi.PyBuffer_Release(ctypes.byref(self.view))
+
+    __del__ = release
+
+
+class Shared:
+    """What every object of a module shares, made once a module in each process: the image, what each function start is, and
+    which FP / SIMD words the lifter does not know."""
+    last = None
+
+    @classmethod
+    def of(cls, L, defined):
+        """The one of the lifter before this, when this one is of the same module: given the same tables."""
+        made_of = (L.img, L.entries, L.hookable, L.exact_callees, L.setjmp, L.exact_callers, L.pads, defined)
+        if not cls.last or not all(a is b or not a and not b for a, b in zip(cls.last.made_of, made_of)):
+            cls.last = cls(L, defined)
+            cls.last.made_of = made_of
+        return cls.last
+
+    @classmethod
+    def forget(cls):
+        """The module is done with: its image may be closed."""
+        if cls.last:
+            cls.last.img.release()
+            cls.last = None
 
     def __init__(self, L, defined):
-        self.img = ctypes.create_string_buffer(bytes(L.img), len(L.img))
-        entry = bytearray(len(L.img) // 4 + 1)
+        self.img = _Bytes(L.img)
+        size = len(L.img)
+        entry = bytearray(size // 4 + 1)
         for some, bit in ((L.entries, E_ENTRY), (L.hookable, E_HOOKABLE), (L.exact_callees, E_EXACT), (L.setjmp, E_SETJMP),
                           (L.exact_callers, E_EXACT_CALLER), (L.pads, E_CAREFUL), (defined, E_DEFINED)):
             for a in some:
-                if 0 <= a < len(L.img):
+                if 0 <= a < size:
                     entry[a >> 2] |= bit
         self.entry = ctypes.create_string_buffer(bytes(entry), len(entry))
         self.known = {}   # word -> whether the lifter knows it
@@ -99,7 +161,7 @@ class Module:
         L = self.L = lifter
         self.funcs, self.test, self.ways = funcs, test, []
         if not hasattr(L, "occ_arm"):
-            L.occ_arm = _Shared(L, defined)
+            L.occ_arm = Shared.of(L, defined)
         img, pads, tabs, targets = L.img, [], [], []
         for start, size in funcs:
             code, words = bytes(img[start:start + size]), None
@@ -111,7 +173,7 @@ class Module:
                     at = {start + 4 * i: hit for i, w in enumerate(words) if w >> 26 == 0x25 or w & 0xFFFFFC1F == 0xD63F0000
                           for hit in [L.pad_at(start + 4 * i)] if hit}
                 pads += [(pc, lp, int(any_sp), 0) for pc, (any_sp, lp) in at.items()]
-            if b"\xD6" in code[3::4]:
+            if b"\x1F\xD6" in code:   # (a br's upper half, wherever it lies)
                 words = words or struct.unpack(f"<{size // 4}I", code)
                 if any(w & 0xFFFFFC1F == 0xD61F0000 for w in words):
                     L.fstart, L.fend, L.words, L.table_at = start, start + size, words, {}
@@ -153,7 +215,7 @@ class Module:
         s, shared = In(), self.L.occ_arm
         s._keep = [ctypes.create_string_buffer(b, len(b) or 1) for b in (self.tables + [b""] * 5)[:5]]
         s.fn, s.pad, s.tab, s.targets, s.bad = map(ctypes.addressof, s._keep)
-        s.img, s.img_len, s.base, s.entry = ctypes.addressof(shared.img), len(shared.img), self.L.base, ctypes.addressof(shared.entry)
+        s.img, s.img_len, s.base, s.entry = shared.img.at, shared.img.len, self.L.base, ctypes.addressof(shared.entry)
         s.nfn, s.npad, s.ntab, s.nbad = len(self.funcs), self.npad, self.ntab, getattr(self, "nbad", 0)
         s.path, s.prefix, s.xfer = os.fsencode(path), prefix, int(self.L.xfer)
         return s
