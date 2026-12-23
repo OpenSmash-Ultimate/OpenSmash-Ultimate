@@ -1183,7 +1183,7 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='installer-test-') as tmp:
             Path(tmp, 'tools').mkdir()
             mocks = (f"$Root = '{tmp}'; $AcceptLicense = $true; $env:OPENSMASH_RELEASE_TAG = ''; $global:runs = @(); $global:now = 0; "
-                     "function Test-Compiler { @{ Ok = $false; Output = 'ERROR: no compiler' } }; "
+                     "function Test-Compiler { @{ Ok = $false; Output = 'ERROR: no compiler that works' } }; "
                      "function Step-PortableCompiler { $global:now++; $true }; "
                      "function Invoke-Python { param([string[]]$Arguments) $global:runs += ($Arguments -join ' '); "
                      "  if ($Arguments[0] -like '*build_game.py' -and $global:runs.Count -le $global:bad) { 3 } else { 0 } }; ")
@@ -1192,6 +1192,13 @@ class InstallerDecisionTests(unittest.TestCase):
             out = ps_text(mocks + "$global:bad = 0; " + both)
             self.assertIn('NOW: 0', out)
             self.assertIn('BUILDS: 1', out)
+            # (what the log says: no error where nothing is wrong; another reason is named)
+            self.assertNotIn('ERROR', out)
+            self.assertIn('the one on this PC cannot be used: no compiler that works', out)
+            none = ps_text(mocks + "function Test-Compiler { @{ Ok = $false; Output = \"x`n  ERROR: No compiler (clang-cl.exe) was found. Install one\" } }; Step-Compiler")
+            self.assertIn('none on this PC yet, as expected', none)
+            self.assertNotIn('ERROR', none)
+            self.assertIn('(step 9)', none)
             out = ps_text(mocks + "$global:bad = 1; " + both)
             self.assertIn('NOW: 1', out)
             self.assertIn('BUILDS: 2', out)

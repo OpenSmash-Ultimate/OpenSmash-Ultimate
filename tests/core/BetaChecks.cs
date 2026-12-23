@@ -177,9 +177,24 @@ static class BetaChecks
             }
             const string plain = "[rb] net mode (player 1): 5400 hashes compared with the peer's, 0 DIFFERENT (in sync); messages 5500 sent (0 failed), 5400 received\n[vulkan] device: AMD Radeon RX 6800 XT (driver 32.0.21025.1024)\n[status] 30 s into play; GPU: 100 submissions\n[net] server region: Auto (EU, 23 ms)\n[net] online step: state 4, delay 2 (base 1)\n  thread 12 (priority 44): waiting on a condition\n  main+0x35c4580\n[boot] built with clang version 23.1.3.0 on Windows 10.0.26100";
             check(BetaClean.Log(plain, root, new[] { "Player One" }) == plain, "beta data: lines without a name stay as they are, versions and drivers too");
-            foreach (var x in JsonSerializer.Deserialize<string[][]>(Addresses)) check(BetaClean.Text(x[0], null) == x[1] && BetaClean.Addresses(x[0]) == x[1], "beta data: " + x[0] + " -> " + BetaClean.Text(x[0], null));
+            foreach (var x in JsonSerializer.Deserialize<string[][]>(Addresses)) check(BetaClean.Clean(x[0], null) == x[1] && BetaClean.Addresses(x[0]) == x[1], "beta data: " + x[0] + " -> " + BetaClean.Clean(x[0], null));
+            // folders and game files, by the examples the server's rules are held to (beta-send tests/paths.json); cleaned twice, the same
+            var paths = JsonSerializer.Deserialize<string[][]>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "paths.json")), new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip });
+            foreach (var x in paths) { string p = BetaPaths.Hide(x[0]); check(p == x[1] && BetaPaths.Hide(p) == p, "beta data: path: " + x[0] + " -> " + p + (p == x[1] ? "" : "   (wanted " + x[1] + ")")); }
+            check(paths.Length > 50, "beta data: " + paths.Length + " examples of paths");
+            string planted = BetaClean.Install("  game: D:\\Rossi's games\\Super Smash Bros Ultimate [v0].xci\n12:00:00  copying \"E:\\Rossi\\Super Smash Bros Ultimate [v0].xci\" to dump\\x.nca\n  python tools\\nca.py --keys /mnt/Rossi/keys --out dump\\y", root, null);
+            check(!planted.Contains("Rossi") && !planted.Contains("Super Smash") && planted.Contains("tools\\nca.py") && planted.EndsWith("--out dump\\y"), "beta data: an install's log names neither the game's folder nor its file: " + planted.Replace("\n", " | "));
+            check(BetaClean.Text("could not open D:\\Rossi\\My game.nsp", root, null) == "could not open D:\\<path>.nsp", "beta data: nor does a short text");
+            // (a line of paths and a long run of spaces took the server's first version 15 s)
+            foreach (string l in new[] { string.Concat(Enumerable.Repeat("C:\\a ", 800)) + new string(' ', 4000), string.Concat(Enumerable.Repeat("C:\\a" + new string(' ', 75), 100)), "C:\\a" + new string(' ', 7990) + "x" })
+            {
+                var one = System.Diagnostics.Stopwatch.StartNew(); BetaPaths.Hide(l);
+                check(one.ElapsedMilliseconds < 1000, "beta data: a line of paths and spaces, " + l.Length + " characters: " + one.ElapsedMilliseconds + " ms");
+            }
+            bool slow = false; try { BetaPaths.Hide(string.Concat(Enumerable.Repeat("D:\\a b\n", 1000)), -1); } catch (TimeoutException) { slow = true; }
+            check(slow, "beta data: a cleaning that takes too long says so (its text is not sent)");
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            foreach (string u in new[] { "x", "a@", "1.", "a.a@a.", "C:/Users/", "[net] " }) BetaClean.Log(string.Concat(Enumerable.Repeat(u, 560000 / u.Length)), root, new[] { Me });
+            foreach (string u in new[] { "x", "a@", "1.", "a.a@a.", "C:/Users/", "[net] ", "C:\\a ", "/home/a ", "\\\\", "../", "a.nca" }) BetaClean.Log(string.Concat(Enumerable.Repeat(u, 560000 / u.Length)), root, new[] { Me });
             check(clock.ElapsedMilliseconds < 20000, "beta data: 6 logs of 560 KB in one line each: " + clock.ElapsedMilliseconds + " ms");
 
             File.WriteAllText(P("config", "online_name.txt"), "# your name\n" + Me + "\n");
@@ -188,6 +203,17 @@ static class BetaChecks
             Played(DateTime.UtcNow, log0 + string.Join("\n", PlantedLines(Other, Code)), crash: true);
             BetaReport.CollectGame(root, started, 5, null, new[] { "Luigi Verdi" }, Log, null);
             File.WriteAllText(P("install.log"), "an older install, OLDER-RUN\n");
+            // the folder's size: the files' lengths, and what Windows stores of them ("Save disk space": compact /EXE)
+            if (OperatingSystem.IsWindows())
+            {
+                string sized = Path.Combine(root, "sized"); Directory.CreateDirectory(sized);
+                File.WriteAllBytes(Path.Combine(sized, "a.bin"), new byte[8 << 20]); File.WriteAllBytes(Path.Combine(sized, "b.bin"), new byte[1]);
+                var before = BetaInstall.SizeGb(sized);
+                using (var c = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("compact.exe", "/C /EXE:XPRESS16K a.bin") { WorkingDirectory = sized, CreateNoWindow = true, RedirectStandardOutput = true })) { c.StandardOutput.ReadToEnd(); c.WaitForExit(); }
+                var after = BetaInstall.SizeGb(sized);
+                check(before.OnDisk * 1024 is > 7.99 and < 8.02 && after.Lengths == before.Lengths && after.OnDisk * 1024 < 1, $"beta data: the folder's size, {after.Lengths * 1024:0.00} MB of files, {before.OnDisk * 1024:0.00} MB on the disk, {after.OnDisk * 1024:0.00} once compressed");
+                Directory.Delete(sized, true);
+            }
             var bi = new BetaInstall(root, "install", "0.6.3");
             string setup = "online name: " + Me + "\n  game: D:\\my private folder\\Smash.nsp\n  keys: C:\\Users\\Luigi Verdi\\keys\ninstall_opensmash.ps1 -NoWizard -Game 'D:\\my private folder' -OnlineName 'Mario Rossi'\nmail mario.rossi@example.com 93.184.216.34\n" + Me + " again\nERROR: no room on D:";
             File.AppendAllText(P("install.log"), setup);

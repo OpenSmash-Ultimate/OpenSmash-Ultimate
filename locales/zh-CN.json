@@ -63,7 +63,7 @@
     "02   OPEN LOCAL WIRELESS": "02   打开本地无线联机",
     "02 / MODS": "02 / 模组",
     "03 / SETTINGS": "03 / 设置",
-    "1.  OpenSmash's files come from GitHub (the newest version of the main branch, about 20 MB).\n": "1. 从 GitHub 获取 OpenSmash 文件（main 分支最新版本，约 20 MB）。\n",
+    "1.  OpenSmash's files come from GitHub (the release's, about 20 MB).\n": "1. 从 GitHub 获取 OpenSmash 文件（发布版本，约 20 MB）。\n",
     "1: 1920x1080 (the game's own)": "1：1920x1080（游戏原始分辨率）",
     "2.  OpenSmash.exe is copied into the folder and the shortcuts are made.\n": "2. 将 OpenSmash.exe 复制到文件夹并创建快捷方式。\n",
     "3 (being tried out)": "3（测试中）",

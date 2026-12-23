@@ -143,8 +143,9 @@ namespace OpenSmash.Core
             if (_downloaded > 0) { _d["download_mb"] = Math.Round(_downloaded, 1); if (_downloadS > 0) _d["download_mbps"] = Math.Round(_downloaded / _downloadS, 1); }   // (MB a second)
             if (_least < double.MaxValue) _d["free_least_gb"] = Math.Round(_least, 2);
             if (after >= 0) _d["free_after_gb"] = Math.Round(after, 2);
-            double size = SizeGb(_root);
+            var (size, disk) = SizeGb(_root);
             if (size > 0) _d["size_gb"] = Math.Round(size, 2);
+            if (disk > 0) _d["disk_gb"] = Math.Round(disk, 2);
             foreach (string k in new[] { "runtime_why", "shader_tool_why", "compiler_why" }) if (_d.TryGetValue(k, out var why)) _d[k] = BetaClean.Text((string)why, _root, own);
             foreach (var kv in PerfReport.Pc()) if (kv.Value != null) _d.TryAdd(kv.Key, kv.Value);
             string session = Guid.NewGuid().ToString("D");
@@ -160,21 +161,26 @@ namespace OpenSmash.Core
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetCompressedFileSizeW(string name, out uint high);
 
-        /// <summary>what the folder takes on the disk (Windows: as stored, compressed files too), without what links to elsewhere</summary>
-        internal static double SizeGb(string root)
+        /// <summary>the folder's files, without what links to elsewhere: their lengths, and what they take on the disk (Windows; 0 elsewhere).
+        /// "Save disk space" has Windows store many of them compressed (tools/compact.py), which their attributes do not say.</summary>
+        internal static (double Lengths, double OnDisk) SizeGb(string root)
         {
-            long n = 0;
+            const long Cluster = 4096;
+            long n = 0, d = 0;
             try
             {
                 var o = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
                 foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", o))
                 {
-                    if (OperatingSystem.IsWindows() && (f.Attributes & (FileAttributes.Compressed | FileAttributes.SparseFile)) != 0) { uint lo = GetCompressedFileSizeW(f.FullName, out uint hi); n += lo == 0xFFFFFFFF ? f.Length : ((long)hi << 32) + lo; }
-                    else n += f.Length;
+                    long length = f.Length, stored = length;
+                    n += length;
+                    if (!OperatingSystem.IsWindows()) continue;
+                    if (length > Cluster) { uint lo = GetCompressedFileSizeW(f.FullName, out uint hi); if (lo != 0xFFFFFFFF) stored = ((long)hi << 32) + lo; }
+                    d += (stored + Cluster - 1) / Cluster * Cluster;
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            return n / 1073741824.0;
+            return (n / 1073741824.0, d / 1073741824.0);
         }
 
         public void Dispose() { lock (_lock) _done = true; _timer.Dispose(); }

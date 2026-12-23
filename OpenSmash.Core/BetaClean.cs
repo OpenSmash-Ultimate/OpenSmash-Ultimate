@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a pre-release takes out of its logs before they are sent (BetaReport.cs), on top of SetupReport.Scrub (the player's folders,
-// user and PC names, tickets, keys, e-mail and internet addresses). play.log also names players: names, tags and room codes are free
+// user and PC names, tickets, keys, e-mail and internet addresses) and BetaPaths (what is left of a folder's path, game files' names). play.log also names players: names, tags and room codes are free
 // text, which no pattern finds. So the lines that can hold one are known by their form, and it works the other way round:
 //  - a line of the online parts ([net], [online], [discord] ..., [rb] link) is kept only when it has a form listed here, with the
 //    values in it that are free text hidden; any other becomes "[net] <hidden>". A line added to the game later is hidden, not sent.
@@ -103,7 +103,10 @@ namespace OpenSmash.Core
         static readonly Regex TagRx = new Regex(@"^\[([^\]\r\n]{1,60})\] ?", O, T);
 
         /// <summary>a log of a pre-release, ready to send. root: the install; own: this player's names (the online name, the account's)</summary>
-        public static string Log(string text, string root, IEnumerable<string> own = null) => Log(text, root, own, true);
+        public static string Log(string text, string root, IEnumerable<string> own = null)
+        {
+            try { return Log(text, root, own, true); } catch (Exception e) when (e is not OutOfMemoryException) { return BetaPaths.Dropped; }
+        }
 
         static string Hide(string t, IEnumerable<string> names)
         {
@@ -117,7 +120,7 @@ namespace OpenSmash.Core
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (string n in own ?? Array.Empty<string>()) Learn(names, n);
-            return Text(Hide(t ?? "", names), root);
+            try { return Clean(Hide(t ?? "", names), root); } catch (Exception e) when (e is not OutOfMemoryException) { return BetaPaths.Hidden; }
         }
 
         static string Log(string text, string root, IEnumerable<string> own, bool game)
@@ -131,7 +134,7 @@ namespace OpenSmash.Core
                 b.Append(game ? Line(l, names) : l).Append('\n');
             }
             string t = b.ToString(0, Math.Max(0, b.Length - 1));
-            return Text(Hide(t, names), root);
+            return Clean(Hide(t, names), root);
         }
 
         // the setup's lines with the player's own words: the online name, and the folders of the game, the keys and the firmware (a
@@ -157,7 +160,7 @@ namespace OpenSmash.Core
                 catch (RegexMatchTimeoutException) { l = "<hidden>"; }
                 b.Append(l).Append('\n');
             }
-            return Log(b.ToString(0, Math.Max(0, b.Length - 1)), root, names, false);
+            try { return Log(b.ToString(0, Math.Max(0, b.Length - 1)), root, names, false); } catch (Exception e) when (e is not OutOfMemoryException) { return BetaPaths.Dropped; }
         }
 
         static void Learn(HashSet<string> names, string n) { n = (n ?? "").Trim(); if (n.Length >= 3 && n != "<name>") names.Add(n); }
@@ -196,15 +199,16 @@ namespace OpenSmash.Core
             return s;
         }
 
-        /// <summary>any other text of a pre-release's data (an error, an install log): SetupReport.Scrub, and every form of an internet address,
-        /// but not a program's or a driver's version (which CrashReport.Clean alone would take for one)</summary>
-        public static string Text(string t, string root)
+        /// <summary>any text of a pre-release's data: SetupReport.Scrub, and every form of an internet address, but not a program's or a
+        /// driver's version (which CrashReport.Clean alone would take for one); then the player's folders and game files (BetaPaths).
+        /// It throws when a search takes too long: the callers then send no text, and the numbers all the same.</summary>
+        public static string Clean(string t, string root)
         {
             if (string.IsNullOrEmpty(t)) return t ?? "";
             const char Dot = '\uE000';   // (a version's dots while Scrub looks for addresses)
             t = Addresses(t.Replace(Dot.ToString(), ""));
             t = Quad.Replace(t, m => m.Value.Replace('.', Dot));
-            return SetupReport.Scrub(t, root).Replace(Dot, '.');
+            return BetaPaths.Hide(SetupReport.Scrub(t, root).Replace(Dot, '.'));
         }
 
         // ---- internet addresses: the same rules as the server's (beta-send schema.ts), held to the same examples

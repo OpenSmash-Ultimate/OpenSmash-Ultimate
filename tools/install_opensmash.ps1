@@ -1738,14 +1738,18 @@ function Step-Compiler {
         foreach ($line in ($check.Output -split "`n")) { if ($line -match 'clang-cl|Python|toolchain') { Write-Info $line.Trim() } }
         return
     }
-    Write-Info ($check.Output -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -First 1)
+    $why = $check.Output -split "`n" | Where-Object { $_ -match 'ERROR' } | Select-Object -First 1
     if (Test-CompilerLater) {
         # (the license is accepted and nothing is built yet: nothing before the compile needs it - build_game.py downloads
         # it while it prepares the game's files, and says when it could not: Step-Build then comes back here)
         $Script:CompilerLater = $true
+        # (none found is what a new PC has, and no error: the line said "ERROR: No compiler" until 0.6.4)
+        if ($why -match 'No compiler \(clang-cl') { Write-Info 'none on this PC yet, as expected' }
+        elseif ($why) { Write-Info ('the one on this PC cannot be used: ' + ($why -replace '^\s*ERROR:\s*', '').Trim()) }
         Write-Info 'one that needs no Visual Studio is downloaded while the game files are prepared (step 9)'
         return
     }
+    Write-Info $why
     if (-not $BuildTools -and (Step-PortableCompiler)) { return }
     # @(): a function's list comes back as nothing when empty and as the one item when alone
     $instances = @(Get-VsInstances)
