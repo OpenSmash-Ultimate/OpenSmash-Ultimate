@@ -1228,11 +1228,13 @@ namespace OpenSmash.Launcher
         // that takes.
         bool _gameBuildRecompiles;
 
-        internal const string RecompileMessage =
-            "This update writes the game's code again and compiles what changed: about 10 minutes on a 6-core PC, longer on slower ones. Leave OpenSmash open until it says the game is current.";
+        internal static string RecompileMessage(int minutes) =>
+            "This update writes the game's code again and compiles what changed: about " + (minutes > 0 ? minutes : 10) + " minutes on a 6-core PC, longer on slower ones. Leave OpenSmash open until it says the game is current.";
 
-        /// <summary>The build writes the game's C again (tools\progress.py: "(writing the C code: main, 1 of 106 modules)").</summary>
-        internal static bool GameBuildWritesC(string line) => line.Contains("(writing the C code: ", StringComparison.Ordinal);
+        /// <summary>The build compiles code of the game again (tools\progress.py: "(writing the C code: main, 1 of 106 modules)",
+        /// "(compiling the game: 20 of 1,608 files)"). A plugin's module alone, the runtime or a link is not that.</summary>
+        internal static bool GameBuildRecompiles(string line) =>
+            Regex.IsMatch(line ?? "", @"\((?:writing the C code: |compiling )(?:the game|main|rtld|(?:sub)?sdk\d*|lua2cpp_\w+)[,:] ");
 
         /// <summary>The load label for a build line with a percent: what is built, the percent and the build's time left.</summary>
         internal static string GameBuildLabel(int pct, string line, bool recompiles)
@@ -1259,10 +1261,10 @@ namespace OpenSmash.Launcher
             if (string.IsNullOrWhiteSpace(line)) return;
             string detail = line.Trim();
             float progress = -1;
-            if (!_gameBuildRecompiles && GameBuildWritesC(detail))
+            if (!_gameBuildRecompiles && GameBuildRecompiles(detail))
             {
                 _gameBuildRecompiles = true;
-                try { BeginInvoke(new Action(() => { if (_updateApplying) { _updateMessage = RecompileMessage; Invalidate(); } })); }
+                try { BeginInvoke(new Action(() => { if (_updateApplying) { _updateMessage = RecompileMessage(_release?.GameBuildMinutes ?? 0); Invalidate(); } })); }
                 catch (ObjectDisposedException) { }
                 catch (InvalidOperationException) { }
             }
@@ -1304,6 +1306,7 @@ namespace OpenSmash.Launcher
             }
             _lastUpdateFailed = false; _lastUpdateWhy = "";
             _updateApplying = true;
+            _gameBuildRecompiles = false;   // (a try before this one)
             _updateState = "updating";
             _updateMessage = "Updating OpenSmash\u2026";
             _updateDetail = "";
