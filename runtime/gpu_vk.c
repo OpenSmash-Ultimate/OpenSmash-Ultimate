@@ -2447,7 +2447,7 @@ static u64 table_hash(const ShaderInfo *info, CbufSource *src) {
     for (u32 t = 0; t < info->ntables; t++)
         for (u32 e = 0; e < info->table[t].count; e++)
             h = (h ^ read_cbuf_word(src, info->table[t].bank, info->table[t].offset + 4 * e)) * 1099511628211ull;
-    return h;
+    return h || !info->ntables ? h : 1;   /* (a table of zeros: 0 is a program without tables) */
 }
 static u64 tables_place(const ShaderInfo *info, const CbBinding *cb) {
     if (!info->ntables) return 0;
@@ -2907,9 +2907,17 @@ static void shader_job(Job *j) {
         ? shader_hlsl_cs(in->program, in->size, in->local, in->shared, &s->info, translation_input_read, in)
         : in->alpha ? shader_hlsl_alpha_tested(in->program, in->size, s->vs_outputs, &s->info, translation_input_read, in)
                     : shader_hlsl_ex(in->program, in->size, s->stage, s->vs_outputs, &s->info, translation_input_read, in);
+    u32 table_bytes = s->info.ntables ? in->cb_size[s->info.table[0].bank] : 0;
+    int no_table_address = !table_bytes;
     for (u32 t = 0; t < s->info.ntables; t++)
         for (u32 e = 0; e < s->info.table[t].count; e++)
             s->table_hash = (s->table_hash ^ translation_input_read(in, s->info.table[t].bank, s->info.table[t].offset + 4 * e)) * 1099511628211ull;
+    if (s->info.ntables && !s->table_hash) {
+        s->table_hash = 1;   /* (as table_hash) */
+        static volatile LONG found;
+        fprintf(stderr, "[vulkan] jump table of zeros: program %016llx, buffer %s, %u bytes; %ld so far (picture %llu)\n", (unsigned long long)s->hash,
+                no_table_address ? "without an address" : "with an address", table_bytes, (long)InterlockedIncrement(&found), (unsigned long long)gfx_stat_presented);
+    }
     translation_input_free(in);
     s->input = NULL;
     InterlockedExchange(&s->translated, 1);
@@ -4986,6 +4994,18 @@ static void warm_note_end(void) {   /* (vk_warm_gate: the note is its own from h
     ReleaseSRWLockExclusive(&warm_note_lock);
 }
 
+/* The versions before made a program that never ends for a jump table of zeros, and kept it under a file name of its own
+ * (table hash 0): one found says that it has happened on this PC. The names are the vertex programs with a jump table. */
+static void jump_table_old_files(void) {
+    static const u64 programs[] = {0x02fe5c225f10059aull, 0x2c90ed408c991a3full, 0x3f35532e040f5b8dull, 0x9975cf71ebe9d910ull, 0xeb0793bfab6755c9ull, 0x4fefe7d7cd14ee76ull};
+    for (u32 i = 0, found = 0; i < sizeof programs / sizeof *programs; i++) {
+        char path[1200];
+        shader_cache_file_spv_v(path, sizeof path, cache_dir(), spv_version(), SHADER_VERTEX, programs[i], 0, 0, spirv_glslang_version());
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+            fprintf(stderr, "[vulkan] jump table of zeros: program %016llx, a file from an earlier start; %u so far\n", (unsigned long long)programs[i], ++found);
+    }
+}
+
 static SRWLOCK warm_marker_lock = SRWLOCK_INIT;   /* (the last thread out deletes the marker, a restart writes it: one at a time) */
 
 static DWORD WINAPI warm_main(void *arg) {
@@ -5041,6 +5061,7 @@ again:
         if (!restarted) DeleteFileA(warm_marker);
         ReleaseSRWLockExclusive(&warm_marker_lock);
         if (restarted) return 0;
+        jump_table_old_files();
         fprintf(stderr, "[vulkan] warm start: %lld programs loaded and %lld pipelines made of %u listed in %.1f s (%ld left out%s; at %.1f s)\n",
                 (long long)vk_stat_warm_loaded, (long long)vk_stat_warm_pipelines, warm_nrecords, (rt_clock_ns() - warm_t0) / 1e9, (long)warm_left,
                 warm_stopped ? ": the memory budget, SSBU_SHADER_PREWARM_MB" : "", rt_now_ns() / 1e9);
@@ -5719,6 +5740,10 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     u64 vs_g = gpu_va_to_guest(region + regs[M_PIPELINE(1) + 1]);
     u64 ps_g = regs[M_PIPELINE(5)] & 1 ? gpu_va_to_guest(region + regs[M_PIPELINE(5) + 1]) : 0;
     VShader *vs = vs_g ? find_shader(vs_g, SHADER_VERTEX, 0, cb[STAGE_VERTEX], 0) : NULL;
+    if (vs && vs->table_hash == 1) {   /* (its jump table reads as zeros: shader_job said so; how many draws, at 10, 100, 1000 ...) */
+        static u64 draws, next = 10;
+        if (++draws == next) { next *= 10; fprintf(stderr, "[vulkan] jump table of zeros: %llu draws so far (picture %llu)\n", (unsigned long long)draws, (unsigned long long)gfx_stat_presented); }
+    }
     /* (the pixel shader asked for once the vertex shader is translated: both are made at the same time) */
     VShader *ps_e = vs && vs->state == 1 && ps_g ? find_shader(ps_g, SHADER_PIXEL, vs->info.outputs, cb[STAGE_FRAGMENT], 0) : NULL;
     /* alpha to coverage on targets of one sample: the alpha test >= 0.5 (gpu_d3d11.c) */

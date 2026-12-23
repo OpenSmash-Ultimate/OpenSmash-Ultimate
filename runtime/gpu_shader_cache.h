@@ -67,8 +67,12 @@ static inline void shader_cache_file(char *out, size_t n, const char *dir, int s
 /* The SPIR-V of the exact-f32tof16 translation (gpu_shader.h shader_exact_f16: AMD cards, #353) is another, under
  * names of its own: version SHADER_CACHE_SPV_VERSION + this. Every other card's names stay as they are. */
 #define SHADER_CACHE_SPV_EXACT_F16 50
+/* A program with a jump table (table_hash is not 0: gpu_vk.c table_hash) ends at a jump backwards since (gpu_shader.c,
+ * OP_BRX): only its files are named apart, by this. Its keys in the lists of pipelines stay as they were. */
+#define SHADER_TABLE_SALT 0x7461626C30303031ull   /* "tabl0001" */
 static inline void shader_cache_file_spv_v(char *out, size_t n, const char *dir, unsigned version, int stage, u64 hash, u32 vs_outputs,
                                            u64 table_hash, unsigned library) {
+    if (table_hash) table_hash ^= SHADER_TABLE_SALT;
     snprintf(out, n, "%s/g%u.%08x_%s_%016llx_%08x_%016llx.spv", dir, version, library,
              stage == SHADER_VERTEX ? "vs" : stage == SHADER_PIXEL ? "ps" : "cs", (unsigned long long)hash, vs_outputs,
              (unsigned long long)table_hash);
