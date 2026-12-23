@@ -28,7 +28,8 @@ public sealed record ChangeResult(ChangeState State, string? Message = null)
 /// Three kinds of row, on one page: the catalog's; display.ini's settings only the game's menu had (ExtraRows); and SSBU
 /// Arena's, read from SSBU-Arena.exe (ArenaLink, keys "arena:" + its id), each placed among OpenSmash's rows of the same
 /// kind. A row both games have is OpenSmash's row, and a change to it is sent to SSBU Arena too.
-/// The Yuzu room's password is not a row: it is asked for when a room is joined, and never written.
+/// The Yuzu room's password is not a row: it is asked for when a room is joined, and never written. Nor is the input
+/// delay (online_delay): it is automatic now.
 /// </summary>
 internal sealed class SettingsService
 {
@@ -44,8 +45,10 @@ internal sealed class SettingsService
     public SettingsService(string root, ArenaLink? arena = null)
     {
         Root = root;
-        // (Yuzu room is a Windows launcher's choice: tools/yuzu_client.ps1; its password is asked for when joining)
-        _rows.AddRange(SettingCatalog.All.Where(s => s.Key != "room_password" && (OperatingSystem.IsWindows() || !s.Key.StartsWith("room_"))));
+        // (Yuzu room is a Windows launcher's choice: tools/yuzu_client.ps1; its password is asked for when joining.
+        // Input delay is not a row: it is automatic, not set by hand any more)
+        _rows.AddRange(SettingCatalog.All.Where(s => s.Key is not ("room_password" or "online_delay")
+                                                     && (OperatingSystem.IsWindows() || !s.Key.StartsWith("room_"))));
         ExtraRows.InsertInto(_rows);
         foreach (var row in _rows) { _specs[row.Key] = row; _choices[row.Key] = (row.Values, row.Labels); }
         var languages = UiText.Languages;
