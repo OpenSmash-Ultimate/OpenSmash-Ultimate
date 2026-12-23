@@ -63,6 +63,119 @@ class DataCheckTests(unittest.TestCase):
             self.assertEqual(seen, [False])
             self.assertTrue(self.g['romfs_checked']())
 
+    def test_blocks_found_beside_the_build_wait_for_its_end(self):
+        """A base with one block elsewhere: the map stays as it is while the build may read it; finish() puts the block in, and the
+        fighters are read again before the data counts."""
+        import hashlib
+        import json
+        import update
+        good, top = b'G' * 64, self.modules.parent.parent
+        (top / 'base.bin').write_bytes(b'A' * 64 + b'?' * 64 + b'C' * 64 + b'xx' + good)
+        (self.modules / 'romfs_patch.bin').write_bytes(b'p')
+        update.write_layers(str(self.layers), 192, [(0, 0, 0)])
+        cfg = self.modules / 'romfs.cfg'
+        cfg.write_text(f"layered\n{self.layers}\n{top / 'base.bin'}\n{self.modules / 'romfs_patch.bin'}\n")
+        before, found = self.layers.read_bytes(), self.modules / update.APART
+        text = json.dumps({'size': 64, 'blocks': [[64, 64, 0, 194, hashlib.sha256(good).hexdigest()]]})
+        seen = []
+
+        def read():
+            img = update.RomfsImage(str(cfg))
+            try:
+                return img.read(0, 192)
+            finally:
+                img.close()
+
+        def replace():   # (step 8 again, of the mended data)
+            seen.append((self.g['romfs_checked'](), read()))
+            return True
+        self.g['replace_changed_nros'] = replace
+        found.write_text('left by a build cut short')
+        check = self.started(f'open({str(found)!r}, "w").write({text!r})')
+        check.thread.join()
+        self.assertEqual(self.layers.read_bytes(), before)
+        self.assertFalse(self.g['romfs_checked']())
+        self.assertTrue(check.finish())   # (True: the build runs again for the fighters)
+        self.assertEqual(seen, [(False, b'A' * 64 + good + b'C' * 64)])
+        self.assertTrue(self.g['romfs_checked']())
+        self.assertFalse(found.exists())
+
+    def test_a_planted_bad_block_with_the_real_search(self):
+        """The real check, search and mend on a small image whose base has one fighter's block somewhere else, while the "build"
+        reads the data all along: it sees one map from start to end, then takes the fighter out again."""
+        import update
+        from tests.test_update_hashes import BLOCKS, BS, FakePatch, noise
+        image, lost, top = noise(BLOCKS * BS, 7), 3, self.modules.parent.parent
+        base = bytearray(image)
+        base[lost * BS:lost * BS + BS // 2] = noise(BS // 2, 100)
+        (top / 'base.bin').write_bytes(bytes(base) + noise(1000, 3) + image[lost * BS:(lost + 1) * BS])
+        (self.modules / 'romfs_patch.bin').write_bytes(noise(500, 5))
+        update.write_layers(str(self.layers), len(image), [(0, 0, 0)])
+        cfg, nro = self.modules / 'romfs.cfg', top / 'dump' / 'nro' / 'a.nro'
+        cfg.write_text(f"layered\n{self.layers}\n{top / 'base.bin'}\n{self.modules / 'romfs_patch.bin'}\n")
+        self.pending.write_text(update.MERGED)
+
+        def fighter():   # (blocks 2 to 4 of the data)
+            img = update.RomfsImage(str(cfg))
+            try:
+                return img.read(2 * BS, 3 * BS)
+            finally:
+                img.close()
+
+        def replace():
+            old, new = nro.read_bytes(), fighter()
+            nro.write_bytes(new)
+            return old != new
+        self.g['replace_changed_nros'] = replace
+        nro.parent.mkdir()
+        nro.write_bytes(fighter())
+        wrong, before = nro.read_bytes(), self.layers.read_bytes()
+        check = self.started(f"""if True:
+            import sys, time
+            sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tools')!r}]
+            import update
+            from tests.test_update_hashes import BLOCKS, BS, FakePatch, noise
+            image = noise(BLOCKS * BS, 7)
+            update.SCAN, update.report_unverified = 100, lambda *a: []
+            time.sleep(0.5)
+            left = update.check_result(FakePatch(image, range(BLOCKS)), {str(cfg)!r}, None, {str(self.modules / update.APART)!r})
+            sys.exit(1 if left else 0)
+            """)
+        reads = 0
+        while check.thread.is_alive() or not reads:
+            self.assertEqual((fighter(), self.layers.read_bytes()), (wrong, before))
+            reads += 1
+        self.assertEqual(check.code, 0, check.lines)
+        self.assertFalse(self.g['romfs_checked']())
+        self.assertTrue(check.finish())   # (the step that used the bad block is done again)
+        self.assertEqual(nro.read_bytes(), image[2 * BS:5 * BS])
+        self.assertNotEqual(nro.read_bytes(), wrong)
+        self.assertTrue(self.g['romfs_checked']())
+
+    def test_a_found_block_that_reads_back_wrong_stops_the_build(self):
+        import json
+        import update
+        top = self.modules.parent.parent
+        (top / 'base.bin').write_bytes(bytes(256))
+        update.write_layers(str(self.layers), 192, [(0, 0, 0)])
+        (self.modules / 'romfs.cfg').write_text(f"layered\n{self.layers}\n{top / 'base.bin'}\n{top / 'base.bin'}\n")
+        before = self.layers.read_bytes()
+        text = json.dumps({'size': 64, 'blocks': [[64, 64, 0, 128, '0' * 64]]})
+        check = self.started(f'open({str(self.modules / update.APART)!r}, "w").write({text!r})')
+        with self.assertRaises(self.g['Failed']):
+            check.finish()
+        self.assertEqual(self.layers.read_bytes(), before)
+        self.assertFalse(self.g['romfs_checked']())
+
+    def test_a_merged_base_says_so(self):
+        import update
+        check = self.check([])
+        self.assertFalse(check.merged())
+        self.pending.write_text('not checked yet\n' + update.MERGED + '\n')
+        self.assertTrue(check.merged())
+        self.pending.unlink()
+        self.assertFalse(check.merged())
+
     def test_a_build_that_fails_stops_it(self):
         check = self.started('import time; time.sleep(60)')
         t0 = time.time()

@@ -137,6 +137,32 @@ class BuildStepsTests(unittest.TestCase):
         self.assertEqual(call[call.index('--app') + 1], '01006A800016E000')
         self.assertTrue(any('arc.py' in ' '.join(c) for c in self.calls))   # and on to the fighters
 
+    def test_data_still_checked_that_cannot_be_read_is_checked_first(self):
+        # (a merged base whose bad block is data.arc's own header: its version reads wrong until the block is found)
+        (self.top / 'port' / 'dump' / 'modules').mkdir(parents=True, exist_ok=True)
+        told = []
+        check = types.SimpleNamespace(start=lambda: told.append('start'), finish=lambda: told.append('finish'))
+
+        def version(cfg, game):
+            told.append('read')
+            if 'finish' not in told:
+                raise self.ns['Failed']('another version')
+        self.ns.update(write_romfs_cfg=lambda *a: check, romfs_cfg_ok=lambda cfg: False, check_game_data=version)
+        self.ns['build'](self.args)
+        self.assertEqual(told, ['read', 'start', 'finish', 'read'])   # (and not a second time at the build)
+        told.clear()
+        self.ns.update(write_romfs_cfg=lambda *a: None)   # (nothing left to check: a real other version stops it)
+        with self.assertRaises(self.ns['Failed']):
+            self.ns['build'](self.args)
+
+    def test_no_shaders_beside_the_link_while_blocks_are_searched_for(self):
+        early, merged = self.ns['shaders_early'], types.SimpleNamespace(merged=lambda: True)
+        self.assertTrue(early(16, None))
+        self.assertTrue(early(16, types.SimpleNamespace(merged=lambda: False)))
+        self.assertFalse(early(16, merged))
+        self.assertFalse(early(8, None))
+        self.assertFalse(early(None, None))
+
     def test_compiler_downloaded_while_the_game_files_are_prepared(self):
         # no compiler: step 1 hands back the download, started once the packages are in (step 2),
         # running through the game-file steps, waited for at step 9 (also with --prepare-only)
