@@ -90,7 +90,10 @@ static void finish(uint32_t *words, size_t n) {
 static int own(int stage, const char *hlsl, uint32_t **words, size_t *count, const char **why) {
     uint32_t *raw;
     size_t n;
-    if (!hlsl_to_spirv(stage, hlsl, stage == 1 ? SPIRV_SET_PIXEL : SPIRV_SET_VERTEX, &raw, &n, why)) return 0;
+#ifndef SSBU_NO_GLSLANG
+    if (stage == 2) { *why = "a compute program"; return 0; }   /* (glslang's, as before: there are few) */
+#endif
+    if (!hlsl_to_spirv(stage, hlsl, stage == 1 ? SPIRV_SET_PIXEL : stage == 0 ? SPIRV_SET_VERTEX : SPIRV_SET_COMPUTE, &raw, &n, why)) return 0;
     int ok = spirv_simplify(raw, n, words, count);
     free(raw);
     if (!ok) { *why = "spirv_simplify"; *words = NULL; *count = 0; return 0; }

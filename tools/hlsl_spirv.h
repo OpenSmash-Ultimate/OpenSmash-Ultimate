@@ -53,12 +53,15 @@ typedef struct Hs {
     HsFunc fn[96]; uint32_t nfn, queue[96], nqueue;
     uint32_t bound, set, glsl, main_fn;
     int stage, dead, depth;
-    uint32_t tid[HS_TYPES], ptr[HS_TYPES][5], sampled[HS_TYPES];
+    uint32_t macro[2], macro_is[2];                 /* SMEM_WORDS, LMEM_WORDS: a symbol + 1, its number */
+    uint32_t threads[3];                            /* a compute program's [numthreads] */
+    uint32_t tid[HS_TYPES], ptr[HS_TYPES][6], sampled[HS_TYPES];
     HsBuf deco, glob, vars, body, code;
     uint32_t *con; uint32_t ncon, capcon;           /* constants by hash: (key, key, key, id) */
     uint32_t io[64], nio;
     uint8_t ret;
     uint32_t cap_buffer, cap_query, cap_gather;
+    uint32_t block, block_pointer;                  /* the storage buffers' one type */
     const char *why;
 } Hs;
 
@@ -101,7 +104,8 @@ static void hs_put4(Hs *h, HsBuf *b, uint32_t op, uint32_t x, uint32_t y, uint32
     X(Sample) X(SampleLevel) X(SampleBias) X(GatherRed) X(GatherGreen) X(GatherBlue) X(GatherAlpha) X(Load) X(GetDimensions) \
     X(SV_Position) X(SV_VertexID) X(SV_InstanceID) X(SV_IsFrontFace) X(SV_Depth) \
     X(asi_) X(asu_) X(asfloat) X(asuint) X(asint) X(mad) X(saturate) X(min) X(max) X(clamp) X(abs) X(floor) X(ceil) X(trunc) X(round) X(frac) \
-    X(sqrt) X(rsqrt) X(exp2) X(log2) X(sin) X(cos) X(dot) X(ddx) X(ddy) X(isnan) X(f16tof32) X(f32tof16)
+    X(sqrt) X(rsqrt) X(exp2) X(log2) X(sin) X(cos) X(dot) X(ddx) X(ddy) X(isnan) X(f16tof32) X(f32tof16) \
+    X(RWStructuredBuffer) X(numthreads) X(SV_GroupThreadID) X(SV_GroupID) X(do) X(while)
 enum { HS_W_NONE = 0,
 #define X(w) HS_W_##w,
     HS_WORDS(X)
@@ -157,6 +161,7 @@ static void hs_lex(Hs *h) {
     uint32_t alias_from = ~0u, alias_to = 0;   /* (#define a b: gpu_shader.c writes one at most) */
     while (!h->why) {
         while (*s == ' ' || *s == '\n' || *s == '\t' || *s == '\r') s++;
+        if (h->stage == 2 && s[0] == '/' && s[1] == '*' && strstr(s, "*/")) { s = strstr(s, "*/") + 2; continue; }   /* (an unknown instruction's) */
         if (s[0] == '/' && s[1] == '/') { while (*s && *s != '\n') s++; continue; }
         if (!hs_room(h, (void **)&h->tok, sizeof *h->tok, h->ntok + 2, &h->captok)) return;
         HsTok *t = &h->tok[h->ntok];
@@ -168,6 +173,7 @@ static void hs_lex(Hs *h) {
             t->k = HS_T_NAME;
             t->v = hs_sym(h, s, (uint32_t)(e - s));
             if (t->v == alias_from) t->v = alias_to;
+            for (uint32_t k = 0; k < 2; k++) if (h->macro[k] == t->v + 1) { t->k = HS_T_INT; t->flag = 1; t->v = h->macro_is[k]; break; }
             s = e;
         } else if (HS_DIGIT(*s)) {
             uint32_t v = 0;
@@ -207,6 +213,14 @@ static void hs_lex(Hs *h) {
             s = *e ? e + 1 : e;
         } else if (*s == '#') {
             const char *a = s + 8, *b, *e;
+            if (h->stage == 2 && (!strncmp(s, "#define SMEM_WORDS ", 19) || !strncmp(s, "#define LMEM_WORDS ", 19)) && HS_DIGIT(s[19])) {   /* (a number) */
+                uint32_t k = s[8] == 'L', v = 0;
+                h->macro[k] = 1 + hs_sym(h, s + 8, 10);
+                for (s += 19; HS_DIGIT(*s); s++) v = v * 10 + (uint32_t)(*s - '0');
+                h->macro_is[k] = v;
+                if (*s++ != 'u') { hs_no(h, "a macro"); return; }
+                continue;
+            }
             if (strncmp(s, "#define ", 8) || alias_from != ~0u) { hs_no(h, "a preprocessor line"); return; }
             for (b = a; HS_ALPHA(*b) || HS_DIGIT(*b);) b++;
             if (*b != ' ' || b == a) { hs_no(h, "a macro"); return; }
@@ -277,8 +291,8 @@ static void hs_leave(Hs *h, uint32_t undo) {   /* (the bindings' array only grow
 
 /* ---- the module's types and constants ------------------------------------------------------------------ */
 
-enum { HS_PTR_FUNCTION = 0, HS_PTR_INPUT, HS_PTR_OUTPUT, HS_PTR_UNIFORM, HS_PTR_CONSTANT };
-static const uint32_t hs_storage[] = {7, 1, 3, 2, 0};
+enum { HS_PTR_FUNCTION = 0, HS_PTR_INPUT, HS_PTR_OUTPUT, HS_PTR_UNIFORM, HS_PTR_CONSTANT, HS_PTR_STORAGE };
+static const uint32_t hs_storage[] = {7, 1, 3, 2, 0, 12};
 
 static uint32_t hs_constant(Hs *h, uint32_t base, uint32_t bits);
 static uint32_t hs_type(Hs *h, uint32_t t) {
@@ -303,10 +317,13 @@ static uint32_t hs_type(Hs *h, uint32_t t) {
         w[6] = 0;
         w[7] = 1;
         w[8] = 0;
+    } else if (t >= HS_ARRAY && t < HS_ARRAY + h->narr && !h->arr[t - HS_ARRAY].n) {   /* (a storage buffer's words) */
+        hs_put3(h, &h->glob, 29, id = h->bound++, hs_type(h, HS_UINT));
+        hs_put4(h, &h->deco, 71, id, 6, 4);   /* ArrayStride */
     } else if (t >= HS_ARRAY && t < HS_ARRAY + h->narr) {
         uint32_t of = hs_type(h, h->arr[t - HS_ARRAY].elem), n = hs_constant(h, HS_UINT, h->arr[t - HS_ARRAY].n);
         hs_put4(h, &h->glob, 28, id = h->bound++, of, n);
-        hs_put4(h, &h->deco, 71, id, 6, 16);   /* ArrayStride */
+        if (h->arr[t - HS_ARRAY].elem != HS_UINT) hs_put4(h, &h->deco, 71, id, 6, 16);   /* ArrayStride (not a function's own words) */
     } else if (t >= HS_STRUCT && t < HS_STRUCT + h->nst) {
         HsStruct *s = &h->st[t - HS_STRUCT];
         uint32_t m[HS_MEMBERS];
@@ -495,7 +512,7 @@ static void hs_bitcast(Hs *h, HsVal *v, uint32_t to) {   /* asfloat, asuint, asi
     *v = hs_made(t, hs_op1(h, 124, t, id));
 }
 static void hs_store(Hs *h, HsVal *to, HsVal *v) {
-    if (to->k != HS_V_PLACE || to->nswz || to->storage != HS_PTR_FUNCTION) { hs_no(h, "a store"); return; }
+    if (to->k != HS_V_PLACE || to->nswz || (to->storage != HS_PTR_FUNCTION && (to->storage != HS_PTR_STORAGE || to->t != HS_UINT))) { hs_no(h, "a store"); return; }
     hs_convert(h, v, to->t);
     uint32_t id = hs_id(h, v), at = hs_chain(h, to);
     if (!h->dead) hs_put3(h, &h->body, 62, at, id);
@@ -572,6 +589,7 @@ static HsVal hs_binary_op(Hs *h, uint32_t op, HsVal *a, HsVal *b) {
     case '-': code = f ? 131 : 130; break;
     case '*': code = f ? 133 : 132; break;
     case '/': code = f ? 136 : s ? 135 : 134; break;
+    case '%': code = f || s ? 0 : 137; break;
     case '&': code = f ? 0 : 199; break;
     case '|': code = f ? 0 : 197; break;
     case '^': code = f ? 0 : 198; break;
@@ -696,7 +714,8 @@ static HsVal hs_call(Hs *h, HsFunc *f) {   /* the parenthesis open */
         x[1 + i] = hs_local(h, f->param[i]);
         if (!h->dead) hs_put3(h, &h->body, 62, x[1 + i], id);
     }
-    return hs_made(f->ret, hs_op(h, 57, hs_type(h, f->ret), x, n + 1));
+    uint32_t id = hs_op(h, 57, hs_type(h, f->ret), x, n + 1);
+    return f->ret == HS_VOID ? none : hs_made(f->ret, id);   /* (none: only as a statement) */
 }
 
 static HsVal hs_intrinsic(Hs *h, uint32_t word) {   /* the parenthesis open */
@@ -802,7 +821,7 @@ static HsVal hs_place(uint32_t t, uint32_t id, uint32_t storage) {
 static HsVal hs_variable(Hs *h, HsBind *b) {
     if (!b->id) b->id = hs_local(h, b->type);   /* (made where first named, as glslang's) */
     HsVal v = hs_place(b->type, b->id, b->storage);
-    if (b->storage == HS_PTR_UNIFORM) { v.nidx = 1; v.idx[0] = hs_constant(h, HS_INT, 0); }   /* `params`, the block's one member */
+    if (b->storage == HS_PTR_UNIFORM || b->storage == HS_PTR_STORAGE) { v.nidx = 1; v.idx[0] = hs_constant(h, HS_INT, 0); }   /* `params`, the block's one member */
     return v;
 }
 static HsVal hs_texture_call(Hs *h, HsBind *b) {   /* tex.Method(...), at its name */
@@ -950,7 +969,11 @@ static HsVal hs_primary(Hs *h) {
         return v;
     }
     if (b->kind == HS_B_VAR) return hs_postfix(h, hs_variable(h, b));
-    if (b->kind == HS_B_FUNC) { hs_need(h, '('); return hs_postfix(h, hs_call(h, &h->fn[b->a])); }
+    if (b->kind == HS_B_FUNC) {
+        hs_need(h, '(');
+        v = hs_call(h, &h->fn[b->a]);
+        return v.k == HS_V_NONE ? v : hs_postfix(h, v);
+    }
     if (b->kind == HS_B_TEXTURE && b->type == HS_BUFFER && hs_eat(h, '[')) {
         uint32_t image = hs_object(h, b), u4 = HS_VEC(HS_UINT, 4);
         HsVal i = hs_expr(h);
@@ -1012,7 +1035,7 @@ static HsVal hs_unary(Hs *h) {
 }
 static int hs_rank(uint32_t op) {
     switch (op) {
-    case '*': case '/': return 10;
+    case '*': case '/': case '%': return 10;
     case '+': case '-': return 9;
     case HS_2('<', '<'): case HS_2('>', '>'): return 8;
     case '<': case '>': case HS_2('<', '='): case HS_2('>', '='): return 7;
@@ -1098,6 +1121,13 @@ static void hs_declare(Hs *h, uint32_t t) {   /* the type eaten; to the ; */
             if (h->why) return;
             if (v.t != t && v.k != HS_V_CONST) { hs_no(h, "a declaration's type"); return; }
             hs_store(h, &to, &v);
+        } else if (h->stage == 2 && t == HS_UINT && hs_eat(h, '[')) {   /* (uint lmem_[256]) */
+            uint32_t n = hs_number(h), i = 0;
+            hs_need(h, ']');
+            while (i < h->narr && !(h->arr[i].elem == HS_UINT && h->arr[i].n == n)) i++;
+            if (i == 8 || !n) { hs_no(h, "an array"); return; }
+            if (i == h->narr) { h->arr[i].elem = HS_UINT; h->arr[i].n = n; h->narr++; }
+            hs_bind(h, sym, HS_B_VAR, (uint8_t)(HS_ARRAY + i));
         } else hs_bind(h, sym, HS_B_VAR, (uint8_t)t);
     } while (hs_eat(h, ','));
     hs_need(h, ';');
@@ -1209,6 +1239,27 @@ static void hs_for(Hs *h) {   /* for (uint i = a; i < b; i++) */
     hs_label(h, end);
     hs_leave(h, undo);
 }
+static void hs_do(Hs *h) {   /* do { ... } while (c); */
+    uint32_t head = h->bound++, body = h->bound++, next = h->bound++, end = h->bound++;
+    if (h->dead) { hs_no(h, "a loop after a jump"); return; }
+    hs_branch(h, head);
+    hs_label(h, head);
+    hs_put4(h, &h->body, 246, end, next, 2);   /* [loop]: DontUnroll */
+    hs_branch(h, body);
+    hs_label(h, body);
+    HsJump jump = {end, 1};
+    hs_statement(h, &jump);
+    if (h->dead) { hs_no(h, "a loop without its next turn"); return; }
+    hs_branch(h, next);
+    hs_label(h, next);
+    if (!hs_eat_word(h, HS_W_while)) hs_no(h, "a do without its while");
+    hs_need(h, '(');
+    uint32_t c = hs_condition(h);
+    hs_need(h, ')');
+    hs_need(h, ';');
+    hs_put4(h, &h->body, 250, c, head, end);
+    hs_label(h, end);
+}
 static void hs_switch(Hs *h) {
     if (h->dead) { hs_no(h, "a switch after a jump"); return; }
     hs_need(h, '(');
@@ -1278,7 +1329,9 @@ static void hs_statement(Hs *h, HsJump *to) {
     if (hs_is(h, '[') && hs_word(h, 1) == HS_W_loop) {
         h->p += 2;
         hs_need(h, ']');
-        if (hs_eat_word(h, HS_W_for)) hs_for(h); else hs_no(h, "a loop");
+        if (hs_eat_word(h, HS_W_for)) hs_for(h);
+        else if (hs_eat_word(h, HS_W_do)) hs_do(h);
+        else hs_no(h, "a loop");
         h->depth--;
         return;
     }
@@ -1298,6 +1351,11 @@ static void hs_statement(Hs *h, HsJump *to) {
         break;
     case HS_W_return: {
         h->p++;
+        if (h->ret == HS_VOID) {
+            hs_need(h, ';');
+            if (!h->dead) { hs_put(h, &h->body, 253, 1); h->dead = 1; }
+            break;
+        }
         HsVal v = hs_expr(h);
         hs_need(h, ';');
         if (h->why) break;
@@ -1359,7 +1417,8 @@ static void hs_function(Hs *h, HsFunc *f) {
     h->depth = 0;
     hs_block(h, NULL);
     if (h->why) return;
-    if (!h->dead) { hs_no(h, "a function without its return"); return; }
+    if (!h->dead && f->ret == HS_VOID) hs_put(h, &h->body, 253, 1);
+    else if (!h->dead) { hs_no(h, "a function without its return"); return; }
     hs_leave(h, undo);
     hs_function_out(h, hs_type(h, f->ret), f->id, f->type_id, ids, types, f->nparams);
 }
@@ -1401,6 +1460,8 @@ static void hs_entry(Hs *h, uint32_t entry) {
             if (h->stage == 0 && t == HS_UINT && word == HS_W_SV_VertexID) at = 42;
             else if (h->stage == 0 && t == HS_UINT && word == HS_W_SV_InstanceID) at = 43;
             else if (h->stage == 1 && t == HS_BOOL && word == HS_W_SV_IsFrontFace) at = 17;
+            else if (h->stage == 2 && t == HS_VEC(HS_UINT, 3) && word == HS_W_SV_GroupThreadID) at = 27;   /* LocalInvocationId */
+            else if (h->stage == 2 && t == HS_VEC(HS_UINT, 3) && word == HS_W_SV_GroupID) at = 26;         /* WorkgroupId */
             else { hs_no(h, "an input"); return; }
             uint32_t id = hs_io(h, t, 0, 1, at);
             if (at == 17) hs_put3(h, &h->deco, 71, id, 14);   /* Flat */
@@ -1412,6 +1473,13 @@ static void hs_entry(Hs *h, uint32_t entry) {
     for (uint32_t i = 0; i < f->nparams; i++) {
         HsVal v = hs_place(f->param[i], in[i], HS_PTR_FUNCTION), to = hs_place(f->param[i], x[1 + i] = hs_local(h, f->param[i]), HS_PTR_FUNCTION);
         hs_store(h, &to, &v);
+    }
+    if (h->stage == 2) {
+        if (f->ret != HS_VOID || !h->threads[0]) { hs_no(h, "a compute program's main"); return; }
+        hs_op(h, 57, nothing, x, f->nparams + 1);
+        hs_put(h, &h->body, 253, 1);
+        hs_function_out(h, nothing, entry, fn_type, NULL, NULL, 0);
+        return;
     }
     if (f->ret < HS_STRUCT || f->ret >= HS_STRUCT + h->nst) { hs_no(h, "main's result"); return; }
     HsStruct *s = &h->st[f->ret - HS_STRUCT];
@@ -1524,6 +1592,33 @@ static void hs_cbuffer(Hs *h) {   /* cbuffer Params : register(b0) { struct { ..
     HsBind *b = hs_bind(h, sym, HS_B_VAR, (uint8_t)t);
     if (b) { b->id = var; b->storage = HS_PTR_UNIFORM; }
 }
+static void hs_words(Hs *h) {   /* RWStructuredBuffer<uint> gm0 : register(u0); its name eaten */
+    hs_need(h, '<');
+    if (hs_parse_type(h) != HS_UINT) hs_no(h, "a resource's type");
+    hs_need(h, '>');
+    uint32_t sym = hs_name(h), reg = hs_register(h, 'u'), i = 0, *w;
+    hs_need(h, ';');
+    if (h->why) return;
+    while (i < h->narr && h->arr[i].n) i++;
+    if (i == 8) { hs_no(h, "many arrays"); return; }
+    if (i == h->narr) { h->arr[i].elem = HS_UINT; h->arr[i].n = 0; h->narr++; }
+    if (!h->block) {
+        uint32_t of = hs_type(h, HS_ARRAY + i);
+        h->block = h->bound++;
+        hs_put3(h, &h->glob, 30, h->block, of);
+        w = hs_put(h, &h->deco, 72, 5);
+        w[1] = h->block; w[2] = 0; w[3] = 35; w[4] = 0;   /* Offset */
+        hs_put3(h, &h->deco, 71, h->block, 2);            /* Block */
+        h->block_pointer = h->bound++;
+        hs_put4(h, &h->glob, 32, h->block_pointer, 12, h->block);
+    }
+    uint32_t var = h->bound++;
+    hs_put4(h, &h->glob, 59, h->block_pointer, var, 12);
+    hs_put4(h, &h->deco, 71, var, 33, reg + 192);   /* gpu_spirv.h's SPIRV_BINDING_UAV */
+    hs_put4(h, &h->deco, 71, var, 34, h->set);
+    HsBind *b = hs_bind(h, sym, HS_B_VAR, (uint8_t)(HS_ARRAY + i));
+    if (b) { b->id = var; b->storage = HS_PTR_STORAGE; }
+}
 static void hs_top(Hs *h) {   /* the text's declarations; the functions only found */
     h->main_fn = ~0u;
     while (!h->why && hs_at(h, 0)->k != HS_T_END) {
@@ -1557,7 +1652,16 @@ static void hs_top(Hs *h) {   /* the text's declarations; the functions only fou
             if (b) { b->a = reg; b->storage = HS_PTR_CONSTANT; }
             continue;
         }
-        uint32_t t = hs_parse_type(h), sym = hs_name(h);
+        if (h->stage == 2 && word == HS_W_RWStructuredBuffer) { h->p++; hs_words(h); continue; }
+        if (h->stage == 2 && hs_is(h, '[') && hs_word(h, 1) == HS_W_numthreads) {
+            h->p += 2;
+            hs_need(h, '(');
+            for (uint32_t i = 0; i < 3; i++) { if (i) hs_need(h, ','); h->threads[i] = hs_number(h); }
+            hs_need(h, ')');
+            hs_need(h, ']');
+            continue;
+        }
+        uint32_t t = h->stage == 2 && hs_eat_word(h, HS_W_void) ? HS_VOID : hs_parse_type(h), sym = hs_name(h);
         hs_need(h, '(');
         if (h->why) return;
         uint32_t start = h->p;
@@ -1582,7 +1686,7 @@ static void hs_top(Hs *h) {   /* the text's declarations; the functions only fou
 }
 
 /* The program's SPIR-V, malloc'd: 1; or 0, and why in *why (a constant string). stage: gpu_shader.h's (0 vertex,
- * 1 pixel); set: its descriptor set. As glslang writes it: spirv_simplify is the caller's. */
+ * 1 pixel, 2 compute); set: its descriptor set. As glslang writes it: spirv_simplify is the caller's. */
 static int hlsl_to_spirv(int stage, const char *text, unsigned set, uint32_t **words, size_t *count, const char **why) {
     Hs *h = (Hs *)calloc(1, sizeof *h);
     int ok = 0;
@@ -1594,7 +1698,7 @@ static int hlsl_to_spirv(int stage, const char *text, unsigned set, uint32_t **w
     h->bound = 1;
     h->glsl = h->bound++;
     uint32_t entry = h->bound++;
-    if (stage != 0 && stage != 1) hs_no(h, "a stage");
+    if (stage < 0 || stage > 2) hs_no(h, "a stage");
     HsBuf *bufs[] = {&h->deco, &h->glob, &h->vars, &h->body, &h->code};
     for (int i = 0; i < 5; i++) if (!(bufs[i]->w = (uint32_t *)malloc((bufs[i]->cap = 8192) * 4))) hs_no(h, "out of memory");   /* (hs_put counts on it) */
     if (!h->why) hs_lex(h);
@@ -1602,7 +1706,7 @@ static int hlsl_to_spirv(int stage, const char *text, unsigned set, uint32_t **w
     if (!h->why) hs_entry(h, entry);
     for (uint32_t i = 0; i < h->nqueue && !h->why; i++) hs_function(h, &h->fn[h->queue[i]]);
     if (!h->why && h->nfn && h->nqueue <= sizeof h->queue / sizeof *h->queue) {
-        size_t n = 5 + 2 + 2 + 2 + 2 + 6 + 3 + 5 + h->nio + 3 + 3 + h->deco.n + h->glob.n + h->code.n;
+        size_t n = 5 + 2 + 2 + 2 + 2 + 6 + 3 + 5 + h->nio + 3 + 3 + 6 + h->deco.n + h->glob.n + h->code.n;
         uint32_t *w = (uint32_t *)malloc(n * 4), *p = w;
         if (w) {
             *p++ = 0x07230203; *p++ = 0x00010300; *p++ = 0; *p++ = h->bound; *p++ = 0;
@@ -1612,13 +1716,14 @@ static int hlsl_to_spirv(int stage, const char *text, unsigned set, uint32_t **w
             if (h->cap_gather) { *p++ = 2u << 16 | 17; *p++ = 25; }        /* ImageGatherExtended */
             *p++ = 6u << 16 | 11; *p++ = h->glsl; memcpy(p, "GLSL.std.450\0\0\0", 16); p += 4;
             *p++ = 3u << 16 | 14; *p++ = 0; *p++ = 1;                      /* Logical GLSL450 */
-            *p++ = (5u + h->nio) << 16 | 15; *p++ = stage == 0 ? 0 : 4; *p++ = entry; memcpy(p, "main\0\0\0", 8); p += 2;
+            *p++ = (5u + h->nio) << 16 | 15; *p++ = stage == 0 ? 0 : stage == 1 ? 4 : 5; *p++ = entry; memcpy(p, "main\0\0\0", 8); p += 2;
             memcpy(p, h->io, h->nio * 4); p += h->nio;
             if (stage == 1) { *p++ = 3u << 16 | 16; *p++ = entry; *p++ = 7; }   /* OriginUpperLeft */
             for (uint32_t i = 0; stage == 1 && i < h->st[h->fn[h->main_fn].ret - HS_STRUCT].n; i++) {
                 const HsMember *m = &h->st[h->fn[h->main_fn].ret - HS_STRUCT].m[i];
                 if (m->builtin && m->at == 22) { *p++ = 3u << 16 | 16; *p++ = entry; *p++ = 12; }   /* DepthReplacing */
             }
+            if (stage == 2) { *p++ = 6u << 16 | 16; *p++ = entry; *p++ = 17; memcpy(p, h->threads, 12); p += 3; }   /* LocalSize */
             memcpy(p, h->deco.w, h->deco.n * 4); p += h->deco.n;
             memcpy(p, h->glob.w, h->glob.n * 4); p += h->glob.n;
             memcpy(p, h->code.w, h->code.n * 4); p += h->code.n;

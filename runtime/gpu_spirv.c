@@ -200,13 +200,24 @@ int spirv_have_glslang(char *err, size_t err_size) { (void)err; (void)err_size; 
 unsigned spirv_glslang_version(void) { return ssbu_glslang_version(); }
 
 static int spirv_the_long_way(const char *hlsl, int stage, SpirvCode *out, char *err, size_t err_size) {
+    /* (vkd3d-shader's HLSL has no isnan, which the compute programs ask: said by the bits, which no optimiser takes away) */
+    static const char isnan_[] = "bool isnan(float x) { return (asuint(x) & 0x7fffffffu) > 0x7f800000u; }\n";
     ID3DBlob *code = NULL, *errors = NULL;
+    char *with = NULL;
+    if (strstr(hlsl, "isnan(")) {
+        size_t n = strlen(hlsl);
+        if (!(with = malloc(sizeof isnan_ + n))) return 0;
+        memcpy(with, isnan_, sizeof isnan_ - 1);
+        memcpy(with + sizeof isnan_ - 1, hlsl, n + 1);
+        hlsl = with;
+    }
     HRESULT hr = D3DCompile(hlsl, strlen(hlsl), NULL, NULL, NULL, "main", stage == 0 ? "vs_5_0" : stage == 1 ? "ps_5_0" : "cs_5_0", 0, 0, &code, &errors);
     int ok = 0;
     if (SUCCEEDED(hr) && code) ok = spirv_from_dxbc(ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), stage, out, err, err_size);
     else if (err_size) snprintf(err, err_size, "vkd3d-shader: %s", errors ? (const char *)ID3D10Blob_GetBufferPointer(errors) : "no code");
     if (code) ID3D10Blob_Release(code);
     if (errors) ID3D10Blob_Release(errors);
+    free(with);
     return ok;
 }
 

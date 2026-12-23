@@ -5282,6 +5282,9 @@ static void vk_warm_only_run(void) {
         Sleep(100);
     }
     if (!stopped) pipeline_cache_save();
+#ifndef _WIN32
+    if (stopped) DeleteFileA(warm_marker);   /* (ended on purpose) */
+#endif
     fprintf(stderr, "[vulkan] warm only: %lld pipelines made and %lld programs loaded of %u listed in %.1f s (%lld the driver could not make)%s\n",
             (long long)vk_stat_warm_pipelines, (long long)vk_stat_warm_loaded, warm_nrecords, (GetTickCount64() - t0) / 1000.0,
             (long long)vk_stat_pipeline_failures, stopped ? "; stopped: the game was started" : "");
@@ -5528,6 +5531,9 @@ static void warm_start(void) {
     int again = 0;
     snprintf(list, sizeof list, "%s/vulkan_%04x_%04x.warm", cache_dir(), limits_vendor, limits_device);
     snprintf(warm_marker, sizeof warm_marker, "%s.warming", list);
+#ifndef _WIN32   /* (the pass before the game its own: a game that starts ends that pass, and would count it as one that did not finish) */
+    if (vk_warm_only()) snprintf(warm_marker, sizeof warm_marker, "%s.warming-ahead", list);
+#endif
     /* (A warm start that did not finish leaves its marker, holding how many in a row did not. Most are a game closed or
      * killed during the shader loading, not a bad record: the list is warmed again; only after WARM_RETRIES unfinished
      * ones in a row is it started again - 2026-11-11: a single killed start used to throw the whole list away, and the
@@ -7819,11 +7825,9 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
      * game holds this. The Vulkan start never made it, so with Vulkan drawing - the default - the compile went on at
      * full pace on every core through the player's matches. Kept for the process's life. SSBU_VK_GAME_MUTEX=0: as before.
      * Not the warm-only pass: it is no game, and ends when one starts.) */
-#ifndef _WIN32
-    if (!vk_warm_only()) game_lock_hold();
-#else
     { const char *off = getenv("SSBU_VK_GAME_MUTEX"); if (!(off && *off == '0') && !vk_warm_only()) CreateMutexA(NULL, FALSE, GAME_RUNNING); }
-#endif
+#else
+    if (!vk_warm_only()) game_lock_hold();   /* (the same for Linux) */
 #endif
     vkCreateInstance_ = (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
     if (!vkCreateInstance_) { snprintf(why, size, "the Vulkan loader lacks vkCreateInstance"); return NULL; }
