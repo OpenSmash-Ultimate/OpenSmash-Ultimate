@@ -99,10 +99,18 @@ class OldNames(unittest.TestCase):
                            text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.strip()), (3, 'args:x'))
 
-    def test_the_old_icon_is_still_there(self):
-        # (shortcuts and applications-menu entries made before the rename point at it)
-        self.assertEqual((ROOT / 'docs' / 'assets' / 'windowsmash.ico').read_bytes(),
-                         (ROOT / 'docs' / 'assets' / 'opensmash.ico').read_bytes())
+    def test_the_old_icons_are_the_logo(self):
+        # (shortcuts and applications-menu entries made by older versions point at these two files)
+        logo = (ROOT / 'media' / 'opensmash.ico').read_bytes()
+        for name in ('windowsmash.ico', 'opensmash.ico'):
+            self.assertEqual((ROOT / 'docs' / 'assets' / name).read_bytes(), logo, name)
+
+    def test_nothing_new_points_at_the_old_icons(self):
+        for name in ('tools/install_opensmash.ps1', 'tools/launcher.ps1', 'tools/linux/install_linux.py',
+                     'tools/mac/build_mac.py', 'tools/mac/install_mac.py'):
+            text = (ROOT / name).read_text(encoding='utf-8-sig')
+            self.assertRegex(text, r"""media(\\|/|['"], ['"])opensmash\.ico""", name)
+            self.assertNotRegex(text, r"""assets(\\|/|['"], ['"])(opensmash|windowsmash)\.ico""", name)
 
 
 if __name__ == '__main__':

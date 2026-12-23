@@ -7,6 +7,7 @@
 //    "lobby": "<official lobby host:port>", "min_client_level": 1,
 //    "icons": {"file": "opensmash-fighter-icons.zip", "sha256": "..."}}     (0.5.5 on: the fighter icons, Fighters.cs)
 // Channels: "stable" = GitHub's latest release (never a pre-release); "testing" = the newest release, pre-releases too.
+// "prerelease" (0.6.4) = what a pre-release's launcher follows by itself: its own version's pre-releases and every final one.
 // A developer's git checkout follows its own branch and is never changed (the installer's own updater does that).
 //    "game_build": "recompile", "game_build_minutes": 10      (0.6.0 on, optional: what the game's update from the release
 //                                                            before does - "none", "runtime" or "recompile" - and how long a
@@ -104,7 +105,7 @@ namespace OpenSmash.Core
         /// <summary>the newest release of a channel, or null (no release with a manifest yet). Throws when GitHub cannot be reached.</summary>
         public static async Task<Release> LatestAsync(string channel, CancellationToken cancel = default)
         {
-            channel = channel == "testing" ? "testing" : "stable";
+            channel = channel == "testing" || channel == "prerelease" ? channel : "stable";
             string local = Env("OPENSMASH_RELEASE_DIR");
             if (local != null)
             {
@@ -128,7 +129,7 @@ namespace OpenSmash.Core
             string webWhy = null;
             for (int attempt = 1; attempt <= 2; attempt++)
             {
-                try { return await FromPageAsync(cancel); }
+                try { return await FromPagesAsync(channel, cancel); }
                 catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { webWhy = Why(e); }
                 if (attempt == 1) await Task.Delay(PageRetryMs, cancel);
             }
@@ -161,10 +162,31 @@ namespace OpenSmash.Core
                 if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
                 Release r;
                 try { r = await FromGitHubAsync(JsonDocument.Parse(rel.GetRawText()), cancel); } catch (Exception) { continue; }
-                if (r != null && (best == null || r.Version > best.Version)) best = r;
+                if (r != null && Offered(r.Version, channel, Updater.Current) && (best == null || r.Version > best.Version)) best = r;
             }
             return best;
         }
+
+        /// <summary>(0.6.4) whether a release's version is for a copy on channel with the launcher current: "testing" every one;
+        /// "prerelease" the final versions and the pre-releases of current's own version (0.6.4-rc.2: 0.6.4-rc.3 and 0.6.4, not
+        /// 0.6.5-rc.1: nobody is a tester of the next version without having chosen it); "stable" the final ones</summary>
+        public static bool Offered(SemVer v, string channel, SemVer current) =>
+            v != null && (!v.IsPreRelease || channel == "testing"
+                          || (channel == "prerelease" && current != null && v.Major == current.Major && v.Minor == current.Minor && v.Patch == current.Patch));
+
+        /// <summary>(0.6.4) without the API: github.com's latest release and, for a pre-release's launcher, its own release (its
+        /// address is known from its version): the newer of the two. So the API's limit never makes a tester's copy older.</summary>
+        static async Task<Release> FromPagesAsync(string channel, CancellationToken cancel)
+        {
+            var latest = await FromPageAsync(cancel);
+            if (channel == "stable" || !Updater.IsPreRelease(Updater.Current)) return latest;
+            var own = await OwnAsync(cancel);
+            return own != null && (latest == null || own.Version > latest.Version) ? own : latest;
+        }
+
+        /// <summary>(0.6.4) this launcher's own release, read from github.com without the API; null when it is not published
+        /// (any more). Throws when GitHub cannot be reached.</summary>
+        public static Task<Release> OwnAsync(CancellationToken cancel = default) => ByTagAsync("v" + Updater.Current, cancel);
 
         static readonly Lazy<HttpClient> noRedirect = new Lazy<HttpClient>(() =>
         {
@@ -196,6 +218,13 @@ namespace OpenSmash.Core
                 : (rs.Headers.Location.IsAbsoluteUri ? rs.Headers.Location.AbsoluteUri : new Uri(new Uri(web + "/"), rs.Headers.Location).AbsoluteUri);
             string tag = TagOfRedirect(location);
             if (tag == null) return null;      // (no release yet)
+            return await ByTagAsync(tag, cancel);
+        }
+
+        /// <summary>the release of a tag, through github.com's download address; null: no such release, or one without a manifest</summary>
+        public static async Task<Release> ByTagAsync(string tag, CancellationToken cancel = default)
+        {
+            string web = WebBase + "/" + Repo;
             string dl = web + "/releases/download/" + Uri.EscapeDataString(tag) + "/";
             byte[] json;
             try { json = await GetAsync(dl + ManifestName, cancel); }

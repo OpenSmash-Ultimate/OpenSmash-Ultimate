@@ -116,7 +116,7 @@ typedef struct RbThread {
     void *fiber;                 /* the fiber it is on then (NULL: not a fiber) */
     void *home;                  /* (M7) the fiber it was on at its first park: its own, outside any job */
     u8 *scratch;
-    volatile int in_park, abort;  /* in_park: waiting in rb_park_thread now (it counts for a hold) */
+    volatile int in_park, abort;  /* in_park: the hold it waits in now, in rb_park_thread (hold_no; 0: none) */
     struct ThrSave *ld;          /* a load: what this thread goes back to (the state's record of it) */
 } RbThread;
 
@@ -124,22 +124,23 @@ static RbThread *recs[1024];
 static volatile LONG nrecs, on_scratch, copied;
 static SRWLOCK recs_lock = SRWLOCK_INIT;
 #ifndef __APPLE__
-static HANDLE release_ev, load_ev, copy_ev;
+static HANDLE release_ev[2], load_ev, copy_ev;
 static void park_events(void) {
-    release_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+    for (int i = 0; i < 2; i++) release_ev[i] = CreateEventA(NULL, TRUE, FALSE, NULL);
     load_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
     copy_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
 }
 static void park_set(HANDLE e) { SetEvent(e); }
 static void park_reset(HANDLE e) { ResetEvent(e); }
 static void park_wait_copy(void) { WaitForSingleObject(copy_ev, INFINITE); }
-static int park_wait(void) {   /* 0: released, 1: a load */
-    HANDLE h[2] = {release_ev, load_ev};
+static int park_wait(LONG k) {   /* 0: hold k released, 1: a load */
+    HANDLE h[2] = {release_ev[k & 1], load_ev};
     return WaitForMultipleObjects(2, h, FALSE, INFINITE) != WAIT_OBJECT_0;
 }
 #else
-/* (macOS: the three on one word the threads sleep on - WaitForMultipleObjects polls there, a millisecond at a time) */
-enum { release_ev = 1, load_ev = 2, copy_ev = 4 };
+/* (macOS: all of them on one word the threads sleep on - WaitForMultipleObjects polls there, a millisecond at a time) */
+enum { load_ev = 1, copy_ev = 2 };
+static const int release_ev[2] = {4, 8};
 static volatile int park_on, park_seq;
 static void park_events(void) {}
 static void park_set(int e) {
@@ -156,9 +157,14 @@ static int park_wait_for(int want) {
     }
 }
 static void park_wait_copy(void) { park_wait_for(copy_ev); }
-static int park_wait(void) { return !(park_wait_for(release_ev | load_ev) & release_ev); }
+static int park_wait(LONG k) { return !(park_wait_for(release_ev[k & 1] | load_ev) & release_ev[k & 1]); }
 #endif
+/* Each hold has a number, and a thread is parked in this hold only if it parked in it: a thread the hold before let go, which has not
+ * run since, still has that one's number and is waited for (before, its flag was still up and it counted, then ran during the
+ * save). The holds use the two release events in turn: the one before stays set, so such a thread gets through even now. */
+static volatile LONG hold_no = 1;
 static __declspec(thread) RbThread *mine;
+static int parked(const RbThread *t) { return t->in_park == hold_no; }
 static double park_limit_ms = 500;
 double rb_park_quick_ms;   /* (the GO! freeze: > 0, a hold that waits only this long and says nothing when it gives up) */
 
@@ -184,6 +190,26 @@ static void spin_look(u32 *looks) { (void)looks; SwitchToThread(); }
 static void *current_fiber(void) { return IsThreadAFiber() ? GetCurrentFiber() : NULL; }
 static u64 stack_base(void) { return (u64)((NT_TIB *)NtCurrentTeb())->StackBase; }
 
+/* The thread's stack limits in its TEB, set to the scratch stack while it runs there and back to its own before it leaves.
+ * With Control Flow Guard on for the process (this exe is built without it, but Windows' exploit protection can force it on)
+ * RtlRestoreContext checks the new stack pointer against these limits and ends the process with a fail-fast (0xC0000409, code
+ * 13: no handler runs, nothing is logged): the first load of a fight ended the game. */
+#ifdef _WIN32
+static __declspec(thread) void *own_stack[2];   /* StackBase, StackLimit */
+static void limits_scratch(u8 *scratch) {
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    own_stack[0] = tib->StackBase; own_stack[1] = tib->StackLimit;
+    tib->StackBase = scratch + SCRATCH; tib->StackLimit = scratch;
+}
+static void limits_own(void) {
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    tib->StackBase = own_stack[0]; tib->StackLimit = own_stack[1];
+}
+#else
+static void limits_scratch(u8 *scratch) { (void)scratch; }
+static void limits_own(void) { }
+#endif
+
 /* A context that runs fn(arg) on the top of a scratch stack (as if just called: Rsp 8 mod 16, with
  * its home space). fn never returns. */
 static void run_on_scratch(const CONTEXT *like, u8 *scratch, void (*fn)(void *), void *arg) {
@@ -203,6 +229,7 @@ static void run_on_scratch(const CONTEXT *like, u8 *scratch, void (*fn)(void *),
     c.Rdi = (u64)(uintptr_t)arg;   /* (System V: the first argument) */
 #endif
     c.ContextFlags = CONTEXT_FULL;
+    limits_scratch(scratch);
     RtlRestoreContext(&c, NULL);
 }
 
@@ -210,9 +237,10 @@ static void thread_on_scratch(void *p) {
     RbThread *t = p;
     InterlockedIncrement(&on_scratch);
     park_wait_copy();
-    if (t->abort) { InterlockedIncrement(&copied); RtlRestoreContext(&t->now, NULL); }
+    if (t->abort) { InterlockedIncrement(&copied); limits_own(); RtlRestoreContext(&t->now, NULL); }
     memcpy((void *)(uintptr_t)t->ld->saved.Rsp, t->ld->stack, t->ld->n);
     InterlockedIncrement(&copied);   /* (after this, copy_ev may be reset: this thread no longer waits on it) */
+    limits_own();
     RtlRestoreContext(&t->ld->saved, NULL);
 }
 
@@ -235,9 +263,10 @@ void rb_park_thread(void *kthread) {
     RtlCaptureContext(&t->now);
     /* (a load resumes here, with this frame as at the save) */
     t = mine;
-    t->in_park = 1;
+    LONG k = hold_no;
+    t->in_park = k;
     for (;;) {
-        if (!park_wait()) break;
+        if (!park_wait(k)) break;
         run_on_scratch(&t->now, t->scratch, thread_on_scratch, t);
     }
     t->in_park = 0;
@@ -253,13 +282,13 @@ static u32 others(void *self) {
 /* Records of threads parked now, other than self's. */
 static u32 parked_now(void *self) {
     u32 n = 0;
-    for (LONG i = 0; i < nrecs; i++) if (recs[i]->kthread != self && recs[i]->in_park) n++;
+    for (LONG i = 0; i < nrecs; i++) if (recs[i]->kthread != self && parked(recs[i])) n++;
     return n;
 }
 
 static void release(void) {
     rb_hold = 0;
-    park_set(release_ev);
+    park_set(release_ev[hold_no & 1]);
 }
 
 /* A hold that failed (the first few of a run): which guest threads did not park, and where each one is. The hold is
@@ -277,7 +306,7 @@ static void hold_report(void *self) {
     char name[160];
     for (u32 i = 0; i < n; i++) {
         int parked = 0;
-        for (LONG r = 0; r < nrecs; r++) if (recs[r]->kthread == kt[i] && recs[r]->in_park) { parked = 1; break; }
+        for (LONG r = 0; r < nrecs; r++) if (recs[r]->kthread == kt[i] && recs[r]->in_park == hold_no) { parked = 1; break; }
         if (parked) continue;
         fprintf(stderr, "[rb] hold: guest thread %llu (host thread %lu, entry %s) not parked\n", id[i], tid[i], rt_describe(entry[i], name, sizeof name));
         busy[nbusy++] = tid[i];
@@ -300,7 +329,8 @@ static int hold(void *self, u32 *n) {
         if (e && atoi(e) > 0) { hold_reports_max = atoi(e); hold_report_short = 1; }
         kernel_rb_park = rb_park_thread;   /* (kernel.c's kwait parks here while rb_hold is set) */
     }
-    park_reset(release_ev);
+    park_reset(release_ev[(hold_no + 1) & 1]);
+    InterlockedIncrement(&hold_no);   /* (before rb_hold: a thread that sees the hold parks in it) */
     rb_hold = 1;
     kernel_rb_wake_all();
     *n = others(self);
@@ -2731,6 +2761,18 @@ static int stk_keep(void) {
     return v;
 }
 
+/* The parked threads as a save's stack buffer was sized for them. A thread's in_park can be out of date: release() wakes it, it clears
+ * the flag itself once it runs, and a hold begun before that counts it. Such a thread runs during the save and may leave its park
+ * or park again between the sizing and the copies, which then went past the buffer's end. So only a thread that was counted,
+ * and is parked at the same place still, is copied; another is taken as not parked: it is not in the state, whose load is then refused
+ * and an older one tried (check()), as for any thread that was not in a save. */
+typedef struct StkSeen { u64 rsp, base; } StkSeen;
+static StkSeen stk_seen[sizeof recs / sizeof *recs];   /* (rsp 0: not counted) */
+static long long stk_moved, stk_full;   /* (threads left out: moved since they were counted; no room left - never, by the sizing) */
+static void stk_left_out(long long *n, u32 i, const char *why) {
+    if (++*n <= 10 || !(*n % 100)) fprintf(stderr, "[rb] save %lld: thread %u left out of the state: %s (%lld times so far)\n", saves + 1, i, why, *n);
+}
+
 static void slot_free(Slot *s) {
     if (s->freed) fprintf(stderr, "[rb] DOUBLE slot_free: slot %d, have %d, head %d, count %d, size %d, net %p\n",
                           (int)(s - ring), s->have, ring_head, ring_count, ring_size, s->net);
@@ -2861,7 +2903,7 @@ static u32 live_stacks(void *self, u64 *live) {
     u32 n = 0;
     live[n++] = here;
     for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread != self && recs[i]->in_park) live[n++] = recs[i]->now.Rsp;
+        if (recs[i]->kthread != self && parked(recs[i])) live[n++] = recs[i]->now.Rsp;
     return n;
 }
 
@@ -2876,7 +2918,7 @@ static void step(const char *what) {   /* (a load's progress, for a crash in the
 /* (run-ahead: rb_save_home_only) A parked thread on a job's fiber, not its own. */
 static int away_from_home(void *self) {
     for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread != self && recs[i]->in_park && recs[i]->fiber != recs[i]->home) return 1;
+        if (recs[i]->kthread != self && parked(recs[i]) && recs[i]->fiber != recs[i]->home) return 1;
     return 0;
 }
 /* Run-ahead sets it: a save only with every guest thread on its own fiber. A state saved with a thread
@@ -3023,28 +3065,39 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     s->nthr = (u32)nrecs;
     s->main_base = stack_base();
     s->main_n = s->main_base - s->main.Rsp;
-    u8 *at = NULL;
+    u8 *at = NULL, *end = NULL;
+    u64 stacks_n = 0;
+    for (u32 i = 0; i < s->nthr; i++) {   /* (each thread's place read once, here: stk_seen) */
+        stk_seen[i].rsp = 0;
+        if (recs[i]->kthread == c->thread || !parked(recs[i])) continue;
+        stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = recs[i]->now.Rsp;
+        stacks_n += (stk_seen[i].base - stk_seen[i].rsp + 15) & ~15ull;
+    }
     if (stk_keep()) {
-        u64 recs_n = (s->nthr * sizeof *s->thr + 15) & ~15ull, need = recs_n + s->main_n;
-        for (u32 i = 0; i < s->nthr; i++) if (recs[i]->kthread != c->thread && recs[i]->in_park) need += (recs[i]->base - recs[i]->now.Rsp + 15) & ~15ull;
+        u64 recs_n = (s->nthr * sizeof *s->thr + 15) & ~15ull, need = recs_n + stacks_n + s->main_n;
         if (need > s->stk_cap) {   /* (half as much again: the stacks differ by some KB from save to save) */
             free(s->stk);
             s->stk_cap = need + need / 2;
             s->stk = malloc(s->stk_cap);
         }
         at = s->stk;
-        if (at) { s->thr = (ThrSave *)at; memset(at, 0, recs_n); at += recs_n; }
+        if (at) { end = at + s->stk_cap; s->thr = (ThrSave *)at; memset(at, 0, recs_n); at += recs_n; }
     }
     if (!at) s->thr = calloc(s->nthr ? s->nthr : 1, sizeof *s->thr);
     for (u32 i = 0; i < s->nthr; i++) {
         RbThread *t = recs[i];
-        if (t->kthread == c->thread || !t->in_park) continue;
+        if (t->kthread == c->thread) continue;
+        if (!stk_seen[i].rsp) { if (parked(t)) stk_left_out(&stk_moved, i, "it parked after the buffer was sized"); continue; }
         ThrSave *ts = &s->thr[i];
         ts->saved = t->now; ts->saved_base = t->base; ts->saved_fiber = t->fiber;
-        ts->n = t->base - t->now.Rsp;
-        if (at) { ts->stack = at; at += (ts->n + 15) & ~15ull; }
-        else ts->stack = malloc(ts->n);
-        memcpy(ts->stack, (void *)(uintptr_t)t->now.Rsp, ts->n);
+        if (!parked(t) || ts->saved.Rsp != stk_seen[i].rsp || ts->saved_base != stk_seen[i].base) { stk_left_out(&stk_moved, i, "it ran on since it was counted"); continue; }
+        ts->n = ts->saved_base - ts->saved.Rsp;
+        if (at) {
+            u64 room = (ts->n + 15) & ~15ull;
+            if (room + s->main_n > (u64)(end - at)) { stk_left_out(&stk_full, i, "no room in the stack buffer"); continue; }
+            ts->stack = at; at += room;
+        } else ts->stack = malloc(ts->n);
+        memcpy(ts->stack, (void *)(uintptr_t)ts->saved.Rsp, ts->n);
         ts->in_save = 1;
         thread_bytes += ts->n;
         s->threads++;
@@ -3094,6 +3147,7 @@ static void main_on_scratch(void *unused) {
     (void)unused;
     memcpy((void *)(uintptr_t)loading->main.Rsp, loading->main_stack, loading->main_n);
     rb_resumed = 1;
+    limits_own();
     RtlRestoreContext(&loading->main, NULL);
 }
 
@@ -3110,7 +3164,7 @@ static const char *check(Cpu *c, u64 frame, u32 n, const Slot *s) {
     if (why) return why;
     for (LONG i = 0; i < nrecs; i++) {
         RbThread *t = recs[i];
-        if (t->kthread == c->thread || !t->in_park) continue;
+        if (t->kthread == c->thread || !parked(t)) continue;
         if ((u32)i >= s->nthr || !s->thr[i].in_save) return "a guest thread that was not in the save";
         if (t->fiber != s->thr[i].saved_fiber || t->base != s->thr[i].saved_base) {
             snprintf(fiber_why, sizeof fiber_why, "thread %ld was on %s at the save, is on %s now", (long)i,
@@ -3199,7 +3253,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     park_set(load_ev);
     for (u32 looks = 0; (u32)on_scratch < n;) spin_look(&looks);
     for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->in_park && recs[i]->kthread != c->thread && !(recs[i]->ld && recs[i]->ld->in_save)) recs[i]->abort = 1;
+        if (parked(recs[i]) && recs[i]->kthread != c->thread && !(recs[i]->ld && recs[i]->ld->in_save)) recs[i]->abort = 1;
     park_reset(load_ev);
     u64 live[1025]; u32 skipped;
     u32 nlive = live_stacks(c->thread, live);

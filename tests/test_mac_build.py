@@ -547,7 +547,8 @@ class BuildMacOnMacTests(unittest.TestCase):
         icon = self.ns['icon']
         was = self.ns['app_icon']()
         other = Path(self.temp.name) / 'other.ico'
-        shutil.copyfile(ROOT / 'docs' / 'assets' / 'opensmash.ico', other)
+        data = (ROOT / 'media' / 'opensmash.ico').read_bytes()
+        other.write_bytes(data[:6] + b'\x01\x01' + data[8:])   # (without its 16-pixel picture: the first entry says 1)
         os.utime(other, (1e9, 1e9))
         with unittest.mock.patch.object(icon, 'ICO', str(other)), unittest.mock.patch.object(icon, 'pictures', lambda f=icon.pictures: f(str(other))):
             now = self.ns['app_icon']()

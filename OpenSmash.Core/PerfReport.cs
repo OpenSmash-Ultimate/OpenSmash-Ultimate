@@ -63,18 +63,104 @@ namespace OpenSmash.Core
             if (pc != null) foreach (var kv in pc) if (kv.Value != null) p[kv.Key] = kv.Value;
             if (log != null)
             {   // (the game's own lines: its graphics card, driver and renderer; never a path or a name)
-                var m = Regex.Match(log, @"\[(vulkan|gfx|d3d11)\][^\r\n]{0,40}?(?:device|adapter|graphics card)[^\r\n:]{0,20}:\s*([^\r\n(,]{4,80})", RegexOptions.IgnoreCase);
-                if (m.Success && !p.ContainsKey("gpu")) p["gpu"] = Short(m.Groups[2].Value, 120);
-                var r = Regex.Match(log, @"renderer:\s*(vulkan|d3d11|direct3d 11|metal|d3d12)", RegexOptions.IgnoreCase);
-                if (r.Success) p["renderer"] = r.Groups[1].Value.ToLowerInvariant().Replace("direct3d 11", "d3d11");
+                SetDrawn(p, Drawn(new StringReader(log)));
+                if (Renderer(new StringReader(log)) is { } r) p["renderer"] = r;
             }
+            p.Remove("gpus"); p.Remove("gpu_from");   // (a pre-release's own: this summary has the fields it always had)
             return p;
         }
 
         static string Short(string s, int n) { s = (s ?? "").Trim(); return s.Length > n ? s.Substring(0, n) : s; }
 
-        /// <summary>this PC's kind: models and sizes only (Windows: the registry's processor name and the display
-        /// adapter's class entry; elsewhere the processor count and RAM alone)</summary>
+        /// <summary>the graphics cards of this PC (Windows), each kind once: the display adapters' class in the registry, without basic and
+        /// remote ones, and without those no longer in the PC (their entries stay)</summary>
+        internal static List<(string Name, string Driver)> Cards()
+        {
+            var cards = new List<(string Name, string Driver)>();
+            if (!OperatingSystem.IsWindows()) return cards;
+            var here = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var d = new DisplayDevice { Size = System.Runtime.InteropServices.Marshal.SizeOf<DisplayDevice>() };
+                for (uint i = 0; i < 64 && EnumDisplayDevicesW(null, i, ref d, 0); i++) here.Add((d.Name ?? "").Trim());
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+            try
+            {
+                using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+                foreach (string n in cls?.GetSubKeyNames() ?? Array.Empty<string>())
+                {
+                    if (n.Length != 4) continue;
+                    try
+                    {
+                        using var a = cls.OpenSubKey(n);
+                        if (!(a?.GetValue("DriverDesc") is string desc) || desc.Contains("Basic", StringComparison.OrdinalIgnoreCase) || desc.Contains("Remote", StringComparison.OrdinalIgnoreCase)) continue;
+                        desc = Short(desc, 120);
+                        if (!cards.Any(c => c.Name == desc)) cards.Add((desc, a.GetValue("DriverVersion") is string dv ? Short(dv, 60) : null));
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            var present = cards.Where(c => here.Contains(c.Name)).ToList();
+            return present.Count > 0 ? present : cards;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        struct DisplayDevice
+        {
+            public int Size;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string Name;
+            public int Flags;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern bool EnumDisplayDevicesW(string device, uint index, ref DisplayDevice d, uint flags);
+
+        // the renderer's own line, once it has opened its device (gpu_vk.c, gpu_d3d11.c)
+        static readonly Regex DrawingWith = new Regex(@"^\[(?:vulkan|gfx)\] drawing with (.{1,120}?) \((?:Vulkan [0-9.]+|vendor 0x[0-9a-fA-F]+), driver ([0-9A-Za-z.]{1,40})", RegexOptions.CultureInvariant);
+
+        /// <summary>the card the game drew with, by its log: the last such line (one renderer may have given way to another), or null</summary>
+        public static (string Name, string Driver)? Drawn(TextReader log)
+        {
+            (string, string)? found = null;
+            long read = 0;
+            for (string l; read < 64L << 20 && (l = log.ReadLine()) != null; read += l.Length + 1)
+                if (l.Contains("] drawing with ", StringComparison.Ordinal) && DrawingWith.Match(l) is { Success: true } m) found = (m.Groups[1].Value.Trim(), m.Groups[2].Value);
+            return found;
+        }
+        /// <summary>which renderer drew, by the same line: vulkan or d3d11, or null</summary>
+        public static string Renderer(TextReader log)
+        {
+            string found = null;
+            long read = 0;
+            for (string l; read < 64L << 20 && (l = log.ReadLine()) != null; read += l.Length + 1)
+                if (l.Contains("] drawing with ", StringComparison.Ordinal) && DrawingWith.IsMatch(l)) found = l.StartsWith("[vulkan]", StringComparison.Ordinal) ? "vulkan" : "d3d11";
+            return found;
+        }
+        internal static string RendererIn(string file)
+        {
+            try { using var r = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return Renderer(r); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+        internal static (string Name, string Driver)? DrawnIn(string file)
+        {
+            try { using var r = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return Drawn(r); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>the PC's kind with the card the game drew with, where that is known</summary>
+        internal static void SetDrawn(IDictionary<string, object> p, (string Name, string Driver)? drawn)
+        {
+            if (drawn is not { } d) return;
+            p["gpu"] = Short(d.Name, 120); p["gpu_driver"] = Short(d.Driver, 60); p["gpu_from"] = "drawn";
+        }
+
+        /// <summary>this PC's kind: models and sizes only (Windows: the registry's processor name and the graphics cards; elsewhere the
+        /// processor count and RAM alone). gpu is the card only where there is one: with more, gpus names them all, and which one the
+        /// game draws with only its log says (SetDrawn). gpu_from: "drawn" or "list"</summary>
         public static Dictionary<string, object> Pc()
         {
             var p = new Dictionary<string, object>
@@ -91,24 +177,13 @@ namespace OpenSmash.Core
                     if (k?.GetValue("ProcessorNameString") is string cpu) p["cpu"] = Short(cpu, 120);
                 }
                 catch { }
-                try
-                {   // (the display adapters' class: the first entry with a driver description that is not a basic or remote one)
-                    using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
-                    foreach (string n in cls?.GetSubKeyNames() ?? Array.Empty<string>())
-                    {
-                        if (n.Length != 4) continue;
-                        try
-                        {
-                            using var a = cls.OpenSubKey(n);
-                            if (!(a?.GetValue("DriverDesc") is string desc) || desc.Contains("Basic", StringComparison.OrdinalIgnoreCase) || desc.Contains("Remote", StringComparison.OrdinalIgnoreCase)) continue;
-                            p["gpu"] = Short(desc, 120);
-                            if (a.GetValue("DriverVersion") is string dv) p["gpu_driver"] = Short(dv, 60);
-                            break;
-                        }
-                        catch { }
-                    }
+                var cards = Cards();
+                if (cards.Count > 0)
+                {
+                    p["gpus"] = Short(string.Join("; ", cards.Select(c => c.Name)), 240);
+                    p["gpu_from"] = "list";
+                    if (cards.Count == 1) { p["gpu"] = cards[0].Name; if (cards[0].Driver != null) p["gpu_driver"] = cards[0].Driver; }
                 }
-                catch { }
             }
             return p;
         }
@@ -128,7 +203,9 @@ namespace OpenSmash.Core
                 if (!test && (account == null || !account.SignedIn)) { log("performance summary: not signed in, not sent"); return false; }
                 string playLog = Path.Combine(root, "build", "play.log");
                 string logText = File.Exists(playLog) ? CrashReport.Tail(playLog, 256 * 1024) : null;
-                var p = Payload(json, Pc(), logText, Updater.Current.ToString(), commit);
+                var pc = Pc();
+                SetDrawn(pc, DrawnIn(playLog));   // (the line is near the log's start, not in its end)
+                var p = Payload(json, pc, logText, Updater.Current.ToString(), commit);
                 if (p == null) { log("performance summary: too short a session, not sent"); return false; }
                 string body = JsonSerializer.Serialize(new Dictionary<string, object> { ["p"] = p, ["p_product"] = "opensmash" });
                 if (test)

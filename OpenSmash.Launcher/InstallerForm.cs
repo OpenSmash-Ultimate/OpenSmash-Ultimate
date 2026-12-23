@@ -868,24 +868,52 @@ namespace OpenSmash.Launcher
             }
         }
 
+        ShaderQuestion? _shaderAsk;   // (asked and not answered yet)
+        Prompt? _shaderModal;
+
+        static string ShaderBody(int left) =>
+            UiLocale.Text("Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.") +
+            "\n\n" + UiLocale.Interpolate($"Without an answer it is Low in {left} s.");
+
+        void AnswerShaders(string answer)
+        {
+            if (_shaderAsk == null) return;   // (once)
+            _shaderAsk = null;
+            if (_modal == _shaderModal) _modal = null;
+            _shaderModal = null;
+            _job?.WriteLine(answer);
+            _dirty = true;
+        }
+
+        void TickShaderQuestion()
+        {
+            if (_shaderAsk == null) return;
+            int left = _shaderAsk.Left(DateTime.UtcNow);
+            if (left == 0) { Log("No answer about the shaders: Low."); AnswerShaders(ShaderQuestion.Unanswered); return; }
+            _modal ??= _shaderModal;   // ("Stop and close?" was in its place, and the player goes on)
+            string body = ShaderBody(left);
+            if (_shaderModal!.Body != body) { _shaderModal.Body = body; _dirty = true; }
+        }
+
         BetaInstall? _beta;
         void HandleLine(string line)
         {
             _beta?.Line(line);
-            if (line.Trim() == "SHADER_PRIORITY?")
+            if (line.Trim() == ShaderQuestion.Asked)
             {
+                _shaderAsk = new ShaderQuestion(DateTime.UtcNow);
                 Log("Choose how hard this PC works on the shaders.");
                 SetStatus("Choose a shader priority.", Theme.Warn);
-                _modal = new Prompt
+                _modal = _shaderModal = new Prompt
                 {
                     Title = "SHADER COMPILE",
-                    Body = "Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.",
+                    Body = ShaderBody(ShaderQuestion.Seconds),
                     Yes = "HIGH",
                     Mid = "MEDIUM",
                     No = "LOW",
-                    OnYes = () => _job?.WriteLine("high"),
-                    OnMid = () => _job?.WriteLine("medium"),
-                    OnNo = () => _job?.WriteLine("low"),
+                    OnYes = () => AnswerShaders("high"),
+                    OnMid = () => AnswerShaders("medium"),
+                    OnNo = () => AnswerShaders("low"),
                 };
                 _dirty = true;
                 return;
@@ -1042,6 +1070,7 @@ namespace OpenSmash.Launcher
 
         void FinishJob(int code)
         {
+            if (_shaderAsk != null) { _shaderAsk = null; if (_modal == _shaderModal) _modal = null; _shaderModal = null; }   // (nobody waits for the answer any more)
             _running = false;
             _jobEnd = DateTime.Now;
             bool ok = code == 0 && _doneOk != false && _errMsg == "";
@@ -1270,6 +1299,7 @@ namespace OpenSmash.Launcher
                 while (n < 400 && _job.Lines.TryDequeue(out var line)) { n++; HandleLine(line); }
                 if (_running && _job.Done && _job.Lines.IsEmpty) FinishJob(_job.StartError != "" ? 1 : _job.ExitCode);
             }
+            TickShaderQuestion();
             if (_scanFind is { Done: true } && !_foundDone) { _foundDone = true; ApplyFound(); }
             if (_scanPre is { Done: true } && !_preDone)
             {

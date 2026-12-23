@@ -29,7 +29,7 @@ namespace OpenSmash.Launcher
         /// start or game on, so that whoever turns it off has sent nothing)</summary>
         public static void AtStart(string repo, IWin32Window owner)
         {
-            if (BetaReport.Active && !Tell(repo, owner)) _ = Task.Run(() => BetaReport.SendQueueAsync(repo, s => Updater.Log(repo, s)));
+            if (BetaReport.Active && !Tell(repo, owner)) _ = Task.Run(() => BetaReport.AtStartAsync(repo, s => Updater.Log(repo, s)));
         }
     }
 }

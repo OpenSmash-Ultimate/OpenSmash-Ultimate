@@ -634,7 +634,7 @@ static void test_fibers(void) {
     u64 start, size;
     int prot, max;
     void *g = CreateFiberEx(0, 1 << 20, 0, pong, NULL);
-    u64 stack = *(u64 *)((u8 *)g + 24);   /* (Fiber.stack) */
+    u64 stack = *(u64 *)((u8 *)g + 0x20);   /* (the block's DeallocationStack: the guard is below the stack) */
     CHECK(region(stack, &start, &size, &prot, &max) && start == stack && size == 0x10000 && prot == 0, "a fiber's guard: %#llx +%#llx prot %d", start, size, prot);
     DeleteFiber(g);
 }
@@ -1310,6 +1310,9 @@ void display_dpi_aware(void) {}
 int input_seq_on(void) { return 0; }   /* (hle_hid.c's SSBU_SEQ, and hle_movie_skip.c's movies: none here) */
 void input_seq_mark(const char *what) { (void)what; }
 void movie_test_start(void) {}
+void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }   /* (hle_rb_*.c: no rollback here) */
+void rb_wait_point(Cpu *c) { (void)c; }
+volatile LONG rb_vi_point;
 void zstd_native_install(void) {}   /* (hle_zstd.c: no game code to unpack for here) */
 void test_fight_start(void) {}   /* (hle_fight_test.c's switches: none here) */
 void fiber_counts(u32 *slots, u32 *finalized, u64 *made) { *slots = *finalized = 0; *made = 0; }

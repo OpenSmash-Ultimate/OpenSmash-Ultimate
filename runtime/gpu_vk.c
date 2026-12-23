@@ -47,6 +47,7 @@
 #include "gpu_overlay.h"
 #include "net.h"
 #include "pad.h"
+#include "perf_fight.h"
 
 #define VK_NO_PROTOTYPES
 #define VK_USE_PLATFORM_WIN32_KHR
@@ -312,9 +313,11 @@ static void lost_note(const char *what) {
     CloseHandle(f);
 }
 
+static void lost_report(const char *doing);   /* (with the reports, below) */
 static void check(VkResult r, const char *doing) {
     if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) return;
     if (r == VK_ERROR_DEVICE_LOST) {
+        lost_report(doing);
         lost_note("The graphics device was lost (VK_ERROR_DEVICE_LOST)");
         if (lost_written)   /* (another thread may still be writing it: then the plain message below) */
             rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST). Nothing can be drawn after that: start the game "
@@ -793,7 +796,7 @@ static void image_layout(VkCommandBuffer c, VkImage image, VkImageAspectFlags as
 
 /* Draws go into a rendering (dynamic rendering) kept open while the draws after it use the same
  * attachments; anything else recorded (clears, copies, blits, uploads) ends it first: outside(). */
-static struct { int active, depth_written; u32 ncolor; VkImageView color[8], depth; VkImage images[9]; } rp;
+static struct { int active, depth_written, depth_sampled, depth_kept; u32 ncolor; VkImageView color[8], depth; VkImage images[9]; } rp;
 static void end_rendering(void) {
     if (!rp.active) return;
     VkCommandBuffer c = frames[frame_at].cmd;
@@ -1189,6 +1192,43 @@ static void present_spacing_report(void) {
             (double)pres_sum / pres_n / 100.0, (unsigned long long)pres_n, pres_min / 100.0, pres_max / 100.0, pres_worst / 100.0);
     pres_n = pres_sum = pres_min = pres_max = pres_worst = 0;
 }
+/* A PC whose present step blocks (an Arc B580 at 15 frames a second in 0.6.4-rc.3: 43-61 ms in here every frame, the card and
+ * the processor idle, and the log could not say in which call). Once per game: when PS_WINDOW of play in a row has its frames
+ * more than PS_APART apart on average and more than PS_STEP of each inside the present step, the parts of that step are said.
+ * Left out: a frame that comes more than PS_BREAK after the one before, or late while the window has not the focus or a match
+ * loads (the window starts again there); a frame less than 5 ms after the one before is not counted. Costs a few looks at
+ * the clock a frame; the focus is looked at for late frames only. SSBU_VK_PRESENT_TEST_MS=<ms>: a wait in the present, to test it. */
+#define PS_WINDOW 10000000000ull
+#define PS_APART 30000000ull
+#define PS_STEP 20000000ull
+#define PS_BREAK 250000000ull
+enum { PS_BEFORE, PS_ACQUIRE, PS_RECORD, PS_SUBMIT, PS_SHOW, PS_AFTER, PS_PARTS };
+typedef struct PresentSlow { u64 at, n, apart, waited, sum[PS_PARTS], most[PS_PARTS]; } PresentSlow;
+/* One frame shown: t[0] the step's begin, t[1 + part] each part's end; `away`: its time says nothing. 1: slow, the numbers in s. */
+static int present_slow_add(PresentSlow *s, const u64 t[1 + PS_PARTS], u64 waited, int away) {
+    u64 apart = s->at ? t[1 + PS_SHOW] - s->at : 0, step = 0;
+    s->at = t[1 + PS_SHOW];
+    if (!apart || apart > PS_BREAK || (away && apart > PS_APART)) { u64 at = s->at; memset(s, 0, sizeof *s); s->at = at; return 0; }
+    if (apart < 5000000) return 0;
+    s->n++; s->apart += apart; s->waited += waited;
+    for (int i = 0; i < PS_PARTS; i++) {
+        u64 d = t[1 + i] - t[i];
+        s->sum[i] += d;
+        if (d > s->most[i]) s->most[i] = d;
+    }
+    if (s->apart < PS_WINDOW) return 0;
+    for (int i = 0; i < PS_PARTS; i++) step += s->sum[i];
+    if (s->apart > PS_APART * s->n && step > PS_STEP * s->n) return 1;
+    u64 at = s->at; memset(s, 0, sizeof *s); s->at = at;
+    return 0;
+}
+static u64 ps_t[1 + PS_PARTS];   /* (this frame's; [0] 0: no frame shown in it) */
+static u32 present_test_ms(void) {
+    static int ms = -1;
+    if (ms < 0) { const char *e = getenv("SSBU_VK_PRESENT_TEST_MS"); ms = e && atoi(e) > 0 ? atoi(e) : 0; if (ms > 200) ms = 200; }
+    return (u32)ms;
+}
+static void present_slow(u64 waited);   /* (after vk_present_) */
 static int have_immediate, have_mailbox, recreate = 1, shown;
 static VkFormat swap_format = VK_FORMAT_B8G8R8A8_UNORM;
 
@@ -1408,11 +1448,38 @@ static int depth_sampling;
 static volatile u64 vk_last_guest;   /* (vk_present_again) the frame shown last */
 static volatile LONG vk_presented_once;
 static void vk_present(u64 guest, u32 width, u32 height) {
-    u64 t0 = rt_clock_ns();
+    u64 t0 = rt_clock_ns(), w0 = vk_ns_wait;
     vk_last_guest = guest;
     vk_presented_once = 1;
+    memset(ps_t, 0, sizeof ps_t);
     vk_present_(guest, width, height);
-    InterlockedAdd64((volatile LONG64 *)&vk_ns_present, (LONG64)(rt_clock_ns() - t0));
+    u64 t1 = rt_clock_ns();
+    InterlockedAdd64((volatile LONG64 *)&vk_ns_present, (LONG64)(t1 - t0));
+    if (ps_t[1 + PS_SHOW]) { ps_t[0] = t0; ps_t[1 + PS_AFTER] = t1; present_slow(vk_ns_wait - w0); }
+}
+static void lost_guests(void);
+static void present_slow(u64 waited) {
+    static PresentSlow s;
+    static int said;
+    if (said) return;
+    int late = s.at && ps_t[1 + PS_SHOW] - s.at > PS_APART;
+    if (!present_slow_add(&s, ps_t, waited, late && (!gfx_window_focused() || perf_loading()))) return;
+    said = 1;
+    static const char *const modes[] = {"windowed", "borderless", "fullscreen"}, *const paces[] = {"clock", "vrr", "display"};
+    DisplaySettings d;
+    display_settings(&d);
+    double n = (double)s.n * 1e6;
+    u64 step = 0;
+    for (int i = 0; i < PS_PARTS; i++) step += s.sum[i];
+#define PS(p) s.sum[p] / n, s.most[p] / 1e6
+    fprintf(stderr, "[vulkan] slow presents: %.1f ms apart over %llu frames, %.1f ms of it in the present step (average / longest ms: before %.1f / %.1f, "
+                    "acquire %.1f / %.1f, recording %.1f / %.1f, submit %.1f / %.1f, vkQueuePresentKHR %.1f / %.1f, after %.1f / %.1f; waiting for the GPU %.1f); "
+                    "swap chain %ux%u %s, %u images, %s, %d Hz monitor, %s pacing\n",
+            s.apart / n, (unsigned long long)s.n, step / n, PS(PS_BEFORE), PS(PS_ACQUIRE), PS(PS_RECORD), PS(PS_SUBMIT), PS(PS_SHOW), PS(PS_AFTER), s.waited / n,
+            swap_w, swap_h, mode_name(present_mode), nswap, (unsigned)d.mode < 3 ? modes[d.mode] : "?", display_fifo_tearfree_hz(),
+            (unsigned)d.pacing < 3 ? paces[d.pacing] : "?");
+#undef PS
+    lost_guests();
 }
 void hitch_present(void);   /* debug_profile.c (SSBU_HITCH's frame accounting, as gpu_d3d11.c's present) */
 void watchdog_frame(void);   /* debug_watchdog.c (the freeze watchdog's "a frame was shown", without starting it: once the rollback
@@ -1437,7 +1504,9 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
     Frame *f = &frames[frame_at];
     VkCommandBuffer c = outside();
     uint32_t index = 0;
+    ps_t[1 + PS_BEFORE] = rt_clock_ns();
     VkResult ar = swapchain ? vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, f->acquired, VK_NULL_HANDLE, &index) : VK_ERROR_OUT_OF_DATE_KHR;
+    ps_t[1 + PS_ACQUIRE] = rt_clock_ns();
     int showing = ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR;
     if (ar == VK_SUBOPTIMAL_KHR || ar == VK_ERROR_OUT_OF_DATE_KHR) recreate = 1;
     Surface *src = find_color(guest);
@@ -1515,12 +1584,16 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
             vkCmdBlitImage(c, src->image, VK_IMAGE_LAYOUT_GENERAL, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
         }
         image_layout(c, img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        ps_t[1 + PS_RECORD] = rt_clock_ns();
         submit(f->acquired, swap_ready[index]);
         if (ft_pool) ft_present[f - frames] = 1;
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_ready[index], 1, &swapchain, &index, NULL};
         if (!vk_gated) { vk_warm_gate(); vk_gated = 1; }   /* (the first present: the warm start's pipelines made first) */
         display_before_present();   /* (gpu_display.c: the loading animation stops) */
+        ps_t[1 + PS_SUBMIT] = rt_clock_ns();
+        if (present_test_ms()) Sleep(present_test_ms());
         VkResult pr = vkQueuePresentKHR(queue, &pi);
+        ps_t[1 + PS_SHOW] = rt_clock_ns();
         present_spacing();
         if (pr == VK_SUBOPTIMAL_KHR || pr == VK_ERROR_OUT_OF_DATE_KHR) recreate = 1;
         else check(pr, "showing a frame");
@@ -2416,6 +2489,7 @@ typedef struct VShader {
     int stage;
     volatile LONG state;   /* 0 being made, 1 ready, 2 failed */
     VkPipeline compute;    /* (a compute program's pipeline, made with it) */
+    u64 launched;          /* (the frame, its serial, of a compute program's last launch: lost_report) */
     u32 written_mask, learn_runs;   /* compute: storage buffers it was seen to write, over its first runs */
     VkShaderModule module;
     VkDescriptorUpdateTemplate tmpl;   /* (stage_set's writes for this program, made at its first set; 0 with tmpl_failed: none) */
@@ -2444,7 +2518,7 @@ static u64 table_hash(const ShaderInfo *info, CbufSource *src) {
     for (u32 t = 0; t < info->ntables; t++)
         for (u32 e = 0; e < info->table[t].count; e++)
             h = (h ^ read_cbuf_word(src, info->table[t].bank, info->table[t].offset + 4 * e)) * 1099511628211ull;
-    return h;
+    return h || !info->ntables ? h : 1;   /* (a table of zeros: 0 is a program without tables) */
 }
 static u64 tables_place(const ShaderInfo *info, const CbBinding *cb) {
     if (!info->ntables) return 0;
@@ -2904,9 +2978,17 @@ static void shader_job(Job *j) {
         ? shader_hlsl_cs(in->program, in->size, in->local, in->shared, &s->info, translation_input_read, in)
         : in->alpha ? shader_hlsl_alpha_tested(in->program, in->size, s->vs_outputs, &s->info, translation_input_read, in)
                     : shader_hlsl_ex(in->program, in->size, s->stage, s->vs_outputs, &s->info, translation_input_read, in);
+    u32 table_bytes = s->info.ntables ? in->cb_size[s->info.table[0].bank] : 0;
+    int no_table_address = !table_bytes;
     for (u32 t = 0; t < s->info.ntables; t++)
         for (u32 e = 0; e < s->info.table[t].count; e++)
             s->table_hash = (s->table_hash ^ translation_input_read(in, s->info.table[t].bank, s->info.table[t].offset + 4 * e)) * 1099511628211ull;
+    if (s->info.ntables && !s->table_hash) {
+        s->table_hash = 1;   /* (as table_hash) */
+        static volatile LONG found;
+        fprintf(stderr, "[vulkan] jump table of zeros: program %016llx, buffer %s, %u bytes; %ld so far (picture %llu)\n", (unsigned long long)s->hash,
+                no_table_address ? "without an address" : "with an address", table_bytes, (long)InterlockedIncrement(&found), (unsigned long long)gfx_stat_presented);
+    }
     translation_input_free(in);
     s->input = NULL;
     InterlockedExchange(&s->translated, 1);
@@ -4983,6 +5065,18 @@ static void warm_note_end(void) {   /* (vk_warm_gate: the note is its own from h
     ReleaseSRWLockExclusive(&warm_note_lock);
 }
 
+/* The versions before made a program that never ends for a jump table of zeros, and kept it under a file name of its own
+ * (table hash 0): one found says that it has happened on this PC. The names are the vertex programs with a jump table. */
+static void jump_table_old_files(void) {
+    static const u64 programs[] = {0x02fe5c225f10059aull, 0x2c90ed408c991a3full, 0x3f35532e040f5b8dull, 0x9975cf71ebe9d910ull, 0xeb0793bfab6755c9ull, 0x4fefe7d7cd14ee76ull};
+    for (u32 i = 0, found = 0; i < sizeof programs / sizeof *programs; i++) {
+        char path[1200];
+        shader_cache_file_spv_v(path, sizeof path, cache_dir(), spv_version(), SHADER_VERTEX, programs[i], 0, 0, spirv_glslang_version());
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+            fprintf(stderr, "[vulkan] jump table of zeros: program %016llx, a file from an earlier start; %u so far\n", (unsigned long long)programs[i], ++found);
+    }
+}
+
 static SRWLOCK warm_marker_lock = SRWLOCK_INIT;   /* (the last thread out deletes the marker, a restart writes it: one at a time) */
 
 static DWORD WINAPI warm_main(void *arg) {
@@ -5038,6 +5132,7 @@ again:
         if (!restarted) DeleteFileA(warm_marker);
         ReleaseSRWLockExclusive(&warm_marker_lock);
         if (restarted) return 0;
+        jump_table_old_files();
         fprintf(stderr, "[vulkan] warm start: %lld programs loaded and %lld pipelines made of %u listed in %.1f s (%ld left out%s; at %.1f s)\n",
                 (long long)vk_stat_warm_loaded, (long long)vk_stat_warm_pipelines, warm_nrecords, (rt_clock_ns() - warm_t0) / 1e9, (long)warm_left,
                 warm_stopped ? ": the memory budget, SSBU_SHADER_PREWARM_MB" : "", rt_now_ns() / 1e9);
@@ -5716,6 +5811,10 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     u64 vs_g = gpu_va_to_guest(region + regs[M_PIPELINE(1) + 1]);
     u64 ps_g = regs[M_PIPELINE(5)] & 1 ? gpu_va_to_guest(region + regs[M_PIPELINE(5) + 1]) : 0;
     VShader *vs = vs_g ? find_shader(vs_g, SHADER_VERTEX, 0, cb[STAGE_VERTEX], 0) : NULL;
+    if (vs && vs->table_hash == 1) {   /* (its jump table reads as zeros: shader_job said so; how many draws, at 10, 100, 1000 ...) */
+        static u64 draws, next = 10;
+        if (++draws == next) { next *= 10; fprintf(stderr, "[vulkan] jump table of zeros: %llu draws so far (picture %llu)\n", (unsigned long long)draws, (unsigned long long)gfx_stat_presented); }
+    }
     /* (the pixel shader asked for once the vertex shader is translated: both are made at the same time) */
     VShader *ps_e = vs && vs->state == 1 && ps_g ? find_shader(ps_g, SHADER_PIXEL, vs->info.outputs, cb[STAGE_FRAGMENT], 0) : NULL;
     /* alpha to coverage on targets of one sample: the alpha test >= 0.5 (gpu_d3d11.c) */
@@ -6073,6 +6172,11 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     /* the rendering: the open one if it has these attachments, else a new one */
     VkImageView colors[8] = {0}, depth = zs ? surface_attachment(zs) : VK_NULL_HANDLE;
     for (u32 i = 0; i < ncolor; i++) colors[i] = rts[i] ? surface_attachment(rts[i]) : VK_NULL_HANDLE;
+    /* (soft particles read the depth, then a draw writes it: the reads finish first, or they see the new depth. And the draws
+     * that read it go into a rendering that never writes it - store op none, so nothing there is written while it is read, at
+     * its end either; one that may write depth or stencil ends that one first) */
+    ends |= rp.active && (rp.depth_sampled || rp.depth_kept) && (key.depth_write || key.stencil_test);
+    ends |= rp.active && samples_own_depth && !rp.depth_kept;
     if (rp.active && (ends || rp.ncolor != ncolor || rp.depth != depth || memcmp(rp.color, colors, sizeof colors))) end_rendering();
     VkCommandBuffer c = cmd();
     int began = !rp.active;
@@ -6085,7 +6189,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
                                                     VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
         da = (VkRenderingAttachmentInfoKHR){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR, NULL, depth, VK_IMAGE_LAYOUT_GENERAL,
                                              VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
-                                             VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
+                                             VK_ATTACHMENT_LOAD_OP_LOAD, samples_own_depth ? VK_ATTACHMENT_STORE_OP_NONE_KHR : VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfoKHR ri = {VK_STRUCTURE_TYPE_RENDERING_INFO_KHR, NULL, 0, {{0, 0}, {area_w, area_h}}, 1, 0, ncolor, ca,
                                  depth ? &da : NULL, depth && has_stencil(zfmt) ? &da : NULL};
         vkCmdBeginRenderingKHR(c, &ri);
@@ -6096,7 +6200,8 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         memset(rp.images, 0, sizeof rp.images);
         for (u32 i = 0; i < ncolor; i++) rp.images[i] = rts[i] ? rts[i]->image : VK_NULL_HANDLE;
         rp.images[8] = zs ? zs->image : VK_NULL_HANDLE;
-        rp.depth_written = 0;
+        rp.depth_written = rp.depth_sampled = 0;
+        rp.depth_kept = samples_own_depth;
         vk_stat_passes++;
     }
     /* (state the command buffer already has is not set again: bound) */
@@ -6164,6 +6269,7 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
                    : samples_surface ? "draw sampling a render target, pixel program" : ps ? "draw, pixel program" : "draw, vertex program",
                    ps ? ps->hash : vs->hash);
     if (key.depth_write || key.stencil_test) rp.depth_written = 1;
+    if (samples_own_depth) rp.depth_sampled = 1;
     /* (Direct3D's SV_VertexID leaves out the base vertex and the first vertex - vkd3d-shader's SPIR-V reads it as
      * VertexIndex - BaseVertex - while glslang's is VertexIndex: for its programs the draw gives no offset, as the
      * vertices are pulled by the program, not by the input assembler, so the offset only ever showed in the index) */
@@ -6381,6 +6487,7 @@ static void vk_dispatch_(const u32 *regs, const u32 *q) {
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, cs->compute);
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, cs_layout, 0, 1, &set, 0, NULL);
     vkCmdDispatch(c, grid[0], grid[1], grid[2]);
+    cs->launched = frames[frame_at].serial;
     sync_all(c);
     gpu_time_point(c, "launch", cs->hash);
     vk_stat_dispatched++;
@@ -6932,6 +7039,109 @@ static void vk_report_compiles(void (*line)(const char *text)) {
         line(text);
     }
     vk_landing_report(line);   /* (the landings past their stacks, and where a read past a top was: gpu_vk_landing.c) */
+}
+
+/* ---- a lost device: what the driver says of it ----------------------------------------------------------------
+ * VK_EXT_device_fault, where the driver has it (turned on at the start, vk_fault_info set; SSBU_VK_FAULT=0: not): the
+ * addresses the GPU faulted at or stood at, by kind, and the driver's own words. An address of an invalid read or write is a
+ * memory fault; none at all, or only instruction pointers, rather a program that ran too long. Then the programs of the
+ * frames the GPU may have been at, by their hashes (the names of their files in the shader cache). Nothing is written down for this while playing
+ * but a launch's frame: the draws' programs are those of the descriptor sets the frames made (set_slots). */
+static PFN_vkGetDeviceFaultInfoEXT vk_fault_info;
+/* The driver's text for the log: printable characters only, and none of it if it holds a path or this PC's or user's name. */
+static const char *fault_text(const char *in, char *out, size_t n) {
+    size_t k = 0;
+    for (; k + 1 < n && in[k]; k++) out[k] = in[k] >= 32 && in[k] < 127 ? in[k] : '?';
+    out[k] = 0;
+    if (strchr(out, '\\') || strstr(out, ":/")) return "(left out: it holds a path)";
+    static const char *const own[] = {"USERNAME", "COMPUTERNAME"};
+    for (int i = 0; i < 2; i++) {
+        const char *v = getenv(own[i]);
+        size_t len = v ? strlen(v) : 0;
+        for (size_t at = 0; len && at + len <= k; at++)
+            if (!_strnicmp(out + at, v, len)) return "(left out: it holds a name)";
+    }
+    return out;
+}
+static void lost_driver_words(void) {
+    static const char *const kinds[] = {"no address", "invalid read", "invalid write", "invalid execute", "instruction pointer (unknown)",
+                                        "instruction pointer (invalid)", "instruction pointer (fault)"};
+    enum { MOST = 32 };
+    static VkDeviceFaultAddressInfoEXT addr[MOST];
+    static VkDeviceFaultVendorInfoEXT vend[MOST];
+    static VkDeviceFaultInfoEXT info;
+    char text[VK_MAX_DESCRIPTION_SIZE + 1];
+    if (!vk_fault_info) { fprintf(stderr, "[vulkan] device lost: this driver has no VK_EXT_device_fault (or SSBU_VK_FAULT=0): nothing more is known\n"); return; }
+    VkDeviceFaultCountsEXT n = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT, NULL, 0, 0, 0};
+    VkResult r = vk_fault_info(device, &n, NULL);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) { fprintf(stderr, "[vulkan] device lost: the driver gave no fault report (%d)\n", (int)r); return; }
+    u32 naddr = n.addressInfoCount, nvend = n.vendorInfoCount;
+    if (n.addressInfoCount > MOST) n.addressInfoCount = MOST;
+    if (n.vendorInfoCount > MOST) n.vendorInfoCount = MOST;
+    n.vendorBinarySize = 0;   /* (never asked for: a dump may hold anything) */
+    info = (VkDeviceFaultInfoEXT){VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, NULL, "", addr, vend, NULL};
+    r = vk_fault_info(device, &n, &info);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) { fprintf(stderr, "[vulkan] device lost: the driver gave no fault report (%d)\n", (int)r); return; }
+    info.description[sizeof info.description - 1] = 0;
+    fprintf(stderr, "[vulkan] device lost, the driver says: \"%s\"; %u addresses, %u notes\n", fault_text(info.description, text, sizeof text), naddr, nvend);
+    for (u32 i = 0; i < n.addressInfoCount && i < MOST; i++) {
+        /* (the address is known to addressPrecision, a power of two: it lies in that block) */
+        u64 p = addr[i].addressPrecision ? addr[i].addressPrecision : 1, lo = addr[i].reportedAddress & ~(p - 1);
+        u32 t = (u32)addr[i].addressType;
+        fprintf(stderr, "[vulkan]   %s at %016llx to %016llx\n", t < sizeof kinds / sizeof *kinds ? kinds[t] : "address of another kind",
+                (unsigned long long)lo, (unsigned long long)(lo + p - 1));
+    }
+    for (u32 i = 0; i < n.vendorInfoCount && i < MOST; i++) {
+        vend[i].description[sizeof vend[i].description - 1] = 0;
+        fprintf(stderr, "[vulkan]   note: \"%s\" code %llx data %llx\n", fault_text(vend[i].description, text, sizeof text),
+                (unsigned long long)vend[i].vendorFaultCode, (unsigned long long)vend[i].vendorFaultData);
+    }
+}
+/* Whether one of these five, known to work inside games and touch their pictures, is loaded: a lost device may be theirs.
+ * Yes or no for each, nothing else about the PC's programs. Smooth Motion: NVIDIA's frames between ours, a driver setting. */
+static void lost_guests(void) {
+    static const char *const list[][2] = {{"Smooth Motion", "NvPresent64.dll"}, {"Steam overlay", "GameOverlayRenderer64.dll"},
+                                          {"RivaTuner", "RTSSHooks64.dll"}, {"OBS", "graphics-hook64.dll"}, {"Discord overlay", "DiscordHook64.dll"}};
+    int in[5];
+    for (int i = 0; i < 5; i++) in[i] = GetModuleHandleA(list[i][1]) != NULL;
+    fprintf(stderr, "[vulkan]   in the game: %s %s, %s %s, %s %s, %s %s, %s %s\n", list[0][0], in[0] ? "yes" : "no", list[1][0], in[1] ? "yes" : "no",
+            list[2][0], in[2] ? "yes" : "no", list[3][0], in[3] ? "yes" : "no", list[4][0], in[4] ? "yes" : "no");
+}
+static void lost_report(const char *doing) {
+    static volatile LONG told;
+    if (InterlockedExchange(&told, 1)) return;
+    u64 now = frame_serial, from = now > nframes ? now - nframes : 0;   /* (the frames in flight, and the one recorded) */
+    fprintf(stderr, "[vulkan] device lost while %s, frame %llu (%llu shown)\n", doing, (unsigned long long)now, (unsigned long long)gfx_stat_presented);
+    lost_guests();
+    lost_driver_words();
+    {   /* (counted anyway while playing; read here as they stand, from another thread) */
+        int rb_fight_counts(long long *frame, long long *rollbacks);   /* (hle_rb_core.c) */
+        long long at = 0, rolled = 0;
+        char fight[96] = "no fight frames counted (no fight, or rollback off)";
+        if (rb_fight_counts(&at, &rolled)) {
+            if (rolled < 0) snprintf(fight, sizeof fight, "fight frame %lld, a fight without rollback", at);
+            else snprintf(fight, sizeof fight, "fight frame %lld, rollbacks so far %lld", at, rolled);
+        }
+        fprintf(stderr, "[vulkan]   reads of guest memory the game gave back: %llu; %s\n", (unsigned long long)vk_stat_gone_reads, fight);
+    }
+    enum { PROGRAMS = 512 };
+    static const VShader *seen[PROGRAMS];
+    u32 n = 0;
+    for (u32 i = 0; set_slots && i < SET_SLOTS && n < PROGRAMS; i++) {
+        if (!set_slots[i].n || set_slots[i].serial < from) continue;
+        const VShader *s = (const VShader *)(uintptr_t)set_slots[i].key[0];
+        u32 k = 0;
+        while (k < n && seen[k] != s) k++;
+        if (k == n) seen[n++] = s;
+    }
+    for (u32 i = 0; i < nvshaders && n < PROGRAMS; i++)
+        if (vshaders[i] && vshaders[i]->launched && vshaders[i]->launched >= from) seen[n++] = vshaders[i];
+    fprintf(stderr, "[vulkan]   programs of the last %u frames (%u%s):", nframes + 1, n, n == PROGRAMS ? ", more left out" : "");
+    for (u32 i = 0; i < n; i++)
+        fprintf(stderr, "%s%s %016llx", i % 6 ? ", " : "\n[vulkan]     ", seen[i]->stage == SHADER_VERTEX ? "vs" : seen[i]->stage == SHADER_PIXEL ? "ps" : "cs",
+                (unsigned long long)seen[i]->hash);
+    fprintf(stderr, "\n");
+    fflush(stderr);
 }
 
 static void vk_status_lines(void) {
@@ -7564,7 +7774,9 @@ static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name)
  * declines or fails (Direct3D 11 then draws, and that is no strike), taken away at the 600th frame shown. Two strikes:
  * auto takes Direct3D 11 until renderer = vulkan, which takes the file away, or a run of it reaches its 600th frame.
  * Prepare Shaders' windowless passes (vk_warm_only) are not counted: each left a strike until 0.6.4, so a player whose first
- * game closed early got Direct3D 11 from then on, and two passes in one preparation gave it to everybody. */
+ * game closed early got Direct3D 11 from then on, and two passes in one preparation gave it to everybody. Nor is the
+ * plugins' test start (tools/skyline.py, SSBU_SKYLINE_PROBE): it ends by itself after a few seconds, and two updates with no
+ * game played between them gave Direct3D 11 the same way, with its 65,000 shaders to prepare (0.6.3 did it too). */
 #define TRIAL_STRIKES 2
 static char trial_path[1100];
 static int trial_open, trial_before;   /* (a trial running; the strikes before it) */
@@ -7610,7 +7822,7 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
                      "closed early): Direct3D 11. Settings > Display > Renderer = vulkan tries Vulkan again", trial_before, trial_path);
             return NULL;
         }
-        if (vk_warm_only()) {}   /* (Prepare Shaders' pass shows no frame: it is no start that failed) */
+        if (vk_warm_only() || getenv("SSBU_SKYLINE_PROBE")) {}   /* (Prepare Shaders' pass, the plugins' test: no start that failed) */
         else if (trial_write(trial_before + 1)) trial_open = 1;
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);
     }
@@ -7724,6 +7936,10 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
      * which a device must be given to use them) */
     VkPhysicalDeviceShaderDrawParametersFeatures drawp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES};
     VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR, &drawp};
+    /* (what the driver knows of a lost device: lost_report) */
+    VkPhysicalDeviceFaultFeaturesEXT fault = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    const char *fault_env = getenv("SSBU_VK_FAULT");
+    if (has_ext(dext, ndext, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) && !(fault_env && *fault_env == '0')) drawp.pNext = &fault;
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &dynamic};
     if (vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(physical, &f2);
     if (!has_ext(dext, ndext, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) || !dynamic.dynamicRendering) {
@@ -7754,6 +7970,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     }
 #endif
     if (calibrated) want_ext[nwant++] = calibrated;
+    if (fault.deviceFault) want_ext[nwant++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     VkPhysicalDeviceFeatures have, enable;
     vkGetPhysicalDeviceFeatures(physical, &have);
     memset(&enable, 0, sizeof enable);
@@ -7776,11 +7993,14 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     VkPhysicalDeviceShaderDrawParametersFeatures drawp_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES, NULL, VK_TRUE};
     VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
                                                               drawp.shaderDrawParameters ? &drawp_on : NULL, VK_TRUE};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &dynamic_on, 0, 1, &qci, 0, NULL, nwant, want_ext, &enable};
+    VkPhysicalDeviceFaultFeaturesEXT fault_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, &dynamic_on, VK_TRUE, VK_FALSE};
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, fault.deviceFault ? (const void *)&fault_on : &dynamic_on, 0, 1, &qci, 0, NULL,
+                              nwant, want_ext, &enable};
     if ((r = vkCreateDevice(physical, &dci, NULL, &device)) != VK_SUCCESS) { snprintf(why, size, "%s: vkCreateDevice failed (%d)", card, (int)r); return start_undo(); }
 #define LOAD_D(name) vk##name = (PFN_vk##name)vkGetDeviceProcAddr(device, "vk" #name);
     VK_DEVICE_FUNCS(LOAD_D)
 #undef LOAD_D
+    vk_fault_info = fault.deviceFault ? (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT") : NULL;
 #ifdef _WIN32
     if (calibrated) {   /* (the GPU's time per frame: the performance counter's domain, if the driver can put its clock on it) */
         int ext = calibrated[3] == 'E';

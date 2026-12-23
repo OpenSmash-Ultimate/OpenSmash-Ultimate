@@ -6,6 +6,8 @@ Usage:
   compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, dll of it)
   compact.py --setting --beside            the same beside the shaders' preparation of a first install (tools/install_opensmash.ps1):
                                            at idle priority, nothing new started while a game runs
+  compact.py --setting --later             what a slow disk's build left (LATER, below), the same careful way; without --later
+                                           --setting leaves it alone
 
   obj      the build's objects (build\\**\\*.obj, about 2.3 GB): only the link reads them, after an update
   c        the generated C, where it is kept (build\\**\\*.c, about 6 GB; SSBU_TRIM=c removes it instead)
@@ -38,6 +40,29 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)   # (tools/save_disk.py, under any Python: the installer's embeddable one keeps this folder off)
 import bigdir   # noqa: E402
+
+# A build whose disk was too slow to store its objects beside the compiling leaves this note (tools/tidy.py finish). While it is there
+# and the disk has room, nothing is stored before the game can be played, nor beside the shaders: the installer does it after them, or
+# the launcher at its next start (--setting --later), which takes the note away once it is through. Killed on the way, the note
+# stays and the next go does what is left: files already stored are skipped.
+LATER = os.path.join("build", "compact_later.txt")
+
+
+def leave_for_later(tree):
+    try:
+        with open(os.path.join(tree, LATER), "w", encoding="utf-8") as f:
+            f.write("this disk is slow: the rest is stored compressed once the game can be played (tools/compact.py --setting --later)\n")
+    except OSError:
+        pass
+
+
+def put_off(tree):
+    """Whether what the setting names is left for later: the note is there, and still room to wait."""
+    import disk_room
+    import tidy
+    free = disk_room.free_gb(tree)
+    return os.path.isfile(os.path.join(tree, LATER)) and free is not None and free >= tidy.ROOMY_GB
+
 
 WHAT = ("obj", "c", "shaders", "deps", "dll")
 ALL = ("obj", "c", "shaders", "deps")            # ("all": not dll, which costs at each start)
@@ -316,12 +341,21 @@ def main():
         algo = args[k + 1].lower()
         del args[k:k + 2]
     if "--setting" in args:   # (the installer, after an update that needed no build: what the setting names, if anything)
-        busy = None
-        if "--beside" in args and sys.platform == "win32":
+        busy, later = None, "--later" in args
+        if later and not os.path.isfile(os.path.join(tree, LATER)):
+            return 0
+        if not later and put_off(tree):
+            print("  (this disk is slow: the files are stored compressed after the shaders)")
+            return 0
+        if ("--beside" in args or later) and sys.platform == "win32":
             from shader_aot import game_running
             PRIORITY, busy = 0x00000040, game_running
         for part in (("dll",), ("obj", "c", "deps")) if busy else (("obj", "c", "deps", "dll"),):   # (the game's library before a game is likely to start)
             run_from_env(tree, only=part, busy=busy)
+        try:
+            os.remove(os.path.join(tree, LATER))
+        except OSError:
+            pass
         return 0
     dry = "--dry" in args
     names = " ".join(a for a in args if not a.startswith("--"))

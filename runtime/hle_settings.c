@@ -353,6 +353,9 @@ void settings_restart(void) {
         free(cmd);
         return;
     }
+    /* (0.6.4: the launcher follows it - OpenSmash.Launcher GameFolder.StartLogged - for its exit code: this process's is 0) */
+    fprintf(stderr, "[settings] started again as process %lu\n", pi.dwProcessId);
+    fflush(stderr);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */

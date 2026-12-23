@@ -1553,8 +1553,11 @@ static int emit_flow(Ctx *c, const Insn *in, u32 next) {
         return 1;
     }
     case OP_BRX:
-        line(c, "{ uint t_ = %s + 0x%xu; npc_ = (t_ & 31u) == 16u ? t_ + 8u : t_; } break;", R(c, BITS(in->w, 8, 8)),
-             in->addr + 8 + (u32)branch_offset(in->w));
+        /* The game's tables only jump forward. One that reads as zeros (no address, memory given back) names the
+         * program's first block: the same path again for all of the loop's 1,000,000 turns, for every vertex. The
+         * program ends there instead (glslang's dialect only; its files' names: gpu_shader_cache.h SHADER_TABLE_SALT). */
+        line(c, "{ uint t_ = %s + 0x%xu; npc_ = (t_ & 31u) == 16u ? t_ + 8u : t_; } %sbreak;", R(c, BITS(in->w, 8, 8)),
+             in->addr + 8 + (u32)branch_offset(in->w), c->exit_flag ? tmp("exit_ = npc_ <= 0x%xu; ", in->addr) : "");
         return 1;
     case OP_EXIT:
         if (!taken) return 0;

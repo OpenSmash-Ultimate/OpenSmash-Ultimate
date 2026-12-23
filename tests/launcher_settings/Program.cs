@@ -61,6 +61,7 @@ static partial class Tests
             Presence(Path.Combine(root, "presence"));
             ShaderRebuild(Path.Combine(root, "shaders"));
             UpdateChannel().GetAwaiter().GetResult();
+            Task.Run(PreReleaseInstall).GetAwaiter().GetResult();   // (off the window thread, which waits here)
             GameRestart(Path.Combine(root, "restart"));
             GameClose();
             PresetStoreChecks(Path.Combine(root, "presets"));   // (PresetTests.cs: 0.6.0's launch presets, the file)
@@ -533,7 +534,20 @@ static partial class Tests
         string text = File.ReadAllText(log);
         Check(text.Contains("starting the game again") && text.Contains("started again") && text.Contains("*** host exception (made up)"),
             "restart: the restarted game's lines are in the log at its end: " + text);
-        Check(ended.Result == 0, "restart: the exit code known is the first process's, 0: " + ended.Result);
+        Check(ended.Result == 0, "restart: a game that does not say the new process (before 0.6.4): the first one's exit code, 0: " + ended.Result);
+        // (0.6.4) the game says the new process's number: its exit code is the one known at the end, not the first one's 0
+        var later = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (string a in new[] { "/d", "/c", "ping -n 4 127.0.0.1 >nul & exit -1073740791" }) later.ArgumentList.Add(a);
+        using var again = System.Diagnostics.Process.Start(later)!;
+        var says = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (string a in new[] { "/d", "/c", "echo [settings] started again as process " + again.Id + "& exit 0" }) says.ArgumentList.Add(a);
+        using var one = GameFolder.StartLogged(says, Path.Combine(dir, "again.log"))!;
+        var endOfBoth = GameFolder.Ended(one);
+        Check(endOfBoth.Wait(30000) && endOfBoth.Result == unchecked((int)0xC0000409) && GameFolder.Last(one).Id == again.Id && one.ExitCode == 0,
+            "restart: the restarted game's own exit code and process are known at the end: " + (endOfBoth.IsCompleted ? endOfBoth.Result : null));
         // (v0.5.5) the exit code of a game that ended abnormally, for a report made from it (OpenSmash.Core ExitCodeReport)
         var crashed = new System.Diagnostics.ProcessStartInfo("cmd.exe")
         {
@@ -544,6 +558,102 @@ static partial class Tests
         var code = GameFolder.Ended(gone!);
         Check(code.Wait(15000) && code.Result == unchecked((int)0xC0000409) && OpenSmash.Core.ExitCodeReport.Abnormal(code.Result!.Value, true),
             "exit code: a fast fail's 0xC0000409 reaches the crash report: " + (code.IsCompleted ? code.Result : null));
+    }
+
+    // (0.6.4) a pre-release's first install: its own release's files, never an older version's (0.6.4-rc.1 fetched v0.6.3's)
+    static async Task PreReleaseInstall()
+    {
+        string old = new string('3', 40), rc = new string('5', 40), rc3 = new string('6', 40), man = OpenSmash.Core.Releases.ManifestName, repo = OpenSmash.Core.Releases.Repo;
+        var out1 = new Dictionary<string, string> { ["0.6.3"] = old, ["0.6.4-rc.2"] = rc };
+        bool api = true, web = true;
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); listener.Start();
+        string at = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        string Dl(string v) => "/" + repo + "/releases/download/v" + v + "/" + man;
+        string Rel(string v) => "{\"tag_name\":\"v" + v + "\",\"prerelease\":" + (v.Contains('-') ? "true" : "false") + ",\"assets\":[{\"name\":\"" + man + "\",\"browser_download_url\":\"" + at + Dl(v) + "\"}]}";
+        (int, string, string) Answer(string path)
+        {
+            if (path.StartsWith("/repos/")) return !api ? (403, "", "{}") : path.EndsWith("/releases/latest") ? (200, "", Rel("0.6.3")) : (200, "", "[" + string.Join(",", out1.Keys.Reverse().Select(Rel)) + "]");
+            if (!web) return (503, "", "");
+            if (path == "/" + repo + "/releases/latest") return (302, "/" + repo + "/releases/tag/v0.6.3", "");
+            foreach (var (v, c) in out1) if (path == Dl(v)) return (200, "", "{\"schema\":1,\"version\":\"" + v + "\",\"commit\":\"" + c + "\"}");
+            return (404, "", "");
+        }
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient c; try { c = await listener.AcceptTcpClientAsync(); } catch { return; }
+                _ = Task.Run(() =>
+                {
+                    using (c)
+                    {
+                        var s = c.GetStream(); var rd = new StreamReader(s); string first = rd.ReadLine() ?? ""; while (!string.IsNullOrEmpty(rd.ReadLine())) { }
+                        var (code, to, body) = Answer(first.Split(' ').ElementAtOrDefault(1) ?? "/");
+                        s.Write(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 " + code + " X\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n" + (to != "" ? "Location: " + to + "\r\n" : "") + "\r\n" + body)); s.Flush();
+                    }
+                });
+            }
+        });
+        string dir = Path.Combine(Path.GetTempPath(), "os-pre-install-" + Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(Path.Combine(dir, "tools"));
+        async Task<string> Fetch(string v)
+        {
+            OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(v);
+            try { return (await ProjectSetup.ProjectZipUrlAsync()).Split('/')[^1]; } catch (InvalidOperationException e) { return e.Message; }
+        }
+        (string Tag, string Commit) Named(string v, string files)
+        {
+            OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(v);
+            File.WriteAllText(Path.Combine(dir, "tools", "source_version.txt"), files + " 2026-12-23\n");
+            Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", null); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT", null);
+            LauncherForm.NameReleaseForInstaller(dir);
+            return (Environment.GetEnvironmentVariable("OPENSMASH_RELEASE_TAG") ?? "", Environment.GetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT") ?? "");
+        }
+        int retry = OpenSmash.Core.Releases.PageRetryMs; OpenSmash.Core.Releases.PageRetryMs = 10;
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", at); Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", at);
+            string got;
+            Check(await Fetch("0.6.3") == old, "first install, 0.6.3: the stable release's files");
+            var me = OpenSmash.Core.SemVer.Parse("0.6.4-rc.2");
+            Check(ProjectSetup.TakesOver(me, "0.6.3") && ProjectSetup.TakesOver(me, "0.6.4-rc.1") && ProjectSetup.TakesOver(me, "") && ProjectSetup.TakesOver(me, null),
+                  "a test version started elsewhere, the folder's launcher older or unknown: asked");
+            Check(!ProjectSetup.TakesOver(me, "0.6.4-rc.2") && !ProjectSetup.TakesOver(me, "0.6.4") && !ProjectSetup.TakesOver(OpenSmash.Core.SemVer.Parse("0.6.4"), "0.6.3")
+                  && !ProjectSetup.TakesOver(OpenSmash.Core.SemVer.Parse("0.0.0-dev"), "0.6.3"), "the same one, a newer one, a final version or a local build: as before");
+            string self = Path.Combine(dir, "download.exe"), there = Path.Combine(dir, "OpenSmash.exe");
+            File.WriteAllText(self, "new"); File.WriteAllText(there, "old");
+            ProjectSetup.PutLauncher(dir, self);
+            Check(File.ReadAllText(there) == "new" && File.ReadAllText(there + ".old") == "old" && !File.Exists(there + ".new") && File.Exists(self), "the folder's launcher replaced, the old one kept beside it");
+            using (new FileStream(there, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                bool refused = false; File.WriteAllText(self, "newer"); try { ProjectSetup.PutLauncher(dir, self); } catch (IOException) { refused = true; }
+                Check(refused && File.Exists(there), "in use: said, and the folder's launcher is still there");
+            }
+            Check(File.ReadAllText(there) == "new", "... the one of before");
+            Check((got = await Fetch("0.6.4-rc.2")) == rc, "first install, 0.6.4-rc.2: its own files (" + got + ")");
+            Check(Named("0.6.4-rc.2", rc) == ("v0.6.4-rc.2", ""), "... and its own ready-made runtime");
+            Check(Named("0.6.4-rc.2", old) == ("v0.6.4-rc.2", rc), "rc.2's launcher in a v0.6.3 folder never built: the installer brings the files to rc.2 first");
+            Check(Named("0.6.3", old) == ("v0.6.3", ""), "0.6.3's own folder: as before");
+            Check(Named("0.6.3", new string('7', 40)) == ("", ""), "0.6.3 in a folder of other files: as before, no release named");
+            api = false;
+            Check((got = await Fetch("0.6.4-rc.2")) == rc, "the API at its limit: rc.2's own files (" + got + ")");
+            Check(Named("0.6.4-rc.2", rc) == ("v0.6.4-rc.2", ""), "... and its runtime");
+            web = false;
+            got = await Fetch("0.6.4-rc.2");
+            Check(got.Contains("GitHub did not answer") && got.Contains("No older version"), "GitHub not answering: a message, nothing older (" + got + ")");
+            api = web = true;
+            out1["0.6.4-rc.3"] = rc3;
+            Check(await Fetch("0.6.4-rc.2") == rc && Named("0.6.4-rc.2", rc) == ("v0.6.4-rc.2", ""), "rc.3 out too: rc.2's launcher installs rc.2 (files, runtime and launcher of one version)");
+            out1.Remove("0.6.4-rc.2");
+            Check(await Fetch("0.6.4-rc.2") == rc3, "rc.2 taken back, rc.3 out: rc.3's files");
+            out1.Remove("0.6.4-rc.3");
+            Check((got = await Fetch("0.6.4-rc.2")).Contains("no longer published"), "rc.2 taken back, nothing newer: a message, not v0.6.3 (" + got + ")");
+        }
+        finally
+        {
+            OpenSmash.Core.Updater.TestCurrent = null; OpenSmash.Core.Releases.PageRetryMs = retry; listener.Stop();
+            foreach (string v in new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB", "OPENSMASH_RELEASE_TAG", "OPENSMASH_UPDATE_COMMIT" }) Environment.SetEnvironmentVariable(v, null);
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     // The update check's release channel and the verdict after an update (Discord "Can't update", 2026-11-18): GitHub not

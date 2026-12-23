@@ -146,6 +146,8 @@ namespace OpenSmash.Launcher
             _afterGame = Task.Run(async () =>
             {
                 int? exit = await GameFolder.Ended(proc);   // (a crash without a report: one made from it, OpenSmash.Core ExitCodeReport.cs)
+                int? pid = null;
+                try { pid = GameFolder.Last(proc).Id; } catch (InvalidOperationException) { }   // (Windows' own word on its end is looked up by it: FaultEvent.cs)
                 pass?.Dispose();
                 // (0.6.2, U1: exit code 0xC0E90002 - Smart App Control stopped the game, after its reputation check, with
                 // nothing in play.log: the player is told how to turn it off. The report from the exit code still goes.)
@@ -167,13 +169,13 @@ namespace OpenSmash.Launcher
                 // OpenSmash.Core BetaReport.cs - and not in the two below, whose room is all players')
                 if (BetaReport.Active)
                 {
-                    await BetaReport.AfterGameAsync(_repo, started, exit, BuildCommit.Reported(_repo), new[] { _account?.Me?.Username }, s => Updater.Log(_repo, s));
+                    await BetaReport.AfterGameAsync(_repo, started, exit, BuildCommit.Reported(_repo), new[] { _account?.Me?.Username }, s => Updater.Log(_repo, s), pid: pid);
                     if (_account != null) try { BeginInvoke(new Action(() => _ = AccountLoadGsp())); } catch (InvalidOperationException) { }
                     return;
                 }
                 if (_account == null) return;
                 bool on = !FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt"));
-                var crash = CrashReport.SendIfAnyAsync(_account, _repo, started, on, BuildCommit.Reported(_repo), s => Updater.Log(_repo, s), exit);
+                var crash = CrashReport.SendIfAnyAsync(_account, _repo, started, on, BuildCommit.Reported(_repo), s => Updater.Log(_repo, s), exit, pid: pid);
                 // (the session's performance summary: aggregates only, signed in only; config\telemetry.txt "off" stops it)
                 var perf = PerfReport.SendIfAnyAsync(_account, _repo, started, Updater.InstalledCommit(_repo), s => Updater.Log(_repo, s));
                 try { BeginInvoke(new Action(() => _ = AccountLoadGsp())); } catch (InvalidOperationException) { }   // (the GSP the game just earned)

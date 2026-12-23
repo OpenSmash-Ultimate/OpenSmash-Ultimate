@@ -17,7 +17,7 @@ public sealed partial class MainWindow
         try
         {
             string? text = BetaReport.Notice("Press TURN OFF to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.");
-            if (text == null) { _ = Task.Run(() => BetaReport.SendQueueAsync(root, s => Updater.Log(root, s))); return; }
+            if (text == null) { _ = Task.Run(() => BetaReport.AtStartAsync(root, s => Updater.Log(root, s))); return; }
             if (Surface.HasPrompt) return;
             Surface.Choose("TEST VERSION", text, "OK", "TURN OFF", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
         }

@@ -20,7 +20,7 @@ This is the short path from nothing to playing, on Windows 10 or 11. The game is
 
    Windows may warn that the publisher cannot be verified: choose **Run** (or **More info**, then **Run anyway**).
 2. The setup asks where OpenSmash goes. The default is an `OpenSmash` folder next to the setup file (or the setup's own folder, when the file is alone in a folder of its own); **Browse** picks another. Choose a drive with about 8 GB free, not the Desktop or Documents (cloud sync and long paths cause trouble). A folder that already has other files in it is never filled without asking: the setup offers a new folder inside it instead. **Download and set up** then:
-   - downloads the project from GitHub (the newest `main`, about 20 MB) and unpacks it into the folder;
+   - downloads the project from GitHub (the release's files, about 20 MB) and unpacks it into the folder;
    - copies the launcher into it as `OpenSmash.exe`;
    - makes the shortcuts, if their boxes are ticked: **OpenSmash-Launcher** (the launcher) and **OpenSmash-Ultimate** (the game straight away once it is built), on the desktop and in a Start menu folder named OpenSmash; an older installer's **OpenSmash** and **Play SSBU** shortcuts there are replaced;
    - opens the launcher from the folder, which shows the installer window below while no game is built.

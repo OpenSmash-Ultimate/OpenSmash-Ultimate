@@ -528,13 +528,23 @@ class CompilerDownload:
 
 
 class DataCheck:
-    """The updated game data's blocks checked (tools/update.py check) beside the build: 16 GB read and hashed, half a
-    minute or more of the disk while the C generator and the compiler use the processors. SSBU_VERIFY_LATER=0: in step
-    6, as before. Until it is done romfs.verify_pending is there and the data does not count as set up (romfs_checked),
+    """The updated game data's blocks checked (tools/update.py check --apart) beside the build: 16 GB read and hashed, half a
+    minute or more of the disk while the C generator and the compiler use the processors, and over a merged base the few
+    blocks not confirmed yet searched for, minutes. It only reads: what it finds waits in a file, and finish() puts it in
+    the map in one step, when the build has ended and before the game ever starts. SSBU_VERIFY_LATER=0: in step 6, as before. Until it is done romfs.verify_pending is there and the data does not count as set up (romfs_checked),
     so a build cut short checks it at the next run."""
     def __init__(self, args):
         self.args, self.lines, self.code, self.freed = args, [], None, None
         self.layers = os.path.join(MODULES, "romfs.layers")
+        self.found = os.path.join(MODULES, "romfs.found.json")   # (update.APART)
+
+    def merged(self):
+        """Over a merged base: blocks are known to be missing (update.MERGED)."""
+        try:
+            with open(verify_pending(), encoding="utf-8") as f:
+                return "over a base that is not the original release" in f.read()
+        except OSError:
+            return False
 
     @staticmethod
     def wanted():
@@ -542,6 +552,8 @@ class DataCheck:
 
     def start(self):
         self.started, self.before = time.time(), self.digest()
+        if os.path.exists(self.found):   # (of a build cut short)
+            os.remove(self.found)
         env = dict(os.environ)
         env.setdefault("SSBU_VERIFY_JOBS", "2")   # (the disk is its limit; the processors are the build's)
         self.proc = subprocess.Popen(self.args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -563,7 +575,7 @@ class DataCheck:
             self.lines.append(line.rstrip())
         self.code = self.proc.wait()
         self.seconds = time.time() - self.started
-        if self.code == 0 and self.digest() == self.before:
+        if self.code == 0 and self.digest() == self.before and not os.path.exists(self.found):
             self.confirm()   # (as good as checked in step 6 from here on, whatever becomes of the build)
 
     def confirm(self):
@@ -592,7 +604,14 @@ class DataCheck:
             log("  " + line)
         if self.code:
             raise Failed("The updated game data could not be checked (see above). Run this again.")
-        changed = self.digest() != self.before and replace_changed_nros()
+        import update
+        try:
+            mended = update.mend(os.path.join(MODULES, "romfs.cfg"), self.found)
+        except (OSError, ValueError, SystemExit) as e:
+            raise Failed(f"The updated game data could not be mended ({e}). Run this again.")
+        if mended:
+            log("  the blocks found are in the map of the game's data now")
+        changed = (mended or self.digest() != self.before) and replace_changed_nros()
         if not romfs_checked():   # (mended data: only once the fighters are its own too)
             self.confirm()
         if self.freed:
@@ -1251,7 +1270,7 @@ def write_romfs_cfg(game, keys, the_program):
             "not unpacked to the end. Compare each file's size with the original's, copy or dump it again, and run "
             "this again.")
         if not romfs_checked():
-            return DataCheck([sys.executable, os.path.join("tools", "update.py"), "check", path, *inner, "--keys", keys])
+            return DataCheck([sys.executable, os.path.join("tools", "update.py"), "check", path, *inner, "--keys", keys, "--apart"])
         warning = unverified_warning(os.path.join(MODULES, "romfs.unverified.txt"))
         if warning:
             log(warning)
@@ -1797,6 +1816,28 @@ def prebuilt_runtime_first(dll, env=os.environ):
     return tag
 
 
+def shaders_early(gb, data_check):
+    """Whether the shaders may be begun beside the link (tools/recomp.py early_shaders): not over an install that was; the link
+    itself wants the memory; not where blocks of the game's data are still searched for (a merged base), since that run reads the
+    data and goes on past DataCheck.finish(), which changes the map."""
+    return not os.path.exists(EXE) and (gb or 0) >= 12 and not (data_check and data_check.merged())
+
+
+class Lap:
+    """Where the time between "[9/9] Build the game" and the compiler goes, in one line of the log: 47 s of a tester's install
+    (0.6.4-rc.3) passed there without one."""
+    def __init__(self, now=time.monotonic):
+        self.now, self.at, self.parts = now, now(), []
+
+    def __call__(self, name):
+        t = self.now()
+        self.parts.append((name, t - self.at))
+        self.at = t
+
+    def line(self):
+        return f"  (before the compile: {sum(s for _, s in self.parts):.0f} s: " + ", ".join(f"{n} {s:.0f}" for n, s in self.parts) + ")"
+
+
 def build(a):
     log("[1/9] Check the tools")
     compiler = check_tools(accept=getattr(a, "accept_license", False))   # (a CompilerDownload when there is no compiler yet: it downloads during steps 3-8)
@@ -1925,7 +1966,16 @@ def build(a):
         data_check = write_romfs_cfg(game, keys, the_program)
         if not data_check and not romfs_checked():   # (left by a build cut short, of data set up another way since)
             os.remove(verify_pending())
-    check_game_data(cfg, game or saved.get("game"))
+    try:
+        check_game_data(cfg, game or saved.get("game"))
+    except Failed:
+        if not data_check:
+            raise
+        log("  the game data is checked first, then read again")   # (a block to mend, perhaps: DataCheck)
+        data_check.start()
+        data_check.finish()
+        data_check = None
+        check_game_data(cfg, game or saved.get("game"))
 
     log(shown("\n[7/9] Turn on your DLC (dump\\modules\\aoc.cfg)"))
     # (DLC added to the game folder after the first build was never seen: with a game folder named, its DLC is
@@ -1982,12 +2032,14 @@ def build(a):
     if MACOS:   # (the app the program is in)
         exe = os.path.relpath(os.path.dirname(os.path.dirname(os.path.dirname(EXE))), ROOT)
     log(f"\n[9/9] Build the game ({exe})")
+    lap = Lap()
     # (a first install whose compiler is still being downloaded: the plugins are listed meanwhile)
     listed = bool(compiler) and getattr(a, "std_plugins", False) and not a.prepare_only and not os.path.exists(EXE)
     if listed:
         plugins_first(a.jobs, fetching)
     if compiler:
         compiler.finish()
+    lap("plugins and compiler" if listed else "compiler")
     if a.prepare_only:
         if data_check:
             data_check.finish()
@@ -1995,18 +2047,23 @@ def build(a):
         online_files(log)   # (issue #389: a prepare-only run, an update's, left them out)
         return
     dll = getattr(a, "game_dll", False)
-    if build_is_current(dll):
+    current = build_is_current(dll)
+    lap("what is there")
+    if current:
         log(f"  {exe} is newer than everything it is built from: nothing to do (delete it to build again)")
     else:
         if in_use(EXE):
             free_program(EXE, exe)
         if dll and in_use(game_library()):   # (the game's library: held the same way - an antivirus, a game not ended)
             free_program(game_library(), os.path.relpath(game_library(), ROOT))
+        lap("files in use")
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             if not listed:
                 plugins_first(a.jobs, fetching)
+            lap("plugins")
             if boot_c:
                 boot_c.finish()
+            lap("the program's C")
         if not MACOS:
             log("  for {}: {}".format(*instruction_set()))
         jobs = gen_jobs = a.jobs
@@ -2024,7 +2081,9 @@ def build(a):
                 build_mac_program(jobs, dll, gen_jobs if a.jobs else mac_writers(gen_jobs))
             data_check = None
         else:
+            lap("processor and memory")
             import cc
+            lap("compiler's files")
             if not cc.SDL3_DLL:
                 log("  (no SDL3 in deps\\SDL3: Xbox controllers and the keyboard only - setup guide's SDL3 step)")
             log("  the first build takes from a few minutes to an hour, later ones minutes unless the compiler, its flags or "
@@ -2036,11 +2095,13 @@ def build(a):
                       "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
                       "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
             if os.environ.get("SSBU_SHADERS_EARLY") == "1":   # (the installer's, before the shaders: recomp.py early_shaders)
-                if os.path.exists(EXE) or (gb or 0) < 12:   # (not over an install that was; the link itself wants the memory)
+                if not shaders_early(gb, data_check):
                     del os.environ["SSBU_SHADERS_EARLY"]
                 else:
                     import glslang_lib
                     glslang_lib.ensure(os.path.join(os.path.dirname(EXE), glslang_lib.DLL_NAME), log=log)
+            lap("shader translator")
+            log(lap.line())
             run(*recomp)
             if data_check and data_check.finish():
                 run(*recomp)
@@ -2070,7 +2131,9 @@ def build(a):
         # never a reason to fail a build that worked; the shaders are done by tools/shader_aot.py when it finishes)
         try:
             import compact
-            if os.environ.get("SSBU_COMPACT_LATER") != "1":   # (1: the installer runs it beside the shaders' preparation)
+            if compact.put_off(ROOT):   # (a slow disk: compact.py LATER)
+                log("  (this disk is slow: the files are stored compressed once the game can be played)")
+            elif os.environ.get("SSBU_COMPACT_LATER") != "1":   # (1: the installer runs it beside the shaders' preparation)
                 compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
         except Exception as e:   # (an update cut short that left tools/compact.py out, say: the build still worked)
             log(f"  (nothing compressed: {e})")

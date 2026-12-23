@@ -163,6 +163,125 @@ class TidyTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows stores files compressed')
+class SlowDiskTests(unittest.TestCase):
+    """A disk that takes long to store files: the link does not wait for all of it, and the rest is done later, all of it."""
+    setUp, module, key, current, make, names = (TidyTests.setUp, TidyTests.module, staticmethod(TidyTests.key), TidyTests.current,
+                                                TidyTests.make, staticmethod(TidyTests.names))
+
+    def build(self, free, seconds=0.2, files=8):
+        """A build that ends with `files` objects to store, one at a time, on a disk that takes `seconds` for each."""
+        d = self.module('main', files=files)
+        real, self.at_work, self.began = compact.compress, 0, []
+
+        def slow(paths, *a, **kw):
+            self.at_work, _ = self.at_work + 1, self.began.append(list(paths))
+            time.sleep(seconds)
+            real(paths, *a, **kw)
+            self.at_work -= 1
+        t = self.make()
+        with mock.patch.object(tidy, 'SLICE', 1), mock.patch.object(tidy, 'PATIENCE', 0.5), \
+                mock.patch.object(disk_room, 'free_gb', return_value=free), mock.patch.object(compact, 'compress', slow):
+            t.finished(d)
+            t0 = time.time()
+            t.finish()
+            self.took = time.time() - t0
+        self.assertEqual(self.at_work, 0)       # (nothing at work beside the link)
+        self.assertIsNone(t.thread)
+        return d, t
+
+    def stored(self, d):
+        return [compact.stored(os.path.join(d, n)) for n in self.names(d, '.obj')]
+
+    def note(self):
+        return os.path.exists(os.path.join(self.tree, compact.LATER))
+
+    def run_main(self, *args, free=50.0, game=lambda *_a: False):
+        import shader_aot
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {'SSBU_COMPACT': 'obj,deps,dll'}), mock.patch.object(disk_room, 'free_gb', return_value=free), \
+                mock.patch.object(shader_aot, 'game_running', game), mock.patch.object(compact, 'PRIORITY', compact.PRIORITY), \
+                mock.patch.object(sys, 'argv', ['compact.py', '--tree', self.tree, *args]), contextlib.redirect_stdout(out):
+            self.assertEqual(compact.main(), 0)
+        return out.getvalue()
+
+    def test_with_room_the_link_waits_a_little_and_the_rest_comes_later(self):
+        d, t = self.build(free=50.0)
+        kept = {n: Path(d, n).read_bytes() for n in self.names(d, '.obj')}
+        self.assertLess(self.took, 1.5)
+        self.assertIn(True, self.stored(d))
+        self.assertIn(False, self.stored(d))
+        self.assertTrue(self.note())
+        self.assertIn('this disk is slow', self.said[-1])
+        self.assertTrue(self.current(d, files=8))   # (nothing to compile again)
+        # before the game can be played, and beside the shaders: left alone
+        for args in (['--setting'], ['--setting', '--beside']):
+            self.assertIn('after the shaders', self.run_main(*args))
+        self.assertIn(False, self.stored(d))
+        # after the shaders: all of it, the same files, and the note is gone
+        self.run_main('--setting', '--later')
+        self.assertEqual(self.stored(d), [True] * 8)
+        self.assertEqual({n: Path(d, n).read_bytes() for n in self.names(d, '.obj')}, kept)
+        self.assertFalse(self.note())
+        self.assertEqual(self.run_main('--setting', '--later'), '')   # (nothing left: nothing done)
+
+    def test_the_same_size_in_the_end(self):
+        slow, _ = self.build(free=50.0)
+        self.run_main('--setting', '--later')
+        size = compact.sizes([os.path.join(slow, n) for n in self.names(slow, '.obj')])
+        other = SlowDiskTests()
+        other.setUp()
+        self.addCleanup(other.doCleanups)
+        full, _ = other.build(free=5.0)
+        self.assertEqual(size, compact.sizes([os.path.join(full, n) for n in self.names(full, '.obj')]))
+
+    def test_with_little_room_it_waits_as_before(self):
+        for free in (9.9, None):
+            d, t = self.build(free=free)
+            self.assertGreater(self.took, 1.5)
+            self.assertEqual(self.stored(d), [True] * 8)
+            self.assertFalse(self.note())
+            compact_dir = Path(d)
+            for f in compact_dir.iterdir():
+                f.unlink()
+            compact_dir.rmdir()
+
+    def test_a_fast_disk_leaves_nothing(self):
+        d, t = self.build(free=50.0, seconds=0)
+        self.assertEqual(self.stored(d), [True] * 8)
+        self.assertFalse(self.note())
+        self.assertNotIn('slow', self.said[-1])
+
+    def test_a_disk_that_filled_up_meanwhile_does_not_wait_for_later(self):
+        d, _ = self.build(free=50.0)
+        self.run_main('--setting', free=3.0)   # (as before: at the end of the build)
+        self.assertEqual(self.stored(d), [True] * 8)
+        self.assertFalse(self.note())
+
+    def test_stopped_on_the_way_it_goes_on_the_next_time(self):
+        d, _ = self.build(free=50.0)
+        with mock.patch.object(compact, 'compress', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_main('--setting', '--later')   # (the launcher closed: the process ends in the middle)
+        self.assertTrue(self.note())
+        self.assertIn(False, self.stored(d))
+        self.run_main('--setting', '--later')
+        self.assertEqual((self.stored(d), self.note()), ([True] * 8, False))
+
+    def test_it_pauses_while_the_game_runs(self):
+        d, _ = self.build(free=50.0)
+        until, before = time.time() + 1.5, self.stored(d)
+        seen = []
+
+        def game(*_a):
+            if time.time() < until:
+                seen.append(self.stored(d))
+                return True
+            return False
+        self.run_main('--setting', '--later', game=game)
+        self.assertTrue(seen and all(s == before for s in seen))
+        self.assertEqual((self.stored(d), self.note()), ([True] * 8, False))
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'Windows stores files compressed')
 class SmallerStepsTests(unittest.TestCase):
     """The compiler as it is unpacked, the shaders' list as it is written, glslang's archive once unpacked."""
     def setUp(self):

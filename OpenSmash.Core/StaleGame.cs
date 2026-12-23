@@ -26,7 +26,7 @@ namespace OpenSmash.Core
 
         public sealed class Finding
         {
-            /// <summary>sources_behind | launcher_older | not_rebuilt</summary>
+            /// <summary>sources_behind | launcher_older | sources_other | not_rebuilt</summary>
             public string Reason;
             /// <summary>what the player reads (what to press)</summary>
             public string Message;
@@ -68,8 +68,10 @@ namespace OpenSmash.Core
 
         /// <summary>the check itself, on what is given: launcher (this launcher's version), releaseVersion / releaseCommit (the
         /// release this channel's update check found; null when it is not known), sources (tools/source_version.txt's commit),
-        /// record (build/build_commit.txt's keys or null). null: nothing wrong found.</summary>
-        public static Finding Check(SemVer launcher, SemVer releaseVersion, string releaseCommit, string sources, Dictionary<string, string> record)
+        /// record (build/build_commit.txt's keys or null). ownCommit (0.6.4): the commit this launcher was built from; a pre-release's
+        /// launcher with other files says so without GitHub too: its reports carry its version, and nobody should test the old
+        /// game under the new number. null: nothing wrong found.</summary>
+        public static Finding Check(SemVer launcher, SemVer releaseVersion, string releaseCommit, string sources, Dictionary<string, string> record, string ownCommit = null)
         {
             sources = sources?.ToLowerInvariant();
             releaseCommit = releaseCommit?.ToLowerInvariant();
@@ -93,6 +95,13 @@ namespace OpenSmash.Core
                         Detail = "stale launcher: launcher " + launcher + ", sources " + Short(sources) + " are release " + releaseVersion,
                     };
             }
+            if (Updater.IsPreRelease(launcher) && Sha(ownCommit) && Sha(sources) && sources != ownCommit.ToLowerInvariant())
+                return new Finding
+                {
+                    Reason = "sources_other",
+                    Message = "This launcher is " + launcher + ", but the game's files are another version's (" + sources.Substring(0, 7) + "). Connect to the internet and press Update before you play.",
+                    Detail = "stale game: launcher " + launcher + " (" + Short(ownCommit) + "), sources " + Short(sources),
+                };
             if (record != null && Sha(sources) && record.TryGetValue("commit", out var built) && Sha(built?.ToLowerInvariant()))
             {
                 built = built.ToLowerInvariant();
@@ -113,7 +122,7 @@ namespace OpenSmash.Core
         public static Finding Check(string root, Release release)
         {
             if (!On || string.IsNullOrEmpty(root) || Updater.DevCopy(root)) return null;
-            return Check(Updater.Current, release?.Version, release?.Commit, Updater.InstalledCommit(root), Record(root));
+            return Check(Updater.Current, release?.Version, release?.Commit, Updater.InstalledCommit(root), Record(root), Updater.OwnCommit);
         }
 
         /// <summary>a stale_game report of a finding</summary>

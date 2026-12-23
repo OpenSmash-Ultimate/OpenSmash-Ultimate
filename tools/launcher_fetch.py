@@ -16,6 +16,8 @@ Where it comes from (default: the first that works):
      (build/cache/launcher_release.txt). Only the program (or the .app) is taken from the archive, and on Linux
      (v0.5.5) the fighter icons' opensmash-fighter-icons.zip beside it, where the launcher looks for them
      (OpenSmash.Core/Fighters.cs; macOS: inside the .app). OPENSMASH_ICON_PACK=0: not taken.
+  (0.6.4) A folder of a pre-release (its tools/source_version.txt names the commit of a tag like v0.6.4-rc.2) takes that
+  release's launcher: the latest release's is an older version's.
 Nothing here is needed to play: when neither works the web launcher stays. Only the standard library is used.
 """
 import argparse
@@ -24,6 +26,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +37,8 @@ import uuid
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "OpenSmash-Ultimate/OpenSmash-Ultimate"
 LATEST = "https://github.com/" + REPO + "/releases/latest/download/opensmash-release.json"
+MANIFEST = "https://github.com/" + REPO + "/releases/download/{tag}/opensmash-release.json"
+REFS = "https://github.com/" + REPO + ".git/info/refs?service=git-upload-pack"
 ASSET = "https://github.com/" + REPO + "/releases/download/v{version}/{name}"
 PROGRAM = "OpenSmash-Launcher"
 ARCHIVED = "OpenSmash.Avalonia"
@@ -88,6 +93,89 @@ def pick(manifest, key):
     if not isinstance(name, str) or "/" in name or "\\" in name or not isinstance(sha, str) or len(sha) != 64:
         raise Error("the release's launcher entry is not valid")
     return version, name, sha.lower()
+
+
+# ---- (0.6.4) pre-releases -------------------------------------------------------------------------------------
+# The latest release (GitHub's releases/latest) is never a pre-release: a tester's folder must not be compared with it, nor
+# given its launcher. The tags and their commits come from github.com itself (what git asks), not the API and its hourly limit.
+def version_key(tag):
+    """a release tag as something to sort by (v0.6.3 < v0.6.4-osopt.2 < v0.6.4-rc.2 < v0.6.4); None: not a version's tag"""
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?", tag)
+    if not m:
+        return None
+    pre = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in m[4].split(".")) if m[4] else ()
+    return (int(m[1]), int(m[2]), int(m[3])), not m[4], pre
+
+
+def is_pre(tag):
+    key = version_key(tag)
+    return key is not None and not key[1]
+
+
+def repo_tags(get=download):
+    """{tag: commit} of the repository (an annotated tag: the commit it names)"""
+    tags = {}
+    for sha, name, peeled in re.findall(rb"([0-9a-f]{40}) refs/tags/([^\n\0^]+)(\^\{\})?", get(REFS)):
+        name = name.decode("utf-8", "replace")
+        if peeled or name not in tags:
+            tags[name] = sha.decode()
+    if not tags:
+        raise Error("GitHub's answer names no version")
+    return tags
+
+
+def source_commit(root):
+    """the commit this folder's sources are (tools/source_version.txt), or None"""
+    try:
+        with open(os.path.join(root, "tools", "source_version.txt"), encoding="utf-8", errors="replace") as f:
+            m = re.match(r"\s*([0-9a-fA-F]{40})\b", f.read())
+        return m[1].lower() if m else None
+    except OSError:
+        return None
+
+
+def published(tag, commit, get=download):
+    """the tag's opensmash-release.json when its release is out and made from commit; None: a draft, taken back, none"""
+    try:
+        manifest = json.loads(get(MANIFEST.format(tag=tag)).decode("utf-8"))
+    except Error as e:
+        if "404" in str(e):
+            return None
+        raise
+    return manifest if isinstance(manifest, dict) and manifest.get("commit") == commit else None
+
+
+def follows_testing(root):
+    """config/update_channel.txt says testing: every pre-release, chosen by the player"""
+    try:
+        with open(os.path.join(root, "config", "update_channel.txt"), encoding="utf-8", errors="replace") as f:
+            return f.read().strip().lower() == "testing"
+    except OSError:
+        return False
+
+
+def test_release(root, commit=None, get=None):
+    """(tag, commit) of the release a tester's folder goes to; None: not a tester's folder (its commit is no pre-release's
+    and config/update_channel.txt does not say testing). Of a pre-release: the newest among its own version's
+    pre-releases and the final versions, so 0.6.4-rc.2 goes to 0.6.4 and never to 0.6.5-rc.1; with "testing" every
+    pre-release (as OpenSmash.Core Releases.Offered). Never an older one. Error: GitHub did not answer, or its release was
+    taken back and nothing newer is out."""
+    get = get or download
+    commit, testing = commit or source_commit(root), follows_testing(root)
+    tags = repo_tags(get)
+    own = max((t for t, c in tags.items() if c == commit and version_key(t)), key=version_key, default=None)
+    mine = own is not None and is_pre(own)
+    if not mine and not testing:
+        return None
+    base = version_key(own)[0] if mine else None
+    for tag in sorted((t for t in tags if version_key(t)), key=version_key, reverse=True):
+        if own and version_key(tag) < version_key(own):
+            break
+        if is_pre(tag) and not testing and version_key(tag)[0] != base:
+            continue
+        if published(tag, tags[tag], get):
+            return tag, tags[tag]
+    raise Error(f"{own or 'a release'} is not published any more, and nothing newer is")
 
 
 def _safe_members(tar, prefix):
@@ -196,6 +284,13 @@ def write_stamp(root, name, text):
 def fetch_release(root, key, get=download, force=False, log=print, dry_run=False):
     """the newest release's launcher for key into root; the path, or None when it was already there"""
     manifest = json.loads(get(LATEST).decode("utf-8"))
+    commit = source_commit(root)
+    if commit and isinstance(manifest, dict) and manifest.get("commit") != commit:
+        # (0.6.4) the sources are not the latest release's: a pre-release's take their own release's launcher
+        for tag in [t for t, c in repo_tags(get).items() if c == commit and is_pre(t)]:
+            manifest = published(tag, commit, get)
+            if manifest is None:
+                raise Error(f"this folder is {tag}'s, which is not published any more: no launcher for it")
     version, name, sha = pick(manifest, key)
     if not force and read_stamp(root, "launcher_release.txt") == f"{version} {sha}" and os.path.exists(installed(root, key)):
         log(f"the OpenSmash launcher {version} is already here")

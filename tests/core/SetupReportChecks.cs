@@ -149,6 +149,32 @@ static class SetupReportChecks
         check(!t.Contains("abcdefghijklmnop") && !t.Contains("eyJhbGci") && !t.Contains("sb_publishable_ABC") && !t.Contains("hunter2") && !t.Contains("s3cr3t") && !t.Contains("zzzzzz"),
               "scrub: tokens, keys, passwords, secrets in addresses: " + t);
         check(!t.Contains("Another Person") && !t.Contains("/home/someone/"), "scrub: other users' folders");
+        // (row 197 of the test data: "keys: D:\Some folder\..." was taken for a secret up to its first space, and the rest of the folders was sent)
+        foreach (var x in new[]
+        {
+            new[] { @"keys: D:\Rossi games\Early Access [v1]\Keys 18.X.X (prod.keys + title.keys)", @"keys: D:\<path>.keys)" },
+            new[] { "keys: \"D:\\Rossi games\\my keys\" was chosen", "keys: \"D:\\<path>\" was chosen" }, new[] { @"keys = 'D:\Rossi games\my keys'", @"keys = 'D:\<path>'" },
+            new[] { @"title.keys: \\nas-rossi\My share\Rossi keys\title.keys", @"title.keys: \\<path>.keys" }, new[] { @"prod.keys: E:/Rossi games/prod.keys", @"prod.keys: E:/<path>.keys" },
+            new[] { @"keys: C:\Users\Mario Rossi\My keys\prod.keys", @"keys: C:\<path>.keys" }, new[] { @"keys: D:\Users\Mario Rossi", @"keys: D:\<path>" }, new[] { @"keys: <home>\Rossi keys\k", @"keys: <home>\<path>" },
+            new[] { "keys: /home/rossi/My keys/prod.keys", "keys: /home/<path>.keys" }, new[] { "keys=/mnt/Rossi disk/k", "keys=/mnt/<path>" }, new[] { "keys: ~/Rossi keys/k", "keys: ~/<path>" },
+            new[] { "keys: /games/Rossi disk/k", "keys: <hidden> <path>" }, new[] { @"keys: .\Rossi keys\my k", "keys: <hidden> <path>" },   // (no folder the rule knows: the rest goes with it)
+            new[] { "  keys: prod.keys and title.keys found.", "  keys: prod.keys and title.keys found." },
+            new[] { "token: D:hunter2hunter2", "token: <hidden>" }, new[] { "key=/x7Tq/9aQ+bbW==", "key=<hidden>" }, new[] { "password: \\hunter2 is wrong", "password: <hidden> is wrong" },
+            new[] { "secret=\"abcdefgh\" x", "secret=<hidden> x" }, new[] { @"apikey: abcdefgh1234 for D:\Rossi\a b.nsp", @"apikey: <hidden> for D:\<path>.nsp" },
+        })
+        {
+            string both = BetaClean.Clean(x[0], null), alone = SetupReport.Scrub(x[0]);
+            check(both == x[1], "scrub: keys' folder, test data: " + x[0] + " -> " + both + (both == x[1] ? "" : "   (wanted " + x[1] + ")"));
+            check(!alone.Contains("hunter2") && (x[0].StartsWith("apikey") || !alone.Contains("ossi")), "scrub: keys' folder, setup report: " + x[0] + " -> " + alone);
+        }
+        // the player's own folder, of a user whose name has a space: replaced as a whole before any other rule looks
+        string mario = BetaClean.Clean("keys: C:\\Users\\Mario Rossi\\My keys\\Rossi (prod.keys + title.keys)\nkeys: C:/Users/Mario Rossi/k", "C:\\Users\\Mario Rossi");
+        check(!mario.Contains("ossi") && !mario.Contains("Mario"), "scrub: keys inside a folder with a space in the user's name: " + mario);
+        string own = BetaClean.Clean("keys: " + Path.Combine(home, "My keys", "Rossi k") + "\nuser " + Environment.UserName, root);
+        check(own == "keys: <home>\\<path>\nuser <user>" || !OperatingSystem.IsWindows() && !own.Contains("ossi"), "scrub: keys inside this user's folder: " + own);
+        // a path broken at the window's width: the next line's piece goes too
+        string broken = BetaClean.Clean("keys: D:\\" + new string('r', 80) + " Ros\nsi\\My keys\\prod.keys\n  next", null);
+        check(!broken.Contains("si\\") && !broken.Contains("My keys") && broken.EndsWith("\n  next"), "scrub: keys' folder over two lines: " + broken);
         string big = new string('x', 3 * 1024 * 1024);
         string bound = SetupReport.Bound(big, SetupReport.MaxText);
         check(Encoding.UTF8.GetByteCount(bound) <= SetupReport.MaxText && bound.Contains("[... cut ...]"), "cap: a 3 MB text within 512 KB");

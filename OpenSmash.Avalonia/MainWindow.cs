@@ -239,7 +239,7 @@ public sealed partial class MainWindow : Window
             if(exit==0&&p.IsBuilt&&options.Shaders&&p.Platform!=DesktopPlatform.Windows&&p.Platform!=DesktopPlatform.MacOS)
             {
                 _installerInput=null;_shaderPriority=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                Surface.ReceiveInstallLine("SHADER_PRIORITY?");string priority=await _shaderPriority.Task.WaitAsync(_installerCancel.Token);_shaderPriority=null;
+                _beta?.Line(ShaderQuestion.Asked);Surface.ReceiveInstallLine(ShaderQuestion.Asked);string priority=await _shaderPriority.Task.WaitAsync(_installerCancel.Token);_shaderPriority=null;_beta?.Line("shader priority: "+priority);
                 Surface.BeginShaderStep();
                 exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),
                     line=>Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line)),_installerCancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));

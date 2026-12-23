@@ -27,6 +27,7 @@ char rt_romfs_warning[320];   /* (hle_fs.c fills it: unconfirmed game data, for 
 #include "cpu_check.h"
 #ifdef _WIN32
 #include <dbghelp.h>
+#include <signal.h>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1385,6 +1386,57 @@ static void last_chance_line(EXCEPTION_POINTERS *e, const char *how) {
     DWORD wrote;
     if (n > 0) WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)(n < (int)sizeof line ? n : (int)sizeof line - 1), &wrote, NULL);
 }
+/* (0.6.4) Two of the fail-fasts do pass through this program's C runtime first: abort(), and a C function given an argument it
+ * refuses. Each says who called it - module +offset, up to 10 callers, and the thread - with WriteFile from the stack, as above, and
+ * the process then ends as it did: abort() goes on to its own fail-fast (7) when the handler returns; for the other the C runtime's own
+ * default is __fastfail(FAST_FAIL_INVALID_ARG), called here (a handler that returned would let the program run on). Nothing runs
+ * until one of them happens. Not seen: /GS, and the libraries with a C runtime of their own (Discord's, SDL3, the drivers): Windows'
+ * event names those, which the launcher reads (OpenSmash.Core FaultEvent.cs). */
+static void end_line(const char *what) {
+    static volatile LONG once;
+    if (InterlockedExchange(&once, 1)) return;
+    void *pc[10];
+    char line[1600];
+    int count = RtlCaptureStackBackTrace(2, 10, pc, NULL), n = snprintf(line, sizeof line, "\n*** %s, thread %lu, during %s; called from", what, GetCurrentThreadId(), phase);
+    for (int i = 0; i < count && n > 0 && n < (int)sizeof line - 120; i++) {
+        MEMORY_BASIC_INFORMATION m = {0};
+        char name[MAX_PATH] = "?";
+        VirtualQuery(pc[i], &m, sizeof m);
+        if (m.Type == MEM_IMAGE) K32GetMappedFileNameA(GetCurrentProcess(), pc[i], name, sizeof name);   /* (not GetModuleFileName: it waits for the loader's lock) */
+        const char *base = strrchr(name, '\\') ? strrchr(name, '\\') + 1 : name;
+        n += snprintf(line + n, sizeof line - n, "%s %.60s +%#llx", i ? "," : "", base, (u64)pc[i] - (u64)m.AllocationBase);
+    }
+    if (n > 0 && n < (int)sizeof line - 1) line[n++] = '\n';
+    DWORD wrote;
+    if (n > 0) WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)(n < (int)sizeof line ? n : (int)sizeof line - 1), &wrote, NULL);
+}
+static void on_abort(int sig) { (void)sig; end_line("abort()"); }
+static void on_invalid_parameter(const wchar_t *e, const wchar_t *f, const wchar_t *file, unsigned line, uintptr_t r) {
+    (void)e; (void)f; (void)file; (void)line; (void)r;   /* (a release C runtime gives none of them) */
+    end_line("invalid parameter to a C function");
+    __fastfail(5 /* FAST_FAIL_INVALID_ARG */);
+}
+/* (0.6.4) What Windows holds this process to, which a player's own settings can add to (Exploit protection), and the Windows it is: one
+ * line at the start. Control Flow Guard forced on ended the game at a fight's first rollback (hle_rb_state.c limits_scratch) with
+ * nothing in the log that told such a PC from another. */
+static void protections_line(void) {
+    static const struct { int policy; const char *name; } P[] = {{ProcessControlFlowGuardPolicy, "control flow guard"}, {ProcessUserShadowStackPolicy, "shadow stack"},
+        {ProcessStrictHandleCheckPolicy, "strict handles"}, {ProcessDynamicCodePolicy, "dynamic code"}};
+    LONG (WINAPI *version)(OSVERSIONINFOW *) = (LONG (WINAPI *)(OSVERSIONINFOW *))(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
+    OSVERSIONINFOW v = {sizeof v};
+    DWORD rev = 0, size = sizeof rev;
+    if (version) version(&v);
+    HMODULE adv = LoadLibraryA("advapi32.dll");   /* (not among the libraries linked) */
+    LSTATUS (WINAPI *value)(HKEY, LPCSTR, LPCSTR, DWORD, DWORD *, void *, DWORD *) = adv ? (LSTATUS (WINAPI *)(HKEY, LPCSTR, LPCSTR, DWORD, DWORD *, void *, DWORD *))(void *)GetProcAddress(adv, "RegGetValueA") : NULL;
+    if (value) value(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "UBR", RRF_RT_REG_DWORD, NULL, &rev, &size);
+    fprintf(stderr, "[host] Windows build %lu, revision %lu; protections:", v.dwBuildNumber, rev);
+    for (int i = 0; i < 4; i++) {
+        DWORD f = 0;
+        if (GetProcessMitigationPolicy(GetCurrentProcess(), P[i].policy, &f, sizeof f)) fprintf(stderr, "%s %s %#lx", i ? "," : "", P[i].name, f);
+        else fprintf(stderr, "%s %s ?", i ? "," : "", P[i].name);
+    }
+    fprintf(stderr, "\n");
+}
 static LONG WINAPI last_chance_first(EXCEPTION_POINTERS *e) {   /* (a vectored handler, the last one: codes that always end the process) */
     DWORD code = e->ExceptionRecord->ExceptionCode;
     if (!rt_probing && (code == 0xC0000374 || code == 0xC0000409 || code == 0xC0000420 || code == 0xC0000602 || code == 0xC000041D))
@@ -2700,8 +2752,12 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     crash_reporter_start();
     AddVectoredExceptionHandler(1, on_fault);
+    protections_line();
     int exit_report = exit_report_on();
-    if (exit_report) { AddVectoredExceptionHandler(0, last_chance_first); SetUnhandledExceptionFilter(last_chance_unhandled); }
+    if (exit_report) {
+        AddVectoredExceptionHandler(0, last_chance_first); SetUnhandledExceptionFilter(last_chance_unhandled);
+        signal(SIGABRT, on_abort); _set_invalid_parameter_handler(on_invalid_parameter);
+    }
     if (getenv("SSBU_DEBUG_CAMERA_HUNT")) { AddVectoredExceptionHandler(1, hunt_fault); frame_hook_add(FRAME_HOOK_END, 300, NULL, hunt_scan, NULL); }
     dump_helper_start();
 #else

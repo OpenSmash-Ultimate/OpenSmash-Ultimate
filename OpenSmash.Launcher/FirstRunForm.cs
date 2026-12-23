@@ -342,7 +342,7 @@ namespace OpenSmash.Launcher
             SectionLabel(g, "WHAT HAPPENS", left, y + h + 18 * s);
             using (var f = Theme.Body(12.5f * s))
                 Theme.DrawWrapped(g,
-                    UiLocale.Text("1.  OpenSmash's files come from GitHub (the newest version of the main branch, about 20 MB).\n") +
+                    UiLocale.Text("1.  OpenSmash's files come from GitHub (the release's, about 20 MB).\n") +
                     UiLocale.Text("2.  OpenSmash.exe is copied into the folder and the shortcuts are made.\n") +
                     UiLocale.Text("3.  The launcher opens there and asks for your game files, keys and firmware, then builds the game (10 minutes to an hour).\n\n") +
                     UiLocale.Text("Nothing outside the folder is changed, apart from the shortcuts."),

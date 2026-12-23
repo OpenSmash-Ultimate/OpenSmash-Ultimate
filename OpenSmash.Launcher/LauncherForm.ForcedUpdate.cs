@@ -41,13 +41,16 @@ namespace OpenSmash.Launcher
         bool ForcedUpdate => ForcedUpdateSwitch(Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE")) && ReleaseMode
                              && File.Exists(GameFolder.Installer(_repo)) && GameFolder.IsBuilt(_repo);
 
-        /// <summary>What the start screen says before the game's update: the release's game_build (opensmash-release.json, 0.6.0
-        /// on), else nothing (the build's own lines say it later, LauncherForm.cs RecompileMessage).</summary>
-        internal static string GameBuildNote(string? kind, int minutes)
+        /// <summary>What the start screen says under the game's update: the release's game_build (opensmash-release.json, 0.6.0
+        /// on), else nothing. Its "recompile" is for a player who comes from the version before that change: from a later one
+        /// nothing of the game is compiled (0.6.4-rc.2 to rc.3: a minute, announced as 7). So the minutes are only named once
+        /// the build says it (<paramref name="recompiles"/>: LauncherForm.cs GameBuildRecompiles), whatever the release said.</summary>
+        internal static string GameBuildNote(string? kind, int minutes, bool recompiles)
         {
-            if (kind == "recompile")
+            if (recompiles)
                 return "This update recompiles the game once: " + (minutes > 0 ? "about " + minutes + " min" : "about 10 min") +
                        " on a 6-core PC, longer on slower ones. Leave OpenSmash open: it carries on at the next start if it is closed.";
+            if (kind == "recompile") return "Leave OpenSmash open: about a minute, or some minutes more if the game's code has to be compiled again.";
             if (kind == "runtime") return "A short update: about a minute.";
             if (kind == "none") return "A short update: only the files that changed.";
             return "";
@@ -131,7 +134,7 @@ namespace OpenSmash.Launcher
                 bool launcher = Updater.LauncherOutdated(_release);
                 Boot("work", launcher ? "Updating the launcher" : UiLocale.Interpolate($"Updating to {_release.Version}"),
                      launcher ? UiLocale.Interpolate($"OpenSmash {_release.Version}: it starts again by itself") : "Downloading " + _release.Tag + "…",
-                     launcher ? "" : GameBuildNote(_release.GameBuild, _release.GameBuildMinutes));
+                     launcher ? "" : GameBuildNote(_release.GameBuild, _release.GameBuildMinutes, false));
                 Updater.Log(_repo, "start screen: update to " + _release.Version + (launcher ? " (launcher first)" : "") +
                                    (_release.GameBuild != null ? ", game_build " + _release.GameBuild + (_release.GameBuildMinutes > 0 ? " " + _release.GameBuildMinutes + " min" : "") : ""));
                 await ApplyUpdateAsync();
@@ -277,7 +280,7 @@ namespace OpenSmash.Launcher
             float dy = by + bh + 16 * s;
             Theme.DrawWrapped(g, text, FB(15 * s), A(warn ? Theme.Text : Theme.Muted), mx, dy, mw, 64 * s);
             string note = _bootNote;
-            if (_boot == "work" && _updateApplying && _gameBuildRecompiles && note.Length == 0) note = RecompileMessage;   // (no game_build: the build said it)
+            if (_boot == "work" && _updateApplying && _gameBuildRecompiles) note = GameBuildNote(_release?.GameBuild, _release?.GameBuildMinutes ?? 0, true);   // (the build said it)
             if (note.Length > 0) Theme.DrawWrapped(g, UiLocale.Text(note), FB(13 * s), A(Theme.Muted), mx, dy + 64 * s, mw, 60 * s);
 
             if (failed && _bootChoice != null)

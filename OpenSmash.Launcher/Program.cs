@@ -17,6 +17,12 @@ namespace OpenSmash.Launcher
         [STAThread]
         static void Main(string[] args)
         {
+            // The PC's variables that send a Python to other modules or start it differently, off for this program and what it starts
+            // (the tools, the game's Mods menu); the installer does the same (install_opensmash.ps1, Clear-PythonVariables).
+            foreach (string name in new[] { "PYTHONHOME", "PYTHONPATH", "PYTHONPLATLIBDIR", "PYTHONSAFEPATH", "PYTHONSTARTUP", "PYTHONEXECUTABLE",
+                "PYTHONINSPECT", "PYTHONOPTIMIZE", "PYTHONCASEOK", "PYTHONWARNINGS", "PYTHONVERBOSE" })
+                Environment.SetEnvironmentVariable(name, null);
+
             // Test entry points (ProjectSetup.RunHeadless): no window, no single-instance check.
             if (ProjectSetup.IsHeadless(args)) { Environment.ExitCode = ProjectSetup.RunHeadless(args); return; }
 
@@ -79,6 +85,34 @@ namespace OpenSmash.Launcher
             if (!ProjectSetup.IsProject(repo))
             {
                 string? found = ProjectSetup.FindProject(AppContext.BaseDirectory);
+                // (0.6.4) a test version started from Downloads: asked whether that install becomes the test version - its
+                // launcher too - or a new one is made (ProjectSetup.TakesOver). A git checkout: as before.
+                if (found != null && !Directory.Exists(Path.Combine(found, ".git"))
+                    && ProjectSetup.TakesOver(OpenSmash.Core.Updater.Current, ProjectSetup.LauncherVersion(found)))
+                {
+                    var answer = UiLocale.Message(UiLocale.Interpolate($"This is OpenSmash {OpenSmash.Core.Updater.Current}, a test version. OpenSmash is already in {found}.\n\nYes: update that OpenSmash to the test version. Its save, settings and mods stay.\nNo: leave it as it is and make a new install in another folder."),
+                                                  "OpenSmash", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    if (answer == DialogResult.No) found = null;
+                    else if (answer != DialogResult.Yes) return;
+                    else
+                    {
+                        bool put = false;
+                        try
+                        {
+                            ProjectSetup.PutLauncher(found, Environment.ProcessPath!);
+                            put = true;
+                            mutex.ReleaseMutex();
+                            mutex.Dispose();
+                            Process.Start(new ProcessStartInfo(Path.Combine(found, "OpenSmash.exe")) { WorkingDirectory = found, UseShellExecute = true });
+                        }
+                        catch (Exception ex)
+                        {
+                            if (put) OpenSmash.Core.Updater.RestoreOld(Path.Combine(found, "OpenSmash.exe"));   // (Windows did not let the new one start)
+                            UiLocale.Message(UiLocale.Interpolate($"The test version could not be put in {found}: {ex.Message}\n\nClose OpenSmash there and try again. Nothing was changed."), "OpenSmash");
+                        }
+                        return;
+                    }
+                }
                 if (found == null)
                 {
                     using var first = new FirstRunForm(workDir, ProjectSetup.DefaultFolder(repo));
@@ -113,6 +147,7 @@ namespace OpenSmash.Launcher
                 using var installer = new InstallerForm(workDir, repo);
                 UiLocale.Attach(installer);
                 Application.Run(installer);
+                Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT", null);   // (NameReleaseForInstaller's, for that install only)
                 if (!installer.Installed || !GameFolder.IsBuilt(repo)) return;
             }
             using var launcher = new LauncherForm(workDir, repo, GameFolder.BuildDir(repo));
@@ -271,6 +306,10 @@ namespace OpenSmash.Launcher
             void Write(string? line)
             {
                 if (line == null) return;
+                // (0.6.4) the game started again: opened while it runs, so that its exit code can be read at its end
+                if (System.Text.RegularExpressions.Regex.Match(line, @"^\[settings\] started again as process (\d{1,9})$") is { Success: true } again)
+                    try { var p = Process.GetProcessById(int.Parse(again.Groups[1].Value)); _ = p.SafeHandle; s_again.AddOrUpdate(proc, p); }
+                    catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
                 lock (logLock)
                 {
                     try { File.AppendAllText(log, line + Environment.NewLine); } catch { }
@@ -287,11 +326,15 @@ namespace OpenSmash.Launcher
         /// (and HasExited) come with proc's own end, the first of them; WaitForExit() with no time limit waits for the end
         /// of the redirected output too, which a game started again keeps open until it ends (and all its lines are in
         /// the log by then).</summary>
-        /// <returns>proc's exit code (a game started again from its settings: the first one's, 0), null if not known</returns>
+        /// <returns>the exit code of the last of them, null if not known. (0.6.4: before, the first one's, always 0 for a game
+        /// started again from its settings: such a game's crash made no report.)</returns>
         public static Task<int?> Ended(Process proc) => Task.Run(() =>
         {
-            try { proc.WaitForExit(); return (int?)proc.ExitCode; }
+            try { proc.WaitForExit(); var last = Last(proc); if (last != proc) last.WaitForExit(); return (int?)last.ExitCode; }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return null; }
         });
+        /// <summary>proc, or the game started again from its settings after it</summary>
+        public static Process Last(Process proc) => s_again.TryGetValue(proc, out var p) ? p : proc;
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Process, Process> s_again = new();
     }
 }

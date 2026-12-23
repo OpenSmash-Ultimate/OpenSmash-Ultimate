@@ -33,6 +33,7 @@ namespace OpenSmash.Launcher
         public static async Task<string> ProjectZipUrlAsync(CancellationToken ct = default)
         {
             if (string.Equals(Environment.GetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL"), "main", StringComparison.OrdinalIgnoreCase)) return MainZipUrl;
+            if (OpenSmash.Core.Updater.IsPreRelease(OpenSmash.Core.Updater.Current)) return await PreReleaseZipUrlAsync(ct);
             // (v0.5.0) the stable channel's release first: its manifest names the commit whose archive this is
             // (tools/source_version.txt in it), the one Update compares with (OpenSmash.Core.Releases)
             try
@@ -46,6 +47,30 @@ namespace OpenSmash.Launcher
             catch { }
             string? tag = (await LatestReleaseAsync(null, ct)).Tag;   // (none, or GitHub not reachable: main, whose download then says what is wrong)
             return tag == null ? MainZipUrl : ReleaseZipUrl(tag);
+        }
+
+        /// <summary>(0.6.4) a pre-release's launcher fetches its own release's files, so launcher and files are one version (a newer
+        /// one is then an update like any other). Taken back since: the newest it may have, never an older one. 0.6.4-rc.1 asked
+        /// the stable channel here and put v0.6.3's files beside itself. GitHub not answering: an error the player reads.</summary>
+        static async Task<string> PreReleaseZipUrlAsync(CancellationToken ct)
+        {
+            var me = OpenSmash.Core.Updater.Current;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+            OpenSmash.Core.Release? r = null;
+            try
+            {
+                r = await OpenSmash.Core.Releases.OwnAsync(limit.Token)
+                    ?? await OpenSmash.Core.Releases.LatestAsync(OpenSmash.Core.Updater.Channel(null), limit.Token);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
+            {
+                throw new InvalidOperationException("GitHub did not answer, so OpenSmash " + me + " could not be downloaded. Check the internet connection and try again later. No older version was installed.", e);
+            }
+            if (r == null || me > r.Version)
+                throw new InvalidOperationException("OpenSmash " + me + " is no longer published. Download the current OpenSmash.exe from GitHub.");
+            return r.SourceZipUrl;
         }
 
         // The latest release's tag, or null when there is none. The API first; when it does not answer (no network
@@ -318,6 +343,33 @@ namespace OpenSmash.Launcher
                 if (self.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(self) && !File.Exists(copy)) File.Copy(self, copy);
             }
             catch { }
+        }
+
+        /// <summary>(0.6.4) a pre-release's launcher started outside the OpenSmash folder (from Downloads) while that folder's own
+        /// OpenSmash.exe is older: there is that launcher's version, "" or null when it says none. The game's files would go to
+        /// the pre-release, and the older launcher, started from its shortcut the next time, would take them back.</summary>
+        internal static bool TakesOver(OpenSmash.Core.SemVer me, string? there) =>
+            OpenSmash.Core.Updater.IsPreRelease(me) && (!OpenSmash.Core.SemVer.TryParse(there, out var old) || me > old);
+
+        /// <summary>the version the OpenSmash.exe in folder says, null without one</summary>
+        internal static string? LauncherVersion(string folder)
+        {
+            string exe = Path.Combine(folder, "OpenSmash.exe");
+            try { return File.Exists(exe) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "" : null; }
+            catch { return ""; }
+        }
+
+        /// <summary>this launcher in the place of folder's OpenSmash.exe (the one of before: OpenSmash.exe.old, deleted at the
+        /// next start); throws when it cannot, with the old one back in its place</summary>
+        internal static void PutLauncher(string folder, string self)
+        {
+            string exe = Path.Combine(folder, "OpenSmash.exe"), old = exe + ".old", fresh = exe + ".new";
+            File.Copy(self, fresh, true);
+            bool was = File.Exists(exe);
+            try { if (was) File.Move(exe, old, true); }
+            catch { try { File.Delete(fresh); } catch { } throw; }
+            try { File.Move(fresh, exe); }
+            catch { if (was) File.Move(old, exe, true); throw; }
         }
 
         static void Extract(string zip, string destination, Action<string, long, long> onProgress, CancellationToken ct)
