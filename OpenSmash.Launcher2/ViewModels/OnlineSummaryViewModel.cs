@@ -7,9 +7,8 @@ namespace OpenSmash.Launcher2.ViewModels;
 
 /// <summary>
 /// Settings > Online, over the tab's rows: where the game plays online now, in plain words (Public · NA East), what that
-/// means and how matches connect, how busy it is there (players online, open rooms, the server's ping), HDR's Quickplay
-/// queue while HDR mode has it, an HDR queue code left behind as if it were a Friends code (with Back to Public), and
-/// ranked's place (SSBU Arena's servers, this region; the player's tier, rating and rank when signed in).
+/// means and how matches connect, how busy it is there (players online, open rooms, the server's ping), and
+/// an HDR queue code left behind as if it were a Friends code (with Back to Public), and ranked's place (SSBU Arena's servers, this region; the player's tier, rating and rank when signed in).
 /// </summary>
 internal sealed partial class OnlineSummaryViewModel : PanelViewModel
 {
@@ -33,20 +32,17 @@ internal sealed partial class OnlineSummaryViewModel : PanelViewModel
     [ObservableProperty] private string _numbers = "";
     [ObservableProperty] private bool _isLive;
     [ObservableProperty] private string _serverText = "";
-    [ObservableProperty] private string _hdrNote = "";
     [ObservableProperty] private string _leftoverText = "";
     [ObservableProperty] private string _rankedText = "";
 
     public bool HasNumbers => Numbers.Length > 0;
     public bool HasServer => ServerText.Length > 0;
-    public bool HasHdrNote => HdrNote.Length > 0;
     public bool HasLeftover => LeftoverText.Length > 0;
     public bool HasRanked => RankedText.Length > 0;
     public string BackText => UiText.T("Back to Public");
 
     partial void OnNumbersChanged(string value) => OnPropertyChanged(nameof(HasNumbers));
     partial void OnServerTextChanged(string value) => OnPropertyChanged(nameof(HasServer));
-    partial void OnHdrNoteChanged(string value) => OnPropertyChanged(nameof(HasHdrNote));
     partial void OnLeftoverTextChanged(string value) => OnPropertyChanged(nameof(HasLeftover));
     partial void OnRankedTextChanged(string value) => OnPropertyChanged(nameof(HasRanked));
 
@@ -60,12 +56,8 @@ internal sealed partial class OnlineSummaryViewModel : PanelViewModel
         Numbers = _status.NumbersText(place);
         IsLive = place.Official && _status.Asked && !_status.LobbyDown;
         ServerText = place.Official ? string.Format(UiText.T("Server: {0}"), place.ServerText) : "";
-        HdrNote = place.HdrCode is { } code
-            ? string.Format(UiText.T("HDR is using its own Quickplay queue ({0}, {1}) while you play HDR. Your choice below comes back for everything else."),
-                code, OnlineStatus.HdrRegion(code))
-            : "";
         LeftoverText = place.Leftover
-            ? string.Format(UiText.T("\"{0}\" is HDR's Quickplay queue for {1}, left here after HDR mode ended. As a Friends code it only meets other players with the same leftover."),
+            ? string.Format(UiText.T("{0} is HDR's Quickplay code for {1}, not one you chose."),
                 place.Code, OnlineStatus.HdrRegion(place.Code))
             : "";
         RankedText = _status.RankedText(place);

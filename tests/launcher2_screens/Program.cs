@@ -252,11 +252,11 @@ if (args.Contains("--online-check"))
         for (int i = 0; i < 12; i++) { Thread.Sleep(250); Settle(); }
         var card = (OnlineSummaryViewModel)model.Settings.SelectedTab!.Top!;
         Console.WriteLine($"{label}: heading [{card.Heading}] numbers [{card.Numbers}] server [{card.ServerText}]");
-        Console.WriteLine($"  hdr [{card.HdrNote}] leftover [{card.LeftoverText}]");
+        Console.WriteLine($"  leftover [{card.LeftoverText}]");
         Console.WriteLine($"  ranked [{card.RankedText}] lobby row [{model.Settings.Sections.SelectMany(s => s.Rows).OfType<ChoiceRowViewModel>().FirstOrDefault(r => r.Spec.Key == "lobby")?.Selected?.Label}]");
         Console.WriteLine("  online_server.txt: " + Line("online_server.txt"));
     }
-    window.Height = 1400;
+    if (tall) window.Height = 1400;
     model.Show("Settings");
     Card("as found");
     Capture("online-as-found");
@@ -285,6 +285,18 @@ if (args.Contains("--online-check"))
     }
     model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "hdr");
     Capture("online-play-hdr");
+    // Ranked's leaderboard (the accounts service's public ranked_board): every region, then NA East
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "ranked");
+    var board = model.Play.Board!;
+    for (int i = 0; i < 40 && !board.HasRows && !(board.HasMessage && !board.Message.StartsWith("Asking")); i++) { Thread.Sleep(250); Settle(); }
+    for (int i = 0; i < 8; i++) { Thread.Sleep(250); Settle(); }   // (the fighter icons)
+    Console.WriteLine($"board: {board.Rows.Count} rows, message [{board.Message}], first [{board.Rows.FirstOrDefault()?.Name} {board.Rows.FirstOrDefault()?.Rating}]");
+    Capture("online-play-ranked-board");
+    board.ChooseRegionCommand.Execute(board.Regions.First(r => r.Label == "NA EAST"));
+    for (int i = 0; i < 40 && board.Rows.Count == 0; i++) { Thread.Sleep(250); Settle(); }
+    for (int i = 0; i < 8; i++) { Thread.Sleep(250); Settle(); }
+    Console.WriteLine($"board NA East: {board.Rows.Count} rows, first [{board.Rows.FirstOrDefault()?.Name}]");
+    Capture("online-play-ranked-na");
     model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "vanilla");
     Capture("online-play-vanilla");
     model.Show("Settings");

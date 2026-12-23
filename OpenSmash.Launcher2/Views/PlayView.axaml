@@ -4,6 +4,44 @@
              xmlns:c="using:OpenSmash.Launcher2.Controls"
              x:Class="OpenSmash.Launcher2.Views.PlayView"
              x:DataType="vm:PlayViewModel">
+  <UserControl.DataTemplates>
+    <!-- a leaderboard row: rank, fighters, name#tag, tier, rating -->
+    <DataTemplate DataType="vm:LeaderboardRowViewModel">
+      <Border Classes="board-row" Classes.me="{Binding IsMe}">
+        <Grid ColumnDefinitions="40,Auto,*,Auto" ColumnSpacing="10">
+          <TextBlock Text="{Binding Rank}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <ItemsControl Grid.Column="1" ItemsSource="{Binding Fighters}" VerticalAlignment="Center" Width="74">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:FighterIconViewModel">
+                <Panel Width="22" Height="22" ToolTip.Tip="{Binding Name}">
+                  <Ellipse Fill="{DynamicResource SurfaceRaisedBrush}" IsVisible="{Binding !HasImage}" />
+                  <Image Source="{Binding Image}" IsVisible="{Binding HasImage}" />
+                </Panel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
+            <TextBlock TextTrimming="CharacterEllipsis">
+              <Run Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+              <Run Text="{Binding Tag}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+            </TextBlock>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="{Binding TierBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Tier}" FontSize="12" Foreground="{Binding TierBrush}" />
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="1">
+            <TextBlock Text="{Binding Rating}" FontWeight="Bold" FontSize="15" HorizontalAlignment="Right" />
+            <TextBlock Text="{Binding Record}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
   <Panel>
     <!-- the background art: the current launcher's slashes, drawn in the palette's colors -->
     <c:SlashBackground Accent="{DynamicResource AccentColor}" Foreground="{DynamicResource TextColor}" IsHitTestVisible="False" />
@@ -13,13 +51,15 @@
     <Grid RowDefinitions="Auto,*,Auto">
       <!-- the modes -->
       <!-- how busy the official servers are, where the start plays (OnlineStatus), at the right of the modes -->
-      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="52,24,52,0"
-                  IsVisible="{Binding HasLive}">
-        <Ellipse Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" />
-        <TextBlock Text="{Binding LiveText}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-      </StackPanel>
-      <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left"
-               Margin="52,24,52,0">
+      <Grid ColumnDefinitions="Auto,*" Margin="52,24,52,0">
+      <!-- (a narrow window cuts the line short rather than running it into the modes) -->
+      <DockPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="24,0,0,0" IsVisible="{Binding HasLive}"
+                 ToolTip.Tip="{Binding LiveText}">
+        <Ellipse DockPanel.Dock="Left" Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <TextBlock Text="{Binding LiveText}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+      <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left">
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
         </ListBox.ItemsPanel>
@@ -32,8 +72,9 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+      </Grid>
 
-      <Panel Grid.Row="1" Margin="72,0,52,24">
+      <Grid Grid.Row="1" Margin="72,0,52,24" ColumnDefinitions="*,Auto">
 
         <!-- ======================== the chosen mode: its name, what it is, and its buttons -->
         <StackPanel VerticalAlignment="Center" MaxWidth="900" HorizontalAlignment="Left" Margin="0,0,0,24">
@@ -182,7 +223,41 @@
             </StackPanel>
           </Grid>
         </Border>
-      </Panel>
+
+        <!-- ======================== Ranked: SSBU Arena's leaderboard (ViewModels/LeaderboardViewModel.cs) -->
+        <Border Grid.Column="1" Classes="board" IsVisible="{Binding ShowsBoard}">
+          <DockPanel DataContext="{Binding Board}" x:DataType="vm:LeaderboardViewModel">
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+              <TextBlock Classes="section" Text="{Binding Title}" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="link" FontSize="13" Command="{Binding OpenFullCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding FullText}" Foreground="{DynamicResource AccentBrush}" />
+                  <c:Icon Data="{x:Static c:Icons.External}" Width="12" Height="12" Foreground="{DynamicResource AccentBrush}" />
+                </StackPanel>
+              </Button>
+            </Grid>
+            <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Regions}" Margin="0,0,0,10">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LeaderboardRegionViewModel">
+                  <Button Classes="region" Classes.on="{Binding IsOn}" Content="{Binding Label}"
+                          Command="{Binding $parent[ItemsControl].((vm:LeaderboardViewModel)DataContext).ChooseRegionCommand, FallbackValue={x:Null}}"
+                          CommandParameter="{Binding}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <!-- the player's own row when they are placed below the ten -->
+            <ContentControl DockPanel.Dock="Bottom" Content="{Binding Me}" IsVisible="{Binding HasMe}" Margin="0,6,0,0" />
+            <TextBlock DockPanel.Dock="Bottom" Classes="help" Text="{Binding Message}" TextWrapping="Wrap" Margin="2,8,0,0"
+                       IsVisible="{Binding HasMessage}" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Rows}" />
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </Grid>
 
       <!-- ======================== READY · the game's version · the mods on; the play log and the game files check -->
       <Border Grid.Row="2" Classes="play-strip">

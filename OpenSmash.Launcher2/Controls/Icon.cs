@@ -59,6 +59,7 @@ public static class Icons
     public static readonly Geometry ChevronDown = P("M6 9l6 6 6-6");
     public static readonly Geometry ArrowLeft = P("M19 12H5 M12 19l-7-7 7-7");
     public static readonly Geometry Folder = P("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z");
+    public static readonly Geometry External = P("M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6");
     public static readonly Geometry Users = P("M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75");
 
     /// <summary>The icon of a Settings tab (SettingCatalog.Tabs).</summary>

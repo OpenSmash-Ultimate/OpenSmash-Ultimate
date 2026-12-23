@@ -113,15 +113,17 @@ launcher minimizes when the game's window opens and comes back when it ends; a g
 crashed is said, and the crash and performance reports go out after it (signed in, and on in the settings).
 `ViewModels/PlayViewModel.cs` has the modes, the Private room panel (Host / Join by code, with the router and host
 checks) and the Yuzu room panel (Settings > Online's Yuzu room: `tools\yuzu_client.ps1` connects and starts the game).
-Ranked is SSBU Arena's `--play` (`ArenaHandoff.PlayAsync`), after HDR's workspace is left.
+Ranked is SSBU Arena's `--play` (`ArenaHandoff.PlayAsync`), after HDR's workspace is left; at its right is the ranked
+leaderboard (`ViewModels/LeaderboardViewModel.cs`: the accounts service's public `ranked_board`, top 10 for every region
+or one, the player's own row marked or pinned under them, Full leaderboard opens ssbuarena.com's).
 
 ## Online
 
 One name a code: the **Friends code** (Settings > Online: only players with the same code meet you), the **Room code**
-(Play > Private room), and **HDR's queue** (hdr1 NA, hdr2 EU, hdr3 SA), said only on HDR's card and Online's card.
+(Play > Private room), and **HDR's queue** (hdr1 NA, hdr2 EU, hdr3 SA), said only on the Play page's HDR mode.
 `Services/OnlineStatus.cs` reads where the game plays the way the game does (`online_server.txt`), with HDR mode's
 queue line told apart from the player's choice (`dump\hdr\queue.json`, `tools/hdr_queue.py`): while it is there,
-Settings shows and changes the line from before HDR. It also asks how busy the official servers are (the region's
+Settings shows and changes the line from before HDR (it does not call this out: which mode the next Play is, it cannot know). A leftover hdr code with no mark gets one quiet line with Back to Public. It also asks how busy the official servers are (the region's
 players from the accounts service every 5 minutes, open rooms from the lobby's `/status.json` every minute, the
 player's ranked row when signed in), only while Settings > Online or Play is shown. Settings > Online's card
 (`ViewModels/OnlineSummaryViewModel.cs`) says the mode in plain words and how matches connect; Play says where each
@@ -132,4 +134,4 @@ automatic and is not a row.
 ## Not built yet
 
 - Mods, News.
-- Ranked's own pages (leaderboard, replays, name tags): SSBU Arena's window still has them.
+- Ranked's replays and name tags: SSBU Arena's window still has them.

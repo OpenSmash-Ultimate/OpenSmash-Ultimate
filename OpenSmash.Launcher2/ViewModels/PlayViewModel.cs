@@ -73,6 +73,10 @@ internal sealed partial class PlayViewModel : PageViewModel
     public bool HasOnlineLine => OnlineLine.Length > 0;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasLive))] private string _liveText = "";
     public bool HasLive => LiveText.Length > 0;
+
+    /// <summary>Ranked's leaderboard, at the right while the Ranked mode is shown.</summary>
+    public LeaderboardViewModel? Board { get; }
+    public bool ShowsBoard => Board != null && SelectedMode.Id == "ranked" && !IsPrivateOpen && !IsRoomOpen;
     [ObservableProperty] private bool _isLive;
     public string ChangeText => UiText.T("Change");
 
@@ -84,8 +88,8 @@ internal sealed partial class PlayViewModel : PageViewModel
     // ---- the private room and the Yuzu room panels
     public PrivateRoomViewModel PrivateRoom { get; }
     public YuzuRoomViewModel? Room { get; }
-    [ObservableProperty] private bool _isPrivateOpen;
-    [ObservableProperty] private bool _isRoomOpen;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsBoard))] private bool _isPrivateOpen;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsBoard))] private bool _isRoomOpen;
 
     /// <summary>The game's window opened: the launcher gets out of the way (MainWindow minimizes itself).</summary>
     public event Action? StepAside;
@@ -104,6 +108,7 @@ internal sealed partial class PlayViewModel : PageViewModel
     {
         _play = play;
         _online = online;
+        if (play != null) Board = new LeaderboardViewModel(play.Account, online);
         if (online != null) online.Changed += () => Dispatcher.UIThread.Post(Refresh);
         _settings = settings;
         _openSettings = openSettings;
@@ -156,6 +161,8 @@ internal sealed partial class PlayViewModel : PageViewModel
     partial void OnSelectedModeChanged(PlayModeViewModel value)
     {
         IsPrivateOpen = false;
+        OnPropertyChanged(nameof(ShowsBoard));
+        if (_shown && value.Id == "ranked") Board?.OnShown();
         Refresh();
     }
 
@@ -163,7 +170,8 @@ internal sealed partial class PlayViewModel : PageViewModel
 
     public override void OnShown()
     {
-        if (!_shown && _online != null) { _shown = true; _online.Start(); }
+        if (!_shown) { _shown = true; _online?.Start(); }
+        if (SelectedMode.Id == "ranked") Board?.OnShown();
         Room?.Load();
         LoadPresets();
         Refresh();

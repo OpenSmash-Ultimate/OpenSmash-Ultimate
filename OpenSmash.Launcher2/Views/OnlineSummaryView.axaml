@@ -17,19 +17,16 @@
           </StackPanel>
           <TextBlock Classes="help" Text="{Binding ServerText}" IsVisible="{Binding HasServer}" />
         </WrapPanel>
-        <!-- (HDR mode has its Quickplay queue in online_server.txt now: not the player's choice) -->
-        <TextBlock Classes="help" Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold" Text="{Binding HdrNote}" TextWrapping="Wrap"
-                   IsVisible="{Binding HasHdrNote}" />
+        <!-- (an HDR queue code left as the Friends code: one press back to Public) -->
+        <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding HasLeftover}">
+          <TextBlock Classes="help" Text="{Binding LeftoverText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="640" />
+          <Button Classes="link" FontSize="14" Command="{Binding BackToPublicCommand}" VerticalAlignment="Center">
+            <TextBlock Text="{Binding BackText}" Foreground="{DynamicResource AccentBrush}" />
+          </Button>
+        </StackPanel>
         <TextBlock Classes="help" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding RankedText}" TextWrapping="Wrap"
                    IsVisible="{Binding HasRanked}" />
       </StackPanel>
-    </Border>
-    <Border Classes="notice error" IsVisible="{Binding HasLeftover}">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-        <TextBlock Text="{Binding LeftoverText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-        <Button Grid.Column="1" Classes="primary compact" Content="{Binding BackText}" Command="{Binding BackToPublicCommand}"
-                VerticalAlignment="Center" />
-      </Grid>
     </Border>
   </StackPanel>
 </UserControl>
