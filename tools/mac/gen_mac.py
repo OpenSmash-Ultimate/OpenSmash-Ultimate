@@ -1,5 +1,6 @@
 """The macOS build's C generator: tools/recomp.py, with our own compiler for Apple silicon (tools/mac/occ_arm.py) in the place
-Windows' has there (tools/occ_build.py), and the disk given back as it goes (tools/tidy.py).
+Windows' has there (tools/occ_build.py), clang's part with the guest's own arithmetic (tools/mac/nan_ops.py), and the disk given back as it goes
+(tools/tidy.py).
 
   gen_mac.py all    <exefs dir> --out <build dir> [--jobs N]          as recomp.py all --generate-only
   gen_mac.py build  <main|sdk|subsdk0|*.nro> --out <dir> [--jobs N]   as recomp.py build
@@ -25,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path[:0] = [p for p in (HERE, TOOLS) if p not in sys.path]
 import occ_arm  # noqa: E402
+import nan_ops  # noqa: E402
 import occ_build  # noqa: E402
 
 VAR = "SSBU_OCC_MAC"   # (SSBU_OCC as this was started with: recomp.py's build_all sets that one to 0 for the C alone)
@@ -108,6 +110,7 @@ def join():
 
 
 join()
+nan_ops.join()   # (the C clang gets: NaNs as Windows')
 
 
 def generate_all(rc, exefs, out, jobs, gen_jobs):
