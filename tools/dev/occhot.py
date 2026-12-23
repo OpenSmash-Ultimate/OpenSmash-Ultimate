@@ -2,6 +2,7 @@
 
     python tools/dev/occhot.py <list> <share> <counts.tsv>...
     python tools/dev/occhot.py <list> <share> --plugins <tree with dump/> <counts.tsv>...
+    python tools/dev/occhot.py <list> <clang seconds> --cost <functions.tsv>
 
 Each counts file is one stretch of play; a function's weight in it is its part of the instructions the stretch ran
 (outside the loops that only wait: --skip <address>,...). The hot functions are, for each stretch, the heaviest ones
@@ -10,7 +11,11 @@ busy one. A script module none of whose functions was counted (a fighter the run
 are copies of another fighter's hot ones: the same instructions but for the addresses in them. Run in an install (dump/exefs, dump/nro) whose module addresses are those of the counted build.
 --plugins: only the lines of the five standard plugins, the others kept as they are. Their counts are of fights in a build
 with the plugins counted (SSBU_OCC=all SSBU_OCC_COUNT=1 for them), and hot is every function that ran in the time measured,
-however little, and those that make <share> of what the plugins ran since the game started (its boot and menus)."""
+however little, and those that make <share> of what the plugins ran since the game started (its boot and menus).
+--cost: the functions that save the most time of a frame for each second of clang, until <clang seconds> of work are full.
+functions.tsv, a line a function that ran: its address, the most instructions a frame it ran in any half second of the
+counted fights, clang's milliseconds for it, 1 if it stays on clang whatever it costs. A function's lines not in the file
+stay as the list has them. This is how the list in the repo was made (its head)."""
 import hashlib
 import json
 import os
@@ -46,9 +51,12 @@ def shapes(path):
 HEAD = """# The functions that take the time of fights, rollback and online play in 13.0.5: compiled by clang at /O2, the
 # others by our own compiler (tools/occ_build.py, SSBU_OCC=1). A line a module: its name, its file's SHA-256, the
 # offsets (hex, from the module's start) of its hot functions; a module with none goes to our compiler whole.
-# Counted in the running game (tools/dev/occcount.py) and chosen by tools/dev/occhot.py. Addresses only, no game
-# content. The five standard plugins (--plugins): every function that ran in a counted fight, and those that take their
-# time from the boot to it. A plugin that is not here, or another version of one, stays on clang whole.
+# Counted half second by half second in 116 fights (every fighter, the three Miis, every normal and special the runs
+# reached, items on; tools/dev/occcount.py) and chosen by tools/dev/occhot.py --cost 600: the most time of a frame
+# saved for each second of clang. On clang whatever they cost: the functions that ran 10,000 instructions a frame, those
+# of moves no run reached, copies of a hot function that no run counted, and two that occsweep.py did not finish.
+# Addresses only, no game content. The five standard plugins (--plugins): every function that ran in a counted fight, and
+# those that take their time from the boot to it. A plugin that is not here, or another version of one, stays on clang.
 """
 
 
@@ -82,12 +90,40 @@ def plugins(out, share, tree, files):
     print(", ".join(f"{n} {len(v):,}" for n, v in sorted(of.items())))
 
 
+RATE = {True: 0.548, False: 0.2}   # cycles an instruction our compiler's code takes more than clang's (scripts; the rest: 0.067 measured, 0.2 to be safe)
+
+
+def cost(out, budget, path):
+    paths = recomp.module_paths(os.path.join(recomp.ROOT, "dump", "exefs"))
+    order = sorted((b, n) for n, b in recomp.MODULES.items() if n in paths)
+    rows, seen = [], {}
+    with open(path) as f:
+        for a, peak, ms, keep in (line.split() for line in f):
+            b, n = max(x for x in order if x[0] <= int(a, 16))
+            seen.setdefault(n, set()).add(int(a, 16) - b)
+            gain = float("inf") if keep == "1" else float(peak) * RATE[n.startswith("lua2cpp_")] / float(ms)
+            rows.append((-gain, len(rows), float(ms) / 1000, n, int(a, 16) - b))
+    on, total = {}, 0.0
+    for gain, _, seconds, n, o in sorted(rows):
+        total += seconds
+        if total <= budget or gain == -float("inf"):
+            on.setdefault(n, set()).add(o)
+    with open(out, encoding="ascii") as f:
+        lines = [line.split() for line in f if not line.startswith("#")]
+    of = {p[0]: on.get(p[0], set()) | ({int(o, 16) for o in p[2:]} - seen.get(p[0], set())) for p in lines}
+    with open(out, "w", encoding="ascii", newline="\n") as f:
+        f.write(HEAD + "".join(" ".join([p[0], p[1], *(f"{o:x}" for o in sorted(of[p[0]]))]) + "\n" for p in lines))
+    print(f"{sum(map(len, of.values())):,} functions on clang, {sum(map(len, on.values())):,} chosen of {len(rows):,}")
+
+
 def main():
     args, skip = sys.argv[1:], set()
     if "--skip" in args:
         k = args.index("--skip")
         skip = {int(a, 16) for a in args[k + 1].split(",")}
         del args[k:k + 2]
+    if "--cost" in args:
+        return cost(args[0], float(args[1]), args[3])
     if "--plugins" in args:
         return plugins(args[0], float(args[1]), args[3], args[4:])
     out, share, files = args[0], float(args[1]), args[2:]
