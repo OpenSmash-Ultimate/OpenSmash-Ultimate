@@ -1278,12 +1278,12 @@ def save_disk_apply(root=ROOT, env=None):
 
 
 def data_in_place():
-    """SSBU_DATA_IN_PLACE=1 (off unless set; Windows and Linux on x86-64): the game's encrypted data is not
+    """SSBU_DATA_IN_PLACE=1 (off unless set; Windows and Linux on x86-64, macOS on Apple silicon): the game's encrypted data is not
     decrypted into a copy in dump/modules (14 GB and over a minute of a first install) but read from the game's own
     file, decrypted as it is read (tools/nca.py romfs.crypt, runtime/hle_fs.c). The price: the game's file must
     stay where it was at install (as a romfs.bin read in place must), and each read costs its decryption (AES
     instructions: measured per GB in the handoff)."""
-    return os.environ.get("SSBU_DATA_IN_PLACE", "").strip() == "1" and not MACOS
+    return os.environ.get("SSBU_DATA_IN_PLACE", "").strip() == "1"
 
 
 def unverified_warning(report):
