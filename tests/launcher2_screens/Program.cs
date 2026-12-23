@@ -90,6 +90,19 @@ foreach (var mode in model.Play.Modes)
     {
         flyout.ShowAt(picker);
         Capture("play-server-picker");
+        // (a real click on EU's row in the open list, as the mouse does: the button's own OnClick)
+        Settle();
+        var rowButtons = ((flyout as Flyout)?.Content as Control)?.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("server-choice")).ToList() ?? [];
+        Console.WriteLine($"server picker: {rowButtons.Count} rows in the open list");
+        var euRow = rowButtons.FirstOrDefault(b => b.DataContext is ServerChoiceViewModel { Id: "eu" });
+        if (euRow != null)
+        {
+            new Avalonia.Automation.Peers.ButtonAutomationPeer(euRow).Invoke();
+            Settle();
+            Console.WriteLine($"server picker: clicked EU: setting [{OpenSmash.Core.ServerRegion.Setting(project)}] button [{model.Play.CurrentServer?.Label}] open {flyout.IsOpen}");
+            if (OpenSmash.Core.ServerRegion.Setting(project) != "eu") { Console.Error.WriteLine("server picker: a click on EU did not choose it"); failures++; }
+        }
+        else { Console.Error.WriteLine("server picker: no EU row in the open list"); failures++; }
         flyout.Hide();
     }
     else { Console.Error.WriteLine("server picker: no button"); failures++; }

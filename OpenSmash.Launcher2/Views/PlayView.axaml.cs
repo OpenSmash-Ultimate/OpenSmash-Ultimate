@@ -21,5 +21,7 @@ public sealed partial class PlayView : UserControl
         if (DataContext is ViewModels.PlayViewModel model) model.ServersOpened();
     }
 
-    void ServerChoice_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ServerPicker.Flyout?.Hide();
+    // (closed after the click: a Button runs its Command after its Click handlers, and a list closed in one runs none)
+    void ServerChoice_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => ServerPicker.Flyout?.Hide());
 }
