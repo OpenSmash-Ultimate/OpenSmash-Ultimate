@@ -5266,6 +5266,13 @@ static void vk_warm_only_run(void) {
         HANDLE g = OpenMutexA(SYNCHRONIZE, FALSE, GAME_RUNNING);
         if (g) { CloseHandle(g); stopped = 1; break; }
 #endif
+#ifndef _WIN32
+        static int menus;   /* (from here on a game that starts has its menus' pipelines) */
+        if (!menus && warm_ngroups > 1 && warm_groups[WG_BOOT].n && warm_groups[WG_BOOT].done >= (LONG)warm_groups[WG_BOOT].n) {
+            menus = 1;
+            fprintf(stderr, "[vulkan] warm only: the menus' %u records are ready after %.1f s\n", warm_groups[WG_BOOT].n, (GetTickCount64() - t0) / 1000.0);
+        }
+#endif
         static u64 said;
         if (GetTickCount64() - said >= 2000) {   /* (tools/shader_aot.py's bar reads these) */
             said = GetTickCount64();
