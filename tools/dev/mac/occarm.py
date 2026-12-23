@@ -31,7 +31,7 @@ import toolchain as tc  # noqa: E402
 from a64 import Unsupported  # noqa: E402
 from lift import ANY_SP  # noqa: E402
 
-BASE, ROOT = programs.BASE, programs.ROOT
+ROOT = programs.ROOT
 WORK = os.environ.get("OCCARM_WORK") or os.path.join(ROOT, "build", "occ", "compare")
 PARTS = max(2, (os.cpu_count() or 4) // 2)
 PRELUDE = """#include "recomp.h"
@@ -95,7 +95,7 @@ class Reference(lift.Lifter):
 def reference(sample, done, ways, today):
     """[(offset, its C, its callees)], g_<address> each. ways: {offset: [instruction]}."""
     lift.REGCACHE, lift.VCACHE, lift.ICACHE = today, False, False
-    L = Reference(sample.img, {a for a, _ in sample.funcs}, BASE, **sample.how)
+    L = sample.lifter(Reference)
     out, first = [], 0
     for a, size in done:
         L.first, L.ways = first, set() if today else {first + q for q in ways[a]}
@@ -116,7 +116,7 @@ def reference(sample, done, ways, today):
 
 
 def Plain(L):
-    p = lift.Lifter(L.img, L.entries, BASE, pads=L.pads, exact_callees=L.exact_callees, exact_callers=L.exact_callers)
+    p = lift.Lifter(L.img, L.entries, L.base, pads=L.pads, exact_callees=L.exact_callees, exact_callers=L.exact_callers)
     return p
 
 
@@ -153,10 +153,10 @@ def wants(words):
 def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=False):
     """The program that compares, and what it is about: {"exe", "done": [(offset, size)], "left": {offset: why}, ...}."""
     os.makedirs(work, exist_ok=True)
-    img, L = sample.img, sample.lifter()
+    img, L, BASE = sample.img, sample.lifter(), sample.base
     with open(os.path.join(work, "image.bin"), "wb") as f:
-        f.write(img)
-    defined = {a for a, _ in sample.funcs}
+        f.write(sample.memory)
+    defined = sample.defined
     module, ours = occ_arm.Module(L, sample.funcs, defined, test=True), os.path.join(work, f"ours{'s' * stops}{fault or ''}.o")
     t0 = time.time()
     some, left, _missing, stats = module.compile(ours, "h_", fault, stops)
@@ -169,7 +169,7 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
     for a, size in done:
         firsts[a], first = first, first + size // 4
     flags = ["-target", "arm64-apple-macos14", "-isysroot", tc.SDK, "-w", "-I", tc.RUNTIME, "-fno-strict-aliasing", "-ffp-contract=off"]
-    flags += ["-mcpu=apple-m1", "-O2"] if today else [level, "-DRT_EXACT_NAN=1"]
+    flags += ["-mcpu=apple-m1", "-O2", *(["-DRT_EXACT_NAN=1"] if "--exact-nan" in sys.argv else [])] if today else [level, "-DRT_EXACT_NAN=1"]
     files, chunk, count, called = [], [], 0, set()
     parts = []
     for x, (a, size) in zip(reference(sample, done, ways, today), done):
@@ -192,12 +192,20 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
     write(os.path.join(work, "stubs.s"), ".text\n" + "".join(
         f".globl _f_{v:x}\n.p2align 2\n_f_{v:x}:\nmovz x1, #{v & 0xFFFF}\nmovk x1, #{v >> 16 & 0xFFFF}, lsl #16\nmovk x1, #{v >> 32}, lsl #32\nb _stub_named\n"
         for v in (BASE + a for a in sorted(called))))
-    rows, table, n = [], [], 0
+    rows, table, sites, n = [], [], [], 0
     for a, size in done:
+        mine = []
+        if a in L.pads:   # (each call and where the lifter's C lands from it)
+            L.fstart, L.fend, L.sites, L._pad_at = a, a + size, L.pads[a], None
+            for i, w in enumerate(struct.unpack_from(f"<{size // 4}I", img, a)):
+                hit = L.pad_at(a + 4 * i) if w >> 26 == 0x25 or w & 0xFFFFFC1F == 0xD63F0000 else None
+                if hit:
+                    mine.append(f"{{0x{BASE + a + 4 * i + 4:x}ull, 0x{BASE + hit[1]:x}ull}}")
         lps = sorted({x[2] & ~ANY_SP for x in L.pads.get(a, [])})[:8]
         rows.append(f"{{0x{BASE + a:x}ull, g_{BASE + a:x}, h_{BASE + a:x}, {int(a in L.pads)}, {int(a in L.exact_callers)}, "
-                    f"{bases(struct.unpack_from(f'<{size // 4}I', img, a))}u, {firsts[a]}, {size // 4}, {n}, {0 if today else len(ways[a])}, "
+                    f"{bases(struct.unpack_from(f'<{size // 4}I', img, a))}u, {firsts[a]}, {size // 4}, {n}, {0 if today else len(ways[a])}, {len(sites)}, {len(mine)}, "
                     f"{len(lps)}, {{{', '.join(f'0x{BASE + x:x}ull' for x in lps) or 0}}}}},\n")
+        sites += mine
         if not today:
             ws = struct.unpack_from(f"<{size // 4}I", img, a)
             for q, end in zip(ways[a], ways[a][1:] + [size // 4]):
@@ -205,11 +213,11 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
             n += len(ways[a])
     exacts = sorted(L.exact_callees)
     write(os.path.join(work, f"rows{'s' * stops}{fault or ''}{'t' if today else ''}.c"), '#include "recomp.h"\ntypedef struct { u32 k, at, x, v, fl, ptr, small; } Way;\n'
-          "typedef struct { u64 addr; GuestFn *g, *h; int careful, exact; u32 bases, first, n, way, nway, nlp; u64 lp[8]; } Row;\n"
+          "typedef struct { u64 addr; GuestFn *g, *h; int careful, exact; u32 bases, first, n, way, nway, site, nsite, nlp; u64 lp[8]; } Row; typedef struct { u64 ret, lp; } Site;\n"
           + "".join(f"GuestFn g_{BASE + a:x}, h_{BASE + a:x};\n" for a, _ in done)
           + f'const u64 IMG_BASE = {BASE}ull; const char *IMG_PATH = "{work}/image.bin"; const u32 nrows = {len(done)}, ninsns = {first};\n'
           + f"const u64 exacts[] = {{{', '.join(f'0x{BASE + a:x}ull' for a in exacts) or 0}}}; const u32 nexacts = {len(exacts)}, stops = {int(stops)}, today = {int(today)};\n"
-          + f"const Way ways[] = {{{', '.join(table) or '{0}'}}};\nconst Row rows[] = {{\n" + "".join(rows) + "};\n")
+          + f"const Site sites[] = {{{', '.join(sites) or '{0}'}}};\n" + f"const Way ways[] = {{{', '.join(table) or '{0}'}}};\nconst Row rows[] = {{\n" + "".join(rows) + "};\n")
     own = flags[:flags.index("-fno-strict-aliasing") + 1] + ["-O2"]
     for name in ("occarm.c", "occarm_eh.cpp", "occ_landed.cpp"):   # (copies, so that each sample's objects are its own)
         with open(os.path.join(os.path.join(programs.TOOLS, "mac") if name == "occ_landed.cpp" else HERE, name)) as f:
@@ -225,10 +233,15 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
     return {"exe": exe, "done": done, "left": left, "stats": stats, "took": took, "sample": sample, "firsts": firsts}
 
 
-def run(b, states, each):
-    """(totals: Counter, how the runs ended: Counter, the first differences, for each instruction whether it was compared)"""
-    exe = b["exe"]
-    ps = [subprocess.Popen([exe, str(states), str(each), str(i), str(PARTS), f"{exe}.{i}.marks"], stdout=subprocess.PIPE, text=True)
+def run(b, states, each, marks=None):
+    """marks: go on from them, only where nothing was compared to the function's end yet, in up to that many new states.
+    (totals: Counter, how the runs ended: Counter, the first differences, for each instruction whether it was compared)"""
+    exe, env = b["exe"], dict(os.environ)
+    if marks:
+        env["MORE"] = f"{exe}.more"
+        with open(env["MORE"], "wb") as f:
+            f.write(marks)
+    ps = [subprocess.Popen([exe, str(states), str(each), str(i), str(PARTS), f"{exe}.{i}.marks"], stdout=subprocess.PIPE, text=True, env=env)
           for i in range(PARTS)]
     total, how, lines, marks = Counter(), Counter(), [], None
     for i, p in enumerate(ps):
@@ -322,7 +335,7 @@ def main():
     if what not in ("corpus", "words", "mix", "pads"):
         sys.exit(__doc__)
     seed, today, level, fault = option("--seed", 1), "--today" in sys.argv, option("--level", "-O0"), option("--fault", 0)
-    name = f"{what}-{seed}" + ("-today" if today else level if level != "-O0" else "") + (f"-{option('--size', 0)}" if "--size" in sys.argv else "")
+    name = f"{what}-{seed}" + ("-today" + "-exact" * ("--exact-nan" in sys.argv) if today else level if level != "-O0" else "") + (f"-{option('--size', 0)}" if "--size" in sys.argv else "")
     s = programs.sample(what, seed, option("--count", 0), option("--size", 0), WORK)
     b = build(s, os.path.join(work, name), fault, level, today)
     t0 = time.time()
@@ -331,7 +344,7 @@ def main():
         got = merge(got, run(build(s, os.path.join(work, name), fault, level, stops=True), 8, 8))
     report(name, b, got, time.time() - t0)
     with open(os.path.join(work, name, "unreached.json"), "w") as f:
-        json.dump({f"{BASE + a:x}": [f"{pc - a:x} {w:08x}" for pc, w in m] for a, m in unreached(b, got[3]).items()}, f, indent=0)
+        json.dump({f"{s.base + a:x}": [f"{pc - a:x} {w:08x}" for pc, w in m] for a, m in unreached(b, got[3]).items()}, f, indent=0)
     return not got[0]["wrong"]
 
 

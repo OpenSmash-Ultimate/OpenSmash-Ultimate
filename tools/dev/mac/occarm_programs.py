@@ -25,13 +25,17 @@ NOP, RET = 0xD503201F, 0xD65F03C0
 
 
 class Sample:
-    """An image and the functions of it to compare. lifter(): a new Lifter set up for it."""
+    """An image and the functions of it to compare. lifter(): a new Lifter set up for it. entries: every function start of the
+    image, when funcs is a part of them; defined: those the module's build defines."""
 
-    def __init__(self, img, funcs, **how):
-        self.img, self.funcs, self.how = img, funcs, how
+    def __init__(self, img, funcs, base=BASE, entries=None, defined=None, memory=None, **how):
+        self.img, self.funcs, self.base, self.how = img, funcs, base, how
+        self.memory = memory or img   # (what the image's addresses hold when the code runs)
+        self.entries = entries or {a for a, _ in funcs}
+        self.defined = defined or self.entries
 
-    def lifter(self):
-        return Lifter(self.img, {a for a, _ in self.funcs}, BASE, **self.how)
+    def lifter(self, kind=Lifter):
+        return kind(self.img, self.entries, self.base, **self.how)
 
 
 # ---------------------------------------------------------------------------------- compiled code

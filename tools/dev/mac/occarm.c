@@ -20,16 +20,16 @@
 
 typedef struct { u32 k, at, x, v, fl, ptr, small; } Way;   /* a block: its first instruction (its place among all), the way in (bytes), what is live there,
                                                             * which registers it takes addresses from, and which it adds to them */
-typedef struct { u64 addr; GuestFn *g, *h; int careful, exact; u32 bases, first, n, way, nway, nlp; u64 lp[8]; } Row;
+typedef struct { u64 addr; GuestFn *g, *h; int careful, exact; u32 bases, first, n, way, nway, site, nsite, nlp; u64 lp[8]; } Row;
 extern const Row rows[]; extern const Way ways[]; extern const u32 nrows, ninsns; extern const u64 IMG_BASE; extern const char *IMG_PATH;
-extern const u64 exacts[]; extern const u32 nexacts, today;
+extern const u64 exacts[]; extern const u32 nexacts, today; typedef struct { u64 ret, lp; } Site; extern const Site sites[];   /* (each call with a landing pad) */
 void throw_signal(u64 lp, u64 sp); int try_call(GuestFn *f, Cpu *c, u64 at);
 
 u32 enter_ = ~0u, steps_, ran_n, budget_; extern const u32 stops; u32 *ran_list; unsigned char *ran_, *agreed;     /* (the instrumented C's: occarm.py) */
-enum { PG = 16384, MAXP = 128, MAXCALLS = 300 };
+enum { PG = 16384, MAXP = 128 };
 static unsigned char *image; static u64 image_len;
 static struct { u64 at; } pages[MAXP]; static int npages; static unsigned char orig[MAXP][PG];
-static u64 seed; static int kind; static const Row *row; static sigjmp_buf out; static volatile int why;
+static u64 maxcalls = 300, seed; static int kind; static const Row *row; static sigjmp_buf out; static volatile int why;
 static u64 digest, ncalls, trap_pc, trap_why, looked, last_fault; static Cpu atend; static long threw;
 enum { RET = 1, TRAP, THROWN, STOP, CALLS, FAULT, TIME, PAGES, ILL, LONG, KINDS };
 static const char *WHY[] = {"?", "return", "trap", "thrown", "stop", "calls", "fault", "time", "pages", "ill", "long"};
@@ -105,17 +105,21 @@ static void add(u64 v) { digest = mix(digest * 31 + v + 0x1234567); }
 /* ---- the calls */
 static int is_exact(u64 a) { for (u32 i = 0; i < nexacts; i++) if (exacts[i] == a) return 1; return 0; }
 static void stub(Cpu *c, u64 what, int exact) {
-    add(what); add(ncalls); exact |= row->exact;
+    u64 from = c->x[30]; add(what); add(ncalls); exact |= row->exact;
     for (int i = 0; i < 31; i++) if (row->careful || exact || i < 19 || i > 28) add(c->x[i]);
     add(c->sp); for (int i = 0; i < 32; i++) add(c->v[i].d[0]), add(c->v[i].d[1]);
     add(c->fpcr); add(c->fpsr); add(c->tpidr);
-    if (++ncalls > MAXCALLS) { why = CALLS; siglongjmp(out, 1); }
+    if (++ncalls > maxcalls) { why = CALLS; siglongjmp(out, 1); }
     u64 r = seed * 1000003 + ncalls * 64;
     for (int i = 0; i < 31; i++) if (i < 19 || i == 30 || exact) c->x[i] = word(r + i);
     vectors(c, r * 77); c->fpsr ^= mix(r) & 0x1F;
-    if (row->nlp && mix(r + 555) % 3 == 0) {                   /* a guest exception: the unwinder put the frame's registers back */
+    static const u32 RARE[] = {~0u, 3, 40, 10};                /* (some runs throw at none of their calls, some at many) */
+    if (row->nlp && RARE[seed / 1000003 & 3] != ~0u && mix(r + 555) % RARE[seed / 1000003 & 3] == 0) {
+        /* a guest exception: the unwinder put the frame's registers back. Mostly for this call's landing pad; else it leaves the function */
+        u64 lp = row->lp[mix(r + 556) % row->nlp];
+        if (mix(r + 558) % 8) for (u32 i = 0; i < row->nsite; i++) if (sites[row->site + i].ret == from) lp = sites[row->site + i].lp;
         for (int i = 19; i < 30; i++) c->x[i] = word(r + i);
-        threw++; throw_signal(row->lp[mix(r + 556) % row->nlp], c->sp + (mix(r + 557) % 8 == 0 ? 16 : 0));
+        threw++; throw_signal(lp, c->sp + (mix(r + 557) % 8 == 0 ? 16 : 0));
     }
     __asm__ volatile("msr nzcv, %0" ::"r"(mix(r) << 28 & 0xF0000000) : "cc");
 }
@@ -146,6 +150,7 @@ int call_checked(GuestFn *f, Cpu *c, u64 at);
 #define CHKX(n) "sub x1, x" n ", #" n "\norr x0, x0, x1\n"
 #define CHKD(n, m) "fmov x1, d" n "\nsub x1, x1, #" m "\norr x0, x0, x1\n"
 __asm__(".text\n.p2align 2\n.globl _call_checked\n_call_checked:\n.cfi_startproc\nstp x29, x30, [sp, #-176]!\nmov x29, sp\n.cfi_def_cfa w29, 176\n.cfi_offset w30, -168\n.cfi_offset w29, -176\n"
+        ".cfi_offset w19, -160\n.cfi_offset w20, -152\n.cfi_offset w21, -144\n.cfi_offset w22, -136\n.cfi_offset w23, -128\n.cfi_offset w24, -120\n.cfi_offset w25, -112\n.cfi_offset w26, -104\n.cfi_offset w27, -96\n.cfi_offset w28, -88\n.cfi_offset b8, -80\n.cfi_offset b9, -72\n.cfi_offset b10, -64\n.cfi_offset b11, -56\n.cfi_offset b12, -48\n.cfi_offset b13, -40\n.cfi_offset b14, -32\n.cfi_offset b15, -24\n"   /* (what an exception that leaves the function has to put back) */
         PAIRS("stp") "add x8, x0, x2\nmov x0, x1\n" EACH(SETX) EACHD(SETD) "mov x9, #0xf0000000\nmsr nzcv, x9\nblr x8\nmov x0, #0\n" EACH(CHKX) EACHD(CHKD)
         "mov x1, sp\nsub x1, x1, x29\norr x0, x0, x1\nmrs x1, fpcr\norr x0, x0, x1\ncmp x0, #0\ncset w0, ne\nmov sp, x29\n" PAIRS("ldp") "ldp x29, x30, [sp], #176\nret\n.cfi_endproc\n");
 
@@ -205,12 +210,18 @@ int main(int n, char **v) {
     static char stack[1 << 17]; stack_t ss = {.ss_sp = stack, .ss_size = sizeof stack}; sigaltstack(&ss, 0);
     struct sigaction sa = {0}; sa.sa_sigaction = on_fault; sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
     int sigs[] = {SIGSEGV, SIGBUS, SIGVTALRM, SIGILL, SIGTRAP}; for (int i = 0; i < 5; i++) sigaction(sigs[i], &sa, 0);
+    /* (MORE=<marks>: only the blocks with something no run compared to the function's end yet, until one does) */
+    const char *more = getenv("MORE"); int first = more ? 1000 : 0; if (more) { maxcalls = 6000; f = fopen(more, "rb"); if (!f || fread(agreed, 1, ninsns, f) != ninsns) return 9; fclose(f); }
     static long count[KINDS][KINDS]; long same = 0, wrong = 0, cut = 0, fwrong = 0; static Res a, b;
     for (u32 i = 0; i < nrows; i++) {
         const Row *w = row = &rows[i]; if ((int)(i % (u32)parts) != part || (only && w->addr != only)) continue;
         int any = 0;
-        for (u32 y = 0; y <= w->nway; y++) for (int s = 0; s < (y ? each : whole); s++) {
+        for (u32 y = 0; y <= w->nway; y++) for (int s = first; s < first + (y ? each : whole); s++) {
             if (one >= 0 && s != one) continue;
+            if (more) {
+                u32 q = y ? ways[w->way + y - 1].k : w->first, e = y < w->nway ? ways[w->way + y].k : w->first + w->n; while (q < e && agreed[q] & 1) q++;
+                if (q >= e) break;
+            }
             u32 k = y ? ways[w->way + y - 1].k : ~0u; u64 at = y ? ways[w->way + y - 1].at : 0;
             seed = (u64)s * 1000003 + i * 7ull + (u64)y * 100019 + 1; kind = (int)((s + y + i) % 6);
             static const u32 BUDGET[] = {2, 3, 2, 6, 2, 20, 3, 60}; u32 budget = stops ? BUDGET[s & 7] : 0; const Way *in = y ? &ways[w->way + y - 1] : 0; u32 bases = in && s & 1 ? 0 : w->bases;
