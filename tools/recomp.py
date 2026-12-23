@@ -2014,6 +2014,7 @@ def link(dirs, exe, rt_dir=None, steps=None):
         if linking:   # (no error of its own is said over the compiler's; without its stamp it is made again)
             linking.exception()
         return False
+    ladder.remove_abandoned(rt_dir)   # (as compile_dirs: what a killed build's compilers left)
     objs = [os.path.join(rt_dir, n[:-2] + ".obj") for n in sources] + [check, table[:-2] + ".obj", kind_room[:-2] + ".obj"]
     if os.path.isfile(decode_src):
         objs.append(decode_obj)
