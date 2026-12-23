@@ -2,7 +2,8 @@
  * given states, with every function they reach replaced by a deterministic stub, and records the state at return.
  * Usage: occtest_calls <image> <image base, hex> <in.bin> <out.bin> [rounds]
  * With rounds, each run that returned is repeated that often from the same state (the memory it wrote put back, the
- * callees replaced by copies of what they returned the first time) and its fewest cycles go to `cycles`.
+ * callees replaced by copies of what they returned the first time) and its fewest cycles go to `cycles`. In a program with
+ * counters `cycles` is the run's guest instructions instead.
  *
  * Memory: a page touched for the first time (whatever the pointer, if user space can hold it) is mapped on the spot,
  * filled from its address alone - mostly pointers to more such pages, small numbers, floats - so a run goes on where it
@@ -209,6 +210,17 @@ static u64 bench(GuestFn *fn, const struct In *in, int rounds) {
     return best;
 }
 
+/* A program with counters (SSBU_OCC_COUNT=1; tools/occ_opt.c, .occcnt: address, entries, instructions, 0): the instructions run so far. */
+static u64 *counted; static size_t ncounted;
+static void find_counters(void) {
+    u8 *me = (u8 *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(me + ((IMAGE_DOS_HEADER *)me)->e_lfanew);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        if (!memcmp(s[i].Name, ".occcnt", 8)) { counted = (u64 *)(me + s[i].VirtualAddress); ncounted = s[i].Misc.VirtualSize / 32; }
+}
+static u64 instructions(void) { u64 n = 0; for (size_t i = 0; i < ncounted; i++) n += counted[4 * i + 2]; return n; }
+
 int main(int argc, char **argv) {
     if (argc < 5) { fprintf(stderr, "usage: occtest_calls <image> <base> <in.bin> <out.bin>\n"); return 2; }
     dump = getenv("OCCTEST_DUMP") != NULL;
@@ -234,6 +246,7 @@ int main(int argc, char **argv) {
     struct Out *out = calloc(count, sizeof *out);
     if (fread(in, sizeof *in, count, f) != count) return 2;
     fclose(f);
+    find_counters();
     AddVectoredExceptionHandler(1, on_fault);
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &runner, 0, FALSE, DUPLICATE_SAME_ACCESS);
     CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, NULL));
@@ -246,7 +259,9 @@ int main(int argc, char **argv) {
         cpu.fpsr = flags_of(&in[t]);
         struct Out *o = &out[t];
         calls = trace = 0; budget = 400; throws = in[t].throws;
+        u64 before = instructions();
         o->fault = run(rt_funcs[in[t].idx].fn, &cpu);
+        u64 insns = instructions() - before;
         o->calls = calls; o->trace = occt_plugin ? mix(trace ^ cpu.fpsr) : trace;
         memcpy(o->x, cpu.x, sizeof cpu.x);
         o->sp = cpu.sp;
@@ -259,7 +274,8 @@ int main(int argc, char **argv) {
         for (int i = 0; i < npages; i++)
             for (u64 a = pages[i]; a < pages[i] + 4096 && a < base + image_size; a += 8)
                 if (*(u64 *)a != *(u64 *)(pristine_image + (a - base))) note(a, *(u64 *)(pristine_image + (a - base)));
-        if (argc > 5 && !o->fault) o->cycles = bench(rt_funcs[in[t].idx].fn, &in[t], atoi(argv[5]));
+        if (counted) o->cycles = o->fault ? 0 : insns;   /* (not a time then) */
+        else if (argc > 5 && !o->fault) o->cycles = bench(rt_funcs[in[t].idx].fn, &in[t], atoi(argv[5]));
         for (int i = 0; i < nblocks; i++) VirtualFree((void *)blocks[i], 0, MEM_RELEASE);
         for (int i = 0; i < npages; i++) {
             for (u64 a = pages[i]; a < pages[i] + 4096 && a < base + image_size; a += 8) {

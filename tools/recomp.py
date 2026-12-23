@@ -1335,10 +1335,10 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     patches = code_patches(mod, name)
     write_if_changed(os.path.join(outdir, "plugin_patches.txt"),   # (tools/skyline.py stale_hooks compares)
                      "".join(f"{o:x} {v:08x} {w:08x}\n" for o, v, w in plugin_patches(name)))
-    def split(some, budget):   # (a function bigger than the budget gets a file to itself)
+    def split(some, budget, alone=()):   # (a function bigger than the budget, or of alone, gets a file to itself)
         chunks, cur, count = [], [], 0
         for a, size in some:
-            if cur and count + size // 4 > budget:
+            if cur and (count + size // 4 > budget or a in alone or cur[-1][0] in alone):
                 chunks.append(cur)
                 cur, count = [], 0
             cur.append((a, size))
@@ -1351,7 +1351,8 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     if occ_build.tier() == 1 and os.environ.get("SSBU_FLAGS_XFER") == "1":   # (a plugin's flags: only tools/occ_opt.c)
         to_occ = set()
     hot = bool(to_occ) and occ_build.mode() == "hot"
-    chunks = split([f for f in funcs if f[0] not in to_occ], min(per_file, occ_build.HOT_PER_FILE) if hot else per_file)
+    chunks = split([f for f in funcs if f[0] not in to_occ], min(per_file, occ_build.HOT_PER_FILE) if hot else per_file,
+                   occ_build.SLOW.get(name, ()) if hot else ())
     own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])
     defined = {a for a, _ in funcs}
     missing, manifest, bad, unresolved, problems = set(), [], 0, [], []
@@ -1486,7 +1487,7 @@ def plan(outdir, times=None):
         reason = ladder.check(record, obj, *keys[obj], src, start)
         if reason:
             why[reason] += 1
-            model = progress.TABLE if name == "g_module.c" else progress.level_cost(insns, left, opt)
+            model = progress.TABLE if name == "g_module.c" else occ_build.slow_file(os.path.basename(outdir), insns, biggest) or progress.level_cost(insns, left, opt)
             rel = os.path.relpath(src, build_folder(outdir)).replace(os.sep, "/")
             digest = record.source(src)[0]
             measured = times.measured(rel, digest, opt)

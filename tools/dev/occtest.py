@@ -11,6 +11,8 @@ leaf (default): functest.py's test - leaf functions (no calls out) run from rand
 calls: functions with calls, landing pads and indirect branches, no reference emulator: every function they call is a
   stub that mixes the registers into x0-x18 and v0-v7 deterministically (and rt_lookup gives a stub for any address),
   so the C path's exe and occ's must leave byte-identical states, memory included.
+  --bench <rounds>: the cycles of both on the same runs, and the guest instructions of each run (a third program, with
+  counters): what a million instructions cost on each side.
   --plugin 1: the module is a Skyline plugin, built the way recomp.build builds one (no register cache, the flags
   crossing calls in FPSR, jumps into the middle of a table of code); the stubs then see and change every register and the flags.
 Exit code 0: no differences."""
@@ -98,7 +100,7 @@ def rand_state(rng):
 
 def run_pair(args):
     exes, image, base, records, work, tag = args[:6]
-    alone = len(args) > 6   # (a run that differed, on its own in a fresh process)
+    alone = len(args) > 6 and args[6]   # (a run that differed, on its own in a fresh process)
     inp = os.path.join(work, f"in-{tag}.bin")
     with open(inp, "wb") as f:
         f.write(records)
@@ -120,15 +122,15 @@ def run_pair(args):
         # (a stray write of an earlier run may have reached this process's own memory: only a run that differs on its
         # own, twice, counts)
         rec = records[t * isize:(t + 1) * isize]
-        if alone or all(run_pair((exes, image, base, rec, work, f"{tag}-{t}", True))[1] for _ in range(2)):
+        if alone or all(run_pair((exes[:3], image, base, rec, work, f"{tag}-{t}", True))[1] for _ in range(2)):
             bad.append((idx, why))
         else:
             kinds["not different alone (or only slower)"] += 1
 
     for t in range(len(records) // isize):
         idx = struct.unpack_from("<I", records, t * isize)[0]
-        c, o, again = (struct.unpack_from(OUT_FMT, raw, t * size) for raw in raws)
-        cyc = c[101], o[101]
+        c, o, again, *count = (struct.unpack_from(OUT_FMT, raw, t * size) for raw in raws)
+        cyc = c[101], o[101], count[0][101] if count else 0
         c, o, again = c[:101], o[:101], again[:101]
         if c != again and c != o:   # (a stray pointer into this process's own memory: the C path differs from itself)
             kinds["reads the test's own memory"] += 1
@@ -295,10 +297,17 @@ def calls_mode():
     print(f"{len(chosen):,} functions ({sum(1 for a in own if a in pads):,} with landing pads, {len(ext):,} stubbed callees), "
           f"{sum(s for _a, s, _c, _k in chosen) // 4:,} instructions; occ {len(done):,}, left {Counter(left.values()).most_common(4)}, "
           f"{len(helpers):,} helpers, {stats}")
+    exes = [c_exe, o_exe, c_again]
+    if ROUNDS:
+        os.environ["SSBU_OCC_COUNT"] = "1"
+        counting = os.path.join(work, "calls_cnt.obj")
+        emit(lifter, [(a, s) for a, s, _c, _k in chosen], counting)
+        del os.environ["SSBU_OCC_COUNT"]
+        exes.append(cc.link([hfile[:-2] + ".obj", rest[:-2] + ".obj", counting, table[:-2] + ".obj", harness], os.path.join(work, "calls_cnt.exe")))
     isize = struct.calcsize(IN_FMT)
     recs = [struct.pack("<II", i, rng.choice((0, 0, 7, 40))) + rand_state(rng) for i in range(len(chosen)) for _ in range(states)]
     step = max(1, len(recs) // (jobs * 4))
-    jobs_ = [((c_exe, o_exe, c_again), image_path, base, b"".join(recs[k:k + step]), work, k) for k in range(0, len(recs), step)]
+    jobs_ = [(exes, image_path, base, b"".join(recs[k:k + step]), work, k) for k in range(0, len(recs), step)]
     assert all(len(r) == isize for r in recs[:1])
     kinds, bad, full, timed = Counter(), [], set(), []
     with Pool(jobs) as pool:
@@ -312,10 +321,10 @@ def calls_mode():
     if timed:   # (--bench: cycles at best, the same runs; the callees' copies and the timer itself are in both)
         same = [t for t in timed if t[2]]
         tc, to = sum(t[1] for t in same), sum(t[2] for t in same)
-        print(f"cycles: {len(same):,} runs, C {tc:,} occ {to:,} ({to / tc:.3f}x); calls {sum(t[3] for t in same):,}; "
+        print(f"cycles: {len(same):,} runs, C {tc:,} occ {to:,} ({to / tc:.3f}x); calls {sum(t[4] for t in same):,}; instructions {sum(t[3] for t in same):,}; "
               f"occ slower in {sum(t[2] > t[1] * 1.05 + 5 for t in same):,}, faster in {sum(t[1] > t[2] * 1.05 + 5 for t in same):,}")
         with open(os.path.join(work, "bench.tsv"), "w") as f:
-            f.writelines(f"{base + chosen[i][0]:x}\t{chosen[i][1] // 4}\t{a}\t{b}\t{n}\n" for i, a, b, n in same)
+            f.writelines(f"{base + chosen[i][0]:x}\t{chosen[i][1] // 4}\t{a}\t{b}\t{k}\t{n}\n" for i, a, b, k, n in same)
     failing = Counter(i for i, _w in bad)
     print(f"DIFFERENT: {len(bad):,} runs in {len(failing):,} functions")
     for i, n in failing.most_common(int(arg("--show", "8"))):

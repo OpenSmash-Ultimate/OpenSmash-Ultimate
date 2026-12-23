@@ -3,7 +3,7 @@
 own C statements, with a record of what the runs reached.
 
 Usage: occsweep.py <dump folder> --work DIR [--modules main,sdk,...|all] [--rounds 8] [--states 16] [--jobs 12]
-                   [--source occ_opt.c] [--only addr,...] [--max N] [--minutes N] [--resume]
+                   [--source occ_opt.c] [--only addr,...] [--max N] [--minutes N] [--resume] [--clang 0|1] [--fault store|load]
 
 tools/dev/occtest.py compares a sample of the functions with clang's code. This one leaves none out: the reference needs no
 compile of the functions (occsweep.c interprets the guest code; only the distinct statements are compiled), so a module
@@ -16,6 +16,10 @@ round has an entry (occ_opt.c, In.enter) at some of the blocks not yet run and o
 taken with everything in the context and any flags, as the interpreter starts there too. An entry changes the code of its
 own block's head and of the jumps to it, so what a run did in the block it started in does not count; the blocks after it are
 as they are in the game.
+--clang 1: not occ's code but clang's, of the C the build gives it (/O2) with the generator's switches of the environment
+(SSBU_VCACHE, SSBU_ICACHE); 0 the same with both off. Runs start at functions only (the rounds before --turning's), and one that
+ends at a bad access without all being the same there says nothing: clang may drop a load nobody needs and move others. --fault: the C spoilt, one store or read back of
+tools/vcache.py left out in each function that has one.
 --minutes: no new round after that long; what is known is kept in <work>/<module>/state.npz, and --resume goes on from it.
 Printed: the functions run, the share of instructions and of branch ways that a run which agreed went over, and every
 difference. A function the scripts have in common is checked once. Exit code 0: no difference, and every module done with. A program that ends in a function counts as a difference there; one
@@ -46,6 +50,12 @@ NUMBER = re.compile(r"(?<![\w.])(?<![pP][+-])(0x[0-9A-Fa-f]+|\d+)(ull|ll|u|)(?![
 KIND = {"ull": "p[{}]", "ll": "(i64)p[{}]", "u": "(u32)p[{}]", "": "(int)p[{}]"}
 HEAD = occ.HELPER_HEAD + occ.HELPER_MACROS
 START = time.time()
+CLANG = None if "--clang" not in sys.argv else sys.argv[sys.argv.index("--clang") + 1] == "1"
+if CLANG is not None:
+    os.environ["OCCSWEEP_CLANG"] = "1"
+    if not CLANG:
+        os.environ.pop("SSBU_VCACHE", None)
+        os.environ.pop("SSBU_ICACHE", None)
 templates, constant = {}, set()   # statement with its numbers as arguments -> name; those that must keep them
 
 
@@ -132,7 +142,8 @@ class Sweep:
         import lift
         lift.DYNAMIC_JUMPS = self.plugin
         try:
-            self.lifter = Lifter(self.img, set(found), base, pads=pads, **more)
+            self.lift_as = (set(found), base), {"pads": pads, **more}
+            self.lifter = Lifter(self.img, *self.lift_as[0], **self.lift_as[1])
             self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in funcs])
             self.module.open = True
         finally:
@@ -276,6 +287,8 @@ class Sweep:
     def build(self, lib, code, todo, enter=()):
         """The program with occ's code for these guest words, and entries at these."""
         path, obj, exe = (os.path.join(self.work, n) for n in ("code.bin", "round.obj", "sweep.exe"))
+        if CLANG is not None:
+            return self.by_clang(lib, code, todo, path, exe)
         code.tofile(path)
         todo.astype("u1").tofile(path + ".todo")
         self.module.enter = (np.asarray(enter, "<u4") * 4).astype("<u4").tobytes()
@@ -286,6 +299,40 @@ class Sweep:
         if stats["failed_check"] or now != self.done:
             raise SystemExit(f"{self.name}: other functions left out than before ({stats})")
         cc.link([lib["harness"], *self.objects, *lib["objects"], obj], exe, ["/OPT:NOREF", "/HIGHENTROPYVA"])
+        return exe, path
+
+    def by_clang(self, lib, code, todo, path, exe):
+        """The program with clang's code: the functions still to run, the others empty."""
+        import vcache
+        from lift import Lifter
+        code.tofile(path)
+        todo.astype("u1").tofile(path + ".todo")
+        open(path + ".enter", "wb").close()
+        lifter = Lifter(code.tobytes()[:len(self.img)], *self.lift_as[0], **self.lift_as[1])
+        base, files, size = self.base, [[]], 0
+        for (a, z), t in zip(self.funcs, todo):
+            if size > 6000:
+                files.append([])
+                size = 0
+            name = f"void f_{base + a:x}(Cpu *c)"
+            if not t:
+                files[-1].append((set(), f"void g_{base + a:x}(Cpu *c) {{ (void)c; }}\n"))
+                continue
+            text, _why, callees = lifter.lift_function(a, z)
+            assert text.count(name) == 1, text[:200]
+            text = text.replace(name, name.replace("f_", "g_"))
+            if arg("--fault"):
+                head, sep, body = text.partition("\n    V128 ")
+                body = re.sub({"store": r"c->v\[(\d+)\] = v_\1; ", "load": r"(?<!V128 )\bv_(\d+) = c->v\[\1\]; "}[arg("--fault")], "", body, count=1)
+                text = head + sep + body
+            files[-1].append((callees | {a}, text))
+            size += z // 4
+        src = []
+        for n, some in enumerate(files):
+            src.append(os.path.join(self.work, f"clang{n:03d}.c"))
+            write(src[-1], '#include "recomp.h"\n' + vcache.PRELUDE + "".join(f"GuestFn f_{base + c:x};\n" for c in sorted(set().union(*(c for c, _t in some)))) + "\n".join(t for _c, t in some))
+        objects = cc.compile_many(src, self.jobs)
+        cc.link([lib["harness"], *self.objects, *lib["objects"], *objects], exe, ["/OPT:NOREF", "/HIGHENTROPYVA"])
         return exe, path
 
     def globals(self):
@@ -462,7 +509,7 @@ class Sweep:
                 turned ^= one_way & (rng.random(len(w)) < (0.0, 0.15, 0.04, 0.4)[r % 4])   # (and some more: a long function has hundreds)
             history |= turned.astype("u8") << np.uint64(r)
             exe, path = self.build(lib, self.turn(turned), todo, enter)
-            image = self.filled if r >= turning and r & 2 else self.image
+            image = self.filled if (r >= turning and r & 2 if CLANG is None else r & 1) else self.image
             fresh, ended = self.go(exe, path, image, todo, enter, turned, states, seed, r, diffs, kept, runs)
             if self.holes:   # (state.npz is as before this round: --resume does it again, the same)
                 break
@@ -491,6 +538,8 @@ class Sweep:
 def main():
     dump, work = sys.argv[1], arg("--work")
     jobs, rounds, states, seed = int(arg("--jobs", "12")), int(arg("--rounds", "8")), int(arg("--states", "16")), int(arg("--seed", "1"))
+    if CLANG is not None:
+        rounds = min(rounds, int(arg("--turning", "6")))   # (from there on runs start in the middle)
     if rounds > 64:
         raise SystemExit("--rounds: 64 at most")
     if arg("--source"):
