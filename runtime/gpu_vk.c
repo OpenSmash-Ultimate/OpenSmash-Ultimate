@@ -7194,6 +7194,7 @@ static void pipeline_cache_drop_tick(void) {
         if (off_frames == 60) fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP=2: the fight made no pipeline: the cache stays dropped (not read back)\n");
         return;
     }
+    if (net_match_now()) return;   /* (an online match may be loading: once it is over) */
     if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) {
         pc_fought = 0;
         HANDLE t = CreateThread(NULL, 0, pc_restore_thread, NULL, 0, NULL);
@@ -7206,8 +7207,10 @@ static void pipeline_cache_drop_tick(void) {
  * waits for: first the pipeline cache, then the shader modules. In that order: with modules gone, the cache's destroy takes
  * 1.5-2.2 s instead of 40-70 ms and holds the drawing thread up (measured on an RX 6800 XT) - so once some are gone the cache
  * is never dropped again in this run: one a fight brought back stays.
- *  - Nothing of it runs in a fight: the cache's part comes first and is short, the modules' stops as the fight begins.
- *  - Not while the warm start still makes pipelines or has some left (they need both): the next match's loading does it.
+ *  - Nothing of it starts in a fight: both parts look first, and the modules' stops as the fight begins.
+ *  - Not while the warm start still makes pipelines (they need both): the next match's loading does it.
+ *  - A warm start stopped at its memory limit (warm_left_budget: it does not go on in this run) is over too. The pipelines it
+ *    left are made at their first draw, from the cache: that one stays, and the modules go (one needed again is made again).
  *  - Not for a networked match: this PC's loading must not get longer for the other players.
  *  - Only while memory is short (memory_short), unless one of the two switches is set by hand. */
 static int memory_short(void) {   /* (less than a quarter of the memory free, or less than 6 GB) */
@@ -7218,9 +7221,13 @@ static volatile LONG memory_cleaning;
 static DWORD WINAPI memory_cleanup(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-    if (pc_state == 1) pc_drop();
-    /* (the cache not dropped this time - it was being saved, or on its way back: the modules wait for it too) */
-    if (mod_recs && (!pc_drop_mode || pc_lost || !pipeline_cache || pc_state == 2 || mod_gone)) mod_sweep(1);
+    if (pc_state == 1) {
+        if (game_fight_on_vk()) InterlockedExchange(&pc_state, 0);   /* (this thread came to run only in the fight: the next match's loading) */
+        else pc_drop();
+    }
+    /* (the cache not dropped this time - being saved, on its way back, or the fight had begun: the modules wait for it too.
+     * One that stays for good, warm_left_budget, does not hold them) */
+    if (mod_recs && (!pc_drop_mode || pc_lost || !pipeline_cache || pc_state == 2 || mod_gone || warm_left_budget)) mod_sweep(1);
     InterlockedExchange(&memory_cleaning, 0);
     return 0;
 }
@@ -7232,12 +7239,12 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     }
     pc_mode_read();
     if (!pc_drop_mode && !mod_recs) return;
-    const char *no = net_match_now() ? "a networked match" : warm_running || warm_left_budget ? "the warm start has pipelines left to make"
+    const char *no = net_match_now() ? "a networked match" : warm_running ? "the warm start still makes pipelines"
                      : !forced && !memory_short() ? "enough memory is free" : NULL;
     if (no) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, %s\n", no); return; }
     pc_fought = 0;
     if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
-    if (pc_drop_mode && !pc_lost && !mod_gone && !saving && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
+    if (pc_drop_mode && !pc_lost && !mod_gone && !saving && !warm_left_budget && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
     HANDLE t = CreateThread(NULL, 0, memory_cleanup, NULL, 0, NULL);
     if (t) CloseHandle(t);
     else { InterlockedCompareExchange(&pc_state, 0, 1); InterlockedExchange(&memory_cleaning, 0); }
