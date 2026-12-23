@@ -57,6 +57,7 @@ int rb_online_match_reported(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_online_self_cut(void) { return 0; }    /* (hle_online_delay.c) */
 int rb_mastery_take(MatchMastery *out, int me) { (void)me; memset(out, 0, sizeof *out); return 0; }   /* (hle_online_delay.c: no fight read here) */
 int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fight read here) */
+int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollbacks = -1; return 0; }   /* (gpu_vk.c: a lost device's report) */
 #else
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -5158,6 +5159,13 @@ int rb_online_match_now(void) { return net_mode == 2 && net_online && online_mat
 /* (ipc_vi.c, low_latency's hold) a fight of net mode under way - Online, a relay's or a direct link's - with no run-ahead:
  * the frames before its first safe point and after its end are left out (rb_on is fixed at boot, the hold follows this) */
 int rb_net_fight_now(void) { return net_mode == 2 && net_armed && S.in_fight && !ra_engaged; }
+/* (gpu_vk.c, a lost device's report) The fight under way: its frame, and its rollbacks so far (-1: not a fight with rollback
+ * netcode, whose count would be the last such fight's). 0: no fight, or none counted (rollback and run-ahead off). */
+int rb_fight_counts(long long *frame, long long *rollbacks) {
+    *frame = S.frames;
+    *rollbacks = rb_net_fight_now() || net_mode == 1 ? net_rollbacks : -1;   /* (1: loop mode, a test's) */
+    return S.in_fight;
+}
 /* (gpu_overlay.c, the render thread, twice a second) the ping overlay's numbers: players 0 outside an online rollback fight */
 int rb_net_ping_view(NetPingView *v) {
     memset(v, 0, sizeof *v);

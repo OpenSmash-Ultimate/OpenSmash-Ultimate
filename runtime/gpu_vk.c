@@ -7039,6 +7039,16 @@ static void lost_report(const char *doing) {
     fprintf(stderr, "[vulkan] device lost while %s, frame %llu (%llu shown)\n", doing, (unsigned long long)now, (unsigned long long)gfx_stat_presented);
     lost_guests();
     lost_driver_words();
+    {   /* (counted anyway while playing; read here as they stand, from another thread) */
+        int rb_fight_counts(long long *frame, long long *rollbacks);   /* (hle_rb_core.c) */
+        long long at = 0, rolled = 0;
+        char fight[96] = "no fight frames counted (no fight, or rollback off)";
+        if (rb_fight_counts(&at, &rolled)) {
+            if (rolled < 0) snprintf(fight, sizeof fight, "fight frame %lld, a fight without rollback", at);
+            else snprintf(fight, sizeof fight, "fight frame %lld, rollbacks so far %lld", at, rolled);
+        }
+        fprintf(stderr, "[vulkan]   reads of guest memory the game gave back: %llu; %s\n", (unsigned long long)vk_stat_gone_reads, fight);
+    }
     enum { PROGRAMS = 512 };
     static const VShader *seen[PROGRAMS];
     u32 n = 0;
