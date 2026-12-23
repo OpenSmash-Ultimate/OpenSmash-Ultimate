@@ -49,7 +49,7 @@ internal sealed partial class ArenaViewModel : PanelViewModel
     public string OpenSettingsText => UiText.T("Open SSBU Arena's settings");
     public string ChooseFolderText => UiText.T("Choose a folder…");
     public string DetailsText => UiText.T("Details");
-    public string AboutText => UiText.T("SSBU Arena is the ranked 1v1 game, built from your OpenSmash files. Its settings are on the everyday tabs here, tagged SSBU Arena.");
+    public string AboutText => UiText.T("SSBU Arena is the ranked 1v1 game, built from your OpenSmash files. Its settings are on the everyday tabs here: one setting for both games, and the few only ranked has tagged Ranked.");
 
     public ArenaViewModel(ArenaLink link)
     {

@@ -142,7 +142,7 @@
                               <!-- (a long name wraps, and its tag goes under it when the row is narrow) -->
                               <WrapPanel ItemSpacing="10" LineSpacing="4">
                                 <TextBlock Classes="label" Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <!-- "SSBU Arena": that game's setting; "Both games": one row, written to both -->
+                                <!-- "Ranked": a setting only ranked (SSBU Arena) has -->
                                 <Border Classes="badge" IsVisible="{Binding HasBadge}" VerticalAlignment="Center">
                                   <TextBlock Text="{Binding Badge}" />
                                 </Border>

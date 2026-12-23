@@ -341,7 +341,7 @@
     <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
   </Style>
 
-  <!-- Border.badge: the small tag by a setting's name ("SSBU Arena", "Both games"). -->
+  <!-- Border.badge: the small tag by a setting's name ("Ranked"). -->
   <Style Selector="Border.badge">
     <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
     <Setter Property="CornerRadius" Value="4" />

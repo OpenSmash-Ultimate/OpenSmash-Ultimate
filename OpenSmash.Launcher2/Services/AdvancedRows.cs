@@ -32,16 +32,16 @@ internal static class AdvancedRows
         ("pads", "Controllers"),
         ("show_advanced", "In-game menu"),
         // (SSBU Arena with follow_opensmash and the graphics rows: its feat/follow-opensmash-settings; older ones do not send them)
-        ("arena:follow_opensmash", "SSBU Arena"),
-        ("arena:vsync", "SSBU Arena"),
-        ("arena:resolution_scale", "SSBU Arena"),
-        ("arena:anisotropic_filtering", "SSBU Arena"),
-        ("arena:frame_time_overlay", "SSBU Arena"),
-        ("arena:repair_files", "SSBU Arena's files"),
-        ("arena:repair_code", "SSBU Arena's files"),
-        ("arena:prepare_shaders", "SSBU Arena's files"),
-        ("arena:delete_shaders", "SSBU Arena's files"),
-        ("arena:install_codecs", "SSBU Arena's files"),
+        ("arena:follow_opensmash", "Ranked"),
+        ("arena:vsync", "Ranked"),
+        ("arena:resolution_scale", "Ranked"),
+        ("arena:anisotropic_filtering", "Ranked"),
+        ("arena:frame_time_overlay", "Ranked"),
+        ("arena:repair_files", "Ranked game files"),
+        ("arena:repair_code", "Ranked game files"),
+        ("arena:prepare_shaders", "Ranked game files"),
+        ("arena:delete_shaders", "Ranked game files"),
+        ("arena:install_codecs", "Ranked game files"),
     ];
 
     public static bool Has(string key) => Moved.Any(m => m.Key == key);

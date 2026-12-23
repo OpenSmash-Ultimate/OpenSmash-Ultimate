@@ -11,7 +11,7 @@ namespace OpenSmash.Launcher2.Services;
 ///
 /// SSBU Arena keeps the same settings in a file of its own, so each of these rows stands for both: it is OpenSmash's
 /// value, written to controllers.ini, and a change is sent to SSBU Arena's row too (ArenaIds; the page shows one row,
-/// tagged "Both games", not SSBU Arena's beside it). One pad's own values (Calibrate sticks, Button layout) still go in
+/// untagged, not SSBU Arena's beside it). One pad's own values (Calibrate sticks, Button layout) still go in
 /// that pad's [device ...] section and win over these, as in the runtime.
 /// </summary>
 internal static class PadRows

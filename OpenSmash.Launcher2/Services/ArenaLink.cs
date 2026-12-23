@@ -10,9 +10,9 @@ namespace OpenSmash.Launcher2.Services;
 /// <summary>
 /// SSBU Arena's settings on OpenSmash's Settings page, through SSBU-Arena.exe's hand-off (docs/ARENA.md 3.4-3.9, protocol 2;
 /// OpenSmash.Core.Arena does the talking). There is no tab of its own: each of SSBU Arena's rows is put on the tab and
-/// under the heading where the same kind of OpenSmash setting is (Place), tagged "SSBU Arena". A row both games have
+/// under the heading where the same kind of OpenSmash setting is (Place), tagged "Ranked". A row both games have
 /// (ArenaShared.Rows: region, ping, crash reports, window, size, aspect, FPS, volume, keyboard player, complete save) is
-/// shown once, as OpenSmash's row, tagged "Both games"; changing it writes OpenSmash's file and then SSBU Arena's.
+/// shown once, as OpenSmash's row (untagged: one setting for both); changing it writes OpenSmash's file and then SSBU Arena's.
 ///
 /// Nothing is written to SSBU Arena when the page reads it: only a change made here is sent (half a second after the last
 /// one, together). SSBU Arena's input delay (ArenaShared.Fixed) is not shown: SSBU Arena itself offers only Auto now.
@@ -109,7 +109,7 @@ internal sealed class ArenaLink
             "replays" => ("Game", "Replays"),
             "video" => ("Display & Graphics", "Graphics"),
             "audio" => ("Game", "General"),
-            "controllers" => ("Controls", "SSBU Arena"),
+            "controllers" => ("Controls", "Ranked"),
             "saves" => ("Game", "Save data"),
             "files" => ("Game", "Game files"),
             _ => ("Game", groupTitle),
@@ -178,18 +178,18 @@ internal sealed class ArenaLink
             string? theirs = Settings == null ? null : PadRows.FromArena(openSmashKey, Settings);
             if (theirs == null || theirs == openSmashValue) return "";
             string theirShown = openSmashKey.StartsWith("pad_invert_") ? (theirs == "1" ? "On" : "Off") : theirs + " %";
-            return "SSBU Arena is set to " + theirShown + ": a change here sets both.";
+            return "Ranked is set to " + theirShown + ": a change here sets both.";
         }
         string? id = ArenaShared.ArenaIdOf(openSmashKey);
         var s = id == null ? null : Settings?.All.FirstOrDefault(i => i.Id == id || i.SharedWithOpenSmash == id);
         if (s == null) return "";
-        if (s.Locked != null) return "SSBU Arena's is fixed: " + s.Locked;
+        if (s.Locked != null) return "Ranked's is fixed: " + s.Locked;
         object? want = ArenaShared.ToArena(openSmashKey, openSmashValue);
-        if (want == null) return "SSBU Arena keeps its own: " + s.ValueLabel + ".";
+        if (want == null) return "Ranked keeps its own: " + s.ValueLabel + ".";
         string wantText = want is bool b ? (b ? "true" : "false") : Convert.ToString(want, CultureInfo.InvariantCulture) ?? "";
         if (wantText == s.ValueText) return "";
         string shown = s.Type == ArenaSettingType.Bool ? (s.BoolValue ? "On" : "Off") : s.ValueLabel;
-        return "SSBU Arena is set to " + shown + ": a change here sets both.";
+        return "Ranked is set to " + shown + ": a change here sets both.";
     }
 
     public bool HasShared(string openSmashKey)

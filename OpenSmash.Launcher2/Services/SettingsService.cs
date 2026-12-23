@@ -104,9 +104,9 @@ internal sealed class SettingsService
     static string ArenaId(string key) => key[ArenaLink.Prefix.Length..];
     static bool IsArena(string key) => key.StartsWith(ArenaLink.Prefix, StringComparison.Ordinal);
 
-    /// <summary>The little tag by a row's name: "SSBU Arena" (only that game's), "Both games" (one row, written to both).</summary>
-    public string Badge(string key) =>
-        IsArena(key) ? "SSBU Arena" : Arena?.HasShared(key) == true ? "Both games" : "";
+    /// <summary>The little tag by a row's name: "Ranked" for a row only ranked (SSBU Arena) has. A row both have is not
+    /// tagged: one setting for both is the rule, and its help says so when ranked's side differs (ArenaLink.Note).</summary>
+    public string Badge(string key) => IsArena(key) ? "Ranked" : "";
 
     /// <summary>What a shared row's SSBU Arena side says when it differs ("" otherwise).</summary>
     public string Note(string key) =>
