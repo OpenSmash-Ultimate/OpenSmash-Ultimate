@@ -1,5 +1,5 @@
 """renderer = auto's trial (runtime/gpu_vk.c vk_backend_start, vulkan_auto_trial.txt): a start that shows no 600 frames is a
-strike, two give Direct3D 11; Prepare Shaders' windowless passes are none."""
+strike, two give Direct3D 11; Prepare Shaders' windowless passes and the plugins' test start are none."""
 from pathlib import Path
 import os
 import subprocess
@@ -21,6 +21,7 @@ class AutoTrialTests(unittest.TestCase):
         harness = r"""
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 typedef struct { int x; } GfxBackend;
 static int warm_only, fails;
 static int vk_warm_only(void) { return warm_only; }
@@ -31,6 +32,9 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) { 
 static int start(int warm, int automatic) { char why[600]; warm_only = warm; trial_open = 0; return vk_backend_start(why, sizeof why, automatic) != NULL; }
 int main(void) {
     for (int i = 0; i < 3; i++) if (!start(1, 1) || trial_read()) return 1;   /* (passes: never a strike) */
+    _putenv("SSBU_SKYLINE_PROBE=1");
+    for (int i = 0; i < 3; i++) if (!start(0, 1) || trial_read()) return 10;  /* (the plugins' test start: neither) */
+    _putenv("SSBU_SKYLINE_PROBE=");
     if (!start(0, 1) || trial_read() != 1) return 2;                          /* (a game closed early) */
     if (!start(1, 1) || trial_read() != 1) return 3;
     if (!start(0, 1) || trial_read() != 2) return 4;
@@ -50,7 +54,8 @@ int main(void) {
             built = subprocess.run([cc.CLANG, "/nologo", "-Wno-everything", *cc.LINK_FLAGS, str(src), "/Fo" + d + os.sep, "/Fe" + str(exe),
                                     "/link", *cc.LINK_OPTIONS], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            self.assertEqual(subprocess.run([str(exe)], cwd=d).returncode, 0)
+            env = {k: v for k, v in os.environ.items() if k != "SSBU_SKYLINE_PROBE"}
+            self.assertEqual(subprocess.run([str(exe)], cwd=d, env=env).returncode, 0)
 
 
 if __name__ == "__main__":
