@@ -197,6 +197,9 @@ int rt_window_init(void) {
     keys = SDL_GetKeyboardState(&nkeys);
     focused = 1;
     fprintf(stderr, "[gfx] window ready (SDL %s video driver)\n", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
+#ifdef __linux__
+    {   void rt_power_profile_hold(void); rt_power_profile_hold(); }   /* (power_profile.c: the performance profile while the game is open) */
+#endif
     return 1;
 }
 

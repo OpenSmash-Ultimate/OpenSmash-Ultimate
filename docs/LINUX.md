@@ -549,6 +549,14 @@ The Windows build's ahead-of-time shaders (`python tools\shader_aot.py`) aren't 
 DXVK so its pipelines and the driver's GPU code are made in advance
 ([above](#shaders-and-first-time-stutter)).
 
+### The processor's speed
+
+While its window is open the game asks the desktop's power profile service (power-profiles-daemon, or tuned-ppd on
+Fedora and Bazzite) for the **performance** profile, as a program is allowed to; in the balanced one a processor can
+stay at half its speed during a fight. The profile you had chosen is back as soon as the game ends, also after a crash.
+It is not asked for on battery, nor with the power saver profile on. `SSBU_POWER_PROFILE=0` never asks, `=1` asks in
+those two cases too. Without the service nothing changes; the log has one `[power]` line either way.
+
 ## Other launchers
 
 | Launcher | What it does |
