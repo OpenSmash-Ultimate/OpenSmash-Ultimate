@@ -43,7 +43,6 @@ import re
 import shlex
 import shutil
 import ssl
-import struct
 import subprocess
 import sys
 import tempfile
@@ -53,6 +52,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools", "linux"))
+sys.path.insert(1, os.path.join(ROOT, "tools", "mac"))
+import icon as icon_file  # noqa: E402
 import install_linux as il  # noqa: E402  (the update, download and folder helpers)
 
 # Updates come from this repository's main branch.
@@ -80,7 +81,6 @@ SDL_IN_DMG = os.path.join("SDL3.xcframework", "macos-arm64_x86_64", "SDL3.framew
 FIREWALL = "/usr/libexec/ApplicationFirewall/socketfilterfw"
 LAUNCHER_NAME = "Play SSBU"
 LAUNCHER_ID = "io.github.sno2207.windowsmash.play"
-ICON = os.path.join(ROOT, "docs", "assets", "opensmash.ico")
 LAUNCHERS = ["Install OpenSmash.command", "Install WindowSmash.command", "Play SSBU.command", "launchers/Play SSBU Offline.command",
              "launchers/Host SSBU Netplay.command", "launchers/Join SSBU Netplay.command",
              "launchers/Unlock All Fighters.command", "launchers/Build OpenSmash.command",
@@ -227,22 +227,6 @@ def osascript_command(script, args):
     """How a dialog script runs: its text on osascript's standard input, every string it shows as
     an argument of its own (argv in the script), so nothing is ever put into the script itself."""
     return ["osascript", "-", *[str(a) for a in args]], script
-
-
-def ico_png(data):
-    """The biggest PNG picture in an .ico file (docs/assets/opensmash.ico holds a 256-pixel one), or None."""
-    if len(data) < 6:
-        return None
-    _reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-    best, size = None, -1
-    for i in range(count if kind == 1 else 0):
-        if 6 + 16 * (i + 1) > len(data):
-            break
-        w, h, _c, _r, _p, _b, length, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        png = data[offset:offset + length]
-        if png[:8] == b"\x89PNG\r\n\x1a\n" and (w or 256) > size:
-            best, size = png, w or 256
-    return best
 
 
 def launcher_info(bundle_id=LAUNCHER_ID, name=LAUNCHER_NAME):
@@ -1133,31 +1117,8 @@ def step_build(a, files):
 
 
 # ---- step 8: launchers -----------------------------------------------------------------------------------
-def make_icns(ico, out):
-    """opensmash.icns from the .ico's 256-pixel picture (sips scales it, iconutil packs it)."""
-    with open(ico, "rb") as f:
-        png = ico_png(f.read())
-    if not png:
-        return False
-    with tempfile.TemporaryDirectory(prefix="opensmash-icon-") as tmp:
-        src = os.path.join(tmp, "icon.png")
-        with open(src, "wb") as f:
-            f.write(png)
-        iconset = os.path.join(tmp, "opensmash.iconset")
-        os.makedirs(iconset)
-        for size in (16, 32, 128, 256):
-            for scale in (1, 2):
-                px = size * scale
-                if px > 256:
-                    continue
-                name = f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
-                if output(["sips", "-z", str(px), str(px), src, "--out", os.path.join(iconset, name)])[0] != 0:
-                    return False
-        return output(["iconutil", "-c", "icns", iconset, "-o", out])[0] == 0
-
-
 def launcher_icns():
-    """The game's own icon (the build makes it), else made from docs/assets/opensmash.ico."""
+    """The game's own icon (the build makes it), or None: make_launcher_app makes it then (icon.py)."""
     built = os.path.join(APP, "Contents", "Resources", "opensmash.icns")
     return built if os.path.isfile(built) else None
 
@@ -1172,7 +1133,7 @@ def read_bytes(path):
 
 def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     """The Play SSBU app, made whole beside it then moved into place (a running one keeps its old
-    files); True when it changed. icns: its icon (else the game's, else made from the .ico)."""
+    files); True when it changed. icns: its icon (else the game's, else made by icon.py)."""
     contents = os.path.join(app, "Contents")
     plist = plistlib.dumps(launcher_info(bundle_id), sort_keys=True)
     script = launcher_script(root).encode()
@@ -1197,7 +1158,7 @@ def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     if icon is not None:
         with open(path, "wb") as f:
             f.write(icon)
-    elif not make_icns(ICON, path):
+    elif icon_file.make(path):
         info(f"(its icon could not be made: {LAUNCHER_NAME} gets the plain one)")
     output(["codesign", "--force", "--sign", "-", tmp])   # (ad hoc: one identity for macOS's privacy settings)
     os.makedirs(os.path.dirname(app), exist_ok=True)

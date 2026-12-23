@@ -32,14 +32,14 @@ A file the compiler crashes on, or a generated one that runs over its time limit
 another way (tools/ladder.py: <out>/ladder_report.txt lists them, and its line in game_sources.tsv
 says how); obj/compile_times.json keeps what each generated file took, for the next build's time
 left and time limits (its order too, only with SSBU_LONGEST_FIRST=1)."""
+import hashlib
+import glob
 import os
 import plistlib
 import re
 import shutil
-import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -49,6 +49,7 @@ sys.path.insert(1, os.path.dirname(HERE))         # a script's folder off sys.pa
 from toolchain import (AR, CFLAGS, CLANG, CODESIGN, CXXFLAGS, MIN_MACOS, NM, REPO, RUNTIME, SDL3_DIR,  # noqa: E402
                        SDL3_FRAMEWORK, TARGET, compile_command, run, wrapped)
 import game_dll  # noqa: E402
+import icon  # noqa: E402
 import localization  # noqa: E402
 import ladder  # noqa: E402
 import progress  # noqa: E402
@@ -70,7 +71,6 @@ APP = os.path.join(OUT, "OpenSmash.app")
 OLD_APP = "WindowSmash.app"   # (the app's name before the rename: removed when this one is made)
 EXE = os.path.join(APP, "Contents", "MacOS", "ssbu")
 BUNDLE_ID = "io.github.sno2207.windowsmash"
-ICON = os.path.join(REPO, "docs", "assets", "opensmash.ico")
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "macos", "include"), "-I", os.path.join(RUNTIME, "linux", "include"),
                     "-I", RUNTIME, "-I", GEN, "-F", SDL3_DIR, "-I", os.path.join(REPO, "third_party", "libvpx")]
@@ -446,57 +446,22 @@ def overlay_font():
             f.write("static const unsigned char overlay_font[%d] = {0};\n" % OVERLAY_FONT_SIZE)
 
 
-def ico_png(path, size=256):
-    """The PNG picture of a size in a .ico file (Windows keeps the 256-pixel one as PNG), or None."""
-    with open(path, "rb") as f:
-        data = f.read()
-    _reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-    for i in range(count if kind == 1 else 0):
-        w, h, _c, _r, _planes, _bpp, length, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        png = data[offset:offset + length]
-        if (w or 256) == size and (h or 256) == size and png.startswith(b"\x89PNG\r\n\x1a\n"):
-            return png
-    return None
-
-
-# the pictures an .icns holds (name in the .iconset, pixels): from 16 to 256, the .ico's largest
-ICONSET = (("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
-           ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256))
-
-
 def app_icon():
-    """gen/opensmash.icns, the app's icon: docs/assets/opensmash.ico's 256-pixel picture at
-    each size (sips), made into an .icns (iconutil); made once. None without one (the app then
-    has the system's icon)."""
-    icns = os.path.join(GEN, "opensmash.icns")
-    if not needs(icns, ICON, os.path.abspath(__file__)):
+    """gen/opensmash-<what it is made from>.icns, the app's icon (icon.py): made once, and again when its pictures change, whatever
+    the files' dates (an update unpacks them with older ones). None without one (the app then has the system's icon)."""
+    of = icon.pictures() if os.path.isfile(icon.ICO) else {}
+    icns = os.path.join(GEN, f"opensmash-{hashlib.sha256(repr((icon.ICONSET, sorted(of.items()))).encode()).hexdigest()[:12]}.icns")
+    if os.path.isfile(icns):
         return icns
-    png = ico_png(ICON)
-    if not png:
-        print(f"no 256-pixel picture in {ICON}: the app has no icon of its own")
+    partial = f"{icns[:-5]}.{os.getpid()}.icns"
+    why = icon.make(partial, of)
+    if why:
+        print(f"the app has no icon of its own: {why}")
         return None
-    os.makedirs(GEN, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="opensmash-icon-", dir=GEN) as tmp:
-        src = os.path.join(tmp, "icon.png")
-        with open(src, "wb") as f:
-            f.write(png)
-        iconset = os.path.join(tmp, "opensmash.iconset")
-        os.makedirs(iconset)
-        for name, px in ICONSET:
-            dst = os.path.join(iconset, name + ".png")
-            if px == 256:
-                shutil.copyfile(src, dst)
-                continue
-            r = subprocess.run(["sips", "-z", str(px), str(px), src, "--out", dst], capture_output=True, text=True)
-            if r.returncode:
-                print(f"sips could not scale the icon: the app has no icon of its own\n{(r.stdout + r.stderr)[:1000]}")
-                return None
-        partial = os.path.join(tmp, "opensmash.icns")
-        r = subprocess.run(["iconutil", "-c", "icns", iconset, "-o", partial], capture_output=True, text=True)
-        if r.returncode:
-            print(f"iconutil could not make the icon: the app has no icon of its own\n{(r.stdout + r.stderr)[:1000]}")
-            return None
-        os.replace(partial, icns)
+    for old in glob.glob(os.path.join(GEN, "opensmash*.icns")):
+        if old != partial:
+            os.remove(old)
+    os.replace(partial, icns)
     return icns
 
 

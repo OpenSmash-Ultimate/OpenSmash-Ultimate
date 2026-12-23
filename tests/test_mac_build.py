@@ -369,12 +369,6 @@ class BuildMacTests(unittest.TestCase):
         write(self.tree / 'version.txt', 'odd\n')
         self.assertIsNone(self.ns['tree_version']())
 
-    def test_icon_picture(self):
-        png = self.ns['ico_png'](str(ROOT / 'docs' / 'assets' / 'opensmash.ico'))
-        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
-        self.assertEqual(struct.unpack('>II', png[16:24]), (256, 256))   # (its IHDR)
-        self.assertIsNone(self.ns['ico_png'](str(ROOT / 'docs' / 'assets' / 'opensmash.ico'), 512))
-
     def test_use_tree(self):
         out = Path(self.ns['OUT'])
         (out / 'obj' / 'main').mkdir(parents=True)
@@ -548,6 +542,18 @@ class BuildMacOnMacTests(unittest.TestCase):
         self.assertEqual(self.ns['app_icon'](), icns)   # (made once)
         self.assertEqual(os.path.getmtime(icns), mtime)
 
+    def test_icon_changed_by_an_update(self):
+        """Another picture is another icon in the app, whatever its file's date; the one before is not kept."""
+        icon = self.ns['icon']
+        was = self.ns['app_icon']()
+        other = Path(self.temp.name) / 'other.ico'
+        shutil.copyfile(ROOT / 'docs' / 'assets' / 'opensmash.ico', other)
+        os.utime(other, (1e9, 1e9))
+        with unittest.mock.patch.object(icon, 'ICO', str(other)), unittest.mock.patch.object(icon, 'pictures', lambda f=icon.pictures: f(str(other))):
+            now = self.ns['app_icon']()
+        self.assertNotEqual(now, was)
+        self.assertEqual(sorted(p.name for p in Path(self.ns['GEN']).glob('*.icns')), [os.path.basename(now)])
+
     @unittest.skipUnless((ROOT / 'deps' / 'SDL3' / 'SDL3.framework' / 'SDL3').exists(), 'needs deps/SDL3')
     def test_bundle(self):
         """The app around a program: Info.plist, SDL3.framework, the icon, signed as a whole."""
@@ -563,7 +569,7 @@ class BuildMacOnMacTests(unittest.TestCase):
         plist = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
         self.assertEqual(plist['CFBundleExecutable'], 'ssbu')
         self.assertTrue((app / 'Contents' / 'Frameworks' / 'SDL3.framework' / 'Versions' / 'Current').is_symlink())
-        self.assertTrue((app / 'Contents' / 'Resources' / 'opensmash.icns').is_file())
+        self.assertEqual((app / 'Contents' / 'Resources' / 'opensmash.icns').read_bytes(), Path(self.ns['app_icon']()).read_bytes())
         r = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         r = subprocess.run(['codesign', '-dv', str(app)], capture_output=True, text=True)
@@ -853,7 +859,8 @@ class BuildOnMacTests(unittest.TestCase):
         recomp, mac = self.calls[1:]
         self.assertEqual(Path(recomp[1]).relative_to('tools'), Path('mac', 'gen_mac.py'))   # (recomp.py's C, and our own compiler)
         self.assertEqual(recomp[2], 'all')
-        self.assertEqual(recomp[recomp.index('--jobs') + 1], '4')   # (8 GB of RAM: the writers)
+        # (8 GB of RAM: four of clang's writers; our own compiler's take little memory, a processor each: mac_writers)
+        self.assertEqual(recomp[recomp.index('--jobs') + 1], str(max(4, os.cpu_count()) if os.uname().machine == 'arm64' else 4))
         self.assertEqual(mac[mac.index('--port') + 1], str(self.port))
         self.assertEqual(mac[mac.index('--jobs') + 1], str(max(4, min(8, os.cpu_count()))))   # (and within ladder.py's memory budget)
         self.assertEqual(Path(mac[1]).relative_to('tools'), Path('mac', 'build_mac.py'))

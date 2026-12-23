@@ -883,13 +883,6 @@ class LauncherAppTests(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(r.stdout, 'LAUNCH --gui play\n')
 
-    def test_ico_png(self):
-        png = im.ico_png((ROOT / 'docs' / 'assets' / 'opensmash.ico').read_bytes())
-        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
-        self.assertEqual(int.from_bytes(png[16:20], 'big'), 256)   # (the IHDR's width)
-        self.assertIsNone(im.ico_png(b''))
-        self.assertIsNone(im.ico_png(b'\0\0\1\0\0\0'))
-
     @unittest.skipUnless(DARWIN and shutil.which('iconutil'), 'needs macOS')
     def test_make_app(self):
         with tempfile.TemporaryDirectory(prefix='launcher app ') as tmp:
@@ -905,7 +898,7 @@ class LauncherAppTests(unittest.TestCase):
             with open(plist, 'rb') as f:
                 self.assertEqual(plistlib.load(f)['CFBundleIdentifier'], 'io.github.sno2207.windowsmash.test-launcher')
             icns = Path(app, 'Contents', 'Resources', 'opensmash.icns').read_bytes()
-            self.assertEqual(icns[:4], b'icns')   # (the game's, or made from docs/assets/opensmash.ico)
+            self.assertEqual(icns[:4], b'icns')   # (the game's, or made by tools/mac/icon.py)
             self.assertEqual(Path(app, 'Contents', 'PkgInfo').read_text(), 'APPL????')
             r = subprocess.run(['codesign', '--verify', app], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
