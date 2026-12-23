@@ -511,6 +511,7 @@ namespace OpenSmash.Launcher
                     BeginInvoke(() =>
                     {
                         if (gen == _modsGen && !IsDisposed) ApplyModStatus(code, output);
+                        if (!IsDisposed && RestToStore && ShadersDone()) StoreTheRest();   // (a plugin build stopped it: OsMods)
                         done.TrySetResult(true);
                     });
                 }
@@ -1942,6 +1943,7 @@ namespace OpenSmash.Launcher
         {
             var all = new List<string> { Path.Combine(_repo, "tools", "os_mods.py") };
             all.AddRange(args);
+            StopStoring();   // (it may build plugins and link the game; UpdateMods after it goes on with the storing)
             int code = RunPython(all.ToArray(), out string output, onLine);
             ModManagerProcess.ValidateResult(code, output);
             return code;
@@ -4486,7 +4488,7 @@ namespace OpenSmash.Launcher
 
         void StoreTheRest()
         {
-            if (!RestToStore || !_built || Busy || (_shaderProc != null && !_shaderProc.HasExited) || (_storeProc != null && !_storeProc.HasExited)) return;
+            if (!RestToStore || !_built || Busy || _hdrBusy || _maintenanceBuildUi || (_shaderProc != null && !_shaderProc.HasExited) || (_storeProc != null && !_storeProc.HasExited)) return;
             var psi = new ProcessStartInfo { FileName = _pythonExe, WorkingDirectory = _repo, UseShellExecute = false, CreateNoWindow = true };
             foreach (string a in new[] { Path.Combine(_repo, "tools", "compact.py"), "--setting", "--later" }) psi.ArgumentList.Add(a);
             try { _storeProc = Process.Start(psi); } catch { }
