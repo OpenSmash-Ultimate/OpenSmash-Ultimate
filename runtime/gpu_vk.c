@@ -7019,11 +7019,22 @@ static void lost_driver_words(void) {
                 (unsigned long long)vend[i].vendorFaultCode, (unsigned long long)vend[i].vendorFaultData);
     }
 }
+/* Whether one of these five, known to work inside games and touch their pictures, is loaded: a lost device may be theirs.
+ * Yes or no for each, nothing else about the PC's programs. Smooth Motion: NVIDIA's frames between ours, a driver setting. */
+static void lost_guests(void) {
+    static const char *const list[][2] = {{"Smooth Motion", "NvPresent64.dll"}, {"Steam overlay", "GameOverlayRenderer64.dll"},
+                                          {"RivaTuner", "RTSSHooks64.dll"}, {"OBS", "graphics-hook64.dll"}, {"Discord overlay", "DiscordHook64.dll"}};
+    int in[5];
+    for (int i = 0; i < 5; i++) in[i] = GetModuleHandleA(list[i][1]) != NULL;
+    fprintf(stderr, "[vulkan]   in the game: %s %s, %s %s, %s %s, %s %s, %s %s\n", list[0][0], in[0] ? "yes" : "no", list[1][0], in[1] ? "yes" : "no",
+            list[2][0], in[2] ? "yes" : "no", list[3][0], in[3] ? "yes" : "no", list[4][0], in[4] ? "yes" : "no");
+}
 static void lost_report(const char *doing) {
     static volatile LONG told;
     if (InterlockedExchange(&told, 1)) return;
     u64 now = frame_serial, from = now > nframes ? now - nframes : 0;   /* (the frames in flight, and the one recorded) */
     fprintf(stderr, "[vulkan] device lost while %s, frame %llu (%llu shown)\n", doing, (unsigned long long)now, (unsigned long long)gfx_stat_presented);
+    lost_guests();
     lost_driver_words();
     enum { PROGRAMS = 512 };
     static const VShader *seen[PROGRAMS];
