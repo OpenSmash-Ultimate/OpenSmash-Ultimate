@@ -54,9 +54,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(SettingsService? service, PlayService? play = null)
     {
-        Settings = new SettingsViewModel(service);
         _account = play?.Account;
-        Play = new PlayViewModel(play, service, OpenSettings);
+        // (where the game plays online and how busy it is there: Settings > Online's card and the Play page, asked while either shows it)
+        string? root = service?.Root ?? play?.Root;
+        var online = root != null ? new OnlineStatus(root, _account) : null;
+        Settings = new SettingsViewModel(service, online);
+        Play = new PlayViewModel(play, service, OpenSettings, online);
         if (_account != null) _account.Changed += () => Dispatcher.UIThread.Post(AccountChanged);
         Nav.Add(new NavItemViewModel("Play", Play));
         Nav.Add(new NavItemViewModel("Mods", new PlaceholderViewModel("Mods", "Installed mods, plugins and presets come here.")));

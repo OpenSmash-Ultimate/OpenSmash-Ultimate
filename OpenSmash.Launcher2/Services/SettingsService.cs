@@ -57,7 +57,10 @@ internal sealed class SettingsService
         // Copies: SettingCatalog is the other launchers' too)
         for (int i = 0; i < _rows.Count; i++)
             if (_rows[i].Help == "Applies the next time you press Play.") { _rows[i] = AdvancedRows.Copy(_rows[i]); _rows[i].Help = ""; }
+        Relabel();
         AdvancedRows.MoveInto(_rows);
+        if (OperatingSystem.IsWindows()) _rows.Add(RollbackRow);   // (Linux: not a choice yet, the game's menu says so; macOS: none)
+        _rows.Add(ProtocolRow);
         foreach (var row in _rows) { _specs[row.Key] = row; _choices[row.Key] = (row.Values, row.Labels); }
         var languages = UiText.Languages;
         _choices["ui_language"] = (languages.Select(l => l.Code).ToArray(), languages.Select(l => l.Name).ToArray());
@@ -70,6 +73,45 @@ internal sealed class SettingsService
             arena.Notice += result => Notice?.Invoke(result);
         }
     }
+
+    // The Online rows' names in plain words, one name a code: the Friends code here (online_server.txt's code), the Room
+    // code on Play > Private room, the HDR queue only where HDR's card says it (OnlineStatus). Copies: SettingCatalog is
+    // the other launchers' too.
+    void Relabel()
+    {
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            (string Label, string Help)? named = row.Key switch
+            {
+                "code" => ("Friends code", "Only players with the same code see your rooms and meet you in Quickplay. Not a password: a word you share. Case-sensitive."),
+                "server" => ("Server address", "A server as host:port (for example 192.168.1.20:39420), or a friend's room code."),
+                "direct" => ("Connect straight to players", "On: less lag, and the other players see your internet address. Off: everything goes through the host's game."),
+                _ => null,
+            };
+            if (named is not { } n) continue;
+            var copy = AdvancedRows.Copy(row);
+            copy.Label = n.Label;
+            copy.Help = n.Help;
+            _rows[i] = copy;
+        }
+    }
+
+    // online_rollback.txt and online_protocol.txt: the game's menu's Online > Rollback netcode and Netplay version
+    // (runtime/gpu_menu.c R_NET_ROLLBACK, add_protocol_row; read as net_relay.c reads them). Rows of Advanced: both work
+    // best as they are.
+    static readonly SettingSpec RollbackRow = new()
+    {
+        Key = "net_rollback", Tab = AdvancedRows.Tab, Section = "Online", Label = "Rollback netcode", GameLabel = "Rollback netcode",
+        Help = "1-on-1 matches answer your inputs at once when the other player has it on too. Off: the game's own netcode.",
+        Values = ["on", "off"], Labels = ["On", "Off"],
+    };
+    static readonly SettingSpec ProtocolRow = new()
+    {
+        Key = "net_protocol", Tab = AdvancedRows.Tab, Section = "Online", Label = "Room browser and matchmaking", GameLabel = "Netplay version",
+        Help = "Netplay version 3, being tried out. Players on version 2 still play with you. Off: version 2.",
+        Values = ["3", "2"], Labels = ["On", "Off"],
+    };
 
     /// <summary>Every row this launcher can show, by tab and heading (Listed says which are shown now).</summary>
     public IReadOnlyList<SettingSpec> Rows => _rows;
@@ -205,23 +247,28 @@ internal sealed class SettingsService
 
         // online_server.txt is the truth (the game's menu writes it too); launcher.ini only remembers the code and the
         // server typed here, for when that choice is picked again.
+        // While HDR mode has its Quickplay queue there (hdrN: tools/hdr_queue.py), the player's own line is the one from
+        // before it: HDR's code is not a Friends code, and a change here replaces HDR's line with the player's choice.
         string serverFile = Config("online_server.txt");
-        string line = File.Exists(serverFile) ? IniFile.FirstLine(serverFile) : "";
-        bool unset = string.IsNullOrWhiteSpace(line);
-        if (unset) line = OnlineSettings.Official;
+        string raw = File.Exists(serverFile) ? IniFile.FirstLine(serverFile) : "";
+        bool unset = string.IsNullOrWhiteSpace(raw);
+        var (line, hdrCode) = OnlineStatus.PlayerLine(Root);
         var (lobby, code, server) = SettingDefaults.LobbyFromLine(line);
         _values["lobby"] = lobby;
         _values["code"] = code != "" || lobby == "host" ? code : IniFile.Value(launcherIni, "opensmash", "code") ?? "";
         string savedServer = IniFile.Value(launcherIni, "opensmash", "server") ?? "";
         if (SettingDefaults.MeansPublicLobby(savedServer)) savedServer = "";   // (issue #389: an old public lobby)
         _values["server"] = server != "" ? server : savedServer;
-        if (File.Exists(serverFile) && SettingDefaults.IsOldLobbyLine(line))
+        if (File.Exists(serverFile) && hdrCode == null && SettingDefaults.IsOldLobbyLine(line))
             TryWrite(() => IniFile.SetFirstLine(serverFile, SettingDefaults.LineFromLobby(lobby, code, server)));
         string directFile = Config("online_direct.txt");
         string direct = File.Exists(directFile) ? IniFile.FirstLine(directFile) : SettingDefaults.OfFile("online_direct.txt");
         _values["direct"] = direct.StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
         _values["name"] = IniFile.FirstLine(Config("online_name.txt"));
         _values["region"] = OnlineSettings.RegionShown(Root);
+        string rollbackFile = Config("online_rollback.txt"), protocolFile = Config("online_protocol.txt");
+        _values["net_rollback"] = File.Exists(rollbackFile) && IniFile.FirstLine(rollbackFile).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
+        _values["net_protocol"] = File.Exists(protocolFile) && IniFile.FirstLine(protocolFile).Trim() == "3" ? "3" : "2";
 
         _values["reports"] = FileSaysOff(SetupReport.CrashSettingFile) ? "off" : "on";
         _values["setup_reports"] = SetupReport.SettingOn(Root) ? "on" : "off";
@@ -268,19 +315,23 @@ internal sealed class SettingsService
             : (values.Prepend(v).ToArray(), labels?.Prepend(label).ToArray());
     }
 
+    // The Online mode's choices: the three most players want first (Public, Friends only, Offline), then the rest. Hosting a
+    // room is listed only while the game's menu has it set (Play > Private room hosts a room for one game).
     (string[], string[]?) LobbyChoices(bool hosting)
     {
-        var spec = SettingCatalog.Get("lobby");
-        var keep = spec.Values.Select((v, i) => (v, i)).Where(p => hosting || p.v != "host").ToArray();
-        var values = keep.Select(p => p.v).ToList();
-        var labels = keep.Select(p => spec.Labels![p.i]).ToList();
-        if (OperatingSystem.IsWindows())
+        var values = new List<string> { "auto", "private", "offline", "custom", "lan" };
+        if (OperatingSystem.IsWindows()) values.Add(OnlineSettings.YuzuRoom);
+        if (hosting) values.Add("host");
+        var labels = values.Select(v => v switch
         {
-            int at = Math.Max(0, values.IndexOf("offline"));   // (before Offline, as in the Windows launcher)
-            values.Insert(at, OnlineSettings.YuzuRoom);
-            labels.Insert(at, "Yuzu room");
-        }
-        return (values.ToArray(), labels.ToArray());
+            "auto" => "Public",
+            "private" => "Friends only",
+            "custom" => "Your own server",
+            "lan" => "This network (LAN)",
+            "host" => "Hosting a room (set in the game)",
+            _ => OnlineStatus.ModeName(v),
+        }).ToArray();
+        return (values.ToArray(), labels);
     }
 
     bool FileSaysOff(string name)
@@ -289,7 +340,7 @@ internal sealed class SettingsService
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    static readonly string[] StampFiles = ["display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_name.txt", "online_delay.txt", "launcher.ini"];
+    static readonly string[] StampFiles = ["display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_name.txt", "online_delay.txt", "online_rollback.txt", "online_protocol.txt", "launcher.ini"];
 
     DateTime Stamp()
     {
@@ -467,7 +518,8 @@ internal sealed class SettingsService
             {
                 "window_size" => SettingDefaults.Of("width") + "x" + SettingDefaults.Of("height"),
                 "online_delay" => SettingDefaults.OfFile("online_delay.txt"),
-                "reports" or "setup_reports" or "telemetry" => "on",
+                "reports" or "setup_reports" or "telemetry" or "net_rollback" => "on",
+                "net_protocol" => "2",
                 "theme_preset" => ThemeId(Themes[0]),
                 _ when ExtraRows.Has(row.Key) => ExtraRows.Default(row.Key),
                 _ when PadRows.Has(row.Key) => PadRows.Default(row.Key),
@@ -552,6 +604,8 @@ internal sealed class SettingsService
         bool serverChanged = _changed.Overlaps(["lobby", "code", "server"]);
         if (serverReady && serverChanged) IniFile.SetFirstLine(Config("online_server.txt"), SettingDefaults.LineFromLobby(lobby, code, host));
         if (_changed.Contains("name")) IniFile.SetFirstLine(Config("online_name.txt"), _values.GetValueOrDefault("name", "").Trim());
+        if (_changed.Contains("net_rollback")) IniFile.SetFirstLine(Config("online_rollback.txt"), _values.GetValueOrDefault("net_rollback", "on") == "off" ? "off" : "on");
+        if (_changed.Contains("net_protocol")) IniFile.SetFirstLine(Config("online_protocol.txt"), _values.GetValueOrDefault("net_protocol", "2") == "3" ? "3" : "2");
         if (_changed.Contains("direct")) IniFile.SetFirstLine(Config("online_direct.txt"), _values.GetValueOrDefault("direct", SettingDefaults.OfFile("online_direct.txt")));
         if (_changed.Contains("reports"))
         {

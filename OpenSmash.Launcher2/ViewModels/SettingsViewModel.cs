@@ -94,12 +94,21 @@ internal sealed partial class SettingsViewModel : PageViewModel
     public string BodyTitle => Screen?.Title ?? SelectedTab?.Title ?? "";
     public bool NoticeIsError => NoticeKind == NoticeKind.Error;
 
-    public SettingsViewModel(SettingsService? service)
+    readonly OnlineSummaryViewModel? _online;
+
+    public SettingsViewModel(SettingsService? service, OnlineStatus? online = null)
     {
         _service = service;
+        // (Online: where the game plays now, over the rows; Back to Public is the Online mode row's own change)
+        if (service != null && online != null) _online = new OnlineSummaryViewModel(online, () => Change("lobby", "auto"));
         // (the everyday tabs, then Advanced: rows few players need, Services/AdvancedRows.cs)
         foreach (string tab in SettingCatalog.Tabs.Append(AdvancedRows.Tab))
-            Tabs.Add(new SettingsTabViewModel(tab, null, tab == "Controls" && service != null ? new ControllerViewModel(service.Root) : null));
+            Tabs.Add(new SettingsTabViewModel(tab, null, tab switch
+            {
+                "Controls" when service != null => new ControllerViewModel(service.Root),
+                "Online" => _online,
+                _ => null,
+            }));
         foreach (var tab in Tabs) Nav.Add(tab);
         if (service != null)
         {
@@ -283,6 +292,7 @@ internal sealed partial class SettingsViewModel : PageViewModel
         if (_service == null) return;
         foreach (var row in _rows.Values) row.Refresh(_service);
         foreach (var group in _groups.Values) group.Refresh(_service);
+        _online?.Refresh();
         var keys = SelectedTab == null ? [] : ShownSpecs(SelectedTab.Id).Select(r => r.Key).ToArray();
         if (!keys.SequenceEqual(_shownKeys)) BuildSections();   // (a lobby choice shows or hides rows)
     }

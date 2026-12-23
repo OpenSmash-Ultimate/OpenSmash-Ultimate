@@ -67,7 +67,7 @@ public static class ProjectFolder
 
     static readonly string[] ConfigNames =
         ["display.ini", "controllers.ini", "online_name.txt", "online_server.txt", "online_direct.txt", "online_delay.txt",
-         "launcher.ini", "join_code.txt", "upnp_warn_off.txt"];
+         "launcher.ini", "join_code.txt", "upnp_warn_off.txt", "online_rollback.txt", "online_protocol.txt"];
 
     /// <summary>A settings file's path, as runtime/config_folder.h finds it: in config\ once config\version.ini exists,
     /// else in the folder itself; online_server.txt stays in the folder until config\ has its own copy.</summary>

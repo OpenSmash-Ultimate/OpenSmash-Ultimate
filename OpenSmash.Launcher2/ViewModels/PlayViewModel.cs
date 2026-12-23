@@ -39,7 +39,9 @@ internal sealed partial class PlayViewModel : PageViewModel
     readonly SettingsService? _settings;
     readonly ArenaHandoff? _arena;
     readonly Action<string> _openSettings;
+    readonly OnlineStatus? _online;
     DateTime _arenaLookedAt;
+    bool _shown;
 
     public IReadOnlyList<PlayModeViewModel> Modes { get; }
     [ObservableProperty] private PlayModeViewModel _selectedMode;
@@ -66,6 +68,14 @@ internal sealed partial class PlayViewModel : PageViewModel
     [ObservableProperty] private double _workingPercent;
     [ObservableProperty] private bool _workingIndeterminate = true;
 
+    // ---- where the start plays online (Change: Settings > Online), and how busy it is there (by the modes)
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOnlineLine))] private string _onlineLine = "";
+    public bool HasOnlineLine => OnlineLine.Length > 0;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasLive))] private string _liveText = "";
+    public bool HasLive => LiveText.Length > 0;
+    [ObservableProperty] private bool _isLive;
+    public string ChangeText => UiText.T("Change");
+
     // ---- the strip at the bottom
     [ObservableProperty] private string _readyText = "";
     [ObservableProperty] private bool _isReady;
@@ -90,9 +100,11 @@ internal sealed partial class PlayViewModel : PageViewModel
     public string NoProjectText => UiText.T("No OpenSmash folder was found. Start the launcher with --project followed by your OpenSmash folder.");
     public bool HasProject => _play != null;
 
-    public PlayViewModel(PlayService? play, SettingsService? settings, Action<string> openSettings)
+    public PlayViewModel(PlayService? play, SettingsService? settings, Action<string> openSettings, OnlineStatus? online = null)
     {
         _play = play;
+        _online = online;
+        if (online != null) online.Changed += () => Dispatcher.UIThread.Post(Refresh);
         _settings = settings;
         _openSettings = openSettings;
         _arena = play?.Arena?.Handoff;
@@ -151,6 +163,7 @@ internal sealed partial class PlayViewModel : PageViewModel
 
     public override void OnShown()
     {
+        if (!_shown && _online != null) { _shown = true; _online.Start(); }
         Room?.Load();
         LoadPresets();
         Refresh();
@@ -168,6 +181,14 @@ internal sealed partial class PlayViewModel : PageViewModel
     }
 
     public override void OnWindowActivated() => Refresh();
+
+    public override void OnHidden()
+    {
+        if (_shown) { _shown = false; _online?.Stop(); }
+    }
+
+    [RelayCommand]
+    void ChangeOnline() => _openSettings("Online");
 
     void LoadPresets()
     {
@@ -198,19 +219,23 @@ internal sealed partial class PlayViewModel : PageViewModel
         HasManage = false;
         HasPresets = false;
         HasPrivate = !room && !busy && _play.Built;
+        var place = _online?.Place();
         string online = room
-            ? string.Format(UiText.T("Online: the Yuzu room {0}."), Room?.ServerText ?? "")
-            : string.Format(UiText.T("Online: {0}."), LobbyLabel());
+            ? string.Format(UiText.T("Online: the Yuzu room {0}"), Room?.ServerText ?? "")
+            : place != null ? string.Format(UiText.T("Online: {0}"), place.Short) : "";
+        OnlineLine = online;
+        Live(place);
         switch (SelectedMode.Id)
         {
             case "ranked":
                 HasPrivate = false;
                 RankedHero();
+                OnlineLine = place != null && _online != null ? RankedFacts(place, _online) : "";
                 break;
             case "vanilla":
                 Heading = UiText.T("Vanilla").ToUpperInvariant();
                 Description = UiText.T("The game as it shipped, with no mods: the same for everyone online.");
-                Detail = online;
+                Detail = "";
                 PrimaryText = UiText.T(room ? "Join the room" : "Play");
                 CanPrimary = !busy && !_play.HdrBusy;
                 break;
@@ -223,13 +248,14 @@ internal sealed partial class PlayViewModel : PageViewModel
                 string preset = SelectedPreset is { Id: not LaunchPresets.AllId } p
                     ? string.Format(UiText.T("Preset \"{0}\": {1}."), p.Name.TrimEnd(' ', '★'), p.CountText)
                     : string.Format(UiText.T("{0} of {1} mods on."), on, all);
-                Detail = preset + "  " + online;
+                Detail = preset;
                 PrimaryText = UiText.T(room ? "Join the room" : "Play modded");
                 CanPrimary = !busy && !_play.HdrBusy;
                 break;
             }
             case "hdr":
                 HdrHero(busy);
+                if (!room && place != null) OnlineLine = string.Format(UiText.T("Online: {0}"), HdrPlace(place));
                 break;
         }
         if (busy && SelectedMode.Id != "ranked") CanPrimary = false;
@@ -247,14 +273,47 @@ internal sealed partial class PlayViewModel : PageViewModel
         StatusText = string.Join("   ·   ", parts);
     }
 
-    string LobbyLabel()
+    // "● ONLINE NOW · NA EAST · 37 PLAYERS · 4 OPEN ROOMS" by the modes (the official servers), or where it plays instead.
+    void Live(OnlinePlace? place)
     {
-        if (_settings == null) return "";
-        string value = _settings.Value("lobby");
-        var (values, labels) = _settings.Choices("lobby");
-        int at = Array.IndexOf(values, value);
-        string label = at >= 0 && labels != null && at < labels.Length ? labels[at] : value;
-        return UiText.T(label);
+        if (place == null || _online == null) { (LiveText, IsLive) = ("", false); return; }
+        if (!place.Official)
+        {
+            LiveText = place.Lobby == "offline" ? UiText.T("Offline").ToUpperInvariant() : place.Mode.ToUpperInvariant();
+            IsLive = place.Lobby != "offline";
+            return;
+        }
+        string numbers = _online.NumbersText(place, brief: true);
+        IsLive = _online.Asked && !_online.LobbyDown;
+        LiveText = (IsLive ? UiText.T("Online now") + "  ·  " + place.RegionLabel + (numbers.Length > 0 ? "  ·  " + numbers : "")
+                           : numbers.Length > 0 ? numbers : place.RegionLabel).ToUpperInvariant();
+    }
+
+    // What HDR's start plays on (OpenSmash.Core HdrQueue): its own Quickplay queue on the official servers, else the
+    // player's choice. A leftover hdr1-3 is that queue too.
+    string HdrPlace(OnlinePlace place)
+    {
+        var (kind, code, region) = HdrQueue.State(_play!.Root);
+        return kind switch
+        {
+            HdrQueue.Kind.Queue => string.Format(UiText.T("HDR queue · {0} ({1})"), HdrQueue.LabelOf(region), code),
+            HdrQueue.Kind.Own when OnlineStatus.IsHdrCode(code) => string.Format(UiText.T("HDR queue · {0} ({1})"), OnlineStatus.HdrRegion(code), code),
+            HdrQueue.Kind.Off => UiText.T("Quickplay off (hdr.py quickplay off)"),
+            _ => place.Short,
+        };
+    }
+
+    // Ranked: SSBU Arena's servers in this region (the ping), and the player's tier, rating and rank once placed.
+    static string RankedFacts(OnlinePlace place, OnlineStatus online)
+    {
+        var parts = new List<string> { string.Format(UiText.T("Server: {0}"), place.Ms >= 0 ? place.ServerText : place.RegionLabel) };
+        if (online.Ranked is { } r)
+        {
+            if (r.Tier.Length > 0) parts.Add(r.Tier);
+            parts.Add(string.Format(UiText.T("{0} rating"), RankedBoard.RatingShown(r)));
+            parts.Add(string.Format(UiText.T("Rank #{0}"), r.Rank));
+        }
+        return string.Join("  ·  ", parts);
     }
 
     void HdrHero(bool busy)
@@ -281,8 +340,8 @@ internal sealed partial class PlayViewModel : PageViewModel
             default:
                 bool update = hdr.Phase == HdrPhase.UpdateAvailable;
                 Detail = string.Format(UiText.T("HDR {0}."), hdr.Installed)
-                         + (update ? "  " + string.Format(UiText.T("OpenSmash now plays {0} ({1}): you are asked before it starts."), hdr.Pinned, PlayService.Size(hdr.DownloadBytes)) : "")
-                         + "\n" + UiText.T(_play.HdrQueueLine());
+                         + (update ? "  " + string.Format(UiText.T("OpenSmash now plays {0} ({1}): you are asked before it starts."), hdr.Pinned, PlayService.Size(hdr.DownloadBytes)) : "");
+
                 PrimaryText = UiText.T("Play HDR");
                 HasSecondary = update && !busy;
                 SecondaryText = UiText.T("Update HDR");

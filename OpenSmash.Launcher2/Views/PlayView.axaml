@@ -12,6 +12,12 @@
 
     <Grid RowDefinitions="Auto,*,Auto">
       <!-- the modes -->
+      <!-- how busy the official servers are, where the start plays (OnlineStatus), at the right of the modes -->
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="52,24,52,0"
+                  IsVisible="{Binding HasLive}">
+        <Ellipse Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" />
+        <TextBlock Text="{Binding LiveText}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+      </StackPanel>
       <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left"
                Margin="52,24,52,0">
         <ListBox.ItemsPanel>
@@ -42,6 +48,13 @@
           <TextBlock Text="{Binding Description}" FontSize="22" Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="680" HorizontalAlignment="Left" />
           <TextBlock Classes="help" Text="{Binding Detail}" FontSize="16" Margin="0,10,0,0" MaxWidth="680" HorizontalAlignment="Left"
                      IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <!-- where it plays online, and Change: Settings > Online -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0" IsVisible="{Binding HasOnlineLine}">
+            <TextBlock Classes="help" FontSize="16" Text="{Binding OnlineLine}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="600" />
+            <Button Classes="link" FontSize="15" Command="{Binding ChangeOnlineCommand}" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ChangeText}" Foreground="{DynamicResource AccentBrush}" />
+            </Button>
+          </StackPanel>
 
           <!-- (Modded: which of the Mods page's presets this start plays) -->
           <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,18,0,0" IsVisible="{Binding HasPresets}">

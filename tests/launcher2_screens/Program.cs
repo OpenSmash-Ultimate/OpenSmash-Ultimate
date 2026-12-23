@@ -228,6 +228,91 @@ if (args.Contains("--write-check"))
         foreach (string sent in arena.Sent) Console.WriteLine("would send to SSBU Arena: " + sent);
     }
 }
+// --online-check: Settings > Online's card and the Play page's online line, against a copy: an HDR queue code left as a
+// Friends code (Back to Public), HDR mode's queue line with its mark (the line from before shown), and Advanced's
+// Rollback netcode and Room browser rows (online_rollback.txt, online_protocol.txt). Only run it against a copy.
+if (args.Contains("--online-check"))
+{
+    string Line(string name) { string f = Path.Combine(project, "config", name); return File.Exists(f) ? File.ReadAllText(f).Trim() : "(none)"; }
+    SettingRowViewModel OnlineRow(string key)
+    {
+        foreach (var tab in model.Settings.Tabs.ToList())
+        {
+            model.Settings.SelectedTab = tab;
+            Settle();
+            var rows = model.Settings.Sections.SelectMany(s => s.Rows)
+                .SelectMany(r => r is SwitchGroupRowViewModel g ? g.Toggles.Select(t => (SettingRowViewModel)t.Row) : [r]);
+            if (rows.FirstOrDefault(r => r.Spec.Key == key) is { } row) return row;
+        }
+        throw new InvalidOperationException("no row " + key);
+    }
+    void Card(string label)
+    {
+        model.Settings.ShowTab("Online");
+        for (int i = 0; i < 12; i++) { Thread.Sleep(250); Settle(); }
+        var card = (OnlineSummaryViewModel)model.Settings.SelectedTab!.Top!;
+        Console.WriteLine($"{label}: heading [{card.Heading}] numbers [{card.Numbers}] server [{card.ServerText}]");
+        Console.WriteLine($"  hdr [{card.HdrNote}] leftover [{card.LeftoverText}]");
+        Console.WriteLine($"  ranked [{card.RankedText}] lobby row [{model.Settings.Sections.SelectMany(s => s.Rows).OfType<ChoiceRowViewModel>().FirstOrDefault(r => r.Spec.Key == "lobby")?.Selected?.Label}]");
+        Console.WriteLine("  online_server.txt: " + Line("online_server.txt"));
+    }
+    window.Height = 1400;
+    model.Show("Settings");
+    Card("as found");
+    Capture("online-as-found");
+    var cardNow = (OnlineSummaryViewModel)model.Settings.SelectedTab!.Top!;
+    if (cardNow.HasLeftover)
+    {
+        cardNow.BackToPublicCommand.Execute(null);
+        Card("after Back to Public");
+        Capture("online-back-to-public");
+    }
+    // HDR mode's queue line, with its mark (tools/hdr_queue.py enter): the player's own line is the one shown
+    string queueLine = "eu.lobby.opensmashultimate.com:39421 hdr1";
+    Directory.CreateDirectory(Path.Combine(project, "dump", "hdr"));
+    File.WriteAllText(Path.Combine(project, "config", "online_server.txt"), queueLine + "\n");
+    File.WriteAllText(Path.Combine(project, "dump", "hdr", "queue.json"),
+        System.Text.Json.JsonSerializer.Serialize(new { before = "eu.lobby.opensmashultimate.com:39421 friends", set = queueLine }));
+    model.Settings.ReloadIfChanged();
+    Card("HDR queue on (before: Friends code friends)");
+    Capture("online-hdr-queue");
+    model.Show("Play");
+    foreach (var mode in model.Play.Modes)
+    {
+        model.Play.SelectedMode = mode;
+        Settle();
+        Console.WriteLine($"play {mode.Id}: [{model.Play.OnlineLine}] live [{model.Play.LiveText}]");
+    }
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "hdr");
+    Capture("online-play-hdr");
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "vanilla");
+    Capture("online-play-vanilla");
+    model.Show("Settings");
+
+    // Advanced's netplay rows
+    var rollback = (SwitchRowViewModel)OnlineRow("net_rollback");
+    var protocol = (SwitchRowViewModel)OnlineRow("net_protocol");
+    Console.WriteLine($"rollback row on: {rollback.IsOn}, room browser row on: {protocol.IsOn}");
+    rollback.IsOn = false;
+    protocol.IsOn = true;
+    Settle();
+    Console.WriteLine("online_rollback.txt: " + Line("online_rollback.txt") + "   online_protocol.txt: " + Line("online_protocol.txt"));
+    model.Settings.ShowTab("Advanced");
+    Settle();
+    foreach (var section in model.Settings.Sections) section.IsExpanded = true;
+    Capture("online-advanced");
+    rollback.IsOn = true;
+    protocol.IsOn = false;
+    Settle();
+    Console.WriteLine("back: online_rollback.txt: " + Line("online_rollback.txt") + "   online_protocol.txt: " + Line("online_protocol.txt"));
+    // a change of the Online mode while HDR's line is there: the player's choice replaces it
+    var lobbyRow = (ChoiceRowViewModel)OnlineRow("lobby");
+    Console.WriteLine("lobby choices: " + string.Join(" | ", lobbyRow.Options.Select(o => o.Label)));
+    lobbyRow.Selected = lobbyRow.Options.First(o => o.Value == "offline");
+    Settle();
+    Card("chose Offline while HDR's line was there");
+    Capture("online-offline");
+}
 // --play-check: the Play page's starts, against a copy whose tools\os_mods.py and build\ssbu.exe are stand-ins (they record
 // how they were called in build\fake_tools.txt and build\fake_game_runs.txt). Never against a real install: it starts the
 // game. Dialogs are answered from a list (1 the confirm button, 2 the other one, 0 Cancel) and printed.

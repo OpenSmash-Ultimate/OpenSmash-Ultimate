@@ -98,6 +98,11 @@ the game, so it refuses a folder whose `tools\os_mods.py` is not a stand-in: mak
 (it records its arguments in `build\fake_tools.txt`) and a stand-in `build\ssbu.exe` (records its arguments and
 `SSBU_*` variables in `build\fake_game_runs.txt`, prints `[gfx] window ready`, exits with `build\fake_exit.txt`'s code).
 
+`--online-check` reads Settings > Online's card on the copy (an HDR queue code left as a Friends code, then Back to
+Public; HDR mode's queue line with its `dump\hdr\queue.json` mark), prints the Play page's online lines, and switches
+Advanced's Rollback netcode and Room browser rows off and on again. Run it on a copy: it writes `online_server.txt`.
+It asks the official lobby how busy it is, as the launchers do.
+
 ## Play
 
 `Services/PlayService.cs` starts the game the way the Windows launcher does: HDR's workspace entered or left, the
@@ -109,6 +114,20 @@ crashed is said, and the crash and performance reports go out after it (signed i
 `ViewModels/PlayViewModel.cs` has the modes, the Private room panel (Host / Join by code, with the router and host
 checks) and the Yuzu room panel (Settings > Online's Yuzu room: `tools\yuzu_client.ps1` connects and starts the game).
 Ranked is SSBU Arena's `--play` (`ArenaHandoff.PlayAsync`), after HDR's workspace is left.
+
+## Online
+
+One name a code: the **Friends code** (Settings > Online: only players with the same code meet you), the **Room code**
+(Play > Private room), and **HDR's queue** (hdr1 NA, hdr2 EU, hdr3 SA), said only on HDR's card and Online's card.
+`Services/OnlineStatus.cs` reads where the game plays the way the game does (`online_server.txt`), with HDR mode's
+queue line told apart from the player's choice (`dump\hdr\queue.json`, `tools/hdr_queue.py`): while it is there,
+Settings shows and changes the line from before HDR. It also asks how busy the official servers are (the region's
+players from the accounts service every 5 minutes, open rooms from the lobby's `/status.json` every minute, the
+player's ranked row when signed in), only while Settings > Online or Play is shown. Settings > Online's card
+(`ViewModels/OnlineSummaryViewModel.cs`) says the mode in plain words and how matches connect; Play says where each
+start plays, with a Change link. The netcode rows the game's menu has are on Advanced > Online: Rollback netcode
+(`online_rollback.txt`) and Room browser and matchmaking (netplay version 3, `online_protocol.txt`). Input delay is
+automatic and is not a row.
 
 ## Not built yet
 

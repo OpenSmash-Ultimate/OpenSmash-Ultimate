@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.OnlineSummaryView"
+             x:DataType="vm:OnlineSummaryViewModel">
+  <!-- Settings > Online, over the tab's rows (ViewModels/OnlineSummaryViewModel.cs): where the game plays online now. -->
+  <StackPanel Spacing="10" Margin="0,20,0,0">
+    <Border Classes="group" Padding="22,18">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="section" Text="{Binding Kicker}" />
+        <TextBlock Classes="label" FontSize="20" Text="{Binding Heading}" TextWrapping="Wrap" />
+        <TextBlock Classes="help" Text="{Binding Meaning}" TextWrapping="Wrap" />
+        <WrapPanel ItemSpacing="18" LineSpacing="4" Margin="0,4,0,0">
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasNumbers}">
+            <Ellipse Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" />
+            <TextBlock Classes="help" FontWeight="Bold" Text="{Binding Numbers}" />
+          </StackPanel>
+          <TextBlock Classes="help" Text="{Binding ServerText}" IsVisible="{Binding HasServer}" />
+        </WrapPanel>
+        <!-- (HDR mode has its Quickplay queue in online_server.txt now: not the player's choice) -->
+        <TextBlock Classes="help" Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold" Text="{Binding HdrNote}" TextWrapping="Wrap"
+                   IsVisible="{Binding HasHdrNote}" />
+        <TextBlock Classes="help" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding RankedText}" TextWrapping="Wrap"
+                   IsVisible="{Binding HasRanked}" />
+      </StackPanel>
+    </Border>
+    <Border Classes="notice error" IsVisible="{Binding HasLeftover}">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+        <TextBlock Text="{Binding LeftoverText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="primary compact" Content="{Binding BackText}" Command="{Binding BackToPublicCommand}"
+                VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </StackPanel>
+</UserControl>
