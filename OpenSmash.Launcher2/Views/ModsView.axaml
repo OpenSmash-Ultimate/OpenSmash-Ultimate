@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             xmlns:c="using:OpenSmash.Launcher2.Controls"
+             x:Class="OpenSmash.Launcher2.Views.ModsView"
+             x:DataType="vm:ModsViewModel">
+
+  <!-- The Mods page (ViewModels/ModsViewModel.cs): the title with Browse mods at its right, the tabs across under it, then
+       the chosen tab (Installed, Plugins, Presets) or GameBanana. -->
+  <Grid RowDefinitions="Auto,Auto,*" Classes="page">
+
+    <!-- (folded away while Installed's list is scrolled down: IsCompact) -->
+    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6" IsVisible="{Binding !IsCompact}">
+      <!-- (Browse mods: back to the list at the left of the title) -->
+      <Button Classes="back" Command="{Binding CloseBrowseCommand}" IsVisible="{Binding IsBrowsing}" Margin="0,0,20,0"
+              VerticalAlignment="Center" ToolTip.Tip="Esc">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <c:Icon Data="{x:Static c:Icons.ArrowLeft}" Width="18" Height="18" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding BackText}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+      <TextBlock Grid.Column="1" Classes="display" Text="{Binding HeaderTitle}" VerticalAlignment="Center" />
+      <Button Grid.Column="2" Classes="primary header" Command="{Binding OpenBrowseCommand}" VerticalAlignment="Center"
+              IsVisible="{Binding ShowsTabs}">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <c:Icon Data="{x:Static c:Icons.Plus}" Width="20" Height="20" StrokeThickness="2.4" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding BrowseText}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+      <TextBlock Grid.Column="2" Classes="help" Text="{Binding Browse.PoweredBy}" VerticalAlignment="Center" IsVisible="{Binding IsBrowsing}" />
+    </Grid>
+
+    <!-- Installed 23 · Plugins · Presets, on a line across the page -->
+    <Grid Grid.Row="1" IsVisible="{Binding ShowsTabs}" Margin="0,4,0,0">
+      <Rectangle Height="1" Fill="{DynamicResource LineBrush}" VerticalAlignment="Bottom" />
+      <ListBox Classes="tabs" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SettingsTabViewModel">
+            <Grid RowDefinitions="*,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,6,4,12">
+                <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Classes="tab-count" Text="{Binding Count}" IsVisible="{Binding HasCount}" VerticalAlignment="Center" />
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Top" Margin="0,4,0,0" IsVisible="{Binding HasDot}" />
+              </StackPanel>
+              <Border Grid.Row="1" Classes="underline" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <!-- (Browse mods here while the title is folded away) -->
+      <Button Classes="primary small-header" Command="{Binding OpenBrowseCommand}" HorizontalAlignment="Right" VerticalAlignment="Center"
+              Margin="0,0,0,8" IsVisible="{Binding ShowsCompactBrowse}">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <c:Icon Data="{x:Static c:Icons.Plus}" Width="16" Height="16" StrokeThickness="2.4" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding BrowseText}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+    </Grid>
+
+    <TextBlock Grid.Row="2" Classes="help" FontSize="17" MaxWidth="720" HorizontalAlignment="Left" Margin="0,20,0,0"
+               Text="{Binding NoProjectText}" IsVisible="{Binding !HasProject}" />
+
+    <!-- the chosen tab, or GameBanana (ViewLocator pairs FooViewModel with Views/FooView) -->
+    <ContentControl Grid.Row="2" Content="{Binding Body}" Margin="0,0,0,16" />
+  </Grid>
+</UserControl>

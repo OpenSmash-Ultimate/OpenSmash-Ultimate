@@ -61,8 +61,23 @@ public static class Icons
     public static readonly Geometry Folder = P("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z");
     public static readonly Geometry External = P("M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6");
     public static readonly Geometry Users = P("M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75");
+    public static readonly Geometry Search = P("M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35");
+    public static readonly Geometry Plus = P("M12 5v14 M5 12h14");
+    public static readonly Geometry Trash = P("M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6");
+    public static readonly Geometry Globe = P("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z");
+    public static readonly Geometry Puzzle = P("M19.44 13.23a2.5 2.5 0 1 0 0-2.46V7a1 1 0 0 0-1-1h-3.77a2.5 2.5 0 1 0-2.46 0H8.44a1 1 0 0 0-1 1v3.77a2.5 2.5 0 1 0 0 2.46V17a1 1 0 0 0 1 1h3.77a2.5 2.5 0 1 1 2.46 0h3.77a1 1 0 0 0 1-1z");
+    public static readonly Geometry Star = P("M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z");
+    public static readonly Geometry Share = P("M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M8.59 13.51l6.83 3.98 M15.41 6.51l-6.82 3.98");
+    public static readonly Geometry Refresh = P("M23 4v6h-6 M1 20v-6h6 M3.51 9a9 9 0 0 1 14.85-3.36L23 10 M1 14l4.64 4.36A9 9 0 0 0 20.49 15");
+    public static readonly Geometry Check = P("M20 6L9 17l-5-5");
+    public static readonly Geometry Palette = P("M12 22a10 10 0 1 1 10-10c0 2.5-2 3.5-4 3.5h-2a2 2 0 0 0-1.5 3.3A2 2 0 0 1 12 22z M7.5 10.5h.01 M10.5 7h.01 M15 7.5h.01 M17 11h.01");
+    public static readonly Geometry Sparkle = P("M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z");
+    public static readonly Geometry Music = P("M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z");
+    public static readonly Geometry Warning = P("M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01");
+    public static readonly Geometry More = P("M5 12h.01 M12 12h.01 M19 12h.01");
+    public static readonly Geometry User = P("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z");
 
-    /// <summary>The icon of a Settings tab (SettingCatalog.Tabs).</summary>
+    /// <summary>The icon of a Settings tab (SettingCatalog.Tabs) or a Mods tab.</summary>
     public static Geometry ForTab(string tab) => tab switch
     {
         "Game" => Sliders,
@@ -75,6 +90,11 @@ public static class Icons
         "Game files" => Folder,
         "Storage" => Drive,
         "SSBU Arena" => Trophy,
+        "Installed" => Layers,
+        "Browse" => Globe,
+        "Plugins" => Puzzle,
+        "Presets" => Star,
+        "Share" => Share,
         _ => Gear,
     };
 }

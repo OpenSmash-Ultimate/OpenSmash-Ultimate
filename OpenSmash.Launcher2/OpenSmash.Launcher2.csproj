@@ -41,6 +41,8 @@
     <Compile Include="../OpenSmash.Avalonia/Core/GameLaunch.cs" Link="Shared/GameLaunch.cs" />
     <Compile Include="../OpenSmash.Avalonia/Core/GameLaunch.Windows.cs" Link="Shared/GameLaunch.Windows.cs" />
     <Compile Include="../OpenSmash.Avalonia/Core/GameExitReport.cs" Link="Shared/GameExitReport.cs" />
+    <!-- (the Mods page: mods copied into mods\ by hand, found since the last look; build\work\known_mods.txt) -->
+    <Compile Include="../OpenSmash.Avalonia/Core/ModChanges.cs" Link="Shared/ModChanges.cs" />
     <ProjectReference Include="../OpenSmash.Core/OpenSmash.Core.csproj" />
   </ItemGroup>
 
@@ -52,12 +54,15 @@
     <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/emblem-white.png" Link="Assets/emblem-white.png" />
     <EmbeddedResource Include="../locales/*.json" LogicalName="Locales.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../media/opensmash.ico" LogicalName="opensmash.ico" />
+    <!-- (Mods > Browse: the GameBanana page the other launchers show, in the system's web view) -->
+    <EmbeddedResource Include="../OpenSmash.Avalonia/Assets/MarketplaceHtml.html" LogicalName="MarketplaceHtml.html" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
 </Project>

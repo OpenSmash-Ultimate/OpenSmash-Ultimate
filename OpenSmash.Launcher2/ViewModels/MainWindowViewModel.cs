@@ -23,6 +23,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<NavItemViewModel> Nav { get; } = new();
     public SettingsViewModel Settings { get; }
     public PlayViewModel Play { get; }
+    public ModsViewModel Mods { get; }
 
     [ObservableProperty] private NavItemViewModel? _selectedNav;
     [ObservableProperty] private PageViewModel? _currentPage;
@@ -64,7 +65,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject
         Play = new PlayViewModel(play, service, OpenSettings, online);
         if (_account != null) _account.Changed += () => Dispatcher.UIThread.Post(AccountChanged);
         Nav.Add(new NavItemViewModel("Play", Play));
-        Nav.Add(new NavItemViewModel("Mods", new PlaceholderViewModel("Mods", "Installed mods, plugins and presets come here.")));
+        // (the Mods page changes mods.json through os_mods.py: Play waits for it, and counts the mods again after it)
+        Mods = new ModsViewModel(root != null ? new ModsService(root, play) : null);
+        if (play != null && Mods.Service is { } mods) play.ModsBusy = () => mods.Busy;
+        Play.OpenMods = tab => { Show("Mods"); Mods.ShowTab(tab); };
+        var modsNav = new NavItemViewModel("Mods", Mods);
+        Mods.NewModsChanged += found => Dispatcher.UIThread.Post(() => modsNav.HasDot = found);
+        Nav.Add(modsNav);
         Nav.Add(new NavItemViewModel("News", new PlaceholderViewModel("News", "Release notes and announcements come here.")));
         Nav.Add(new NavItemViewModel("Settings", Settings));
         SelectedNav = Nav[0];
@@ -86,6 +93,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject
                 if (Settings.UpdateTab != null) Settings.UpdateTab.HasDot = update.Available;
             });
         await Task.Delay(TimeSpan.FromSeconds(4));
+        // (mods copied into mods\ by hand since the last look: a dot on Mods)
+        try { Mods.ScanNewMods(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Write("start: mods: " + error.Message); }
         try { await Settings.StartBackgroundWorkAsync(); }
         catch (Exception error) { AppLog.Write("start: " + error.Message); }
     }

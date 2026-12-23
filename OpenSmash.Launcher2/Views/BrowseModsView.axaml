@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.BrowseModsView"
+             x:DataType="vm:BrowseModsViewModel">
+
+  <!-- Mods > Browse mods (ViewModels/BrowseModsViewModel.cs): GameBanana in the system's web view, made in the code
+       behind the first time the page is shown -->
+  <Border Classes="group" Padding="0" ClipToBounds="True" Margin="0,18,0,0">
+    <Panel>
+      <Panel x:Name="Host" />
+      <TextBlock Classes="help" FontSize="16" Text="Loading GameBanana…" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 IsVisible="{Binding !IsReady}" IsHitTestVisible="False" />
+      <Border Classes="notice error" IsVisible="{Binding HasError}" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="720">
+        <TextBlock Text="{Binding Error}" TextWrapping="Wrap" FontSize="15" />
+      </Border>
+    </Panel>
+  </Border>
+</UserControl>

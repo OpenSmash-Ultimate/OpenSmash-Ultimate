@@ -62,6 +62,11 @@ internal sealed partial class PlayViewModel : PageViewModel
     [ObservableProperty] private bool _hasManage;
     [ObservableProperty] private string _manageText = "";
     [ObservableProperty] private bool _hasPresets;
+    /// <summary>Modded is chosen: the preset list (when there are presets) and "Manage mods" show.</summary>
+    [ObservableProperty] private bool _isModded;
+    /// <summary>The Mods page, at a tab (set by the window: Modded's "Manage mods").</summary>
+    public Action<string>? OpenMods { get; set; }
+    public string ManageModsText => UiText.T("Manage mods and presets");
     /// <summary>Small links under the buttons (Ranked: Send logs, Details, Cancel; HDR: What is HDR?).</summary>
     public ObservableCollection<HeroLink> Links { get; } = new();
     public bool HasLinks => Links.Count > 0;
@@ -239,6 +244,7 @@ internal sealed partial class PlayViewModel : PageViewModel
         HasSecondary = false;
         HasManage = false;
         HasPresets = false;
+        IsModded = SelectedMode.Id == "modded";
         HasPrivate = !room && !busy && _play.Built;
         var place = _online?.Place();
         string online = room
@@ -672,6 +678,7 @@ internal sealed partial class PlayViewModel : PageViewModel
     }
 
     [RelayCommand] void OpenGameFiles() => _openSettings("Game files");
+    [RelayCommand] void ManageMods() => OpenMods?.Invoke("Installed");
 
     // Report a problem: play.log shown in its folder (Explorer selects it; crash reports are in build\reports) and the
     // bug form with this version filled in, as the Windows launcher's strip does (LauncherForm.Report.cs).

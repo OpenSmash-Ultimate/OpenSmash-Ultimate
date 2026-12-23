@@ -14,15 +14,17 @@ Built and checked on a sandbox copy with `tests/launcher2_screens`:
 - **Play:** Ranked, Vanilla, Modded (presets) and HDR. Also private rooms, the Yuzu room, sign-in, Ranked's
   leaderboard and its fixes, the last mode, Back to the game, Report a problem, setup reports, the update check
   and shaders at start, and the online numbers in the bottom strip.
+- **Mods:** Installed (switches, groups, costume colors, presets edited from the list, Check mods, share codes
+  and lists, new mods), Plugins, Presets, and Browse mods (GameBanana in a web view).
 
 Not built yet: shipping as `OpenSmash.exe` (it runs beside the release launcher today), first run, the account
-card, Discord, controller navigation, Ranked's replays and name tags, **Mods** and **News**.
+card, Discord, controller navigation, Ranked's replays and name tags, and **News**.
 
 ## Suggested order
 
 | # | Milestone | Why this order |
 |---|-----------|----------------|
-| 1 | **Mods page** | The biggest gap players notice: the Mods tab is empty. Play's Modded mode already depends on it. |
+| 1 | ~~**Mods page**~~ | Done (see below for what it covers). |
 | 2 | **News page** | Small, and the nav already has the tab. It also feeds the game's start popup (`build\work\news`). |
 | 3 | **Ship as OpenSmash.exe** | Releases build Launcher2 instead of OpenSmash.Launcher, and it updates itself. Needs 1 and 2, or players lose features. |
 | 4 | **First run / install** | A new player has no `OpenSmash.exe` to start from until this exists. Same release as 3. |
@@ -33,7 +35,10 @@ Steps 3 and 4 must land together: once releases ship Launcher2, it is the only l
 
 ---
 
-## 1. Mods page
+## 1. Mods page (done)
+
+Built as planned below, with option A for Browse. Kept here as the record of what it covers. Still to try: Browse's
+web view on Linux and macOS (WebKit), and on a machine without the WebView2 runtime.
 
 ### What the page does
 
@@ -154,5 +159,5 @@ Today releases build `OpenSmash.Launcher` and Launcher2 runs beside it from its 
 ## How each piece is checked
 
 As so far: a `--<name>-check` in `tests/launcher2_screens` against a sandbox copy (never a real install), with
-screenshots at 1440x900 and 1000x620, and `OPENSMASH_SETUP_REPORTS=0`. The Mods page gets a stand-in
-`os_mods.py` that records its calls, as `--play-check` uses.
+screenshots at 1440x900 and 1000x620, and `OPENSMASH_SETUP_REPORTS=0`. The Mods page has `--mods-check`, with a
+stand-in `os_mods.py` that records its calls, as `--play-check` does.

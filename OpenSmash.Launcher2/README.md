@@ -106,6 +106,12 @@ Public; HDR mode's queue line with its `dump\hdr\queue.json` mark), prints the P
 Advanced's Rollback netcode and Room browser rows off and on again. Run it on a copy: it writes `online_server.txt`.
 It asks the official lobby how busy it is, as the launchers do.
 
+`--mods-check` uses the Mods page's switches, color picks, delete, add a folder, Check mods, preset editing, Plugins,
+Presets, Share and Browse's messages on the copy, and prints each `os_mods.py` call. It deletes mods, so it refuses a
+folder whose `tools\os_mods.py` is not the Mods stand-in (it says "Mods page checks"; it records its calls in
+`build\fake_tools.txt` and takes the mods' details from `build\fake_mods.json`). Browse's web view is not made in
+the harness (`OPENSMASH_WEBVIEW=0`); the page's messages are sent to its view model instead.
+
 ## Play
 
 `Services/PlayService.cs` starts the game the way the Windows launcher does: HDR's workspace entered or left, the
@@ -148,9 +154,38 @@ start plays, with a Change link. The netcode rows the game's menu has are on Adv
 (`online_rollback.txt`) and Room browser and matchmaking (netplay version 3, `online_protocol.txt`). Input delay is
 automatic and is not a row.
 
+## Mods
+
+The Mods page (`ViewModels/ModsViewModel.cs`) is a front end to `tools/os_mods.py` (`Services/ModsService.cs`): one
+call at a time, each a job card. It shows the last `build\work\modstatus.json` at once and reads `status` again
+behind it. Tabs:
+
+- **Installed** (`MyModsViewModel`): a row per mod, or per download for a mod in parts (a chevron shows the parts),
+  or one row with a color list for a costume pack. The row's state says what matters online ("Offline only",
+  "Everyone online needs it"). Search, All/On/Off/Warnings, the `…` menu (add a folder, Check mods, share codes and
+  lists), mods new in `mods\`, and plugins to build. The Preset list makes the switches edit a launch preset
+  (`config\launch_presets.json`) instead of turning mods on and off.
+- **Plugins** (`PluginsViewModel`): `status`'s plugins, download, rebuild, add `.nro` files by hand.
+- **Presets** (`PresetsViewModel`): rename, the default (star), code patches, choose its mods, delete.
+- **Browse mods** (`BrowseModsViewModel`): GameBanana in a web view (`Avalonia.Controls.WebView`, WebView2), the
+  release launcher's `MarketplaceHtml.html` with its install messages. Ids are numbers only; plugins only from the
+  pinned GitHub list.
+
+While a change runs, Play waits (`PlayService.ModsBusy`). Play's Modded mode links here ("Manage mods and presets").
+
+Kept quick for long lists: a spinner until the first `status` of the session answers; the rows are made only while
+in view (`VirtualizingStackPanel`); a group's "N parts" button puts its parts in or takes them out without making the
+list again; pictures are decoded off the window's thread; a `status` that answers what the last one did changes nothing.
+Scrolling the list down folds the page's title and notes away (`ModsViewModel.IsCompact`).
+
+Pictures: a preview in the mod's folder (`status`'s `thumb`), else its GameBanana picture (mods.json `image`, kept
+by every GameBanana install), downloaded once by `Services/ModArt.cs` into `build\work\modthumbs\gb-*` (only from
+`images.gamebanana.com`; `OPENSMASH_MOD_ART=0` turns the downloads off, as the harness does). New mods: a folder that
+is in neither `build\work\known_mods.txt` nor the mods.json the launcher started with, as the release launcher counts them.
+
 ## Not built yet
 
-- Mods, News.
+- News.
 - Ranked's replays and name tags: SSBU Arena's window still has them.
 - Shipping as OpenSmash.exe, first run, the account card, Discord, controller navigation.
 

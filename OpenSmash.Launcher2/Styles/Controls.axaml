@@ -494,6 +494,11 @@
     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
   </Style>
+  <!-- a note, not a call to act: a preset the switches edit -->
+  <Style Selector="Border.notice.quiet">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
   <Style Selector="Border.notice.error">
     <Setter Property="BorderBrush" Value="{DynamicResource BadBrush}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
@@ -777,6 +782,200 @@
     <Setter Property="Foreground" Value="{DynamicResource BadBrush}" />
   </Style>
 
+  <!-- ============================================================ Mods page -->
+  <!-- Installed, Plugins, Presets: tabs across under the title, the chosen one underlined -->
+  <Style Selector="ListBox.tabs">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,0,36,0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.tabs Border.underline">
+    <Setter Property="Height" Value="3" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.tabs ListBoxItem:selected Border.underline">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="TextBlock.tab-count">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+  </Style>
+  <!-- a mod's row: picture, name, kind, state, switch, its menu -->
+  <Style Selector="Border.mod-row">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="8,7,6,7" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.mod-row:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+  </Style>
+  <!-- a group's parts: lower rows, a shade darker, a line from the group down to each -->
+  <Style Selector="Border.mod-row.child">
+    <Setter Property="Padding" Value="8,5,6,5" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+  </Style>
+  <Style Selector="Border.mod-row.child:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Rectangle.branch">
+    <Setter Property="Fill" Value="{DynamicResource LineStrongBrush}" />
+  </Style>
+  <Style Selector="StackPanel.indent">
+    <Setter Property="Margin" Value="28,0,0,0" />
+  </Style>
+  <Style Selector="Panel.mod-pic">
+    <Setter Property="Width" Value="104" />
+  </Style>
+  <Style Selector="Border.mod-thumb">
+    <Setter Property="Width" Value="104" />
+    <Setter Property="Height" Value="58" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.mod-title">
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="Border.mod-row.child TextBlock.mod-title">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.mod-row.dim TextBlock.mod-title">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.mod-state">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="TextBlock.mod-state.warn">
+    <Setter Property="Foreground" Value="{DynamicResource WarnBrush}" />
+  </Style>
+  <!-- a square button with an icon only (a row's "…", the search's clear) -->
+  <Style Selector="Button.icon">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.icon.on">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.icon.boxed">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="Width" Value="{DynamicResource FieldHeight}" />
+  </Style>
+  <Style Selector="TextBox.search">
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Padding" Value="42,0,12,0" />
+  </Style>
+  <!-- Browse mods at the right of the title: the page's main button, smaller than Play's -->
+  <Style Selector="Button.primary.header">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="Padding" Value="22,11" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+  </Style>
+  <!-- a group's "2 parts": a small pill that shows and hides its parts (the chevron points down while they show) -->
+  <Style Selector="Button.parts">
+    <Setter Property="Padding" Value="9,2,11,2" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.parts:pointerover /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Button.parts c|Icon.chevron">
+    <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+  </Style>
+  <Style Selector="Button.parts.open c|Icon.chevron">
+    <Setter Property="RenderTransform" Value="rotate(0deg)" />
+  </Style>
+  <!-- a spinner: an arc turning (the Mods page while it reads the mods) -->
+  <Style Selector="Arc.spinner">
+    <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    <Style.Animations>
+      <Animation Duration="0:0:0.9" IterationCount="Infinite">
+        <KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="RotateTransform.Angle" Value="360" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+  <Style Selector="Button.primary.small-header">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Padding" Value="14,7" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+  </Style>
+  <Style Selector="DockPanel.mod-kind"><Setter Property="Width" Value="160" /></Style>
+  <Style Selector="ComboBox.mod-variant"><Setter Property="Width" Value="150" /></Style>
+  <Style Selector="TextBox.preset-name"><Setter Property="Width" Value="320" /></Style>
+  <Style Selector="ComboBox.preset-code"><Setter Property="Width" Value="320" /></Style>
+  <Style Selector="Border.plugin-badge">
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Border.plugin-badge > TextBlock">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="Border.plugin-badge.good > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource GoodBrush}" />
+  </Style>
+  <Style Selector="Border.plugin-badge.missing > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource WarnBrush}" />
+  </Style>
+  <Style Selector="TextBlock.log">
+    <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
   <!-- ============================================================ narrow and short windows
        Like CSS @container queries: "topbar" is the top bar, "page" the page area (MainWindow.axaml). They are last in
        this file on purpose: in Avalonia the later of two matching styles wins (not the more specific one, as in CSS). -->
@@ -813,5 +1012,20 @@
     <Style Selector="TextBlock.display.hero"><Setter Property="FontSize" Value="76" /></Style>
     <Style Selector="TextBlock.display.nav-title"><Setter Property="FontSize" Value="38" /></Style>
     <Style Selector=":is(Panel).page"><Setter Property="Margin" Value="48,20,48,0" /></Style>
+  </ContainerQuery>
+  <!-- the Mods page in a narrow window: smaller pictures and names, the kind by its icon only (its name is the tooltip).
+       (after the ComboBox.setting rule above, so that these widths win) -->
+  <ContainerQuery Name="page" Query="max-width:1240">
+    <Style Selector="Border.mod-thumb"><Setter Property="Width" Value="88" /><Setter Property="Height" Value="50" /></Style>
+    <Style Selector="Panel.mod-pic"><Setter Property="Width" Value="88" /></Style>
+    <Style Selector="TextBlock.mod-title"><Setter Property="FontSize" Value="17" /></Style>
+    <Style Selector="DockPanel.mod-kind"><Setter Property="Width" Value="130" /></Style>
+    <Style Selector="ComboBox.mod-variant"><Setter Property="Width" Value="120" /></Style>
+    <Style Selector="TextBox.preset-name"><Setter Property="Width" Value="220" /></Style>
+    <Style Selector="ComboBox.preset-code"><Setter Property="Width" Value="310" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1080">
+    <Style Selector="DockPanel.mod-kind"><Setter Property="Width" Value="20" /></Style>
+    <Style Selector="TextBlock.mod-kind"><Setter Property="IsVisible" Value="False" /></Style>
   </ContainerQuery>
 </Styles>

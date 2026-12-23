@@ -29,6 +29,9 @@ internal sealed partial class SettingsTabViewModel(string id, PanelViewModel? pa
     [ObservableProperty] private string _title = UiText.T(id);
     /// <summary>Something waits here (Update: a newer release).</summary>
     [ObservableProperty] private bool _hasDot;
+    /// <summary>A number beside the name (Mods > My mods: how many are installed); "" for none.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasCount))] private string _count = "";
+    public bool HasCount => Count.Length > 0;
 }
 
 /// <summary>Rows under one heading of a tab (SettingCatalog.Headings: a tab whose rows are all in one section has none).

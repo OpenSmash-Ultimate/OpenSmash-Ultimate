@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -17,6 +18,8 @@ if (args.Length < 2)
 string project = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
 // (a test run never sends a setup error report: its failures are made on purpose)
 Environment.SetEnvironmentVariable("OPENSMASH_SETUP_REPORTS", "0");
+// (mods' GameBanana pictures: only the ones kept in the copy show; none is downloaded)
+Environment.SetEnvironmentVariable("OPENSMASH_MOD_ART", "0");
 // SSBU Arena's rows come from a saved `SSBU-Arena.exe --settings-get` line, never from an install: what a change would
 // send is kept in ArenaLink.Sent and printed.
 int jsonAt = Array.IndexOf(args, "--arena-json");
@@ -54,6 +57,8 @@ void Settle()
 
 void Capture(string name)
 {
+    // (finished jobs' cards go after 4 s: the checks run faster, so the Mods screens take them away to show the page)
+    if (name.StartsWith("mods-")) foreach (var job in Jobs.Instance.All.Where(j => !j.IsRunning).ToList()) Jobs.Instance.All.Remove(job);
     Settle();
     using var frame = window.CaptureRenderedFrame();
     if (frame == null) { Console.Error.WriteLine("no frame: " + name); failures++; return; }
@@ -509,6 +514,249 @@ if (args.Contains("--play-check"))
     model.Play.CloseRoomCommand.Execute(null);
     Console.WriteLine("step aside " + aside + ", come back " + back);
 }
+// --mods-check: the Mods page's changes, against a copy whose tools\os_mods.py is the Mods stand-in (it records its calls in
+// build\fake_tools.txt; the mods' details are build\fake_mods.json). Never against a real install: it deletes mods.
+// Questions are answered yes; the pickers answer from a list (Pickers.Answer); the clipboard is Pickers.ClipboardText.
+if (args.Contains("--mods-check"))
+{
+    string fake = Path.Combine(project, "tools", "os_mods.py");
+    if (!File.Exists(fake) || !File.ReadAllText(fake).Contains("Mods page checks"))
+    {
+        Console.Error.WriteLine("--mods-check needs a copy with the Mods stand-in tools\\os_mods.py: it deletes mods");
+        return 3;
+    }
+    Environment.SetEnvironmentVariable("OPENSMASH_WEBVIEW", "0");
+    window.Height = size[1];
+    Dialogs.Instance.PropertyChanged += (_, e) =>
+    {
+        if (e.PropertyName != nameof(Dialogs.Current) || Dialogs.Instance.Current is not { } d) return;
+        Console.WriteLine("  dialog: " + d.Title + " | " + d.Message.Replace('\n', ' '));
+        Dispatcher.UIThread.Post(() => d.ConfirmCommand.Execute(null));
+    };
+    string build = Path.Combine(project, "build");
+    long toolsAt = 0;
+    void Tools()
+    {
+        string path = Path.Combine(build, "fake_tools.txt");
+        if (!File.Exists(path)) return;
+        string text = File.ReadAllText(path);
+        foreach (string line in text[(int)Math.Min(toolsAt, text.Length)..].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            if (!line.StartsWith("os_mods status")) Console.WriteLine("  tool: " + line.TrimEnd('\r'));
+        toolsAt = text.Length;
+    }
+    void Wait(Task task, string what)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool Done() => task.IsCompleted && !model.Mods.IsBusy && !model.Mods.IsLoading;
+        while (!Done() && clock.ElapsedMilliseconds < 30000) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(20); }
+        if (!Done()) { Console.Error.WriteLine("timed out: " + what); failures++; }
+        if (task.IsFaulted) { Console.Error.WriteLine(what + ": " + task.Exception); failures++; }
+        Settle();
+    }
+    var mine = model.Mods.Mine!;
+    void Rows()
+    {
+        foreach (var r in mine.Rows)
+            Console.WriteLine("  " + (r.IsChild ? "    " : "") + r.Title + " | " + r.Kind + " | " + r.State + " | " + (r.IsOn switch { true => "on", false => "off", null => "mixed" })
+                              + (r.IsPick ? " | colors " + string.Join("/", r.Variants) + " = " + r.Variant : "")
+                              + (r.HasThumb ? " | picture" : r.ShowsPicture ? " | no picture" : "")
+                              + (r.IsGroup ? " | " + r.PartsText + (r.IsOpen ? " shown" : " hidden") : "")
+                              + (r.IsLastChild ? " | last part" : ""));
+    }
+    ModRowViewModel Row(string title) => mine.Rows.First(r => r.Title.StartsWith(title));
+    string handMade = Path.Combine(output, "hand-made mod");
+    Directory.CreateDirectory(Path.Combine(handMade, "fighter"));
+    File.WriteAllText(Path.Combine(handMade, "fighter", "x.txt"), "x");
+    string listFile = Path.Combine(output, "friend-list.json");
+    File.WriteAllText(listFile, "{}");
+    Pickers.Answer = title => title.StartsWith("Add a mod") ? handMade : title.StartsWith("Save") ? Path.Combine(output, "saved-list.json")
+                              : title.StartsWith("Open a friend") ? listFile : title.StartsWith("Add plugins") ? output : null;
+
+    Console.WriteLine("== Installed (the saved list first, then os_mods.py status)");
+    // (the first read, started when the screens before showed the page, answered what the saved list says: the rows must
+    // be there without the page being shown again)
+    Wait(Task.CompletedTask, "first read");
+    Console.WriteLine("  after the first read, before showing the page again: " + mine.Rows.Count + " rows, spinner " + mine.ShowsSpinner);
+    if (mine.Rows.Count == 0 || mine.ShowsSpinner) { Console.Error.WriteLine("the first read showed no rows"); failures++; }
+    model.Show("Mods");
+    Wait(Task.CompletedTask, "status");
+    // (the spinner of the first read is in the "mods" picture of the screens before these checks)
+    Console.WriteLine("  read: spinner " + mine.ShowsSpinner);
+    Rows();
+    Console.WriteLine("  new mods: " + mine.NewModsText);
+    Console.WriteLine("  notes: " + mine.PluginNote + " | " + mine.HdrNote);
+    Capture("mods-installed");
+    // (scrolled down: the big title folds away, Browse mods goes onto the tabs' line; back at the top, it comes back)
+    var modList = window.GetVisualDescendants().OfType<ItemsControl>().First(v => v.Name == "ModList").GetVisualDescendants().OfType<ScrollViewer>().First();
+    modList.Offset = new Avalonia.Vector(0, 200);
+    Settle(); Settle();
+    Console.WriteLine("  scrolled: folded " + model.Mods.IsCompact + ", Browse on the tabs' line " + model.Mods.ShowsCompactBrowse);
+    Capture("mods-compact");
+    modList.Offset = new Avalonia.Vector(0, 0);
+    Settle(); Settle();
+    Console.WriteLine("  back at the top: folded " + model.Mods.IsCompact);
+
+    Console.WriteLine("== Warnings filter, then a search");
+    mine.Filters.First(f => f.Key == "warn").ChooseCommand.Execute(null);
+    Settle();
+    Rows();
+    Capture("mods-warnings");
+    mine.Filters.First(f => f.Key == "all").ChooseCommand.Execute(null);
+    mine.Search = "palette";
+    Settle();
+    Rows();
+    mine.Search = "";
+
+    Console.WriteLine("== Neon Battlefield off");
+    Wait(Row("Neon Battlefield").ToggleCommand.ExecuteAsync(null), "toggle");
+    Tools();
+    Console.WriteLine("  now: " + Row("Neon Battlefield").State + " " + Row("Neon Battlefield").IsOn);
+
+    Console.WriteLine("== Midnight Palettes: Blue");
+    Row("Midnight Palettes").Variant = "Blue";
+    Wait(Task.Delay(300), "pick");
+    Tools();
+    Console.WriteLine("  now: " + Row("Midnight Palettes").Variant + " " + Row("Midnight Palettes").IsOn);
+
+    Console.WriteLine("== Shadow (a group) off, then its parts hidden");
+    Wait(Row("Shadow The Hedgehog").ToggleCommand.ExecuteAsync(null), "group");
+    Tools();
+    Row("Shadow The Hedgehog").OpenCommand.Execute(null);
+    Settle();
+    Rows();
+    // (shown again: its parts go back right under it, the other rows as they were)
+    var before = mine.Rows.ToList();
+    Row("Shadow The Hedgehog").OpenCommand.Execute(null);
+    Settle();
+    int at = mine.Rows.IndexOf(Row("Shadow The Hedgehog"));
+    Console.WriteLine("  shown again: " + string.Join(", ", mine.Rows.Skip(at).Take(3).Select(r => (r.IsChild ? "part " : "") + r.Title))
+                      + "; other rows kept: " + before.All(mine.Rows.Contains));
+    Row("Shadow The Hedgehog").OpenCommand.Execute(null);
+    Settle();
+
+    Console.WriteLine("== Sans Moveset on (its plugin built)");
+    Wait(Row("Sans Moveset").ToggleCommand.ExecuteAsync(null), "sans");
+    Tools();
+    Console.WriteLine("  now: " + Row("Sans Moveset").State);
+
+    Console.WriteLine("== Delete Purple Hexagon");
+    Wait(Row("Purple Hexagon").RemoveCommand.ExecuteAsync(null), "remove");
+    Tools();
+    Console.WriteLine("  folder left: " + Directory.Exists(Path.Combine(project, "mods", "Purple Hexagon CSS_ SSS & Title Screen")));
+
+    Console.WriteLine("== The new mod found: turned on");
+    Wait(mine.TurnOnNewModsCommand.ExecuteAsync(null), "new mods");
+    Tools();
+    Console.WriteLine("  still new: " + mine.HasNewMods + "; known: " + File.ReadAllText(Path.Combine(build, "work", "known_mods.txt")).Contains("Hand copied mod"));
+
+    Console.WriteLine("== Add a mod's folder (copied)");
+    Wait(mine.AddCommand.ExecuteAsync(null), "add");
+    Tools();
+    Console.WriteLine("  copied: " + File.Exists(Path.Combine(project, "mods", "hand-made mod", "fighter", "x.txt")));
+
+    Console.WriteLine("== Check mods");
+    Wait(mine.CheckModsCommand.ExecuteAsync(null), "check");
+    Tools();
+    Console.WriteLine("  " + mine.CheckText.Replace("\n", " / ") + " || " + mine.UpdatesText.Replace("\n", " / "));
+    Capture("mods-check");
+    Wait(mine.InstallUpdatesCommand.ExecuteAsync(null), "updates");
+    Tools();
+
+    Console.WriteLine("== The switches edit the preset Tourney");
+    mine.SelectedPreset = mine.Presets.First(p => p.Name.StartsWith("Tourney"));
+    Settle();
+    Console.WriteLine("  note: " + mine.PresetNote);
+    Wait(Row("Classic Effects").ToggleCommand.ExecuteAsync(null), "preset toggle");
+    Wait(Row("Sunset Stadium").ToggleCommand.ExecuteAsync(null), "preset toggle");
+    Tools();
+    Rows();
+    Capture("mods-preset");
+    Console.WriteLine("  presets: " + File.ReadAllText(Path.Combine(project, "config", "launch_presets.json")).Replace("\n", "").Replace("  ", ""));
+    mine.SelectedPreset = mine.Presets[0];
+
+    Console.WriteLine("== Plugins");
+    model.Mods.ShowTab("Plugins");
+    Settle();
+    foreach (var p in model.Mods.Plugins!.Rows) Console.WriteLine("  " + p.Badge + " | " + p.Name + " " + p.Version + " | " + p.Source);
+    Console.WriteLine("  note: " + model.Mods.Plugins.Note);
+    Capture("mods-plugins");
+    Wait(model.Mods.Plugins.DownloadMissingCommand.ExecuteAsync(null), "fetch");
+    Wait(model.Mods.Plugins.RefreshPluginsCommand.ExecuteAsync(null), "refresh");
+    Tools();
+    Console.WriteLine("  log: " + model.Mods.Plugins.Log.Replace("\n", " / ") + "; note now: '" + model.Mods.Plugins.Note + "'");
+
+    Console.WriteLine("== Presets");
+    model.Mods.ShowTab("Presets");
+    Settle();
+    var presets = model.Mods.Presets!;
+    foreach (var p in presets.Rows) Console.WriteLine("  " + (p.IsDefault ? "* " : "  ") + p.Name + " | " + p.ModsText + " | " + p.MissingText + " | " + p.CodeChoice);
+    Capture("mods-presets");
+    presets.Rows[1].Name = "Skins only";
+    presets.Rows[1].Rename();
+    presets.Rows[1].ToggleDefaultCommand.Execute(null);
+    presets.Rows[1].CodeChoice = presets.Rows[1].CodeChoices[2];
+    presets.SaveCurrentCommand.Execute(null);
+    Settle();
+    Wait(presets.Rows[0].DeleteCommand.ExecuteAsync(null), "delete preset");
+    foreach (var p in presets.Rows) Console.WriteLine("  " + (p.IsDefault ? "* " : "  ") + p.Name + " | " + p.ModsText + " | " + p.CodeChoice);
+    presets.NewCommand.Execute(null);
+    Settle();
+    Console.WriteLine("  New preset → tab " + model.Mods.SelectedTab?.Id + ", editing " + mine.SelectedPreset?.Name);
+    mine.SelectedPreset = mine.Presets[0];
+
+    Console.WriteLine("== Share");
+    var share = model.Mods.Share!;
+    Wait(share.CopyCodeCommand.ExecuteAsync(null), "copy code");
+    Console.WriteLine("  clipboard: " + Pickers.ClipboardText);
+    Wait(share.PasteCodeCommand.ExecuteAsync(null), "paste code");
+    Wait(share.SaveListCommand.ExecuteAsync(null), "save list");
+    Console.WriteLine("  saved: " + File.Exists(Path.Combine(output, "saved-list.json")));
+    Tools();
+
+    Console.WriteLine("== Browse: the page's messages (its web view is not made here)");
+    model.Mods.ShowTab("Browse");
+    Settle();
+    Capture("mods-browse");
+    var browse = model.Mods.Browse!;
+    var scripts = new List<string>();
+    browse.Script = s => { scripts.Add(s); return Task.CompletedTask; };
+    Wait(browse.MessageAsync("{\"type\":\"ready\"}"), "ready");
+    Wait(browse.MessageAsync("{\"type\":\"install\",\"modId\":\"5555\",\"name\":\"Cool Mod\"}"), "install");
+    Wait(browse.MessageAsync("{\"type\":\"install\",\"modId\":\"55; rm\",\"name\":\"Bad\"}"), "bad id");
+    Wait(browse.MessageAsync("{\"type\":\"install_plugin\",\"name\":\"Smashline\",\"url\":\"https://github.com/HDR-Development/smashline\"}"), "plugin");
+    Wait(browse.MessageAsync("{\"type\":\"install_plugin\",\"name\":\"Evil\",\"url\":\"https://example.com/x\"}"), "bad plugin");
+    Wait(browse.MessageAsync("{\"type\":\"remove\",\"modId\":\"5555\",\"name\":\"Cool Mod\"}"), "remove");
+    Wait(browse.MessageAsync("not json"), "garbage");
+    Tools();
+    foreach (string s in scripts) Console.WriteLine("  script: " + (s.Length > 160 ? s[..160] + "…" : s));
+    browse.MessageAsync("{\"type\":\"escape\"}").Wait();
+    Settle();
+    Console.WriteLine("  after escape: browsing " + model.Mods.IsBrowsing);
+    Console.WriteLine("  new mods left: " + string.Join(", ", model.Mods.NewMods));
+
+    Console.WriteLine("== Play while a change runs");
+    File.WriteAllText(Path.Combine(build, "fake_flags.json"), "{\"delay\": 1.5}");
+    var slow = Row("Minimal HUD").ToggleCommand.ExecuteAsync(null);
+    Thread.Sleep(300);
+    Dispatcher.UIThread.RunJobs();
+    Console.WriteLine("  mods busy: " + model.Mods.IsBusy + "; why not: " + model.Mods.Service!.WhyNot());
+    Wait(slow, "slow toggle");
+    File.WriteAllText(Path.Combine(build, "fake_flags.json"), "{}");
+    Tools();
+    Rows();
+    Capture("mods-end");
+
+    Console.WriteLine("== Play > Modded > Manage mods");
+    model.Show("Play");
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "modded");
+    Settle();
+    Console.WriteLine("  modded: " + model.Play.IsModded + ", presets shown: " + model.Play.HasPresets);
+    Capture("mods-play-modded");
+    model.Play.ManageModsCommand.Execute(null);
+    Settle();
+    Console.WriteLine("  page: " + model.SelectedNav?.English + ", tab: " + model.Mods.SelectedTab?.Id);
+}
+
 return failures;
 
 /// <summary>One made-up pad: what it holds and where its sticks are is set by the harness.</summary>

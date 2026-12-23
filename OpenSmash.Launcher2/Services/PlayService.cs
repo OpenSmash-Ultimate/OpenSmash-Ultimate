@@ -51,6 +51,12 @@ internal sealed class PlayService
     /// <summary>The game ended (any thread).</summary>
     public event Action? GameEnded;
 
+    /// <summary>The Mods page is changing the mods (os_mods.py runs): no start meanwhile.</summary>
+    public Func<bool>? ModsBusy { get; set; }
+
+    /// <summary>The Mods page changed the mods: the Play page counts them again.</summary>
+    public void ModsChanged() => Changed?.Invoke();
+
     const string CodePatches = ":code_patches";   // (tools/os_mods.py CODE)
 
     public PlayService(string root, AccountLink account, ArenaLink? arena)
@@ -139,6 +145,7 @@ internal sealed class PlayService
     public async Task<bool> PlayAsync(PlayStart start, Action<string> step)
     {
         if (Busy || HdrBusy) return false;
+        if (ModsBusy?.Invoke() == true) { await Tell("Not now", "The mods are being changed. Play when that is done."); return false; }
         Busy = true;
         Changed?.Invoke();
         try { return await PrepareAndStartAsync(start, step); }
