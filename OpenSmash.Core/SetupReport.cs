@@ -178,7 +178,26 @@ namespace OpenSmash.Core
         /// <summary>CrashReport.Clean (the install's folder, the user's folder, user and PC names, tickets, signatures, internet
         /// and e-mail addresses), then anything that looks like a secret: JWTs, Supabase keys, "Bearer ...", key = value pairs
         /// whose name says key, token, secret, password or ticket, such values in an address</summary>
-        public static string Scrub(string t, string root = null)
+        // ("keys: D:\My folder\x" is no secret but a folder: hidden up to its first space, the rest of the player's folders stayed. It is
+        // left to BetaPaths' rule: at once here, or, pathsNext, by the caller, who cleans the whole text with it.)
+        static readonly Regex Secret = new Regex(@"\b([\w.-]*(key|token|secret|password|passwd|ticket|apikey|refresh)[\w.-]*)(\s*[=:]\s*)((""?)[^\s""]{6,}\5)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        static readonly Regex SecretName = new Regex(@"(?:key|token|secret|password|passwd|ticket|refresh)[\w.-]*\s*[=:]\s*(?=\S)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        static string Secrets(string t, bool pathsNext)
+        {
+            string r = Secret.Replace(t, m => m.Groups[4].Value is "prod.keys" or "title.keys" || BetaPaths.At(t, m.Groups[4].Index) ? m.Value : m.Groups[1].Value + m.Groups[3].Value + "<hidden>");
+            if (pathsNext || !SecretName.IsMatch(r)) return r;
+            string[] lines = r.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string l = lines[i];
+                if (SecretName.Matches(l).Any(m => BetaPaths.At(l, m.Index + m.Length)))
+                    try { lines[i] = BetaPaths.Hide(l, 2000); } catch (Exception e) when (e is RegexMatchTimeoutException || e is TimeoutException) { lines[i] = BetaPaths.Hidden; }
+            }
+            return string.Join("\n", lines);
+        }
+
+        public static string Scrub(string t, string root = null, bool pathsNext = false)
         {
             if (string.IsNullOrEmpty(t)) return t ?? "";
             t = t.Replace("﻿", "").Replace("\0", "");
@@ -187,7 +206,7 @@ namespace OpenSmash.Core
             t = Regex.Replace(t, @"\bsb_(publishable|secret)_[A-Za-z0-9_-]{8,}", "<key>");
             t = Regex.Replace(t, @"\bgh[pousr]_[A-Za-z0-9]{20,}", "<key>");
             t = Regex.Replace(t, @"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", "Bearer <token>");
-            t = Regex.Replace(t, @"(?im)\b([\w.-]*(key|token|secret|password|passwd|ticket|apikey|refresh)[\w.-]*)(\s*[=:]\s*)(""?)[^\s""]{6,}\4", "$1$3<hidden>");
+            t = Secrets(t, pathsNext);
             t = Regex.Replace(t, @"(?i)([?&](token|key|ticket|state|code|refresh_token|access_token)=)[^&\s""]+", "$1<hidden>");
             // a Windows user folder the other rules did not know (another account's, a path written on another PC)
             t = Regex.Replace(t, @"(?i)\b([A-Z]:[\\/]+(Users|Documents and Settings)[\\/]+)[^\\/\r\n""'<>|:*?]+", "$1<user>");

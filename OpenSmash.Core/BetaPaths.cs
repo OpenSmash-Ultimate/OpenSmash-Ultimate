@@ -3,6 +3,7 @@
 // server's (beta-send paths.ts), held to the same examples: tests/core/paths.json.
 //   D:\Games\My game.xci -> D:\<path>.xci     <home>\Desktop\x -> <home>\<path>     \\nas\share\x.nsp -> \\<path>.nsp     /mnt/x -> /mnt/<path>
 //   a game file named without its folder -> <file>.xci
+//   keys: <hidden> folder\x -> keys: <hidden> <path>   (a folder's name that a rule for secrets cut at its first space)
 // Kept: the drive, a known extension, everything inside our own folder (<install>\..., tools\nca.py, build\...), and what follows a path
 // where that is sure not to be a piece of its name. In doubt the rest of the line goes: a lost word is better than a sent one.
 using System;
@@ -42,8 +43,12 @@ namespace OpenSmash.Core
         static readonly Regex Hashed = Rx(@"(?<![0-9A-Za-z])[0-9a-f]{32}(?:\.cnmt)?\.nc[az](?![A-Za-z0-9])", I);
         // where a folder of the player's begins: win = Windows (a name there holds no : " < > |), unix = Linux and macOS
         const string Drive = @"(?:(?<![A-Za-z])|(?<=(?:^|[\s""'])[-/][A-Za-z]{1,12}))[A-Za-z]:[\\/]+(?=[^\s,;.)""'<\\/]|\.[^\s\\/]|<(?:user|name|pc|home)>)";
-        static readonly Regex Start = Rx(@"(?<win>" + Drive + @"|<home>[\\/]+(?=[^\s""'\\/])|%[A-Za-z0-9_]{1,40}%[\\/]+(?=[^\s""'\\/])|(?<![A-Za-z0-9_>:\\])\\{2,4}(?:[?.]\\{1,2}(?:[A-Za-z]:\\{1,2})?)?(?=[^\s""'\\/<])|(?<![A-Za-z0-9_\\/>.])(?:\.\.[\\/])+(?=[^\s""'\\/])(?!(?:" + Own + @")[\\/]))" +
-            @"|(?<unix>(?:(?<![A-Za-z0-9_.>\\-])|(?<=\s-[A-Za-z]))/(?:home|Users|mnt|run/media|Volumes)/+(?=[^\s""'/])|(?:(?<![A-Za-z0-9_.>\\:-])|(?<=\s-[A-Za-z]))/(?:media|root|srv|data|var|private|tmp|opt)/+(?=[^\s""'/])|(?<![A-Za-z0-9_\\/.])~[A-Za-z0-9_.-]{0,40}/(?=[^\s""'/])|(?<![A-Za-z0-9_:/])//[^\s/""'<]{1,80}/(?=[^\s""'/]))");
+        const string StartPattern = @"(?<win>" + Drive + @"|<home>[\\/]+(?=[^\s""'\\/])|%[A-Za-z0-9_]{1,40}%[\\/]+(?=[^\s""'\\/])|(?<![A-Za-z0-9_>:\\])\\{2,4}(?:[?.]\\{1,2}(?:[A-Za-z]:\\{1,2})?)?(?=[^\s""'\\/<])|(?<![A-Za-z0-9_\\/>.])(?:\.\.[\\/])+(?=[^\s""'\\/])(?!(?:" + Own + @")[\\/]))" +
+            @"|(?<unix>(?:(?<![A-Za-z0-9_.>\\-])|(?<=\s-[A-Za-z]))/(?:home|Users|mnt|run/media|Volumes)/+(?=[^\s""'/])|(?:(?<![A-Za-z0-9_.>\\:-])|(?<=\s-[A-Za-z]))/(?:media|root|srv|data|var|private|tmp|opt)/+(?=[^\s""'/])|(?<![A-Za-z0-9_\\/.])~[A-Za-z0-9_.-]{0,40}/(?=[^\s""'/])|(?<![A-Za-z0-9_:/])//[^\s/""'<]{1,80}/(?=[^\s""'/]))";
+        const string HiddenPattern = @"|(?<hid><hidden>(?<=[A-Za-z0-9_.-][""']?\s{0,3}[=:]\s{0,3}[""']?<hidden>)(?<![?&][A-Za-z0-9_.-]{1,40}=<hidden>)[ \t]+(?=\S))";
+        static readonly Regex Start = Rx(StartPattern + HiddenPattern), StartHere = Rx(@"\G[""'(\[]?(?:" + StartPattern + ")");
+        // (what is called "keys" is a folder in our logs: "<hidden> Rossi" is the rest of its name)
+        static readonly Regex HiddenKeys = Rx(@"keys[A-Za-z0-9_.-]{0,20}[""']?\s{0,3}[=:]\s{0,3}[""']?$", I);
         static readonly Regex WinStop = Rx(@"[""|>]|<(?!(?:user|name|pc|text)>)|:(?![\\/])|(?<![A-Za-z])[A-Za-z]:[\\/]");
         static readonly Regex UnixStop = Rx(@"[""|]|<(?!(?:user|name|pc|text)>)|(?<=\.[A-Za-z0-9]{1,9}['"")]?):(?=\s|[0-9]|$)");
         static readonly Regex Placeholder = Rx(@"\G<(?:user|name|pc|text)>");
@@ -53,6 +58,12 @@ namespace OpenSmash.Core
         static readonly Regex LineHead = Rx(@"^(?:[0-9][0-9]:[0-9][0-9]:[0-9][0-9])?\s*(?:\[(?:boot|mods|fs|romfs|dlc|nsz|setup|fight|update)\] )?"), Joined = Rx(@"^(?:\s*(?:,|;|and|in|->)\s+|\s+)?");
         static readonly Regex OwnFolders = Rx(@"^(.*?(?:^|[\s'(=]|^[\\/])(?:" + Own + @")[\\/](?:[^\\/]*[\\/])*)[^\\/]*$");
         static readonly string[] NameStarts = { "\"", ">", "|", "\t", ": ", "  ", ".nca in ", ".ncz in " };
+
+        // (the setup's own "prod.keys and title.keys found.")
+        static readonly Regex KeysFound = Rx(@"^(?:and title\.keys found|found; no title\.keys \(needed for games bought from the eShop\))\.?\s*$");
+
+        /// <summary>a folder of the player's, as Hide knows one, begins at i (after a quote or a bracket too)</summary>
+        public static bool At(string t, int i) => StartHere.IsMatch(t, i);
 
         /// <summary>nothing in what follows a path, up to the next one, may be a piece of it: no folder but ours, no game file</summary>
         static bool Rest(string t)
@@ -140,8 +151,11 @@ namespace OpenSmash.Core
                     int i = m.Index + m.Length;
                     look = i;
                     if (string.CompareOrdinal(l, i, "<path>", 0, 6) == 0) continue;   // (cleaned already)
-                    var e = End(l, m.Index, i, m.Groups["win"].Success);
-                    string head = m.Value;
+                    bool hid = m.Groups["hid"].Success;
+                    var e = End(l, m.Index, i, hid || m.Groups["win"].Success);
+                    if (hid && KeysFound.IsMatch(l.Substring(i))) continue;
+                    if (hid && !HiddenKeys.IsMatch(l.Substring(Math.Max(0, m.Index - 40), Math.Min(40, m.Index))) && Rest(l.Substring(i, e.At - i))) continue;   // (a real secret, and words after it)
+                    string head = hid ? "<hidden> " : m.Value;
                     if (head[0] == '\\') { int k = 0; while (k < head.Length && head[k] == '\\') k++; head = head.Substring(0, k); }
                     else if (head.StartsWith("//", StringComparison.Ordinal)) head = "//";
                     else if (head[0] == '~') head = "~/";

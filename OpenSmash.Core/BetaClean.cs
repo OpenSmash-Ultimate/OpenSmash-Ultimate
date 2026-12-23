@@ -208,7 +208,7 @@ namespace OpenSmash.Core
             const char Dot = '\uE000';   // (a version's dots while Scrub looks for addresses)
             t = Addresses(t.Replace(Dot.ToString(), ""));
             t = Quad.Replace(t, m => m.Value.Replace('.', Dot));
-            return BetaPaths.Hide(SetupReport.Scrub(t, root).Replace(Dot, '.'));
+            return BetaPaths.Hide(SetupReport.Scrub(t, root, true).Replace(Dot, '.'));
         }
 
         // ---- internet addresses: the same rules as the server's (beta-send schema.ts), held to the same examples
