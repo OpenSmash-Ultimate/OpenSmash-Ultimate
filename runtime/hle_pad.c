@@ -100,6 +100,8 @@ typedef struct DevCfg {
     Source map[16][MAXSRC]; u8 nmap[16], has_map[16];
 } DevCfg;
 
+enum { KB_KEYBOARD, KB_LEVERLESS, KB_SETS };   /* the keyboard's sets of keys: KB_SECTIONS */
+
 static struct {
     int keyboard_slot;            /* -1: no keyboard */
     int background;
@@ -111,8 +113,8 @@ static struct {
     int nignore;
     DevCfg def, dev[32];
     int ndev;
-    int kb[PAD_KEYS][PAD_KEY_MAX], nkb[PAD_KEYS];   /* [keyboard]: each binding's keys (virtual-key codes) */
-    int kb_ssf2;                  /* [keyboard] movement = ssf2 (pad_keyboard_state) */
+    int kb[KB_SETS][PAD_KEYS][PAD_KEY_MAX], nkb[KB_SETS][PAD_KEYS];   /* [keyboard], [leverless]: each binding's keys (virtual-key codes) */
+    int kb_movement;              /* [keyboard] movement: PAD_MOVE_* (pad_keyboard_state) */
     char path[MAX_PATH];
 } cfg = {.keyboard_slot = 0, .background = 1, .rumble = 1, .gc_switch = 1, .switch2 = 0, .def = {"", -1, -1, -1, -1, -1, -1, -1}};
 
@@ -204,7 +206,45 @@ static const char DEFAULT_INI[] =
     "; movement = full: a key on the left stick pushes it fully (a dash, a drop through a platform; WALK for\n"
     ";   part way). ssf2: the keys move as in Super Smash Flash 2 - a key walks, again quickly dashes, down\n"
     ";   crouches, again quickly drops, A soon after a key is a smash attack, up is a full or short hop.\n"
+    ";   leverless: plays as a leverless (box) controller, after HayBox's Ultimate mode, on the keys of [leverless]:\n"
+    ";   WASD and one modifier.\n"
     "movement = full\n"
+    "\n"
+    "[leverless]\n"
+    "; The keys with movement = leverless (above); the ones in [keyboard] are not used then. Same names as there, with\n"
+    "; MODX and MODY (the modifiers) in place of WALK. More key names: Comma Period Slash Semicolon Quote LBracket\n"
+    "; RBracket Backslash Minus Equals Grave.\n"
+    ";   Opposite directions: the one pressed last wins, and the first is back when it is let go.\n"
+    ";   MODX held: walk, tilts (with A), shield tilt, a crouch that stays on a platform, and angles for an up special\n"
+    ";   (with two directions; the right stick's keys change the angle).\n"
+    ";   MODY = <key>: HayBox's second modifier too, with a slower walk and steeper angles. MODX's down is then\n"
+    ";   HayBox's own (shorter; MODY's down crouches), and both held turn the right stick's keys into the d-pad.\n"
+    "A = U\n"
+    "B = O\n"
+    "X = Space\n"
+    "Y = N\n"
+    "L = Q\n"
+    "R = P\n"
+    "ZL = E\n"
+    "ZR = Semicolon\n"
+    "PLUS = Enter\n"
+    "MINUS = Backspace\n"
+    "LSTICK = none\n"
+    "RSTICK = none\n"
+    "UP = Up\n"
+    "DOWN = Down\n"
+    "LEFT = Left\n"
+    "RIGHT = Right\n"
+    "LSTICK_LEFT = A\n"
+    "LSTICK_UP = W\n"
+    "LSTICK_RIGHT = D\n"
+    "LSTICK_DOWN = S\n"
+    "RSTICK_LEFT = J\n"
+    "RSTICK_UP = I\n"
+    "RSTICK_RIGHT = L\n"
+    "RSTICK_DOWN = K\n"
+    "MODX = Shift\n"
+    "MODY = none\n"
     "\n"
     "[device default]\n"
     "; layout = positional: buttons by position, as on a Switch pad (the bottom face button is B).\n"
@@ -381,6 +421,7 @@ static void sr_put(SrSet *out, int *n, const char *section, const char *key, con
 }
 
 /* What a line of [section] means in this file's terms: up to SR_MAX settings in out (*n). */
+static int kb_index(int set, const char *label);
 static int sr_line(const char *section, const char *key, const char *value, SrSet out[SR_MAX], int *n) {
     char dev[SR_MAX][104], v[160];
     int ndev = 0, sr_values = 0;   /* sr_values: its values are ssbu-recomp's whatever their form */
@@ -409,8 +450,8 @@ static int sr_line(const char *section, const char *key, const char *value, SrSe
             sr_put(out, n, "keyboard", !_stricmp(key, "STICK_L") ? "LSTICK" : "RSTICK", value, 0);
             return LINE_CARRIED;
         }
-        if (pad_key_index(key) >= 0) return LINE_OURS;   /* (the same keys, spelled the same way) */
-        if (!_stricmp(key, "movement")) return LINE_OURS;   /* (the same setting here: ssf2 or full) */
+        if (kb_index(KB_KEYBOARD, key) >= 0) return LINE_OURS;   /* (the same keys, spelled the same way) */
+        if (!_stricmp(key, "movement")) return LINE_OURS;   /* (the same setting here: ssf2 or full; leverless is only this file's) */
         if (_stricmp(key, "player")) return LINE_KEPT;
         if (!_stricmp(value, "none")) sr_put(out, n, "general", "keyboard_player", "0", 0);
         else if (atoi(value) >= 1 && atoi(value) <= PAD_SLOTS) sr_put(out, n, "general", "keyboard_player", value, 0);
@@ -542,27 +583,65 @@ static DevCfg *dev_cfg(const char *what) {
 #endif
 static const char *const KB_NAMES[PAD_KEYS] = {"A", "B", "X", "Y", "LSTICK", "RSTICK", "L", "R", "ZL", "ZR", "PLUS", "MINUS",
                                               "LEFT", "UP", "RIGHT", "DOWN", "LSTICK_LEFT", "LSTICK_UP", "LSTICK_RIGHT",
-                                              "LSTICK_DOWN", "RSTICK_LEFT", "RSTICK_UP", "RSTICK_RIGHT", "RSTICK_DOWN", "WALK"};
-static const int KB_DEFAULT[PAD_KEYS] = {'Z', 'X', 'C', 'V', 0, 0, 'A', 'S', 'Q', 'W', VK_RETURN, VK_BACK, 0, 0, 0, 0,
-                                         VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, 'J', 'I', 'L', 'K', VK_SHIFT};
+                                              "LSTICK_DOWN", "RSTICK_LEFT", "RSTICK_UP", "RSTICK_RIGHT", "RSTICK_DOWN", "WALK", NULL};
+/* (the punctuation keys: a US keyboard's, VK_OEM_*, which windows.h's shim off Windows doesn't name) */
+enum { KEY_SEMICOLON = 0xBA, KEY_EQUALS, KEY_COMMA, KEY_MINUS, KEY_PERIOD, KEY_SLASH, KEY_GRAVE,
+       KEY_LBRACKET = 0xDB, KEY_BACKSLASH, KEY_RBRACKET, KEY_QUOTE };
+/* [leverless]'s defaults: WASD and one modifier (Shift), the right stick where [keyboard] has it, the other buttons
+ * around the two hands, and the d-pad (taunts) on the arrows, as its layer needs both modifiers. */
+static const char *const KB_SECTIONS[KB_SETS] = {"keyboard", "leverless"};
+static const int KB_DEFAULT[KB_SETS][PAD_KEYS] = {
+    {'Z', 'X', 'C', 'V', 0, 0, 'A', 'S', 'Q', 'W', VK_RETURN, VK_BACK, 0, 0, 0, 0,
+     VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, 'J', 'I', 'L', 'K', VK_SHIFT, 0},
+    {'U', 'O', VK_SPACE, 'N', 0, 0, 'Q', 'P', 'E', KEY_SEMICOLON, VK_RETURN, VK_BACK, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN,
+     'A', 'W', 'D', 'S', 'J', 'I', 'L', 'K', VK_SHIFT, 0}};
 static const struct { int vk; const char *name; } KEY_NAMES[] = {
     {VK_LEFT, "Left"}, {VK_UP, "Up"}, {VK_RIGHT, "Right"}, {VK_DOWN, "Down"}, {VK_RETURN, "Enter"}, {VK_BACK, "Backspace"},
-    {VK_SPACE, "Space"}, {VK_TAB, "Tab"}, {VK_SHIFT, "Shift"}, {VK_CONTROL, "Ctrl"}, {VK_MENU, "Alt"}, {VK_ESCAPE, "Esc"}};
+    {VK_SPACE, "Space"}, {VK_TAB, "Tab"}, {VK_SHIFT, "Shift"}, {VK_CONTROL, "Ctrl"}, {VK_MENU, "Alt"}, {VK_ESCAPE, "Esc"},
+    {KEY_SEMICOLON, "Semicolon"}, {KEY_EQUALS, "Equals"}, {KEY_COMMA, "Comma"}, {KEY_MINUS, "Minus"}, {KEY_PERIOD, "Period"}, {KEY_SLASH, "Slash"},
+    {KEY_GRAVE, "Grave"}, {KEY_LBRACKET, "LBracket"}, {KEY_BACKSLASH, "Backslash"}, {KEY_RBRACKET, "RBracket"}, {KEY_QUOTE, "Quote"}};
 
 static void kb_defaults(void) {
-    for (int i = 0; i < PAD_KEYS; i++) {
-        cfg.nkb[i] = KB_DEFAULT[i] != 0;
-        cfg.kb[i][0] = KB_DEFAULT[i];
-    }
+    for (int s = 0; s < KB_SETS; s++)
+        for (int i = 0; i < PAD_KEYS; i++) {
+            cfg.kb[s][i][0] = KB_DEFAULT[s][i];
+            cfg.nkb[s][i] = KB_DEFAULT[s][i] != 0;
+        }
 }
 
-int pad_key_index(const char *label) {
+static const char *const MOVE_NAMES[PAD_MOVES] = {"full", "ssf2", "leverless"};
+static int movement_of(const char *name) {   /* (anything else: full, as before) */
+    for (int m = 0; m < PAD_MOVES; m++) if (!_stricmp(name, MOVE_NAMES[m])) return m;
+    return PAD_MOVE_FULL;
+}
+int pad_keyboard_movement(void) {
+    const char *e = getenv("SSBU_KEYBOARD_MOVEMENT");
+    return e && *e ? movement_of(e) : cfg.kb_movement;
+}
+const char *pad_movement_name(int m) { return MOVE_NAMES[m >= 0 && m < PAD_MOVES ? m : PAD_MOVE_FULL]; }
+static int set_of(int movement) { return movement == PAD_MOVE_LEVERLESS ? KB_LEVERLESS : KB_KEYBOARD; }
+static int kb_set(void) { return set_of(pad_keyboard_movement()); }
+const char *pad_key_section(void) { return KB_SECTIONS[kb_set()]; }
+static const char *kb_label(int set, int i) {
+    if (i < 0 || i >= PAD_KEYS) return NULL;
+    return set != KB_KEYBOARD && i >= 24 ? (i == 24 ? "MODX" : "MODY") : KB_NAMES[i];
+}
+int pad_key_count(void) { return kb_set() != KB_KEYBOARD ? PAD_KEYS : PAD_KEYS - 1; }   /* (no MODY in [keyboard]) */
+
+static int kb_index(int set, const char *label) {
     if (!_stricmp(label, "STICK_L")) return 4;    /* (ssbu-recomp's spelling) */
     if (!_stricmp(label, "STICK_R")) return 5;
-    for (int i = 0; i < PAD_KEYS; i++) if (!_stricmp(label, KB_NAMES[i])) return i;
+    for (int i = 0; i < PAD_KEYS; i++) {
+        const char *name = kb_label(set, i);
+        if (name && !_stricmp(label, name)) return i;
+    }
     return -1;
 }
-const char *pad_key_label(int i) { return i >= 0 && i < PAD_KEYS ? KB_NAMES[i] : "?"; }
+int pad_key_index(const char *label) { return kb_index(kb_set(), label); }
+const char *pad_key_label(int i) {
+    const char *name = kb_label(kb_set(), i);
+    return name ? name : "?";
+}
 
 /* A key's name as written here: its virtual-key code, 0 for none, -1 for no such key. */
 int pad_key_parse(const char *name) {
@@ -601,8 +680,8 @@ void pad_key_name(int vk, char *out, int size) {
 
 int pad_key_vks(int i, int vk[PAD_KEY_MAX]) {
     if (i < 0 || i >= PAD_KEYS) return 0;
-    int n = cfg.nkb[i];
-    for (int k = 0; k < n; k++) vk[k] = cfg.kb[i][k];
+    int s = kb_set(), n = cfg.nkb[s][i];
+    for (int k = 0; k < n; k++) vk[k] = cfg.kb[s][i][k];
     return n;
 }
 
@@ -618,8 +697,8 @@ void pad_key_names(int i, char *out, int size) {
     }
 }
 
-static void kb_line(int i, char *value, int line) {
-    cfg.nkb[i] = 0;
+static void kb_line(int set, int i, char *value, int line) {
+    cfg.nkb[set][i] = 0;
     char list[160], *t, *next;
     snprintf(list, sizeof list, "%s", value);
     for (t = list; t; t = next) {   /* (not strtok: a caller of this may be in the middle of one) */
@@ -628,7 +707,7 @@ static void kb_line(int i, char *value, int line) {
         if (!*k) continue;
         int vk = pad_key_parse(k);
         if (vk < 0) fprintf(stderr, "[input] controllers.ini line %d: no key '%s' (a letter or digit, Left, Enter, F5, Num4, 0x..)\n", line, k);
-        else if (vk && cfg.nkb[i] < PAD_KEY_MAX) cfg.kb[i][cfg.nkb[i]++] = vk;
+        else if (vk && cfg.nkb[set][i] < PAD_KEY_MAX) cfg.kb[set][i][cfg.nkb[set][i]++] = vk;
     }
 }
 
@@ -652,12 +731,6 @@ static struct {
     int kx, ky, x_full, y_full, smash_a, up_pend;
     u64 prev;
 } kbm;
-
-static int kb_ssf2_on(void) {
-    const char *e = getenv("SSBU_KEYBOARD_MOVEMENT");
-    if (e && *e) return !_stricmp(e, "ssf2");
-    return cfg.kb_ssf2;
-}
 
 static void kb_ssf2(u64 *buttons, i32 *lx, i32 *ly) {
     long long t = ++kbm.t;
@@ -710,24 +783,107 @@ static void kb_ssf2(u64 *buttons, i32 *lx, i32 *ly) {
     }
 }
 
+/* [keyboard] movement = leverless: the keyboard as a leverless (box) controller, a port of HayBox's Ultimate mode
+ * (github.com/JonnyHaystack/HayBox, commit 58c1488, GPL-3.0: src/modes/Ultimate.cpp, "Ultimate profile by Taker", and
+ * src/core/socd.cpp's second_input_priority, which its default configuration gives that mode's four pairs). Its
+ * buttons are the bindings it sends them as: LF4 / RF5 (its shields) ZL / ZR, RF3 and RF8 R, RF7 L, RT1 A, RF1 B.
+ *
+ * Its stick values are counts from the centre of a GameCube controller's 8-bit axis, kept here as they are there.
+ * LV_REACH counts are a fully pushed stick: 80, a GameCube stick's own reach, by which HayBox's comments name them
+ * ("6625 = 53" is 53 / 80). That puts them where ssbu-recomp measured the game's thresholds in fights (its nnhid.c
+ * kb_ssf2): 53 is 0.6625, down in the 0.65-0.66 that crouches without dropping through a platform (0.67 drops) and
+ * sideways under the 0.85 that dashes. Over the adapter's console scaling (56 counts, hle_padusb.c) it would be 0.95:
+ * a dash and a drop, on the Pro Controller the keyboard plays as.
+ *
+ * Two values follow HayBox's comments where its code has a slip: MODY + C-left is 39 53 (the code has 49 53, out of
+ * order with its neighbours and with MODX's mirrored 53 39), and MODY + shield's 40 68 is for the two downward
+ * diagonals (the code asks for left, so left and right would differ).
+ *
+ * With no key on MODY (the default) MODX stands in for both, and differs from HayBox's own:
+ *  - down is MODY's 53, the crouch that stays on a platform, with A too, where MODX's 44 (0.55) does nothing standing
+ *    still; and so are the downward diagonals (35 53), until A, B or a shield is held: HayBox's shallow downward angles
+ *    need B then;
+ *  - A's tilts are 48 sideways (48 35 on a diagonal), not 36 (36 26): 0.60, the push WALK makes tilts with here; what
+ *    0.45 gives has not been measured. */
+enum { LV_REACH = 80, LV_FULL = 100, LV_LEFT = 16, LV_UP, LV_RIGHT, LV_DOWN, LV_CLEFT, LV_CUP, LV_CRIGHT, LV_CDOWN, LV_MODX, LV_MODY };
+/* MODX's up special angles, x then y (MODY's: y then x), without and with B: no C key, C-down, C-left, C-up, C-right */
+static const struct { int along, across; } LV_ANGLE[2][5] = {{{53, 35}, {53, 43}, {53, 39}, {53, 31}, {53, 28}},
+                                                         {{67, 44}, {67, 55}, {67, 49}, {67, 39}, {67, 35}}};
+
+/* Second input priority: of two opposite directions the one pressed last, and the other again when it is let go.
+ * *last: the one held alone last, -1 or 1. (Both in one poll with neither before: none, as in HayBox.) */
+static int lv_socd(int neg, int pos, int *last) {
+    if (neg && pos) return -*last;
+    if (neg || pos) *last = pos ? 1 : -1;
+    return pos - neg;
+}
+
+/* counts to the console's units, on the stick's circle (a longer push keeps its angle) */
+static void lv_stick(int x, int y, i32 *ox, i32 *oy) {
+    double r = sqrt((double)(x * x + y * y)), full = r > LV_REACH ? r : LV_REACH;
+    *ox = (i32)(x * 32767.0 / full);
+    *oy = (i32)(y * 32767.0 / full);
+}
+
+static void kb_leverless(const int held[PAD_KEYS], int one_mod, u64 *buttons, i32 *lx, i32 *ly, i32 *rx, i32 *ry) {
+    static int last[4];   /* (the game's pad polls only: pad_keyboard_state) */
+    int dx = lv_socd(held[LV_LEFT], held[LV_RIGHT], &last[0]), dy = lv_socd(held[LV_DOWN], held[LV_UP], &last[1]);
+    int cx = lv_socd(held[LV_CLEFT], held[LV_CRIGHT], &last[2]), cy = lv_socd(held[LV_CDOWN], held[LV_CUP], &last[3]);
+    int modx = held[LV_MODX], mody = held[LV_MODY], a = held[KB_N_A], shield = held[KB_N_ZL] || held[KB_N_ZR];
+    int x = LV_FULL, y = LV_FULL, sx = cx * LV_FULL, sy = cy * LV_FULL;   /* x, y: how far the held directions push */
+    int c = cx > 0 ? 4 : cy > 0 ? 3 : cx < 0 ? 2 : cy < 0 ? 1 : 0, b = held[KB_N_B] != 0;
+    if (modx) {
+        x = a ? (one_mod ? 48 : 36) : shield ? 51 : 53;
+        y = shield ? 51 : one_mod && dy < 0 ? 53 : 44;
+        if (dx && dy) {
+            if (shield) { x = 51; y = 30; }
+            else {
+                x = LV_ANGLE[b][c].along; y = LV_ANGLE[b][c].across;
+                if (cx) { sx = cx * 127; sy = dy * 59; }   /* (an angled forward smash or tilt) */
+                if (one_mod && dy < 0 && !b) { x = 35; y = 53; }
+                if (a) { x = one_mod ? 48 : 36; y = one_mod ? 35 : 26; }
+            }
+        }
+    }
+    if (mody) {   /* (over MODX's when both are held) */
+        x = a ? 36 : 41;
+        y = a ? 36 : 53;
+        if (dx && dy) {
+            if (shield) { x = dy < 0 ? 40 : 38; y = dy < 0 ? 68 : 70; }
+            else if (a) { x = 34; y = 38; }
+            else { x = LV_ANGLE[b][c].across; y = LV_ANGLE[b][c].along; }
+        }
+    }
+    if (cx && cy) { sx = cx * 42; sy = cy * 68; }   /* (the C-stick's slide-off angle, over the modifiers') */
+    if (modx && mody) {   /* the d-pad layer */
+        if (cx) *buttons |= 1ull << (cx < 0 ? KB_N_LEFT : KB_N_RIGHT);
+        if (cy) *buttons |= 1ull << (cy < 0 ? KB_N_DOWN : KB_N_UP);
+        sx = sy = 0;
+    }
+    if (dx || dy) lv_stick(dx * x, dy * y, lx, ly);   /* (nothing held: the player's pad keeps its stick, as with the other movements) */
+    if (sx || sy) lv_stick(sx, sy, rx, ry);
+}
+
 /* The keyboard as the console's buttons and sticks, with down(vk) saying whether a key is held. A
  * key on a stick direction pushes that stick fully, two keys a diagonal to the circle's edge (both of a
  * pair held: right and down win, as before), which the game takes as a flick: a dash, a drop through a platform. While WALK (Shift)
  * is held, the left stick goes part way instead: 0.60 sideways walks without dashing and makes tilts,
  * 0.655 down crouches on a platform without dropping through (measured in fights: ssbu-recomp's
- * keyboard ssf2, commit cd366ea). Enter does nothing while Alt is held (Alt+Enter is full screen). */
+ * keyboard ssf2, commit cd366ea). movement = leverless reads the sticks' keys its own way (kb_leverless).
+ * Enter does nothing while Alt is held (Alt+Enter is full screen). */
 u64 pad_keyboard_state(int (*down)(int vk), i32 *lx, i32 *ly, i32 *rx, i32 *ry) {
     u64 buttons = 0;
     int alt = down(VK_MENU);
-    int held[PAD_KEYS];
+    int held[PAD_KEYS], movement = pad_keyboard_movement(), set = set_of(movement);
     for (int i = 0; i < PAD_KEYS; i++) {
         held[i] = 0;
-        for (int k = 0; k < cfg.nkb[i] && k < PAD_KEY_MAX; k++) {
-            int vk = cfg.kb[i][k];
+        for (int k = 0; k < cfg.nkb[set][i] && k < PAD_KEY_MAX; k++) {
+            int vk = cfg.kb[set][i][k];
             if (vk && down(vk) && !(alt && vk == VK_RETURN)) held[i] = 1;
         }
         if (i < 16 && held[i]) buttons |= 1ull << i;
     }
+    if (set != KB_KEYBOARD) { kb_leverless(held, !cfg.nkb[set][LV_MODY], &buttons, lx, ly, rx, ry); return buttons; }
     i32 x = held[24] ? 19660 : 32767, y = held[24] ? 21463 : 32767;   /* (WALK: 0.60 and 0.655 of 32767) */
     if (held[16]) *lx = -x;
     if (held[18]) *lx = x;
@@ -740,21 +896,21 @@ u64 pad_keyboard_state(int (*down)(int vk), i32 *lx, i32 *ly, i32 *rx, i32 *ry) 
     /* (a diagonal: the stick at full reach on the circle, 23170 = 32767 / sqrt 2 each way, as a real stick and yuzu
      * give it - not the square's corner, whose full x made down+forward a dash, so no crawl and no crouch-cancel: #527;
      * WALK's part-way push is already inside the circle; ssf2 movement sets its own part-way pushes) */
-    if (!held[24] && !kb_ssf2_on() && (held[16] || held[18]) && (held[17] || held[19])) { *lx = *lx < 0 ? -23170 : 23170; *ly = *ly < 0 ? -23170 : 23170; }
+    if (!held[24] && movement != PAD_MOVE_SSF2 && (held[16] || held[18]) && (held[17] || held[19])) { *lx = *lx < 0 ? -23170 : 23170; *ly = *ly < 0 ? -23170 : 23170; }
     if ((held[20] || held[22]) && (held[21] || held[23])) { *rx = *rx < 0 ? -23170 : 23170; *ry = *ry < 0 ? -23170 : 23170; }
-    if (kb_ssf2_on() && !held[24]) kb_ssf2(&buttons, lx, ly);   /* (WALK held: its own part-way push) */
+    if (movement == PAD_MOVE_SSF2 && !held[24]) kb_ssf2(&buttons, lx, ly);   /* (WALK held: its own part-way push) */
     return buttons;
 }
 
 /* The keyboard's keys as held, for the overlay menus on the present thread: bit i = binding i (0-15 the console's
- * buttons, 16-23 the stick directions, 24 WALK). No stick values and no ssf2 step, whose state (kbm) belongs to the
- * game's pad polls. */
+ * buttons, 16-23 the stick directions, 24 and 25 the modifiers). No stick values and no ssf2 or leverless step, whose
+ * state belongs to the game's pad polls. */
 u64 pad_keyboard_buttons(int (*down)(int vk)) {
     u64 buttons = 0;
-    int alt = down(VK_MENU);
+    int alt = down(VK_MENU), set = kb_set();
     for (int i = 0; i < PAD_KEYS; i++)
-        for (int k = 0; k < cfg.nkb[i] && k < PAD_KEY_MAX; k++) {
-            int vk = cfg.kb[i][k];
+        for (int k = 0; k < cfg.nkb[set][i] && k < PAD_KEY_MAX; k++) {
+            int vk = cfg.kb[set][i][k];
             if (vk && down(vk) && !(alt && vk == VK_RETURN)) { buttons |= 1ull << i; break; }
         }
     return buttons;
@@ -779,14 +935,15 @@ static void config_set(const char *section, const char *key, char *value, int li
     } else if (!_strnicmp(section, "device", 6) && (section[6] == ' ' || !section[6])) {
         DevCfg *dc = dev_cfg(section[6] ? section + 7 : "");
         if (dc) config_line(dc, key, value, line);
-    } else if (!_stricmp(section, "keyboard") && !_stricmp(key, "movement")) cfg.kb_ssf2 = !_stricmp(value, "ssf2");
-    else if (!_stricmp(section, "keyboard") && pad_key_index(key) >= 0) kb_line(pad_key_index(key), value, line);
+    } else if (!_stricmp(section, "keyboard") && !_stricmp(key, "movement")) cfg.kb_movement = movement_of(value);
+    else if (!_stricmp(section, "keyboard") && kb_index(KB_KEYBOARD, key) >= 0) kb_line(KB_KEYBOARD, kb_index(KB_KEYBOARD, key), value, line);
+    else if (!_stricmp(section, "leverless") && kb_index(KB_LEVERLESS, key) >= 0) kb_line(KB_LEVERLESS, kb_index(KB_LEVERLESS, key), value, line);
     else if (section[0]) fprintf(stderr, "[input] controllers.ini line %d: unknown setting '%s'\n", line, key);
 }
 
 static int known_section(const char *s) {
     return !_stricmp(s, "general") || !_stricmp(s, "players") || (!_strnicmp(s, "device", 6) && (s[6] == ' ' || !s[6])) ||
-           !_stricmp(s, "keyboard") || !_strnicmp(s, "type ", 5);   /* (the last two ssbu-recomp's) */
+           !_stricmp(s, "leverless") || !_stricmp(s, "keyboard") || !_strnicmp(s, "type ", 5);   /* (the last two ssbu-recomp's) */
 }
 
 /* Three passes: ssbu-recomp's lines, their rumble = off, then this file's own, which win. */

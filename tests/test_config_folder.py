@@ -449,6 +449,17 @@ class ControllersTests(ConfigTestCase):
         self.run_test('set', str(self.top / 'c2.ini'), 'keyboard', 'A', 'Space')   # (the menu's new key)
         self.assertIn('key A = Space\n', self.dump(self.top / 'c2.ini'))
 
+    def test_leverless_keys(self):
+        """[leverless]: the keys of movement = leverless, apart from [keyboard]'s, whichever is in use."""
+        write(self.top / 'c.ini', b'[keyboard]\nmovement = leverless\nA = J\n[leverless]\nMODX = Space\nR = LBracket\nZR = Semicolon\nWALK = Z\n')
+        r = self.run_test('dump', str(self.top / 'c.ini'))
+        self.assertEqual(r.stdout.split('[device default]')[0],
+                         'keyboard_player=1 background=1 rumble=1\nkey A = J\nleverless R = LBracket\nleverless MODX = Space\n')
+        self.assertIn("unknown setting 'WALK'", r.stderr)
+        r = self.run_test('load')   # (the default file: nothing differs there either)
+        self.assertNotIn('leverless', r.stdout)
+        self.assertIn('\n[leverless]\n', (self.top / 'config' / 'controllers.ini').read_text())
+
     def test_unknown_keys_kept_on_rewrite(self):
         write(self.top / 'c.ini', b'[general]\r\nkeyboard_player = 1\r\nmade_up = 7   ; a key of a later version\r\n'
                                   b'[device default]\r\nfuture = x\r\n')

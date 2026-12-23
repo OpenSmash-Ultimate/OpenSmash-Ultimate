@@ -61,12 +61,17 @@ static void dump(void) {
     printf("keyboard_player=%d background=%d rumble=%d\n", cfg.keyboard_slot + 1, cfg.background, cfg.rumble);
     for (int p = 0; p < PAD_SLOTS; p++)
         if (cfg.pin[p][0]) printf("player %d = %s\n", p + 1, cfg.pin[p]);
-    for (int i = 0; i < PAD_KEYS; i++) {   /* (the keyboard's keys: those that are not the default) */
-        int same = cfg.nkb[i] == (KB_DEFAULT[i] != 0) && (!cfg.nkb[i] || cfg.kb[i][0] == KB_DEFAULT[i]);
-        char names[64];
-        pad_key_names(i, names, sizeof names);
-        if (!same) printf("key %s = %s\n", pad_key_label(i), names);
+    int movement = cfg.kb_movement;
+    for (int s = 0; s < KB_SETS; s++) {   /* (the keyboard's keys: those that are not the default) */
+        cfg.kb_movement = s == KB_LEVERLESS ? PAD_MOVE_LEVERLESS : PAD_MOVE_FULL;   /* (which set the pad_key_* functions are about) */
+        for (int i = 0; i < pad_key_count(); i++) {
+            int d = KB_DEFAULT[s][i], same = cfg.nkb[s][i] == (d != 0) && (!d || cfg.kb[s][i][0] == d);
+            char names[64];
+            pad_key_names(i, names, sizeof names);
+            if (!same) printf("%s %s = %s\n", s == KB_KEYBOARD ? "key" : KB_SECTIONS[s], pad_key_label(i), names);
+        }
     }
+    cfg.kb_movement = movement;
     dump_dev(&cfg.def);
     for (int i = 0; i < cfg.ndev; i++) dump_dev(&cfg.dev[i]);
 }

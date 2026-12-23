@@ -164,6 +164,23 @@ const char *pad_key_label(int i) { (void)i; return "A"; }
 void pad_key_names(int i, char *out, int size) { (void)i; snprintf(out, (size_t)size, "Z"); }
 void pad_key_name(int vk, char *out, int size) { (void)vk; snprintf(out, (size_t)size, "Z"); }
 int pad_rumble_on(void) { return 1; }
+/* (the row's own setting, read back from the file the menu writes) */
+int pad_keyboard_movement(void) {
+    char line[128];
+    int m = PAD_MOVE_FULL;
+    FILE *f = fopen(pad_ini_path(), "r");
+    while (f && fgets(line, sizeof line, f))
+        for (int i = 0; i < PAD_MOVES; i++) {
+            char want[40];
+            snprintf(want, sizeof want, "movement = %s\n", pad_movement_name(i));
+            if (!strncmp(line, want, strlen(want))) m = i;
+        }
+    if (f) fclose(f);
+    return m;
+}
+const char *pad_movement_name(int m) { static const char *const N[] = {"full", "ssf2", "leverless"}; return N[m]; }
+const char *pad_key_section(void) { int m = pad_keyboard_movement(); return m >= PAD_MOVE_LEVERLESS ? pad_movement_name(m) : "keyboard"; }
+int pad_key_count(void) { return pad_keyboard_movement() >= PAD_MOVE_LEVERLESS ? PAD_KEYS : PAD_KEYS - 1; }
 int pad_gc_switch(void) { return 1; }
 int pad_keyboard_slot(void) { return 0; }
 int pad_background(void) { return 0; }

@@ -236,7 +236,7 @@ enum {
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
-    R_FRAMERATE, R_MOTION,
+    R_FRAMERATE, R_MOTION, R_KB_MOVE,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
     R_MOD_FIRST = 200,    /* + the mod's place in mods.json (MENU_MODS at most) */
@@ -246,7 +246,7 @@ enum {
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
     R_ROOM_FIRST = 600    /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
 };
-_Static_assert(R_MOTION < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+_Static_assert(R_KB_MOVE < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
 #define IS_REMAP(id) ((id) >= R_REMAP_FIRST && (id) < R_REMAP_FIRST + 16)
 
@@ -1189,7 +1189,14 @@ static void build(void)
             snprintf(r->value, sizeof r->value, ui_text("nobody"));
         else
             snprintf(r->value, sizeof r->value, ui_text("player %d"), pad_keyboard_slot() + 1);
-        add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini).");
+        r = add(R_KB_MOVE, K_CHOICE, W_NOW, "Keyboard controls",
+                "Standard: a direction key pushes the stick fully, Shift part way. Smash Flash 2: a key walks, pressed twice it dashes. Leverless: plays like a leverless controller, after HayBox, on W A S D with one modifier (Shift); it has its own Keyboard keys...");
+        {
+            static const char *const MOVES[PAD_MOVES] = {"Standard", "Smash Flash 2", "Leverless (WASD)"};
+            snprintf(r->value, sizeof r->value, "%s", ui_text(MOVES[pad_keyboard_movement()]));
+        }
+        note_env(r, "SSBU_KEYBOARD_MOVEMENT");
+        add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini; [leverless] for the Leverless controls).");
         r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Pads when not focused", "On: controllers work while another window is in front. Off: only while the game's window is.");
         snprintf(r->value, sizeof r->value, "%s", on_off(pad_background()));
         r = add(R_PADS_FILE, K_ACTION, W_NONE, "Open controllers.ini", "Everything else, by hand: settings per kind of pad, more remaps. Changes there count at the next start.");
@@ -1274,13 +1281,16 @@ static void build(void)
     case P_KEYS:
         r = add(R_KEYS_BACK, K_ACTION, W_NONE, "< Back", "Back to the controllers' settings.");
         snprintf(r->value, sizeof r->value, "Controllers");
-        for (int i = 0; i < PAD_KEYS; i++)
+        for (int i = 0; i < pad_key_count(); i++)
         {
             int b = i < 16 ? REMAP_ORDER[i] : i;
             r = add(R_KEY_FIRST + b, K_ACTION, W_NOW, pad_key_label(b), "A or Enter: then press the key for this. Y or Delete: its default again.");
             pad_key_names(b, r->value, sizeof r->value);
         }
-        add(R_KEYS_RESET, K_ACTION, W_NOW, "Reset keys to defaults", "Every key back to its default: arrows, Z X C V, A S, Q W, Enter, Backspace, I J K L, Shift to walk. Asks first.");
+        add(R_KEYS_RESET, K_ACTION, W_NOW, "Reset keys to defaults",
+            pad_keyboard_movement() == PAD_MOVE_LEVERLESS
+                ? "Every key of the WASD layout back to its default: W A S D move, Shift is the modifier, U is A, O is B, Space jumps, E and Semicolon shield, Q and P grab, I J K L the right stick, the arrows the d-pad. Asks first."
+                : "Every key back to its default: arrows, Z X C V, A S, Q W, Enter, Backspace, I J K L, Shift to walk. Asks first.");
         break;
     case P_STICKS:
     {
@@ -2034,6 +2044,10 @@ static void change(const Row *row, int dir)
         settings_ini_set(pad_ini_path(), "general", "keyboard_player", v);
         pad_reload();
         break;
+    case R_KB_MOVE:
+        settings_ini_set(pad_ini_path(), "keyboard", "movement", pad_movement_name(cycle(pad_keyboard_movement(), PAD_MOVES, dir)));
+        pad_reload();
+        break;
     case R_BACKGROUND:
         settings_ini_set(pad_ini_path(), "general", "background", pad_background() ? "0" : "1");
         pad_reload();
@@ -2097,8 +2111,8 @@ static void do_reset(int what)
     switch (what)
     {
     case R_KEYS_RESET:
-        for (int i = 0; i < PAD_KEYS; i++)
-            settings_ini_set(pad_ini_path(), "keyboard", pad_key_label(i), NULL);
+        for (int i = 0; i < pad_key_count(); i++)
+            settings_ini_set(pad_ini_path(), pad_key_section(), pad_key_label(i), NULL);
         done = "Keyboard keys reset to defaults";
         break;
     case R_REMAP_RESET:
@@ -2518,6 +2532,9 @@ static int menu_key_pressed(void)
     for (int vk = 0x60; vk <= 0x69; vk++) /* (the number pad's digits) */
         if (GetAsyncKeyState(vk) & 0x8000)
             return vk;
+    for (int vk = 0xBA; vk <= 0xDE; vk++) /* (the punctuation keys: Semicolon .. Grave, LBracket .. Quote) */
+        if ((vk <= 0xC0 || vk >= 0xDB) && GetAsyncKeyState(vk) & 0x8000)
+            return vk;
     return 0;
 }
 
@@ -2828,7 +2845,7 @@ static void event(int ev, unsigned ch)
         }
         if (page == P_KEYS && row && IS_KEY(row->id))
         {
-            settings_ini_set(pad_ini_path(), "keyboard", pad_key_label(row->id - R_KEY_FIRST), NULL);
+            settings_ini_set(pad_ini_path(), pad_key_section(), pad_key_label(row->id - R_KEY_FIRST), NULL);
             pad_reload();
         }
         break;
@@ -3344,7 +3361,7 @@ int menu_frame(int *overlay, int f3)
     news_kb_y = 0;
     if (focused && pad_keyboard_slot() >= 0)
     { /* the keyboard is no pad slot: its buttons, for the NEWS tab's glyph and its Y */
-        u64 kb = pad_keyboard_buttons(menu_key_down); /* (not pad_keyboard_state: its ssf2 step is the game's) */
+        u64 kb = pad_keyboard_buttons(menu_key_down); /* (not pad_keyboard_state: its ssf2 and leverless steps are the game's) */
         if (kb & ~kb_held)
             glyph_slot = -2;
         kb_held = kb;
@@ -3424,7 +3441,7 @@ int menu_frame(int *overlay, int f3)
         {
             char name[16];
             pad_key_name(vk, name, sizeof name);
-            settings_ini_set(pad_ini_path(), "keyboard", pad_key_label(capture_key), name);
+            settings_ini_set(pad_ini_path(), pad_key_section(), pad_key_label(capture_key), name);
             pad_reload();
             fprintf(stderr, "[menu] keyboard: %s = %s\n", pad_key_label(capture_key), name);
             capture_key = -1;

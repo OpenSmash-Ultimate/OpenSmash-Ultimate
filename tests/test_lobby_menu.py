@@ -393,7 +393,7 @@ class Pages(MenuTest):
         self.assertEqual(m.labels(), display)   # (in sections: Window, Picture, Smoothness, Graphics)
         self.assertIn('show_advanced = 1', (m.dir / 'display.ini').read_text())
         m.type('2')
-        self.assertEqual(m.labels(), ['Controllers', 'Keyboard plays as', 'Keyboard keys...', 'Pads when not focused',
+        self.assertEqual(m.labels(), ['Controllers', 'Keyboard plays as', 'Keyboard controls', 'Keyboard keys...', 'Pads when not focused',
                                       'Open controllers.ini'])
         for _ in range(6):   # (the keyboard's page: Back, a row a binding, the defaults; Backspace back)
             if m.labels()[m.page()[2]] == 'Keyboard keys...':
@@ -403,7 +403,7 @@ class Pages(MenuTest):
         labels = m.labels()
         self.assertEqual((labels[0], len(labels), labels[-1]), ('< Back', 27, 'Reset keys to defaults'))   # (26 bindings + WALK)
         m.key('BKSP')
-        self.assertEqual(m.labels()[2], 'Keyboard keys...')
+        self.assertEqual(m.labels()[3], 'Keyboard keys...')
         m.type('3')
         self.assertEqual(m.labels(), ['Now', 'Play online in', 'Your name', 'Direct connections', 'Input delay'] + (['Rollback netcode'] if os.name == 'nt' or sys.platform.startswith('linux') else [])
                          + ['Netplay version'])   # (offline: no code; rollback: Windows and Linux)
@@ -681,7 +681,32 @@ class Pad(MenuTest):
         self.assertIn(labels[-1], drawn)
         self.assertNotIn(labels[0], drawn)   # (scrolled past)
         m.pad('B')
-        self.assertEqual(m.labels()[2], 'Keyboard keys...')
+        self.assertEqual(m.labels()[3], 'Keyboard keys...')
+
+    def test_keyboard_controls(self):
+        """Controllers > Keyboard controls: [keyboard] movement in controllers.ini, and Leverless's keys page (a row more:
+        MODX and MODY for WALK), whose reset leaves [keyboard]'s own keys alone."""
+        m = self.menu()
+        ini = m.dir / 'controllers.ini'
+        ini.write_text('[keyboard]\nA = J\nmovement = full\n[leverless]\nA = J\n')
+        m.key('ESC')
+        m.pad('R')   # (Controllers)
+        m.go_to('Keyboard controls')
+        self.assertIn('< Standard >', m.draw())
+        m.key('RIGHT')
+        self.assertIn('movement = ssf2', ini.read_text())
+        self.assertIn('< Smash Flash 2 >', m.draw())
+        m.key('RIGHT')
+        self.assertIn('movement = leverless', ini.read_text())
+        self.assertIn('< Leverless (WASD) >', m.draw())
+        m.go_to('Keyboard keys...')
+        m.pad('A')
+        self.assertEqual(len(m.labels()), 28)   # (27, and MODY)
+        m.go_to('Reset keys to defaults')
+        m.pad('A')
+        m.pad('A')
+        self.assertNotIn('A = J', ini.read_text().split('[leverless]')[1])   # (Leverless's own, and not [keyboard]'s)
+        self.assertEqual(ini.read_text().count('A = J'), 1)
 
     def test_reset_asks_first(self):
         m = self.menu()

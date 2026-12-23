@@ -110,6 +110,17 @@ static SDL_Scancode scancode_of(int vk) {
     case VK_SHIFT: return SDL_SCANCODE_LSHIFT;
     case VK_CONTROL: return SDL_SCANCODE_LCTRL;
     case VK_MENU: return SDL_SCANCODE_LALT;
+    case 0xBA: return SDL_SCANCODE_SEMICOLON;   /* (VK_OEM_*: controllers.ini's Semicolon, Equals, Comma ...) */
+    case 0xBB: return SDL_SCANCODE_EQUALS;
+    case 0xBC: return SDL_SCANCODE_COMMA;
+    case 0xBD: return SDL_SCANCODE_MINUS;
+    case 0xBE: return SDL_SCANCODE_PERIOD;
+    case 0xBF: return SDL_SCANCODE_SLASH;
+    case 0xC0: return SDL_SCANCODE_GRAVE;
+    case 0xDB: return SDL_SCANCODE_LEFTBRACKET;
+    case 0xDC: return SDL_SCANCODE_BACKSLASH;
+    case 0xDD: return SDL_SCANCODE_RIGHTBRACKET;
+    case 0xDE: return SDL_SCANCODE_APOSTROPHE;
     }
     return SDL_SCANCODE_UNKNOWN;
 }
