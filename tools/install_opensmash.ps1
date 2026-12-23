@@ -2641,6 +2641,9 @@ function Wait-Compact {
         Get-Content -LiteralPath (Join-Path $Root 'build\compact.log') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
     }
     if (-not $Process -or $Process.ExitCode -ne 0) { $null = Invoke-Python @((Join-Path $Root 'tools\compact.py'), '--setting') }
+    # (a slow disk: nothing was stored beside the shaders, so it is done now that they are made - tools\compact.py LATER; it pauses
+    # while the game runs, and the launcher goes on with it when this window is closed)
+    if (Test-Path -LiteralPath (Join-Path $Root 'build\compact_later.txt')) { $null = Invoke-Python @((Join-Path $Root 'tools\compact.py'), '--setting', '--later') }
 }
 
 function Step-Shaders {

@@ -14,6 +14,9 @@ over as soon as it is done with:
 
 A thread of its own does it, in compact.exe processes below normal priority. A file being stored can be opened and read by
 the others all the while (measured: 316 of 316 opens), so nobody waits for it but finish(), before the link.
+finish() waits PATIENCE seconds when the disk has room (ROOMY_GB); then the files in hand are finished, nothing new is begun
+and the link starts. What is left is stored once the game can be played and the shaders are made (tools/compact.py LATER):
+one player's disk took 274 s for this before the link (23/12/2026), 1.7 to 9.5 s on others. With less room it waits to the end.
 What it does not get to, the run after the build does (tools/build_game.py), as before. It never fails a build: a problem
 is said once and it does no more. SSBU_TIDY=0: all of it after the build, as before 0.6.4."""
 import os
@@ -23,9 +26,17 @@ import threading
 import time
 
 import bigdir
+import disk_room
 
 STORE_AT = 128 << 20   # (objects handed over one at a time are stored in batches of this many bytes: a compact.exe for each
                        # of 500 small ones would cost more than the storing)
+
+
+SLICE = 16 << 20       # (what one go at the storing takes: how long "the files in hand" can last)
+PATIENCE = 10.0        # (seconds finish() waits on a disk with room)
+# Plain objects take 0.9 GB more than stored ones, the library and the compiler left plain another 0.9; from its start on a build
+# with nothing stored takes 4 GB (disk_room.OURS_PLAIN), and a whole install 6.4 at its peak (measured 23/12/2026). 10 leaves 6.
+ROOMY_GB = 10.0
 
 
 def names_in(value):
@@ -53,6 +64,7 @@ class Tidy:
         self.tree, self.c, self.images, self.objects, self.log = tree, c, images, objects, log
         self.work, self.thread, self.problem = queue.Queue(), None, None
         self.lock, self.pending, self.pending_bytes = threading.Lock(), [], 0
+        self.stop, self.left = threading.Event(), False
         self.stored, self.before, self.after, self.freed, self.removed = 0, 0, 0, 0, 0
 
     # ---- what the build hands over (from any thread; returns at once)
@@ -98,7 +110,7 @@ class Tidy:
             self.work.join()
 
     def finish(self):
-        """The rest, then the thread's end; what it came to is said."""
+        """The rest, then the thread's end - on a disk with room at most PATIENCE seconds of it; what it came to is said."""
         with self.lock:
             files, self.pending, self.pending_bytes = self.pending, [], 0
         if files:
@@ -106,11 +118,19 @@ class Tidy:
         if self.thread:
             t0 = time.time()
             self.work.put(None)
-            self.thread.join()
+            free = disk_room.free_gb(self.tree) if self.objects else None
+            self.thread.join(PATIENCE if free is not None and free >= ROOMY_GB else None)
+            if self.thread.is_alive():
+                self.stop.set()
+                self.thread.join()   # (the files in hand: nothing is stored beside the link)
             self.thread = None
+            if self.left:
+                import compact
+                compact.leave_for_later(self.tree)
             if self.stored or self.removed or self.freed:
                 self.log(f"disk given back while building: {self.stored:,} files stored in {self.after / 2**30:.2f} GB instead of "
-                         f"{self.before / 2**30:.2f}, {self.freed / 2**30:.2f} GB of C and images removed (waited {time.time() - t0:.1f} s)")
+                         f"{self.before / 2**30:.2f}, {self.freed / 2**30:.2f} GB of C and images removed (waited {time.time() - t0:.1f} s"
+                         + ("; this disk is slow, the rest is stored when the game can be played)" if self.left else ")"))
 
     # ---- the thread
     def _do(self, what, arg):
@@ -128,7 +148,9 @@ class Tidy:
             try:
                 if item is None:
                     return
-                if not self.problem:
+                if self.stop.is_set():
+                    self.left = True   # (its C, if any, is removed after the build)
+                elif not self.problem:
                     item[0](item[1])
             except Exception as e:
                 self._failed(e)
@@ -145,10 +167,19 @@ class Tidy:
         files = [p for p in files if os.path.getsize(p) >= compact.MIN_SIZE and not compact.stored(p)]
         if not files:
             return
-        self.stored += len(files)
-        self.before += compact.sizes(files)[1]
-        compact.compress(files, os.environ.get("SSBU_COMPACT_ALGO", "").strip().lower() or compact.DEFAULT_ALGO)
-        self.after += compact.sizes(files)[1]
+        algo = os.environ.get("SSBU_COMPACT_ALGO", "").strip().lower() or compact.DEFAULT_ALGO
+        while files:
+            if self.stop.is_set():
+                self.left = True
+                return
+            n, size = 0, 0
+            while n < len(files) and (not n or size < SLICE):
+                size += os.path.getsize(files[n])
+                n += 1
+            now, files = files[:n], files[n:]
+            before = compact.sizes(now)[1]
+            compact.compress(now, algo)
+            self.stored, self.before, self.after = self.stored + n, self.before + before, self.after + compact.sizes(now)[1]
 
     def _in(self, folder, ending):
         return [os.path.join(folder, n) for n in bigdir.listdir(folder) if n.endswith(ending)]

@@ -306,6 +306,7 @@ namespace OpenSmash.Launcher
                 {
                     try { _shaderProc.Kill(entireProcessTree: true); } catch { }
                 }
+                StopStoring();
                 if (!_maintenanceRestartRequested && _maintenanceProcess != null && !_maintenanceProcess.HasExited)
                 {
                     try { _maintenanceProcess.Kill(entireProcessTree: true); } catch { }
@@ -1192,7 +1193,7 @@ namespace OpenSmash.Launcher
             finally
             {
                 ClearLoad();
-                if (shadersStopped) AskShadersIfNeeded();   // (carries on where it stopped)
+                if (shadersStopped || RestToStore) AskShadersIfNeeded();   // (carries on where it stopped)
             }
         }
 
@@ -1894,6 +1895,7 @@ namespace OpenSmash.Launcher
             }
             if (UiLocale.Message(this, UiLocale.Interpolate($"Move dump\\ and build\\ into {target}?\n\nClose the game first. A link is left in their place, so everything finds them where they were. This can take a while."),
                                 "OpenSmash", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            StopStoring();
             _storageBusy = true; _storageText = UiLocale.Text("Moving the folders to ") + target + UiLocale.Text("… (don't start the game)"); Invalidate();
             string output = "";
             int code = await Task.Run(() => RunPython(new[] { Path.Combine(_repo, "tools", "data_location.py"), "--move", target }, out output));
@@ -4407,7 +4409,8 @@ namespace OpenSmash.Launcher
 
         void AskShadersIfNeeded()
         {
-            if (!_built || ShadersDone()) return;
+            if (!_built) return;
+            if (ShadersDone()) { StoreTheRest(); return; }
             // The shaders are always prepared, in the background at low priority (tools/shader_aot.py: the Vulkan
             // renderer's first, then the graphics driver's pipelines, then Direct3D 11's; it pauses while the game
             // runs and carries on where it stopped), so no first match compiles them: asking let a player answer
@@ -4466,11 +4469,33 @@ namespace OpenSmash.Launcher
         // holds it and build\ssbu_game.dll: a game build that links them stops it first. true when it was running.
         bool StopShadersForBuild()
         {
+            bool storing = StopStoring();   // (it may hold the files the link reads or writes)
+            if (storing && (_shaderProc == null || _shaderProc.HasExited)) return true;
             if (!OpenSmash.Core.Updater.BuildStopsShaders() || _shaderProc == null || _shaderProc.HasExited) return false;
             try { _shaderProc.Kill(entireProcessTree: true); _shaderProc.WaitForExit(10000); } catch { }
             _shaderUi = false;
             OpenSmash.Core.Updater.Log(_repo, "Prepare Shaders stopped for the game build (it carries on after it)");
             Invalidate();
+            return true;
+        }
+
+        // (0.6.4) What a build on a slow disk left to be stored compressed (tools/compact.py LATER): after the shaders, in the
+        // background, paused while the game runs, stopped for a build and with the launcher; the next start goes on with it.
+        Process? _storeProc;
+        bool RestToStore => File.Exists(Path.Combine(_repo, "build", "compact_later.txt"));
+
+        void StoreTheRest()
+        {
+            if (!RestToStore || !_built || Busy || (_shaderProc != null && !_shaderProc.HasExited) || (_storeProc != null && !_storeProc.HasExited)) return;
+            var psi = new ProcessStartInfo { FileName = _pythonExe, WorkingDirectory = _repo, UseShellExecute = false, CreateNoWindow = true };
+            foreach (string a in new[] { Path.Combine(_repo, "tools", "compact.py"), "--setting", "--later" }) psi.ArgumentList.Add(a);
+            try { _storeProc = Process.Start(psi); } catch { }
+        }
+
+        bool StopStoring()
+        {
+            if (_storeProc == null || _storeProc.HasExited) return false;
+            try { _storeProc.Kill(entireProcessTree: true); _storeProc.WaitForExit(10000); } catch { }
             return true;
         }
 
@@ -4503,7 +4528,7 @@ namespace OpenSmash.Launcher
             proc.ErrorDataReceived += (_, e) => { if (e.Data != null) try { BeginInvoke(() => NoteShaderLine(e.Data)); } catch (InvalidOperationException) { } };
             proc.Exited += (_, _) =>
             {
-                try { BeginInvoke(() => { _shaderUi = false; Invalidate(); }); } catch (InvalidOperationException) { }
+                try { BeginInvoke(() => { _shaderUi = false; Invalidate(); if (ShadersDone()) StoreTheRest(); }); } catch (InvalidOperationException) { }
             };
             try
             {
