@@ -440,11 +440,15 @@ if (args.Contains("--play-check"))
     Settle();
     Capture("play-hdr-not-installed");
     Console.WriteLine("  button: " + model.Play.PrimaryText + " | " + model.Play.Detail.Replace('\n', ' '));
+    int backBeforeInstall = back;
+    long startedBeforeInstall = Length("fake_game_runs.txt");
     var install = model.Play.PrimaryCommand.ExecuteAsync(null);
     Thread.Sleep(500);
     Settle();
     Capture("play-hdr-installing");
     Pump(() => install.IsCompleted, "HDR's install");
+    // (the install plays HDR when it is done: until that game ended, or the next press would be Back to the game)
+    if (Length("fake_game_runs.txt") > startedBeforeInstall) Pump(() => back > backBeforeInstall, "HDR's install: the game's end", 20000);
     Print();
     Flags("{\"hdr_unready\": true}");
     Press("HDR, its plugins not ready", "hdr", captureBefore: "play-hdr-ready");

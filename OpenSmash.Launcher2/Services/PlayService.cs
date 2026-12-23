@@ -213,7 +213,7 @@ internal sealed class PlayService
         if (File.Exists(p.PathIn("tools", "online_files.py")))
             await Tools.RunAsync(p, Tools.Python(p, "online_files.py", Path.GetDirectoryName(p.GameExecutable)!), "online_files.log");
         var pass = await Account.PassForGameAsync();
-        var environment = new Dictionary<string, string> { [VersionInfo.EnvName] = VersionInfo.Launcher };
+        var environment = new Dictionary<string, string> { [VersionInfo.EnvName] = InstallVersion.Text(Root) };   // (the game's Esc menu shows it)
         if (pass != null) environment["SSBU_ONLINE_TICKET_FILE"] = pass.File;
         if (start.Private) foreach (var (key, value) in PrivatePlay.Environment(start.Host, start.Code)) environment[key] = value;
         // (HDR's queue, hdr1/2/3, is a netplay version 2 one, whatever the settings say: a version 3 game met nobody there)

@@ -93,16 +93,7 @@ internal sealed partial class UpdateViewModel(string root, ShaderService? shader
 
     /// <summary>The installed OpenSmash launcher's version (OpenSmash.exe): the release this copy is at, for "never back to
     /// an older version" (Updater.NewerThanRelease). This launcher's own version says nothing about the install.</summary>
-    SemVer InstalledVersion()
-    {
-        try
-        {
-            string exe = Path.Combine(root, "OpenSmash.exe");
-            if (File.Exists(exe) && SemVer.TryParse(FileVersionInfo.GetVersionInfo(exe).ProductVersion?.Split('+')[0], out var v)) return v;
-        }
-        catch (Exception error) when (error is IOException or ArgumentException) { }
-        return new SemVer();
-    }
+    SemVer InstalledVersion() => InstallVersion.Installed(root);
 
     [RelayCommand]
     async Task Check()

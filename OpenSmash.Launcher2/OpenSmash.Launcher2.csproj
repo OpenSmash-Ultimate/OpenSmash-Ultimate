@@ -8,6 +8,10 @@
     <Nullable>enable</Nullable>
     <AssemblyName>OpenSmash.Launcher2</AssemblyName>
     <RootNamespace>OpenSmash.Launcher2</RootNamespace>
+    <!-- (as OpenSmash.Launcher: a release build gets -p:Version=X.Y.Z; a local build is 0.0.0-dev, older than any release.
+         Without it the program is 1.0.0, newer than every release, and OpenSmash.Core.Updater would offer no update) -->
+    <Version Condition="'$(Version)' == '' or '$(Version)' == '1.0.0'">0.0.0-dev</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationManifest>../OpenSmash.Avalonia/app.manifest</ApplicationManifest>
     <ApplicationIcon>../media/opensmash.ico</ApplicationIcon>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>

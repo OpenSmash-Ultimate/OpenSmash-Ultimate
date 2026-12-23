@@ -289,7 +289,7 @@ internal sealed partial class PlayViewModel : PageViewModel
         var (modsOn, _) = _play.ModCounts();
         var parts = new List<string>();
         if (version.Length > 0) parts.Add(string.Format(UiText.T("Game {0}"), version));
-        parts.Add("OpenSmash " + VersionInfo.Launcher);
+        parts.Add("OpenSmash " + InstallVersion.Text(_play.Root));
         parts.Add(string.Format(UiText.T(modsOn == 1 ? "{0} mod on" : "{0} mods on"), modsOn));
         if (_play.Built) parts.Add(UiText.T("F1 opens the game's menu"));
         StatusText = string.Join("   ·   ", parts);
@@ -687,7 +687,7 @@ internal sealed partial class PlayViewModel : PageViewModel
             else Tools.Open(Directory.Exists(build) ? build : _play.Root);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { AppLog.Write("report: " + e.Message); }
-        string version = Core.Updater.Current?.ToString() ?? "";
+        string version = InstallVersion.Text(_play.Root);
         Tools.Open("https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/issues/new?template=bug_report.yml"
                    + (version.Length > 0 ? "&version=" + Uri.EscapeDataString(version) : ""));
     }
