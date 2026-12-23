@@ -178,6 +178,18 @@ if (args.Contains("--write-check"))
         Capture("settings-online-yuzu");
     }
 
+    // The controller rows both games have: [device default] in controllers.ini, and SSBU Arena's rows (would-send lines).
+    ((SliderRowViewModel)Row("pad_deadzone")).Value = 45;      // (SSBU Arena takes at most 40)
+    Thread.Sleep(600);     // (one slider at a time, as by hand: a row's change reloads the others)
+    Settle();
+    ((SliderRowViewModel)Row("pad_rumble")).Value = 60;
+    Thread.Sleep(600);
+    Settle();
+    ((SwitchRowViewModel)Row("pad_invert_ry")).IsOn = true;
+    var style = (ChoiceRowViewModel)Row("pad_style");
+    style.Selected = style.Options.First(o => o.Value == "pro");
+    Settle();
+
     // Button layout: A set to the pad's bottom face button, D-pad moves on; Calibrate sticks: the left dead zone to 12.
     // Both land in the pad's own [device <GUID>] section of controllers.ini.
     model.Settings.ShowTab("Controls");
@@ -206,12 +218,8 @@ if (args.Contains("--write-check"))
     if (arena != null)
     {
         // an SSBU Arena row, and a row both games have (written to OpenSmash's file, then sent to SSBU Arena)
-        var dead = (SliderRowViewModel)Row("arena:deadzone");
-        dead.Value = 15;
-        Thread.Sleep(600);
-        Settle();
-        var vib = (SwitchRowViewModel)Row("arena:rumble");
-        vib.IsOn = !vib.IsOn;
+        var record = (SwitchRowViewModel)Row("arena:record_local");
+        record.IsOn = !record.IsOn;
         var fps = (SwitchRowViewModel)Row("overlay");
         fps.IsOn = !fps.IsOn;
         ((ButtonRowViewModel)Row("arena:repair_files")).RunCommand.Execute(null);

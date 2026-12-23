@@ -50,6 +50,7 @@ internal sealed class SettingsService
         _rows.AddRange(SettingCatalog.All.Where(s => s.Key is not ("room_password" or "online_delay")
                                                      && (OperatingSystem.IsWindows() || !s.Key.StartsWith("room_"))));
         ExtraRows.InsertInto(_rows);
+        PadRows.InsertInto(_rows);
         AdvancedRows.MoveInto(_rows);
         foreach (var row in _rows) { _specs[row.Key] = row; _choices[row.Key] = (row.Values, row.Labels); }
         var languages = UiText.Languages;
@@ -104,7 +105,7 @@ internal sealed class SettingsService
 
     /// <summary>A slider's range, step and unit.</summary>
     public (double Min, double Max, double Step, string Unit) Range(string key) =>
-        IsArena(key) && Arena != null ? Arena.Range(ArenaId(key)) : (0, 100, 1, "%");
+        IsArena(key) && Arena != null ? Arena.Range(ArenaId(key)) : PadRows.Has(key) ? PadRows.Range(key) : (0, 100, 1, "%");
 
     public IReadOnlyList<ThemePreset> Themes { get; } = ThemePresets.BuiltIns();
 
@@ -194,6 +195,7 @@ internal sealed class SettingsService
         _values["online_delay"] = SettingDefaults.OnlineDelay(File.Exists(delayFile) ? IniFile.FirstLine(delayFile) : SettingDefaults.OfFile("online_delay.txt"));
         foreach (string key in new[] { "keyboard_player", "background" })
             _values[key] = IniFile.Value(pads, "general", key) ?? SettingDefaults.Of(key);
+        PadRows.Read(pads, _values);
 
         // online_server.txt is the truth (the game's menu writes it too); launcher.ini only remembers the code and the
         // server typed here, for when that choice is picked again.
@@ -394,7 +396,7 @@ internal sealed class SettingsService
         if (IsArena(key)) return Arena?.Set(ArenaId(key), value) ?? ChangeResult.Saved;
         var result = ChangeOwn(key, value);
         // (a row both games have: SSBU Arena gets the same value once OpenSmash's file has it)
-        if (result.State is ChangeState.Saved or ChangeState.Pending && Arena != null && ArenaShared.ArenaIdOf(key) != null && !_changed.Contains(key))
+        if (result.State is ChangeState.Saved or ChangeState.Pending && Arena != null && (ArenaShared.ArenaIdOf(key) != null || PadRows.Has(key)) && !_changed.Contains(key))
             Arena.SetShared(key, Value(key));
         return result;
     }
@@ -462,6 +464,7 @@ internal sealed class SettingsService
                 "reports" or "setup_reports" or "telemetry" => "on",
                 "theme_preset" => ThemeId(Themes[0]),
                 _ when ExtraRows.Has(row.Key) => ExtraRows.Default(row.Key),
+                _ when PadRows.Has(row.Key) => PadRows.Default(row.Key),
                 _ when IsArena(row.Key) => null,   // (SSBU Arena does not say its defaults)
                 "lobby" or "code" or "server" or "name" or "region" or "direct" or "complete_save" or "unlock_fighters"
                     or "room_server" or "room_nickname" or "room_format" => null,
@@ -539,6 +542,7 @@ internal sealed class SettingsService
             IniFile.SetFirstLine(Config("online_delay.txt"), _values.GetValueOrDefault("online_delay", SettingDefaults.OfFile("online_delay.txt")));
         foreach (string key in new[] { "keyboard_player", "background" })
             if (_changed.Contains(key)) IniFile.Set(pads, "general", key, _values.GetValueOrDefault(key, SettingDefaults.Of(key)));
+        PadRows.Write(pads, _changed, _values);
         bool serverChanged = _changed.Overlaps(["lobby", "code", "server"]);
         if (serverReady && serverChanged) IniFile.SetFirstLine(Config("online_server.txt"), SettingDefaults.LineFromLobby(lobby, code, host));
         if (_changed.Contains("name")) IniFile.SetFirstLine(Config("online_name.txt"), _values.GetValueOrDefault("name", "").Trim());

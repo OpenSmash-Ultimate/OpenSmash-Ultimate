@@ -118,6 +118,7 @@ internal sealed class ArenaLink
 
     /// <summary>Whether OpenSmash's own row stands for this one (shown once, for both games).</summary>
     public static bool Shared(ArenaSetting s) =>
+        PadRows.ArenaIds.Contains(s.Id) ||   // (the controller settings: PadRows' rows stand for both games)
         ArenaShared.Rows.Any(r => r.ArenaId == s.Id || (s.SharedWithOpenSmash != null && r.Shared == s.SharedWithOpenSmash));
 
     /// <summary>SSBU Arena's rows that get a row of their own, as SettingSpec (key "arena:" + id).</summary>
@@ -172,6 +173,13 @@ internal sealed class ArenaLink
     /// <summary>For OpenSmash's shared row: what SSBU Arena says when it differs, or why it cannot be changed there.</summary>
     public string Note(string openSmashKey, string openSmashValue)
     {
+        if (PadRows.Has(openSmashKey))
+        {
+            string? theirs = Settings == null ? null : PadRows.FromArena(openSmashKey, Settings);
+            if (theirs == null || theirs == openSmashValue) return "";
+            string theirShown = openSmashKey.StartsWith("pad_invert_") ? (theirs == "1" ? "On" : "Off") : theirs + " %";
+            return "SSBU Arena is set to " + theirShown + ": a change here sets both.";
+        }
         string? id = ArenaShared.ArenaIdOf(openSmashKey);
         var s = id == null ? null : Settings?.All.FirstOrDefault(i => i.Id == id || i.SharedWithOpenSmash == id);
         if (s == null) return "";
@@ -186,6 +194,7 @@ internal sealed class ArenaLink
 
     public bool HasShared(string openSmashKey)
     {
+        if (PadRows.Has(openSmashKey)) return Settings != null && PadRows.FromArena(openSmashKey, Settings) != null;
         string? id = ArenaShared.ArenaIdOf(openSmashKey);
         return id != null && Settings?.All.Any(i => i.Id == id || i.SharedWithOpenSmash == id) == true;
     }
@@ -210,6 +219,19 @@ internal sealed class ArenaLink
     /// <summary>OpenSmash's own row changed: the same value for SSBU Arena's row, when it has one and can take it.</summary>
     public void SetShared(string openSmashKey, string openSmashValue)
     {
+        if (PadRows.Has(openSmashKey))
+        {
+            foreach (var (arenaId, value) in PadRows.ToArena(openSmashKey, openSmashValue))
+            {
+                if (Row(arenaId) is not { Locked: null } row) continue;
+                // (SSBU Arena's sliders are a little narrower: 0-40, 60-100, 5-95; the nearest it takes)
+                object sent = value is int n && row.Type == ArenaSettingType.Slider
+                    ? (int)Math.Clamp(n, row.Min ?? n, row.Max ?? n) : value;
+                row.Value = sent is int whole ? (double)whole : sent;
+                Queue(row.Id, sent);
+            }
+            return;
+        }
         string? id = ArenaShared.ArenaIdOf(openSmashKey);
         var s = id == null ? null : Settings?.All.FirstOrDefault(i => i.Id == id || i.SharedWithOpenSmash == id);
         object? want = s == null || s.Locked != null ? null : ArenaShared.ToArena(openSmashKey, openSmashValue);
