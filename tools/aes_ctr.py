@@ -24,19 +24,26 @@ def _system():
     return make, update, release
 
 
+def crypt_here(key, counter, at, size):
+    """crypt in place, `size` bytes of memory at address `at`; whether it was done (False: crypt does it)."""
+    calls = _system()
+    if not calls or int.from_bytes(counter[8:], "big") + (size + 15) // 16 >= 1 << 64:
+        return False
+    make, update, release = calls
+    ref, done = ctypes.c_void_p(), ctypes.c_size_t()
+    if make(0, 4, 0, 0, bytes(counter), bytes(key), len(key), None, 0, 0, 2, ctypes.byref(ref)):   # (encrypt, CTR, AES, no padding; 2: big-endian)
+        return False
+    try:
+        return update(ref, at, size, at, size, ctypes.byref(done)) == 0 and done.value == size
+    finally:
+        release(ref)
+
+
 def crypt(key, counter, data):
     """data encrypted, or decrypted (the same in CTR), with the 16-byte big-endian counter its first byte has."""
-    calls, size = _system(), len(data)
     # (the system's does not carry from the counter's lower half into the upper one: such a piece is pycryptodomex's)
-    if calls and size and int.from_bytes(counter[8:], "big") + (size + 15) // 16 < 1 << 64:
-        make, update, release = calls
-        ref, done = ctypes.c_void_p(), ctypes.c_size_t()
-        if make(0, 4, 0, 0, bytes(counter), bytes(key), len(key), None, 0, 0, 2, ctypes.byref(ref)) == 0:   # (encrypt, CTR, AES, no padding; 2: big-endian)
-            try:
-                out = bytearray(data)
-                at = ctypes.addressof(ctypes.c_char.from_buffer(out))
-                if update(ref, at, size, at, size, ctypes.byref(done)) == 0 and done.value == size:
-                    return out
-            finally:
-                release(ref)
+    if data and _system():
+        out = bytearray(data)
+        if crypt_here(key, counter, ctypes.addressof(ctypes.c_char.from_buffer(out)), len(out)):
+            return out
     return AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(counter, "big")).decrypt(data)
