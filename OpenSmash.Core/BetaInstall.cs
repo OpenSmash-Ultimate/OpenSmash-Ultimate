@@ -23,7 +23,7 @@ namespace OpenSmash.Core
         readonly List<(string Name, double At)> _steps = new List<(string, double)>();
         readonly object _lock = new object();
         readonly Timer _timer;
-        double _least = double.MaxValue, _downloaded, _downloadS;
+        double _least = double.MaxValue, _downloaded, _downloadS, _waited, _askedAt = -1;   // (seconds the shaders' question waited for the player: not the setup's time)
         bool _done;
 
         /// <summary>null unless this is a pre-release and the player's setting is on. flow: install, update, build</summary>
@@ -82,6 +82,9 @@ namespace OpenSmash.Core
 
         static double Num(string s) => double.TryParse(s.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : 0;
 
+        /// <summary>the setup's own seconds until then, without what it waited for the player</summary>
+        double At(DateTime t) => (t - _t0).TotalSeconds - _waited;
+
         /// <summary>a line the setup said (any thread)</summary>
         public void Line(string line)
         {
@@ -89,9 +92,11 @@ namespace OpenSmash.Core
             lock (_lock)
             {
                 if (_done) return;
-                double at = (DateTime.UtcNow - _t0).TotalSeconds;
+                double at = At(DateTime.UtcNow);
+                if (line.Trim() == ShaderQuestion.Asked) { if (_askedAt < 0) _askedAt = at; return; }
+                if (_askedAt >= 0) { _waited += at - _askedAt; at = _askedAt; _askedAt = -1; }   // (the setup's next line: it has its answer)
                 Match m;
-                if (line[0] == '[') { if ((m = Step.Match(line)).Success && _steps.Count < 40) _steps.Add((m.Groups[2].Value.Trim(), at)); return; }
+                if (line[0] == '[') { if ((m = Step.Match(line)).Success && _steps.Count < 39) _steps.Add((m.Groups[2].Value.Trim(), at)); return; }
                 if (line.StartsWith("The game is ready: it can be played", StringComparison.Ordinal)) _d.TryAdd("playable_s", Math.Round(at));
                 else if ((m = NotReady.Match(line)).Success) { _d["runtime"] = "built"; if (m.Groups[1].Success) _d["runtime_why"] = m.Groups[1].Value; }
                 else if (Ready.IsMatch(line)) _d["runtime"] = "ready";
@@ -132,10 +137,11 @@ namespace OpenSmash.Core
         internal List<BetaReport.Item> Items(bool ok, DateTime ended, double after, int? exitCode, string error, string failedStep, IEnumerable<string> logs, IEnumerable<string> names, string output)
         {
             var own = BetaReport.Names(_root, names);
-            double total = (ended - _t0).TotalSeconds;
-            var steps = _steps.Select((s, i) => new Dictionary<string, object> { ["n"] = BetaClean.Text(s.Name, _root, own), ["s"] = Math.Round((i + 1 < _steps.Count ? _steps[i + 1].At : total) - s.At, 1) }).ToArray();
+            double total = _askedAt >= 0 ? _askedAt : At(ended), waited = _askedAt >= 0 ? _waited + At(ended) - _askedAt : _waited;
+            var steps = _steps.Select((s, i) => new Dictionary<string, object> { ["n"] = BetaClean.Text(s.Name, _root, own), ["s"] = Math.Round((i + 1 < _steps.Count ? _steps[i + 1].At : total) - s.At, 1) }).ToList();
+            if (waited >= 0.05) steps.Add(new Dictionary<string, object> { ["n"] = "Waited for the shader answer", ["s"] = Math.Round(waited, 1) });   // (beside the total, not in it)
             if (ok) _d.TryAdd("playable_s", Math.Round(total));   // (an update says no "ready to play" of its own)
-            _d["flow"] = _flow; _d["ok"] = ok; _d["total_s"] = Math.Round(total); _d["steps"] = steps;
+            _d["flow"] = _flow; _d["ok"] = ok; _d["total_s"] = Math.Round(total); _d["steps"] = steps.ToArray();
             if (!string.IsNullOrEmpty(_from)) _d["from_version"] = _from;
             if (exitCode != null) _d["exit_code"] = exitCode.Value;
             if (!string.IsNullOrEmpty(failedStep)) _d["failed_step"] = BetaClean.Text(failedStep, _root, own);

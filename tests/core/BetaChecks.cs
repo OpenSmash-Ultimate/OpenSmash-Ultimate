@@ -345,6 +345,20 @@ static class BetaChecks
                 var got = one.Items(true, DateTime.UtcNow.AddSeconds(60), 80, 0, null, null, null, null, null)[0].Data;
                 check((string)got["runtime"] == want && Convert.ToDouble(got["playable_s"]) == Convert.ToDouble(got["total_s"]), "beta data: \"" + l.Substring(0, 30) + "\": runtime " + want + "; an update is playable at its end");
             }
+            {   // (the shaders' question: what it waits for the player is not the setup's time)
+                var waits = new BetaInstall(root, "install", null); waits.Line("[10/10] Shaders"); waits.Line("SHADER_PRIORITY?");
+                Thread.Sleep(2100); waits.Line("  shader priority: low");
+                var got = waits.Items(true, DateTime.UtcNow.AddSeconds(60), 80, 0, null, null, null, null, null)[0].Data;
+                var left = new BetaInstall(root, "install", null); left.Line("[10/10] Shaders"); left.Line("SHADER_PRIORITY?");
+                var stopped = left.Items(false, DateTime.UtcNow.AddSeconds(2100), 80, 130, "stopped", null, null, null, null)[0].Data;
+                double Wait(Dictionary<string, object> d) => (double)((Dictionary<string, object>[])d["steps"]).Single(x => (string)x["n"] == "Waited for the shader answer")["s"];
+                check(Wait(got) is > 2 and < 3 && Wait(stopped) is > 2099 and < 2101, "beta data: the wait has an entry of its own, " + Wait(got) + " and " + Wait(stopped) + " s");
+                check(Convert.ToDouble(got["total_s"]) == 60 && (double)((Dictionary<string, object>[])got["steps"])[0]["s"] is > 59.8 and < 60.5 && Convert.ToDouble(stopped["total_s"]) == 0,
+                      "beta data: the shaders' question: 2 s and 35 minutes of waiting left out, got " + got["total_s"] + " and " + stopped["total_s"]);
+                var t0 = new DateTime(2026, 12, 23, 20, 0, 0, DateTimeKind.Utc); var q = new ShaderQuestion(t0);
+                check(q.Left(t0) == 60 && q.Left(t0.AddSeconds(0.4)) == 60 && q.Left(t0.AddSeconds(59.5)) == 1 && !q.Over(t0.AddSeconds(59.5)) && q.Over(t0.AddSeconds(60)) && q.Over(t0.AddHours(1)) && q.Left(t0.AddHours(-1)) == 60,
+                      "shader question: a minute to answer, then it is over; a clock set back does not make it longer to read");
+            }
             foreach (string l in new[] { "[1/10] Get the newest OpenSmash", "[9/10] Build the game", "[1/9] Check the tools", "  Done in 53 s: 560 MB in deps\\llvm and deps\\msvc (downloads: 576 MB).", "  glslang 16.6.0 from GitHub: 13.1 MB in 1s", "  the prebuilt runtime of v0.6.4 could not be put in place (HTTP 404 at C:\\Users\\Luigi Verdi\\x 93.184.216.34): the runtime is compiled here",
                          "  ssbu_glslang.dll: the prebuilt one of glslang-16", "main: 97 files, 56 MB of C; 1,000 functions, 2,000 instructions by our own compiler in 12 objects, 3", "The game is ready: it can be played from now on (OpenSmash.exe).", "[10/10] Shaders", "  shaders: 27,242 files, 1.30 GB, on disk 0.49 -> 0.49 GB (5 s)" }) bi.Line(l);
             BetaReport.Enqueue(bi.Items(false, DateTime.UtcNow.AddSeconds(100), 80, 1, "no room on D:\\my private folder", "Build the game for " + Me, new[] { P("install.log") }, new[] { "Mario Rossi" }, "output of Mario Rossi at 93.184.216.34"), null);

@@ -436,7 +436,7 @@ public sealed partial class ClassicSurface : Control
     }
     public void ReceiveInstallLine(string line)
     {
-        if(line.Trim()=="SHADER_PRIORITY?") { _modal=new Prompt{Title="SHADER COMPILE",Body="Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.",Yes="HIGH",Mid="MEDIUM",No="LOW",OnYes=()=>InputRequested?.Invoke("high"),OnMid=()=>InputRequested?.Invoke("medium"),OnNo=()=>InputRequested?.Invoke("low")};return; }
+        if(line.Trim()==ShaderQuestion.Asked) { AskShaders();return; }
         if(line.StartsWith("##ssbu ")) { try {using var doc=JsonDocument.Parse(line[7..]);HandleEvent(doc.RootElement);}catch(JsonException){Log(line);} }
         else { Log(line);if(!_jsonSeen&&!ParseSetupLine(line.Trim()))ApplyMeasure(line.Trim());if(line.Trim().StartsWith("ERROR")||line.StartsWith("FAILED"))_errMsg=line;_status=line; }
         UpdateOverallProgress();
@@ -444,10 +444,36 @@ public sealed partial class ClassicSurface : Control
     }
     public void EndInstall(int exit)
     {
-        _modal=null;_running=false;_jobEnd=DateTime.Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;
+        AnswerShaders(null);_modal=null;_running=false;_jobEnd=DateTime.Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":"fail",null,"");
         if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();
+    }
+    // The shaders' question: Low by itself after a minute (OpenSmash.Core/ShaderQuestion.cs).
+    ShaderQuestion? _shaderAsk;Prompt? _shaderModal;Avalonia.Threading.DispatcherTimer? _shaderTimer;
+    static string ShaderBody(int left)=>OpenSmash.Launcher.UiLocale.Text("Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.")+"\n\n"+OpenSmash.Launcher.UiLocale.Interpolate($"Without an answer it is Low in {left} s.");
+    void AskShaders()
+    {
+        _shaderAsk=new ShaderQuestion(DateTime.UtcNow);
+        _modal=_shaderModal=new Prompt{Title="SHADER COMPILE",Body=ShaderBody(ShaderQuestion.Seconds),Yes="HIGH",Mid="MEDIUM",No="LOW",OnYes=()=>AnswerShaders("high"),OnMid=()=>AnswerShaders("medium"),OnNo=()=>AnswerShaders("low")};
+        _shaderTimer?.Stop();_shaderTimer=new(){Interval=TimeSpan.FromMilliseconds(500)};_shaderTimer.Tick+=(_,_)=>TickShaderQuestion(DateTime.UtcNow);_shaderTimer.Start();
+        InvalidateVisual();
+    }
+    void AnswerShaders(string? answer)   // (null: the setup is over, nobody waits for it any more)
+    {
+        _shaderTimer?.Stop();_shaderTimer=null;
+        if(_shaderAsk==null)return;   // (once)
+        _shaderAsk=null;if(_modal==_shaderModal)_modal=null;_shaderModal=null;
+        if(answer!=null)InputRequested?.Invoke(answer);
+        InvalidateVisual();
+    }
+    internal void TickShaderQuestion(DateTime now)
+    {
+        if(_shaderAsk==null)return;
+        int left=_shaderAsk.Left(now);
+        if(left==0){Log("No answer about the shaders: Low.");AnswerShaders(ShaderQuestion.Unanswered);return;}
+        _modal??=_shaderModal;   // ("Stop and close?" was in its place, and the player goes on)
+        string body=ShaderBody(left);if(_shaderModal!.Body!=body){_shaderModal.Body=body;InvalidateVisual();}
     }
     public void BeginShaderStep()
     {

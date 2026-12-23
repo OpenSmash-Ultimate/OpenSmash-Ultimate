@@ -219,7 +219,18 @@ try
     Check(surface.Progress==previousProgress,"nested operations do not reset overall progress");
     surface.ReceiveInstallLine("##ssbu {\"ev\":\"step\",\"id\":\"build\",\"state\":\"done\"}");
     Check(surface.Progress>=previousProgress && surface.Progress<1,"100 percent waits for game-ready completion");
-    surface.EndInstall(1);
+    {   // (the shaders' question: a minute, then Low, once; and none left when the setup ends)
+        var answers=new List<string>();Action<string> note=answers.Add;surface.InputRequested+=note;
+        surface.ReceiveInstallLine("SHADER_PRIORITY?");
+        surface.TickShaderQuestion(DateTime.UtcNow.AddSeconds(30));
+        Check(surface.HasPrompt&&answers.Count==0,"the shaders' question waits half a minute");
+        Capture("installer-shaders");
+        surface.TickShaderQuestion(DateTime.UtcNow.AddSeconds(61));surface.TickShaderQuestion(DateTime.UtcNow.AddSeconds(62));
+        Check(!surface.HasPrompt&&answers.SequenceEqual(["low"]),"the shaders' question: Low by itself after a minute, once");
+        surface.ReceiveInstallLine("SHADER_PRIORITY?");surface.EndInstall(1);surface.TickShaderQuestion(DateTime.UtcNow.AddSeconds(61));
+        Check(!surface.HasPrompt&&answers.Count==1,"the shaders' question goes when the setup ends");
+        surface.InputRequested-=note;
+    }
     Check(surface.IsInstaller,"failed installation stays in installer for resume");
     Directory.CreateDirectory(Path.GetDirectoryName(project.GameExecutable)!);File.WriteAllText(project.GameExecutable,"synthetic fixture");
     surface.Navigate("setup");surface.SetProject(project);
