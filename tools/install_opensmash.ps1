@@ -2199,6 +2199,20 @@ function Read-Answers {
     return $answers
 }
 
+function Test-GameFilesFirst {
+    <# (0.6.4) The folders the OpenSmash window handed over, read as soon as Python is there and before anything else is
+       downloaded: many setups stop at step 7 because the game's update is 13.0.4, another one or missing. (The compiler, 576 MB,
+       already waits for step 9 when its license was accepted in the window, but not when step 4 has to ask.) A folder that
+       will not do ends the setup now, as step 7: its words, its place in the launcher's list and in the reports. #>
+    $Script:GameFilesFirst = $null
+    if ($DryRun -or -not $NoWizard -or -not $ScriptBound.ContainsKey('Game') -or -not $ScriptBound.ContainsKey('Keys')) { return }
+    $r = Test-KeysFolder $Keys
+    if ($r.Ok) { $r = Test-GameFolder $Game $Keys }
+    if (-not $r.Ok) { $null = Step-GameFiles; return }   # (which throws it; a folder that reads now after all goes on)
+    $Script:GameFilesFirst = $r   # (step 7 need not read the folder again)
+    Write-Info 'your game files were read: they are what OpenSmash needs'
+}
+
 function Step-GameFiles {
     Write-Step '[7/10] Your game files'
     $detected = Get-DetectedFolders
@@ -2219,7 +2233,7 @@ function Step-GameFiles {
         foreach ($pair in @(
             @{ Name = 'keys'; Result = (Test-KeysFolder $Keys) },
             @{ Name = 'firmware'; Result = (Test-FirmwareFolder $fw) },
-            @{ Name = 'game'; Result = (Test-GameFolder $Game $Keys) }
+            @{ Name = 'game'; Result = $(if ($Script:GameFilesFirst) { $Script:GameFilesFirst } else { Test-GameFolder $Game $Keys }) }
         )) {
             Write-Info "$($pair.Name): $($pair.Result.Text)"
             if (-not $pair.Result.Ok -and -not $DryRun) { throw $pair.Result.Text }
@@ -2699,6 +2713,7 @@ function Main {
         Step-CheckPc
         Step-Python
         if (-not $Script:Python) { Write-Host ''; Write-Host '(dry run) the later steps need Python; stopping here' -ForegroundColor DarkGray; return 0 }
+        Test-GameFilesFirst
         Step-Compiler
         Step-Sdl3
         Step-Codecs

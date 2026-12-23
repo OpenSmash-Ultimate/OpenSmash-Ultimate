@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -611,6 +612,33 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('RESULT firmware=[] prompt=[Folder with your firmware', out)
             self.assertIn('(optional; none: the open fonts) [none]]' if found == '$null' else '[D:\\FW]]', out)
             self.assertIn('The firmware is optional', out)
+
+    def test_game_files_read_before_the_downloads(self):
+        # (0.6.4: a wrong update of the game is said after Python's step, not after the compiler, SDL3 and the codecs)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        name = os.path.join(folder, 'online_name.txt')
+        with open(name, 'w') as f:
+            f.write('Me')
+        mocks = ("$global:did = [Collections.Generic.List[string]]::new(); $global:reads = 0; "
+                 "function Start-Transcript { }; function Stop-Transcript { }; function Clear-PythonVariables { }; "
+                 "function Step-Update { $false }; function Step-CheckPc { }; function Step-Python { $Script:Python = @('py') }; "
+                 "function Get-DetectedFolders { @{ Game = $null; Keys = $null; Firmware = $null } }; function Get-FullDiskAdvice { }; "
+                 f"function Get-ConfigPath {{ '{name}' }}; "
+                 "function Test-KeysFolder { @{ Ok = $true; Text = 'keys' } }; function Test-FirmwareFolder { @{ Ok = $true; Text = 'none' } }; "
+                 "function Test-GameFolder { $global:reads++; @{ Ok = $global:good; Text = 'this is the update 13.0.4' } }; "
+                 "function Step-Extras { $global:did.Add('extras') }; function Step-Build { $global:did.Add('build'); $false }; "
+                 "function Step-Launcher { }; function Step-Shaders { }; "
+                 + ''.join(f"function Step-{n} {{ $global:did.Add('{n}') }}; " for n in ('Compiler', 'Sdl3', 'Codecs'))
+                 + "$NoWizard = $true; $Game = 'D:\\G'; $Keys = 'D:\\K'; $OnlineName = ''; "
+                 "$ScriptBound = @{ Game = $Game; Keys = $Keys; NoWizard = $true }; ")
+        report = "; 'CODE: ' + $code + ' DID: ' + ($global:did -join ',') + ' READS: ' + $global:reads"
+        bad = ps_text(mocks + "$global:good = $false; $code = Main" + report)
+        self.assertIn('CODE: 1 DID:  READS: 2', bad)   # (nothing downloaded; read again by step 7, which says it)
+        self.assertIn('[7/10] Your game files', bad)
+        self.assertIn('ERROR: this is the update 13.0.4', bad)
+        good = ps_text(mocks + "$global:good = $true; $DryRun = $false; $code = Main" + report)
+        self.assertIn('DID: Compiler,Sdl3,Codecs,extras,build READS: 1', good)   # (read once)
 
     def test_avx2_by_processor_name(self):
         cases = {
