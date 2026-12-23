@@ -12,6 +12,7 @@
 
 #include "debug_profile.h"
 #include "display.h"
+#include "find_files.h"
 #include "gpu_aspect.h"
 #include "gpu_d3d11.h"
 #include "gpu_menu.h"
@@ -1721,7 +1722,7 @@ static u32 cache_files(const char *dir, Found **out, int all) {
     char pattern[1100];
     snprintf(pattern, sizeof pattern, "%s/v%u_*.dxbc", dir, SHADER_CACHE_DXBC_VERSION);
     WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    HANDLE h = find_first_file(pattern, &fd);
     for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFileA(h, &fd)) {
         if (!all && ((u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime) < SHADER_CACHE_PLAYED) continue;
         if (n == cap) found = realloc(found, sizeof *found * (cap = cap * 2 + 1024));

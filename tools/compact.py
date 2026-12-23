@@ -34,6 +34,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)   # (tools/save_disk.py, under any Python: the installer's embeddable one keeps this folder off)
+import bigdir   # noqa: E402
 
 WHAT = ("obj", "c", "shaders", "deps", "dll")
 ALL = ("obj", "c", "shaders", "deps")            # ("all": not dll, which costs at each start)
@@ -91,7 +92,7 @@ def files_of(folder, patterns, recursive):
     if not os.path.isdir(folder):
         return []
     out = []
-    for dp, dn, fn in os.walk(folder):
+    for dp, dn, fn in bigdir.walk(folder):
         dn[:] = [d for d in dn if not os.path.islink(os.path.join(dp, d)) and not is_junction(os.path.join(dp, d))]
         for n in fn:
             if any(fnmatch.fnmatch(n.lower(), p) for p in patterns):

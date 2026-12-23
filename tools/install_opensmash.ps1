@@ -130,6 +130,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Script:Python = $null            # the Python command: @(exe) or @('py', '-3')
 $Script:WizardSnapshot = $null    # set to a .png path to have the wizard save a picture of itself and accept (tests)
 $Script:Kernel32 = $null          # the type Test-CpuFeature declares IsProcessorFeaturePresent on (made once)
+$Script:FileSearch = $null        # the type Get-FileSearch declares FindFirstFileExW on (made once; $false: it can't be)
 
 # ---- what to fetch, and from where -----------------------------------------------------------
 $PythonMinor = '3.14'
@@ -649,21 +650,71 @@ function Get-UpdateDiskVerdict {
     return 'stop'
 }
 
+function Get-FileSearch {
+    <# Windows' FindFirstFileExW, FindNextFileW and FindClose as a type (Reflection.Emit, as in Test-CpuFeature), or $null
+       when they cannot be declared (Get-FolderBytes then goes through .NET). #>
+    if ($null -eq $Script:FileSearch) {
+        try {
+            $name = New-Object Reflection.AssemblyName 'OpenSmashSetup.Files'
+            $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly($name, [Reflection.Emit.AssemblyBuilderAccess]::Run)
+            $type = $assembly.DefineDynamicModule('OpenSmashSetup.Files').DefineType('OpenSmashSetup.FileSearch', 'Public, Class')
+            foreach ($call in @(@('FindFirstFileExW', [IntPtr], [Type[]]@([string], [int], [byte[]], [int], [IntPtr], [int])),
+                                @('FindNextFileW', [bool], [Type[]]@([IntPtr], [byte[]])),
+                                @('FindClose', [bool], [Type[]]@([IntPtr])))) {
+                $method = $type.DefinePInvokeMethod($call[0], 'kernel32.dll',
+                    [Reflection.MethodAttributes]'Public, Static, PinvokeImpl', [Reflection.CallingConventions]::Standard,
+                    $call[1], $call[2], [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+                $method.SetImplementationFlags($method.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+            }
+            $Script:FileSearch = $type.CreateType()
+        } catch { $Script:FileSearch = $false }
+    }
+    if ($Script:FileSearch) { return $Script:FileSearch }
+    return $null
+}
+
 function Get-FolderBytes {
     <# (0.6.3) Bytes of every file under a folder. A plain loop, not Measure-Object: on some Windows builds (seen on
        10.0.26300) "Measure-Object Length -Sum" gave back an object without Sum, and Set-StrictMode made that stop the setup
        at "Check this PC" ("The property 'Sum' cannot be found"). A file whose size can't be read counts as 0. #>
     param([string]$Path)
-    # (folder by folder through .NET, not Get-ChildItem -Recurse: with the 130,000 prepared shaders that took half a
-    # minute of every update, and 1.5 GB of memory. Links to other folders are not followed.)
+    # (folder by folder, not Get-ChildItem -Recurse: with the 130,000 prepared shaders that took half a minute of every
+    # update, and 1.5 GB of memory. Links to other folders are not followed. Each folder is read once, without the files'
+    # short 8.3 names: one player folder took 200 s to give those, twice, at every update; tools\bigdir.py.)
     $sum = 0.0
+    $files = Get-FileSearch
+    if ($files) {
+        $left = New-Object System.Collections.Generic.Stack[string]
+        $left.Push($Path)
+        $data = New-Object byte[] 592   # (WIN32_FIND_DATAW: attributes at 0, size at 28 (high) and 32 (low), name at 44)
+        while ($left.Count -gt 0) {
+            $d = $left.Pop()
+            $h = $files::FindFirstFileExW((Join-Path $d '*'), 1, $data, 0, [IntPtr]::Zero, 2)   # (FindExInfoBasic, large fetch)
+            if ($h -eq [IntPtr](-1)) { continue }   # (a folder that can't be read, or went meanwhile)
+            try {
+                do {
+                    if (-not ($data[0] -band 0x10)) {
+                        $sum += [BitConverter]::ToUInt32($data, 32)
+                        if ($data[28]) { $sum += [BitConverter]::ToUInt32($data, 28) * 4294967296.0 }
+                    } elseif (-not ($data[1] -band 0x04)) {   # (a folder, and no link)
+                        $name = [Text.Encoding]::Unicode.GetString($data, 44, 520)
+                        $name = $name.Substring(0, $name.IndexOf([char]0))
+                        if ($name -ne '.' -and $name -ne '..') { $left.Push((Join-Path $d $name)) }
+                    }
+                } while ($files::FindNextFileW($h, $data))
+            } finally { [void]$files::FindClose($h) }
+        }
+        return $sum
+    }
     $left = New-Object System.Collections.Generic.Stack[System.IO.DirectoryInfo]
     $left.Push((New-Object System.IO.DirectoryInfo $Path))
     while ($left.Count -gt 0) {
         $d = $left.Pop()
         try {
-            foreach ($f in $d.EnumerateFiles()) { try { $sum += $f.Length } catch { } }
-            foreach ($s in $d.EnumerateDirectories()) { if (-not ($s.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $left.Push($s) } }
+            foreach ($f in $d.EnumerateFileSystemInfos()) {
+                if ($f -is [System.IO.FileInfo]) { try { $sum += $f.Length } catch { } }
+                elseif (-not ($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $left.Push($f) }
+            }
         } catch { }   # (a folder that can't be read, or went meanwhile)
     }
     return $sum

@@ -37,6 +37,7 @@ void nv_cache_setting_words(int found, uint32_t mb, char *out, size_t size) {
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "find_files.h"
 
 typedef struct NvFile { char *path; size_t stem; uint64_t size, time; } NvFile;
 typedef struct NvFiles { NvFile *v; uint32_t n, cap; uint64_t total; } NvFiles;
@@ -48,7 +49,7 @@ static void list_files(const char *dir, NvFiles *out, int depth) {
     char pattern[MAX_PATH + 8];
     if (depth > 6 || snprintf(pattern, sizeof pattern, "%s\\*", dir) >= (int)sizeof pattern) return;
     WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    HANDLE h = find_first_file(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
         if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;

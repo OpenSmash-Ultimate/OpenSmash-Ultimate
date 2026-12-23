@@ -54,7 +54,7 @@ of an earlier run, which is the floor: 450 CPU-minutes over 14, with the two lon
 import argparse
 import collections
 import concurrent.futures
-import glob
+import fnmatch
 import hashlib
 import json
 import os
@@ -81,6 +81,7 @@ except ImportError:                                               # 3.10 to 3.13
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arc as A    # noqa: E402
+import bigdir   # noqa: E402
 from progress import bar, time_left   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -996,7 +997,7 @@ def dxbc_skip(cache, root=None):
 def spirv_keys(cache, spirv):
     """The keys whose SPIR-V file is in the cache folder."""
     have = set()
-    for name in os.listdir(cache):
+    for name in bigdir.listdir(cache):
         k = parse_spirv_file_name(name, spirv)
         if k:
             have.add(k)
@@ -1069,13 +1070,21 @@ def start_compute(exe, pack, cache):
     return finish
 
 
+def warm_lists(cache):
+    """The lists of drawn pipelines this PC's games wrote (runtime/gpu_vk.c: vulkan_<vendor>_<device>.warm)."""
+    try:
+        return [os.path.join(cache, n) for n in fnmatch.filter(bigdir.listdir(cache), "vulkan_*.warm")]
+    except OSError:   # (no cache yet)
+        return []
+
+
 def known_first(cache, keys):
     """(the keys the game is known to draw with, the others): the shipped list's programs (media/vulkan_pipelines.warm: play
     of every fighter and stage, 13,000 of the 65,000 programs in the game's files), this PC's own lists' and those its games
     made at a first draw. SSBU_SHADER_KNOWN_FIRST=0, or no list: everything at once, as 0.6.4."""
     if os.environ.get("SSBU_SHADER_KNOWN_FIRST", "1").strip() == "0":
         return keys, []
-    known = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *glob.glob(os.path.join(glob.escape(cache), "vulkan_*.warm"))])
+    known = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)])
     if not known:
         return keys, []
     known |= {k.key for k in drawn_keys(cache)}
@@ -1614,7 +1623,7 @@ def drop_unused_translation(cache, spirv, log=None):
     files = size = 0
     if not others:
         return files, size
-    for n in os.listdir(cache):
+    for n in bigdir.listdir(cache):
         if n.endswith(".spv") and any(n.startswith(o + "_") for o in others):
             p = os.path.join(cache, n)
             try:
@@ -1916,7 +1925,7 @@ def cached_keys(cache, version=None, spirv=None):
     names: spirv_names), the keys that have that file as well."""
     version = dxbc_version() if version is None else version
     have, have_spirv = set(), set()
-    for name in os.listdir(cache):
+    for name in bigdir.listdir(cache):
         k = parse_cache_file_name(name, version)
         if k:
             have.add(k)

@@ -60,6 +60,7 @@ from multiprocessing import Pool
 # this folder, for the modules below: a Python with a ._pth file (the embeddable one the installer
 # sets up when the PC has none) does not put a script's own folder on the path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bigdir  # noqa: E402
 import game_dll  # noqa: E402
 import isa  # noqa: E402
 import ladder  # noqa: E402
@@ -1406,7 +1407,7 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     table, imports, relocs = module_table(mod, name, base, funcs, missing, hooks)
     write_if_changed(os.path.join(outdir, "g_module.c"), table)
     keep = {n for n, _i, _b in manifest} | {"g_module.c"}
-    for old in os.listdir(outdir):   # drop files left over from a different partitioning
+    for old in bigdir.listdir(outdir):   # drop files left over from a different partitioning
         if (old.startswith("g") and old.endswith((".c", ".obj")) and os.path.splitext(old)[0] + ".c" not in keep
                 and old not in objects):
             os.remove(os.path.join(outdir, old))
@@ -1626,7 +1627,7 @@ def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, l
     for d in outdirs:
         if not stale[d] or index[d] > stop[0]:
             continue
-        objs = [n for n in os.listdir(d) if n.endswith(".obj")]
+        objs = [n for n in bigdir.listdir(d) if n.endswith(".obj")]
         total = sum(os.path.getsize(os.path.join(d, n)) for n in objs)
         print(f"{os.path.basename(d)}: compiled {stale[d] - left[d]} of {stale[d]} stale files; "
               f"{len(objs)} objects, {total / 1048576:,.0f} MB")
@@ -1748,7 +1749,7 @@ def library_objects(dirs, rt_dir):
         n = os.path.normpath(d)
         if os.path.basename(os.path.dirname(n)) == "nro" and os.path.basename(n) in skip:
             continue
-        game += sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".obj"))
+        game += sorted(os.path.join(d, f) for f in bigdir.listdir(d) if f.endswith(".obj"))
     return [os.path.join(rt_dir, game_dll.TABLES[:-2] + ".obj"), os.path.join(rt_dir, "nro_table.obj")] + game
 
 
