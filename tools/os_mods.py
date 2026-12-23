@@ -5,14 +5,16 @@
     os_mods.py enable|disable|remove <folder>   (":code_patches": ARCropolis' code patches, enable/disable only)
     os_mods.py switch <folder>|--all on|off   the game's settings menu: mods.json only, applied at the next start
     os_mods.py remove-id <gamebanana id>
-    os_mods.py install <gamebanana id> [file id]
+    os_mods.py install <gamebanana id> [file id] [--replace <file id>]...   (--replace: the installed file it updates:
+                                       its folders make way; the same file again always does)
     os_mods.py apply
     os_mods.py vanilla
     os_mods.py fetch [--again]
     os_mods.py refresh                 a replaced plugin.nro: rebuild its DLL, leave the game
     os_mods.py build
     os_mods.py conflicts               files more than one turned-on mod changes (RESULT: conflicts)
-    os_mods.py updates                 installed GameBanana mods with a newer file (RESULT: updates)
+    os_mods.py updates                 installed GameBanana files with a newer version, one each (RESULT: updates;
+                                       each one's "replaces" is the file to pass to install --replace)
     os_mods.py hdr-install <zip|folder>   HewDraw Remix from its switch-package, already downloaded (tools/hdr.py)
     os_mods.py hdr-download            HewDraw Remix at the version OpenSmash pins (tools/hdr_pin.json), downloaded
                                        from HDR's GitHub page, checked (SHA-256) and installed
@@ -27,9 +29,11 @@
                                        switches and plugins stay as they are (RESULT: changed: applied the first time)
     os_mods.py export-list <file>      the installed mods, to share (mods.py export-list)
     os_mods.py export-code             the same list as one line of text to paste (RESULT: code, count, local)
-    os_mods.py plan-list <file>        what import-list would do, nothing changed (RESULT: install, already, missing)
-    os_mods.py import-list <file>      install a shared list's mods from GameBanana (RESULT: installed,
-                                       already, missing, failed); the file may hold a code instead
+    os_mods.py plan-list <file>        what import-list would do, nothing changed (RESULT: install, already, missing,
+                                       update, replace, off)
+    os_mods.py import-list <file>      install a shared list's mods from GameBanana, so the mods match the sharer's
+                                       (RESULT: installed, already, missing, failed, updated, removed, newer); the
+                                       file may hold a code instead
 
 status prints one JSON object. The others print "LOG ..." lines and a final "RESULT" line.
 
@@ -450,9 +454,20 @@ def main(argv):
                 arc_workspace.activate(tree.root, argv[2] == "on", log)
             return result(True, changed=changed)
         if cmd == "install":
-            if len(argv) < 3:
+            args, olds = [], []
+            rest = iter(argv[2:])
+            for a in rest:
+                if a == "--replace":
+                    olds.append(next(rest, ""))
+                else:
+                    args.append(a)
+            if not args:
                 raise mods.Error("name the GameBanana mod")
-            file_id = argv[3] if len(argv) > 3 and argv[3] else None
+            file_id = args[1] if len(args) > 1 and args[1] else None
+            # (an update: the folders of the file it replaces - of this mod only - make way for it)
+            state = tree.load()
+            replace = [n for n, m in state["mods"].items() if str(m.get("gamebanana", "")) == str(args[0])
+                       and str(m.get("file_id", "")) in olds]
             last = [0.0, -1]
 
             def progress(done, total):
@@ -469,7 +484,7 @@ def main(argv):
                 last[0], last[1] = now, pct
                 log(f"percent {pct}")
 
-            names = mods.gamebanana_install(tree, argv[2], file_id, progress)
+            names = mods.gamebanana_install(tree, args[0], file_id, progress, replace=replace)
             # Color packs unpack to many folders: keep one on so they don't all fight over ui/.
             normalize_picks(tree, prefer=names[:1] if names else None)
             log("percent 92")
@@ -529,7 +544,7 @@ def main(argv):
             return result(True, updates=found)
         if cmd == "export-code":
             state = tree.load()
-            rows = [dict(state["mods"][n], name=n) for n in state["order"]]
+            rows = [dict(state["mods"][n], name=n) for n in mods.shared_names(state)]
             return result(True, code=mods.list_code(rows), count=len(rows),
                           local=[m.get("title") or m["name"] for m in rows if not m.get("gamebanana")])
         if cmd in ("export-list", "import-list", "plan-list"):
@@ -543,7 +558,14 @@ def main(argv):
                 # (local: the mods with no GameBanana source - a friend's launcher cannot download those)
                 return result(True, count=len(written),
                               local=[m.get("title") or m["name"] for m in written if not m.get("gamebanana")])
-            got = mods.import_list(tree, argv[2], log)
+            last = [-1]
+
+            def overall(fraction):   # (the whole list's progress: its downloads to 90, then the apply)
+                pct = int(fraction * 90)
+                if pct != last[0]:
+                    last[0] = pct
+                    log(f"percent {pct}")
+            got = mods.import_list(tree, argv[2], log, overall=overall)
             normalize_picks(tree)
             mods.apply(tree, log)
             return result(True, **got)

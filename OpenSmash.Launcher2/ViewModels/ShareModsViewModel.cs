@@ -74,25 +74,32 @@ internal sealed partial class ShareModsViewModel(ModsViewModel page)
     async Task InstallListAsync(string path)
     {
         if (await page.ChangeAsync("Reading the mod list", ["plan-list", path], refresh: false) is not { } plan) return;
-        string[] install = ModsService.Names(plan, "install"), already = ModsService.Names(plan, "already"), missing = ModsService.Names(plan, "missing");
+        string[] install = ModsService.Names(plan, "install"), already = ModsService.Names(plan, "already"), missing = ModsService.Names(plan, "missing"),
+                 update = ModsService.Names(plan, "update"), off = ModsService.Names(plan, "off");
         string notHere = missing.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Not on GameBanana (ask your friend for them): {0}"), string.Join(", ", missing));
+        // (so the mods match your friend's: their version of a mod you have in another, a part they took out off)
+        string changes = (update.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Your copy is swapped for your friend's version: {0}"), string.Join(", ", update)))
+            + (off.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Turned off (your friend does not have these parts): {0}"), string.Join(", ", off)));
         if (install.Length == 0)
         {
             await Dialogs.Instance.TellAsync("Mod list", (already.Length > 0
                 ? string.Format(UiText.T("All {0} of its GameBanana mods are here already."), already.Length)
-                : UiText.T("This list has no mods to install.")) + notHere);
+                : UiText.T("This list has no mods to install.")) + changes + notHere);
             if (already.Length == 0) return;
         }
         else if (!await Dialogs.Instance.ConfirmAsync("Install the mod list?",
                      string.Format(UiText.T(install.Length == 1 ? "Download {0} mod from GameBanana?" : "Download {0} mods from GameBanana?"), install.Length)
                      + (already.Length == 0 ? "" : " " + string.Format(UiText.T(already.Length == 1 ? "{0} is already here." : "{0} are already here."), already.Length))
-                     + "\n\n" + UiText.T("Your mods are turned on or off, and put in order, as the list has them.") + notHere,
+                     + "\n\n" + UiText.T("Your mods are turned on or off, and put in order, as the list has them.") + changes + notHere,
                      "Download and install"))
             return;
         if (await page.ChangeAsync("Installing the mod list", ["import-list", path], installs: true) is not { } result) return;
-        string[] failed = ModsService.Names(result, "failed"), left = ModsService.Names(result, "missing");
+        string[] failed = ModsService.Names(result, "failed"), left = ModsService.Names(result, "missing"),
+                 updated = ModsService.Names(result, "updated"), newer = ModsService.Names(result, "newer");
         await Dialogs.Instance.TellAsync("Mod list installed",
-            string.Format(UiText.T("{0} installed, {1} already here."), ModsService.Names(result, "installed").Length, ModsService.Names(result, "already").Length)
+            string.Format(UiText.T("{0} installed, {1} already here."), install.Length - failed.Length, ModsService.Names(result, "already").Length)
+            + (updated.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Swapped for your friend's version: {0}"), string.Join(", ", updated)))
+            + (newer.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Your friend's file is no longer on GameBanana, so the newest one was installed: {0}"), string.Join(", ", newer)))
             + (failed.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Did not download (try again later): {0}"), string.Join(", ", failed)))
             + (left.Length == 0 ? "" : "\n\n" + string.Format(UiText.T("Not on GameBanana (ask your friend for them): {0}"), string.Join(", ", left))));
     }

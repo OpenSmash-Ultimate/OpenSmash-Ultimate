@@ -152,7 +152,9 @@ internal sealed partial class MyModsViewModel : PanelViewModel
     [ObservableProperty] private string _checkText = "";
     [ObservableProperty] private bool _hasUpdates;
     [ObservableProperty] private string _updatesText = "";
-    List<(string Gamebanana, string File, string Title)> _updates = new();
+    /// <summary>Check mods' updates: one for each GameBanana file installed (a mod of several parts is one), with the
+    /// file it replaces (its folders make way for the new version: os_mods.py install … --replace).</summary>
+    List<(string Gamebanana, string File, string Title, string Replaces)> _updates = new();
 
     // (mods copied into mods\ by hand)
     [ObservableProperty] private bool _hasNewMods;
@@ -701,7 +703,7 @@ internal sealed partial class MyModsViewModel : PanelViewModel
             var found = await _page.Service!.RunAsync(["updates"], line => job.Report(line));
             if (found.TryGetProperty("updates", out var ul) && ul.ValueKind == JsonValueKind.Array)
                 foreach (var x in ul.EnumerateArray())
-                    _updates.Add((ModsService.Text(x, "gamebanana"), ModsService.Text(x, "file_id"), ModsService.Text(x, "title")));
+                    _updates.Add((ModsService.Text(x, "gamebanana"), ModsService.Text(x, "file_id"), ModsService.Text(x, "title"), ModsService.Text(x, "replaces")));
             updates = _updates.Count == 0 ? UiText.T("Every GameBanana mod is up to date.")
                 : string.Format(UiText.T(_updates.Count == 1 ? "{0} mod has a newer file on GameBanana:" : "{0} mods have a newer file on GameBanana:"), _updates.Count)
                   + "\n" + string.Join("\n", _updates.Select(u => "  " + u.Title));
@@ -726,10 +728,13 @@ internal sealed partial class MyModsViewModel : PanelViewModel
     {
         var updates = _updates.ToList();
         var failed = new List<string>();
-        foreach (var (gb, file, title) in updates)
+        foreach (var (gb, file, title, replaces) in updates)
         {
-            string[] args = file.Length > 0 ? ["install", gb, file] : ["install", gb];
-            if (await _page.ChangeAsync(string.Format(UiText.T("Updating {0}"), title), args, refresh: false, installs: true) == null) failed.Add(title);
+            // (the old version's folders make way: not a second copy of the mod beside it, both on)
+            var args = new List<string> { "install", gb };
+            if (file.Length > 0) args.Add(file);
+            if (replaces.Length > 0) args.AddRange(["--replace", replaces]);
+            if (await _page.ChangeAsync(string.Format(UiText.T("Updating {0}"), title), [.. args], refresh: false, installs: true) == null) failed.Add(title);
         }
         _updates = new();
         HasUpdates = false;

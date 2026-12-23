@@ -181,6 +181,11 @@ behind it. Tabs:
   "Everyone online needs it"). Search, All/On/Off/Warnings, the `…` menu (add a folder, Check mods, share codes and
   lists), mods new in `mods\`, and plugins to build. The Preset list makes the switches edit a launch preset
   (`config\launch_presets.json`) instead of turning mods on and off.
+  A friend's list (`ShareModsViewModel`, `tools/mods.py` `import_list`) makes the mods match the sharer's: a pack is
+  one download for its parts, each part gets its own switch, a part the sharer took out is left out, and a listed
+  mod here in another version is swapped for the list's (said before the download, with the parts turned off).
+  Check mods' updates are one per downloaded file and replace the old version (`install … --replace <file>`), not a
+  second copy beside it; installing a file that is already here replaces it too.
 - **Plugins** (`PluginsViewModel`): `status`'s plugins, download, rebuild, add `.nro` files by hand.
 - **Presets** (`PresetsViewModel`): rename, the default (star), code patches, choose its mods, delete.
 - **Browse mods** (`BrowseModsViewModel`): GameBanana in a web view (`Avalonia.Controls.WebView`, WebView2), with
