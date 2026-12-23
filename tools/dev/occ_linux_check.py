@@ -5,7 +5,9 @@ Usage: occ_linux_check.py --work DIR [--jobs N] [--save DIR] [--steps compiler,e
        occ_linux_check.py --make-list          (on any system: writes tools/dev/occ_linux_objects.tsv, by this source)
 
 Run it in an OpenSmash folder set up by install-opensmash.sh (its dump/ and its tools), with nothing else at work. The steps, each written down in
-<work>/done.json when it has passed, and skipped then (--again: this one once more); the first that fails ends it:
+<work>/done.json when it has passed, and skipped then (--again: this one once more); the first that fails ends it (stack aside: nothing after it needs it):
+  stack       what the rollback saves of a thread's stack (tools/dev/stacktest.c): with the top runtime/linux/win32.c had until 0.6.4-rc.3 the system's own
+              thread data must be found in it, with today's none.
   compiler    tools/occ_opt.c compiled here by the system's clang writes, for whole modules and both instruction sets, the very objects that were
               checked on Windows (occ_linux_objects.tsv: their SHA-256; occsweep.py --sysv 1 ran that code).
   exceptions  occ_linux_eh.py: guest exceptions through mixed chains of occ's, clang's and C++ frames, with the system's own unwinder; its --faults too.
@@ -31,7 +33,7 @@ ROOT = os.path.dirname(TOOLS)
 sys.path[:0] = [TOOLS, HERE]
 LIST = os.path.join(HERE, "occ_linux_objects.tsv")
 MODULES = ("lua2cpp_mario", "lua2cpp_common", "subsdk0", "sdk", "main")
-STEPS = ("compiler", "exceptions", "build-occ", "build-clang", "fight", "speed")
+STEPS = ("stack", "compiler", "exceptions", "build-occ", "build-clang", "fight", "speed")
 FIGHT = """@fight 520
 60:SRIGHT/50 10:A 25:A 40:SLEFT/50 10:B 40:X 30:SLEFT/30 10:A 40:SRIGHT/20 5:A 60:Y/4 20:A 40:SDOWN/20 10:X
 60:SRIGHT/50 10:A 25:A 40:SLEFT/50 10:B 40:X 30:SLEFT/30 10:A 40:SRIGHT/20 5:A 60:Y/4 20:A 40:SUP/6 10:X """
@@ -109,6 +111,33 @@ class Check:
         return code
 
     # ---- the steps: each returns whether it passed
+    def stack(self):
+        import occ_opt
+        with open(os.path.join(ROOT, "runtime", "linux", "win32.c"), encoding="utf-8") as f:
+            now = f.read()
+        line = "tib.StackBase = entry_frame ? entry_frame : thread_base;"
+        if now.count(line) != 1:
+            self.say("  runtime/linux/win32.c has another way to the top of the stack than this step knows")
+            return False
+        said = {}
+        for what, text in (("without", now.replace(line, "tib.StackBase = thread_base;")), ("with", now)):
+            src, exe = os.path.join(self.work, f"win32_{what}.c"), os.path.join(self.work, f"stacktest_{what}")
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            if self.run("stack", [occ_opt.linux_clang(), "-O2", "-w", "-I", "runtime/macos/include", "-I", "runtime/linux/include", "-I", "runtime", "-I", "runtime/linux",
+                                  os.path.join("tools", "dev", "stacktest.c"), src, "-lpthread", "-o", exe]):
+                return False
+            try:
+                r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                code, out = r.returncode, r.stdout
+            except subprocess.TimeoutExpired as e:
+                code, out = "no end in 60 s", (e.stdout or b"").decode(errors="replace")
+            said[what] = code, "INSIDE" in out
+            self.say(f"  {what} the change: ended with {code}\n" + "".join("    " + x + "\n" for x in out.splitlines()).rstrip("\n"))
+        if not said["without"][1]:
+            self.say("  NOTE: the old top holds none of the system's data here: it is not what made the rollback crash on this system")
+        return said["with"] == (0, False)
+
     def compiler(self):
         import occ_opt
         t = time.time()
@@ -239,6 +268,7 @@ class Check:
         self.done.pop(arg("--again"), None)
         steps = arg("--steps", ",".join(STEPS)).split(",")
         self.say(f"\n== {time.strftime('%Y-%m-%d %H:%M')} {platform.system()} {platform.release()}, {' '.join(platform.libc_ver())}, Python {platform.python_version()}, {os.cpu_count()} processors")
+        failed = 0
         for step in STEPS:
             if step not in steps:
                 continue
@@ -250,10 +280,13 @@ class Check:
             ok = self.build(step[6:]) if step.startswith("build-") else getattr(self, step)()
             self.say(f"{step}: {'PASSED' if ok else 'FAILED'} in {time.time() - t:.0f} s")
             if not ok:
+                if step == "stack":
+                    failed = 1
+                    continue
                 return 1
             self.done[step] = time.strftime("%Y-%m-%d %H:%M")
             self.write()
-        return 0
+        return failed
 
 
 if __name__ == "__main__":
