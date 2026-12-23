@@ -2152,6 +2152,7 @@ static int function(J *j, Fn f) {
         for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1) for (u32 m = j->hm[h]; m; m &= m - 1) { int g = __builtin_ctz(m); if (j->s.dirty >> g & 1) store(j, G(j, g), h, 3); }
         if (j->creg == RCX) store(j, M(RSP, 0x20), RCX, 3); else mov_rr(j, RCX, j->creg, 1);
         mov_ri(j, RDX, j->ins[st.at].w);
+        if (j->s.vc != ~0u) WRONG(W_HELP);                       /* (it reads its operands in the context) */
         snprintf(name, sizeof name, "occ_%s_fp", in->tag); call_sym(j, symbol(j, name));
         if (j->creg == RCX) load(j, RCX, M(RSP, 0x20), 3, 0, 0);
         for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) {
