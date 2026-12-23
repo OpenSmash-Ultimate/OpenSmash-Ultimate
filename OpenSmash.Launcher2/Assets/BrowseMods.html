@@ -1,0 +1,1414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browse mods</title>
+<!--
+  Launcher2's Mods > Browse mods: GameBanana's Super Smash Bros. Ultimate mods, in the launcher's own look.
+  Made from the other launchers' MarketplaceHtml.html (OpenSmash.Avalonia/Assets), which stays as it is for them: the
+  same GameBanana queries, Ultimate Moveset Compatibility's requirements and install queue, and the same messages to the
+  host (ViewModels/BrowseModsViewModel.cs): ready, install, remove, install_component, install_plugin, open_external,
+  escape, detail. The host answers through window.__osm (setInstalled, setInventory, status, setTheme).
+  The colors are the launcher's theme (BrowseModsViewModel.ThemeScript sets the variables below), the fonts its own
+  (put in for the font marker as data URIs).
+-->
+<style>
+/*@osm-fonts*/
+
+:root {
+  --bg: #0b0b0f;
+  --surface: #15151b;
+  --raised: #1d1d25;
+  --hover: #25252e;
+  --text: #f4f4f6;
+  --muted: #a0a0ab;
+  --dim: #70707a;
+  --line: rgba(255, 255, 255, .11);
+  --line-strong: rgba(255, 255, 255, .24);
+  --accent: #ff3b30;
+  --accent-hover: #ff5a50;
+  --accent-soft: rgba(255, 59, 48, .18);
+  --accent-fg: #ffffff;
+  --good: #4ade80;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --shade: rgba(0, 0, 0, .55);
+  --radius: 14px;
+  --radius-sm: 10px;
+  --pill: 999px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  color-scheme: dark;
+}
+:root[data-light] { color-scheme: light; --shade: rgba(0, 0, 0, .45); }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--surface);
+  color: var(--text);
+  font: 400 14px/1.45 "Inter", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+svg { width: 1em; height: 1em; flex: 0 0 auto; }
+[hidden] { display: none !important; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; border: 3px solid var(--surface); }
+::-webkit-scrollbar-thumb:hover { background: var(--dim); }
+
+/* ------------------------------------------------------------- the pieces every view uses */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 38px; padding: 0 16px;
+  border-radius: var(--pill); border: 1px solid var(--line-strong);
+  background: var(--raised); color: var(--text);
+  font-weight: 700; font-size: 13.5px; white-space: nowrap;
+  transition: background .15s, border-color .15s, color .15s, transform .1s;
+}
+.btn:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: .55; }
+.btn svg { width: 16px; height: 16px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.big { height: 46px; padding: 0 24px; font-size: 15.5px; }
+.btn.big svg { width: 19px; height: 19px; }
+.btn.ghost { background: transparent; }
+.btn.danger { background: transparent; color: var(--bad); }
+.btn.danger:hover:not(:disabled) { border-color: var(--bad); background: transparent; }
+.btn.done { background: transparent; border-color: var(--line-strong); color: var(--good); }
+.btn.busy { position: relative; overflow: hidden; }
+.btn.busy::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 3px;
+  width: var(--progress, 0%); background: currentColor; opacity: .55; transition: width .3s var(--ease);
+}
+.link {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  color: var(--accent); font-weight: 700; font-size: 13.5px;
+}
+.link:hover { text-decoration: underline; }
+.link svg { width: 15px; height: 15px; }
+
+.label {
+  font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.spinner {
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 3px solid var(--line-strong); border-top-color: var(--accent);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------- the list */
+#browse { height: 100%; display: flex; flex-direction: column; }
+.toolbar {
+  display: flex; align-items: center; gap: 12px; padding: 18px 22px 0;
+}
+.search {
+  flex: 1 1 auto; max-width: 560px; position: relative; display: flex; align-items: center;
+}
+.search svg { position: absolute; left: 15px; width: 17px; height: 17px; color: var(--muted); pointer-events: none; }
+.search input {
+  width: 100%; height: 42px; padding: 0 40px 0 44px;
+  border-radius: var(--pill); border: 1px solid var(--line-strong);
+  background: var(--bg); font-size: 14.5px; user-select: text;
+  transition: border-color .15s;
+}
+.search input::placeholder { color: var(--dim); }
+.search input:focus { border-color: var(--accent); outline: none; }
+.search input::-webkit-search-cancel-button { display: none; }
+.search .clear {
+  position: absolute; right: 8px; width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: transparent; color: var(--muted); display: grid; place-items: center;
+}
+.search .clear:hover { background: var(--hover); color: var(--text); }
+.search .clear svg { position: static; width: 14px; height: 14px; }
+.search kbd {
+  position: absolute; right: 14px; font: 700 11px/1 "Inter", sans-serif; color: var(--dim);
+  border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 6px; pointer-events: none;
+}
+.spacer { flex: 1 1 auto; }
+
+/* the sort: a pill with its list under it, as the launcher's server and preset pills */
+.menu { position: relative; }
+.menu > button {
+  display: inline-flex; align-items: center; gap: 10px; height: 42px; padding: 0 16px;
+  border-radius: var(--pill); border: 1px solid var(--line-strong); background: var(--bg);
+  font-weight: 700; font-size: 13.5px; white-space: nowrap;
+}
+.menu > button:hover { border-color: var(--accent); }
+.menu > button .label { font-size: 10.5px; }
+.menu > button .chev { width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
+.menu.open > button .chev { transform: rotate(180deg); }
+.menu .list {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 220px; padding: 6px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--raised);
+  box-shadow: 0 16px 40px var(--shade); display: none;
+}
+.menu.open .list { display: block; animation: pop .14s var(--ease); }
+@keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
+.menu .list button {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-weight: 700;
+}
+.menu .list button:hover { background: var(--hover); }
+.menu .list button.on { background: var(--accent-soft); }
+.menu .list button svg { width: 15px; height: 15px; color: var(--accent); visibility: hidden; }
+.menu .list button.on svg { visibility: visible; }
+
+.filters {
+  display: flex; align-items: center; gap: 8px; padding: 14px 22px 14px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.chip {
+  height: 32px; padding: 0 14px; border-radius: var(--pill);
+  border: 1px solid var(--line-strong); background: transparent; color: var(--muted);
+  font-weight: 700; font-size: 13px; transition: background .15s, color .15s, border-color .15s;
+}
+.chip:hover { color: var(--text); border-color: var(--text); }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.count { color: var(--muted); font-size: 13px; white-space: nowrap; margin-left: auto; }
+.count b { color: var(--text); }
+
+.scroll { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; }
+.grid {
+  display: grid; gap: 16px; padding: 18px 22px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+.card {
+  position: relative; display: flex; flex-direction: column; min-width: 0;
+  border-radius: var(--radius); border: 1px solid var(--line); background: var(--raised);
+  overflow: hidden; cursor: pointer;
+  transition: border-color .15s, transform .18s var(--ease), box-shadow .18s var(--ease);
+  animation: rise .3s var(--ease) both;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.card:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: 0 12px 28px var(--shade); }
+.card:focus-visible { outline-offset: 3px; }
+.thumb { position: relative; aspect-ratio: 16 / 9; background: var(--hover); overflow: hidden; }
+.thumb img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity .25s, transform .35s var(--ease);
+}
+.thumb img.loaded { opacity: 1; }
+.card:hover .thumb img { transform: scale(1.04); }
+.thumb .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+.thumb .none svg { width: 34px; height: 34px; }
+.tag-on-art {
+  position: absolute; top: 10px; left: 10px; max-width: calc(100% - 20px);
+  padding: 4px 10px; border-radius: var(--pill);
+  background: rgba(10, 10, 14, .72); color: #fff; backdrop-filter: blur(6px);
+  font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.card .body { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px 12px; flex: 1 1 auto; }
+.card .title {
+  margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em;
+}
+.card .by { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .foot { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.stat { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; }
+.stat svg { width: 14px; height: 14px; }
+.card .foot .btn { margin-left: auto; height: 32px; padding: 0 14px; font-size: 12.5px; }
+.card .foot .btn svg { width: 14px; height: 14px; }
+.card .foot .btn.quiet { background: transparent; }
+
+/* (while a page of mods loads: shapes where its cards go) */
+.card.ghost { cursor: default; animation: none; pointer-events: none; }
+.ghost .thumb, .ghost .bar { background: linear-gradient(90deg, var(--hover) 0%, var(--raised) 50%, var(--hover) 100%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.ghost .bar { height: 12px; border-radius: 6px; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+.state {
+  grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 14px;
+  padding: 70px 20px; color: var(--muted); text-align: center; font-size: 15px;
+}
+.state .icon { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--muted); }
+.state .icon svg { width: 24px; height: 24px; }
+.state small { color: var(--dim); }
+.more { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 18px 0 28px; color: var(--muted); font-size: 13px; }
+
+/* ------------------------------------------------------------- a mod */
+#detail { height: 100%; display: flex; flex-direction: column; }
+.detail-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 22px; border-bottom: 1px solid var(--line);
+}
+.back {
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 10px;
+  border-radius: var(--pill); border: 1px solid var(--line-strong); background: transparent; font-weight: 700; font-size: 13.5px;
+}
+.back:hover { border-color: var(--accent); background: var(--hover); }
+.back svg { width: 17px; height: 17px; }
+.detail-inner {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, 1fr); gap: 32px;
+  padding: 24px 22px 36px; align-items: start;
+}
+@media (max-width: 900px) { .detail-inner { grid-template-columns: 1fr; } }
+
+.gallery { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; }
+.stage {
+  position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden;
+  background: var(--bg); border: 1px solid var(--line);
+}
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .2s; }
+.stage img.loaded { opacity: 1; }
+.stage .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+.stage .none svg { width: 40px; height: 40px; }
+.stage .nav {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%;
+  border: 0; background: rgba(10, 10, 14, .62); color: #fff; display: grid; place-items: center;
+  backdrop-filter: blur(6px); opacity: 0; transition: opacity .15s, background .15s;
+}
+.stage:hover .nav:not(:disabled) { opacity: 1; }
+.stage .nav:hover { background: rgba(10, 10, 14, .85); }
+.stage .nav svg { width: 20px; height: 20px; }
+.stage .nav.prev { left: 12px; }
+.stage .nav.next { right: 12px; }
+.stage .counter {
+  position: absolute; right: 12px; bottom: 12px; padding: 3px 10px; border-radius: var(--pill);
+  background: rgba(10, 10, 14, .62); color: #fff; font-size: 12px; font-weight: 700;
+}
+.strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.strip button {
+  flex: 0 0 auto; width: 92px; aspect-ratio: 16 / 9; padding: 0; border-radius: 8px; overflow: hidden;
+  border: 2px solid transparent; background: var(--hover); opacity: .65; transition: opacity .15s, border-color .15s;
+}
+.strip button:hover { opacity: 1; }
+.strip button.on { border-color: var(--accent); opacity: 1; }
+.strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.info { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.crumbs span {
+  padding: 3px 10px; border-radius: var(--pill); background: var(--accent-soft); color: var(--text);
+  font-size: 12px; font-weight: 700;
+}
+.d-title { margin: 0; font-size: 28px; line-height: 1.2; font-weight: 700; user-select: text; overflow-wrap: anywhere; }
+.byline { color: var(--muted); font-size: 13.5px; margin-top: -8px; }
+.byline b { color: var(--text); }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tile {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 14px;
+  border-radius: var(--radius-sm); background: var(--raised); border: 1px solid var(--line);
+}
+.tile b { font-size: 20px; line-height: 1.15; }
+.tile span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.tile span svg { width: 13px; height: 13px; }
+.actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.note { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.note svg { width: 15px; height: 15px; stroke: var(--good); stroke-width: 3; fill: none; }
+
+.section { display: flex; flex-direction: column; gap: 10px; }
+.section > .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel { border-radius: var(--radius); background: var(--raised); border: 1px solid var(--line); padding: 16px 18px; }
+.desc {
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-size: 14px; line-height: 1.6; user-select: text;
+  max-height: 240px; overflow: hidden; position: relative;
+}
+.desc.long::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 70px;
+  background: linear-gradient(to bottom, transparent, var(--raised));
+}
+.desc.open { max-height: none; }
+.desc.open::after { display: none; }
+.desc-more { margin-top: 10px; }
+.quiet-text { color: var(--dim); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tags span { padding: 3px 10px; border-radius: var(--pill); border: 1px solid var(--line-strong); color: var(--muted); font-size: 12px; font-weight: 700; }
+
+.files { display: flex; flex-direction: column; gap: 8px; }
+.file {
+  display: flex; align-items: center; gap: 14px; padding: 12px 14px;
+  border-radius: var(--radius-sm); background: var(--raised); border: 1px solid var(--line);
+}
+.file.old { opacity: .6; }
+.file .f-icon {
+  width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: 0 0 auto;
+  background: var(--accent-soft); color: var(--accent);
+}
+.file .f-icon svg { width: 18px; height: 18px; }
+.file .f-main { min-width: 0; flex: 1 1 auto; }
+.file .f-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file .f-meta { color: var(--muted); font-size: 12.5px; }
+.file .newest { margin-left: 8px; padding: 2px 8px; border-radius: var(--pill); background: var(--accent-soft); font-size: 11px; font-weight: 700; color: var(--text); }
+.file .btn { height: 34px; }
+
+/* Ultimate Moveset Compatibility: what a moveset needs */
+.umc .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px 18px; }
+.umc .cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.umc .cell b { font-weight: 700; overflow-wrap: anywhere; }
+.umc .cell a { color: var(--accent); text-decoration: none; }
+.umc .deps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.umc .deps .label { width: 100%; }
+.req {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; min-height: 32px;
+  border-radius: var(--pill); border: 1px solid var(--line-strong); font-size: 13px; font-weight: 700;
+}
+.req .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+.req.ok { padding-right: 12px; }
+.req.ok .dot { background: var(--good); }
+.req.pending .dot { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.req button { height: 24px; padding: 0 10px; border-radius: var(--pill); border: 0; background: var(--accent); color: var(--accent-fg); font-size: 12px; font-weight: 700; }
+.umc .hint { margin-top: 12px; color: var(--muted); font-size: 13px; }
+
+/* ------------------------------------------------------------- over everything */
+.modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--shade); animation: fade .15s; }
+@keyframes fade { from { opacity: 0; } }
+.sheet {
+  width: min(520px, calc(100% - 40px)); padding: 24px; border-radius: 18px;
+  background: var(--raised); border: 1px solid var(--line); box-shadow: 0 24px 60px var(--shade);
+  animation: pop .18s var(--ease);
+}
+.sheet h3 { margin: 6px 0 8px; font-size: 20px; }
+.sheet p { margin: 0 0 14px; color: var(--muted); }
+.sheet ul { list-style: none; margin: 0 0 20px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sheet li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface); font-weight: 700; }
+.sheet li .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+.sheet li small { display: block; color: var(--dim); font-weight: 400; font-size: 12px; overflow-wrap: anywhere; }
+.sheet .row { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+.toasts { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.toast {
+  display: flex; align-items: center; gap: 10px; max-width: 560px; padding: 11px 16px; border-radius: 12px;
+  background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 12px 32px var(--shade);
+  font-weight: 700; font-size: 13.5px; animation: pop .18s var(--ease); transition: opacity .25s;
+}
+.toast .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex: 0 0 auto; }
+.toast.bad .dot { background: var(--bad); }
+</style>
+</head>
+<body>
+
+<div id="browse">
+  <div class="toolbar">
+    <label class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      <input id="search" type="search" placeholder="Search GameBanana mods" autocomplete="off" spellcheck="false">
+      <kbd id="searchKey">/</kbd>
+      <button class="clear" id="searchClear" title="Clear the search" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </label>
+    <div class="spacer"></div>
+    <div class="menu" id="sortMenu">
+      <button id="sortButton" title="How the mods are sorted">
+        <span class="label">Sort</span><span id="sortText">Newest</span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="list" id="sortList"></div>
+    </div>
+  </div>
+  <div class="filters">
+    <div id="tabs" style="display:contents"></div>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="scroll" id="scroll">
+    <div class="grid" id="grid"></div>
+    <div class="more" id="more"></div>
+  </div>
+</div>
+
+<div id="detail" hidden>
+  <div class="detail-bar">
+    <button class="back" id="backBtn" title="Back to the mods (Esc)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+      All mods
+    </button>
+    <button class="link" id="externalBtn" title="Open this mod's page on GameBanana">
+      Open on GameBanana
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
+    </button>
+  </div>
+  <div class="scroll" id="detailScroll">
+    <div class="detail-inner">
+      <div class="gallery">
+        <div class="stage" id="stage">
+          <div id="stageFrame"></div>
+          <button class="nav prev" id="prevImg" title="The picture before (←)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
+          <button class="nav next" id="nextImg" title="The next picture (→)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
+          <span class="counter" id="counter" hidden></span>
+        </div>
+        <div class="strip" id="strip"></div>
+      </div>
+      <div class="info">
+        <div class="crumbs" id="dCrumb"></div>
+        <h1 class="d-title" id="dTitle"></h1>
+        <div class="byline" id="dByline"></div>
+        <div class="tiles" id="dStats"></div>
+        <div class="actions" id="dActions"></div>
+        <div id="dUmc"></div>
+        <div class="section" id="dAbout"></div>
+        <div class="tags" id="dTags"></div>
+        <div class="section" id="dFiles"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="modal" id="reqModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="reqTitle">
+    <div class="label">Needs more to run</div>
+    <h3 id="reqTitle"></h3>
+    <p id="reqBody"></p>
+    <ul id="reqList"></ul>
+    <div class="row">
+      <button class="btn ghost" id="reqCancel">Cancel</button>
+      <button class="btn" id="reqAnyway">The mod only</button>
+      <button class="btn primary" id="reqInstallAll">Install all</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ the host
+ * Avalonia's web view gives the page invokeCSharpAction; opened in a plain browser (a look at the page), the messages
+ * go to the console. */
+const bridge = {
+  post(type, data, tries) {
+    const message = Object.assign({ type }, data || {});
+    if (typeof invokeCSharpAction === "function") { invokeCSharpAction(JSON.stringify(message)); return; }
+    // (the web view puts its hook in as the page loads: a message sent before it waits a little)
+    if ((tries || 0) < 30) { setTimeout(() => bridge.post(type, data, (tries || 0) + 1), 100); return; }
+    console.log("[host]", JSON.stringify(message));
+  }
+};
+
+/* What the host calls. */
+window.__osm = {
+  setInstalled(ids) {
+    state.installed = new Set((ids || []).map(String));
+    refreshCards();
+    if (state.detail) renderDetail();
+  },
+  setInventory(inventory) {
+    inventory = inventory || {};
+    state.inventory = {
+      moddingReady: !!inventory.moddingReady,
+      plugins: Array.isArray(inventory.plugins) ? inventory.plugins : [],
+      mods: Array.isArray(inventory.mods) ? inventory.mods : [],
+      loaders: inventory.loaders || {}
+    };
+    if (state.detail) renderUmc();
+  },
+  /* An install's progress: the launcher's job card says it too, so the page only shows it on its buttons, and says
+     what no job card does (a failure, or a message with no work behind it). */
+  status(payload) {
+    payload = payload || {};
+    const id = String(payload.modId || "global");
+    const kind = payload.state || "info";
+    const busy = kind === "downloading" || kind === "installing";
+    if (busy) { state.jobs.set(id, { state: kind, percent: Number(payload.percent) || 0 }); state.worked.add(id); }
+    else state.jobs.delete(id);
+    if (kind === "error") toast(payload.message, true);
+    else if (kind === "done" && !state.worked.has(id)) toast(payload.message, false);
+    if (!busy) state.worked.delete(id);
+    refreshCards();
+    applyJobStatus();
+    if (kind === "done" || kind === "error") {
+      for (let i = pendingRequirements.length - 1; i >= 0; i--) if (pendingRequirements[i].id === id) pendingRequirements.splice(i, 1);
+      if (state.detail) renderUmc();
+      setTimeout(releaseInstallQueue, 250);
+    }
+  },
+  /* The launcher's theme, again when it changes: { "--bg": "#…", … }, light true on a light background. */
+  setTheme(colors, light) {
+    Object.entries(colors || {}).forEach(([key, value]) => document.documentElement.style.setProperty(key, value));
+    if (light) document.documentElement.setAttribute("data-light", "");
+    else document.documentElement.removeAttribute("data-light");
+  }
+};
+
+/* ------------------------------------------------------------------ state */
+const GAME_ID = "6498"; // Super Smash Bros. Ultimate
+
+const CATEGORIES = [
+  { key: "all",      label: "All",      model: "Mod",   id: null },
+  { key: "skins",    label: "Skins",    model: "Mod",   id: 3330 },
+  { key: "movesets", label: "Movesets", model: "Mod",   id: 3325 },
+  { key: "stages",   label: "Stages",   model: "Mod",   id: 6089 },
+  { key: "effects",  label: "Effects",  model: "Mod",   id: 1177 },
+  { key: "gameplay", label: "Gameplay", model: "Mod",   id: 26521 },
+  { key: "ui",       label: "UI",       model: "Mod",   id: 1760 },
+  { key: "sounds",   label: "Sounds",   model: "Sound", id: null },
+  { key: "tools",    label: "Tools",    model: "Tool",  id: null },
+  { key: "wips",     label: "WiPs",     model: "Wip",   id: null }
+];
+
+const SORTS = [
+  { key: "Generic_Newest",         label: "Newest" },
+  { key: "Generic_LastUpdated",    label: "Recently updated" },
+  { key: "Generic_MostLiked",      label: "Most liked" },
+  { key: "Generic_MostDownloaded", label: "Most downloaded" },
+  { key: "Generic_MostViewed",     label: "Most viewed" }
+];
+
+const PER_PAGE = 24;
+
+const state = {
+  category: "all",
+  sort: "Generic_Newest",
+  search: "",
+  page: 0,            // pages loaded (the list goes on as it is scrolled)
+  total: 0,
+  records: [],
+  loading: false,
+  error: "",
+  requestSeq: 0,
+  installed: new Set(),
+  jobs: new Map(),     // mod id -> { state, percent } while it installs
+  worked: new Set(),   // ids a job card was made for (its "done" is said there)
+  inventory: { moddingReady: false, plugins: [], mods: [], loaders: {} },
+  profiles: new Map(), // mod id -> ProfilePage, kept for the session
+  detail: null,
+  browseScroll: 0
+};
+
+const $ = id => document.getElementById(id);
+const el = {
+  browse: $("browse"), detail: $("detail"), tabs: $("tabs"), count: $("count"), grid: $("grid"), more: $("more"),
+  scroll: $("scroll"), search: $("search"), searchClear: $("searchClear"), searchKey: $("searchKey"),
+  sortMenu: $("sortMenu"), sortButton: $("sortButton"), sortText: $("sortText"), sortList: $("sortList"),
+  toasts: $("toasts"),
+  reqModal: $("reqModal"), reqTitle: $("reqTitle"), reqBody: $("reqBody"), reqList: $("reqList"),
+  reqCancel: $("reqCancel"), reqAnyway: $("reqAnyway"), reqInstallAll: $("reqInstallAll"),
+  backBtn: $("backBtn"), externalBtn: $("externalBtn"), detailScroll: $("detailScroll"),
+  stage: $("stage"), stageFrame: $("stageFrame"), prevImg: $("prevImg"), nextImg: $("nextImg"), counter: $("counter"), strip: $("strip"),
+  dCrumb: $("dCrumb"), dTitle: $("dTitle"), dByline: $("dByline"), dStats: $("dStats"), dActions: $("dActions"),
+  dUmc: $("dUmc"), dAbout: $("dAbout"), dTags: $("dTags"), dFiles: $("dFiles")
+};
+
+/* ------------------------------------------------------------------ helpers */
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+const escapeAttr = escapeHtml;
+
+const compactFmt = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const plainFmt = new Intl.NumberFormat();
+function formatNumber(n) { const v = Number(n) || 0; return v >= 10000 ? compactFmt.format(v) : plainFmt.format(v); }
+function formatBytes(bytes) {
+  let size = Number(bytes) || 0;
+  if (size <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (size >= 1024 && i < units.length - 1) { size /= 1024; i++; }
+  return (size >= 10 || i === 0 ? Math.round(size) : size.toFixed(1)) + " " + units[i];
+}
+function formatDate(unixSeconds) {
+  const v = Number(unixSeconds);
+  if (!v) return "";
+  const d = new Date(v * 1000);
+  return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+function ago(unixSeconds) {
+  const v = Number(unixSeconds);
+  if (!v) return "";
+  const s = Date.now() / 1000 - v;
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  if (s < 86400 * 30) return Math.round(s / 86400) + " d ago";
+  return formatDate(v);
+}
+function plural(n, one, many) { return formatNumber(n) + " " + (Number(n) === 1 ? one : many); }
+
+function currentCategory() { return CATEGORIES.find(c => c.key === state.category) || CATEGORIES[0]; }
+
+/* GameBanana apiv12 nests preview media: _aPreviewMedia: { _aImages: [ { _sBaseUrl, _sFile, _sFile220, … } ] } */
+function imagesOf(mod) {
+  const images = mod && mod._aPreviewMedia && mod._aPreviewMedia._aImages;
+  return Array.isArray(images) ? images.filter(Boolean) : [];
+}
+function imageUrl(image, size) {
+  if (!image) return "";
+  const base = image._sBaseUrl || "";
+  const file = size === "thumb"
+    ? image._sFile530 || image._sFile220 || image._sFile100 || image._sFile
+    : image._sFile || image._sFile530 || image._sFile220;
+  if (!file) return "";
+  if (/^https?:/i.test(file)) return file;
+  return base ? base + "/" + file : file;
+}
+function smallUrl(image) {
+  if (!image) return "";
+  const base = image._sBaseUrl || "";
+  const file = image._sFile220 || image._sFile100 || image._sFile530 || image._sFile;
+  return !file ? "" : /^https?:/i.test(file) ? file : base ? base + "/" + file : file;
+}
+function thumbnailUrl(mod) {
+  const images = imagesOf(mod);
+  return (images.length && imageUrl(images[0], "thumb")) || mod._sImageUrl || mod._sThumbnailUrl || "";
+}
+function modId(mod) { return String(mod && mod._idRow != null ? mod._idRow : ""); }
+function modName(mod) { return (mod && mod._sName) || "Unknown mod"; }
+function modModel(mod) { const m = mod && mod._sModelName; return m && /^[A-Za-z]+$/.test(m) ? m : "Mod"; }
+function modAuthor(mod) { const s = mod && mod._aSubmitter; return (s && (s._sName || s._sUsername)) || "Unknown author"; }
+function modCategory(mod) {
+  const sub = mod && mod._aSubCategory, root = mod && mod._aRootCategory, sup = mod && mod._aSuperCategory;
+  return (sub && sub._sName) || (root && root._sName) || (sup && sup._sName) || "Mod";
+}
+function modProfileUrl(mod) {
+  if (mod && mod._sProfileUrl) return mod._sProfileUrl;
+  const id = modId(mod);
+  return id ? "https://gamebanana.com/mods/" + id : "https://gamebanana.com/games/" + GAME_ID;
+}
+/* Only GameBanana's Mods install through the launcher (os_mods.py install); sounds, tools and WiPs open on the site. */
+function installable(mod) { return modModel(mod) === "Mod"; }
+
+/* GameBanana descriptions are HTML: flattened to plain text rather than trusted in the page. */
+function htmlToText(html) {
+  let text = String(html == null ? "" : html);
+  if (!text) return "";
+  text = text.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|tr)>/gi, "\n").replace(/<li[^>]*>/gi, "• ")
+    .replace(/<img[^>]*>/gi, "").replace(/<[^>]+>/g, "");
+  text = text.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, "\"").replace(/&#0*39;/g, "'").replace(/&#x27;/gi, "'")
+    .replace(/&#(\d+);/g, (m, code) => String.fromCharCode(Number(code)));
+  return text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const ICON = {
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 12S5.8 5 12 5s10.2 7 10.2 7-4 7-10.2 7S1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 0 0-7.4 7.4L12 21.5l8.8-8.5a5.2 5.2 0 0 0 0-7.4Z"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12.5 5 5L20 6.5"/></svg>',
+  external: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>'
+};
+
+/* ------------------------------------------------------------------ UMC: Ultimate Moveset Compatibility
+ * UMC tracks each custom moveset (its fighter, cells and plugins) and links it to its GameBanana page. */
+const UMC = {
+  api: "https://ultimatemovesetcompatibility.onrender.com/api",
+  site: "https://lilylavender.github.io/UltimateMovesetCompatibility/",
+  index: null, pending: null, error: "", details: new Map(), matches: new Map()
+};
+function umcSiteUrl(movesetId) { return UMC.site + "#/moveset/" + movesetId; }
+function ensureUmcIndex() {
+  if (UMC.pending) return UMC.pending;
+  UMC.pending = fetch(UMC.api + "/movesets?pageSize=1000", { cache: "no-store" })
+    .then(r => { if (!r.ok) throw new Error("UMC returned HTTP " + r.status); return r.json(); })
+    .then(list => { UMC.index = Array.isArray(list) ? list : []; UMC.error = ""; return UMC.index; })
+    .catch(e => { UMC.index = UMC.index || []; UMC.error = e && e.message ? e.message : String(e); return UMC.index; });
+  return UMC.pending;
+}
+function umcDetail(movesetId) {
+  const key = String(movesetId);
+  if (UMC.details.has(key)) return UMC.details.get(key);
+  const p = fetch(UMC.api + "/movesets/" + encodeURIComponent(key), { cache: "no-store" }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  UMC.details.set(key, p);
+  return p;
+}
+function umcIdFromText(text) { const m = /UltimateMovesetCompatibility\/#\/movesets?\/(\d+)/i.exec(String(text || "")); return m ? m[1] : ""; }
+function umcGameBananaIds(entry) { const m = /gamebanana\.com\/[^/]+\/(\d+)/i.exec(String(entry && entry.modPageUrl || "")); return m ? [m[1]] : []; }
+function normalizeName(value) {
+  return String(value || "").toLowerCase()
+    .replace(/\b(movesets?|mods?|betas?|alphas?|updates?|hotfix|full|partial|echo|wip|open|final|remake|revamped)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function umcCandidates(list, title) {
+  const haystack = " " + normalizeName(title) + " ";
+  if (haystack.trim().length < 3) return [];
+  const hits = list.filter(entry => { const n = normalizeName(entry && entry.moddedCharName); return n.length >= 3 && haystack.indexOf(" " + n + " ") >= 0; });
+  hits.sort((a, b) => normalizeName(b.moddedCharName).length - normalizeName(a.moddedCharName).length);
+  return hits.slice(0, 4);
+}
+async function resolveUmc(profile, mod) {
+  const id = modId(mod);
+  if (UMC.matches.has(id)) return UMC.matches.get(id);
+  const direct = umcIdFromText(profile && profile._sText);
+  if (direct) { const entry = await umcDetail(direct); if (entry) { UMC.matches.set(id, entry); return entry; } }
+  const list = await ensureUmcIndex();
+  const candidates = umcCandidates(list, modName(profile || mod));
+  if (!candidates.length) return null;
+  const details = await Promise.all(candidates.map(e => umcDetail(e.movesetId)));
+  const found = details.find(e => e && umcGameBananaIds(e).indexOf(id) >= 0) || null;
+  if (found) UMC.matches.set(id, found);
+  return found;
+}
+function isMovesetMod(profile, mod) {
+  if (state.category === "movesets") return true;
+  const names = [];
+  for (const item of [profile, mod]) {
+    if (!item) continue;
+    for (const key of ["_aSuperCategory", "_aCategory", "_aSubCategory", "_aRootCategory"]) if (item[key] && item[key]._sName) names.push(item[key]._sName);
+  }
+  return names.some(n => /moveset/i.test(n));
+}
+
+/* ------------------------------------------------------------------ requirements (what UMC says a moveset needs) */
+function normComponent(value) {
+  return String(value || "").toLowerCase().replace(/\.nro$/, "").replace(/[^a-z0-9]+/g, "").replace(/^lib/, "").replace(/plugin$/, "").replace(/\d+$/, "");
+}
+function requirementInstalled(name) {
+  const needle = normComponent(name);
+  if (!needle) return true;
+  const inv = state.inventory || {}, loaders = inv.loaders || {};
+  if (needle.indexOf("arcropolis") >= 0) return !!loaders.arcropolis;
+  if (needle.indexOf("smashline") < 0 && needle.indexOf("skyline") >= 0) return !!loaders.skyline;
+  const pool = [].concat(inv.plugins || [], inv.mods || []).map(normComponent).filter(Boolean);
+  return pool.some(t => t.indexOf(needle) >= 0 || (t.length >= 5 && needle.indexOf(t) >= 0));
+}
+function requirementsOf(entry) {
+  const list = entry && Array.isArray(entry.movesetDependencies) ? entry.movesetDependencies : [];
+  const seen = new Set(), out = [];
+  for (const item of list) {
+    const dep = item && item.dependency, name = dep && dep.name;
+    if (!name) continue;
+    const key = normComponent(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name: String(name), link: dep.downloadLink || "" });
+  }
+  return out;
+}
+function missingRequirements(entry) { return requirementsOf(entry).filter(r => !requirementInstalled(r.name)); }
+
+const pendingRequirements = [];
+function requirementPending(name) { const key = normComponent(name); return pendingRequirements.some(i => i.key === key); }
+function requirementId(p) {
+  if (p.type === "install") return String(p.modId || "");
+  if (p.type === "install_component") return "component:" + p.component;
+  if (p.type === "install_plugin") return "plugin:" + p.name;
+  return "";
+}
+function requirementInstallPayload(req) {
+  const link = String(req.link || "");
+  const m = /gamebanana\.com\/(mods|wips|sounds|tools)\/(\d+)/i.exec(link);
+  if (m) {
+    const model = m[1] === "wips" ? "Wip" : m[1] === "sounds" ? "Sound" : m[1] === "tools" ? "Tool" : "Mod";
+    return { type: "install", modId: m[2], model, name: req.name };
+  }
+  if (/arcropolis/i.test(req.name)) return { type: "install_component", component: "arcropolis", name: req.name };
+  if (/skyline/i.test(req.name) && !/smashline/i.test(req.name)) return { type: "install_component", component: "skyline", name: req.name };
+  if (/github\.com\/[^/]+\/[^/?#]+/i.test(link)) return { type: "install_plugin", name: req.name, url: link };
+  return { type: "open_external", url: link };
+}
+function queueRequirement(req) {
+  const key = normComponent(req.name);
+  if (!key || requirementPending(key)) return;
+  const payload = requirementInstallPayload(req);
+  if (payload.type === "open_external") { bridge.post("open_external", { url: payload.url }); return; }
+  pendingRequirements.push({ key, id: requirementId(payload) });
+  postInstall(payload);
+  if (state.detail) renderUmc();
+}
+function currentUmcEntry() { const d = state.detail; return d ? UMC.matches.get(modId(d.mod)) || null : null; }
+
+function umcShell(inner, url) {
+  return '<section class="section umc"><div class="head"><span class="label">Moveset compatibility (UMC)</span>' +
+    '<button class="link" data-umc-external="' + escapeAttr(url || UMC.site) + '">Open UMC ' + ICON.external + "</button></div>" +
+    '<div class="panel">' + inner + "</div></section>";
+}
+function umcMarkup(entry) {
+  if (!entry) {
+    return umcShell('<div class="quiet-text">' + (UMC.error
+      ? "UMC could not be reached (" + escapeHtml(UMC.error) + ")."
+      : "This moveset is not on Ultimate Moveset Compatibility yet.") +
+      " UMC lists a moveset's fighter, costume slots and plugins, so you can tell whether two movesets can be on together.</div>");
+  }
+  const cells = [];
+  const cell = (label, value) => { if (value) cells.push('<div class="cell"><span class="label">' + label + "</span><b>" + value + "</b></div>"); };
+  cell("Fighter", entry.vanillaChar && entry.vanillaChar.displayName ? escapeHtml(entry.vanillaChar.displayName) : "");
+  cell("Series", entry.series && entry.series.seriesName ? escapeHtml(entry.series.seriesName) : "");
+  cell("Release", entry.releaseState && entry.releaseState.releaseStateName ? escapeHtml(entry.releaseState.releaseStateName) : "");
+  if (entry.slotsStart != null) cell("Slots", escapeHtml("c" + String(entry.slotsStart).padStart(2, "0") +
+    (entry.slotsEnd != null && entry.slotsEnd !== entry.slotsStart ? "–c" + String(entry.slotsEnd).padStart(2, "0") : "")));
+  if (entry.releaseDate) { const t = Date.parse(entry.releaseDate); if (!isNaN(t)) cell("Added", escapeHtml(formatDate(Math.floor(t / 1000)))); }
+  if (entry.sourceCode) cell("Source", '<a href="#" data-umc-external="' + escapeAttr(entry.sourceCode) + '">' + escapeHtml(String(entry.sourceCode).replace(/^https?:\/\/(www\.)?/i, "")) + "</a>");
+
+  const deps = requirementsOf(entry);
+  const missing = deps.filter(r => !requirementInstalled(r.name));
+  const actionable = missing.filter(r => !requirementPending(r.name));
+  const depsMarkup = deps.length
+    ? '<div class="deps"><span class="label">' + (missing.length ? "Needs (" + missing.length + " missing)" : "Needs (all here)") + "</span>" +
+      deps.map(req => {
+        const ok = requirementInstalled(req.name), pending = !ok && requirementPending(req.name);
+        return '<span class="req ' + (ok ? "ok" : pending ? "pending" : "") + '" title="' + escapeAttr(ok ? "Installed" : pending ? "Installing…" : req.link || "Not installed") + '">' +
+          '<span class="dot"></span>' + escapeHtml(req.name) +
+          (ok || pending ? "" : '<button data-req="' + escapeAttr(req.name) + '" data-req-link="' + escapeAttr(req.link) + '">Get</button>') + "</span>";
+      }).join("") +
+      (actionable.length > 1 ? '<button class="btn primary" style="height:32px" data-req-all>Get all ' + actionable.length + "</button>" : "") +
+      "</div>" +
+      (missing.length ? '<div class="hint">Install puts these in first when you say so.</div>' : "")
+    : "";
+  return umcShell('<div class="grid2">' + cells.join("") + "</div>" + depsMarkup, umcSiteUrl(entry.movesetId));
+}
+function wireUmc(root) {
+  root.querySelectorAll("[data-umc-external]").forEach(n => n.addEventListener("click", e => { e.preventDefault(); bridge.post("open_external", { url: n.dataset.umcExternal }); }));
+  root.querySelectorAll("[data-req]").forEach(b => b.addEventListener("click", e => {
+    e.preventDefault(); b.disabled = true; b.textContent = "…";
+    queueRequirement({ name: b.dataset.req || "", link: b.dataset.reqLink || "" });
+  }));
+  const all = root.querySelector("[data-req-all]");
+  if (all) all.addEventListener("click", e => {
+    e.preventDefault(); all.disabled = true;
+    const entry = currentUmcEntry();
+    (entry ? missingRequirements(entry) : []).forEach(queueRequirement);
+  });
+}
+let umcRequest = 0;
+function renderUmc() {
+  const detail = state.detail;
+  if (!detail) return;
+  const mod = detail.mod, profile = detail.profile || mod;
+  if (!isMovesetMod(profile, mod)) { el.dUmc.innerHTML = ""; return; }
+  const id = modId(mod);
+  if (UMC.matches.has(id)) { el.dUmc.innerHTML = umcMarkup(UMC.matches.get(id)); wireUmc(el.dUmc); return; }
+  const request = ++umcRequest;
+  el.dUmc.innerHTML = umcShell('<div class="quiet-text">Looking it up on Ultimate Moveset Compatibility…</div>');
+  wireUmc(el.dUmc);
+  resolveUmc(profile, mod).then(entry => {
+    if (request !== umcRequest || !state.detail || modId(state.detail.mod) !== id) return;
+    el.dUmc.innerHTML = umcMarkup(entry);
+    wireUmc(el.dUmc);
+  });
+}
+
+/* ------------------------------------------------------------------ the filters and the sort */
+function renderTabs() {
+  el.tabs.innerHTML = CATEGORIES.map(c =>
+    '<button class="chip' + (c.key === state.category ? " on" : "") + '" data-category="' + c.key + '">' + escapeHtml(c.label) + "</button>").join("");
+  el.tabs.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
+    if (state.category === b.dataset.category) return;
+    state.category = b.dataset.category;
+    renderTabs();
+    if (state.category === "movesets") ensureUmcIndex();
+    reload();
+  }));
+}
+function renderSort() {
+  const current = SORTS.find(s => s.key === state.sort) || SORTS[0];
+  el.sortText.textContent = current.label;
+  el.sortList.innerHTML = SORTS.map(s =>
+    '<button data-sort="' + s.key + '"' + (s.key === state.sort ? ' class="on"' : "") + ">" + escapeHtml(s.label) + ICON.check + "</button>").join("");
+  el.sortList.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    el.sortMenu.classList.remove("open");
+    if (state.sort === b.dataset.sort) return;
+    state.sort = b.dataset.sort;
+    renderSort();
+    reload();
+  }));
+}
+el.sortButton.addEventListener("click", e => { e.stopPropagation(); el.sortMenu.classList.toggle("open"); });
+document.addEventListener("click", e => { if (!el.sortMenu.contains(e.target)) el.sortMenu.classList.remove("open"); });
+
+/* ------------------------------------------------------------------ the list: a page at a time, more as it is scrolled */
+function buildQuery(page) {
+  const cat = currentCategory();
+  const p = new URLSearchParams();
+  p.set("_nPage", String(page + 1));
+  p.set("_nPerpage", String(PER_PAGE));
+  p.set("_sSort", state.sort);
+  p.set("_aFilters[Generic_Game]", GAME_ID);
+  // (the index leaves out likes and views unless they are asked for; it has no download counts)
+  p.set("_csvProperties", ["_idRow", "_sName", "_sModelName", "_sProfileUrl", "_aPreviewMedia", "_aSubmitter",
+    "_aSubCategory", "_aRootCategory", "_nViewCount", "_nLikeCount", "_bHasFiles", "_tsDateAdded", "_tsDateUpdated"].join(","));
+  if (cat.id != null) p.set("_aFilters[Generic_Category]", String(cat.id));
+  if (state.search) p.set("_aFilters[Generic_Name]", "contains," + state.search);
+  return "https://gamebanana.com/apiv12/" + cat.model + "/Index?" + p.toString();
+}
+
+function reload() {
+  state.page = 0;
+  state.records = [];
+  state.total = 0;
+  el.scroll.scrollTop = 0;
+  load();
+}
+
+async function load() {
+  const seq = ++state.requestSeq;
+  const page = state.page;
+  state.loading = true;
+  state.error = "";
+  renderList();
+  try {
+    const response = await fetch(buildQuery(page), { cache: "no-store" });
+    if (!response.ok) throw new Error("GameBanana returned HTTP " + response.status);
+    const data = await response.json();
+    if (seq !== state.requestSeq) return;
+    const meta = data._aMetadata || {};
+    state.total = Number(meta._nRecordCount || 0);
+    const records = Array.isArray(data._aRecords) ? data._aRecords : [];
+    const known = new Set(state.records.map(modId));
+    state.records = state.records.concat(records.filter(r => !known.has(modId(r))));
+    state.page = page + 1;
+  } catch (error) {
+    if (seq !== state.requestSeq) return;
+    state.error = error && error.message ? error.message : String(error);
+  } finally {
+    if (seq === state.requestSeq) { state.loading = false; renderList(); fillView(); }
+  }
+}
+function hasMore() { return state.records.length < state.total && !state.error; }
+
+/* More when the end of the list comes near; and again if a page does not fill the view. */
+function fillView() {
+  if (state.loading || !hasMore() || state.detail) return;
+  if (el.scroll.scrollTop + el.scroll.clientHeight > el.scroll.scrollHeight - 700) load();
+}
+el.scroll.addEventListener("scroll", fillView, { passive: true });
+window.addEventListener("resize", fillView);
+
+function ghostCards(n) {
+  let s = "";
+  for (let i = 0; i < n; i++) s += '<div class="card ghost"><div class="thumb"></div><div class="body"><div class="bar" style="width:80%"></div><div class="bar" style="width:45%;margin-top:6px"></div><div class="bar" style="width:30%;margin-top:14px"></div></div></div>';
+  return s;
+}
+
+function renderList() {
+  el.count.innerHTML = state.total ? "<b>" + formatNumber(state.total) + "</b> mods" : "";
+  if (!state.records.length) {
+    if (state.loading) { el.grid.innerHTML = ghostCards(12); el.more.innerHTML = ""; return; }
+    if (state.error) {
+      el.grid.innerHTML = '<div class="state"><div class="icon">' + ICON.alert + "</div><div>GameBanana did not answer.<br><small>" + escapeHtml(state.error) +
+        '</small></div><button class="btn primary" id="retry">' + ICON.refresh + "Try again</button></div>";
+      $("retry").addEventListener("click", reload);
+      el.more.innerHTML = "";
+      return;
+    }
+    el.grid.innerHTML = '<div class="state"><div class="icon">' + ICON.search + "</div><div>" +
+      (state.search ? "No mods called “" + escapeHtml(state.search) + "” here." : "No mods here.") + "</div>" +
+      (state.search || state.category !== "all" ? '<button class="btn" id="resetFilters">Show all mods</button>' : "") + "</div>";
+    const reset = $("resetFilters");
+    if (reset) reset.addEventListener("click", () => { el.search.value = ""; state.search = ""; state.category = "all"; syncSearch(); renderTabs(); reload(); });
+    el.more.innerHTML = "";
+    return;
+  }
+  // (cards already there stay: a new page only adds its own)
+  const shown = el.grid.querySelectorAll(".card[data-mod-id]").length;
+  if (shown === 0 || shown > state.records.length) el.grid.innerHTML = state.records.map(renderCard).join("");
+  else if (shown < state.records.length) el.grid.insertAdjacentHTML("beforeend", state.records.slice(shown).map(renderCard).join(""));
+  el.grid.querySelectorAll(".card.ghost").forEach(n => n.remove());
+  wireCards();
+  if (state.loading) el.more.innerHTML = '<div class="spinner"></div>';
+  else if (state.error) {
+    el.more.innerHTML = "<span>GameBanana did not answer.</span>" + '<button class="btn" id="retryMore">' + ICON.refresh + "Try again</button>";
+    $("retryMore").addEventListener("click", load);
+  } else if (!hasMore()) el.more.innerHTML = "<span>That's all " + plural(state.records.length, "mod", "mods") + ".</span>";
+  else el.more.innerHTML = "";
+}
+
+function cardButton(mod) {
+  const id = modId(mod);
+  const job = state.jobs.get(id);
+  if (job) return '<button class="btn busy" data-action="install" style="--progress:' + job.percent + '%" disabled>' + (job.state === "installing" ? "Installing…" : job.percent > 0 ? job.percent + "%" : "Starting…") + "</button>";
+  if (state.installed.has(id)) return '<button class="btn done quiet" data-action="open">' + ICON.check + "Installed</button>";
+  if (!installable(mod)) return '<button class="btn quiet" data-action="open">View</button>';
+  return '<button class="btn primary" data-action="install" title="Install the newest file">' + ICON.download + "Install</button>";
+}
+
+function renderCard(mod) {
+  const id = modId(mod), name = modName(mod), thumb = thumbnailUrl(mod);
+  return '<article class="card" data-mod-id="' + escapeAttr(id) + '" tabindex="0" role="button" aria-label="' + escapeAttr(name) + '">' +
+    '<div class="thumb">' + (thumb ? '<img src="' + escapeAttr(thumb) + '" alt="" loading="lazy" data-thumb>' : '<div class="none">' + ICON.image + "</div>") +
+      '<span class="tag-on-art">' + escapeHtml(modCategory(mod)) + "</span>" +
+    "</div>" +
+    '<div class="body">' +
+      '<h3 class="title" title="' + escapeAttr(name) + '">' + escapeHtml(name) + "</h3>" +
+      '<div class="by">by ' + escapeHtml(modAuthor(mod)) + (mod._tsDateUpdated || mod._tsDateAdded ? " · " + escapeHtml(ago(mod._tsDateUpdated || mod._tsDateAdded)) : "") + "</div>" +
+      '<div class="foot">' +
+        '<span class="stat" title="Views">' + ICON.eye + formatNumber(mod._nViewCount) + "</span>" +
+        '<span class="stat" title="Likes">' + ICON.heart + formatNumber(mod._nLikeCount) + "</span>" +
+        '<span class="slot">' + cardButton(mod) + "</span>" +
+      "</div>" +
+    "</div></article>";
+}
+
+function wireCards() {
+  el.grid.querySelectorAll(".card[data-mod-id]:not([data-wired])").forEach(card => {
+    card.setAttribute("data-wired", "");
+    const img = card.querySelector("img[data-thumb]");
+    if (img) {
+      if (img.complete && img.naturalWidth > 0) img.classList.add("loaded");
+      else {
+        img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+        img.addEventListener("error", () => { img.insertAdjacentHTML("afterend", '<div class="none">' + ICON.image + "</div>"); img.remove(); }, { once: true });
+      }
+    }
+    card.addEventListener("click", e => {
+      const mod = state.records.find(r => modId(r) === card.dataset.modId);
+      if (!mod) return;
+      const action = e.target.closest("[data-action]");
+      if (action && action.dataset.action === "install") { e.stopPropagation(); quickInstall(mod); return; }
+      openDetail(mod);
+    });
+    card.addEventListener("keydown", e => {
+      if (e.target !== card || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      const mod = state.records.find(r => modId(r) === card.dataset.modId);
+      if (mod) openDetail(mod);
+    });
+  });
+}
+
+/* The cards' badges and buttons again (installed, installing), without making the list again. */
+function refreshCards() {
+  el.grid.querySelectorAll(".card[data-mod-id]").forEach(card => {
+    const mod = state.records.find(r => modId(r) === card.dataset.modId);
+    if (!mod) return;
+    const slot = card.querySelector(".slot");
+    if (slot) slot.innerHTML = cardButton(mod);
+  });
+}
+
+/* ------------------------------------------------------------------ a mod's page */
+async function profileOf(mod) {
+  const id = modId(mod);
+  if (state.profiles.has(id)) return state.profiles.get(id);
+  const response = await fetch("https://gamebanana.com/apiv12/" + modModel(mod) + "/" + id + "/ProfilePage", { cache: "no-store" });
+  if (!response.ok) throw new Error("GameBanana returned HTTP " + response.status);
+  const profile = await response.json();
+  state.profiles.set(id, profile);
+  return profile;
+}
+
+function openDetail(mod, options) {
+  state.browseScroll = el.scroll.scrollTop;
+  state.detail = { mod, profile: state.profiles.get(modId(mod)) || null, loading: !state.profiles.has(modId(mod)), error: "", imageIndex: 0, descOpen: false, toFiles: !!(options && options.toFiles) };
+  bridge.post("detail", { open: true });
+  el.browse.hidden = true;
+  el.detail.hidden = false;
+  el.detailScroll.scrollTop = 0;
+  renderDetail();
+  if (state.detail.loading) loadProfile(mod);
+  else if (state.detail.toFiles) scrollToFiles();
+}
+function closeDetail() {
+  if (!state.detail) return;
+  state.detail = null;
+  bridge.post("detail", { open: false });
+  el.detail.hidden = true;
+  el.browse.hidden = false;
+  el.scroll.scrollTop = state.browseScroll || 0;
+  refreshCards();
+}
+async function loadProfile(mod) {
+  const id = modId(mod);
+  try {
+    const profile = await profileOf(mod);
+    if (!state.detail || modId(state.detail.mod) !== id) return;
+    Object.assign(state.detail, { profile, loading: false, error: "" });
+  } catch (error) {
+    if (!state.detail || modId(state.detail.mod) !== id) return;
+    Object.assign(state.detail, { loading: false, error: error && error.message ? error.message : String(error) });
+  }
+  renderDetail();
+  if (state.detail && state.detail.toFiles) scrollToFiles();
+}
+function scrollToFiles() {
+  requestAnimationFrame(() => el.dFiles.scrollIntoView({ behavior: "smooth", block: "start" }));
+  state.detail.toFiles = false;
+}
+
+/* The files a mod has, newest first and the archived ones last. */
+function filesOf(profile) {
+  return (profile && Array.isArray(profile._aFiles) ? profile._aFiles : []).filter(Boolean).slice()
+    .sort((a, b) => (Number(!!a._bIsArchived) - Number(!!b._bIsArchived)) || ((Number(b._tsDateAdded) || 0) - (Number(a._tsDateAdded) || 0)));
+}
+
+function renderDetail() {
+  const detail = state.detail;
+  if (!detail) return;
+  const mod = detail.mod, profile = detail.profile || mod;
+  el.externalBtn.onclick = () => bridge.post("open_external", { url: modProfileUrl(profile) });
+
+  const crumbs = [];
+  const superCat = profile._aSuperCategory && profile._aSuperCategory._sName;
+  const cat = (profile._aCategory && profile._aCategory._sName) || modCategory(mod);
+  if (superCat && superCat !== cat) crumbs.push(superCat);
+  if (cat) crumbs.push(cat);
+  if (modModel(mod) !== "Mod") crumbs.unshift(modModel(mod));
+  el.dCrumb.innerHTML = crumbs.map(c => "<span>" + escapeHtml(c) + "</span>").join("");
+
+  el.dTitle.textContent = modName(profile);
+  el.dByline.innerHTML = "by <b>" + escapeHtml(modAuthor(profile)) + "</b>" +
+    (profile._tsDateAdded ? " · added " + escapeHtml(formatDate(profile._tsDateAdded)) : "") +
+    (profile._tsDateUpdated && profile._tsDateUpdated !== profile._tsDateAdded ? " · updated " + escapeHtml(formatDate(profile._tsDateUpdated)) : "");
+
+  el.dStats.innerHTML = [["Likes", profile._nLikeCount, ICON.heart], ["Views", profile._nViewCount, ICON.eye], ["Downloads", profile._nDownloadCount, ICON.download]]
+    .filter(i => i[1] != null)
+    .map(i => '<div class="tile"><b>' + escapeHtml(formatNumber(i[1])) + "</b><span>" + i[2] + i[0] + "</span></div>").join("");
+
+  renderGallery();
+  renderActions();
+
+  if (detail.loading) el.dAbout.innerHTML = '<div class="panel"><div class="quiet-text">Reading the mod’s page…</div></div>';
+  else if (detail.error) el.dAbout.innerHTML = '<div class="panel"><div class="quiet-text">GameBanana did not send the whole page: ' + escapeHtml(detail.error) + "</div></div>";
+  else {
+    const text = htmlToText(profile._sText);
+    el.dAbout.innerHTML = '<div class="head"><span class="label">About</span></div><div class="panel">' +
+      (text ? '<div class="desc' + (detail.descOpen ? " open" : "") + '" id="desc">' + escapeHtml(text) + "</div>" : '<div class="quiet-text">No description.</div>') + "</div>";
+    const desc = $("desc");
+    if (desc && desc.scrollHeight > desc.clientHeight + 4) {
+      desc.classList.add("long");
+      desc.parentElement.insertAdjacentHTML("beforeend", '<button class="link desc-more" id="descMore">Show more</button>');
+      $("descMore").addEventListener("click", () => {
+        detail.descOpen = !detail.descOpen;
+        desc.classList.toggle("open", detail.descOpen);
+        $("descMore").textContent = detail.descOpen ? "Show less" : "Show more";
+      });
+    } else if (desc && detail.descOpen) desc.classList.add("open");
+  }
+
+  const tags = Array.isArray(profile._aTags) ? profile._aTags : [];
+  el.dTags.innerHTML = tags.map(t => (t && (t._sValue || t._sName)) || "").filter(Boolean).map(n => "<span>" + escapeHtml(n) + "</span>").join("");
+
+  renderUmc();
+  renderFiles();
+}
+
+/* Install (the newest file), or what it is doing, and Remove when it is installed. */
+function renderActions() {
+  const detail = state.detail, mod = detail.mod, id = modId(mod);
+  const installed = state.installed.has(id), job = state.jobs.get(id);
+  const files = filesOf(detail.profile).filter(f => !f._bIsArchived);
+  let main;
+  if (!installable(mod)) main = '<button class="btn primary big" data-act="site">' + ICON.external + "Get it on GameBanana</button>";
+  else if (job) main = '<button class="btn primary big busy" style="--progress:' + job.percent + '%" disabled>' + (job.state === "installing" ? "Installing…" : job.percent > 0 ? "Downloading " + job.percent + "%" : "Starting…") + "</button>";
+  else if (installed) main = '<button class="btn big done" data-act="files">' + ICON.check + "Installed</button>";
+  else main = '<button class="btn primary big" data-act="install"' + (detail.loading ? " disabled" : "") + ">" + ICON.download + (files.length > 1 ? "Install the newest file" : "Install") + "</button>";
+  el.dActions.innerHTML = main +
+    (installed && !job ? '<button class="btn danger" data-act="remove">' + ICON.trash + "Remove</button>" : "") +
+    (installed && !job ? '<span class="note">' + ICON.check + "In your mods. A file below installs again over it.</span>" : "");
+  el.dActions.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => {
+    const act = b.dataset.act;
+    if (act === "site") bridge.post("open_external", { url: modProfileUrl(detail.profile || mod) });
+    else if (act === "files") el.dFiles.scrollIntoView({ behavior: "smooth", block: "start" });
+    else if (act === "remove") bridge.post("remove", { modId: id, name: modName(detail.profile || mod) });
+    else if (act === "install") { const f = files[0] || filesOf(detail.profile)[0]; installFile(f); }
+  }));
+}
+
+function renderGallery() {
+  const detail = state.detail;
+  const profile = detail.profile || detail.mod;
+  const images = imagesOf(profile).length ? imagesOf(profile) : imagesOf(detail.mod);
+  const index = Math.min(detail.imageIndex || 0, Math.max(0, images.length - 1));
+  el.prevImg.disabled = el.nextImg.disabled = images.length < 2;
+  el.counter.hidden = images.length < 2;
+  el.counter.textContent = (index + 1) + " / " + images.length;
+  if (!images.length) { el.stageFrame.innerHTML = '<div class="none">' + ICON.image + "</div>"; el.strip.innerHTML = ""; return; }
+  el.stageFrame.innerHTML = '<img id="stageImg" src="' + escapeAttr(imageUrl(images[index], "main")) + '" alt="">';
+  const img = $("stageImg");
+  if (img.complete && img.naturalWidth > 0) img.classList.add("loaded");
+  else img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+  img.addEventListener("error", () => { const f = imageUrl(images[index], "thumb"); if (f && img.src !== f) img.src = f; });
+  el.strip.innerHTML = images.length < 2 ? "" : images.map((image, i) =>
+    '<button data-index="' + i + '"' + (i === index ? ' class="on"' : "") + ' title="Picture ' + (i + 1) + '"><img src="' + escapeAttr(smallUrl(image)) + '" alt="" loading="lazy"></button>').join("");
+  el.strip.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { state.detail.imageIndex = Number(b.dataset.index) || 0; renderGallery(); }));
+  const on = el.strip.querySelector(".on");
+  if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function stepImage(delta) {
+  const detail = state.detail;
+  if (!detail) return;
+  const profile = detail.profile || detail.mod;
+  const images = imagesOf(profile).length ? imagesOf(profile) : imagesOf(detail.mod);
+  if (images.length < 2) return;
+  detail.imageIndex = (detail.imageIndex + delta + images.length) % images.length;
+  renderGallery();
+}
+
+function renderFiles() {
+  const detail = state.detail, mod = detail.mod, id = modId(mod), profile = detail.profile;
+  if (!profile) { el.dFiles.innerHTML = ""; return; }
+  const files = filesOf(profile);
+  const head = '<div class="head"><span class="label">Files (' + files.length + ")</span></div>";
+  if (!files.length) { el.dFiles.innerHTML = head + '<div class="panel"><div class="quiet-text">This mod has no files to download.</div></div>'; return; }
+  const job = state.jobs.get(id), installed = state.installed.has(id);
+  const newest = files.find(f => !f._bIsArchived);
+  el.dFiles.innerHTML = head + '<div class="files">' + files.map(file => {
+    const name = file._sFile || "download";
+    const meta = [formatBytes(file._nFilesize), file._nDownloadCount != null ? plural(file._nDownloadCount, "download", "downloads") : "", formatDate(file._tsDateAdded), file._bIsArchived ? "archived" : ""]
+      .filter(Boolean).join("  ·  ");
+    const description = file._sDescription ? htmlToText(file._sDescription) : "";
+    return '<div class="file' + (file._bIsArchived ? " old" : "") + '">' +
+      '<div class="f-icon">' + ICON.file + "</div>" +
+      '<div class="f-main"><div class="f-name" title="' + escapeAttr(name) + '">' + escapeHtml(name) + (file === newest && files.length > 1 ? '<span class="newest">Newest</span>' : "") + "</div>" +
+      '<div class="f-meta">' + escapeHtml(description ? description + "  ·  " + meta : meta) + "</div></div>" +
+      (installable(mod)
+        ? '<button class="btn' + (installed ? "" : " primary") + '" data-file-id="' + escapeAttr(String(file._idRow || "")) + '"' + (job ? " disabled" : "") + ">" +
+            ICON.download + (installed ? "Install again" : "Install") + "</button>"
+        : "") +
+      "</div>";
+  }).join("") + "</div>";
+  el.dFiles.querySelectorAll("[data-file-id]").forEach(b => b.addEventListener("click", () => {
+    installFile(files.find(f => String(f._idRow) === b.dataset.fileId));
+  }));
+}
+
+/* A job's progress on the open mod's buttons, without making its page again (the picture and the scroll stay). */
+function applyJobStatus() {
+  if (!state.detail) return;
+  renderActions();
+  const busy = state.jobs.has(modId(state.detail.mod));
+  el.dFiles.querySelectorAll("[data-file-id]").forEach(b => { b.disabled = busy; });
+}
+
+el.prevImg.addEventListener("click", () => stepImage(-1));
+el.nextImg.addEventListener("click", () => stepImage(1));
+el.backBtn.addEventListener("click", closeDetail);
+
+/* ------------------------------------------------------------------ installing
+ * Requirements finish before the mod that needs them, and the host answers as it goes: installs wait in a queue and go
+ * one at a time. */
+function installFile(file) {
+  const detail = state.detail;
+  if (!detail) return;
+  const mod = detail.mod, name = modName(detail.profile || mod);
+  startDownload({ type: "install", modId: modId(mod), model: modModel(mod), name, fileId: file && file._idRow != null ? String(file._idRow) : "" });
+}
+
+/* A card's Install: the newest file, read from the mod's page. A moveset (what it needs) or a mod with more than one
+   file goes to its page instead, to choose there. */
+async function quickInstall(mod) {
+  const id = modId(mod);
+  if (state.jobs.has(id)) return;
+  state.jobs.set(id, { state: "downloading", percent: 0 });
+  refreshCards();
+  let profile;
+  try { profile = await profileOf(mod); }
+  catch (error) {
+    state.jobs.delete(id);
+    refreshCards();
+    toast("GameBanana did not send " + modName(mod) + "’s files: " + (error && error.message ? error.message : error), true);
+    return;
+  }
+  state.jobs.delete(id);
+  refreshCards();
+  const active = filesOf(profile).filter(f => !f._bIsArchived);
+  if (isMovesetMod(profile, mod) || active.length !== 1) { openDetail(mod, { toFiles: active.length > 1 }); return; }
+  postInstall({ type: "install", modId: id, model: modModel(mod), name: modName(profile), fileId: String(active[0]._idRow || "") });
+}
+
+const installQueue = [];
+let installBusy = false, installTimer = 0;
+function postInstall(payload) {
+  if (!payload) return;
+  if (payload.type === "open_external") { bridge.post("open_external", { url: payload.url }); return; }
+  if (payload.type === "install") { state.jobs.set(String(payload.modId), { state: "downloading", percent: 0 }); refreshCards(); applyJobStatus(); }
+  installQueue.push(payload);
+  pumpInstallQueue();
+}
+function pumpInstallQueue() {
+  if (installBusy || !installQueue.length) return;
+  installBusy = true;
+  const next = installQueue.shift();
+  bridge.post(next.type || "install", next);
+  clearTimeout(installTimer);
+  installTimer = setTimeout(releaseInstallQueue, 600000);   // (never stuck if a job goes quiet)
+}
+function releaseInstallQueue() { clearTimeout(installTimer); installBusy = false; pumpInstallQueue(); }
+
+let promptPending = null;
+function openRequirementPrompt(missing, payload) {
+  promptPending = { missing, payload };
+  const detail = state.detail || {};
+  el.reqTitle.textContent = modName(detail.profile || detail.mod || {});
+  el.reqBody.textContent = "It needs " + (missing.length === 1 ? "one more thing" : missing.length + " more things") + " you do not have yet. Install " + (missing.length === 1 ? "it" : "them") + " too?";
+  el.reqList.innerHTML = missing.map(r => '<li><span class="dot"></span><span>' + escapeHtml(r.name) + (r.link ? "<small>" + escapeHtml(r.link) + "</small>" : "") + "</span></li>").join("");
+  el.reqModal.hidden = false;
+  el.reqInstallAll.focus();
+}
+function closeRequirementPrompt() { el.reqModal.hidden = true; promptPending = null; }
+function startDownload(payload) {
+  const entry = currentUmcEntry();
+  const missing = entry ? missingRequirements(entry) : [];
+  if (missing.length) { openRequirementPrompt(missing, payload); return; }
+  postInstall(payload);
+}
+el.reqCancel.addEventListener("click", closeRequirementPrompt);
+el.reqAnyway.addEventListener("click", () => { const p = promptPending; closeRequirementPrompt(); if (p) postInstall(p.payload); });
+el.reqInstallAll.addEventListener("click", () => {
+  const p = promptPending;
+  closeRequirementPrompt();
+  if (!p) return;
+  p.missing.forEach(queueRequirement);
+  postInstall(p.payload);
+});
+el.reqModal.addEventListener("click", e => { if (e.target === el.reqModal) closeRequirementPrompt(); });
+
+/* ------------------------------------------------------------------ a note at the bottom (what the launcher's job cards do not say) */
+function toast(message, bad) {
+  if (!message) return;
+  const node = document.createElement("div");
+  node.className = "toast" + (bad ? " bad" : "");
+  node.innerHTML = '<span class="dot"></span><span></span>';
+  node.lastChild.textContent = message;
+  el.toasts.appendChild(node);
+  setTimeout(() => { node.style.opacity = "0"; setTimeout(() => node.remove(), 260); }, bad ? 9000 : 4500);
+}
+
+/* ------------------------------------------------------------------ the search and the keys */
+let searchTimer = 0;
+function syncSearch() {
+  el.searchClear.hidden = !el.search.value;
+  el.searchKey.hidden = !!el.search.value || document.activeElement === el.search;
+}
+el.search.addEventListener("input", () => {
+  syncSearch();
+  const value = el.search.value.trim();
+  if (value === state.search) return;
+  state.search = value;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(reload, 350);
+});
+el.search.addEventListener("focus", syncSearch);
+el.search.addEventListener("blur", syncSearch);
+el.searchClear.addEventListener("click", e => {
+  e.preventDefault();
+  el.search.value = "";
+  syncSearch();
+  if (state.search) { state.search = ""; reload(); }
+  el.search.focus();
+});
+
+/* Esc: the open list or question, then the mod's page, then the search, then back to Installed. "/" goes to the search,
+   ← and → through a mod's pictures. */
+window.addEventListener("keydown", e => {
+  if (!el.reqModal.hidden) { if (e.key === "Escape") { e.preventDefault(); closeRequirementPrompt(); } return; }
+  if (el.sortMenu.classList.contains("open") && e.key === "Escape") { e.preventDefault(); el.sortMenu.classList.remove("open"); return; }
+  if (state.detail) {
+    if (e.key === "Escape") { e.preventDefault(); closeDetail(); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); stepImage(-1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); stepImage(1); }
+    return;
+  }
+  if (e.key === "/" && document.activeElement !== el.search) { e.preventDefault(); el.search.focus(); el.search.select(); return; }
+  if (e.key !== "Escape") return;
+  if (el.search.value) { el.search.value = ""; syncSearch(); state.search = ""; reload(); return; }
+  bridge.post("escape", {});
+});
+
+/* ------------------------------------------------------------------ start */
+renderTabs();
+renderSort();
+syncSearch();
+load();
+bridge.post("ready", {});
+</script>
+</body>
+</html>

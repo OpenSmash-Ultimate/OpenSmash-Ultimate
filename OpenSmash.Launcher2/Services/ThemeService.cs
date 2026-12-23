@@ -23,6 +23,9 @@ namespace OpenSmash.Launcher2.Services;
 /// </summary>
 public static class ThemeService
 {
+    /// <summary>A palette was put in (the pages that are not Avalonia's, the mod browser, take its colors from here).</summary>
+    public static event Action? Applied;
+
     public static void Apply(ThemePreset preset) => Apply(Color.Parse(preset.Accent), Color.Parse(preset.Background), Color.Parse(preset.Text));
 
     public static void Apply(Color accent, Color background, Color text)
@@ -102,6 +105,7 @@ public static class ThemeService
         r["TextControlForegroundPointerOver"] = r["TextBrush"];
 
         if (ThemedEmblem(accent, text) is { } emblem) r["EmblemImage"] = emblem;
+        Applied?.Invoke();
     }
 
     // The emblem in the palette's colors, as OpenSmash.Avalonia does it (Visuals/LauncherTheme.cs ApplyLogoTheme): the white

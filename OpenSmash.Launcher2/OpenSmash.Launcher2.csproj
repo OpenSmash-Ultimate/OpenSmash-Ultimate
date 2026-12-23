@@ -54,8 +54,9 @@
     <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/emblem-white.png" Link="Assets/emblem-white.png" />
     <EmbeddedResource Include="../locales/*.json" LogicalName="Locales.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../media/opensmash.ico" LogicalName="opensmash.ico" />
-    <!-- (Mods > Browse: the GameBanana page the other launchers show, in the system's web view) -->
-    <EmbeddedResource Include="../OpenSmash.Avalonia/Assets/MarketplaceHtml.html" LogicalName="MarketplaceHtml.html" />
+    <!-- (Mods > Browse: GameBanana's mods in the system's web view, Launcher2's own page; the other launchers keep
+         OpenSmash.Avalonia/Assets/MarketplaceHtml.html) -->
+    <EmbeddedResource Include="Assets/BrowseMods.html" LogicalName="BrowseMods.html" />
   </ItemGroup>
 
   <ItemGroup>

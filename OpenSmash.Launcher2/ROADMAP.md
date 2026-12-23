@@ -68,7 +68,8 @@ The release launcher shows GameBanana inside a WebView. The page source is `Mark
 with `MarketplaceBridge.cs`. Launcher2 options:
 
 - **A: Avalonia.Controls.WebView** (WebView2 on Windows, WebKit elsewhere). Reuses MarketplaceHtml and its install
-  messages as they are. Preferred, if the package works with Avalonia 12.1.
+  messages as they are. Preferred, if the package works with Avalonia 12.1. (Done; the page is now Launcher2's own
+  copy, `Assets/BrowseMods.html`, restyled to the launcher with the same messages.)
 - **B: native list from GameBanana's API.** It matches the rest of the launcher better, but means rewriting search,
   categories and file picking.
 

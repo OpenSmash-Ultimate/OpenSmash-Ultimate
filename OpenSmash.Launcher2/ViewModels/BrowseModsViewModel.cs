@@ -10,9 +10,9 @@ using OpenSmash.Launcher2.Services;
 namespace OpenSmash.Launcher2.ViewModels;
 
 /// <summary>
-/// Mods > Browse mods: GameBanana in the system's web view (Views/BrowseModsView.axaml.cs makes it), the page the other
-/// launchers show (OpenSmash.Avalonia/Assets/MarketplaceHtml.html). The page asks through messages and this answers them
-/// as OpenSmash.Avalonia/MarketplaceBridge.cs does:
+/// Mods > Browse mods: GameBanana in the system's web view (Views/BrowseModsView.axaml.cs makes it), Launcher2's own page
+/// (Assets/BrowseMods.html: the other launchers' MarketplaceHtml.html in this launcher's look, with the same messages).
+/// The page asks through messages and this answers them as OpenSmash.Avalonia/MarketplaceBridge.cs does:
 ///   ready             it is loaded: it is told what is installed (window.__osm.setInstalled, setInventory);
 ///   install / remove  a GameBanana mod (os_mods.py install &lt;id&gt; [file], remove-id &lt;id&gt;), its progress told back
 ///                     (window.__osm.status);
@@ -22,8 +22,17 @@ namespace OpenSmash.Launcher2.ViewModels;
 /// Ids and file ids must be numbers, links https to github.com: the page is GameBanana's content, so nothing it sends
 /// is run as it is.
 /// </summary>
-internal sealed partial class BrowseModsViewModel(ModsViewModel page) : PanelViewModel
+internal sealed partial class BrowseModsViewModel : PanelViewModel
 {
+    readonly ModsViewModel page;
+
+    public BrowseModsViewModel(ModsViewModel page)
+    {
+        this.page = page;
+        // (a theme chosen while the page is open: its colors go to it at once)
+        ThemeService.Applied += () => { if (IsReady) _ = RunScript(ThemeScript()); };
+    }
+
     public override string Title => UiText.T("Browse mods");
     public string PoweredBy => UiText.T("Powered by GameBanana");
 
@@ -48,14 +57,13 @@ internal sealed partial class BrowseModsViewModel(ModsViewModel page) : PanelVie
 
     // ---------------------------------------------------------------- the page
 
-    /// <summary>The page, ready for the web view: its messages through Avalonia's bridge, the launcher's fonts and colors.</summary>
+    /// <summary>The page, ready for the web view: the launcher's fonts and colors in it. (Its messages come through
+    /// Avalonia's invokeCSharpAction.)</summary>
     public string Html()
     {
-        using var stream = typeof(BrowseModsViewModel).Assembly.GetManifestResourceStream("MarketplaceHtml.html")!;
+        using var stream = typeof(BrowseModsViewModel).Assembly.GetManifestResourceStream("BrowseMods.html")!;
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd()
-            .Replace("const wv = window.chrome && window.chrome.webview;",
-                     "const wv = { postMessage: value => invokeCSharpAction(JSON.stringify(value)) };")
             .Replace("/*@osm-fonts*/", Fonts.Value)
             .Replace("</head>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + ThemeScript() + "});</script></head>");
     }
@@ -79,25 +87,33 @@ internal sealed partial class BrowseModsViewModel(ModsViewModel page) : PanelVie
         return css.ToString();
     });
 
-    /// <summary>The launcher's theme colors (Styles/Tokens.axaml, the chosen theme) as the page's CSS variables.</summary>
+    /// <summary>The launcher's theme colors (Services/ThemeService.cs, the chosen theme) as the page's CSS variables
+    /// (window.__osm.setTheme), and whether the theme is a light one.</summary>
     public static string ThemeScript()
     {
-        string Hex(string key, string fallback)
+        string Css(string key, string fallback)
         {
             if (Application.Current is { } app && app.TryGetResource(key, app.ActualThemeVariant, out var value))
             {
                 var color = value switch { ISolidColorBrush b => b.Color, Color c => c, _ => (Color?)null };
-                if (color is { } k) return $"#{k.R:x2}{k.G:x2}{k.B:x2}";
+                if (color is { } k)
+                    return k.A == 255 ? $"#{k.R:x2}{k.G:x2}{k.B:x2}"
+                                      : FormattableString.Invariant($"rgba({k.R},{k.G},{k.B},{k.A / 255.0:0.###})");
             }
             return fallback;
         }
         var colors = new Dictionary<string, string>
         {
-            ["--bg"] = Hex("BackgroundBrush", "#0b0b0f"), ["--bg-2"] = Hex("SurfaceBrush", "#15151b"), ["--bg-3"] = Hex("SurfaceRaisedBrush", "#1d1d25"),
-            ["--text"] = Hex("TextBrush", "#ffffff"), ["--muted"] = Hex("TextMutedBrush", "#a0a0ab"), ["--dim"] = Hex("TextDimBrush", "#70707a"),
-            ["--accent"] = Hex("AccentBrush", "#ff3b30"), ["--accent2"] = Hex("AccentHoverBrush", "#ff5a50"),
+            ["--bg"] = Css("BackgroundBrush", "#0b0b0f"), ["--surface"] = Css("SurfaceBrush", "#15151b"),
+            ["--raised"] = Css("SurfaceRaisedBrush", "#1d1d25"), ["--hover"] = Css("SurfaceHoverBrush", "#25252e"),
+            ["--text"] = Css("TextBrush", "#f4f4f6"), ["--muted"] = Css("TextMutedBrush", "#a0a0ab"), ["--dim"] = Css("TextDimBrush", "#70707a"),
+            ["--line"] = Css("LineBrush", "rgba(255,255,255,.11)"), ["--line-strong"] = Css("LineStrongBrush", "rgba(255,255,255,.24)"),
+            ["--accent"] = Css("AccentBrush", "#ff3b30"), ["--accent-hover"] = Css("AccentHoverBrush", "#ff5a50"),
+            ["--accent-soft"] = Css("AccentSoftBrush", "rgba(255,59,48,.18)"), ["--accent-fg"] = Css("AccentForegroundBrush", "#ffffff"),
+            ["--good"] = Css("GoodBrush", "#4ade80"), ["--warn"] = Css("WarnBrush", "#fbbf24"), ["--bad"] = Css("BadBrush", "#f87171"),
         };
-        return "Object.entries(" + JsonSerializer.Serialize(colors) + ").forEach(([key,value])=>document.documentElement.style.setProperty(key,value));";
+        bool light = Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Light;
+        return "window.__osm && window.__osm.setTheme(" + JsonSerializer.Serialize(colors) + "," + (light ? "true" : "false") + ");";
     }
 
     // ---------------------------------------------------------------- its messages

@@ -120,7 +120,9 @@ It asks the official lobby how busy it is, as the launchers do.
 Presets, Share and Browse's messages on the copy, and prints each `os_mods.py` call. It deletes mods, so it refuses a
 folder whose `tools\os_mods.py` is not the Mods stand-in (it says "Mods page checks"; it records its calls in
 `build\fake_tools.txt` and takes the mods' details from `build\fake_mods.json`). Browse's web view is not made in
-the harness (`OPENSMASH_WEBVIEW=0`); the page's messages are sent to its view model instead.
+the harness (`OPENSMASH_WEBVIEW=0`); the page's messages are sent to its view model instead, and it checks the page
+has its fonts and theme and that a theme chosen while it is open is sent to it. To look at the page itself, open
+`Assets/BrowseMods.html` in a browser (it reads GameBanana as it does in the launcher; its messages go to the console).
 `--mods-perf` (on a copy with the stand-in and many mods) times page switches with the Mods page read, and fails when
 the list makes all its rows rather than those in view.
 
@@ -181,9 +183,16 @@ behind it. Tabs:
   (`config\launch_presets.json`) instead of turning mods on and off.
 - **Plugins** (`PluginsViewModel`): `status`'s plugins, download, rebuild, add `.nro` files by hand.
 - **Presets** (`PresetsViewModel`): rename, the default (star), code patches, choose its mods, delete.
-- **Browse mods** (`BrowseModsViewModel`): GameBanana in a web view (`Avalonia.Controls.WebView`, WebView2), the
-  release launcher's `MarketplaceHtml.html` with its install messages. Ids are numbers only; plugins only from the
-  pinned GitHub list.
+- **Browse mods** (`BrowseModsViewModel`): GameBanana in a web view (`Avalonia.Controls.WebView`, WebView2), with
+  Launcher2's own page, `Assets/BrowseMods.html`: the release launcher's `MarketplaceHtml.html` (which the other
+  launchers keep) in this launcher's look, with the same messages to the view model. Category pills, a search ("/"
+  goes to it), a sort menu, and the list goes on as it is scrolled (24 at a time, with the total). A card's Install
+  takes the mod's one file; a moveset, or a mod with more than one file, opens its page to choose. A mod's page: its
+  pictures, likes, views and downloads, Install (the newest file) or Remove, a description that opens with
+  "Show more", Ultimate Moveset Compatibility's facts and requirements for a moveset (with Get for each), and every
+  file. The page takes the theme's colors (`ThemeService.Applied` sends a new theme to an open page) and only says
+  what the launcher's job cards do not: errors, and a result with no job behind it. Ids are numbers only; plugins
+  only from the pinned GitHub list.
 
 While a change runs, Play waits (`PlayService.ModsBusy`). Play's Modded mode links here ("Manage mods and presets").
 

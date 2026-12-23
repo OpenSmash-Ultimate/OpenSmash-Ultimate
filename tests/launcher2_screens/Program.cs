@@ -843,6 +843,23 @@ if (args.Contains("--mods-check"))
     Wait(browse.MessageAsync("{\"type\":\"remove\",\"modId\":\"5555\",\"name\":\"Cool Mod\"}"), "remove");
     Wait(browse.MessageAsync("not json"), "garbage");
     Tools();
+    // (the page itself: Launcher2's own, with the fonts and the theme put in; a theme chosen while it is open goes to it)
+    string page = browse.Html();
+    bool pageOk = page.Contains("window.__osm") && page.Contains("@font-face") && !page.Contains("/*@osm-fonts*/")
+                  && page.Contains("window.__osm.setTheme(") && page.Contains("invokeCSharpAction");
+    Console.WriteLine("  page: " + page.Length + " chars, fonts and theme in: " + pageOk);
+    if (!pageOk) failures++;
+    int scriptsBefore = scripts.Count;
+    var res = Application.Current!.Resources;
+    var (wasAccent, wasBackground, wasText) = ((Avalonia.Media.Color)res["AccentColor"]!, (Avalonia.Media.Color)res["BackgroundColor"]!, (Avalonia.Media.Color)res["TextColor"]!);
+    OpenSmash.Launcher2.Services.ThemeService.Apply(Avalonia.Media.Color.Parse("#268bd2"), Avalonia.Media.Color.Parse("#fdf6e3"), Avalonia.Media.Color.Parse("#073642"));
+    Settle();
+    bool pushed = scripts.Skip(scriptsBefore).Any(s => s.Contains("setTheme(") && s.Contains("\"--bg\":\"#fdf6e3\"") && s.EndsWith(",true);"));
+    Console.WriteLine("  theme change pushed to the page: " + pushed);
+    if (!pushed) failures++;
+    scripts.RemoveRange(scriptsBefore, scripts.Count - scriptsBefore);
+    OpenSmash.Launcher2.Services.ThemeService.Apply(wasAccent, wasBackground, wasText);
+    Settle();
     foreach (string s in scripts) Console.WriteLine("  script: " + (s.Length > 160 ? s[..160] + "…" : s));
     browse.MessageAsync("{\"type\":\"escape\"}").Wait();
     Settle();
