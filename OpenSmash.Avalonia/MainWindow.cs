@@ -25,7 +25,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(string[] args,string? launcherDirectory=null,bool enableBackgroundActions=true)
     {
         _backgroundActions=enableBackgroundActions;
-        Title="OpenSmash";WindowDecorations=Avalonia.Controls.WindowDecorations.None;CanResize=true;MinWidth=640;MinHeight=360;
+        Title=Updater.WindowTitle("OpenSmash");WindowDecorations=Avalonia.Controls.WindowDecorations.None;CanResize=true;MinWidth=640;MinHeight=360;
         Background=Avalonia.Media.Brush.Parse("#050505");Width=1440;Height=810;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Content=Surface;
         InitializeWindowsChrome();

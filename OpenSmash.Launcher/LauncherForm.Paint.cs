@@ -611,6 +611,13 @@ namespace OpenSmash.Launcher
             float ww = Theme.Label(g, "OPENSMASH", FD(21 * s), A(Theme.Text), wx, 0, HeaderH * s, 0.84f * s);
             float ww2 = Theme.Label(g, "-ULTIMATE", FD(21 * s), A(Theme.Dim), wx + ww + 0.84f * s, 0, HeaderH * s, 0.84f * s);
             AddHit("brand", mx, my, mark + 10 * s + ww + ww2, mark);
+            if (OpenSmash.Core.Updater.TestLabel is string test)   // (a pre-release says so on every page, under the name: nothing beside it moves)
+            {
+                var tf = FB(10 * s, true);
+                float tw = Theme.TextWidth(g, test, tf, s), th = 14 * s, ty = 45 * s;
+                using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, wx, ty, tw + 10 * s, th);
+                Theme.Label(g, test, tf, A(Color.White), wx + 5 * s, ty, th, s);
+            }
             if (_view != "home" || AccountMode) PaintDiscordHeader(g, wx + ww + 0.84f * s + ww2 + 36 * s, HeaderH * s / 2);   // (LauncherForm.Discord.cs; home: the right column's; the v0.5.0 account: on every page)
 
             // Window buttons

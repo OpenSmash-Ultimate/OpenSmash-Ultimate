@@ -238,7 +238,7 @@ namespace OpenSmash.Launcher
             _pythonExe = ModManagerProcess.FindPython(repo, buildDir);
 
             // Window setup
-            Text = "OpenSmash-Ultimate";
+            Text = OpenSmash.Core.Updater.WindowTitle("OpenSmash-Ultimate");
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = C_BG;

@@ -65,6 +65,7 @@ static partial class Tests
             GameRestart(Path.Combine(root, "restart"));
             GameClose();
             PresetStoreChecks(Path.Combine(root, "presets"));   // (PresetTests.cs: 0.6.0's launch presets, the file)
+            TestLabel(Path.Combine(root, "test-label"));
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
@@ -743,6 +744,63 @@ static partial class Tests
         Check(CommunityFeed.Every == TimeSpan.FromSeconds(60), "the lobby's own pages asked again every 60 s (the Avalonia launcher's)");
         Check((TimeSpan)typeof(LauncherForm).GetField("LobbyEvery", Any)!.GetValue(null)! == TimeSpan.FromMinutes(5), "Windows: the lobby's own pages asked again every 5 minutes");
         Check(OpenSmash.Core.CommunityPoll.Parse(null) == TimeSpan.FromMinutes(5), "the accounts service asked again every 5 minutes");
+    }
+
+    // A pre-release says TEST VERSION and its version under the name in the top bar and in the window's title, on every
+    // page and at the smallest window; a version without suffix draws not one pixel more.
+    // (LAUNCHER_TEST_LABEL=<folder> keeps the pictures)
+    static void TestLabel(string repo)
+    {
+        string? keep = Environment.GetEnvironmentVariable("LAUNCHER_TEST_LABEL");
+        if (!string.IsNullOrEmpty(keep)) Directory.CreateDirectory(keep);
+        Directory.CreateDirectory(repo);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(LauncherForm);
+        try
+        {
+            foreach (var (w, h) in new[] { (1280, 720), (854, 480) })
+                foreach (string page in new[] { "home", "settings" })
+                {
+                    var shots = new List<System.Drawing.Bitmap>(); var places = new List<string>();
+                    foreach (string v in new[] { "0.6.4", "0.0.0-dev", "0.6.4-rc.12" })
+                    {
+                        OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(v);
+                        using var form = new LauncherForm(repo, repo, Path.Combine(repo, "build"), preview: true);
+                        Check(form.Text == "OpenSmash-Ultimate" + (v.Contains("rc") ? " - TEST VERSION " + v : ""), v + ": the window's title is " + form.Text);
+                        form.StartPosition = FormStartPosition.Manual; form.Location = new System.Drawing.Point(-20000, -20000);
+                        form.MinimumSize = System.Drawing.Size.Empty; form.ClientSize = new System.Drawing.Size(w, h);
+                        form.Show(); Application.DoEvents();
+                        type.GetField("_view", flags)!.SetValue(form, page); type.GetField("_paintedView", flags)!.SetValue(form, page);
+                        foreach (var (f, at) in new[] { ("_viewAt", -10d), ("_heroAt", -10d), ("_shownAt", 0d) }) type.GetField(f, flags)!.SetValue(form, at);
+                        using (var warm = new System.Drawing.Bitmap(w, h)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, w, h));
+                        Thread.Sleep(900); Application.DoEvents();
+                        var bmp = new System.Drawing.Bitmap(w, h); form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, w, h)); shots.Add(bmp);
+                        places.Add(string.Join("|", ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>()));
+                        if (!string.IsNullOrEmpty(keep)) bmp.Save(Path.Combine(keep, $"windows-{page}-{w}-{v}.png"));
+                        form.Close();
+                    }
+                    // (the lines behind the page move: looked at is the label's own colour, and that every link and button stays)
+                    float s = h / 720f;
+                    System.Drawing.Rectangle Label(System.Drawing.Bitmap a)
+                    {
+                        var red = Theme.Accent; int x0 = w, y0 = h, x1 = -1, y1 = -1;
+                        for (int y = (int)(42 * s); y < (int)(63 * s); y++)
+                        {
+                            int from = -1, to = -1, n = 0;
+                            for (int x = (int)(80 * s); x < (int)(420 * s); x++) { var c = a.GetPixel(x, y); if (Math.Abs(c.R - red.R) + Math.Abs(c.G - red.G) + Math.Abs(c.B - red.B) < 24) { if (from < 0) from = x; to = x; n++; } }
+                            if (n < 60 * s) continue;
+                            x0 = Math.Min(x0, from); x1 = Math.Max(x1, to); y0 = Math.Min(y0, y); y1 = y;
+                        }
+                        return x1 < 0 ? System.Drawing.Rectangle.Empty : System.Drawing.Rectangle.FromLTRB(x0, y0, x1 + 1, y1 + 1);
+                    }
+                    Check(Label(shots[0]).IsEmpty && Label(shots[1]).IsEmpty, $"{page} {w}x{h}: no label for a version without suffix, nor for a local build");
+                    var box = Label(shots[2]);
+                    Check(box.Width > 100 * s && box.Right <= 330 * s && box.Top >= 43 * s && box.Bottom <= 61 * s, $"{page} {w}x{h}: the label is under the name ({box})");
+                    Check(places.Distinct().Count() == 1, $"{page} {w}x{h}: every link and button where it is without the label");
+                    foreach (var b in shots) b.Dispose();
+                }
+        }
+        finally { OpenSmash.Core.Updater.TestCurrent = null; }
     }
 
     // (by hand: LAUNCHER_TEST_RENDER=<folder> draws the PROFILE page's column - the home page's before 0.6.0 - and the remap page off screen into PNGs)

@@ -43,6 +43,12 @@ namespace OpenSmash.Core
         /// <summary>a pre-release of a version ("0.6.4-rc.2"); a local build (0.0.0-dev) is none</summary>
         public static bool IsPreRelease(SemVer v) => v != null && v.IsPreRelease && (v.Major | v.Minor | v.Patch) != 0;
 
+        /// <summary>"TEST VERSION 0.6.4-rc.5" for a pre-release, null for any other: the top bar and the window's title</summary>
+        public static string TestLabel => IsPreRelease(Current) ? "TEST VERSION " + Current : null;
+
+        /// <summary>a window's title, with the test version's name behind it</summary>
+        public static string WindowTitle(string name) => TestLabel == null ? name : name + " - " + TestLabel;
+
         /// <summary>(0.6.4) the commit this launcher was built from (release.yml: -p:OpenSmashCommit), null for another build. In
         /// a release it is also the commit of the files that belong to it (StaleGame: said when they are another version's)</summary>
         public static string OwnCommit

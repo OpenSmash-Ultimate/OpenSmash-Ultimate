@@ -197,6 +197,11 @@ static class Program
             Check((got = await Does("0.6.4")) == "0.6.5-rc.1 launcher game", "who chose testing gets 0.6.5-rc.1 (" + got + ")");
             // versions
             Check(!Updater.IsPreRelease(SemVer.Parse("0.0.0-dev")) && Updater.Channel(null, SemVer.Parse("0.0.0-dev")) == "stable", "a local build is no pre-release");
+            foreach (var (v, label) in new[] { ("0.6.4-rc.5", "TEST VERSION 0.6.4-rc.5"), ("0.6.4", null), ("0.0.0-dev", null) })
+            {
+                Updater.TestCurrent = SemVer.Parse(v);
+                Check(Updater.TestLabel == label && Updater.WindowTitle("OpenSmash") == (label == null ? "OpenSmash" : "OpenSmash - " + label), v + ": " + (label ?? "no test label"));
+            }
             var v063 = SemVer.Parse("0.6.3"); var vrc2 = SemVer.Parse("0.6.4-rc.2");
             Check(StaleGame.Check(vrc2, null, null, old, null, rc2)?.Reason == "sources_other", "rc.2's launcher, v0.6.3's files, GitHub not known: said");
             Check(StaleGame.Check(vrc2, vrc2, rc2, old, null, rc2)?.Reason == "sources_behind", "... with the release known: said as before");
