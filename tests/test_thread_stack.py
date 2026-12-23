@@ -1,7 +1,7 @@
 """What the rollback saves of a thread's stack (runtime/linux/win32.c NtCurrentTeb: from the stack pointer up to
 StackBase) holds nothing of the system's own: the thread's structure, its thread-local variables, errno
-(tools/dev/stacktest.c). On glibc they lie at the end of the same block, where StackBase was until now: a load put
-an old copy of them back, and the game died in the next wait (Linux, 0.6.0). The second test takes that old top on
+(tools/dev/stacktest.c). On glibc they lie at the end of the same block, where StackBase was until now: a load puts
+an old copy of them back, probably why the game died in the next wait (Linux, 0.6.0). The second test takes that old top on
 purpose, and there the check must see it. Linux on x86-64 and macOS on Apple silicon."""
 from pathlib import Path
 import os

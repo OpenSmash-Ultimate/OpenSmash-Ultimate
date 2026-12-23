@@ -1733,7 +1733,7 @@ __attribute__((weak)) int rt_fiber_stack(void **base, void **limit) { (void)base
  * The top of a thread CreateThread made is its entry function's frame, not the end of the block: glibc keeps the
  * thread's own structure (struct pthread) and its thread-local variables at the end of the same block, and
  * pthread_getattr_np counts them in. The rollback saves the stack up to StackBase and puts it back at a load: with
- * them inside, a load put an old copy of glibc's own data back (the crash in the next wait, Linux 0.6.0).
+ * them inside, a load puts an old copy of glibc's own data back (probably 0.6.0's crash in the next wait on Linux).
  * tests/test_thread_stack.py checks it. */
 void *NtCurrentTeb(void) {
     static __thread NT_TIB tib;
