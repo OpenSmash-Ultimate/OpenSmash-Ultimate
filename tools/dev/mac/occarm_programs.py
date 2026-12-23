@@ -225,18 +225,18 @@ def mix(seed, count, size=0, calls=False, source=()):
                 ws.append(rng.choice((0x54000000 | rng.randrange(14), 0x54000000 | rng.randrange(14), 0x14000000,
                                       0x34000000 | rng.getrandbits(1) << 24 | rng.getrandbits(1) << 31 | a,
                                       0x36000000 | rng.getrandbits(1) << 24 | rng.getrandbits(1) << 31 | rng.getrandbits(5) << 19 | a)))
-            elif r < (.42 if calls else .36):   # (and a cmp: flags do not live over a call)
+            elif r < (.42 if calls else .36):   # (and mostly a cmp: else the flags live over it)
                 to_fix.append((f, len(ws), "call"))
-                ws += [0x94000000, 0xEB00001F | a << 5 | b << 16]
+                ws += [0x94000000, 0xEB00001F | a << 5 | b << 16][:rng.choice((1, 2, 2))]
             elif r < .37:
-                ws += [0xD63F0000 | rng.choice((a, a, 30)) << 5, 0xEB00001F | a << 5]
+                ws += [0xD63F0000 | rng.choice((a, a, 30)) << 5, 0xEB00001F | a << 5][:rng.choice((1, 2, 2))]
             elif r < .375:
                 to_fix.append((f, len(ws), "tail"))   # (a conditional jump to another function)
                 ws.append(rng.choice((0x54000000 | rng.randrange(14), 0x34000000 | rng.getrandbits(1) << 24 | rng.getrandbits(1) << 31 | a)))
             elif r < .38:
-                ws += [0xD4000001 | rng.getrandbits(16) << 5, 0xEB00001F | a << 5]
+                ws += [0xD4000001 | rng.getrandbits(16) << 5, 0xEB00001F | a << 5][:rng.choice((1, 2))]
             elif r < .385:
-                ws += rng.choice(([0xD53BE040 | a, 0xEB00001F | b << 5], [0xD53BD040 | a], [0xD51B4400 | a], [0xD51B4420 | a], [0xD53B4400 | a],
+                ws += rng.choice(([0xD53BE040 | a, 0xEB00001F | b << 5], [0xD53BE040 | a], [0xD53BD040 | a], [0xD51B4400 | a], [0xD51B4420 | a], [0xD53B4400 | a],
                                   [0x927D3400 | a << 5 | a, 0x8B1D0000 | a << 5 | a, 0xD50B7420 | a]))
             elif r < .39 and a != b and len(use) > 3:   # a jump table: the index may be past it
                 c = rng.choice([x for x in use if x not in (a, b)])

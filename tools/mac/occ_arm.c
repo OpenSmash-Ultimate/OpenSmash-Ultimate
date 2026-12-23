@@ -68,7 +68,7 @@ enum { K_PLAIN, K_NOP, K_CONST, K_ADDI, K_MEM, K_B, K_BCOND, K_CBZ, K_TBZ, K_BL,
 enum { R = 1, W = 2 };
 typedef struct { u8 pos, g, rw; } Fld;
 typedef struct {
-    u32 w; u8 k, nf, fr, fw, sf, mode, rd, rn, rm, why; Fld f[4];
+    u32 w; u8 k, nf, fr, fw, sf, mode, rd, rn, rm, why, keep; Fld f[4];             /* keep: a call the flags live over */
     u64 use, def; i64 imm; u32 target;
 } Ins;
 enum { M_OFF, M_POST, M_PRE, M_REG, M_STRUCT };
@@ -85,7 +85,7 @@ typedef struct {
     u32 *c; u32 nc, cc; Fix *fix; u32 nfix, cfix; Ext *ext; u32 next, cext; Site *site; u32 nsite, csite; u32 *tabat; u32 ntabs, ctabs;
     /* the function */
     i32 home[32]; u32 slot[32];          /* a host register, or -1: slot (bytes from sp) */
-    u8 framed, careful, exact, hasex, ctx; u32 saved, dsaved, frame, exslot; u64 used;
+    u8 framed, careful, exact, hasex, ctx; u32 saved, dsaved, frame, exslot, flslot; u64 used;
     /* the state */
     u64 inreg, dirty, konst; u64 k[32]; i32 ag[2]; u8 alast;
     const char *why[16]; u32 nwhy;
@@ -750,7 +750,6 @@ static void function(J *j, const Fn *f) {
             k->gen |= x->def;
             if (x->fr && !fl[3 * b + 1]) fl[3 * b] = 1;
             if (x->fw) fl[3 * b + 1] = 1;
-            if (call || x->k == K_TICKS) { if (!fl[3 * b + 1]) fl[3 * b + 1] = 2; else if (fl[3 * b + 1] == 1) fl[3 * b + 1] = 1; }
         }
         Ins *x = &j->i[k->end - 1]; u32 pc = f->start + 4 * (k->end - 1);
         if ((x->k == K_B || x->k == K_BCOND || x->k == K_CBZ || x->k == K_TBZ) && inside(j, x->target)) k->succ[k->nsucc++] = j->blk_of[(x->target - f->start) / 4];
@@ -758,18 +757,21 @@ static void function(J *j, const Fn *f) {
         if (!ends(x) && b + 1 < j->nb) k->succ[k->nsucc++] = b + 1;
         if (!ends(x) && b + 1 == j->nb) k->Luse |= ~k->Lkill;
     }
-    /* flags: one read after a call, or at the entry, that no instruction here wrote */
-    for (int more = 1; more;) { more = 0; for (u32 b = j->nb; b--;) {
+    /* flags: live into each block (a call leaves them as they are: they are the function's own), and the calls they live over,
+     * whose code keeps them in the frame; what lands on a pad finds the ones its call had */
+    int keeps = 0;
+    for (int more = 1, last = 0; more || !last;) { last = !more; more = 0; for (u32 b = j->nb; b--;) {
         Blk *k = &j->b[b]; int o = 0; for (int s = 0; s < k->nsucc; s++) o |= fl[3 * k->succ[s] + 2];
         if (k->tab != ~0u) for (u32 i = 0; i < in->tab[k->tab].n; i++) o |= fl[3 * j->blk_of[(in->targets[in->tab[k->tab].first + i] - f->start) / 4] + 2];
-        int v = fl[3 * b] | (o && !fl[3 * b + 1]); if (o && fl[3 * b + 1] == 2) { j->left = LEFT_FLAGS; free(fl); return; }
+        int v = fl[3 * b] | (o && !fl[3 * b + 1]);
+        if (j->careful || last) { v = o; for (u32 q = k->end; q-- > k->first;) {
+            Ins *x = &j->i[q]; int call = x->k == K_BL || x->k == K_BLR || x->k == K_SVC || x->k == K_TICKS;
+            const Pad *p = j->careful && (x->k == K_BL || x->k == K_BLR) ? pad_at(in, f->start + 4 * q) : 0;
+            if (p && inside(j, p->lp)) v |= fl[3 * j->blk_of[(p->lp - f->start) / 4] + 2];
+            if (call && last && v) x->keep = 1, keeps = 1;
+            if (x->fw) v = 0;
+            if (x->fr) v = 1; } }
         if (v != fl[3 * b + 2]) fl[3 * b + 2] = (u8)v, more = 1; } }
-    for (u32 b = 0; b < j->nb && !j->left; b++) { int st = 0; for (u32 q = j->b[b].first; q < j->b[b].end; q++) {   /* (inside a block) */
-        Ins *x = &j->i[q]; if (x->fr && st == 2) j->left = LEFT_FLAGS; if (x->fw) st = 1; if (x->k == K_BL || x->k == K_BLR || x->k == K_SVC || x->k == K_TICKS) st = 2; }
-        if (st == 2) { int o = 0; Blk *k = &j->b[b]; for (int s = 0; s < k->nsucc; s++) o |= fl[3 * k->succ[s] + 2]; if (o) j->left = LEFT_FLAGS; } }
-    if (j->careful) for (u32 q = 0; q < n; q++) {                                      /* (nor into a landing pad) */
-        const Pad *p = j->i[q].k == K_BL || j->i[q].k == K_BLR ? pad_at(in, f->start + 4 * q) : 0;
-        if (p && inside(j, p->lp) && fl[3 * j->blk_of[(p->lp - f->start) / 4] + 2]) j->left = LEFT_FLAGS; }
     int flin = fl[2]; if (j->left) { free(fl); return; }
     for (int more = 1; more;) { more = 0; for (u32 b = j->nb; b--;) {
         Blk *k = &j->b[b]; u64 H = 0, L = 0;
@@ -804,6 +806,7 @@ static void function(J *j, const Fn *f) {
             if (j->home[g] < 0) j->slot[g] = 8 * slots++, in->stats[3]++;
         }
         if (j->hasex) { slots += slots & 1; j->exslot = 8 * slots; slots += 2; }
+        if (keeps) j->flslot = 8 * slots++;
         j->saved = hosts; int pairs = 0; for (int r = 19; r < 29; r += 2) pairs += (hosts >> r & 3) != 0; for (int r = 8; r < 16; r += 2) pairs += (j->dsaved >> r & 3) != 0;
         j->frame = 16 * pairs + (8 * slots + 15 & ~15u); in->stats[4]++;
     }
@@ -824,7 +827,10 @@ static void function(J *j, const Fn *f) {
             j->c[at] = 0x35000000 | (j->nc - at) << 5 | T0;
         }
 #endif
-        for (u32 q = k->first; q < k->end; q++) { x = &j->i[q]; insn(j, x, f->start + 4 * q, next); if (j->left) { free(fl); return; } }
+        for (u32 q = k->first; q < k->end; q++) { x = &j->i[q];
+            if (x->keep) { e(j, 0xD53B4200 | T0); stx(j, T0, 31, j->flslot); }          /* mrs x14, nzcv */
+            insn(j, x, f->start + 4 * q, next); if (x->keep && !FAULT(38)) { ldx(j, T0, 31, j->flslot); e(j, 0xD51B4200 | T0); }
+            if (j->left) { free(fl); return; } }
         if (ends(x)) continue;
         if (next != ~0u) { if (x->k != K_BCOND && x->k != K_CBZ && x->k != K_TBZ && x->k != K_TRAP) conform(j, wantH(j, next), wantC(j, next)); }
         else if (entry_of(j, f->start + f->size)) tail(j, f->start + f->size);
@@ -834,7 +840,8 @@ static void function(J *j, const Fn *f) {
         Site *t = &j->site[s]; t->stub = j->nc; mb(j); u32 b = j->blk_of[(t->lp - f->start) / 4];
         if (t->any && !FAULT(23)) e(j, 0x92800001); else subr(j, 1, j->home[SP], MB);
         movk(j, 2, in->base + t->lp + 4 * FAULT(33)); ext(j, X_BL, S_LANDED);
-        j->inreg = j->dirty = j->konst = 0; j->ag[0] = j->ag[1] = -1; mb(j); conform(j, j->b[b].H, 0); go(j, 0x14000000, 0, b);
+        j->inreg = j->dirty = j->konst = 0; j->ag[0] = j->ag[1] = -1; mb(j); conform(j, j->b[b].H, 0);
+        if (fl[3 * b + 2] && !FAULT(39)) { ldx(j, T0, 31, j->flslot); e(j, 0xD51B4200 | T0); } go(j, 0x14000000, 0, b);
     }
 #ifdef OCC_TEST
     for (u32 b = 0; in->way && b < j->nb; b++) {                                       /* a way into each block: the context right, the flags from the FPSR's top bits */

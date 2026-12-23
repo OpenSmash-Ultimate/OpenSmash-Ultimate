@@ -59,7 +59,8 @@ FAULTS = {1: "a callee-saved register is not written back before a call", 2: "an
           24: "the registers a runtime call destroys not read back", 25: "a trap's address", 26: "SP read as a host address",
           27: "clrex does nothing", 28: "blr x30", 29: "an index register's extension", 30: "a system call's number",
           31: "a return without x19-x28", 32: "a register the next block wants in the context is not", 33: "a landing pad's address",
-          34: "x19-x28 not read back after a hooked call", 35: "arithmetic on a constant", 36: "a register without a host register not stored", 37: "a store-exclusive narrower than its load compares the whole of what was loaded"}
+          34: "x19-x28 not read back after a hooked call", 35: "arithmetic on a constant", 36: "a register without a host register not stored", 37: "a store-exclusive narrower than its load compares the whole of what was loaded",
+          38: "the flags not put back after a call", 39: "the flags not put back at a landing pad"}
 
 
 def write(path, text):
