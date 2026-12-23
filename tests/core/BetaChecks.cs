@@ -188,14 +188,17 @@ static class BetaChecks
             // (a line of paths and a long run of spaces took the server's first version 15 s)
             foreach (string l in new[] { string.Concat(Enumerable.Repeat("C:\\a ", 800)) + new string(' ', 4000), string.Concat(Enumerable.Repeat("C:\\a" + new string(' ', 75), 100)), "C:\\a" + new string(' ', 7990) + "x" })
             {
-                var one = System.Diagnostics.Stopwatch.StartNew(); BetaPaths.Hide(l);
-                check(one.ElapsedMilliseconds < 1000, "beta data: a line of paths and spaces, " + l.Length + " characters: " + one.ElapsedMilliseconds + " ms");
+                var (quick, took) = Slow(() => BetaPaths.Hide(l), 20);
+                check(quick, "beta data: a line of paths and spaces, " + l.Length + " characters: " + took);
             }
             bool slow = false; try { BetaPaths.Hide(string.Concat(Enumerable.Repeat("D:\\a b\n", 1000)), -1); } catch (TimeoutException) { slow = true; }
             check(slow, "beta data: a cleaning that takes too long says so (its text is not sent)");
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            foreach (string u in new[] { "x", "a@", "1.", "a.a@a.", "C:/Users/", "[net] ", "C:\\a ", "/home/a ", "\\\\", "../", "a.nca" }) BetaClean.Log(string.Concat(Enumerable.Repeat(u, 560000 / u.Length)), root, new[] { Me });
-            check(clock.ElapsedMilliseconds < 20000, "beta data: 6 logs of 560 KB in one line each: " + clock.ElapsedMilliseconds + " ms");
+            foreach (string u in new[] { "x", "a@", "1.", "a.a@a.", "C:/Users/", "[net] ", "C:\\a ", "/home/a ", "\\\\", "../", "a.nca" })
+            {
+                string log = string.Concat(Enumerable.Repeat(u, 560000 / u.Length));
+                var (quick, took) = Slow(() => { if (BetaClean.Log(log, root, new[] { Me }) == BetaPaths.Dropped) throw new TimeoutException(); }, 40);
+                check(quick, "beta data: a log of 560 KB in one line of \"" + u + "\": " + took);
+            }
 
             File.WriteAllText(P("config", "online_name.txt"), "# your name\n" + Me + "\n");
             foreach (string f in Directory.GetFiles(Path.Combine(mine, "queue"))) File.Delete(f);
@@ -273,6 +276,30 @@ static class BetaChecks
             BetaReport.TestVersion = null; BetaReport.TestFolder = null;
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
+    }
+
+    // Is a cleaning slow in itself, or is the PC (a CI machine) busy? Its processor time against a fixed job's, run right before it in this
+    // process: at most limit times as much, in the best of three goes. A go that a time limit of the cleaning ended does not count.
+    static readonly string FixedText = string.Concat(Enumerable.Range(0, 6000).Select(i => $"12:{10 + i % 50}:07  [boot] step {i}: reading part-{i * 7919L % 1000}.bin, {i % 97} ms, x = 0x{i * 2654435761L % 4294967296L:x}, done and well\n"));
+    static readonly Regex FixedJob = new Regex(@"(?<![A-Za-z])[a-z]+(?=[\s,:]|$)|0x[0-9a-f]{4,}|\b\d+\b(?! ms)", RegexOptions.CultureInvariant);
+    static double Cpu(Action job)
+    {
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        var before = me.TotalProcessorTime; job(); me.Refresh();
+        return (me.TotalProcessorTime - before).TotalMilliseconds;
+    }
+    static (bool Ok, string Said) Slow(Action job, double limit)
+    {
+        double best = double.MaxValue, ms = 0, one = 0; int goes = 0;
+        for (; goes < 3 && best > limit; goes++)
+        {
+            double fixedMs = Math.Max(1, Cpu(() => { for (int i = 0; i < 3; i++) FixedJob.Replace(FixedText, "-"); })), t;
+            try { t = Cpu(job); } catch (TimeoutException) { continue; }   // (a search's own limit too: RegexMatchTimeoutException)
+            if (t / fixedMs < best) { best = t / fixedMs; ms = t; one = fixedMs; }
+        }
+        string said = best == double.MaxValue ? "ended by its time limit, " + goes + " times" : $"{best:0.00} times the fixed job ({ms:0} ms against {one:0}), at most {limit}";
+        if (goes > 1 && best <= limit) Console.WriteLine("note: needed " + goes + " goes: " + said);
+        return (best <= limit, said);
     }
 
     // (the server's cleaning is held to the same examples: beta-send tests/addresses.json)
