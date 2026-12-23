@@ -152,6 +152,9 @@ static struct {
 } L = {SRWLOCK_INIT, CONDITION_VARIABLE_INIT};
 
 static u64 now_ms_(void) { return rt_now_ns() / 1000000; }
+/* (lock held) more than ms since heard, with the time read under the same lock as heard was written: a time read before
+ * the lock can be older than one another thread stored meanwhile, and t - heard would then wrap to a long silence */
+static int silent_for(u64 t, u64 heard, u64 ms) { return t > heard && t - heard > ms; }
 static u32 get_u32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
 static void put_u32(u8 *p, u32 v) { memcpy(p, &v, 4); }
 static u16 get_u16(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
@@ -230,8 +233,8 @@ static DWORD WINAPI ldn_agent(LPVOID unused) {   /* advertising, keeping in touc
     u64 last = 0;
     for (;;) {
         Sleep(250);
-        u64 t = now_ms_();
         AcquireSRWLockExclusive(&L.lock);
+        u64 t = now_ms_();   /* (under the lock: ldn_receive stamps host_heard and node_heard under it) */
         int tick = t - last >= 1000;
         if (tick) last = t;
         if (net_backend) {
@@ -243,10 +246,16 @@ static DWORD WINAPI ldn_agent(LPVOID unused) {   /* advertising, keeping in touc
             if (tick) ldn_send(net_broadcast_ip(), LM_ADVERTISE, L.net, NI_SIZE);
             if (tick) test_room_save();
             for (int i = 1; i < 8; i++)
-                if (L.net[NODE(i) + 0xB] && t - L.node_heard[i] > 6000) drop_node(i);
+                if (L.net[NODE(i) + 0xB] && silent_for(t, L.node_heard[i], 6000)) {
+                    if (net_log()) fprintf(stderr, "[net] ldn: node %d not heard from for %llu ms\n", i, t - L.node_heard[i]);
+                    drop_node(i);
+                }
         } else if (L.state == LS_CONNECTED) {
             if (tick) ldn_send(get_u32(L.net + NODE(0)), LM_KEEP, L.net + NI_SESSION, 16);
-            if (t - L.host_heard > 6000) lost_network(DR_SIGNAL_LOST);
+            if (silent_for(t, L.host_heard, 6000)) {
+                if (net_log()) fprintf(stderr, "[net] ldn: the host not heard from for %llu ms\n", t - L.host_heard);
+                lost_network(DR_SIGNAL_LOST);
+            }
         }
         int in_room = L.state == LS_AP_CREATED || L.state == LS_CONNECTED, players = L.net[NI_NODE_COUNT], most = L.net[NI_NODE_MAX];
         u32 host_ip = get_u32(L.net + NODE(0));
@@ -260,8 +269,8 @@ static void ldn_receive(u32 from, const u8 *p, u32 n) {
     if (n < 4 || p[0] != 'L') return;
     const u8 *m = p + 4;
     u32 len = n - 4;
-    u64 t = now_ms_();
     AcquireSRWLockExclusive(&L.lock);
+    u64 t = now_ms_();   /* (under the lock, as ldn_agent reads it) */
     switch (p[1]) {
     case LM_ADVERTISE: {
         if (len < NI_SIZE || get_u32(m + NODE(0)) != from) break;   /* (only a network's host advertises it) */
@@ -636,16 +645,16 @@ static void scan(Cpu *c, u64 out, u64 count_p, i32 room, u64 filter) {
         if (L.list_done != seq && net_log()) fprintf(stderr, "[net] ldn: no room list from the lobby in time\n");
         ReleaseSRWLockExclusive(&L.lock);
     }
-    u64 t = now_ms_();
     i32 found = 0;
     /* (the room picked in F1's browser or by a Discord "Join", net_rooms_pick, first: over another network (net_backend.h)
      * the rooms answer in any order and nothing else puts it there; a lobby's LIST already has it first) */
     u32 picked = net_backend ? net_rooms_picked() : 0;
     AcquireSRWLockShared(&L.lock);
+    u64 t = now_ms_();   /* (under the lock: a room stamped after an earlier read would wrap to a stale one) */
     for (int pass = picked ? 0 : 1; pass < 2; pass++)
     for (int i = 0; i < SEEN_NETWORKS && found < room; i++) {
         const u8 *n = L.seen[i].info;
-        if (!L.seen[i].at || t - L.seen[i].at > 3500) continue;
+        if (!L.seen[i].at || silent_for(t, L.seen[i].at, 3500)) continue;
         if (picked && (get_u32(n + NODE(0)) == picked) != (pass == 0)) continue;
         if (L.state == LS_AP_CREATED && !memcmp(n + NI_SESSION, L.net + NI_SESSION, 16)) continue;
         if ((flags & 1) && memcmp(n + NI_LCID, P(void, filter), 8)) continue;
@@ -692,8 +701,8 @@ static void join(Cpu *c, const u8 *session, u64 user, u16 version) {
         /* The yuzu room channel is reliable. Repeating Connect can add duplicate
          * stations in legacy peers; native UDP still retries once a second. */
         if (!net_backend || !tries) ldn_send(host, LM_JOIN, ask, sizeof ask);
-        u64 until = now_ms_() + 1000;
-        while (!L.join_answer && now_ms_() < until) SleepConditionVariableSRW(&L.changed, &L.lock, (DWORD)(until - now_ms_()), 0);
+        u64 until = now_ms_() + 1000, now;
+        while (!L.join_answer && (now = now_ms_()) < until) SleepConditionVariableSRW(&L.changed, &L.lock, (DWORD)(until - now), 0);
     }
     int accepted = L.join_answer == 1;
     if (accepted) {
