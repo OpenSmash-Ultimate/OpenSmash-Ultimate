@@ -3,7 +3,7 @@
 needs: the one that knows the page opens it and the write goes on, with errno and the last error as
 they were; an address no handler knows is left to the crash report. Nothing on that way allocates.
 And VirtualQuery's two ways, the kernel's PROCMAP_QUERY and /proc/self/maps read by hand, give the
-same answers over the whole address space. Skipped where there is no clang or the system is another."""
+same answers over the whole address space; GetWriteWatch tells of committed pages only. Skipped where there is no clang or the system is another."""
 from pathlib import Path
 import platform
 import shutil
@@ -78,6 +78,28 @@ int main(void) {
         a = h1; n++;
     }
     CHECK(n > 5);
+    /* the write watch: committed pages only, whatever the range */
+    if (!strncmp(rt_ww_mode(), "kernel", 6)) {
+        static void *pg[64];
+        ULONG_PTR c = 64; ULONG g;
+        unsigned char *w = VirtualAlloc(NULL, 1ull << 34, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE);
+        CHECK(w);
+        u64 at[5] = {0, 0x5000, 0x300000, 0x40000000, (1ull << 34) - 0x2000};
+        for (int i = 0; i < 5; i++) CHECK(VirtualAlloc(w + at[i], 0x2000, MEM_COMMIT, PAGE_READWRITE));
+        CHECK(!GetWriteWatch(0, w, 1ull << 34, pg, &c, &g) && c == 0);
+        for (int i = 0; i < 5; i++) w[at[i] + 0x1000 * (i & 1)] = 1;
+        for (int pass = 0; pass < 3; pass++) {
+            c = 64;
+            CHECK(!GetWriteWatch(pass ? WRITE_WATCH_FLAG_RESET : 0, w, 1ull << 34, pg, &c, &g));
+            CHECK(c == (pass < 2 ? 5 : 0));
+            for (int i = 0; i < (int)c; i++) CHECK(pg[i] == w + at[i] + 0x1000 * (i & 1));
+        }
+        w[0] = w[at[4]] = w[at[2]] = 2;
+        c = 2; CHECK(!GetWriteWatch(WRITE_WATCH_FLAG_RESET, w, 1ull << 34, pg, &c, &g) && c == 2 && pg[0] == w && pg[1] == w + at[2]);
+        c = 2; CHECK(!GetWriteWatch(WRITE_WATCH_FLAG_RESET, w, 1ull << 34, pg, &c, &g) && c == 1 && pg[0] == w + at[4]);
+        VirtualFree(w + at[2], 0x2000, MEM_DECOMMIT);
+        c = 64; CHECK(!GetWriteWatch(0, w, 1ull << 34, pg, &c, &g) && c == 0);
+    }
     printf("ok %%d\n", n);
     return 0;
 }

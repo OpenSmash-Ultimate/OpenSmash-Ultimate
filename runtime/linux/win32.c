@@ -1218,6 +1218,21 @@ void rt_ww_prepare_write(void *p, size_t n) {
         }
 }
 
+/* The first committed page of the area in [i, last), or last. */
+static u64 next_committed(const struct WatchArea *a, u64 i, u64 last) {
+    while (i < last) {
+        if (!(i & 7) && !a->committed[i >> 3]) {
+            u64 w;
+            if (!(i & 63) && i + 64 <= last && (memcpy(&w, a->committed + (i >> 3), 8), !w)) i += 64;
+            else i += 8;
+            continue;
+        }
+        if (bit(a->committed, i)) return i;
+        i++;
+    }
+    return last;
+}
+
 UINT GetWriteWatch(DWORD flags, PVOID base, SIZE_T size, PVOID *addresses, ULONG_PTR *count, ULONG *granularity) {
     u64 lo = (u64)(uintptr_t)base & ~(PAGE - 1), hi = ((u64)(uintptr_t)base + size + PAGE - 1) & ~(PAGE - 1);
     struct WatchArea *a = area_of(lo, hi);
@@ -1225,16 +1240,26 @@ UINT GetWriteWatch(DWORD flags, PVOID base, SIZE_T size, PVOID *addresses, ULONG
     if (!a || !count) { last_error = ERROR_INVALID_PARAMETER; return 1; }
     ULONG_PTR cap = *count, n = 0;
     if (ww_mode == WW_SCAN) {
+        /* (committed pages only, as on Windows: the kernel's answer counts a page never committed as
+         * written. The game's 64 GB heap asked whole gave 16 million of those, 0.9 s as a fight with
+         * rollback began. A run of committed pages is asked at once, gaps under 4 MB with it) */
         struct rt_page_region vec[1024];
-        u64 at = lo;
-        while (at < hi && n < cap) {
-            u64 end;
-            long got = scan(at, hi, flags & WRITE_WATCH_FLAG_RESET, vec, 1024, cap - n, &end);
+        u64 last = (hi - a->base) / PAGE;
+        for (u64 at = lo; n < cap;) {
+            u64 i = next_committed(a, (at - a->base) / PAGE, last), to = i, j;
+            if (i >= last) break;
+            do {
+                while (to < last && bit(a->committed, to)) to++;
+                j = next_committed(a, to, last);
+            } while (j < last && j - to < 1024 && (to = j, 1));
+            u64 stop = a->base + to * PAGE, end;
+            at = a->base + i * PAGE;
+            long got = scan(at, stop, flags & WRITE_WATCH_FLAG_RESET, vec, 1024, cap - n, &end);
             if (got < 0) { last_error = rt_win32_error(errno); return 1; }
             for (long k = 0; k < got; k++)
-                for (u64 pg = vec[k].start; pg < vec[k].end && n < cap; pg += PAGE) addresses[n++] = (void *)(uintptr_t)pg;
-            if (end >= hi || end <= at) break;   /* (else the vector filled up: go on from where it stopped) */
-            at = end;
+                for (u64 pg = vec[k].start; pg < vec[k].end && n < cap; pg += PAGE)
+                    if (bit(a->committed, (pg - a->base) / PAGE)) addresses[n++] = (void *)(uintptr_t)pg;
+            at = end > at && end < stop ? end : stop;   /* (short of it, the vector filled up: go on from there) */
         }
     } else {
         for (u64 i = (lo - a->base) / PAGE; i < (hi - a->base) / PAGE && n < cap; i++)
