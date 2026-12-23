@@ -38,6 +38,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 import time
@@ -87,7 +88,7 @@ PACKAGES = {
     "apt": ["clang", "lld", "llvm", "g++", "bison", "flex", "libsdl2-dev", "libopus-dev", "libvpx-dev", "libvulkan1",
             "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3-venv", "fontconfig", "fonts-dejavu-core"],
     "dnf": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "opus-devel", "libvpx-devel", "vulkan-loader",
-            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "fontconfig", "dejavu-sans-mono-fonts"],
+            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "python3-devel", "fontconfig", "dejavu-sans-mono-fonts"],
     "pacman": ["clang", "lld", "llvm", "gcc", "bison", "flex", "sdl2", "opus", "libvpx", "vulkan-icd-loader",
                "vulkan-tools", "zenity", "python", "fontconfig", "ttf-dejavu"],
     "zypper": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "libopus-devel", "libvpx-devel",
@@ -95,6 +96,7 @@ PACKAGES = {
 }
 # Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's)
 OPTIONAL = {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-tools", "zenity",
+            "python3-devel",   # (py7zr's parts are compiled where they have no wheel for this Python yet: 3.15)
             "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"}
 # In a container (tools/linux/container.sh), also what a desktop has and a container's image has not: the window's and
 # the sound's libraries, which SDL and the launcher load as they start. And, where each card has a package of its own,
@@ -776,6 +778,8 @@ def build_tools():
             have.add("font")
     if subprocess.run([sys.executable, "-c", "import venv, ensurepip"], capture_output=True).returncode == 0:
         have.add("python")
+    if os.path.isfile(os.path.join(sysconfig.get_path("include"), "Python.h")):
+        have.add("python.h")
     here = os.path.dirname(os.path.abspath(__file__))
     # (the folder toolchain.py picks, or its SystemExit when clang, ld.lld, llvm-ar and llvm-nm are not all there)
     found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import toolchain; print(toolchain.CLANG)",
@@ -808,6 +812,7 @@ SERVES = {
     "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"},
     "vulkan": {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel"},
     "vulkaninfo": {"vulkan-tools"}, "zenity": {"zenity"}, "python": {"python3-venv", "python3", "python"},
+    "python.h": {"python3-devel"},
     "fontconfig": {"fontconfig"}, "font": {"fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"},
 }
 

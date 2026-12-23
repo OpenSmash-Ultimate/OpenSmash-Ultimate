@@ -243,11 +243,13 @@ class SystemTests(unittest.TestCase):
             il.step_packages(a)
         return calls
 
-    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font')
+    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'python.h', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font')
 
     def test_what_is_there_under_another_name_is_not_installed(self):
         self.assertEqual(self.packages(have=self.ALL), [])
         self.assertEqual(self.packages(have=set(self.ALL) - {'opus'}), [['dnf', 'install', '-y', 'opus-devel']])
+        self.assertEqual(self.packages(have=set(self.ALL) - {'python.h'}), [['dnf', 'install', '-y', 'python3-devel']])   # (py7zr's parts)
+        self.assertEqual(self.packages(have=set(self.ALL) - {'python.h'}, os_release='ID=debian\n'), [])
         self.assertEqual(self.packages(have=self.ALL, os_release='ID=nixos\n'), [])   # (a distribution it does not know)
         with self.assertRaises(il.Stop):
             self.packages(have=set(self.ALL) - {'flex'}, os_release='ID=nixos\n')
