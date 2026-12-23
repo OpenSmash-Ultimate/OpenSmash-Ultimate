@@ -89,7 +89,7 @@ void fiber_rb_census(u32 *live, u32 *running);
  * RB_KEEP of them, and a lost player or a desync writes them to reports\rollback_<date>_<time>.txt (rb_keep_dump),
  * with the link's figures: the report stays whatever happens to play.log. */
 #define RB_KEEP 3000
-#define RB_KEEP_LINE 240
+#define RB_KEEP_LINE 800   /* (240 before 0.6.4-rc.4: the pace line lost the waits' ms and the other game's speed) */
 static char (*rb_kept)[RB_KEEP_LINE];
 static unsigned rb_kept_n;
 static SRWLOCK rb_kept_lock = SRWLOCK_INIT;
@@ -1396,6 +1396,39 @@ static int net_wait_note_on(void) {
     if (on < 0) { const char *e = getenv("SSBU_RB_WAIT_NOTE"); on = !(e && *e == '0'); }
     return on;
 }
+/* (0.6.4-rc.4) A wait for another player's pads of LW_MS or more gets a line once it is over, with what tells whose side it was:
+ * messages that came all the while, with our pads not getting there, are a line that held ours; none for long, its game or its
+ * line. Log only: read from the counts net_receive keeps, nothing sent and nothing of the fight changed. At most LW_LINES a
+ * fight, and at its end how many there were (net_report). */
+#define LW_MS 250
+#define LW_LINES 60
+static long long lw_n; static double lw_ms, lw_gap;
+static int lw_p = -1;                      /* (the player waited for now; -1: none) */
+static double net_arrived_ms[RBN_PLAYERS]; /* (each player's newest message, as the link's thread got it) */
+static void lw_arrived(int p, double at) {
+    if (p == lw_p && net_arrived_ms[p] > 0 && at - net_arrived_ms[p] > lw_gap) lw_gap = at - net_arrived_ms[p];
+    net_arrived_ms[p] = at;
+}
+typedef struct { long long in, out; u32 ours, frame, pads; } LongWait;
+static LongWait lw_look(int p) {
+    LongWait w = {pace_now.msgs[p], net_msgs_out, net_acked_by[p], net_heard[p], rbn_remote_newest(p)};
+    return w;
+}
+static int lw_whom(void) {   /* (the player whose pads end first) */
+    int who = -1;
+    for (int p = 0; p < net_n; p++) if (p != net_local && !rbn_gone_after(p) && (who < 0 || rbn_remote_newest(p) < rbn_remote_newest(who))) who = p;
+    return who;
+}
+static void lw_over(int p, const LongWait *a, u32 key, double ms) {
+    if (p < 0 || ms < LW_MS) return;
+    lw_n++; lw_ms += ms;
+    if (lw_n > LW_LINES) return;
+    LongWait b = lw_look(p);
+    fprintf(stderr, "[rb] long wait %lld: %.0f ms at logic frame %u for player %d%s: %lld messages came meanwhile (the longest gap between two %.0f ms), %lld sent; "
+            "of our pads (to %u) it had those to %u at the start, to %u at the end; its game was at frame %u, then %u; its pads were here to %u, then %u\n",
+            lw_n, ms, key, p + 1, rbn_gone_after(p) ? " (gone)" : "", b.in - a->in, lw_gap, b.out - a->out,
+            rbn_local_newest(), a->ours, b.ours, a->frame, b.frame, a->pads, b.pads);
+}
 static void net_wait_note(u32 key, int on) {
     void display_wait_popup(const char *note);
     static double t0; static long long notes;
@@ -1670,6 +1703,7 @@ static void net_report(void) {
             rb_fiber_retried_ok, rb_fiber_refused, net_older);
     fprintf(stderr, "[rb] net check: %lld frames hashed again after a rollback with their pads all real, %lld of them DIFFERENT%s\n", net_again, net_again_bad,
             net_again_bad ? " (the passes are in the log: net check lines)" : "");
+    if (lw_n) fprintf(stderr, "[rb] long waits of this fight: %lld of %d ms or more, %.0f ms in all, %lld of them listed\n", lw_n, LW_MS, lw_ms, lw_n < LW_LINES ? lw_n : (long long)LW_LINES);
     if (net_mode == 2)
         fprintf(stderr, "[rb] early send (SSBU_RB_EARLY_SEND=%d): %lld pads sent at their frame's first read, %lld safe point sends left out as already sent\n",
                 early_send_on(), early_sends, early_skipped);
@@ -1898,6 +1932,7 @@ static void net_receive(u32 key) {
         if (net_local == 0) hs_heard_ms[p] = now_ms();   /* (Host/Join: pads count as heard: a fight's players are no quiet slots) */
         if (net_local == 0) for (int k = 1; k < net_n; k++) if (k != p) rbl_send_to(k, buf, n);   /* (the host passes it on: M7) */
         net_msgs_in++;
+        lw_arrived(p, rbl_last_arrival_ms());
         pace_now.msgs[p]++; pace_now.msgs_behind[p] += m.behind; pace_peer_behind[p] = m.behind;
         net_pads_heard_ms[p] = now_ms();
         for (int k = 0; k < m.count; k++) rbn_remote(p, m.first + (u32)k, m.pads[k]);
@@ -2655,6 +2690,7 @@ static void net_step(Cpu *c, u64 frame) {
         catch_over = catch_lines = 0; memset(rbn_miss, 0, sizeof rbn_miss); catch_hash_from = 0;
         net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
         net_first_desync = -1;
+        lw_n = 0; lw_ms = 0; lw_p = -1; memset(net_arrived_ms, 0, sizeof net_arrived_ms);
         memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0;
         net_rtt_min_s = 1e9; net_rtt_sum = 0; net_rtt_n = 0; net_adv_ours = net_adv_peer = 0;
         memset(net_sent_at, 0, sizeof net_sent_at);
@@ -2933,6 +2969,7 @@ static void net_step(Cpu *c, u64 frame) {
             /* (10 min: two PCs a room apart, started by one person; but a player heard from this fight and quiet for
              * NET_GONE_MS, or whose fight is over, is gone and waited for no more: rb_net - v0.9) */
             int noted = 0;
+            LongWait lw = {0}; lw_gap = 0; lw_p = lw_whom(); if (lw_p >= 0) lw = lw_look(lw_p);
             while (!rbn_can_run(key + 1) && now_ms() - w0 < 600000) {
                 Sleep(1);
                 net_receive(key);
@@ -2943,6 +2980,7 @@ static void net_step(Cpu *c, u64 frame) {
             }
             if (noted) net_wait_note(key, 0);
             net_wait_ms += now_ms() - w0;
+            lw_over(lw_p, &lw, key, now_ms() - w0); lw_p = -1;
             if (!rbn_can_run(key + 1)) fprintf(stderr, "[rb] net mode: no pads from the peer for 10 min (logic frame %u): going on with guesses\n", key);
         }
         if (net_hold_sleep < 0) { const char *e = getenv("SSBU_RB_NET_HOLD"); net_hold_sleep = e && !strcmp(e, "sleep"); }
