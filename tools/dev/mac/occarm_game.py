@@ -77,6 +77,7 @@ def module_sample(name, only=None):
     funcs = rc.functions(mod)[1]
     how = dict(forward=forward, setjmp=setjmp, pads=pads, exact_callees=callees, exact_callers=callers, hookable=slots, patches=patches, inline=inline)
     s = programs.Sample(img, funcs, base, entries, {a for a, _ in funcs}, loaded(mod, base), **how)
+    s.every = funcs
     ours, L = occ_build.chosen(name, path, funcs, lambda *a: None), s.lifter()
     s.funcs = [(a, z) for a, z in funcs if a in ours and not occ.eligible(L, a, z)]
     whole = sum(z for _a, z in s.funcs) // 4

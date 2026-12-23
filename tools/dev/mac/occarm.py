@@ -24,8 +24,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+os.environ["SSBU_NAN_OPS"] = "0"   # (the reference: the shared lifter's own C)
 import occarm_programs as programs  # noqa: E402  (tools/, tools/mac and tools/dev on the path)
 import lift  # noqa: E402
+import nan_ops  # noqa: E402
 import occ_arm  # noqa: E402
 import toolchain as tc  # noqa: E402
 from a64 import Unsupported  # noqa: E402
@@ -92,7 +94,7 @@ class Reference(lift.Lifter):
         return (f"E_{k}:; E_STOP({self.i}); " if k in self.ways else "") + f"S_({k}); {text}", falls
 
 
-def reference(sample, done, ways, today):
+def reference(sample, done, ways, today, exact=None):
     """[(offset, its C, its callees)], g_<address> each. ways: {offset: [instruction]}."""
     lift.REGCACHE, lift.VCACHE, lift.ICACHE = today, False, False
     L = sample.lifter(Reference)
@@ -101,7 +103,7 @@ def reference(sample, done, ways, today):
         L.first, L.ways = first, set() if today else {first + q for q in ways[a]}
         try:
             if today:
-                code, _why, callees = lift.Lifter.lift_function(Plain(L), a, size)
+                code, _why, callees = lift.Lifter.lift_function(Plain(L, exact), a, size)
             else:
                 code, _why, callees = L.lift_function(a, size)
         finally:
@@ -115,8 +117,9 @@ def reference(sample, done, ways, today):
     return out
 
 
-def Plain(L):
-    p = lift.Lifter(L.img, L.entries, L.base, pads=L.pads, exact_callees=L.exact_callees, exact_callers=L.exact_callers)
+def Plain(L, exact=None):
+    """exact: a name of nan_ops.SETS, those instructions as themselves."""
+    p = (nan_ops.patch(lift.Lifter, nan_ops.SETS[exact]) if exact in nan_ops.SETS else lift.Lifter)(L.img, L.entries, L.base, pads=L.pads, exact_callees=L.exact_callees, exact_callers=L.exact_callers)
     return p
 
 
@@ -150,7 +153,7 @@ def wants(words):
     return ptr & 0x7FFFFFFF & ~(1 << 29), small & 0x7FFFFFFF & ~ptr & ~(1 << 29)
 
 
-def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=False):
+def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=False, exact=None):
     """The program that compares, and what it is about: {"exe", "done": [(offset, size)], "left": {offset: why}, ...}."""
     os.makedirs(work, exist_ok=True)
     img, L, BASE = sample.img, sample.lifter(), sample.base
@@ -169,10 +172,10 @@ def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=Fals
     for a, size in done:
         firsts[a], first = first, first + size // 4
     flags = ["-target", "arm64-apple-macos14", "-isysroot", tc.SDK, "-w", "-I", tc.RUNTIME, "-fno-strict-aliasing", "-ffp-contract=off"]
-    flags += ["-mcpu=apple-m1", "-O2", *(["-DRT_EXACT_NAN=1"] if "--exact-nan" in sys.argv else [])] if today else [level, "-DRT_EXACT_NAN=1"]
+    flags += ["-mcpu=apple-m1", "-O2", *(["-DRT_EXACT_NAN=1"] if exact == "checked" or "--exact-nan" in sys.argv else [])] if today else [level, "-DRT_EXACT_NAN=1"]
     files, chunk, count, called = [], [], 0, set()
     parts = []
-    for x, (a, size) in zip(reference(sample, done, ways, today), done):
+    for x, (a, size) in zip(reference(sample, done, ways, today, exact), done):
         if chunk and count + size // 4 > per:
             parts.append(chunk)
             chunk, count = [], 0
@@ -335,9 +338,9 @@ def main():
     if what not in ("corpus", "words", "mix", "pads"):
         sys.exit(__doc__)
     seed, today, level, fault = option("--seed", 1), "--today" in sys.argv, option("--level", "-O0"), option("--fault", 0)
-    name = f"{what}-{seed}" + ("-today" + "-exact" * ("--exact-nan" in sys.argv) if today else level if level != "-O0" else "") + (f"-{option('--size', 0)}" if "--size" in sys.argv else "")
+    name = f"{what}-{seed}" + ("-today" + "-exact" * ("--exact-nan" in sys.argv) + (f"-{option('--ops', '')}" if "--ops" in sys.argv else "") if today else level if level != "-O0" else "") + (f"-{option('--size', 0)}" if "--size" in sys.argv else "")
     s = programs.sample(what, seed, option("--count", 0), option("--size", 0), WORK)
-    b = build(s, os.path.join(work, name), fault, level, today)
+    b = build(s, os.path.join(work, name), fault, level, today, exact=option("--ops", "") or None)
     t0 = time.time()
     got = run(b, option("--states", 6), option("--each", 4))
     if not today:

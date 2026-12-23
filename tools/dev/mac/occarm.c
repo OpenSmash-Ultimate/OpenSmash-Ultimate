@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/ucontext.h>
+#include <time.h>
 
 typedef struct { u32 k, at, x, v, fl, ptr, small; } Way;   /* a block: its first instruction (its place among all), the way in (bytes), what is live there,
                                                             * which registers it takes addresses from, and which it adds to them */
@@ -104,7 +105,9 @@ static void add(u64 v) { digest = mix(digest * 31 + v + 0x1234567); }
 
 /* ---- the calls */
 static int is_exact(u64 a) { for (u32 i = 0; i < nexacts; i++) if (exacts[i] == a) return 1; return 0; }
+static int timing;
 static void stub(Cpu *c, u64 what, int exact) {
+    if (timing) { if (++ncalls > 100000) { why = CALLS; siglongjmp(out, 1); } return; }
     u64 from = c->x[30]; add(what); add(ncalls); exact |= row->exact;
     for (int i = 0; i < 31; i++) if (row->careful || exact || i < 19 || i > 28) add(c->x[i]);
     add(c->sp); for (int i = 0; i < 32; i++) add(c->v[i].d[0]), add(c->v[i].d[1]);
@@ -182,6 +185,26 @@ static void run(GuestFn *f, u64 at, u32 bases, const Way *y, u32 budget, int ms,
     }
     for (int i = 0; i < npages; i++) munmap((void *)pages[i].at, PG);
 }
+/* TIME=<file>: how long each function takes from each state it returns from, its calls returning at once: {address, state,
+ * ns a call} lines (the least of 7 rounds of about 40 us) */
+static double now(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static void time_one(FILE *f, int s) {
+    static union { Cpu c; unsigned char b[sizeof(Cpu) + 256]; } room __attribute__((aligned(256))); Cpu *c = (Cpu *)(room.b + 128 + _Alignof(Cpu)); static Cpu was;
+    struct itimerval t = {{0, 0}, {0, 200000}}, z = {{0}}; volatile double best = 1e18; volatile long n = 1; volatile int round = -14;
+    timing = 1; npages = 0; why = 0; begin(&was, row->bases, 0); setitimer(ITIMER_VIRTUAL, &t, 0);
+    if (!sigsetjmp(out, 0)) {
+        for (; round < 7; round++) {
+            double a = now(); for (long i = 0; i < n; i++) { *c = was; ncalls = 0; if (call_checked(row->g, c, 0)) { why = ILL; break; } } a = now() - a;
+            if (round == -14) continue;                           /* (the pages it touches come) */
+            if (round < 0 && a < 40000) n = a < 2000 ? n * 4 : (long)(n * 44000 / a) + 1; else if (round < 0) round = -1; else if (a / n < best) best = a / n;
+        }
+        if (!why) why = RET;
+    }
+    setitimer(ITIMER_VIRTUAL, &z, 0); sigset_t none; sigemptyset(&none); sigprocmask(SIG_SETMASK, &none, 0);
+    if (why == RET) fprintf(f, "%llx %d %.2f\n", row->addr, s, best);
+    for (int i = 0; i < npages; i++) munmap((void *)pages[i].at, PG);
+    timing = 0;
+}
 static void differ(const Row *w, u32 from, int s, const Res *a, const Res *b) {
     printf("DIFF %llx from +%x state %d: %s/%s calls %llu/%llu digest %s memory %s pages %s trap %llx/%llx%s%s", w->addr, from, s, WHY[a->why], WHY[b->why], a->ncalls, b->ncalls,
            a->digest == b->digest ? "=" : "DIFFERS", a->mem == b->mem ? "=" : "DIFFERS", a->touched == b->touched ? "=" : "DIFFERS", a->trap, b->trap, a->twhy == b->twhy ? "" : " (another reason)", b->bad ? " HOST REGISTERS LOST" : "");
@@ -204,7 +227,7 @@ static void live(const Row *w, Res *a, Res *b) {
     if (!y->fl) b->flags = a->flags;
 }
 int main(int n, char **v) {
-    int whole = atoi(v[1]), each = atoi(v[2]), part = atoi(v[3]), parts = atoi(v[4]); u64 only = n > 6 ? strtoull(v[6], 0, 16) : 0; int one = n > 7 ? atoi(v[7]) : -1, show = n > 6 ? 40 : 3;
+    int whole = atoi(v[1]), each = atoi(v[2]), part = atoi(v[3]), parts = atoi(v[4]); u64 only = n > 6 ? strtoull(v[6], 0, 16) : 0; int one = n > 7 ? atoi(v[7]) : -1, show = getenv("SHOW") ? atoi(getenv("SHOW")) : n > 6 ? 40 : 3;
     FILE *f = fopen(IMG_PATH, "rb"); fseek(f, 0, SEEK_END); image_len = (u64)ftell(f); rewind(f); image = malloc(image_len); if (fread(image, 1, image_len, f) != image_len) return 9; fclose(f);
     ran_ = calloc(ninsns, 1); agreed = calloc(ninsns, 1); ran_list = malloc(4ull * ninsns);
     static char stack[1 << 17]; stack_t ss = {.ss_sp = stack, .ss_size = sizeof stack}; sigaltstack(&ss, 0);
@@ -212,6 +235,11 @@ int main(int n, char **v) {
     int sigs[] = {SIGSEGV, SIGBUS, SIGVTALRM, SIGILL, SIGTRAP}; for (int i = 0; i < 5; i++) sigaction(sigs[i], &sa, 0);
     /* (MORE=<marks>: only the blocks with something no run compared to the function's end yet, until one does) */
     const char *more = getenv("MORE"); int first = more ? 1000 : 0; if (more) { maxcalls = 6000; f = fopen(more, "rb"); if (!f || fread(agreed, 1, ninsns, f) != ninsns) return 9; fclose(f); }
+    if (getenv("TIME")) {
+        f = fopen(getenv("TIME"), "w");
+        for (u32 i = 0; i < nrows; i++) for (int s = 0; s < whole; s++) { row = &rows[i]; seed = (u64)s * 1000003 + i * 7ull + 1; kind = s & 1 ? 0 : 5; time_one(f, s); }
+        fclose(f); puts("SUM same 0 wrong 0 functions 0 cut 0 threw 0"); return 0;
+    }
     static long count[KINDS][KINDS]; long same = 0, wrong = 0, cut = 0, fwrong = 0; static Res a, b;
     for (u32 i = 0; i < nrows; i++) {
         const Row *w = row = &rows[i]; if ((int)(i % (u32)parts) != part || (only && w->addr != only)) continue;
