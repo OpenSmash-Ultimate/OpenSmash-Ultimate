@@ -5,7 +5,21 @@ public sealed partial class MainWindow
 {
     async Task RunUpdateStep(Command command,string log)
     {
-        var lines=new List<string>();int exit=await ProcessRunner.Run(command,line=>{_beta?.Line(line);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);},CancellationToken.None,logPath:RequireProject().PathIn("build","logs",log),environment:Commands.GuiEnvironment(RequireProject()));
+        var lines=new List<string>();int exit;
+        // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
+        bool asks=RequireProject().Platform==DesktopPlatform.Linux;
+        void Line(string line)
+        {
+            if(asks&&line.StartsWith("CONTAINER? ",StringComparison.Ordinal)){Avalonia.Threading.Dispatcher.UIThread.Post(()=>Surface.AskContainer(line));return;}
+            _beta?.Line(line);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
+        }
+        try
+        {
+            exit=await ProcessRunner.Run(command,Line,CancellationToken.None,logPath:RequireProject().PathIn("build","logs",log),
+                inputReady:asks?writer=>_installerInput=writer:null,environment:Commands.GuiEnvironment(RequireProject()));
+        }
+        finally{if(asks){_installerInput=null;Surface.ContainerOver();}}
+        if(asks&&exit==130)throw new OperationCanceledException("Nothing was made. OpenSmash needs the container to be built on this system; the next rebuild asks again.");
         if(exit!=0)throw new InvalidOperationException("Update step stopped (exit "+exit+").\n"+string.Join("\n",lines));
     }
     bool CanBuildSharedLauncher()=>File.Exists(RequireProject().PathIn("OpenSmash.Avalonia","OpenSmash.csproj"))&&File.Exists(RequireProject().PathIn("tools","build_avalonia.py"));

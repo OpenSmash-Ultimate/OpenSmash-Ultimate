@@ -122,6 +122,11 @@ container_setup() {
     echo
     echo "This system ($(_os_field PRETTY_NAME)) comes as an image: adding the build's packages to it can break its updates,"
     echo "or they are gone after the next one. OpenSmash does not do that unless you ask for it (--host-packages)."
+    if [ -z "$tool" ] && [ -n "${SSBU_CONTAINER_GUI:-}" ]; then
+        echo "OpenSmash is built in a container here, and neither distrobox nor toolbox, which make one, is installed."
+        echo "ERROR: Install distrobox (https://distrobox.it) or toolbox first, then press Resume."
+        exit 1
+    fi
     if [ -z "$tool" ]; then
         echo "The way to do it here is a container, and neither distrobox nor toolbox is installed. Install one of them"
         echo "(https://distrobox.it), then run this again."
@@ -134,11 +139,15 @@ container_setup() {
     fi
     echo
     echo "With your OK, a $tool container \"$CONTAINER_NAME\" is made for it:"
-    echo "  - about 500 MB are downloaded ($image), and 2 to 3 GB more of packages go into it;"
+    echo "  - about 500 MB are downloaded ($image), then its packages; in all it takes about 4 GB of disk;"
     echo "  - nothing is added to the system itself; OpenSmash stays in this folder, and is built and runs in the container;"
     echo "  - to remove it later:  $tool rm --force $CONTAINER_NAME"
     echo "  \$ ${create[*]}"
-    if [ -z "$yes" ]; then
+    if [ -z "$yes" ] && [ -n "${SSBU_CONTAINER_GUI:-}" ]; then   # (the launcher: it shows the question and writes the answer)
+        echo "CONTAINER? $tool"
+        read -r answer || answer=""
+        if [ "$answer" != yes ]; then echo "Nothing was made."; exit 130; fi   # (130: stopped by the player, not an error)
+    elif [ -z "$yes" ]; then
         if [ ! -t 0 ] && [ -z "${SSBU_CONTAINER_ASK:-}" ]; then
             echo
             echo "ERROR: the container is not made without asking you. Open a terminal and run:"

@@ -84,7 +84,7 @@ class ContainerTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", ran[1])
         self.assertTrue(ran[1].endswith("install-opensmash.sh --jobs 4"), ran)
         self.assertEqual(self.noted(), "distrobox opensmash")
-        self.assertIn("2 to 3 GB", out)           # (said before the question)
+        self.assertIn("4 GB of disk", out)           # (said before the question)
         self.assertNotIn("INSTALLER", out)
 
     def test_silverblue_uses_its_toolbox(self):
@@ -115,6 +115,27 @@ class ContainerTests(unittest.TestCase):
         self.assertRegex(out, r'bash ".*/install-opensmash.sh"')
         code, _out, ran = self.run_script("install-opensmash.sh", "--yes", "--container")
         self.assertEqual((code, len(ran)), (0, 2))
+
+    def test_the_launcher_asks_in_its_window(self):
+        # (SSBU_CONTAINER_GUI: the "CONTAINER?" line is the question; the answer comes on the input)
+        self.system(BAZZITE, ostree=True)
+        self.tool("distrobox")
+        for answer, code_, made in (("yes\n", 0, 2), ("no\n", 130, 0), ("", 130, 0), ("y\n", 130, 0)):
+            code, out, ran = self.run_script("install-opensmash.sh", "--yes", answer=answer, env={"SSBU_CONTAINER_GUI": "1"})
+            self.assertEqual((code, len(ran)), (code_, made), out)
+            self.assertIn("CONTAINER? distrobox", out.splitlines())
+            self.assertNotIn("ERROR", out)
+        code, out, ran = self.run_script("install-opensmash.sh", "--yes", "--container", env={"SSBU_CONTAINER_GUI": "1"})
+        self.assertEqual((code, len(ran)), (0, 2), out)
+        self.assertNotIn("CONTAINER?", out)
+
+    def test_the_launcher_says_when_there_is_no_tool(self):
+        if shutil.which("distrobox") or shutil.which("toolbox"):
+            self.skipTest("a real one is here")
+        self.system(BAZZITE, ostree=True)
+        code, out, ran = self.run_script("install-opensmash.sh", "--yes", env={"SSBU_CONTAINER_GUI": "1"})
+        self.assertEqual((code, ran), (1, []), out)
+        self.assertEqual(sum(line.startswith("ERROR: ") and "Install distrobox" in line for line in out.splitlines()), 1, out)
 
     def test_install_log_is_written_once(self):
         self.system(ARCH)

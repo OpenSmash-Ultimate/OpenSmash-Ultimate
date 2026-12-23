@@ -82,9 +82,9 @@ The setup installs the build's packages with `sudo`. With no terminal, `sudo` as
 in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The notes in
 [Installing on Linux](#installing-on-linux) apply as they are:
 
-- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** start the first setup from a terminal
-  instead (`bash install-opensmash.sh`). It sets OpenSmash up in a container and asks before it makes one. The
-  window has no place to ask in, so it stops and says this. See [Image-based systems](#image-based-systems).
+- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** OpenSmash is set up in a container. The launcher asks
+  before it makes one; the web page has no place to ask in, so it stops and says to start the first setup from a
+  terminal (`bash install-opensmash.sh`). See [Image-based systems](#image-based-systems).
 
 Run the setup in Desktop Mode. A password dialog may not show in Game Mode.
 
@@ -105,7 +105,7 @@ bash install-opensmash.sh
 
 1. If what the build needs is there already, it goes on without a container.
 2. Otherwise it says what it would make (a container named `opensmash`: Fedora of your version, or Arch on SteamOS;
-   about 500 MB to download, then 2 to 3 GB of packages) and asks. *No* changes nothing. `--container` answers yes.
+   about 500 MB to download, then its packages, about 4 GB of disk in all) and asks. *No* changes nothing. `--container` answers yes.
 3. It then installs the packages in the container and builds there.
 
 `build/container.txt` names the container, so the applications menu's entries, Steam's shortcut, `play-ssbu.sh` and
