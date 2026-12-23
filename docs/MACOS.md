@@ -45,7 +45,7 @@ opening and menus, at 60 fps; full matches haven't been yet.
 | **Free space** | About 8 GB on the disk OpenSmash goes on, plus your game files (about 17 GB), which have to stay there: the game reads its data from them. About 18 GB more if your game is an `.nsz`, and 40 GB in all with *Save disk space* turned off. |
 | **Your game files** | The game (its `.nca` files, or an `.nsp` or `.xci`), with its **13.0.5 update** (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys (`prod.keys` and `title.keys`); and your firmware's `.nca` files. Ryujinx's and yuzu's forks' own folders work as they are, with the game updated to 13.0.5 there. |
 | **Apple's Command Line Tools** | Apple's free compiler, version 16 or newer (with the macOS 15 SDK or newer: an older SDK lacks parts of Metal the game uses). The installer has macOS install them when they are missing; Xcode isn't needed. |
-| **Time** | About 15 minutes of your own time, plus a few minutes while the Mac builds the game (2 minutes measured on an M4 MacBook Air; an older or smaller Mac takes longer). |
+| **Time** | About 15 minutes of your own time, plus a few minutes while the Mac builds the game (half a minute measured on an M4 MacBook Air with 16 GB, with the game as an `.xci` and the update as an `.nsz`; an older or smaller Mac takes longer). |
 
 ## Install and build
 
