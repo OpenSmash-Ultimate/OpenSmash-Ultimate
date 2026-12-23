@@ -11,6 +11,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 
 from a64 import Unsupported
 from lift import ANY_SP
@@ -19,6 +20,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(TOOLS, "occ_opt.c")
 E_ENTRY, E_HOOKABLE, E_EXACT, E_SETJMP, E_EXACT_CALLER, E_DEFINED = 1, 2, 4, 8, 16, 32
 u8, u32, u64 = ctypes.c_uint8, ctypes.c_uint32, ctypes.c_uint64
+LINUX = sys.platform.startswith("linux")   # (which convention and object file, unless a Module is told: Module.sysv, .elf)
 
 
 class In(ctypes.Structure):
@@ -26,7 +28,7 @@ class In(ctypes.Structure):
                 ("entry", ctypes.c_void_p), ("pad", ctypes.c_void_p), ("npad", u64), ("tab", ctypes.c_void_p), ("ntab", u64),
                 ("targets", ctypes.c_void_p), ("word", ctypes.c_void_p), ("nword", u64), ("tag", ctypes.c_char_p),
                 ("path", ctypes.c_char_p), ("result", ctypes.c_void_p), ("stats", u64 * 8),
-                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64), ("xfer", u64), ("open", u64), ("enter", ctypes.c_void_p), ("nenter", u64), ("reach", ctypes.c_void_p)]
+                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64), ("xfer", u64), ("open", u64), ("enter", ctypes.c_void_p), ("nenter", u64), ("reach", ctypes.c_void_p), ("sysv", u64), ("elf", u64)]
 
 
 def digest():
@@ -170,13 +172,14 @@ class Module:
         keep = [ctypes.create_string_buffer(b, len(b) or 1) for b in (self._fn, self.pads, self.tabs, self.targets, getattr(self, "words", b""))]
         s.fn, s.pad, s.tab, s.targets, s.word = (ctypes.addressof(k) for k in keep)
         s.nfn, s.npad, s.ntab, s.nword = len(funcs), self.npad, self.ntab, getattr(self, "nword", 0)
-        s.entry, s.tag, s.path = ctypes.addressof(self.entry), self.tag.encode(), path.encode("mbcs")
+        s.entry, s.tag, s.path = ctypes.addressof(self.entry), self.tag.encode(), os.fsencode(path) if LINUX else path.encode("mbcs")
         s._keep = keep
         import cc
         s.isa = 2 if cc.ISA == "avx2" else 1   # (tools/isa.py; the oldest it builds for is x86-64-v2)
         s.count = os.environ.get("SSBU_OCC_COUNT") == "1"   # (measuring: tools/dev/occcount.py reads the counters)
         s.xfer = self.L.xfer   # (a Skyline plugin: lift.FLAGS_IN, FLAGS_OUT)
         s.open = getattr(self, "open", False)
+        s.sysv, s.elf = getattr(self, "sysv", LINUX), getattr(self, "elf", LINUX)
         s.reach = getattr(self, "reach", None)
         enter = getattr(self, "enter", b"")
         if enter:   # (occsweep.py: sorted u32 offsets)

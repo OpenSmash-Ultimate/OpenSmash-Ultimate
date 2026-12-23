@@ -127,6 +127,7 @@ void occt_stub(Cpu *c, u64 addr) {
 }
 
 static u64 looked;
+static GuestFn lookup_stub;
 static void lookup_stub(Cpu *c) { occt_stub(c, looked ^ 0x5555); }
 GuestFn *rt_lookup(u64 addr) { looked = addr; trace = mix(trace ^ addr); return lookup_stub; }
 GuestFn *rt_lookup_cached(u64 addr, RtCache *cache) { (void)cache; return rt_lookup(addr); }

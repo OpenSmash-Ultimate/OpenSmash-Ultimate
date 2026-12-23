@@ -25,6 +25,7 @@ import bisect
 import hashlib
 import os
 import struct
+import sys
 
 import occ_x64 as X
 from a64 import CONDS, Unsupported, sx
@@ -90,8 +91,38 @@ void occ_@_fp(Cpu *c, u32 w) {
 """
 
 
+# Linux: how an exception (runtime/linux/eh.cpp) comes to a landing pad of a function occ_opt.c wrote. The unwinder asks this
+# for each such frame that has pads (.eh_frame names it), with the function's pad table (occ_opt.c, .rodata.occ_pads): which
+# call the frame is at, then the filter the C path's catch asks, with the guest SP the frame keeps. So a frame that is not the
+# one is passed as it stands, and one that is is entered at its stub with the exception, which occ_<tag>_caught ends.
+PERSONALITY_C = """#if defined(__linux__) && defined(__x86_64__)
+#include <unwind.h>
+typedef struct { u32 begin, end, land, any; u64 lp; } OccPad;
+void *__cxa_begin_catch(void *);
+void __cxa_end_catch(void);
+void occ_@_caught(void *e) { __cxa_begin_catch(e); __cxa_end_catch(); }
+_Unwind_Reason_Code occ_@_personality(int version, _Unwind_Action what, _Unwind_Exception_Class kind, struct _Unwind_Exception *e, struct _Unwind_Context *at) {
+    const u32 *head = (const u32 *)_Unwind_GetLanguageSpecificData(at);   /* pads, where the frame keeps the guest SP */
+    if (version != 1) return _URC_FATAL_PHASE1_ERROR;
+    if (!head || kind != 0x474E5543432B2B00ull || what & _UA_FORCE_UNWIND) return _URC_CONTINUE_UNWIND;   /* ("GNUCC++": only rt_eh_raise throws) */
+    if (!(what & (_UA_SEARCH_PHASE | _UA_HANDLER_FRAME))) return _URC_CONTINUE_UNWIND;
+    u64 start = _Unwind_GetRegionStart(at), ip = _Unwind_GetIP(at) - 1 - start;
+    const OccPad *p = (const OccPad *)(head + 2);
+    for (u32 k = 0; k < head[0]; k++) if (ip >= p[k].begin && ip < p[k].end) {
+        if (what & _UA_HANDLER_FRAME) { _Unwind_SetGR(at, 0, (u64)e); _Unwind_SetIP(at, start + p[k].land); return _URC_INSTALL_CONTEXT; }
+        u64 sp = p[k].any ? ~0ull : *(const u64 *)(_Unwind_GetCFA(at) + head[1]);
+        return rt_eh_filter((const RtEhSignal *)(e + 1), sp, p[k].lp) ? _URC_HANDLER_FOUND : _URC_CONTINUE_UNWIND;
+    }
+    return _URC_CONTINUE_UNWIND;
+}
+#endif
+"""
+
+
 def support_c(tag):
     """The module's support functions, C (the C path's own constructs, compiled by clang)."""
+    if os.environ.get("SSBU_OCC_SYSTEM", sys.platform).startswith("linux"):   # (padcall, padlookup: tools/occ.py's own code, Windows only)
+        return f"GuestFn *occ_{tag}_target(u64 a, RtCache *k) {{ return rt_target(a, k); }}\n" + (PERSONALITY_C + FP_C).replace("@", tag)
     return (f"int occ_{tag}_padcall(Cpu *c, GuestFn *fn, u64 sp, u64 lp) {{ int lp_ = 0; "
             f"__try {{ fn(c); }} __except (rt_eh_filter(GetExceptionInformation(), sp, lp)) {{ lp_ = 1; }} return lp_; }}\n"
             f"int occ_{tag}_padlookup(Cpu *c, u64 t, u64 sp, u64 lp) {{ int lp_ = 0; "
