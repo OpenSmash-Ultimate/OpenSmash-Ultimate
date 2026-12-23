@@ -61,7 +61,7 @@ sealed class ThemeColorPicker : Window
             if (e.Property != TextBox.TextProperty || _syncing) return;
             bool valid = TryHex(_hex.Text ?? "", out var color);
             _apply.IsEnabled = valid;
-            _error.Text = valid ? "" : "Use # followed by six hex digits (0â€“9, Aâ€“F).";
+            _error.Text = valid ? "" : "Use # followed by six hex digits (0-9, A-F).";
             if (!valid) return;
             _syncing = true;
             _wheel.SetColor(color);
