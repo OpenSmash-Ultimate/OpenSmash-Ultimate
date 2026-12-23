@@ -1788,6 +1788,21 @@ def prebuilt_runtime_first(dll, env=os.environ):
     return tag
 
 
+class Lap:
+    """Where the time between "[9/9] Build the game" and the compiler goes, in one line of the log: 47 s of a tester's install
+    (0.6.4-rc.3) passed there without one."""
+    def __init__(self, now=time.monotonic):
+        self.now, self.at, self.parts = now, now(), []
+
+    def __call__(self, name):
+        t = self.now()
+        self.parts.append((name, t - self.at))
+        self.at = t
+
+    def line(self):
+        return f"  (before the compile: {sum(s for _, s in self.parts):.0f} s: " + ", ".join(f"{n} {s:.0f}" for n, s in self.parts) + ")"
+
+
 def build(a):
     log("[1/9] Check the tools")
     compiler = check_tools(accept=getattr(a, "accept_license", False))   # (a CompilerDownload when there is no compiler yet: it downloads during steps 3-8)
@@ -1972,12 +1987,14 @@ def build(a):
     if MACOS:   # (the app the program is in)
         exe = os.path.relpath(os.path.dirname(os.path.dirname(os.path.dirname(EXE))), ROOT)
     log(f"\n[9/9] Build the game ({exe})")
+    lap = Lap()
     # (a first install whose compiler is still being downloaded: the plugins are listed meanwhile)
     listed = bool(compiler) and getattr(a, "std_plugins", False) and not a.prepare_only and not os.path.exists(EXE)
     if listed:
         plugins_first(a.jobs, fetching)
     if compiler:
         compiler.finish()
+    lap("plugins and compiler" if listed else "compiler")
     if a.prepare_only:
         if data_check:
             data_check.finish()
@@ -1985,18 +2002,23 @@ def build(a):
         online_files(log)   # (issue #389: a prepare-only run, an update's, left them out)
         return
     dll = getattr(a, "game_dll", False)
-    if build_is_current(dll):
+    current = build_is_current(dll)
+    lap("what is there")
+    if current:
         log(f"  {exe} is newer than everything it is built from: nothing to do (delete it to build again)")
     else:
         if in_use(EXE):
             free_program(EXE, exe)
         if dll and in_use(game_library()):   # (the game's library: held the same way - an antivirus, a game not ended)
             free_program(game_library(), os.path.relpath(game_library(), ROOT))
+        lap("files in use")
         if getattr(a, "std_plugins", False) and not LINUX and not MACOS:
             if not listed:
                 plugins_first(a.jobs, fetching)
+            lap("plugins")
             if boot_c:
                 boot_c.finish()
+            lap("the program's C")
         if not MACOS:
             log("  for {}: {}".format(*instruction_set()))
         jobs = gen_jobs = a.jobs
@@ -2011,7 +2033,9 @@ def build(a):
         elif MACOS:
             build_mac_program(jobs, dll)
         else:
+            lap("processor and memory")
             import cc
+            lap("compiler's files")
             if not cc.SDL3_DLL:
                 log("  (no SDL3 in deps\\SDL3: Xbox controllers and the keyboard only - setup guide's SDL3 step)")
             log("  the first build takes from a few minutes to an hour, later ones minutes unless the compiler, its flags or "
@@ -2028,6 +2052,8 @@ def build(a):
                 else:
                     import glslang_lib
                     glslang_lib.ensure(os.path.join(os.path.dirname(EXE), glslang_lib.DLL_NAME), log=log)
+            lap("shader translator")
+            log(lap.line())
             run(*recomp)
             if data_check and data_check.finish():
                 run(*recomp)
