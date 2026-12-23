@@ -620,10 +620,10 @@ def replace_changed_nros():
 
 
 def trim_plain_copy():
-    """(Windows, SSBU_TRIM with nsp; 0.6.4) The plain copy of an .nsz (dump\\nsz, about 3.7 GB) is not read by the build:
+    """(Windows and macOS, SSBU_TRIM with nsp; 0.6.4) The plain copy of an .nsz (dump\\nsz, about 3.7 GB) is not read by the build:
     given back before the compile instead of after it - the install's peak is that much lower. The line that says so,
     or None. Never a reason to fail the build."""
-    if LINUX or MACOS or "nsp" not in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
+    if LINUX or "nsp" not in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
         return None
     try:
         import trim

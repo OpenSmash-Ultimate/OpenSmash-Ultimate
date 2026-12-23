@@ -52,6 +52,7 @@ import game_dll  # noqa: E402
 import localization  # noqa: E402
 import ladder  # noqa: E402
 import progress  # noqa: E402
+import tidy  # noqa: E402
 
 
 def arg(name, default=None):
@@ -276,6 +277,7 @@ compiled_from = {}   # object -> (key, level, c or c++, source_id, how) for its 
 INFOS = {}           # object -> its ladder.Info, of each generated file to compile (game_jobs)
 TIMES = None         # obj/compile_times.json (ladder.Times), once game_jobs has read it
 STEPS = None         # the build's ladder.Ladder (main): one pace, one report
+CLEAN = None         # the build's tidy.Tidy (main): the objects stored compressed as they are recorded ("Save disk space")
 _record_lock = threading.Lock()
 
 
@@ -287,6 +289,8 @@ def record_compiled(job, _level=None, step=None):
         key, opt, lang, ident, how = was
         with _record_lock, open(GAME_SOURCES, "a", encoding="utf-8", newline="\n") as f:
             f.write(record_line(key, opt, lang, ident, how + (f"|ladder {step.tag()}" if step else "")))
+        if CLEAN:
+            CLEAN.compiled(job[1])
 
 
 def game_jobs():
@@ -798,7 +802,7 @@ def link_library(objs):
 
 
 def main():
-    global STEPS
+    global STEPS, CLEAN
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
     os.makedirs(OUT, exist_ok=True)
     if not os.path.isfile(os.path.join(SDL3_FRAMEWORK, "Headers", "SDL.h")):
@@ -820,10 +824,13 @@ def main():
                 return False
             if "--runtime-only" in sys.argv:
                 return True
+            CLEAN = tidy.from_env(PORT)
             if not compile_all(game_jobs(), "game", record_compiled):
                 return False
         finally:
             STEPS.end(OUT)
+            if CLEAN:
+                CLEAN.finish()   # (before the link, which reads them)
     return link()
 
 

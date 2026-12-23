@@ -2128,7 +2128,7 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         again += 0 if current else mod.text.end - mod.text.mem
         shown.module(name, (mod.text.end - mod.text.mem) // 4, stale(targets[name]) if current else None)
     ours = bool(occ_build.mode())
-    clean = tidy.from_env(ROOT if compile_c else None)
+    clean = tidy.from_env(ROOT if compile_c or sys.platform == "darwin" else None)   # (macOS: this writes the C it is built from)
     if compile_c:   # (now that it is known who compiles the game, and how much of it: tools/disk_room.py)
         disk_room.before_build(again / max(1, code), not ours, clean.objects, ROOT)
     build_ids = {name: mod.build_id for name, mod in mods.items()}
@@ -2188,6 +2188,8 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
                 pool.shutdown(wait=True, cancel_futures=True)
         print(f"{reused} of {len(paths)} modules reused without generating their C again")
         if not compile_c:
+            clean.all_written()   # (nothing but on macOS)
+            clean.finish()
             print(f"the C of {len(paths)} modules is in {out} (--generate-only: not compiled here)")
             return True
         return compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clean)
