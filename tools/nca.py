@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, unde
 
 from Cryptodome.Cipher import AES
 
+import aes_ctr  # noqa: E402
+
 MEDIA_UNIT = 0x200
 CONTENT_TYPES = {0: "Program", 1: "Meta", 2: "Control", 3: "Manual", 4: "Data", 5: "PublicData"}
 ENC_TYPES = {0: "Auto", 1: "None", 2: "XTS", 3: "CTR", 4: "BKTR"}
@@ -105,8 +107,7 @@ class Section:
         length = (pad + size + 0xF) & ~0xF
         self.nca.f.seek(self.nca.base + aligned)
         iv = (ctr_hi or self.ctr_hi) + (aligned >> 4).to_bytes(8, "big")
-        cipher = AES.new(self.nca.body_key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(iv, "big"))
-        return cipher.decrypt(self.nca.f.read(length))[pad:pad + size]
+        return bytes(memoryview(aes_ctr.crypt(self.nca.body_key, iv, self.nca.f.read(length)))[pad:pad + size])
 
     def read(self, off, size):
         """Read from the section's payload (the PFS0 / RomFS image)."""
@@ -397,8 +398,7 @@ class CryptFile:
             rel = lo - nca
             pad = rel & 0xF
             iv = counter + ((rel - pad) >> 4).to_bytes(8, "big")
-            cipher = AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(iv, "big"))
-            out[lo - at:hi - at] = cipher.decrypt(bytes(pad) + bytes(out[lo - at:hi - at]))[pad:]
+            out[lo - at:hi - at] = memoryview(aes_ctr.crypt(key, iv, bytes(pad) + bytes(out[lo - at:hi - at])))[pad:]
         return data if out is None else bytes(out)
 
 

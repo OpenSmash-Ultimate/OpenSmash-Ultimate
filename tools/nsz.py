@@ -28,8 +28,8 @@ import os
 import struct
 import sys
 
-from Cryptodome.Cipher import AES
-from Cryptodome.Util import Counter
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aes_ctr  # noqa: E402
 
 try:
     from compression.zstd import ZstdDecompressor, decompress as zstd_decompress   # Python 3.14
@@ -86,12 +86,8 @@ def encrypt(secs, off, data, starts=None):
             continue
         a = lo & ~0xF                          # (CTR works in 16-byte steps)
         pad = lo - a
-        c = Counter.new(64, prefix=ctr[:8], initial_value=a >> 4)
-        if pad:
-            enc = AES.new(key, AES.MODE_CTR, counter=c).encrypt(bytes(pad) + bytes(out[lo - off:hi - off]))
-            out[lo - off:hi - off] = enc[pad:]
-        else:
-            out[lo - off:hi - off] = AES.new(key, AES.MODE_CTR, counter=c).encrypt(memoryview(out)[lo - off:hi - off])
+        piece = bytes(pad) + bytes(out[lo - off:hi - off]) if pad else memoryview(out)[lo - off:hi - off]
+        out[lo - off:hi - off] = memoryview(aes_ctr.crypt(key, ctr[:8] + (a >> 4).to_bytes(8, "big"), piece))[pad:]
     return out
 
 
