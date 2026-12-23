@@ -107,6 +107,44 @@ class Body:
             self.dst.write(encrypt(secs, off, data, starts))
 
 
+def beside(items, room=2):
+    """items, which on a Mac are made in a thread of their own, up to `room` of them ahead: a package's reading, its
+    decompression and its writing go on at once there (none of the three holds Python's lock). Elsewhere: items."""
+    if sys.platform != "darwin":
+        yield from items
+        return
+    import queue
+    import threading
+    ready, stop = queue.Queue(room), threading.Event()
+
+    def make():
+        failed = None
+        try:
+            for item in items:
+                ready.put((item, None, False))
+                if stop.is_set():
+                    break
+        except BaseException as e:   # (said where the items are used)
+            failed = e
+        ready.put((None, failed, True))
+
+    thread = threading.Thread(target=make, daemon=True)
+    thread.start()
+    last = False
+    try:
+        while not last:
+            item, failed, last = ready.get()
+            if failed:
+                raise failed
+            if not last:
+                yield item
+    finally:   # (left before its end, by an error where the items are used: the thread ends too, the file it reads may be closed)
+        stop.set()
+        while not last:
+            last = ready.get()[2]
+        thread.join()
+
+
 def ncz_to_nca(src, start, size, dst, body=None, end=0):
     """The NCA of the NCZ at src[start:start+size], written to dst; its size. body, end: Body's."""
     to = Body(dst, body, end)
@@ -131,25 +169,35 @@ def ncz_to_nca(src, start, size, dst, body=None, end=0):
         _ver, _typ, _u, exp, nblk, total = struct.unpack("<BBBBIQ", src.read(16))
         sizes = struct.unpack("<%dI" % nblk, src.read(4 * nblk))
         bsize = 1 << exp
-        for i, cs in enumerate(sizes):
-            raw = src.read(cs)
-            want = min(bsize, 0x4000 + total - off) if i == nblk - 1 else bsize
-            data = raw if cs >= want else zstd_decompress(raw)
-            to.write(secs, off, data, starts)
-            off += len(data)
+
+        def plain():
+            at = off
+            for i, raw in enumerate(beside(src.read(cs) for cs in sizes)):
+                want = min(bsize, 0x4000 + total - at) if i == nblk - 1 else bsize
+                data = raw if sizes[i] >= want else zstd_decompress(raw)
+                yield data
+                at += len(data)
     else:
         src.seek(pos)
-        left = start + size - pos
-        d = ZstdDecompressor()
-        while left > 0:
-            piece = src.read(min(CHUNK, left))
-            if not piece:
-                break
-            left -= len(piece)
-            data = d.decompress(piece)
-            if data:
-                to.write(secs, off, data, starts)
-                off += len(data)
+
+        def pieces():
+            left = start + size - pos
+            while left > 0:
+                piece = src.read(min(CHUNK, left))
+                if not piece:
+                    break
+                left -= len(piece)
+                yield piece
+
+        def plain():
+            d = ZstdDecompressor()
+            for piece in beside(pieces()):
+                data = d.decompress(piece)
+                if data:
+                    yield data
+    for data in beside(plain()):
+        to.write(secs, off, data, starts)
+        off += len(data)
     return off
 
 

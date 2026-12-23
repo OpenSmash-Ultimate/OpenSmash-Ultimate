@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -93,6 +94,22 @@ class NszTests(unittest.TestCase):
                 self.assertEqual(sorted(got), ['abcd.nca', 't.tik'], blocks)
                 self.assertEqual(got['abcd.nca'], nca_bytes(), 'the NCA, %s' % ('blocks' if blocks else 'one stream'))
                 self.assertEqual(got['t.tik'], tik)
+
+    def test_beside(self):
+        """What is made ahead comes in order and whole; an error where it is made, or where it is used, ends both."""
+        self.assertEqual(list(nsz.beside(nsz.beside(iter(range(50))))), list(range(50)))
+        self.assertEqual(list(nsz.beside([])), [])
+
+        def breaks():
+            yield 1
+            raise ValueError('made up')
+        got = []
+        with self.assertRaisesRegex(ValueError, 'made up'):
+            got.extend(iter(nsz.beside(breaks())))
+        before, left = threading.active_count(), nsz.beside(iter(range(10 ** 9)))
+        self.assertEqual([next(left), next(left)], [0, 1])
+        left.close()
+        self.assertEqual(threading.active_count(), before)
 
     def test_plain_copy_made_once(self):
         with tempfile.TemporaryDirectory(prefix='nsztest ') as d:
