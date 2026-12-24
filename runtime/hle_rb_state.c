@@ -427,7 +427,14 @@ static int hold(void *self, u32 *n) {
     double counted = t0;
     double limit = rb_park_quick_ms > 0 ? rb_park_quick_ms : park_limit_ms;
     int slow_said = hold_slow_ms <= 0;
-    while (parked_now(self) < *n) {
+    for (;;) {
+        if (parked_now(self) >= *n) {
+            /* (counted once more: a thread started after the last count, by one that then parked, still runs - the hold was
+             * complete without it. The one that started it is parked by now, so none is missed here.) */
+            u32 now = others(self);
+            if (now == *n) break;
+            *n = now; counted = now_ms();
+        }
         if (now_ms() - t0 > limit) {
             if (rb_park_quick_ms <= 0) fprintf(stderr, "[rb] hold: %u of %u threads parked within %.0f ms: not now\n", parked_now(self), *n, limit);
             if (limit >= 50 || hold_report_short) hold_report(self);
