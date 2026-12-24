@@ -887,6 +887,7 @@ def prepare(a, tree, cache, t0):
         with open(marker, "w", encoding="utf-8", newline="\n") as f:
             f.write(marker_text(cache_version(), SPIRV, None if DXBC_SKIPPED else dxbc_version()))
         write_vulkan_ready(cache, SPIRV)
+        drop_pack(tree, pack, lambda m: print(m, flush=True))
     state = "skipped"
     if a.dry:
         print("warm: skipped (--dry)", flush=True)
@@ -1592,6 +1593,33 @@ def kept_pack(tree, pack):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def drop_pack(tree, pack, log=print):
+    """The packs of a preparation that made everything, removed: the bytes given back. They are this tool's own way to hand the
+    game's programs to its workers (410 MB, 122 as Windows stores it); the game never reads them. The next preparation writes
+    them anew: on Windows it did so anyway, on Linux it reads the game's files again (14 s of 54 on four cores), so there only
+    with "Save disk space". One cut short, the known shaders alone (--early) or the menus' (--menus) keep them for the run
+    that follows. SSBU_SHADER_PACK_KEEP=1: always kept, as before. (macOS: tools/mac/shader_ahead.py removes its own.)"""
+    if os.environ.get("SSBU_SHADER_PACK_KEEP", "").strip() == "1" or not share_on():   # (not shared: another run may read them)
+        return 0
+    freed = 0
+    try:
+        if HOST_LINUX:
+            import save_disk
+            if not save_disk.saving(tree, write=False):
+                return 0
+        import compact
+        for path in (os.path.join(os.path.dirname(pack), PACK_KEPT), pack, compute_pack(pack)):   # (its note first: never one without its pack)
+            if os.path.isfile(path):
+                size = compact.allocated(path)
+                os.remove(path)
+                freed += size
+        if freed:
+            log(f"the programs' pack is no longer needed: {freed / 2**20:,.0f} MB given back")
+    except OSError as e:   # (still being stored compressed, on a slow disk: the next preparation's end does it)
+        log(f"  (the programs' pack stays: {e})")
+    return freed
 
 
 STORED = False   # (this run stored the shader files beside the last pipelines: store_beside)

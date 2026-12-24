@@ -304,6 +304,7 @@ The Vulkan back end ([`gpu_vk.c`](../runtime/gpu_vk.c)) is chosen with `SSBU_REN
 | `SSBU_VK_SKIP_PIPE=<sum>[,<sum>...]` | Vulkan: these pipelines are not given to the driver, in the warm start or in play (a draw that needs one is skipped). A sum is the 8 hex digits a crash report's `pipelines the graphics driver was making at the time` line names (also the `made in play` lines' `sum`); a 16-digit program hash leaves out every pipeline with that program, and that compute program. |
 | `SSBU_AOT_SPIRV=0` | Prepare Shaders (`tools/shader_aot.py`, also `--no-spirv`): the Vulkan renderer's SPIR-V files are not made. |
 | `SSBU_SHADER_ALL=1` | Prepare Shaders: the SPIR-V of every program for every set of vertex outputs it is paired with in the game's files (52,000 files behind the first pipelines), not only the likely ones (14,000; `likely_keys` in `tools/shader_aot.py`). |
+| `SSBU_SHADER_PACK_KEEP=1` | Prepare Shaders: the programs taken from the game's files (`dump/aot/programs.pack`, 410 MB) stay once everything is made. They are removed otherwise; on Linux only with *Save disk space*. |
 
 **What is kept on disk, and when a stall is left.** The files are in the shader cache's folder (`dump/shadercache`, or `SSBU_SHADER_CACHE`):
 
