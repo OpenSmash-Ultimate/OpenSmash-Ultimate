@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import codec_libs   # (this folder, which every importer of cc puts on sys.path)
@@ -73,8 +74,8 @@ def _find_toolchain():
 
 CLANG, WINSYSROOT, TOOLCHAIN = _find_toolchain()
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; why, in words; and
-# whether SSBU_ISA chose it (build/isa.txt keeps that for the next build).
-ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build"))
+# whether SSBU_ISA chose it (build/isa.txt keeps that for the next build; on Linux build-linux/isa.txt, tools/linux/toolchain.py).
+ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build-linux" if sys.platform.startswith("linux") else "build"))
 # Guest FP semantics need IEEE-exact arithmetic: no contraction, no fast-math. (BASE_CFLAGS is
 # also what the codec libraries are compiled with: same instruction set, same C runtime.) With
 # deps\msvc, /winsysroot is where the C runtime's and the Windows SDK's headers and libraries are.

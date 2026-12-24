@@ -204,6 +204,12 @@ static const char DEFAULT_INI[] =
     ";               start, or stopped the game in its first seconds twice in a row).\n"
     ";   direct3d11: Direct3D 11 on any card.\n"
     ";   vulkan:     Vulkan on any card (Direct3D 11 if it cannot start; the log says why).\n"
+#elif defined(__linux__)
+    "; renderer = auto | direct3d11 | vulkan\n"
+    ";   auto:       Vulkan, and DXVK (Direct3D 11 on Vulkan) whenever Vulkan cannot start, or stopped the game in its\n"
+    ";               first seconds twice in a row.\n"
+    ";   direct3d11: DXVK.\n"
+    ";   vulkan:     Vulkan (DXVK if it cannot start; the log says why).\n"
 #else
     "; renderer = dxvk | vulkan\n"
     ";   dxvk:   Direct3D 11 through DXVK, the renderer the game is played and tested with.\n"
@@ -274,7 +280,7 @@ static void parse_timer(const char *v, const char *where) {
 /* renderer = d3d11 | dxvk | metal (the system's own: renderer.h) | vulkan */
 static void parse_renderer(const char *v, const char *where) {
     int r = renderer_parse(v);
-#ifdef _WIN32
+#ifndef __APPLE__
     if (r < 0) fprintf(stderr, "[display] %s: renderer is auto, direct3d11 or vulkan, not '%s': auto it is\n", where, v);
 #else
     if (r < 0) fprintf(stderr, "[display] %s: renderer is %s or vulkan, not '%s': %s it is\n", where, RENDERER_DEFAULT_NAME, v, RENDERER_DEFAULT_NAME);

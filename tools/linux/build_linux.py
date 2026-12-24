@@ -25,6 +25,7 @@ crashes on, or a generated one that runs over its time limit, is compiled again 
 (tools/ladder.py: <out>/ladder_report.txt lists them); <out>/compile_times.json keeps what each
 generated file took, for the next build's time left and time limits (its order too, only with
 SSBU_LONGEST_FIRST=1)."""
+import ctypes
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ import threading
 import time
 from collections import Counter
 
-from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_NM, REPO,
+from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, KIT, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_AR, LLVM_NM, REPO,
                        RUNTIME, SYSROOT, TARGET, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_command, default_port,
                        read_port_stamp, run, same_path, wrapped, write_port_stamp)
 
@@ -43,6 +44,7 @@ import game_dll  # noqa: E402
 import isa  # noqa: E402
 import ladder  # noqa: E402
 import objcache  # noqa: E402
+import occ_build  # noqa: E402
 import progress  # noqa: E402
 
 
@@ -57,7 +59,10 @@ GEN = os.path.join(OUT, "gen")
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.path.join(DXVK_INCLUDE, "windows"),
                     "-I", os.path.join(DXVK_INCLUDE, "directx"), "-I", os.path.join(SYSROOT, "usr", "include", "SDL2"),
-                    "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN]
+                    "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN,
+                    "-I", os.path.join(REPO, "third_party", "vulkan-headers", "include")]
+if KIT:   # (libvpx's headers with it: codec_lib)
+    RUNTIME_INCLUDES += ["-I", os.path.join(REPO, "third_party", "libvpx")]
 # Newer compilers (clang 21+, GCC 14+) make some long-standing warnings errors: a 0.6.0 source that passed
 # CI's clang 18 stopped Steam Deck and CachyOS players' builds (0.6.1: hle_rb_state.c, long long * for
 # Linux's LONG64 *, which is long *). Kept warnings here (toolchain.py's -w hides them), so that a compiler
@@ -66,7 +71,12 @@ RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.pa
 RUNTIME_LENIENT = ["-Wno-error=incompatible-pointer-types", "-Wno-error=int-conversion",
                    "-Wno-error=implicit-function-declaration", "-Wno-error=incompatible-function-pointer-types",
                    "-Wno-error=implicit-int", "-Wno-unknown-warning-option"]
-RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2"] + RUNTIME_LENIENT
+RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2",
+                   # the Vulkan back end (gpu_vk.c), with OpenSmash's own shader translator (tools/glslang_shim.c) and
+                   # vkd3d-shader behind it; it draws unless it can't, then DXVK's Direct3D 11 does
+                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG"] + RUNTIME_LENIENT
+SPIRV_SHIM = os.path.join(REPO, "tools", "glslang_shim.c")
+SPIRV_SHIM_HEADERS = [os.path.join(REPO, "tools", n) for n in ("hlsl_spirv.h", "spirv_simplify.h")]
 # --game-dll (tools/game_dll.py): the game's modules in LIBRARY, which the program's runtime, compiled to
 # (game_dll.DEFINE), loads; the library's objects of its own in LIBRARY_OBJ. A shared library's code is
 # position-independent (-fPIC, after toolchain.py's -fno-pic: the last one counts), and the game's
@@ -101,6 +111,13 @@ def modules():
         found += [(n, os.path.join(nro, n), os.path.join(OUT, "nro", n)) for n in sorted(os.listdir(nro))
                   if os.path.exists(os.path.join(nro, n, "manifest.tsv"))]
     return [m for m in found if os.path.exists(os.path.join(m[1], "manifest.tsv"))]
+
+
+def module_objects(src_dir):
+    """The names of the objects a module's C makes (its folder may hold others: with another division of its functions into
+    files, or with OpenSmash's own compiler, tools/occ_build.py, on or off, an older build had more)."""
+    with open(os.path.join(src_dir, "manifest.tsv")) as f:
+        return {line.split("\t")[0][:-2] + ".o" for line in f.read().splitlines() if line} | {"g_module.o"}
 
 
 def use_tree():
@@ -205,6 +222,9 @@ def game_jobs():
             jobs.append(job)
             ESTIMATES[job[0]], INFOS[obj] = info.estimate, info
         record.save()   # (the sources' digests: the next build reads only the files that changed)
+        old = [n for n in os.listdir(out_dir) if n.startswith("g") and n.endswith(".o")] if os.path.isdir(out_dir) else []
+        for n in set(old) - module_objects(src_dir):   # (gigabytes, once most functions go to our own compiler)
+            os.remove(os.path.join(out_dir, n))
     if objcache.summary(why):
         print(f"game: {objcache.summary(why)}")
     return jobs
@@ -273,6 +293,7 @@ def runtime_sources():
     decode = os.path.join(os.path.dirname(RUNTIME), "ssbu-recomp", "runtime", "tex_decode.c")
     if os.path.isfile(decode):
         sources.append(decode)
+    sources.append(SPIRV_SHIM)
     return sources
 
 
@@ -281,7 +302,8 @@ def runtime_jobs():
     rt_out = os.path.join(OUT, "rt")
     font = os.path.join(GEN, "overlay_font.h")
     headers = objcache.digest_files([os.path.join(RUNTIME, n) for n in os.listdir(RUNTIME) if n.endswith(".h")]
-                                    + [os.path.join(RUNTIME, "linux", "include", "windows.h")]
+                                    + [os.path.join(RUNTIME, "linux", "include", n) for n in ("windows.h", "vk_compat.h", "read_guard.h")]
+                                    + SPIRV_SHIM_HEADERS
                                     + ([font] if os.path.exists(font) else []))
     record, why = objcache.Record(rt_out), Counter()
     sources = runtime_sources()
@@ -446,8 +468,12 @@ def link():
     rt_out = os.path.join(OUT, "rt")
     objs += sorted(os.path.join(rt_out, n) for n in os.listdir(rt_out) if n.endswith(".o"))
     library = sorted(os.path.join(LIBRARY_OBJ, n) for n in os.listdir(LIBRARY_OBJ) if n.endswith(".o")) if GAME_DLL else None
-    for _name, _src, out_dir in modules():
-        (objs if library is None else library).extend(sorted(os.path.join(out_dir, n) for n in os.listdir(out_dir) if n.endswith(".o")))
+    for name, src_dir, out_dir in modules():
+        ours, why = occ_build.linux_objects(src_dir, ISA)
+        if why:
+            print(f"link failed\n{name}: {why}")
+            return False
+        (objs if library is None else library).extend([os.path.join(out_dir, n) for n in sorted(module_objects(src_dir))] + ours)
     if os.path.exists(LIBRARY):   # (a --game-dll build's: made again below, or not wanted)
         os.remove(LIBRARY)
     exe = os.path.join(OUT, "ssbu")
@@ -475,11 +501,26 @@ def link():
             if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
+        own_sdl2()
     if HOST_LINUX:   # (the commit it is built from, for its log and reports, as tools/recomp.py's link does)
         import build_commit
         build_commit.record(exe)
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
     return library is None or link_library(library)
+
+
+def own_sdl2():
+    """The build kit's SDL2 in lib/ beside the program where the system has none; the system's is used where it is."""
+    import kit
+    dst = os.path.join(OUT, "lib", kit.SDL2)
+    if os.path.exists(dst):
+        os.remove(dst)
+    if not KIT:
+        return
+    try:
+        ctypes.CDLL(kit.SDL2)
+    except OSError:
+        shutil.copy2(kit.SDL2_LIB, dst)
 
 
 def link_library(objs):
@@ -520,7 +561,12 @@ def link_only():
 def codec_lib(name):
     """libopus or libvpx for the link: cross-compiling, the sysroot's static library; on Linux,
     the system's static one if it has one (then the program needs no copy at run time), else its
-    shared one."""
+    shared one. With the build kit, ours from third_party/ (tools/codec_libs.py), static too."""
+    if KIT:
+        import codec_libs
+        which = {"opus": "opus", "vpx": "libvpx"}[name]
+        return codec_libs.build_static(OUT, CLANG, CFLAGS, LLVM_AR, which=(which,), jobs=JOBS,
+                                       log=lambda m: print(m, flush=True), arch=ISA)[0]
     if not HOST_LINUX:
         return os.path.join(SYSROOT, "usr", "lib", "x86_64-linux-gnu", f"lib{name}.a")
     r = subprocess.run([CLANG, f"-print-file-name=lib{name}.a"], capture_output=True, text=True)

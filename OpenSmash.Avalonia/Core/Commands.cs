@@ -64,6 +64,7 @@ public static class Commands
     {
         var values=new Dictionary<string,string>{{"SSBU_GUI_INSTALL","1"},{"SSBU_GUI_SHORTCUTS",shortcuts?"1":"0"},{"SSBU_GUI_FIREWALL",firewall?"1":"0"}};
         string askpass=p.PathIn("tools","linux","askpass.sh");
+        if(p.Platform==DesktopPlatform.Linux)values["SSBU_CONTAINER_GUI"]="1";   // (container.sh asks with a "CONTAINER?" line: ContainerQuestion.cs)
         if(p.Platform==DesktopPlatform.Linux&&File.Exists(askpass))values["SUDO_ASKPASS"]=askpass;
         return values;
     }

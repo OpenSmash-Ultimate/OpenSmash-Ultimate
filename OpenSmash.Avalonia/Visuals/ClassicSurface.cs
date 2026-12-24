@@ -437,9 +437,9 @@ public sealed partial class ClassicSurface : Control
         else ActionRequested?.Invoke(id);
         UpdateNativeControls();InvalidateVisual();
     }
-    public void Alert(string title,string message) { _modal=new Prompt{Title=title,Body=message};UpdateNativeControls();InvalidateVisual(); }
+    public void Alert(string title,string message) { var again=ContainerAskedAgain();_modal=new Prompt{Title=title,Body=message,OnYes=again,OnNo=again};UpdateNativeControls();InvalidateVisual(); }
     public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo};UpdateNativeControls();InvalidateVisual(); }
-    public void Confirm(string title,string message,Action yes) { _modal=new Prompt{Title=title,Body=message,Yes="YES",No="CANCEL",OnYes=yes};UpdateNativeControls();InvalidateVisual(); }
+    public void Confirm(string title,string message,Action yes) { _modal=new Prompt{Title=title,Body=message,Yes="YES",No="CANCEL",OnYes=yes,OnNo=ContainerAskedAgain()};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {
         ResetSteps();_running=true;_succeeded=false;_jobStart=DateTime.Now;_view="build";IsInstaller=true;_log.Clear();_status="Working… this can take from 30 minutes to a few hours.";UpdateNativeControls();InvalidateVisual();
@@ -447,6 +447,7 @@ public sealed partial class ClassicSurface : Control
     public void ReceiveInstallLine(string line)
     {
         if(line.Trim()==ShaderQuestion.Asked) { AskShaders();return; }
+        if(AskContainer(line))return;   // (ContainerPrompt.cs)
         if(line.StartsWith("##ssbu ")) { try {using var doc=JsonDocument.Parse(line[7..]);HandleEvent(doc.RootElement);}catch(JsonException){Log(line);} }
         else { Log(line);if(!_jsonSeen&&!ParseSetupLine(line.Trim()))ApplyMeasure(line.Trim());if(line.Trim().StartsWith("ERROR")||line.StartsWith("FAILED"))_errMsg=line;_status=line; }
         UpdateOverallProgress();
@@ -454,7 +455,7 @@ public sealed partial class ClassicSurface : Control
     }
     public void EndInstall(int exit)
     {
-        AnswerShaders(null);_modal=null;_running=false;_jobEnd=DateTime.Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;
+        AnswerShaders(null);_modal=null;_containerPrompt=null;_running=false;_jobEnd=DateTime.Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":"fail",null,"");
         if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();

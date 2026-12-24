@@ -162,7 +162,7 @@ public sealed partial class MainWindow
         if(_closed)return;
         if(failure.Length>0)
         {
-            string line=failureError!=null?ReportUpdateStop(p,failureError,stage):"";   // (v0.5.5: MainWindow.SetupReports.cs)
+            string line=failureError!=null&&failureError is not OperationCanceledException?ReportUpdateStop(p,failureError,stage):"";   // (v0.5.5: MainWindow.SetupReports.cs)
             Surface.SetUpdateResult("error","Update did not finish: "+failure);
             Surface.Alert("UPDATE DID NOT FINISH",failure+"\n\nCompleted work is kept. Pending rebuilds will be retried."+(line.Length>0?"\n\n"+line:""));
             return;

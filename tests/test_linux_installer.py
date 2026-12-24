@@ -243,11 +243,13 @@ class SystemTests(unittest.TestCase):
             il.step_packages(a)
         return calls
 
-    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font')
+    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'python.h', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font')
 
     def test_what_is_there_under_another_name_is_not_installed(self):
         self.assertEqual(self.packages(have=self.ALL), [])
         self.assertEqual(self.packages(have=set(self.ALL) - {'opus'}), [['dnf', 'install', '-y', 'opus-devel']])
+        self.assertEqual(self.packages(have=set(self.ALL) - {'python.h'}), [['dnf', 'install', '-y', 'python3-devel']])   # (py7zr's parts)
+        self.assertEqual(self.packages(have=set(self.ALL) - {'python.h'}, os_release='ID=debian\n'), [])
         self.assertEqual(self.packages(have=self.ALL, os_release='ID=nixos\n'), [])   # (a distribution it does not know)
         with self.assertRaises(il.Stop):
             self.packages(have=set(self.ALL) - {'flex'}, os_release='ID=nixos\n')
@@ -753,7 +755,7 @@ class CheckToolsTests(unittest.TestCase):
         # SDL2's headers gone (SteamOS): the check says which file, before trying the compiler
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_check')['build'].__globals__
         tc = types.SimpleNamespace(DXVK_LIBS='dxvk', DXVK_INCLUDE='include', VKD3D_SRC='vkd3d', TOOLCHAIN='deps',
-                                   CLANG='/usr/bin/clang', TARGET=[])
+                                   CLANG='/usr/bin/clang', TARGET=[], KIT=False)
         ns.update(linux_toolchain=lambda: tc, log=lambda msg='': None)
         with unittest.mock.patch('shutil.which', return_value='/usr/bin/bison'), \
                 unittest.mock.patch('os.path.exists', side_effect=lambda p: not p.endswith('SDL.h')), \

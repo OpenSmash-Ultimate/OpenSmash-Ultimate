@@ -893,7 +893,7 @@ def _emit(args):
     index, funcs, outdir, to_occ = (*args, False)[:4]   # (to_occ: for our own compiler)
     lifter = _lifter()
     if to_occ:   # (a chunk for our own compiler: what it leaves, if anything, goes on as C)
-        obj = f"g{index:04d}{occ_build.SUFFIX}"
+        obj = f"g{index:04d}{occ_build.suffix()}"
         path = os.path.join(outdir, obj)
         done, left, helpers, stats = occ_build.emit(lifter, funcs, _state["defined"], path + ".tmp")
         if done:
@@ -1411,7 +1411,7 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     write_if_changed(os.path.join(outdir, "g_module.c"), table)
     keep = {n for n, _i, _b in manifest} | {"g_module.c"}
     for old in bigdir.listdir(outdir):   # drop files left over from a different partitioning
-        if (old.startswith("g") and old.endswith((".c", ".obj")) and os.path.splitext(old)[0] + ".c" not in keep
+        if (old.startswith("g") and old.endswith((".c", ".obj", ".o")) and os.path.splitext(old)[0] + ".c" not in keep
                 and old not in objects):
             os.remove(os.path.join(outdir, old))
     write_if_changed(os.path.join(outdir, "manifest.tsv"), "".join(f"{n}\t{i}\t{b}\n" for n, i, b in sorted(manifest)))
@@ -2102,7 +2102,7 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
     how long it takes. compile_c False (--generate-only): the C only. gen_jobs (--gen-jobs): how many
     processes write the C when that is fewer than `jobs` (a writer holds more memory than a compiler
     of a usual file: tools/build_game.py gives the compilers more, within tools/ladder.py's budget)."""
-    if not compile_c:
+    if not compile_c and not occ_build.linux():
         os.environ["SSBU_OCC"] = "0"   # (the C alone, for another platform's build: all of it)
     gen = max(1, min(jobs, gen_jobs or jobs))
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)

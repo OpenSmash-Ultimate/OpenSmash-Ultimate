@@ -10,11 +10,13 @@ Windows machine (tools/linux/hlsltest). The linux build is compiled for the game
 (tools/isa.py), which it writes into build-vkd3d/linux/isa.txt."""
 import glob
 import os
+import shutil
 import subprocess
 import sys
 
-from toolchain import CLANG, CFLAGS, HOST_LINUX, ISA, ISA_TOLD, LLVM, LLVM_AR, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_each
+from toolchain import CLANG, CFLAGS, HOST_LINUX, ISA, ISA_TOLD, KIT, LLVM, LLVM_AR, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_each
 import isa  # noqa: E402  (tools/, which toolchain puts on the path)
+import kit  # noqa: E402
 
 GEN = os.path.join(VKD3D_BUILD, "gen")
 SPIRV = (glob.glob(os.path.join(TOOLCHAIN, "src", "SPIRV-Headers-*", "include")) or [""])[0]
@@ -74,6 +76,10 @@ def generate():
     bison = os.environ.get("SSBU_BISON") or ("bison" if HOST_LINUX else os.path.join(TOOLCHAIN, "winflexbison", "win_bison.exe"))
     flex = os.environ.get("SSBU_FLEX") or ("flex" if HOST_LINUX else os.path.join(TOOLCHAIN, "winflexbison", "win_flex.exe"))
     src = os.path.join(VKD3D_SRC, "libs", "vkd3d-shader")
+    if KIT and kit.parsers_of() == os.path.basename(VKD3D_SRC):   # (made already: no bison and flex are needed)
+        for n in os.listdir(kit.PARSERS):
+            if n.startswith(("hlsl.", "preproc.")):
+                shutil.copy2(os.path.join(kit.PARSERS, n), os.path.join(GEN, n))
     for name in ("hlsl", "preproc"):
         if not os.path.exists(os.path.join(GEN, name + ".tab.c")):
             subprocess.run([bison, "-d", "-o", name + ".tab.c", os.path.join(src, name + ".y")], cwd=GEN, check=True)

@@ -1460,6 +1460,9 @@ static LONG WINAPI last_chance_unhandled(EXCEPTION_POINTERS *e) {   /* (nothing 
 #endif
 
 int rt_ww_fault(void *address);        /* (linux/win32.c; macos/memory.c) a write the protecting write watch takes */
+#ifdef __linux__
+int rt_veh_fault(void *address, u64 pc, u64 sp);   /* (linux/win32.c) a write a registered exception handler takes */
+#endif
 void rt_thread_signal_stack(void);
 
 static void host_frame(const char *indent, void *pc) {   /* "[module +offset]" */
@@ -1550,6 +1553,10 @@ void rt_backtrace_thread(HANDLE thread, int max_frames) {
 }
 #endif
 
+#ifdef __linux__
+#include "linux/include/read_guard.h"
+_Thread_local RtReadGuard rt_read_guard;
+#endif
 /* A host fault inside recompiled code is a guest fault: report where, and what it touched.
  * (Writes to pages the protecting write watch guards are not faults: they are noted and go on.)
  * macOS: a protection fault is SIGBUS, and whether it was a write is the exception syndrome's
@@ -1567,7 +1574,9 @@ static void on_fault(int sig, siginfo_t *si, void *ucv) {
     (void)si;
 #else
     int writing = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
+    if ((sig == SIGSEGV || sig == SIGBUS) && !writing) rt_read_guard_fault((uintptr_t)si->si_addr);   /* (a guarded read: does not return) */
     if (sig == SIGSEGV && writing && rt_ww_fault(si->si_addr)) return;
+    if (sig == SIGSEGV && writing && rt_veh_fault(si->si_addr, (u64)uc->uc_mcontext.gregs[REG_RIP], (u64)uc->uc_mcontext.gregs[REG_RSP])) return;   /* (the rollback's state map: a read-only page of its own, writable now) */
     u64 addr = (u64)si->si_addr, pc = (u64)uc->uc_mcontext.gregs[REG_RIP];
     static volatile pid_t reporter;
     pid_t me = gettid(), none = 0;

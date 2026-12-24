@@ -82,9 +82,9 @@ The setup installs the build's packages with `sudo`. With no terminal, `sudo` as
 in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The notes in
 [Installing on Linux](#installing-on-linux) apply as they are:
 
-- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** start the first setup from a terminal
-  instead (`bash install-opensmash.sh`). It sets OpenSmash up in a container and asks before it makes one. The
-  window has no place to ask in, so it stops and says this. See [Image-based systems](#image-based-systems).
+- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** OpenSmash is set up in a container. The launcher asks
+  before it makes one; the web page has no place to ask in, so it stops and says to start the first setup from a
+  terminal (`bash install-opensmash.sh`). See [Image-based systems](#image-based-systems).
 
 Run the setup in Desktop Mode. A password dialog may not show in Game Mode.
 
@@ -104,8 +104,12 @@ bash install-opensmash.sh
 ```
 
 1. If what the build needs is there already, it goes on without a container.
+   So it does with the build kit: compiler, headers and libraries in one file, unpacked to `deps/linux-kit/`, with
+   nothing added to the system. The kit isn't offered for download yet: `SSBU_KIT_FILE=<path>` names a copy
+   (`tools/linux/make_kit.py` makes one), which must have the SHA-256 in `tools/linux/kit.py`. `SSBU_KIT=0` leaves it
+   out. `deps/linux-kit/KIT.txt` lists its parts with their versions, licences and sources.
 2. Otherwise it says what it would make (a container named `opensmash`: Fedora of your version, or Arch on SteamOS;
-   about 500 MB to download, then 2 to 3 GB of packages) and asks. *No* changes nothing. `--container` answers yes.
+   about 500 MB to download, then its packages, about 4 GB of disk in all) and asks. *No* changes nothing. `--container` answers yes.
 3. It then installs the packages in the container and builds there.
 
 `build/container.txt` names the container, so the applications menu's entries, Steam's shortcut, `play-ssbu.sh` and
@@ -548,6 +552,14 @@ The Windows build's ahead-of-time shaders (`python tools\shader_aot.py`) aren't 
 1.5 GB). On Linux, `bash launchers/prepare-shaders.sh` makes them, then draws them once through
 DXVK so its pipelines and the driver's GPU code are made in advance
 ([above](#shaders-and-first-time-stutter)).
+
+### The processor's speed
+
+While its window is open the game asks the desktop's power profile service (power-profiles-daemon, or tuned-ppd on
+Fedora and Bazzite) for the **performance** profile, as a program is allowed to; in the balanced one a processor can
+stay at half its speed during a fight. The profile you had chosen is back as soon as the game ends, also after a crash.
+It is not asked for on battery, nor with the power saver profile on. `SSBU_POWER_PROFILE=0` never asks, `=1` asks in
+those two cases too. Without the service nothing changes; the log has one `[power]` line either way.
 
 ## Other launchers
 

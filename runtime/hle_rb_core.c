@@ -1657,7 +1657,7 @@ static void net_deliver(u32 now, int force) {
     while (net_low - net_key0 < 1u << 20 && net_got[net_low - net_key0]) net_low++;
 }
 void rb_ring_memory(char *buf, size_t size);   /* (hle_rb_state.c) */
-void rb_prof_report(const char *when); void rb_prof_reset(void);   /* (hle_rb_state.c: every save's and load's parts, round 5) */
+void rb_prof_report(const char *when); void rb_prof_reset(void); static int rb_prof_bench(void) { const char *e = getenv("SSBU_RB_PROF"); return e && *e == '1'; }   /* (hle_rb_state.c: every save's and load's parts, round 5) */
 static int early_send_on(void); static long long early_sends, early_skipped;   /* (SSBU_RB_EARLY_SEND, below) */
 /* (SSBU_RB_REPORT_AT, tests) What the rollbacks cost so far in this fight: net_report's cost lines, without ending anything. */
 static void rb_cost_report(void) {
@@ -2205,6 +2205,7 @@ static void bn_segment_end(u32 key) {
     int s = bn_done; bn_stage_name(s + 1, bn_name[s], sizeof bn_name[s]);
     bn_rb_med[s] = med; bn_norm_med[s] = nmed;
     char line[2400];
+    if (rb_prof_bench()) rb_prof_report("in the segment");
     snprintf(line, sizeof line, "BENCH %d %s | logic frames to %u | rbmed %.2f p99 %.2f over %.2f mean %.2f n %d | norm %.2f p99 %.2f over %.2f n %d | "
              "parts (ms per rollback tick) real %.3f save %.3f load %.3f first %.3f others %.3f (%.3f a frame) hash %.3f lastwait %.3f | "
              "rollbacks %lld (depth 1 %lld, 2 %lld, 3 %lld, 4+ %lld; ticks k1 %lld k2 %lld k3 %lld k4+ %lld) | "
@@ -2262,7 +2263,7 @@ static void bn_fight_start(void) {
 static void bn_real_point(u32 key) {
     if (!bn_on() || bn_fight != S.fights) return;
     bn_sp = 1; bn_real++;
-    if (bn_state == 0 && bn_real > bn_warm) { bn_state = 1; bn_nt = 0; bn_snap(); fprintf(stderr, "[rb] BENCH segment %d starts at logic frame %u\n", bn_done + 1, key); }
+    if (bn_state == 0 && bn_real > bn_warm) { bn_state = 1; bn_nt = 0; bn_snap(); if (rb_prof_bench()) rb_prof_reset(); fprintf(stderr, "[rb] BENCH segment %d starts at logic frame %u\n", bn_done + 1, key); }
     else if (bn_state == 1 && bn_real > (long long)bn_warm + bn_meas) { bn_state = 2; bn_segment_end(key - 1); bn_walk_from = (long long)(key - net_key0) + 10; }
     if (bn_state == 2) bn_last_stock();   /* (again each frame: a load may bring the old count back) */
 }

@@ -72,7 +72,8 @@ static unsigned long long clock_ms(void) {
 #endif
 
 #include "../runtime/gpu_shader_cache.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
+#define SPV_PARTS   /* (the systems whose game draws with Vulkan) */
 #include "../runtime/gpu_spirv.h"
 #endif
 
@@ -165,6 +166,14 @@ static void publish(const char *tmp, const char *path) {
     if (link(tmp, path) && errno != EEXIST) rename(tmp, path);   /* (a disk without links: renamed over a file another wrote) */
     unlink(tmp);                                                   /* (if another process wrote it first, its file stays) */
 }
+static int write_file(const char *tmp, const char *path, const void *data, size_t n) {
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return 0;
+    int ok = fwrite(data, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (ok) publish(tmp, path); else unlink(tmp);
+    return ok && exists(path);
+}
 #endif
 
 /* The distinct output masks of a pixel program's paired vertex programs (at most 16), into p->masks. */
@@ -229,7 +238,7 @@ static int spirv_only; /* --spirv-only: no DXBC is compiled (serve mode) */
 static inline unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0); }
 enum { SPV_OFF, SPV_EXISTING, SPV_MADE, SPV_TABLES, SPV_FAILED };
 
-#ifdef _WIN32
+#ifdef SPV_PARTS
 /* A key's SPIR-V, if its file is not there yet: the program in the glslang dialect (gpu_vk.c's
  * find_shader), through glslang, written dated as not yet used. file_hash: the cache's (an
  * alpha-tested variant's salted one). */
@@ -425,7 +434,7 @@ static void read_vertex_share(const char *path, u32 total) {
     if (f) fclose(f);
 }
 
-#ifdef _WIN32
+#ifdef SPV_PARTS
 /* A compute program's group size, from its code (at p, without a header): the game's programs number their threads with
  * ISCADD d = (S2R ctaid.x << n) + S2R tid.x, so their groups are 1 << n threads in one dimension. 0 when a program does not
  * say it like that, reads another dimension's numbers, or has shared memory (whose size its name holds too). */
@@ -530,7 +539,7 @@ static int print_inputs(Program *prog, u32 total) {
 }
 
 int main(int argc, char **argv) {
-#ifdef _WIN32
+#ifdef SPV_PARTS
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
         char why[300];
         if (!spirv_have_glslang(why, sizeof why)) { fprintf(stderr, "%s\n", why); return 3; }
@@ -580,7 +589,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "unknown argument %s\n", argv[a]); return 2; }
     }
     if (!parts || part >= parts) { fprintf(stderr, "bad part %u of %u\n", part, parts); return 2; }
-#ifdef _WIN32
+#ifdef SPV_PARTS
     if (spirv && !dry) {
         char why[300];
         spirv_on = spirv_have_glslang(why, sizeof why);

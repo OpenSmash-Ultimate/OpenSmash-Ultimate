@@ -663,6 +663,10 @@ int main(int argc, char **argv) {
 }
 """
 
+# (with the build kit, tools/linux/kit.py: the codecs are made from third_party/ at the link)
+LINUX_CHECK_KIT = LINUX_CHECK.replace("#include <vpx/vpx_decoder.h>\n", "").replace(", %s, %s", ", the build kit").replace(
+    ", opus_get_version_string(), vpx_codec_version_str()", "")
+
 
 def linux_toolchain():
     """tools/linux/toolchain.py, or Failed saying what is missing."""
@@ -680,7 +684,7 @@ def check_linux_tools():
     SDL2, libopus and libvpx."""
     tc = linux_toolchain()
     missing = [n for n in ("bison", "flex") if not shutil.which(n)]
-    if missing:
+    if missing and not tc.KIT:
         raise Failed(f"{' and '.join(missing)} not found (vkd3d's shader compiler is made with them). Run "
                      "install-opensmash.sh: it installs them.")
     parts = {"DXVK": os.path.join(tc.DXVK_LIBS, "libdxvk_d3d11.so.0"), "DXVK's headers": os.path.join(tc.DXVK_INCLUDE, "windows"),
@@ -689,16 +693,17 @@ def check_linux_tools():
     if absent:
         raise Failed(f"{', '.join(absent)} not found in {tc.TOOLCHAIN}. Run install-opensmash.sh: it downloads them.")
     import install_linux   # (beside toolchain.py)
-    gone = [h for h, _ in install_linux.missing_headers(None, os.path.exists)]
+    gone = [] if tc.KIT else [h for h, _ in install_linux.missing_headers(None, os.path.exists)]
     if gone:
         raise Failed(f"{', '.join(gone)} missing from {install_linux.INCLUDE}, and the build needs them (a package can be "
                      "installed without its headers). Run install-opensmash.sh: it puts back the packages they come with.")
     with tempfile.TemporaryDirectory(prefix="opensmash-check-", dir=check_dir()) as tmp:
         src, exe = os.path.join(tmp, "check.cpp"), os.path.join(tmp, "check")
         with open(src, "w") as f:
-            f.write(LINUX_CHECK)
-        r = subprocess.run([tc.CLANG, *tc.TARGET, "-std=gnu++20", "-I/usr/include/SDL2", "-D_REENTRANT", src, "-o", exe,
-                            "-fuse-ld=lld", "-no-pie", "-l:libSDL2-2.0.so.0", "-lopus", "-lvpx", "-lstdc++", "-lm", "-lpthread"],
+            f.write(LINUX_CHECK_KIT if tc.KIT else LINUX_CHECK)
+        r = subprocess.run([tc.CLANG, *tc.TARGET, "-std=gnu++20", "-I" + os.path.join(tc.SYSROOT, "usr", "include", "SDL2"),
+                            "-D_REENTRANT", src, "-o", exe, "-fuse-ld=lld", "-no-pie", "-l:libSDL2-2.0.so.0",
+                            *([] if tc.KIT else ["-lopus", "-lvpx"]), "-lstdc++", "-lm", "-lpthread"],
                            capture_output=True, text=True)
         if r.returncode:
             raise Failed(f"{tc.CLANG} could not build a test program with SDL2, libopus and libvpx. Run "

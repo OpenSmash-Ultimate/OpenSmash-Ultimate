@@ -106,7 +106,7 @@ extern volatile int rb_keep_fibers;   /* (hle_fiber.c) */
 
 #define SCRATCH (256u << 10)
 /* a thread's record in a saved state */
-typedef struct ThrSave { CONTEXT saved; u64 saved_base; void *saved_fiber; u8 *stack; u64 n; int in_save; } ThrSave;
+typedef struct ThrSave { CONTEXT saved; u64 saved_base; void *saved_fiber; u8 *stack; u64 n; int in_save, asleep; } ThrSave;   /* asleep: saved where it slept (rb_presleep), not parked */
 typedef struct RbThread {
     void *kthread;
     CONTEXT now;                 /* recorded at each park */
@@ -116,6 +116,10 @@ typedef struct RbThread {
     u8 *scratch;
     volatile int in_park, abort;  /* in_park: the hold it waits in now, in rb_park_thread (hold_no; 0: none) */
     struct ThrSave *ld;          /* a load: what this thread goes back to (the state's record of it) */
+#ifdef __linux__
+    CONTEXT pre;                 /* where it is in kwait, noted before each sleep there (rb_presleep) */
+    volatile int in_sleep, resumed;   /* in_sleep: the hold that counted it as parked asleep; resumed: a load put it back at `pre` */
+#endif
 } RbThread;
 
 static RbThread *recs[1024];
@@ -127,7 +131,19 @@ static HANDLE release_ev[2], load_ev, copy_ev;
  * save). The holds use the two release events in turn: the one before stays set, so such a thread gets through even now. */
 static volatile LONG hold_no = 1;
 static __declspec(thread) RbThread *mine;
-static int parked(const RbThread *t) { return t->in_park == hold_no; }
+/* Linux: a save's hold leaves the threads asleep in kwait asleep (some 20 of 24): waking each only for it to park, and again
+ * at the release, was most of a hold's 0.6 ms, and 40 wakes on four processors after it. Before it sleeps a thread notes where
+ * it is (kernel.c kwait, rb_presleep), with the kernel's lock held; the hold counts it as parked there, under the same lock. It
+ * runs nothing of the guest's before that lock is its own again, and then finds the hold and parks. A load still wakes them all: they
+ * must leave their stacks. SSBU_RB_ASLEEP=0: every thread woken, as on the other systems. */
+#ifdef __linux__
+static int asleep_here(const RbThread *t) { return t->in_sleep == hold_no; }
+static const CONTEXT *ctx_of(const RbThread *t) { return asleep_here(t) ? &t->pre : &t->now; }
+#else
+#define asleep_here(t) 0
+#define ctx_of(t) (&(t)->now)
+#endif
+static int parked(const RbThread *t) { return t->in_park == hold_no || asleep_here(t); }
 static double park_limit_ms = 500;
 double rb_park_quick_ms;   /* (the GO! freeze: > 0, a hold that waits only this long and says nothing when it gives up) */
 
@@ -186,13 +202,15 @@ static void thread_on_scratch(void *p) {
     WaitForSingleObject(copy_ev, INFINITE);
     if (t->abort) { InterlockedIncrement(&copied); limits_own(); RtlRestoreContext(&t->now, NULL); }
     memcpy((void *)(uintptr_t)t->ld->saved.Rsp, t->ld->stack, t->ld->n);
+#ifdef __linux__
+    t->resumed = t->ld->asleep;
+#endif
     InterlockedIncrement(&copied);   /* (after this, copy_ev may be reset: this thread no longer waits on it) */
     limits_own();
     RtlRestoreContext(&t->ld->saved, NULL);
 }
 
-/* kernel.c kwait, during a hold (the kernel's lock not held). */
-void rb_park_thread(void *kthread) {
+static RbThread *my_record(void *kthread) {
     RbThread *t = mine;
     if (!t) {
         t = calloc(1, sizeof *t);
@@ -207,6 +225,11 @@ void rb_park_thread(void *kthread) {
     t->base = stack_base();
     t->fiber = current_fiber();
     if (!t->home) t->home = t->fiber;
+    return t;
+}
+/* kernel.c kwait, during a hold (the kernel's lock not held). */
+void rb_park_thread(void *kthread) {
+    RbThread *t = my_record(kthread);
     RtlCaptureContext(&t->now);
     /* (a load resumes here, with this frame as at the save) */
     t = mine;
@@ -221,6 +244,32 @@ void rb_park_thread(void *kthread) {
     t->in_park = 0;
 }
 
+#ifdef __linux__
+/* (kernel.c kwait, before a sleep, the kernel's lock held) Where to note the thread's place; and after that noted place, whether
+ * it came there by a load (then the lock is not held and the hold still on: it parks until the end of it). */
+static int asleep_want = -1;
+static CONTEXT *rb_presleep(void *kthread) {
+    RbThread *t = my_record(kthread);
+    t->resumed = 0;
+    return &t->pre;
+}
+static int rb_resumed_asleep(void) {
+    RbThread *t = mine;
+    if (!t->resumed) return 0;
+    t->resumed = 0;
+    rb_park_thread(t->kthread);
+    return 1;
+}
+extern CONTEXT *(*kernel_rb_presleep)(void *kthread);
+extern int (*kernel_rb_resumed)(void);
+void kernel_rb_wake_some(int (*asleep)(void *kthread));
+static int hold_asleep;   /* (a save's hold: the threads asleep stay so) */
+static int count_asleep(void *kthread) {   /* (the kernel's lock held, the thread in its sleep in kwait) */
+    for (LONG i = 0; i < nrecs; i++)
+        if (recs[i]->kthread == kthread) { if (!recs[i]->pre.Rsp) return 0; recs[i]->in_sleep = hold_no; return 1; }
+    return 0;
+}
+#endif
 /* ---------------------------------------------------------------- the hold */
 static u32 others(void *self) {
     u32 alive, waiting, sleeping, nbusy; u64 busy[1];
@@ -246,6 +295,7 @@ static void release(void) {
 static void hold_line(const char *text) { fprintf(stderr, "[rb]   %s", text); }
 static LONG hold_reports_max = 3;   /* (SSBU_RB_HOLD_REPORT=<n>: n reports, and of the short holds before a fight too) */
 static int hold_report_short;
+static double hold_slow_ms;             /* (SSBU_RB_HOLD_SLOW=<ms>, a test: who is not parked yet after that long, though the hold goes on) */
 static void hold_report(void *self) {
     static void *kt[64]; static u64 id[64], entry[64]; static unsigned long tid[64];
     static volatile LONG reports;
@@ -276,15 +326,28 @@ static int hold(void *self, u32 *n) {
         if (e && *e) park_limit_ms = atof(e);
         e = getenv("SSBU_RB_HOLD_REPORT");
         if (e && atoi(e) > 0) { hold_reports_max = atoi(e); hold_report_short = 1; }
+        e = getenv("SSBU_RB_HOLD_SLOW");
+        if (e) hold_slow_ms = atof(e);
         kernel_rb_park = rb_park_thread;   /* (kernel.c's kwait parks here while rb_hold is set) */
+#ifdef __linux__
+        e = getenv("SSBU_RB_ASLEEP");
+        asleep_want = !(e && *e == '0');
+        kernel_rb_resumed = rb_resumed_asleep;
+        if (asleep_want) kernel_rb_presleep = rb_presleep;
+#endif
     }
     ResetEvent(release_ev[(hold_no + 1) & 1]);
     InterlockedIncrement(&hold_no);   /* (before rb_hold: a thread that sees the hold parks in it) */
     rb_hold = 1;
+#ifdef __linux__
+    if (asleep_want > 0 && hold_asleep) kernel_rb_wake_some(count_asleep);
+    else
+#endif
     kernel_rb_wake_all();
     *n = others(self);
     double t0 = now_ms();
     double limit = rb_park_quick_ms > 0 ? rb_park_quick_ms : park_limit_ms;
+    int slow_said = hold_slow_ms <= 0;
     while (parked_now(self) < *n) {
         if (now_ms() - t0 > limit) {
             if (rb_park_quick_ms <= 0) fprintf(stderr, "[rb] hold: %u of %u threads parked within %.0f ms: not now\n", parked_now(self), *n, limit);
@@ -292,8 +355,10 @@ static int hold(void *self, u32 *n) {
             release();
             return 0;
         }
+        if (!slow_said && now_ms() - t0 > hold_slow_ms) { slow_said = 1; hold_report(self); }
         SwitchToThread();
     }
+    if (hold_slow_ms > 0 && now_ms() - t0 > hold_slow_ms) fprintf(stderr, "[rb] hold: SLOW, %.1f ms\n", now_ms() - t0);
     return 1;
 }
 
@@ -447,7 +512,19 @@ static int sm_steady_between(u64 a, u64 b) {   /* a steady page in [a, b) */
     return 0;
 }
 static volatile int sm_on;             /* the protection is on: in a fight */
-static int sm_want = -1, sm_group = 16;
+/* The pages a fault opens at once, the saves a neighbour of the written page stays open unchanged and those a page does
+ * (SSBU_RB_SM_GROUP, _COLD_NEAR, _COLD). Linux: a fault or a protection costs more there, so fewer pages are opened and
+ * they are closed later: 16 faults a save instead of 68, 0.3 ms of them instead of 1.8 (an i5-7400, one fight). */
+#ifdef __linux__
+#define SM_GROUP_DEF 4
+#define SM_NEAR_DEF 30
+#define SM_COLD_DEF 120
+#else
+#define SM_GROUP_DEF 16
+#define SM_NEAR_DEF 2
+#define SM_COLD_DEF 30
+#endif
+static int sm_want = -1, sm_group = SM_GROUP_DEF;
 static SRWLOCK sm_lock = SRWLOCK_INIT;
 static PVOID sm_veh;
 static volatile LONG64 sm_faults, sm_opened, sm_sys_opened, sm_fault_ticks;   /* (sm_fault_ticks: QPC ticks inside sm_fault, round 5's profile) */
@@ -473,6 +550,32 @@ static u64 sm_ap(const void *p) { return ((u64)(uintptr_t)p - ALIAS_BASE) >> 12;
 static int sm_alias(const void *p) { u64 a = (u64)(uintptr_t)p; return a >= ALIAS_BASE && a < ALIAS_BASE + ALIAS_SIZE; }
 static int sm_bit(const u64 *m, u64 i) { return (int)(m[i >> 6] >> (i & 63) & 1); }
 static int sm_is_cold(const void *p) { return sm_cold && sm_alias(p) && sm_bit(sm_cold, sm_ap(p)); }
+/* Pages leaving the cold set, counted by 2 MB of the alias area (Linux: rb_cold_key). A cold page is read-only: nothing writes it
+ * before its bit is cleared and then this count raised (in that order: who reads the count first and the bits after can't take a
+ * page about to open for a cold one), and only then is it writable. */
+#ifdef __linux__
+static volatile LONG sm_opens[ALIAS_SIZE >> 21], sm_opens_all;
+static void sm_opening(u64 a) { InterlockedIncrement(&sm_opens[a >> 9]); }
+/* (gpu_watch.c) A number for guest pages [lo, hi) of the alias area that stays the same until one of them leaves the cold set; 0:
+ * no saying (no fight's state map, or memory committed or given back that no save has looked at yet). */
+u64 rb_cold_key(u64 lo, u64 hi) {
+    if (!sm_on || rb_mem_nchanged || lo < ALIAS_BASE || hi > ALIAS_BASE + ALIAS_SIZE || lo >= hi) return 0;
+    u64 k = 1 + (u32)sm_opens_all;
+    for (u64 i = (lo - ALIAS_BASE) >> 21, e = (hi - 1 - ALIAS_BASE) >> 21; i <= e; i++) k += (u32)sm_opens[i];
+    return k;
+}
+int rb_cold_all(u64 lo, u64 hi) {   /* every page of it cold (rb_cold_key asked first) */
+    const volatile u64 *m = sm_cold;
+    for (u64 i = (lo - ALIAS_BASE) >> 12, e = (hi - ALIAS_BASE) >> 12; i < e;) {
+        if (!(i & 63) && i + 64 <= e) { if (~m[i >> 6]) return 0; i += 64; continue; }
+        if (!(m[i >> 6] >> (i & 63) & 1)) return 0;
+        i++;
+    }
+    return 1;
+}
+#else
+#define sm_opening(a) ((void)0)
+#endif
 /* VirtualProtect of a run of pages that may cross the alias area's reservations (one call can't: it fails whole,
  * and a page left read-only that the map counts as open made a later write crash - the Online mode's results, after
  * a fight with rollback): on a failure, a reservation at a time. */
@@ -517,6 +620,7 @@ static void lazy_fill_locked(u64 a) {
      * then took it for a shared one while it was written without a fault, and a load did not put it back) */
     if (!sm_on && sm_bit(sm_cold, a)) {
         sm_cold[a >> 6] &= ~(1ull << (a & 63));
+        sm_opening(a);
         if (was_lazy) { DWORD old; VirtualProtect(p, 0x1000, PAGE_READWRITE, &old); lazy_between++; }
     }
 }
@@ -547,7 +651,7 @@ static u64 sm_open_locked(u64 i, u64 e) {
     while (i < e) {
         if (!sm_bit(sm_cold, i)) { i++; continue; }
         u64 j = i;
-        while (j < e && sm_bit(sm_cold, j)) { lazy_fill_locked(j); sm_cold[j >> 6] &= ~(1ull << (j & 63)); sm_hot[j >> 6] |= 1ull << (j & 63); j++; }
+        while (j < e && sm_bit(sm_cold, j)) { lazy_fill_locked(j); sm_cold[j >> 6] &= ~(1ull << (j & 63)); sm_hot[j >> 6] |= 1ull << (j & 63); sm_opening(j); j++; }
         sm_protect((void *)(uintptr_t)(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);
         n += j - i;
         i = j;
@@ -600,6 +704,7 @@ static void sm_present(const u8 *p) {   /* (between fights too: a cold mark ther
     u64 i = sm_ap(p);
     AcquireSRWLockExclusive(&sm_lock);
     sm_cold[i >> 6] &= ~(1ull << (i & 63));
+    sm_opening(i);
     sm_hot[i >> 6] |= 1ull << (i & 63);
     ReleaseSRWLockExclusive(&sm_lock);
 }
@@ -608,6 +713,7 @@ static void sm_gone(const u8 *p) {   /* a page decommitted: its protection went 
     u64 i = sm_ap(p);
     AcquireSRWLockExclusive(&sm_lock);
     sm_cold[i >> 6] &= ~(1ull << (i & 63));
+    sm_opening(i);
     sm_hot[i >> 6] &= ~(1ull << (i & 63));
     sm_steady[i >> 6] &= ~(1ull << (i & 63));
     if (sm_near) sm_near[i >> 6] &= ~(1ull << (i & 63));
@@ -1008,7 +1114,7 @@ static void settle_page(u8 *p, int now, int to_shadow) {
         /* (a lazy page gone from memory without rb_shadow_note first: its bytes are lost. Never seen; the states
          * before this save can't be rebuilt then - dropped, as when memory runs out for an undo record) */
         AcquireSRWLockExclusive(&sm_lock);
-        if (sm_bit(sm_lazy, sm_ap(p))) { sm_lazy[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); sm_cold[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); InterlockedDecrement64(&lazy_pages); lazy_lost++; if (to_shadow) undo_lost = 1; }
+        if (sm_bit(sm_lazy, sm_ap(p))) { sm_lazy[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); sm_cold[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); sm_opening(sm_ap(p)); InterlockedDecrement64(&lazy_pages); lazy_lost++; if (to_shadow) undo_lost = 1; }
         ReleaseSRWLockExclusive(&sm_lock);
     }
     Chunk *c = chunk_of(p, now && to_shadow);   /* (no chunk: no page of it present in the shadow) */
@@ -1494,7 +1600,7 @@ static void gpu_reprotect_now(void) {
  * and a hot page found unchanged at SSBU_RB_SM_COLD saves in a row (default 30) is made read-only again (cold) at the
  * end of the save, every thread held and the page the shadow's own: a write to it faults it hot again. So the pages
  * compared are those written lately: the fight's state, as the game writes it, and what the frame writes besides. */
-static int sm_cmp = -1, sm_cold_after = 30;
+static int sm_cmp = -1, sm_cold_after = SM_COLD_DEF;
 /* (round 7) SSBU_RB_SM_COOL_GPU (on by default; =0: off): the GPU's own pages are made cold again too (they never were: a fight's
  * 2700 to 9600 hot pages of GPU memory stayed compared at every save and load, though under half are written each
  * save). Its thread's write to a cold page faults it hot as any thread's, and is in its log as before. */
@@ -1977,9 +2083,9 @@ static int sm_alloc(void) {
         if (st && *st) SM_STEADY = atoi(st);
         if (id && *id) SM_IDLE = atoi(id);
         const char *g = getenv("SSBU_RB_SM_GROUP");
-        if (g && *g) { int v = atoi(g); sm_group = v >= 1 && v <= 512 && !(v & (v - 1)) ? v : 16; }
+        if (g && *g) { int v = atoi(g); sm_group = v >= 1 && v <= 512 && !(v & (v - 1)) ? v : SM_GROUP_DEF; }
         const char *nr = getenv("SSBU_RB_SM_COLD_NEAR");
-        sm_cold_near = !nr || !*nr ? 2 : atoi(nr) > 0 ? atoi(nr) : 0;   /* (test/os-opt: 2 by default; =0 off) */
+        sm_cold_near = !nr || !*nr ? SM_NEAR_DEF : atoi(nr) > 0 ? atoi(nr) : 0;   /* (test/os-opt: 2 by default, Linux 30; =0 off) */
         if (sm_cold_near > 250) sm_cold_near = 250;
         if (sm_cold_near) sm_near = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     }
@@ -2013,7 +2119,7 @@ static void sm_begin(u64 before) {
             if (sm_bit(sm_cold, b + k) && (!is_present(c, k) || sm_bit(sm_hot, b + k))) {
                 stale++;
                 if (is_present(c, k)) sm_open_locked(b + k, b + k + 1);
-                else sm_cold[(b + k) >> 6] &= ~(1ull << ((b + k) & 63));
+                else { sm_cold[(b + k) >> 6] &= ~(1ull << ((b + k) & 63)); sm_opening(b + k); }
             }
         /* (SSBU_RB_LAZY_FIRST: a page still cold here is a lazy one, read-only already - not protected again; the first
          * save made every page lazy, and protecting ~2.2 GB again cost this ~100 ms at the fight's entrances) */
@@ -2093,6 +2199,9 @@ static void sm_end(void) {
     double t0 = now_ms();
     AcquireSRWLockExclusive(&sm_lock);
     sm_on = 0;
+#ifdef __linux__
+    InterlockedIncrement(&sm_opens_all);
+#endif
     u64 hot = 0;
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
@@ -2129,9 +2238,9 @@ static void sm_end(void) {
 /* (hle_rb_core.c) A fight's savestates begin (1: the next save turns the state map on) or end (0: off now). */
 void rb_state_map_fight(int on) {
 #ifndef _WIN32
-    /* (Linux: no vectored exception handlers yet, and a cold page's write would fault past the
-     * blocking handler: the state map stays off unless someone asks for it explicitly) */
-    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = e && *e != '0'; }
+    /* (Linux: the faults reach sm_fault through host.c's signal handler, rt_veh_fault. Never with the write watch that
+     * protects pages itself: a page opened here would be written without that watch seeing it) */
+    if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0') && !strncmp(rt_ww_mode(), "kernel", 6); }
 #else
     if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
 #endif
@@ -2261,8 +2370,32 @@ static void prof_sync_parts(double *t, int save) {
         t[PS_COOLSCAN] = mstat.t[7] - mstat.tx[5] - mstat.tx[3] - mstat.tx[4];
     }
 }
-void rb_prof_reset(void) { memset(psx, 0, sizeof psx); memset(&psv, 0, sizeof psv); memset(&pld, 0, sizeof pld); prof_faults0 = sm_faults; prof_ticks0 = sm_fault_ticks; prof_opened0 = sm_opened; prof_uopen = undo_opened; }
+#ifdef __linux__
+/* (the GPU thread's part, which a load waits for: its busy time, and the renderer's questions to the write watch in it) */
+static void prof_gpu_line(int report) {
+    extern double gpu_q_busy_ms[2], watch_prof_ms[2][2]; extern long long watch_prof_n[2][3]; extern u64 gfx_stat_presented;
+    static double b0[2], w0[2]; static long long n0[3]; static u64 f0;
+    if (report) {
+        double f = gfx_stat_presented > f0 ? (double)(gfx_stat_presented - f0) : 1;
+        extern long long watch_cold_left, watch_cold_missed; static long long l0;
+        fprintf(stderr, "[rb] PROF the write watch: %.1f questions a picture left out (cold pages), %lld news missed\n", (double)(watch_cold_left - l0) / f, watch_cold_missed);
+        l0 = watch_cold_left;
+        fprintf(stderr, "[rb] PROF the GPU thread, a picture shown: busy %.3f ms (hidden frames %.3f); in it the write watch asked %.1f times %.3f ms, reset %.1f times %.3f ms (%.0f pages)\n",
+                (gpu_q_busy_ms[0] - b0[0] + gpu_q_busy_ms[1] - b0[1]) / f, (gpu_q_busy_ms[1] - b0[1]) / f, (double)(watch_prof_n[0][0] - n0[0]) / f,
+                (watch_prof_ms[0][0] - w0[0]) / f, (double)(watch_prof_n[0][1] - n0[1]) / f, (watch_prof_ms[0][1] - w0[1]) / f, (double)(watch_prof_n[0][2] - n0[2]) / f);
+    }
+    memcpy(b0, gpu_q_busy_ms, sizeof b0); memcpy(w0, watch_prof_ms[0], sizeof w0); memcpy(n0, watch_prof_n[0], sizeof n0); f0 = gfx_stat_presented;
+}
+#endif
+void rb_prof_reset(void) {
+#ifdef __linux__
+    prof_gpu_line(0);
+#endif
+    memset(psx, 0, sizeof psx); memset(&psv, 0, sizeof psv); memset(&pld, 0, sizeof pld); prof_faults0 = sm_faults; prof_ticks0 = sm_fault_ticks; prof_opened0 = sm_opened; prof_uopen = undo_opened; }
 void rb_prof_report(const char *when) {
+#ifdef __linux__
+    prof_gpu_line(1);
+#endif
     char b[1600]; size_t k;
     if (psv.n) {
         double n = (double)psv.n, sum = 0;
@@ -2491,6 +2624,28 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
         double tu = now_ms();
         undo_beside(age, 1);
         ld_undo_ms = now_ms() - tu;
+#ifdef __linux__
+        /* (the GPU's steady pages compared while its queue still runs - read only; those that differ are copied after it, and
+         * what its thread writes meanwhile is in its log, copied again below. SSBU_RB_LOAD_GPU_EARLY=0: compared after it) */
+        static int early = -1;
+        if (early < 0) { const char *e = getenv("SSBU_RB_LOAD_GPU_EARLY"); early = !(e && *e == '0'); }
+        if (early && gpu_queue_done_count() < gmark) {
+            for (u32 i = 0; i < ndjobs; i++) {
+                if (!djobs[i].same) continue;
+                job_add(NULL, NULL, NULL, NULL, NO_SLOT);
+                jobs[njobs - 1] = djobs[i];
+                jobs[njobs - 1].cmp_only = 1;
+            }
+            jobs_run();
+            u32 k = 0;
+            for (u32 i = 0; i < ndjobs; i++) {
+                if (djobs[i].same && *djobs[i].same) continue;
+                djobs[k] = djobs[i];
+                djobs[k++].same = NULL;
+            }
+            ndjobs = k;
+        }
+#endif
         double tw = now_ms();
         gpu_queue_wait(gmark);   /* (nothing more is queued: every guest thread is held) */
         ld_gpu_wait_ms = now_ms() - tw;
@@ -2754,7 +2909,7 @@ static u32 live_stacks(void *self, u64 *live) {
     u32 n = 0;
     live[n++] = here;
     for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread != self && parked(recs[i])) live[n++] = recs[i]->now.Rsp;
+        if (recs[i]->kthread != self && parked(recs[i])) live[n++] = ctx_of(recs[i])->Rsp;
     return n;
 }
 
@@ -2795,7 +2950,13 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     static u32 save_fails;
     double quick = rb_park_quick_ms;
     if (save_fails && quick <= 0) rb_park_quick_ms = SAVE_AGAIN_MS;
+#ifdef __linux__
+    hold_asleep = !keep_hold;   /* (a load straight after it needs them awake) */
+#endif
     int held = hold(c->thread, &n);
+#ifdef __linux__
+    hold_asleep = 0;
+#endif
     rb_park_quick_ms = quick;
     if (!held) {
         if (quick <= 0 && ++save_fails % 60 == 0) fprintf(stderr, "[rb] hold: %u saves in a row the threads didn't stop for\n", save_fails);
@@ -2921,7 +3082,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     for (u32 i = 0; i < s->nthr; i++) {   /* (each thread's place read once, here: stk_seen) */
         stk_seen[i].rsp = 0;
         if (recs[i]->kthread == c->thread || !parked(recs[i])) continue;
-        stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = recs[i]->now.Rsp;
+        stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = ctx_of(recs[i])->Rsp;
         stacks_n += (stk_seen[i].base - stk_seen[i].rsp + 15) & ~15ull;
     }
     if (stk_keep()) {
@@ -2940,7 +3101,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
         if (t->kthread == c->thread) continue;
         if (!stk_seen[i].rsp) { if (parked(t)) stk_left_out(&stk_moved, i, "it parked after the buffer was sized"); continue; }
         ThrSave *ts = &s->thr[i];
-        ts->saved = t->now; ts->saved_base = t->base; ts->saved_fiber = t->fiber;
+        ts->saved = *ctx_of(t); ts->asleep = asleep_here(t); ts->saved_base = t->base; ts->saved_fiber = t->fiber;
         if (!parked(t) || ts->saved.Rsp != stk_seen[i].rsp || ts->saved_base != stk_seen[i].base) { stk_left_out(&stk_moved, i, "it ran on since it was counted"); continue; }
         ts->n = ts->saved_base - ts->saved.Rsp;
         if (at) {

@@ -76,6 +76,7 @@ static int holds(const OccF *f, int cond) {
 static void out(Cpu *c, const OccF *f) { if (plugin) c->fpsr = (c->fpsr & 0x0FFFFFFFu) | f->nf << 31 | f->zf << 30 | f->cf << 29 | f->vf << 28; }
 static void in(const Cpu *c, OccF *f) { if (plugin) { u32 v = c->fpsr; f->nf = v >> 31; f->zf = v >> 30 & 1; f->cf = v >> 29 & 1; f->vf = v >> 28 & 1; } }
 #define R(n) ((n) == 31 ? 0 : c->x[n])
+static GuestFn interpret;                                     /* (its convention is recomp.h's, which --sysv 1 changes) */
 static void interpret(Cpu *c) {
     OccF f = {0}; u32 pc = from, end = cur.start + cur.size; steps = 0;
     if (with_flags) { u32 v = (u32)((u64)c->thread >> 32); f.nf = v >> 31; f.zf = v >> 30 & 1; f.cf = v >> 29 & 1; f.vf = v >> 28 & 1; } else in(c, &f);
