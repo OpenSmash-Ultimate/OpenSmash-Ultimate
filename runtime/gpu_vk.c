@@ -3566,6 +3566,54 @@ static int punch_clear_texels(u8 *rgba, u32 n) {
     }
     return punched;
 }
+int tex_decode_block_rgba8(int nvn_format, const uint8_t *blk, uint8_t *out, int pitch);   /* (tex_decode.c) */
+/* (SSBU_TEX_SCAN, on unless 0) Would punch_clear_texels change a texel of these
+ * blocks? It needs alpha 1 beside a black: BC1 (alpha 0 or 255) and BC2 (steps of 17) never hold one (not asked), a BC3 or BC7
+ * block only when its alpha's endpoints reach down to 1 - a few bits to look at, and only such a block is decoded.
+ * Decoding a whole 1024x1024 texture to find out held the renderer 26-36 ms in a fight (i5-7400). */
+static int tex_scan(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("SSBU_TEX_SCAN");
+        on = !(e && *e == '0');
+    }
+    return on;
+}
+static u32 block_bits(const u8 *b, u32 at, u32 n) {   /* (n <= 8) */
+    u32 v = b[at >> 3];
+    if ((at >> 3) < 15) v |= (u32)b[(at >> 3) + 1] << 8;
+    return (v >> (at & 7)) & ((1u << n) - 1);
+}
+static int blocks_need_punch(int nvn, const u8 *blk, u64 nblocks) {
+    for (; nblocks--; blk += 16) {
+        if (nvn == 0x48) {
+            u32 lo = blk[0] < blk[1] ? blk[0] : blk[1], hi = blk[0] < blk[1] ? blk[1] : blk[0];
+            if (lo > 1 || !hi) continue;
+        } else {   /* BC7: modes 0-3 have no alpha (255), 4-7 have endpoints of 6, 8, 7+1 and 5+1 bits */
+            u32 m = 0;
+            while (m < 8 && !(blk[0] >> m & 1)) m++;
+            if (m < 4 || m == 8) continue;
+            u32 at = m == 4 ? 38 : m == 5 ? 50 : m == 6 ? 49 : 74, n = m == 4 ? 6 : m == 5 ? 8 : m == 6 ? 7 : 5, low = 0;
+            for (u32 i = 0; i < (m == 7 ? 4u : 2u); i++) low |= block_bits(blk, at + i * n, n) == 0 || (m == 5 && block_bits(blk, at + i * n, n) == 1);
+            if (!low) continue;   /* (every endpoint above 1, so every texel of it: whichever channel the rotation puts it in) */
+            /* and so must every colour, or no texel is black (coloured texels fading to clear are common) */
+            u32 cn = m == 4 || m == 7 ? 5 : 7, ca = m == 4 || m == 5 ? 8 : m == 6 ? 7 : 14, ne = m == 7 ? 4 : 2, dark = 1, any = 0;
+            for (u32 c = 0; c < 3 && dark; c++) {
+                dark = 0;
+                for (u32 i = 0; i < ne; i++) dark |= !block_bits(blk, ca + (c * ne + i) * cn, cn);
+            }
+            if (!dark) continue;
+            /* alpha 0 throughout (its endpoints and their p-bits 0, no rotation): nothing to mend */
+            for (u32 i = 0; i < ne; i++) any |= block_bits(blk, at + i * n, n);
+            if (m == 6) any |= block_bits(blk, 63, 2);
+            if (m == 7) any |= block_bits(blk, 94, 4);
+            if (!any && (m >= 6 || !(blk[0] >> (m == 4 ? 5 : 6) & 3))) continue;
+        }
+        u8 px[64];
+        if (tex_decode_block_rgba8(nvn, blk, px, 16) || punch_clear_texels(px, 16)) return 1;
+    }
+    return 0;
+}
 static int watched(u64 g, u64 size) { return g >= ALIAS_BASE && g + size <= ALIAS_BASE + ALIAS_SIZE; }
 static u64 sample_hash(u64 g, u64 size) {
     u64 h = 1469598103934665603ull;
@@ -3836,6 +3884,19 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
     if (d.astc && !is3d && !want1d) nvn = (int)d.astc;
     if (nvn && !is3d && (d.astc || (d.width <= 1024 && d.height <= 1024)) && (rgba = calloc(levels * layers, sizeof *rgba)) != NULL) {
         int ok = 1, punched = 0;
+        if (!d.astc && (d.width > 512 || d.height > 512) && tex_scan()) {   /* (kept only when punched: asked of the blocks first) */
+            int need = 0;
+            for (u32 i = 0; i < levels * layers && !need && nvn != 0x46 && nvn != 0x47; i++) {
+                u32 l = i % levels, w = (d.width >> l) ? d.width >> l : 1, h = (d.height >> l) ? d.height >> l : 1;
+                u64 n = (u64)((w + d.bw - 1) / d.bw) * ((h + d.bh - 1) / d.bh);
+                u8 *blk = malloc((size_t)n * d.bytes + 64);
+                if (!blk) { need = 1; break; }
+                texture_read(&d, g, i / levels, l, blk);
+                need = blocks_need_punch(nvn, blk, n);
+                free(blk);
+            }
+            if (!need) ok = 0;
+        }
         for (u32 i = 0; i < levels * layers && ok; i++) {
             u32 l = i % levels, w = (d.width >> l) ? d.width >> l : 1, h = (d.height >> l) ? d.height >> l : 1;
             u8 *blk = malloc((size_t)((w + d.bw - 1) / d.bw) * ((h + d.bh - 1) / d.bh) * d.bytes + 64);
