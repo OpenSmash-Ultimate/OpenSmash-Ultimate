@@ -826,6 +826,7 @@ void gfx_match_wait(void) {
 /* (hle_rb_core.c) A networked match's set-up begins, before the games agree on it: Vulkan's shader threads stop there (gpu_vk.c
  * vk_match_setup). Nothing here. */
 void gfx_match_setup(void) {}
+void gfx_match_refused(void) {}
 
 void gfx_warm_hint(unsigned long long key, int pick) {
     if (!key || pick || !prewarm_table) return;

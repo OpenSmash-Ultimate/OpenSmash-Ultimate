@@ -6568,6 +6568,12 @@ void vk_match_setup(void) {
     match_begin("a networked one is being set up");
     if (on && warm_background()) InterlockedExchange(&warm_parked, 2);
 }
+/* (hle_rb_core.c) The games did not agree: the match may go on with the game's own netcode, and its loading (vk_match_wait) then counts
+ * anew, or it may never come (the other one gone). Then the warm threads and the saves go on after half a minute, not three. */
+#define MATCH_REFUSED_MS 30000
+void vk_match_refused(void) {
+    if (match_on) InterlockedExchange64(&match_since, (LONG64)(GetTickCount64() - (MATCH_NONE_MS - MATCH_REFUSED_MS)));
+}
 void vk_match_wait(void) {
     match_begin("it is set up");
     InterlockedCompareExchange(&warm_parked, 1, 2);   /* (its own are made now) */
@@ -9708,6 +9714,7 @@ int vk_present_again(void) { return 0; }
 void vk_match_want(unsigned long long key, int first) { (void)key; (void)first; }
 void vk_match_wait(void) {}
 void vk_match_setup(void) {}
+void vk_match_refused(void) {}
 void vk_warm_only_go(void) {}
 void vk_warm_hint(unsigned long long key, int pick) { (void)key; (void)pick; }
 
