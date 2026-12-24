@@ -4980,7 +4980,8 @@ int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag
 #define MATCH_AFTER_FRAMES 600
 static volatile LONG match_on, match_new, match_no_fight;
 /* A networked match the games did not agree on (vk_match_refused) goes on with the game's own netcode, or never comes: the other game is
- * gone. Then nothing of it has been heard for 15 s (net_match_now), and once that has lasted another 15 s the match is over. */
+ * gone. Then this one has sent it nothing for 15 s (net_match_now: hle_net.c's peers are those it sends to; it stops once the game gives
+ * the other up), and once that has lasted another 15 s the match is over. */
 #define MATCH_GONE_MS 15000
 static volatile LONG match_net, match_refused;
 static volatile LONG64 match_since;
@@ -8735,8 +8736,8 @@ static void pipeline_cache_tick(void) {
  * back and destroys the small one. No save while dropped or on its way back; a close meanwhile brings it back first, so
  * the file keeps every pipeline made. If the file cannot be read back, the cache in use is never saved (pc_lost): the file
  * stays as it was.
- * =2 (the default where the driver has a cache of its own, driver_keeps; else 1): brought back after a fight only when a pipeline has been made since the drop. =1: after every fight.
- * =0: never dropped. */
+ * =2: brought back after a fight only when a pipeline has been made since the drop. =1: after every fight. =0: never dropped.
+ * Unset: 2 where the driver has a cache of its own (driver_keeps), else 1. */
 static VkPipelineCache pc_play;   /* (the small cache while dropped) */
 static u64 pc_made_now(void) { return (u64)pc_made; }   /* (into our cache) */
 static u64 pc_made_drop;          /* (pipelines made by then) */
@@ -8842,7 +8843,7 @@ static DWORD WINAPI pc_restore_thread(void *arg) {
     pc_restore();
     return 0;
 }
-/* SSBU_VK_CACHE_DROP=2 (OpenSmash runtime round 4, the default since 23/12): as 1, but the file's cache is read back only when a
+/* SSBU_VK_CACHE_DROP=2 (OpenSmash runtime round 4): as 1, but the file's cache is read back only when a
  * pipeline has been made since the drop. A fight that made none (the usual case: the warm start made the match's)
  * leaves the small cache in use through the menus and into the next fight - no 383 MB read, no ~0.9 s (1.7 s on 4
  * processors) of a thread making the big cache again, and the -0.4 GB stays. The first pipeline made out of a fight
