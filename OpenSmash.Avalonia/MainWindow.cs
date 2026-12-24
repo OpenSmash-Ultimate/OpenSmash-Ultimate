@@ -279,7 +279,10 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Delay(150); // Give the starting state its first frame before preparing mods.
-            if(Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))await ModCommand(Surface.LaunchMode=="vanilla"?"vanilla":"apply",refresh:false);
+            // (0.6.4: a plugin put in by hand needs no mod: Vanilla takes it off the game's list, the next start with mods puts it back - tools/skyline.py write_list)
+            bool hasMods=Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json"));
+            if(Surface.LaunchMode=="vanilla"?hasMods||File.Exists(p.PathIn("dump","skyline","plugins_all.txt")):hasMods||File.Exists(p.PathIn("dump","skyline","plugins_vanilla.txt")))
+                await ModCommand(Surface.LaunchMode=="vanilla"?"vanilla":"apply",refresh:false);
             Directory.CreateDirectory(p.PathIn("build"));
             await EnsureOnlineFiles();   // #394: OnlineFiles.cs
             string log=p.PathIn("build","opensmash-play.log");
