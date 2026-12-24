@@ -8757,13 +8757,15 @@ static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_al
     VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL};
     VkPipelineCache fresh = VK_NULL_HANDLE;
     if (vkCreatePipelineCache(device, &pcci, NULL, &fresh) != VK_SUCCESS) { InterlockedExchange(&pc_state, 0); return; }
+    /* (Tried, not waited for: a waiting exclusive lock holds up every maker after it until the one compiling now is done.) */
+    int locked;
+    while (!(locked = TryAcquireSRWLockExclusive(&pc_lock)) && !game_fight_on_vk() && (made == ~0ull || pc_made_now() == made)) Sleep(1);
     u64 tl = rt_clock_ns();
-    AcquireSRWLockExclusive(&pc_lock);
-    if (made != ~0ull && pc_made_now() != made) {   /* (one was made since: it is not in the file) */
-        ReleaseSRWLockExclusive(&pc_lock);
+    if (!locked || (made != ~0ull && pc_made_now() != made)) {   /* (the fight is on, or one was made since: it is not in the file) */
+        if (locked) ReleaseSRWLockExclusive(&pc_lock);
         vkDestroyPipelineCache(device, fresh, NULL);
         InterlockedExchange(&pc_state, 0);
-        fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a pipeline was made as it began\n");
+        fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a pipeline was being made as it began\n");
         return;
     }
     VkPipelineCache old = pipeline_cache;
