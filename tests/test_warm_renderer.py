@@ -123,13 +123,16 @@ class WarmTests(unittest.TestCase):
             self.assertTrue(S.pipeline_warm(d, game=__file__))
             popen.assert_called_once()
 
-    def passes(self, codes, env=None):
-        """pipeline_warm over windowless starts that end with these codes: its answer, the starts, the lines and the marker."""
-        left = list(codes)
+    def passes(self, codes, env=None, noted=True):
+        """pipeline_warm over windowless starts that end with these codes: its answer, the starts, the lines and the marker. noted: each
+        got as far as its note of what was done before it. self.told: what each was told of the one before it."""
+        left, self.told = list(codes), []
 
         def start(*args, **kw):
             code = left.pop(0)
-            return mock.Mock(returncode=code, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"] if code == 0 else []))
+            self.told.append(kw["env"]["SSBU_VK_PASS_DIED"])
+            end = {0: ["[vulkan] warm only: 5 pipelines made in 1 s\n"], S.PASS_GAVE_UP: ["[vulkan] warm only: the graphics driver stops each time\n"]}
+            return mock.Mock(returncode=code, stderr=iter((["[vulkan] warm only, done before: 7\n"] if noted else []) + end.get(code, [])))
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "ROOT", d), \
                 mock.patch.object(S, "LINUX", False), mock.patch.object(S, "renderer_is_d3d11", return_value=False), \
                 mock.patch.object(S, "game_running", return_value=False), mock.patch.object(S.subprocess, "Popen", side_effect=start) as popen, \
@@ -138,15 +141,62 @@ class WarmTests(unittest.TestCase):
             return ok, popen.call_count, [str(c.args[0]) for c in said.call_args_list], os.path.exists(os.path.join(d, S.PIPELINE_DONE))
 
     def test_a_crash_of_the_driver_does_not_end_the_pass(self):
-        ok, starts, lines, marker = self.passes([0xC0000005, 3, 0])   # (a crash, a game played meanwhile, through)
-        self.assertEqual((ok, starts, marker), (True, 3, True))
+        ok, starts, lines, marker = self.passes([0xC0000005, 3, S.PASS_AGAIN, 0])   # (a crash, a game played meanwhile, a process for what it was at, through)
+        self.assertEqual((ok, starts, marker, self.told), (True, 4, True, ["0", "1", "0", "0"]))
         self.assertEqual(sum("the pass crashed (code 0xc0000005)" in x for x in lines), 1)
 
     def test_crashes_without_end_do(self):
         for code in (0xC0000005, -11):   # (Windows, Linux)
-            ok, starts, lines, marker = self.passes([code] * 9)
-            self.assertEqual((ok, starts, marker), (False, 1 + S.PASS_CRASHES, False))
+            ok, starts, lines, marker = self.passes([code] * 9, noted=False)
+            self.assertEqual((ok, starts, marker), (False, S.PASS_LOST, False))
             self.assertEqual(sum("the pass stopped" in x for x in lines), 1)
+        ok, starts, lines, marker = self.passes([code] * 8 + [S.PASS_GAVE_UP, 0])   # (each noted what it did: when to stop is theirs to say)
+        self.assertEqual((ok, starts, marker), (False, 9, False))
+
+    def test_a_start_that_finishes_nothing_is_ended(self):
+        stuck = mock.Mock(returncode=-9, stderr=iter([]))
+        stuck.wait.side_effect = [S.subprocess.TimeoutExpired("x", 1)] * 3 + [0]
+        clock, still = iter(range(0, 1000, 2)), S.Still
+        with mock.patch.object(S, "Still", side_effect=lambda: still(now=lambda: next(clock))), tempfile.TemporaryDirectory() as d, mock.patch.object(S, "ROOT", d), \
+                mock.patch.object(S, "LINUX", False), mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "PASS_LOST", 1), \
+                mock.patch.object(S, "game_running", return_value=False), mock.patch.object(S.subprocess, "Popen", return_value=stuck), mock.patch("builtins.print") as said:
+            self.assertFalse(S.pipeline_warm(d, game=__file__, still=4.0))
+        stuck.kill.assert_called_once()
+        self.assertTrue(any("finished nothing for 4 s" in str(c.args[0]) for c in said.call_args_list))
+
+    @unittest.skipUnless(os.name == "nt", "Linux: the game asks the system for it (prctl)")
+    def test_the_windowless_game_goes_with_a_run_ended_by_force(self):
+        code = ("import subprocess, sys, time; sys.path.insert(0, sys.argv[1]); import shader_aot as S; "
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); tied = S.goes_with_us(p); print(p.pid, S.R.born(p.pid), flush=True); time.sleep(60)")
+        with S.subprocess.Popen([sys.executable, "-c", code, os.path.dirname(S.__file__)], stdout=S.subprocess.PIPE, text=True) as run:
+            pid, born = map(int, run.stdout.readline().split())
+            self.assertEqual(S.R.born(pid), born)
+            run.kill()
+            run.wait()
+            for _ in range(50):
+                if S.R.born(pid) != born:
+                    break
+                S.time.sleep(0.1)
+            self.assertNotEqual(S.R.born(pid), born)
+
+    def test_a_pc_that_slept_was_not_stuck(self):
+        t = [0.0]
+        still = S.Still(now=lambda: t[0])
+        for t[0] in (1.0, 2.0, 3600.0):
+            seen = still.of("same")
+        self.assertLessEqual(seen, 5.0)
+        self.assertEqual(still.of("another"), 0.0)
+
+    def test_what_the_game_left_behind_makes_the_pass_again(self):
+        for name, again in (("load-safe", True), ("passed-over", True), ("ready", False)):
+            game = lambda *a, **k: mock.Mock(returncode=0, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"]))
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "ROOT", d), mock.patch.object(S, "LINUX", False), \
+                    mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "game_running", return_value=False), \
+                    mock.patch.object(S.R, "cards", return_value=[("10de:2489", "1")]), mock.patch.object(S.subprocess, "Popen", side_effect=game) as popen, mock.patch("builtins.print"):
+                self.assertTrue(S.pipeline_warm(d, game=__file__))
+                open(os.path.join(d, "vulkan_10de_2489.warm." + name), "w").close()
+                self.assertTrue(S.pipeline_warm(d, game=__file__))
+                self.assertEqual(popen.call_count, 2 if again else 1, name)
 
     def test_switched_off_a_crash_ends_it_as_before(self):
         ok, starts, lines, marker = self.passes([0xC0000005, 0], {"SSBU_VK_REST_OUTSIDE": "0"})

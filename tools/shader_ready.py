@@ -125,10 +125,24 @@ def cards_linux(drm="/sys/class/drm", nvidia="/sys/module/nvidia/version", libra
     return sorted(set(separate or found))
 
 
-def cards():
+def cards(tries=3):
+    """[] when it cannot be told, after some tries (a driver that is being installed): known() has the last ones."""
+    for i in range(tries):
+        try:
+            found = cards_windows() if os.name == "nt" else cards_linux() if sys.platform.startswith("linux") else []
+        except (OSError, ImportError, AttributeError, ValueError):
+            found = []
+        if found or os.name != "nt" and not sys.platform.startswith("linux"):
+            return found
+        time.sleep(0.1 if i + 1 < tries else 0)
+    return []
+
+
+def known(cache):
+    """The cards of the last preparation, for a moment in which they cannot be asked: no reason to prepare everything again."""
     try:
-        return cards_windows() if os.name == "nt" else cards_linux() if sys.platform.startswith("linux") else []
-    except (OSError, ImportError, AttributeError, ValueError):   # (not known: the shaders are made again when it is)
+        return [(str(a), str(b)) for a, b in (load(cache) or {}).get("cards") or []]
+    except (TypeError, ValueError):
         return []
 
 
@@ -139,6 +153,10 @@ def key_of(parts):
 def short(parts):
     """The parts as the file keeps them, to say what is another one."""
     return {k: hashlib.sha1(str(v).encode()).hexdigest()[:6] for k, v in parts.items()}
+
+
+def pairs(parts):
+    return [list(p) for p in zip(parts.get("cards") or [], parts.get("driver") or [])]
 
 
 # ---- the file ----------------------------------------------------------------------------------------------------------------------------------------
@@ -248,12 +266,13 @@ class Run:
         was = load(cache)
         same = was and was.get("key") == key_of(parts)
         died = same and was["state"] == "running"
+        self.resumed = bool(was and was["state"] == "running")   # (the last run ended without a word: what it was at counts for this one)
         self.steps = {"files": [0, 0], "pipelines": [0, 0], "direct3d11": [0, 0]}
         self.fresh = {}
         self.pace = {}   # (step: when it was first counted, and at how many)
         self.wrote = 0.0
         self.over = False
-        self.r = {"state": "running", "key": key_of(parts), "parts": short(parts), "done": 0, "total": 0, "left_s": None, "what": "Getting ready", "why": "", "code": "none",
+        self.r = {"state": "running", "key": key_of(parts), "parts": short(parts), "cards": pairs(parts), "done": 0, "total": 0, "left_s": None, "what": "Getting ready", "why": "", "code": "none",
                   "tries": int(was.get("tries") or 0) if same and was["state"] != "ready" else 0, "given_up": False, "dead": dead_runs(was) if died else 0, "new": 0,
                   "pid": os.getpid(), "born": born(os.getpid()), "started": now(), "at": now()}
         if self.r["dead"] >= DEAD_RUNS:   # (said as failed since: this is a try of its own)
@@ -279,7 +298,7 @@ class Run:
 
     def made_for(self, parts):
         with self.lock:
-            self.r.update(key=key_of(parts), parts=short(parts))
+            self.r.update(key=key_of(parts), parts=short(parts), cards=pairs(parts))
 
     def say(self, what):
         with self.lock:

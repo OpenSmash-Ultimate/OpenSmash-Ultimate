@@ -213,3 +213,70 @@ int main(void) { recover(); return result ? 0 : 1; }
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual((path / 'list.warm').read_bytes(),
                              (path / 'list.warm.headerless.bak').read_bytes())
+
+    def test_a_start_after_a_failure_loads_the_menus_alone(self):
+        """load_all puts every record into the group the first frame waits for; a start with .load-safe takes the menus' only, and without the
+        groups file none."""
+        source = (ROOT / 'runtime/gpu_vk.c').read_text(encoding='utf-8')
+        pick = lambda a, b: source[source.index(a):source.index(b, source.index(a)) + len(b)]
+        block = (pick('enum { WG_BOOT,', '};\n') + pick('typedef struct WarmGroup {', '} WarmGroup;\n') +
+                 'static WarmGroup *warm_groups;\nstatic u32 warm_ngroups, warm_grouped;\n' +
+                 pick('static u32 warm_group_add(', '\n}\n') + pick('typedef struct SumGroup {', 'SumGroup;\n') +
+                 pick('static int sum_group_order(', '\n}\n') + pick('static void warm_groups_open(void) {', '\n}\n'))
+        head = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64; typedef unsigned long DWORD;
+#define LONG long
+#define MAX_PATH 260
+#define DIR_SEP '/'
+typedef struct { u32 kind, sum; } WarmRecord;
+typedef struct Pipe Pipe;
+static WarmRecord warm_records[] = {{1, 0xa1}, {1, 0xa2}, {1, 0xb1}, {1, 0xc1}, {2, 0xd1}, {1, 0xe1}};
+static u32 warm_nrecords = 6, *again_buf;
+static LONG *warm_taken;
+static Pipe **warm_pipe;
+static int warm_first_only, all, load_safe, file;
+static int load_all(void) { return all; }
+static void warm_picks_read(void) {}
+static DWORD GetModuleFileNameA(void *m, char *p, DWORD n) { (void)m; (void)p; (void)n; return 0; }
+static char *test_env(const char *n) { (void)n; return NULL; }
+#define getenv test_env
+static u8 *read_file(const char *path, size_t *size) {
+    static const char text[] = "boot a1 a2\ncommon b1\nfighter 5 c1\n";
+    (void)path;
+    if (!file) return NULL;
+    u8 *p = malloc(*size = sizeof text - 1);
+    memcpy(p, text, *size);
+    return p;
+}
+"""
+        main = r"""
+static u32 first(int a, int safe, int f) {
+    all = a; load_safe = safe; file = f; warm_ngroups = warm_grouped = 0;
+    warm_groups_open();
+    return warm_groups[WG_BOOT].n;
+}
+int main(void) {
+    if (first(1, 0, 1) != 6) return 1;   /* all of them before the first frame */
+    if (first(1, 0, 0) != 6) return 2;
+    if (first(1, 1, 1) != 2) return 3;   /* the menus' alone */
+    if (first(1, 1, 0) != 0) return 4;   /* nothing says which: none */
+    if (first(0, 0, 1) != 2) return 5;
+    return 0;
+}
+"""
+        out = self.run_c(head + block + main)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def run_c(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            src, exe = Path(directory) / 'piece.c', Path(directory) / 'piece.exe'
+            src.write_text(text, encoding='utf-8')
+            built = subprocess.run(
+                [cc.CLANG, '/nologo', *cc.LINK_FLAGS, str(src), '/Fo' + directory + os.sep, '/Fe' + str(exe),
+                 '/link', *cc.LINK_OPTIONS] if os.name == 'nt' else ['cc', '-std=c11', str(src), '-o', str(exe)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            return subprocess.run([str(exe)], capture_output=True, text=True)

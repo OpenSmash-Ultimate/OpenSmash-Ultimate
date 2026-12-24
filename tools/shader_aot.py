@@ -915,7 +915,7 @@ def state_parts(root=None, cache=None, cards=None):
         return None
     if not names or not os.path.exists(lists[0]):
         return None
-    cards = R.cards() if cards is None else cards
+    cards = (R.cards() or R.known(cache)) if cards is None else cards
     makers = [c[0].split(":")[0] for c in cards]
     said = os.environ.get("SSBU_EXACT_F16")
     exact = said == "1" if said is not None else amd_only_auto(makers or ["?"])
@@ -927,16 +927,23 @@ def state_parts(root=None, cache=None, cards=None):
             "exe": os.path.normcase(os.path.abspath(game))}
 
 
+def left_by_game(cache, cards, *names):
+    """Whether one of the files the game writes beside its list for this PC's cards is there (runtime/gpu_vk.c). load-safe: its last starts
+    ended while they loaded, or its own preparation failed, and it loads the menus' alone; passed-over: what the driver stopped at."""
+    return any(os.path.exists(os.path.join(cache, f"vulkan_{c[0].replace(':', '_')}.warm.{n}")) for c in cards for n in names)
+
+
 def state_now(cache=None):
     cache = cache or os.path.join(ROOT, "dump", "shadercache")
     if MACOS:   # (until the Metal side has a preparation of its own that says so)
         return dict(R.answer(cache, {}), state="none", why="")
-    pending = ""
+    cards = R.cards() or R.known(cache)
+    pending = "the last starts of the game ended while the shaders loaded" if left_by_game(cache, cards, "load-safe") else ""
     if HOST_LINUX:
         word = warm_state(cache)[0]
         if word == "pending" or not word and dxvk_draws(cache) and not os.path.exists(os.path.join(cache, "warm.done")):
             pending = "the graphics driver has not been given all of them yet"
-    return R.answer(cache, state_parts(cache=cache), pending)
+    return R.answer(cache, state_parts(cache=cache, cards=cards), pending)
 
 
 def say_state():
@@ -1447,10 +1454,26 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     if RUN:
         RUN.say("Shaders")
         show = said_to_run(show, "files")
-    totals = serve(exe, pack, cache, todo, jobs, {}, show, popen=popen, paused=game_running)
+    totals, ends, given = collections.Counter(), collections.Counter(), []
+    while todo:   # (a key its worker ended with, or was stuck at, is given to another; the second time it is left out, by name)
+        said = {}
+        totals.update(serve(exe, pack, cache, todo, min(jobs, len(todo)), {}, show, popen=popen, paused=game_running, answered=said.__setitem__, still=STILL_S))
+        left = []
+        for k in todo:
+            ends[k.key] += said.get(k.key) == "died"
+            if ends[k.key] >= 2:
+                given.append(k)
+            elif said.get(k.key, "died") == "died":
+                left.append(k)
+        if left and not any(o == "died" for o in said.values()) or len(given) > GIVE_UP_MAX or left and disk_low(cache):
+            print("the Vulkan renderer's shaders: stopped, their translator ended each time", flush=True)
+            return False
+        todo = left
+    for k in given:
+        print(f"given up, the translator stops at it each time: {k.line}", flush=True)
     print(f"the Vulkan renderer's shaders: {totals['compiled']:,} made in {time.time() - t0:.0f} s"
-          + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else ""), flush=True)
-    return not totals["died"]
+          + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else "") + (f", {len(given):,} given up" if given else ""), flush=True)
+    return True
 
 
 OWN_TRANSLATOR = re.compile(r"^#define SHIM_REVISION (\d+)", re.M)
@@ -1574,9 +1597,11 @@ FIRST_STEP_S = 27.0   # (what a player waits for before the first play, the shad
 #                       then the first pass goes on past the menus' pipelines, with those any match may draw)
 
 
-PASS_CRASHES = 3   # (how often in a row pipeline_warm goes on after a crash of its windowless start that had made nothing new)
+PASS_LOST = 3      # (runtime/gpu_vk.c: windowless starts in a row that ended before they could note anything)
 PASS_AGAIN = 4     # (runtime/gpu_vk.c: that start's exit code when it wants a new process for what it died on before)
-PASS_STILL_S = 300.0   # (a start that makes nothing for so long hangs in the driver: ended, and counted as a crash)
+PASS_GAVE_UP = 5   # (and when it would have to leave out too much of the list)
+STILL_S = 120.0    # (nothing finished for so long, no pipeline and no shader file: it is stuck, ended, and what it was at is left out)
+GIVE_UP_MAX = 200  # (shader files: more, and the preparation has failed)
 
 
 def pass_apart():
@@ -1585,7 +1610,46 @@ def pass_apart():
     return os.environ.get("SSBU_VK_REST_OUTSIDE", "")[:1] != "0"
 
 
-def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S):
+class Still:
+    """How long nothing has changed, by the time seen to go by: a PC that slept was not stuck."""
+
+    def __init__(self, now=time.monotonic):
+        self.now, self.last, self.seen, self.what = now, now(), 0.0, None
+
+    def of(self, what):
+        now = self.now()
+        self.seen = self.seen + min(now - self.last, 3.0) if what == self.what else 0.0
+        self.last, self.what = now, what
+        return self.seen
+
+
+def goes_with_us(p):
+    """Windows: the process ends when this one does, however that comes about (a launcher that ends the whole run by force would leave
+    the windowless game at work beside the next one). Linux: the game asks for it itself. Returns what has to be kept until then."""
+    if os.name != "nt":
+        return None
+    try:
+        handle = int(p._handle)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = ctypes.c_void_p
+    k.CreateJobObjectW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+    k.SetInformationJobObject.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+    k.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    k.CloseHandle.argtypes = (ctypes.c_void_p,)
+    job = k.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    limits = (ctypes.c_uint64 * 18)()   # (JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes; LimitFlags at 16)
+    limits[2] = 0x2000                  # (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    k.SetInformationJobObject(job, 9, limits, 144)
+    k.AssignProcessToJobObject(job, handle)
+    return lambda: k.CloseHandle(job)
+
+
+def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
     """The graphics driver's own pipelines, made before the first play (Vulkan): the game started once with no window
     (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it gives every pipeline of its list to the driver, from the SPIR-V just made, and
     ends (runtime/gpu_vk.c vk_warm_only_run). It must be the exe the game runs as: AMD's driver keeps what it compiled by that path. At
@@ -1593,9 +1657,9 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
     the shaders, the list, the card and its driver (PIPELINE_DONE). `menus`: the menus' alone (=2), `first`: with any fight's
     (SSBU_VK_WARM_FIRST; Linux' --menus). SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (warm_strict).
     True when it finished, else `fail` says why.
-    A start that crashes (the graphics driver's compiler), or that makes nothing for `still` seconds, is started again: it knows what was at the
-    driver and makes that last, one at a time (suspects_open). That goes on for as long as each start gets further; PASS_CRASHES in a row that
-    do not, and it has failed."""
+    A start that crashes (the graphics driver's compiler), or that finishes nothing for `still` seconds, is started again and told so: it knows
+    what was at the driver, makes that last, one at a time, and leaves out what it stops at once more. It ends by itself: a start that would add
+    nothing gives up what is left, and says its names (suspects_open)."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
     if os.environ.get("SSBU_AOT_BY_GAME"):   # (the game that waits for this tool makes them itself next: runtime/gpu_vk.c pass_run)
@@ -1610,9 +1674,10 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
     if not os.path.exists(game):
         fail("program", f"{os.path.relpath(game, ROOT) if game.startswith(ROOT) else game} is not there")
         return False
+    cards = R.cards() or R.known(cache)
     try:
         with open(marker, encoding="utf-8") as f:
-            if f.read() == done:
+            if f.read() == done and not left_by_game(cache, cards, "load-safe", "passed-over"):
                 print("the graphics driver's pipelines: made before for this folder", flush=True)
                 return True
     except OSError:
@@ -1628,7 +1693,8 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
     flags = getattr(subprocess, "IDLE_PRIORITY_CLASS" if quiet else "BELOW_NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     nice = 10 if quiet and not menus else 0
     print("the graphics driver's pipelines: made now (some minutes, once for a graphics driver)", flush=True)
-    said, idle, before, starts = -1, 0, 0, 0   # (before: what the starts until now compiled)
+    said, lost, before, starts = -1, 0, 0, 0   # (before: what the starts until now made)
+    died, clean = False, bool(RUN and not RUN.resumed)   # (clean: what an earlier run gave up is tried again)
     while True:
         since = time.time()
         while game_running():
@@ -1636,6 +1702,7 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
                 RUN.waiting("Waiting until the game is closed", since)
             time.sleep(1.0)
         starts += 1
+        env.update(SSBU_VK_PASS_DIED="01"[died], SSBU_VK_PASS_CLEAN="01"[clean and starts == 1])
         if RUN:
             RUN.say("The graphics driver's part" + (f", start {starts}" if starts > 1 else ""))
         try:
@@ -1646,7 +1713,8 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
             print(f"the graphics driver's pipelines: not made ({e})", flush=True)
             fail("program", f"the game could not be started: {e}")
             return False
-        result = {"fresh": 0, "moved": time.time(), "at": -1}
+        tied = goes_with_us(p)
+        result = {"fresh": 0, "at": -1, "noted": False}
 
         def read(p=p, result=result):
             nonlocal said
@@ -1655,32 +1723,33 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
                 m = re.match(r"\[vulkan\] warm only: (\d+) of (\d+)$", line)
                 if m and int(m.group(2)):
                     at, of = int(m.group(1)), int(m.group(2))
-                    if at != result["at"]:
-                        result.update(at=at, moved=time.time())
+                    result["at"] = at
                     if RUN and not first:
                         RUN.progress("pipelines", at, of)
                     if at * 100 // of != said:
                         said = at * 100 // of
                         print(f"{at:,} of {of:,} pipelines", flush=True)
                     continue
-                m = re.match(r"\[vulkan\] warm only, compiled anew: (\d+)$", line)
+                m = re.match(r"\[vulkan\] warm only, new: (\d+)$", line)
                 if m:
                     result["fresh"] = int(m.group(1))
                     if RUN:
                         RUN.progress("pipelines", 0, new=before + result["fresh"])
+                elif line.startswith("[vulkan] warm only, done before:"):
+                    result["noted"] = True
                 elif line.startswith(("[vulkan] warm only: the menus'", "[vulkan] warm start: passed over", "[vulkan] load all:")):
                     print(line.replace("[vulkan] warm only: ", "the graphics driver's pipelines: ").replace("[vulkan] ", "  "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
                     result["line"] = line
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        hung = False
+        hung, stands = False, Still()
         while True:
             try:
                 p.wait(timeout=1.0)
                 break
             except subprocess.TimeoutExpired:
-                if time.time() - result["moved"] > still:
+                if stands.of(result["at"]) >= still:
                     hung = True
                     p.kill()
                     p.wait()
@@ -1689,6 +1758,8 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
                 p.kill()
                 raise
         reader.join(5.0)
+        if tied:
+            tied()
         before += result["fresh"]
         if p.returncode == 0 and "line" in result:
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
@@ -1700,19 +1771,24 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
             fail("no_vulkan", "the game found no graphics card it can draw with through Vulkan")
             return False
-        if p.returncode == PASS_AGAIN:
+        died = False
+        if p.returncode == PASS_AGAIN and not hung:
             continue
         if p.returncode == 3 and not hung:   # (a game was started: once it has closed, again)
             continue
-        how = f"made nothing for {still:.0f} s" if hung else f"crashed (code {p.returncode & 0xFFFFFFFF:#x})"
-        idle = 0 if result["fresh"] >= R.NEW_ENOUGH else idle + 1
         if disk_low(cache):
             fail("disk_full", "the disk is full")
             return False
-        if idle <= PASS_CRASHES and pass_apart():
+        if p.returncode == PASS_GAVE_UP and not hung:
+            print(result.get("line", "").replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
+            fail("driver", "the graphics driver stops each time the shaders are given to it")
+            return False
+        died, how = True, f"finished nothing for {still:.0f} s" if hung else f"crashed (code {p.returncode & 0xFFFFFFFF:#x})"
+        lost = 0 if result["noted"] else lost + 1
+        if lost < PASS_LOST and pass_apart():
             print(f"the graphics driver's pipelines: the pass {how} after {result['fresh']:,} new ones; it goes on, and makes what was at the driver last", flush=True)
             continue
-        print(f"the graphics driver's pipelines: the pass stopped, it {how} {idle} times in a row without getting further", flush=True)
+        print(f"the graphics driver's pipelines: the pass stopped, it {how}" + (f" {lost} times in a row before it could make one" if lost else ""), flush=True)
         fail("driver", f"the graphics driver stopped the preparation: it {how}")
         return False
 
@@ -2583,6 +2659,7 @@ class Worker:
         self.proc = proc
         self.pending = collections.deque()   # keys sent, not answered yet
         self.errors = []                     # compiler failures it reported (its stderr)
+        self.sent = 0
         self.drain = threading.Thread(target=self._drain_stderr, daemon=True)
         self.drain.start()
 
@@ -2594,6 +2671,7 @@ class Worker:
     def send(self, key):
         self.proc.stdin.write(key.line + "\n")
         self.proc.stdin.flush()
+        self.sent += 1
         self.pending.append(key)
 
     def receive(self):
@@ -2703,15 +2781,17 @@ def feed(worker, todo, report, paused=None):
     worker.close()
 
 
-def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=None, save=None, save_every=30.0, paused=None):
+def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=None, save=None, save_every=30.0, paused=None,
+          answered=None, still=0.0):
     """The keys compiled by `jobs` workers pulling from one queue, the progress shown through
     `show` ([(done, of)], work=(done, of) in compile time, by weights()) and the compiler's
     failures printed to `out`; compile times recorded in `times`, and given to save(times, last)
     every save_every seconds and once at the end - from a thread of its own, which a Ctrl+C (a
     KeyboardInterrupt lands in the main thread alone, and twice when pressed twice) cannot cut
     short: the last save is waited for before the interrupt goes on. While paused() (game_running)
-    no new key is sent, said once on `out` when it pauses and once when it goes on. Returns the
-    outcomes counted."""
+    no new key is sent, said once on `out` when it pauses and once when it goes on. answered(key,
+    outcome): each one's; still: a worker at one key for so many seconds is ended ("died"). Returns
+    the outcomes counted."""
     out = out or sys.stdout
     popen = popen or (lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority()))
@@ -2732,6 +2812,8 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
             work[0] += weight.get(key, 0.0)
             if outcome == "compiled":
                 times[key] = ms
+            if answered:
+                answered(key, outcome)
 
     procs = [popen() for _ in range(jobs)]   # (all started before any thread: low_priority's preexec_fn)
     stop = threading.Event()
@@ -2755,7 +2837,8 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
     workers = [Worker(p) for p in procs]   # (each is given one key, and its next once that is answered: longest
                                            # first, so the longest compiles go to as many workers as there are)
     feeders = [threading.Thread(target=feed, args=(w, q, report, paused), daemon=True) for w in workers]
-    was_paused = False
+    was_paused, paused_at, doing = False, 0.0, ""
+    stands = [Still() for _ in workers]
     try:
         if saver:
             saver.start()
@@ -2768,6 +2851,17 @@ def serve(exe, pack, cache, todo, jobs, times, show, every=1.0, popen=None, out=
                 print("paused: the game is running; the compile goes on when it closes" if now_paused
                       else "the game has closed: the compile goes on", file=out, flush=True)
                 was_paused = now_paused
+                if RUN and now_paused:
+                    paused_at, doing = time.time(), RUN.r["what"]
+                elif RUN:
+                    RUN.say(doing)
+            if RUN and was_paused:
+                RUN.waiting("Waiting until the game is closed", paused_at)
+            for w, s in zip(workers, stands):
+                at = tuple(w.pending)
+                if still and s.of((at, w.sent)) >= still and at:
+                    print(f"stuck for {still:.0f} s, ended: {at[0].line}", file=out, flush=True)
+                    w.proc.kill()
             time.sleep(every)
         if was_paused:   # (the workers all finished between two looks: the game had closed)
             print("the game has closed: the compile goes on", file=out, flush=True)

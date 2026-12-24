@@ -210,6 +210,19 @@ class StateCall(Folder):
         Path(self.d, "media", "vulkan_pipelines.warm").write_bytes(b"y")
         self.assertEqual(self.said()["state"], "needed")
 
+    def test_the_card_cannot_be_asked_just_now(self):
+        self.ready()
+        self.assertEqual(self.said(())["state"], "ready")
+
+    def test_the_games_last_starts_ended_while_they_loaded(self):
+        self.ready()
+        path = Path(self.cache, "vulkan_1002_73bf.warm.load-safe")
+        path.write_text("driver 1\n")
+        said = self.said()
+        self.assertEqual((said["state"], said["why"]), ("needed", "the last starts of the game ended while the shaders loaded"))
+        path.unlink()
+        self.assertEqual(self.said()["state"], "ready")
+
     def test_direct3d11_chosen_later(self):
         self.ready()
         Path(self.d, "display.ini").write_text("renderer = direct3d11\n")
