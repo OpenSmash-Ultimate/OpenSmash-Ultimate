@@ -2107,6 +2107,105 @@ static Resident *input_buffer(u64 va, u64 size) {
     return b;
 }
 
+#ifdef __linux__
+/* STILL streams: a stage's and the fighters' vertices that never change were copied into upload memory at every submission
+ * (a fight on Battlefield: 5.6 of the 8.2 MB a frame, 1 ms of this thread, which a rollback's load waits for). One of
+ * 16 KB or more, found the same bytes in STILL_FRAMES frames in a row, is kept on the card. Keeping them all on the write
+ * watch's word drew Donkey Kong pale (a launch's results put in guest memory while its program is learned): what changes
+ * never gets that far here, and a kept one is compared again when the watch or a command says it was written, and every
+ * STILL_AGAIN frames whatever they say. One that did change is uploaded as before for STILL_PAUSE frames.
+ * SSBU_VK_STILL=0: off. */
+#define STILL_SETS 256
+#define STILL_WAYS 4
+#define STILL_FRAMES 30
+#define STILL_AGAIN 60
+#define STILL_PAUSE 600
+#define STILL_BYTES (96ull << 20)
+typedef struct Still { u64 va, guest, seen, wseq, batch, frame, used, again, paused_to; u32 size, same; VkBuffer buf; Alloc mem; VkBufferView view; u8 *shadow; } Still;
+static Still stills[STILL_SETS * STILL_WAYS];
+static u64 still_bytes, vk_stat_still_hits, vk_stat_still_made, vk_stat_still_changed, vk_stat_still_saved;
+static void still_drop(Still *e) {
+    if (e->buf) bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, e->view});
+    if (e->shadow) { free(e->shadow); still_bytes -= e->size; }
+    memset(e, 0, sizeof *e);
+}
+static int still_make(Still *e) {   /* the bytes compared all along, onto the card */
+    u32 bytes = (e->size + 15) & ~15u;
+    VkBuffer from;
+    VkDeviceSize off;
+    u8 *p = arena(bytes, 16, &from, &off);
+    if (!p) return 0;
+    memcpy(p, e->shadow, e->size);
+    memset(p + e->size, 0, bytes - e->size);
+    if (!(e->buf = make_buffer(bytes, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &e->mem))) return 0;
+    VkBufferViewCreateInfo vci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, e->buf, VK_FORMAT_R32_UINT, 0, bytes};
+    if (vkCreateBufferView(device, &vci, NULL, &e->view) != VK_SUCCESS) {
+        bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, VK_NULL_HANDLE});
+        e->buf = VK_NULL_HANDLE; e->view = VK_NULL_HANDLE;
+        return 0;
+    }
+    VkCommandBuffer c = outside();
+    VkBufferCopy bc = {off, 0, bytes};
+    vkCmdCopyBuffer(c, from, e->buf, 1, &bc);
+    sync_all(c);
+    vk_stat_still_made++;
+    return 1;
+}
+/* The kept buffer of a vertex stream, or NULL: uploaded with the rest. */
+static VkBufferView still_stream(u64 va, u32 size) {
+    static int on = -1;
+    if (on < 0) { const char *v = getenv("SSBU_VK_STILL"); on = !(v && *v == '0'); }
+    if (!on || size < 0x4000 || size > (8u << 20) || size / 4 > limits.maxTexelBufferElements) return VK_NULL_HANDLE;
+    u64 g = gpu_va_contig(va, size), now = gfx_stat_presented;
+    if (!g || !watched(g, size) || gone_in(P(void, g), size)) return VK_NULL_HANDLE;
+    Still *set = &stills[(((va >> 2) ^ size) * 0x9E3779B97F4A7C15ull >> 56) * STILL_WAYS], *e = NULL, *old = &set[0];
+    for (u32 w = 0; w < STILL_WAYS && !e; w++) {
+        if (set[w].va == va && set[w].size == size && set[w].guest == g) e = &set[w];
+        else if (set[w].used < old->used) old = &set[w];
+    }
+    if (!e) {
+        if (old->va && now - old->used < 60) return VK_NULL_HANDLE;   /* (its place is in use) */
+        still_drop(old);
+        if (still_bytes + size > STILL_BYTES) {   /* (the last scene's go) */
+            for (u32 i = 0; i < STILL_SETS * STILL_WAYS; i++) if (stills[i].va && now - stills[i].used > 120) still_drop(&stills[i]);
+            if (still_bytes + size > STILL_BYTES) return VK_NULL_HANDLE;
+        }
+        e = old;
+        e->va = va; e->guest = g; e->size = size; e->used = e->frame = now; e->batch = gpu_stat_batches; e->wseq = write_seq;
+        watch_written(g, size, &e->seen);   /* (before reading: a write meanwhile is news next time) */
+        if (!(e->shadow = malloc(size))) { memset(e, 0, sizeof *e); return VK_NULL_HANDLE; }
+        still_bytes += size;
+        if (!guest_read(e->shadow, P(void, g), size)) still_drop(e);
+        return VK_NULL_HANDLE;
+    }
+    e->used = now;
+    if (now < e->paused_to) return VK_NULL_HANDLE;
+    if (!e->shadow) { still_drop(e); return VK_NULL_HANDLE; }   /* (tried again from its next use) */
+    int look;
+    if (e->buf) {
+        look = now >= e->again;
+        if (e->batch != gpu_stat_batches) { e->batch = gpu_stat_batches; look |= watch_written(g, size, &e->seen); }
+        if (!unwritten_since(e->wseq, g, size)) look = 1;
+    } else look = now != e->frame;
+    e->wseq = write_seq;
+    if (look) {
+        if (!guest_same(e->shadow, P(void, g), size)) {
+            if (e->buf) vk_stat_still_changed++;
+            still_drop(e);   /* (its place kept, without a copy, until it is tried again) */
+            e->va = va; e->guest = g; e->size = size; e->used = now; e->paused_to = now + STILL_PAUSE;
+            return VK_NULL_HANDLE;
+        }
+        e->frame = now;
+        e->same++;
+        e->again = now + STILL_AGAIN + (va >> 4) % 32;   /* (not all of them in one frame) */
+    }
+    if (!e->buf && (e->same < STILL_FRAMES || !still_make(e))) return VK_NULL_HANDLE;
+    vk_stat_still_hits++;
+    vk_stat_still_saved += size;
+    return e->view;
+}
+#endif
+
 /* The frame's work so far submitted and waited for (results to read back: learning, flushes). The
  * frame's upload memory may be read until cmd() begins again. */
 static void submit(VkSemaphore wait, VkSemaphore signal);
@@ -2149,6 +2248,12 @@ static void residents_unmapped(u64 lo, u64 hi, int guest) {
         u64 a = guest ? r->guest : r->va;
         if (r->buf && a < hi && lo < a + r->size) resident_drop(r);
     }
+#ifdef __linux__
+    for (u32 i = 0; i < STILL_SETS * STILL_WAYS; i++) {
+        u64 a = guest ? stills[i].guest : stills[i].va;
+        if (stills[i].va && a < hi && lo < a + stills[i].size) still_drop(&stills[i]);
+    }
+#endif
 }
 
 /* ---- the makers: threads that make shaders and pipelines (gpu_d3d11.c's compiler threads) ------------- */
@@ -6091,6 +6196,9 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         stream_skip[j] = 0;
         /* (NOT a kept buffer, as the big constant buffers are: tried, 174 -> 41 GB uploaded in a run, and Donkey Kong
          * was drawn pale again at the fight's start - stale vertices; copied once a submission instead) */
+#ifdef __linux__   /* (but one that never changes is kept: still_stream) */
+        if ((vb.vb[n] = stream_view[j] = still_stream(start, (u32)size))) continue;
+#endif
         vb.vb[n] = stream_view[j] = upload(start, (u32)size);
     }
     params.base[0] = regs[M_GLOBAL_BASE_VERTEX];
