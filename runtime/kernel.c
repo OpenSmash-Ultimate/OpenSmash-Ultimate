@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <emmintrin.h>   /* (_mm_getcsr: fp_look) */
 #include "host.h"
 #include "gpu.h"   /* (gpu_memory_unmapping) */
 #include "fp_mode.h"   /* (fp_look) */
