@@ -33,6 +33,21 @@ static unsigned long long card(void) { return 900ull << 20; }
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
     perf_fight_keys(key);
+    if (argc > 1 && !strcmp(argv[1], "pipes")) {
+        PerfPipe p = {0xabc, 0x1f, 0x11, 0, 0, 3.4, "3.0.0"};
+        perf_frame_shown();
+        perf_pipe_made(&p);   /* (before the renderer has told its list: not counted) */
+        perf_pipe_list(0x5eed);
+        setup(0); show(3); perf_fight_flag(1, 0, ~0u); show(5); perf_fight_flag(0, 0, 0); show(100);   /* none missing */
+        p.sum = 1; perf_pipe_made(&p);   /* (the menus') */
+        setup(0); show(3);
+        p.sum = 2; p.listed = 1; perf_pipe_made(&p); p.sum = 3; p.listed = 0; p.ps = 0x22; p.ms = 900.6; perf_pipe_made(&p);   /* (while it loads) */
+        perf_fight_flag(1, 0, ~0u); show(5); p.ms = 1; perf_pipe_made(&p); perf_fight_flag(0, 0, 0); show(100);
+        setup(0); show(3); perf_fight_flag(1, 0, ~0u); show(5);
+        for (int i = 0; i < 200; i++) { p.sum = 0x100 + i; p.listed = i % 4 != 0; p.ms = 1 + i; perf_pipe_made(&p); }
+        perf_fight_flag(0, 0, 0); show(100);
+        return 0;
+    }
     if (cost) {   /* what a frame costs with it: the bench's number (tests print it, no limit but a loose one) */
         LARGE_INTEGER f, a, b;
         QueryPerformanceFrequency(&f);
@@ -111,6 +126,19 @@ class PerfFights(unittest.TestCase):
                                             'shader_hitch_ms', 'rb_fights', 'rb_rollbacks', 'rb_frames_again', 'rb_depth_max', 'rb_tick_p50', 'rb_tick_p99', 'rb_over_pct', 'rb_desyncs',
                                             'commit_peak_mb', 'ram_avail_min_mb']), "a stable launcher's file has the fields of 0.6.3")
         self.assertEqual(self.run_it('quit', SSBU_PERF_FIGHTS='1', SSBU_PERF_SESSION='0')[:2], (None, None))
+
+    def test_missing_pipelines(self):
+        """Counted from the fight's set-up on; each named once, those in no list first, the longest wait first, 64 at most: the
+        others are only counted."""
+        _, f, _ = self.run_it('pipes', SSBU_PERF_FIGHTS='1')
+        some = lambda x: [x.get(k) for k in ('pipelines_list', 'pipelines_made', 'pipelines_wait_ms', 'pipelines_max_ms')]
+        self.assertEqual([some(x) for x in f], [['00005eed', 0, 0, 0], ['00005eed', 3, 905, 901], ['00005eed', 200, 20100, 200]])
+        self.assertNotIn('pipelines_missing', f[0])
+        one = {'v': '0000000000000011', 'o': '1f', 'd': '3.0.0'}
+        self.assertEqual(f[1]['pipelines_missing'], [dict(one, s='00000003', p='0000000000000022', w=0, ms=901), dict(one, s='00000002', p='0' * 16, w=1, ms=3)])
+        m = f[2]['pipelines_missing']
+        self.assertEqual([(x['s'], x['w'], x['ms']) for x in m], [('%08x' % (0x100 + i), int(i % 4 != 0), 1 + i) for i in
+                                                                  [*range(196, -1, -4), *[i for i in range(199, 0, -1) if i % 4][:14]]])
 
     def test_fights(self):
         s, f, _ = self.run_it('quit', SSBU_PERF_FIGHTS='1')

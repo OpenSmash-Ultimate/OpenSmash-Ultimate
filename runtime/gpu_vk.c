@@ -4544,6 +4544,25 @@ static int warm_listed(const WarmRecord *r) {
     ReleaseSRWLockShared(&warm_list_lock);
     return found;
 }
+/* The draw state in short, for a tester's list of what was missing (perf_pipe_made): numbers in hex, groups split by commas:
+ * topology.restart.fill.cull.front , depth test.write.compare , stencil (0, or 1 and both faces' four) , depth format.colour formats ,
+ * then each colour target's blend state (as PipeKey has it; nothing: the same as the target's before). */
+static void pipe_state_text(const PipeKey *k, char *out, size_t cap) {
+    char g[96];
+    size_t n = (size_t)snprintf(out, cap, "%x.%x.%x.%x.%x,%x.%x.%x,%x", k->topo, k->restart, k->fill, k->cull, k->front, k->depth_test, k->depth_write, k->depth_func, k->stencil_test);
+    if (k->stencil_test) for (int i = 0; i < 8; i++) n += (size_t)snprintf(out + n, cap - n, ".%x", (i < 4 ? k->sfront : k->sback - 4)[i]);
+    if (n >= cap) n = cap - 1;
+    n += (size_t)snprintf(out + n, cap - n, ",%x", (u32)k->depth);
+    for (u32 i = 0; i < k->ncolor && i < 8; i++) n += (size_t)snprintf(out + n, cap - n, ".%x", (u32)k->color[i]), n = n < cap ? n : cap - 1;
+    for (u32 i = 0; i < k->ncolor && i < 8; i++) {
+        const u32 *b = k->blend[i];
+        int m = i && !memcmp(b, k->blend[i - 1], sizeof k->blend[i]) ? snprintf(g, sizeof g, ",")
+                : snprintf(g, sizeof g, ",%x.%x.%x.%x.%x.%x.%x.%x", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+        if (n + (size_t)m >= cap) break;   /* (whole groups alone) */
+        memcpy(out + n, g, (size_t)m + 1);
+        n += (size_t)m;
+    }
+}
 static void make_note_pipe(const Pipe *e, int made, double ms) {
     vk_play_wait_ms += ms;
     { void perf_shader_wait(double ms); perf_shader_wait(ms); }   /* (debug_perf_session.c) */
@@ -4561,6 +4580,11 @@ static void make_note_pipe(const Pipe *e, int made, double ms) {
             listed = warm_listed(&r);
             if (listed) vk_stat_play_pipes_listed++;
         }
+    }
+    if (perf_pipes_on()) {   /* (a pre-release's: the fight's line names it) */
+        char state[161];
+        pipe_state_text(&e->key, state, sizeof state);
+        perf_pipe_made(&(PerfPipe){made && e->listable ? sum : pipe_sum(e), e->wvs.vs_outputs, e->wvs.hash, e->wps.hash, !made || listed > 0, ms, state});
     }
     if (!make_log_left()) return;
     /* (sum: the record's checksum, as the groups file names it, so a log says which group the pipeline was in) */
@@ -4692,6 +4716,7 @@ static void warm_list_open(void) {
     /* (made on NVIDIA under one translator: its records serve every card and translator, #353 - taken with this start's header) */
     if (ship && (ship_size < sizeof head || !warm_head_fits(ship, &head))) { free(ship); ship = NULL; }
     if (ship) { ship_sum = desc_hash(ship + sizeof head, ship_size - sizeof head); memcpy(ship, &head, sizeof head); }
+    perf_pipe_list(ship_sum);   /* (the fights' lines say how many pipelines each made) */
     int renamed = 0;
     if (data && size >= sizeof head && memcmp(data, &head, sizeof head) && warm_head_fits(data, &head)) {
         memcpy(data, &head, sizeof head);   /* (another translator's: written again below, under this one's header) */

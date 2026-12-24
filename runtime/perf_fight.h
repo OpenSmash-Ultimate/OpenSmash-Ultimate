@@ -17,4 +17,15 @@ void perf_fight_flag(int fight, int online, unsigned stage_id);   /* (stage_id: 
 void perf_fight_rtt(double ms);
 void perf_fight_net(const PerfFightNet *n);
 void perf_fight_live(const PerfFightNet *n);   /* (the same while the fight runs, once a second: a copy in memory, nothing else) */
+/* gpu_vk.c, the drawing thread: a pipeline a draw needed that was not ready (listed: it was in the list). Only with perf_pipe_list told. */
+typedef struct {
+    unsigned sum, outputs;                      /* its record's sum; what its vertex program gives the pixel program */
+    unsigned long long vs, ps;                  /* the programs' hashes (ps 0: none) */
+    int listed;
+    double ms;                                  /* how long the draw waited */
+    const char *state;                          /* the draw state, [0-9a-f.,], 160 characters at most */
+} PerfPipe;
+void perf_pipe_list(unsigned sum);              /* (the shipped list's sum: the renderer counts them) */
+int perf_pipes_on(void);                        /* (0: perf_pipe_made does nothing) */
+void perf_pipe_made(const PerfPipe *p);
 #endif
