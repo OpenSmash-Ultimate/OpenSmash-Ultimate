@@ -169,6 +169,14 @@ static void global_rng_fixed(const char *when) {
     for (int k = 0; k < 4; k++) st32(0x71052391c0ull + 4ull * k, fixed[k]);
     fprintf(stderr, "[fight] SSBU_DETERMINISTIC: the game's global generator set to a fixed state (%s)\n", when);
 }
+/* What a networked match's host sends for the stage besides the rules (hle_rb_core.c, STAGE_SEED and STAGE_HIST): the
+ * stage's own seed and the history its variations are picked from. Both came from the menus: two runs of one fight on a
+ * stage that changes (Kalos Pokemon League) went apart at its first change, some 16 s in. */
+static void stage_seed_fixed(void) {
+    fprintf(stderr, "[fight] SSBU_DETERMINISTIC: the stage's seed (%08x from the menus) and history set to a fixed state\n", ld32(0x710530e380ull));
+    st32(0x710530e380ull, 0x5eed0001u);
+    for (u32 k = 0; k < 0x60; k++) st8(0x71050c6ad0ull + k, 0);
+}
 
 /* (each fight of the process: SSBU_SEQ's "fight" mark, raised at the first, stays raised; "fight:<n>" is the n-th's) */
 static int fights_seen;
@@ -406,7 +414,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         match_fight++;
         fprintf(stderr, "[fight] SSBU_DEBUG_MATCH_LIST: match %d\n", match_fight);
     }
-    if (idx == 0 && det && !(det_off & DET_OFF_RNG)) global_rng_fixed("the match set-up");
+    if (idx == 0 && det && !(det_off & DET_OFF_RNG)) { global_rng_fixed("the match set-up"); if (!net_match_on()) stage_seed_fixed(); }
     u32 tag_was = ld32(st + 0x214);
     DebugMatch m = match;
     /* (a networked match: every game plays each player with the tag agreed in the handshake, hle_rb_core.c's record hook

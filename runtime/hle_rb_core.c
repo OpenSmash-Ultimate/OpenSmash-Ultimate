@@ -1677,6 +1677,12 @@ static int net_menu_take(const u8 *buf, int len);
 static u64 net_mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); return h * 0xff51afd7ed558ccdull; }
 /* the bots: a stick direction and a button held a few frames at a time, as a frame's own function */
 static RbnPad net_pad(int who, u32 f) {
+    /* (loop mode with SSBU_DETERMINISTIC: nothing pressed in the fight's first frames. A wrong guess for the first one
+     * has no state before it to go back to, and which of the next were guessed depended on when the first state was kept:
+     * two runs differed in one frame's stick. Online the first frames' pads are nobody's: the input delay's.) */
+    static int det_rest = -1;
+    if (det_rest < 0) { const char *e = getenv("SSBU_DETERMINISTIC"); det_rest = e && *e && *e != '0'; }
+    if (det_rest && net_mode == 1 && f - net_key0 < 12) { RbnPad n = {0}; return rbn_rest(n); }
     if (bn_on_ > 0) {   /* (the rollback bench: the same pads at the same fight frame in every fight; player 1 walks off the stage at the end) */
         f -= net_key0;
         if (who == 0 && bn_walk_from >= 0 && (long long)f >= bn_walk_from) { RbnPad w = {0}; w.lx = -32767; return rbn_rest(w); }
@@ -2909,6 +2915,12 @@ static void net_step(Cpu *c, u64 frame) {
                 st32(rb + 20ull * g + 16, 0);
             }
             fprintf(stderr, "[rb] loop mode: script random generators seeded from %s\n", sd);
+        }
+        const char *dt = getenv("SSBU_DETERMINISTIC");
+        if (net_mode == 1 && dt && *dt && *dt != '0' && readable(0x71052391c0ull, 16)) {   /* (the game's global one too: the loading draws from it as well) */
+            u64 z = (sd && *sd ? strtoull(sd, NULL, 0) : 1) ^ 0x5eed5eedull;
+            for (int k = 0; k < 4; k++) { z = z * 0xd1342543de82ef95ull + 0x9e3779b97f4a7c15ull; st32(0x71052391c0ull + 4ull * k, (u32)(z >> 32) | (k == 0)); }
+            fprintf(stderr, "[rb] loop mode: the game's global generator set to a fixed state\n");
         }
     }
     if (bn_was_real && pin_on && S.frames % 600 == 599) rb_pin(1);   /* (threads made since) */
