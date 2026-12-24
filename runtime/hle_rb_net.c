@@ -21,6 +21,7 @@ typedef struct Remote {
 static struct Net {
     int nplayers, local_player, delay;
     uint32_t mismatch;   /* the earliest frame run on a wrong guess, not yet taken (0: none) */
+    uint32_t wrong;      /* the same, but never a frame put back or a resync's (rbn_put_mismatch): for a desync's report */
     RbnPad local_pad[RBN_RING];
     uint32_t local_at[RBN_RING], local_newest;
     Remote remote[RBN_PLAYERS];
@@ -48,13 +49,17 @@ void rbn_reset(int n, int local, int d) {
     nplayers = n < 1 ? 1 : n > RBN_PLAYERS ? RBN_PLAYERS : n;
     local_player = local;
     delay = d < 0 ? 0 : d > 15 ? 15 : d;
-    local_newest = mismatch = 0;
+    local_newest = mismatch = N.wrong = 0;
     memset(N.hyst, 0, sizeof N.hyst);
 }
 int rbn_delay(void) { return delay; }
 int rbn_players(void) { return nplayers; }
 int rbn_local_player(void) { return local_player; }
 
+static void guessed_wrong(uint32_t frame) {
+    if (!mismatch || frame < mismatch) mismatch = frame;
+    if (!N.wrong || frame < N.wrong) N.wrong = frame;
+}
 static int16_t rest(int16_t v) { return v >= -RBN_REST && v <= RBN_REST ? 0 : v; }
 RbnPad rbn_rest(RbnPad p) {
     p.lx = rest(p.lx); p.ly = rest(p.ly); p.rx = rest(p.rx); p.ry = rest(p.ry);
@@ -112,8 +117,7 @@ void rbn_remote(int p, uint32_t frame, RbnPad pad) {
             else rbn_miss[3]++;
             if (d && d < 2048) rbn_miss[4]++;
         }
-        if (!rbn_same(&r->guess[frame & MASK], &pad) && (!mismatch || frame < mismatch)) mismatch = frame;
-        if (!rbn_same(&r->guess[frame & MASK], &pad)) r->wrong_at[frame & MASK] = frame;
+        if (!rbn_same(&r->guess[frame & MASK], &pad)) { guessed_wrong(frame); r->wrong_at[frame & MASK] = frame; }
         r->guess_at[frame & MASK] = 0;
     }
 }
@@ -138,6 +142,7 @@ RbnPad rbn_get(int p, uint32_t frame, int *guessed) {
 int rbn_wrong(int p, uint32_t frame) { return p >= 0 && p < nplayers && p != local_player && frame && remote[p].wrong_at[frame & MASK] == frame; }
 uint32_t rbn_peek_mismatch(void) { return mismatch; }
 uint32_t rbn_take_mismatch(void) { uint32_t m = mismatch; mismatch = 0; return m; }
+uint32_t rbn_take_wrong(void) { uint32_t w = N.wrong; N.wrong = 0; return w; }
 void rbn_put_mismatch(uint32_t m) { if (m && (!mismatch || m < mismatch)) mismatch = m; }
 
 /* (a gone player's pads are all known once its real ones up to the cutoff came: none after it) */
@@ -182,7 +187,7 @@ void rbn_gone(int p, uint32_t after, uint32_t ran) {
         int other = 0;
         if (r->guess_at[f & MASK] == f) { other = !rbn_same(&r->guess[f & MASK], &none); r->guess_at[f & MASK] = 0; }
         else if (r->at[f & MASK] == f) other = !rbn_same(&r->pad[f & MASK], &none);
-        if (other && (!mismatch || f < mismatch)) mismatch = f;
+        if (other) guessed_wrong(f);
     }
 }
 uint32_t rbn_gone_after(int p) { return p >= 0 && p < nplayers ? remote[p].gone : 0; }

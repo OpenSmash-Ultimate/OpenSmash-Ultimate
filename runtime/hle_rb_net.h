@@ -36,6 +36,7 @@ uint32_t rbn_remote_newest(int p);                     /* the newest frame such 
 RbnPad rbn_get(int p, uint32_t frame, int *guessed);
 uint32_t rbn_peek_mismatch(void);                      /* (the pending one, left where it is) */
 uint32_t rbn_take_mismatch(void);                      /* the earliest frame run on a wrong guess since the last call, or 0 */
+uint32_t rbn_take_wrong(void);                         /* (a desync's report) the same of the wrong guesses alone, not what was put back or a resync's */
 void rbn_put_mismatch(uint32_t frame);                 /* (a rollback that could not be done now: again next time) */
 uint32_t rbn_confirmed(void);                          /* the newest frame every player's real pad is known for */
 /* may the game run `frame` now? Not when it would put a guess further back than RBN_MAX_BACK */

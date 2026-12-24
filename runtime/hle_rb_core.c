@@ -1263,10 +1263,12 @@ static ApartRec *ap_at(u32 key, int make) {
     return r;
 }
 /* A rollback at frame `key` takes back the hashes from `from` on, and not every frame run again is hashed again: what stands there is old.
- * 1: a wrong guess's, not to be compared with anything; 2: a resync's own, what stood there before it - what its count is against. */
+ * 1: a wrong guess's, not to be compared with anything; 2: a resync's own, what stood there before it - what its count is against.
+ * (a wrong guess can show in the very step that asks for a resync, before or after it: its frames, rbn_take_wrong, are 1 all the same) */
 static void ap_old(u32 from, u32 key) {
+    u32 wrong = rbn_take_wrong();
     int resync = net_resync_pending || (ap_rs.on && ap_rs.at == key);
-    for (u32 f = from; f <= key; f++) { ApartRec *r = ap_at(f, 0); if (r && r->old != 1) r->old = resync ? 2 : 1; }
+    for (u32 f = from; f <= key; f++) { ApartRec *r = ap_at(f, 0); if (r && r->old != 1) r->old = resync && !(wrong && f >= wrong) ? 2 : 1; }
 }
 static void ap_ours(u32 key, u32 h) {
     ApartRec *r = ap_at(key, 1);
@@ -2147,7 +2149,8 @@ static void net_desync_dump(void) {
         char both[120] = ""; size_t bk = 0;   /* (the others' hashes of it, and its last run again) */
         const ApartRec *a = ap_at(key, 0);
         for (int p = 0; a && p < net_n; p++) if (p != net_local && bk < sizeof both - 30)
-            bk += (size_t)(a->theirs[p] ? snprintf(both + bk, sizeof both - bk, " theirs %08x %s", a->theirs[p], a->theirs[p] == (u32)r->h ? "alike" : "APART") : snprintf(both + bk, sizeof both - bk, " theirs ?"));
+            bk += (size_t)(a->theirs[p] && a->old && !r->final ? snprintf(both + bk, sizeof both - bk, " theirs %08x -", a->theirs[p]) :   /* (ours was taken back) */
+                           a->theirs[p] ? snprintf(both + bk, sizeof both - bk, " theirs %08x %s", a->theirs[p], a->theirs[p] == (u32)r->h ? "alike" : "APART") : snprintf(both + bk, sizeof both - bk, " theirs ?"));
         if (a && a->again && bk < sizeof both - 30) snprintf(both + bk, sizeof both - bk, "; again %08x %s", a->ours, a->ours == a->was ? "same" : "DIFFERENT");
         fprintf(stderr, "[rb]   kept %u %s %08x%s\n", key, r->final ? "real" : "guess", (u32)r->h, both);
         for (u32 q = 0; q < r->f.n; q++) {
@@ -3683,8 +3686,7 @@ static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
         if (!tag || tag < net_key0) break;
         int d = (int)(key - tag);
         net_rollbacks++; net_rerun += d; net_depth[d < 15 ? d : 15]++; net_older++;
-        for (u32 f = tag + 1; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;
-        ap_old(tag + 1, key);
+        for (u32 f = tag + 1; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;   /* (ap_old: from m, above. The frames before m are not hashed again: theirs stand) */
         pending_fast = d;
         rb_hist_add(key, tag, 1);
         rb_load_age(c, frame, older);   /* (returns only if refused) */
