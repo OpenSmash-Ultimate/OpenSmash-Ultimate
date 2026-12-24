@@ -882,12 +882,14 @@ def prepare(a, tree, cache, t0):
     if ok is None:   # (vulkan_part_only: the game goes on; the launcher's Prepare Shaders makes the rest)
         print(f"done in {time.time() - t0:.0f} s: the Vulkan renderer's shaders are prepared; the graphics driver's pipelines "
               "and Direct3D 11's shaders are left to the launcher's Prepare Shaders", flush=True)
+        if os.path.exists(marker):   # (the launcher's was made before, in the other translation: it does not run again)
+            drop_pack(tree, pack, lambda m: print(m, flush=True))
         return 0
     if not a.dry and ok:
         with open(marker, "w", encoding="utf-8", newline="\n") as f:
             f.write(marker_text(cache_version(), SPIRV, None if DXBC_SKIPPED else dxbc_version()))
         write_vulkan_ready(cache, SPIRV)
-        drop_pack(tree, pack, lambda m: print(m, flush=True))
+        drop_pack(tree, pack, lambda m: print(m, flush=True), wait=0)
     state = "skipped"
     if a.dry:
         print("warm: skipped (--dry)", flush=True)
@@ -910,6 +912,8 @@ def prepare(a, tree, cache, t0):
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
     if not a.dry and ok and not HOST_LINUX and not (STORED and DXBC_SKIPPED) and not game_running(cache):
         store_shaders(tree, cache, lambda m: print(m, flush=True), lambda: game_running(cache))
+    if not a.dry and ok:   # (one that something still had open above)
+        drop_pack(tree, pack, lambda m: print(m, flush=True))
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
 
@@ -1595,15 +1599,17 @@ def kept_pack(tree, pack):
     return None
 
 
-def drop_pack(tree, pack, log=print):
+def drop_pack(tree, pack, log=print, wait=5.0):
     """The packs of a preparation that made everything, removed: the bytes given back. They are this tool's own way to hand the
     game's programs to its workers (410 MB, 122 as Windows stores it); the game never reads them. The next preparation writes
     them anew: on Windows it did so anyway, on Linux it reads the game's files again (14 s of 54 on four cores), so there only
     with "Save disk space". One cut short, the known shaders alone (--early) or the menus' (--menus) keep them for the run
-    that follows. SSBU_SHADER_PACK_KEEP=1: always kept, as before. (macOS: tools/mac/shader_ahead.py removes its own.)"""
+    that follows. SSBU_SHADER_PACK_KEEP=1: always kept, as before. (macOS: tools/mac/shader_ahead.py removes its own.)
+    wait: how many seconds to try again while something else has a file open (compact.exe still storing it on a slow disk, an
+    antivirus); 0: once, and nothing said when it stays, since the end of the run tries again."""
     if os.environ.get("SSBU_SHADER_PACK_KEEP", "").strip() == "1" or not share_on():   # (not shared: another run may read them)
         return 0
-    freed = 0
+    freed, until = 0, time.time() + wait
     try:
         if HOST_LINUX:
             import save_disk
@@ -1613,13 +1619,36 @@ def drop_pack(tree, pack, log=print):
         for path in (os.path.join(os.path.dirname(pack), PACK_KEPT), pack, compute_pack(pack)):   # (its note first: never one without its pack)
             if os.path.isfile(path):
                 size = compact.allocated(path)
-                os.remove(path)
+                while True:
+                    try:
+                        os.remove(path)
+                        break
+                    except PermissionError:
+                        if time.time() >= until:
+                            raise
+                        time.sleep(0.25)
                 freed += size
         if freed:
             log(f"the programs' pack is no longer needed: {freed / 2**20:,.0f} MB given back")
-    except OSError as e:   # (still being stored compressed, on a slow disk: the next preparation's end does it)
-        log(f"  (the programs' pack stays: {e})")
+    except OSError as e:   # (forget_stale_marker, after the next update, tries once more)
+        if wait:
+            log(f"  (the programs' pack stays: {e})")
     return freed
+
+
+def drop_left_pack(root=ROOT, log=print):
+    """The packs an install whose shaders are all made still has (0.6.4-rc.4 and before kept them; one that something had open)
+    removed after an update: no preparation follows that would do it. Not while one runs (its lock is taken, not waited for)."""
+    cache, pack = os.path.join(root, "dump", "shadercache"), os.path.join(root, "dump", "aot", "programs.pack")
+    if not os.path.isfile(os.path.join(cache, "complete.txt")) or not any(map(os.path.isfile, (pack, compute_pack(pack)))):
+        return 0
+    lock = PrepareLock(cache)
+    if not lock.acquire():
+        return 0
+    try:
+        return drop_pack(root, pack, log)
+    finally:
+        lock.release()
 
 
 STORED = False   # (this run stored the shader files beside the last pipelines: store_beside)
@@ -2679,7 +2708,7 @@ def forget_stale_marker(root=ROOT, expected=None, log=print):
     glslang changed since): it is removed, so the launcher offers Prepare Shaders again, which makes only the files
     missing. The launcher only looks for a "spirv" line (LauncherForm.cs ShadersDone): after #330's g1001 -> g1002
     every prepared cache still counted, and every shader was made in play. install_opensmash.ps1 runs this after
-    each build, and when no build was needed. True when it was removed."""
+    each build, and when no build was needed. True when it was removed. One that is current: a pack left there goes (drop_left_pack)."""
     marker = os.path.join(root, "dump", "shadercache", "complete.txt")
     try:
         with open(marker, encoding="utf-8") as f:
@@ -2689,6 +2718,8 @@ def forget_stale_marker(root=ROOT, expected=None, log=print):
     current = {expected} if expected else {spirv_expected(root, exact=False), spirv_expected(root, exact=True)}
     expected = expected or spirv_expected(root)
     if not have or not expected or have.group(1) in current:   # (either translation's names: an AMD card's are its own)
+        if have and expected:
+            drop_left_pack(root, log)
         return False
     os.remove(marker)
     log(f"shaders: the prepared Vulkan shaders are {have.group(1)}, the game reads {expected}: "
