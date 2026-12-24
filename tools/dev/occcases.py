@@ -50,7 +50,12 @@ BYTES = ("b1", "b4", "b8", "M", "G", "slot", "opbytes", "rm_m", "rm_r", "mov_rr"
          "sh_ri", "unary", "setcc_r", "setcc_m", "sym_ref", "call_sym", "jmp_sym", "rip_sym", "movaps")
 # What the counted compiler has in the place of a line of its own, so that a branch that decides nothing has no number (occcases.c):
 INSTEAD = ((r"^#define GROW\(.*$", "#define GROW(p, n, c, more) ((p) = enlarged((p), sizeof *(p), (size_t)(n) + (more), &(c)))"),
-           (r"^    int sf = w >> 31, rd = w & 31, rn = w >> 5 & 31, rm = w >> 16 & 31, op0 =", "    int sf = w >> 31, rd = field(w, 0), rn = field(w, 5), rm = field(w, 16), op0 ="))
+           (r"^    int sf = w >> 31, rd = w & 31, rn = w >> 5 & 31, rm = w >> 16 & 31, op0 =", "    int sf = w >> 31, rd = field(w, 0), rn = field(w, 5), rm = field(w, 16), op0 ="),
+           # (which system the code is for: not a branch, clang takes one of two numbers. asked: this instruction's code has to do with it)
+           (r"^#define SYSV \(j->in->sysv != 0\)$", "#define SYSV (asked(j->in->sysv != 0))"),
+           (r"^    const u8 \(\*order\)\[15\] = order_ \+ \(SYSV \? 2 : 0\);$", "    const u8 (*order)[15] = order_ + (j->in->sysv ? 2 : 0);"),   # (alloc: which register is free first)
+           (r"^static Mem slot\(J \*j, int k\) \{ return M\(RSP, j->slots", "static Mem slot(J *j, int k) { return M(RSP, asked(0) + j->slots"))
+FRAME = r"M\((RSP|RDX), j->fb", r"M(\1, asked(0) + j->fb"   # (the function's own room on the stack is elsewhere on each system)
 ARITHMETIC = {"I_" + n for n in ("ADDI ADDR ADDX LOGI LOGR MOVK BFM EXTR MADD MADDL MULH ADC CCMP CSEL REV SHV FARITH VARITH FCMP FCSEL FABS FNEG SCVTF VLOGIC VCVT VNOT").split()}
 
 
@@ -62,7 +67,7 @@ def op_names():
 
 def rule():
     """What is counted, as a number: ways counted by another rule are not to be put together (occways.py, occuntested.py)."""
-    h = hashlib.sha256(repr((INSTEAD, NO_SAY, PLACES + BYTES if "--values" in sys.argv else ())).encode())
+    h = hashlib.sha256(repr((INSTEAD, FRAME, NO_SAY, PLACES + BYTES if "--values" in sys.argv else ())).encode())
     with open(os.path.join(HERE, "occcases.c"), "rb") as f:
         h.update(f.read().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:16]
@@ -84,6 +89,9 @@ def build(folder):
         text, n = re.subn(old, lambda _m, new=new: new, text, flags=re.M)
         if n != 1:
             raise SystemExit(f"occcases.py INSTEAD: not in the compiler as it was: {old}")
+    text, n = re.subn(*FRAME, text)
+    if n < 10:
+        raise SystemExit("occcases.py FRAME: not in the compiler as it was")
     with open(counted, "w", encoding="utf-8") as f:
         f.write(text)
     win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []

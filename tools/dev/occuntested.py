@@ -15,6 +15,17 @@ compiler's source by their SHA-256: with another of either, occ_build takes noth
 --ways, the stricter count: only occways.py's files (FILE may have a *), the ways on the very code that ran, in runs to the
 function's end; every module of the dump gets its line, swept or not.
 
+A way is not only the branches: also which operation it is, where the compiler takes that from a table (occcases.c form).
+
+The two systems' code differs in the registers a call uses and keeps and in the frame, which are ways of the function as a whole
+or are looked after by the compiler's own check. So a way of an instruction seen in either system's sweep is seen, but for the
+instructions whose code has to do with the system: a call's registers, the flags' and the monitor's places in the frame, registers
+asked for by name (occcases.c asked). Those are ways of each system's own.
+
+Two instruction sets (tools/isa.py): the compiler decodes otherwise for x86-64-v2 only the vector fmla and fmls (occ_opt.c, isa ==
+2), which are the lifter's helpers there. The functions that have one (fused) are compiled for both, and must have been seen in
+both; of all others the code is the same (occgrow.py --isas). The list names the sets it is for.
+
 A function with a 32-bit shift by zero is on the list whatever was tested (zero_shifts)."""
 import glob
 import hashlib
@@ -29,6 +40,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
+import cc
 import coldcode
 import lift
 import occ_build
@@ -68,6 +80,14 @@ def refused(image, funcs):
     return {a for a, z in funcs if np.searchsorted(at, a) < np.searchsorted(at, a + z)} if len(at) else set()
 
 
+def fused(image, funcs):
+    """The functions (offset, size) with a vector fmla or fmls, by a vector or by an element: the ones x86-64-v2 has other code for."""
+    w = np.frombuffer(bytes(image[:len(image) & ~3]), "<u4")
+    at = np.nonzero(((w & 0xBF20FC00) == 0x0E20CC00) | ((w & 0xBF80B400) == 0x0F801000))[0] * 4
+    return [(a, z) for a, z in funcs if np.searchsorted(at, a) < np.searchsorted(at, a + z)]
+
+
+ISAS = ("avx2", "x86-64-v2")
 _count = {}
 
 
@@ -122,15 +142,24 @@ def left(dump, state, cache, kept, mark):
     count, obj = counter(cache)
     tested = np.load(os.path.join(cache, "tested.npy"))
     path, L, funcs = module(dump, state)
-    m = occ_opt.Module(L, funcs, [a for a, _z in funcs])
-    m.sysv = sysv()
-    others = np.zeros(len(m.img) // 4 + 1, "u1")
-    c = count(m, funcs, np.zeros(len(others), "u1"), obj, (tested, others))
-    zero = refused(L.img, funcs)
-    np.savez(kept[:-10] + ".pairs.npz", pairs=count.pairs, funcs=np.array(funcs, "u8"), base=L.base)   # (which function waits for which case: what to sweep next)
+    others, c, pairs = np.zeros((len(L.img) + 3) // 4 + 2, "u1"), [], []
+    old = {}
+    for cc.ISA in ISAS:
+        some = funcs if cc.ISA == ISAS[0] else fused(L.img, funcs)
+        if not some:
+            continue
+        m = occ_opt.Module(L, some, [a for a, _z in funcs])
+        m.sysv, mark_ = sysv(), np.zeros(len(others), "u1")
+        c.append(count(m, some, np.zeros(len(others), "u1"), obj, (tested, mark_)))
+        others |= mark_
+        pairs.append(count.pairs)
+        old[cc.ISA] = sorted(a for a, _z in some if mark_[a // 4])
+    cc.ISA = ISAS[0]
+    c, zero = np.concatenate(c), refused(L.img, funcs)
+    np.savez(kept[:-10] + ".pairs.npz", pairs=np.unique(np.concatenate(pairs), axis=0), funcs=np.array(funcs, "u8"), base=L.base)   # (which function waits for which case: what to sweep next)
     with open(kept + ".new", "w") as f:
         json.dump({"mark": mark, "base": f"{L.base:x}", "sha": coldcode.file_sha256(path), "functions": len(funcs), "insns": sum(z // 4 for _a, z in funcs),
-                   "left": [[a, z // 4] for a, z in funcs if others[a // 4] or a in zero], "zero": sorted(zero), "cases": len(c), "uses": int(c["used"].sum()),
+                   "left": [[a, z // 4] for a, z in funcs if others[a // 4] or a in zero], "zero": sorted(zero), "older": sorted(set(old.get(ISAS[1], ())) - set(old[ISAS[0]])), "cases": len(c), "uses": int(c["used"].sum()),
                    "keys": {f"{int(x['key']):x}": [int(x["used"]), int(x["kind"]), int(x["op"]), int(x["word"]), int(x["some"][0])] for x in c}}, f)
     os.replace(kept + ".new", kept)
 
@@ -146,7 +175,7 @@ def main():
     tested = [np.load(f)["tested"] for f in arg("--cover", "").split(",") if f]
     for f in sorted(x for g in arg("--ways", "").split(",") if g for x in glob.glob(g) or [g]):
         with np.load(f) as z:
-            if "rule" not in z or (str(z["digest"]), str(z["rule"]), bool(z["values"]), bool(z["sysv"])) != (digest, occcases.rule(), "--values" in sys.argv, sysv()):
+            if "rule" not in z or (str(z["digest"]), str(z["rule"]), bool(z["values"]), str(z["isa"])) != (digest, occcases.rule(), "--values" in sys.argv, ISAS[0]):
                 raise SystemExit(f"{f}: another compiler's, or counted in another way")
             tested.append(z["end"])
     states = [x for w in works for x in sorted(glob.glob(os.path.join(w, "*", "state.npz")), key=os.path.getsize, reverse=True)]
@@ -165,7 +194,7 @@ def main():
             f.result()
         tested = np.unique(np.concatenate(tested + [np.load(f) for f in files])).astype("u8")
         np.save(os.path.join(cache, "tested.npy"), tested)
-        mark = hashlib.sha256(tested.tobytes() + digest.encode() + occcases.rule().encode()).hexdigest()
+        mark = hashlib.sha256(tested.tobytes() + digest.encode() + occcases.rule().encode() + repr((ISAS, sysv())).encode()).hexdigest()
         print(f"{len(tested):,} cases tested; {time.time() - t0:.0f} s", flush=True)
         wait = []
         for name, state in byname.items():
@@ -174,7 +203,7 @@ def main():
                 wait.append(pool.submit(left, dump, state, cache, kept, mark))
         for f in wait:
             f.result()
-    lines, sums, every, hot = [], np.zeros(6, "i8"), [], coldcode._load(occ_build.HOT)
+    lines, sums, every, hot, older = [], np.zeros(6, "i8"), [], coldcode._load(occ_build.HOT), 0
     for name in sorted(byname):
         with open(os.path.join(cache, name + ".left.json")) as f:
             old = json.load(f)
@@ -185,15 +214,16 @@ def main():
         now = [old["functions"], old["insns"], len(old["left"]), len(mine), sum(z for _a, z in mine), old["uses"]]
         sums += now
         every += [(old["base"], a) for a, _z in old["left"]]
+        older += len([a for a in old["older"] if a not in ran])
         if old["zero"]:
             print(f"{name}: a 32-bit shift by zero, refused: {', '.join(f'{a:x}' for a in old['zero'])}")
         print(f"{name}: {now[0]:,} functions; {now[2]:,} with an untested case ({old['cases']:,} cases, {now[5]:,} uses), {now[3]:,} of them on our compiler, {now[4]:,} instructions")
     with open(os.path.join(cache, "functions.txt"), "w") as f:   # (for occcover.py --only @FILE)
         f.write(",".join(f"{int(b, 16) + a:x}" for b, a in every))
-    print(f"TOTAL {sums[0]:,} functions, {sums[1]:,} instructions; {sums[2]:,} with an untested case ({sums[5]:,} uses); not hot: {sums[3]:,} functions, {sums[4]:,} instructions")
+    print(f"TOTAL {sums[0]:,} functions, {sums[1]:,} instructions; {sums[2]:,} with an untested case ({sums[5]:,} uses); not hot: {sums[3]:,} functions, {sums[4]:,} instructions, {older:,} of them for {ISAS[1]}'s sake alone")
     if arg("--out"):
         with open(arg("--out"), "w", encoding="ascii", newline="\n") as f:
-            f.write(HEAD + f"# compiler {digest}\n" + "\n".join(lines) + "\n")
+            f.write(HEAD + f"# compiler {digest}\n# instruction sets {' '.join(ISAS)}\n" + "\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

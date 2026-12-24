@@ -22,6 +22,7 @@ import occ_opt
 import occcases
 import occcover
 import occsweep
+import cc
 import recomp
 from occtest import nro_base
 
@@ -48,7 +49,7 @@ def main():
             c = count(s.module, s.funcs, marks, obj)
             sets[what].append(np.unique(c["key"][c["tested"] > 0]))
     sets = {k: np.unique(np.concatenate(v)).astype("u8") for k, v in sets.items()}
-    np.savez(arg("--out"), **sets, digest=occ_opt.digest(), rule=occcases.rule(), rounds=len(rounds), values="--values" in sys.argv, sysv=occsweep.SYSV)
+    np.savez(arg("--out"), **sets, digest=occ_opt.digest(), rule=occcases.rule(), rounds=len(rounds), values="--values" in sys.argv, sysv=occsweep.SYSV, isa=cc.ISA)
     print(f"{name}: {len(rounds)} rounds, {len(s.funcs):,} functions: {len(sets['end']):,} ways seen in runs to the end, {len(sets['any']):,} with those up to a bad access; {time.time() - t0:.0f} s")
     return 0
 
