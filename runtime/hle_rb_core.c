@@ -1389,8 +1389,9 @@ void rbl_stats(long long *s, long long *r, long long *e);
 int rbl_accept(int p);
 int rbl_has_peer(int p);
 /* While a set-up waits for the other games the main thread draws nothing, so the game looks frozen: say what it
- * waits for (the game window's title, and build\rollback_status.txt, which the Host/Join window shows, on top) and
- * keep the freeze watchdog quiet (a known wait, not a hang). NULL: the wait is over. */
+ * waits for (the game window's title) and keep the freeze watchdog quiet (a known wait, not a hang). NULL: the wait is
+ * over. (0.6.4: no longer also in build\rollback_status.txt: nothing read it, and it was written here, on the main thread,
+ * twice a second, so a slow disk could hold the set-up up.) */
 void watchdog_present(void);    /* debug_watchdog.c */
 void watchdog_pause(int on);    /* debug_watchdog.c */
 void gfx_set_status(const char *text);   /* gpu_d3d11.c */
@@ -1408,8 +1409,6 @@ static void net_wait_say(const char *what) {
         snprintf(s, sizeof s, "%s (%d of %d players here)", what, k, net_n);
     } else if (what) snprintf(s, sizeof s, "%s", what);
     gfx_set_status(s);
-    FILE *f = fopen("build/rollback_status.txt", "w");
-    if (f) { fputs(s, f); fclose(f); }
 }
 /* (0.5.5) SSBU_RB_WAIT_NOTE (default on; 0: as 0.5.4): a fight frame that has waited 1 s for another player's pads
  * says so - the wait popup (the loading animation in the corner, as before the fight) and the window's title - and the
