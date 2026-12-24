@@ -138,8 +138,10 @@ int mods_switch_state(char *msg, size_t n) { if (msg && n) msg[0] = 0; return MO
 int mods_running_count(void) { return 0; }
 int rt_code_patches_on(void) { return 0; }
 /* (no controllers; with LOBBYMENUTEST_PCPAD=1 (scaled) or 2 (a zone of its own), one GameCube adapter in PC mode as player 1) */
+static int fake_home;   /* (home: 1 let go, 2 held) */
 int pad_info(u32 slot, PadInfo *out) {
     memset(out, 0, sizeof *out);
+    if (!slot && fake_home) { out->connected = 1; out->usb_port = -1; out->raw = fake_home > 1 ? 1u << PAD_RAW_GUIDE_BIT : 0; return 1; }
     const char *e = getenv("LOBBYMENUTEST_PCPAD");
     if (slot || !e || !*e) return 0;
     out->connected = 1; out->slot = 0; out->usb_port = -1; out->gc = 1; out->pc_mode = 1;
@@ -376,6 +378,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(what, "draw")) cmd_draw();
         else if (!strcmp(what, "toast")) cmd_toast();
         else if (!strcmp(line, "wait off")) { int c = menu_shader_wait(NULL); frame(); say("wait %d %d", c, menu_blocks_input()); }
+        else if (sscanf(line, "home %d", &n) == 1) {   /* pad 1's Home button held (1) or let go (0) */
+            fake_pad.connected = 1;
+            fake_home = n ? 2 : 1;
+            frame();
+            say("ok");
+        }
         else if (!strcmp(what, "wait")) {
             ShaderPrep p;
             memset(&p, 0, sizeof p);

@@ -708,18 +708,56 @@ class ShaderWait(MenuTest):
     def test_progress(self):
         m = self.menu()
         self.assertEqual(self.wait(m, self.RUNNING, 0, 50, 200, 170), (0, 1))
-        self.assertEqual(m.draw(), ['PREPARING SHADERS', '25 %', 'The game starts by itself when they are done.', 'about 3 min left'])
+        self.assertEqual(m.draw(), ['PREPARING SHADERS', '25 %', 'The game starts by itself when they are done.', 'about 3 min left', 'Quit the game'])
         self.wait(m, self.RUNNING, 0, 199, 200, 59)
-        self.assertEqual(m.draw()[1::2], ['99 %', 'less than a minute left'])
+        self.assertEqual(m.draw()[1:4:2], ['99 %', 'less than a minute left'])
         self.wait(m, self.RUNNING, 0, 1, 200, 5400)
-        self.assertEqual(m.draw()[-1], 'about 1 h 30 min left')
+        self.assertEqual(m.draw()[-2], 'about 1 h 30 min left')
         self.wait(m, self.RUNNING)   # (nothing known yet: no number is made up)
-        self.assertEqual(m.draw(), ['PREPARING SHADERS', 'The game starts by itself when they are done.'])
-        for key in ('ENTER', 'ESC', 'DOWN'):   # (nothing to choose while it runs, and the settings stay shut)
+        self.assertEqual(m.draw(), ['PREPARING SHADERS', 'The game starts by itself when they are done.', 'Quit the game'])
+        for key in ('ENTER', 'ESC'):   # (nothing is chosen by itself while it runs, and the settings stay shut)
             m.key(key)
         m.pad('A')
         self.assertEqual(self.wait(m, self.RUNNING), (0, 1))
         self.assertEqual(m.page()[0], 0)
+
+    def test_quit_while_it_runs(self):
+        m = self.menu()
+        self.wait(m, self.RUNNING, 0, 1, 200, 5400)
+        m.pad('DOWN')
+        self.wait(m, self.RUNNING, 0, 2, 200, 5400)   # (what is done changes, the cursor stays)
+        m.p.stdin.write('pad A\n')
+        m.p.stdin.flush()
+        self.assertEqual(m.p.wait(10), 0)
+
+    def test_ready_ends_it(self):
+        for state in (0, 2):
+            m = self.menu()
+            self.wait(m, self.RUNNING)
+            self.wait(m, state)
+            m.frames(0.05)
+            self.assertEqual(self.wait(m, state), (0, 0))
+            m.key('ESC')
+            self.assertEqual(m.page()[0], 1)
+
+    def test_home_held_over_the_end(self):
+        m = self.menu()
+        self.wait(m, self.RUNNING)
+        m.ok('home 1')
+        m.ask('wait off')
+        m.frames(0.05)
+        self.assertEqual(m.page()[0], 0)
+        m.ok('home 0')
+        m.ok('home 1')
+        self.assertEqual(m.page()[0], 1)   # (pressed anew: it opens them)
+
+    def test_other_buttons_put_the_cursor_back(self):
+        m = self.menu()
+        self.wait(m, self.FAILED, 1)
+        m.key('RIGHT')   # (on Quit the game)
+        self.wait(m, self.FAILED, 2)
+        m.key('ENTER')
+        self.assertEqual(self.wait(m, self.FAILED, 2), (1, 1))   # (TRY AGAIN, not PLAY ANYWAY)
 
     def test_first_failure_offers_no_play(self):
         m = self.menu()

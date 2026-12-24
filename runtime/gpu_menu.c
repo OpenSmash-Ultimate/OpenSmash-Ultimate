@@ -3336,6 +3336,9 @@ int menu_frame(int *overlay, int f3)
     if (wait_on)
     {
         wait_input(nb);
+        guide_held = guide;   /* (still held when the wait ends: not a press that opens the settings) */
+        if (combo)
+            combo_armed = 0;
         return 0;
     }
     int focused = gfx_window_focused();
@@ -3623,7 +3626,7 @@ static void modal_box(float w, float h, float x, float y, float bw, float bh, fl
  * A game started without the launcher (or after a new graphics driver) prepares them itself: what is done, about how long it still
  * takes, and, when it failed, why, with a way on. The texts are the launchers' (OpenSmash.Core/ShaderGate.cs). */
 static ShaderPrep wait_p;
-static int wait_sel, wait_failed, wait_choice;
+static int wait_sel, wait_failed, wait_choice;   /* wait_sel -1: none (while it runs, until a direction is pressed: A alone must not quit) */
 static u64 wait_held;
 enum { WAIT_QUIT = 3 };
 static const char *const WAIT_NAMES[] = {"", "TRY AGAIN", "PLAY ANYWAY", "Quit the game"};
@@ -3631,10 +3634,9 @@ static const char *const WAIT_NAMES[] = {"", "TRY AGAIN", "PLAY ANYWAY", "Quit t
 static int wait_buttons(int id[3])
 {
     int n = 0;
-    if (wait_p.state != SHADERS_FAILED)
-        return 0;
-    id[n++] = MENU_WAIT_AGAIN;
-    if (wait_p.tries >= 2)
+    if (wait_p.state == SHADERS_FAILED)
+        id[n++] = MENU_WAIT_AGAIN;
+    if (n && wait_p.tries >= 2)
         id[n++] = MENU_WAIT_ANYWAY;
     id[n++] = WAIT_QUIT;
     return n;
@@ -3651,9 +3653,9 @@ static void quit_now(void)
 
 int menu_shader_wait(const ShaderPrep *p)
 {
-    int chosen = wait_choice;
+    int chosen = wait_choice, id[3], before = wait_buttons(id);
     wait_choice = 0;
-    if (!p)
+    if (!p || (p->state != SHADERS_RUNNING && p->state != SHADERS_FAILED))   /* (ready: over, also when the caller forgets to say so) */
     {
         if (wait_on)
         {
@@ -3664,14 +3666,16 @@ int menu_shader_wait(const ShaderPrep *p)
         wait_on = 0;
         return chosen;
     }
-    if (!wait_on || (p->state == SHADERS_FAILED && !wait_failed))
-    { /* (what is still held or queued from before chooses nothing) */
-        wait_sel = 0;
-        wait_held = ~0ull;
-        q_tail = q_head;
-    }
+    int first = !wait_on;
     wait_failed = p->state == SHADERS_FAILED;
     wait_p = *p;
+    if (first || wait_buttons(id) != before)
+    { /* (other buttons: what is still held or queued from before chooses none of them) */
+        wait_sel = wait_failed ? 0 : -1;
+        wait_held = ~0ull;
+        q_tail = q_head;
+        nhits = 0;
+    }
     wait_on = 1;
     return chosen;
 }
@@ -3717,12 +3721,8 @@ static void wait_input(u64 nb)
     u64 pressed = nb & ~wait_held;
     wait_held = nb;
     step += ((pressed & (NB_RIGHT | NB_DOWN)) != 0) - ((pressed & (NB_LEFT | NB_UP)) != 0);
-    if (!n)
-        return;
     if (step)
-        wait_sel = (wait_sel + n + (step > 0 ? 1 : -1)) % n;
-    if (wait_sel >= n)
-        wait_sel = 0;
+        wait_sel = wait_sel < 0 ? 0 : (wait_sel + n + (step > 0 ? 1 : -1)) % n;
     if (enter || pressed & NB_A)
         wait_choose(wait_sel);
 }
@@ -3746,10 +3746,28 @@ static void wait_fill(char *out, size_t size, const char *fmt, int a, int b)
     out[n] = 0;
 }
 
+/* the buttons side by side; one alone as wide as one of three */
+static void wait_row(const int *id, int n, float ix, float by, float iw, float s)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255);
+    float gap = 20 * s, b = n > 1 ? (iw - gap * (float)(n - 1)) / (float)n : iw / 3;
+    if (n == 1)
+        ix += (iw - b) / 2;
+    for (int i = 0; i < n; i++)
+    {
+        float bx = ix + (float)i * (b + gap), size = 28 * s, tw = text_w(WAIT_NAMES[id[i]], size);
+        const Hit *over = hit_add(bx, by, b, 60 * s, HIT_ROW, i, 0);
+        if (tw > b - 20 * s)
+            size *= (b - 20 * s) / tw, tw = b - 20 * s;
+        ovl_rect(bx, by, b, 60 * s, i == wait_sel ? OVL_RGBA(225, 60, 60, 255) : hit_at(NULL) == over ? OVL_RGBA(55, 62, 90, 255) : OVL_RGBA(40, 45, 62, 255));
+        ovl_text(bx + (b - tw) / 2, by + (60 * s - size) / 2, size, WHITE, ui_text(WAIT_NAMES[id[i]]));
+    }
+}
+
 static void wait_draw(float w, float h)
 {
     const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255);
-    float s = h / 1080.0f, bw = 1240 * s, bh = wait_failed ? 470 * s : 260 * s;
+    float s = h / 1080.0f, bw = 1240 * s, bh = wait_failed ? 470 * s : 350 * s;
     nhits = 0;
     draw_w = w;
     draw_h = h;
@@ -3757,6 +3775,7 @@ static void wait_draw(float w, float h)
         bw = w * 0.94f;
     float x = (w - bw) / 2, y = (h - bh) / 2, ix = x + 40 * s, iw = bw - 80 * s;
     char t[900];
+    int id[3], n = wait_buttons(id), cols = (int)(iw / (14 * s));
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 255));
     box(x, y, bw, bh, s);
     if (!wait_failed)
@@ -3783,6 +3802,7 @@ static void wait_draw(float w, float h)
                 wait_fill(t, sizeof t, "about {0} h {1} min left", (left + 30) / 3600, (left + 30) / 60 % 60);
             ovl_text(ix, y + 196 * s, 28 * s, GREY, t);
         }
+        wait_row(id, n, ix, y + bh - 92 * s, iw, s);
         return;
     }
     static const struct { const char *code, *text; } CAUSES[] = {
@@ -3794,7 +3814,6 @@ static void wait_draw(float w, float h)
     for (u32 i = 0; i < sizeof CAUSES / sizeof *CAUSES; i++)
         if (!strcmp(wait_p.code, CAUSES[i].code))
             cause = CAUSES[i].text;
-    int id[3], n = wait_buttons(id), cols = (int)(iw / (14 * s));
     ovl_text(ix, y + 34 * s, 40 * s, WHITE, ui_text("The shaders could not be prepared."));
     wrap(cause, cols, t, sizeof t);
     float ty = ovl_text(ix, y + 104 * s, 28 * s, WHITE, t) + 14 * s;
@@ -3808,16 +3827,7 @@ static void wait_draw(float w, float h)
         wrap("PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.", cols, t, sizeof t);
         ovl_text(ix, ty, 28 * s, GREY, t);
     }
-    float gap = 20 * s, b = (iw - gap * (float)(n - 1)) / (float)n, by = y + bh - 92 * s;
-    for (int i = 0; i < n; i++)
-    {
-        float bx = ix + (float)i * (b + gap), size = 28 * s, tw = text_w(WAIT_NAMES[id[i]], size);
-        const Hit *over = hit_add(bx, by, b, 60 * s, HIT_ROW, i, 0);
-        if (tw > b - 20 * s)
-            size *= (b - 20 * s) / tw, tw = b - 20 * s;
-        ovl_rect(bx, by, b, 60 * s, i == wait_sel ? OVL_RGBA(225, 60, 60, 255) : hit_at(NULL) == over ? OVL_RGBA(55, 62, 90, 255) : OVL_RGBA(40, 45, 62, 255));
-        ovl_text(bx + (b - tw) / 2, by + (60 * s - size) / 2, size, WHITE, ui_text(WAIT_NAMES[id[i]]));
-    }
+    wait_row(id, n, ix, y + bh - 92 * s, iw, s);
 }
 
 static void draw_toast(float w, float h, float s)
