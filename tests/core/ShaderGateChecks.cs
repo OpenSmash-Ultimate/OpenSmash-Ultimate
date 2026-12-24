@@ -117,14 +117,19 @@ static class ShaderGateChecks
                 return ShaderGate.Next.Nothing;
             }
             File.WriteAllText(file, Json("running", 3, 10, "20"));
-            Is(Looks(true, 590) == ShaderGate.Next.Nothing, "ten minutes without progress are waited for");
+            int left = 1000;
+            void Lives(int i) { if (i % 5 == 0) File.WriteAllText(file, Json("running", 3, 10, (left++).ToString())); }
+            Is(Looks(true, 118) == ShaderGate.Next.Nothing, "two minutes without a sign of life are waited for");
             File.WriteAllText(file, Json("running", 4, 10, "20"));
-            Is(Looks(true, 590) == ShaderGate.Next.Nothing, "a step done: counted anew");
+            Is(Looks(true, 118) == ShaderGate.Next.Nothing, "a sign of life: counted anew");
             now = now.AddHours(8);
-            Is(Looks(true, 5) == ShaderGate.Next.Nothing, "the PC slept: no silence of the run's");
-            Is(Looks(true, 30, i => File.WriteAllText(file, Json("running", 4, 10, (20 + i).ToString()))) == ShaderGate.Next.Stop, "only the clock and the time left change: it hangs, and is stopped");
+            Is(Looks(true, 1) == ShaderGate.Next.Nothing, "the PC slept: no silence of the run's");
+            Is(Looks(true, 5) == ShaderGate.Next.Stop && g.Ended(ShaderGate.Hung) == ShaderGate.Next.Nothing && g.Why.Contains("2 minutes") && g.Code == "other" && !g.CanPlayAnyway, "no sign of life for two minutes: stopped, a failure with TRY AGAIN");
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t);
+            Is(Looks(true, 590, Lives) == ShaderGate.Next.Nothing, "it says that it lives and does nothing: the tool ends what hangs itself, ten minutes are left to it");
+            Is(Looks(true, 30, Lives) == ShaderGate.Next.Stop, "only the clock and the time left change: it is stopped after all");
             Is(g.Ended(ShaderGate.Hung) == ShaderGate.Next.Nothing && g.Now == ShaderGate.Phase.Failed && g.Code == "other" && g.Why.Contains("10 minutes") && !g.CanPlayAnyway, "said as a failure, with TRY AGAIN");
-            Is(g.Retry() == ShaderGate.Next.Start && Looks(true, 700) == ShaderGate.Next.Stop, "tried again, it hangs again");
+            Is(g.Retry() == ShaderGate.Next.Start && Looks(true, 130) == ShaderGate.Next.Stop, "tried again, it hangs again");
             g.Ended(ShaderGate.Hung); Is(g.CanPlayAnyway, "PLAY ANYWAY after the second time");
 
             // a run that died and left "running", taken for running for ever
@@ -132,7 +137,8 @@ static class ShaderGateChecks
             g = new ShaderGate(root); now = t; int asked = 0; var got = g.Answered(still, now);
             while (got == ShaderGate.Next.Watch && asked < 50) { Is(Looks(false, 40) == ShaderGate.Next.Ask, "nothing new: asked"); asked++; got = g.Answered(still, now); }
             Is(got == ShaderGate.Next.Start && asked == 4, "four answers with nothing new: started over");
-            Is(g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && g.LaterSeconds == 60, "it made way (another one holds the place, a game is on): a minute, not every 5 seconds");
+            Is(g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && g.LaterSeconds == 5, "closed from outside: it goes on 5 seconds later");
+            Is(g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && g.LaterSeconds == 60, "closed again: a minute, not every 5 seconds");
             got = g.Answered(still, now);
             for (asked = 0; asked < 50 && g.Now != ShaderGate.Phase.Failed; asked++) if (Looks(false, 40) == ShaderGate.Next.Ask) got = g.Answered(still, now);
             Is(g.Now == ShaderGate.Phase.Failed && got == ShaderGate.Next.Watch && asked < 30, "still the same: no third start, a failure with TRY AGAIN");

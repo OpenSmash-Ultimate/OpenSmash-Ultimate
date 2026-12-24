@@ -53,7 +53,7 @@ static class ShaderContractChecks
             Is(Run("killed") != 0 && ShaderState.Read(root) is { State: "running", Done: 40, Total: 100 }, "killed in the middle: the file still says running");
             Is(State() is { State: "needed" }, "and the answer is needed");
             Is(g.Answered(State(), t) == ShaderGate.Next.Start, "so the launcher's next start goes on with it");
-            Is(g.Ended(Run("stopped")) == ShaderGate.Next.Later && g.LaterSeconds == 60 && State() is { State: "needed", Tries: 0 }, "closed: no failure");
+            Is(g.Ended(Run("stopped")) == ShaderGate.Next.Later && g.LaterSeconds == 5 && State() is { State: "needed", Tries: 0 }, "closed: no failure");
             Is(g.Ended(Run("full")) == ShaderGate.Next.Nothing && g.Code == "disk_full" && g.Why == "No space left on device" && !g.CanPlayAnyway, "a full disk: its words");
             Is(g.Retry() == ShaderGate.Next.Start && g.Ended(Run("full")) == ShaderGate.Next.Nothing && g.PlayAnyway() && g.ForTheGame() is { Anyway: "1", Why: "disk_full" }, "twice: PLAY ANYWAY, and the file has both");
             Is(g.Answered(State(), t) == ShaderGate.Next.Nothing && g.Open, "asked before the start: still open");

@@ -66,11 +66,12 @@ namespace OpenSmash.Core
         /// when it says so. Later: ask again in LaterSeconds. Stop: the launcher's own run hangs, end it and say Ended(Hung).
         /// Nothing: Play is open, or the player's TRY AGAIN is waited for.</summary>
         public enum Next { Nothing, Ask, Start, Watch, Later, Stop }
-        public const int Stopped = 20, Hung = -20;   // (Stopped: shader_aot.py's exit code when a game was started or the player closed it)
-        /// <summary>5 s after what the launcher does itself; 60 s after a run that made way for a game</summary>
+        public const int Stopped = 20, Hung = -20;   // (Stopped: shader_aot.py's exit code when it was closed; while a game runs it waits)
+        /// <summary>5 s, and 60 s after a second run in a row that stopped by itself (one waits for a game to end, it does not stop)</summary>
         public int LaterSeconds { get; private set; } = 5;
         const double Silent = 30;     // (seconds: a run that writes every second and said nothing for so long is asked about)
-        const double Stuck = 600;     // (seconds without any progress: a run that hangs, in the driver say, or a dead one still taken for running)
+        const double Lifeless = 120;  // (seconds without any sign of life, prepared.json's `at` neither. A pass that hangs in the driver is the tool's to end, after the same 2 minutes)
+        const double Stuck = 600;     // (seconds in which it only says that it lives: nothing done, no other word. The last net: Play must not stay shut for ever)
         const int SameAnswers = 4;    // ("running" so often in a row with nothing new in it: it is not believed any more)
 
         /// <summary>after two failures in a row PLAY ANYWAY stands beside TRY AGAIN: a match's loading screen makes what is missing</summary>
@@ -83,8 +84,9 @@ namespace OpenSmash.Core
         ShaderState? _seen;
         DateTime _seenAt;
         (string, double, double, string) _moved;   // (what has changed when work was done; `at` and left_s change by themselves)
-        DateTime? _movedAt, _looked;
-        int _same;
+        DateTime? _movedAt, _lifeAt, _looked;
+        int _same, _stops;
+        string _hang = "";
         bool _replaced;   // (a "running" that says nothing new was started over, once)
 
         public ShaderGate(string root) { _root = root; }
@@ -145,7 +147,7 @@ namespace OpenSmash.Core
 
         Next Failed(string code, string why, int fails)
         {
-            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null; _movedAt = null;
+            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null; _movedAt = _lifeAt = null;
             return Next.Nothing;
         }
 
@@ -163,31 +165,32 @@ namespace OpenSmash.Core
             if (_looked is { } last && (nowUtc - last).TotalSeconds is > 15 or < 0)   // (the PC slept, or its clock was set: no silence of the run's)
             {
                 var gap = nowUtc - _looked.Value;
-                _seenAt += gap; if (_movedAt != null) _movedAt += gap;
+                _seenAt += gap; _movedAt += gap; _lifeAt += gap;
             }
             _looked = nowUtc;
             var s = ShaderState.Read(_root);
-            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; if (s.State == "running") Show(s); }
+            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; _lifeAt = nowUtc; if (s.State == "running") Show(s); }
+            _lifeAt ??= nowUtc;
             var work = s == null ? _moved : (s.State, s.Done, s.Total, s.What);
             if (_movedAt == null || work != _moved) { _moved = work; _movedAt = nowUtc; }
-            if ((nowUtc - _movedAt.Value).TotalSeconds > Stuck)
-                return ours ? Next.Stop : Failed("other", NoProgress, _fails + 1);
+            _hang = (nowUtc - _lifeAt.Value).TotalSeconds > Lifeless && (ours || _replaced) ? "no sign of life for 2 minutes"   // (another window's: started over once first, SameAnswers)
+                  : (nowUtc - _movedAt.Value).TotalSeconds > Stuck ? "no progress for 10 minutes" : "";
+            if (_hang != "") return ours ? Next.Stop : Failed("other", _hang, _fails + 1);
             if (ours) return Next.Nothing;
             bool over = s != null && s.State != "running", silent = (nowUtc - _seenAt).TotalSeconds > Silent;
             if (silent) _seenAt = nowUtc;
             return over || silent ? Next.Ask : Next.Nothing;
         }
 
-        const string NoProgress = "no progress for 10 minutes";
-
         /// <summary>the launcher's own run ended with this code (null: it could not be started; Hung: after Stop). byUs: the
         /// launcher stopped it itself, for a build say</summary>
         public Next Ended(int? exit, bool byUs = false)
         {
-            _movedAt = null;
-            LaterSeconds = exit == Stopped && !byUs ? 60 : 5;
-            if (exit == Stopped) return Next.Later;   // (a game is on, say: no failure, the next run carries on)
-            if (exit == Hung) return Failed("other", NoProgress, _fails + 1);
+            _movedAt = _lifeAt = null;
+            _stops = exit == Stopped && !byUs ? _stops + 1 : 0;
+            LaterSeconds = _stops > 1 ? 60 : 5;
+            if (exit == Stopped) return Next.Later;   // (closed from outside, say: no failure, the next run carries on)
+            if (exit == Hung) return Failed("other", _hang, _fails + 1);
             if (exit == 0) { _finished = true; return Next.Ask; }
             string code = exit switch { 10 => "disk_full", 11 => "driver", 12 or null => "program", 13 => "no_vulkan", _ => "other" };
             var s = ShaderState.Read(_root);
@@ -199,7 +202,7 @@ namespace OpenSmash.Core
         public Next Retry()
         {
             if (Now != Phase.Failed) return Next.Nothing;
-            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false; _movedAt = null;
+            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false; _movedAt = _lifeAt = null;
             return Next.Start;
         }
 
