@@ -107,7 +107,8 @@ static int scene_name(u64 name[2]) {
 /* A match left from its pause menu, or by a lost connection, leaves the flag set as well: it is still set on the character select
  * screen, until the next match (24/12). So for a fight of any kind the scene is looked at twice a second, and once it has been
  * another one for two seconds the flag is stale: the renderer's shader threads and cache saves go on (gpu_vk.c fight_now), and
- * so do the select screens' choices (below). A scene that cannot be read says nothing. */
+ * so do the select screens' choices (below). The fight's scene seen again takes that back at once: a scene that only changes for a
+ * while must not leave a real fight without its quiet. A scene that cannot be read says nothing. */
 #define STALE_EVERY 30
 #define STALE_TIMES 4
 static volatile LONG flag_stale;
@@ -117,10 +118,15 @@ static void stale_look(int on) {
     static u64 scene[2];
     u64 now[2];
     if (!on) { frame = other = 0; scene[0] = 0; flag_stale = 0; return; }
-    if (flag_stale || ++frame % STALE_EVERY || !scene_name(now)) return;
+    if (++frame % STALE_EVERY || !scene_name(now)) return;
     if (!scene[0]) { scene[0] = now[0]; scene[1] = now[1]; return; }
-    if (now[0] == scene[0] && now[1] == scene[1]) { other = 0; return; }
-    if (++other < STALE_TIMES) return;
+    if (now[0] == scene[0] && now[1] == scene[1]) {   /* (back in it: a fight after all, or the next one with the flag never cleared) */
+        other = 0;
+        if (flag_stale) fprintf(stderr, "[fight] the match's scene is back: its fight counts again\n");
+        flag_stale = 0;
+        return;
+    }
+    if (flag_stale || ++other < STALE_TIMES) return;
     flag_stale = 1;
     fprintf(stderr, "[fight] the match was left with the game's ready-go still set (scene %.16s, now %.16s)\n", (const char *)scene, (const char *)now);
 }
