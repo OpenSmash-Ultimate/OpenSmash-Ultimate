@@ -175,6 +175,9 @@ int net_rollback_default(void);   /* (net.h) */
 
 __attribute__((constructor)) static void rb_init(void) {
     const char *log = getenv("SSBU_RB_LOG"), *q = getenv("SSBU_RB_QUIET_MS");
+#ifdef __APPLE__
+    {   void mac_folder(void); mac_folder(); }   /* (host.c: the settings files' folder, before the first of them is read) */
+#endif
     /* (run-ahead, display.ini's runahead = 1-3, needs the savestates, with the write watch on from the first module;
      * SSBU_RUNAHEAD, which kernel_rb_switch reads itself, wins, 0 included) */
     {   extern int kernel_rb_wanted; int display_runahead(void); const char *e = getenv("SSBU_RUNAHEAD");

@@ -24,6 +24,7 @@ const char *rt_exe_path(void);   /* (macos/platform.c: the program, from _NSGetE
 static SRWLOCK lock = SRWLOCK_INIT;
 static int online_files, args_seen;
 #ifdef __APPLE__
+#include <crt_externs.h>
 static char **start_argv;   /* (settings_restart: macOS has no /proc/self/cmdline) */
 #endif
 
@@ -58,6 +59,9 @@ int settings_online(void) {
             for (const char *p = buf; p < buf + n; p += strlen(p) + 1)
                 if (!strcmp(p, "--online")) return 1;
         }
+#elif defined(__APPLE__)
+        for (int i = 1; i < *_NSGetArgc(); i++)
+            if (!strcmp((*_NSGetArgv())[i], "--online")) return 1;
 #endif
         return 0;
     }

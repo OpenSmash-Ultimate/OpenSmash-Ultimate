@@ -30,6 +30,16 @@ class LinuxRollbackOff(unittest.TestCase):
         self.assertIn('r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",', m, "Linux: shown off, not a choice")
         self.assertIn("int kernel_rb_auto_allowed(void) { return 1; }", read("tools", "dev", "lobbymenutest.c"))
 
+    def test_mac_folder_first(self):
+        """macOS: `open` starts the app in /, and the settings files are looked for once: the folder is set before the first is read."""
+        core = read("runtime", "hle_rb_core.c")
+        init = core[core.index("static void rb_init(void) {"):]
+        self.assertLess(init.index("mac_folder();"), init.index("display_runahead() > 0"))
+        self.assertLess(init.index("mac_folder();"), init.index("net_rollback_default()"))
+        host = read("runtime", "host.c")
+        start = host[host.index("static void mac_start("):]
+        self.assertLess(start.index("mac_folder();"), start.index("rt_guest_window()"), "main's own start too")
+
 
 class NewerCompilers(unittest.TestCase):
     def test_types(self):

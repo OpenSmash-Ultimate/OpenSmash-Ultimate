@@ -2451,45 +2451,28 @@ static DWORD WINAPI status_thread(LPVOID unused) {
 #endif
 
 #ifdef __APPLE__
+#include <crt_externs.h>
 #include <limits.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 
-/* macOS, before anything else: the guest's address space (rt_guest_window: first, before the
- * system's allocations can take any of it - after only the log, which maps nothing), more open
- * files than macOS's 256 by default (the game's own, RomFS sources, sockets), and what a start
- * from Finder or `open` needs - no terminal and / as the working folder: SSBU_LOG=<file> takes
- * stdout and stderr, SSBU_CWD=<dir> the working folder. Run as the app
- * (<tree>/build-mac/OpenSmash.app/Contents/MacOS/ssbu) with no directory given, the tree's
- * dump/modules is the one, and (without SSBU_CWD) the port's root - the nearest folder up from
- * the tree with tools/recomp.py - the working folder, where reports/ goes as everywhere. *dir
- * and *options: the directory, and where options start. */
-static void mac_start(int argc, char **argv, const char **dir, int *options) {
-    /* (the log first, so that a window that cannot be had is told there: started from Finder
-     * or `open`, stderr goes nowhere) */
+/* The log and the working folder, once: from mac_start, or before main from the first constructor that reads a settings
+ * file (hle_rb_core.c's rb_init: display.ini, online_rollback.txt). Those are found from the working folder, once for the
+ * whole run (hle_config.c): read from /, where `open` starts an app, the player's settings were not there. */
+static int mac_log_failed;
+static const char *mac_modules;   /* (the app's own dump/modules, no directory given) */
+void mac_folder(void) {
+    static int done;
+    if (done) return;
+    done = 1;
     const char *log = getenv("SSBU_LOG"), *cwd = getenv("SSBU_CWD");
-    int log_failed = 0;
     if (log && *log) {
         int fd = open(log, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
-        else log_failed = errno;
-    }
-    if (!rt_guest_window()) {
-        fprintf(stderr, "cannot reserve the guest's memory (512 GiB of address space at %#llx): see above\n", RT_MEMBASE);
-        ExitProcess(2);
-    }
-    if (log_failed) fprintf(stderr, "[boot] cannot write the log %s (errno %d)\n", log, log_failed);
-    int max_files = 0;
-    size_t len = sizeof max_files;
-    struct rlimit rl;
-    if (sysctlbyname("kern.maxfilesperproc", &max_files, &len, NULL, 0) || max_files <= 0) max_files = 10240;
-    if (!getrlimit(RLIMIT_NOFILE, &rl)) {
-        rlim_t want = max_files < 10240 ? (rlim_t)max_files : 10240;
-        if (rl.rlim_max != RLIM_INFINITY && want > rl.rlim_max) want = rl.rlim_max;
-        if (rl.rlim_cur < want) { rl.rlim_cur = want; setrlimit(RLIMIT_NOFILE, &rl); }
+        else mac_log_failed = errno;
     }
     if (cwd && *cwd && chdir(cwd)) fprintf(stderr, "[boot] cannot work in %s (errno %d)\n", cwd, errno);
-    if (argc >= 2 && argv[1][0] != '-') return;
+    if (*_NSGetArgc() >= 2 && (*_NSGetArgv())[1][0] != '-') return;
     static char tree[PATH_MAX], modules[PATH_MAX + 16];
     snprintf(tree, sizeof tree, "%s", rt_exe_path());
     char *slash;
@@ -2504,8 +2487,7 @@ static void mac_start(int argc, char **argv, const char **dir, int *options) {
         *slash = 0;
     }
     snprintf(modules, sizeof modules, "%s/dump/modules", tree);
-    *dir = modules;
-    *options = 1;
+    mac_modules = modules;
     if (cwd && *cwd) return;
     char root[PATH_MAX], probe[PATH_MAX + 32];
     snprintf(root, sizeof root, "%s", tree);
@@ -2516,6 +2498,36 @@ static void mac_start(int argc, char **argv, const char **dir, int *options) {
         if (!(slash = strrchr(root, '/')) || slash == root) return;
         *slash = 0;
     }
+}
+
+/* macOS, before anything else: the guest's address space (rt_guest_window: first, before the
+ * system's allocations can take any of it - after only the log, which maps nothing), more open
+ * files than macOS's 256 by default (the game's own, RomFS sources, sockets), and what a start
+ * from Finder or `open` needs - no terminal and / as the working folder: SSBU_LOG=<file> takes
+ * stdout and stderr, SSBU_CWD=<dir> the working folder. Run as the app
+ * (<tree>/build-mac/OpenSmash.app/Contents/MacOS/ssbu) with no directory given, the tree's
+ * dump/modules is the one, and (without SSBU_CWD) the port's root - the nearest folder up from
+ * the tree with tools/recomp.py - the working folder, where reports/ goes as everywhere. *dir
+ * and *options: the directory, and where options start. */
+static void mac_start(const char **dir, int *options) {
+    /* (the log first, so that a window that cannot be had is told there: started from Finder
+     * or `open`, stderr goes nowhere) */
+    mac_folder();
+    if (!rt_guest_window()) {
+        fprintf(stderr, "cannot reserve the guest's memory (512 GiB of address space at %#llx): see above\n", RT_MEMBASE);
+        ExitProcess(2);
+    }
+    if (mac_log_failed) fprintf(stderr, "[boot] cannot write the log %s (errno %d)\n", getenv("SSBU_LOG"), mac_log_failed);
+    int max_files = 0;
+    size_t len = sizeof max_files;
+    struct rlimit rl;
+    if (sysctlbyname("kern.maxfilesperproc", &max_files, &len, NULL, 0) || max_files <= 0) max_files = 10240;
+    if (!getrlimit(RLIMIT_NOFILE, &rl)) {
+        rlim_t want = max_files < 10240 ? (rlim_t)max_files : 10240;
+        if (rl.rlim_max != RLIM_INFINITY && want > rl.rlim_max) want = rl.rlim_max;
+        if (rl.rlim_cur < want) { rl.rlim_cur = want; setrlimit(RLIMIT_NOFILE, &rl); }
+    }
+    if (mac_modules) { *dir = mac_modules; *options = 1; }
 }
 #endif
 
@@ -2688,7 +2700,7 @@ int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--warm-shaders")) return gfx_warm_shaders_main(argv[2], argc >= 4 ? argv[3] : "");
 #endif
 #ifdef __APPLE__
-    mac_start(argc, argv, &dir, &options);
+    mac_start(&dir, &options);
 #endif
 #ifdef SSBU_GAME_DLL
     if (argc == 2 && !strcmp(argv[1], "--game-library")) return game_open(1) ? 0 : 4;
