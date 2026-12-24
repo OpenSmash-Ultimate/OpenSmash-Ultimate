@@ -167,12 +167,14 @@ def notes(out, licences):
     deb = lambda p: P["ubuntu"] + p["file"]   # noqa: E731
     lines = [f"OpenSmash's Linux build kit, version {kit.VERSION}: made by tools/linux/make_kit.py of OpenSmash's source.",
              "Every part is as its makers published it, but for the files left out, and SDL2, compiled from its source as it is.",
-             "Licence texts: licences/. Sources: the addresses below; Ubuntu's source packages are beside the packages named here.", ""]
+             "Licence texts: licences/. Sources: the addresses below. A .dsc is an Ubuntu source package: it names its other files,",
+             "which are in the same folder.", ""]
     rows = [("LLVM (clang, lld, llvm-ar, llvm-nm)", P["llvm"]["version"], P["llvm"]["licence"], P["llvm"]["url"], P["llvm"]["source"]),
             ("SDL2", P["sdl2"]["version"], P["sdl2"]["licence"], P["sdl2"]["url"], P["sdl2"]["url"])]
     for p in P["shipped"]:
-        folder = deb(p).rsplit("/", 1)[0] + "/"
-        rows.append((p["name"], p["version"], p["licence"], deb(p), f"{folder}  (source package {p['source']})"))
+        folder = p["file"].split("/")[2]   # (Ubuntu's folder letter; the sources of a universe package can be in main)
+        dsc = f"pool/main/{folder}/{p['source']}/{p['source']}_{p['version'].split(':')[-1]}.dsc"
+        rows.append((p["name"], p["version"], p["licence"], deb(p), P["ubuntu"] + dsc))
     part = next(p for p in install_linux.PARTS if p[4].startswith("src/vkd3d-"))
     rows.append((f"vkd3d's parsers ({part[0]}, made with GNU Bison and flex)", part[0].split()[-1],
                  "LGPL-2.1-or-later; Bison's skeleton GPL-3.0-or-later WITH Bison-exception-2.2; flex's BSD-2-Clause", part[1], part[1]))

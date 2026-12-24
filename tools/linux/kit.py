@@ -5,9 +5,9 @@ import hashlib
 import os
 import sys
 
-VERSION = "1"
-NAME = f"linux-kit-{VERSION}.tar.xz"
-SHA256 = "f080b0a1e7a52e5c16b3988486d3a8d51bd17b249cbc5822aaae2c9fd68baed0"
+VERSION = "test1"
+NAME = f"opensmash-linux-kit-{VERSION}-x86_64.tar.xz"
+SHA256 = "457ab970793eacfabe8c32589cff6178668641ae0a8387bda316c160dd9cba28"
 URL = ""   # (where it is published; "": nowhere yet, and only a file already in deps/linux-toolchain/downloads or SSBU_KIT_FILE is used)
 STAMP = "version.txt"
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
