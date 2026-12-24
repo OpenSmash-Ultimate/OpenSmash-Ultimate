@@ -551,6 +551,7 @@ Switches for scripted runs. Each is off unless it is set, and the game then runs
 - `SSBU_DEBUG_MATCH`: the fighters, stage and rules of the match, whatever the menus chose; `SSBU_DEBUG_MATCH_LIST` gives one line per match.
 - `SSBU_DEBUG_END`: the run ends after a number of seconds or frames of fight.
 - `SSBU_DEBUG_FINAL`: each fighter in the debug match goes into its Final Smash (the pipeline sweep, tools/dev/pipeline_sweep.py).
+- `SSBU_FIGHT_SCENE`: 0: a match that was left counts as a fight until the next one is loaded, as before (the game's scene is not looked at).
 - `SSBU_SHADER_BACKGROUND`: 0: the shader preparation as before 24/12 (every pipeline kept, nothing made ahead for the select screens).
 - `SSBU_CSS_HINT`: 0: the fighter under a select screen's cursor is not made ahead.
 - `SSBU_CSS_LOG`: 1: the pictures and grids of the select screens to the log.
