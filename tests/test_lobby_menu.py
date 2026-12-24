@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,7 +212,8 @@ class AnsweringLobby:
     """A fake lobby that answers a JOIN with WELCOME (these flags, in the JOIN's version) and each PING
     with PONG (these counts) on a thread of its own, and keeps every other packet for the test, which
     answers it by hand."""
-    def __init__(self, flags=31, players=4, rooms=2, searching=3, code_players=9):
+    def __init__(self, flags=31, players=4, rooms=2, searching=3, code_players=9, refuses=None):
+        self.refuses = refuses   # ((reason, words): every JOIN gets this REJECT)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.bind(('127.0.0.1', 0))
         self.s.settimeout(0.05)
@@ -233,6 +235,9 @@ class AnsweringLobby:
                 continue
             if p[3] == R.JOIN:
                 self.at, self.version = at, p[2]
+                if self.refuses:
+                    self.s.sendto(b'SN' + bytes((p[2], R.REJECT)) + p[4:12] + bytes((self.refuses[0],)) + self.refuses[1].ljust(64, b'\0'), at)
+                    continue
                 self.s.sendto(b'SN' + bytes((p[2], R.WELCOME)) + p[4:12] + struct.pack('>IQB', FAKE_IP, FAKE_COOKIE,
                               self.flags if p[2] == R.V3 else 3) + b'\0', at)
             elif p[3] == R.PING:
@@ -336,6 +341,54 @@ class MenuTest(unittest.TestCase):
 def tearDownModule():
     if MenuTest.exe is not None:
         shutil.rmtree(MenuTest.folder, ignore_errors=True)
+
+
+class TooOld(MenuTest):
+    """The lobby or the host refuses this game for its version: said in the player's language, with the server's own words
+    below, once per try."""
+    SAYS = 'Your OpenSmash is too old to play online. Close the game and update it in the launcher./'
+
+    def refused(self, reason, words, **kw):
+        lobby = self.lobby(refuses=(reason, words))
+        m = self.menu(lobby.address, protocol=3, **kw)
+        m.ask('net 0.1')
+        return m
+
+    def test_said_at_each_try(self):
+        m = self.refused(7, b'update OpenSmash (the launcher) to play online')
+        self.assertTrue(until(lambda: m.ask('old') == 'old 1', 5))
+        self.assertEqual(m.toast(), self.SAYS + 'update OpenSmash (the launcher) to play online')
+        m.frames(0.5)
+        self.assertEqual(m.toast(), '')   # (nothing by itself)
+        self.assertEqual(m.ask('old'), 'old 1')   # (the next try)
+        self.assertTrue(m.toast().startswith(self.SAYS))
+        m.open_lobby()   # (the Lobby page: why, instead of "connecting..." for ever, and no row that needs the lobby)
+        said = [r for r in m.rows() if r['value'] == 'update your OpenSmash']
+        self.assertEqual([r['help'] + '/' for r in said], [self.SAYS])
+        self.assertIsNone(m.row('Find a match'))
+        self.assertIsNone(m.row('Rooms'))
+
+    def test_other_refusals(self):
+        m = self.refused(1, b'the lobby is full')
+        self.assertFalse(until(lambda: m.ask('old') == 'old 1', 1))
+        self.assertEqual(m.toast(), '')
+
+    def test_in_german(self):
+        m = self.refused(7, b'update OpenSmash (the launcher) to play online', SSBU_UI_LANGUAGE='de')
+        self.assertTrue(until(lambda: m.ask('old') == 'old 1', 5))
+        self.assertTrue(m.toast().startswith('Dein OpenSmash ist zu alt, um online zu spielen.'))
+
+    def test_a_friend_s_room(self):
+        """The launcher's Join: once, not every 30 seconds, and not as a refusal of the host's."""
+        lobby = self.lobby(refuses=(6, b"update OpenSmash to play online: the host's is newer"))
+        m = self.menu(None, SSBU_PRIVATE_PLAY=lobby.address)
+        said = []
+        self.assertTrue(until(lambda: m.ok('present') or said.append(m.toast()) or said[-1], 5), said)
+        self.assertEqual(said[-1], self.SAYS + "update OpenSmash to play online: the host's is newer")
+        for _ in range(8):
+            time.sleep(0.15)
+            m.ok('present')
+        self.assertEqual(m.toast(), '')
 
 
 class Pages(MenuTest):

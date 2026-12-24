@@ -149,7 +149,7 @@ namespace OpenSmash.Launcher
                 }
                 // (SSBU Arena: "The update failed", why; TRY AGAIN or CONTINUE)
                 Boot("failed", "The update failed", ShortError(_lastUpdateWhy),
-                     (_reportLine.Length > 0 ? _reportLine + "   ·   " : "") + "CONTINUE opens OpenSmash with the version you had; the next start tries again.");
+                     (_reportLine.Length > 0 ? _reportLine + "   ·   " : "") + "CONTINUE opens OpenSmash with the version you had, which may be too old to play online; the next start tries again.");
                 _bootChoice = new TaskCompletionSource<bool>();
                 bool again = await _bootChoice.Task;
                 if (!again) { Updater.Log(_repo, "start screen: the update failed, CONTINUE"); BootEnd(); return; }

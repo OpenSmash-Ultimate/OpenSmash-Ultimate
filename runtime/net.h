@@ -115,6 +115,7 @@ int net_private_play(void);          /* 0 none, 1 Host, 2 Join (SSBU_PRIVATE_PLA
 int net_share_code(char out[12]);    /* a hosted room's code: 0 none yet, 1 for the internet, 2 for this network only */
 enum { NET_JOIN_TRYING, NET_JOIN_JOINED, NET_JOIN_UNREACHABLE, NET_JOIN_REFUSED };
 int net_join_state(char *why, size_t n);
+int net_too_old(char *why, size_t n);   /* not in, for this game is older than the lobby or the host takes: their words in why */
 /* Rollback netplay on by default (kernel.c's kernel_rb_switch when SSBU_RB is not set): started with
  * --online, with a lobby or a private room to play in (SSBU_NET_HOST, SSBU_NET_RELAY, else
  * online_server.txt not "off"), and online_rollback.txt (the settings menu's Online > Rollback

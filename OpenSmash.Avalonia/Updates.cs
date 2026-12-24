@@ -164,7 +164,7 @@ public sealed partial class MainWindow
         {
             string line=failureError!=null&&failureError is not OperationCanceledException?ReportUpdateStop(p,failureError,stage):"";   // (v0.5.5: MainWindow.SetupReports.cs)
             Surface.SetUpdateResult("error","Update did not finish: "+failure);
-            Surface.Alert("UPDATE DID NOT FINISH",failure+"\n\nCompleted work is kept. Pending rebuilds will be retried."+(line.Length>0?"\n\n"+line:""));
+            Surface.Alert("UPDATE DID NOT FINISH",failure+"\n\nCompleted work is kept. Pending rebuilds will be retried. Until the update is done, this version may be too old to play online."+(line.Length>0?"\n\n"+line:""));
             return;
         }
         if(restart){try{ScheduleLauncherBuildAndRestart();return;}catch(Exception error){Surface.Alert("LAUNCHER UPDATE PENDING",error.Message);return;}}

@@ -1,6 +1,7 @@
 {
   "name": "简体中文",
   "messages": {
+    "Your OpenSmash is too old to play online. Close the game and update it in the launcher.": "你的 OpenSmash 版本过旧，无法联机。请关闭游戏，并在启动器中更新。",
     "\nInstall the Microsoft Edge WebView2 Runtime, then restart OpenSmash.": "\n请安装 Microsoft Edge WebView2 Runtime，然后重新启动 OpenSmash。",
     "\nIts folder's name can't be passed on from here: use the launcher.": "\n此文件夹名称无法从这里传递，请使用启动器。",
     "\nThe others are of another game or OpenSmash version, or of another room code: they can't be joined.": "\n其他房间的游戏版本、OpenSmash 版本或房间代码不同，无法加入。",

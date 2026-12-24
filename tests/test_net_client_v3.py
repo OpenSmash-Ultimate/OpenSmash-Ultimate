@@ -182,6 +182,11 @@ class Game:
         """net_status's line (asking it starts the client, as the game's overlay does)."""
         return self.ask('status')[len('status '):]
 
+    def old(self):
+        """net_too_old: (this game must be updated, the words that say so)."""
+        is_old, words = (self.ask('old') + ' ').split(' ', 2)[1:]
+        return is_old == '1', words.strip()
+
     def assertok(self, line):
         assert line == 'ok', line
 
@@ -686,6 +691,8 @@ class Mismatch(ClientTest):
                 lobby.s.sendto(b'SN\x02' + bytes((R.REJECT,)) + join[4:12] + b'\x06' + b'the host has another OpenSmash version'.ljust(64, b'\0')
                                + R.reject_detail(BUILD.encode(), sim, b'\0'), at)
                 self.assertTrue(until(lambda: says in g.status(), 5), g.status())
+                self.assertEqual(g.old()[0], sim > SIM)   # (only the player who can help it by an update is told to)
+                self.assertEqual(says in g.old()[1], sim > SIM)
 
     def test_told_to_update_by_the_lobby(self):
         """The official lobby below its minimum online level (--min-client-level): its words reach the player."""
@@ -697,6 +704,29 @@ class Mismatch(ClientTest):
         self.assertEqual(join[-4:], CV)   # (what the lobby reads: this game's online level)
         lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x07' + b'update OpenSmash (the launcher) to play online'.ljust(64, b'\0'), at)
         self.assertTrue(until(lambda: 'Netplay: update OpenSmash (the launcher) to play online' in g.status(), 5), g.status())
+        self.assertEqual(g.old(), (True, 'update OpenSmash (the launcher) to play online'))
+
+    def test_too_old_ends_with_the_welcome(self):
+        """Any words with the reason "below the minimum online level"; other refusals are none; and once the lobby has let the
+        game in, a late refusal of it says nothing any more."""
+        lobby = FakeLobby()
+        self.fakes.append(lobby)
+        g = self.game(lobby.address, protocol=3)
+        g.status()
+        self.assertEqual(g.old(), (False, ''))   # (no answer yet)
+        for reason, text, old in ((1, b'the lobby is full', False), (7, b'a new version is needed', True), (6, b'the host must update OpenSmash to play online', False),
+                                  (6, b"update OpenSmash to play online: the host's is newer", True)):
+            with self.subTest(text):
+                join, at = lobby.next(R.JOIN, 5)
+                lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + bytes((reason,)) + text.ljust(64, b'\0'), at)
+                self.assertTrue(until(lambda: text.decode() in g.status(), 5), g.status())
+                self.assertEqual(g.old(), (old, text.decode() if old else ''))
+        join, at = lobby.next(R.JOIN, 5)
+        lobby.s.sendto(b'SN\x03' + bytes((R.WELCOME,)) + join[4:12] + struct.pack('>IQB', FAKE_IP, FAKE_COOKIE, 31) + b'\0', at)
+        self.assertTrue(until(lambda: g.status().startswith('Online'), 5), g.status())
+        lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x07' + b'a new version is needed'.ljust(64, b'\0'), at)
+        time.sleep(0.3)
+        self.assertEqual(g.old(), (False, ''))
 
     def test_lobby_detail(self):
         """A lobby's REJECT with a detail of mods: the game says which mods differ."""

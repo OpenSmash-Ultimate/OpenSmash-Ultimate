@@ -234,6 +234,11 @@ int main(void) {
             net_status(s, sizeof s);
             one_line(s);
             say("status %s", s);
+        } else if (!strcmp(what, "old")) {   /* (net_too_old: this game must be updated, and whose words say so) */
+            char s[600];
+            int is = net_too_old(s, sizeof s);
+            one_line(s);
+            say("old %d %s", is, s);
         } else if (!strcmp(what, "lan") && sscanf(line, "lan %lf %d", &secs, &a) == 2) {
             int n_rooms = 0, others = 0, st;
             u64 end = deadline(secs);

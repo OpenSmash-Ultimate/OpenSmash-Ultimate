@@ -278,6 +278,7 @@ static void cmd_toast(void) {
     snprintf(t, sizeof t, "%s", toast);
     toast[0] = 0;
     ReleaseSRWLockExclusive(&toast_lock);
+    for (char *c = t; *c; c++) if (*c == '\n') *c = '/';
     say("toast %s", t);
 }
 
@@ -362,6 +363,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(what, "rows")) cmd_rows();
         else if (!strcmp(what, "draw")) cmd_draw();
         else if (!strcmp(what, "toast")) cmd_toast();
+        else if (!strcmp(what, "old")) say("old %d", menu_too_old());
+        else if (!strcmp(what, "present")) { menu_visible(); say("ok"); }   /* (as every present asks: private_play_notices) */
         else if (!strcmp(what, "mouse")) {
             int x = 0, y = 0, w = 1920, h = 1080;
             if (sscanf(line, "mouse %d %d %d %d", &x, &y, &w, &h) < 2) { say("error"); continue; }

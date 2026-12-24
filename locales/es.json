@@ -1,6 +1,7 @@
 {
   "name": "Español",
   "messages": {
+    "Your OpenSmash is too old to play online. Close the game and update it in the launcher.": "Tu OpenSmash es demasiado antiguo para jugar en línea. Cierra el juego y actualízalo en el lanzador.",
     "Settings": "Ajustes",
     "Play": "Jugar",
     "Mods": "Mods",

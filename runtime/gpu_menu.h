@@ -31,4 +31,5 @@ void menu_draw(float w, float h);
  * click: close; L / R, Tab, the wheel: the other posts. */
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
+int menu_too_old(void);   /* the lobby or the host refuses this game for its version: said, and what to do (1); else 0 */
 void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */
