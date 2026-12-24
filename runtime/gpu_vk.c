@@ -8663,6 +8663,11 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     pc_mode_read();
     if (!pc_drop_mode) return;
     if (net_match_now() && !getenv("SSBU_VK_CLEAN_NET")) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a networked match\n"); return; }
+    /* (A first install's first match: no file yet, so nothing to read the cache back from. Dropped all the same, every pipeline in it
+     * was lost, nothing was saved for the rest of the session, and the fight's new ones were made from an empty cache.
+     * SSBU_VK_DROP_UNSAVED=1: dropped, as before.) */
+    const char *unsaved = getenv("SSBU_VK_DROP_UNSAVED");
+    if (!pipeline_cache_kept && !(unsaved && *unsaved == '1')) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the pipeline cache has no file yet\n"); return; }
     if (!warm_background() && warm_running) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the warm start still makes pipelines\n"); return; }
     pc_fought = 0;
     if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
