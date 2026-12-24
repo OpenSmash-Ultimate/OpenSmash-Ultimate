@@ -145,8 +145,18 @@ void *rb_main_kthread;
 volatile u64 rb_main_wait_ns, rb_main_waits;
 /* (rollback, hle_rb_core.c's barrier) when the main guest thread went into its current kernel wait, 0: not in one */
 static volatile u64 rb_main_wait_since;
+#ifdef __linux__
+/* (rollback, hle_rb_state.c rb_presleep) Where a thread notes its place before it sleeps, NULL: not noted; and whether it came
+ * back to that place by a load. */
+CONTEXT *(*kernel_rb_presleep)(void *kthread);
+int (*kernel_rb_resumed)(void);
+void RtlCaptureContext(CONTEXT *ctx) __attribute__((returns_twice));
+#define KWAIT_FRAME __attribute__((noinline))   /* (its frame is the one a load returns into) */
+#else
+#define KWAIT_FRAME
+#endif
 double kernel_rb_main_wait_ms(void) { u64 t = rb_main_wait_since; return t ? (now_ns() - t) / 1e6 : 0; }
-static int kwait(KThread *me, u64 deadline) {
+static KWAIT_FRAME int kwait(KThread *me, u64 deadline) {
     if (rb_hold) { rb_park(me); return 1; }
     DWORD ms = INFINITE;
     if (deadline != ~0ull) {
@@ -154,6 +164,12 @@ static int kwait(KThread *me, u64 deadline) {
         if (now >= deadline) return 0;
         ms = (DWORD)((deadline - now + 999999) / 1000000);
     }
+#ifdef __linux__
+    if (kernel_rb_presleep) {
+        RtlCaptureContext(kernel_rb_presleep(me));
+        if (kernel_rb_resumed()) { EnterCriticalSection(&klock); return 1; }   /* (a load, and its hold's end since: nothing of before the sleep is used) */
+    }
+#endif
     me->rb_state = 1;
     if ((void *)me == rb_main_kthread) rb_main_wait_since = now_ns();
     u64 w0 = rb_fast > 0 && (void *)me == rb_main_kthread ? now_ns() : 0;
@@ -1833,6 +1849,16 @@ void kernel_rb_wake_all(void) {
     LeaveCriticalSection(&klock);
     if (kernel_rb_wake_hook) kernel_rb_wake_hook();   /* (hle_net.c: the threads in its own waits) */
 }
+#ifdef __linux__
+/* The same for a save's hold: a thread in its sleep in kwait that `asleep` counts as parked there is left asleep. */
+void kernel_rb_wake_some(int (*asleep)(void *kthread)) {
+    EnterCriticalSection(&klock);
+    for (u32 i = 0; i < nthreads; i++)
+        if (threads[i] && !(threads[i]->rb_state == 1 && !threads[i]->exited && asleep(threads[i]))) WakeConditionVariable(&threads[i]->woken);
+    LeaveCriticalSection(&klock);
+    if (kernel_rb_wake_hook) kernel_rb_wake_hook();
+}
+#endif
 /* (rollback build) A guest thread in a service's own host wait (hle_net.c's poll, recv, accept) parks there during a
  * hold as in kwait: its caller holds no kernel lock, and looks at its wait again after. kthread NULL: only asks
  * whether a hold is on. 1: a hold is on (and, with a thread, it parked until the hold's end). */

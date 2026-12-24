@@ -106,7 +106,7 @@ extern volatile int rb_keep_fibers;   /* (hle_fiber.c) */
 
 #define SCRATCH (256u << 10)
 /* a thread's record in a saved state */
-typedef struct ThrSave { CONTEXT saved; u64 saved_base; void *saved_fiber; u8 *stack; u64 n; int in_save; } ThrSave;
+typedef struct ThrSave { CONTEXT saved; u64 saved_base; void *saved_fiber; u8 *stack; u64 n; int in_save, asleep; } ThrSave;   /* asleep: saved where it slept (rb_presleep), not parked */
 typedef struct RbThread {
     void *kthread;
     CONTEXT now;                 /* recorded at each park */
@@ -116,6 +116,10 @@ typedef struct RbThread {
     u8 *scratch;
     volatile int in_park, abort;  /* in_park: the hold it waits in now, in rb_park_thread (hold_no; 0: none) */
     struct ThrSave *ld;          /* a load: what this thread goes back to (the state's record of it) */
+#ifdef __linux__
+    CONTEXT pre;                 /* where it is in kwait, noted before each sleep there (rb_presleep) */
+    volatile int in_sleep, resumed;   /* in_sleep: the hold that counted it as parked asleep; resumed: a load put it back at `pre` */
+#endif
 } RbThread;
 
 static RbThread *recs[1024];
@@ -127,7 +131,19 @@ static HANDLE release_ev[2], load_ev, copy_ev;
  * save). The holds use the two release events in turn: the one before stays set, so such a thread gets through even now. */
 static volatile LONG hold_no = 1;
 static __declspec(thread) RbThread *mine;
-static int parked(const RbThread *t) { return t->in_park == hold_no; }
+/* Linux: a save's hold leaves the threads asleep in kwait asleep (some 20 of 24): waking each only for it to park, and again
+ * at the release, was most of a hold's 0.6 ms, and 40 wakes on four processors after it. Before it sleeps a thread notes where
+ * it is (kernel.c kwait, rb_presleep), with the kernel's lock held; the hold counts it as parked there, under the same lock. It
+ * runs nothing of the guest's before that lock is its own again, and then finds the hold and parks. A load still wakes them all: they
+ * must leave their stacks. SSBU_RB_ASLEEP=0: every thread woken, as on the other systems. */
+#ifdef __linux__
+static int asleep_here(const RbThread *t) { return t->in_sleep == hold_no; }
+static const CONTEXT *ctx_of(const RbThread *t) { return asleep_here(t) ? &t->pre : &t->now; }
+#else
+#define asleep_here(t) 0
+#define ctx_of(t) (&(t)->now)
+#endif
+static int parked(const RbThread *t) { return t->in_park == hold_no || asleep_here(t); }
 static double park_limit_ms = 500;
 double rb_park_quick_ms;   /* (the GO! freeze: > 0, a hold that waits only this long and says nothing when it gives up) */
 
@@ -186,13 +202,15 @@ static void thread_on_scratch(void *p) {
     WaitForSingleObject(copy_ev, INFINITE);
     if (t->abort) { InterlockedIncrement(&copied); limits_own(); RtlRestoreContext(&t->now, NULL); }
     memcpy((void *)(uintptr_t)t->ld->saved.Rsp, t->ld->stack, t->ld->n);
+#ifdef __linux__
+    t->resumed = t->ld->asleep;
+#endif
     InterlockedIncrement(&copied);   /* (after this, copy_ev may be reset: this thread no longer waits on it) */
     limits_own();
     RtlRestoreContext(&t->ld->saved, NULL);
 }
 
-/* kernel.c kwait, during a hold (the kernel's lock not held). */
-void rb_park_thread(void *kthread) {
+static RbThread *my_record(void *kthread) {
     RbThread *t = mine;
     if (!t) {
         t = calloc(1, sizeof *t);
@@ -207,6 +225,11 @@ void rb_park_thread(void *kthread) {
     t->base = stack_base();
     t->fiber = current_fiber();
     if (!t->home) t->home = t->fiber;
+    return t;
+}
+/* kernel.c kwait, during a hold (the kernel's lock not held). */
+void rb_park_thread(void *kthread) {
+    RbThread *t = my_record(kthread);
     RtlCaptureContext(&t->now);
     /* (a load resumes here, with this frame as at the save) */
     t = mine;
@@ -221,6 +244,32 @@ void rb_park_thread(void *kthread) {
     t->in_park = 0;
 }
 
+#ifdef __linux__
+/* (kernel.c kwait, before a sleep, the kernel's lock held) Where to note the thread's place; and after that noted place, whether
+ * it came there by a load (then the lock is not held and the hold still on: it parks until the end of it). */
+static int asleep_want = -1;
+static CONTEXT *rb_presleep(void *kthread) {
+    RbThread *t = my_record(kthread);
+    t->resumed = 0;
+    return &t->pre;
+}
+static int rb_resumed_asleep(void) {
+    RbThread *t = mine;
+    if (!t->resumed) return 0;
+    t->resumed = 0;
+    rb_park_thread(t->kthread);
+    return 1;
+}
+extern CONTEXT *(*kernel_rb_presleep)(void *kthread);
+extern int (*kernel_rb_resumed)(void);
+void kernel_rb_wake_some(int (*asleep)(void *kthread));
+static int hold_asleep;   /* (a save's hold: the threads asleep stay so) */
+static int count_asleep(void *kthread) {   /* (the kernel's lock held, the thread in its sleep in kwait) */
+    for (LONG i = 0; i < nrecs; i++)
+        if (recs[i]->kthread == kthread) { if (!recs[i]->pre.Rsp) return 0; recs[i]->in_sleep = hold_no; return 1; }
+    return 0;
+}
+#endif
 /* ---------------------------------------------------------------- the hold */
 static u32 others(void *self) {
     u32 alive, waiting, sleeping, nbusy; u64 busy[1];
@@ -280,10 +329,20 @@ static int hold(void *self, u32 *n) {
         e = getenv("SSBU_RB_HOLD_SLOW");
         if (e) hold_slow_ms = atof(e);
         kernel_rb_park = rb_park_thread;   /* (kernel.c's kwait parks here while rb_hold is set) */
+#ifdef __linux__
+        e = getenv("SSBU_RB_ASLEEP");
+        asleep_want = !(e && *e == '0');
+        kernel_rb_resumed = rb_resumed_asleep;
+        if (asleep_want) kernel_rb_presleep = rb_presleep;
+#endif
     }
     ResetEvent(release_ev[(hold_no + 1) & 1]);
     InterlockedIncrement(&hold_no);   /* (before rb_hold: a thread that sees the hold parks in it) */
     rb_hold = 1;
+#ifdef __linux__
+    if (asleep_want > 0 && hold_asleep) kernel_rb_wake_some(count_asleep);
+    else
+#endif
     kernel_rb_wake_all();
     *n = others(self);
     double t0 = now_ms();
@@ -2828,7 +2887,7 @@ static u32 live_stacks(void *self, u64 *live) {
     u32 n = 0;
     live[n++] = here;
     for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread != self && parked(recs[i])) live[n++] = recs[i]->now.Rsp;
+        if (recs[i]->kthread != self && parked(recs[i])) live[n++] = ctx_of(recs[i])->Rsp;
     return n;
 }
 
@@ -2869,7 +2928,13 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     static u32 save_fails;
     double quick = rb_park_quick_ms;
     if (save_fails && quick <= 0) rb_park_quick_ms = SAVE_AGAIN_MS;
+#ifdef __linux__
+    hold_asleep = !keep_hold;   /* (a load straight after it needs them awake) */
+#endif
     int held = hold(c->thread, &n);
+#ifdef __linux__
+    hold_asleep = 0;
+#endif
     rb_park_quick_ms = quick;
     if (!held) {
         if (quick <= 0 && ++save_fails % 60 == 0) fprintf(stderr, "[rb] hold: %u saves in a row the threads didn't stop for\n", save_fails);
@@ -2995,7 +3060,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     for (u32 i = 0; i < s->nthr; i++) {   /* (each thread's place read once, here: stk_seen) */
         stk_seen[i].rsp = 0;
         if (recs[i]->kthread == c->thread || !parked(recs[i])) continue;
-        stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = recs[i]->now.Rsp;
+        stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = ctx_of(recs[i])->Rsp;
         stacks_n += (stk_seen[i].base - stk_seen[i].rsp + 15) & ~15ull;
     }
     if (stk_keep()) {
@@ -3014,7 +3079,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
         if (t->kthread == c->thread) continue;
         if (!stk_seen[i].rsp) { if (parked(t)) stk_left_out(&stk_moved, i, "it parked after the buffer was sized"); continue; }
         ThrSave *ts = &s->thr[i];
-        ts->saved = t->now; ts->saved_base = t->base; ts->saved_fiber = t->fiber;
+        ts->saved = *ctx_of(t); ts->asleep = asleep_here(t); ts->saved_base = t->base; ts->saved_fiber = t->fiber;
         if (!parked(t) || ts->saved.Rsp != stk_seen[i].rsp || ts->saved_base != stk_seen[i].base) { stk_left_out(&stk_moved, i, "it ran on since it was counted"); continue; }
         ts->n = ts->saved_base - ts->saved.Rsp;
         if (at) {
