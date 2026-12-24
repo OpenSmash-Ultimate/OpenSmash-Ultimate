@@ -250,6 +250,48 @@ static void chunk_give(Chunk *c, VkDeviceSize off, VkDeviceSize size) {
 }
 
 static u64 vk_allocs;   /* (vkAllocateMemory calls: SSBU_VK_GPU_TIME's lines) */
+static int chunk_empty(const Chunk *c) { return c->mem && c->nfree == 1 && c->free[0].size == CHUNK_SIZE; }
+/* One empty chunk is kept ready while a match is under way (each frame's end, the drawing thread): the driver takes 9-10 ms to give one
+ * (RX 6800 XT), and the drawing thread asked for it in the middle of a fight's frame, twice in the first minute of a match. It is
+ * asked for on a thread of its own, and put among the others here. The driver has none to give: no more are asked for ahead.
+ * SSBU_VK_SPARE=0: none is kept ready, as before. */
+static volatile LONG spare_state;   /* (0: none; 1: being made; 2: made; 3: none to be had) */
+static int spare_type = -1;         /* (the images' memory type) */
+static Chunk spare;
+static DWORD WINAPI chunk_spare_make(void *unused) {
+    (void)unused;
+    VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, CHUNK_SIZE, spare.type};
+    int got = vkAllocateMemory(device, &mai, NULL, &spare.mem) == VK_SUCCESS;
+    if (got && (memory_props.memoryTypes[spare.type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+        vkMapMemory(device, spare.mem, 0, VK_WHOLE_SIZE, 0, (void **)&spare.map) != VK_SUCCESS) spare.map = NULL;
+    InterlockedExchange(&spare_state, got ? 2 : 3);
+    return 0;
+}
+static void chunk_spare(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_VK_SPARE"); on = !(e && *e == '0'); }
+    if (!on || spare_type < 0 || spare_state == 1 || spare_state == 3) return;
+    if (spare_state == 2) {
+        u32 at = 0;
+        while (at < nchunks && chunks[at].mem) at++;
+        if (at == sizeof chunks / sizeof *chunks) return;
+        Chunk *c = &chunks[at];
+        c->mem = spare.mem; c->type = spare.type; c->map = spare.map; c->nfree = 0;
+        if (!range_insert(c, 0, (Range){0, CHUNK_SIZE})) { c->mem = VK_NULL_HANDLE; c->type = ~0u; c->map = NULL; return; }
+        if (at == nchunks) nchunks++;
+        vk_allocs++;
+        vk_stat_device_bytes += CHUNK_SIZE;
+        InterlockedExchange(&spare_state, 0);
+        return;
+    }
+    for (u32 i = 0; i < nchunks; i++)
+        if (chunks[i].type == (uint32_t)spare_type && chunk_empty(&chunks[i])) return;
+    spare = (Chunk){.type = (uint32_t)spare_type};
+    InterlockedExchange(&spare_state, 1);
+    HANDLE t = CreateThread(NULL, 0, chunk_spare_make, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else InterlockedExchange(&spare_state, 0);
+}
 /* Memory for an image or buffer: device local where there is some; host: memory the CPU writes (a->ptr). */
 static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
     VkMemoryPropertyFlags want = host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -277,6 +319,7 @@ static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
             a->ptr = chunks[i].map ? chunks[i].map + a->off : NULL;
             return 1;
         }
+    if (!host) spare_type = type;
     u32 at = 0;
     while (at < nchunks && chunks[at].mem) at++;   /* (a place chunks_give_back emptied, else a new one) */
     if (at == sizeof chunks / sizeof *chunks) return 0;
@@ -314,10 +357,13 @@ static void dev_free(Alloc *a) {
  * is done with all of it. Called by textures_give_back alone: in menus and loading. */
 static u64 vk_stat_chunks_back;
 static void chunks_give_back(void) {
-    int empty = -1, spare = 0;
+    int empty = -1, n = 0, kept = 0;
     for (u32 i = 0; i < nchunks; i++)
-        if (chunks[i].mem && chunks[i].nfree == 1 && chunks[i].free[0].size == CHUNK_SIZE) { spare++; empty = (int)i; }
-    if (spare < 2) return;
+        if (chunk_empty(&chunks[i])) {
+            n++;
+            if (chunks[i].type != (uint32_t)spare_type || kept++) empty = (int)i;   /* (the one that stays: the images' type, chunk_spare's) */
+        }
+    if (n < 2) return;
     Chunk *c = &chunks[empty];
     vkFreeMemory(device, c->mem, NULL);
     c->mem = VK_NULL_HANDLE; c->type = ~0u; c->nfree = 0; c->map = NULL;
@@ -1602,6 +1648,7 @@ static int vk_gated;   /* (the first present's shader loading done: what is made
 static void residents_retire(void);
 static void vk_present_(u64 guest, u32 width, u32 height);
 static void textures_give_back(void);   /* (with the texture cache) */
+static int match_under_way(void);
 static void trial_passed(void);
 #ifdef __linux__
 static volatile u64 shown_last;   /* (rt_clock_ns at the last frame shown) */
@@ -1800,6 +1847,7 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
             if (w != surfaces[i].hw || h != surfaces[i].hh) release_surface(&surfaces[i]);
         }
     textures_give_back();
+    if (match_under_way()) chunk_spare();
     residents_retire();
     pipeline_cache_tick();
     leave();
@@ -4992,6 +5040,7 @@ static int match_no_save(void) {
     if (on < 0) { const char *e = getenv("SSBU_VK_SAVE_MATCH"); on = !(e && *e == '0'); }
     return on && match_on;
 }
+static int match_under_way(void) { return match_on; }   /* (from its set-up until it is over) */
 static void match_begin(const char *what) {   /* (the game's thread) */
     InterlockedExchange64(&match_since, (LONG64)GetTickCount64());
     InterlockedExchange(&match_new, 1);
