@@ -960,6 +960,8 @@ def write_patch_data(patch, path, end):
             done += n
             if done % (1 << 30) < chunk:
                 log(f"  {path}: {done / 2**30:.1f} of {end / 2**30:.1f} GiB ({time.time() - t0:.0f}s)")
+    if patch.nca.split:
+        patch.nca.split.close()   # (one of its files may be this one: Windows replaces no open file)
     os.replace(path + ".partial", path)
 
 

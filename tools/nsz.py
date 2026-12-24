@@ -275,6 +275,13 @@ class Split:
         <name>.nsp.tail. False when they can't be (then they are copied: update.write_patch_data)."""
         (body, whole), *rest = self.parts
         path = os.path.abspath(path)
+        if os.path.normcase(body) == os.path.normcase(path) and whole == size:
+            # (it is there already: a run stopped between the move and the cut to size, or the data set up again. Written anew
+            # it would be read while it is replaced, which Windows refuses, each time)
+            self.close()
+            with open(path, "r+b") as f:
+                f.truncate(size)
+            return True
         if rest or whole < size or os.path.normcase(body) == os.path.normcase(path):
             return False
         tail = self.path[:-len(".split")] + ".tail"
