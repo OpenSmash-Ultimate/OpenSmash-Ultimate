@@ -177,6 +177,12 @@ class ProgressTests(unittest.TestCase):
         self.assertGreater(counts[-1], 100)
         self.assertEqual(counts, sorted(counts))
 
+    def test_after_an_install_the_shaders_come_before_a_message(self):
+        """Linux: AskShaders starts nothing while a message is open, so the one on unconfirmed game files comes after it."""
+        window = (ROOT / 'OpenSmash.Avalonia' / 'MainWindow.cs').read_text(encoding='utf-8')
+        self.assertLess(0, window.index('_=AskShaders();'))
+        self.assertLess(window.index('_=AskShaders();'), window.index('Surface.SayUnconfirmed();'))
+
     def test_follow(self):
         def proc(lines):
             return types.SimpleNamespace(stderr=io.StringIO(''.join(l + '\n' for l in lines)), wait=lambda: 0)

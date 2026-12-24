@@ -19,6 +19,10 @@ public partial class LauncherForm
         return true;
     }
 
+    /// <summary>a check's result, with the word about game files an update left unconfirmed under it</summary>
+    void VerifyResult(string text) =>
+        UiLocale.Message(UiLocale.Text(text) + (UnconfirmedFiles.Count(_repo) > 0 ? "\n\n" + UiLocale.Text(UnconfirmedFiles.Text) : ""), "Verify game files");
+
     async Task VerifyGameFilesAsync()
     {
         if (_fileCheckBusy || _updateApplying || _modsBusy) return;
@@ -44,7 +48,7 @@ public partial class LauncherForm
             var repairs = FileCheck.Repairs(bad);
             if (bad.Count == 0)
             {
-                UiLocale.Message(FileCheck.Report(bad) + (listed ? "" : "\n\nA list of the installer's files was made: the next check compares against it."), "Verify game files");
+                VerifyResult(FileCheck.Report(bad) + (listed ? "" : "\n\nA list of the installer's files was made: the next check compares against it."));
                 return;
             }
             string report = FileCheck.Report(bad);
@@ -56,7 +60,7 @@ public partial class LauncherForm
                 repairs = FileCheck.Repairs(bad);
                 if (bad.Count == 0 || !found)
                 {
-                    UiLocale.Message(bad.Count == 0 ? "Repaired. " + FileCheck.Report(bad) : "Still to look at:\n" + FileCheck.Report(bad), "Verify game files");
+                    VerifyResult(bad.Count == 0 ? "Repaired. " + FileCheck.Report(bad) : "Still to look at:\n" + FileCheck.Report(bad));
                     return;
                 }
                 report = FileCheck.Report(bad);
@@ -95,7 +99,7 @@ public partial class LauncherForm
                 AskShadersIfNeeded();   // (LauncherForm.ShaderGate.cs: prepared now, Play shut until they are)
                 return;
             }
-            UiLocale.Message(left.Count == 0 ? "Repaired. " + FileCheck.Report(left) : "Still to look at:\n" + FileCheck.Report(left), "Verify game files");
+            VerifyResult(left.Count == 0 ? "Repaired. " + FileCheck.Report(left) : "Still to look at:\n" + FileCheck.Report(left));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { UiLocale.Message("The check stopped: " + e.Message, "Verify game files"); }
         finally { _fileCheckBusy = false; Invalidate(); }

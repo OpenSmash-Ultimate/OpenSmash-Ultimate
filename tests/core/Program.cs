@@ -448,6 +448,18 @@ static class Program
             File.Move(xci + ".moved", xci);
             var fake = new[] { new FileProblem { Area = "x", What = "y", Path = Path.GetRelativePath(root, xci), Repair = FileRepair.Build, Remove = true } };
             Check(FileCheck.RemoveBroken(root, fake) == 0 && File.Exists(xci), "file check: a file outside dump is never removed");
+            // blocks an update left unconfirmed: no problem of the check's, told once for each list
+            string open = "dump/modules/romfs.unverified.txt";
+            Check(UnconfirmedFiles.Count(root) == 0 && !UnconfirmedFiles.SayNow(root) && UnconfirmedFiles.Count(null) == 0 && !UnconfirmedFiles.SayNow(null), "unconfirmed files: none without a list");
+            Put(open, "# 16 KB blocks ...\n# 0 blocks, 0 inside files the game loads\n");
+            Check(UnconfirmedFiles.Count(root) == 0 && !UnconfirmedFiles.SayNow(root), "unconfirmed files: a list of none");
+            Put(open, "# 16 KB blocks ...\n# 2 blocks, 1 inside files the game loads\n613780 0x257650000\n  loaded file data.arc+0x100\n9 0x24000\n  listed no file: padding between files\n");
+            Check(UnconfirmedFiles.Count(root) == 2 && FileCheck.Check(root).Count == 0, "unconfirmed files: counted by their lines, and the install is whole");
+            Check(UnconfirmedFiles.SayNow(root) && !UnconfirmedFiles.SayNow(root) && UnconfirmedFiles.Count(root) == 2, "unconfirmed files: told once");
+            Put(open, "613780 0x257650000\n");
+            Check(UnconfirmedFiles.SayNow(root) && !UnconfirmedFiles.SayNow(root), "unconfirmed files: another list is told again");
+            File.Delete(Path.Combine(root, open));
+            Check(!UnconfirmedFiles.SayNow(root), "unconfirmed files: gone once the data is confirmed");
             // the build, a plugin, the shaders
             File.Delete(Path.Combine(root, "build", "ssbu.exe"));
             bad = FileCheck.Check(root);

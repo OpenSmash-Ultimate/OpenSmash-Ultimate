@@ -1,6 +1,8 @@
 {
   "name": "Français",
   "messages": {
+    "SOME GAME FILES ARE NOT CONFIRMED": "CERTAINS FICHIERS DU JEU NE SONT PAS CONFIRMÉS",
+    "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.": "Certains fichiers de votre jeu n'ont pas pu être confirmés, car une ancienne mise à jour y est intégrée. Quelques combattants peuvent s'afficher mal et les matchs en ligne peuvent se désynchroniser. Solution : utilisez votre propre dump de la version d'origine avec la mise à jour 13.0.5 à côté, ou un dump qui contient déjà la 13.0.5.",
     "Settings": "Paramètres",
     "Play": "Jouer",
     "Mods": "Mods",

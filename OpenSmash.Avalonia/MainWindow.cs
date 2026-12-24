@@ -244,6 +244,7 @@ public sealed partial class MainWindow : Window
             if(_beta!=null){var (wrong,step)=Surface.InstallFailureInfo();BetaOver(p,exit==0,exit,exit==130?"stopped":wrong,step,p.PathIn("build","logs","installer_window.log"));}
             if(exit!=0&&exit!=130&&!_closeAfterInstall)ReportInstallStop(p,exit);Surface.SetProject(p);if(_closeAfterInstall)Close();}
         if(exit==0){Shaders()?.Built();_=AskShaders();}
+        if(exit==0&&!_closeAfterInstall)Surface.SayUnconfirmed();   // (after AskShaders: the shaders first, then the message)
     }
     async Task Play()
     {

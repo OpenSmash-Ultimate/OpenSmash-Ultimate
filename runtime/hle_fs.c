@@ -344,6 +344,7 @@ static HANDLE rom_file_open(const char *path) {
  * carries this line (host.c). Empty when there is no such file. */
 /* (rt_romfs_warning: host.c's, which every build links - a crash report reads it) */
 
+extern unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c: the fight's row) */
 static void rom_unverified_note(void) {
     char path[1100], line[512];
     snprintf(path, sizeof path, "%s/romfs.unverified.txt", rt_data_dir);
@@ -354,6 +355,7 @@ static void rom_unverified_note(void) {
         if (line[0] >= '0' && line[0] <= '9') blocks++;   /* (not "#" notes, nor the indented lines under a block) */
     fclose(f);
     if (!blocks) return;
+    rt_romfs_blocks_open = blocks;
     snprintf(rt_romfs_warning, sizeof rt_romfs_warning,
              "game data: %u blocks of 16 KB unconfirmed (dump/modules/romfs.unverified.txt) - the base had an update "
              "merged in; a crash may come from them", blocks);

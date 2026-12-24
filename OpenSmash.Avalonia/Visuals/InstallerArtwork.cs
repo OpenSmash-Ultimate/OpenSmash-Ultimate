@@ -150,6 +150,9 @@ public sealed partial class ClassicSurface
             ax = ActionButton(g, "act:install", label, ax, ay, primary: true);
             ax = ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
             if (Installed) ActionButton(g, "act:home", "BACK", ax, ay, false);
+            if (_unconfirmed)
+                using (var f = ArtworkTheme.Body(11.5f * s))
+                    ArtworkTheme.DrawWrapped(g, OpenSmash.Core.UnconfirmedFiles.Text, f, ArtworkTheme.Warn, left, ay + 50 * s, right - left, 46 * s);
         }
 
         float PaintPathRow(Graphics g, string id, string title, string hint, string path, string status, bool? ok, float x, float y, float w)

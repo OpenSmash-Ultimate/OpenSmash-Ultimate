@@ -200,10 +200,17 @@ public sealed partial class ClassicSurface : Control
         BuildModLines();
     }
     public void StartEntrance(){_shownAt=_heroAt=_viewAt=_lastTick=Now;_pendingDt=0;}
+    bool _unconfirmed;   // (OpenSmash.Core UnconfirmedFiles: said under the buttons of the game files' page)
+    /// <summary>after an install: game files an update left unconfirmed, told once</summary>
+    public void SayUnconfirmed()
+    {
+        _unconfirmed=OpenSmash.Core.UnconfirmedFiles.Count(Project?.Root)>0;
+        if(_modal==null&&OpenSmash.Core.UnconfirmedFiles.SayNow(Project?.Root))Alert(OpenSmash.Core.UnconfirmedFiles.Title,OpenSmash.Launcher.UiLocale.Text(OpenSmash.Core.UnconfirmedFiles.Text));
+    }
     public void SetProject(Project? project,bool forceInstaller=false)
     {
         bool changed=Project?.Root!=project?.Root,wasBuilt=_built;
-        Project=project; _built=project?.IsBuilt==true;
+        Project=project; _built=project?.IsBuilt==true; _unconfirmed=OpenSmash.Core.UnconfirmedFiles.Count(project?.Root)>0;
         if(changed || forceInstaller) { IsInstaller=forceInstaller || !_built; _view=IsInstaller?"setup":"home"; _viewAt=_heroAt=Now; LoadFolders(); }
         else if(IsInstaller && _view=="setup" && _built && !forceInstaller) { IsInstaller=false; _view="home"; _viewAt=_heroAt=Now; }
         if(project!=null)

@@ -345,6 +345,18 @@ try
         Check(gameRow>=0&&requested=="settings:game","Settings offers adding DLC to a built game");
         surface.Navigate("setup");
         Check(surface.IsInstaller&&surface.CurrentView=="installer:setup","adding DLC reopens setup for a built game");
+        {   // game files an update left unconfirmed: told once after the install, and under the buttons of this page
+            string list=project.PathIn("dump","modules","romfs.unverified.txt");
+            void Shot(string name){surface.InvalidateVisual();using var frame=window.CaptureRenderedFrame();if(screenshot!=null)frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,name+".png"));}
+            bool Noted()=>(bool)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_unconfirmed",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;
+            surface.SayUnconfirmed();Check(!surface.HasPrompt&&!Noted(),"no word about unconfirmed game files when all are confirmed");
+            Directory.CreateDirectory(Path.GetDirectoryName(list)!);File.WriteAllText(list,"613780 0x257650000\n");
+            surface.SayUnconfirmed();Check(surface.HasPrompt&&Noted(),"unconfirmed game files are told after the install");
+            Shot("unconfirmed-told");
+            surface.Activate("modal:yes");surface.SayUnconfirmed();Check(!surface.HasPrompt&&Noted(),"told once, and the game files' page goes on saying it");
+            Shot("unconfirmed-page");OpenSmash.Launcher.UiLocale.Select("de");Shot("unconfirmed-page-de");OpenSmash.Launcher.UiLocale.Select("en");
+            File.Delete(list);surface.SayUnconfirmed();Check(!surface.HasPrompt&&!Noted(),"and no longer once they are confirmed");
+        }
         surface.Activate("act:home");
         Check(!surface.IsInstaller&&surface.CurrentView=="home","setup opened from Settings has a way back to the launcher");
     }

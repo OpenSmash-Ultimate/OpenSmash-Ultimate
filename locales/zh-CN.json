@@ -1,6 +1,8 @@
 {
   "name": "简体中文",
   "messages": {
+    "SOME GAME FILES ARE NOT CONFIRMED": "部分游戏文件未能确认",
+    "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.": "由于你的游戏中合并了旧的更新，部分游戏文件无法确认。少数斗士的外观可能不正常，在线对战也可能不同步。解决方法：使用你自己转储的原始版本并在旁边放上 13.0.5 更新，或使用已包含 13.0.5 的转储。",
     "\nInstall the Microsoft Edge WebView2 Runtime, then restart OpenSmash.": "\n请安装 Microsoft Edge WebView2 Runtime，然后重新启动 OpenSmash。",
     "\nIts folder's name can't be passed on from here: use the launcher.": "\n此文件夹名称无法从这里传递，请使用启动器。",
     "\nThe others are of another game or OpenSmash version, or of another room code: they can't be joined.": "\n其他房间的游戏版本、OpenSmash 版本或房间代码不同，无法加入。",

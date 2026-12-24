@@ -149,7 +149,7 @@ static int rtt_pct(const Fight *x, double p) {
 }
 static int (*fighter_key)(unsigned long long ui_chara, char *out, size_t cap);
 extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);   /* (below) */
-extern unsigned perf_stat_pipelines;
+extern unsigned perf_stat_pipelines, rt_romfs_blocks_open;
 /* (OpenSmash.Core BetaReport.cs sends these fields and no others; the server keeps the first ones: those in no list come first, the longest
  * wait first among them) */
 static int pipe_before(const struct Pipes *p, int a, int b) { return p->e[a].listed != p->e[b].listed ? p->e[a].listed < p->e[b].listed : p->e[a].ms > p->e[b].ms; }
@@ -218,6 +218,7 @@ static void fight_line(FILE *f, const Fight *x, int over) {
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof pm)) commit = pm.PagefileUsage >> 20;
     if (GlobalMemoryStatusEx(&ms)) avail = ms.ullAvailPhys >> 20;
 #endif
+    fprintf(f, "\"blocks_open\":%u,", rt_romfs_blocks_open);   /* (0 too: all confirmed, not an older program) */
     fprintf(f, "\"commit_mb\":%llu,\"ram_avail_mb\":%llu}\n", commit, avail);
     fclose(f);
 }
@@ -263,6 +264,7 @@ unsigned long long gfx_stat_tex_back, gfx_stat_tex_back_bytes, gfx_stat_tex_rema
 /* ... and what they hold (Vulkan's own counts, as they change; Direct3D 11 is asked, card_ask, and has no pipelines) */
 unsigned long long gfx_stat_card_bytes;
 unsigned perf_stat_pipelines;
+unsigned rt_romfs_blocks_open;   /* 16 KB blocks of the game's files an update left unconfirmed (hle_fs.c sets it once, at the start) */
 unsigned long long (*gfx_card_ask)(void);
 static void fight_textures(int over) {
     static unsigned long long back, bytes, again;
