@@ -68,6 +68,16 @@ class Store(unittest.TestCase):
         self.assertEqual(set(self.all()), set(self.before) - {"build-linux/rt/host.o"})
         self.assertTrue(any("host.o cannot be read back" in line for line in self.said))
 
+    def test_a_power_cut_while_unpacking(self):
+        self.pack()
+        packed = {n for n in self.all() if n.endswith(".zst")}
+        seen = []
+        with mock.patch.object(os, "sync", create=True, side_effect=lambda: seen.append(set(self.all()))):
+            self.unpack()
+        self.assertEqual(len(seen), 1)   # (on the disk, all of them, while every packed one is still there)
+        self.assertLessEqual(packed | set(self.before), seen[0])
+        self.assertEqual(self.all(), self.before)
+
     def test_a_full_disk_loses_nothing(self):
         with mock.patch.object(objstore, "write", side_effect=OSError(28, "No space left on device")):
             self.assertEqual(self.pack(), 0)
@@ -95,11 +105,26 @@ class Store(unittest.TestCase):
     def test_unpacked_before_anything_looks(self):
         text = (ROOT / "tools" / "build_game.py").read_text(encoding="utf-8")
         body = text[text.index("def build_linux_program"):]
-        self.assertLess(body.index("objstore.unpack("), body.index('"recomp.py"'))
+        self.assertLess(body.index("unpack_objects()"), body.index('"recomp.py"'))
         text = (ROOT / "tools" / "linux" / "build_linux.py").read_text(encoding="utf-8")
         body = text[text.index("\ndef main():"):]
         self.assertLess(body.index("objstore.unpack("), body.index("link_only()"))
         self.assertLess(body.index("ok = link()"), body.index("objstore.after_link("))
+
+    def test_unpacked_before_the_runtime_is_compiled_ahead(self):
+        import build_game as B
+        self.pack()
+        started = []
+        with mock.patch.multiple(B, LINUX=True, MACOS=False, ROOT=str(self.tree), linux_toolchain=mock.Mock(), log=self.said.append), \
+                mock.patch.dict(os.environ), mock.patch.object(B.atexit, "register"), \
+                mock.patch.object(B.subprocess, "Popen", side_effect=lambda *_a, **_k: started.append(self.all())):
+            os.environ.pop("SSBU_RUNTIME_AHEAD", None)
+            B.RuntimeAhead()
+            self.assertEqual(started, [self.before])   # (every object there, no packed one left)
+            self.pack()
+            with mock.patch.object(objstore, "write", side_effect=OSError(28, "No space left on device")):
+                B.RuntimeAhead()                       # (a full disk: nothing ahead, nothing lost, the build says it)
+            self.assertEqual(len(started), 1)
 
 
 class Room(unittest.TestCase):
@@ -114,6 +139,7 @@ class Room(unittest.TestCase):
         self.assertEqual(self.need(False, ours=False), 20)
         self.assertEqual(self.need(False, saving=False), 30)
         self.assertEqual(self.need(False, dump=4), 10)   # (one stopped on the way)
+        self.assertEqual(self.need(False, dump=20), 4)
 
     def test_an_update(self):
         self.assertEqual(self.need(True, dump=5, build=0.5, build_linux=1.2), 4)               # (23 before)

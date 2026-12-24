@@ -2259,9 +2259,7 @@ def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
              f"{max(1, jobs // 2)}")
     log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
-    linux_toolchain()   # (tools/linux on the path)
-    import objstore
-    objstore.unpack(ROOT, log=lambda line: log("  " + line))   # (before anything looks whether an object is there)
+    unpack_objects()
     log("  the game's code, as C:")
     run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
          "--jobs", str(gen_jobs or jobs), "--generate-only"],
@@ -2283,6 +2281,13 @@ def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
         "The build failed (see above). " + retry)
 
 
+def unpack_objects():
+    """Linux: the objects of the last build there again (tools/linux/objstore.py), before anything looks whether one is."""
+    linux_toolchain()   # (tools/linux on the path)
+    import objstore
+    objstore.unpack(ROOT, log=lambda line: log("  " + line))
+
+
 class RuntimeAhead:
     """macOS and Linux: the part of the build that no game file changes (the runtime and the codecs, on Linux vkd3d-shader too:
     build_mac.py --ahead, build_linux.py --ahead) compiled while the game's files are read, which leaves most processors idle. Whatever comes of it the build is the same: what is not
@@ -2292,6 +2297,8 @@ class RuntimeAhead:
         if os.environ.get("SSBU_RUNTIME_AHEAD", "").strip() == "0":
             return
         try:
+            if LINUX:   # (now, not while it runs: an old object would take the place of the one it had just made)
+                unpack_objects()
             script = [os.path.join("tools", "linux", "build_linux.py"), "--out", "build-linux"] if LINUX else [os.path.join("tools", "mac", "build_mac.py")]
             self.proc = subprocess.Popen([sys.executable, *script, "--ahead", "--port", ROOT,
                                           *(["--game-dll"] if dll else [])],

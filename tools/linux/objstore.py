@@ -7,7 +7,7 @@ Only a link reads them, at an update or when a plugin comes or goes: 1.3 GB in b
 fifth of that compressed. Windows and macOS store them compressed themselves (tools/compact.py); most Linux file systems cannot, so
 each lies beside its name as <object>.zst after a link that worked (build_linux.py), and is there again, with its date, before
 the next build looks at any (build_game.py build_linux_program, build_linux.py). Written aside, flushed and put in place before the
-plain one goes, so that one of the two is whole at any moment; where both are, the plain one counts. One that cannot be read back is
+other one goes (unpacking: all of them, one flush, then the packed ones), so that one of the two is whole on the disk at any moment; where both are, the plain one counts. One that cannot be read back is
 removed: the build makes that object again. SSBU_STORE_OBJECTS=0: not packed (what is packed is still unpacked)."""
 import os
 import sys
@@ -96,7 +96,7 @@ def unpack(tree=ROOT, log=print):
         return 0
     decompress = codec()[1]
 
-    def one(path):
+    def there(path):
         plain, st = path[:-len(END)], os.stat(path)
         if not os.path.exists(plain):
             with open(path, "rb") as f:
@@ -108,10 +108,13 @@ def unpack(tree=ROOT, log=print):
                 data = None
             if data is not None:
                 write(plain, data, st, False)
-        os.remove(path)
         return 1
     t0 = time.time()
-    n = each(one, some)
+    n = each(there, some)
+    if hasattr(os, "sync"):   # (once for all: a power cut after the removal could leave an empty object under a key that fits)
+        os.sync()
+    for path in some:
+        os.remove(path)
     log(f"{n:,} objects unpacked for the build ({time.time() - t0:.0f} s)")
     return n
 
