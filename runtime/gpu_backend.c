@@ -79,7 +79,7 @@ static BOOL CALLBACK choose(PINIT_ONCE o, PVOID p, PVOID *c) {
 #endif
     if (asked == RENDERER_VULKAN || automatic) {
         const GfxBackend *v = vk_backend_start(why, sizeof why, automatic);
-        if (v) { b = v; gfx_renderer_chosen(RENDERER_VULKAN, NULL); }
+        if (v) { b = v; gfx_renderer_chosen(RENDERER_VULKAN, NULL); vk_warm_only_go(); }
         else gfx_renderer_chosen(RENDERER_DEFAULT, why);
     }
 #ifdef _WIN32

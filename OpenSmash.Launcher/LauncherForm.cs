@@ -4509,6 +4509,7 @@ namespace OpenSmash.Launcher
             _shaderFrac = 0;
             _shaderDetail = "Listing shader files";
             _shaderEta = "";
+            _shaderPlayable = false;
             var psi = new ProcessStartInfo
             {
                 FileName = _pythonExe,
@@ -4548,8 +4549,12 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
+        bool _shaderPlayable;   // (this run: its first part is done, the rest is made in the background)
         void NoteShaderLine(string line)
         {
+            // (tools/shader_aot.py: what a player waits for is made; the rest follows while the PC is free, and a game started
+            // now makes its own match's first)
+            if (line.StartsWith("the game's known shaders and first pipelines are ready", StringComparison.OrdinalIgnoreCase)) _shaderPlayable = true;
             var files = Regex.Match(line, @"(listing|reading) shader files:\s*([\d,]+)\s+of\s+([\d,]+)", RegexOptions.IgnoreCase);
             if (files.Success
                 && double.TryParse(files.Groups[2].Value.Replace(",", ""), out double read)
@@ -4571,7 +4576,8 @@ namespace OpenSmash.Launcher
                 && pipesTotal > 0)
             {
                 _shaderFrac = (float)(pipesDone / pipesTotal);
-                _shaderDetail = UiLocale.Interpolate($"Preparing the graphics driver  {pipesDone:N0} / {pipesTotal:N0}");
+                _shaderDetail = _shaderPlayable ? UiLocale.Interpolate($"You can play now. The rest is prepared in the background  {pipesDone:N0} / {pipesTotal:N0}")
+                    : UiLocale.Interpolate($"Preparing the graphics driver  {pipesDone:N0} / {pipesTotal:N0}");
                 _shaderEta = "";
                 Invalidate();
                 return;
@@ -4583,7 +4589,8 @@ namespace OpenSmash.Launcher
                 && total > 0)
             {
                 _shaderFrac = (float)(done / total);
-                _shaderDetail = UiLocale.Interpolate($"Compiling shaders  {done:N0} / {total:N0}");
+                _shaderDetail = _shaderPlayable ? UiLocale.Interpolate($"You can play now. The rest is prepared in the background  {done:N0} / {total:N0}")
+                    : UiLocale.Interpolate($"Compiling shaders  {done:N0} / {total:N0}");
                 _shaderEta = count.Groups[3].Success ? count.Groups[3].Value.Trim() : "";
             }
             else if (line.StartsWith("another shader preparation is running", StringComparison.OrdinalIgnoreCase))
