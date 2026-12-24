@@ -334,6 +334,10 @@ static void cmd_pad(const char *names, int n) {
     say("ok");
 }
 
+static int fight;
+int game_fight_on(void) { return fight; }      /* (hle_fight_test.c's, not linked here) */
+int game_fight_stale(void) { return 0; }
+
 int main(int argc, char **argv) {
     settings_args(argc, argv);   /* (--online: the lobby from online_server.txt, as Play SSBU.bat starts the game) */
     const char *b = getenv("LOBBYMENUTEST_BUILD");
@@ -363,6 +367,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(what, "rows")) cmd_rows();
         else if (!strcmp(what, "draw")) cmd_draw();
         else if (!strcmp(what, "toast")) cmd_toast();
+        else if (!strcmp(what, "fight")) { fight = atoi(line + 5); say("ok"); }
         else if (!strcmp(what, "old")) say("old %d", menu_too_old());
         else if (!strcmp(what, "present")) { menu_visible(); say("ok"); }   /* (as every present asks: private_play_notices) */
         else if (!strcmp(what, "mouse")) {

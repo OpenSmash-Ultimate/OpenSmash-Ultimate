@@ -702,7 +702,7 @@ class Mismatch(ClientTest):
         g.status()
         join, at = lobby.next(R.JOIN)
         self.assertEqual(join[-4:], CV)   # (what the lobby reads: this game's online level)
-        lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x07' + b'update OpenSmash (the launcher) to play online'.ljust(64, b'\0'), at)
+        lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x08' + b'update OpenSmash (the launcher) to play online'.ljust(64, b'\0'), at)
         self.assertTrue(until(lambda: 'Netplay: update OpenSmash (the launcher) to play online' in g.status(), 5), g.status())
         self.assertEqual(g.old(), (True, 'update OpenSmash (the launcher) to play online'))
 
@@ -714,7 +714,8 @@ class Mismatch(ClientTest):
         g = self.game(lobby.address, protocol=3)
         g.status()
         self.assertEqual(g.old(), (False, ''))   # (no answer yet)
-        for reason, text, old in ((1, b'the lobby is full', False), (7, b'a new version is needed', True), (6, b'the host must update OpenSmash to play online', False),
+        for reason, text, old in ((1, b'the lobby is full', False), (8, b'a new version is needed', True),
+                                  (7, b'sign in to OpenSmash (the launcher) to play online', False), (6, b'the host must update OpenSmash to play online', False),
                                   (6, b"update OpenSmash to play online: the host's is newer", True)):
             with self.subTest(text):
                 join, at = lobby.next(R.JOIN, 5)
@@ -724,7 +725,7 @@ class Mismatch(ClientTest):
         join, at = lobby.next(R.JOIN, 5)
         lobby.s.sendto(b'SN\x03' + bytes((R.WELCOME,)) + join[4:12] + struct.pack('>IQB', FAKE_IP, FAKE_COOKIE, 31) + b'\0', at)
         self.assertTrue(until(lambda: g.status().startswith('Online'), 5), g.status())
-        lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x07' + b'a new version is needed'.ljust(64, b'\0'), at)
+        lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x08' + b'a new version is needed'.ljust(64, b'\0'), at)
         time.sleep(0.3)
         self.assertEqual(g.old(), (False, ''))
 

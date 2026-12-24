@@ -355,7 +355,7 @@ class TooOld(MenuTest):
         return m
 
     def test_said_at_each_try(self):
-        m = self.refused(7, b'update OpenSmash (the launcher) to play online')
+        m = self.refused(8, b'update OpenSmash (the launcher) to play online')
         self.assertTrue(until(lambda: m.ask('old') == 'old 1', 5))
         self.assertEqual(m.toast(), self.SAYS + 'update OpenSmash (the launcher) to play online')
         m.frames(0.5)
@@ -373,8 +373,29 @@ class TooOld(MenuTest):
         self.assertFalse(until(lambda: m.ask('old') == 'old 1', 1))
         self.assertEqual(m.toast(), '')
 
+    def test_not_signed_in_is_not_too_old(self):
+        m = self.refused(7, b'sign in to OpenSmash (the launcher) to play online')   # (rb_oslobby: 7 the account, 8 the version)
+        self.assertFalse(until(lambda: m.ask('old') == 'old 1', 1))
+        self.assertEqual(m.toast(), '')
+
+    def test_after_the_fight(self):
+        """The launcher's Join, the host back with a newer version while a fight goes on here: said after it."""
+        lobby = self.lobby(refuses=(6, b"update OpenSmash to play online: the host's is newer"))
+        m = self.menu(None, SSBU_PRIVATE_PLAY=lobby.address)
+        m.ok('fight 1')
+        for _ in range(10):
+            m.ok('present')
+            self.assertEqual(m.toast(), '')
+            time.sleep(0.15)
+        self.assertEqual(m.ask('old'), 'old 1')   # (it was refused by then)
+        m.toast()
+        m.ok('fight 0')
+        said = []
+        self.assertTrue(until(lambda: m.ok('present') or said.append(m.toast()) or said[-1], 5), said)
+        self.assertTrue(said[-1].startswith(self.SAYS), said)
+
     def test_in_german(self):
-        m = self.refused(7, b'update OpenSmash (the launcher) to play online', SSBU_UI_LANGUAGE='de')
+        m = self.refused(8, b'update OpenSmash (the launcher) to play online', SSBU_UI_LANGUAGE='de')
         self.assertTrue(until(lambda: m.ask('old') == 'old 1', 5))
         self.assertTrue(m.toast().startswith('Dein OpenSmash ist zu alt, um online zu spielen.'))
 

@@ -77,6 +77,8 @@ static void toast_for(const char *text, unsigned ms)
 void menu_toast(const char *text) { toast_for(text, 4000); }
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
 
+int game_fight_on(void);      /* (hle_fight_test.c) */
+int game_fight_stale(void);
 int menu_too_old(void)
 {
     char why[300], t[480];
@@ -146,8 +148,11 @@ static void private_play_notices(void)
         said = 0;
         old = 0;
     }
-    else if (state == NET_JOIN_REFUSED && (old || menu_too_old()))
-        old = 1; /* (once: only an update helps) */
+    else if (state == NET_JOIN_REFUSED && (old || net_too_old(why, sizeof why)))
+    { /* (once, as only an update helps; not over a fight on this PC that goes on meanwhile: after it) */
+        if (!old && !(game_fight_on() && !game_fight_stale()))
+            old = menu_too_old();
+    }
     else if ((state == NET_JOIN_REFUSED || state == NET_JOIN_UNREACHABLE) && (!said || now - said >= 30000))
     {
         said = now;
