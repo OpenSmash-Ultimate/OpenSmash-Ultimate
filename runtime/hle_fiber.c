@@ -265,6 +265,13 @@ static __declspec(noinline) void arrived(void) {
     ReleaseSRWLockExclusive(&lock);
 }
 
+#ifdef __linux__
+/* (a crash report, host.c) the guest registers of the fiber this thread is on; NULL: on none */
+Cpu *rt_fiber_cpu(void) {
+    Fib *f = IsThreadAFiber() ? GetFiberData() : NULL;
+    return f ? f->cpu : NULL;
+}
+#endif
 static void WINAPI fiber_main(void *param) {
     Fib *f = param;
     arrived();

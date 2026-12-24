@@ -1421,8 +1421,14 @@ static void thread_test_maker(Cpu *c) {
     }
 }
 
+#ifdef __linux__
+__thread Cpu *rt_thread_cpu;   /* (a crash report, host.c: this host thread's own guest registers; on a fiber hle_fiber.c knows better) */
+#endif
 static DWORD WINAPI thread_main(LPVOID param) {
     KThread *t = param;
+#ifdef __linux__
+    rt_thread_cpu = t->cpu;
+#endif
     char where[96];
     WCHAR desc[128];   /* for the profiler and debuggers */
     i32 priority = __atomic_load_n(&t->priority, __ATOMIC_RELAXED);
@@ -1476,6 +1482,9 @@ Cpu *kernel_main_thread(u32 *handle) {
     LeaveCriticalSection(&klock);
     if (host_priorities) follow_priority(t);
     *handle = t->handle;
+#ifdef __linux__
+    rt_thread_cpu = t->cpu;
+#endif
     return t->cpu;
 }
 

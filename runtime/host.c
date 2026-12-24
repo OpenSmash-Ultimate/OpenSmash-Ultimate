@@ -1556,6 +1556,11 @@ void rt_backtrace_thread(HANDLE thread, int max_frames) {
 #ifdef __linux__
 #include "linux/include/read_guard.h"
 #include "crash_torn.h"
+#define GUEST_OUT out
+#include "crash_guest.h"
+extern __thread Cpu *rt_thread_cpu;   /* kernel.c */
+Cpu *rt_fiber_cpu(void);              /* hle_fiber.c */
+void (*rt_crash_state_hook)(char *b, size_t n, const void *kthread);   /* hle_rb_state.c, once there is a savestate: how the rollback stood */
 _Thread_local RtReadGuard rt_read_guard;
 #endif
 /* A host fault inside recompiled code is a guest fault: report where, and what it touched.
@@ -1633,6 +1638,18 @@ static void on_fault(int sig, siginfo_t *si, void *ucv) {
     for (int i = from + 1; i < n && i < from + 24; i++) host_frame("  host frame ", frames[i]);
     gfx_report_compiles(out_line);   /* (a fault in the shader compiler names the program) */
     print_frames(frames + from, n - from, from_pc);
+#ifdef __linux__
+    {   /* (last: should this fault too, what is above is written, and crash_torn.h says the rest) */
+        static const int R[16] = {REG_RAX, REG_RBX, REG_RCX, REG_RDX, REG_RSI, REG_RDI, REG_RBP, REG_RSP, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+        unsigned long long host[16], x[31];
+        Cpu *c = rt_fiber_cpu();
+        if (!c) c = rt_thread_cpu;
+        for (int i = 0; i < 16; i++) host[i] = (unsigned long long)uc->uc_mcontext.gregs[R[i]];
+        if (c) for (int i = 0; i < 31; i++) x[i] = c->x[i];
+        if (c && rt_crash_state_hook) { char b[512]; rt_crash_state_hook(b, sizeof b, c->thread); out("%s\n", b); }
+        guest_report(host, c ? x : NULL, c ? c->sp : 0);
+    }
+#endif
     report_close(report);
     fflush(stderr);
     _exit(5);

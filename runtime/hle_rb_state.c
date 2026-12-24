@@ -367,7 +367,18 @@ static u32 parked_now(void *self) {
     return n;
 }
 
+#ifdef __linux__
+/* for host.c's crash report (crash_state): a load under way, the last one's save */
+static volatile int load_on;
+static long long load_seq;
+static void crash_state(char *b, size_t n, const void *kthread);
+extern void (*rt_crash_state_hook)(char *b, size_t n, const void *kthread);
+#define CRASH_NOTE(x) (x)
+#else
+#define CRASH_NOTE(x) ((void)0)
+#endif
 static void release(void) {
+    CRASH_NOTE(load_on = 0);
     rb_hold = 0;
     park_set(release_ev[hold_no & 1]);
 }
@@ -417,6 +428,7 @@ static int hold(void *self, u32 *n) {
         asleep_want = !(e && *e == '0');
         kernel_rb_resumed = rb_resumed_asleep;
         if (asleep_want) kernel_rb_presleep = rb_presleep;
+        rt_crash_state_hook = crash_state;
 #endif
     }
     park_reset(release_ev[(hold_no + 1) & 1]);
@@ -3590,6 +3602,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     Slot *s = slot_at(age);
     u32 n;
     load_t0 = now_ms();
+    CRASH_NOTE(load_on = 1);
     if (held) { held = 0; n = held_n; }   /* (straight after a save that kept them held) */
     else {   /* (a hold of its own: the threads ran since any save - memory_untouched no longer holds, e.g. after a load refused with them kept) */
         memory_untouched = 0;
@@ -3727,6 +3740,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     load_prof = prof_on;
     copied = 0;
     loading = s; loading_n = n;
+    CRASH_NOTE(load_seq = s->seq);
     mstat.age = age;
     park_set(copy_ev);   /* they copy their stacks back and park again, as at the save */
     run_on_scratch(&s->main, main_scratch, main_on_scratch, NULL);
@@ -3736,6 +3750,23 @@ void rb_load(Cpu *c, u64 frame) {
     if (!ring_count) { fprintf(stderr, "[rb] load: no savestate yet (F7 saves)\n"); return; }
     rb_load_age(c, frame, 0);
 }
+
+#ifdef __linux__
+/* host.c's crash report: how the rollback stood, and this thread in it. Numbers only, read as they are: no lock. */
+static void crash_state(char *b, size_t n, const void *kthread) {
+    int k = snprintf(b, n, "rollback: %lld saves and %lld loads done, the last load of save %lld, begun %.1f ms ago; hold %ld %s%s; ", saves, loads,
+                     load_seq, load_seq ? now_ms() - load_t0 : 0.0, (long)hold_no, rb_hold ? "under way" : "over", load_on ? ", a load under way" : "");
+    if (k < 0 || (size_t)k >= n) return;
+    for (LONG i = 0, m = rec_count(); i < m; i++) {
+        const RbThread *t = recs[i];
+        if (rec_gone[i] || t->kthread != kthread) continue;
+        snprintf(b + k, n - (size_t)k, "this thread: in_park %d, in_sleep %d, resumed %d, last parked at sp %#llx, last slept at sp %#llx",
+                 t->in_park, t->in_sleep, t->resumed, (unsigned long long)t->now.Rsp, (unsigned long long)t->pre.Rsp);
+        return;
+    }
+    snprintf(b + k, n - (size_t)k, "this thread has no record (it never parked)");
+}
+#endif
 
 /* In rb_save's frame as at the save, after a load. */
 static void finish_load(void) {
