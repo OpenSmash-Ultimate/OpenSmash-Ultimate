@@ -697,7 +697,7 @@ def cmd_assign(a):
         w = line.split()
         if not w or w[0].startswith("#"):
             continue
-        skip = {"boot": 1, "common": 1, "pair": 3}.get(w[0], 2)
+        skip = {"boot": 1, "common": 1, "any": 1, "pair": 3}.get(w[0], 2)
         grouped.update(int(x, 16) for x in w[skip:])
     picked = set(a.picked or [])
     out, counts = {}, {}

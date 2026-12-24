@@ -1323,6 +1323,11 @@ def say_playable():
         print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
 
 
+STARTED = time.time()
+FIRST_STEP_S = 27.0   # (what a player waits for before the first play, the shader files and the first pipelines together: until
+#                       then the first pass goes on past the menus' pipelines, with those any match may draw)
+
+
 def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
     no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
@@ -1359,7 +1364,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
         pass
     data = os.path.join(ROOT, "dump", "aot", "warm_data")   # (a save of its own: the player's is not opened)
     os.makedirs(data, exist_ok=True)
-    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="1" if first else "0", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
+    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="1" if first else "0", SSBU_VK_WARM_FIRST_S=f"{max(0.0, FIRST_STEP_S - (time.time() - STARTED)):.1f}", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
                SSBU_VOLUME="0", SSBU_SKIP_MOVIES="1", SSBU_DATA_ROOT=data, SSBU_CWD=ROOT)
     flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     print("the graphics driver's pipelines of the menus and of any fight: made now (about a minute)" if first else
