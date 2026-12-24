@@ -2138,7 +2138,7 @@ def build_all(exefs, out, jobs, compile_c=True, gen_jobs=None):
         shown.module(name, (mod.text.end - mod.text.mem) // 4, stale(targets[name]) if current else None)
     ours = bool(occ_build.mode())
     clean = tidy.from_env(ROOT if compile_c else None)
-    if compile_c:   # (now that it is known who compiles the game, and how much of it: tools/disk_room.py)
+    if compile_c or sys.platform == "darwin":   # (now that it is known who compiles the game, and how much of it: tools/disk_room.py)
         disk_room.before_build(again / max(1, code), not ours, clean.objects, ROOT)
     build_ids = {name: mod.build_id for name, mod in mods.items()}
     # (for the modules whose C is generated again; the names come from the boot modules, 13.0.5's,

@@ -77,7 +77,7 @@ class RoomTests(unittest.TestCase):
     def test_need(self):
         self.assertEqual(im.setup_need_gb(), 8)
         os.environ['SSBU_OCC'] = '0'
-        self.assertEqual(im.setup_need_gb(), 13)
+        self.assertEqual(im.setup_need_gb(), 14)
         write(self.root / 'config' / 'save_disk.txt', 'off\n')
         self.assertEqual(im.setup_need_gb(), 40)
 
@@ -105,12 +105,14 @@ class RoomTests(unittest.TestCase):
         write(self.root / 'dump' / 'modules' / 'romfs.cfg', '')
         self.assertEqual(im.setup_need_gb(), 40)
         self.game('base.nsz', 14)
-        def check(gb, ready, already=0, **kw):
-            with mock.patch.object(im.shutil, 'disk_usage', lambda path: mock.Mock(free=gb * 2**30)), \
+        def check(gb, ready, already=0, ram=16, **kw):
+            with mock.patch.object(im, 'memory_gb', lambda: ram), mock.patch.object(im.shutil, 'disk_usage', lambda path: mock.Mock(free=gb * 2**30)), \
                     mock.patch.object(im, 'files_ready', lambda: ready), mock.patch.object(im.il, 'folder_gb', lambda path: already):
                 im.check_room(**kw)
         check(3.5, True)
         check(3.5, True, game=str(self.root / 'game'))
+        with self.assertRaisesRegex(im.Stop, 'still needs 5.0 GB'):
+            check(4.5, True, ram=8)   # (its swap file grows on the same disk)
         for already in (0, 60):
             with self.assertRaisesRegex(im.Stop, 'Only 2.5 GB are free .* still needs 3.0 GB'):
                 check(2.5, True, already)

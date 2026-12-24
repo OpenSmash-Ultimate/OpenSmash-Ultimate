@@ -71,10 +71,11 @@ MIN_SDK = (15, 0)   # (the oldest macOS SDK the runtime compiles with: tools/mac
 # The free space a setup needs, as the Windows installer counts it (install_opensmash.ps1 Get-SetupNeedGb): 8 GB with "Save disk
 # space" on (the default: the game's data read in place), about 6 of them in use at the worst moment. Off: a decrypted copy of
 # the game too, and nothing given back. SLOW: clang writes and compiles all of the C (SSBU_OCC=0).
-NEED_DISK_GB, NEED_DISK_COPY_GB, NEED_DISK_SLOW_GB = 8, 40, 5
+NEED_DISK_GB, NEED_DISK_COPY_GB, NEED_DISK_SLOW_GB = 8, 40, 6
 # (an update, the game's data there already: the new program beside the old one, its texts and shaders, some 2.5 at the worst
 # moment; SLOW: the C and its objects as well)
 NEED_DISK_READY_GB, NEED_DISK_READY_SLOW_GB = 3, 12
+NEED_DISK_SWAP_GB, SWAP_RAM_GB = 2, 12   # (and more on a Mac with less memory than that, whose swap file grows on this disk meanwhile: an estimate)
 MIN_RAM_GB = 8
 SDL_RELEASES = "https://api.github.com/repos/libsdl-org/SDL/releases?per_page=30"
 SDL_FALLBACK = {"version": "3.4.18", "name": "SDL3-3.4.18.dmg",   # when GitHub's API cannot be read
@@ -276,6 +277,13 @@ def output(cmd, **kw):
 def sysctl(name):
     code, text = output(["sysctl", "-in", name])
     return text if code == 0 else ""
+
+
+def memory_gb():
+    try:
+        return int(sysctl("hw.memsize")) / 2**30
+    except ValueError:
+        return None
 
 
 def shown(path):
@@ -541,6 +549,9 @@ def check_room(game=None, dry_run=False):
     # Not in a dry run: --check-ready may write a moved folder's paths anew)
     if not dry_run and files_ready():
         need, copy = NEED_DISK_READY_SLOW_GB if os.environ.get("SSBU_OCC", "").strip() == "0" else NEED_DISK_READY_GB, 0
+        ram = memory_gb()
+        if ram is not None and ram < SWAP_RAM_GB:
+            need += NEED_DISK_SWAP_GB
     if copy:
         info(f"your game is compressed (.nsz): {copy:,.1f} GB of the space is for a plain copy of it, which the game reads")
     info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
@@ -568,10 +579,7 @@ def step_check_mac(dry_run=False):
     if version and version < MIN_MACOS:
         raise Stop(f"OpenSmash needs macOS {MIN_MACOS[0]} (Sonoma) or newer; this Mac has macOS {product}. Update it in "
                    "System Settings > General > Software Update, then run this again.")
-    try:
-        ram = int(sysctl("hw.memsize")) / 2**30
-    except ValueError:
-        ram = None
+    ram = memory_gb()
     if ram is not None and ram < MIN_RAM_GB - 0.5:
         raise Stop(f"This Mac has {ram:.0f} GB of memory; OpenSmash needs at least {MIN_RAM_GB} GB (16 GB is comfortable).")
     if ram is not None:

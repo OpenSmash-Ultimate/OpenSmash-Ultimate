@@ -326,13 +326,20 @@ class SmallerStepsTests(unittest.TestCase):
             self.assertTrue(glslang_lib.fetch())
 
 
-@unittest.skipUnless(sys.platform == 'win32', 'the Windows build')
+@unittest.skipUnless(sys.platform in ('win32', 'darwin'), 'the Windows and the macOS build')
 class DiskRoomTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tree = tmp.name
         (Path(self.tree) / 'build' / 'occ').mkdir(parents=True)
+
+        self.on('win32')
+
+    def on(self, system):
+        system = mock.patch.object(sys, 'platform', system)
+        system.start()
+        self.addCleanup(system.stop)
 
     def before(self, free, share, clang, compressing=True):
         """What the player is told, None when the build goes on."""
@@ -355,6 +362,17 @@ class DiskRoomTests(unittest.TestCase):
         self.assertIsNone(self.before(None, 1, True))           # (a drive that does not say)
         with mock.patch.dict(os.environ, {'SSBU_DISK_ROOM': '0'}):
             self.assertIsNone(self.before(0.1, 1, True))
+
+    def test_on_a_mac(self):
+        """Only a build that clang makes: the installer has asked for what the other one takes."""
+        self.on('darwin')
+        self.assertIsNone(self.before(0.1, 1, False))
+        self.assertIsNone(self.before(9.1, 1, True))
+        said = self.before(5, 1, True)
+        self.assertIn('needs 9.0 GB', said)
+        self.assertIn('could not run on this Mac,', said)
+        self.assertIn('needs 12.0 GB', self.before(5, 1, True, compressing=False))
+        self.assertIsNone(self.before(3.1, 0.2, True))
 
     def test_what_the_player_reads(self):
         (Path(self.tree) / 'build' / 'occ' / 'blocked.txt').write_text('during the build: [WinError 4551] blocked\n', encoding='utf-8')

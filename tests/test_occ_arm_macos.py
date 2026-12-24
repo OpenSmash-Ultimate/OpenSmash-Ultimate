@@ -131,6 +131,38 @@ print(occ_build.mode() or "off")''')
         self.assertEqual(lines[-1], 'off')
         self.assertIn('made up', lines[-2])
 
+    def test_no_compiler_and_no_room(self):
+        """Ours cannot be made: clang's C and objects take more than the installer asked for, which stops the build before the
+        first of the C is written; with ours, or with the room, it goes on."""
+        lines = self.run_there('''
+import tempfile, types, disk_room, recomp as rc
+out = tempfile.mkdtemp()
+told = lambda n: disk_room.__dict__.update(free_gb=lambda path: n, SAID=os.path.join(out, "said.txt"))
+text = types.SimpleNamespace(mem=0, end=1000)
+rc.module_paths = lambda exefs: {"main": os.path.join(exefs, "main")}
+rc.boot_module = rc.Module = lambda path: types.SimpleNamespace(text=text, build_id="made up")
+rc.check = lambda *a: None
+rc.module_fingerprints = lambda names: {n: ("f", None) for n in names}
+class Written(Exception): pass
+def kept_imports(*a): raise Written()   # (the next thing build_all does)
+rc.kept_imports = kept_imports
+occ_build.stay_on_clang = lambda *a, **k: False
+def go(free):
+    told(free)
+    try: rc.build_all(out, out, 4, False)
+    except SystemExit as e: print("stopped", e.code, "9.0 GB there" in disk_room.said(), os.listdir(out))
+    except Written: print("goes on")
+os.environ["SSBU_COMPACT"], os.environ[gen_mac.VAR] = "obj", "1"
+gen_mac.occ_arm.dll = lambda: None
+from_env = rc.tidy.from_env
+rc.tidy.from_env = lambda tree, log=print: from_env(out)
+go(5)
+def no(*a, **k): raise RuntimeError("made up")
+gen_mac.occ_arm.dll = no
+go(5)
+go(9.5)''')
+        self.assertEqual([x for x in lines if x.startswith(('stopped', 'goes on'))], ['goes on', "stopped 28 True []", 'goes on'])
+
     def test_tail_calls(self):
         """The jumps from function to function, found by our library as tools/lift.py finds them."""
         lines = self.run_there('''
