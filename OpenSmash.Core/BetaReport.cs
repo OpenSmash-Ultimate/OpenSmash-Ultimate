@@ -108,7 +108,7 @@ namespace OpenSmash.Core
         {
             "n", "ft_max_at", "length_s", "load_s", "load_ft_max", "stutters", "shader_compiles", "shader_hitch_ms", "rb_rollbacks", "rb_frames_again", "rb_depth_max", "rb_tick_p50", "rb_tick_p99", "rb_over",
             "slipped", "waits", "delay", "rtt_p50", "rtt_p95", "desyncs", "desync_frame", "resyncs", "commit_mb", "ram_avail_mb", "stage_id",
-            "tex_back", "tex_back_mb", "tex_remade_before", "tex_remade", "card_mb", "rb_mem_mb", "pipelines",
+            "tex_back", "tex_back_mb", "tex_remade_before", "tex_remade", "card_mb", "rb_mem_mb", "pipelines", "blocks_open",
         }).ToArray();
 
         static Dictionary<string, object> Pick(JsonElement j, string[] numbers, string[] flags, string[] words)

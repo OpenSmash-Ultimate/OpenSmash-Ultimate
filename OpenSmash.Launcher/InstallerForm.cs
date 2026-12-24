@@ -33,6 +33,7 @@ namespace OpenSmash.Launcher
     {
         // True once an install finished and the game exe exists: Program then opens the launcher.
         public bool Installed { get; private set; }
+        bool _unconfirmed;   // (OpenSmash.Core UnconfirmedFiles: said under the buttons of the game files' page)
 
         readonly string _repo;
         readonly string _defaultBuild;
@@ -151,6 +152,7 @@ namespace OpenSmash.Launcher
             AddField("buildloc", "INSTALL TO", "ABOUT 8 GB", "Where the game's data and the build go: about 8 GB free while it installs, about 6 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
             _f["buildloc"].Value = buildDir;
 
+            _unconfirmed = UnconfirmedFiles.Count(_repo) > 0;
             Text = Updater.WindowTitle("OpenSmash-Ultimate");
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1126,6 +1128,8 @@ namespace OpenSmash.Launcher
             if (_jobKind == "install" && !_jobDry)
             {
                 if (ok) Installed = GameFolder.IsBuilt(_repo);
+                _unconfirmed = UnconfirmedFiles.Count(_repo) > 0;
+                if (ok && _modal == null && UnconfirmedFiles.SayNow(_repo)) Alert(UnconfirmedFiles.Title, UiLocale.Text(UnconfirmedFiles.Text));
             }
             if (_jobKind == "bootstrap" && ok)
             {
@@ -1842,6 +1846,9 @@ namespace OpenSmash.Launcher
             float ax = ActionButton(g, "act:check", "CHECK FILES", left, ay, primary: false);
             ax = ActionButton(g, "act:install", label, ax, ay, primary: true);
             ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
+            if (_unconfirmed)
+                using (var f = Theme.Body(11.5f * s))
+                    Theme.DrawWrapped(g, UnconfirmedFiles.Text, f, Theme.Warn, left, ay + 50 * s, right - left, 46 * s);
         }
 
         float PaintPathRow(Graphics g, string id, string title, string hint, string path, string status, bool? ok, float x, float y, float w)
