@@ -1066,6 +1066,7 @@ static void build(void)
         snprintf(r->value, sizeof r->value, "%s", ds.pacing == PACING_VRR ? "vrr" : ds.pacing == PACING_DISPLAY ? "display"
                                                                                                                 : "clock");
         note_env(r, "SSBU_PACING");
+#ifdef _WIN32   /* (the others draw 60 whatever is chosen: gpu_display.c display_refresh_mult) */
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
                 "How many frames a second the game draws during offline fights: 60, 120 or 240. Its logic stays at 60, so it plays at "
                 "its normal speed (240 keeps Steve's NIL timing as at 60). Menus and online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
@@ -1077,6 +1078,7 @@ static void build(void)
                 "second at most. Extrapolate: no delay, may overshoot a little when something turns at once. Off: as the game draws it.");
         { int mo = display_motion(); snprintf(r->value, sizeof r->value, "%s", mo == 2 ? "extrapolate" : mo == 1 ? "interpolate" : "off"); }
         note_env(r, "SSBU_MOTION");
+#endif
         r = add(R_LATENCY, K_CHOICE, W_NOW, "Frames queued ahead", "How many frames the graphics card may work ahead: 1 is the most responsive, 3 the smoothest on a busy PC. "
                 "Vulkan keeps 2 at least (with 1 the processor and the card wait for each other every frame).");
         snprintf(r->value, sizeof r->value, "%d", ds.latency);
