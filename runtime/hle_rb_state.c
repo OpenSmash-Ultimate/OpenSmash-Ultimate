@@ -246,6 +246,7 @@ static void release(void) {
 static void hold_line(const char *text) { fprintf(stderr, "[rb]   %s", text); }
 static LONG hold_reports_max = 3;   /* (SSBU_RB_HOLD_REPORT=<n>: n reports, and of the short holds before a fight too) */
 static int hold_report_short;
+static double hold_slow_ms;             /* (SSBU_RB_HOLD_SLOW=<ms>, a test: who is not parked yet after that long, though the hold goes on) */
 static void hold_report(void *self) {
     static void *kt[64]; static u64 id[64], entry[64]; static unsigned long tid[64];
     static volatile LONG reports;
@@ -276,6 +277,8 @@ static int hold(void *self, u32 *n) {
         if (e && *e) park_limit_ms = atof(e);
         e = getenv("SSBU_RB_HOLD_REPORT");
         if (e && atoi(e) > 0) { hold_reports_max = atoi(e); hold_report_short = 1; }
+        e = getenv("SSBU_RB_HOLD_SLOW");
+        if (e) hold_slow_ms = atof(e);
         kernel_rb_park = rb_park_thread;   /* (kernel.c's kwait parks here while rb_hold is set) */
     }
     ResetEvent(release_ev[(hold_no + 1) & 1]);
@@ -285,6 +288,7 @@ static int hold(void *self, u32 *n) {
     *n = others(self);
     double t0 = now_ms();
     double limit = rb_park_quick_ms > 0 ? rb_park_quick_ms : park_limit_ms;
+    int slow_said = hold_slow_ms <= 0;
     while (parked_now(self) < *n) {
         if (now_ms() - t0 > limit) {
             if (rb_park_quick_ms <= 0) fprintf(stderr, "[rb] hold: %u of %u threads parked within %.0f ms: not now\n", parked_now(self), *n, limit);
@@ -292,8 +296,10 @@ static int hold(void *self, u32 *n) {
             release();
             return 0;
         }
+        if (!slow_said && now_ms() - t0 > hold_slow_ms) { slow_said = 1; hold_report(self); }
         SwitchToThread();
     }
+    if (hold_slow_ms > 0 && now_ms() - t0 > hold_slow_ms) fprintf(stderr, "[rb] hold: SLOW, %.1f ms\n", now_ms() - t0);
     return 1;
 }
 
@@ -485,6 +491,32 @@ static u64 sm_ap(const void *p) { return ((u64)(uintptr_t)p - ALIAS_BASE) >> 12;
 static int sm_alias(const void *p) { u64 a = (u64)(uintptr_t)p; return a >= ALIAS_BASE && a < ALIAS_BASE + ALIAS_SIZE; }
 static int sm_bit(const u64 *m, u64 i) { return (int)(m[i >> 6] >> (i & 63) & 1); }
 static int sm_is_cold(const void *p) { return sm_cold && sm_alias(p) && sm_bit(sm_cold, sm_ap(p)); }
+/* Pages leaving the cold set, counted by 2 MB of the alias area (Linux: rb_cold_key). A cold page is read-only: nothing writes it
+ * before its bit is cleared and then this count raised (in that order: who reads the count first and the bits after can't take a
+ * page about to open for a cold one), and only then is it writable. */
+#ifdef __linux__
+static volatile LONG sm_opens[ALIAS_SIZE >> 21], sm_opens_all;
+static void sm_opening(u64 a) { InterlockedIncrement(&sm_opens[a >> 9]); }
+/* (gpu_watch.c) A number for guest pages [lo, hi) of the alias area that stays the same until one of them leaves the cold set; 0:
+ * no saying (no fight's state map, or memory committed or given back that no save has looked at yet). */
+u64 rb_cold_key(u64 lo, u64 hi) {
+    if (!sm_on || rb_mem_nchanged || lo < ALIAS_BASE || hi > ALIAS_BASE + ALIAS_SIZE || lo >= hi) return 0;
+    u64 k = 1 + (u32)sm_opens_all;
+    for (u64 i = (lo - ALIAS_BASE) >> 21, e = (hi - 1 - ALIAS_BASE) >> 21; i <= e; i++) k += (u32)sm_opens[i];
+    return k;
+}
+int rb_cold_all(u64 lo, u64 hi) {   /* every page of it cold (rb_cold_key asked first) */
+    const volatile u64 *m = sm_cold;
+    for (u64 i = (lo - ALIAS_BASE) >> 12, e = (hi - ALIAS_BASE) >> 12; i < e;) {
+        if (!(i & 63) && i + 64 <= e) { if (~m[i >> 6]) return 0; i += 64; continue; }
+        if (!(m[i >> 6] >> (i & 63) & 1)) return 0;
+        i++;
+    }
+    return 1;
+}
+#else
+#define sm_opening(a) ((void)0)
+#endif
 /* VirtualProtect of a run of pages that may cross the alias area's reservations (one call can't: it fails whole,
  * and a page left read-only that the map counts as open made a later write crash - the Online mode's results, after
  * a fight with rollback): on a failure, a reservation at a time. */
@@ -529,6 +561,7 @@ static void lazy_fill_locked(u64 a) {
      * then took it for a shared one while it was written without a fault, and a load did not put it back) */
     if (!sm_on && sm_bit(sm_cold, a)) {
         sm_cold[a >> 6] &= ~(1ull << (a & 63));
+        sm_opening(a);
         if (was_lazy) { DWORD old; VirtualProtect(p, 0x1000, PAGE_READWRITE, &old); lazy_between++; }
     }
 }
@@ -559,7 +592,7 @@ static u64 sm_open_locked(u64 i, u64 e) {
     while (i < e) {
         if (!sm_bit(sm_cold, i)) { i++; continue; }
         u64 j = i;
-        while (j < e && sm_bit(sm_cold, j)) { lazy_fill_locked(j); sm_cold[j >> 6] &= ~(1ull << (j & 63)); sm_hot[j >> 6] |= 1ull << (j & 63); j++; }
+        while (j < e && sm_bit(sm_cold, j)) { lazy_fill_locked(j); sm_cold[j >> 6] &= ~(1ull << (j & 63)); sm_hot[j >> 6] |= 1ull << (j & 63); sm_opening(j); j++; }
         sm_protect((void *)(uintptr_t)(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);
         n += j - i;
         i = j;
@@ -612,6 +645,7 @@ static void sm_present(const u8 *p) {   /* (between fights too: a cold mark ther
     u64 i = sm_ap(p);
     AcquireSRWLockExclusive(&sm_lock);
     sm_cold[i >> 6] &= ~(1ull << (i & 63));
+    sm_opening(i);
     sm_hot[i >> 6] |= 1ull << (i & 63);
     ReleaseSRWLockExclusive(&sm_lock);
 }
@@ -620,6 +654,7 @@ static void sm_gone(const u8 *p) {   /* a page decommitted: its protection went 
     u64 i = sm_ap(p);
     AcquireSRWLockExclusive(&sm_lock);
     sm_cold[i >> 6] &= ~(1ull << (i & 63));
+    sm_opening(i);
     sm_hot[i >> 6] &= ~(1ull << (i & 63));
     sm_steady[i >> 6] &= ~(1ull << (i & 63));
     if (sm_near) sm_near[i >> 6] &= ~(1ull << (i & 63));
@@ -1020,7 +1055,7 @@ static void settle_page(u8 *p, int now, int to_shadow) {
         /* (a lazy page gone from memory without rb_shadow_note first: its bytes are lost. Never seen; the states
          * before this save can't be rebuilt then - dropped, as when memory runs out for an undo record) */
         AcquireSRWLockExclusive(&sm_lock);
-        if (sm_bit(sm_lazy, sm_ap(p))) { sm_lazy[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); sm_cold[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); InterlockedDecrement64(&lazy_pages); lazy_lost++; if (to_shadow) undo_lost = 1; }
+        if (sm_bit(sm_lazy, sm_ap(p))) { sm_lazy[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); sm_cold[sm_ap(p) >> 6] &= ~(1ull << (sm_ap(p) & 63)); sm_opening(sm_ap(p)); InterlockedDecrement64(&lazy_pages); lazy_lost++; if (to_shadow) undo_lost = 1; }
         ReleaseSRWLockExclusive(&sm_lock);
     }
     Chunk *c = chunk_of(p, now && to_shadow);   /* (no chunk: no page of it present in the shadow) */
@@ -2025,7 +2060,7 @@ static void sm_begin(u64 before) {
             if (sm_bit(sm_cold, b + k) && (!is_present(c, k) || sm_bit(sm_hot, b + k))) {
                 stale++;
                 if (is_present(c, k)) sm_open_locked(b + k, b + k + 1);
-                else sm_cold[(b + k) >> 6] &= ~(1ull << ((b + k) & 63));
+                else { sm_cold[(b + k) >> 6] &= ~(1ull << ((b + k) & 63)); sm_opening(b + k); }
             }
         /* (SSBU_RB_LAZY_FIRST: a page still cold here is a lazy one, read-only already - not protected again; the first
          * save made every page lazy, and protecting ~2.2 GB again cost this ~100 ms at the fight's entrances) */
@@ -2105,6 +2140,9 @@ static void sm_end(void) {
     double t0 = now_ms();
     AcquireSRWLockExclusive(&sm_lock);
     sm_on = 0;
+#ifdef __linux__
+    InterlockedIncrement(&sm_opens_all);
+#endif
     u64 hot = 0;
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
@@ -2273,8 +2311,32 @@ static void prof_sync_parts(double *t, int save) {
         t[PS_COOLSCAN] = mstat.t[7] - mstat.tx[5] - mstat.tx[3] - mstat.tx[4];
     }
 }
-void rb_prof_reset(void) { memset(psx, 0, sizeof psx); memset(&psv, 0, sizeof psv); memset(&pld, 0, sizeof pld); prof_faults0 = sm_faults; prof_ticks0 = sm_fault_ticks; prof_opened0 = sm_opened; prof_uopen = undo_opened; }
+#ifdef __linux__
+/* (the GPU thread's part, which a load waits for: its busy time, and the renderer's questions to the write watch in it) */
+static void prof_gpu_line(int report) {
+    extern double gpu_q_busy_ms[2], watch_prof_ms[2][2]; extern long long watch_prof_n[2][3]; extern u64 gfx_stat_presented;
+    static double b0[2], w0[2]; static long long n0[3]; static u64 f0;
+    if (report) {
+        double f = gfx_stat_presented > f0 ? (double)(gfx_stat_presented - f0) : 1;
+        extern long long watch_cold_left, watch_cold_missed; static long long l0;
+        fprintf(stderr, "[rb] PROF the write watch: %.1f questions a picture left out (cold pages), %lld news missed\n", (double)(watch_cold_left - l0) / f, watch_cold_missed);
+        l0 = watch_cold_left;
+        fprintf(stderr, "[rb] PROF the GPU thread, a picture shown: busy %.3f ms (hidden frames %.3f); in it the write watch asked %.1f times %.3f ms, reset %.1f times %.3f ms (%.0f pages)\n",
+                (gpu_q_busy_ms[0] - b0[0] + gpu_q_busy_ms[1] - b0[1]) / f, (gpu_q_busy_ms[1] - b0[1]) / f, (double)(watch_prof_n[0][0] - n0[0]) / f,
+                (watch_prof_ms[0][0] - w0[0]) / f, (double)(watch_prof_n[0][1] - n0[1]) / f, (watch_prof_ms[0][1] - w0[1]) / f, (double)(watch_prof_n[0][2] - n0[2]) / f);
+    }
+    memcpy(b0, gpu_q_busy_ms, sizeof b0); memcpy(w0, watch_prof_ms[0], sizeof w0); memcpy(n0, watch_prof_n[0], sizeof n0); f0 = gfx_stat_presented;
+}
+#endif
+void rb_prof_reset(void) {
+#ifdef __linux__
+    prof_gpu_line(0);
+#endif
+    memset(psx, 0, sizeof psx); memset(&psv, 0, sizeof psv); memset(&pld, 0, sizeof pld); prof_faults0 = sm_faults; prof_ticks0 = sm_fault_ticks; prof_opened0 = sm_opened; prof_uopen = undo_opened; }
 void rb_prof_report(const char *when) {
+#ifdef __linux__
+    prof_gpu_line(1);
+#endif
     char b[1600]; size_t k;
     if (psv.n) {
         double n = (double)psv.n, sum = 0;

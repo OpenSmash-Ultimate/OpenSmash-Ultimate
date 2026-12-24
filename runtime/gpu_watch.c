@@ -2,6 +2,7 @@
  * rollback's savestates. Moved here from gpu_d3d11.c unchanged, so a second back end has them.
  * (macOS: macos/gpu_metal.m keeps its own; this file is left out of the Mac program.) */
 #ifndef __APPLE__
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "gpu_watch.h"
@@ -20,7 +21,40 @@ void watch_take(u64 lo, u64 hi) {
     ReleaseSRWLockExclusive(&watch_lock);
 }
 double watch_prof_ms[2][2]; long long watch_prof_n[2][3]; static int watch_who;   /* [0] the renderer's questions, [1] the savestates' */   /* (a test's profile: asking, resetting; calls, resets, pages reset) */
+#ifdef __linux__
+/* A question costs a system call (3.5 us with the pages of a texture), and a fight's picture asks some 280, mostly about textures
+ * nobody writes. In a rollback fight the state map keeps every page not being written read-only (hle_rb_state.c, the cold pages):
+ * a range asked about while all of it was cold, no page of which has left the cold set since, has no news - not asked again.
+ * SSBU_WATCH_COLD=0: always asked; =2: asked all the same, and news found in one that would have been left out is counted. */
+u64 rb_cold_key(u64 lo, u64 hi);
+int rb_cold_all(u64 lo, u64 hi);
+static struct { u64 lo, hi, key; } cold_asked[4096];
+long long watch_cold_left, watch_cold_missed;
+static int watch_cold = -1;
+static int cold_slot(u64 lo, u64 hi) { return (int)(((lo >> 12) * 0x9E3779B97F4A7C15ull ^ (hi >> 12) * 0xC2B2AE3D27D4EB4Full) >> 52); }
+static void watch_ask_locked(u64 lo, u64 hi);
 static void watch_take_locked(u64 lo, u64 hi) {
+    if (watch_cold < 0) { const char *e = getenv("SSBU_WATCH_COLD"); watch_cold = e && *e ? atoi(e) : 1; }
+    u64 key = watch_cold ? rb_cold_key(lo, hi) : 0;
+    if (!key) { watch_ask_locked(lo, hi); return; }
+    int k = cold_slot(lo, hi), known = cold_asked[k].lo == lo && cold_asked[k].hi == hi && cold_asked[k].key == key;
+    if (known) {
+        watch_cold_left++;
+        if (watch_cold != 2) return;
+        u64 before = watch_clock;
+        watch_ask_locked(lo, hi);
+        if (watch_clock != before && rb_cold_key(lo, hi) == key && !watch_cold_missed++)
+            fprintf(stderr, "[gpu] the write watch: news MISSED in %llx..%llx, all of it cold\n", (unsigned long long)lo, (unsigned long long)hi);
+        return;
+    }
+    int cold = rb_cold_all(lo, hi);   /* (after the key, before the question) */
+    watch_ask_locked(lo, hi);
+    if (cold) { cold_asked[k].lo = lo; cold_asked[k].hi = hi; cold_asked[k].key = key; }
+}
+static void watch_ask_locked(u64 lo, u64 hi) {
+#else
+static void watch_take_locked(u64 lo, u64 hi) {
+#endif
     static void *pages[65536];   /* (256 MB: the largest range asked about, in one call) */
     void *first;
     ULONG_PTR count = 1;
