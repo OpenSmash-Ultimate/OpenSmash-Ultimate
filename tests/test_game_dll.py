@@ -293,6 +293,7 @@ class WindowsLink(made_up.Folder):
         self.assertEqual(self.libraries, [([self.obj('game_tables.obj'), self.obj('nro_table.obj'),
                                             str(self.module / 'g0000.obj'), str(self.module / 'g_module.obj')], str(self.dll))])
         self.assertIn(f'linked 4 objects into {self.dll}', self.said)
+        self.assertTrue((self.dll.parent / 'clang.txt').read_text().strip())   # (which clang made it: for a desync's report)
         self.assertEqual(self.link(True), (True, []))
 
     def test_a_failed_library_link_leaves_no_program(self):
@@ -324,6 +325,7 @@ class WindowsLink(made_up.Folder):
         An object compiled again links it again; SSBU_KEEP_GAME_DLL=0 links it every time, as before."""
         self.link(True)
         made_up.write(self.runtime / 'host.c', '#include "host.h"\nint host = 2;\n')
+        (self.dll.parent / 'clang.txt').unlink()   # (as an install made before it was kept)
         before = self.dll.stat().st_mtime_ns
         os.utime(self.dll, ns=(before - 10**9, before - 10**9))
         recomp.library_stamp(str(self.dll), recomp.library_objects([str(self.module)], str(self.rt)))
@@ -333,6 +335,7 @@ class WindowsLink(made_up.Folder):
         self.assertEqual(len(self.linked), 1)
         self.assertEqual(self.libraries, [])
         self.assertIn(f'{game_dll.DLL}: linked from these same 4 objects already: kept as it is', self.said)
+        self.assertTrue((self.dll.parent / 'clang.txt').exists())
         self.assertGreater(self.dll.stat().st_mtime_ns, before - 10**9)
         self.assertEqual(self.link(True)[1], [])
         self.assertEqual(self.libraries, [])
