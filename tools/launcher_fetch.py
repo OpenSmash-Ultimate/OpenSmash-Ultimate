@@ -162,7 +162,7 @@ def kept(url, root, sha, log=print, get=steady):
     path, data = stamp(root, f"launcher_{sha}.partial"), bytearray()
     folder = os.path.dirname(path)
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
-        if re.fullmatch(r"launcher_[0-9a-f]{64}\.partial", name) and name != os.path.basename(path):
+        if re.fullmatch(r"launcher_[0-9a-f]{64}\.partial(\.new)?", name) and name != os.path.basename(path):   # (.new: stopped while it was written)
             os.remove(os.path.join(folder, name))
     if os.path.isfile(path):
         with open(path, "rb") as f:

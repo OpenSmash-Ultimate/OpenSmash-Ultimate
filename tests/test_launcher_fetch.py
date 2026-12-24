@@ -362,8 +362,12 @@ class LauncherFetch(unittest.TestCase):
         other = os.path.join(cache, "launcher_" + "0" * 64 + ".partial")   # (another release's)
         with open(other, "wb") as f:
             f.write(b"z" * (5 << 20))
+        half = part + ".new"   # (stopped while a part was written)
+        with open(half, "wb") as f:
+            f.write(b"z" * 100)
         self.assertEqual(go(4 << 20), (body, [None]))
         self.assertFalse(os.path.exists(other))
+        self.assertFalse(os.path.exists(half))
 
     def test_release_without_this_platform(self):
         get, _ = self.release(MAC, key="macos-arm64", name="OpenSmash-macos-arm64.tar.gz")
