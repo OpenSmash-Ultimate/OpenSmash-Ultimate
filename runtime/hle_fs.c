@@ -90,9 +90,10 @@ static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
  * the counter block of a byte being <counter> (8 bytes) then (offset - <nca>) / 16, big-endian. What is read of
  * those bytes is decrypted here, with the processor's AES instructions (every x86-64 processor since 2011 has
  * them; without them the game says so at start and the installer's decrypted copy is the way). Without a
- * romfs.crypt nothing here runs. */
+ * romfs.crypt nothing here runs. Its first line, "#romfs.crypt\t<lines>\t<crc32>" (tools/nca.py crypt_sum), says how
+ * many there are: one lost or damaged would leave encrypted bytes taken for the game's. */
 typedef struct { u64 from, to, nca; u8 rk[11][16]; u8 ctr[8]; } RomCrypt;
-static struct { RomCrypt *v; u32 n; } rom_crypt[ROM_SOURCES + 1];   /* by source; the last: the plain image's file */
+static struct { RomCrypt *v; u32 n, apart; } rom_crypt[ROM_SOURCES + 1];   /* by source; the last: the plain image's file. apart: in order, none over another (an update read in place has thousands: searched) */
 static char rom_paths[ROM_SOURCES + 1][1024];
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -228,8 +229,15 @@ static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) { (void)c; (vo
 /* pread_all of a RomFS source, with what romfs.crypt says is encrypted of it decrypted. */
 static int rom_src_read(u32 src, HANDLE h, u64 offset, void *buf, u64 size) {
     if (!pread_all(h, offset, buf, size)) return 0;
-    for (u32 k = 0; k < rom_crypt[src].n; k++) {
+    u32 k = 0;
+    if (rom_crypt[src].apart)   /* the first that ends after `offset` */
+        for (u32 hi = rom_crypt[src].n; k < hi;) {
+            u32 mid = (k + hi) / 2;
+            if (rom_crypt[src].v[mid].to <= offset) k = mid + 1; else hi = mid;
+        }
+    for (; k < rom_crypt[src].n; k++) {
         const RomCrypt *c = &rom_crypt[src].v[k];
+        if (rom_crypt[src].apart && c->from >= offset + size) break;
         u64 lo = offset > c->from ? offset : c->from, hi = offset + size < c->to ? offset + size : c->to;
         if (lo < hi) rom_aes_ctr(c, lo - c->nca, (u8 *)buf + (lo - offset), hi - lo);
     }
@@ -255,15 +263,40 @@ static int rom_hex(const char *s, u8 *out, u32 n) {
     return 1;
 }
 
+static u32 rom_crc32(u32 crc, const char *p, size_t n) {   /* (zlib's) */
+    for (crc = ~crc; n--; p++) {
+        crc ^= (u8)*p;
+        for (int i = 0; i < 8; i++) crc = crc >> 1 ^ (0xEDB88320u & (0u - (crc & 1)));
+    }
+    return ~crc;
+}
+
+static int rom_crypt_order(const void *a, const void *b) {
+    u64 x = ((const RomCrypt *)a)->from, y = ((const RomCrypt *)b)->from;
+    return x < y ? -1 : x > y;
+}
+
 /* romfs.crypt beside romfs.cfg, once the sources are open (rom_paths: their names as romfs.cfg has them). */
 static void rom_crypt_open(void) {
     char path[1100], line[2048];
     snprintf(path, sizeof path, "%s/romfs.crypt", rt_data_dir);
     FILE *f = fopen(path, "r");
     if (!f) return;
-    u32 found = 0;
+    u32 found = 0, lines = 0, sum = 0, want_lines = 0, want_sum = 0;
+    int headed = 0;
     while (fgets(line, sizeof line, f)) {
+        size_t len = strcspn(line, "\r\n");
+        if (!len) continue;
+        line[len] = 0;
         char *tab = strchr(line, '\t');
+        if (!lines && !headed && !strncmp(line, "#romfs.crypt", 12)) {
+            headed = 1;
+            if (!tab || sscanf(tab + 1, "%u\t%x", &want_lines, &want_sum) != 2) want_lines = 0xFFFFFFFFu;
+            continue;
+        }
+        const char *rest = tab ? tab + 1 : line;
+        sum = rom_crc32(rom_crc32(sum, rest, strlen(rest)), "\n", 1);
+        lines++;
         if (!tab) continue;
         *tab = 0;
         unsigned long long from, to, nca;
@@ -290,7 +323,17 @@ static void rom_crypt_open(void) {
         }
     }
     fclose(f);
+    if (headed && (lines != want_lines || sum != want_sum))
+        rt_fatal("%s is damaged (cut short or changed): the game's data can't be read with it. Set the game's data up again: "
+                 "run the installer, or Repair in the launcher.", path);
     if (!found) return;
+    for (u32 s = 0; s <= ROM_SOURCES; s++) {
+        if (!rom_crypt[s].n) continue;
+        qsort(rom_crypt[s].v, rom_crypt[s].n, sizeof *rom_crypt[s].v, rom_crypt_order);
+        rom_crypt[s].apart = 1;
+        for (u32 k = 1; k < rom_crypt[s].n; k++)
+            if (rom_crypt[s].v[k].from < rom_crypt[s].v[k - 1].to) rom_crypt[s].apart = 0;   /* (an old install's leftover lines: all looked at, as before) */
+    }
     if (!rom_aes_ok())
         rt_fatal("the game's data is read in place from the game's own encrypted file (%s), which needs a processor with AES "
                  "instructions: this one has none. Run the installer again without SSBU_DATA_IN_PLACE (it makes a decrypted copy).", path);

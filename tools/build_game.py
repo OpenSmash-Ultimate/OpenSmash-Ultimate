@@ -216,7 +216,17 @@ def romfs_cfg_ok(cfg):
     except OSError:
         return False
     files = lines[1:] if lines[:1] == ["layered"] else lines[:1]
-    return bool(files) and all(os.path.isfile(p) for p in files)
+    if not files or not all(os.path.isfile(p) for p in files):
+        return False
+    import nca
+    try:
+        nca.crypt_lines(nca.crypt_file(cfg))
+    except OSError:
+        pass
+    except nca.CryptDamaged as e:   # (cut short or changed: the data is set up again)
+        log(f"  {e}")
+        return False
+    return True
 
 
 RELOCATED_CFGS = ("romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg")

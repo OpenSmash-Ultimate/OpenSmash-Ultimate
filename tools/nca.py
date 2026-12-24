@@ -26,6 +26,7 @@ import bisect
 import os
 import struct
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, under any Python: the installer's own keeps this folder out)
 
@@ -341,7 +342,37 @@ def read_layers(path):
 # (offset - <nca>) / 16 (the lower half; <nca>: where the NCA starts in the file). The runtime (hle_fs.c) and
 # RomfsImage decrypt what they read of those bytes. The key is the game's own content key, as the decrypted copy
 # was the game's own data: it stays in the player's folder, and is never printed.
+# Its first line: "#romfs.crypt\t<lines>\t<crc32>", the CRC-32 (8 hex digits) of the lines without their file
+# names, which the launcher changes when a file is moved. A line that is lost or damaged would leave encrypted bytes taken
+# for the game's: the readers stop instead. A file without that line (an older install's) is read as it always was.
 CRYPT_FILE = "romfs.crypt"
+CRYPT_HEAD = "#romfs.crypt"
+
+
+class CryptDamaged(SystemExit):
+    """romfs.crypt is cut short or changed: nothing may be read with it."""
+
+
+def crypt_sum(lines):
+    return f"{zlib.crc32(''.join(l.split(chr(9), 1)[-1] + chr(10) for l in lines).encode('utf-8')):08x}"
+
+
+class Regions:
+    """A file's encrypted regions (from, to, nca, key, counter) in order, found by their place: an update read in place has
+    thousands."""
+
+    def __init__(self, regions):
+        self.all = sorted(regions)
+        self.ends = [r[1] for r in self.all]
+        self.apart = all(a[1] <= b[0] for a, b in zip(self.all, self.all[1:]))   # (not so: an old install's leftover lines)
+
+    def over(self, lo, hi):
+        """those with a byte of [lo, hi)"""
+        k = bisect.bisect_right(self.ends, lo) if self.apart else 0
+        while k < len(self.all) and not (self.apart and self.all[k][0] >= hi):
+            if self.all[k][0] < hi and self.all[k][1] > lo:
+                yield self.all[k]
+            k += 1
 
 
 def _same(path):
@@ -356,34 +387,61 @@ def read_crypt(cfg):
     """{file (normalised): [(from, to, nca, key, counter)]} of the romfs.crypt beside a romfs.cfg; {} without one."""
     out = {}
     try:
-        with open(crypt_file(cfg), encoding="utf-8") as f:
-            for line in f.read().splitlines():
-                p = line.split("\t")
-                if len(p) == 6:
-                    out.setdefault(_same(p[0]), []).append((int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])))
+        for line in crypt_lines(crypt_file(cfg)):
+            p = line.split("\t")
+            if len(p) == 6:
+                out.setdefault(_same(p[0]), []).append((int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])))
     except (OSError, ValueError):
         pass
     return out
 
 
-def add_crypt(cfg, path, start, end, nca, key, counter):
-    """romfs.crypt beside `cfg` with this region of `path` (its earlier lines for the same file replaced)."""
-    name = crypt_file(cfg)
-    keep = []
-    try:
-        with open(name, encoding="utf-8") as f:
-            keep = [l for l in f.read().splitlines() if l.strip() and _same(l.split("\t")[0]) != _same(path)]
-    except OSError:
-        pass
+def crypt_lines(name):
+    """The lines of a romfs.crypt, without its first; CryptDamaged when that one does not fit them."""
+    with open(name, "rb") as f:
+        lines = [l.rstrip("\r") for l in f.read().decode("utf-8", "replace").split("\n") if l.strip()]
+    if not lines or not lines[0].startswith(CRYPT_HEAD):
+        return lines
+    head, lines = lines[0].split("\t"), lines[1:]
+    if head[1:] != [str(len(lines)), crypt_sum(lines)]:
+        raise CryptDamaged(f"{name} is damaged (cut short or changed): the game's data can't be read with it. "
+                           "Set the game's data up again from your game files.")
+    return lines
+
+
+def write_crypt(name, lines):
+    """Whole or not at all, also when the PC stops in the middle."""
     os.makedirs(os.path.dirname(name), exist_ok=True)
-    with open(name, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(l + "\n" for l in keep + [f"{os.path.abspath(path)}\t{start}\t{end}\t{nca}\t{key.hex()}\t{counter.hex()}"])
+    with open(name + ".partial", "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(l + "\n" for l in [f"{CRYPT_HEAD}\t{len(lines)}\t{crypt_sum(lines)}", *lines])
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(name + ".partial", name)
+
+
+def add_crypt(cfg, path, start, end, nca, key, counter):
+    """romfs.crypt beside `cfg` with this region of `path`. The same file's earlier lines go where they overlap it (the file
+    was replaced, or set up again); others stay: one package can hold the game and its update."""
+    name = crypt_file(cfg)
+
+    def stays(line):
+        p = line.split("\t")
+        if len(p) != 6:
+            return False
+        if _same(p[0]) != _same(path):
+            return True
+        return p[1].isdigit() and p[2].isdigit() and (int(p[2]) <= start or int(p[1]) >= end)
+    try:
+        keep = [l for l in crypt_lines(name) if stays(l)]
+    except (OSError, CryptDamaged):
+        keep = []   # (written anew: what was in it can't be trusted)
+    write_crypt(name, keep + [f"{os.path.abspath(path)}\t{start}\t{end}\t{nca}\t{key.hex()}\t{counter.hex()}"])
 
 
 class CryptFile:
     """A file read with its encrypted regions (read_crypt's) decrypted: seek, tell, read, close, name."""
     def __init__(self, path, regions):
-        self.f, self.name, self.regions = open(path, "rb"), path, sorted(regions)
+        self.f, self.name, self.regions = open(path, "rb"), path, Regions(regions)
 
     def seek(self, off, whence=0):
         return self.f.seek(off, whence)
@@ -398,7 +456,7 @@ class CryptFile:
         at = self.f.tell()
         data = self.f.read(size)
         out = None
-        for start, end, nca, key, counter in self.regions:
+        for start, end, nca, key, counter in self.regions.over(at, at + len(data)):
             lo, hi = max(at, start), min(at + len(data), end)
             if lo >= hi:
                 continue
