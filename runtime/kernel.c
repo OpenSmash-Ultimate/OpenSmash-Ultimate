@@ -174,12 +174,16 @@ void RtlCaptureContext(CONTEXT *ctx) __attribute__((returns_twice));
  * buttons. Once it has run, no state from before it can be loaded any more, so a guess found wrong afterwards could not be
  * rolled back: two of three matches with Final Smash movies came apart that way. Its host thread is therefore made only at the next
  * safe point no rollback can go behind (hle_rb_core.c rb_io_gate). Until then it has run nothing: a load of an older state
- * drops it (kernel_rb_load), and the frames run again make it again, or not. The main thread stuck meanwhile - it may wait
- * for that thread - starts it at once, as before (kwait here, 50 ms; rt_svc, hle_rb_core.c's heartbeat). */
+ * drops it (kernel_rb_load), and the frames run again make it again, or not. The main thread may wait for that thread
+ * before its frame is over: from 50 ms of one wait on (all of the system call's, however often it is woken), and at each call of a
+ * loop that polls, hle_rb_core.c takes in the other players' pads and says when to start it: as soon as nothing is guessed
+ * any more (kernel_rb_late_wait). */
 static volatile u32 late_n;         /* (threads waiting for their start) */
 static int late_now;                /* (the main thread's StartThread call under way is a late one) */
-void (*kernel_rb_late_stuck)(u32 n, const char *why);   /* (hle_rb_core.c: started all the same, with guesses open) */
-int (*kernel_rb_late_overdue)(void);                    /* (hle_rb_core.c: no safe point for a while) */
+static volatile u64 late_call_ns;   /* (when the main thread's system call under way began, 0: none, or no late start) */
+static u32 late_polls;              /* (its calls since the first late start that only look, or wait for a short time) */
+enum { LATE_WAIT, LATE_WAIT_FOR_IT, LATE_POLL };
+int (*kernel_rb_late_wait)(int how, double ms);   /* (hle_rb_core.c, on the main thread, without the kernel's lock) 1: start them now */
 static u32 start_late(void);        /* (under the kernel's lock) */
 u32 kernel_rb_late(void) { return late_n; }
 double kernel_rb_main_wait_ms(void) { u64 t = rb_main_wait_since; return t ? (now_ns() - t) / 1e6 : 0; }
@@ -191,8 +195,22 @@ static KWAIT_FRAME int kwait(KThread *me, u64 deadline) {
         if (now >= deadline) return 0;
         ms = (DWORD)((deadline - now + 999999) / 1000000);
     }
-    int late = late_n && (void *)me == rb_main_kthread && ms > 50;
-    if (late) ms = 50;
+    int late = late_n && (void *)me == rb_main_kthread && kernel_rb_late_wait;
+    if (late) {
+        u64 now = now_ns(), t0 = late_call_ns ? late_call_ns : now;
+        double waited = (now - t0) / 1e6;
+        if (waited >= 50) {
+            int it = 0;
+            if (me->wait == WAIT_OBJECTS && me->nodes)
+                for (u32 i = 0; i < me->wait_count && !it; i++) { KObject *o = me->nodes[i].object; it = o && o->type == OBJ_THREAD && o->thread && o->thread->late; }
+            LeaveCriticalSection(&klock);
+            int go = kernel_rb_late_wait(it ? LATE_WAIT_FOR_IT : LATE_WAIT, waited);
+            EnterCriticalSection(&klock);
+            if (go) start_late();
+        }
+        DWORD part = waited >= 50 ? 2 : (DWORD)(51 - waited);   /* (2: a wake while the lock was free is seen that much later) */
+        if (part < ms) ms = part;
+    }
 #ifdef __linux__
     if (kernel_rb_presleep) {
         RtlCaptureContext(kernel_rb_presleep(me));
@@ -200,12 +218,9 @@ static KWAIT_FRAME int kwait(KThread *me, u64 deadline) {
     }
 #endif
     me->rb_state = 1;
-    if ((void *)me == rb_main_kthread) rb_main_wait_since = now_ns();
+    if ((void *)me == rb_main_kthread) rb_main_wait_since = late && late_call_ns ? late_call_ns : now_ns();
     u64 w0 = rb_fast > 0 && (void *)me == rb_main_kthread ? now_ns() : 0;
-    if (!SleepConditionVariableCS(&me->woken, &klock, ms) && late && !rb_hold) {
-        u32 n = start_late();
-        if (n && kernel_rb_late_stuck) kernel_rb_late_stuck(n, "the main thread waits in the kernel, maybe for it");
-    }
+    SleepConditionVariableCS(&me->woken, &klock, ms);
     if (w0) { rb_main_wait_ns += now_ns() - w0; rb_main_waits++; }   /* (the profile of re-run frames: the main thread's waits) */
     me->rb_state = 0;
     if ((void *)me == rb_main_kthread) rb_main_wait_since = 0;
@@ -1214,6 +1229,8 @@ static i32 processor_of(i32 core, u64 mask) { return core >= 0 ? core : __builti
 
 /* ---- threads --------------------------------------------------------------------- */
 static KThread *dropped;   /* (late starts) records of threads dropped by a load, for the next ones: never freed, a look at the table without the lock may still read one */
+static u32 dropped_n;
+u32 kernel_rb_dropped(void) { return dropped_n; }   /* (how many so far) */
 static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 core) {
     if (nthreads >= thread_limit) {
         fprintf(stderr, "[kernel] %llu guest threads made, %u in the table, which holds %u\n", (unsigned long long)next_thread_id - 1, nthreads, thread_limit);
@@ -1781,7 +1798,7 @@ static void system_call(Cpu *c, u32 n) {
     case 0x09:     /* StartThread(handle) */
         if (!(o = object_of(c, (u32)x[0], OBJ_THREAD))) { x[0] = R_INVALID_HANDLE; break; }
         o->thread->started = 1;
-        if (late_now && c->thread == rb_main_kthread) { o->thread->late = 1; late_n++; }   /* (its host thread at a safe point: "late starts") */
+        if (late_now && c->thread == rb_main_kthread) { if (!late_n) late_polls = 0; o->thread->late = 1; late_n++; }   /* (its host thread at a safe point: "late starts") */
         else start_host(o->thread);
         x[0] = R_OK;
         break;
@@ -1968,9 +1985,13 @@ int fp_odd_text(char *out, size_t cap) {   /* (for a desync's report) how many t
 }
 void rt_svc(Cpu *c, u32 n) {
     fp_look(c->thread, "system call", n);
-    if (late_n && c->thread == rb_main_kthread && kernel_rb_late_overdue && kernel_rb_late_overdue()) {   /* (it may poll for that thread) */
-        u32 k = kernel_rb_start_late();
-        if (k && kernel_rb_late_stuck) kernel_rb_late_stuck(k, "no safe point for 100 ms");
+    int look = late_n && c->thread == rb_main_kthread;   /* ("late starts") */
+    if (look) {
+        late_call_ns = now_ns();
+        /* (sleeps and waits with a limit: a loop that polls for that thread is made of them; a slow frame is not) */
+        if (n == 0x0B || ((n == 0x18 || n == 0x1C || n == 0x34) && (i64)c->x[3] >= 0)) {
+            if (++late_polls >= 8 && kernel_rb_late_wait && kernel_rb_late_wait(LATE_POLL, 0)) kernel_rb_start_late();
+        }
     }
     /* (a thread made, 0x08, or started, 0x09: review of #498 - a start changes what a state holds of the threads too) */
     static int start_on = -1;   /* (SSBU_RB_IO_START=0: a start not waited for, as before) */
@@ -1981,6 +2002,7 @@ void rt_svc(Cpu *c, u32 n) {
     int io = !late && (n == 0x08 || (n == 0x09 && start_on > 0)) && kernel_rb_io_enter ? kernel_rb_io_enter(c->thread, n == 0x08 ? "a guest thread made" : "a guest thread started") : 0;
     system_call(c, n);
     if (late) late_now = 0;
+    if (look) late_call_ns = 0;
     if (io && kernel_rb_io_leave) kernel_rb_io_leave(io);
     if (host_priorities) follow_priority(c->thread);   /* (a priority changed during the call, its own or by another thread) */
     if (__builtin_expect(fp_test_mode != 0, 0)) fp_mode_set((fp_mode_get() & ~FP_MODE_MASK) | fp_test_mode);
@@ -2252,7 +2274,7 @@ const char *kernel_rb_never(const void *p) {
 void kernel_rb_load(const void *p) {
     const KSnap *s = p;
     EnterCriticalSection(&klock);
-    while (nthreads > s->nthreads) { KThread *t = threads[--nthreads]; t->next_dead = dropped; dropped = t; }   /* (kernel_rb_check: these never ran; their handles and thread-local pages go with the tables below) */
+    while (nthreads > s->nthreads) { KThread *t = threads[--nthreads]; t->next_dead = dropped; dropped = t; dropped_n++; }   /* (kernel_rb_check: these never ran; their handles and thread-local pages go with the tables below) */
     late_n = 0; leaving_n = 0;
     for (u32 i = 0; i < nthreads; i++) {
         if (s->ended[i]) continue;   /* (ended now too, and not in the state) */

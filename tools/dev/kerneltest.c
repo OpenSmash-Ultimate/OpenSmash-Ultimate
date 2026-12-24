@@ -31,6 +31,8 @@
  *       (rollback, SSBU_RB_LATE_END) 12 threads that end late: waiters woken at once, their host threads parked and
  *       counted for a hold; a state from before their ends loaded, and one from after; let go once no state has them
  *       alive, the later state then loaded without them, the earlier one refused for good
+ *       (and SSBU_RB_LATE_START) a thread put off by its start that ends late too: a state from each of its times
+ *       loaded or refused (not made, put off, running, ended), one that never ran dropped and not taken for a late end
  *   kerneltest full
  *       hours of play, without the switch: 3900 threads made, started, ended and closed, each handle
  *       0xA000 + slot and different, those above 0xB000 waited on and closed as any; a rollback's
@@ -522,6 +524,53 @@ static void late_ends(Cpu *c) {
     kernel_rb_end_late = NULL;
 }
 
+/* a thread the main thread starts late (SSBU_RB_LATE_START) that also ends late: each of its states loaded, from not made yet to ended */
+static int put_off(void *kthread, int start) { (void)kthread; (void)start; return 1; }
+static void waiting_thread(Cpu *c, u32 ev, u32 *t) {
+    st32(REC(0), ev); st32(REC(0) + 4, 0); st64(REC(0) + 8, 0);
+    CHECK(create(c, g_wait, REC(0), t) == R_OK && start(c, *t) == R_OK, "made and started");
+    CHECK(kernel_rb_late() == 1 && thread_of(*t)->started && !thread_of(*t)->host, "put off: it has not run (%u)", kernel_rb_late());
+}
+static void late_both_ways(Cpu *c) {
+    u32 t, u, ev = new_event(c), base = alive_now(c), n = nthreads, drops = kernel_rb_dropped();
+    long long was[4], now[4];
+    const char *why;
+    kernel_rb_leaving_said(was);
+    rb_main_kthread = c->thread;   /* (only its starts are put off) */
+    kernel_rb_end_late = always; kernel_rb_io_late = put_off;
+    void *none = kernel_rb_save();
+    waiting_thread(c, ev, &t);
+    CHECK(!kernel_rb_check(none) && !kernel_rb_never(none), "it never ran: a state from before it can be loaded");
+    kernel_rb_load(none);
+    kernel_rb_leaving_said(now);
+    CHECK(nthreads == n && !kernel_rb_late() && !kernel_rb_leaving() && kernel_rb_dropped() == drops + 1 && now[0] == was[0], "dropped, and no late end (%u threads, %u parked)", nthreads, kernel_rb_leaving());
+    waiting_thread(c, ev, &t);
+    void *waits = kernel_rb_save();
+    kernel_rb_load(waits);
+    CHECK(kernel_rb_late() == 1 && !thread_of(t)->host, "a state in which it is put off: put off again");
+    CHECK(kernel_rb_start_late() == 1 && !kernel_rb_late() && until(is_waiting, thread_of(t)), "started at a safe point, and it runs");
+    void *runs = kernel_rb_save();
+    CHECK(signal_event(c, ev) == R_OK && wait_on(c, MAIN_ARRAY, t, 10 * SECOND) == R_OK && until(leaving_is, (void *)(uintptr_t)1), "ended, and parked (%u)", kernel_rb_leaving());
+    void *over = kernel_rb_save();
+    waiting_thread(c, ev, &u);   /* (a second one, which never runs) */
+    CHECK((why = kernel_rb_check(none)) && strstr(why, "made since") && kernel_rb_never(none), "it has run: a state without it: %s", why ? why : "taken");
+    CHECK((why = kernel_rb_check(waits)) && strstr(why, "started since") && kernel_rb_never(waits), "it has run: a state in which it had not: %s", why ? why : "taken");
+    CHECK(!kernel_rb_check(runs) && !kernel_rb_never(runs) && !kernel_rb_check(over) && !kernel_rb_never(over), "the states since can be loaded");
+    kernel_rb_load(runs);
+    CHECK(!kernel_rb_late() && !kernel_rb_leaving() && !thread_of(t)->exited && nthreads == n + 1 && kernel_rb_dropped() == drops + 2, "back to before its end, and the second one dropped (%u parked, %u threads)", kernel_rb_leaving(), nthreads);
+    kernel_rb_load(over);
+    CHECK(kernel_rb_leaving() == 1 && thread_of(t)->exited && nthreads == n + 1, "ended and parked again (%u)", kernel_rb_leaving());
+    void *both[2] = {over, runs};
+    kernel_rb_let_go(both, 2);
+    CHECK(kernel_rb_leaving() == 1, "a state has it alive: it stays");
+    kernel_rb_let_go(both, 1);
+    CHECK(!kernel_rb_leaving() && alive_now(c) == base && WaitForSingleObject(thread_of(t)->host, 10000) == WAIT_OBJECT_0, "gone (%u parked, %u alive)", kernel_rb_leaving(), alive_now(c));
+    kernel_rb_leaving_said(now);
+    CHECK(now[0] == was[0] + 1 && now[1] == was[1] + 1, "one late end, put back once (%lld, %lld)", now[0] - was[0], now[1] - was[1]);
+    kernel_rb_free(none); kernel_rb_free(waits); kernel_rb_free(runs); kernel_rb_free(over);
+    kernel_rb_end_late = NULL; kernel_rb_io_late = NULL; rb_main_kthread = NULL;
+}
+
 /* ---- hours of play --------------------------------------------------------------------------- */
 #define LONG_GAME (KERNEL_THREADS - 100)
 static double save_load_us(int load) {   /* the least of 200 */
@@ -624,7 +673,7 @@ int main(int argc, char **argv) {
     c->x[1] = 16 << 20;
     CHECK(svc(c, 0x01) == R_OK, "svcSetHeapSize");
     u64 t0 = rt_clock_ns();
-    if (ends) late_ends(c);
+    if (ends) { late_ends(c); late_both_ways(c); }
     else if (recycle) {
         u64 id;
         CHECK(thread_id(c, CUR_THREAD, &id) == R_OK && id == 1, "GetThreadId of the current thread");

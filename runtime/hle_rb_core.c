@@ -2739,31 +2739,58 @@ static int rb_io_enter(void *kthread, const char *what) {
 /* (2026-12-24, SSBU_RB_LATE_START, default 1; 0: the wait in the middle of the frame, above) A guest thread the MAIN thread makes
  * and starts - a Final Smash movie's set-up and end do - is made at once, without a wait, and its host thread only when no
  * rollback can go behind it (kernel.c, "late starts"): in rb_io_gate, at the next normal safe point, once the pads through the frame
- * after it are real. A wrong guess found before that is rolled back as any other; the load drops the thread. Started all the
- * same with guesses open, counted as unguarded and said: by the main thread stuck in the kernel for 50 ms or without a safe point for 100
- * (it may wait for that thread), and as the gate does for a player who is silent or late. After the fight: at once. */
+ * after it are real. A wrong guess found before that is rolled back as any other; the load drops the thread.
+ * The main thread may need the thread before its frame is over (rb_late_wait): it then takes in pads and starts it as soon as
+ * those through the frame after its last safe point are real, no wrong guess among them: guarded, as at a safe point. With a
+ * wrong guess open the frame cannot be rolled back before it ends, and it ends only with that thread's help: started when the
+ * main thread waits for the thread itself, else after the barrier's bound of waiting or polling (it may be waiting for something
+ * else, and the game must not stop for good). That, a silent player and one whose pads do not come within the bound are counted as
+ * unguarded and said. A slow frame alone starts nothing. After the fight: at once. */
 extern int (*kernel_rb_io_late)(void *kthread, int start);
-extern void (*kernel_rb_late_stuck)(u32 n, const char *why);
-extern int (*kernel_rb_late_overdue)(void);
-u32 kernel_rb_late(void); u32 kernel_rb_start_late(void); u32 kernel_rb_thread_count(void);
+extern int (*kernel_rb_late_wait)(int how, double ms);
+u32 kernel_rb_late(void); u32 kernel_rb_start_late(void); u32 kernel_rb_thread_count(void); u32 kernel_rb_dropped(void);
 static int late_on = -1;
 static volatile u32 late_key;          /* (the first late start's frame, as we_sp_key: the oldest guess it was asked with) */
-static long long late_asked, late_at_gate, late_stuck, late_real, late_made;
+static long long late_asked, late_at_gate, late_in_frame, late_stuck, late_real, late_made, late_catch, late_why[4], late_stuck_catch; static u32 late_drop0;
 static int rb_io_late(void *kthread, int start) {
     (void)kthread;
     if (!io_on || late_on <= 0 || !io_fighting() || GetCurrentThreadId() != S.thread) return 0;
     if (!start) { late_made++; return 1; }
     if (rb_fast <= 0 && io_confirmed(we_sp_key + 1)) { late_real++; return 0; }   /* (nothing guessed: started now, by the barrier's own way) */
     if (!kernel_rb_late()) late_key = we_sp_key;
-    late_asked++;
+    late_asked++; if (rb_fast > 0) late_catch++;
     return 1;
 }
-static void rb_late_stuck(u32 n, const char *why) {   /* (on the main thread, under the kernel's lock) */
-    int open = !io_confirmed(we_sp_key + 1);
-    late_stuck += n;
-    if (open && io_fighting()) { io_unguarded++; InterlockedIncrement64(&io_row); }
-    io_force_save = 1;
-    if (late_stuck <= 10) fprintf(stderr, "[rb] late start: %u guest thread(s) started in the middle of logic frame %u (%s)%s\n", n, ld32(LOGIC_FRAME), why, open ? ": unguarded" : ", nothing guessed");
+/* how: 0 the main thread waits in the kernel, 1 for a thread not started yet, 2 it polls; ms: how long it has waited */
+static int rb_late_wait(int how, double ms) {
+    static double sent;
+    if (!io_fighting()) return 1;
+    u32 sp = we_sp_key;
+    int silent = io_peer_silent();
+    if (how == 2) ms = now_ms() - io_main_ms;   /* (since the last safe point; only a loop of 8 short waits or more comes here) */
+    if (!silent && !io_confirmed(sp + 1)) {   /* (in a catch-up too: else the other game takes this one for silent after 500 ms, and nobody sees the missing pads
+                                                * come. A guess found wrong in a frame still to be run again costs one more rollback) */
+        u32 at = rb_fast > 0 ? sp + (u32)rb_fast : sp;   /* (where the game was: the frame the time sync goes by. The hashes of frames not run again yet are 0) */
+        net_receive(at);
+        if (now_ms() - sent > 16) { net_send(at); sent = now_ms(); }
+    }
+    u32 n = kernel_rb_late();
+    if (io_confirmed(sp + 1)) {
+        late_in_frame += n; io_force_save = 1;
+        if (late_in_frame <= 10) fprintf(stderr, "[rb] late start: %u guest thread(s) started in logic frame %u, the main thread %s for %.0f ms (pads real through %u)\n", n, ld32(LOGIC_FRAME), how == 2 ? "polling" : "waiting", ms, rbn_confirmed());
+        return 1;
+    }
+    u32 mm = rbn_peek_mismatch();
+    int wrong = mm && mm <= sp + 1;
+    /* (polling: 400 ms, under the 500 ms without a safe point after which the other threads' events go on unguarded. A wait in the kernel
+     * lets those go after 50 ms already, so the barrier's bound is no second hole there) */
+    int over = ms > (how == 2 && io_max_ms > 400 ? 400 : io_max_ms);
+    if (!silent && !over && !(how == 1 && wrong)) return 0;
+    late_why[silent ? 0 : how == 1 && wrong ? 1 : wrong ? 2 : 3] += n; if (rb_fast > 0) late_stuck_catch += n;
+    late_stuck += n; io_unguarded++; InterlockedIncrement64(&io_row); io_force_save = 1;
+    if (late_stuck <= 10) fprintf(stderr, "[rb] late start: %u guest thread(s) started UNGUARDED in logic frame %u%s: the main thread %s for %.0f ms, %s\n", n, ld32(LOGIC_FRAME), rb_fast > 0 ? " (a catch-up)" : "",
+                                  how == 1 ? "waits for it" : how == 2 ? "polling" : "waiting", ms, silent ? "another player silent" : wrong ? "a wrong guess open" : "pads still guessed");
+    return 1;
 }
 /* (2026-12-24, SSBU_RB_LATE_END, default 1; 0: the wait for the pads before the end, above) A guest thread that ends in the fight ends
  * for the game at once, with no wait; only its host thread stays parked while a state kept has it alive (kernel.c, "late ends"). */
@@ -2774,7 +2801,6 @@ static int end_on = -1;
 #define END_MOST 64   /* (parked at once at most, kernel_rb_let_go's list: a movie's end makes 14; one more waits for the pads as before) */
 u32 kernel_rb_leaving(void);
 static int rb_end_late(void) { return io_on > 0 && end_on > 0 && io_fighting() && kernel_rb_leaving() < END_MOST; }
-static int rb_late_overdue(void) { return now_ms() - io_main_ms > 100; }
 static void rb_io_leave(int token) {
     if (token == 3) { io_force_save = 1; return; }
     if (token != 2) return;
@@ -2787,7 +2813,7 @@ static void rb_io_tick(void) {
         const char *e = getenv("SSBU_RB_LATE_START"), *st = getenv("SSBU_RB_IO_START");
         late_on = !(e && *e == '0') && !(st && *st == '0');
         fprintf(stderr, "[rb] late start: %s (SSBU_RB_LATE_START)\n", late_on ? "on" : "off");
-        kernel_rb_late_stuck = rb_late_stuck; kernel_rb_late_overdue = rb_late_overdue; kernel_rb_io_late = rb_io_late;
+        kernel_rb_late_wait = rb_late_wait; kernel_rb_io_late = rb_io_late;
         const char *en = getenv("SSBU_RB_LATE_END");
         end_on = !(en && *en == '0');
         fprintf(stderr, "[rb] late end: %s (SSBU_RB_LATE_END)\n", end_on ? "on" : "off");
@@ -2846,8 +2872,8 @@ static void rb_io_gate(u32 key) {
 }
 static void rb_io_loaded(void) { io_force_save = 0; AcquireSRWLockExclusive(&io_lock); io_want = io_inside = io_open = 0; io_gen++; ReleaseSRWLockExclusive(&io_lock); }
 static void rb_io_summary(void) {
-    if (late_made) fprintf(stderr, "[rb] late start (%s): the main thread made %lld guest thread(s) in this fight, frames run again included; %lld started at once with nothing guessed, %lld put off; %lld started at safe points, %lld with the main thread stuck; %u guest threads in the kernel's table (1024 at most)\n",
-                           late_on > 0 ? "on" : "off", late_made, late_real, late_asked, late_at_gate, late_stuck, kernel_rb_thread_count());
+    if (late_made) fprintf(stderr, "[rb] late start (%s): the main thread made %lld guest thread(s) in this fight, frames run again included; %lld started at once with nothing guessed, %lld put off, %lld of them in a catch-up; %u dropped by a load; %lld started at safe points, %lld in a frame with nothing guessed, %lld UNGUARDED (a player silent %lld, it waited for that thread %lld, over the bound with a wrong guess open %lld, with pads missing %lld; %lld in a catch-up); %u guest threads in the kernel's table\n",
+                           late_on > 0 ? "on" : "off", late_made, late_real, late_asked, late_catch, kernel_rb_dropped() - late_drop0, late_at_gate, late_in_frame, late_stuck, late_why[0], late_why[1], late_why[2], late_why[3], late_stuck_catch, kernel_rb_thread_count());
     static long long was[4];
     long long now[4]; kernel_rb_leaving_said(now);
     if (now[0] > was[0]) fprintf(stderr, "[rb] late end (%s): %lld guest thread(s) ended in this fight with no wait, ends run again included; %lld put back to before their end by a load; "
@@ -2898,7 +2924,7 @@ static void perf_summary(double sec, u32 logic) {
             net_rollbacks ? net_catch_ms / net_rollbacks : 0.0, net_catch_ms, fps, 100 * fps / 60, sec,
             (long long)io_req, io_sp_waits, io_wait_sum, io_wait_max, (long long)io_t_timeouts, io_m_timeouts, io_unguarded);
 }
-static void rb_io_reset(void) { late_asked = late_at_gate = late_stuck = late_real = late_made = 0; io_row = 0; io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
+static void rb_io_reset(void) { late_drop0 = kernel_rb_dropped(); late_why[0] = late_why[1] = late_why[2] = late_why[3] = late_stuck_catch = late_catch = late_asked = late_at_gate = late_in_frame = late_stuck = late_real = late_made = 0; io_row = 0; io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
 int rb_load_anyframe;        /* (hle_rb_state.c check: this load comes from the wait for the display, not from a safe point) */
 static void net_step(Cpu *c, u64 frame) {
     int bn_was_real = rb_fast <= 0;
