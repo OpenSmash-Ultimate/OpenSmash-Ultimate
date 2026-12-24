@@ -533,7 +533,7 @@ static void waiting_thread(Cpu *c, u32 ev, u32 *t) {
 }
 static void late_both_ways(Cpu *c) {
     u32 t, u, ev = new_event(c), base = alive_now(c), n = nthreads, drops = kernel_rb_dropped();
-    long long was[4], now[4];
+    long long was[6], now[6];
     const char *why;
     kernel_rb_leaving_said(was);
     rb_main_kthread = c->thread;   /* (only its starts are put off) */
