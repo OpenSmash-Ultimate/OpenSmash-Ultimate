@@ -27,6 +27,7 @@ import json
 import os
 import struct
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aes_ctr  # noqa: E402
@@ -51,6 +52,29 @@ except ImportError:                                                             
 
 def _log(line):   # (stderr: gamefiles.py --json keeps stdout for its answer)
     print(line, file=sys.stderr, flush=True)
+
+
+def _patiently(do, what):
+    """do(), tried again for about ten seconds when it is refused (PermissionError): on Windows an antivirus that reads
+    a new file, here one of 3.6 GB, holds it open meanwhile. The log says so when it was."""
+    began = time.monotonic()
+    for attempt in range(40):
+        try:
+            done = do()
+        except PermissionError:
+            if attempt == 39:
+                _log("[nsz] %s: still refused after %.1f s" % (what, time.monotonic() - began))
+                raise
+            time.sleep(0.25)
+        else:
+            if attempt:
+                _log("[nsz] %s: refused %d time(s), done after %.1f s" % (what, attempt, time.monotonic() - began))
+            return done
+
+
+def _cut(path, size):
+    with open(path, "r+b") as f:
+        f.truncate(size)
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -252,7 +276,7 @@ class Split:
     def save(self):
         with open(self.path + ".partial", "w", encoding="utf-8") as f:
             json.dump({"nca": self.nca, "end": self.end, "parts": self.parts}, f)
-        os.replace(self.path + ".partial", self.path)
+        _patiently(lambda: os.replace(self.path + ".partial", self.path), "the split copy's list")
 
     def read(self, off, size):
         """The decrypted bytes at `off` of the NCA."""
@@ -282,8 +306,7 @@ class Split:
             self.close()
             if os.path.getsize(path) < size:   # (the cut would fill it up with zeros)
                 raise ValueError("%s is shorter than it was made: run this again" % path)
-            with open(path, "r+b") as f:
-                f.truncate(size)
+            _patiently(lambda: _cut(path, size), "cutting " + os.path.basename(path))
             return True
         if rest or whole < size or os.path.normcase(body) == os.path.normcase(path):
             return False
@@ -301,13 +324,12 @@ class Split:
             # (said first: cut short between the two, a part is missing, and the plain copy is made again - whole)
             self.parts = [[path, size], [os.path.abspath(tail), whole - size]]
             self.save()
-            objcache._retried(lambda: os.replace(body, path))   # (an antivirus reads the new file: refused for a moment, it would be copied, 3.6 GB)
+            _patiently(lambda: os.replace(body, path), "moving " + os.path.basename(path))   # (given up, it is copied: 3.6 GB)
         except OSError:
             self.parts = was
             self.save()
             return False
-        with open(path, "r+b") as f:
-            f.truncate(size)
+        _patiently(lambda: _cut(path, size), "cutting " + os.path.basename(path))
         return True
 
 

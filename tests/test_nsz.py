@@ -274,11 +274,71 @@ class SplitTests(unittest.TestCase):
             return real(a, b)
         split = nsz.Split(out)
         self.addCleanup(split.close)
-        with mock.patch.object(nsz.os, 'replace', side_effect=replace), mock.patch.object(nsz.objcache.time, 'sleep'):
+        with mock.patch.object(nsz.os, 'replace', side_effect=replace), self.quick():
             self.assertTrue(split.take(str(self.top / 'patch.bin'), 0x20000))
         self.assertEqual(len(refused), 3)
         self.assertEqual((self.top / 'patch.bin').read_bytes(), plain_body()[:0x20000])
         self.check(out).close()
+
+    def test_refused_for_good(self):
+        """Held open all the time: not moved (it is copied then), and the split copy is as it was."""
+        out, real = self.make(), os.replace
+
+        def replace(a, b):
+            if str(a).endswith('.body'):
+                raise PermissionError(errno.EACCES, 'made up')
+            return real(a, b)
+        split = nsz.Split(out)
+        self.addCleanup(split.close)
+        was = [list(p) for p in split.parts]
+        with mock.patch.object(nsz.os, 'replace', side_effect=replace), self.quick() as sleep:
+            self.assertFalse(split.take(str(self.top / 'patch.bin'), 0x20000))
+        self.assertGreater(sleep.call_count, 30)
+        self.assertEqual([list(p) for p in nsz.Split(out).parts], was)
+        self.assertEqual(split.read(0x4000, 0x20000), plain_body()[:0x20000])
+        self.check(out).close()
+
+    def test_list_refused_for_a_moment(self):
+        out, real, refused = self.make(), os.replace, []
+
+        def replace(a, b):
+            if str(a).endswith('.split.partial') and len(refused) < 2:
+                refused.append(a)
+                raise PermissionError(errno.EACCES, 'made up')
+            return real(a, b)
+        split = nsz.Split(out)
+        self.addCleanup(split.close)
+        with mock.patch.object(nsz.os, 'replace', side_effect=replace), self.quick():
+            self.assertTrue(split.take(str(self.top / 'patch.bin'), 0x20000))
+        self.assertEqual(len(refused), 2)
+        self.check(out).close()
+
+    def test_cut_refused_for_a_moment(self):
+        """The cut to size, just after the move and when the file was there already."""
+        out, dest = self.make(), self.top / 'patch.bin'
+        for step in ('moved', 'there'):
+            with self.subTest(step):
+                refused, real = [], open
+
+                def opened(path, mode='r', *a, **k):
+                    if mode == 'r+b' and len(refused) < 2:
+                        refused.append(path)
+                        raise PermissionError(errno.EACCES, 'made up')
+                    return real(path, mode, *a, **k)
+                if step == 'there':
+                    with open(dest, 'ab') as f:
+                        f.write(b'more')   # (stopped before the cut)
+                split = nsz.Split(out)
+                self.addCleanup(split.close)
+                with mock.patch.object(nsz, 'open', opened, create=True), self.quick():
+                    self.assertTrue(split.take(str(dest), 0x20000))
+                self.assertEqual(len(refused), 2)
+                self.assertEqual(dest.read_bytes(), plain_body()[:0x20000])
+        self.check(out).close()
+
+    @staticmethod
+    def quick():
+        return mock.patch.object(nsz.time, 'sleep')
 
     @staticmethod
     def no_move(real):
