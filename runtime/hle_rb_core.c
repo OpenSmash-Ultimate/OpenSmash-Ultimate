@@ -1882,8 +1882,10 @@ static void rb_hist_add(u32 at, u32 to, int older) {
     int k = (int)(rb_hist_n++ % RB_HIST);
     rb_hist[k].at = at; rb_hist[k].to = to; rb_hist[k].depth = (int)(at - to); rb_hist[k].older = older;
 }
+static void setup_report(void);   /* (the match's set-up here and in the other game, beside record_before) */
 static void net_desync_dump(void) {
     fprintf(stderr, "[rb]   this thread's MXCSR now %08x\n", _mm_getcsr());
+    setup_report();
     fprintf(stderr, "[rb]   frames kept here (logic frame, pads all real when hashed or not, hash, each fighter):\n");
     u32 lo = ~0u;
     for (int k = 0; k < 64; k++) if (check_recs[k].key && check_recs[k].key < lo) lo = check_recs[k].key;
@@ -3809,6 +3811,7 @@ static u8 rules_blob[RULES_TOTAL];
 static u32 rules_id;
 static int rules_have;                       /* (the host: read at this set-up; a joiner: every chunk of rules_id come) */
 static unsigned rules_chunks;                /* (a joiner: which chunks of rules_id came, a bit each) */
+static char rules_note[120];                 /* (a joiner: why this match is not on the host's rules, for a desync's report; "": it is) */
 static void net_rules_send(int ask) {
     static u8 out[RBN_RULES_HEAD + RBN_RULES_CHUNK];
     static RbnRules r;
@@ -3845,6 +3848,7 @@ static int net_rules_take(const u8 *buf, int len) {
 }
 /* at player 1's record: the host reads and sends its rules; a joiner waits for them and writes them over its own */
 static void net_rules_setup(u64 st) {
+    rules_note[0] = 0;
     if (net_local == 0) {
         rules_have = 0;
         if (!readable(MELEE_INFO, RULE_BYTES) || !readable(STAGE_HIST, STAGE_HIST_BYTES) || !readable(STAGE_SEED, 4)) {
@@ -3878,8 +3882,13 @@ static void net_rules_setup(u64 st) {
         while (!rules_have && now_ms() - t0 < 600000) { net_hello(1); net_rules_send(1); net_wait_say("Waiting for the host's rules..."); Sleep(16); }   /* (ours asks for them) */
         net_wait_say(NULL);
     }
-    if (!rules_have) { fprintf(stderr, "[rb] handshake: no rules from the host after 10 min: this game's own (the match may differ)\n"); return; }
+    if (!rules_have) {
+        snprintf(rules_note, sizeof rules_note, "no rules came from the host");
+        fprintf(stderr, "[rb] handshake: no rules from the host after 10 min: this game's own (the match may differ)\n");
+        return;
+    }
     if (!readable(MELEE_INFO, RULE_BYTES) || !readable(STAGE_HIST, STAGE_HIST_BYTES) || !readable(STAGE_SEED, 4)) {
+        snprintf(rules_note, sizeof rules_note, "the rules aren't writable here");
         fprintf(stderr, "[rb] handshake: the rules aren't writable here: this game's own (the match may differ)\n");
         return;
     }
@@ -3889,8 +3898,9 @@ static void net_rules_setup(u64 st) {
     /* (two rulesets differ in their settings - stocks, time, item switches - not in most of the header: a header far from
      * this game's is no rule header, and stays unwritten) */
     if (differ > 256) {
-        fprintf(stderr, "[rb] handshake: the host's rule header differs from this game's in %u of %u bytes: not rules as known, left alone\n",
-                differ, RULE_BYTES);
+        snprintf(rules_note, sizeof rules_note, "%u of the rule block's %u bytes differ (from +%#x to +%#x), more than rules do: left alone", differ, RULE_BYTES, first, last);
+        fprintf(stderr, "[rb] handshake: WARNING: THE HOST'S RULES ARE NOT TAKEN: %u of the rule block's %u bytes differ from this game's (from +%#x to +%#x), "
+                "not rules as known: each game keeps its own, and the match goes apart if they differ in anything that counts\n", differ, RULE_BYTES, first, last);
         return;
     }
     for (u32 k = 2; k < RULE_BYTES; k++) if (ld8(MELEE_INFO + k) != rules_blob[k]) st8(MELEE_INFO + k, rules_blob[k]);
@@ -5202,6 +5212,53 @@ void rb_rand_draw(Cpu *c, GuestFn *orig, int which) {   /* (hle_rb_wraps.c: 0 ra
  * pad and the frame before alike. On its own PC a player's panel is a human's, set up as its controller joined; on the
  * others it is a CPU's panel turned human here. The whole panel state, as the select screen left it and as it goes to
  * the record builder, to set the two PCs' panels for one player side by side.) */
+/* (0.6.4) The set-up of the two games side by side. In the game's Online mode, a Battle Arena and a room the game sets the stage,
+ * its form, the hazards and the colours up itself, and rollback writes none of them: were they not alike, the games would go
+ * apart at the first thing that differs and no resync would heal it (as two test games with other hazards did). So each game
+ * there says its stage in its CHOICE too (the fields player 1's always had; an older version sends none and reads none of
+ * them there), what differs is logged, and a desync's report says both. Nothing is written over.
+ * SSBU_RB_TEST_HAZARDS=<0|1>, tests: a match that isn't the game's own Online one keeps this game's stage settings the same
+ * way, with the hazards set so: two games given 0 and 1 go apart as those would. */
+typedef struct SetUp { int said; u64 stage; u32 form; int hazards; } SetUp;
+static SetUp su_own, su_peer;
+static u8 su_entry[0x20];                  /* (su_own's whole stage entry, for this game's CHOICE) */
+static char su_colours[80];
+static int su_test_hazards(void) {
+    static int v = -2;
+    if (v == -2) { const char *e = getenv("SSBU_RB_TEST_HAZARDS"); v = e && (*e == '0' || *e == '1') ? *e - '0' : -1; }
+    return v;
+}
+static void setup_text(char *s, size_t n, const SetUp *u) {
+    if (!u->said) snprintf(s, n, "not said");
+    else snprintf(s, n, "stage %016llx form %u hazards %d", (unsigned long long)u->stage, u->form, u->hazards);
+}
+static SetUp setup_here(u64 sel) { SetUp u = {1, ld64(sel), ld32(sel + 8), ld8(SEL_HAZ)}; return u; }
+/* player idx's choice, come from its game, beside this game's own set-up (compare: neither is written over the other; both
+ * are as player 1's record was built, whichever player's record a game is at when it sends or hears) */
+static void setup_heard(int idx, const RbnChoice *pc, u64 st, int compare) {
+    if (pc->has_stage) {
+        memset(&su_peer, 0, sizeof su_peer);
+        su_peer.said = 1; su_peer.hazards = pc->hazards;
+        memcpy(&su_peer.stage, pc->stage, 8); memcpy(&su_peer.form, pc->stage + 8, 4);
+    }
+    if (!compare) return;
+    const SetUp own = su_own;
+    if (pc->has_stage && (own.stage != su_peer.stage || own.form != su_peer.form || own.hazards != su_peer.hazards)) {
+        char a[80], b[80];
+        setup_text(a, sizeof a, &own); setup_text(b, sizeof b, &su_peer);
+        fprintf(stderr, "[rb] handshake: WARNING: THE TWO GAMES' SET-UPS DIFFER: %s here, %s in player %d's game (nothing is changed)\n", a, b, idx + 1);
+    }
+    if (ld8(st + 0x90) != (u8)pc->colour) {
+        snprintf(su_colours, sizeof su_colours, "; player %d's colour %d here, %d there", idx + 1, ld8(st + 0x90), pc->colour);
+        fprintf(stderr, "[rb] handshake: WARNING: player %d's colour differs between the games: %d here, %d in its own (nothing is changed)\n", idx + 1, ld8(st + 0x90), pc->colour);
+    }
+}
+static void setup_report(void) {
+    char a[80], b[80];
+    setup_text(a, sizeof a, &su_own); setup_text(b, sizeof b, &su_peer);
+    fprintf(stderr, "[rb]   the match's set-up: here %s (hazards now %d); the other game's %s%s\n", a, readable(SEL_HAZ, 1) ? ld8(SEL_HAZ) : -1, b, su_colours);
+    fprintf(stderr, "[rb]   the host's rules: %s\n", net_local == 0 ? "this game's" : *rules_note ? rules_note : "taken");
+}
 static void panel_dump(const char *when, int idx, u64 st) {
     for (u32 o = 0; o < 0x460; o += 0x40) {
         char t[200]; size_t n = 0;
@@ -6186,7 +6243,14 @@ static void record_before_steps(Cpu *c) {
         fprintf(stderr, "[rb] handshake: panel %d as the select screen left it: type %u (0 human, 1 CPU, 3 none), controller slot %d, ui_chara %016llx, colour %d\n",
                 idx + 1, type, (int)slot, (unsigned long long)ld64(st + 0x88), ld8(st + 0x90));
         panel_dump("left", idx, st);
-        if (idx == 0) ch_have_mine = 0;   /* (a new set-up: this game's own choice read again) */
+        if (idx == 0) {
+            ch_have_mine = 0;   /* (a new set-up: this game's own choice read again) */
+            memset(&su_peer, 0, sizeof su_peer); su_colours[0] = 0;
+            if (!net_online && su_test_hazards() >= 0) st8(SEL_HAZ, (u8)su_test_hazards());
+            su_own = setup_here(sel);
+            for (int k = 0; k < 0x20; k++) su_entry[k] = ld8(sel + (u64)k);
+        }
+        int kept = net_online || su_test_hazards() >= 0;   /* (the stage as this game has it, not as player 1's game says) */
         if (net_local != 0 && rules_have) { st8(st + 5, rules_blob[RULES_TOTAL - 2]); st8(st + 0xa, rules_blob[RULES_TOTAL - 1]); }   /* (the host's rule kind and stocks) */
         /* This game's own player is the human panel its own controller joined (controller slot = this game's
          * player, as controllers_rollback_p<n>.ini puts it), at whichever index: the other slot may be a CPU,
@@ -6216,7 +6280,10 @@ static void record_before_steps(Cpu *c) {
             tag_mine(st);
             ch_mine.gc = hid_slot_is_gc((u32)net_local);
             if (ch_mine.gc) fprintf(stderr, "[rb] handshake: this game's player plays a GameCube controller: its slot is one on every PC\n");
-            if (net_local == 0) {
+            if (kept) {   /* (each keeps its own stage: every game says it, to compare) */
+                ch_mine.has_stage = 1; ch_mine.hazards = su_own.hazards;
+                memcpy(ch_mine.stage, su_entry, sizeof su_entry);
+            } else if (net_local == 0) {   /* (player 1's game says the stage) */
                 ch_mine.has_stage = 1; ch_mine.hazards = ld8(SEL_HAZ);
                 for (int k = 0; k < 0x20; k++) ch_mine.stage[k] = ld8(sel + (u64)k);
             }
@@ -6250,6 +6317,7 @@ static void record_before_steps(Cpu *c) {
                 while (!ch_have_peer[idx] && now_ms() - t0 < 600000) { net_hello(1); net_choice_send(1); net_wait_say("Waiting for the others to pick their fighters..."); Sleep(16); }   /* (ours asks for theirs) */
                 net_wait_say(NULL);
             }
+            if (ch_have_peer[idx]) setup_heard(idx, &ch_peer[idx], st, kept);
             if (ch_have_peer[idx] && net_online) {   /* (an Online match: both games have the same players, colours and stage) */
                 if (ch_peer[idx].chara != ld64(st + 0x88))
                     fprintf(stderr, "[rb] online: player %d's fighter differs between the games (%016llx here, %016llx there)\n", idx + 1,
@@ -6258,12 +6326,12 @@ static void record_before_steps(Cpu *c) {
                 const RbnChoice *pc = &ch_peer[idx];
                 u64 was = ld64(st + 0x88);
                 st64(st + 0x88, pc->chara); st8(st + 0x90, (u8)pc->colour);
-                if (pc->has_stage) {
+                if (pc->has_stage && !kept) {
                     for (int k = 0; k < 0x20; k++) st8(sel + (u64)k, pc->stage[k]);
                     st8(SEL_HAZ, (u8)pc->hazards);
                 }
                 fprintf(stderr, "[rb] handshake: player %d set from its game's choice (ui_chara %016llx, was %016llx; colour %d)%s\n", idx + 1,
-                        (unsigned long long)pc->chara, (unsigned long long)was, pc->colour, pc->has_stage ? "; the stage too" : "");
+                        (unsigned long long)pc->chara, (unsigned long long)was, pc->colour, pc->has_stage && !kept ? "; the stage too" : "");
             } else fprintf(stderr, "[rb] handshake: no choice from the other game after 10 min: player %d as this game has it\n", idx + 1);
         }
         /* every game builds the same players: human, each on its own controller slot (whatever joined the panel
@@ -6275,6 +6343,7 @@ static void record_before_steps(Cpu *c) {
         }
         /* (+ 0x450: 1 for a human's panel, 0 for a CPU's - tag research, 10-31; the PR's 0 for everyone left every
          * player on the default controls, the tag's own never applied: R jumped nowhere, gc1) */
+        if (!kept) su_own = setup_here(sel);   /* (the stage player 1's game said, written above) */
         st32(st + 0x78, 0); st32(st + 0x210, (u32)idx); st8(st + 0x450, 1);
         st8(st + 0x454, 0); st8(st + 0x455, 0); st32(st + 0x214, tag_given[idx]);
         panel_dump("built", idx, st);
