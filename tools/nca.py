@@ -279,6 +279,15 @@ def nsp_title_keys(path):
     return keys
 
 
+def container_cut(path):
+    """Whether an NSP or XCI ends before the last of the NCAs its table lists: a copy or a download cut short. (Not asked
+    of an .nsz's plain copy, whose bytes lie in several files: tools/nsz.py.)"""
+    if os.path.exists(path + ".split"):
+        return False
+    size = os.path.getsize(path)
+    return any(off + n > size for _name, off, n in container_files(path))
+
+
 def container_ncas(path, keydir, suffix=".nca"):
     """The NCAs in an NSP or XCI (or the bare .nca itself) whose names end in `suffix`, opened in
     place with the container's own tickets. Ones under a key we lack are skipped."""
@@ -562,6 +571,7 @@ def aoc_cfg(root, keydir, out, app, merge=False):
     cut short, on a drive that answers with an error - is named and left out: the others count."""
     found = {}   # application id -> {index: line}
     bad = []     # (path, why)
+    cut = set()  # (packages cut short of which something was read all the same)
 
     def meta(nca):
         if nca.content_type != 1:
@@ -589,6 +599,8 @@ def aoc_cfg(root, keydir, out, app, merge=False):
             if f.endswith(".nca"):
                 meta(Nca(path, keydir))
             elif f.lower().endswith(AOC_PACKAGES):   # (a game card dump can hold the DLC too)
+                if container_cut(path):   # (what says which DLC it is often lies at the end: gone, and nothing told of it)
+                    cut.add(path)
                 for _name, nca in nsp_ncas(path, keydir, ".cnmt.nca"):
                     meta(nca)
         except SystemExit:   # content under a title key we lack: not metadata
@@ -602,6 +614,11 @@ def aoc_cfg(root, keydir, out, app, merge=False):
             bad.append((path, why))
             print(f"WARNING: left out {path}: {why}. If it is DLC, copy or download that file again, then add it in the launcher: "
                   "Settings > DLC.", flush=True)
+            return
+        if path in cut:
+            bad.append((path, "it is incomplete (cut short)"))
+            print(f"WARNING: {path} is incomplete (cut short): DLC in it can be missing. Copy or download that file again, then add it in "
+                  "the launcher: Settings > DLC.", flush=True)
 
     roots = [root] if isinstance(root, str) else list(root)
     for r in roots:

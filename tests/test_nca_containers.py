@@ -245,6 +245,22 @@ class ContainerTests(unittest.TestCase):
             nca.aoc_cfg([str(folder / 'cut.nsp')], str(self.dir), str(out), 0x01006A800016E000, merge=True)
         self.assertEqual(out.read_bytes(), before)
 
+    def test_aoc_cfg_names_a_package_cut_before_its_description(self):
+        # (its table is whole, the .cnmt.nca at its end is gone: that is an NCA with no magic, which was passed over in silence)
+        whole = partition([('data.nca', b'd' * 0x1000), ('meta.cnmt.nca', b'm' * 0x1000)], False)
+        cut, full = self.dir / 'cut.nsp', self.dir / 'full.nsp'
+        cut.write_bytes(whole[:-0x1000])
+        full.write_bytes(whole)
+        self.assertEqual((nca.container_cut(str(cut)), nca.container_cut(str(full))), (True, False))
+        out, said = self.dir / 'aoc.cfg', io.StringIO()
+        with contextlib.redirect_stdout(said), self.assertRaisesRegex(SystemExit, r'cut\.nsp: it is incomplete'):
+            nca.aoc_cfg([str(cut)], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertRegex(said.getvalue(), r'WARNING: .*cut\.nsp is incomplete')
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):   # (whole, but no NCA of ours: as before, nothing said of it)
+            nca.aoc_cfg([str(full)], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertNotIn('WARNING', said.getvalue())
+
     def test_aoc_cfg_without_merge_writes_anew(self):
         # the build's first step 7: only what the folder holds
         self.aoc_meta(('hero.nsp', [(8, 0)]))
