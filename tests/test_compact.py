@@ -114,6 +114,29 @@ class CompactSettingTests(unittest.TestCase):
             with tree("on\n") as d:
                 self.assertEqual(C.run_from_env(d, log=lambda _m: None), 0)
 
+    def test_after_a_build_on_a_mac(self):
+        """build_game.py mac_disk_space: the modules' images and the fighters' files, then an older version's shader texts; off,
+        neither. What goes wrong is said, no more."""
+        import build_game as B
+        import shader_aot as S
+        did, said = [], []
+        with mock.patch.object(C, "files_of", lambda folder, _p, _r: [folder]), mock.patch.object(C, "sizes", lambda files: (0, 0)), \
+                mock.patch.object(C, "compress", lambda files, algo, **_k: did.append(os.path.basename(files[0]))), \
+                mock.patch.object(S, "drop_old_versions", lambda cache, log: did.append(os.path.basename(cache))), \
+                mock.patch.object(B, "log", said.append), mock.patch.dict(os.environ):
+            for name in ("SSBU_COMPACT", "SSBU_SHADER_DROP_UNUSED"):
+                os.environ.pop(name, None)
+            for setting, system, want in (("on\n", "darwin", ["nro", "modules", "shadercache"]), ("off\n", "darwin", [])):
+                did.clear()
+                with tree(setting) as d, mock.patch.object(C.sys, "platform", system):
+                    os.makedirs(os.path.join(d, "dump", "shadercache"), exist_ok=True)
+                    B.mac_disk_space(d)
+                self.assertEqual(did, want, (setting, system))
+            with tree("on\n") as d, mock.patch.object(C.sys, "platform", "darwin"), mock.patch.object(S, "drop_unused_on", side_effect=OSError("no")):
+                os.makedirs(os.path.join(d, "dump", "shadercache"), exist_ok=True)
+                B.mac_disk_space(d)
+            self.assertIn("  (disk space: no)", said)
+
 
 @unittest.skipUnless(sys.platform == "win32", "NTFS compression is Windows only")
 class CompactDriveTests(unittest.TestCase):

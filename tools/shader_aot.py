@@ -1932,11 +1932,12 @@ def drop_unused_translation(cache, spirv, log=None):
     return files, size
 
 
-OLD_FILE = re.compile(r"(?:g(\d+)\.[0-9a-f]{8}|v(\d+))_(?:vs|ps|cs)_[0-9a-f_]+\.(?:spv|dxbc)")
+MSL_VERSION = re.compile(r"#define SHADER_CACHE_MSL_VERSION \(SHADER_CACHE_VERSION \* 100 \+ (\d+)\)")
+OLD_FILE = re.compile(r"(?:g(\d+)\.[0-9a-f]{8}|v(\d+)|m(\d+))_(?:vs|ps|cs)_[0-9a-f_]+\.(?:spv|dxbc|metal)")
 
 
 def drop_old_versions(cache, log=None, seconds=None, busy=None):
-    """The shader files made by older versions of the translator: their names say so (SHADER_CACHE_SPV_VERSION, SHADER_CACHE_DXBC_VERSION),
+    """The shader files made by older versions of the translator: their names say so (SHADER_CACHE_SPV_VERSION, _DXBC_VERSION, macOS' _MSL_VERSION),
     and no program of this version opens them. An install updated from 0.6.3 kept 65,000 of them, 3.5 GB. Of today's version
     everything stays, both translations and Linux's (g1003, g1053, g1023, g1073), and so does anything newer. seconds: how long to go
     on at most (the rest at the next time); busy(): asked now and then, it stops this by raising. (files, bytes)."""
@@ -1944,6 +1945,7 @@ def drop_old_versions(cache, log=None, seconds=None, busy=None):
         with open(os.path.join(ROOT, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
             text = f.read()
         major, spv, dxbc = cache_version(), int(SPV_VERSION.search(text).group(1)), int(dxbc_version())
+        msl = major * 100 + int(MSL_VERSION.search(text).group(1))
         steps = [int(re.search(rf"#define SHADER_CACHE_SPV_{n} (\d+)", text).group(1)) for n in ("EXACT_F16", "VERTEX_INPUT")]
     except (OSError, AttributeError, TypeError, ValueError):   # (a header this cannot read: nothing is old)
         return 0, 0
@@ -1956,6 +1958,8 @@ def drop_old_versions(cache, log=None, seconds=None, busy=None):
             return False
         if m.group(2):
             return int(m.group(2)) < dxbc
+        if m.group(3):   # (the packs, ahead_m<version>.pack: tools/mac/shader_ahead.py's own)
+            return int(m.group(3)) < msl
         if int(m.group(1)) in today:
             return False
         of, revision = divmod(int(m.group(1)), 100)

@@ -114,13 +114,16 @@ class OldVersions(unittest.TestCase):
         self.cache = d.name
         v, d = S.cache_version() * 100 + int(S.SPV_VERSION.search(Path(
             S.ROOT, "runtime", "gpu_shader_cache.h").read_text(encoding="utf-8")).group(1)), S.dxbc_version()
-        t = self.TAIL
+        t, m = self.TAIL, int(S.cache_version()) * 100 + int(S.MSL_VERSION.search(Path(
+            S.ROOT, "runtime", "gpu_shader_cache.h").read_text(encoding="utf-8")).group(1))
         self.keep = [f"g{v + n}.01100600{t % ('vs', 1)}.spv" for n in (0, 20, 50, 70)] + [
             f"g{v}.01110000{t % ('ps', 2)}.spv",   # (another glslang's: not told apart by age)
             f"g{v + 1}.01100600{t % ('cs', 3)}.spv", f"v{d}{t % ('ps', 4)}.dxbc", f"v{d + 1}{t % ('ps', 4)}.dxbc",   # (newer: the player went back a version)
-            "complete.txt", "vulkan_1002_73bf.pipelines", "g999.spv", "warm_picks.txt", "vulkan_1002_73bf.warm"]
+            f"m{m}{t % ('vs', 1)}.metal", f"m{m + 1}{t % ('ps', 2)}.metal", f"ahead_m{m}.pack", f"ahead_m{m - 1}.pack", "metal_made.bin",
+            "metal_pipelines.warm", "complete.txt", "vulkan_1002_73bf.pipelines", "g999.spv", "warm_picks.txt", "vulkan_1002_73bf.warm"]
         self.old = [f"g{v - 1 + n}.01100600{t % ('vs', 5)}.spv" for n in (0, 20, 50, 70)] + [
-            f"g{v - 100}.01100600{t % ('ps', 6)}.spv", f"v{d - 1}{t % ('vs', 7)}.dxbc"]
+            f"g{v - 100}.01100600{t % ('ps', 6)}.spv", f"v{d - 1}{t % ('vs', 7)}.dxbc",
+            f"m{m - 1}{t % ('vs', 8)}.metal", f"m{m - 100}{t % ('cs', 9)}.metal"]
         for n in self.keep + self.old:
             Path(self.cache, n).write_bytes(b"x" * 100)
 
@@ -162,6 +165,7 @@ class OldVersions(unittest.TestCase):
         header = (Path(S.ROOT) / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")
         self.assertIn('"%s/v%u_%s_%016llx_%08x_%016llx.dxbc"', header)
         self.assertIn('"%s/g%u.%08x_%s_%016llx_%08x_%016llx.spv"', header)
+        self.assertIn('"%s/m%u_%s_%016llx_%08x_%016llx.metal"', header)
 
     def test_on_and_off_with_the_others(self):
         text = (Path(S.ROOT) / "tools" / "shader_aot.py").read_text(encoding="utf-8")
