@@ -26,6 +26,7 @@
 #include "gpu_metal.h"
 #include "kernel_watch.h"   /* (kernel_write_watch) */
 #include "gpu_menu.h"
+#include "gpu_texture_keep.h"
 #include <dirent.h>
 #include <math.h>
 #include <mach/mach.h>
@@ -2709,10 +2710,31 @@ static Bound get_texture(const u32 *tic, int type, int shadow) {
     t->guest = g; t->size = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented; t->integer = k.integer;
     memcpy(t->tic, tic, 32); t->sample_hash = sh; t->used = ++tick;
     gfx_stat_textures++;
+    tex_keep_made(g, tic);
 bind:;
     id<MTLTexture> v = as_type(t->tex, type, &t->view[type & 7]);
     if (!v || (shadow && !depth_like(v.pixelFormat))) return none;
     return (Bound){v, NULL, t->integer};
+}
+
+/* (each frame shown) Old textures given back in menus and loading: gpu_texture_keep.h's rule, as with the other renderers. The
+ * budget: an eighth of what Metal recommends an app to hold, as if that were the card's memory. A draw recorded with one keeps it. */
+static TexKeep tex_keep;
+static void textures_give_back(void) {
+    if (!tex_keep.on) tex_keep_start(&tex_keep, dev.recommendedMaxWorkingSetSize);
+    if (!tex_keep_frame(&tex_keep, tick)) return;
+    for (int looks = 0, drops = 0; looks < TEX_KEEP_LOOKS && drops < TEX_KEEP_DROPS; looks++) {
+        int i = tex_keep_next(&tex_keep, ntextures);
+        if (i < 0) break;
+        Texture *t = &textures[i];
+        if (!t->tex) continue;
+        u64 bytes = t->tex.allocatedSize;
+        if (!tex_keep_old(&tex_keep, t->used)) { tex_keep.pass_bytes += bytes; continue; }
+        tex_keep_dropped(&tex_keep, t->guest, t->tic, bytes);
+        for (u32 k = 0; k < 8; k++) t->view[k] = nil;
+        t->tex = nil;
+        drops++;
+    }
 }
 
 /* Samplers by their 32-byte descriptors (TSC), and state objects by their descriptions (below):
@@ -4472,6 +4494,7 @@ void gfx_present(u64 guest, u32 width, u32 height) {
     hitch_present();
     if (draw_logging) save_sampled();
     gfx_stat_presented++;
+    textures_give_back();
     note_writes();
     static int logged, frames_logged, frames_to_log;
     static const char *after_compute = (const char *)1;
