@@ -2114,7 +2114,7 @@ static Resident *input_buffer(u64 va, u64 size) {
  * watch's word drew Donkey Kong pale (a launch's results put in guest memory while its program is learned): what changes
  * never gets that far here, and a kept one is compared again when the watch or a command says it was written, and every
  * STILL_AGAIN frames whatever they say. One that did change is uploaded as before for STILL_PAUSE frames.
- * SSBU_VK_STILL=0: off. */
+ * SSBU_VK_STILL=0: off; =2: every use compared too (a test: a kept one found old and not reported written is counted). */
 #define STILL_SETS 256
 #define STILL_WAYS 4
 #define STILL_FRAMES 30
@@ -2123,7 +2123,7 @@ static Resident *input_buffer(u64 va, u64 size) {
 #define STILL_BYTES (96ull << 20)
 typedef struct Still { u64 va, guest, seen, wseq, batch, frame, used, again, paused_to; u32 size, same; VkBuffer buf; Alloc mem; VkBufferView view; u8 *shadow; } Still;
 static Still stills[STILL_SETS * STILL_WAYS];
-static u64 still_bytes, vk_stat_still_hits, vk_stat_still_made, vk_stat_still_changed, vk_stat_still_saved;
+static u64 still_bytes, still_bytes_most, vk_stat_still_hits, vk_stat_still_made, vk_stat_still_changed, vk_stat_still_saved, vk_stat_still_late, vk_stat_still_stale;
 static void still_drop(Still *e) {
     if (e->buf) bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, e->view});
     if (e->shadow) { free(e->shadow); still_bytes -= e->size; }
@@ -2154,7 +2154,7 @@ static int still_make(Still *e) {   /* the bytes compared all along, onto the ca
 /* The kept buffer of a vertex stream, or NULL: uploaded with the rest. */
 static VkBufferView still_stream(u64 va, u32 size) {
     static int on = -1;
-    if (on < 0) { const char *v = getenv("SSBU_VK_STILL"); on = !(v && *v == '0'); }
+    if (on < 0) { const char *v = getenv("SSBU_VK_STILL"); on = v && *v ? atoi(v) : 1; }
     if (!on || size < 0x4000 || size > (8u << 20) || size / 4 > limits.maxTexelBufferElements) return VK_NULL_HANDLE;
     u64 g = gpu_va_contig(va, size), now = gfx_stat_presented;
     if (!g || !watched(g, size) || gone_in(P(void, g), size)) return VK_NULL_HANDLE;
@@ -2175,6 +2175,7 @@ static VkBufferView still_stream(u64 va, u32 size) {
         watch_written(g, size, &e->seen);   /* (before reading: a write meanwhile is news next time) */
         if (!(e->shadow = malloc(size))) { memset(e, 0, sizeof *e); return VK_NULL_HANDLE; }
         still_bytes += size;
+        if (still_bytes > still_bytes_most) still_bytes_most = still_bytes;
         if (!guest_read(e->shadow, P(void, g), size)) still_drop(e);
         return VK_NULL_HANDLE;
     }
@@ -2200,6 +2201,11 @@ static VkBufferView still_stream(u64 va, u32 size) {
         e->again = now + STILL_AGAIN + (va >> 4) % 32;   /* (not all of them in one frame) */
     }
     if (!e->buf && (e->same < STILL_FRAMES || !still_make(e))) return VK_NULL_HANDLE;
+    if (on == 2 && !look && !guest_same(e->shadow, P(void, g), size)) {   /* (written since this submission's question, or missed) */
+        u64 seen = e->seen;
+        if (watch_written(g, size, &seen)) vk_stat_still_late++;
+        else if (!vk_stat_still_stale++) printf("[gpu] a kept vertex stream was OLD: %llx, %u bytes, frame %llu\n", (unsigned long long)g, size, (unsigned long long)now);
+    }
     vk_stat_still_hits++;
     vk_stat_still_saved += size;
     return e->view;
@@ -7260,6 +7266,11 @@ static void vk_status_lines(void) {
                     "learning's read-back %.2f; compute inputs taken again %llu (%llu MB)\n",
             vk_ns_launch[0] / 1e9, vk_ns_launch[1] / 1e9, vk_ns_launch[2] / 1e9, vk_ns_launch[3] / 1e9, vk_ns_launch[4] / 1e9, vk_ns_launch[5] / 1e9,
             vk_stat_input_refills, vk_stat_input_refill_bytes >> 20);
+#ifdef __linux__
+    fprintf(stderr, "[status] vulkan kept vertex streams: %llu made, %llu uses (%llu MB not uploaded), %llu found changed; %.1f MB of the card now, %.1f at most (limit %llu)%s",
+            vk_stat_still_made, vk_stat_still_hits, vk_stat_still_saved >> 20, vk_stat_still_changed, still_bytes / 1048576.0, still_bytes_most / 1048576.0, STILL_BYTES >> 20, vk_stat_still_late || vk_stat_still_stale ? "" : "\n");
+    if (vk_stat_still_late || vk_stat_still_stale) fprintf(stderr, "; compared at every use: %llu written meanwhile, %llu OLD\n", vk_stat_still_late, vk_stat_still_stale);
+#endif
     if (warm_nrecords)
         fprintf(stderr, "[status] vulkan warm start: %u pipelines and programs listed, %lld programs loaded (%llu taken by draws), %lld pipelines made (%llu drawn with), %ld left out%s\n",
                 warm_nrecords, (long long)vk_stat_warm_loaded, vk_stat_warm_taken, (long long)vk_stat_warm_pipelines, vk_stat_warm_used, (long)warm_left,
