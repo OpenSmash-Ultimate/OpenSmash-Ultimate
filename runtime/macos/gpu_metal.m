@@ -1120,7 +1120,7 @@ static DWORD WINAPI compiler_main(void *arg) {
             }
             AcquireSRWLockExclusive(&jobs_lock);
             if (id >= warm_thread_base || (!job_queue[0].head && !job_queue[1].head))
-                SleepConditionVariableSRW(&jobs_cv, &jobs_lock, warm_left ? 100 : id >= warm_thread_base ? 1000 : INFINITE, 0);
+                SleepConditionVariableSRW(&jobs_cv, &jobs_lock, warm_left ? 100 : 1000, 0);
             ReleaseSRWLockExclusive(&jobs_lock);
             continue;
         }

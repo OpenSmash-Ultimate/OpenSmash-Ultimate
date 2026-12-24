@@ -299,7 +299,10 @@ static int fight_now(void) { return game_fight_on() && !game_fight_stale(); }   
 static LONG warm_from(WarmGroup *g, int keep) {
     while (g->next < g->n) {
         u32 i = g->idx[g->next++];
-        if (warm_state[i] && !(keep && warm_state[i] == 3)) continue;
+        if (warm_state[i] && !(keep && warm_state[i] == 3)) {
+            if (keep) warm_keep[i] = 1;   /* (being made to be given back: warm_job) */
+            continue;
+        }
         if (keep) warm_keep[i] = 1;
         warm_state[i] = 1;
         return (LONG)i;
@@ -395,6 +398,11 @@ static void made_load(void) {
 static void warm_job(struct Compiler *me, u32 i, int keep) {
     warm_make(me, i, keep);
     AcquireSRWLockExclusive(&warm_lock);
+    if (!keep && warm_keep[i]) {   /* (a match asked for it meanwhile, and waits) */
+        ReleaseSRWLockExclusive(&warm_lock);
+        warm_make(me, i, keep = 1);
+        AcquireSRWLockExclusive(&warm_lock);
+    }
     warm_state[i] = keep ? 2 : 3;
     u32 n = keep ? ++warm_stat.made : ++warm_stat.dropped;
     ReleaseSRWLockExclusive(&warm_lock);
