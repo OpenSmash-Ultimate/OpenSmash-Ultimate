@@ -18,13 +18,22 @@
  *
  * The fix: Close first empties those lists itself, under the lock - what the next call does
  * anyway. Then no free buffer is listed while `pending` is gone: only Open lists buffers again,
- * after it has made a new `pending`. */
+ * after it has made a new `pending`.
+ *
+ * And the renderer's Flush (main+0x36f6620, which the player's Seek calls among others): it empties the
+ * lists and fills the free one again from the pool, whether there is a `pending` or not. Between Close
+ * and Open that brings the race back, with buffers over a pool that Close has freed (the same null read on
+ * the event thread was still reported from 0.6.3 and 0.6.4-rc.3). So a Flush of a closed renderer
+ * only empties the lists, as Close leaves them; Open always makes `pending` first and lists the
+ * buffers itself. */
 #include <stdio.h>
 
 #include "host.h"
 
 #define RENDERER_FREE 0x70   /* std::vector<movie::Buffer>: PCM buffers to fill */
 #define RENDERER_FULL 0x88   /* std::vector<movie::Buffer>: PCM buffers filled, for the audio out callback */
+#define RENDERER_INPUT 0x58  /* the decoder's outputs waiting, begin and end */
+#define RENDERER_PENDING 0xA0   /* movie::Buffer *: from Open to Close */
 #define RENDERER_LOCK 0xB8   /* std::mutex */
 #define BUFFER_SIZE 0x40     /* sizeof(movie::Buffer) */
 
@@ -48,6 +57,28 @@ HLE_WRAP(71036f6400) {
     c->x[0] = renderer;
     c->x[30] = lr;
     f_71036f6400_orig(c);
+}
+
+/* The audio renderer's Flush. */
+/* signature: 16 words, sha256 6dc7bed1914778a4 */
+HLE_WRAP(71036f6620) {
+    u64 renderer = c->x[0], lr = c->x[30];
+    rt_callsym(c, "_ZNSt3__15mutex4lockEv", 1, renderer + RENDERER_LOCK);
+    int closed = !ld64(renderer + RENDERER_PENDING);
+    if (closed) {
+        st64(renderer + RENDERER_INPUT + 8, ld64(renderer + RENDERER_INPUT));   /* (as Flush does) */
+        empty_buffers(c, renderer + RENDERER_FREE);
+        empty_buffers(c, renderer + RENDERER_FULL);
+    }
+    rt_callsym(c, "_ZNSt3__15mutex6unlockEv", 1, renderer + RENDERER_LOCK);
+    c->x[0] = renderer;
+    c->x[30] = lr;
+    if (closed) {
+        static int said;
+        if (said++ < 4) fprintf(stderr, "[movie] a flush of a closed audio renderer: no buffer listed\n");
+        return;
+    }
+    f_71036f6620_orig(c);
 }
 
 /* ---- the player's pre-roll ---------------------------------------------------------------
