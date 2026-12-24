@@ -26,6 +26,7 @@ import bisect
 import os
 import struct
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, under any Python: the installer's own keeps this folder out)
 
@@ -360,10 +361,22 @@ def read_crypt(cfg):
             for line in f.read().splitlines():
                 p = line.split("\t")
                 if len(p) == 6:
-                    out.setdefault(_same(p[0]), []).append((int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])))
+                    region, have = (int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])), out.setdefault(_same(p[0]), [])
+                    if region not in have:   # (a line that is there twice would have its bytes decrypted twice: encrypted again)
+                        have.append(region)
     except (OSError, ValueError):
         pass
     return out
+
+
+def put_in_place(new, name):
+    """`new` renamed to `name`, tried again for a second where a scanner has one of them open for a moment (Windows: access denied)."""
+    for i in range(20):
+        try:
+            return os.replace(new, name)
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(new, name)
 
 
 def add_crypt(cfg, path, start, end, nca, key, counter):
@@ -376,8 +389,11 @@ def add_crypt(cfg, path, start, end, nca, key, counter):
     except OSError:
         pass
     os.makedirs(os.path.dirname(name), exist_ok=True)
-    with open(name, "w", encoding="utf-8", newline="\n") as f:
+    with open(name + ".partial", "w", encoding="utf-8", newline="\n") as f:   # (whole or not at all, also when the PC stops in the middle)
         f.writelines(l + "\n" for l in keep + [f"{os.path.abspath(path)}\t{start}\t{end}\t{nca}\t{key.hex()}\t{counter.hex()}"])
+        f.flush()
+        os.fsync(f.fileno())
+    put_in_place(name + ".partial", name)
 
 
 class CryptFile:
