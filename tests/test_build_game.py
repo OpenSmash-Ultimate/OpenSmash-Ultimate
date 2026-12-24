@@ -1,6 +1,7 @@
 from pathlib import Path
 import io
 import os
+import platform
 import runpy
 import shutil
 import subprocess
@@ -1077,7 +1078,7 @@ class MacWritersTests(unittest.TestCase):
     """The processes writing the C on macOS: a processor each with our own compiler, what the memory holds with clang's."""
     def test_writers(self):
         def writers(machine, **env):
-            with mock.patch.object(os, 'uname', lambda: types.SimpleNamespace(machine=machine), create=True), \
+            with mock.patch.object(platform, 'machine', lambda: machine), \
                     mock.patch.object(os, 'cpu_count', lambda: 8), mock.patch.dict(os.environ, env):
                 if not env:
                     os.environ.pop('SSBU_OCC', None)
