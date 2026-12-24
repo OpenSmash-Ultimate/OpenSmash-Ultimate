@@ -55,6 +55,7 @@ static BOOL test_move(LPCSTR from, LPCSTR to, DWORD flags) {
 #define MoveFileExA test_move
 #include "../../runtime/hle_fs.c"
 char rt_romfs_warning[320];   /* (host.c's, not linked here) */
+unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c's) */
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
@@ -365,6 +366,7 @@ static void checks_all(DWORD live_pid) {
     ready();
 
     /* romfs.unverified.txt beside romfs.cfg: one line for every crash report (host.c), its blocks counted */
+    CHECK(rt_romfs_blocks_open == 2, "the unconfirmed blocks' count: %u", rt_romfs_blocks_open);
     CHECK(strstr(rt_romfs_warning, "game data: 2 blocks of 16 KB unconfirmed") == rt_romfs_warning, "the unconfirmed blocks' line: %s", rt_romfs_warning);
 
     /* the RomFS and the cache: no journal */
