@@ -2517,6 +2517,13 @@ function Invoke-UpdateGameBuild {
         foreach ($line in $first) { Write-Info $line.Trim() }
         $env:SSBU_COMPILER_CHECK_SOFT = '1'   # (build_game.py's own check: a warning too, no compiler download)
     }
+    elseif (-not $compiler.Ok -and $compiler.Output -match 'compiler on this PC is too old') {
+        # (an install that follows main, or one with SSBU_CLANG: only a release's update gets a newer compiler by itself, above)
+        $how = 'Connect to the internet, open Setup and press Set up and build again: OpenSmash gets a compiler of its own, and the old one can stay.'
+        if ($env:SSBU_CLANG) { $how = 'The setting SSBU_CLANG names it: remove that setting, or name a newer compiler, then retry the update.' }
+        throw ("The compiler on this PC is too old for this version of OpenSmash, so the update can not be finished and the game " +
+               "does not start until this is done. $how`n" + $compiler.Output)
+    }
     elseif (-not $compiler.Ok) {
         throw ("The game compiler is not ready. Open Setup to repair the compiler, then retry the update. If an antivirus " +
                "removed or locked files in this folder (deps\llvm, deps\msvc), add the OpenSmash folder as an exclusion first.`n" +
