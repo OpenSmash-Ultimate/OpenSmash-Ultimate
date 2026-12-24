@@ -630,17 +630,21 @@ int kernel_rb_wanted;   /* (hle_rb_core.c, before its first kernel_rb_switch: di
  * leave it off. Offline nothing changes: no write watch, no savestates) */
 int kernel_rb_online;
 /* Whether this system's game may turn rollback netplay on by itself (the Online setting, --online's default, run-ahead):
- * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
- * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
- * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
- * Rollback netcode says so (gpu_menu.c). macOS: yes since 0.6.4 (up to 0.6.3 with SSBU_RB=1 only); the way back is
- * Windows': that row, or SSBU_RB=0. */
+ * Windows yes; Linux too since 0.6.4, SSBU_RB_LINUX=0 the way back to the game's own netcode there. 0.6.0 had it on (PR #737),
+ * and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's wait
+ * (CRASH_060_START_1412.md): a load put back the stack's end, where glibc keeps what the kernel watches (rseq); 0.6.1 turned
+ * it off, and win32.c's StackBase now ends below it (tests/test_thread_stack.py). Off by itself where the kernel has no write
+ * watch of its own (before Linux 6.7, win32.c's page protection: rollback was never played on it); SSBU_RB_LINUX=1 turns it on
+ * there too. SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online > Rollback netcode says so (gpu_menu.c).
+ * macOS: yes since 0.6.4 (up to 0.6.3 with SSBU_RB=1 only); the way back is Windows': that row, or SSBU_RB=0. */
 int kernel_rb_auto_allowed(void) {
 #if defined(_WIN32) || defined(__APPLE__)
     return 1;
 #elif defined(__linux__)
     const char *l = getenv("SSBU_RB_LINUX");
-    return l && *l && *l != '0';
+    if (l && *l) return *l != '0';
+    const char *rt_ww_mode(void);   /* (linux/win32.c: "kernel (...)", or "page protection (fallback)") */
+    return rt_ww_mode()[0] == 'k';
 #else
     return 0;
 #endif
@@ -649,7 +653,7 @@ int kernel_rb_switch(void) {
     const char *v = getenv("SSBU_RB");
     if (v && *v && *v != '0') return 1;
 #if defined(_WIN32) || defined(__linux__)
-    if (!kernel_rb_auto_allowed()) return 0;   /* (Linux without SSBU_RB_LINUX=1: the game's own netcode, as in 0.5.9) */
+    if (!kernel_rb_auto_allowed()) return 0;   /* (Linux with SSBU_RB_LINUX=0, or a kernel before 6.7: the game's own netcode) */
     /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
      * the write watch, as run-ahead does) */
     if (kernel_rb_wanted || kernel_rb_online) return 1;

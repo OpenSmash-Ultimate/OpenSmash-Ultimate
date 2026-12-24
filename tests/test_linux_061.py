@@ -1,5 +1,5 @@
-"""0.6.1's Linux hotfix: rollback netplay off on Linux unless SSBU_RB_LINUX=1 (0.6.0's first rollback crashed there),
-the settings menu saying so, and the runtime's build kept going on compilers newer than CI's (Steam Deck, CachyOS)."""
+"""Rollback netplay on Linux: on by default since 0.6.4 (0.6.1 had it off: 0.6.0's first rollback crashed there), off with
+SSBU_RB_LINUX=0 or a kernel without its own write watch, the settings menu saying so, and the runtime's build kept going on compilers newer than CI's (Steam Deck, CachyOS)."""
 import os
 import re
 import unittest
@@ -12,22 +12,32 @@ def read(*path):
         return f.read()
 
 
-class LinuxRollbackOff(unittest.TestCase):
+class LinuxRollback(unittest.TestCase):
     def test_switch(self):
         k = read("runtime", "kernel.c")
         allowed = k[k.index("int kernel_rb_auto_allowed(void) {"):k.index("int kernel_rb_switch(void) {")]
         self.assertRegex(allowed, r"#if defined\(_WIN32\)[^\n]*\s+return 1;", "Windows unchanged")
-        self.assertIn('getenv("SSBU_RB_LINUX")', allowed)
+        linux = allowed[allowed.index("defined(__linux__)"):allowed.index("#else")]
+        self.assertIn('getenv("SSBU_RB_LINUX")', linux)
+        self.assertIn("if (l && *l) return *l != '0';", linux, "set: 0 off, anything else on")
+        self.assertIn("return rt_ww_mode()[0] == 'k';", linux, "not set: on where the kernel lists the written pages")
+        w = read("runtime", "linux", "win32.c")
+        self.assertIn('return ww_mode == WW_SCAN ? "kernel (userfaultfd + PAGEMAP_SCAN)" : "page protection (fallback)";', w)
         self.assertRegex(allowed, r"#if[^\n]*defined\(__APPLE__\)\s+return 1;", "macOS: by default too, since 0.6.4")
         switch = k[k.index("int kernel_rb_switch(void) {"):]
         switch = switch[:switch.index("\n}\n")]
         self.assertLess(switch.index('getenv("SSBU_RB")'), switch.index("kernel_rb_auto_allowed()"), "SSBU_RB=1 still turns it on")
         self.assertLess(switch.index("kernel_rb_auto_allowed()"), switch.index("kernel_rb_wanted || kernel_rb_online"))
 
+    def test_log(self):
+        c = read("runtime", "hle_rb_core.c")
+        self.assertIn('"[rb] rollback netplay off: the game\'s own netcode (%s)\\n"', c)
+        self.assertNotIn("off on Linux for now", c)
+
     def test_menu(self):
         m = read("runtime", "gpu_menu.c")
         self.assertIn("if (kernel_rb_auto_allowed()) {", m)
-        self.assertIn('r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",', m, "Linux: shown off, not a choice")
+        self.assertIn('r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",', m, "Linux where it is off: shown so, not a choice")
         self.assertIn("int kernel_rb_auto_allowed(void) { return 1; }", read("tools", "dev", "lobbymenutest.c"))
 
     def test_mac_folder_first(self):

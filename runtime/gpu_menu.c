@@ -1492,14 +1492,14 @@ static void build(void)
                 snprintf(r->value, sizeof r->value, ui_text("Auto"));
         }
         {   /* (rollback netplay: hle_rb_core.c) */
-            int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows and macOS; Linux only with SSBU_RB_LINUX=1, 0.6.1) */
+            int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows and macOS; Linux but for SSBU_RB_LINUX=0 or a kernel before 6.7) */
             if (kernel_rb_auto_allowed()) {
                 r = add(R_NET_ROLLBACK, K_CHOICE, W_RESTART, "Rollback netcode",
                         "On: Quickplay and Local Wireless room matches are played with rollback when the other player has it on too (your inputs answer at once). Off: the game's own netcode.");
                 snprintf(r->value, sizeof r->value, "%s", on_off(net.rollback));
             } else {   /* (Linux: off and not a choice, whatever online_rollback.txt says - kernel_rb_switch) */
                 r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",
-                        "Not available on Linux yet: matches use the game's own netcode. Rollback on Linux is being fixed.");
+                        "Off on this PC: it needs Linux 6.7 or newer, or SSBU_RB_LINUX=0 is set. Matches use the game's own netcode.");
                 snprintf(r->value, sizeof r->value, "%s", on_off(0));
             }
         }
