@@ -86,6 +86,32 @@ The keyboard plays as player 1, together with player 1's pad if there is one. Th
 
 An arrow key pushes the stick all the way at once, which the game takes as a flick: your fighter dashes, and down drops through a platform. Hold <kbd>Shift</kbd> (the `WALK` key) to push it part way instead: sideways walks and gives tilt attacks with A, down crouches on a platform without dropping through.
 
+#### Leverless keyboard controls
+
+**Controllers → Keyboard controls → Leverless (WASD)** in the [settings](#settings) makes the keyboard play like a leverless controller, with the logic of [HayBox](https://github.com/JonnyHaystack/HayBox)'s Ultimate mode. It has keys of its own, so your other keys stay as they are when you switch back. Change them under **Keyboard keys...** or in `[leverless]` in `controllers.ini`:
+
+| Switch button | Keyboard |
+| :--- | :--- |
+| Left stick | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> |
+| Modifier (`MODX`) | Hold <kbd>Shift</kbd> |
+| A / B | <kbd>U</kbd> / <kbd>O</kbd> |
+| X / Y (jump) | <kbd>Space</kbd> / <kbd>N</kbd> |
+| L / R (grab) | <kbd>Q</kbd> / <kbd>P</kbd> |
+| ZL / ZR (shield) | <kbd>E</kbd> / <kbd>;</kbd> |
+| Right stick | <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> |
+| D-pad (taunts) | Arrow keys |
+| + / − | <kbd>Enter</kbd> / <kbd>Backspace</kbd> |
+
+- **Opposite directions:** the one you pressed last wins, on both sticks. Let it go and the first one is back.
+- **Modifier** held: walk instead of dash, tilts with A, a shield tilt with ZL or ZR, and a crouch that doesn't drop through a platform. With a diagonal: an up special angle, or an angled forward smash with the right stick.
+- **Angles:** with the modifier and a diagonal held, each right stick key gives another angle; hold B too for a longer push at about the same angle.
+
+HayBox has a second modifier, `MODY`, with no key by default. Give it one and the two act as HayBox's own: `MODX` for a faster walk and shallow angles, `MODY` for a slower walk, the crouch and steep angles, and both held turn the right stick's keys into the d-pad.
+
+On Windows, tapping <kbd>Shift</kbd> five times in a row asks to turn on Sticky Keys: turn that shortcut off in Windows' accessibility settings, or move `MODX` to another key.
+
+Many keyboards can't report some sets of three or more keys held together. If a combination doesn't come out, move one of its keys.
+
 | Key | What it does |
 | :--- | :--- |
 | <kbd>Esc</kbd> | Opens or closes the [settings](#settings). |
@@ -166,8 +192,9 @@ The first time the game starts, it writes **`controllers.ini`** into the OpenSma
 The file has these sections:
 
 - **`[general]`** holds `keyboard_player`, `background`, `rumble` (on or off for every controller) and `gc_switch` (`1`, the default: a GameCube adapter's sticks and triggers are scaled as a Switch console scales them, with no dead zone; `0`: the earlier scaling. The settings menu's Controllers page has it as *GameCube adapter sticks*; the environment variable `SSBU_GC_SWITCH=0` or `1` overrides the file).
-- **`[keyboard]`**'s `movement = ssf2` makes the arrow keys move as in Super Smash Flash 2: a key walks, the same key again quickly dashes, down crouches and again quickly drops through a platform, A just after a direction key is a smash attack, and up is a full hop (held) or a short hop (tapped), with A or B in it an up smash or up special; the d-pad's up key taunts in the direction held. `movement = full` (the default) pushes the stick fully at once. `SSBU_KEYBOARD_MOVEMENT=ssf2` or `full` overrides it.
-- **`[keyboard]`** holds the keyboard's keys: `<Switch button> = <key>`, for example `A = Space` or `LSTICK_LEFT = A`. The buttons are `A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK` (the last two: the sticks' clicks) and the d-pad's `UP DOWN LEFT RIGHT`; the sticks' directions are `LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` and the same with `RSTICK_`; `WALK` (default `Shift`) is held to push the left stick part way. A key is a letter or digit, `Left Up Right Down Enter Backspace Space Tab Shift Ctrl Alt`, `F1`–`F12`, `Num0`–`Num9` (the number pad), `0x` and a Windows virtual-key code, or `none`; list several with commas (`A = Z, Space`). Removing a line puts that key's default back. An ssbu-recomp `[keyboard]` section carries over as it is (its `STICK_L` / `STICK_R` are `LSTICK` / `RSTICK`); its `movement = ssf2` is kept in the file but has no effect here yet.
+- **`[keyboard]`**'s `movement = ssf2` makes the arrow keys move as in Super Smash Flash 2: a key walks, the same key again quickly dashes, down crouches and again quickly drops through a platform, A just after a direction key is a smash attack, and up is a full hop (held) or a short hop (tapped), with A or B in it an up smash or up special; the d-pad's up key taunts in the direction held. `movement = leverless` plays as a [leverless controller](#leverless-keyboard-controls), on the keys of `[leverless]`. `movement = full` (the default) pushes the stick fully at once. `SSBU_KEYBOARD_MOVEMENT=ssf2`, `leverless` or `full` overrides it.
+- **`[keyboard]`** holds the keyboard's keys: `<Switch button> = <key>`, for example `A = Space` or `LSTICK_LEFT = A`. The buttons are `A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK` (the last two: the sticks' clicks) and the d-pad's `UP DOWN LEFT RIGHT`; the sticks' directions are `LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` and the same with `RSTICK_`; `WALK` (default `Shift`) is held to push the left stick part way. A key is a letter or digit, `Left Up Right Down Enter Backspace Space Tab Shift Ctrl Alt`, `F1`–`F12`, `Num0`–`Num9` (the number pad), `Comma Period Slash Semicolon Quote LBracket RBracket Backslash Minus Equals Grave`, `0x` and a Windows virtual-key code, or `none`; list several with commas (`A = Z, Space`). Removing a line puts that key's default back. An ssbu-recomp `[keyboard]` section carries over as it is (its `STICK_L` / `STICK_R` are `LSTICK` / `RSTICK`); its `movement = ssf2` is kept in the file but has no effect here yet.
+- **`[leverless]`** holds the keys of `movement = leverless`, named as in `[keyboard]`, with `MODX` and `MODY` (no key by default) in place of `WALK`.
 - **`[players]`** reserves a player for one pad, for example `2 = DualSense Wireless Controller` (the settings' **Player** row writes the pad's GUID there). The log names every pad as it connects, with its type and GUID.
 - **`[device default]`** applies to every pad.
 - **`[device ps5]`**, **`[device <name>]`** or **`[device <GUID>]`** applies to one kind of pad, or one pad. Types include `xbox360`, `xboxone`, `ps4`, `ps5`, `switchpro`, `joyconpair` and `gamecube`. A pad takes `[device default]`, then its type's section, its name's and its GUID's, each later one changing only the keys it has. The in-game settings write a controller's changes under the most exact section it already takes settings from, else `[device <its GUID>]` (that model of pad on any port; a name such as `XInput Controller #1` changes with the port). The launcher's **Settings > Controllers > Remap a controller** lists the connected pads and writes `[device <GUID>]` too: press **SET** beside a button, then the pad's button for it.

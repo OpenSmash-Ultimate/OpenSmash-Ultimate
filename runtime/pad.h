@@ -20,12 +20,19 @@ void pad_start(void);                                     /* once; the first hid
 int pad_get(u32 slot, PadState *out);                     /* returns out->connected */
 int pad_keyboard_slot(void);                              /* the keyboard's slot, or -1 */
 /* The keyboard's keys (controllers.ini [keyboard]): binding i is console button i (0-15, NpadButton
- * bits), a stick direction (16-23: LSTICK_LEFT, _UP, _RIGHT, _DOWN, then RSTICK's) or WALK (24), each with up to
- * PAD_KEY_MAX keys as Windows virtual-key codes. pad_keyboard_state reads them with down(vk). */
-enum { PAD_KEYS = 25, PAD_KEY_MAX = 4 };   /* (24: WALK, held to push the left stick part way) */
+ * bits), a stick direction (16-23: LSTICK_LEFT, _UP, _RIGHT, _DOWN, then RSTICK's) or a modifier (24 WALK; with
+ * movement = leverless 24 MODX and 25 MODY), each with up to PAD_KEY_MAX keys as Windows virtual-key codes.
+ * Leverless has keys of its own ([leverless]); the pad_key_* functions are about the set in use.
+ * pad_keyboard_state reads them with down(vk). */
+enum { PAD_KEYS = 26, PAD_KEY_MAX = 4 };   /* (24: WALK, held to push the left stick part way, or MODX; 25: MODY) */
+enum { PAD_MOVE_FULL, PAD_MOVE_SSF2, PAD_MOVE_LEVERLESS, PAD_MOVES };
+int pad_keyboard_movement(void);                          /* PAD_MOVE_*: [keyboard] movement, or SSBU_KEYBOARD_MOVEMENT */
+const char *pad_movement_name(int movement);              /* "full", "ssf2", "leverless": as controllers.ini has it */
+const char *pad_key_section(void);                        /* the section the keys in use are in: "keyboard" or "leverless" */
+int pad_key_count(void);                                  /* how many bindings that set has */
 u64 pad_keyboard_state(int (*down)(int vk), i32 *lx, i32 *ly, i32 *rx, i32 *ry);
 u64 pad_keyboard_buttons(int (*down)(int vk));            /* bit i: binding i held; no movement state (menus) */
-const char *pad_key_label(int i);                         /* "A", ..., "RSTICK_DOWN": the key in [keyboard] */
+const char *pad_key_label(int i);                         /* "A", ..., "RSTICK_DOWN", "WALK": the key in that section */
 int pad_key_index(const char *label);                     /* the other way round, -1 none */
 int pad_key_vks(int i, int vk[PAD_KEY_MAX]);              /* binding i's keys, how many */
 void pad_key_names(int i, char *out, int size);           /* "Z", "Left, Num4", "none" */

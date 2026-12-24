@@ -548,7 +548,7 @@ static void test_keyboard(void) {
     CHECK(keys(&lx, &ly, &rx, &ry, 2, 0x68, 0x62) == (1ull << N_UP | 1ull << N_DOWN), "the d-pad on Num8, 0x62");
     CHECK(keys(&lx, &ly, &rx, &ry, 1, VK_F1 + 4) == 1ull << N_ZR && keys(&lx, &ly, &rx, &ry, 1, VK_SHIFT) == 1ull << N_RSTICK, "F5, Shift");
     CHECK(keys(&lx, &ly, &rx, &ry, 1, 'C') == 1ull << N_X, "a bad key name skipped, the rest kept");
-    CHECK(cfg.nkb[N_L] == 0, "L = none");
+    CHECK(cfg.nkb[KB_KEYBOARD][N_L] == 0, "L = none");
     char names[64];
     pad_key_names(N_A, names, sizeof names);
     CHECK(!strcmp(names, "Space, J"), "names '%s'", names);
@@ -575,9 +575,9 @@ static void test_keyboard(void) {
               "RSTICK_LEFT = none\nRSTICK_UP = none\nRSTICK_RIGHT = none\nRSTICK_DOWN = none\nmovement = ssf2\n");
     CHECK(cfg.keyboard_slot == 1, "player = 2");
     CHECK(keys(&lx, &ly, &rx, &ry, 2, 'Q', 'E') == (1ull << N_L | 1ull << N_R), "L R on Q E");
-    CHECK(keys(&lx, &ly, &rx, &ry, 1, 'T') == 1ull << N_RSTICK && cfg.nkb[N_LSTICK] == 0, "STICK_R = T, STICK_L none");
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 'T') == 1ull << N_RSTICK && cfg.nkb[KB_KEYBOARD][N_LSTICK] == 0, "STICK_R = T, STICK_L none");
     CHECK(keys(&lx, &ly, &rx, &ry, 2, 'J', 'K') == (1ull << N_LEFT | 1ull << N_DOWN) && rx == 0 && ry == 0, "IJKL the d-pad");
-    CHECK(cfg.kb_ssf2 == 1, "movement = ssf2 read");
+    CHECK(cfg.kb_movement == PAD_MOVE_SSF2, "movement = ssf2 read");
 
     /* movement = ssf2 (kb_ssf2): one call a poll */
     load_text("[keyboard]\nmovement = ssf2\n");
@@ -600,7 +600,118 @@ static void test_keyboard(void) {
     for (int i = 0; i < 20; i++) keys(&lx, &ly, &rx, &ry, 0);
     load_text("[keyboard]\nmovement = full\n");
     keys(&lx, &ly, &rx, &ry, 1, VK_RIGHT);
-    CHECK(lx == 32767 && cfg.kb_ssf2 == 0, "movement = full: fully at once");
+    CHECK(lx == 32767 && cfg.kb_movement == PAD_MOVE_FULL, "movement = full: fully at once");
+}
+
+/* movement = leverless (kb_leverless) against HayBox's own numbers: stick counts over 80, on the circle. */
+static int near_to(i32 v, double want) { return fabs(v - want * 32767) <= 2; }
+#define STICK(what, x, y, ...) do { u64 got_ = keys(&lx, &ly, &rx, &ry, __VA_ARGS__); (void)got_; \
+    CHECK(near_to(lx, (x) / 80.0) && near_to(ly, (y) / 80.0), "leverless %s: %d %d, want %.0f %.0f", what, lx, ly, (x) / 80.0 * 32767, (y) / 80.0 * 32767); } while (0)
+#define CSTICK(what, x, y, ...) do { u64 got_ = keys(&lx, &ly, &rx, &ry, __VA_ARGS__); (void)got_; \
+    CHECK(near_to(rx, (x) / 80.0) && near_to(ry, (y) / 80.0), "leverless %s: C %d %d, want %.0f %.0f", what, rx, ry, (x) / 80.0 * 32767, (y) / 80.0 * 32767); } while (0)
+
+static void test_leverless(void) {
+    enum { LEFT = '2', DOWN = '3', RIGHT = '4', UP = 0xDD, MX = 'V', MY = 'B', A = 'M', B = 'O', SHIELD = 'Q', CL = 'N', CU = 'K', CR = 0xBC, CD = ' ' };
+    i32 lx, ly, rx, ry;
+    const double half = 80 / sqrt(2);
+    /* a box controller's layout with both modifiers: all HayBox's own numbers */
+    load_text("[keyboard]\nmovement = leverless\n[leverless]\nA = M\nB = O\nX = P\nY = 0\nL = Minus\nR = LBracket, Equals\nZL = Q\nZR = 9\nPLUS = 7, Enter\n"
+              "UP = none\nDOWN = none\nLEFT = none\nRIGHT = none\nLSTICK_LEFT = 2\nLSTICK_UP = RBracket\nLSTICK_RIGHT = 4\nLSTICK_DOWN = 3\n"
+              "RSTICK_LEFT = N\nRSTICK_UP = K\nRSTICK_RIGHT = Comma\nRSTICK_DOWN = Space\nMODX = V\nMODY = B\n");
+    CHECK(pad_keyboard_movement() == PAD_MOVE_LEVERLESS && !strcmp(pad_key_section(), "leverless") && pad_key_count() == PAD_KEYS, "movement = leverless read");
+    CHECK(!strcmp(pad_key_label(24), "MODX") && !strcmp(pad_key_label(25), "MODY") && pad_key_index("MODY") == 25 && pad_key_index("WALK") < 0, "MODX, MODY");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, A, B, 'P', '0') == (1ull << N_A | 1ull << N_B | 1ull << N_X | 1ull << N_Y), "M O P 0 are A B X Y");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, 'Q', '9', 0xDB, 0xBD) == (1ull << N_ZL | 1ull << N_ZR | 1ull << N_R | 1ull << N_L), "Q 9 [ - are ZL ZR R L");
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 0xBB) == 1ull << N_R && keys(&lx, &ly, &rx, &ry, 1, '7') == 1ull << N_PLUS, "= is R too, 7 is +");
+    CHECK(keys(&lx, &ly, &rx, &ry, 2, 'Z', VK_LEFT) == 0 && !lx, "[keyboard]'s keys are not used");
+
+    /* opposite directions: the last pressed wins, the first is back when it is let go */
+    STICK("left", -80, 0, 1, LEFT);
+    STICK("left, then right too", 80, 0, 2, LEFT, RIGHT);
+    STICK("... held", 80, 0, 2, LEFT, RIGHT);
+    STICK("... right let go: left again", -80, 0, 1, LEFT);
+    STICK("nothing", 0, 0, 0);
+    STICK("right", 80, 0, 1, RIGHT);
+    STICK("right, then left too", -80, 0, 2, LEFT, RIGHT);
+    STICK("down", 0, -80, 1, DOWN);
+    STICK("down, then up too", 0, 80, 2, DOWN, UP);
+    CSTICK("C-left", -80, 0, 1, CL);
+    CSTICK("C-left, then C-right too", 80, 0, 2, CL, CR);
+    CSTICK("C-down", 0, -80, 1, CD);
+    CSTICK("C-down, then C-up too", 0, 80, 2, CD, CU);
+    STICK("a diagonal, on the circle", half, half, 2, RIGHT, UP);
+
+    /* the modifiers: walks, tilts, shield tilts */
+    STICK("MODX walk", 53, 0, 2, MX, RIGHT);
+    STICK("MODX tilt", -36, 0, 3, MX, LEFT, A);
+    STICK("MODX shield", 51, 0, 3, MX, RIGHT, SHIELD);
+    STICK("MODX up", 0, 44, 2, MX, UP);
+    STICK("MODX down", 0, -44, 2, MX, DOWN);
+    STICK("MODX shield down", 0, -51, 3, MX, DOWN, SHIELD);
+    STICK("MODX shield diagonal", 51, -30, 4, MX, RIGHT, DOWN, SHIELD);
+    STICK("MODX angled tilt", 36, 26, 4, MX, RIGHT, UP, A);
+    STICK("MODY walk", 41, 0, 2, MY, RIGHT);
+    STICK("MODY crouch", 0, -53, 2, MY, DOWN);
+    CHECK(ly < -(i32)(0.65 * 32767) && ly > -(i32)(0.67 * 32767), "MODY down crouches and does not drop through a platform (0.65-0.67: %d)", ly);
+    STICK("MODY up tilt", 0, 36, 3, MY, UP, A);
+    STICK("MODY pivot tilt", -34, -38, 4, MY, LEFT, DOWN, A);
+    STICK("MODY shield up", 38, 70, 4, MY, RIGHT, UP, SHIELD);
+    STICK("MODY shield down right", 40, -68, 4, MY, RIGHT, DOWN, SHIELD);
+    STICK("MODY shield down left", -40, -68, 4, MY, LEFT, DOWN, SHIELD);
+
+    /* the up special angles: each C key's own; with B longer, still at its angle on the circle */
+    static const struct { int key, near_, far_near; } ANGLE[] = {{0, 35, 44}, {CD, 43, 55}, {CL, 39, 49}, {CU, 31, 39}, {CR, 28, 35}};
+    for (int i = 0; i < 5; i++) {
+        double n = ANGLE[i].near_, e = ANGLE[i].far_near, r = sqrt(67 * 67 + e * e);
+        r = r > 80 ? r / 80 : 1;
+        STICK("MODX angle", 53, n, 4, MX, RIGHT, UP, ANGLE[i].key);
+        STICK("MODY angle", -n, 53, 4, MY, LEFT, UP, ANGLE[i].key);
+        STICK("MODX angle with B", 67 / r, e / r, 5, MX, RIGHT, UP, B, ANGLE[i].key);
+        STICK("MODY angle with B", e / r, 67 / r, 5, MY, RIGHT, UP, B, ANGLE[i].key);
+    }
+
+    /* the C-stick: slide-off diagonal, angled smash; both modifiers: the d-pad */
+    CSTICK("C diagonal", -42, 68, 2, CL, CU);
+    double r = sqrt(127 * 127 + 59 * 59) / 80;
+    CSTICK("angled smash", 127 / r, -59 / r, 4, MX, RIGHT, DOWN, CR);
+    CHECK(keys(&lx, &ly, &rx, &ry, 3, MX, MY, CU) == 1ull << N_UP && !rx && !ry, "MODX + MODY + C-up: d-pad up");
+    CHECK(keys(&lx, &ly, &rx, &ry, 3, MX, MY, CL) == 1ull << N_LEFT && !rx && !ry, "MODX + MODY + C-left: d-pad left");
+
+    const double rb = sqrt(67 * 67 + 44 * 44) / 80;   /* (just past the circle) */
+    /* the default keys: WASD, one modifier, whose down crouches as MODY's does */
+    load_text("[keyboard]\nmovement = leverless\n");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, 'U', 'O', VK_SPACE, 'N') == (1ull << N_A | 1ull << N_B | 1ull << N_X | 1ull << N_Y), "U O Space N are A B X Y");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, 'Q', 'P', 'E', 0xBA) == (1ull << N_L | 1ull << N_R | 1ull << N_ZL | 1ull << N_ZR), "Q P E ; are L R ZL ZR");
+    CHECK(keys(&lx, &ly, &rx, &ry, 2, VK_UP, VK_LEFT) == (1ull << N_UP | 1ull << N_LEFT) && !lx && !ly, "the arrows are the d-pad");
+    STICK("W A", -half, half, 2, 'W', 'A');
+    STICK("A, then D too", 80, 0, 2, 'A', 'D');
+    STICK("Shift walk", 53, 0, 2, VK_SHIFT, 'D');
+    STICK("Shift tilt", 48, 0, 3, VK_SHIFT, 'D', 'U');
+    STICK("Shift down: a crouch", 0, -53, 2, VK_SHIFT, 'S');
+    STICK("Shift down with A: still a crouch", 0, -53, 3, VK_SHIFT, 'S', 'U');
+    STICK("Shift down right: still a crouch", 35, -53, 3, VK_SHIFT, 'S', 'D');
+    STICK("Shift down left: still a crouch", -35, -53, 3, VK_SHIFT, 'S', 'A');
+    STICK("Shift down right with B: HayBox's angle", 67 / rb, -44 / rb, 4, VK_SHIFT, 'S', 'D', 'O');
+    STICK("Shift down right with a shield", 51, -30, 4, VK_SHIFT, 'S', 'D', 'E');
+    STICK("Shift angled tilt", 48, 35, 4, VK_SHIFT, 'D', 'W', 'U');
+    STICK("Shift angled tilt down", 48, -35, 4, VK_SHIFT, 'D', 'S', 'U');
+    STICK("Shift up", 0, 44, 2, VK_SHIFT, 'W');
+    STICK("Shift angle", 53, 35, 3, VK_SHIFT, 'D', 'W');
+    CSTICK("I J K L", 0, -80, 1, 'K');
+
+    /* its own keys and the other movements' stay apart */
+    load_text("[leverless]\nMODX = Space, Quote\nA = Period\n[keyboard]\nmovement = leverless\nA = J\n");
+    STICK("MODX on Quote", 53, 0, 2, 0xDE, 'D');
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 0xBE) == 1ull << N_A && keys(&lx, &ly, &rx, &ry, 1, 'J') == 0, "[leverless] A");
+    cfg.kb_movement = PAD_MOVE_FULL;
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 'J') == 1ull << N_A && !strcmp(pad_key_section(), "keyboard") && pad_key_index("WALK") == 24 && pad_key_index("MODY") < 0, "[keyboard] A");
+    /* the file as it is written: the defaults */
+    load_text(DEFAULT_INI);
+    for (int s = 0; s < KB_SETS; s++)
+        for (int i = 0; i < PAD_KEYS; i++) {
+            int d = KB_DEFAULT[s][i];
+            CHECK(cfg.nkb[s][i] == (d != 0) && (!d || cfg.kb[s][i][0] == d), "the default file's key %d.%d", s, i);
+        }
 }
 
 static void test_dpad_moves(void) {
@@ -802,6 +913,7 @@ static void test_gc_pcmode(void) {
 int main(void) {
     _putenv("SSBU_GC_SWITCH=");   /* (the file decides here, not an environment this was started in) */
     test_keyboard();
+    test_leverless();
     test_config();
     test_mapping();
     test_gamecube();
