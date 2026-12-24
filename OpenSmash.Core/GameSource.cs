@@ -269,7 +269,11 @@ namespace OpenSmash.Core
             string keep = path + ".before-relink";
             if (!File.Exists(keep)) File.Copy(path, keep);
             string tmp = path + ".tmp";
-            File.WriteAllText(tmp, string.Join(nl, changed) + (trailing ? nl : ""));
+            using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+            {
+                f.Write(new UTF8Encoding(false).GetBytes(string.Join(nl, changed) + (trailing ? nl : "")));
+                f.Flush(true);   // (really on the disk before it has the name: after a power cut an empty romfs.crypt has the game read encrypted bytes, with no word)
+            }
             for (int i = 0; ; i++)
                 try { File.Move(tmp, path, true); return; }
                 catch (Exception e) when (i < 20 && (e is IOException or UnauthorizedAccessException)) { System.Threading.Thread.Sleep(50); }   // (a scanner has the file open for a moment)

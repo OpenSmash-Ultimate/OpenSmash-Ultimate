@@ -10,15 +10,34 @@ import sys
 import tempfile
 import unittest
 import zlib
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import aes_ctr  # noqa: E402
 import cc  # noqa: E402
+import nca  # noqa: E402
 
-CLANG = sys.platform == 'win32' and (os.path.exists(cc.CLANG) or shutil.which(cc.CLANG))
+WIN = sys.platform == 'win32'
+CLANG = shutil.which(cc.CLANG) or not WIN and (shutil.which('clang') or shutil.which('cc'))
 MAIN = r'''
+#ifdef _WIN32
 #include <windows.h>
+#else   /* the few calls of Windows the reader makes (the game's own stand-ins: runtime/linux/win32.c, runtime/macos/platform.c) */
+#include <fcntl.h>
+#include <strings.h>
+#include <unistd.h>
+typedef void *HANDLE; typedef unsigned DWORD; typedef struct { DWORD Offset, OffsetHigh; } OVERLAPPED;
+#define INVALID_HANDLE_VALUE ((HANDLE)-1L)
+#define _strnicmp strncasecmp
+#define CreateFileA(path, ...) ((HANDLE)(long)open(path, O_RDONLY))
+#define CloseHandle(h) close((int)(long)(h))
+static int ReadFile(HANDLE h, void *p, DWORD n, DWORD *got, OVERLAPPED *o) {
+    long r = pread((int)(long)h, p, n, (off_t)((unsigned long)o->OffsetHigh << 32 | o->Offset));
+    *got = r > 0 ? (DWORD)r : 0;
+    return r >= 0;
+}
+#endif
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -46,7 +65,7 @@ int main(int argc, char **argv) {
 '''
 
 
-@unittest.skipUnless(CLANG, 'needs clang on Windows')
+@unittest.skipUnless(CLANG, 'needs a C compiler')
 class RomCryptLines(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -57,7 +76,8 @@ class RomCryptLines(unittest.TestCase):
         src, cls.exe = os.path.join(cls.built.name, 'rom.c'), os.path.join(cls.built.name, 'rom.exe')
         with open(src, 'w', encoding='utf-8') as f:
             f.write(MAIN % s[s.index('/* ---- the RomFS ----'):s.index('static RomDir *rom_dir(u32 off)')])
-        subprocess.run([cc.CLANG, '--target=x86_64-pc-windows-msvc', '-O2', '-w', src, '-o', cls.exe], check=True)
+        arch = ['--target=x86_64-pc-windows-msvc'] if WIN else ['-D_GNU_SOURCE', *(['-mcpu=apple-m1'] if sys.platform == 'darwin' else [])]
+        subprocess.run([CLANG, *arch, '-O2', '-w', src, '-o', cls.exe], check=True)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -107,12 +127,18 @@ class RomCryptLines(unittest.TestCase):
             self.refused('cannot open the game\'s RomFS', lines, named=self.gone)   # romfs.cfg still names the old one: asked for, not read
 
     def test_a_line_there_twice(self):
-        other = [self.file.replace('\\', '/'), self.file.upper(), self.file.lower().replace('\\', '/')]
+        def turned(path):
+            return path.replace('\\', '/') if WIN else path.replace('/', '\\')
+        other = [turned(self.file), self.file.upper(), turned(self.file.lower())]
         for again in [self.file, *other]:
             self.right([self.line(), self.line(again)])
             self.right([self.line(again), self.line(), self.line(again)])
+            img = nca.RomfsImage(os.path.join(self.temp, 'romfs.cfg'))   # (and the set-up's reader)
+            self.assertTrue(img.read(0, len(self.plain)) == self.plain)
+            img.close()
             self.right([self.line(again)])
-            self.right([self.line()], named=again)
+            if WIN:   # (elsewhere the game's own stand-in for CreateFile finds it, not this test's)
+                self.right([self.line()], named=again)
 
     def test_two_that_differ(self):
         a, b = self.region
@@ -127,6 +153,23 @@ class RomCryptLines(unittest.TestCase):
             lines = [self.line(region=r) for r in zip(cuts, cuts[1:])]
             self.right(lines)
             self.right(lines[::-1] + lines)
+
+    def test_the_set_up_writes_it_whole(self):
+        cfg, name, held = os.path.join(self.temp, 'romfs.cfg'), os.path.join(self.temp, 'romfs.crypt'), [PermissionError(13, 'open in a scanner')] * 3
+        nca.add_crypt(cfg, self.gone, 0, 64, 0, bytes(16), bytes(8))
+        with open(name, 'rb') as f:
+            before = f.read()
+        with mock.patch('os.fsync', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            nca.add_crypt(cfg, self.file, *self.region, 0x4000, self.key, self.counter)
+        with open(name, 'rb') as f:
+            self.assertEqual(f.read(), before)
+        real = os.replace
+        with mock.patch('os.replace', lambda a, b: (_ for _ in ()).throw(held.pop()) if held else real(a, b)):
+            nca.add_crypt(cfg, self.file, *self.region, 0x4000, self.key, self.counter)
+        with open(name, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        self.assertEqual((sum(not l.startswith('#') for l in lines), held, os.path.exists(name + '.partial')), (2, [], False))
+        self.right(lines)
 
 
 if __name__ == '__main__':
