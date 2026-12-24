@@ -1256,9 +1256,8 @@ static class Program
         Check(DiskSpace.Saving(droot) && !File.Exists(Path.Combine(droot, "config", "save_disk.txt")), "save disk space: on by default in a new install (no file, nothing written)");
         Directory.CreateDirectory(Path.Combine(droot, "dump", "modules"));
         File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.cfg"), "layered\n");
-        Check(!DiskSpace.Saving(droot) && File.ReadAllText(Path.Combine(droot, "config", "save_disk.txt")) == "off\n",
-              "save disk space: an older install with a data copy (romfs.cfg, no romfs.crypt) stays off, and off is written");
-        File.Delete(Path.Combine(droot, "config", "save_disk.txt"));
+        Check(DiskSpace.Saving(droot) && !File.Exists(Path.Combine(droot, "config", "save_disk.txt")),
+              "save disk space: on in an older install with a data copy (romfs.cfg, no romfs.crypt) too, nothing written");
         File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.crypt"), "x\n");
         Check(DiskSpace.Saving(droot), "save disk space: data read in place already: on");
         Directory.Delete(Path.Combine(droot, "dump"), true);

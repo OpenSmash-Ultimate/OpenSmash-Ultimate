@@ -153,24 +153,14 @@ $NeedDiskGb = 45   # (Save disk space off: a full install of 0.6.3, 39.5 GB, and
 # decrypted copy is never written)
 # (the launcher's "Save disk space", config\save_disk.txt = on: the build as with SSBU_DATA_IN_PLACE=1 and
 # SSBU_TRIM=c,nsp,map,img, where neither is set by hand - tools\build_game.py save_disk_apply reads the same file.
-# On by default since 0.6.4, by tools\save_disk.py's rule: no file is on, except in an install whose data was set up
-# as a decrypted copy before (dump\modules\romfs.cfg without romfs.crypt: 0.6.3 or older with it off), which stays off
-# and gets "off" written, so nothing of it changes; OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3)
+# No file is on, the default since 0.6.4 (tools\save_disk.py's rule), after an update from an older version too: a decrypted
+# copy of the game's data that is there stays there. OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3)
 $SaveDiskFile = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'config') 'save_disk.txt'
 function Test-SaveDisk {
     if (Test-Path -LiteralPath $SaveDiskFile) {
         return ([string](Get-Content -LiteralPath $SaveDiskFile -TotalCount 1 -ErrorAction SilentlyContinue)).Trim() -match '^(?i)on'
     }
-    if ([string]$env:OPENSMASH_SAVE_DISK_DEFAULT -match '^(?i)\s*off') { return $false }
-    $modules = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'dump') 'modules'
-    if ((Test-Path -LiteralPath (Join-Path $modules 'romfs.cfg')) -and -not (Test-Path -LiteralPath (Join-Path $modules 'romfs.crypt'))) {
-        try {
-            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $SaveDiskFile)
-            [IO.File]::WriteAllText($SaveDiskFile, "off`n")
-        } catch { }
-        return $false
-    }
-    return $true
+    return [string]$env:OPENSMASH_SAVE_DISK_DEFAULT -notmatch '^(?i)\s*off\s*$'
 }
 if (Test-SaveDisk) {
     if ($null -eq $env:SSBU_DATA_IN_PLACE) { $env:SSBU_DATA_IN_PLACE = '1' }

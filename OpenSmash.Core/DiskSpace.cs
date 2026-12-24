@@ -1,9 +1,8 @@
 // "Save disk space" (the launcher's Settings > Storage): one setting, config\save_disk.txt ("on" / "off"), kept with the
-// other settings so the installer and every update read the same copy. On by default since 0.6.4 (tools/save_disk.py,
-// the same rule in every reader): no file is on, except in an install whose game data was set up as a decrypted copy
-// before (dump\modules\romfs.cfg without romfs.crypt: 0.6.3 or older, with it off) - that one stays off, and "off" is
-// written so: nothing of it changes, and it never starts to need the game's own file. OPENSMASH_SAVE_DISK_DEFAULT=off:
-// no file is off, as 0.6.3.
+// other settings so the installer and every update read the same copy. No file is on, the default since 0.6.4 (tools/save_disk.py,
+// the same rule in every reader), after an update from an older version too: a decrypted copy of the game's data that is
+// there (dump\modules\romfs.cfg without romfs.crypt) stays there, and that install does not start to need the game's own
+// file. OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3.
 //
 // On, the build is run as with SSBU_DATA_IN_PLACE=1 and SSBU_TRIM=c,nsp,map,img (tools/build_game.py save_disk_apply,
 // tools/install_opensmash.ps1): the game's data is read from the game's own file instead of a decrypted copy
@@ -30,20 +29,9 @@ namespace OpenSmash.Core
             {
                 string f = Path.Combine(root, "config", SettingFile);
                 if (File.Exists(f)) return File.ReadAllText(f).Trim().StartsWith("on", StringComparison.OrdinalIgnoreCase);
-                if ((Environment.GetEnvironmentVariable("OPENSMASH_SAVE_DISK_DEFAULT") ?? "").Trim().Equals("off", StringComparison.OrdinalIgnoreCase)) return false;
-                if (!CopySetUp(root)) return true;
-                try { SetSaving(root, false); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                return false;
+                return !(Environment.GetEnvironmentVariable("OPENSMASH_SAVE_DISK_DEFAULT") ?? "").Trim().Equals("off", StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
-        }
-
-        /// <summary>the game data was set up as a decrypted copy (romfs.cfg without romfs.crypt): an install from before
-        /// Save disk space was the default, which keeps it off</summary>
-        public static bool CopySetUp(string root)
-        {
-            string modules = Path.Combine(root, "dump", "modules");
-            return File.Exists(Path.Combine(modules, "romfs.cfg")) && !File.Exists(Path.Combine(modules, "romfs.crypt"));
         }
 
         /// <summary>the free space a new install asks for, in GB, with the setting off (tools\install_opensmash.ps1 $NeedDiskGb)</summary>
