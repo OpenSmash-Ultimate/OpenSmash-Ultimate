@@ -72,6 +72,9 @@ MIN_SDK = (15, 0)   # (the oldest macOS SDK the runtime compiles with: tools/mac
 # space" on (the default: the game's data read in place), about 6 of them in use at the worst moment. Off: a decrypted copy of
 # the game too, and nothing given back. SLOW: clang writes and compiles all of the C (SSBU_OCC=0).
 NEED_DISK_GB, NEED_DISK_COPY_GB, NEED_DISK_SLOW_GB = 8, 40, 5
+# (an update, the game's data there already: the new program beside the old one, its texts and shaders, some 2.5 at the worst
+# moment; SLOW: the C and its objects as well)
+NEED_DISK_READY_GB, NEED_DISK_READY_SLOW_GB = 3, 12
 MIN_RAM_GB = 8
 SDL_RELEASES = "https://api.github.com/repos/libsdl-org/SDL/releases?per_page=30"
 SDL_FALLBACK = {"version": "3.4.18", "name": "SDL3-3.4.18.dmg",   # when GitHub's API cannot be read
@@ -520,12 +523,24 @@ def setup_need_gb(game=None):
     return need + nsz_game_gb(game)
 
 
-def check_room(game=None):
+def files_ready():
+    """Whether everything the build reads from the game files is in dump/ already (tools/build_game.py --check-ready, as
+    tools/linux/install_linux.py asks): an update then builds without them."""
+    python = venv_python() if os.path.isfile(venv_python()) else sys.executable   # (step 2 comes before OpenSmash's own is mended)
+    return subprocess.run([python, os.path.join(ROOT, "tools", "build_game.py"), "--check-ready"], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
+def check_room(game=None, dry_run=False):
     """Stops the setup when the disk has too little room for what is still to be made; game: the folder chosen, once it is known."""
     already = sum(il.folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-mac")
                   if os.path.isdir(os.path.join(ROOT, d)))
     free = shutil.disk_usage(ROOT).free / 2**30
     need, copy = il.disk_need_gb(setup_need_gb(game), already), nsz_game_gb(game)
+    # (an update: no copy of the game is made again. A 0.6.3 install's decrypted one had the 40 GB of a first setup asked for.
+    # Not in a dry run: --check-ready may write a moved folder's paths anew)
+    if not dry_run and files_ready():
+        need, copy = NEED_DISK_READY_SLOW_GB if os.environ.get("SSBU_OCC", "").strip() == "0" else NEED_DISK_READY_GB, 0
     if copy:
         info(f"your game is compressed (.nsz): {copy:,.1f} GB of the space is for a plain copy of it, which the game reads")
     info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
@@ -535,7 +550,7 @@ def check_room(game=None):
                    "OpenSmash to a disk with room.")
 
 
-def step_check_mac():
+def step_check_mac(dry_run=False):
     step_header(2, "Check this Mac")
     if os.geteuid() == 0:
         raise Stop("Run this as yourself, not as root (not with sudo): it asks for an administrator's password itself "
@@ -561,7 +576,7 @@ def step_check_mac():
         raise Stop(f"This Mac has {ram:.0f} GB of memory; OpenSmash needs at least {MIN_RAM_GB} GB (16 GB is comfortable).")
     if ram is not None:
         info(f"{ram:.0f} GB of memory" + (": enough, but the build will be slow (16 GB is comfortable)" if ram < 15.5 else ""))
-    check_room()
+    check_room(dry_run=dry_run)
     for text in location_warnings(os.path.realpath(ROOT), os.path.realpath(os.path.expanduser("~")),
                                   filesystem=filesystem_of(ROOT)):
         info("note: " + text)
@@ -1074,13 +1089,22 @@ def step_files(a, firewall):
         except NoDialogs as e:
             info(f"the setup dialogs could not open ({e}); asking here instead")
     if answers is None:
-        answers = terminal_answers(a, found, name, options, firewall, checks, interactive)
+        try:
+            answers = terminal_answers(a, found, name, options, firewall, checks, interactive)
+        except Stop as e:
+            # (an update from the launcher, the game or keys folder moved or deleted since: not needed any more. It stopped
+            # here after the new sources were in, and again at each Play)
+            if interactive or a.game or a.keys or a.firmware or not files_ready():
+                raise
+            info(f"the game files are not read again ({e}): not needed, the game is set up already. DLC added since the last "
+                 "build is turned on once the folders are there again")
+            answers = {"game": None, "keys": None, "firmware": None}, name, {**options, "firewall": False}
     folders, name, options = answers
     folders = {k: os.path.abspath(v) if v else None for k, v in folders.items()}   # (the firmware may be none)
     if name != read_text(name_file).strip():
         with open(name_file, "w", encoding="utf-8", newline="\n") as f:
             f.write(name + "\n")
-    for key in ("game", "keys", "firmware"):
+    for key in ("game", "keys", "firmware") if folders["game"] else ():
         info(f"{key}: {folders[key] or 'none: the open fonts'}")
     info(f"online name: {name}")
     if nsz_game_gb(folders["game"]):   # (step 2 did not know of it)
@@ -1091,9 +1115,10 @@ def step_files(a, firewall):
 # ---- step 7: the build -------------------------------------------------------------------------------------
 def build_command(a, files):
     cmd = [venv_python(), os.path.join(ROOT, "tools", "build_game.py")]
-    for key in ("game", "keys"):
-        cmd += [f"--{key}", files[key] or f"<the {key} folder>"]   # (a dry run's may be still to be chosen)
-    cmd += ["--firmware", files["firmware"]] if files.get("firmware") else ["--no-firmware"]   # (none: the open fonts)
+    if files["game"] or files["keys"] or a.dry_run:   # (neither: read already, see step_files)
+        for key in ("game", "keys"):
+            cmd += [f"--{key}", files[key] or f"<the {key} folder>"]   # (a dry run's may be still to be chosen)
+        cmd += ["--firmware", files["firmware"]] if files.get("firmware") else ["--no-firmware"]   # (none: the open fonts)
     if a.jobs:
         cmd += ["--jobs", str(a.jobs)]
     if a.skip_build:
@@ -1330,7 +1355,7 @@ def main(argv=None):
             step_opensmash_launcher(a)   # (the launcher's Update: a launcher of the updated sources, or a newer release's)
             print("Update done." if not a.dry_run else "")
             return 0
-        step_check_mac()
+        step_check_mac(a.dry_run)
         step_tools(a)
         sdl3 = None if a.dry_run or sdl3_ready() else Sdl3Ahead()
         step_python(a)

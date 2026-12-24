@@ -99,6 +99,36 @@ class RoomTests(unittest.TestCase):
         with free(7), self.assertRaisesRegex(im.Stop, 'Only 7.0 GB are free'):
             im.check_room()
 
+    def test_check_an_update(self):
+        """The game's data set up already: what an update writes is asked for, not a first setup's 40 GB (a plain copy, 0.6.3
+        and older) nor the plain copy of a compressed game, and never nothing."""
+        write(self.root / 'dump' / 'modules' / 'romfs.cfg', '')
+        self.assertEqual(im.setup_need_gb(), 40)
+        self.game('base.nsz', 14)
+        def check(gb, ready, already=0, **kw):
+            with mock.patch.object(im.shutil, 'disk_usage', lambda path: mock.Mock(free=gb * 2**30)), \
+                    mock.patch.object(im, 'files_ready', lambda: ready), mock.patch.object(im.il, 'folder_gb', lambda path: already):
+                im.check_room(**kw)
+        check(3.5, True)
+        check(3.5, True, game=str(self.root / 'game'))
+        for already in (0, 60):
+            with self.assertRaisesRegex(im.Stop, 'Only 2.5 GB are free .* still needs 3.0 GB'):
+                check(2.5, True, already)
+        for kw in ({'ready': False}, {'ready': True, 'dry_run': True}):
+            with self.assertRaisesRegex(im.Stop, 'still needs 40.0 GB'):
+                check(5, **kw)
+        os.environ['SSBU_OCC'] = '0'
+        with self.assertRaisesRegex(im.Stop, 'still needs 12.0 GB'):
+            check(5, True)
+
+    def test_files_ready(self):
+        """build_game.py --check-ready of this folder, with OpenSmash's Python or, before there is one, this one."""
+        script = write(self.root / 'tools' / 'build_game.py', "import sys\nsys.exit(0 if sys.argv[1:] == ['--check-ready'] else 3)\n")
+        with mock.patch.object(im, 'venv_python', lambda: str(self.root / 'none')):
+            self.assertTrue(im.files_ready())
+            write(script, 'raise SystemExit(1)\n')
+            self.assertFalse(im.files_ready())
+
 
 class CheckTests(unittest.TestCase):
     def test_macos_version(self):
@@ -775,6 +805,28 @@ class TerminalTests(unittest.TestCase):
             im.step_files(a, 'off')
         self.assertIn('Name it with --game', str(stop.exception))
 
+
+    def test_yes_game_files_gone(self):
+        """The launcher's build after an update, the game or keys folder no longer there: not needed once all is read."""
+        gone = {'game': os.path.join(self.top, 'gone'), 'keys': self.dirs['My Keys'], 'firmware': None}
+        def files(ready, found=gone, **kw):
+            with mock.patch.object(im, 'ROOT', self.top), mock.patch.object(im, 'Checks', OptionalFirmwareChecks), \
+                    mock.patch.object(im, 'detected_folders', lambda: dict(found)), mock.patch.object(im, 'files_ready', lambda: ready), \
+                    mock.patch('builtins.input', side_effect=AssertionError('asked')), contextlib.redirect_stdout(io.StringIO()):
+                return im.step_files(arguments(yes=True, **kw), 'on')
+        got = files(True, online_name='Me')
+        self.assertEqual(got, {'game': None, 'keys': None, 'firmware': None, 'name': 'Me', 'launcher': True, 'firewall': False})
+        self.assertEqual(im.build_command(arguments(), got)[-1], os.path.join(im.ROOT, 'tools', 'build_game.py'))   # (no folder named)
+        with self.assertRaises(im.Stop):   # (still needed)
+            files(False)
+        with self.assertRaises(im.Stop):   # (named by hand: looked at)
+            files(True, game=gone['game'])
+        with self.assertRaises(im.Stop):   # (its fonts would not be taken)
+            files(True, firmware=self.dirs['My Firmware'])
+        self.assertEqual(files(True, firmware='')['game'], None)
+        got = files(True, found={**gone, 'game': self.dirs['My Game'], 'keys': os.path.join(self.top, 'gone')})   # (the keys alone)
+        self.assertEqual((got['game'], got['keys']), (None, None))
+        self.assertEqual(files(True, found={**gone, 'game': self.dirs['My Game']})['game'], self.dirs['My Game'])   # (there: used, as before)
 
     def test_online_name_in_config_folder(self):
         """online_name.txt where the game reads it (runtime/config_folder.h): config/ once the game has made it
