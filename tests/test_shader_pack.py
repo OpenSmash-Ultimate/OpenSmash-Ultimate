@@ -88,8 +88,8 @@ class DropPack(unittest.TestCase):
         os.makedirs(cache, exist_ok=True)
         if complete:
             Path(cache, "complete.txt").write_text("version 10\nspirv g1003.1\n")
-        with mock.patch.dict(os.environ), mock.patch.object(S, "HOST_LINUX", False):
-            for n in ("SSBU_SHADER_PACK_KEEP", "SSBU_SHADER_SHARE"):
+        with mock.patch.dict(os.environ), mock.patch.multiple(S, HOST_LINUX=False, game_running=lambda _cache: False):
+            for n in ("SSBU_SHADER_PACK_KEEP", "SSBU_SHADER_SHARE", "SSBU_SHADER_DROP_UNUSED", "OPENSMASH_SAVE_DISK_DEFAULT"):
                 os.environ.pop(n, None)
             S.forget_stale_marker(self.tree, "g1003.1", log=self.said.append)
         return self.left()
@@ -102,6 +102,53 @@ class DropPack(unittest.TestCase):
         lock.release()
         self.assertEqual(self.left_by_an_older_version(), [])
         self.assertEqual(os.listdir(os.path.join(self.tree, "dump", "shadercache")), ["complete.txt"])
+
+
+class OldVersions(unittest.TestCase):
+    TAIL = "_%s_00000000000000%02x_00000001_0000000000000000"
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.cache = d.name
+        v, d = S.cache_version() * 100 + int(S.SPV_VERSION.search(Path(
+            S.ROOT, "runtime", "gpu_shader_cache.h").read_text(encoding="utf-8")).group(1)), S.dxbc_version()
+        t = self.TAIL
+        self.keep = [f"g{v + n}.01100600{t % ('vs', 1)}.spv" for n in (0, 20, 50, 70)] + [
+            f"g{v}.01110000{t % ('ps', 2)}.spv",   # (another glslang's: not told apart by age)
+            f"g{v + 1}.01100600{t % ('cs', 3)}.spv", f"v{d}{t % ('ps', 4)}.dxbc", f"v{d + 1}{t % ('ps', 4)}.dxbc",   # (newer: the player went back a version)
+            "complete.txt", "vulkan_1002_73bf.pipelines", "g999.spv", "warm_picks.txt", "vulkan_1002_73bf.warm"]
+        self.old = [f"g{v - 1 + n}.01100600{t % ('vs', 5)}.spv" for n in (0, 20, 50, 70)] + [
+            f"g{v - 100}.01100600{t % ('ps', 6)}.spv", f"v{d - 1}{t % ('vs', 7)}.dxbc"]
+        for n in self.keep + self.old:
+            Path(self.cache, n).write_bytes(b"x" * 100)
+
+    def test_only_what_an_older_version_made(self):
+        said = []
+        self.assertEqual(S.drop_old_versions(self.cache, said.append), (len(self.old), 100 * len(self.old)))
+        self.assertEqual(sorted(os.listdir(self.cache)), sorted(self.keep))
+        self.assertEqual(S.drop_old_versions(self.cache, said.append), (0, 0))
+        self.assertEqual(len(said), 1)
+
+    def test_an_unreadable_header_makes_nothing_old(self):
+        with mock.patch.object(S, "SPV_VERSION", S.re.compile("not there")):
+            self.assertEqual(S.drop_old_versions(self.cache), (0, 0))
+
+    def test_stops_for_a_game_and_after_its_time(self):
+        for k in range(600):
+            Path(self.cache, f"g1.01100600_vs_{k:016x}_00000001_0000000000000000.spv").write_bytes(b"")
+        self.assertEqual(S.drop_old_versions(self.cache, lambda _m: None, seconds=-1)[0], 255)
+        self.assertEqual(S.drop_old_versions(self.cache, lambda _m: None, busy=lambda: True)[0], 255)
+
+    def test_the_names_are_the_games(self):
+        # (runtime/gpu_shader_cache.h's formats: what this takes for a shader file)
+        header = (Path(S.ROOT) / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")
+        self.assertIn('"%s/v%u_%s_%016llx_%08x_%016llx.dxbc"', header)
+        self.assertIn('"%s/g%u.%08x_%s_%016llx_%08x_%016llx.spv"', header)
+
+    def test_on_and_off_with_the_others(self):
+        text = (Path(S.ROOT) / "tools" / "shader_aot.py").read_text(encoding="utf-8")
+        self.assertEqual(text.count("drop_old_versions(cache"), 4)   # (itself, and three callers that ask drop_unused_on)
 
 
 class Prepare(unittest.TestCase):
@@ -119,7 +166,7 @@ class Prepare(unittest.TestCase):
             calls = []
             says = {"find_programs": ([(0, b"code", {1})], 0), "store_pack": None, "build_tool": None, "spirv_names": "g1.0", "discover": ([], 0),
                     "forget_vulkan_ready": None, "run_queue": ok, "vulkan_part_only": complete, "marker_text": "done", "cache_version": "1",
-                    "dxbc_version": "1", "write_vulkan_ready": None, "d3d11_first_warm": "", "store_shaders": None, "game_running": False}
+                    "dxbc_version": "1", "write_vulkan_ready": None, "d3d11_first_warm": "", "store_shaders": None, "drop_old_versions": None, "game_running": False}
             made_up = {n: mock.Mock(return_value=v) for n, v in says.items()}
             made_up["drop_pack"] = lambda _tree, pack, _log, wait=5.0: calls.append((os.path.exists(pack), marker.exists(), wait > 0))
             with mock.patch.multiple(S, HOST_LINUX=linux, LINUX=False, SPIRV=None, PREP=None, **made_up), \

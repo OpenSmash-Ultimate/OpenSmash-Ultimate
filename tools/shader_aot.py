@@ -914,6 +914,8 @@ def prepare(a, tree, cache, t0):
         store_shaders(tree, cache, lambda m: print(m, flush=True), lambda: game_running(cache))
     if not a.dry and ok:   # (one that something still had open above)
         drop_pack(tree, pack, lambda m: print(m, flush=True))
+        if HOST_LINUX and drop_unused_on(tree):   # (Windows: store_shaders)
+            drop_old_versions(cache, busy=lambda: game_running(cache))
     print(f"done in {time.time() - t0:.0f} s; driver cache {state}")
     return 0
 
@@ -1636,17 +1638,19 @@ def drop_pack(tree, pack, log=print, wait=5.0):
     return freed
 
 
-def drop_left_pack(root=ROOT, log=print):
-    """The packs an install whose shaders are all made still has (0.6.4-rc.4 and before kept them; one that something had open)
-    removed after an update: no preparation follows that would do it. Not while one runs (its lock is taken, not waited for)."""
+def drop_left_files(root=ROOT, log=print):
+    """What an install whose shaders are all made still has: the packs (0.6.4-rc.4 and before kept them; one that something had open)
+    and, for ten seconds each time, older versions' shader files (drop_old_versions). After an update that no preparation follows,
+    which would do it. Not while one runs (its lock is taken, not waited for), nor a game."""
     cache, pack = os.path.join(root, "dump", "shadercache"), os.path.join(root, "dump", "aot", "programs.pack")
-    if not os.path.isfile(os.path.join(cache, "complete.txt")) or not any(map(os.path.isfile, (pack, compute_pack(pack)))):
+    if not os.path.isfile(os.path.join(cache, "complete.txt")) or game_running(cache):
         return 0
     lock = PrepareLock(cache)
     if not lock.acquire():
         return 0
     try:
-        return drop_pack(root, pack, log)
+        freed = drop_pack(root, pack, log)
+        return freed + (drop_old_versions(cache, log, seconds=10)[1] if drop_unused_on(root) else 0)
     finally:
         lock.release()
 
@@ -1659,6 +1663,8 @@ def store_shaders(tree, cache, log, busy):
     try:
         if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
             drop_unused_translation(cache, SPIRV, log)
+        if drop_unused_on(tree):
+            drop_old_versions(cache, log, busy=busy)
         import compact
         compact.run_from_env(tree, only=("shaders",), log=log, busy=busy)
         return True
@@ -1920,6 +1926,50 @@ def drop_unused_translation(cache, spirv, log=None):
     if files:
         log(f"the other translation's Vulkan shaders, which this PC's game does not read: {files:,} files, "
             f"{size / 2**30:.2f} GB removed (SSBU_SHADER_DROP_UNUSED=0 keeps them)")
+    return files, size
+
+
+OLD_FILE = re.compile(r"(?:g(\d+)\.[0-9a-f]{8}|v(\d+))_(?:vs|ps|cs)_[0-9a-f_]+\.(?:spv|dxbc)")
+
+
+def drop_old_versions(cache, log=None, seconds=None, busy=None):
+    """The shader files made by older versions of the translator: their names say so (SHADER_CACHE_SPV_VERSION, SHADER_CACHE_DXBC_VERSION),
+    and no program of this version opens them. An install updated from 0.6.3 kept 65,000 of them, 3.5 GB. Of today's version
+    everything stays, both translations and Linux's (g1003, g1053, g1023, g1073), and so does anything newer. seconds: how long to go
+    on at most (the rest at the next time); busy(): asked now and then, it stops this by raising. (files, bytes)."""
+    try:
+        with open(os.path.join(ROOT, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
+            text = f.read()
+        major, spv, dxbc = cache_version(), int(SPV_VERSION.search(text).group(1)), int(dxbc_version())
+        steps = [int(re.search(rf"#define SHADER_CACHE_SPV_{n} (\d+)", text).group(1)) for n in ("EXACT_F16", "VERTEX_INPUT")]
+    except (OSError, AttributeError, TypeError, ValueError):   # (a header this cannot read: nothing is old)
+        return 0, 0
+
+    def old(name):
+        m = OLD_FILE.fullmatch(name)
+        if not m:
+            return False
+        if m.group(2):
+            return int(m.group(2)) < dxbc
+        of, revision = divmod(int(m.group(1)), 100)
+        for step in sorted(steps, reverse=True):   # (50: the exact-f32tof16 translation, 20: Linux's vertices)
+            revision -= step if revision >= step else 0
+        return (of, revision) < (major, spv)
+    files = size = 0
+    until = None if seconds is None else time.time() + seconds
+    for n in [n for n in bigdir.listdir(cache) if old(n)]:
+        if files % 256 == 255 and (until and time.time() > until or busy and busy()):
+            break
+        p = os.path.join(cache, n)
+        try:
+            size += os.path.getsize(p)
+            os.remove(p)
+            files += 1
+        except OSError:
+            pass
+    if files:
+        (log or (lambda m: print(m, flush=True)))(f"shaders an older version of OpenSmash made, which this one does not read: {files:,} files, "
+                                                  f"{size / 2**30:.2f} GB removed (SSBU_SHADER_DROP_UNUSED=0 keeps them)")
     return files, size
 
 
@@ -2708,7 +2758,7 @@ def forget_stale_marker(root=ROOT, expected=None, log=print):
     glslang changed since): it is removed, so the launcher offers Prepare Shaders again, which makes only the files
     missing. The launcher only looks for a "spirv" line (LauncherForm.cs ShadersDone): after #330's g1001 -> g1002
     every prepared cache still counted, and every shader was made in play. install_opensmash.ps1 runs this after
-    each build, and when no build was needed. True when it was removed. One that is current: a pack left there goes (drop_left_pack)."""
+    each build, and when no build was needed. True when it was removed. One that is current: what is left there and not read goes (drop_left_files)."""
     marker = os.path.join(root, "dump", "shadercache", "complete.txt")
     try:
         with open(marker, encoding="utf-8") as f:
@@ -2719,7 +2769,7 @@ def forget_stale_marker(root=ROOT, expected=None, log=print):
     expected = expected or spirv_expected(root)
     if not have or not expected or have.group(1) in current:   # (either translation's names: an AMD card's are its own)
         if have and expected:
-            drop_left_pack(root, log)
+            drop_left_files(root, log)
         return False
     os.remove(marker)
     log(f"shaders: the prepared Vulkan shaders are {have.group(1)}, the game reads {expected}: "

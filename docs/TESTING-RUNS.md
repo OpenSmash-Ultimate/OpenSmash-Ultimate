@@ -305,6 +305,7 @@ The Vulkan back end ([`gpu_vk.c`](../runtime/gpu_vk.c)) is chosen with `SSBU_REN
 | `SSBU_AOT_SPIRV=0` | Prepare Shaders (`tools/shader_aot.py`, also `--no-spirv`): the Vulkan renderer's SPIR-V files are not made. |
 | `SSBU_SHADER_ALL=1` | Prepare Shaders: the SPIR-V of every program for every set of vertex outputs it is paired with in the game's files (52,000 files behind the first pipelines), not only the likely ones (14,000; `likely_keys` in `tools/shader_aot.py`). |
 | `SSBU_SHADER_PACK_KEEP=1` | Prepare Shaders: the programs taken from the game's files (`dump/aot/programs.pack`, 410 MB) stay once everything is made. They are removed otherwise; on Linux only with *Save disk space*. |
+| `SSBU_SHADER_DROP_UNUSED=0` | Prepare Shaders: shader files that this version's game does not read stay: those an older version made (3.5 GB after an update from 0.6.3), and with only AMD cards the other translation's. They are removed otherwise with *Save disk space*. |
 
 **What is kept on disk, and when a stall is left.** The files are in the shader cache's folder (`dump/shadercache`, or `SSBU_SHADER_CACHE`):
 
