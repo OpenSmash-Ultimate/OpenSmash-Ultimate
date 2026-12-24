@@ -61,7 +61,12 @@ int main(int argc, char **argv) {
     setup(1); show(10); perf_fight_flag(1, 0, ~0u); show(12); Sleep(90); show(8); perf_fight_flag(0, 0, 0); show(100);
     /* the same match's sudden death */
     perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(100);
-    /* the third: rollback again, the counters of the skipped refreshes go on; closed in it */
+    /* a rollback fight left from its pause menu: no word of the rollback's until the next match is set up, and that one not the next fight's */
+    n.slipped = 43; n.desyncs = 0; n.end = 0; n.delay = 4;
+    setup(0); show(5); perf_fight_flag(1, 1, 7); show(5); perf_fight_live(&n); show(5); perf_fight_flag(0, 0, 0); show(100); perf_fight_net(&n);
+    /* offline after it: nothing of the rollback's */
+    setup(1); show(5); perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(100);
+    /* the last: rollback again, the counters of the skipped refreshes go on; closed in it */
     setup(0); show(5); perf_fight_flag(1, 1, 7); show(10);
     n.slipped = 45; n.desyncs = 0; n.end = 0; n.mem_mb = 0; perf_fight_net(&n);
     if (argc > 1) perf_session_clean_exit();
@@ -109,8 +114,11 @@ class PerfFights(unittest.TestCase):
 
     def test_fights(self):
         s, f, _ = self.run_it('quit', SSBU_PERF_FIGHTS='1')
-        self.assertEqual([(x['n'], x['mode'], x.get('end')) for x in f], [(1, 'rollback', 'normal'), (2, 'offline', None), (2, 'offline_again', None), (3, 'rollback', 'quit')])
-        a, b, c, d = f
+        self.assertEqual([(x['n'], x['mode'], x.get('end')) for x in f], [(1, 'rollback', 'normal'), (2, 'offline', None), (2, 'offline_again', None), (3, 'rollback', 'left'),
+                                                                          (4, 'offline', None), (5, 'rollback', 'quit')])
+        a, b, c, left, after, d = f
+        self.assertEqual((left['delay'], left['slipped'], left['waits'], left['match'], left['online']), (4, 3, 5, '00112233aabbccdd', True))
+        self.assertEqual((after['online'], after['rollback'], 'delay' in after), (False, False, False))
         self.assertEqual({k: a[k] for k in ('online', 'rollback', 'stage', 'stage_id', 'fighters', 'rb_rollbacks', 'rb_frames_again', 'rb_depth_max', 'rb_tick_p50', 'rb_tick_p99', 'rb_over',
                                             'rtt_p50', 'rtt_p95', 'delay', 'waits', 'slipped', 'desyncs', 'desync_frame', 'resyncs', 'match', 'shader_compiles')},
                          {'online': True, 'rollback': True, 'stage': '11aabbccdd', 'stage_id': 7, 'fighters': ['mario', 'fox'], 'rb_rollbacks': 100, 'rb_frames_again': 204, 'rb_depth_max': 6,
@@ -119,13 +127,13 @@ class PerfFights(unittest.TestCase):
         self.assertTrue(55 <= a['frames'] <= 62 and sum(a['hist'].values()) == a['frames'], a)
         self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
         self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)
-        self.assertEqual([[x.get(k) for k in ('card_mb', 'rb_mem_mb', 'pipelines')] for x in f], [[1536, 710, 15752], [900, None, None], [900, None, None], [None, None, None]],
+        self.assertEqual([[x.get(k) for k in ('card_mb', 'rb_mem_mb', 'pipelines')] for x in f], [[1536, 710, 15752], [900, None, None], [900, None, None], [900, 710, None], [900, None, None], [None, None, None]],
                          'what the card, the states and the pipelines hold; Direct3D is not asked as the game closes')
         self.assertNotIn('load_s', c)
         self.assertEqual((b['ft_max_at'], b['ft_max'] >= 80), (12, True), 'the longest frame, counted from the first after GO')
         self.assertNotIn('stage_id', b, 'not known: left out')
-        self.assertEqual((d['slipped'], d['desyncs'], 'desync_frame' in d), (5, 0, False))
-        self.assertEqual((s['fights'], s['clean_exit'], sorted(s['screens'])), (3, True, ['fight', 'load', 'menu']))
+        self.assertEqual((d['slipped'], d['desyncs'], 'desync_frame' in d), (2, 0, False))
+        self.assertEqual((s['fights'], s['clean_exit'], sorted(s['screens'])), (5, True, ['fight', 'load', 'menu']))
         self.assertEqual(sum(x['frames'] for x in s['screens'].values()), s['frames'] - 1)
         self.assertGreaterEqual(s['screens']['load']['frames'], 20)
 

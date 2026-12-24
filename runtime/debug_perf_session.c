@@ -232,6 +232,8 @@ static void fight_textures(int over) {
 static void fight_done(int quit) {
     in_fight = 0;
     fight_textures(1);
+    /* (a rollback fight left from its pause menu: the rollback says that it is over only as the next match is set up, so its last totals) */
+    if (live_on && !cur.have_net) { cur.net = live; cur.net.slipped -= skipped_before; cur.net.end = "left"; cur.have_net = 1; }
     InterlockedExchange(&live_on, 0);
     if (done_state) return;   /* (the fight before still being written, a disk that answers after minutes: this one is not kept) */
     cur.end_quit = quit;
