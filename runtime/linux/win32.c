@@ -198,6 +198,7 @@ typedef struct Obj {
     pthread_mutex_t m;
     pthread_cond_t cv;
     int signaled, manual;          /* events; threads: signaled once finished */
+    int multi;                     /* waits on several objects that look at this one (Linux) */
     pthread_t thread;
     volatile RtTid tid;
     LPTHREAD_START_ROUTINE fn;
@@ -250,11 +251,27 @@ static void obj_release(Obj *o) {
     free(o);
 }
 
+#ifdef __linux__
+/* The waits on several objects sleep on one number, which every change of an object waited on so moves: they looked every
+ * millisecond before, and a rollback's load waited 1.1 ms for the guest's threads to come (Windows: 0.1). */
+static volatile int multi_seq;
+static void multi_wake(int waited) {   /* (waited: o->multi, read with the change under o's lock) */
+    if (!waited) return;
+    __atomic_add_fetch(&multi_seq, 1, __ATOMIC_SEQ_CST);
+    futex(&multi_seq, FUTEX_WAKE_PRIVATE, 0x7FFFFFFF, NULL);
+}
+#endif
 static void obj_signal(Obj *o) {
     pthread_mutex_lock(&o->m);
     o->signaled = 1;
     pthread_cond_broadcast(&o->cv);
+#ifdef __linux__
+    int waited = o->multi;
+#endif
     pthread_mutex_unlock(&o->m);
+#ifdef __linux__
+    multi_wake(waited);
+#endif
 }
 
 BOOL CloseHandle(HANDLE h) {
@@ -347,6 +364,11 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
  * are ready and `all` says so - or WAIT_TIMEOUT when the deadline passes. Threads are signaled
  * once finished and are not reset (join semantics); events auto-reset on consume (manual ones
  * stay signaled); timers are ready when due and one-shot. Windows' MAXIMUM_WAIT_OBJECTS is 64. */
+#ifdef __linux__
+static void multi_leave(Obj **objs, DWORD n) {
+    for (DWORD i = 0; i < n; i++) { pthread_mutex_lock(&objs[i]->m); objs[i]->multi--; pthread_mutex_unlock(&objs[i]->m); }
+}
+#endif
 DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) {
     enum { MAX_OBJECTS = 64 };
     if (!n || n > MAX_OBJECTS) { last_error = ERROR_INVALID_PARAMETER; return WAIT_FAILED; }
@@ -357,18 +379,32 @@ DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) {
         if (!o) { last_error = ERROR_INVALID_HANDLE; return WAIT_FAILED; }
         objs[i] = o;
     }
+#ifdef __linux__
+    int registered = 0;
+#endif
     for (;;) {
         int first = -1, all_ready = 1;
         u64 now = monotonic_ns();
+#ifdef __linux__
+        int seq = __atomic_load_n(&multi_seq, __ATOMIC_SEQ_CST);   /* (before the look: a change after it ends the sleep below) */
+        u64 wake = until;
+#endif
         for (DWORD i = 0; i < n; i++) {
             Obj *o = objs[i];
             int got = 0;
             pthread_mutex_lock(&o->m);
             if (o->type == H_THREAD || o->type == H_EVENT) got = o->signaled;
             else if (o->type == H_TIMER) got = o->armed && o->due_ns <= now;
+#ifdef __linux__
+            if (!registered) o->multi++;
+            if (o->type == H_TIMER && o->armed && o->due_ns > now && o->due_ns < wake) wake = o->due_ns;
+#endif
             pthread_mutex_unlock(&o->m);
             if (got) { if (first < 0) first = (int)i; } else all_ready = 0;
         }
+#ifdef __linux__
+        registered = 1;
+#endif
         if (all_ready || (!all && first >= 0)) {
             DWORD pick = all ? n - 1 : (DWORD)first;   /* wait-all answers at n-1, as Windows */
             for (DWORD i = 0; i < n; i++) {
@@ -379,10 +415,23 @@ DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) {
                 else if (o->type == H_TIMER) o->armed = 0;
                 pthread_mutex_unlock(&o->m);
             }
+#ifdef __linux__
+            multi_leave(objs, n);
+#endif
             return WAIT_OBJECT_0 + pick;
         }
+#ifdef __linux__
+        now = monotonic_ns();
+        if (ms != INFINITE && now >= until) { multi_leave(objs, n); return WAIT_TIMEOUT; }
+        if (wake == ~0ull) futex(&multi_seq, FUTEX_WAIT_PRIVATE, seq, NULL);
+        else if (wake > now) {
+            struct timespec left = {(time_t)((wake - now) / 1000000000ull), (long)((wake - now) % 1000000000ull)};
+            futex(&multi_seq, FUTEX_WAIT_PRIVATE, seq, &left);
+        }
+#else
         if (ms != INFINITE && monotonic_ns() >= until) return WAIT_TIMEOUT;
         Sleep(1);
+#endif
     }
 }
 
@@ -424,7 +473,13 @@ BOOL SetWaitableTimer(HANDLE timer, const LARGE_INTEGER *due, LONG period, PTIME
     pthread_mutex_lock(&o->m);
     o->due_ns = at;
     o->armed = 1;
+#ifdef __linux__
+    int waited = o->multi;
+#endif
     pthread_mutex_unlock(&o->m);
+#ifdef __linux__
+    multi_wake(waited);
+#endif
     return TRUE;
 }
 
