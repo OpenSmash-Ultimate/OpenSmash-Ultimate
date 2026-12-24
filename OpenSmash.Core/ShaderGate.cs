@@ -219,8 +219,18 @@ namespace OpenSmash.Core
         /// meanwhile is not looked for: it waits for the game's end by itself</summary>
         public bool PlayAnyway() => _anyway = CanPlayAnyway;
 
-        /// <summary>the game was built or updated: what is needed now is asked and prepared as at the start, PLAY ANYWAY or not</summary>
-        public void Built() { _anyway = false; _more = Now == Phase.Preparing; }
+        /// <summary>the game was built or updated, or its mods changed: what is needed now is asked and prepared as at the start (a
+        /// failure of before is tried once more by itself), PLAY ANYWAY or not</summary>
+        public void Built() { _anyway = false; _more = Now == Phase.Preparing; if (!_more) _first = true; }
+
+        /// <summary>a tool of tools/ (its path, then its arguments) that may leave other mods behind, whose shaders are then asked about
+        /// again (Built). Not one that only looks, nor what a start does with the mods already chosen. An unknown one counts</summary>
+        public static bool ChangesMods(string script, string command) => Path.GetFileName(script.Replace('\\', '/')) switch
+        {
+            "os_mods.py" => command is not ("status" or "conflicts" or "updates" or "export-list" or "hdr-check" or "hdr-ready" or "apply" or "vanilla" or "hdr-only"),
+            "hdr.py" or "std_plugins.py" => true,
+            _ => false,
+        };
 
         public bool Anyway => _anyway && Now == Phase.Failed;
 

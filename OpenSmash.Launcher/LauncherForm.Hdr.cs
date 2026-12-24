@@ -311,6 +311,7 @@ namespace OpenSmash.Launcher
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             foreach (string a in args) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("python did not start");
+            using var noted = new AtEnd(() => NoteMods(args));   // (LauncherForm.ShaderGate.cs; a cancelled one may have changed some too)
             _hdrProcess = p;
             void Take(string? line)
             {

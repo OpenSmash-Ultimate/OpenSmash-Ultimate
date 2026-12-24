@@ -62,7 +62,9 @@ public partial class LauncherForm
         }
     }
 
-    bool _gateMods;          // (the mods were being changed at the last tick)
+    volatile bool _modsChanged;   // (RunPython, HdrRun: a tool has changed the mods, which can bring shaders of their own; however short it ran)
+    sealed class AtEnd(Action what) : IDisposable { public void Dispose() => what(); }
+    void NoteMods(string[] args) { if (args.Length > 0 && ShaderGate.ChangesMods(args[0], args.Length > 1 ? args[1] : "")) _modsChanged = true; }
     bool _olderShaderTool;   // (said once in the log)
     ShaderState? ShaderAnswer()
     {
@@ -129,9 +131,13 @@ public partial class LauncherForm
     void GateTick()
     {
         if (IsDisposed || !_built) return;
-        bool mods = _modsBusy, changed = _gateMods && !mods;
-        _gateMods = mods;
-        if (changed) { Gate.Built(); AskShadersIfNeeded(); return; }   // (mods installed, updated or removed: they can bring shaders of their own)
+        if (_modsChanged && !Busy && !_hdrBusy && _gateAsk is not { IsCompleted: false })   // (an answer still on its way is from before the change)
+        {
+            _modsChanged = false;
+            Gate.Built();
+            AskShadersIfNeeded();
+            return;
+        }
         if (_gateLater > 0)
         {
             if (--_gateLater == 0) AskShadersIfNeeded();
@@ -261,8 +267,15 @@ public partial class LauncherForm
     async Task<bool> ShadersLetPlay()
     {
         if (ShadersByHand || ShaderGate.Off) return true;
+        bool mods = _modsChanged;   // (a preset has just switched some: asked for the new set)
+        if (mods)
+        {
+            if (_gateAsk is { IsCompleted: false } old) await old;
+            _modsChanged = false;
+            Gate.Built();
+        }
         if (Gate.Anyway) return true;
-        if (!Gate.Open && Gate.Now != ShaderGate.Phase.Asking) return false;   // (Asking: the first answer is waited for, below)
+        if (!Gate.Open && Gate.Now != ShaderGate.Phase.Asking && !(mods && Gate.Now == ShaderGate.Phase.Failed)) return false;   // (Asking: the first answer is waited for, below)
         SetLoad("CHECKING THE SHADERS", -1);
         try { await AskShaders(); }
         finally { ClearLoad(); }

@@ -4689,6 +4689,7 @@ namespace OpenSmash.Launcher
             using (var p = Process.Start(psi))
             {
                 if (p == null) { output = "python did not start"; return 1; }
+                using var noted = new AtEnd(() => NoteMods(args));   // (LauncherForm.ShaderGate.cs)
                 void Take(string line)
                 {
                     if (line == null) return;

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using OpenSmash.Core;
 
 // Play is shut until every shader is prepared (ShaderGate.cs): the answer of tools/shader_aot.py --state read, what the
@@ -159,6 +160,12 @@ static class ShaderGateChecks
             g.Built();
             Is(g.Answered(ShaderState.Parse(Json("needed")), t) == ShaderGate.Next.Start && !g.Open, "until a build: then they are prepared");
 
+            // the same with the old failure still written down: tried once more by itself, then the player is asked again
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t); g.Ended(10); g.Retry(); g.Ended(10); g.PlayAnyway();
+            g.Built();
+            Is(g.Answered(ShaderState.Parse(Json("failed", code: "disk_full", tries: 2)), t) == ShaderGate.Next.Start && !g.Open, "after a build a failure of before is tried again");
+            Is(g.Ended(10) == ShaderGate.Next.Nothing && g.CanPlayAnyway && g.Answered(ShaderState.Parse(Json("failed", code: "disk_full", tries: 3)), t) == ShaderGate.Next.Nothing, "once, and PLAY ANYWAY is offered at once");
+
             // mods installed while the shaders are prepared: the run ends without theirs, and another follows; one that still leaves some is a failure
             g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t);
             g.Built();
@@ -170,6 +177,10 @@ static class ShaderGateChecks
             g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t); now = t;
             File.WriteAllText(file, Json("running", 1, 10));
             Is(Looks(true, 130) == ShaderGate.Next.Stop && g.Ended(ShaderGate.Hung) == ShaderGate.Next.Nothing && g.Why.Contains("no sign of life"), "written once, then silent: no sign of life, not \"never written\"");
+
+            Is(new[] { "enable", "switch", "install", "remove-id", "import-list", "hdr-download", "build", "one of tomorrow" }.All(c => ShaderGate.ChangesMods("C:\\x\\tools\\os_mods.py", c))
+               && new[] { "status", "conflicts", "updates", "export-list", "apply", "vanilla", "hdr-only", "hdr-ready", "hdr-check" }.All(c => !ShaderGate.ChangesMods("os_mods.py", c))
+               && ShaderGate.ChangesMods("/x/tools/hdr.py", "remove") && !ShaderGate.ChangesMods("/x/tools/online_files.py", ""), "which tools change the mods");
 
             // a launcher newer than its folder
             Directory.CreateDirectory(Path.Combine(root, "tools"));

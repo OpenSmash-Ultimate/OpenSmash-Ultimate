@@ -15,6 +15,7 @@ static class ShaderGateDesktopChecks
             new=cache/'prepared.new';new.write_text(json.dumps(k).ljust(1024));new.replace(file)
         now=json.loads(file.read_text()) if file.exists() else {'state':'needed'}
         if '--state' in sys.argv:
+            with (root/'shader-asks.txt').open('a') as f:f.write('x')
             print('a warning first');print(json.dumps(now));sys.exit(0)
         with (root/'shader-runs.txt').open('a') as f:f.write(' '.join(sys.argv[1:])+'\n')
         if (root/'shader-full').exists():sys.exit(10)   # (nothing can be written)
@@ -86,6 +87,25 @@ static class ShaderGateDesktopChecks
             surface.Activate("modal:mid");
             Is(Gate().Open&&Call("WithShaderWord",[null]) is IReadOnlyDictionary<string,string> told&&told[ShaderGate.AnywayVariable]=="1"&&told[ShaderGate.WhyVariable]=="disk_full","PLAY ANYWAY after the second: open, and the game is told");
             File.Delete(fail);Call("RetryShaders");Until(()=>Gate().Now==ShaderGate.Phase.Ready,"space again: TRY AGAIN finishes it");
+
+            // the mods changed, however short it took: asked again; "Check mods" and a start's own apply ask nothing, and PLAY ANYWAY stays
+            string mods=project.PathIn("tools","os_mods.py"),asks=project.PathIn("shader-asks.txt");string? modsBefore=File.Exists(mods)?File.ReadAllText(mods):null;
+            int Asks()=>(int)new FileInfo(asks).Length;
+            void Quiet(){var end=DateTime.UtcNow.AddSeconds(.6);Until(()=>DateTime.UtcNow>end,"a moment passes");}
+            void Mods(string method,params object?[] with){var one=(Task)Call(method,with)!;while(!one.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}one.GetAwaiter().GetResult();}
+            File.WriteAllText(mods,"import sys\nprint('RESULT {\"ok\": true, \"conflicts\": [], \"updates\": [], \"names\": []}')\nprint('{}')\n");
+            try
+            {
+                Quiet();int n=Asks();
+                Mods("ModCommand","switch",new[]{"a mod","on"},false);Until(()=>Asks()==n+1&&Gate().Open,"a short change is asked about");Quiet();Is(Asks()==n+1,"once");
+                Mods("ModCommand","apply",null,false);Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Asks()==n+1,"a start's own apply and a check of the mods ask nothing");
+                File.Delete(file);File.WriteAllText(fail,"");Call("AskShaders");Until(()=>Gate().Now==ShaderGate.Phase.Failed,"it fails");if(surface.HasPrompt)surface.Activate("modal:no");
+                Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"twice");if(surface.HasPrompt)surface.Activate("modal:no");
+                Is(Gate().PlayAnyway(),"PLAY ANYWAY");n=Asks();
+                Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Gate().Open&&Asks()==n,"Check mods keeps PLAY ANYWAY");
+                File.Delete(fail);Mods("ModCommand","switch",new[]{"a mod","on"},false);Until(()=>Gate().Now==ShaderGate.Phase.Ready,"a change ends it: prepared, and ready");Is(Asks()>n,"after it was asked");
+            }
+            finally{if(modsBefore!=null)File.WriteAllText(mods,modsBefore);else File.Delete(mods);if(File.Exists(asks))File.Delete(asks);}
 
             background.SetValue(window,true);
             NewGate();Is(Gate().Now==ShaderGate.Phase.Asking&&Starts(),"started at once, before the first answer: waited for, and all is ready");

@@ -14,7 +14,7 @@ public sealed partial class MainWindow
     string _gateRoot="";
     Task? _gateAsk;
     int _gateLater;           // (seconds until it is asked again; 0: not waited for)
-    bool _gateBusy,_gateBuild;
+    bool _gateBusy,_gateBuild,_gateLooks;   // (_gateBuild: something was built, or the mods changed, since it was asked. _gateLooks: what runs changes no mod)
     DispatcherTimer? _gateTimer;
     static bool ShadersByHand=>Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO")=="0";
 
@@ -39,9 +39,10 @@ public sealed partial class MainWindow
     {
         if(_closed){_gateTimer?.Stop();return;}
         if(Shaders() is not { } gate||Surface.IsInstalling)return;
-        bool busy=Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning,over=_gateBusy&&!busy;_gateBusy=busy;
-        if(Surface.OperationRunning||Surface.ModsRunning)_gateBuild=true;
-        if(over&&_gateBuild){_gateBuild=false;gate.Built();if(gate.Now==ShaderGate.Phase.Failed){_=AskShaders();return;}}
+        bool busy=Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning,over=_gateBusy&&!busy;
+        if(!(_gateLooks&&Surface.OperationRunning&&!Surface.ModsRunning&&!Surface.GameRunning))_gateBusy=busy;   // (one that only looks at the mods ends nothing to ask about)
+        if(Surface.OperationRunning&&!_gateLooks||Surface.ModsRunning)_gateBuild=true;
+        if(_gateBuild&&!busy&&_gateAsk is not {IsCompleted:false}){_gateBuild=false;gate.Built();_=AskShaders();return;}   // (an answer still on its way is from before the change)
         if(over&&gate.Now==ShaderGate.Phase.Ready){_=AskShaders();return;}   // (an update or a build may have brought new ones, a game may have changed the renderer)
         if(_gateLater>0){if(--_gateLater==0)_=AskShaders();return;}
         if(_gateAsk is {IsCompleted:false})return;
@@ -142,8 +143,10 @@ public sealed partial class MainWindow
     async Task<bool> ShadersLetPlay()
     {
         if(!_backgroundActions||Shaders() is not { } gate||OpenSmash.Core.ShaderGate.Off)return true;
+        bool changed=_gateBuild;   // (mods changed just before)
+        if(changed){if(_gateAsk is {IsCompleted:false} old)await old;_gateBuild=false;gate.Built();}
         if(gate.Anyway)return true;
-        if(!gate.Open&&gate.Now!=OpenSmash.Core.ShaderGate.Phase.Asking)return false;   // (Asking: the first answer is waited for, below; --play comes here before it)
+        if(!gate.Open&&gate.Now!=OpenSmash.Core.ShaderGate.Phase.Asking&&!(changed&&gate.Now==OpenSmash.Core.ShaderGate.Phase.Failed))return false;   // (Asking: the first answer is waited for, below; --play comes here before it)
         await AskShaders();
         return gate.Open;
     }

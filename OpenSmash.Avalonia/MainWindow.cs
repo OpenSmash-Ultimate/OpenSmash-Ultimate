@@ -305,8 +305,9 @@ public sealed partial class MainWindow : Window
     Task<string> Python(string script,params string[] args)=>Python(script,args,null);
     async Task<string> Python(string script,string[] args,Action<string>? observe)
     {
-        var p=RequireProject();var output=new StringBuilder();
-        int exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},CancellationToken.None);
+        var p=RequireProject();var output=new StringBuilder();int exit;
+        try{exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},CancellationToken.None);}
+        finally{if(ShaderGate.ChangesMods(script,args.FirstOrDefault()??""))_gateBuild=true;}   // (however short it ran: MainWindow.ShaderGate.cs)
         if(exit!=0)throw new InvalidOperationException(output.Length>0?output.ToString():$"{script} failed (exit {exit}).");
         return output.ToString().Trim();
     }
@@ -334,6 +335,7 @@ public sealed partial class MainWindow : Window
         if(Surface.OperationRunning)throw new InvalidOperationException("Wait for the current mod operation to finish.");
         Surface.SetOperationLabel(command switch {"fetch"=>"DOWNLOADING PLUGINS","install"=>"INSTALLING MODS","remove"=>"REMOVING MODS","build"=>"UPDATING PLUGINS","refresh"=>"REFRESHING PLUGINS","apply"=>"PREPARING MODS","vanilla"=>"PREPARING VANILLA",_=>"UPDATING MODS"});
         _modMutationVersion++;
+        _gateLooks=!ShaderGate.ChangesMods("os_mods.py",command);   // (a start's own apply)
         Surface.OperationRunning=true;Surface.InvalidateVisual();
         bool pluginJob=command is "enable" or "disable" or "refresh" or "build";
         if(pluginJob)Surface.PluginBuildActivity(true);
@@ -349,6 +351,6 @@ public sealed partial class MainWindow : Window
         if(refresh)await RefreshMods();
         if(command is "enable" or "install")_dismissedPluginState=PluginPromptState();
         }
-        finally{if(pluginJob)Surface.PluginBuildActivity(false);Surface.OperationRunning=false;Surface.InvalidateVisual();}
+        finally{if(pluginJob)Surface.PluginBuildActivity(false);Surface.OperationRunning=_gateLooks=false;Surface.InvalidateVisual();}
     }
 }

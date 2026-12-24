@@ -69,6 +69,7 @@ static partial class Tests
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
+            ShaderGateChecks(Path.Combine(root, "shader gate"));   // (ShaderGateTests.cs: asked again after a change of the mods)
             UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
             ForcedUpdateChecks();   // (ForcedUpdateTests.cs: 0.6.0's start screen)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
