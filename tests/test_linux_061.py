@@ -53,6 +53,11 @@ class LinuxRollback(unittest.TestCase):
         self.assertIn('r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",', m, "Linux where it is off: shown so, not a choice")
         self.assertIn("int kernel_rb_auto_allowed(void) { return 1; }", read("tools", "dev", "lobbymenutest.c"))
 
+    def test_kernel_in_the_desync_report(self):
+        core = read("runtime", "hle_rb_core.c")
+        dump = core[core.index("static void net_desync_dump(void) {"):]
+        self.assertIn("uname(&un)", dump[:dump.index("\n}\n")])
+
     def test_mac_folder_first(self):
         """macOS: `open` starts the app in /, and the settings files are looked for once: the folder is set before the first is read."""
         core = read("runtime", "hle_rb_core.c")

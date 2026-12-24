@@ -1974,7 +1974,15 @@ static void gen_step(u32 key) {   /* (every 16 frames of the fight, at the safe 
     }
 }
 static void setup_report(void);   /* (the match's set-up here and in the other game, beside record_before) */
+#ifdef __linux__
+#include <sys/utsname.h>
+const char *rt_ww_mode(void);   /* (linux/win32.c) */
+#endif
 static void net_desync_dump(void) {
+#ifdef __linux__
+    struct utsname un;   /* (the kernel lists the written pages; one before 6.8.10 can miss a page it swaps out meanwhile) */
+    fprintf(stderr, "[rb]   Linux %s, write watch: %s\n", uname(&un) ? "?" : un.release, rt_ww_mode());
+#endif
     fprintf(stderr, "[rb]   this thread's MXCSR now %08x\n", _mm_getcsr());
     setup_report();
     gen_report(); gen_lines(net_first_desync >= 0 ? (u32)net_first_desync : 0, 12);
