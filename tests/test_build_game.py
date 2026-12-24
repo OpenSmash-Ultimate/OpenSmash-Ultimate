@@ -827,6 +827,35 @@ class CompilerDownloadTests(unittest.TestCase):
                 self.ns['check_tools']()
 
 
+class OldCompilerTests(unittest.TestCase):
+    """windows_compiler_problem with a clang older than cc.MIN_CLANG (a tester's LLVM in Program Files knew neither
+    __builtin_roundeven nor /MAP:): refused before anything is compiled, so check_tools gets one of ours."""
+    def problem(self, said, env=None):
+        import cc
+        ran = []
+
+        def run(args, **kw):
+            ran.append(args)
+            if '--version' in args:
+                return subprocess.CompletedProcess(args, 0, said, '')
+            return subprocess.CompletedProcess(args, 1, '', 'made up: not compiled')
+        with mock.patch.object(subprocess, 'run', run), mock.patch.object(cc, 'CLANG', sys.executable), \
+                mock.patch.dict(os.environ, env or {}):
+            if not env:
+                os.environ.pop('SSBU_CLANG', None)
+            return BUILD['windows_compiler_problem'](cc), ran
+
+    def test_versions(self):
+        for said, old in (('clang version 10.0.0\nTarget: x86_64-pc-windows-msvc\n', True), ('clang version 16.0.6\n', True),
+                          ('clang version 17.0.1\n', False), ('clang version 23.1.3 (https://github.com/llvm/llvm-project 1234)\n', False),
+                          ('clang version 9.0.1 (tags/RELEASE_901/final)\n', True), ('something else\n', False)):
+            problem, ran = self.problem(said)
+            self.assertEqual('too old' in problem, old, said)
+            self.assertEqual(len(ran), 1 if old else 2, said)   # (an old one: nothing compiled)
+        self.assertIn('clang version 10.0.0', self.problem('clang version 10.0.0\n')[0])
+        self.assertIn('SSBU_CLANG', self.problem('clang version 10.0.0\n', {'SSBU_CLANG': 'C:\\mine\\clang-cl.exe'})[0])
+
+
 class RunTests(unittest.TestCase):
     def test_a_failed_link_does_not_blame_the_memory(self):
         """run(): the text for the exit code that has one of its own, else the general one"""

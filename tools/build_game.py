@@ -428,6 +428,11 @@ def windows_compiler_problem(cc):
         return ("No compiler (clang-cl.exe) was found. OpenSmash.exe gets one by itself (or python "
                 "tools\\msvc_deps.py install), or install Visual Studio with Desktop development with C++ and C++ Clang tools "
                 "for Windows (setup guide step 4).")
+    major, version = cc.clang_version(clang)
+    if major and major < cc.MIN_CLANG:
+        return (f"The compiler on this PC is too old: {version} ({cc.TOOLCHAIN}). OpenSmash needs clang {cc.MIN_CLANG} or newer. " +
+                ("The setting SSBU_CLANG names it: remove that setting, or name a newer one." if os.environ.get("SSBU_CLANG") else
+                 "OpenSmash.exe gets one of its own by itself (or python tools\\msvc_deps.py install); the old one can stay."))
     if cc.WINSYSROOT:
         fix = "Set it up again: python tools\\msvc_deps.py remove, then python tools\\msvc_deps.py install (setup guide step 4)."
     else:
@@ -437,6 +442,7 @@ def windows_compiler_problem(cc):
         src, obj, rsp, exe = (os.path.join(tmp, "check" + ext) for ext in (".c", ".obj", ".rsp", ".exe"))
         with open(src, "w") as f:
             f.write("#include <windows.h>\n#include <stdio.h>\n#include <d3d11.h>\n#include <d3dcompiler.h>\n"
+                    "double rounded(double x) { return __builtin_roundeven(x); }\n"   # (the generated C's: cc.MIN_CLANG)
                     "int main(void) { printf(\"%lu %d\\n\", GetCurrentProcessId(), D3DCompile != 0); return 0; }\n")
         r = subprocess.run([clang, "/c", *cc.CFLAGS, src, "/Fo" + obj], capture_output=True, text=True)
         if not r.returncode:
@@ -447,8 +453,7 @@ def windows_compiler_problem(cc):
         r = subprocess.run([exe], capture_output=True, text=True)
         if r.returncode:
             return f"the test program {clang} built does not run. {fix}\n" + (r.stdout + r.stderr)[-1000:]
-        version = " ".join(subprocess.run([clang, "--version"], capture_output=True, text=True).stdout.split()[:3])   # clang version N
-    log(f"  clang-cl: {clang} ({version})")
+    log(f"  clang-cl ({version}): {clang}")   # (the version first: a tester's log is sent with the paths taken out)
     log(f"  toolchain: {cc.TOOLCHAIN}")
     return None
 

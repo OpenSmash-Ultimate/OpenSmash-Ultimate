@@ -74,6 +74,22 @@ def _find_toolchain():
 
 
 CLANG, WINSYSROOT, TOOLCHAIN = _find_toolchain()
+# The oldest clang that builds the game: __builtin_roundeven, which the generated C uses, came with 17. An older one lost
+# every plugin that rounds (ARCropolis, and with it the mods). Before 13 musttail was unknown as well, and -w hides the
+# warning: the game's tail calls would become plain calls that use up the stack. lld-link knows /MAP: since 11.
+MIN_CLANG = 17
+
+
+def clang_version(clang):
+    """(major, what --version says: "clang version 23.1.3") of a clang; (None, "") when it can't be read."""
+    try:
+        said = subprocess.run([clang, "--version"], capture_output=True, text=True, errors="replace").stdout
+    except OSError:
+        return None, ""
+    m = re.search(r"clang version (\d+)[.\w]*", said)
+    return (int(m.group(1)), m.group(0)) if m else (None, " ".join(said.split()[:3]))
+
+
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; why, in words; and
 # whether SSBU_ISA chose it (build/isa.txt keeps that for the next build; on Linux build-linux/isa.txt, tools/linux/toolchain.py).
 ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build-linux" if sys.platform.startswith("linux") else "build"))
