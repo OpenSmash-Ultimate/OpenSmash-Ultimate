@@ -1320,15 +1320,23 @@ static void ap_step(u32 key, int over) {   /* (a normal frame; over: the fight's
 /* Which compiler made the game's code in this folder (tools/occ_build.py: our own but for the hot functions; clang all of it before 0.6.4):
  * the link's list names our objects ..._occ. Read once, before a fight. */
 static const char *game_code_made(void) {
-    static char t[120];
+    static char t[260];
     if (t[0]) return t;
+    char clang[80] = "", isa[24] = "";   /* (each player's PC compiles the game with its own clang, and for its own processor) */
+    FILE *v = fopen("build/clang.txt", "rb");
+    if (!v) v = fopen("build-linux/clang.txt", "rb");
+    if (v) { if (fgets(clang, sizeof clang, v)) clang[strcspn(clang, "\r\n")] = 0; fclose(v); }
+    v = fopen("build/isa.txt", "rb");
+    if (!v) v = fopen("build-linux/isa.txt", "rb");
+    if (v) { if (fgets(isa, sizeof isa, v)) isa[strcspn(isa, "\r\n")] = 0; fclose(v); }
     FILE *f = fopen("build/ssbu_game.dll.rsp", "rb");
-    if (!f) f = fopen("build-linux/libssbu_game.so.rsp", "rb");
-    if (!f) return snprintf(t, sizeof t, "not known (no link list)"), t;
+    if (!f) f = fopen("build-linux/ssbu_game.so.rsp", "rb");
+    if (!f) return snprintf(t, sizeof t, "compiler not known (no link list); %s; for %s", clang[0] ? clang : "clang's version not kept", isa[0] ? isa : "?"), t;
     char l[1024]; int own = 0, all = 0;
     while (fgets(l, sizeof l, f)) { char *o = strstr(l, ".o"); if (o) { all++; own += o >= l + 4 && !strncmp(o - 4, "_occ", 4); } }
     fclose(f);
-    snprintf(t, sizeof t, own ? "our own compiler (%d of %d object files) and clang" : "clang alone (%d of %d object files ours)", own, all);
+    snprintf(t, sizeof t, "%s (%d of %d object files ours); %s; for %s", own ? "our own compiler and clang" : "clang alone", own, all,
+             clang[0] ? clang : "clang's version not kept", isa[0] ? isa : "?");
     return t;
 }
 static const char *cpu_brand(void) {

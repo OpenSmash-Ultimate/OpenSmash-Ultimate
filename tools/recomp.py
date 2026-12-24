@@ -1948,6 +1948,13 @@ def link(dirs, exe, rt_dir=None, steps=None):
             if os.path.exists(exe):
                 os.remove(exe)
             raise
+        # which clang made the library's objects, for a desync's report (runtime/hle_rb_core.c game_code_made): every player's
+        # PC compiles the game with its own, and until now only the objects' keys knew which
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(game_lib)), "clang.txt"), "w", encoding="utf-8", newline="\n") as f:
+                f.write((cc.clang_version(cc.CLANG)[1] or "not known") + "\n")
+        except OSError:
+            pass
 
     def beside():   # (what the program needs next to it)
         isa.record(os.path.dirname(os.path.abspath(exe)), cc.ISA, cc.ISA_TOLD)   # (what build_game.py's build_is_current compares)
