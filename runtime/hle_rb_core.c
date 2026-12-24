@@ -67,6 +67,9 @@ int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollb
 #ifdef _WIN32
 #include <intrin.h>
 #endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>   /* (cpu_brand) */
+#endif
 #include <xmmintrin.h>
 #include <time.h>
 #include <stdarg.h>
@@ -1249,8 +1252,9 @@ typedef struct ApartRec { u32 key, ours, was, theirs[RBN_PLAYERS]; u8 final, aga
 static ApartRec ap_recs[AP_KEEP];
 static struct { u32 from, to, wait; const char *what; } ap_win[6]; static int ap_nwin;   /* (frames still to be shown; at most 6 windows a fight) */
 static int ap_shown;
-static struct { int on; u32 from, at, state, first; long long n, alike, again, same; } ap_rs;   /* (the newest resync that ran) */
-static void ap_reset(void) { memset(ap_recs, 0, sizeof ap_recs); memset(&ap_rs, 0, sizeof ap_rs); ap_nwin = ap_shown = 0; }
+static struct { int on; u32 from, at, state, first, conf, last; long long n, alike, again, same; } ap_rs;   /* (the newest resync that ran; conf: the pads were all real up to here then) */
+static u32 ap_same_said;   /* (net_resync: the resync its "no more" line was for) */
+static void ap_reset(void) { memset(ap_recs, 0, sizeof ap_recs); memset(&ap_rs, 0, sizeof ap_rs); ap_nwin = ap_shown = 0; ap_same_said = 0; }
 static ApartRec *ap_at(u32 key, int make) {
     ApartRec *r = &ap_recs[key % AP_KEEP];
     if (r->key == key) return r;
@@ -1261,10 +1265,10 @@ static ApartRec *ap_at(u32 key, int make) {
 static void ap_ours(u32 key, u32 h) {
     ApartRec *r = ap_at(key, 1);
     if (!r) return;
-    if (r->final) {
-        r->was = r->ours; r->again = 1;
-        if (ap_rs.on && key >= ap_rs.from && key <= ap_rs.at) { ap_rs.again++; ap_rs.same += h == r->was; }
-    }
+    /* (a resync's count: each of its frames once, against what stood there before. One hashed on a guess counts too, if its pads were in
+     * when the resync ran: a wrong guess never corrected is what a resync is for. The newest frames, still guessed then, do not) */
+    if (ap_rs.on && r->ours && key >= ap_rs.from && key <= ap_rs.conf && key > ap_rs.last) { ap_rs.last = key; ap_rs.again++; ap_rs.same += h == r->ours; }
+    if (r->final) { r->was = r->ours; r->again = 1; }
     r->ours = h; r->final = rbn_confirmed() >= key;
 }
 static void ap_theirs(int p, u32 key, u32 h) { ApartRec *r = ap_at(key, 1); if (r) r->theirs[p] = h; }
@@ -1307,6 +1311,7 @@ static void ap_resync_say(void) {   /* (what the newest resync that ran did: whe
 static void ap_resync_ran(u32 from, u32 state, u32 at) {
     ap_resync_say();
     memset(&ap_rs, 0, sizeof ap_rs); ap_rs.on = 1; ap_rs.from = from; ap_rs.state = state; ap_rs.at = at;
+    ap_rs.conf = rbn_confirmed() < at ? rbn_confirmed() : at;
     ap_window(at > from + 90 ? at - 90 : from, at + AP_AFTER, "a resync and after");   /* (a resync's first try can go back hundreds of frames) */
 }
 static void ap_step(u32 key, int over) {   /* (a normal frame; over: the fight's end, what there is) */
@@ -1319,18 +1324,29 @@ static void ap_step(u32 key, int over) {   /* (a normal frame; over: the fight's
 }
 /* Which compiler made the game's code in this folder (tools/occ_build.py: our own but for the hot functions; clang all of it before 0.6.4):
  * the link's list names our objects ..._occ. Read once, before a fight. */
+#ifdef _WIN32
+#define MADE_IN "build/"
+#define MADE_LIST MADE_IN "ssbu_game.dll.rsp"
+#elif defined(__APPLE__)
+#define MADE_IN "build-mac/"
+#define MADE_LIST MADE_IN "ssbu_game.filelist"
+#else
+#define MADE_IN "build-linux/"
+#define MADE_LIST MADE_IN "ssbu_game.so.rsp"
+#endif
 static const char *game_code_made(void) {
     static char t[260];
     if (t[0]) return t;
     char clang[80] = "", isa[24] = "";   /* (each player's PC compiles the game with its own clang, and for its own processor) */
-    FILE *v = fopen("build/clang.txt", "rb");
-    if (!v) v = fopen("build-linux/clang.txt", "rb");
+    FILE *v = fopen(MADE_IN "clang.txt", "rb");
     if (v) { if (fgets(clang, sizeof clang, v)) clang[strcspn(clang, "\r\n")] = 0; fclose(v); }
-    v = fopen("build/isa.txt", "rb");
-    if (!v) v = fopen("build-linux/isa.txt", "rb");
+#if defined(__aarch64__) || defined(_M_ARM64)
+    snprintf(isa, sizeof isa, "arm64");   /* (one instruction set: no isa.txt) */
+#else
+    v = fopen(MADE_IN "isa.txt", "rb");
     if (v) { if (fgets(isa, sizeof isa, v)) isa[strcspn(isa, "\r\n")] = 0; fclose(v); }
-    FILE *f = fopen("build/ssbu_game.dll.rsp", "rb");
-    if (!f) f = fopen("build-linux/ssbu_game.so.rsp", "rb");
+#endif
+    FILE *f = fopen(MADE_LIST, "rb");
     if (!f) return snprintf(t, sizeof t, "compiler not known (no link list); %s; for %s", clang[0] ? clang : "clang's version not kept", isa[0] ? isa : "?"), t;
     char l[1024]; int own = 0, all = 0;
     while (fgets(l, sizeof l, f)) { char *o = strstr(l, ".o"); if (o) { all++; own += o >= l + 4 && !strncmp(o - 4, "_occ", 4); } }
@@ -1342,9 +1358,15 @@ static const char *game_code_made(void) {
 static const char *cpu_brand(void) {
     static char brand[49];
     if (!brand[0]) {
+#ifdef __APPLE__
+        size_t len = sizeof brand;
+        if (sysctlbyname("machdep.cpu.brand_string", brand, &len, NULL, 0)) brand[0] = 0;
+        brand[sizeof brand - 1] = 0;
+#elif !defined(__aarch64__) && !defined(_M_ARM64)
         int r[4];
         __cpuid(r, (int)0x80000000);
         if ((unsigned)r[0] >= 0x80000004u) for (int k = 0; k < 3; k++) { __cpuid(r, (int)(0x80000002 + k)); memcpy(brand + 16 * k, r, 16); }
+#endif
         if (!brand[0]) snprintf(brand, sizeof brand, "not known");
     }
     return brand;
@@ -2205,12 +2227,11 @@ static void net_resync(u32 f, u32 key) {
                 net_resync_same, f);
         return;
     }
-    static u32 same_said;
     if (resync_short() && ap_rs.on && ap_rs.again > 0 && ap_rs.same == ap_rs.again && net_resync_same > 0 && net_last_good == net_resync_good_at) {
         net_resync_seen = seen;
-        if (same_said != ap_rs.at) fprintf(stderr, "[rb] net mode: NO MORE RESYNCS until the games agree again: the one to logic frame %u gave this game the same hashes as before (%lld of %lld): "
+        if (ap_same_said != ap_rs.at) fprintf(stderr, "[rb] net mode: NO MORE RESYNCS until the games agree again: the one to logic frame %u gave this game the same hashes as before (%lld of %lld): "
                                            "what differs is not in the pads (SSBU_RB_RESYNC_SHORT=0: tried again)\n", ap_rs.from, ap_rs.same, ap_rs.again);
-        same_said = ap_rs.at;
+        ap_same_said = ap_rs.at;
         return;
     }
     /* (a try after the first: no further back than SSBU_RB_RESYNC_DEPTH from the state its rollback would load, which
