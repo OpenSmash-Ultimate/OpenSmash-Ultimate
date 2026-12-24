@@ -65,6 +65,7 @@ typedef struct KThread {
     i32 processor;      /* what GetCurrentProcessorNumber answers on it (atomic, as priority) */
     int band;           /* (SSBU_HOST_PRIORITIES) the host priority it has set itself */
     int started, exited, cancelled;
+    int late;           /* (rollback, SSBU_RB_LATE_START) started for the game, its host thread not made yet: see "late starts" */
     int wait;                   /* WAIT_NONE, or what the thread waits for now */
     struct WaitQueue *queue;    /* (a mutex, a condition variable, an address) the queue it is in */
     struct KThread *qprev, *qnext;   /* its neighbours there */
@@ -155,6 +156,18 @@ void RtlCaptureContext(CONTEXT *ctx) __attribute__((returns_twice));
 #else
 #define KWAIT_FRAME
 #endif
+/* (rollback, 2026-12-24) LATE STARTS: a guest thread the main thread starts in the middle of a frame that ran on guessed
+ * buttons. Once it has run, no state from before it can be loaded any more, so a guess found wrong afterwards could not be
+ * rolled back: two of three matches with Final Smash movies came apart that way. Its host thread is therefore made only at the next
+ * safe point no rollback can go behind (hle_rb_core.c rb_io_gate). Until then it has run nothing: a load of an older state
+ * drops it (kernel_rb_load), and the frames run again make it again, or not. The main thread stuck meanwhile - it may wait
+ * for that thread - starts it at once, as before (kwait here, 50 ms; rt_svc, hle_rb_core.c's heartbeat). */
+static volatile u32 late_n;         /* (threads waiting for their start) */
+static int late_now;                /* (the main thread's StartThread call under way is a late one) */
+void (*kernel_rb_late_stuck)(u32 n, const char *why);   /* (hle_rb_core.c: started all the same, with guesses open) */
+int (*kernel_rb_late_overdue)(void);                    /* (hle_rb_core.c: no safe point for a while) */
+static u32 start_late(void);        /* (under the kernel's lock) */
+u32 kernel_rb_late(void) { return late_n; }
 double kernel_rb_main_wait_ms(void) { u64 t = rb_main_wait_since; return t ? (now_ns() - t) / 1e6 : 0; }
 static KWAIT_FRAME int kwait(KThread *me, u64 deadline) {
     if (rb_hold) { rb_park(me); return 1; }
@@ -164,6 +177,8 @@ static KWAIT_FRAME int kwait(KThread *me, u64 deadline) {
         if (now >= deadline) return 0;
         ms = (DWORD)((deadline - now + 999999) / 1000000);
     }
+    int late = late_n && (void *)me == rb_main_kthread && ms > 50;
+    if (late) ms = 50;
 #ifdef __linux__
     if (kernel_rb_presleep) {
         RtlCaptureContext(kernel_rb_presleep(me));
@@ -173,7 +188,10 @@ static KWAIT_FRAME int kwait(KThread *me, u64 deadline) {
     me->rb_state = 1;
     if ((void *)me == rb_main_kthread) rb_main_wait_since = now_ns();
     u64 w0 = rb_fast > 0 && (void *)me == rb_main_kthread ? now_ns() : 0;
-    SleepConditionVariableCS(&me->woken, &klock, ms);
+    if (!SleepConditionVariableCS(&me->woken, &klock, ms) && late && !rb_hold) {
+        u32 n = start_late();
+        if (n && kernel_rb_late_stuck) kernel_rb_late_stuck(n, "the main thread waits in the kernel, maybe for it");
+    }
     if (w0) { rb_main_wait_ns += now_ns() - w0; rb_main_waits++; }   /* (the profile of re-run frames: the main thread's waits) */
     me->rb_state = 0;
     if ((void *)me == rb_main_kthread) rb_main_wait_since = 0;
@@ -1177,8 +1195,12 @@ static u32 check_core_mask(i32 *core, u64 *mask) {
 static i32 processor_of(i32 core, u64 mask) { return core >= 0 ? core : __builtin_ctzll(mask); }
 
 /* ---- threads --------------------------------------------------------------------- */
+static KThread *dropped;   /* (late starts) records of threads dropped by a load, for the next ones: never freed, a look at the table without the lock may still read one */
 static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 core) {
-    KThread *t = calloc(1, sizeof *t);
+    KThread *t = dropped;   /* (one a load dropped before it had run) */
+    Cpu *cpu = t ? t->cpu : NULL;
+    if (t) { dropped = t->next_dead; memset(t, 0, sizeof *t); }
+    else t = calloc(1, sizeof *t);
     if (nthreads == sizeof threads / sizeof *threads) rt_fatal("kernel: too many threads");
     threads[nthreads++] = t;
     InitializeConditionVariable(&t->woken);
@@ -1204,7 +1226,7 @@ static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 
         commit(t->tlr, 0x1000, "a thread-local region");
         kernel_add_region(t->tlr, 0x1000, GM_TLS, 3);
     }
-    t->cpu = _aligned_malloc(sizeof *t->cpu, 64);
+    t->cpu = cpu ? cpu : _aligned_malloc(sizeof *t->cpu, 64);
     memset(t->cpu, 0, sizeof *t->cpu);
     t->cpu->thread = t;
     t->cpu->tpidrro = t->tlr;
@@ -1264,6 +1286,25 @@ static DWORD WINAPI thread_main(LPVOID param) {
     rt_call(t->cpu, t->entry);
     exit_thread(t);
 }
+
+static void start_host(KThread *t) {
+    t->host = CreateThread(NULL, HOST_STACK, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t->host) rt_fatal("kernel: cannot start a host thread (error %lu)", (unsigned long)GetLastError());
+}
+static u32 start_late(void) {
+    u32 n = 0;
+    if (late_n) for (u32 i = 0; i < nthreads; i++) if (threads[i]->late) { threads[i]->late = 0; start_host(threads[i]); n++; }
+    late_n = 0;
+    return n;
+}
+u32 kernel_rb_start_late(void) {
+    if (!late_n) return 0;
+    EnterCriticalSection(&klock);
+    u32 n = start_late();
+    LeaveCriticalSection(&klock);
+    return n;
+}
+u32 kernel_rb_thread_count(void) { return nthreads; }
 
 Cpu *kernel_main_thread(u32 *handle) {
     u64 top = STACK_BASE + STACK_SIZE - 0x10000;
@@ -1598,8 +1639,8 @@ static void system_call(Cpu *c, u32 n) {
     case 0x09:     /* StartThread(handle) */
         if (!(o = object_of(c, (u32)x[0], OBJ_THREAD))) { x[0] = R_INVALID_HANDLE; break; }
         o->thread->started = 1;
-        o->thread->host = CreateThread(NULL, HOST_STACK, thread_main, o->thread, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-        if (!o->thread->host) rt_fatal("kernel: cannot start a host thread (error %lu)", (unsigned long)GetLastError());
+        if (late_now && c->thread == rb_main_kthread) { o->thread->late = 1; late_n++; }   /* (its host thread at a safe point: "late starts") */
+        else start_host(o->thread);
         x[0] = R_OK;
         break;
     case 0x0C:     /* GetThreadPriority(handle) -> priority */
@@ -1754,12 +1795,20 @@ void kernel_rb_nap(void *kthread, u32 ms) {
  * A guest thread made or started: asked before, done after; a thread ending asks in exit_thread. */
 int (*kernel_rb_io_enter)(void *kthread, const char *what);
 void (*kernel_rb_io_leave)(int token);
+int (*kernel_rb_io_late)(void *kthread, int start);   /* (hle_rb_core.c, SSBU_RB_LATE_START) 1: no barrier; a start is a late one */
 void rt_svc(Cpu *c, u32 n) {
+    if (late_n && c->thread == rb_main_kthread && kernel_rb_late_overdue && kernel_rb_late_overdue()) {   /* (it may poll for that thread) */
+        u32 k = kernel_rb_start_late();
+        if (k && kernel_rb_late_stuck) kernel_rb_late_stuck(k, "no safe point for 100 ms");
+    }
     /* (a thread made, 0x08, or started, 0x09: review of #498 - a start changes what a state holds of the threads too) */
     static int start_on = -1;   /* (SSBU_RB_IO_START=0: a start not waited for, as before) */
     if (start_on < 0 && kernel_rb_io_enter) { const char *e = getenv("SSBU_RB_IO_START"); start_on = !(e && *e == '0'); }
-    int io = (n == 0x08 || (n == 0x09 && start_on > 0)) && kernel_rb_io_enter ? kernel_rb_io_enter(c->thread, n == 0x08 ? "a guest thread made" : "a guest thread started") : 0;
+    int late = (n == 0x08 || n == 0x09) && kernel_rb_io_late && start_on != 0 && kernel_rb_io_late(c->thread, n == 0x09);
+    if (late && n == 0x09) late_now = 1;
+    int io = !late && (n == 0x08 || (n == 0x09 && start_on > 0)) && kernel_rb_io_enter ? kernel_rb_io_enter(c->thread, n == 0x08 ? "a guest thread made" : "a guest thread started") : 0;
     system_call(c, n);
+    if (late) late_now = 0;
     if (io && kernel_rb_io_leave) kernel_rb_io_leave(io);
     if (host_priorities) follow_priority(c->thread);   /* (a priority changed during the call, its own or by another thread) */
 }
@@ -1959,8 +2008,12 @@ void kernel_rb_free(void *p) {
 
 const char *kernel_rb_check(const void *p) {
     const KSnap *s = p;
-    if (s->nthreads != nthreads) return "a guest thread was made since the save";
-    for (u32 i = 0; i < nthreads; i++) if (s->ptr[i] != threads[i]) return "the guest threads differ from the save";
+    if (s->nthreads > nthreads) return "the guest threads differ from the save";
+    for (u32 i = 0; i < s->nthreads; i++) {
+        if (s->ptr[i] != threads[i]) return "the guest threads differ from the save";
+        if (threads[i]->host && !s->th[i].host) return "a guest thread started since the save";   /* (it may have ended again: the count is the save's then) */
+    }
+    for (u32 i = s->nthreads; i < nthreads; i++) if (threads[i]->host) return "a guest thread was made since the save";   /* (one that never ran is dropped by the load: "late starts") */
     if (kernel_rb_strict()) {
         const char *why = NULL;
         EnterCriticalSection(&klock);
@@ -1977,15 +2030,16 @@ const char *kernel_rb_check(const void *p) {
 
 /* A load of that state refused now and for good, whatever the threads do from here on (kernel_rb_check and the count of the
  * threads alive can be right again later): a thread that ran at the save has ended since, or one was made since. The second
- * only while no thread's record is freed (SSBU_THREAD_RECYCLING: such a thread may be gone again when it has ended). A thread
- * only started since is not among them: once it ends, the count is the save's again. */
+ * only while no thread's record is freed (SSBU_THREAD_RECYCLING: such a thread may be gone again when it has ended), and
+ * not a thread that never ran ("late starts": the load drops it). A thread of the save's that started since is one too. */
 const char *kernel_rb_never(const void *p) {
     const KSnap *s = p;
     const char *why = NULL;
     EnterCriticalSection(&klock);
-    if (!recycle && nthreads > s->nthreads) why = "a guest thread was made since the save";
+    if (!recycle) for (u32 i = s->nthreads; i < nthreads && !why; i++) if (threads[i]->host) why = "a guest thread was made since the save";
     for (u32 i = 0; i < s->nthreads && !why; i++) {
-        if (!s->th[i].started || s->th[i].exited) continue;
+        if (!s->th[i].host) { if (i < nthreads && threads[i] == s->ptr[i] && threads[i]->host) why = "a guest thread started since the save"; continue; }
+        if (s->th[i].exited) continue;
         const KThread *t = i < nthreads && threads[i] == s->ptr[i] ? threads[i] : NULL;   /* (its place is nearly always the same) */
         for (u32 k = 0; k < nthreads && !t; k++) if (threads[k] == s->ptr[i]) t = threads[k];
         if (!t || t->exited || t->id != s->th[i].id) why = "a guest thread of the save has ended";
@@ -1997,6 +2051,8 @@ const char *kernel_rb_never(const void *p) {
 void kernel_rb_load(const void *p) {
     const KSnap *s = p;
     EnterCriticalSection(&klock);
+    while (nthreads > s->nthreads) { KThread *t = threads[--nthreads]; t->next_dead = dropped; dropped = t; }   /* (kernel_rb_check: these never ran; their handles and thread-local pages go with the tables below) */
+    late_n = 0;
     for (u32 i = 0; i < nthreads; i++) {
         KThread *t = threads[i];
         HANDLE host = t->host;
@@ -2006,6 +2062,7 @@ void kernel_rb_load(const void *p) {
         *t = s->th[i];
         t->host = host; t->woken = woken; t->rb_state = state; t->band = band; t->next_dead = next_dead;
         *t->cpu = s->cpu[i];
+        late_n += t->late;
     }
     memcpy(objects, s->objects, sizeof objects);
     memcpy(regions, s->regions, sizeof regions);
