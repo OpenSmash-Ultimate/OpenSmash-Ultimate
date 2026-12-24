@@ -154,6 +154,14 @@ try
     Check(GameExitReport.Describe(crashExit,crashLog).Contains("synthetic renderer failure"),"crash report includes the actual logged error");
     Check(GameExitReport.Describe(unchecked((int)0xC0000005),Path.Combine(root,"missing.log")).Contains("access violation"),"Windows crash reason is available even without a log");
     Check(GameExitReport.Describe(23,Path.Combine(root,"missing.log")).Contains("did not report a specific cause"),"unknown crash reasons are not invented");
+    foreach(int code in new[]{0,129,130,143})Check(!GameExitReport.Unexpected(code,windows:false),$"macOS and Linux: exit {code} (a normal close, or an end that was asked for) is not told as a crash");
+    foreach(int code in new[]{1,3,5,6,134,137,139})Check(GameExitReport.Unexpected(code,windows:false),$"macOS and Linux: exit {code} is told to the player");
+    Check(!GameExitReport.Unexpected(0,windows:true)&&GameExitReport.Unexpected(unchecked((int)0xC0000005),windows:true)&&GameExitReport.Unexpected(130,windows:true),"Windows: every exit but 0 is told, as before");
+    string noLog=Path.Combine(root,"missing.log");
+    Check(GameExitReport.Describe(139,noLog,windows:false,mac:false).Contains("crashed: exit code 139 (signal 11 SIGSEGV)")&&GameExitReport.Describe(5,noLog,windows:false,mac:false).StartsWith("The game crashed."),"a crash on Linux is named");
+    Check(GameExitReport.Describe(137,noLog,windows:false,mac:false).Contains("memory ran out")&&!GameExitReport.Describe(137,noLog,windows:false,mac:false).Contains("crashed"),"a game ended by the system is not called a crash");
+    string stoppedLog=Path.Combine(root,"stopped-game.log");File.WriteAllText(stoppedLog,"[gfx] window ready\n*** stopped during plugin hdr_launcher: it gave up\nregisters\nan exception of no use\n");
+    Check(GameExitReport.Describe(3,stoppedLog,windows:false,mac:false).Contains("plugin hdr_launcher: it gave up"),"the game's own reason comes first");
     string normalMarker=Path.Combine(root,"normal-game-marker");
     int normalExit=await GameLaunch.Monitor(new Command("dotnet",[fixture,"--game-launch-fixture",normalMarker,"normal"],root),Path.Combine(root,"normal-game.log"),()=>File.WriteAllText(normalMarker+".release",""));
     Check(normalExit==0,"normal game exit is distinguished from a crash");

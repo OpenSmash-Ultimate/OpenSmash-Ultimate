@@ -10,3 +10,4 @@ unset SSBU_NET_RELAY SSBU_NET_HOST
 mkdir -p build
 echo "Starting the game offline (log: build/play.log)..."
 "$SSBU_EXE" dump/modules --status 30 "$@" 2>&1 | tee build/play.log
+game_ended "${PIPESTATUS[0]}"

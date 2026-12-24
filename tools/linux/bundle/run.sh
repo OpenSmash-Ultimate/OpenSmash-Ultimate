@@ -19,3 +19,4 @@ if [ -z "${SSBU_ONLINE_TICKET_FILE:-}" ] && [ -f build/cache/online_pass.txt ]; 
 fi
 echo "Starting the game (log: build/play.log)..."
 "$SSBU_EXE" dump/modules --status 30 --online "$@" 2>&1 | tee build/play.log
+game_ended "${PIPESTATUS[0]}"

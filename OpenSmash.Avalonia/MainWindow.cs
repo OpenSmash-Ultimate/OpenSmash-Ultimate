@@ -279,7 +279,10 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Delay(150); // Give the starting state its first frame before preparing mods.
-            if(Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))await ModCommand(Surface.LaunchMode=="vanilla"?"vanilla":"apply",refresh:false);
+            // (0.6.4: a plugin put in by hand needs no mod: Vanilla takes it off the game's list, the next start with mods puts it back - tools/skyline.py write_list)
+            bool hasMods=Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json"));
+            if(Surface.LaunchMode=="vanilla"?hasMods||File.Exists(p.PathIn("dump","skyline","plugins_all.txt")):hasMods||File.Exists(p.PathIn("dump","skyline","plugins_vanilla.txt")))
+                await ModCommand(Surface.LaunchMode=="vanilla"?"vanilla":"apply",refresh:false);
             Directory.CreateDirectory(p.PathIn("build"));
             await EnsureOnlineFiles();   // #394: OnlineFiles.cs
             string log=p.PathIn("build","opensmash-play.log");
@@ -309,7 +312,7 @@ public sealed partial class MainWindow : Window
     void RestoreAfterGame(int exit,string log,string logsDirectory)
     {
         Surface.GameRunning=false;Surface.StartingGame=false;
-        if(exit!=0)
+        if(GameExitReport.Unexpected(exit))
         {   // (v0.5.5) a game that could not use its game library, or wrote nothing: reported, its code in the message
             string line=ReportGameStart(_project?.Root,exit,log);
             Surface.ShowGameFailure(GameExitReport.Describe(exit,log)+(line.Length>0?"\n\n"+line:""),()=>Commands.OpenPath(logsDirectory));
