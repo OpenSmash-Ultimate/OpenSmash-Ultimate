@@ -97,7 +97,7 @@ class KnownFirstTests(unittest.TestCase):
         return done
 
     def test_what_a_player_waits_for_comes_first(self):
-        self.assertEqual(self.order(), ["known", "ready", "first pipelines", "rest", "pipelines"])
+        self.assertEqual(self.order(), ["known", "ready", "rest", "pipelines"])
 
     def test_the_old_order(self):
         self.assertEqual(self.order({"SSBU_SHADER_KNOWN_FIRST": "0"}), ["all", "ready", "pipelines"])

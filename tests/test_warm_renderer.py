@@ -84,7 +84,7 @@ class WarmTests(unittest.TestCase):
                 mock.patch.object(S, "renderer_is_d3d11", return_value=d3d11), mock.patch.object(S, "game_running", return_value=False), \
                 mock.patch.object(S.subprocess, "Popen", side_effect=OSError("not started in a test")) as popen, \
                 mock.patch("builtins.print"):
-            self.assertFalse(S.pipeline_warm(d, game=__file__, limit=1.0))
+            self.assertFalse(S.pipeline_warm(d, game=__file__))
             return popen
 
     def test_a_game_set_to_direct3d11_never_starts_the_windowless_game(self):
@@ -99,13 +99,16 @@ class WarmTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "LINUX", False), mock.patch.object(S, "SPIRV", spirv), \
                     mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "game_running", return_value=False), \
                     mock.patch.object(S.subprocess, "Popen", side_effect=OSError("not started in a test")) as popen, \
-                    mock.patch("builtins.print"):
+                    mock.patch.object(S, "state_parts", return_value={"list": "a"}), mock.patch("builtins.print"):
                 with open(os.path.join(d, S.PIPELINE_DONE), "w", encoding="utf-8", newline="\n") as f:
                     f.write(marker)
-                self.assertEqual(S.pipeline_warm(d, game=__file__, limit=1.0), not popen.called)
+                self.assertEqual(S.pipeline_warm(d, game=__file__), not popen.called)
                 return popen.called
         path = os.path.normcase(os.path.abspath(__file__)) + "\n"
-        self.assertFalse(starts(path + "spirv g1053.01100600\n", "g1053.01100600"))
+        made_for = f"for {S.R.key_of({'list': 'a'})}\n"
+        self.assertFalse(starts(path + "spirv g1053.01100600\n" + made_for, "g1053.01100600"))
+        self.assertTrue(starts(path + "spirv g1053.01100600\n" + f"for {S.R.key_of({'list': 'b'})}\n", "g1053.01100600"))   # (a new list)
+        self.assertTrue(starts(path + "spirv g1053.01100600\n", "g1053.01100600"))   # (0.6.4-rc.4's: without the pairs)
         self.assertTrue(starts(path + "spirv g1052.01100600\n", "g1053.01100600"))
         self.assertTrue(starts(path, "g1053.01100600"))   # (0.6.3's marker)
         self.assertTrue(starts("c:\\other\\ssbu.exe\nspirv g1053.01100600\n", "g1053.01100600"))

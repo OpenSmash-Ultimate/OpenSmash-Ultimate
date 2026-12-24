@@ -60,6 +60,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import queue
 import subprocess
@@ -67,6 +68,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 try:
     from compression.zstd import decompress as zstd_decompress   # Python 3.14
 except ImportError:                                               # 3.10 to 3.13: the zstandard package
@@ -83,6 +85,7 @@ except ImportError:                                               # 3.10 to 3.13
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arc as A    # noqa: E402
 import bigdir   # noqa: E402
+import shader_ready as R   # noqa: E402
 from progress import bar, time_left   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -755,7 +758,11 @@ def main():
                     "pipelines), then end: the player can play, and a later run makes the rest in the background")
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
+    ap.add_argument("--state", action="store_true", help="only say whether every shader is prepared for this PC as it is now: one "
+                    "line of JSON (tools/shader_ready.py), exit code 0. Reads only")
     a = ap.parse_args()
+    if a.state:
+        return say_state()
     if MACOS:
         print("macOS draws with Metal, which makes its shaders as the game plays: nothing to prepare ahead here", flush=True)
         return 0
@@ -787,9 +794,28 @@ def main():
     if share_on() and not a.dry:   # (one preparation at a time: the launcher's background one, or a game's own)
         os.makedirs(cache, exist_ok=True)
         PREP = PrepareLock(cache)
-        if not PREP.wait():
+        whole = not (a.by_game or a.early or a.menus or a.warm_only)   # (the run that prepares everything: prepared.json is its)
+        was = R.load(cache) if whole else None
+        if whole and not (was and was["state"] == "running" and R.alive(was)):
+            run_begin(cache)
+        waited = not PREP.acquire()
+        if waited:
+            since = time.time()
+
+            def pause(seconds):
+                if RUN:
+                    RUN.waiting("Waiting for another preparation", since)
+                time.sleep(seconds)
+            if not PREP.wait(sleep=pause):
+                PREP = None
+                return RUN.stopped() if RUN else R.STOPPED
+        if whole and waited and R.answer(cache, state_parts(cache=cache))["state"] == "ready":
+            print("every shader was prepared meanwhile by the other preparation: nothing to do", flush=True)
+            PREP.release()
             PREP = None
-            return 1
+            return RUN.end() if RUN else 0
+        if whole and not RUN:
+            run_begin(cache)
         if a.by_game and vulkan_ready(cache, spirv_expected(tree)):
             print("the Vulkan renderer's shaders were prepared meanwhile by the other preparation: nothing to do", flush=True)
             PREP.release()
@@ -800,11 +826,131 @@ def main():
             return 0 if warm_pass(cache, False) else 1
         if a.warm_only and HOST_LINUX:   # (the launcher, when the driver's pipelines were cut short: warm_state)
             return 0 if pipelines_linux(cache) else 1
-        return prepare(a, tree, cache, t0)
+        try:
+            code = prepare(a, tree, cache, t0)
+        except KeyboardInterrupt:
+            print("\n" + STOPPED, flush=True)
+            return RUN.stopped() if RUN else 1
+        except (SystemExit, Exception) as e:   # (said here, so that the launcher can say it too)
+            if not RUN or isinstance(e, SystemExit) and not isinstance(e.code, str):
+                raise
+            if not isinstance(e, SystemExit):
+                traceback.print_exc()
+            else:
+                print(e.code, flush=True)
+            fail("program" if isinstance(e, (SystemExit, ImportError, FileNotFoundError, PermissionError)) else "other", " ".join(str(e).split()))
+            code = 1
+        return run_end(cache, code)
     finally:
         if PREP:
             PREP.release()
             PREP = None
+
+
+# ---- what the launchers read (tools/shader_ready.py) --------------------------------------------------------------------
+RUN = None       # (this run's prepared.json, when it prepares everything)
+FAILED = None    # ((code, why): the first thing that went wrong in this run)
+DISK_LOW = 150 << 20
+
+
+def fail(code, why):
+    global FAILED
+    FAILED = FAILED or (code, why)
+
+
+def disk_low(cache):
+    try:
+        return shutil.disk_usage(cache).free < DISK_LOW
+    except OSError:
+        return False
+
+
+def run_begin(cache):
+    global RUN
+    parts = state_parts(cache=cache)
+    os.makedirs(cache, exist_ok=True)
+    RUN = R.Run(cache, parts or {})
+    RUN.beat()
+
+
+def run_end(cache, code):
+    """prepared.json's last word, and this run's exit code (shader_ready.EXIT)."""
+    if not RUN:
+        return code
+    if not code and not FAILED:
+        parts = state_parts(cache=cache)
+        if parts:
+            RUN.made_for(parts)   # (as --state asks: a tool built meanwhile, a driver put in during the run)
+            return RUN.end()
+        fail("program", "a file of OpenSmash is missing")
+    kind, why = FAILED or ("other", "the preparation did not finish")
+    if kind not in ("disk_full", "no_vulkan") and disk_low(cache):
+        kind, why = "disk_full", "the disk is full"
+    print(f"the shaders are NOT all prepared: {why}", flush=True)
+    return RUN.end(kind, why)
+
+
+def translator_version(root=None):
+    """The number of what translates the programs, as the shader files' names have it."""
+    root = root or ROOT
+    if not HOST_LINUX:
+        return spirv_expected(root, exact=False) or "none"
+    try:   # (linked into the game: tools/glslang_shim.c)
+        with open(os.path.join(root, "tools", "glslang_shim.c"), encoding="utf-8") as f:
+            return OWN_TRANSLATOR.search(f.read()).group(1)
+    except (OSError, AttributeError):
+        return "none"
+
+
+def state_parts(root=None, cache=None, cards=None):
+    """What the prepared shaders depend on (shader_ready.key_of): another one, and they are prepared again. None: a file
+    that says it is missing."""
+    root = root or ROOT
+    cache = cache or os.path.join(root, "dump", "shadercache")
+    lists = [os.path.join(root, "media", "vulkan_pipelines." + n) for n in ("warm", "groups")]
+    try:
+        with open(os.path.join(root, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
+            names = re.findall(r"^#define (SHADER_CACHE_\w+) ([^/\n]+)", f.read(), re.M)
+    except OSError:
+        return None
+    if not names or not os.path.exists(lists[0]):
+        return None
+    cards = R.cards() if cards is None else cards
+    makers = [c[0].split(":")[0] for c in cards]
+    said = os.environ.get("SSBU_EXACT_F16")
+    exact = said == "1" if said is not None else amd_only_auto(makers or ["?"])
+    vertices = os.environ.get("SSBU_VK_VERTEX_INPUT") or vertices_by_card(cache, makers)
+    draws = "dxvk" if dxvk_draws(cache, root) else "vulkan" if HOST_LINUX or dxbc_skip(cache, root) else "direct3d11"
+    game = os.path.join(root, "build-linux", "ssbu") if HOST_LINUX else os.path.join(root, "build", "ssbu.exe")
+    return {"files": [sorted((k, v.strip()) for k, v in names if "PLAYED" not in k), translator_version(root), bool(exact), bool(int(vertices or 0))],
+            "list": R.digest(*lists), "cards": [c[0] for c in cards], "driver": [c[1] for c in cards], "draws": draws,
+            "exe": os.path.normcase(os.path.abspath(game))}
+
+
+def state_now(cache=None):
+    cache = cache or os.path.join(ROOT, "dump", "shadercache")
+    if MACOS:   # (until the Metal side has a preparation of its own that says so)
+        return dict(R.answer(cache, {}), state="none", why="")
+    pending = ""
+    if HOST_LINUX:
+        word = warm_state(cache)[0]
+        if word == "pending" or not word and dxvk_draws(cache) and not os.path.exists(os.path.join(cache, "warm.done")):
+            pending = "the graphics driver has not been given all of them yet"
+    return R.answer(cache, state_parts(cache=cache), pending)
+
+
+def say_state():
+    """--state: one line, whatever is wrong here. game: one runs now (a preparation waits for its end)."""
+    try:
+        said = state_now()
+    except Exception as e:   # (a launcher that gets no answer would have to guess)
+        said = {"state": "needed", "done": 0, "total": 0, "left_s": None, "what": "", "code": "other", "why": f"{type(e).__name__}: {e}"[:200], "tries": 0, "at": time.time()}
+    try:
+        said["game"] = not MACOS and game_running()
+    except Exception:
+        said["game"] = False
+    print(json.dumps(said), flush=True)
+    return 0
 
 
 def prepare(a, tree, cache, t0):
@@ -816,6 +962,8 @@ def prepare(a, tree, cache, t0):
         print(f"{kind} shader files: {done:,} of {total:,}", flush=True)
         if PREP and total:
             PREP.say("list", done * 100 // total)
+        if RUN and total:
+            RUN.reading(f"Reading the game's files, {done * 100 // total} %")
 
     work = os.path.join(tree, "dump", "aot")
     os.makedirs(work, exist_ok=True)
@@ -872,6 +1020,8 @@ def prepare(a, tree, cache, t0):
                     keep_list(tree, pack, exe, *found, len(programs) or kept or listed[2])
             ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early, store=tree, menus=a.menus and HOST_LINUX and not LINUX)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
+        if RUN:
+            raise
         return 1
     if a.early:
         print(f"done in {time.time() - t0:.0f} s: the list and the known shaders", flush=True)
@@ -894,6 +1044,7 @@ def prepare(a, tree, cache, t0):
     if a.dry:
         print("warm: skipped (--dry)", flush=True)
     elif not ok:
+        fail("other", "the shader files could not all be made")
         print("warm: skipped: the compile did not finish", flush=True)
     elif HOST_LINUX and not LINUX:   # (run_queue made the driver's pipelines)
         state = "warmed" if warm_state(cache)[0] == "done" else "not warmed"
@@ -910,6 +1061,8 @@ def prepare(a, tree, cache, t0):
         print("warm: skipped (--no-warm): the game makes the driver's pipeline and GPU code at first use", flush=True)
     else:
         state = "warmed" if warm_pass(cache, a.rewarm) else "not warmed"
+        if state != "warmed":
+            fail("driver", "the shaders could not be drawn through the graphics driver")
     if not a.dry and ok and not HOST_LINUX and not (STORED and DXBC_SKIPPED) and not game_running(cache):
         store_shaders(tree, cache, lambda m: print(m, flush=True), lambda: game_running(cache))
     if not a.dry and ok:   # (one that something still had open above)
@@ -1278,7 +1431,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
         print(f"the rest of the Vulkan renderer's shaders, in no list of what the game draws: {len(todo):,} to make", flush=True)
     else:
         print(f"the Vulkan renderer's shaders first: {len(keys) - len(todo):,} of {len(keys):,} are there, {len(todo):,} to make "
-              "(the game can be played once these are done; Direct3D 11's follow)", flush=True)
+              "(those the game is known to draw with)", flush=True)
     if not todo:
         return True
     jobs = max(1, min(jobs, len(todo)))
@@ -1290,12 +1443,17 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()
-    totals = serve(exe, pack, cache, todo, jobs, {}, said_to_lock(Progress(sys.stdout, window=None)), popen=popen, paused=game_running)
+    show = said_to_lock(Progress(sys.stdout, window=None))
+    if RUN:
+        RUN.say("Shaders")
+        show = said_to_run(show, "files")
+    totals = serve(exe, pack, cache, todo, jobs, {}, show, popen=popen, paused=game_running)
     print(f"the Vulkan renderer's shaders: {totals['compiled']:,} made in {time.time() - t0:.0f} s"
           + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else ""), flush=True)
     return not totals["died"]
 
 
+OWN_TRANSLATOR = re.compile(r"^#define SHIM_REVISION (\d+)", re.M)
 PIPELINE_DONE = "vulkan_pipelines.done"   # (in the cache folder: the exe path whose driver cache pipeline_warm filled, and the shaders it did so from)
 
 
@@ -1411,25 +1569,14 @@ def d3d11_first_warm(root=None):
     return ""
 
 
-PLAYABLE = False
-
-
-def say_playable():
-    """What a player waits for is made: said once a run (both launchers look for this line's start). From here on the game
-    shows its first frame at once; what is left of any fight's pipelines it makes behind its menus, a match's fighters'
-    and stage's from their choice on the select screens, and the match waits for what is still missing."""
-    global PLAYABLE
-    if not PLAYABLE:
-        PLAYABLE = True
-        print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
-
-
 STARTED = time.time()
 FIRST_STEP_S = 27.0   # (what a player waits for before the first play, the shader files and the first pipelines together: until
 #                       then the first pass goes on past the menus' pipelines, with those any match may draw)
 
 
-PASS_CRASHES = 3   # (how often pipeline_warm goes on after a crash of its windowless start)
+PASS_CRASHES = 3   # (how often in a row pipeline_warm goes on after a crash of its windowless start that had made nothing new)
+PASS_AGAIN = 4     # (runtime/gpu_vk.c: that start's exit code when it wants a new process for what it died on before)
+PASS_STILL_S = 300.0   # (a start that makes nothing for so long hangs in the driver: ended, and counted as a crash)
 
 
 def pass_apart():
@@ -1438,33 +1585,30 @@ def pass_apart():
     return os.environ.get("SSBU_VK_REST_OUTSIDE", "")[:1] != "0"
 
 
-def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
-    """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
-    no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
-    just made and ends (runtime/gpu_vk.c vk_warm_only_run). The driver keeps what it compiled by the exe's path, so
-    it must be the exe the game runs as, build\\ssbu.exe. Without this a new install compiled them while the player
-    waited: 18 s before the first frame and up to 120 s before each of the first matches (measured 2026-11-17).
-    At idle priority; it ends by itself when a game starts (and is started again here once that game has closed),
-    and after `limit` seconds whatever happens (a PC whose game does not draw with Vulkan ends at once). Done once
-    for an exe path and a version of the shaders (PIPELINE_DONE): an update that makes other SPIR-V needs other pipelines. `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
-    about a minute; the whole list's follow in a second call. `menus` with it: the menus' alone (=2), which the player waits for. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
-    warm_strict). True when it finished. A windowless start that crashes (the graphics driver's compiler) is started again
-    without the pipelines it was making, PASS_CRASHES times at most, a line each; the game makes those when a draw asks for them."""
+def pipeline_warm(cache, game=None, first=False, menus=False, still=PASS_STILL_S):
+    """The graphics driver's own pipelines, made before the first play (Vulkan): the game started once with no window
+    (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it gives every pipeline of its list to the driver, from the SPIR-V just made, and
+    ends (runtime/gpu_vk.c vk_warm_only_run). It must be the exe the game runs as: AMD's driver keeps what it compiled by that path. At
+    this run's priority; it ends by itself when a game starts, and is started again here once that game has closed. Done once for an exe path,
+    the shaders, the list, the card and its driver (PIPELINE_DONE). `menus`: the menus' alone (=2), `first`: with any fight's
+    (SSBU_VK_WARM_FIRST; Linux' --menus). SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (warm_strict).
+    True when it finished, else `fail` says why.
+    A start that crashes (the graphics driver's compiler), or that makes nothing for `still` seconds, is started again: it knows what was at the
+    driver and makes that last, one at a time (suspects_open). That goes on for as long as each start gets further; PASS_CRASHES in a row that
+    do not, and it has failed."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
-    if os.environ.get("SSBU_AOT_BY_GAME"):
-        # (the game that waits for this tool holds the "game running" mutex: the windowless start would end at once
-        # with code 3 and be started again for the whole `limit`, the game waiting. Its own warm start makes them.)
+    if os.environ.get("SSBU_AOT_BY_GAME"):   # (the game that waits for this tool makes them itself next: runtime/gpu_vk.c pass_run)
         print("the graphics driver's pipelines: left to the game's own start (this run was started by the game)", flush=True)
         return False
     if warm_strict() and renderer_is_d3d11():
-        print("the graphics driver's pipelines: left out, the game is set to draw with Direct3D 11 (display.ini's renderer)",
-              flush=True)
+        print("the graphics driver's pipelines: left out, the game is set to draw with Direct3D 11 (display.ini's renderer)", flush=True)
         return False
     game = os.path.abspath(game or (os.path.join(ROOT, "build-linux", "ssbu") if HOST_LINUX else os.path.join(ROOT, "build", "ssbu.exe")))
     marker = os.path.join(cache, PIPELINE_DONE)
-    done = os.path.normcase(game) + "\n" + (f"spirv {SPIRV}\n" if SPIRV else "")   # (0.6.3 wrote the path alone: made once more)
+    done = os.path.normcase(game) + "\n" + (f"spirv {SPIRV}\n" if SPIRV else "") + f"for {R.key_of(state_parts(cache=cache) or {})}\n"   # (before: the first two alone)
     if not os.path.exists(game):
+        fail("program", f"{os.path.relpath(game, ROOT) if game.startswith(ROOT) else game} is not there")
         return False
     try:
         with open(marker, encoding="utf-8") as f:
@@ -1475,74 +1619,102 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
         pass
     data = os.path.join(ROOT, "dump", "aot", "warm_data")   # (a save of its own: the player's is not opened)
     os.makedirs(data, exist_ok=True)
-    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="2" if first and menus else "1" if first else "0", SSBU_VK_WARM_FIRST_S="0" if menus else f"{max(0.0, FIRST_STEP_S - (time.time() - STARTED)):.1f}",
+    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="2" if first and menus else "1" if first else "0", SSBU_VK_WARM_FIRST_S="0",
                SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
                SSBU_VOLUME="0", SSBU_SKIP_MOVIES="1", SSBU_DATA_ROOT=data, SSBU_CWD=ROOT)
     if HOST_LINUX:   # (it is no game: the power profile stays; the same renderer as the game's, whatever the shell's environment)
         env.update(SSBU_POWER_PROFILE="0")
-    flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    print("the graphics driver's pipelines of the menus: made now" if first and menus else
-          "the graphics driver's pipelines of the menus and of any fight: made now (about a minute)" if first else
-          "the graphics driver's pipelines: made now, in the background, so the first matches do not wait for them "
-          "(some minutes; it stops while the game runs)", flush=True)
-    t0 = time.time()
-    said = -1
-    crashes = 0
-    while time.time() - t0 < limit:
+    quiet = PRIORITY_SAID == "low"
+    flags = getattr(subprocess, "IDLE_PRIORITY_CLASS" if quiet else "BELOW_NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    nice = 10 if quiet and not menus else 0
+    print("the graphics driver's pipelines: made now (some minutes, once for a graphics driver)", flush=True)
+    said, idle, before, starts = -1, 0, 0, 0   # (before: what the starts until now compiled)
+    while True:
+        since = time.time()
         while game_running():
-            time.sleep(2.0)
-        if crashes and first and not menus:   # (what is left of the first step's time)
-            env["SSBU_VK_WARM_FIRST_S"] = f"{max(0.0, FIRST_STEP_S - (time.time() - STARTED)):.1f}"
+            if RUN:
+                RUN.waiting("Waiting until the game is closed", since)
+            time.sleep(1.0)
+        starts += 1
+        if RUN:
+            RUN.say("The graphics driver's part" + (f", start {starts}" if starts > 1 else ""))
         try:
             p = subprocess.Popen([game, os.path.join("dump", "modules")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
-                                 **({"preexec_fn": lambda: os.nice(max(0, (0 if menus else 10) - os.nice(0)))} if HOST_LINUX else {"creationflags": flags}))
+                                 **({"preexec_fn": lambda: os.nice(max(0, nice - os.nice(0)))} if HOST_LINUX else {"creationflags": flags}))
         except OSError as e:
             print(f"the graphics driver's pipelines: not made ({e})", flush=True)
+            fail("program", f"the game could not be started: {e}")
             return False
-        result = {}
+        result = {"fresh": 0, "moved": time.time(), "at": -1}
 
         def read(p=p, result=result):
             nonlocal said
             for line in p.stderr:
-                m = re.match(r"\[vulkan\] warm only: (\d+) of (\d+)$", line.strip())
+                line = line.strip()
+                m = re.match(r"\[vulkan\] warm only: (\d+) of (\d+)$", line)
                 if m and int(m.group(2)):
-                    pct = int(m.group(1)) * 100 // int(m.group(2))
-                    if pct != said:
-                        said = pct
-                        print(f"{int(m.group(1)):,} of {int(m.group(2)):,} pipelines", flush=True)
-                elif line.startswith("[vulkan] warm only, the menus' made:"):
-                    say_playable()
-                elif line.startswith("[vulkan] warm only: the menus'"):   # (Linux: what the first frame waits for)
-                    print(line.strip().replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
+                    at, of = int(m.group(1)), int(m.group(2))
+                    if at != result["at"]:
+                        result.update(at=at, moved=time.time())
+                    if RUN and not first:
+                        RUN.progress("pipelines", at, of)
+                    if at * 100 // of != said:
+                        said = at * 100 // of
+                        print(f"{at:,} of {of:,} pipelines", flush=True)
+                    continue
+                m = re.match(r"\[vulkan\] warm only, compiled anew: (\d+)$", line)
+                if m:
+                    result["fresh"] = int(m.group(1))
+                    if RUN:
+                        RUN.progress("pipelines", 0, new=before + result["fresh"])
+                elif line.startswith(("[vulkan] warm only: the menus'", "[vulkan] warm start: passed over", "[vulkan] load all:")):
+                    print(line.replace("[vulkan] warm only: ", "the graphics driver's pipelines: ").replace("[vulkan] ", "  "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
-                    result["line"] = line.strip()
+                    result["line"] = line
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        try:
-            p.wait(timeout=max(1.0, limit - (time.time() - t0)))
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+        hung = False
+        while True:
+            try:
+                p.wait(timeout=1.0)
+                break
+            except subprocess.TimeoutExpired:
+                if time.time() - result["moved"] > still:
+                    hung = True
+                    p.kill()
+                    p.wait()
+                    break
+            except BaseException:   # (Ctrl+C: it goes with this run)
+                p.kill()
+                raise
         reader.join(5.0)
+        before += result["fresh"]
         if p.returncode == 0 and "line" in result:
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
             if not first:
                 with open(marker, "w", encoding="utf-8", newline="\n") as f:
                     f.write(done)
             return True
-        if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here, or has no list)
+        if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
+            fail("no_vulkan", "the game found no graphics card it can draw with through Vulkan")
             return False
-        if p.returncode != 3 and pass_apart() and crashes < PASS_CRASHES and time.time() - t0 < limit:
-            crashes += 1
-            print(f"the graphics driver's pipelines: the pass crashed (code {p.returncode & 0xFFFFFFFF:#x}); it goes on without the pipelines it was "
-                  f"making, the game makes those when it draws with them ({crashes} of {PASS_CRASHES} at most)", flush=True)
+        if p.returncode == PASS_AGAIN:
             continue
-        if p.returncode != 3:   # (3: a game was started - once it has closed, again)
-            print(f"the graphics driver's pipelines: the pass stopped (code {p.returncode}); the game makes them as it runs", flush=True)
+        if p.returncode == 3 and not hung:   # (a game was started: once it has closed, again)
+            continue
+        how = f"made nothing for {still:.0f} s" if hung else f"crashed (code {p.returncode & 0xFFFFFFFF:#x})"
+        idle = 0 if result["fresh"] >= R.NEW_ENOUGH else idle + 1
+        if disk_low(cache):
+            fail("disk_full", "the disk is full")
             return False
-    return False
+        if idle <= PASS_CRASHES and pass_apart():
+            print(f"the graphics driver's pipelines: the pass {how} after {result['fresh']:,} new ones; it goes on, and makes what was at the driver last", flush=True)
+            continue
+        print(f"the graphics driver's pipelines: the pass stopped, it {how} {idle} times in a row without getting further", flush=True)
+        fail("driver", f"the graphics driver stopped the preparation: it {how}")
+        return False
 
 
 LIST_KEPT = "list.json"   # (in dump/aot, beside the pack: --early's list, for the run that follows it)
@@ -1736,6 +1908,14 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
         # then translate it too, 15 ms)
         first, rest = known_first(cache, keys)
         first += listed_more(cache, first + rest)
+        if RUN and not (early or menus):   # (the bar's whole length, before anything is made)
+            rest = rest if every else likely_only(exe, pack, cache, first, rest)
+            have = spirv_keys(cache, SPIRV)
+            RUN.expect("files", len(first) + len(rest), sum(1 for k in first + rest if cached(k, have)))
+            RUN.expect("pipelines", listed_count())
+            if not dxbc_skip(cache):   # (Direct3D 11 draws here: its own files, an hour of work)
+                there = cached_keys(cache, spirv=SPIRV)
+                RUN.expect("direct3d11", len(keys), sum(1 for k in keys if cached(k, there)))
         compute = start_compute(exe, pack, cache)
         # (Linux: every core for these, some seconds that the player waits for; the rest leaves two free)
         made = run_spirv_pass(exe, pack, cache, first, max(jobs, min(os.cpu_count() or 1, 2 * default_jobs())) if HOST_LINUX else jobs)
@@ -1750,9 +1930,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             pipeline_warm(cache, first=True, menus=True)
             return None
         if made and rest:
-            pipeline_warm(cache, first=True)
-            say_playable()   # (when the pass did not say so itself)
-            made = run_spirv_pass(exe, pack, cache, rest if every else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
+            made = run_spirv_pass(exe, pack, cache, rest if every or RUN else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
         if made:
             finish = store_beside(store, cache)
             try:
@@ -1806,6 +1984,11 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             show = Progress(sys.stdout, window=None)
             if SPIRV and not spirv_first():   # (one pass makes both files of a key: its progress is the Vulkan part's too)
                 show = said_to_lock(show)
+            if RUN:
+                RUN.say("Direct3D 11's shaders")
+                if not RUN.steps["direct3d11"][1]:
+                    RUN.expect("direct3d11", len(keys), len(keys) - len(todo))
+                show = said_to_run(show, "direct3d11")
             totals.update(serve(exe, pack, cache, todo, jobs, times, show, save=save, paused=game_running))
         except KeyboardInterrupt:
             print("\n" + STOPPED)
@@ -1854,7 +2037,10 @@ def display_vendors(drm="/sys/class/drm"):
         return separate or found
     if sys.platform != "win32":
         return []
-    try:
+    found = [c[0].split(":")[0] for c in R.cards()]
+    if found:
+        return found
+    try:   # (as before SetupAPI was asked: a second and more)
         r = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
                             "Get-CimInstance Win32_VideoController | ForEach-Object { $_.PNPDeviceID }"],
                            capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1900,6 +2086,16 @@ def vertices_by_card(cache, vendors=None, driver="/sys/module/nvidia/version"):
             return f.readline().strip() != version
     except OSError:
         return True
+
+
+def listed_count():
+    """How many pipelines the shipped list has."""
+    try:
+        with open(os.path.join(ROOT, "media", "vulkan_pipelines.warm"), "rb") as f:
+            size = WARM_LIST_HEAD.unpack(f.read(WARM_LIST_HEAD.size))[1]
+            return (os.fstat(f.fileno()).st_size - WARM_LIST_HEAD.size) // size
+    except (OSError, struct.error, ZeroDivisionError):
+        return 0
 
 
 def drop_unused_on(tree):
@@ -2177,6 +2373,18 @@ def said_to_lock(show):
         if PREP and all(of is not None for _d, of in state):
             done, of = sum(d for d, _o in state), sum(o for _d, o in state)
             PREP.say("vulkan", int(100 * share(done, of, more.get("work"))))
+        return show(state, **more)
+    return both
+
+
+def said_to_run(show, step):
+    """`show`, with the count in prepared.json too, after those that were there."""
+    before = RUN.steps[step][0]
+
+    def both(state, **more):
+        if all(of is not None for _d, of in state):
+            done = sum(d for d, _o in state)
+            RUN.progress(step, before + done, new=done)
         return show(state, **more)
     return both
 
