@@ -301,7 +301,7 @@ namespace OpenSmash.Launcher
                 // launched it (Play sets _waitingForGame and lets it run on).
                 if (!_waitingForGame && _gameProcess != null && !_gameProcess.HasExited)
                 {
-                    GameFolder.Close(_gameProcess);   // (WM_CLOSE first: a clean end, then Kill)
+                    GameFolder.Close(_gameProcess, saving: () => { SetLoad("SAVING SHADERS", -1); Refresh(); });   // (WM_CLOSE first: a clean end, then Kill)
                 }
                 if (_shaderProc != null && !_shaderProc.HasExited)
                 {
@@ -4745,7 +4745,8 @@ namespace OpenSmash.Launcher
                 }
                 if (!shown)
                 {
-                    GameFolder.Close(_gameProcess);   // (WM_CLOSE first: a clean end, then Kill)
+                    var old = _gameProcess;
+                    await Task.Run(() => GameFolder.Close(old, saving: () => SetLoad("SAVING SHADERS", -1)));   // (WM_CLOSE first: a clean end, then Kill)
                     _gameProcess = null;
                     await LaunchGameNow();
                     shown = _gameProcess != null;

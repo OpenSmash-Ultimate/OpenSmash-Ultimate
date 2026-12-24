@@ -275,9 +275,12 @@ namespace OpenSmash.Launcher
         /// <summary>(v0.5.5) the launcher wants the game closed: WM_CLOSE to its window (class "ssbu") first - the game's own close
         /// (runtime/gpu_window.c: the session's summary with clean_exit true, the caches saved) - and Kill only when it
         /// has not ended after waitMs (or has no window). Before, Kill at once: telemetry counted that as a crash.
+        /// (0.6.4) A game that has said it is saving its shaders (runtime/gpu_vk.c vk_closing) gets SaveMs more, and saving is called so
+        /// that the player is told: killed after 2 s, a slow disk's save was lost, and those shaders were made again.
         /// OPENSMASH_CLEAN_EXIT=0: Kill at once, as before. True when it ended by itself.</summary>
-        public static bool Close(Process proc, int waitMs = 2000)
+        public static bool Close(Process proc, int waitMs = 2000, Action? saving = null)
         {
+            const int SaveMs = 60000;
             try
             {
                 if (proc.HasExited) return true;
@@ -289,6 +292,11 @@ namespace OpenSmash.Launcher
                     EnumWindows((w, _) => { if (GetWindowThreadProcessId(w, out uint pid) != 0 && pid == id && IsGameWindow(w)) asked |= PostMessage(w, 0x0010, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
                 }
                 if (asked && proc.WaitForExit(waitMs)) return true;
+                if (asked && s_saving.TryGetValue(proc, out _))
+                {
+                    saving?.Invoke();
+                    if (proc.WaitForExit(SaveMs)) return true;
+                }
                 proc.Kill();
             }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
@@ -308,6 +316,7 @@ namespace OpenSmash.Launcher
                 if (System.Text.RegularExpressions.Regex.Match(line, @"^\[settings\] started again as process (\d{1,9})$") is { Success: true } again)
                     try { var p = Process.GetProcessById(int.Parse(again.Groups[1].Value)); _ = p.SafeHandle; s_again.AddOrUpdate(proc, p); }
                     catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                if (line.StartsWith("[vulkan] closing: saving", StringComparison.Ordinal)) s_saving.AddOrUpdate(proc, new object());   // (Close)
             }
             var to = s_log = new OpenSmash.Core.GameLog(log);
             s_logs.AddOrUpdate(proc, to);
@@ -333,5 +342,6 @@ namespace OpenSmash.Launcher
         /// <summary>proc, or the game started again from its settings after it</summary>
         public static Process Last(Process proc) => s_again.TryGetValue(proc, out var p) ? p : proc;
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Process, Process> s_again = new();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Process, object> s_saving = new();   // (being closed, it saves its shaders)
     }
 }

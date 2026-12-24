@@ -8952,14 +8952,16 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
  * thread) and a WM_CLOSE meanwhile (the window's, a player clicking the window's X while the Quit saves) each saved it
  * before - two exports of a 400-1200 MB cache into the same .tmp at once - and a close with nothing new made since
  * the last save (vkGetPipelineCacheData's size the file's) wrote it all again (0.5.4: 1-27 s). A second close waits
- * for the first's save (up to 30 s), which ExitProcess would otherwise cut. SSBU_VK_CACHE_QUIT=0: as before. */
+ * for the first's save, which ExitProcess would otherwise cut: up to 90 s, as the first itself may wait 30 s for the cache to come back,
+ * 15 s for a save under way and 10 s for a pipeline before it writes. The line it begins with tells the launcher to wait longer too. SSBU_VK_CACHE_QUIT=0: as before. */
 static void vk_closing(void) {
     /* (Closed while it warms: the threads make no more, and the marker goes - a close is not a warm start that died.) */
     if (warm_running) { InterlockedExchange(&warm_stopped, 1); DeleteFileA(warm_marker); }
     const char *v = getenv("SSBU_VK_CACHE_QUIT");
     if (v && *v == '0') { if (!saving) pipeline_cache_save(SAVE_CLOSE_MS, 1, 0); return; }
     static volatile LONG closing;   /* (1: a close is saving, 2: done) */
-    if (InterlockedCompareExchange(&closing, 1, 0)) { for (int i = 0; i < 600 && closing != 2; i++) Sleep(50); return; }
+    if (InterlockedCompareExchange(&closing, 1, 0)) { for (int i = 0; i < 1800 && closing != 2; i++) Sleep(50); return; }
+    fprintf(stderr, "[vulkan] closing: saving the pipelines\n");   /* (OpenSmash.Launcher/Program.cs reads this line) */
     InterlockedExchange(&pc_ending, 1);   /* (closed in a fight: its makers wait for the copy now, as anywhere else) */
     if (pipeline_cache_back()) { InterlockedExchange(&closing, 2); return; }   /* (SSBU_VK_CACHE_DROP: the file's cache, with what this fight made merged in, before the save) */
     /* (A save under way is seen through - it would be cut off as the process ends, and what was made lost - and then this one writes only
