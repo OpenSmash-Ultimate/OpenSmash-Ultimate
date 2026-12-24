@@ -197,6 +197,11 @@ static class Program
             Check((got = await Does("0.6.4")) == "0.6.5-rc.1 launcher game", "who chose testing gets 0.6.5-rc.1 (" + got + ")");
             // versions
             Check(!Updater.IsPreRelease(SemVer.Parse("0.0.0-dev")) && Updater.Channel(null, SemVer.Parse("0.0.0-dev")) == "stable", "a local build is no pre-release");
+            foreach (var (v, label) in new[] { ("0.6.4-rc.5", "TEST VERSION 0.6.4-rc.5"), ("0.6.4", null), ("0.0.0-dev", null) })
+            {
+                Updater.TestCurrent = SemVer.Parse(v);
+                Check(Updater.TestLabel == label && Updater.WindowTitle("OpenSmash") == (label == null ? "OpenSmash" : "OpenSmash - " + label), v + ": " + (label ?? "no test label"));
+            }
             var v063 = SemVer.Parse("0.6.3"); var vrc2 = SemVer.Parse("0.6.4-rc.2");
             Check(StaleGame.Check(vrc2, null, null, old, null, rc2)?.Reason == "sources_other", "rc.2's launcher, v0.6.3's files, GitHub not known: said");
             Check(StaleGame.Check(vrc2, vrc2, rc2, old, null, rc2)?.Reason == "sources_behind", "... with the release known: said as before");
@@ -1338,10 +1343,18 @@ static class Program
             File.WriteAllText(Path.Combine(sroot, "build", "play.log"), "x\n[gfx] Direct3D 11 ready\n");
             Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: the last game fell back to Direct3D 11");
             File.Delete(Path.Combine(sroot, "build", "play.log")); File.Delete(Path.Combine(sroot, "build", "play.prev.log"));
-            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), "strikes 1\n");
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), "strikes 1\n");
             Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: one strike: still Vulkan");
-            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), "strikes 2\n");
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), "strikes 2\n");
             Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: auto gave Vulkan up");
+            string oldCount = Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), newCount = Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), log = Path.Combine(sroot, "build", "play.log");
+            const string byCount = "[gfx] renderer = auto: the Vulkan renderer stopped before showing its first 600 frames the last 2 times (x): Direct3D 11. Direct3D 11 draws\n[gfx] Direct3D 11 ready\n";
+            File.WriteAllText(log, byCount); File.WriteAllText(oldCount, "strikes 2\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: Vulkan given up by the count of today");
+            File.Delete(newCount);
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: given up by an earlier version's count: the next game tries Vulkan");
+            File.WriteAllText(log, "[gfx] Direct3D 11 ready\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: Direct3D 11 for another reason: as before");
             Directory.Delete(sroot, true);
         }
 

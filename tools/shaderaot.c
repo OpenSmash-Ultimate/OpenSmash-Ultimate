@@ -73,11 +73,13 @@ static unsigned long long clock_ms(void) {
 
 #include "../runtime/gpu_shader_cache.h"
 #include "../runtime/gpu_shader_info.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
+#define SPV_PARTS   /* (the systems whose game draws with Vulkan) */
 #include "../runtime/gpu_spirv.h"
 #endif
 
 u32 shader_size(const u8 *program, u32 max);
+int shader_vertex_input(void);
 int shader_exact_f16(void);   /* (gpu_shader.c: SSBU_EXACT_F16, #353) */
 #define MAX_SIZE 0x40000   /* (what the renderer reads of a program at most) */
 
@@ -100,10 +102,21 @@ typedef struct Program {
     u32 nmasks, masks[16];     /* a pixel program's keys: its vertex programs' distinct output masks */
 } Program;
 
+#ifndef __APPLE__
 static char *translate(Program *p, u32 vs_outputs, ShaderInfo *info) {
     if (setjmp(on_fatal)) return NULL;
     return shader_hlsl_ex(p->bytes, p->size, p->stage, vs_outputs, info, zero_cbuf, NULL);
 }
+#else
+/* macOS (Metal): a key's file is its program in Metal's language, as macos/gpu_metal.m writes it at a first draw; Metal
+ * compiles it when the game starts (prewarm_main there). There is no compiler to run here: well under a millisecond a key. */
+#define shader_cache_file shader_cache_file_msl
+static char *translate(Program *p, u32 vs_outputs, ShaderInfo *info) {
+    if (setjmp(on_fatal)) return NULL;
+    return shader_translate(SHADER_MSL, p->bytes, p->size, p->stage, vs_outputs, p->stage == SHADER_COMPUTE ? p->local : NULL, 0, info, zero_cbuf, NULL);
+}
+#define shader_hlsl_alpha_tested(...) shader_translate_alpha_tested(SHADER_MSL, __VA_ARGS__)
+#endif
 
 #ifdef _WIN32
 static int exists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
@@ -166,6 +179,14 @@ static void publish(const char *tmp, const char *path) {
     if (link(tmp, path) && errno != EEXIST) rename(tmp, path);   /* (a disk without links: renamed over a file another wrote) */
     unlink(tmp);                                                   /* (if another process wrote it first, its file stays) */
 }
+static int write_file(const char *tmp, const char *path, const void *data, size_t n) {
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return 0;
+    int ok = fwrite(data, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (ok) publish(tmp, path); else unlink(tmp);
+    return ok && exists(path);
+}
 #endif
 
 /* The distinct output masks of a pixel program's paired vertex programs (at most 16), into p->masks. */
@@ -193,6 +214,25 @@ static void progress(void) {
     }
 }
 
+#ifdef __APPLE__
+static int compile_to(const char *msl, const char *name, int stage, const char *path) {
+    (void)stage;
+    char tmp[1300];
+    snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, process_id());
+    FILE *f = fopen(tmp, "wb");
+    int ok = f && fwrite(msl, 1, strlen(msl), f) == strlen(msl);
+    if (f && fclose(f)) ok = 0;
+    if (!ok) {
+        count.failed++;
+        fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
+        unlink(tmp);
+        return 0;
+    }
+    publish(tmp, path);
+    count.compiled++;
+    return 1;
+}
+#else
 /* Compile and write one cache file, dated as not yet used. 1 compiled, 0 failed (a compile the
  * compiler refused, or a file that could not be written: both said on stderr). */
 static int compile_to(const char *hlsl, const char *name, int stage, const char *path) {
@@ -221,13 +261,14 @@ static int compile_to(const char *hlsl, const char *name, int stage, const char 
     if (errors) errors->lpVtbl->Release(errors);
     return ok;
 }
+#endif
 
 /* ---- --spirv: the Vulkan back end's file of a key ------------------------------------------------- */
 static int spirv_on;   /* --spirv, and glslang's library is there */
 static int spirv_only; /* --spirv-only: no DXBC is compiled (serve mode) */
 /* The SPIR-V's version in its names: with SSBU_EXACT_F16=1 (set by an AMD card's game for the preparation it runs,
  * gpu_vk.c) the exact-f32tof16 translation's, under names of its own (#353), as the game's spv_version. */
-static inline unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0); }
+static inline unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0) + (shader_vertex_input() ? SHADER_CACHE_SPV_VERTEX_INPUT : 0); }
 enum { SPV_OFF, SPV_EXISTING, SPV_MADE, SPV_TABLES, SPV_FAILED };
 
 /* What each translation says of its program, one record beside its file (runtime/gpu_shader_info.h): the game then draws with
@@ -242,7 +283,7 @@ static int infos_wanted(void) {
     return on;
 }
 
-#ifdef _WIN32
+#ifdef SPV_PARTS
 static char *translate_spirv(Program *p, int stage, u32 vs_outputs, int alpha, ShaderInfo *info) {   /* (the glslang dialect's HLSL, NULL: failed) */
     char *volatile hlsl = NULL;
     if (!setjmp(on_fatal))
@@ -324,7 +365,7 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
         fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         return SPV_FAILED;
     }
-    if (infos_wanted()) info_write(dir, file_hash, vs_outputs, &info);
+    if (infos_wanted() && stage != SHADER_COMPUTE) info_write(dir, file_hash, vs_outputs, &info);
     count.spirv++;
     return SPV_MADE;
 }
@@ -399,6 +440,12 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
         p->hash = shader_cache_hash(shader_program_hash(p->bytes, p->size), p->bytes, p->size, p->stage);
         index_put(&x, p->hash, p->stage, i);
     }
+#ifdef __APPLE__   /* (the alpha-tested variants by the hash their files have: the shipped list of pipelines names those) */
+    Index xa = {calloc(x.cap, sizeof *x.hash), calloc(x.cap, sizeof *x.at), x.cap};
+    if (!xa.hash || !xa.at) { fprintf(stderr, "out of memory\n"); return 1; }
+    for (u32 i = 0; i < total; i++)
+        if (prog[i].size && prog[i].stage == SHADER_PIXEL) index_put(&xa, (prog[i].hash ^ 0x616C706861743032ull) * 1099511628211ull, SHADER_PIXEL, i);
+#endif
     fprintf(stderr, "serving %u programs\n", total);
     fflush(stderr);
     ShaderInfo info;
@@ -414,6 +461,9 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
         unsigned long long t0 = clock_ms();
         const char *outcome;
         Program *p = index_get(&x, prog, hash, stage);
+#ifdef __APPLE__
+        if (!p && stage == SHADER_PIXEL && !alpha && (p = index_get(&xa, prog, hash, stage)) != NULL) alpha = 1;
+#endif
         count.keys++;
         if (!p) outcome = "missing";
         else {
@@ -421,7 +471,7 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             snprintf(name, sizeof name, "%s_%016llx%s", stage == SHADER_VERTEX ? "vs" : "ps", hash, alpha ? "_alphatest" : "");
             /* (the alpha test's salt, as gpu_d3d11.c's find_shader_ex adds it to the cache key) */
             u64 file_hash = alpha ? (p->hash ^ 0x616C706861743032ull) * 1099511628211ull : p->hash;
-#ifdef _WIN32
+#ifdef SPV_PARTS
             if (infos_mode) {
                 printf("done %s %016llx %08x %s %llu\n", stage == SHADER_VERTEX ? "vs" : alpha ? "pa" : "ps", hash, vs_outputs,
                        info_key(p, stage, vs_outputs, alpha, file_hash, dir), clock_ms() - t0);
@@ -496,7 +546,7 @@ static void read_vertex_share(const char *path, u32 total) {
     if (f) fclose(f);
 }
 
-#ifdef _WIN32
+#if defined SPV_PARTS || defined __APPLE__
 /* A compute program's group size, from its code (at p, without a header): the game's programs number their threads with
  * ISCADD d = (S2R ctaid.x << n) + S2R tid.x, so their groups are 1 << n threads in one dimension. 0 when a program does not
  * say it like that, reads another dimension's numbers, or has shared memory (whose size its name holds too). */
@@ -538,8 +588,12 @@ static int compute_key(Program *p, u32 length, u64 *program_hash) {
 /* --compute: each program of the pack, once. */
 static int make_compute(const char *file, const char *dir) {
     char why[300], name[64];
+#ifndef __APPLE__
     spirv_on = spirv_have_glslang(why, sizeof why);
     if (!spirv_on) { fprintf(stderr, "--compute: %s\n", why); return 3; }
+#else
+    (void)why;
+#endif
     unsigned long long began = clock_ms();
     FILE *f = fopen(file, "rb");
     if (!f) { fprintf(stderr, "cannot open %s\n", file); return 1; }
@@ -573,7 +627,17 @@ static int make_compute(const char *file, const char *dir) {
         if ((!sure && !in_list) || !add_key(&seen, p.hash)) continue;
         found++;
         listed_found += in_list;
+#ifndef __APPLE__
         there += spirv_to(&p, SHADER_COMPUTE, 0, 0, p.hash, name, dir) == SPV_EXISTING;
+#else
+        char path[1200];
+        ShaderInfo info;
+        shader_cache_file(path, sizeof path, dir, SHADER_COMPUTE, p.hash, 0, 0);
+        char *msl = exists(path) ? NULL : translate(&p, 0, &info);
+        if (!msl) there += exists(path);
+        else if (!info.ntables && compile_to(msl, name, SHADER_COMPUTE, path)) count.spirv++;
+        free(msl);
+#endif
     }
     printf("compute programs: %u found (%u of the %u the game is known to use), %u there already, %u made in %.1f s%s\n", found, listed_found, nlisted,
            there, count.spirv, (clock_ms() - began) / 1000.0, count.spirv_failed ? "; some could not be made" : "");
@@ -601,13 +665,15 @@ static int print_inputs(Program *prog, u32 total) {
 }
 
 int main(int argc, char **argv) {
-#ifdef _WIN32
+#ifdef SPV_PARTS
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
         char why[300];
         if (!spirv_have_glslang(why, sizeof why)) { fprintf(stderr, "%s\n", why); return 3; }
         printf("g%u.%08x\n", spv_version(), spirv_glslang_version());
         return 0;
     }
+#endif
+#if defined SPV_PARTS || defined __APPLE__
     if (argc == 4 && !strcmp(argv[3], "--compute")) return make_compute(argv[1], argv[2]);
 #endif
     if (argc < 3) { fprintf(stderr, "usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]\n"); return 2; }
@@ -653,7 +719,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "unknown argument %s\n", argv[a]); return 2; }
     }
     if (!parts || part >= parts) { fprintf(stderr, "bad part %u of %u\n", part, parts); return 2; }
-#ifdef _WIN32
+#ifdef SPV_PARTS
     if (spirv && !dry) {
         char why[300];
         spirv_on = spirv_have_glslang(why, sizeof why);

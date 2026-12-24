@@ -65,10 +65,12 @@ class RendererTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"SSBU_RENDERER": "auto"}):
                 self.assertFalse(S.renderer_is_d3d11(d))
 
-    def test_linux_never(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "LINUX", True):
+    def test_linux_reads_it_too(self):
+        """direct3d11 is DXVK there; dxvk, every older display.ini's default, is auto."""
+        self.check("renderer = dxvk\n", False)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "HOST_LINUX", True):
             display_ini(d, "renderer = direct3d11\n")
-            self.assertFalse(S.renderer_is_d3d11(d))
+            self.assertTrue(S.dxvk_draws(os.path.join(d, "dump", "shadercache"), d))
 
 
 class WarmTests(unittest.TestCase):

@@ -203,6 +203,14 @@ try
         using(var png=new MemoryStream()){frame!.Save(png);ReferenceImages.Compare(name,png.ToArray());}
     }
     Capture("installer-setup");
+    ContainerChecks.Run(project);
+    if(screenshot!=null)
+    {
+        surface.BeginInstall();surface.ReceiveInstallLine("CONTAINER? distrobox");surface.InvalidateVisual();
+        using(var frame=window.CaptureRenderedFrame())frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,"installer-container.png"));
+        surface.Activate("modal:no");surface.EndInstall(130);surface.InvalidateVisual();
+        using(var frame=window.CaptureRenderedFrame())frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,"installer-container-no.png"));
+    }
     surface.BeginInstall();
     string[] titles=["Check the tools","Install the Python packages","Your folders","Copy the game's program","The fonts: your firmware's","Connect your game data","Turn on your DLC","Take out the fighters","Build the game"];
     for(int n=0;n<titles.Length;n++)surface.ReceiveInstallLine($"[{n+1}/9] {titles[n]}");
@@ -358,6 +366,7 @@ try
     ThemePersistenceChecks.Run(root);
     SettingsChecks.Run(root);
     RemapChecks.Run(root);
+    CommunityChecks.TestLabel(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     CommunityChecks.Run(root);
     CommunityChecks.Render(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     AccountChecks.Run(root,fixture);

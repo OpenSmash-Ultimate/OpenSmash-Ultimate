@@ -18,7 +18,11 @@ finish() waits PATIENCE seconds when the disk has room (ROOMY_GB); then the file
 and the link starts. What is left is stored once the game can be played and the shaders are made (tools/compact.py LATER):
 one player's disk took 274 s for this before the link (23/12/2026), 1.7 to 9.5 s on others. With less room it waits to the end.
 What it does not get to, the run after the build does (tools/build_game.py), as before. It never fails a build: a problem
-is said once and it does no more. SSBU_TIDY=0: all of it after the build, as before 0.6.4."""
+is said once and it does no more. SSBU_TIDY=0: all of it after the build, as before 0.6.4.
+
+macOS: the C is written whole first (recomp.py all --generate-only), then compiled by tools/mac/build_mac.py. Each has a
+Tidy of its own: the first stores each module's C compressed as it is written and removes the images, the second stores the
+objects compressed as they are recorded (APFS: tools/compact.py). Nothing does it after the build there."""
 import os
 import queue
 import sys
@@ -44,10 +48,10 @@ def names_in(value):
 
 
 def from_env(tree, log=print):
-    """The build's Tidy for what SSBU_TRIM and tools/compact.py's setting name; one that does nothing off Windows, with
+    """The build's Tidy for what SSBU_TRIM and tools/compact.py's setting name; one that does nothing on Linux, with
     SSBU_TIDY=0, without a tree or when neither names anything (Save disk space off)."""
     trims, stores = set(), set()
-    if tree and sys.platform == "win32" and os.environ.get("SSBU_TIDY", "").strip() != "0":
+    if tree and sys.platform in ("win32", "darwin") and os.environ.get("SSBU_TIDY", "").strip() != "0":
         trims = names_in(os.environ.get("SSBU_TRIM"))
         if "all" in trims:
             trims |= {"c", "img"}

@@ -49,7 +49,8 @@ static class UpstreamChecks
         var definitions=(Array)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settings",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;
         var renderer=definitions.Cast<object>().Single(s=>(string)s.GetType().GetField("Key")!.GetValue(s)! == "renderer");
         string[] labels=(string[])renderer.GetType().GetField("Labels")!.GetValue(renderer)!;
-        Check(labels[0].Contains("NVIDIA")&&labels[0].Contains("Intel"),"automatic renderer label names all supported GPU vendors");
+        // (Linux: Vulkan on every card, DXVK behind it)
+        Check(OperatingSystem.IsLinux()?labels[0].Contains("Vulkan")&&labels[0].Contains("DXVK"):labels[0].Contains("NVIDIA")&&labels[0].Contains("Intel"),"automatic renderer label names all supported GPU vendors");
         surface.ChangeSetting("volume","22");surface.ValidateSettingsForPlay();
         string saved=File.ReadAllText(project.ConfigFile("display.ini"));Check(saved.Contains("renderer = vulkan")&&saved.Contains("window = fullscreen")&&saved.Contains("volume = 22"),"settings writes preserve external/game renderer and window changes");
         surface.ChangeSetting("renderer","auto");Check(File.ReadAllText(project.ConfigFile("display.ini")).Contains("renderer = auto"),"explicitly reselecting the cached renderer still saves the user's choice");

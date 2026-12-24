@@ -929,6 +929,8 @@ class LinuxBuildTests(Folder):
         write(self.runtime / 'cpu_check.c', '#include "cpu_check.h"\n')
         write(self.runtime / 'linux' / 'win32.c', '#include "host.h"\nint win32;\n')
         write(self.runtime / 'linux' / 'include' / 'windows.h', '#pragma once\n')
+        write(self.runtime / 'linux' / 'include' / 'vk_compat.h', '#pragma once\n')
+        write(self.runtime / 'linux' / 'include' / 'read_guard.h', '#pragma once\n')
         self.tree, self.out = self.dir / 'tree', self.dir / 'build-linux'
         main = self.tree / 'build' / 'main'
         write(main / 'manifest.tsv', 'g0000.c\t40000\t5000\ng0001.c\t40000\t60000\n')
@@ -1052,13 +1054,13 @@ class LinuxBuildTests(Folder):
         self.assertEqual(linked, ['avx2'])
         self.ns['ISA'], self.tc.CFLAGS = 'x86-64-v2', self.tc.cflags('x86-64-v2')   # (SSBU_ISA=x86-64-v2 set, say)
         self.assertFalse(link_only())
-        self.assertIn('--link-only: 8 objects not compiled for this build (the folder is built for avx2, this build is for '
+        self.assertIn('--link-only: 9 objects not compiled for this build (the folder is built for avx2, this build is for '
                       'x86-64-v2): build without --link-only', self.said)
         self.build('runtime')   # (--runtime-only: the runtime for x86-64-v2, the game still avx2's)
         self.assertFalse(link_only())
         self.ns['ISA'], self.tc.CFLAGS = 'avx2', self.tc.cflags('avx2')
         self.assertFalse(link_only())   # (the record names avx2, the runtime is x86-64-v2's)
-        self.assertIn('--link-only: 5 objects not compiled for this build: build without --link-only', self.said)
+        self.assertIn('--link-only: 6 objects not compiled for this build: build without --link-only', self.said)
         self.assertEqual(linked, ['avx2'])
         self.build('runtime')
         self.assertTrue(link_only())
@@ -1113,7 +1115,7 @@ class LinuxBuildTests(Folder):
         self.assertEqual(self.build(), (False, ['g0000.c -O2']))
 
     def test_runtime(self):
-        every = ['cpu_check.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
+        every = ['cpu_check.c -O2', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
         self.assertEqual(self.build('runtime'), (True, every))
         check = (self.out / 'rt' / 'cpu_check.o').read_text().split()   # (for any x86-64 processor: not the game's flags)
         self.assertIn('-march=x86-64', check)
@@ -1122,7 +1124,7 @@ class LinuxBuildTests(Folder):
         self.assertEqual(self.build('runtime'), (True, []))
         write(self.runtime / 'linux' / 'include' / 'windows.h', '#pragma once\ntypedef int BOOL;\n')
         self.assertEqual(self.build('runtime'), (True, every))
-        self.assertIn('runtime: 6 objects to compile again: the runtime headers changed', self.said)
+        self.assertIn('runtime: 7 objects to compile again: the runtime headers changed', self.said)
         self.tc.CFLAGS = self.tc.CFLAGS + ['-DMORE']
         self.assertEqual(self.build('runtime'), (True, [j for j in every if not j.startswith('cpu_check')]))
         self.tc.CHECK_CFLAGS = self.tc.CHECK_CFLAGS + ['-DMORE']

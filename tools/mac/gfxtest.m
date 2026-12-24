@@ -76,7 +76,22 @@ _Noreturn void rt_fatal(const char *fmt, ...) {
     _exit(2);
 }
 void watchdog_present(void) {}
+void watchdog_pause(int on) { (void)on; }
+void display_loading_note(const char *text) { (void)text; }
+int game_fight_on(void) { return 0; }
+int net_match_now(void) { return 0; }
+unsigned long long gfx_stat_tex_back, gfx_stat_tex_back_bytes, gfx_stat_tex_remade;
 void hitch_present(void) {}
+/* the overlay, the settings menu, the latency trace and rollback: none here */
+int display_overlay(void) { return 0; }
+int display_take_latency(void) { return 0; }
+void gpu_lat_shown_note(u64 guest_addr) { (void)guest_addr; }
+void gpu_rb_wrote(u64 guest_addr, u64 size) { (void)guest_addr; (void)size; }
+int kernel_rb_switch(void) { return 0; }
+int menu_blocks_input(void) { return 0; }
+void menu_draw(float w, float h) { (void)w; (void)h; }
+int menu_frame(int *overlay, int f3) { (void)overlay; (void)f3; return 0; }
+int menu_visible(void) { return 0; }
 void profile_start(double seconds) { (void)seconds; }
 int profile_running(void) { return 0; }
 void net_status(char *out, size_t n) { if (n) out[0] = 0; }

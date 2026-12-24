@@ -2,8 +2,8 @@
 """Store an install's read-mostly files compressed by Windows (NTFS / WOF, as `compact /EXE:LZX`).
 
 Usage:
-  compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, dll, or all
-  compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, dll of it)
+  compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, nro, images, dll, or all
+  compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, nro, images, dll of it)
   compact.py --setting --beside            the same beside the shaders' preparation of a first install (tools/install_opensmash.ps1):
                                            at idle priority, nothing new started while a game runs
   compact.py --setting --later             what a slow disk's build left (LATER, below), the same careful way; without --later
@@ -13,20 +13,27 @@ Usage:
   c        the generated C, where it is kept (build\\**\\*.c, about 6 GB; SSBU_TRIM=c removes it instead)
   shaders  the prepared shaders (dump\\shadercache\\*.spv, *.dxbc and dump\\aot\\programs.pack, 5-9 GB)
   deps     the compiler (deps\\llvm, deps\\msvc): read only while a build runs
+  nro      the fighters' modules taken out of the game data (dump\\nro\\*.nro, about 0.2 GB): read while a build runs, never in play
+  images   the game's modules as they lie in memory (dump\\modules\\*.reloc.bin, about 0.3 GB): read at each start and when a
+           fighter is first loaded. Measured with nothing cached, a SATA SSD, five times each: those of a start 235 ms against
+           361 plain, two fighters 19 ms against 26
   dll      the game library and plugins (build\\*.dll, build\\plugins\\*.dll): left out of "all"; with "Save disk
            space" (0.6.4, measured: no cost at a cold start, the game's memory the same)
 
 The files keep their content, size, dates and names: every program reads them as before, Windows decompresses
 what is read. A file written again (an update's new object, a shader made again) is written plain, and the next
 run compresses it; files already compressed are skipped, so a run after an update only does the new ones.
-Nothing is ever removed. Windows only (NTFS; elsewhere nothing is done). tools/build_game.py runs this after a
-build that worked (obj, c, deps, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
-SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,dll); with "Save disk space" on and SSBU_COMPACT not set, those four
+Nothing is ever removed. Windows only (NTFS; on a drive of another file system, exFAT say, nothing is done). tools/build_game.py runs this after a
+build that worked (obj, c, deps, nro, images, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
+SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,nro,images,dll); with "Save disk space" on and SSBU_COMPACT not set, those six
 (0.6.4: dll too - measured with the standby list emptied, a Ryzen 5 3600 with a SATA SSD: the first frame 10.3 s
 against 10.1-10.2 s plain, the first match the same, the game's memory the same; 0.73 GB less).
 Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: xpress16k (default), lzx (smaller, 5 to 30 times the processor time), xpress8k, xpress4k.
 SSBU_COMPACT_JOBS: how many compact.exe processes run at once (default half the processors, at most 8).
-"Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py)."""
+"Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py).
+
+macOS (APFS) has the same: the build's own tidying (tools/tidy.py) hands its files to compress() there too, which runs
+tools/mac/fscomp.c in place of compact.exe. The command line and what runs after a build are Windows' alone."""
 import fnmatch
 import os
 import subprocess
@@ -45,6 +52,20 @@ import bigdir   # noqa: E402
 LATER = os.path.join("build", "compact_later.txt")
 
 
+FILE_COMPRESSION = 0x10   # (GetVolumeInformation's FILE_FILE_COMPRESSION)
+
+
+def can_store(path):
+    """Whether the disk path is on can store files compressed. exFAT and FAT cannot, and compact.exe says nothing of it: it opened
+    each of a tester's 27,220 shaders for nothing, 11 minutes on a slow disk. NTFS always counts, whatever its flags say, and
+    so does a disk Windows tells nothing about: tried, as before."""
+    if sys.platform != "win32":
+        return True
+    import disk_room
+    v = disk_room.volume(path)
+    return v is None or bool(v[1] & FILE_COMPRESSION) or v[0].upper() == "NTFS"
+
+
 def leave_for_later(tree):
     try:
         with open(os.path.join(tree, LATER), "w", encoding="utf-8") as f:
@@ -61,8 +82,8 @@ def put_off(tree):
     return os.path.isfile(os.path.join(tree, LATER)) and free is not None and free >= tidy.ROOMY_GB
 
 
-WHAT = ("obj", "c", "shaders", "deps", "dll")
-ALL = ("obj", "c", "shaders", "deps")            # ("all": not dll, which costs at each start)
+WHAT = ("obj", "c", "shaders", "deps", "nro", "images", "dll")
+ALL = ("obj", "c", "shaders", "deps", "nro", "images")     # ("all": not dll, which costs at each start)
 ALGOS = ("lzx", "xpress8k", "xpress16k", "xpress4k")
 DEFAULT_ALGO = "xpress16k"
 # (lzx until 0.6.4.) Ryzen 5 3600, SATA SSD, processor seconds in brackets: the objects, 2.14 GB, in 2.4 s (19) against
@@ -82,12 +103,37 @@ def targets(tree, what):
         "shaders": [(os.path.join(tree, "dump", "shadercache"), ["*.spv", "*.dxbc"], False),
                     (os.path.join(tree, "dump", "aot"), ["programs.pack"], False)],
         "deps": [(os.path.join(tree, "deps", "llvm"), ["*"], True), (os.path.join(tree, "deps", "msvc"), ["*"], True)],
+        "nro": [(os.path.join(tree, "dump", "nro"), ["*.nro"], False)],
+        "images": [(os.path.join(tree, "dump", "modules"), ["*.reloc.bin"], False)],
         "dll": [(b, ["*.dll"], False), (os.path.join(b, "plugins"), ["*.dll"], False)],
     }[what]
 
 
+def mac_tool():
+    """tools/mac/fscomp.c compiled (once for each version of it, into build/fscomp): what stores files compressed on macOS."""
+    import hashlib
+    src = os.path.join(HERE, "mac", "fscomp.c")
+    with open(src, "rb") as f:
+        exe = os.path.join(ROOT, "build", "fscomp", hashlib.sha256(f.read()).hexdigest()[:16])
+    if not os.path.exists(exe):
+        sys.path.insert(0, os.path.join(HERE, "mac"))
+        import toolchain
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
+        tmp = f"{exe}.{os.getpid()}"
+        code, out = toolchain.run([toolchain.CLANG, "-O2", *toolchain.TARGET, "-w", src, "-lcompression", "-o", tmp])
+        if code:
+            raise OSError(f"tools/mac/fscomp.c did not compile: {out.strip()[:300]}")
+        os.replace(tmp, exe)
+    return exe
+
+
 def allocated(path):
-    """The bytes a file takes on the disk (compressed or not), as Windows counts them; the size elsewhere."""
+    """The bytes a file takes on the disk (compressed or not), as Windows and macOS count them; the size elsewhere."""
+    if sys.platform == "darwin":
+        try:
+            return os.stat(path).st_blocks * 512
+        except OSError:
+            return 0
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -108,6 +154,8 @@ def stored(path):
     """Whether a file is compressed already (the shaders are, as they are made): it takes less than its size on the disk.
     compact.exe finds that out itself, but opens each to do so: 6 s for 65,000 shaders."""
     try:
+        if sys.platform == "darwin":   # (a file with holes takes less than its size too)
+            return bool(os.stat(path).st_flags & 0x20)   # (UF_COMPRESSED)
         return allocated(path) < os.path.getsize(path)
     except OSError:
         return False
@@ -201,11 +249,12 @@ def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
     work = batches([p for p in files if not stored(p)])
     if not work:
         return
+    mac = ["nice", "-n", "10", mac_tool(), "lzfse"] if sys.platform == "darwin" else None   # (whatever algo: its best)
     flags = PRIORITY if sys.platform == "win32" else 0
 
     def one(item):
         folder, names = item
-        cmd, how = [exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], dict(cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        cmd, how = [*mac, *names] if mac else [exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], dict(cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         if not busy:
             subprocess.run(cmd, **how)
             return
@@ -243,7 +292,7 @@ def compact(tree, what, dry=False, algo=None, log=print, busy=None):
     total = 0
     for name in [w for w in WHAT if w in what]:
         t0 = time.time()
-        files = [p for folder, pats, rec in targets(tree, name) for p in files_of(folder, pats, rec)]
+        files = [p for folder, pats, rec in targets(tree, name) if can_store(folder) for p in files_of(folder, pats, rec)]
         logical, before = sizes(files)
         if not dry and files:
             compress(files, algo or DEFAULT_ALGO, busy=busy)
@@ -262,7 +311,7 @@ def wanted(value):
     return what & set(WHAT)
 
 
-SAVE_DISK = "obj,deps,shaders,dll"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
+SAVE_DISK = "obj,deps,shaders,nro,images,dll"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
 
 
 def save_disk_on(tree):
@@ -272,6 +321,12 @@ def save_disk_on(tree):
 
 
 def setting(tree):
+    """What is stored compressed in this tree: what chosen() names, nothing on a disk that cannot (can_store)."""
+    what = chosen(tree)
+    return what if what and can_store(tree) else set()
+
+
+def chosen(tree):
     """SSBU_COMPACT when set (to anything, "" or 0 for nothing: by hand wins), else SAVE_DISK when "Save disk space"
     is on, else nothing."""
     value = os.environ.get("SSBU_COMPACT")
@@ -284,10 +339,13 @@ def run_from_env(tree, only=None, log=print, busy=None):
     """For the build and the shader preparation: compress what setting() names (of `only`, when given).
     Never fails: a problem is said and nothing more."""
     try:
-        what = setting(tree)
+        what = chosen(tree)
         if only is not None:
             what &= set(only)
         if not what or sys.platform != "win32":
+            return 0
+        if not can_store(tree):
+            log("  (the files stay as they are: this drive's file system cannot store them compressed, NTFS can)")
             return 0
         log("  storing files compressed by Windows (SSBU_COMPACT: " + ", ".join(sorted(what)) + ")")
         freed = compact(tree, what, algo=os.environ.get("SSBU_COMPACT_ALGO", "").strip().lower() or None, log=log, busy=busy)
@@ -321,7 +379,7 @@ def main():
         if ("--beside" in args or later) and sys.platform == "win32":
             from shader_aot import game_running
             PRIORITY, busy = 0x00000040, game_running
-        for part in (("dll",), ("obj", "c", "deps")) if busy else (("obj", "c", "deps", "dll"),):   # (the game's library before a game is likely to start)
+        for part in (("dll",), ("obj", "c", "deps", "nro", "images")) if busy else (("obj", "c", "deps", "nro", "images", "dll"),):   # (the game's library before a game is likely to start)
             run_from_env(tree, only=part, busy=busy)
         try:
             os.remove(os.path.join(tree, LATER))

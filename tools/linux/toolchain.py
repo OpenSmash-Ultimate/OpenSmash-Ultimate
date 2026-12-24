@@ -2,7 +2,8 @@
 
 On Windows it cross-compiles, with the Visual Studio clang and an Ubuntu 22.04 sysroot. On Linux
 it builds natively, with the system's clang and lld and its headers and libraries
-(install-opensmash.sh installs them).
+(install-opensmash.sh installs them), or with the build kit's where the system can't be given them
+(deps/linux-kit: kit.py).
 
 Everything third-party lives outside the repository: in this checkout's deps/linux-toolchain
 (where install-opensmash.sh puts it), else in linux-toolchain/ next to the checkout
@@ -24,15 +25,18 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "tools"))   # (isa.py)
+sys.path.append(HERE)   # (kit.py, also when this file is loaded by its path, as the tests do)
 import isa  # noqa: E402
+import kit  # noqa: E402  (beside this file)
 
 RUNTIME = os.path.join(REPO, "runtime")
 HOST_LINUX = sys.platform.startswith("linux")   # building on Linux itself, not cross-compiling on Windows
+KIT = kit.here()
 EXE = "" if HOST_LINUX else ".exe"
 OWN_TOOLCHAIN = os.path.join(REPO, "deps", "linux-toolchain")
 TOOLCHAIN = os.environ.get("SSBU_LINUX_TOOLCHAIN") or (
     OWN_TOOLCHAIN if os.path.isdir(OWN_TOOLCHAIN) else os.path.join(os.path.dirname(REPO), "linux-toolchain"))
-SYSROOT = "/" if HOST_LINUX else os.path.join(TOOLCHAIN, "sysroot")
+SYSROOT = kit.SYSROOT if KIT else "/" if HOST_LINUX else os.path.join(TOOLCHAIN, "sysroot")
 DXVK_LIBS = os.path.join(TOOLCHAIN, "dxvk-native", "usr", "lib")
 DXVK_INCLUDE = os.path.join(TOOLCHAIN, "dxvk-headers", "include", "native")
 VKD3D_SRC = sorted(glob.glob(os.path.join(TOOLCHAIN, "src", "vkd3d-*")))[-1:] or [""]
@@ -105,6 +109,8 @@ def clang_major(folder):
 def _find_llvm():
     if os.environ.get("SSBU_LLVM_BIN"):
         return os.environ["SSBU_LLVM_BIN"]
+    if KIT:
+        return kit.LLVM
     if HOST_LINUX:
         # the newest of the distribution's versioned LLVMs (Debian, Ubuntu: /usr/lib/llvm-<n>/bin;
         # Fedora, Arch: older ones in /usr/lib64/llvm<n>/bin, /usr/lib/llvm<n>/bin) and the folders on PATH
@@ -131,8 +137,8 @@ LLVM = _find_llvm()
 CLANG = os.path.join(LLVM, "clang" + EXE)
 LLVM_AR = os.path.join(LLVM, "llvm-ar" + EXE)
 LLVM_NM = os.path.join(LLVM, "llvm-nm" + EXE)
-# (on Linux, the system's own target and headers)
-TARGET = [] if HOST_LINUX else ["--target=x86_64-linux-gnu", "--sysroot=" + SYSROOT]
+# (on Linux, the system's own target and headers, but for the kit's)
+TARGET = [] if HOST_LINUX and not KIT else ["--target=x86_64-linux-gnu", "--sysroot=" + SYSROOT]
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; whether SSBU_ISA chose
 # it (build-linux/isa.txt keeps that for the next build); why, in words.
 ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(REPO, "build-linux"))

@@ -3,7 +3,7 @@
 own C statements, with a record of what the runs reached.
 
 Usage: occsweep.py <dump folder> --work DIR [--modules main,sdk,...|all] [--rounds 8] [--states 16] [--jobs 12]
-                   [--source occ_opt.c] [--only addr,...] [--max N] [--minutes N] [--resume] [--clang 0|1] [--fault store|load]
+                   [--source occ_opt.c] [--only addr,...] [--max N] [--minutes N] [--resume] [--clang 0|1] [--fault store|load] [--sysv 1]
 
 tools/dev/occtest.py compares a sample of the functions with clang's code. This one leaves none out: the reference needs no
 compile of the functions (occsweep.c interprets the guest code; only the distinct statements are compiled), so a module
@@ -20,6 +20,9 @@ as they are in the game.
 (SSBU_VCACHE, SSBU_ICACHE); 0 the same with both off. Runs start at functions only (the rounds before --turning's), and one that
 ends at a bad access without all being the same there says nothing: clang may drop a load nobody needs and move others. --fault: the C spoilt, one store or read back of
 tools/vcache.py left out in each function that has one.
+--sysv 1: the code of the Linux build, run here: occ_opt.c's System V convention in a Windows object, and every function it
+calls or that calls it declared so (sysv_abi). What that leaves out is Linux's own: the ELF file, its unwind data and the way
+an exception comes to a landing pad (tools/dev/occelf.py, occ_linux_eh.py).
 --minutes: no new round after that long; what is known is kept in <work>/<module>/state.npz, and --resume goes on from it.
 Printed: the functions run, the share of instructions and of branch ways that a run which agreed went over, and every
 difference. A function the scripts have in common is checked once. Exit code 0: no difference, and every module done with. A program that ends in a function counts as a difference there; one
@@ -45,6 +48,7 @@ XFER = ("SSBU_REGCACHE", "SSBU_DYNAMIC_JUMPS", "SSBU_FLAGS_XFER")
 import cc
 import occ
 import occ_opt
+from occtest import as_built
 
 NUMBER = re.compile(r"(?<![\w.])(?<![pP][+-])(0x[0-9A-Fa-f]+|\d+)(ull|ll|u|)(?![\w.])")
 KIND = {"ull": "p[{}]", "ll": "(i64)p[{}]", "u": "(u32)p[{}]", "": "(int)p[{}]"}
@@ -56,6 +60,7 @@ if CLANG is not None:
     if not CLANG:
         os.environ.pop("SSBU_VCACHE", None)
         os.environ.pop("SSBU_ICACHE", None)
+SYSV = "--sysv" in sys.argv and sys.argv[sys.argv.index("--sysv") + 1] == "1"
 templates, constant = {}, set()   # statement with its numbers as arguments -> name; those that must keep them
 
 
@@ -80,19 +85,24 @@ def shape(text):
     return NUMBER.sub(out, text), nums
 
 
-_mods = {}
+def abi_header(folder):
+    """recomp.h with the functions occ's code calls, and those it writes, in the System V convention: before the runtime's own."""
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(cc.RUNTIME, "recomp.h"), encoding="utf-8") as f:
+        text = f.read()
+    for old in ("typedef void GuestFn(Cpu *);", "GuestFn *rt_lookup(u64 guest_addr);", "_Noreturn void rt_trap(Cpu *c, u64 pc, const char *why);",
+                "void rt_svc(Cpu *c, u32 number);"):
+        if text.count(old) != 1:
+            raise SystemExit(f"recomp.h: {old} is not there once")
+        text = text.replace(old, "__attribute__((sysv_abi)) " + old if not old.startswith("typedef") else "typedef void __attribute__((sysv_abi)) GuestFn(Cpu *);")
+    write(os.path.join(folder, "recomp.h"), text)
+    for flags in (cc.CFLAGS, cc.GAME_CFLAGS):
+        flags[1:1] = ["/I", folder]
 
 
-def as_built(dump, mod, name, base, found, funcs):
-    """What the build tells the Lifter of this module beside its functions: where setjmp is, and the callees that see all of
-    their caller's registers (tools/hooks.txt; recomp._build)."""
-    import recomp
-    from nso import Module
-    if dump not in _mods:
-        _mods[dump] = recomp.hook_imports({n: Module(os.path.join(dump, "exefs", n)) for n in ("main", "subsdk0", "sdk")})
-    native = recomp.native_only(recomp.forwards(mod, base, found, funcs, name))
-    callees, callers = recomp.resolve_hooks(mod, base, dict(funcs), name, set(found), _mods[dump], native)
-    return {"setjmp": recomp.setjmp_targets(mod), "exact_callees": callees, "exact_callers": callers}
+def abi_helpers(text):
+    """occ.helpers_c's functions, declared so."""
+    return re.sub(r"^(void ow_|void occ_\w+_fp\(|GuestFn \*occ_\w+_target\()", r"__attribute__((sysv_abi)) \1", text, flags=re.M) if SYSV else text
 
 
 class Sweep:
@@ -146,6 +156,7 @@ class Sweep:
             self.lifter = Lifter(self.img, *self.lift_as[0], **self.lift_as[1])
             self.module = occ_opt.Module(self.lifter, self.funcs, [a for a, _z in funcs])
             self.module.open = True
+            self.module.sysv, self.module.elf = SYSV, False
         finally:
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
@@ -248,7 +259,7 @@ class Sweep:
         done, tag, base = set(self.done), f"{self.base:x}", self.base
         near = {a for a in self.entries if 0 <= a < len(self.img)}
         table = [HEAD.replace("#define", "//"), "void occt_stub(Cpu *c, u64 addr);\n"]
-        table += [f"void f_{base + a:x}(Cpu *c) {{ occt_stub(c, 0x{base + a:X}ull); }}\n" for a in sorted(near)]
+        table += [f"GuestFn f_{base + a:x}; void f_{base + a:x}(Cpu *c) {{ occt_stub(c, 0x{base + a:X}ull); }}\n" for a in sorted(near)]
         table += [f"GuestFn g_{base + a:x};\n" for a in self.done]
         table.append("GuestFn *const sweep_code[] = {" + ", ".join(f"g_{base + a:x}" if a in done else "0" for a, _z in self.funcs) + "};\n")
         table.append("typedef void Stmt(Cpu *c, OccF *f, const u64 *p);\n" + "".join(f"Stmt {n};\n" for n in mine))
@@ -260,7 +271,7 @@ class Sweep:
         helpers = sorted(self.module.helpers().items())
         for n in range(0, max(1, len(helpers)), 1500):
             src.append(os.path.join(self.work, f"help{n}.c"))
-            write(src[-1], occ.helpers_c(tag, dict(helpers[n:n + 1500]), support=not n))
+            write(src[-1], abi_helpers(occ.helpers_c(tag, dict(helpers[n:n + 1500]), support=not n)))
         self.objects = cc.compile_many(src, self.jobs, "/O1")
         return stats
 
@@ -552,6 +563,8 @@ def main():
              or ("scripts" in want and "lua2cpp_" in p)]
     os.makedirs(os.path.join(work, "lib"), exist_ok=True)
     lib = {"dir": os.path.join(work, "lib"), "n": 0, "objects": [], "harness": os.path.join(work, "occsweep.obj")}
+    if SYSV:
+        abi_header(os.path.join(os.path.abspath(work), "abi"))
     cc.compile_one(os.path.join(HERE, "occsweep.c"), lib["harness"])
     seen, unfinished, bad, holes, t0, sums = set(), [], 0, 0, time.time(), np.zeros(8, "i8")
     for p in paths:

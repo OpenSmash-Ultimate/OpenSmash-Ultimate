@@ -217,8 +217,8 @@ class WarmShadersTests(unittest.TestCase):
     def test_warm_only_compiles_nothing(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d, mock.patch.object(shader_aot, 'ROOT', d), \
-             mock.patch.object(shader_aot, 'LINUX', True), mock.patch.object(shader_aot, 'MACOS', False), \
-             mock.patch.object(shader_aot, 'share_on', return_value=False), \
+             mock.patch.object(shader_aot, 'dxvk_draws', return_value=True), mock.patch.object(shader_aot, 'LINUX', False), \
+             mock.patch.object(shader_aot, 'MACOS', False), mock.patch.object(shader_aot, 'share_on', return_value=False), \
              mock.patch.object(shader_aot, 'apply_priority', return_value={}), \
              mock.patch.object(shader_aot, 'prepare', side_effect=AssertionError('compiled')), \
              mock.patch.object(shader_aot, 'warm_pass', return_value=True) as warm, \
@@ -254,7 +254,7 @@ class DriverWarmTests(unittest.TestCase):
     shader's first draw): with the cache, "auto" for the card, at idle priority, in the repository."""
 
     def test_starts_the_game_exe_with_auto(self):
-        with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: True), \
+        with mock.patch.object(shader_aot, 'HOST_LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: True), \
                 mock.patch.dict(shader_aot.os.environ, {}, clear=False), mock.patch.object(shader_aot.subprocess, 'Popen') as popen:
             shader_aot.os.environ.pop('SSBU_SHADER_WARM', None)
             p = shader_aot.start_driver_warm('C:/tree/dump/shadercache', game='C:/repo/build/ssbu.exe')
@@ -265,11 +265,11 @@ class DriverWarmTests(unittest.TestCase):
 
     def test_nothing_without_the_exe_on_linux_or_when_turned_off(self):
         with mock.patch.object(shader_aot.subprocess, 'Popen') as popen:
-            with mock.patch.object(shader_aot, 'LINUX', True):
+            with mock.patch.object(shader_aot, 'HOST_LINUX', True):
                 self.assertIsNone(shader_aot.start_driver_warm('c'))
-            with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: False):
+            with mock.patch.object(shader_aot, 'HOST_LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: False):
                 self.assertIsNone(shader_aot.start_driver_warm('c'))
-            with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.dict(shader_aot.os.environ, {'SSBU_SHADER_WARM': '0'}):
+            with mock.patch.object(shader_aot, 'HOST_LINUX', False), mock.patch.dict(shader_aot.os.environ, {'SSBU_SHADER_WARM': '0'}):
                 self.assertIsNone(shader_aot.start_driver_warm('c', game='x'))
         popen.assert_not_called()
 

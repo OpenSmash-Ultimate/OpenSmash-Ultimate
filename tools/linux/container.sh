@@ -91,11 +91,14 @@ _container_image() {   # <system>
     echo "registry.fedoraproject.org/fedora-toolbox:$v"
 }
 
-_host_ready() {   # <root>: all the build needs is on the system already (layered before, or part of the image)
+_host_ready() { _installer_says "$1" --check-packages; }   # <root>: all the build needs is on the system already (layered before, or part of the image)
+_kit_ready() { _installer_says "$1" --check-kit; }   # <root>: or OpenSmash's build kit brings it (tools/linux/kit.py): no container is needed
+
+_installer_says() {   # <root> <option>
     local p
     for p in "$1/deps/venv/bin/python" python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
         if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
-            "$p" "$1/tools/linux/install_linux.py" --check-packages >/dev/null 2>&1
+            "$p" "$1/tools/linux/install_linux.py" "$2" >/dev/null 2>&1
             return
         fi
     done
@@ -117,14 +120,20 @@ container_setup() {
     system="$(container_image_system)"
     [ -n "$system" ] || return 0
     _host_ready "$root" && return 0
+    [ -z "$yes" ] && _kit_ready "$root" && return 0
     tool="$(container_tool)"
     image="$(_container_image "$system")"
     echo
     echo "This system ($(_os_field PRETTY_NAME)) comes as an image: adding the build's packages to it can break its updates,"
     echo "or they are gone after the next one. OpenSmash does not do that unless you ask for it (--host-packages)."
+    if [ -z "$tool" ] && [ -n "${SSBU_CONTAINER_GUI:-}" ]; then
+        echo "OpenSmash is built in a container here, and neither distrobox nor toolbox, which make one, is installed."
+        echo "ERROR: Install distrobox (https://distrobox.it) or toolbox first, then press Resume."
+        exit 1
+    fi
     if [ -z "$tool" ]; then
-        echo "The way to do it here is a container, and neither distrobox nor toolbox is installed. Install one of them"
-        echo "(https://distrobox.it), then run this again."
+        echo "ERROR: this system needs distrobox first ( https://distrobox.it ): install it, then run this again."
+        echo "(The way to do it here is a container, and neither distrobox nor toolbox is installed.)"
         exit 1
     fi
     if [ "$tool" = toolbox ]; then create=(toolbox --assumeyes create --image "$image" "$CONTAINER_NAME")
@@ -134,16 +143,19 @@ container_setup() {
     fi
     echo
     echo "With your OK, a $tool container \"$CONTAINER_NAME\" is made for it:"
-    echo "  - about 500 MB are downloaded ($image), and 2 to 3 GB more of packages go into it;"
+    echo "  - about 500 MB are downloaded ($image), then its packages; in all it takes about 4 GB of disk;"
     echo "  - nothing is added to the system itself; OpenSmash stays in this folder, and is built and runs in the container;"
     echo "  - to remove it later:  $tool rm --force $CONTAINER_NAME"
     echo "  \$ ${create[*]}"
-    if [ -z "$yes" ]; then
+    if [ -z "$yes" ] && [ -n "${SSBU_CONTAINER_GUI:-}" ]; then   # (the launcher: it shows the question and writes the answer)
+        echo "CONTAINER? $tool"
+        read -r answer || answer=""
+        if [ "$answer" != yes ]; then echo "Nothing was made."; exit 130; fi   # (130: stopped by the player, not an error)
+    elif [ -z "$yes" ]; then
         if [ ! -t 0 ] && [ -z "${SSBU_CONTAINER_ASK:-}" ]; then
+            # (one line, the command first: the launcher shows the ERROR line alone, and cuts a long one)
             echo
-            echo "ERROR: the container is not made without asking you. Open a terminal and run:"
-            echo "  bash \"$2\""
-            echo "Once that is done, OpenSmash and the OpenSmash Launcher in your applications menu use it."
+            echo "ERROR: one step needs you: open a terminal, run  bash \"$2\"  and answer y. Then start the launcher again."
             exit 1
         fi
         read -r -p "Make it? [y/N] " answer

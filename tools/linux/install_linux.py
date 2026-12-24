@@ -38,6 +38,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 import time
@@ -49,6 +50,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))   # (isa.py: what the game is compiled for)
 import isa  # noqa: E402
+sys.path.insert(1, HERE)
+import kit  # noqa: E402
 REPO_OWNER, REPO_NAME, BRANCH = "OpenSmash-Ultimate", "OpenSmash-Ultimate", "main"
 REPO_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}"
 SOURCE_VERSION = os.path.join("tools", "source_version.txt")   # "<commit> <date>": GitHub's ZIP fills it in
@@ -87,7 +90,7 @@ PACKAGES = {
     "apt": ["clang", "lld", "llvm", "g++", "bison", "flex", "libsdl2-dev", "libopus-dev", "libvpx-dev", "libvulkan1",
             "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3-venv", "fontconfig", "fonts-dejavu-core"],
     "dnf": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "opus-devel", "libvpx-devel", "vulkan-loader",
-            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "fontconfig", "dejavu-sans-mono-fonts"],
+            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "python3-devel", "fontconfig", "dejavu-sans-mono-fonts"],
     "pacman": ["clang", "lld", "llvm", "gcc", "bison", "flex", "sdl2", "opus", "libvpx", "vulkan-icd-loader",
                "vulkan-tools", "zenity", "python", "fontconfig", "ttf-dejavu"],
     "zypper": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "libopus-devel", "libvpx-devel",
@@ -95,6 +98,7 @@ PACKAGES = {
 }
 # Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's)
 OPTIONAL = {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-tools", "zenity",
+            "python3-devel",   # (py7zr's parts are compiled where they have no wheel for this Python yet: 3.15)
             "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"}
 # In a container (tools/linux/container.sh), also what a desktop has and a container's image has not: the window's and
 # the sound's libraries, which SDL and the launcher load as they start. And, where each card has a package of its own,
@@ -776,6 +780,10 @@ def build_tools():
             have.add("font")
     if subprocess.run([sys.executable, "-c", "import venv, ensurepip"], capture_output=True).returncode == 0:
         have.add("python")
+    if os.path.isfile(os.path.join(sysconfig.get_path("include"), "Python.h")):
+        have.add("python.h")
+    if kit.here():
+        return have | {"llvm", "c++", "bison", "flex", "sdl2", "opus", "vpx"}
     here = os.path.dirname(os.path.abspath(__file__))
     # (the folder toolchain.py picks, or its SystemExit when clang, ld.lld, llvm-ar and llvm-nm are not all there)
     found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import toolchain; print(toolchain.CLANG)",
@@ -808,6 +816,7 @@ SERVES = {
     "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"},
     "vulkan": {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel"},
     "vulkaninfo": {"vulkan-tools"}, "zenity": {"zenity"}, "python": {"python3-venv", "python3", "python"},
+    "python.h": {"python3-devel"},
     "fontconfig": {"fontconfig"}, "font": {"fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"},
 }
 
@@ -965,12 +974,40 @@ def step_headers(manager, a):
                "this again with --no-packages.")
 
 
+def step_kit(a):
+    """The build kit into deps/linux-kit (kit.py), on a system that comes as an image: nothing is added to the system, and
+    no container is needed."""
+    info("this system comes as an image, so nothing is added to it: the build uses a kit of its own (clang, headers and libraries)")
+    if a.dry_run:
+        would(f"put it into {os.path.relpath(kit.FOLDER, ROOT)}")
+        return
+    path = kit.archive()
+    if not os.path.isfile(path) or kit.digest(path) != kit.SHA256:
+        if not kit.URL:
+            raise Stop(f"{path} is not the build kit this OpenSmash uses ({kit.NAME}, SHA-256 {kit.SHA256[:12]}...).")
+        path = os.path.join(TOOLCHAIN, "downloads", kit.NAME)
+        download(kit.URL, path, "the build kit", kit.SHA256)
+    extract_part(path, kit.FOLDER, "linux-kit/")
+    if not kit.here():
+        raise Stop(f"the build kit did not unpack into {kit.FOLDER}. Run this again.")
+    info(f"the build kit: unpacked into {os.path.relpath(kit.FOLDER, ROOT)}")
+
+
 def step_packages(a):
     step("[3/8] Packages from your distribution")
     fields = os_release(read_text("/etc/os-release"))
     manager = package_manager(fields, lambda tool: shutil.which(INSTALL[tool][0]) is not None,
                               image_based=os.path.exists("/run/ostree-booted"))
     have = build_tools()
+    if not build_ready(have) and image_system() and not (a.host_packages or a.no_packages) and kit.offered():
+        step_kit(a)
+        if a.dry_run:
+            return
+        have = build_tools()
+    if kit.here() and build_ready(have):
+        info(f"what the build needs: OpenSmash's build kit ({os.path.relpath(kit.FOLDER, ROOT)}; what is in it: KIT.txt there)")
+        say_vulkan(a)
+        return
     here = served(have)
     if not manager and build_ready(have):
         info(f"{fields.get('PRETTY_NAME', 'this distribution')}: what the build needs is there")
@@ -999,10 +1036,13 @@ def step_packages(a):
     elif manager == "rpm-ostree" and not a.host_packages:
         needed = [p for p in missing if p not in OPTIONAL]
         if needed:
-            raise Stop(f"missing: {', '.join(needed)}. This system comes as an image, and adding packages to it (rpm-ostree's "
-                       "layering) can hold back or break its updates, so it is not done by itself. Run bash install-opensmash.sh "
-                       "in a terminal: it sets OpenSmash up in a container, after asking. To layer them all the same, add "
-                       "--host-packages. docs/LINUX.md, \"Image-based systems\".")
+            script = next((p for p in (os.path.join(ROOT, "install-opensmash.sh"), os.path.join(ROOT, "tools", "linux", "install.sh"))
+                           if os.path.isfile(p)), "install-opensmash.sh")
+            # (the command first: the launcher cuts a long line)
+            raise Stop(f"one step needs you: open a terminal, run  bash \"{script}\"  and answer y. Then start the launcher again. "
+                       "(It sets OpenSmash up in a container: this system comes as an image, and adding packages to it, rpm-ostree's "
+                       f"layering, can hold back or break its updates. Missing: {', '.join(needed)}. To layer them all the same, add "
+                       "--host-packages. docs/LINUX.md, \"Image-based systems\".)")
         info(f"not added to the system (an image-based one), and not needed for the build: {', '.join(missing)}")
     elif manager == "rpm-ostree":
         info(f"--host-packages: adding {', '.join(missing)} to the system with rpm-ostree (an image-based system); sudo asks for your "
@@ -1041,6 +1081,10 @@ def step_packages(a):
             raise Stop(f"These packages are still not installed: {', '.join(still)} (see above). Install them (or what "
                        "your distribution calls them) yourself, then run this again with --no-packages.")
     step_headers(manager, a)
+    say_vulkan(a)
+
+
+def say_vulkan(a):
     if not a.dry_run and not vulkan_ready():
         info("note: no Vulkan driver is installed. The game draws through Vulkan: install your graphics card's driver "
              "(Mesa's covers AMD and Intel, and has a software one, lavapipe; NVIDIA has its own)")
@@ -1200,10 +1244,12 @@ def ask_folder(label, value, check, interactive):
         info(f"{label}: {value or '(none)'} - {text}")
         if ok:
             return os.path.abspath(value) if value else None
+        if not interactive and label == "firmware":   # (the launcher's: an emulator's folder that is there but empty)
+            info("that is no firmware, and the firmware is optional: going on without it, with the open fonts (no Chinese, "
+                 "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
+            return None
         if not interactive:
-            other = " (or --no-firmware: the open fonts)" if label == "firmware" else ""
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label}{other} (see bash install-opensmash.sh "
-                       "--help).")
+            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label} (see bash install-opensmash.sh --help).")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 
@@ -1343,6 +1389,51 @@ def step_build(a, files):
     return not a.skip_build
 
 
+LAYOUT = {"tools/linux/" + n: "OpenSmash.Avalonia/Layout/linux/" + n for n in ("install.sh", "play.sh")}
+
+
+def refresh_layout(root=None):
+    """tools/linux/install.sh and play.sh are the launcher's: it wrote them once, from its own copy, and they are not in
+    GitHub's ZIP, so no update ever replaced them. One of 0.6.2 or older knows no container: on an image-based system
+    each install from the launcher then stopped at the packages (a Bazzite handheld, 0.6.4-rc.3). Those that are there
+    are brought to this source's."""
+    root = root or ROOT
+    for own, source in LAYOUT.items():
+        try:
+            with open(os.path.join(root, source), "rb") as f:
+                new = f.read().replace(b"\r\n", b"\n")
+            with open(os.path.join(root, own), "rb") as f:
+                old = f.read()
+            if old != new:
+                write_atomic(os.path.join(root, own), new)
+                os.chmod(os.path.join(root, own), 0o755)
+        except OSError:
+            pass   # (not there: the launcher writes it when it needs it)
+
+
+def image_system():
+    """Whether container.sh may have something to ask here: a system that comes as an image, outside a container."""
+    return (os.path.exists("/run/ostree-booted") or os_release(read_text("/etc/os-release")).get("ID") == "steamos") and not in_container()
+
+
+def through_install_sh(a, args):
+    """The command that starts this again through install-opensmash.sh, which asks about the container first; None when it
+    came from there (SSBU_INSTALL_SH) or there is nothing to ask. An older installer that updated itself, or an older
+    install.sh, starts this file directly."""
+    script = os.path.join(ROOT, "install-opensmash.sh")
+    if (os.environ.get("SSBU_INSTALL_SH") or os.environ.get("SSBU_CONTAINER") == "0" or a.update_only or a.dry_run
+            or a.no_packages or a.host_packages or not os.path.isfile(script) or not image_system()):
+        return None
+    return ["bash", script, *args]
+
+
+def start_install_sh(command):
+    """(never returns) install.log: the install.sh this runs under writes it already"""
+    sys.stdout.flush()
+    os.environ.update(SSBU_INSTALL_SH="1", SSBU_INSTALL_LOG="0")   # (the first also when the script is an older one: no going round)
+    os.execvp(command[0], command)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="install-opensmash.sh", description="Set up OpenSmash on Linux in one go.")
     ap.add_argument("--game", help="the folder with the game's files (found or asked)")
@@ -1362,11 +1453,21 @@ def main(argv=None):
     ap.add_argument("--host-packages", action="store_true", help="on an image-based system: add the packages to the system itself "
                     "instead of a container (rpm-ostree's layering; can break the system's updates)")
     ap.add_argument("--check-packages", action="store_true", help="only say, by the exit code, whether what the build needs is there")
+    ap.add_argument("--check-kit", action="store_true", help="only say, by the exit code, whether the build kit can be used here "
+                    "(tools/linux/kit.py: no container is needed then)")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)
     if a.check_packages:
-        return 0 if build_ready(build_tools()) and not missing_headers(None, os.path.exists) else 1
+        return 0 if build_ready(build_tools()) and (kit.here() or not missing_headers(None, os.path.exists)) else 1
+    if a.check_kit:
+        return 0 if kit.offered() and "python" in build_tools() else 1
+    given = list(argv if argv is not None else sys.argv[1:])
+    if not a.dry_run:
+        refresh_layout()
+    again = through_install_sh(a, given)
+    if again:
+        start_install_sh(again)
     print("OpenSmash setup (Linux)")
     print(f"  {ROOT}")
     if a.dry_run:
@@ -1374,7 +1475,10 @@ def main(argv=None):
     try:
         if step_update(a):
             step("Starting the updated installer")
-            args = [x for x in (argv if argv is not None else sys.argv[1:]) if x != "--no-update"]
+            args = [x for x in given if x != "--no-update"]
+            script = os.path.join(ROOT, "install-opensmash.sh")
+            if os.path.isfile(script):   # (what the new version asks or needs before this file: the container)
+                start_install_sh(["bash", script, *args, "--no-update"])
             os.execv(sys.executable, [sys.executable, "-u", os.path.join(ROOT, "tools", "linux", "install_linux.py"),
                                       *args, "--no-update"])
         if a.update_only:

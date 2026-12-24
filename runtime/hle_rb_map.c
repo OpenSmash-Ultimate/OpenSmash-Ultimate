@@ -32,7 +32,7 @@
  * fps with ~250-320 frames over 25 ms in 2 minutes, against a flat 60.0 and none with them off; at 240, 178-195 fps
  * against 226. Making their bookkeeping lock-free changed nothing (the cost is the hooked calls themselves). Off,
  * every page is in the savestates (correct by construction; a save copies the built-in sites' pages too). */
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>

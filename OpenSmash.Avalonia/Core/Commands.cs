@@ -60,10 +60,12 @@ public static class Commands
         if(!options.Updates)unix.Add("--no-update");
         return new("/bin/bash",unix,p.Root);
     }
-    public static IReadOnlyDictionary<string,string> GuiEnvironment(Project p,bool shortcuts=false,bool firewall=false)
+    public static IReadOnlyDictionary<string,string> GuiEnvironment(Project p,bool shortcuts=false,bool firewall=false,bool shadersNext=false)
     {
         var values=new Dictionary<string,string>{{"SSBU_GUI_INSTALL","1"},{"SSBU_GUI_SHORTCUTS",shortcuts?"1":"0"},{"SSBU_GUI_FIREWALL",firewall?"1":"0"}};
         string askpass=p.PathIn("tools","linux","askpass.sh");
+        if(p.Platform==DesktopPlatform.Linux&&shadersNext)values["SSBU_SHADERS_EARLY"]="1";   // (build_linux.py early_shaders: begun beside the compile)
+        if(p.Platform==DesktopPlatform.Linux)values["SSBU_CONTAINER_GUI"]="1";   // (container.sh asks with a "CONTAINER?" line: ContainerQuestion.cs)
         if(p.Platform==DesktopPlatform.Linux&&File.Exists(askpass))values["SUDO_ASKPASS"]=askpass;
         return values;
     }

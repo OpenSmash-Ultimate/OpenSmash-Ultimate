@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import compact as C  # noqa: E402
+import disk_room  # noqa: E402
 
 
 def digest(f):
@@ -41,12 +43,12 @@ class CompactSettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SSBU_COMPACT", None)
             with tree() as d:   # (0.6.4: on by default in a new install)
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "dll"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "images", "dll"})
             with tree("off\n") as d:
                 self.assertEqual(C.setting(d), set())
             with tree("on\n") as d:
                 self.assertEqual(C.setting(d), C.wanted(C.SAVE_DISK))
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "dll"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "images", "dll"})
                 os.environ["SSBU_COMPACT"] = ""
                 self.assertEqual(C.setting(d), set())
                 os.environ["SSBU_COMPACT"] = "obj"
@@ -100,7 +102,7 @@ class CompactSettingTests(unittest.TestCase):
         finally:
             C.PRIORITY = before
         self.assertEqual([(only, prio) for only, _busy, prio in calls],
-                         [(("dll",), 0x40), (("obj", "c", "deps"), 0x40), (("obj", "c", "deps", "dll"), 0x4000)])
+                         [(("dll",), 0x40), (("obj", "c", "deps", "nro", "images"), 0x40), (("obj", "c", "deps", "nro", "images", "dll"), 0x4000)])
         self.assertEqual([busy is not None for _only, busy, _prio in calls], [True, True, False])
 
     def test_targets_name_what_the_docstring_says(self):
@@ -111,6 +113,58 @@ class CompactSettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SSBU_COMPACT": ""}):
             with tree("on\n") as d:
                 self.assertEqual(C.run_from_env(d, log=lambda _m: None), 0)
+
+
+@unittest.skipUnless(sys.platform == "win32", "NTFS compression is Windows only")
+class CompactDriveTests(unittest.TestCase):
+    """(0.6.4) A drive that cannot store files compressed: compact.exe is not run over every file for nothing."""
+    EXFAT, NTFS = ("exFAT", 0x20006), ("NTFS", 0x3E72EFF)
+
+    def on(self, volume):
+        return mock.patch.object(disk_room, "volume", return_value=volume)
+
+    def test_the_drives_flag_decides_and_ntfs_always_counts(self):
+        for volume, can in ((self.EXFAT, False), (("FAT32", 0x6), False), (self.NTFS, True), (("NTFS", 0), True),
+                            (("Other", C.FILE_COMPRESSION), True), (None, True)):   # (None: Windows did not say, tried as before)
+            with self.subTest(volume), self.on(volume):
+                self.assertEqual(C.can_store("x"), can)
+
+    def test_this_pcs_drive_is_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            name, flags = disk_room.volume(d)
+            self.assertTrue(name)
+            if name == "NTFS":
+                self.assertTrue(C.can_store(d) and disk_room.stores_compressed(d))
+                self.assertEqual(disk_room.volume(os.path.join(d, "not", "there")), (name, flags))
+        self.assertIsNone(disk_room.volume("\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\x"))
+
+    def test_on_exfat_nothing_is_run_nor_listed_and_it_is_said_once(self):
+        with tree("on\n") as d, mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SSBU_COMPACT", None)
+            spv = Path(d, "dump", "shadercache", "a.spv")
+            spv.parent.mkdir(parents=True)
+            spv.write_bytes(b"shader " * 9000)
+            for volume, runs in ((self.EXFAT, 0), (self.NTFS, 1)):
+                said = []
+                with self.subTest(volume), self.on(volume), mock.patch.object(C.subprocess, "run") as run, \
+                        mock.patch.object(C, "files_of", side_effect=C.files_of) as listed:
+                    self.assertEqual(bool(C.setting(d)), bool(runs))
+                    self.assertTrue(C.chosen(d))
+                    self.assertEqual(C.run_from_env(d, only=("shaders",), log=said.append), 0)
+                    self.assertEqual((run.call_count, bool(listed.call_count)), (runs, bool(runs)))
+                    self.assertEqual(sum("cannot store them compressed" in s for s in said), 1 - runs)
+                    C.compact(d, {"shaders"}, log=said.append)   # (named by hand)
+                    self.assertEqual(run.call_count, 2 * runs)
+
+    def test_a_build_there_does_not_wait_nor_leave_a_note(self):
+        import tidy
+        with tree("on\n") as d, mock.patch.dict(os.environ, {}, clear=False):
+            for name in ("SSBU_COMPACT", "SSBU_TIDY"):
+                os.environ.pop(name, None)
+            with self.on(self.EXFAT):
+                self.assertFalse(tidy.from_env(d).objects)
+            with self.on(self.NTFS):
+                self.assertTrue(tidy.from_env(d).objects)
 
 
 @unittest.skipUnless(sys.platform == "win32", "NTFS compression is Windows only")
@@ -149,6 +203,23 @@ class CompactWindowsTests(unittest.TestCase):
                 with mock.patch.object(C.subprocess, "run") as run:
                     C.compress(files, "xpress16k")
                 self.assertEqual(run.call_args.args[0][-1], "b.spv")
+
+    def test_the_modules_images_stay_the_same_and_can_be_made_plain_again(self):
+        """dump\\modules: the images alone are stored; same bytes and date (tools/recomp.py makes an older one again), and
+        `compact /U /EXE` gives the plain file back."""
+        with tempfile.TemporaryDirectory() as d:
+            mods = Path(d, "dump", "modules")
+            mods.mkdir(parents=True)
+            img, other = mods / "main.reloc.bin", mods / "romfs_patch.bin"
+            for p in (img, other):
+                p.write_bytes(b"".join(i.to_bytes(4, "little") * 8 for i in range(40_000)))
+            whole, date = img.read_bytes(), img.stat().st_mtime_ns
+            self.assertGreater(C.compact(d, C.wanted(C.SAVE_DISK), log=lambda _m: None), 0)
+            self.assertEqual((C.stored(str(img)), C.stored(str(other))), (True, False))
+            self.assertEqual((img.read_bytes(), img.stat().st_mtime_ns), (whole, date))
+            subprocess.run(["compact.exe", "/U", "/EXE", "/Q", img.name], cwd=mods, stdout=subprocess.DEVNULL, check=True)
+            self.assertFalse(C.stored(str(img)))
+            self.assertEqual((img.read_bytes(), img.stat().st_mtime_ns), (whole, date))
 
     def test_a_game_that_starts_stops_a_file_half_way_and_it_stays_whole(self):
         with tempfile.TemporaryDirectory() as d:

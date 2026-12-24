@@ -426,6 +426,14 @@ static inline void rt_cpuid(int r[4], int leaf) {
     __asm__ __volatile__("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf));
 }
 #endif
+#if defined(__APPLE__) && defined(__aarch64__)
+/* (what the rollback asks an x86-64 processor before it uses AES instructions: every Apple silicon
+ * Mac has them, and macos/include's headers give the x86-64 names) */
+static inline void rt_cpuid(int r[4], int leaf) {
+    r[0] = r[1] = r[3] = 0;
+    r[2] = leaf == 1 ? 1 << 25 | 1 << 19 : 0;   /* (AES, SSE4.1) */
+}
+#endif
 #ifndef __cpuid
 #define __cpuid(regs, leaf) rt_cpuid((int *)(regs), (leaf))
 #endif
@@ -450,6 +458,11 @@ BOOL IsDebuggerPresent(void);   /* (a tracer is attached: /proc/self/status; mac
  * without ever faulting - for a stopped thread, a fault's context or a fiber's stack alike;
  * another thread's, stopped for it (by its thread id; its pc and lr too, when asked; 0 frames
  * if it could not be stopped); and the program's own path (resolved). */
+int rt_fiber_stack(void **base, void **limit);   /* (macos/fiber.c: the running fiber's stack; 0: no fiber) */
+extern int (*rt_cold_fault)(void *address);      /* (macos/memory.c: a write to a watched area's read-only page; 1: let go) */
+extern int rt_query_exact;                       /* (macos/memory.c: VirtualQuery as Windows answers for a watched area) */
+int rt_futex_wait(volatile int *addr, int value, DWORD ms);
+void rt_futex_wake(volatile int *addr, int all);
 int rt_frame_walk(uint64_t pc, uint64_t lr, uint64_t fp, void **frames, int max);
 int rt_thread_frames(unsigned thread_id, void **frames, int max, uint64_t *pc, uint64_t *lr);
 const char *rt_exe_path(void);
@@ -471,6 +484,11 @@ typedef struct CONTEXT {
     ULONGLONG Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi;            /* 0x78-0xB0 */
     ULONGLONG R8, R9, R10, R11, R12, R13, R14, R15;              /* 0xB8-0xF0 */
     ULONGLONG Rip;                                               /* 0xF8 */
+#if defined(__APPLE__) && defined(__aarch64__)   /* (macos/fiber_arm64.S: Rsp is sp, Rip the pc, Rdi x0) */
+    ULONGLONG X19to30[12];                                       /* 0x100: x19 .. x30 */
+    double D8to15[8];                                            /* 0x160: d8 .. d15 */
+    ULONGLONG Fpcr, Fpsr;                                        /* 0x1A0, 0x1A8 */
+#endif
 } CONTEXT, *PCONTEXT;
 
 #define CONTEXT_CONTROL         0x00000001

@@ -49,7 +49,7 @@ namespace OpenSmash.Launcher
         public FirstRunForm(string workDir, string folder)
         {
             _target = folder;
-            Text = "OpenSmash-Ultimate Setup";
+            Text = OpenSmash.Core.Updater.WindowTitle("OpenSmash-Ultimate Setup");
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;

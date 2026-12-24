@@ -9,7 +9,7 @@ struct GfxBackend;
  * Windows) Start it: the game's window, a device, a swap chain. Its entry points, or NULL with `why`
  * saying why (Direct3D 11 then draws). automatic (renderer = auto): only on an AMD card, and not
  * after two auto starts in a row that stopped before its 600th frame (a crash or a kill:
- * vulkan_auto_trial.txt in the shader cache's folder counts them, gpu_vk.c's trial; renderer =
+ * vulkan_auto_trial2.txt in the shader cache's folder counts them, gpu_vk.c's trial; renderer =
  * vulkan takes it away). */
 const struct GfxBackend *vk_backend_start(char *why, size_t size, int automatic);
 /* (gpu_backend.c's gfx_present_again) the last frame shown once more, overlay and menu on top: 1, or 0

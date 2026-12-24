@@ -70,6 +70,8 @@ static inline void shader_cache_file(char *out, size_t n, const char *dir, int s
 /* A program with a jump table (table_hash is not 0: gpu_vk.c table_hash) ends at a jump backwards since (gpu_shader.c,
  * OP_BRX): only its files are named apart, by this. Its keys in the lists of pipelines stay as they were. */
 #define SHADER_TABLE_SALT 0x7461626C30303031ull   /* "tabl0001" */
+/* (Linux) And of the translation whose vertices the card fetches (gpu_shader.h shader_vertex_input): + this. */
+#define SHADER_CACHE_SPV_VERTEX_INPUT 20
 static inline void shader_cache_file_spv_v(char *out, size_t n, const char *dir, unsigned version, int stage, u64 hash, u32 vs_outputs,
                                            u64 table_hash, unsigned library) {
     if (table_hash) table_hash ^= SHADER_TABLE_SALT;

@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, unde
 
 from Cryptodome.Cipher import AES
 
+import aes_ctr  # noqa: E402
+
 MEDIA_UNIT = 0x200
 CONTENT_TYPES = {0: "Program", 1: "Meta", 2: "Control", 3: "Manual", 4: "Data", 5: "PublicData"}
 ENC_TYPES = {0: "Auto", 1: "None", 2: "XTS", 3: "CTR", 4: "BKTR"}
@@ -105,8 +107,7 @@ class Section:
         length = (pad + size + 0xF) & ~0xF
         self.nca.f.seek(self.nca.base + aligned)
         iv = (ctr_hi or self.ctr_hi) + (aligned >> 4).to_bytes(8, "big")
-        cipher = AES.new(self.nca.body_key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(iv, "big"))
-        return cipher.decrypt(self.nca.f.read(length))[pad:pad + size]
+        return bytes(memoryview(aes_ctr.crypt(self.nca.body_key, iv, self.nca.f.read(length)))[pad:pad + size])
 
     def read(self, off, size):
         """Read from the section's payload (the PFS0 / RomFS image)."""
@@ -279,6 +280,15 @@ def nsp_title_keys(path):
     return keys
 
 
+def container_cut(path):
+    """Whether an NSP or XCI ends before the last of the NCAs its table lists: a copy or a download cut short. (Not asked
+    of an .nsz's plain copy, whose bytes lie in several files: tools/nsz.py.)"""
+    if os.path.exists(path + ".split"):
+        return False
+    size = os.path.getsize(path)
+    return any(off + n > size for _name, off, n in container_files(path))
+
+
 def container_ncas(path, keydir, suffix=".nca"):
     """The NCAs in an NSP or XCI (or the bare .nca itself) whose names end in `suffix`, opened in
     place with the container's own tickets. Ones under a key we lack are skipped."""
@@ -397,8 +407,7 @@ class CryptFile:
             rel = lo - nca
             pad = rel & 0xF
             iv = counter + ((rel - pad) >> 4).to_bytes(8, "big")
-            cipher = AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(iv, "big"))
-            out[lo - at:hi - at] = cipher.decrypt(bytes(pad) + bytes(out[lo - at:hi - at]))[pad:]
+            out[lo - at:hi - at] = memoryview(aes_ctr.crypt(key, iv, bytes(pad) + bytes(out[lo - at:hi - at])))[pad:]
         return data if out is None else bytes(out)
 
 
@@ -558,8 +567,11 @@ def aoc_cfg(root, keydir, out, app, merge=False):
     `root` may be a list of folders and package files (the launcher's Settings > DLC hands the
     files the player picked). With `merge`, the add-on contents `out` already lists stay (the
     newest version of each wins), and when the files hold none of this application's, `out` is
-    left as it was ("no add-on content", said on stdout)."""
+    left as it was ("no add-on content", said on stdout). A file that cannot be read - empty,
+    cut short, on a drive that answers with an error - is named and left out: the others count."""
     found = {}   # application id -> {index: line}
+    bad = []     # (path, why)
+    cut = set()  # (packages cut short of which something was read all the same)
 
     def meta(nca):
         if nca.content_type != 1:
@@ -582,13 +594,31 @@ def aoc_cfg(root, keydir, out, app, merge=False):
     def look(path):
         f = os.path.basename(path)
         try:
+            if f.lower().endswith((".nca",) + AOC_PACKAGES) and not os.path.getsize(path):
+                raise EOFError
             if f.endswith(".nca"):
                 meta(Nca(path, keydir))
             elif f.lower().endswith(AOC_PACKAGES):   # (a game card dump can hold the DLC too)
+                if container_cut(path):   # (what says which DLC it is often lies at the end: gone, and nothing told of it)
+                    cut.add(path)
                 for _name, nca in nsp_ncas(path, keydir, ".cnmt.nca"):
                     meta(nca)
         except SystemExit:   # content under a title key we lack: not metadata
             pass
+        except (struct.error, ValueError, IndexError, KeyError, OverflowError, EOFError, OSError) as e:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = -1
+            why = "it is empty" if size == 0 else f"{e.strerror or e}" if isinstance(e, OSError) else "it is incomplete or damaged"
+            bad.append((path, why))
+            print(f"WARNING: left out {path}: {why}. If it is DLC, copy or download that file again, then add it in the launcher: "
+                  "Settings > DLC.", flush=True)
+            return
+        if path in cut:
+            bad.append((path, "it is incomplete (cut short)"))
+            print(f"WARNING: {path} is incomplete (cut short): DLC in it can be missing. Copy or download that file again, then add it in "
+                  "the launcher: Settings > DLC.", flush=True)
 
     roots = [root] if isinstance(root, str) else list(root)
     for r in roots:
@@ -600,6 +630,8 @@ def aoc_cfg(root, keydir, out, app, merge=False):
         for dp, _dirs, files in os.walk(r):
             for f in files:
                 look(os.path.join(dp, f))
+    if bad and not found and all(os.path.isfile(r) for r in roots):   # (files the player picked, and none of them could be read)
+        raise SystemExit("\n".join(f"{p}: {why}. Copy or download that file again." for p, why in bad))
     if app is None:
         if len(found) > 1:
             raise SystemExit("add-on content of several applications: pick one with --app " +

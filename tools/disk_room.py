@@ -42,14 +42,24 @@ def drive(path):
     return os.path.splitdrive(os.path.abspath(path))[0] or os.path.abspath(path)
 
 
+def volume(path):
+    """(the file system's name, its flags) of the disk path is on, past junctions and mounted folders; None when Windows does not say."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    k = ctypes.windll.kernel32
+    root, name, flags = ctypes.create_unicode_buffer(1024), ctypes.create_unicode_buffer(64), ctypes.c_uint32()
+    if not k.GetVolumePathNameW(ctypes.c_wchar_p(os.path.realpath(path)), root, 1024):
+        return None
+    if not k.GetVolumeInformationW(root, None, 0, None, None, ctypes.byref(flags), name, 64):
+        return None
+    return name.value, flags.value
+
+
 def stores_compressed(path):
     """Whether Windows can store files of this disk compressed (tools/compact.py): NTFS alone."""
-    if sys.platform != "win32":
-        return False
-    import ctypes
-    name = ctypes.create_unicode_buffer(64)
-    root = drive(path).rstrip("\\/") + "\\"
-    return bool(ctypes.windll.kernel32.GetVolumeInformationW(root, None, 0, None, None, None, name, 64)) and name.value.upper() == "NTFS"
+    v = volume(path)
+    return v is not None and v[0].upper() == "NTFS"
 
 
 def need_gb(share, clang, compressed):

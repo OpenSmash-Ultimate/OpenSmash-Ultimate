@@ -26,10 +26,13 @@
 #include "gpu_metal.h"
 #include "kernel_watch.h"   /* (kernel_write_watch) */
 #include "gpu_menu.h"
+#include "gpu_texture_keep.h"
 #include <dirent.h>
 #include <math.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -835,6 +838,12 @@ static MTLCompileOptions *msl_options(void) {
     if (!o) {
         MTLCompileOptions *n = [MTLCompileOptions new];
         n.preserveInvariance = YES;
+        /* The language of macOS 13, which is all the translator writes. Without it Metal takes its newest, whose header has
+         * far more in it for textures: 105 ms for a program of one texture line on macOS 27, 33 ms with 3.0 (and the game's
+         * own programs 144 -> 58 ms, measured on an M4). SSBU_MSL_VERSION=0: Metal's own choice; 31: 3.1. */
+        const char *e = getenv("SSBU_MSL_VERSION");
+        int v = e ? atoi(e) : 30;
+        if (v) n.languageVersion = (MTLLanguageVersion)((NSUInteger)(v / 10) << 16 | (NSUInteger)(v % 10));
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
         if (@available(macOS 15.0, *)) n.mathMode = MTLMathModeSafe;
         else
@@ -886,7 +895,7 @@ typedef struct Shader {
     u32 written_mask, learn_runs;   /* compute: storage buffers it was seen to write, over its first runs */
     u32 local[3];          /* compute: its workgroup's size */
     int cached;            /* an earlier run compiled it (its job is a load) */
-    struct Prewarm *prewarm;   /* a prewarm job (not a shader of the game yet): the entry it fills */
+    struct Prewarm *pw;    /* the program among those made ahead (gpu_metal_warm.h), if it is there */
 } Shader;
 
 static LONG state_of(volatile LONG *s) { return __atomic_load_n(s, __ATOMIC_ACQUIRE); }
@@ -904,9 +913,8 @@ static volatile LONG compiles_pending;
 enum { STEP_IDLE, STEP_CACHE, STEP_COMPILE, STEP_PIPELINE };
 static SRWLOCK jobs_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE jobs_cv = CONDITION_VARIABLE_INIT;
-/* [0] shaders compiled before and pipelines of them (fast), [1] compiles, [2] prewarm (the disk
- * cache at start; never taken by the first thread, which stays free for the game's own shaders) */
-static struct { Job *head, *tail; } job_queue[3];
+/* [0] shaders compiled before and pipelines of them (fast), [1] compiles. With neither, what is made ahead (gpu_metal_warm.h). */
+static struct { Job *head, *tail; } job_queue[2];
 static struct Compiler {
     volatile DWORD thread;
     Job *volatile job;
@@ -929,6 +937,7 @@ static void cache_path(const Shader *s, char *path, size_t n) {
     shader_cache_file_msl(path, n, cache_dir(), s->stage, s->hash, s->vs_outputs, s->table_hash);
 }
 
+static void prewarm_give(const struct Shader *s);
 static char *read_text(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -983,102 +992,6 @@ static LONG compile_msl(struct Compiler *me, const char *msl, int stage, const c
     return 1;
 }
 
-/* ---- prewarm: the disk cache made ready while the game starts --------------------------
- * Every MSL file of this SHADER_CACHE_MSL_VERSION the game has used before (gpu_shader_cache.h),
- * newest first, is compiled by the compiler threads (queue 2, below the game's own shaders) into
- * a table by the cache's key - which also leaves Metal's system cache warm for the pipelines.
- * When the game first uses a program, get_shader_ex still translates it (that gives its
- * interface), then takes the library from here instead of compiling it, so the draw is not
- * skipped for that. SSBU_SHADER_PREWARM=0: no prewarm. */
-typedef struct Prewarm {
-    u64 hash, table_hash;
-    u32 vs_outputs;
-    int stage;
-    LONG state;
-    id<MTLLibrary> lib;
-    id<MTLFunction> fn;
-    id<MTLComputePipelineState> cs;
-} Prewarm;
-enum { PW_EMPTY, PW_QUEUED, PW_LOADING, PW_READY, PW_TAKEN, PW_FAILED };
-#define PREWARM_SLOTS 32768
-static Prewarm *volatile prewarm_table;
-static SRWLOCK prewarm_lock = SRWLOCK_INIT;
-static volatile LONG prewarm_total, prewarm_done, prewarm_ready;
-static u64 prewarm_t0, prewarm_bytes0;
-
-static u64 private_bytes(void) {   /* (the process's own memory: what Activity Monitor shows) */
-    task_vm_info_data_t info;
-    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
-    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &n) == KERN_SUCCESS ? info.phys_footprint : 0;
-}
-
-/* (under prewarm_lock) the entry for a key; a new one when insert */
-static Prewarm *prewarm_slot(int stage, u64 hash, u32 vs_outputs, u64 table_hash, int insert) {
-    u64 k = (hash ^ table_hash * 31 ^ (u64)vs_outputs << 7 ^ (u64)stage) * 0x9E3779B97F4A7C15ull;
-    for (u32 i = 0; i < PREWARM_SLOTS; i++) {
-        Prewarm *p = &prewarm_table[((k >> 40) + i) & (PREWARM_SLOTS - 1)];
-        if (p->state == PW_EMPTY) {
-            if (!insert) return NULL;
-            p->hash = hash; p->stage = stage; p->vs_outputs = vs_outputs; p->table_hash = table_hash;
-            return p;
-        }
-        if (p->hash == hash && p->stage == stage && p->vs_outputs == vs_outputs && p->table_hash == table_hash) return p;
-    }
-    return NULL;
-}
-
-/* The game asks for a program: its library, if the prewarm made it (1); else 0, and the prewarm
- * leaves it alone from now on (the game's own compile takes over). */
-static int prewarm_take(Shader *s) {
-    if (!prewarm_table) return 0;
-    int got = 0;
-    AcquireSRWLockExclusive(&prewarm_lock);
-    Prewarm *p = prewarm_slot(s->stage, s->hash, s->vs_outputs, s->table_hash, 0);
-    if (p && p->state == PW_READY) {
-        s->lib = p->lib; s->fn = p->fn; s->cs = p->cs;
-        p->lib = nil; p->fn = nil; p->cs = nil;
-        got = 1;
-    }
-    if (p && p->state != PW_FAILED) p->state = PW_TAKEN;
-    ReleaseSRWLockExclusive(&prewarm_lock);
-    return got;
-}
-
-/* (on a compiler thread) one prewarm job: the file, compiled */
-static void prewarm_job(struct Compiler *me, Shader *s) {
-    Prewarm *p = s->prewarm;
-    AcquireSRWLockExclusive(&prewarm_lock);
-    int go = p->state == PW_QUEUED;
-    if (go) p->state = PW_LOADING;
-    ReleaseSRWLockExclusive(&prewarm_lock);
-    id<MTLLibrary> lib = nil;
-    id<MTLFunction> fn = nil;
-    id<MTLComputePipelineState> cs = nil;
-    int ok = 0;
-    if (go) {
-        char path[1200];
-        cache_path(s, path, sizeof path);
-        me->step = STEP_CACHE;
-        char *msl = read_text(path);
-        if (msl) {
-            s->msl = msl;
-            ok = compile_msl(me, msl, s->stage, s->name, NULL, &lib, &fn, &cs) == 1;
-            s->msl = NULL;
-            free(msl);
-        }
-    }
-    AcquireSRWLockExclusive(&prewarm_lock);
-    if (go && p->state == PW_LOADING) {
-        p->lib = lib; p->fn = fn; p->cs = cs;
-        p->state = ok ? PW_READY : PW_FAILED;
-        if (ok) prewarm_ready++;
-    }
-    ReleaseSRWLockExclusive(&prewarm_lock);
-    if (InterlockedIncrement(&prewarm_done) == prewarm_total)
-        fprintf(stderr, "[gfx] prewarm: %ld of %ld shaders ready in %.1f s; memory %.0f -> %.0f MB\n", (long)prewarm_ready, (long)prewarm_total,
-                (GetTickCount64() - prewarm_t0) / 1000.0, prewarm_bytes0 / 1048576.0, private_bytes() / 1048576.0);
-}
-
 /* A file written whole or not at all (another process, or the prewarm, may read it meanwhile). */
 static void write_file(const char *path, const char *text) {
     char tmp[1300];
@@ -1104,6 +1017,7 @@ static LONG make_ready(struct Compiler *me, Shader *s) {
     if (s->cached) shader_cache_touch(path);
     else write_file(path, s->msl);
     s->lib = lib; s->fn = fn; s->cs = cs;
+    prewarm_give(s);
     return 1;
 }
 
@@ -1116,37 +1030,39 @@ typedef struct PipeKey {
     u8 mask[8];                      /* MTLColorWriteMask */
     u8 blend[8][7];                  /* enabled; colour op, source, destination; alpha op, source, destination */
 } PipeKey;
+typedef struct WarmPipe WarmPipe;
 typedef struct Pipeline {
     Job job;
+    WarmPipe *wp;                    /* the same one among those made ahead (gpu_metal_warm.h), if it is there */
     PipeKey key;
     volatile LONG state;             /* 0 compiling, 1 ready, 2 failed */
     id<MTLRenderPipelineState> pso;
 } Pipeline;
 
 static int source1(u8 f);
+static void warm_pipe_made(struct Pipeline *p);
 
-static LONG make_pipeline(struct Compiler *me, Pipeline *p) {
+/* (on a compiler thread) the pipeline of a vertex function and a pixel program's library (or nil), with a key's targets and blending */
+static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, const char *vs_name, const char *ps_name) {
     me->step = STEP_PIPELINE;
-    const PipeKey *k = &p->key;
     /* (what Metal's validation would abort the process for, refused here: dual_source keeps draws from it) */
     for (u32 i = 1; i < 8; i++)
         if ((k->rt_types & SHADER_MSL_DUAL_SOURCE && k->color[i]) ||
             (k->blend[i][0] && (source1(k->blend[i][2]) || source1(k->blend[i][3]) || source1(k->blend[i][5]) || source1(k->blend[i][6])))) {
-            fprintf(stderr, "[gfx] pipeline %s + %s (targets %#x): dual-source blending with target %u, which Metal does not allow\n", k->vs->name,
-                    k->ps ? k->ps->name : "-", k->rt_types, i);
-            return 2;
+            fprintf(stderr, "[gfx] pipeline %s + %s (targets %#x): dual-source blending with target %u, which Metal does not allow\n", vs_name, ps_name, k->rt_types, i);
+            return nil;
         }
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
-    d.vertexFunction = k->vs->fn;   /* (no vertex descriptor: the program fetches its vertices) */
+    d.vertexFunction = vs_fn;   /* (no vertex descriptor: the program fetches its vertices) */
     NSError *err = nil;
-    if (k->ps) {
+    if (ps_lib) {
         MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new];
         u32 types = k->rt_types;
         [cv setConstantValue:&types type:MTLDataTypeUInt atIndex:SHADER_MSL_RT_TYPES];
-        id<MTLFunction> ps = [k->ps->lib newFunctionWithName:@"ps_main" constantValues:cv error:&err];
+        id<MTLFunction> ps = [ps_lib newFunctionWithName:@"ps_main" constantValues:cv error:&err];
         if (!ps) {
-            fprintf(stderr, "[gfx] %s cannot be specialised for targets %#x: %s\n", k->ps->name, k->rt_types, first_error(err));
-            return 2;
+            fprintf(stderr, "[gfx] %s cannot be specialised for targets %#x: %s\n", ps_name, k->rt_types, first_error(err));
+            return nil;
         }
         d.fragmentFunction = ps;
     }
@@ -1166,24 +1082,49 @@ static LONG make_pipeline(struct Compiler *me, Pipeline *p) {
     if (!pso) {
         static volatile LONG reported;
         if (InterlockedIncrement(&reported) <= 64)
-            fprintf(stderr, "[gfx] pipeline %s + %s (targets %#x) failed: %s\n", k->vs->name, k->ps ? k->ps->name : "-", k->rt_types, first_error(err));
-        return 2;
+            fprintf(stderr, "[gfx] pipeline %s + %s (targets %#x) failed: %s\n", vs_name, ps_name, k->rt_types, first_error(err));
     }
-    p->pso = pso;
-    return 1;
+    return pso;
 }
+
+static LONG make_pipeline(struct Compiler *me, Pipeline *p) {
+    const PipeKey *k = &p->key;
+    p->pso = make_pso(me, k, k->vs->fn, k->ps ? k->ps->lib : nil, k->vs->name, k->ps ? k->ps->name : "-");
+    if (p->pso) warm_pipe_made(p);
+    return p->pso ? 1 : 2;
+}
+
+static MTLBlendFactor alpha_factor(MTLBlendFactor b);
+static MTLColorWriteMask write_mask(u32 rgba);
+static int prewarm_on;   /* (SSBU_SHADER_PREWARM is not 0) */
+#include "gpu_metal_warm.h"
 
 static DWORD WINAPI compiler_main(void *arg) {
     struct Compiler *me = arg;
     me->thread = GetCurrentThreadId();
     SetThreadDescription(GetCurrentThread(), L"shader compiler");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    int prewarms = me != &compilers[0];
+    u32 id = (u32)(me - compilers);
     for (;;) @autoreleasepool {
         AcquireSRWLockExclusive(&jobs_lock);
-        while (!job_queue[0].head && !job_queue[1].head && !(prewarms && job_queue[2].head))
-            SleepConditionVariableSRW(&jobs_cv, &jobs_lock, INFINITE, 0);
-        int q = job_queue[0].head ? 0 : job_queue[1].head ? 1 : 2;
+        /* (the threads beyond the first warm_thread_base are for the menus and the loading screens: they rest during a fight) */
+        if ((!job_queue[0].head && !job_queue[1].head) || (id >= warm_thread_base && warm_urgent <= 0 && game_fight_on())) {
+            ReleaseSRWLockExclusive(&jobs_lock);
+            int keep = 0;
+            LONG i = warm_next(id, &keep);
+            if (i >= 0) {
+                me->since_ms = GetTickCount64();
+                warm_job(me, (u32)i, keep);
+                me->step = STEP_IDLE;
+                continue;
+            }
+            AcquireSRWLockExclusive(&jobs_lock);
+            if (id >= warm_thread_base || (!job_queue[0].head && !job_queue[1].head))
+                SleepConditionVariableSRW(&jobs_cv, &jobs_lock, warm_left ? 100 : id >= warm_thread_base ? 1000 : INFINITE, 0);
+            ReleaseSRWLockExclusive(&jobs_lock);
+            continue;
+        }
+        int q = job_queue[0].head ? 0 : 1;
         Job *j = job_queue[q].head;
         if (!(job_queue[q].head = j->next_job)) job_queue[q].tail = NULL;
         ReleaseSRWLockExclusive(&jobs_lock);
@@ -1200,13 +1141,6 @@ static DWORD WINAPI compiler_main(void *arg) {
             continue;
         }
         Shader *s = (Shader *)j;
-        if (s->prewarm) {
-            prewarm_job(me, s);
-            me->step = STEP_IDLE;
-            me->job = NULL;
-            free(s);
-            continue;
-        }
         LONG state = make_ready(me, s);
         me->step = STEP_IDLE;
         me->job = NULL;
@@ -1226,6 +1160,13 @@ static void start_compilers(void) {
     const char *env = getenv("SSBU_COMPILE_THREADS");
     u32 n = env ? (u32)atoi(env) : si.dwNumberOfProcessors / 3;
     n = n < 2 ? 2 : n > COMPILERS_MAX ? COMPILERS_MAX : n;
+    /* outside a fight, all but two of the processors' worth (Metal's compiler: 48 programs a second with 3 threads, 76 with 8, on
+     * an M4) while something waits for the shaders, and all but four behind the menus */
+    warm_thread_base = n;
+    u32 all = si.dwNumberOfProcessors > n + 2 ? si.dwNumberOfProcessors - 2 : n;
+    warm_thread_bg = all > n + 2 ? all - 2 : n;
+    if (getenv("SSBU_WARM_THREADS")) warm_thread_bg = (u32)atoi(getenv("SSBU_WARM_THREADS"));
+    if (prewarm_on) n = all > COMPILERS_MAX ? COMPILERS_MAX : all;
     for (u32 i = 0; i < n; i++) {
         HANDLE t = CreateThread(NULL, COMPILER_STACK, compiler_main, &compilers[i], STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
         if (!t) break;
@@ -1233,75 +1174,7 @@ static void start_compilers(void) {
         ncompilers++;
     }
     if (!ncompilers) rt_fatal("cannot start the shader compiler threads (error %lu)", (unsigned long)GetLastError());
-    fprintf(stderr, "[gfx] %u shader compiler threads\n", ncompilers);
-}
-
-typedef struct { char name[96]; long long written; } Found;
-static int newest_first(const void *a, const void *b) {
-    long long x = ((const Found *)a)->written, y = ((const Found *)b)->written;
-    return x < y ? 1 : x > y ? -1 : 0;
-}
-
-/* (a thread of its own, at start) every file of the disk cache into the prewarm queue */
-static DWORD WINAPI prewarm_main(void *unused) {
-    (void)unused;
-    SetThreadDescription(GetCurrentThread(), L"shader prewarm");
-    Found *found = NULL;
-    u32 n = 0, cap = 0;
-    char prefix[32];
-    snprintf(prefix, sizeof prefix, "m%u_", SHADER_CACHE_MSL_VERSION);
-    DIR *d = opendir(cache_dir());
-    for (struct dirent *e; d && (e = readdir(d));) {
-        size_t len = strlen(e->d_name);
-        if (strncmp(e->d_name, prefix, strlen(prefix)) || len < 7 || strcmp(e->d_name + len - 6, ".metal") || len >= sizeof found->name) continue;
-        char path[1200];
-        struct stat st;
-        snprintf(path, sizeof path, "%s/%s", cache_dir(), e->d_name);
-        /* only what the game has used: not the ahead-of-time translator's files it never asked for */
-        if (stat(path, &st) || (long long)st.st_mtime < SHADER_CACHE_PLAYED_UNIX) continue;
-        if (n == cap) found = realloc(found, sizeof *found * (cap = cap * 2 + 1024));
-        snprintf(found[n].name, sizeof found[n].name, "%s", e->d_name);
-        found[n++].written = (long long)st.st_mtime;
-    }
-    if (d) closedir(d);
-    qsort(found, n, sizeof *found, newest_first);   /* the shaders of what was played last, first */
-    prewarm_t0 = GetTickCount64();
-    prewarm_bytes0 = private_bytes();
-    Prewarm *table = calloc(PREWARM_SLOTS, sizeof *table);
-    prewarm_table = table;
-    Job *head = NULL, *tail = NULL;
-    u32 queued = 0;
-    for (u32 i = 0; i < n && table; i++) {
-        unsigned version, vs_outputs;
-        char stage_name[4];
-        unsigned long long hash, tables;
-        if (sscanf(found[i].name, "m%u_%2[a-z]_%16llx_%8x_%16llx.metal", &version, stage_name, &hash, &vs_outputs, &tables) != 5) continue;
-        int stage = !strcmp(stage_name, "vs") ? SHADER_VERTEX : !strcmp(stage_name, "ps") ? SHADER_PIXEL : !strcmp(stage_name, "cs") ? SHADER_COMPUTE : -1;
-        if (stage < 0 || queued >= PREWARM_SLOTS / 2) continue;
-        Shader *s = calloc(1, sizeof *s);
-        s->job.kind = JOB_SHADER;
-        s->hash = hash; s->stage = stage; s->vs_outputs = vs_outputs; s->table_hash = tables;
-        snprintf(s->name, sizeof s->name, "%s_%016llx", stage_name, hash);
-        AcquireSRWLockExclusive(&prewarm_lock);
-        s->prewarm = prewarm_slot(stage, hash, vs_outputs, tables, 1);
-        if (s->prewarm && s->prewarm->state == PW_EMPTY) s->prewarm->state = PW_QUEUED;
-        else { free(s); s = NULL; }
-        ReleaseSRWLockExclusive(&prewarm_lock);
-        if (!s) continue;
-        if (tail) tail->next_job = &s->job; else head = &s->job;
-        tail = &s->job;
-        queued++;
-    }
-    free(found);
-    if (!queued) return 0;
-    prewarm_total = (LONG)queued;
-    AcquireSRWLockExclusive(&jobs_lock);
-    if (job_queue[2].tail) job_queue[2].tail->next_job = head; else job_queue[2].head = head;
-    job_queue[2].tail = tail;
-    ReleaseSRWLockExclusive(&jobs_lock);
-    WakeAllConditionVariable(&jobs_cv);
-    fprintf(stderr, "[gfx] prewarm: %u shaders from the disk cache, on %u threads\n", queued, ncompilers - 1);
-    return 0;
+    fprintf(stderr, "[gfx] %u shader compiler threads, %u during a fight\n", ncompilers, warm_thread_base);
 }
 
 /* Hand a job to the compiler threads: to the queue's end, or (front) its start. */
@@ -1318,7 +1191,7 @@ static void enqueue(Job *j, int q, int front) {
         job_queue[q].tail = j;
     }
     ReleaseSRWLockExclusive(&jobs_lock);
-    WakeConditionVariable(&jobs_cv);
+    WakeAllConditionVariable(&jobs_cv);   /* (all: some of them rest during a fight) */
 }
 
 /* A shader to the compiler threads. A compute program's cache load goes to the front: its
@@ -1326,11 +1199,7 @@ static void enqueue(Job *j, int q, int front) {
 static void enqueue_shader(Shader *s) { enqueue(&s->job, s->cached ? 0 : 1, s->cached && s->stage == SHADER_COMPUTE); }
 
 void gfx_status_lines(void) {}   /* (no lines of its own yet) */
-void gfx_match_want(unsigned long long key, int first) { (void)key; (void)first; }   /* (the Vulkan warm start's groups: none here) */
-void gfx_match_wait(void) {}
-void gfx_warm_hint(unsigned long long key, int pick) { (void)key; (void)pick; }
 int gfx_present_again(void) { return 0; }   /* (no frame shown again here: the software keyboard keeps its dialog) */
-void gfx_closing(void) {}   /* (no shaders to warm at the next start: Metal keeps its own cache) */
 
 /* (gpu.c's copy engine) a 4-byte colour surface starting at `guest`, read back: the work recorded
  * before is done first (a wait for the GPU), and render scale's larger texture sampled back to the
@@ -1532,11 +1401,16 @@ static Shader *find_shader_ex(u64 g, int stage, u32 vs_outputs, const CbBinding 
         FILE *f = fopen(path, "w");
         if (f) { fputs(s->msl, f); fclose(f); }
     }
-    if (prewarm_take(s)) {   /* the prewarm made it: ready now */
+    int ahead = prewarm_take(s);
+    if (ahead == 1) {   /* made ahead: ready now */
         free(s->msl);
         s->msl = NULL;
         InterlockedIncrement64((volatile LONG64 *)&gfx_stat_shaders);
         publish(&s->state, 1);
+        return s;
+    }
+    if (ahead == 2) {   /* being made: it gets it then (a compute program is waited for, as below) */
+        if (stage == SHADER_COMPUTE) for (u64 until = GetTickCount64() + 250; state_of(&s->state) == 0 && GetTickCount64() < until;) SwitchToThread();
         return s;
     }
     char path[1200];
@@ -1583,8 +1457,11 @@ static Pipeline *get_pipeline(const PipeKey *k) {
     p->key = *k;
     pipelines[j] = p;
     npipelines++;
+    int quick = 0, ahead = warm_pipe_take(p, &quick);   /* (made ahead: ready now; or being made: ready then) */
+    if (ahead == 1) { publish(&p->state, 1); return p; }
+    if (ahead == 2) return NULL;
     /* programs compiled before: in Metal's cache, their pipelines most likely too (quick) */
-    enqueue(&p->job, k->vs->cached && (!k->ps || k->ps->cached) ? 0 : 1, 0);
+    enqueue(&p->job, quick || (k->vs->cached && (!k->ps || k->ps->cached)) ? 0 : 1, 0);
     return NULL;
 }
 
@@ -1773,11 +1650,24 @@ typedef struct WatchChunk { u64 newest, page[WATCH_CHUNK]; } WatchChunk;
 static WatchChunk *watch_chunks[ALIAS_SIZE / (WATCH_CHUNK * 0x1000ull)];
 static u64 watch_clock;   /* stamps given so far */
 
+/* (rollback netplay, SSBU_RB: the savestates ask too, from the game's main thread, so one at a time:
+ * watch_rb_take and the others below. Off, the GPU thread is the only one: no lock) */
+static SRWLOCK watch_lock = SRWLOCK_INIT;
+
 /* Take the write watch's news for guest pages [lo, hi) (4 KiB aligned, watched): resetting the
  * bits as they are read (under the shim's lock: a write is either reported now or news next time).
  * (Through the kernel, which shares the system's bits with the rollback ring when that is on:
  * kernel_watch.h.) */
+static void watch_take_locked(u64 lo, u64 hi);
 static void watch_take(u64 lo, u64 hi) {
+    static int shared = -1;
+    if (shared < 0) shared = kernel_rb_switch();
+    if (!shared) { watch_take_locked(lo, hi); return; }
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_take_locked(lo, hi);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+static void watch_take_locked(u64 lo, u64 hi) {
     static void *pages[65536];   /* (256 MB: the largest range asked about, in one call) */
     void *first;
     ULONG_PTR count = 1;
@@ -1811,6 +1701,67 @@ static u64 watch_next(u64 p, u64 hi, u64 seen) {
         p = ALIAS_BASE + (end << 12);
     }
     return hi;
+}
+
+double watch_prof_ms[2][2];     /* (gpu_watch.c's profile of the questions, for SSBU_RUNAHEAD's report: not kept here) */
+long long watch_prof_n[2][3];
+/* ---- rollback netplay's savestates (hle_rb_state.c): gpu_watch.c's functions, over these stamps.
+ * Guest addresses. The savestates ask about the whole alias area only as a fight's state map starts
+ * and for pages just made read-only; in the fight they compare instead. */
+u64 watch_rb_take(u64 lo, u64 hi) {
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_take_locked(lo, hi);
+    u64 now = watch_clock;
+    ReleaseSRWLockExclusive(&watch_lock);
+    return now;
+}
+u64 watch_rb_next(u64 p, u64 hi, u64 seen) { return watch_next(p, hi, seen); }
+u64 watch_rb_begin(void) { AcquireSRWLockExclusive(&watch_lock); return ++watch_clock; }
+void watch_rb_end(void) { ReleaseSRWLockExclusive(&watch_lock); }
+/* (between watch_rb_begin and watch_rb_end, on several threads at once) The pages of [lo, hi) written since their bits
+ * were last reset, asked without resetting them: a bit each set in `bits`, one a page of the alias area. */
+void watch_rb_dirty_scan(u64 lo, u64 hi, u64 *bits, void **pages) {
+    for (u64 at = lo; at < hi;) {
+        ULONG_PTR count = 65536;
+        ULONG granularity;
+        if (kernel_write_watch(WATCH_RENDERER, 0, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        for (ULONG_PTR k = 0; k < count; k++) {
+            u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
+            __atomic_fetch_or(&bits[p >> 6], 1ull << (p & 63), __ATOMIC_RELAXED);
+        }
+        if (count < 65536) return;
+        at = H2G(pages[count - 1]) + 0x1000;
+    }
+}
+void watch_rb_dirty(u64 lo, u64 hi, u64 *bits) {
+    static void *pages[65536];
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_rb_dirty_scan(lo, hi, bits, pages);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+void watch_rb_prepare(u64 lo, u64 hi) {
+    for (u64 p = (lo - ALIAS_BASE) >> 12; p < (hi - ALIAS_BASE + 0xFFF) >> 12; p = (p / WATCH_CHUNK + 1) * WATCH_CHUNK) {
+        WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+        if (!*c) *c = calloc(1, sizeof **c);
+    }
+}
+void watch_rb_scan(u64 lo, u64 hi, u64 stamp, void **pages) {
+    void *first;
+    ULONG_PTR count = 1;
+    ULONG granularity;
+    if (kernel_write_watch(WATCH_RENDERER, 0, G2H(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
+    for (u64 at = H2G(first); at < hi;) {
+        count = 65536;
+        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        for (ULONG_PTR k = 0; k < count; k++) {
+            u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
+            WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+            if (!*c && !(*c = calloc(1, sizeof **c))) continue;
+            (*c)->page[p % WATCH_CHUNK] = (*c)->newest = stamp;
+        }
+        if (count < 65536) return;
+        at = H2G(pages[count - 1]) + 0x1000;
+    }
 }
 
 /* Has guest memory [g, g + size) (watched) been written since *seen? (*seen moves on to now.) Ask
@@ -2176,7 +2127,7 @@ void gfx_resident_flush(u64 va, u64 bytes) {
             u64 g = gpu_va_to_guest(a);
             u32 w;
             memcpy(&w, r->buf->cpu + (a - r->va), 4);
-            if (g) st32(g, w);
+            if (g) { st32(g, w); gpu_rb_wrote(g, 4); }
         }
         if (r->guest >= ALIAS_BASE && r->guest + r->size <= ALIAS_BASE + ALIAS_SIZE) { resident_watch_reset(r); resident_snapshot(r); }
     }
@@ -2759,10 +2710,31 @@ static Bound get_texture(const u32 *tic, int type, int shadow) {
     t->guest = g; t->size = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented; t->integer = k.integer;
     memcpy(t->tic, tic, 32); t->sample_hash = sh; t->used = ++tick;
     gfx_stat_textures++;
+    tex_keep_made(g, tic);
 bind:;
     id<MTLTexture> v = as_type(t->tex, type, &t->view[type & 7]);
     if (!v || (shadow && !depth_like(v.pixelFormat))) return none;
     return (Bound){v, NULL, t->integer};
+}
+
+/* (each frame shown) Old textures given back in menus and loading: gpu_texture_keep.h's rule, as with the other renderers. The
+ * budget: an eighth of what Metal recommends an app to hold, as if that were the card's memory. A draw recorded with one keeps it. */
+static TexKeep tex_keep;
+static void textures_give_back(void) {
+    if (!tex_keep.on) tex_keep_start(&tex_keep, dev.recommendedMaxWorkingSetSize);
+    if (!tex_keep_frame(&tex_keep, tick)) return;
+    for (int looks = 0, drops = 0; looks < TEX_KEEP_LOOKS && drops < TEX_KEEP_DROPS; looks++) {
+        int i = tex_keep_next(&tex_keep, ntextures);
+        if (i < 0) break;
+        Texture *t = &textures[i];
+        if (!t->tex) continue;
+        u64 bytes = t->tex.allocatedSize;
+        if (!tex_keep_old(&tex_keep, t->used)) { tex_keep.pass_bytes += bytes; continue; }
+        tex_keep_dropped(&tex_keep, t->guest, t->tic, bytes);
+        for (u32 k = 0; k < 8; k++) t->view[k] = nil;
+        t->tex = nil;
+        drops++;
+    }
 }
 
 /* Samplers by their 32-byte descriptors (TSC), and state objects by their descriptions (below):
@@ -2926,7 +2898,7 @@ static int source1(u8 f) {
  * defines no more; Direct3D leaves the rest undefined. So a draw that blends target 0 with source
  * 1 renders into target 0 (and depth) alone, in a render pass of its own; a source-1 factor
  * anywhere else (another target's, or a program's with no second output) takes source 1 as 0. */
-static void dual_source(PipeKey *pk, Targets *tg, const Shader *ps) {
+static u32 dual_key(PipeKey *pk, u32 color_mask, int has_ps) {   /* (how many other targets it takes away) */
     static const u8 factors[4] = {2, 3, 5, 6};   /* (PipeKey.blend's: colour and alpha, source and destination) */
     int dual = 0;
     for (u32 i = 0; i < 8; i++) {
@@ -2934,26 +2906,31 @@ static void dual_source(PipeKey *pk, Targets *tg, const Shader *ps) {
         int any = 0;
         for (u32 f = 0; f < 4; f++) any |= source1(bl[factors[f]]);
         if (!bl[0] || !any) continue;
-        if (i == 0 && ps && (ps->info.color_mask >> 1 & 1)) { dual = 1; continue; }
+        if (i == 0 && has_ps && (color_mask >> 1 & 1)) { dual = 1; continue; }
         for (u32 f = 0; f < 4; f++) {
             u8 *b = &bl[factors[f]];
             if (source1(*b)) *b = (u8)(*b == MTLBlendFactorSource1Color || *b == MTLBlendFactorSource1Alpha ? MTLBlendFactorZero : MTLBlendFactorOne);
         }
     }
-    if (!dual) return;
+    if (!dual) return 0;
     pk->rt_types |= SHADER_MSL_DUAL_SOURCE;
     u32 others = 0;
     for (u32 i = 1; i < 8; i++) {
-        if (!tg->color[i]) continue;
-        tg->color[i] = NULL;
+        if (!pk->color[i]) continue;
         pk->color[i] = 0;
         pk->mask[i] = 0;
         memset(pk->blend[i], 0, sizeof pk->blend[i]);
         pk->rt_types &= ~(3u << (2 * i));
         others++;
     }
+    return others;
+}
+static void dual_source(PipeKey *pk, Targets *tg, const Shader *ps) {
+    u32 others = dual_key(pk, ps ? ps->info.color_mask : 0, ps != NULL);
+    if (!others) return;
+    for (u32 i = 1; i < 8; i++) if (!pk->color[i]) tg->color[i] = NULL;
     static u32 told;
-    if (others && told++ < 4)
+    if (told++ < 4)
         fprintf(stderr, "[gfx] dual-source blending with %u other render target%s bound: drawn into target 0 alone\n", others, others == 1 ? "" : "s");
 }
 
@@ -4461,7 +4438,7 @@ void gfx_dispatch(const u32 *regs, const u32 *q) {
                 if (now[i] == was[i]) continue;
                 changed = 1;
                 u64 gg = gpu_va_to_guest(va_of[k] + 4ull * i);
-                if (gg) st32(gg, now[i]);
+                if (gg) { st32(gg, now[i]); gpu_rb_wrote(gg, 4); }
             }
             if (changed) {
                 cs->written_mask |= 1u << k;
@@ -4509,12 +4486,15 @@ static int make_final(u32 w, u32 h) {
 
 void gfx_present(u64 guest, u32 width, u32 height) {
     (void)width; (void)height;
+    static int gated;
+    if (!gated++ && enter()) { leave(); warm_gate(); }   /* (the first frame: the menus' first shaders) */
     if (!enter()) return;
     { void gpu_lat_shown_note(u64 g); gpu_lat_shown_note(guest); }   /* (SSBU_LAT_TRACE: the picture's logic frame, gpu.c) */
     watchdog_present();
     hitch_present();
     if (draw_logging) save_sampled();
     gfx_stat_presented++;
+    textures_give_back();
     note_writes();
     static int logged, frames_logged, frames_to_log;
     static const char *after_compute = (const char *)1;
@@ -4661,7 +4641,7 @@ void gfx_present(u64 guest, u32 width, u32 height) {
                  (gfx_stat_upload_kind[0] - last_kind[0]) / 1048576.0 / frames, (gfx_stat_upload_kind[1] - last_kind[1]) / 1048576.0 / frames,
                  (gfx_stat_upload_kind[2] - last_kind[2]) / 1048576.0 / frames, (gfx_stat_upload_kind[3] - last_kind[3]) / 1048576.0 / frames,
                  (gfx_stat_drawn - last_drawn) / frames, (gfx_stat_dispatched - last_dispatched) / frames, gfx_stat_gpu_waits - last_waits,
-                 (gfx_stat_skipped - last_skipped) / secs, gfx_stat_shaders, (long)compiles_pending, (long)prewarm_ready, (long)prewarm_total, ntextures,
+                 (gfx_stat_skipped - last_skipped) / secs, gfx_stat_shaders, (long)compiles_pending, (long)warm_stat.made, (long)warm_stat.dropped, ntextures,
                  nsurfaces, nresidents, (gfx_stat_watch_us - last_watch) / 1000.0 / secs, depth_sampling != 0 ? "on" : "off",
                  profile_running() ? "  (profiling...)" : "");
         char net[512];
@@ -4887,12 +4867,10 @@ static WINDOWS_BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
             [CATransaction commit];
         }
         display_set_tearing(1);   /* (displaySyncEnabled off: frames shown as soon as they are done) */
-        start_compilers();
-        /* The prewarm compiles the disk cache's MSL while the game starts: Metal keeps what it
-         * compiled in its own cache, so a cache that was compiled before takes a fraction of a
-         * millisecond a shader. SSBU_SHADER_PREWARM=0: off. */
         const char *prewarm = getenv("SSBU_SHADER_PREWARM");
-        if (!prewarm || atoi(prewarm) != 0) CloseHandle(CreateThread(NULL, 0, prewarm_main, NULL, 0, NULL));
+        prewarm_on = !prewarm || atoi(prewarm) != 0;
+        start_compilers();
+        if (prewarm_on) CloseHandle(CreateThread(NULL, 0, prewarm_main, NULL, 0, NULL));
         ready = 1;
         fprintf(stderr, "[gfx] Metal ready on %s (%u-frame latency)\n", dev.name.UTF8String, latency);
         if (render_scale != 1.0f)

@@ -28,11 +28,14 @@ public sealed partial class ClassicSurface
             float wBuild = 230 * s, wPlay = 160 * s, wCancel = 120 * s;
             float xBuild = mx + mw - pad - wBuild;
             float xPlay = xBuild - gap - wPlay;
-            float xCancel = xPlay - gap - wCancel;
+            float xCancel = (_pluginPromptMust ? xBuild : xPlay) - gap - wCancel;
             ArtworkTheme.ButtonAnimated(g, "CANCEL", xCancel, by, wCancel, bh, s, false, Hov("plugin_prompt:cancel", _hover == "plugin_prompt:cancel"), true, 13 * s, _alpha, press: Press("plugin_prompt:cancel"));
             AddHit("plugin_prompt:cancel", xCancel, by, wCancel, bh);
-            ArtworkTheme.ButtonAnimated(g, "PLAY ANYWAY", xPlay, by, wPlay, bh, s, false, Hov("plugin_prompt:play", _hover == "plugin_prompt:play"), true, 13 * s, _alpha, press: Press("plugin_prompt:play"));
-            AddHit("plugin_prompt:play", xPlay, by, wPlay, bh);
+            if (!_pluginPromptMust)
+            {
+                ArtworkTheme.ButtonAnimated(g, "PLAY ANYWAY", xPlay, by, wPlay, bh, s, false, Hov("plugin_prompt:play", _hover == "plugin_prompt:play"), true, 13 * s, _alpha, press: Press("plugin_prompt:play"));
+                AddHit("plugin_prompt:play", xPlay, by, wPlay, bh);
+            }
             ArtworkTheme.ButtonAnimated(g, refresh ? "REFRESH PLUGIN" : "UPDATE PLUGINS", xBuild, by, wBuild, bh, s, true, Hov("plugin_prompt:build", _hover == "plugin_prompt:build"), true, 13 * s, _alpha, press: Press("plugin_prompt:build"));
             AddHit("plugin_prompt:build", xBuild, by, wBuild, bh);
             PopFade(g, st);

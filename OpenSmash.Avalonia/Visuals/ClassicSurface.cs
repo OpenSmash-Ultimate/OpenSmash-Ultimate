@@ -238,23 +238,33 @@ public sealed partial class ClassicSurface : Control
         { int i=line.IndexOf('='); if(i<0)continue; string key=line[..i],value=line[(i+1)..]; if(key=="game")_gamePath=value; if(key=="keys")_keysPath=value; if(key=="firmware")_fwPath=value; }
         string app=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var bases=new[]{app,Path.Combine(home,".local","share"),Path.Combine(home,"Library","Application Support")};
+        // (an emulator makes these folders at its first start: one with files in it goes first, and an empty firmware one is none)
+        string emptyGame="";
         foreach(string basePath in bases) foreach(string name in new[]{"yuzu","eden","sudachi","citron","suyu","Ryujinx"})
         {
             string dir=Path.Combine(basePath,name);
             foreach(string key in new[]{Path.Combine(dir,"keys"),Path.Combine(dir,"system")}) if(_keysPath==""&&File.Exists(Path.Combine(key,"prod.keys")))_keysPath=key;
-            foreach(string game in new[]{Path.Combine(dir,"nand","user","Contents","registered"),Path.Combine(dir,"bis","user","Contents","registered")}) if(_gamePath==""&&Directory.Exists(game))_gamePath=game;
-            foreach(string fw in new[]{Path.Combine(dir,"nand","system","Contents","registered"),Path.Combine(dir,"bis","system","Contents","registered")}) if(_fwPath==""&&Directory.Exists(fw))_fwPath=fw;
+            foreach(string game in new[]{Path.Combine(dir,"nand","user","Contents","registered"),Path.Combine(dir,"bis","user","Contents","registered")})
+            { if(_gamePath==""&&HasNca(game))_gamePath=game;if(emptyGame==""&&Directory.Exists(game))emptyGame=game; }
+            foreach(string fw in new[]{Path.Combine(dir,"nand","system","Contents","registered"),Path.Combine(dir,"bis","system","Contents","registered")}) if(_fwPath==""&&HasNca(fw))_fwPath=fw;
         }
+        if(_gamePath=="")_gamePath=emptyGame;
         if(_keysPath==""&&File.Exists(Path.Combine(home,".switch","prod.keys")))_keysPath=Path.Combine(home,".switch");
         string online=Project.ConfigFile("online_name.txt"); if(File.Exists(online))_username.Text=File.ReadAllText(online).Trim();
         CheckFolders();
+    }
+    /// <summary>whether a folder has .nca files (or an emulator's folders named so)</summary>
+    static bool HasNca(string folder)
+    {
+        try{return Directory.Exists(folder)&&Directory.EnumerateFileSystemEntries(folder,"*.nca").Any();}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){return false;}
     }
     public bool CheckFolders()
     {
         _gameOk=Directory.Exists(_gamePath);_keysOk=File.Exists(Path.Combine(_keysPath,"prod.keys"));_fwOk=_fwPath==""||Directory.Exists(_fwPath);
         _gameStatus=_gameOk==true?"Game folder selected — Check files verifies the dump":"Choose the folder containing your own dumped game";
         _keysStatus=_keysOk==true?"prod.keys found":"prod.keys was not found in this folder";
-        _fwStatus=_fwPath==""?"Optional: open-source fonts will be used":_fwOk==true?"Firmware folder selected":"Folder not found";
+        _fwStatus=_fwPath==""?"Optional: open-source fonts will be used":_fwOk!=true?"Folder not found":HasNca(_fwPath)?"Firmware folder selected":"No .nca files here: open-source fonts will be used";
         _status=Installed?"Check the folders, then Rebuild. Steps already done are skipped.":"Choose your files, type a username, then Set up and build.";
         InvalidateVisual();return _gameOk==true&&_keysOk==true&&_fwOk==true;
     }
@@ -427,9 +437,9 @@ public sealed partial class ClassicSurface : Control
         else ActionRequested?.Invoke(id);
         UpdateNativeControls();InvalidateVisual();
     }
-    public void Alert(string title,string message) { _modal=new Prompt{Title=title,Body=message};UpdateNativeControls();InvalidateVisual(); }
+    public void Alert(string title,string message) { var again=ContainerAskedAgain();_modal=new Prompt{Title=title,Body=message,OnYes=again,OnNo=again};UpdateNativeControls();InvalidateVisual(); }
     public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo};UpdateNativeControls();InvalidateVisual(); }
-    public void Confirm(string title,string message,Action yes) { _modal=new Prompt{Title=title,Body=message,Yes="YES",No="CANCEL",OnYes=yes};UpdateNativeControls();InvalidateVisual(); }
+    public void Confirm(string title,string message,Action yes) { _modal=new Prompt{Title=title,Body=message,Yes="YES",No="CANCEL",OnYes=yes,OnNo=ContainerAskedAgain()};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {
         ResetSteps();_running=true;_succeeded=false;_jobStart=DateTime.Now;_view="build";IsInstaller=true;_log.Clear();_status="Working… this can take from 30 minutes to a few hours.";UpdateNativeControls();InvalidateVisual();
@@ -437,6 +447,7 @@ public sealed partial class ClassicSurface : Control
     public void ReceiveInstallLine(string line)
     {
         if(line.Trim()==ShaderQuestion.Asked) { AskShaders();return; }
+        if(AskContainer(line))return;   // (ContainerPrompt.cs)
         if(line.StartsWith("##ssbu ")) { try {using var doc=JsonDocument.Parse(line[7..]);HandleEvent(doc.RootElement);}catch(JsonException){Log(line);} }
         else { Log(line);if(!_jsonSeen&&!ParseSetupLine(line.Trim()))ApplyMeasure(line.Trim());if(line.Trim().StartsWith("ERROR")||line.StartsWith("FAILED"))_errMsg=line;_status=line; }
         UpdateOverallProgress();
@@ -444,7 +455,7 @@ public sealed partial class ClassicSurface : Control
     }
     public void EndInstall(int exit)
     {
-        AnswerShaders(null);_modal=null;_running=false;_jobEnd=DateTime.Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;
+        AnswerShaders(null);_modal=null;_containerPrompt=null;_running=false;_jobEnd=DateTime.Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":"fail",null,"");
         if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();

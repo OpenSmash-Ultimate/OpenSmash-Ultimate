@@ -26,7 +26,7 @@ def warm_list(records, magic=b"OSVKWRM\0"):
 
 
 def key(stage, hash_, outputs):
-    return SimpleNamespace(key=S.key_of(stage, f"{hash_:016x}", f"{outputs:08x}"), size=1)
+    return S.Key(stage, f"{hash_:016x}", f"{outputs:08x}", 1)
 
 
 class KnownFirstTests(unittest.TestCase):
@@ -57,6 +57,15 @@ class KnownFirstTests(unittest.TestCase):
         for env, listed in (("0", {key("vs", VS, 0).key}), ("1", set())):
             first, rest, keys = self.split({"SSBU_SHADER_KNOWN_FIRST": env}, listed)
             self.assertEqual((first, rest), (keys, []))
+
+    def test_a_lists_alpha_tested_variants(self):
+        """Named by their file's hash, which no program has: asked for as their programs' variants (Linux)."""
+        alpha = S.key_of("ps", S.alpha_file_hash(f"{PS:016x}"), "00000104")
+        listed = {alpha, key("ps", PS, 7).key, key("ps", OTHER, 7).key}
+        with mock.patch.object(S, "listed_keys", return_value=listed), mock.patch.dict(os.environ, {"SSBU_SHADER_KNOWN_FIRST": "1"}):
+            made = S.listed_alpha("none", [key("vs", VS, 0), key("ps", PS, 7)])
+        self.assertEqual(made, [S.Key("pa", f"{PS:016x}", "00000104", 1)])
+        self.assertTrue(S.cached(made[0], {alpha}))
 
     def order(self, env=None, fail=()):
         done = []

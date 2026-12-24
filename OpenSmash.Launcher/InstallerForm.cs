@@ -151,7 +151,7 @@ namespace OpenSmash.Launcher
             AddField("buildloc", "INSTALL TO", "ABOUT 8 GB", "Where the game's data and the build go: about 8 GB free while it installs, about 6 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
             _f["buildloc"].Value = buildDir;
 
-            Text = "OpenSmash-Ultimate";
+            Text = Updater.WindowTitle("OpenSmash-Ultimate");
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;

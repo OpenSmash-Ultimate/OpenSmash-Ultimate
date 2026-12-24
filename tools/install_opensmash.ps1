@@ -2236,6 +2236,12 @@ function Step-GameFiles {
             @{ Name = 'game'; Result = $(if ($Script:GameFilesFirst) { $Script:GameFilesFirst } else { Test-GameFolder $Game $Keys }) }
         )) {
             Write-Info "$($pair.Name): $($pair.Result.Text)"
+            if ($pair.Name -eq 'firmware' -and -not $pair.Result.Ok) {
+                # (optional: a wrong folder is none, it does not stop the setup)
+                Write-Info 'The firmware is optional: going on without it, with the open fonts (no Chinese, Japanese or Korean text; fights are the same).'
+                $fw = ''
+                continue
+            }
             if (-not $pair.Result.Ok -and -not $DryRun) { throw $pair.Result.Text }
         }
         if (-not $DryRun -and $default -and -not (Test-Path -LiteralPath $nameFile)) { [IO.File]::WriteAllText($nameFile, $default + "`r`n") }

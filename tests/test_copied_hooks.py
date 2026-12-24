@@ -4,12 +4,14 @@ caller in its file, which the patch does not reach. On a made-up module compiled
 from pathlib import Path
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
+import copied  # noqa: E402
 import skyline  # noqa: E402
 
 if os.name == 'nt':
@@ -98,6 +100,115 @@ class CopiedHooks(unittest.TestCase):
         self.hooks(0x10)
         self.table('GuestFn f_7100000010_orig;\n')
         self.assertEqual(skyline.stale_hooks(self.tree), [])
+
+
+CALLS = b"""void f_7100000010(Cpu *c) {
+    c->x[0] += 1;
+}
+void f_7100000020(Cpu *c) {
+    X(30) = 0x7100000024ull; f_7100000010(c);
+    TAIL(f_7100000010)
+}
+GuestFn hle_wrap_7100000040;
+void f_7100000040(Cpu *c) { hle_wrap_7100000040(c); }
+void f_7100000050_orig(Cpu *c) {
+    f_7100000040(c); f_7100000090(c);
+}
+"""
+
+
+class CallsRecord(unittest.TestCase):
+    """tools/copied.py: what is kept of a module's C when "Save disk space" removes it."""
+    def test_calls_of_a_file(self):
+        # (called twice, once as a tail call; a function the build forwards or another file defines is not listed)
+        self.assertEqual(copied.calls_in(CALLS), {'7100000010': {'7100000020': 2}})
+        self.assertEqual(copied.calls_in(CALLS.replace(b'\n', b'\r\n')), copied.calls_in(CALLS))
+
+    def test_who_was_copied(self):
+        calls = {'a': {'b': 2}, 'b': {'c': 1}, 'd': {'c': 1}, 'e': {'e': 1}}
+        left = {'b': {'a': 2}, 'c': {'d': 1}, 'e': {'e': 1}}
+        # (b sits in c, and what b calls with it; d and the function that calls itself are called as the C has it)
+        self.assertEqual(copied.among(calls, left, set('abde')), {'a', 'b'})
+        self.assertEqual(copied.among({'a': {'b': 2}}, {'b': {'a': 1}}, {'a'}), {'a'})
+
+    def test_no_record_or_half_a_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'manifest.tsv').write_text('g0000.c\t1\t1\ng0001.c\t1\t1\n')
+            self.assertIsNone(copied.functions(folder, {'7100000010'}))
+            Path(folder, copied.RECORD).write_bytes(b'not a record')
+            self.assertIsNone(copied.functions(folder, {'7100000010'}))
+            Path(folder, 'g0000.c').write_bytes(CALLS)
+            copied.write(folder, ['g0000.c'])
+            self.assertIsNone(copied.functions(folder, {'7100000010'}))
+            Path(folder, 'g0001.c').write_bytes(b'')
+            copied.write(folder, ['g0000.c', 'g0001.c'])
+            self.assertIsNone(copied.functions(folder, {'7100000010'}))   # (its object is missing)
+            self.assertEqual(copied.functions(folder, {'7100000090'}), set())
+            os.remove(os.path.join(folder, 'g0000.c'))
+            copied.write(folder, ['g0000.c', 'g0001.c'])   # (what was known of a file whose C is gone stays)
+            self.assertIn('7100000010', copied.load(folder)['g0000.c'])
+
+
+class CopiedHooksWithoutC(CopiedHooks):
+    """The same questions once tools/trim.py removed the C."""
+    def gone(self, record=True):
+        src = os.path.join(self.main, 'g0000.c')
+        r = subprocess.run(cc.compile_command(src, os.path.join(self.main, 'g0000.obj'), '/O2', cc.GAME_CFLAGS), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        Path(self.main, 'manifest.tsv').write_text('g0000.c\t9\t3\n')
+        if record:
+            copied.write(self.main, ['g0000.c'])
+        os.remove(src)
+        Path(self.main, 'c_trimmed.txt').write_text('')
+
+    def hooks(self, *offsets):
+        super().hooks(*offsets)
+        if os.path.exists(os.path.join(self.main, 'g0000.c')):
+            self.gone()
+
+    def table(self, text):
+        if os.path.exists(os.path.join(self.main, 'g0000.c')):
+            super().table(text)
+        else:
+            Path(self.main, 'g_module.c').write_text('#include "module.h"\n' + text)
+
+    def test_copied_function_needs_rebuild(self):
+        self.hooks(0x10)
+        self.assertEqual(skyline.stale_hooks(self.tree), ['main'])
+        self.assertEqual(skyline.copied_hooks(self.tree), ['main'])
+        self.assertEqual(skyline.unknown_hooks(self.tree), [])
+
+    def test_page_asks_without_compiling(self):
+        self.hooks(0x10)
+        with skyline.cached_inlining_only():   # (nothing to compile: the page has the answer at once)
+            self.assertEqual(skyline.copied_hooks(self.tree), ['main'])
+
+    def test_not_known_is_said(self):
+        self.gone(record=False)
+        self.hooks(0x30)
+        self.assertEqual(skyline.stale_hooks(self.tree), ['main'])
+        self.assertEqual(skyline.unknown_hooks(self.tree), ['main'])
+        self.assertTrue(skyline.copies_unknown(self.tree, self.main))
+
+    def test_standard_hooks_are_known(self):
+        # (in the list before the game is first written: without a dispatcher, no rebuild gives them one)
+        self.gone(record=False)
+        with open(os.path.join(skyline.SEED, 'hooks.txt'), encoding='utf-8') as f:
+            seed = [int(p[1], 16) for p in map(str.split, f) if len(p) == 2 and p[0] == 'main']
+        self.assertGreater(len(seed), 20)
+        self.hooks(*seed)
+        self.assertEqual(skyline.stale_hooks(self.tree), [])
+        self.assertFalse(skyline.copies_unknown(self.tree, self.main))
+
+    def test_known_after_the_update(self):
+        self.gone(record=False)
+        self.hooks(0x30)
+        self.assertEqual(skyline.unknown_hooks(self.tree), ['main'])
+        Path(self.main, 'g0000.c').write_text(SOURCE)
+        copied.write(self.main, ['g0000.c'])
+        os.remove(os.path.join(self.main, 'g0000.c'))
+        self.assertEqual(skyline.stale_hooks(self.tree), [])
+        self.assertFalse(skyline.copies_unknown(self.tree, self.main))
 
 
 class LongIdentity(unittest.TestCase):

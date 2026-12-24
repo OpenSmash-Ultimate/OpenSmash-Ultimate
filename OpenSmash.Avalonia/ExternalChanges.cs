@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         if(why.Length==0){_dismissedPluginState="";return true;}
         string state=PluginPromptState();
         if(!forPlay&&!force&&_dismissedPluginState==state)return true;
-        string action=await Surface.ShowPluginPrompt(!full,why);
+        string action=await Surface.ShowPluginPrompt(!full,why,full&&!vanilla&&Surface.PluginMustUpdate);
         if(_closed)return false;
         if(action is "build" or "refresh")
         {

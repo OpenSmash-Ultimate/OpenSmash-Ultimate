@@ -611,6 +611,13 @@ namespace OpenSmash.Launcher
             float ww = Theme.Label(g, "OPENSMASH", FD(21 * s), A(Theme.Text), wx, 0, HeaderH * s, 0.84f * s);
             float ww2 = Theme.Label(g, "-ULTIMATE", FD(21 * s), A(Theme.Dim), wx + ww + 0.84f * s, 0, HeaderH * s, 0.84f * s);
             AddHit("brand", mx, my, mark + 10 * s + ww + ww2, mark);
+            if (OpenSmash.Core.Updater.TestLabel is string test)   // (a pre-release says so on every page, under the name: nothing beside it moves)
+            {
+                var tf = FB(10 * s, true);
+                float tw = Theme.TextWidth(g, test, tf, s), th = 14 * s, ty = 45 * s;
+                using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, wx, ty, tw + 10 * s, th);
+                Theme.Label(g, test, tf, A(Color.White), wx + 5 * s, ty, th, s);
+            }
             if (_view != "home" || AccountMode) PaintDiscordHeader(g, wx + ww + 0.84f * s + ww2 + 36 * s, HeaderH * s / 2);   // (LauncherForm.Discord.cs; home: the right column's; the v0.5.0 account: on every page)
 
             // Window buttons
@@ -1451,11 +1458,14 @@ namespace OpenSmash.Launcher
             float wBuild = 230 * s, wPlay = 160 * s, wCancel = 120 * s;
             float xBuild = mx + mw - pad - wBuild;
             float xPlay = xBuild - gap - wPlay;
-            float xCancel = xPlay - gap - wCancel;
+            float xCancel = (_pluginPromptMust ? xBuild : xPlay) - gap - wCancel;
             Theme.ButtonAnimated(g, "CANCEL", xCancel, by, wCancel, bh, s, false, Hov("plugin_prompt:cancel", _hover == "plugin_prompt:cancel"), true, 13 * s, _alpha, press: Press("plugin_prompt:cancel"));
             AddHit("plugin_prompt:cancel", xCancel, by, wCancel, bh);
-            Theme.ButtonAnimated(g, "PLAY ANYWAY", xPlay, by, wPlay, bh, s, false, Hov("plugin_prompt:play", _hover == "plugin_prompt:play"), true, 13 * s, _alpha, press: Press("plugin_prompt:play"));
-            AddHit("plugin_prompt:play", xPlay, by, wPlay, bh);
+            if (!_pluginPromptMust)
+            {
+                Theme.ButtonAnimated(g, "PLAY ANYWAY", xPlay, by, wPlay, bh, s, false, Hov("plugin_prompt:play", _hover == "plugin_prompt:play"), true, 13 * s, _alpha, press: Press("plugin_prompt:play"));
+                AddHit("plugin_prompt:play", xPlay, by, wPlay, bh);
+            }
             Theme.ButtonAnimated(g, refresh ? "REFRESH PLUGIN" : "UPDATE PLUGINS", xBuild, by, wBuild, bh, s, true, Hov("plugin_prompt:build", _hover == "plugin_prompt:build"), true, 13 * s, _alpha, press: Press("plugin_prompt:build"));
             AddHit("plugin_prompt:build", xBuild, by, wBuild, bh);
             PopFade(g, st);

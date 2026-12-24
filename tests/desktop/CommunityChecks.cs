@@ -57,6 +57,41 @@ static class CommunityChecks
         finally{Environment.SetEnvironmentVariable("SSBU_DISCORD",before);}
     }
 
+    // A pre-release says TEST VERSION and its version under the name in the top bar and in the window's title; a version
+    // without suffix draws not one pixel more. Down to the smallest window.
+    public static void TestLabel(string root,string? screenshotDir)
+    {
+        try
+        {
+            foreach(var (w,h) in new[]{(1440,810),(640,360)})
+            {
+                var shots=new List<SkiaSharp.SKBitmap>();
+                foreach(string v in new[]{"0.6.4","0.0.0-dev","0.6.4-rc.12"})
+                {
+                    OpenSmash.Core.Updater.TestCurrent=OpenSmash.Core.SemVer.Parse(v);
+                    var window=new MainWindow([],root,enableBackgroundActions:false);window.Show();
+                    Check(window.Title=="OpenSmash"+(v.Contains("rc")?" - TEST VERSION "+v:""),v+": the window's title is "+window.Title);
+                    window.Surface.FrozenTime=10;window.Width=w;window.Height=h;window.Surface.InvalidateVisual();
+                    using var frame=window.CaptureRenderedFrame();using var png=new MemoryStream();frame!.Save(png);shots.Add(SkiaSharp.SKBitmap.Decode(png.ToArray()));
+                    if(screenshotDir!=null)File.WriteAllBytes(Path.Combine(screenshotDir,$"label-{w}-{v}.png"),png.ToArray());
+                    window.Close();
+                }
+                float s=h/720f;
+                System.Drawing.Rectangle Changed(SkiaSharp.SKBitmap a,SkiaSharp.SKBitmap b)
+                {
+                    int x0=w,y0=h,x1=-1,y1=-1;
+                    for(int y=0;y<(int)(64*s)-1;y++)for(int x=0;x<w;x++)if(a.GetPixel(x,y)!=b.GetPixel(x,y)){x0=Math.Min(x0,x);y0=Math.Min(y0,y);x1=Math.Max(x1,x);y1=Math.Max(y1,y);}
+                    return x1<0?System.Drawing.Rectangle.Empty:System.Drawing.Rectangle.FromLTRB(x0,y0,x1+1,y1+1);
+                }
+                Check(Changed(shots[0],shots[1]).IsEmpty,$"{w}x{h}: no label for a version without suffix, nor for a local build");
+                var box=Changed(shots[0],shots[2]);
+                Check(box.Width>100*s&&box.Left>=80*s&&box.Right<=330*s&&box.Top>=43*s&&box.Bottom<=61*s,$"{w}x{h}: the label is under the name and nothing else of the bar moved ({box})");
+                foreach(var b in shots)b.Dispose();
+            }
+        }
+        finally{OpenSmash.Core.Updater.TestCurrent=null;}
+    }
+
     // The column on the home page: drawn once the feed starts, with its links hit-testable.
     public static void Render(string root,string? screenshotDir)
     {

@@ -32,7 +32,13 @@
  * newer copy is the renderer's own (gpu_metal.m's GPU-resident regions: guest memory under them
  * is stale) must not be taken on the report's word in a host page shared with other data: the
  * bytes there tell. A 4 KiB decommit writes nothing: it zeroes through a second mapping of the
- * host page, which stays as it was. */
+ * host page, which stays as it was.
+ *
+ * Read-only memory in a watched area (rollback netplay, hle_rb_state.c's cold pages; its modules'
+ * own read-only parts too): a second reason for a host page to be protected, apart from the
+ * watch's. VirtualProtect keeps it as a bit a host page there (cold): the page is writable only
+ * when it is open and not cold. A write to a cold one is first offered to rt_cold_fault, which
+ * makes the page read-write again or leaves it: then the write is a fault. */
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -120,10 +126,12 @@ int rt_guest_window(void) {
 /* Watched areas, read by the fault handler without the reservations' lock: an entry is filled
  * before nareas counts it, and only ever emptied (size 0), under ww_busy. Bits: committed and
  * dirty a guest page each, open (writable, unwatched until reset) a host page each. */
-#define AREAS 16
-typedef struct WatchArea { u64 base, size; u8 *committed, *dirty, *open; } WatchArea;
+#define AREAS 256   /* (rollback netplay watches every module's memory: an area each) */
+typedef struct WatchArea { u64 base, size; u8 *committed, *dirty, *open, *cold; } WatchArea;
 static WatchArea areas[AREAS];
 static int nareas;
+int (*rt_cold_fault)(void *address);   /* (hle_rb_state.c) a write to a cold page: 1 if it is writable now */
+int rt_query_exact;                    /* (kernel.c, SSBU_RB) VirtualQuery tells a watched area's pages as they were committed, not as the watch protects them */
 /* The lock over the areas' bits and protection, a spin lock: the fault handler takes it, which
  * may interrupt anything (no mutex, no allocation). Nothing holding it writes watched memory. */
 static volatile int ww_busy;
@@ -153,8 +161,9 @@ static int clean_in(const WatchArea *w, u64 h) {       /* any committed but not 
 }
 
 /* Host page h written (or about to be): every committed guest page of it dirty, and writable.
- * (ww_busy held) */
+ * (ww_busy held) Not a cold one: that is rt_cold_fault's to let go first. */
 static int ww_open(WatchArea *w, u64 h) {
+    if (bit(w->cold, h)) return 0;
     for (u64 k = 0; k < SUBPAGES; k++) if (bit(w->committed, h * SUBPAGES + k)) set_bit(w->dirty, h * SUBPAGES + k);
     if (mprotect((void *)(uintptr_t)(w->base + h * HPAGE), HPAGE, PROT_READ | PROT_WRITE)) return 0;
     set_bit(w->open, h);
@@ -174,6 +183,26 @@ static void ww_arm(WatchArea *w, u64 h0, u64 h1) {
     }
 }
 
+/* Host pages [h0, h1) read-only for their owner's sake, or no longer. (ww_busy held) */
+static int ww_cold(WatchArea *w, u64 h0, u64 h1, int on) {
+    int ok = 1;
+    for (u64 h = h0; h < h1;) {
+        if (bit(w->cold, h) == on) { h++; continue; }
+        u64 e = h, o = h;
+        while (e < h1 && bit(w->cold, e) != on) e++;
+        set_bits(w->cold, h, e, on);
+        for (; o < e;) {   /* (the open ones change; the others are read-only, or not there, already) */
+            if (!bit(w->open, o)) { o++; continue; }
+            u64 z = o;
+            while (z < e && bit(w->open, z)) z++;
+            if (mprotect((void *)(uintptr_t)(w->base + o * HPAGE), (z - o) * HPAGE, on ? PROT_READ : PROT_READ | PROT_WRITE)) ok = 0;
+            o = z;
+        }
+        h = e;
+    }
+    return ok;
+}
+
 /* (from the fault handler) A write to a protected page of a watched area: note it, allow it.
  * Async-signal-safe: no allocation, no thread-locals (whose first use allocates, on macOS). */
 int rt_ww_fault(void *address) {
@@ -181,10 +210,16 @@ int rt_ww_fault(void *address) {
     WatchArea *w = area_of(a, a + 1);
     if (!w) return 0;
     int handled = 0, saved = errno;   /* (the interrupted code's) */
+    if (bit(w->cold, (a - w->base) / HPAGE)) {
+        handled = rt_cold_fault && rt_cold_fault(address);
+        errno = saved;
+        if (!handled) return 0;
+        /* (made cold again meanwhile: the write faults again, and comes back here) */
+    }
     ww_lock();
     if (w->size && a - w->base < w->size) {
         u64 h = (a - w->base) / HPAGE;
-        if (committed_in(w, h)) handled = ww_open(w, h);   /* (open already: another thread's write got there first) */
+        if (committed_in(w, h)) handled |= ww_open(w, h);   /* (open already: another thread's write got there first) */
     }
     ww_unlock();
     errno = saved;
@@ -197,6 +232,7 @@ void rt_ww_prepare_write(void *p, size_t n) {
     for (u64 at = lo; at < hi; at += HPAGE) {
         WatchArea *w = area_of(at, at + HPAGE);
         if (!w) continue;
+        if (rt_cold_fault && bit(w->cold, (at - w->base) / HPAGE)) rt_cold_fault((void *)(uintptr_t)at);
         ww_lock();
         u64 h = (at - w->base) / HPAGE;
         if (w->size && !bit(w->open, h) && committed_in(w, h)) ww_open(w, h);
@@ -213,7 +249,7 @@ int rt_ww_storable(const void *p, size_t n) {
         WatchArea *w = area_of(at, at + HPAGE);
         if (w) {
             ww_lock();
-            int ok = w->size && at - w->base < w->size && committed_in(w, (at - w->base) / HPAGE);
+            int ok = w->size && at - w->base < w->size && committed_in(w, (at - w->base) / HPAGE) && !bit(w->cold, (at - w->base) / HPAGE);
             ww_unlock();
             if (!ok) return 0;
             at += HPAGE;
@@ -294,6 +330,7 @@ static WatchArea *watch_register(u64 base, u64 size, u8 *committed) {
         w->committed = committed;
         w->dirty = calloc(1, size / GPAGE / 8 + 1);
         w->open = calloc(1, size / HPAGE / 8 + 1);
+        w->cold = calloc(1, size / HPAGE / 8 + 1);
         w->base = base;
         __atomic_store_n(&w->size, size, __ATOMIC_RELEASE);
         if (w == &areas[nareas]) __atomic_store_n(&nareas, nareas + 1, __ATOMIC_RELEASE);
@@ -368,6 +405,7 @@ static void decommit_range(Reservation *r, u64 lo, u64 hi) {
             }
             fresh(at, end - at);
             if (w) set_bits(w->open, (at - w->base) / HPAGE, (end - w->base) / HPAGE, 0);
+            if (w) set_bits(w->cold, (at - w->base) / HPAGE, (end - w->base) / HPAGE, 0);
             at = end;
             continue;
         }
@@ -376,8 +414,15 @@ static void decommit_range(Reservation *r, u64 lo, u64 hi) {
          * write path, its neighbours then written (never a write that could fault here, under the
          * lock the fault handler takes) */
         u64 zlo = lo > at ? lo : at, zhi = hi < at + HPAGE ? hi : at + HPAGE;
-        if (!w || bit(w->open, (at - w->base) / HPAGE)) memset((void *)(uintptr_t)zlo, 0, zhi - zlo);
-        else if (!zero_aside(at, zlo, zhi) && ww_open(w, (at - w->base) / HPAGE)) memset((void *)(uintptr_t)zlo, 0, zhi - zlo);
+        u64 h = w ? (at - w->base) / HPAGE : 0;
+        if (!w || (bit(w->open, h) && !bit(w->cold, h))) memset((void *)(uintptr_t)zlo, 0, zhi - zlo);
+        else if (!zero_aside(at, zlo, zhi)) {
+            if (bit(w->cold, h)) {   /* (stays cold: writable for these bytes only) */
+                mprotect((void *)(uintptr_t)at, HPAGE, PROT_READ | PROT_WRITE);
+                memset((void *)(uintptr_t)zlo, 0, zhi - zlo);
+                mprotect((void *)(uintptr_t)at, HPAGE, PROT_READ);
+            } else if (ww_open(w, h)) memset((void *)(uintptr_t)zlo, 0, zhi - zlo);
+        }
         at += HPAGE;
     }
     if (w) ww_unlock();
@@ -446,6 +491,7 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD type) {
                 ww_unlock();
                 free(w->dirty);
                 free(w->open);
+                free(w->cold);
             }
             if (r->own) munmap((void *)(uintptr_t)r->base, r->size);
             else fresh(r->base, r->size);   /* (back to the window: never unmapped, or the system could take it) */
@@ -472,8 +518,45 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD type) {
 BOOL VirtualProtect(LPVOID address, SIZE_T size, DWORD protect, PDWORD old) {
     if (old) *old = PAGE_READWRITE;
     u64 lo = round_down((u64)(uintptr_t)address, HPAGE), hi = round_up((u64)(uintptr_t)address + size, HPAGE);
+    WatchArea *w = (protect & 0xFF) == PAGE_READONLY || (protect & 0xFF) == PAGE_READWRITE ? area_of(lo, hi) : NULL;
+    if (w && hi > lo) {   /* (a watched area: beside the watch's own protection) */
+        ww_lock();
+        int ok = w->size && ww_cold(w, (lo - w->base) / HPAGE, (hi - w->base) / HPAGE, (protect & 0xFF) == PAGE_READONLY);
+        ww_unlock();
+        if (!ok) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return ok;
+    }
     if (mprotect((void *)(uintptr_t)lo, hi - lo, prot_of(protect))) { SetLastError(rt_win32_error(errno)); return FALSE; }
     return TRUE;
+}
+
+/* (rt_query_exact) The run of pages from the address's on in a watched area that are committed and
+ * read-only (cold), committed and read-write, or not committed: what the area's owner asked for,
+ * whatever the watch protects now. Read without a lock, as Windows answers: from now on it may
+ * change. A run ends after 1 GiB at most. */
+static SIZE_T query_watched(const WatchArea *w, u64 a, MEMORY_BASIC_INFORMATION *info) {
+    u64 g = (a - w->base) / GPAGE, end = w->size / GPAGE, from = g;
+    int there = bit(w->committed, g), cold = there && bit(w->cold, g / SUBPAGES);
+    if (end > g + (1ull << 18)) end = g + (1ull << 18);
+    while (g < end) {
+        if (!(g & 63) && g + 64 <= end) {   /* (64 pages at a time, 16 host pages) */
+            u64 word;
+            memcpy(&word, w->committed + (g >> 3), 8);
+            uint16_t c;
+            memcpy(&c, w->cold + (g >> 5), 2);
+            if (word == (there ? ~0ull : 0) && (!there || c == (cold ? 0xFFFF : 0))) { g += 64; continue; }
+        }
+        if (bit(w->committed, g) != there || (there && bit(w->cold, g / SUBPAGES) != cold)) break;
+        g++;
+    }
+    info->BaseAddress = (void *)(uintptr_t)a;
+    info->AllocationBase = (void *)(uintptr_t)w->base;
+    info->AllocationProtect = PAGE_READWRITE;
+    info->RegionSize = (g > from ? g - from : 1) * GPAGE;
+    info->State = there ? MEM_COMMIT : MEM_RESERVE;
+    info->Protect = !there ? 0 : cold ? PAGE_READONLY : PAGE_READWRITE;
+    info->Type = MEM_PRIVATE;
+    return sizeof *info;
 }
 
 /* The VM region holding the address (committed, if readable or writable), or the free gap
@@ -487,6 +570,11 @@ SIZE_T VirtualQuery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T leng
     mach_msg_type_number_t n = VM_REGION_BASIC_INFO_COUNT_64;
     mach_port_t object = MACH_PORT_NULL;
     memset(info, 0, sizeof *info);
+    if (rt_query_exact) {
+        u64 page = round_down((u64)(uintptr_t)address, GPAGE);
+        const WatchArea *w = area_of(page, page + GPAGE);
+        if (w) return query_watched(w, page, info);
+    }
     if (mach_vm_region(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&vi, &n, &object) != KERN_SUCCESS) return 0;
     if (at > a) {
         info->BaseAddress = (void *)(uintptr_t)a;

@@ -485,6 +485,8 @@ class LinuxBuild(made_up.Folder):
         made_up.write(self.runtime / 'cpu_check.c', '#include "cpu_check.h"\n')
         made_up.write(self.runtime / 'linux' / 'win32.c', '#include "host.h"\nint win32;\n')
         made_up.write(self.runtime / 'linux' / 'include' / 'windows.h', '#pragma once\n')
+        made_up.write(self.runtime / 'linux' / 'include' / 'vk_compat.h', '#pragma once\n')
+        made_up.write(self.runtime / 'linux' / 'include' / 'read_guard.h', '#pragma once\n')
         os.remove(self.runtime / 'hle_a.c')   # (the build's HLE functions are the real runtime's: one file of them here)
         os.remove(self.runtime / 'hle_b.c')
         self.tree, self.out = self.dir / 'tree', self.dir / 'build-linux'
@@ -560,14 +562,14 @@ class LinuxBuild(made_up.Folder):
         self.assertIn('the compile command changed', self.said)
 
     def test_the_runtime_and_the_librarys_own(self):
-        default = ['cpu_check.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
+        default = ['cpu_check.c -O2', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
         self.assertEqual(self.build(self.load(False), 'runtime'), (True, default))
         ns = self.load(True)
         self.assertEqual(self.build(ns, 'runtime'),
-                         (True, ['game_funcs.c -O1', 'game_tables.c -O1', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1',
+                         (True, ['game_funcs.c -O1', 'game_tables.c -O1', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1',
                                  'win32.c -O2']))
         self.assertEqual(sorted(os.listdir(self.out / 'rt')),   # (the program is linked from every object there)
-                         ['cpu_check.o', 'game_funcs.o', 'hle_table.o', 'host.o', 'objcache.json', 'win32.o'])
+                         ['cpu_check.o', 'game_funcs.o', 'glslang_shim.o', 'hle_table.o', 'host.o', 'objcache.json', 'win32.o'])
         self.assertEqual(sorted(os.listdir(self.out / 'game')), ['game_tables.o', 'nro_table.o', 'objcache.json'])
         self.assertIn('-DSSBU_GAME_DLL', (self.out / 'rt' / 'host.o').read_text())
         tables = (self.out / 'game' / 'game_tables.o').read_text().split()
@@ -575,7 +577,7 @@ class LinuxBuild(made_up.Folder):
         self.assertGreater(tables.index('-fPIC'), tables.index('-fno-pic'))
         self.assertEqual(self.build(ns, 'runtime'), (True, []))
         self.assertEqual(self.build(self.load(False), 'runtime'),
-                         (True, ['hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']))
+                         (True, ['glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']))
         self.assertNotIn('game_funcs.o', os.listdir(self.out / 'rt'))
 
     def test_the_links(self):
@@ -587,7 +589,7 @@ class LinuxBuild(made_up.Folder):
         program, library = ran
         rsp = str(self.out / 'ssbu.rsp')
         self.assertEqual(self.listed(rsp), [str(self.out / 'rt' / n).replace('\\', '/') for n in
-                                            ('cpu_check.o', 'game_funcs.o', 'hle_table.o', 'host.o', 'win32.o')])
+                                            ('cpu_check.o', 'game_funcs.o', 'glslang_shim.o', 'hle_table.o', 'host.o', 'win32.o')])
         self.assertIn('-no-pie', program)
         lib = str(self.out / game_dll.SO)
         self.assertEqual(self.listed(lib + '.rsp'), [str(p).replace('\\', '/') for p in (
@@ -696,12 +698,15 @@ class BuildGame(unittest.TestCase):
             self.assertEqual(self.ns['game_library'](), str(self.port.joinpath(*library)))
 
     def test_handed_to_the_build(self):
-        """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py), which is
-        the same either way."""
+        """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py;
+        gen_mac.py on a Mac), which is the same either way."""
         tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2')
         fake_subprocess = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith('_')})
         fake_subprocess.Popen = lambda args, **kw: None   # (caffeinate, on a Mac)
-        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc)
+        # (Discord's file goes into the app before build_mac.py, which signs it; nothing is downloaded here)
+        signed_before = []
+        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc,
+                       online_files=lambda log: signed_before.append(any(c[1].endswith('build_mac.py') for c in self.calls)))
         for dll in (False, True):
             self.calls.clear()
             self.ns['build_linux_program'](4, dll)
@@ -709,10 +714,11 @@ class BuildGame(unittest.TestCase):
             by_tool = {}
             for c in self.calls:
                 by_tool.setdefault(Path(c[1]).name, []).append(c)
-            self.assertEqual(sorted(by_tool), ['build_linux.py', 'build_mac.py', 'build_vkd3d.py', 'recomp.py'])
+            self.assertEqual(sorted(by_tool), ['build_linux.py', 'build_mac.py', 'build_vkd3d.py', 'gen_mac.py', 'recomp.py'])
             for name, commands in by_tool.items():
                 for command in commands:
                     self.assertEqual('--game-dll' in command, dll and name in ('build_linux.py', 'build_mac.py'), command)
+        self.assertEqual(signed_before, [False, False])
 
     def test_current_with_its_library(self):
         """On macOS (build_is_current's other checks are test_mac_build.py's): the program alone is current without the

@@ -433,3 +433,15 @@ int rt_window_ask_text(const char *prompt, const char *initial, char *text, size
     if (ok) snprintf(text, cap, "%s", answer.UTF8String ? answer.UTF8String : "");
     return ok;
 }
+
+/* (gpu_window.h; hle_rb_core.c's net waits) The window's title: the wait after the program's name, "" the name alone. Set on
+ * the main thread, which the caller does not wait for. */
+static void set_title(void *text) {
+    if (window) SDL_SetWindowTitle(window, text);
+    free(text);
+}
+void gfx_set_status(const char *text) {
+    char *title = NULL;
+    if (!window || asprintf(&title, "Super Smash Bros. Ultimate (native)%s%s", text && *text ? "  -  " : "", text ? text : "") < 0) return;
+    if (!SDL_RunOnMainThread(set_title, title, false)) free(title);
+}

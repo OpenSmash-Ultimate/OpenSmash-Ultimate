@@ -1,5 +1,6 @@
 """renderer = auto's trial (runtime/gpu_vk.c vk_backend_start, vulkan_auto_trial.txt): a start that shows no 600 frames is a
-strike, two give Direct3D 11; Prepare Shaders' windowless passes and the plugins' test start are none."""
+strike, two give Direct3D 11; Prepare Shaders' windowless passes and the plugins' test start are none. A PC that a
+version up to 0.6.4-rc.4 gave Direct3D 11 to by its count gets Vulkan once more; one whose player chose it does not."""
 from pathlib import Path
 import os
 import subprocess
@@ -18,17 +19,33 @@ class AutoTrialTests(unittest.TestCase):
         source = (ROOT / "runtime" / "gpu_vk.c").read_text(encoding="utf-8")
         start = source.index("#define TRIAL_STRIKES")
         block = source[start:source.index("\nstatic const GfxBackend *start_backend(char *why, size_t size, int automatic) {", start)]
+        backend = (ROOT / "runtime" / "gpu_backend.c").read_text(encoding="utf-8")   # (the choice itself: which renderer is started at all)
+        choice = backend[backend.index("static BOOL CALLBACK choose("):backend.index("static void start(void)")]
         harness = r"""
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
-typedef struct { int x; } GfxBackend;
+typedef struct GfxBackend { void *x; } GfxBackend;
 static int warm_only, fails;
 static int vk_warm_only(void) { return warm_only; }
+static void vk_warm_only_go(void) {}
 static const char *cache_dir(void) { return "."; }
 static void start_undo(void) {}
 """ + block + r"""
 static const GfxBackend *start_backend(char *why, size_t size, int automatic) { static GfxBackend b; return fails ? NULL : &b; }
+enum { RENDERER_DEFAULT, RENDERER_VULKAN, RENDERER_D3D11 };
+static int asked, drew;
+static GfxBackend D3D11, gfx_backend;
+static int display_renderer(void) { return asked; }
+static unsigned d3d11_card_vendor(char *name, size_t n) { snprintf(name, n, "a card"); return 0x1002; }
+static void gfx_renderer_chosen(int renderer, const char *why) { drew = renderer; }
+""" + choice + r"""
+static int there(const char *name) { FILE *f = fopen(name, "r"); if (f) fclose(f); return f != NULL; }
+static void old_count(int n) {   /* (as a version up to 0.6.4-rc.4 left it) */
+    FILE *f = fopen("vulkan_auto_trial.txt", "w"); fprintf(f, "strikes %d\nrenderer = auto ...\n", n); fclose(f);
+    DeleteFileA("vulkan_auto_trial2.txt");
+}
+static int game(int renderer) { asked = renderer; drew = RENDERER_DEFAULT; warm_only = trial_open = 0; choose(NULL, NULL, NULL); return drew == RENDERER_VULKAN; }
 static int start(int warm, int automatic) { char why[600]; warm_only = warm; trial_open = 0; return vk_backend_start(why, sizeof why, automatic) != NULL; }
 int main(void) {
     for (int i = 0; i < 3; i++) if (!start(1, 1) || trial_read()) return 1;   /* (passes: never a strike) */
@@ -45,6 +62,25 @@ int main(void) {
     if (trial_read()) return 8;
     fails = 1;
     if (start(0, 1) || trial_read()) return 9;                                /* (declined: no strike) */
+    fails = 0;
+    old_count(2);                                                             /* (the switch made by the count) */
+    if (!start(1, 1) || !there("vulkan_auto_trial.txt")) return 20;           /* (a pass does not use the try up) */
+    if (!game(RENDERER_DEFAULT)) return 21;                                   /* (once more ...) */
+    if (there("vulkan_auto_trial.txt") || trial_read() != 2) return 22;
+    if (game(RENDERER_DEFAULT) || game(RENDERER_DEFAULT)) return 23;          /* (... and only once: it stopped early again) */
+    old_count(7);
+    if (!game(RENDERER_DEFAULT)) return 24;
+    trial_passed();                                                           /* (600 frames: Vulkan from now on) */
+    if (there("vulkan_auto_trial.txt") || there("vulkan_auto_trial2.txt") || trial_read()) return 25;
+    for (int i = 0; i < 3; i++) { if (!game(RENDERER_DEFAULT)) return 26; trial_passed(); }
+    old_count(1);                                                             /* (one: it had not been switched) */
+    if (trial_read() || !game(RENDERER_DEFAULT) || trial_read() != 1) return 27;
+    old_count(2);                                                             /* (the player's own choice: stays, and nothing is counted) */
+    for (int i = 0; i < 3; i++) if (game(RENDERER_D3D11)) return 30;
+    if (!there("vulkan_auto_trial.txt") || there("vulkan_auto_trial2.txt")) return 31;
+    if (!game(RENDERER_VULKAN) || there("vulkan_auto_trial.txt")) return 32;  /* (Vulkan by name: every count goes) */
+    fails = 1; old_count(2);
+    if (game(RENDERER_DEFAULT) || trial_read() != 1) return 33;               /* (no Vulkan on this PC: no strike) */
     return 0;
 }
 """

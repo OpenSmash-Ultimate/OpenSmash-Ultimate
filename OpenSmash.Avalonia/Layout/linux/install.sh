@@ -46,6 +46,8 @@
         fi
         py=$(find_python) || { echo "Install Python 3.10 or newer, then run this again."; exit 1; }
     fi
+    export SSBU_INSTALL_SH=1   # (install_linux.py: the container was asked about)
+    if [ "${SSBU_INSTALL_LOG:-}" = 0 ]; then "$py" -u tools/linux/install_linux.py "$@"; exit $?; fi   # (started by one that writes the log)
     "$py" -u tools/linux/install_linux.py "$@" 2>&1 | tee -a install.log
     exit "${PIPESTATUS[0]}"
 }

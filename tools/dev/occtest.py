@@ -81,6 +81,21 @@ def nro_base(path):
     return BASE
 
 
+_mods = {}
+
+
+def as_built(dump, mod, name, base, found, funcs):
+    """What the build tells the Lifter of this module beside its functions: where setjmp is, and the callees that see all of
+    their caller's registers (tools/hooks.txt; recomp._build)."""
+    import recomp
+    from nso import Module
+    if dump not in _mods:
+        _mods[dump] = recomp.hook_imports({n: Module(os.path.join(dump, "exefs", n)) for n in ("main", "subsdk0", "sdk")})
+    native = recomp.native_only(recomp.forwards(mod, base, found, funcs, name))
+    callees, callers = recomp.resolve_hooks(mod, base, dict(funcs), name, set(found), _mods[dump], native)
+    return {"setjmp": recomp.setjmp_targets(mod), "exact_callees": callees, "exact_callers": callers}
+
+
 def rand_state(rng):
     import difftest
     def x():

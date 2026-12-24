@@ -953,7 +953,7 @@ static void transact(u32 code, In *in, Out *out, Cpu *c) {
             extern void (*kernel_pace_hook)(int phase);
             if (kernel_pace_hook) kernel_pace_hook(slot < 0 ? 2 : 3);
         }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {   extern volatile LONG rb_vi_point; extern volatile LONG rb_fast;   /* (hle_rb_core.c rb_wait_point, called once this request is answered) */
             if (rb_fast <= 0) rb_vi_point = slot < 0 ? 2 : 1; }
 #endif

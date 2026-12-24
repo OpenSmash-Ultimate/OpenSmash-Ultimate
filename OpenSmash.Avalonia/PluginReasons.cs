@@ -26,6 +26,8 @@ public sealed partial class MainWindow
             {
                 if (reason.Contains("copied into its callers"))
                     parts.Add("A mod hooks a function the game also runs from copies inside other functions. The game has to be updated once so the hook reaches those too.");
+                else if (reason.Contains("hook reaches every call"))
+                    parts.Add("A mod hooks a function of the game. This build of the game does not say whether the hook reaches every place that uses it: the game has to be updated once.");
                 else if (reason.Contains("hooks a function"))
                     parts.Add("A mod hooks the middle of a function. The game has to be updated once so that hook can run.");
                 else if (reason.StartsWith("the plugin "))

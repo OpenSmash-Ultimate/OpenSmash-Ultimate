@@ -1,4 +1,4 @@
-/* occ, the optimising tier: AArch64 functions straight to x86-64 COFF objects (Windows x64).
+/* occ, the optimising tier: AArch64 functions straight to x86-64 objects: COFF (Windows x64) or ELF (Linux).
 
 tools/occ_opt.py loads this file as a DLL (compiled once by the build's own clang-cl) and hands it a module's image, the
 functions to compile, their landing pads and jump tables (found by the lifter, tools/lift.py) and what it needs to know
@@ -13,7 +13,13 @@ What makes the code fast (the C path's own list, tools/regcache.py and clang's):
   - liveness over the function's blocks drops what is overwritten before anything reads it, flags above all; a compare
     stays in EFLAGS for the branches and selects behind it;
   - at a loop's head the registers the loop uses are in host registers on every way in;
-  - an exception reaches a landing pad through Windows' own scope tables: a call that may land costs nothing more. */
+  - an exception reaches a landing pad through Windows' own scope tables: a call that may land costs nothing more.
+
+Two switches of In say for which system. `sysv`: the calling convention - which registers the arguments are in (A0..A2),
+which ones a call keeps (CSO), and whether the caller leaves home space (Windows) or a leaf has the red zone below RSP
+(System V). `elf`: the object file - ELF with .eh_frame and a pad table that occ_<tag>_personality (tools/occ.py) reads, or
+COFF with .pdata, .xdata and scope tables. Linux has both; sysv in a COFF object is a test's (tools/dev/occsweep.py
+--sysv 1: the code Linux gets, run on Windows). With neither, the objects are what they were before there was a choice. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +27,13 @@ What makes the code fast (the C path's own list, tools/regcache.py and clang's):
 
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
 typedef int8_t i8; typedef int32_t i32; typedef int64_t i64;
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT __attribute__((visibility("default")))
+#define valloc occ_valloc       /* (glibc's stdlib.h has functions of these names) */
+#define setstate occ_setstate
+#endif
 
 /* ------------------------------------------------------------------ interface (occ_opt.py's ctypes structures) */
 typedef struct { u32 start, size; } Fn;
@@ -47,12 +60,19 @@ typedef struct {
     u64 open;                                                 /* a test's (tools/dev/occsweep.py): the functions are g_<address>, every call to an f_<address> of the test's */
     const u32 *enter; u64 nenter;                             /* and its (sorted): instructions the test can start a function at, chosen by the context's `thread` */
     u8 *reach;                                                /* and, a byte a word, the ones it can get to */
+    u64 sysv, elf;                                            /* the System V calling convention; an ELF object (above) */
 } In;
 
 /* ------------------------------------------------------------------ x86-64 */
 enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 };
 enum { O_, NO_, B_, AE_, E_, NE_, BE_, A_, S_, NS_, P_, NP_, L_, GE_, LE_, G_ };
-#define SCRATCH ((1u << RAX) | (1u << RCX) | (1u << RDX) | (1u << R8) | (1u << R9) | (1u << R10) | (1u << R11))
+#define SYSV (j->in->sysv != 0)
+#define SCRATCH ((1u << RAX) | (1u << RCX) | (1u << RDX) | (1u << R8) | (1u << R9) | (1u << R10) | (1u << R11) | (SYSV ? 1u << RSI | 1u << RDI : 0))
+#define A0 (SYSV ? RDI : RCX)                                 /* a call's arguments; the context is every function's first */
+#define A1 (SYSV ? RSI : RDX)
+#define A2 (SYSV ? RDX : R8)
+static const u8 CSO[2][7] = {{RDI, RSI, RBP, R14, R15, R12, R13}, {RBP, R14, R15, R12, R13}};   /* what a call keeps, beside rbx: in the order they are taken */
+#define NCS (SYSV ? 5 : 7)
 
 /* guest register numbers: 0-30, 31 SP, 32 the zero register */
 enum { SPG = 31, ZR = 32 };
@@ -105,8 +125,9 @@ typedef struct { u32 at, target; } Fix;                       /* a rel32 at `at`
 typedef struct { St *s; u32 target; i32 at; u32 back; i8 x; } Stub;   /* (back, x: a helper's, below: where it returns to, the result's xmm) */
 typedef struct { u32 at, sym; u16 type; } Rel;
 typedef struct { u32 begin, end, unwind; } PData;
-typedef struct { u32 begin, end, lp; u8 any; } Scope;
+typedef struct { u32 begin, end, lp; u8 any; u32 land; } Scope;   /* (land, ELF: the stub an exception comes to) */
 typedef struct { u32 at, first, n; } TabOut;
+typedef struct { u32 at, end; } Exit;                        /* a way out: where the frame starts to go, the end of its jump */
 
 typedef struct {
     In *in;
@@ -118,10 +139,11 @@ typedef struct {
     Rel *rel, *urel; u32 nrel, crel, nurel, curel;
     PData *pd; u32 npd, cpd;
     u64 *cnt; u32 ncnt, ccnt;                                 /* .occcnt: guest address, entries, instructions run, 0 */
-    char *names; u32 nnames, cnames; struct { u32 name, value; i32 sect; } *sym; u32 nsym, csym;
+    char *names; u32 nnames, cnames; struct { u32 name, value, size; i32 sect; } *sym; u32 nsym, csym;
     u32 *hash, chash;
     u32 plain_unwind[8][3];                                   /* offset + 1 of the handler-less UNWIND_INFOs */
     u32 str_at[8];
+    u8 *lp; u32 nlp, clp; u32 cie[2];                         /* (ELF) the pad tables; offset + 1 of the CIEs: without, with a pad table. .eh_frame is u, urel */
     /* the function */
     u32 start, size, nins; Ins *ins; u32 cins; u64 *la;       /* la: live after each instruction */
     Blk *b; u32 nb, cb; u32 *blk_of;                          /* instruction -> the block it leads, + 1 */
@@ -129,6 +151,7 @@ typedef struct {
     i32 fcmp;                                                 /* the fcmp whose comparison the next user of the flags makes, or -1 */
     u32 vlock, stub_unwind; u8 bad;                           /* (bad: the check below failed, the function is left to the C path) */
     u8 framed, creg, nsave, has_ex; u32 cs, avail, frame, slots;   /* cs: the callee-saved host registers in use */
+    u32 fb; Exit *ex; u32 nex, cex;                           /* fb: where the frame's own data starts, above the callees' home space */
     St s; u32 hm[16]; u32 lock; u32 i; u64 lb, lnow; u32 cur;
     St **arena; u32 narena, carena, arena_used;
 } J;
@@ -318,7 +341,7 @@ static u32 symbol(J *j, const char *name) {
             u32 len = (u32)strlen(name) + 1;
             GROW(j->sym, j->nsym, j->csym, 1); GROW(j->names, j->nnames, j->cnames, len);
             memcpy(j->names + j->nnames, name, len);
-            j->sym[j->nsym].name = j->nnames; j->sym[j->nsym].value = 0; j->sym[j->nsym].sect = 0;
+            j->sym[j->nsym].name = j->nnames; j->sym[j->nsym].value = j->sym[j->nsym].size = 0; j->sym[j->nsym].sect = 0;
             j->nnames += len;
             return (*e = ++j->nsym) - 1;
         }
@@ -690,8 +713,11 @@ static void evict(J *j, int h) {
 }
 /* A free host register, locked for this instruction. cs: a callee-saved one if there is one. */
 static int alloc(J *j, int cs) {
-    static const u8 order[2][15] = {{RAX, RDX, RCX, R8, R9, R10, R11, RDI, RSI, RBP, R14, R15, R12, R13, RBX},
-                                    {RDI, RSI, RBP, R14, R15, R12, R13, RBX, RAX, RDX, RCX, R8, R9, R10, R11}};
+    static const u8 order_[4][15] = {{RAX, RDX, RCX, R8, R9, R10, R11, RDI, RSI, RBP, R14, R15, R12, R13, RBX},
+                                     {RDI, RSI, RBP, R14, R15, R12, R13, RBX, RAX, RDX, RCX, R8, R9, R10, R11},
+                                     {RAX, RDX, RCX, RSI, RDI, R8, R9, R10, R11, RBP, R14, R15, R12, R13, RBX},
+                                     {RBP, R14, R15, R12, R13, RBX, RAX, RDX, RCX, RSI, RDI, R8, R9, R10, R11}};
+    const u8 (*order)[15] = order_ + (SYSV ? 2 : 0);
     u32 can = j->avail & ~j->lock;
     for (int k = 0; k < 15; k++) { int h = order[cs][k]; if (can >> h & 1 && !j->hm[h]) { j->lock |= 1u << h; return h; } }
     if (!can) die(j, "out of registers");
@@ -971,13 +997,15 @@ static void edge(J *j, u32 t, int cc) {
 }
 
 /* ------------------------------------------------------------------ function pieces */
-static void restore(J *j) {                                   /* rcx = c, the stack as at entry */
-    if (j->creg != RCX) mov_rr(j, RCX, j->creg, 1);
+static void restore(J *j) {                                   /* the first argument = c, the stack as at entry */
+    if (j->creg != A0) mov_rr(j, A0, j->creg, 1);
+    if (j->in->elf && (j->frame || j->nsave)) { GROW(j->ex, j->nex, j->cex, 1); j->ex[j->nex].at = j->n; j->ex[j->nex++].end = 0; }
     if (j->frame) alu_ri(j, ADD, RSP, (i32)j->frame, 1);
-    static const u8 order[7] = {RDI, RSI, RBP, R14, R15, R12, R13};
-    for (int k = 6; k >= 0; k--) if (j->cs >> order[k] & 1) { if (order[k] >> 3) b1(j, 0x41); b1(j, 0x58 | (order[k] & 7)); }
+    const u8 *order = CSO[SYSV];
+    for (int k = NCS - 1; k >= 0; k--) if (j->cs >> order[k] & 1) { if (order[k] >> 3) b1(j, 0x41); b1(j, 0x58 | (order[k] & 7)); }
     if (j->creg == RBX) b1(j, 0x5B);
 }
+static void gone(J *j) { if (j->nex && !j->ex[j->nex - 1].end) j->ex[j->nex - 1].end = j->n; }   /* (the jump behind restore is written) */
 static void flush(J *j, u32 mask) { for (u32 m = j->s.dirty & mask; m; m &= m - 1) put(j, __builtin_ctz(m)); }
 static u32 str_sym(J *j, int which) {
     static const char *const text[5] = {"unsupported", "exception-generating instruction", "udf", "jump table miss", "fell off the end of a function"};
@@ -990,9 +1018,9 @@ static u32 str_sym(J *j, int which) {
     return j->str_at[which] - 1;
 }
 static void trap_code(J *j, u64 pc, int reg, int why) {       /* rt_trap(c, pc or the value in reg, why): the context is right */
-    if (reg >= 0) { if (reg != RDX) mov_rr(j, RDX, reg, 1); } else mov_ri(j, RDX, pc);
-    if (j->creg != RCX) mov_rr(j, RCX, j->creg, 1);
-    rip_sym(j, 0x8D, R8, str_sym(j, why), 0);
+    if (reg >= 0) { if (reg != A1) mov_rr(j, A1, reg, 1); } else mov_ri(j, A1, pc);
+    if (j->creg != A0) mov_rr(j, A0, j->creg, 1);
+    rip_sym(j, 0x8D, A2, str_sym(j, why), 0);
     call_sym(j, symbol(j, "rt_trap")); b1(j, 0xCC);
     j->in->stats[3]++;
 }
@@ -1022,7 +1050,7 @@ static u32 pad_begin(J *j, const Pad *p) {
     if (p && !p->any_sp && !j->s.spok) {
         int h = j->s.h[SPG];
         if (h < 0) { h = RAX; load(j, h, G(j, SPG), 3, 0, 0); }
-        store(j, M(RSP, 0x48), h, 3); j->s.spok = 1;
+        store(j, M(RSP, j->fb + 0x28), h, 3); j->s.spok = 1;
     }
     return j->n;
 }
@@ -1042,13 +1070,13 @@ static void do_call(J *j, Ins *n, u32 pc) {
         defk(j, 30, in->base + pc + 4);                        /* (the target may be x30 itself: t stays locked and holds it) */
     }
     u64 mem = exact || p ? GALL : CALLMEM;
-    if (t >= 0 && t != RCX) {                                  /* the target to rcx now, while its host register still holds it */
+    if (t >= 0 && t != A0) {                                   /* the target to the first argument now, while its host register still holds it */
         u32 l = j->lock;
         vflush(j); clob(j);
-        if (j->hm[RCX]) { j->lock |= 1u << t; evict(j, RCX); }
-        mov_rr(j, RCX, t, 1); j->lock = l | 1u << RCX;
+        if (j->hm[A0]) { j->lock |= 1u << t; evict(j, A0); }
+        mov_rr(j, A0, t, 1); j->lock = l | 1u << A0;
     }
-    if (t >= 0) j->lock |= 1u << RCX;
+    if (t >= 0) j->lock |= 1u << A0;
     vflush(j); clob(j);
     flush(j, (u32)mem);
     for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) evict(j, h);
@@ -1056,15 +1084,15 @@ static void do_call(J *j, Ins *n, u32 pc) {
     u32 at = pad_begin(j, p);
     wants(j, (u32)n->use & (u32)mem, W_CALL);
     if (n->op == I_SVC) {
-        mov_ri(j, RDX, (u64)n->imm); if (j->creg != RCX) mov_rr(j, RCX, j->creg, 1);
+        mov_ri(j, A1, (u64)n->imm); if (j->creg != A0) mov_rr(j, A0, j->creg, 1);
         call_sym(j, symbol(j, "rt_svc"));
     } else if (n->op == I_BLR) {
-        call_sym(j, symbol(j, "rt_lookup")); mov_rr(j, RCX, j->creg, 1); rm_r(j, 0, 0, 0xFF, 2, RAX, 0);
+        call_sym(j, symbol(j, "rt_lookup")); mov_rr(j, A0, j->creg, 1); rm_r(j, 0, 0, 0xFF, 2, RAX, 0);
     } else if (!inside) {
-        mov_ri(j, RCX, in->base + (u64)n->imm); call_sym(j, symbol(j, "rt_lookup")); mov_rr(j, RCX, j->creg, 1); rm_r(j, 0, 0, 0xFF, 2, RAX, 0);
+        mov_ri(j, A0, in->base + (u64)n->imm); call_sym(j, symbol(j, "rt_lookup")); mov_rr(j, A0, j->creg, 1); rm_r(j, 0, 0, 0xFF, 2, RAX, 0);
     } else if (hooked(j, (u32)n->imm)) {
-        rip_sym(j, 0x8B, RAX, fsym(j, "rt_hook_", in->base + (u64)n->imm), 8); mov_rr(j, RCX, j->creg, 1); rm_r(j, 0, 0, 0xFF, 2, RAX, 0);
-    } else { mov_rr(j, RCX, j->creg, 1); call_sym(j, callee(j, (u32)n->imm)); }
+        rip_sym(j, 0x8B, RAX, fsym(j, "rt_hook_", in->base + (u64)n->imm), 8); mov_rr(j, A0, j->creg, 1); rm_r(j, 0, 0, 0xFF, 2, RAX, 0);
+    } else { mov_rr(j, A0, j->creg, 1); call_sym(j, callee(j, (u32)n->imm)); }
     pad_end(j, p, at);
     after_call(j, exact ? GALL : CALLER);
     if (in->xfer && n->op != I_SVC) j->s.fl = FL_CTX;
@@ -1074,17 +1102,17 @@ static void do_tail(J *j, i64 target, int h) {                /* a jump to anoth
     if (h >= 0) {
         int stub = j->ins[j->i].sk;                            /* an import stub: its target kept in a cache (rt_target) */
         j->lock |= 1u << h; flush(j, ~0u); vflush(j);
-        if (h != RCX) mov_rr(j, RCX, h, 1);
+        if (h != A0) mov_rr(j, A0, h, 1);
         if (!stub) flags_out(j);
         if (stub) {
             char s[64]; snprintf(s, sizeof s, "occ_%s_target", in->tag);
             u32 d = symbol(j, "$cache"); j->sym[d].sect = 3;
-            rip_sym(j, 0x8D, RDX, d, j->dn); j->dn += 16;
+            rip_sym(j, 0x8D, A1, d, j->dn); j->dn += 16;
             call_sym(j, symbol(j, s));
         } else call_sym(j, symbol(j, "rt_lookup"));
     } else {
         flush(j, ~0u); vflush(j); flags_out(j);
-        if (target < 0 || (u64)target >= in->img_len) { mov_ri(j, RCX, in->base + (u64)target); call_sym(j, symbol(j, "rt_lookup")); }
+        if (target < 0 || (u64)target >= in->img_len) { mov_ri(j, A0, in->base + (u64)target); call_sym(j, symbol(j, "rt_lookup")); }
         else if (hooked(j, (u32)target)) rip_sym(j, 0x8B, RAX, fsym(j, "rt_hook_", in->base + (u64)target), 8);
         else direct = 1;
     }
@@ -1092,6 +1120,7 @@ static void do_tail(J *j, i64 target, int h) {                /* a jump to anoth
     restore(j);
     if (direct) jmp_sym(j, callee(j, (u32)target));
     else { b1(j, 0x48); b1(j, 0xFF); b1(j, 0xE0); }           /* rex.w jmp rax: an epilogue's indirect tail jump, for the unwinder */
+    gone(j);
 }
 
 /* ------------------------------------------------------------------ conditions */
@@ -1598,7 +1627,7 @@ static int insn(J *j, Ins *n, u32 pc) {
     }
     case I_LXR: {
         int a = use(j, n->rn), d = fresh(j, rd);
-        store(j, M(RSP, 0x30), a, 3); load(j, d, M(a, 0), n->sz, 0, 0); store(j, M(RSP, 0x38), d, 3);
+        store(j, M(RSP, j->fb + 0x10), a, 3); load(j, d, M(a, 0), n->sz, 0, 0); store(j, M(RSP, j->fb + 0x18), d, 3);
         def(j, rd, d, n->sz < 3); break;
     }
     case I_SXR: {                                              /* rm = !(rn is the monitor's address && cas(it, the value read, rd)) */
@@ -1606,12 +1635,12 @@ static int insn(J *j, Ins *n, u32 pc) {
         evict(j, RAX); j->lock |= 1u << RAX;
         if (j->creg == RAX) die(j, "rax");
         int a = use(j, n->rn), v = use(j, rd), d = alloc(j, 0);
-        load(j, RAX, M(RSP, 0x38), 3, 0, 0);
-        rm_m(j, 0, 1, 0x3B, a, M(RSP, 0x30), 0);               /* cmp a, [monitor] */
+        load(j, RAX, M(RSP, j->fb + 0x18), 3, 0, 0);
+        rm_m(j, 0, 1, 0x3B, a, M(RSP, j->fb + 0x10), 0);               /* cmp a, [monitor] */
         b1(j, 0x75); u32 at = j->n; b1(j, 0);
         b1(j, 0xF0); rm_m(j, n->sz == 1 ? 0x66 : 0, n->sz == 3, n->sz ? 0x0FB1 : 0x0FB0, v, M(a, 0), n->sz == 0);
         j->t[at] = (u8)(j->n - at - 1);
-        setcc_r(j, NE_, d); rm_r(j, 0, 0, 0x0FB6, d, d, 1); store_imm(j, M(RSP, 0x30), 0, 3);
+        setcc_r(j, NE_, d); rm_r(j, 0, 0, 0x0FB6, d, d, 1); store_imm(j, M(RSP, j->fb + 0x10), 0, 3);
         def(j, n->rm, d, 1); break;
     }
     case I_FARITH: {
@@ -1731,7 +1760,7 @@ static int insn(J *j, Ins *n, u32 pc) {
     }
     case I_BL: case I_BLR: case I_SVC: do_call(j, n, pc); break;
     case I_FENCE: b1(j, 0x0F); b1(j, 0xAE); b1(j, 0xF0); break;
-    case I_CLREX: store_imm(j, M(RSP, 0x30), 0, 3); break;
+    case I_CLREX: store_imm(j, M(RSP, j->fb + 0x10), 0, 3); break;
     case I_HELP: {
         const Word *q = word_info(j->in, n->w); char s[64];
         vflush(j); clob(j);
@@ -1739,13 +1768,13 @@ static int insn(J *j, Ins *n, u32 pc) {
         flush(j, (u32)(n->use | 0));
         for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) evict(j, h);
         wants(j, (u32)n->use, W_HELP);
-        mov_rr(j, RCX, j->creg, 1); lea(j, RDX, M(RSP, 0x20), 1);
+        mov_rr(j, A0, j->creg, 1); lea(j, A1, M(RSP, j->fb), 1);
         snprintf(s, sizeof s, "ow_%s_%08x", j->in->tag, n->w); call_sym(j, symbol(j, s));
         after_call(j, n->def & GALL); j->in->stats[2]++; (void)q;
         break;
     }
     case I_TRAP: flush(j, ~0u); vflush(j); trap_code(j, j->in->base + pc, -1, n->sk); return 0;
-    case I_RET: flush(j, ~0u); vflush(j); flags_out(j); wants(j, ~0u, W_OUT); restore(j); b1(j, 0xC3); return 0;
+    case I_RET: flush(j, ~0u); vflush(j); flags_out(j); wants(j, ~0u, W_OUT); restore(j); b1(j, 0xC3); gone(j); return 0;
     }
     (void)k2;
     return 1;
@@ -1914,27 +1943,28 @@ static int analyse(J *j) {
     int last = j->ins[n - 1].op; if (!(last == I_B || last == I_BR || last == I_RET || last == I_TRAP) && !(j->start + j->size < in->img_len && in->entry[(j->start + j->size) >> 2] & E_ENTRY)) need_frame = 1;
 frame:
     j->framed = calls || need_frame;
-    j->creg = j->framed || shifts ? RBX : RCX;
-    static const u8 order[7] = {RDI, RSI, RBP, R14, R15, R12, R13};
-    int np = __builtin_popcountll(used & PERSIST), nn = __builtin_popcountll(used & ~PERSIST), kept = calls && !in->xfer, want = kept ? np : 0, scr = j->creg == RCX ? 6 : 7;
+    j->creg = j->framed || (shifts && A0 == RCX) ? RBX : A0;   /* (a shift's count is in cl) */
+    const u8 *order = CSO[SYSV];
+    int np = __builtin_popcountll(used & PERSIST), nn = __builtin_popcountll(used & ~PERSIST), kept = calls && !in->xfer, want = kept ? np : 0, scr = (j->creg == A0 ? 6 : 7) + (SYSV ? 2 : 0);
     if ((loops || n > 100) && nn + (kept ? 0 : np) > scr - 2) want += nn + (kept ? 0 : np) - (scr - 2);
-    if (want > 7) want = 7;
+    if (want > NCS) want = NCS;
     j->cs = 0; for (int k = 0; k < want; k++) j->cs |= 1u << order[k];
     j->nsave = (u8)(want + (j->creg == RBX));
     if (nans && !j->framed && j->nsave) { need_frame = 1; goto frame; }   /* (its helper calls: of a leaf's own, only if it saves nothing) */
     j->avail = (SCRATCH | j->cs) & ~(1u << j->creg);
-    if (j->framed) { j->frame = j->nsave & 1 ? 0x50 : 0x58; j->slots = 0x20; }
-    else { j->frame = 0; j->slots = 8 + 8 * j->nsave; }        /* (a leaf: the flags' slots in the caller's home space) */
+    j->fb = SYSV ? 0 : 0x20;
+    if (j->framed) { j->frame = j->fb + (j->nsave & 1 ? 0x30 : 0x38); j->slots = j->fb; }
+    else { j->frame = 0; j->slots = SYSV ? (u32)-16 : 8 + 8 * j->nsave; }   /* (a leaf: the flags' slots in the caller's home space, or in the red zone) */
     return 1;
 }
 
 static u32 unwind_info(J *j) {
-    static const u8 order[7] = {RDI, RSI, RBP, R14, R15, R12, R13};
-    int fr = j->frame ? j->frame == 0x50 ? 1 : 2 : 0;
+    const u8 *order = CSO[SYSV];
+    int fr = j->frame ? j->frame & 8 ? 2 : 1 : 0;
     if (!j->nsc && j->creg == RBX && j->plain_unwind[__builtin_popcount(j->cs)][fr]) return j->plain_unwind[__builtin_popcount(j->cs)][fr] - 1;
     u8 c[64]; int nc = 0, at = 0; u8 off[12]; int regs[12], nr = 0;
     if (j->creg == RBX) { at += 1; off[nr] = (u8)at; regs[nr++] = RBX; }
-    for (int k = 0; k < 7; k++) if (j->cs >> order[k] & 1) { at += order[k] >> 3 ? 2 : 1; off[nr] = (u8)at; regs[nr++] = order[k]; }
+    for (int k = 0; k < NCS; k++) if (j->cs >> order[k] & 1) { at += order[k] >> 3 ? 2 : 1; off[nr] = (u8)at; regs[nr++] = order[k]; }
     if (j->frame) { at += 4; c[nc++] = (u8)at; c[nc++] = (u8)(2 | (j->frame / 8 - 1) << 4); }   /* UWOP_ALLOC_SMALL */
     for (int k = nr - 1; k >= 0; k--) { c[nc++] = off[k]; c[nc++] = (u8)(regs[k] << 4); }        /* UWOP_PUSH_NONVOL */
     int codes = nc / 2; if (codes & 1) { c[nc++] = 0; c[nc++] = 0; }
@@ -1946,24 +1976,72 @@ static u32 unwind_info(J *j) {
 }
 static void urel(J *j, u32 at, u32 sym) { GROW(j->urel, j->nurel, j->curel, 1); j->urel[j->nurel].at = at; j->urel[j->nurel].sym = sym; j->urel[j->nurel++].type = 3; }
 
+/* (ELF) .eh_frame, in j->u: a CIE for the functions with a pad table and one for the rest, an FDE for every function (one
+   without, and a backtrace ends there), right at every instruction, the ways out too. */
+static const u8 DW[16] = {0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15};   /* DWARF's numbers of the host registers */
+static void u1(J *j, u32 v) { GROW(j->u, j->un, j->ucap, 1); j->u[j->un++] = (u8)v; }
+static void u4(J *j, u32 v) { GROW(j->u, j->un, j->ucap, 4); memcpy(j->u + j->un, &v, 4); j->un += 4; }
+static void uref(J *j, u32 sym, u32 add) { GROW(j->urel, j->nurel, j->curel, 1); j->urel[j->nurel].at = j->un; j->urel[j->nurel].sym = sym; j->urel[j->nurel++].type = 2; u4(j, add); }
+static u32 fde_len(J *j) { u32 at = j->un; u4(j, 0); return at; }
+static void fde_end(J *j, u32 at) { while ((j->un - at) & 7) u1(j, 0); u32 v = j->un - at - 4; memcpy(j->u + at, &v, 4); }
+static u32 fde_pc;                                            /* (the function's offset the program written so far has come to) */
+static void fde_to(J *j, u32 pc) {
+    u32 d = pc - fde_pc; fde_pc = pc;
+    if (!d) return;
+    if (d < 64) u1(j, 0x40 | d); else if (d < 256) { u1(j, 2); u1(j, d); } else if (d < 65536) { u1(j, 3); u1(j, d & 0xFF); u1(j, d >> 8); } else { u1(j, 4); u4(j, d); }
+}
+static void fde_at(J *j, u32 pc, u32 cfa) { fde_to(j, pc); u1(j, 0x0E); u1(j, cfa); }   /* from there CFA = rsp + cfa (< 128) */
+static u32 fde_begin(J *j, u32 begin, u32 end, int pads, u32 lsda) {
+    u32 text = symbol(j, "$text"); j->sym[text].sect = 1;
+    if (!j->cie[pads]) {
+        char name[64]; u32 at = fde_len(j); u4(j, 0); u1(j, 1);
+        u1(j, 'z'); if (pads) u1(j, 'P'), u1(j, 'L'); u1(j, 'R'); u1(j, 0);
+        u1(j, 1); u1(j, 0x78); u1(j, 16);                     /* code by 1, data by -8, the return address' column */
+        if (pads) { u1(j, 7); u1(j, 0x1B); snprintf(name, sizeof name, "occ_%s_personality", j->in->tag); uref(j, symbol(j, name), 0); u1(j, 0x1B); } else u1(j, 1);
+        u1(j, 0x1B);                                          /* (pointers: 32 bits from where they stand) */
+        u1(j, 0x0C); u1(j, 7); u1(j, 8); u1(j, 0x90); u1(j, 1);   /* CFA = rsp + 8, the return address at CFA - 8 */
+        fde_end(j, at); j->cie[pads] = at + 1;
+    }
+    u32 at = fde_len(j); u4(j, j->un - (j->cie[pads] - 1));
+    uref(j, text, begin); u4(j, end - begin);
+    if (pads) { u32 s = symbol(j, "$pads"); j->sym[s].sect = 5; u1(j, 4); uref(j, s, lsda); } else u1(j, 0);
+    fde_pc = 0;
+    return at;
+}
+static void frame_info(J *j, u32 begin, u32 end, u32 lsda) {
+    const u8 *order = CSO[SYSV]; u32 at = 0, cfa = 8, r = fde_begin(j, begin, end, j->nsc != 0, lsda);
+    if (j->creg == RBX) { at += 1; cfa += 8; fde_at(j, at, cfa); u1(j, 0x80 | DW[RBX]); u1(j, cfa / 8); }
+    for (int k = 0; k < NCS; k++) if (j->cs >> order[k] & 1) { at += order[k] >> 3 ? 2 : 1; cfa += 8; fde_at(j, at, cfa); u1(j, 0x80 | DW[order[k]]); u1(j, cfa / 8); }
+    if (j->frame) { at += 4; cfa += j->frame; fde_at(j, at, cfa); }
+    for (u32 k = 0; k < j->nex; k++) {
+        u32 p = j->ex[k].at - begin, c = cfa, more = j->ex[k].end < end;
+        if (more) { fde_to(j, p); u1(j, 0x0A); }              /* remember_state */
+        if (j->frame) { p += 4; c -= j->frame; fde_at(j, p, c); }
+        for (int q = NCS - 1; q >= 0; q--) if (j->cs >> order[q] & 1) { p += order[q] >> 3 ? 2 : 1; c -= 8; fde_at(j, p, c); }
+        if (j->creg == RBX) { p += 1; c -= 8; fde_at(j, p, c); }
+        if (more) { fde_to(j, j->ex[k].end - begin); u1(j, 0x0B); }   /* restore_state */
+    }
+    fde_end(j, r);
+}
+
 static int function(J *j, Fn f) {
     In *in = j->in; j->start = f.start; j->size = f.size;
-    j->nfix = j->nstub = j->nsc = j->nto = j->ntl = 0; j->arena_used = 0; j->fcmp = -1; j->vlock = 0; j->bad = 0;
+    j->nfix = j->nstub = j->nsc = j->nto = j->ntl = j->nex = 0; j->arena_used = 0; j->fcmp = -1; j->vlock = 0; j->bad = 0;
     if (!analyse(j)) return 0;
     reserve(j, 256);
     while (j->n & 15) b1(j, 0xCC);
-    u32 begin = j->n; static const u8 order[7] = {RDI, RSI, RBP, R14, R15, R12, R13};
+    u32 begin = j->n; const u8 *order = CSO[SYSV];
     if (j->creg == RBX) b1(j, 0x53);
-    for (int k = 0; k < 7; k++) if (j->cs >> order[k] & 1) { if (order[k] >> 3) b1(j, 0x41); b1(j, 0x50 | (order[k] & 7)); }
+    for (int k = 0; k < NCS; k++) if (j->cs >> order[k] & 1) { if (order[k] >> 3) b1(j, 0x41); b1(j, 0x50 | (order[k] & 7)); }
     if (j->frame) alu_ri(j, SUB, RSP, (i32)j->frame, 1);
-    if (j->creg == RBX) mov_rr(j, RBX, RCX, 1);
+    if (j->creg == RBX) mov_rr(j, RBX, A0, 1);
     empty(&j->s); memset(j->hm, 0, sizeof j->hm);
     if (j->framed) {
         int flags = (j->b[0].in & FLAGS) != 0 && !in->xfer;                 /* the statement helpers read the flags' slots as 32-bit words */
         for (u32 i = 0; i < j->nins && !flags; i++) if (j->ins[i].op == I_HELP && j->ins[i].use & FLAGS) flags = 1;
         if (flags) j->s.fs = 15;
-        if (flags) { store_imm(j, M(RSP, 0x20), 0, 3); store_imm(j, M(RSP, 0x28), 0, 3); }
-        if (j->has_ex) for (int k = 0; k < 3; k++) store_imm(j, M(RSP, 0x30 + 8 * k), 0, 3);
+        if (flags) { store_imm(j, M(RSP, j->fb), 0, 3); store_imm(j, M(RSP, j->fb + 8), 0, 3); }
+        if (j->has_ex) for (int k = 0; k < 3; k++) store_imm(j, M(RSP, j->fb + 0x10 + 8 * k), 0, 3);
     } else if (j->b[0].in & FLAGS && !in->xfer) { j->s.fs = 15; for (int k = 0; k < 4; k++) store_imm(j, slot(j, k), 0, 2); }
     if (in->nenter) {                                         /* a test's: start where the context's `thread` says, its flags from there too */
         u32 e0 = enter_from(in, j->start), k0 = e0;
@@ -2113,7 +2191,7 @@ static int function(J *j, Fn f) {
             }
             if (n->op == I_TRAP && n->sk == 5) { flush(j, ~0u); vflush(j); static const char why[] = "jump table could not be resolved statically";
                 if (!j->str_at[5]) { GROW(j->r, j->rn, j->rcap, sizeof why); memcpy(j->r + j->rn, why, sizeof why); u32 s = symbol(j, "$why5"); j->sym[s].sect = 2; j->sym[s].value = j->rn; j->str_at[5] = s + 1; j->rn += sizeof why; }
-                mov_ri(j, RDX, in->base + pc); mov_rr(j, RCX, j->creg, 1); rip_sym(j, 0x8D, R8, j->str_at[5] - 1, 0); call_sym(j, symbol(j, "rt_trap")); b1(j, 0xCC); falls = 0; break; }
+                mov_ri(j, A1, in->base + pc); mov_rr(j, A0, j->creg, 1); rip_sym(j, 0x8D, A2, j->str_at[5] - 1, 0); call_sym(j, symbol(j, "rt_trap")); b1(j, 0xCC); falls = 0; break; }
             falls = insn(j, n, pc);
             if (!falls) break;
             if (n->def & FLAGS && n->op != I_BL && n->op != I_BLR) j->s.fs = n->op == I_HELP ? (u8)(j->s.fs | n->def >> 32 & 15) : j->s.fl == FL_SLOT && j->fcmp < 0 ? (u8)(j->la[i] >> 32 & 15) : 0;
@@ -2131,7 +2209,12 @@ static int function(J *j, Fn f) {
         if (end < in->img_len && in->entry[end >> 2] & E_ENTRY) do_tail(j, end, -1);
         else { flush(j, ~0u); vflush(j); trap_code(j, in->base + end, -1, 4); }
     }
-    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target != ~2u) {
+    if (in->elf) for (u32 k = 0; k < j->nsc; k++) {            /* an exception comes here with itself in rax: it ends, and on at the pad */
+        if (k && j->sc[k - 1].lp == j->sc[k].lp) { j->sc[k].land = j->sc[k - 1].land; continue; }
+        GROW(j->stub, j->nstub, j->cstub, 1); memset(&j->stub[j->nstub], 0, sizeof(Stub));
+        j->stub[j->nstub].target = ~3u; j->stub[j->nstub].at = (i32)BLOCK(j->sc[k].lp); j->sc[k].land = j->nstub++;
+    }
+    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target != ~2u && j->stub[k].target != ~3u) {
         FOR(j, FOR_STUB, k);
         Stub st = j->stub[k]; reserve(j, 4096); j->vlock = 0;
         j->stub[k].at = (i32)j->n; setstate(j, st.s); j->lock = 0; j->lb = j->lnow = GALL; j->i = j->nins - 1; j->cur = j->nb - 1;
@@ -2150,11 +2233,12 @@ static int function(J *j, Fn f) {
         if (!j->framed) alu_ri(j, SUB, RSP, 0x28, 1);
         for (int x = 0; x < 6; x++) if (j->s.xv[x] >= 0) vput(j, x);
         for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1) for (u32 m = j->hm[h]; m; m &= m - 1) { int g = __builtin_ctz(m); if (j->s.dirty >> g & 1) store(j, G(j, g), h, 3); }
-        if (j->creg == RCX) store(j, M(RSP, 0x20), RCX, 3); else mov_rr(j, RCX, j->creg, 1);
-        mov_ri(j, RDX, j->ins[st.at].w);
+        u32 own = SYSV ? 0 : 0x20;                             /* (a leaf's context pointer: below its flags' slots, which are above the 0x28 bytes or in their last 16) */
+        if (j->creg == A0) store(j, M(RSP, own), A0, 3); else mov_rr(j, A0, j->creg, 1);
+        mov_ri(j, A1, j->ins[st.at].w);
         if (j->s.vc != ~0u) WRONG(W_HELP);                       /* (it reads its operands in the context) */
         snprintf(name, sizeof name, "occ_%s_fp", in->tag); call_sym(j, symbol(j, name));
-        if (j->creg == RCX) load(j, RCX, M(RSP, 0x20), 3, 0, 0);
+        if (j->creg == A0) load(j, A0, M(RSP, own), 3, 0, 0);
         for (int h = 0; h < 16; h++) if (SCRATCH >> h & 1 && j->hm[h]) {
             int g = __builtin_ctz(j->hm[h]);
             if (!(j->la[st.at] >> g & 1)) j->s.tc |= 1u << g;  /* (for the check: nobody needs it any more) */
@@ -2164,10 +2248,18 @@ static int function(J *j, Fn f) {
         rm_m(j, 0, 0, 0x0F28, st.x, M(j->creg, VOFF(j->ins[st.at].rd)), 0);
         if (!j->framed) alu_ri(j, ADD, RSP, 0x28, 1);
         b1(j, 0xE9); { i32 v = (i32)st.back - (i32)j->n - 4; b4(j, (u32)v); }
-        if (!j->framed) {
+        if (!j->framed && in->elf) {
+            u32 r = fde_begin(j, (u32)j->stub[k].at, j->n, 0, 0);
+            fde_at(j, 4, 8 + 0x28); fde_at(j, j->n - 5 - (u32)j->stub[k].at, 8); fde_end(j, r);
+        } else if (!j->framed) {
             if (!j->stub_unwind) { static const u8 ui[8] = {1, 4, 1, 0, 4, 0x42, 0, 0}; GROW(j->u, j->un, j->ucap, 8); memcpy(j->u + j->un, ui, 8); j->stub_unwind = j->un + 1; j->un += 8; }
             GROW(j->pd, j->npd, j->cpd, 1); j->pd[j->npd].begin = (u32)j->stub[k].at; j->pd[j->npd].end = j->n; j->pd[j->npd++].unwind = j->stub_unwind - 1;
         }
+    }
+    for (u32 k = 0; k < j->nstub; k++) if (j->stub[k].target == ~3u) {                /* (last: what is before them is what the convention makes in a Windows object too) */
+        char name[64]; u32 t = (u32)j->stub[k].at; reserve(j, 64);
+        j->stub[k].at = (i32)j->n; mov_rr(j, RDI, RAX, 1);
+        snprintf(name, sizeof name, "occ_%s_caught", in->tag); call_sym(j, symbol(j, name)); jump(j, -1, t);
     }
     FOR(j, FOR_FUNCTION, 0);
     for (u32 k = 0; k < j->nfix; k++) {
@@ -2180,7 +2272,20 @@ static int function(J *j, Fn f) {
     }
     u32 end = leaf_end ? leaf_end : j->n;
     /* unwind data; the landing pads' scope table and filters: LONG filter(EXCEPTION_POINTERS *, frame) { return rt_eh_filter(ep, sp, lp); } */
-    if (j->nsave || j->frame) {
+    if (in->elf) {
+        u32 at = 0;
+        if (j->nsc) {
+            while (j->nlp & 7) { GROW(j->lp, j->nlp, j->clp, 1); j->lp[j->nlp++] = 0; }
+            at = j->nlp; GROW(j->lp, j->nlp, j->clp, 8 + 24 * j->nsc);
+            u32 head[2] = {j->nsc, j->fb + 0x28}; memcpy(j->lp + j->nlp, head, 8); j->nlp += 8;
+            for (u32 k = 0; k < j->nsc; k++) {
+                Scope *s = &j->sc[k]; u64 lp = in->base + s->lp;
+                u32 rec[4] = {s->begin - begin, s->end - begin, (u32)j->stub[s->land].at - begin, s->any};
+                memcpy(j->lp + j->nlp, rec, 16); memcpy(j->lp + j->nlp + 16, &lp, 8); j->nlp += 24;
+            }
+        }
+        frame_info(j, begin, end, at);
+    } else if (j->nsave || j->frame) {
         u32 ui = unwind_info(j);
         if (j->nsc) {
             u32 text = symbol(j, "$text"); j->sym[text].sect = 1;
@@ -2192,7 +2297,7 @@ static int function(J *j, Fn f) {
                 if (s->lp != last_lp || s->any != last_any) {
                     /* (one filter for neighbouring calls with the same pad) */
                     at = j->n; last_lp = s->lp; last_any = s->any;
-                    if (s->any) mov_ri(j, RDX, ~0ull); else load(j, RDX, M(RDX, 0x48), 3, 0, 0);
+                    if (s->any) mov_ri(j, RDX, ~0ull); else load(j, RDX, M(RDX, j->fb + 0x28), 3, 0, 0);   /* (Windows' own call: its convention) */
                     mov_ri(j, R8, in->base + s->lp); jmp_sym(j, symbol(j, "rt_eh_filter"));
                 }
                 u32 rec[4] = {s->begin, s->end, at, (u32)j->b[BLOCK(s->lp)].at};
@@ -2201,7 +2306,7 @@ static int function(J *j, Fn f) {
         }
         GROW(j->pd, j->npd, j->cpd, 1); j->pd[j->npd].begin = begin; j->pd[j->npd].end = end; j->pd[j->npd++].unwind = ui;
     }
-    u32 s = fsym(j, in->open ? "g_" : "f_", in->base + f.start); j->sym[s].sect = 1; j->sym[s].value = begin;
+    u32 s = fsym(j, in->open ? "g_" : "f_", in->base + f.start); j->sym[s].sect = 1; j->sym[s].value = begin; j->sym[s].size = end - begin;
     in->stats[1] += j->n - begin;
     return 1;
 }
@@ -2211,6 +2316,63 @@ static void put_relocs(FILE *f, const Rel *r, u32 n) {
     u8 e[10]; u16 t;
     if (n > 0xFFFE) { u32 c = n + 1, z = 0; t = 0; memcpy(e, &c, 4); memcpy(e + 4, &z, 4); memcpy(e + 8, &t, 2); fwrite(e, 1, 10, f); }
     for (u32 k = 0; k < n; k++) { memcpy(e, &r[k].at, 4); memcpy(e + 4, &r[k].sym, 4); memcpy(e + 8, &r[k].type, 2); fwrite(e, 1, 10, f); }
+}
+static int write_elf(J *j, FILE *f) {
+    enum { TEXT = 1, RODATA, BSS, EH, PADS, CNT, RTEXT, REH, STACK, SYMS, STRS, NAMES, NSEC };
+    static const char names[] = "\0.text\0.rodata\0.bss\0.eh_frame\0.rodata.occ_pads\0.occcnt\0.rela.text\0.rela.eh_frame\0.note.GNU-stack\0.symtab\0.strtab\0.shstrtab";
+    typedef struct { u32 name, type; u64 flags, addr, off, size; u32 link, info; u64 align, ent; } Shdr;
+    typedef struct { u32 name; u8 info, other; u16 sect; u64 value, size; } Sym;
+    typedef struct { u64 at, info; i64 add; } Rela;
+    /* symbols: this object's own ($...) first, as ELF wants them; the others hidden (they are all the game's or its library's) */
+    u32 *of = malloc((j->nsym + 1) * 4), n = 1, own, str = 1; Sym *sy = calloc(j->nsym + 1, sizeof *sy); char *st = malloc(j->nnames + 1);
+    st[0] = 0; own = 1;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) own = n;
+        for (u32 k = 0; k < j->nsym; k++) {
+            const char *nm = j->names + j->sym[k].name; size_t len = strlen(nm) + 1; int is = j->sym[k].sect;
+            if ((nm[0] != '$') != pass) continue;
+            Sym *q = &sy[n]; of[k] = n++; memcpy(st + str, nm, len); q->name = str; str += (u32)len;
+            q->info = (u8)(pass << 4 | (is == TEXT && pass ? 2 : 0)); q->other = (u8)(pass ? 2 : 0); q->sect = (u16)is; q->value = j->sym[k].value; q->size = j->sym[k].size;
+        }
+    }
+    /* a reference counts from the end of its 4 bytes (or 4 further on, type 8: an immediate behind it) with what is in them; ELF's from where it stands */
+    Rela *rt = malloc((j->nrel + 1) * sizeof *rt), *ru = malloc((j->nurel + 1) * sizeof *ru);
+    for (u32 k = 0; k < j->nrel; k++) {
+        const Rel *r = &j->rel[k]; i32 add; u8 op = j->t[r->at - 1]; memcpy(&add, j->t + r->at, 4); memset(j->t + r->at, 0, 4);
+        rt[k].at = r->at; rt[k].info = (u64)of[r->sym] << 32 | (op == 0xE8 || op == 0xE9 ? 4 : 2); rt[k].add = (i64)add - r->type;
+    }
+    for (u32 k = 0; k < j->nurel; k++) {
+        const Rel *r = &j->urel[k]; i32 add; memcpy(&add, j->u + r->at, 4); memset(j->u + r->at, 0, 4);
+        ru[k].at = r->at; ru[k].info = (u64)of[r->sym] << 32 | 2; ru[k].add = add;
+    }
+    struct { u32 type; u64 flags; const void *data; u64 size; u32 link, info; u64 align, ent; } s[NSEC] = {
+        [TEXT] = {1, 6, j->t, j->n, 0, 0, 16, 0}, [RODATA] = {1, 2, j->r, j->rn, 0, 0, 8, 0}, [BSS] = {8, 3, 0, j->dn, 0, 0, 16, 0},
+        [EH] = {0x70000001, 2, j->u, j->un, 0, 0, 8, 0}, [PADS] = {1, 2, j->lp, j->nlp, 0, 0, 8, 0}, [CNT] = {1, 3, j->cnt, 8ull * j->ncnt, 0, 0, 16, 0},
+        [RTEXT] = {4, 0x40, rt, j->nrel * sizeof *rt, SYMS, TEXT, 8, sizeof *rt}, [REH] = {4, 0x40, ru, j->nurel * sizeof *ru, SYMS, EH, 8, sizeof *ru},
+        [STACK] = {1, 0, 0, 0, 0, 0, 1, 0}, [SYMS] = {2, 0, sy, n * sizeof *sy, STRS, own, 8, sizeof *sy}, [STRS] = {3, 0, st, str, 0, 0, 1, 0},
+        [NAMES] = {3, 0, names, sizeof names, 0, 0, 1, 0}};
+    Shdr h[NSEC]; memset(h, 0, sizeof h);
+    u64 at = 64; const char *nm = names;
+    for (int k = 1; k < NSEC; k++) {
+        nm += strlen(nm) + 1; at = (at + 15) & ~15ull;
+        h[k].name = (u32)(nm - names); h[k].type = s[k].type; h[k].flags = s[k].flags; h[k].off = at; h[k].size = s[k].size;
+        h[k].link = s[k].link; h[k].info = s[k].info; h[k].align = s[k].align; h[k].ent = s[k].ent;
+        if (s[k].type != 8) at += s[k].size;
+    }
+    at = (at + 15) & ~15ull;
+    u8 e[64] = {0x7F, 'E', 'L', 'F', 2, 1, 1}; u16 v2; u32 v4 = 1;
+    v2 = 1; memcpy(e + 16, &v2, 2); v2 = 62; memcpy(e + 18, &v2, 2); memcpy(e + 20, &v4, 4); memcpy(e + 40, &at, 8);
+    v2 = 64; memcpy(e + 52, &v2, 2); memcpy(e + 58, &v2, 2); v2 = NSEC; memcpy(e + 60, &v2, 2); v2 = NAMES; memcpy(e + 62, &v2, 2);
+    fwrite(e, 1, 64, f);
+    u64 done = 64; static const u8 zero[16];
+    for (int k = 1; k <= NSEC; k++) {
+        u64 to = k < NSEC ? h[k].off : at;
+        fwrite(zero, 1, (size_t)(to - done), f); done = to;
+        if (k < NSEC && s[k].type != 8 && s[k].size) { fwrite(s[k].data, 1, (size_t)s[k].size, f); done += s[k].size; }
+    }
+    fwrite(h, sizeof *h, NSEC, f);
+    free(of); free(sy); free(st); free(rt); free(ru);
+    int ok = !ferror(f); return !fclose(f) && ok;
 }
 static int write_object(J *j) {
     FILE *f = fopen(j->in->path, "wb");
@@ -2224,6 +2386,7 @@ static int write_object(J *j) {
         else j->rel[kept++] = r;
     }
     j->nrel = kept;
+    if (j->in->elf) return write_elf(j, f);
     if (j->npd) { text = symbol(j, "$text"); j->sym[text].sect = 1; }
     u32 xd = 0; if (j->npd) { xd = symbol(j, "$xdata"); j->sym[xd].sect = 4; }
     Rel *pr = malloc((j->npd * 3 + 1) * sizeof(Rel)); u32 npr = 0;
@@ -2262,7 +2425,7 @@ static int write_object(J *j) {
 
 /* ------------------------------------------------------------------ entry points */
 /* The distinct words of the functions that are not compiled here (occ_opt.py asks the lifter what they are). Returns their number. */
-__declspec(dllexport) u64 occ_scan(const In *in, u32 *out, u64 cap) {
+EXPORT u64 occ_scan(const In *in, u32 *out, u64 cap) {
     u32 size = 1 << 16, n = 0, *h = calloc(size, 4); u8 zero = 0;
     for (u64 k = 0; k < in->nfn; k++) for (u32 pc = in->fn[k].start; pc + 4 <= in->fn[k].start + in->fn[k].size; pc += 4) {
         u32 w; Ins q; memcpy(&w, in->img + pc, 4); decode(in, pc, w, &q);
@@ -2282,16 +2445,17 @@ __declspec(dllexport) u64 occ_scan(const In *in, u32 *out, u64 cap) {
     return n;
 }
 /* Compile the functions into one object. Returns how many (in->result says which), or ~0 when it could not be written. */
-__declspec(dllexport) u64 occ_compile(In *in) {
+EXPORT u64 occ_compile(In *in) {
     J *j = calloc(1, sizeof *j); u64 done = 0; j->in = in;
     for (u64 k = 0; k < in->nfn; k++) {
-        u32 n = j->n, nrel = j->nrel, un = j->un, nurel = j->nurel, npd = j->npd, ncnt = j->ncnt; u64 nmissing = in->nmissing;
+        u32 n = j->n, nrel = j->nrel, un = j->un, nurel = j->nurel, npd = j->npd, ncnt = j->ncnt, nlp = j->nlp; u64 nmissing = in->nmissing;
         in->result[k] = !function(j, in->fn[k]) || j->bad;
         if (j->bad) {                                          /* (as if it had not been written) */
-            j->n = n; j->nrel = nrel; j->un = un; j->nurel = nurel; j->npd = npd; j->ncnt = ncnt; in->nmissing = nmissing;
+            j->n = n; j->nrel = nrel; j->un = un; j->nurel = nurel; j->npd = npd; j->ncnt = ncnt; j->nlp = nlp; in->nmissing = nmissing;
             for (int a = 0; a < 8; a++) for (int b = 0; b < 3; b++) if (j->plain_unwind[a][b] > un) j->plain_unwind[a][b] = 0;
             if (j->stub_unwind > un) j->stub_unwind = 0;
-            u32 s = fsym(j, in->open ? "g_" : "f_", in->base + in->fn[k].start); j->sym[s].sect = 0; j->sym[s].value = 0;
+            for (int a = 0; a < 2; a++) if (j->cie[a] > un) j->cie[a] = 0;
+            u32 s = fsym(j, in->open ? "g_" : "f_", in->base + in->fn[k].start); j->sym[s].sect = 0; j->sym[s].value = j->sym[s].size = 0;
             in->stats[4]++;
         }
         done += !in->result[k];
@@ -2299,6 +2463,6 @@ __declspec(dllexport) u64 occ_compile(In *in) {
     if (done && !write_object(j)) done = ~0ull;
     for (u32 k = 0; k < j->narena; k++) free(j->arena[k]);
     free(j->arena); free(j->t); free(j->r); free(j->u); free(j->rel); free(j->urel); free(j->pd); free(j->cnt); free(j->names); free(j->sym); free(j->hash);
-    free(j->ins); free(j->la); free(j->blk_of); free(j->b); free(j->fix); free(j->stub); free(j->sc); free(j->to); free(j->tl); free(j);
+    free(j->ins); free(j->la); free(j->blk_of); free(j->b); free(j->fix); free(j->stub); free(j->sc); free(j->to); free(j->tl); free(j->lp); free(j->ex); free(j);
     return done;
 }

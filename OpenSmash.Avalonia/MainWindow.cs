@@ -25,7 +25,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(string[] args,string? launcherDirectory=null,bool enableBackgroundActions=true)
     {
         _backgroundActions=enableBackgroundActions;
-        Title="OpenSmash";WindowDecorations=Avalonia.Controls.WindowDecorations.None;CanResize=true;MinWidth=640;MinHeight=360;
+        Title=Updater.WindowTitle("OpenSmash");WindowDecorations=Avalonia.Controls.WindowDecorations.None;CanResize=true;MinWidth=640;MinHeight=360;
         Background=Avalonia.Media.Brush.Parse("#050505");Width=1440;Height=810;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Content=Surface;
         InitializeWindowsChrome();
@@ -234,14 +234,21 @@ public sealed partial class MainWindow : Window
         {
             exit=await ProcessRunner.Run(Commands.Install(p,options),line=>{_beta?.Line(line);Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line));},_installerCancel.Token,
                 logPath:p.PathIn("build","logs","installer_window.log"),inputReady:writer=>_installerInput=writer,
-                environment:Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall));
+                environment:Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall,shadersNext:options.Shaders));
             // (macOS: Metal makes its own shaders as it plays, ShadersDone; tools/shader_aot.py has nothing to do there.)
             if(exit==0&&p.IsBuilt&&options.Shaders&&p.Platform!=DesktopPlatform.Windows&&p.Platform!=DesktopPlatform.MacOS)
             {
-                _installerInput=null;_shaderPriority=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _beta?.Line(ShaderQuestion.Asked);Surface.ReceiveInstallLine(ShaderQuestion.Asked);string priority=await _shaderPriority.Task.WaitAsync(_installerCancel.Token);_shaderPriority=null;_beta?.Line("shader priority: "+priority);
+                // Linux: only what the menus draw with is waited for, most of it made while the game was compiled; the rest is made in the
+                // background once the install has ended (AskShaders), so there is no priority to choose. With DXVK: all of it, as before.
+                bool menus=OperatingSystem.IsLinux()&&!Core.ShaderWarm.Dxvk(Surface.GetSetting("renderer"),p.PathIn("dump","shadercache"));
+                _installerInput=null;string priority="high";
+                if(!menus)
+                {
+                    _shaderPriority=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _beta?.Line(ShaderQuestion.Asked);Surface.ReceiveInstallLine(ShaderQuestion.Asked);priority=await _shaderPriority.Task.WaitAsync(_installerCancel.Token);_shaderPriority=null;_beta?.Line("shader priority: "+priority);
+                }
                 Surface.BeginShaderStep();
-                exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),
+                exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority,..(menus?new[]{"--menus"}:[])],p.Root),
                     line=>Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line)),_installerCancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));
             }
         }
@@ -250,6 +257,7 @@ public sealed partial class MainWindow : Window
         finally{_shaderPriority=null;_installerInput=null;_installerCancel.Dispose();_installerCancel=null;Surface.EndInstall(exit);
             if(_beta!=null){var (wrong,step)=Surface.InstallFailureInfo();BetaOver(p,exit==0,exit,exit==130?"stopped":wrong,step,p.PathIn("build","logs","installer_window.log"));}
             if(exit!=0&&exit!=130&&!_closeAfterInstall)ReportInstallStop(p,exit);Surface.SetProject(p);if(_closeAfterInstall)Close();}
+        if(exit==0&&options.Shaders&&OperatingSystem.IsLinux())_=AskShaders();
     }
     async Task Play()
     {
@@ -277,6 +285,7 @@ public sealed partial class MainWindow : Window
             var ticket=await AccountPassForGame(p.Root);
             PresenceStop();   // (the game's own Rich Presence takes over; MainWindow.Discord.cs)
             int exit;
+            if(OperatingSystem.IsLinux())PowerSession.BeforeGame();
             DateTime started=DateTime.UtcNow;
             try
             {

@@ -28,8 +28,8 @@ import os
 import struct
 import sys
 
-from Cryptodome.Cipher import AES
-from Cryptodome.Util import Counter
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aes_ctr  # noqa: E402
 
 try:
     from compression.zstd import ZstdDecompressor, decompress as zstd_decompress   # Python 3.14
@@ -86,12 +86,8 @@ def encrypt(secs, off, data, starts=None):
             continue
         a = lo & ~0xF                          # (CTR works in 16-byte steps)
         pad = lo - a
-        c = Counter.new(64, prefix=ctr[:8], initial_value=a >> 4)
-        if pad:
-            enc = AES.new(key, AES.MODE_CTR, counter=c).encrypt(bytes(pad) + bytes(out[lo - off:hi - off]))
-            out[lo - off:hi - off] = enc[pad:]
-        else:
-            out[lo - off:hi - off] = AES.new(key, AES.MODE_CTR, counter=c).encrypt(memoryview(out)[lo - off:hi - off])
+        piece = bytes(pad) + bytes(out[lo - off:hi - off]) if pad else memoryview(out)[lo - off:hi - off]
+        out[lo - off:hi - off] = memoryview(aes_ctr.crypt(key, ctr[:8] + (a >> 4).to_bytes(8, "big"), piece))[pad:]
     return out
 
 
@@ -109,6 +105,44 @@ class Body:
             off, data = off + n, data[n:]
         if data:
             self.dst.write(encrypt(secs, off, data, starts))
+
+
+def beside(items, room=2):
+    """items, which on a Mac are made in a thread of their own, up to `room` of them ahead: a package's reading, its
+    decompression and its writing go on at once there (none of the three holds Python's lock). Elsewhere: items."""
+    if sys.platform != "darwin":
+        yield from items
+        return
+    import queue
+    import threading
+    ready, stop = queue.Queue(room), threading.Event()
+
+    def make():
+        failed = None
+        try:
+            for item in items:
+                ready.put((item, None, False))
+                if stop.is_set():
+                    break
+        except BaseException as e:   # (said where the items are used)
+            failed = e
+        ready.put((None, failed, True))
+
+    thread = threading.Thread(target=make, daemon=True)
+    thread.start()
+    last = False
+    try:
+        while not last:
+            item, failed, last = ready.get()
+            if failed:
+                raise failed
+            if not last:
+                yield item
+    finally:   # (left before its end, by an error where the items are used: the thread ends too, the file it reads may be closed)
+        stop.set()
+        while not last:
+            last = ready.get()[2]
+        thread.join()
 
 
 def ncz_to_nca(src, start, size, dst, body=None, end=0):
@@ -135,30 +169,43 @@ def ncz_to_nca(src, start, size, dst, body=None, end=0):
         _ver, _typ, _u, exp, nblk, total = struct.unpack("<BBBBIQ", src.read(16))
         sizes = struct.unpack("<%dI" % nblk, src.read(4 * nblk))
         bsize = 1 << exp
-        for i, cs in enumerate(sizes):
-            raw = src.read(cs)
-            want = min(bsize, 0x4000 + total - off) if i == nblk - 1 else bsize
-            data = raw if cs >= want else zstd_decompress(raw)
-            to.write(secs, off, data, starts)
-            off += len(data)
+
+        def plain():
+            at = off
+            for i, raw in enumerate(beside(src.read(cs) for cs in sizes)):
+                want = min(bsize, 0x4000 + total - at) if i == nblk - 1 else bsize
+                data = raw if sizes[i] >= want else zstd_decompress(raw)
+                yield data
+                at += len(data)
     else:
         src.seek(pos)
-        left = start + size - pos
-        d = ZstdDecompressor()
-        while left > 0:
-            piece = src.read(min(CHUNK, left))
-            if not piece:
-                break
-            left -= len(piece)
-            data = d.decompress(piece)
-            if data:
-                to.write(secs, off, data, starts)
-                off += len(data)
+
+        def pieces():
+            left = start + size - pos
+            while left > 0:
+                piece = src.read(min(CHUNK, left))
+                if not piece:
+                    break
+                left -= len(piece)
+                yield piece
+
+        def plain():
+            d = ZstdDecompressor()
+            for piece in beside(pieces()):
+                data = d.decompress(piece)
+                if data:
+                    yield data
+    for data in beside(plain()):
+        to.write(secs, off, data, starts)
+        off += len(data)
     return off
 
 
 def make_sparse(f):
-    """The open file marked sparse (Windows; the parts never written take no disk). False where it can't be."""
+    """The open file marked sparse (Windows; the parts never written take no disk). False where it can't be. APFS leaves
+    out what was never written of any file; a Mac's disk that does not (exFAT) holds zeros there, which read the same."""
+    if sys.platform == "darwin":
+        return True
     if sys.platform != "win32":
         return False
     import ctypes
@@ -174,7 +221,7 @@ def make_sparse(f):
 def split_wanted(env=os.environ):
     """Whether an update's plain copy is made split: only in a build that removes the copy as soon as the game data is
     set up (SSBU_TRIM with nsp: "Save disk space", on by default). SSBU_NSZ_SPLIT=0: never, as before."""
-    return (sys.platform == "win32" and env.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
+    return (sys.platform in ("win32", "darwin") and env.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
             and "nsp" in env.get("SSBU_TRIM", "").lower().replace(",", " ").split())
 
 

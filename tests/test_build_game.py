@@ -1,6 +1,7 @@
 from pathlib import Path
 import io
 import os
+import platform
 import runpy
 import shutil
 import subprocess
@@ -625,8 +626,8 @@ class FirmwareQuestionTests(unittest.TestCase):
         empty = self.top / 'empty'
         empty.mkdir()
         self.assertEqual(self.answer([str(empty), str(self.firmware)]), str(self.firmware))   # (asked again)
-        with self.assertRaises(self.ns['Failed']):   # (given: stops)
-            self.answer([], given=str(empty))
+        self.assertIsNone(self.answer([], given=str(empty)))   # (given: optional, so none - it does not stop the build)
+        self.assertIsNone(self.answer([], given=str(self.top / 'gone')))
 
     def test_no_firmware_argument(self):
         # (build() tells "not given" (None, asked) from --no-firmware ("") and a folder)
@@ -1070,6 +1071,19 @@ class VersionFileTests(unittest.TestCase):
         self.ns['write_version']()
         self.assertFalse((self.top / 'version.txt').exists())
         self.assertIn('could not be read', self.logged[-1])
+
+
+
+class MacWritersTests(unittest.TestCase):
+    """The processes writing the C on macOS: a processor each with our own compiler, what the memory holds with clang's."""
+    def test_writers(self):
+        def writers(machine, **env):
+            with mock.patch.object(platform, 'machine', lambda: machine), \
+                    mock.patch.object(os, 'cpu_count', lambda: 8), mock.patch.dict(os.environ, env):
+                if not env:
+                    os.environ.pop('SSBU_OCC', None)
+                return BUILD['mac_writers'](4)
+        self.assertEqual([writers('arm64'), writers('arm64', SSBU_OCC='0'), writers('x86_64')], [8, 4, 4])
 
 
 if __name__ == '__main__':

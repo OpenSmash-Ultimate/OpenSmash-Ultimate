@@ -11,7 +11,7 @@ import occ_build  # noqa: E402
 import occ_opt  # noqa: E402
 
 class OnWindows:
-    """occ_build's sys as on Windows, the one system our own compiler is for (occ_build.mode): its lists are tested everywhere."""
+    """occ_build's sys as on Windows, where our own compiler is on by itself (occ_build.mode): its lists are tested everywhere."""
     platform = "win32"
 
     def __getattr__(self, name):
@@ -36,10 +36,31 @@ class Chosen(unittest.TestCase):
         occ_build.UNTESTED, occ_build.sys = self.was, sys
         occ_build._compiler_listed.cache_clear()
 
-    def test_not_on_another_system(self):
+    def test_other_systems(self):
+        """Linux only when it is asked for (so far), macOS never."""
+        for system, value, mode in (("linux", "", occ_build.LINUX_DEFAULT.replace("0", "") and "hot"), ("linux", "1", "hot"), ("linux", "all", "all"),
+                                    ("linux", "0", ""), ("darwin", "1", ""), ("win32", "", "hot")):
+            occ_build.sys = OnWindows()
+            occ_build.sys.platform = system
+            self.assertEqual(occ_build.mode({"SSBU_OCC": value}), mode, (system, value))
+        self.assertEqual(occ_build.suffix(), "_occ.obj")
+        occ_build.sys.platform = "darwin"
+        self.assertEqual((self.chosen(), occ_build.fingerprint_tag("main", self.env)), (set(), ""))
+
+    def test_linux_objects(self):
+        import cc
         occ_build.sys = OnWindows()
         occ_build.sys.platform = "linux"
-        self.assertEqual((self.chosen(), occ_build.fingerprint_tag("main", self.env)), (set(), ""))
+        self.assertEqual(occ_build.linux_objects(self.dir, cc.ISA), ([], None))        # (a module without any)
+        obj = self.write("g0001_occ.o", "an object")
+        occ_build.write_listing(self.dir, ["g0001_occ.o"])
+        self.assertTrue(occ_build.current(self.dir))
+        self.assertEqual(occ_build.linux_objects(self.dir, cc.ISA), ([obj], None))
+        self.assertIn("SSBU_ISA", occ_build.linux_objects(self.dir, "another")[1])
+        self.write("g0001_occ.o", "cut")
+        self.assertIn("cut short", occ_build.linux_objects(self.dir, cc.ISA)[1])
+        self.write("occ.tsv", "g0001_occ.obj\t3\n")                                     # (Windows' build of this folder)
+        self.assertIn("for Windows", occ_build.linux_objects(self.dir, cc.ISA)[1])
 
     def write(self, name, text):
         path = os.path.join(self.dir, name)
@@ -83,6 +104,17 @@ class Chosen(unittest.TestCase):
         self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
         for name, some in occ_build.SLOW.items():
             self.assertLessEqual(set(some), hot[name][2])
+
+    def test_shipped_linux_list(self):
+        """Linux reads its own list; one that is only the Windows functions (PROVISIONAL) is not for a build that takes our compiler by itself."""
+        occ_build.sys.platform = "linux"
+        self.assertEqual(occ_build.untested_list(), occ_build.UNTESTED_LINUX)
+        occ_build._compiler_listed.cache_clear()
+        self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it with --sysv 1, then tools/dev/occuntested.py --sysv 1")
+        hot, untested = coldcode._load(occ_build.HOT), coldcode._load(occ_build.UNTESTED_LINUX)
+        self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
+        with open(occ_build.UNTESTED_LINUX, encoding="ascii") as f:
+            self.assertFalse("PROVISIONAL" in f.read() and occ_build.LINUX_DEFAULT != "0")
 
     def test_slow_file(self):
         (insns, seconds), other = occ_build.SLOW["main"][0x36924B0], occ_build.slow_file
