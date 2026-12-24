@@ -8514,10 +8514,12 @@ static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
         FILE *f = fopen(tmp, "wb");
         if (f) {
             int ok = 1, left = 0;
+            const char *slow = getenv("SSBU_VK_TEST_SLOW_SAVE");   /* (tests: ms a piece, a slow disk) */
             for (size_t at = 0; ok && !left && at < size;) {   /* (a match set up meanwhile: the rest is not written, the file stays as it was) */
                 size_t n = size - at < (4u << 20) ? size - at : 4u << 20;
                 ok = fwrite((char *)data + at, 1, n, f) == n;
                 at += n;
+                if (slow && *slow) Sleep((DWORD)atoi(slow));
                 left = !firm && match_no_save();
             }
             if (left) {
