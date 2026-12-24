@@ -107,9 +107,10 @@ class OldNames(unittest.TestCase):
 
     def test_nothing_new_points_at_the_old_icons(self):
         for name in ('tools/install_opensmash.ps1', 'tools/launcher.ps1', 'tools/linux/install_linux.py',
-                     'tools/mac/build_mac.py', 'tools/mac/install_mac.py'):
+                     'tools/mac/icon.py', 'tools/mac/build_mac.py', 'tools/mac/install_mac.py'):
             text = (ROOT / name).read_text(encoding='utf-8-sig')
-            self.assertRegex(text, r"""media(\\|/|['"], ['"])opensmash\.ico""", name)
+            if name not in ('tools/mac/build_mac.py', 'tools/mac/install_mac.py'):   # (their .icns is icon.py's)
+                self.assertRegex(text, r"""media(\\|/|['"], ['"])opensmash\.ico""", name)
             self.assertNotRegex(text, r"""assets(\\|/|['"], ['"])(opensmash|windowsmash)\.ico""", name)
 
 

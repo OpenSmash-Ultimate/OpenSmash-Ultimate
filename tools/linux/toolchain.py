@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "tools"))   # (isa.py)
+sys.path.append(HERE)   # (kit.py, also when this file is loaded by its path, as the tests do)
 import isa  # noqa: E402
 import kit  # noqa: E402  (beside this file)
 

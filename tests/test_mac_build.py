@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import platform
 import plistlib
 import runpy
 import shutil
@@ -861,7 +862,7 @@ class BuildOnMacTests(unittest.TestCase):
         self.assertEqual(Path(recomp[1]).relative_to('tools'), Path('mac', 'gen_mac.py'))   # (recomp.py's C, and our own compiler)
         self.assertEqual(recomp[2], 'all')
         # (8 GB of RAM: four of clang's writers; our own compiler's take little memory, a processor each: mac_writers)
-        self.assertEqual(recomp[recomp.index('--jobs') + 1], str(max(4, os.cpu_count()) if os.uname().machine == 'arm64' else 4))
+        self.assertEqual(recomp[recomp.index('--jobs') + 1], str(max(4, os.cpu_count()) if platform.machine() == 'arm64' else 4))
         self.assertEqual(mac[mac.index('--port') + 1], str(self.port))
         self.assertEqual(mac[mac.index('--jobs') + 1], str(max(4, min(8, os.cpu_count()))))   # (and within ladder.py's memory budget)
         self.assertEqual(Path(mac[1]).relative_to('tools'), Path('mac', 'build_mac.py'))

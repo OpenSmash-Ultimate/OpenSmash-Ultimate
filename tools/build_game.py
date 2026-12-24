@@ -73,6 +73,7 @@ import filecmp
 import hashlib
 import importlib.util
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -2218,7 +2219,7 @@ class MacAhead:
 def mac_writers(gen_jobs):
     """The processes writing the game's C: a processor each with our own compiler (tools/mac/gen_mac.py), whose twenty take 2 GB
     together (measured); as many as the memory holds of clang's (gen_jobs)."""
-    ours = os.uname().machine == "arm64" and os.environ.get("SSBU_OCC", "").strip() != "0"
+    ours = platform.machine() == "arm64" and os.environ.get("SSBU_OCC", "").strip() != "0"
     return max(gen_jobs, os.cpu_count() or 1) if ours else gen_jobs
 
 

@@ -485,6 +485,8 @@ class LinuxBuild(made_up.Folder):
         made_up.write(self.runtime / 'cpu_check.c', '#include "cpu_check.h"\n')
         made_up.write(self.runtime / 'linux' / 'win32.c', '#include "host.h"\nint win32;\n')
         made_up.write(self.runtime / 'linux' / 'include' / 'windows.h', '#pragma once\n')
+        made_up.write(self.runtime / 'linux' / 'include' / 'vk_compat.h', '#pragma once\n')
+        made_up.write(self.runtime / 'linux' / 'include' / 'read_guard.h', '#pragma once\n')
         os.remove(self.runtime / 'hle_a.c')   # (the build's HLE functions are the real runtime's: one file of them here)
         os.remove(self.runtime / 'hle_b.c')
         self.tree, self.out = self.dir / 'tree', self.dir / 'build-linux'
@@ -560,14 +562,14 @@ class LinuxBuild(made_up.Folder):
         self.assertIn('the compile command changed', self.said)
 
     def test_the_runtime_and_the_librarys_own(self):
-        default = ['cpu_check.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
+        default = ['cpu_check.c -O2', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
         self.assertEqual(self.build(self.load(False), 'runtime'), (True, default))
         ns = self.load(True)
         self.assertEqual(self.build(ns, 'runtime'),
-                         (True, ['game_funcs.c -O1', 'game_tables.c -O1', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1',
+                         (True, ['game_funcs.c -O1', 'game_tables.c -O1', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1',
                                  'win32.c -O2']))
         self.assertEqual(sorted(os.listdir(self.out / 'rt')),   # (the program is linked from every object there)
-                         ['cpu_check.o', 'game_funcs.o', 'hle_table.o', 'host.o', 'objcache.json', 'win32.o'])
+                         ['cpu_check.o', 'game_funcs.o', 'glslang_shim.o', 'hle_table.o', 'host.o', 'objcache.json', 'win32.o'])
         self.assertEqual(sorted(os.listdir(self.out / 'game')), ['game_tables.o', 'nro_table.o', 'objcache.json'])
         self.assertIn('-DSSBU_GAME_DLL', (self.out / 'rt' / 'host.o').read_text())
         tables = (self.out / 'game' / 'game_tables.o').read_text().split()
@@ -575,7 +577,7 @@ class LinuxBuild(made_up.Folder):
         self.assertGreater(tables.index('-fPIC'), tables.index('-fno-pic'))
         self.assertEqual(self.build(ns, 'runtime'), (True, []))
         self.assertEqual(self.build(self.load(False), 'runtime'),
-                         (True, ['hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']))
+                         (True, ['glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']))
         self.assertNotIn('game_funcs.o', os.listdir(self.out / 'rt'))
 
     def test_the_links(self):
@@ -587,7 +589,7 @@ class LinuxBuild(made_up.Folder):
         program, library = ran
         rsp = str(self.out / 'ssbu.rsp')
         self.assertEqual(self.listed(rsp), [str(self.out / 'rt' / n).replace('\\', '/') for n in
-                                            ('cpu_check.o', 'game_funcs.o', 'hle_table.o', 'host.o', 'win32.o')])
+                                            ('cpu_check.o', 'game_funcs.o', 'glslang_shim.o', 'hle_table.o', 'host.o', 'win32.o')])
         self.assertIn('-no-pie', program)
         lib = str(self.out / game_dll.SO)
         self.assertEqual(self.listed(lib + '.rsp'), [str(p).replace('\\', '/') for p in (

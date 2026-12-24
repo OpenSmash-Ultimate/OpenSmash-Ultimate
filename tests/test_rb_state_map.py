@@ -33,7 +33,7 @@ class StateMap(unittest.TestCase):
         self.assertIn('AddVectoredExceptionHandler(1, sm_fault)', state, 'first in the chain, before the crash reporter')
         self.assertIn('r->ExceptionInformation[0] != 1', state, 'writes only')
         self.assertIn('PAGE_READONLY, &old)', state, 'cold pages read-only')
-        self.assertIn('sm_protect((void *)(uintptr_t)(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);', state,
+        self.assertIn('sm_protect(G2H(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);', state,
                       'a fault opens the group')
         # a run crossing the alias area's reservations: one VirtualProtect fails whole, so it goes one at a time then
         # (a page left read-only crashed the Online mode's results after a rollback fight)

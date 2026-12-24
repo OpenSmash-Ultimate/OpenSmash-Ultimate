@@ -57,7 +57,7 @@ class FirstWarmTests(unittest.TestCase):
         self.assertEqual(self.why("renderer = direct3d11\n", env={"SSBU_D3D11_FIRST_WARM": "0"}), "")
 
     def test_linux_never(self):
-        with mock.patch.object(S, "LINUX", True):
+        with mock.patch.object(S, "HOST_LINUX", True):
             self.assertEqual(self.why("renderer = direct3d11\n"), "")
 
 
