@@ -8741,6 +8741,8 @@ static void pipeline_cache_tick(void) {
 static VkPipelineCache pc_play;   /* (the small cache while dropped) */
 static u64 pc_made_now(void) { return (u64)pc_made; }   /* (into our cache) */
 static u64 pc_made_drop;          /* (pipelines made by then) */
+static volatile LONG pc_matches, pc_drops, pc_still, pc_backs, pc_unread, pc_unmerged;   /* (pc_session_told) */
+static double pc_drop_mb;         /* (one drop at a time) */
 /* (memory_cleanup's thread) Has the file every pipeline that is in the cache? Those that are not would be lost with it: the match's own,
  * just made while it waited, and the menus' and a select screen's since the last save - and no save is begun in a match's loading. So a
  * match that brought something new leaves the cache in memory (it is saved after it), and the next one lets it go. *made: how many were
@@ -8786,10 +8788,13 @@ static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_al
     u64 td = rt_clock_ns();
     if (old) vkDestroyPipelineCache(device, old, NULL);
     td = rt_clock_ns() - td;
+    u64 p1 = private_bytes();
+    pc_drop_mb += ((double)p0 - (double)p1) / 1048576.0;
+    InterlockedIncrement(&pc_drops);
     InterlockedExchange(&pc_state, 2);
     fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache dropped before the fight (%s): private %.0f -> %.0f MB, destroyed in %.1f ms "
             "(%.2f ms under the lock), %.1f ms in all, on its own thread\n", made == ~0ull ? "not asked whether the file has all of it" : "the file has all of it",
-            p0 / 1048576.0, private_bytes() / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
+            p0 / 1048576.0, p1 / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
 }
 /* (any thread; pc_state 2 or 3, this thread the one bringing it back) The file's cache made again, the small one merged in. */
 static void pc_restore(void) {
@@ -8810,6 +8815,7 @@ static void pc_restore(void) {
     int ok = size && vkCreatePipelineCache(device, &pcci, NULL, &big) == VK_SUCCESS;
     free(initial);
     if (!ok) {   /* (the small one stays, and is never saved: the file stays as it was) */
+        InterlockedIncrement(&pc_unread);
         InterlockedExchange(&pc_lost, 1);
         InterlockedExchange(&pc_state, 0);
         fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache file could not be read back (%s): the cache in use is not saved this run\n", pipeline_cache_path);
@@ -8831,6 +8837,8 @@ static void pc_restore(void) {
     if (play) vkDestroyPipelineCache(device, play, NULL);
     pipeline_cache_kept = size;   /* (the file's, as when it was loaded: a close with nothing made since does not save it again) */
     pc_covered = covered;
+    InterlockedIncrement(&pc_backs);
+    if (merged != VK_SUCCESS) InterlockedIncrement(&pc_unmerged);
     InterlockedExchange(&pc_state, 0);
     fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache back (%.1f MB read in %.0f ms, %llu pipelines made while dropped, their cache "
             "%.1f KB merged %s: %llu -> %llu bytes, %.2f ms under the lock): private %.0f -> %.0f MB, %.0f ms in all\n", size / 1048576.0, tr / 1e6,
@@ -8950,6 +8958,8 @@ static DWORD WINAPI memory_cleanup(LPVOID unused) {
 static void memory_cleanup_start(void) {   /* (the game's thread, as the match starts to load) */
     pc_mode_read();
     if (!pc_drop_mode) return;
+    InterlockedIncrement(&pc_matches);
+    if (pc_state == 2) InterlockedIncrement(&pc_still);
     pc_fought = pc_clear = 0;
     if (net_match_now() && !getenv("SSBU_VK_CLEAN_NET")) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a networked match\n"); return; }
     /* (A first install's first match: no file yet, so nothing to read the cache back from. Dropped all the same, every pipeline in it
@@ -8967,6 +8977,18 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     else { InterlockedCompareExchange(&pc_state, 0, 1); InterlockedExchange(&memory_cleaning, 0); }
 }
 
+/* What the drops of this session came to, in one line at the close: a tester's long log is sent without its middle, its end is always
+ * there. (A cache that could not be read back or merged says so at once as well.) */
+static void pc_session_told(void) {
+    if (!pc_matches) return;
+    char other[32];
+    snprintf(other, sizeof other, "vendor 0x%x", (unsigned)limits_vendor);
+    const char *card = limits_vendor == 0x1002 ? "AMD" : limits_vendor == 0x10de ? "NVIDIA" : limits_vendor == 0x8086 ? "Intel" : other;
+    fprintf(stderr, "[vulkan] pipeline cache in this session (%s, SSBU_VK_CACHE_DROP=%d): %ld matches loaded, let go before %ld (%.0f MB in all), "
+            "still let go at %ld, read back %ld times, could not be read back %ld, not merged %ld\n", card, pc_drop_mode,
+            (long)pc_matches, (long)pc_drops, pc_drop_mb, (long)pc_still, (long)pc_backs, (long)pc_unread, (long)pc_unmerged);
+}
+
 /* (v0.5.5) At the close the cache is saved once, and not when it is the file's already: the Quit (the renderer's
  * thread) and a WM_CLOSE meanwhile (the window's, a player clicking the window's X while the Quit saves) each saved it
  * before - two exports of a 400-1200 MB cache into the same .tmp at once - and a close with nothing new made since
@@ -8982,7 +9004,9 @@ static void vk_closing(void) {
     if (InterlockedCompareExchange(&closing, 1, 0)) { for (int i = 0; i < 1800 && closing != 2; i++) Sleep(50); return; }
     fprintf(stderr, "[vulkan] closing: saving the pipelines\n");   /* (OpenSmash.Launcher/Program.cs reads this line) */
     InterlockedExchange(&pc_ending, 1);   /* (closed in a fight: its makers wait for the copy now, as anywhere else) */
-    if (pipeline_cache_back()) { InterlockedExchange(&closing, 2); return; }   /* (SSBU_VK_CACHE_DROP: the file's cache, with what this fight made merged in, before the save) */
+    int whole = pipeline_cache_back();
+    pc_session_told();   /* (before the save: a slow one may be cut off) */
+    if (whole) { InterlockedExchange(&closing, 2); return; }   /* (SSBU_VK_CACHE_DROP: the file's cache, with what this fight made merged in, before the save) */
     /* (A save under way is seen through - it would be cut off as the process ends, and what was made lost - and then this one writes only
      * what is new since. On a disk that needs longer than that, the file stays as it was, whole.) */
     for (int i = 0; i < 1500 && saving; i++) Sleep(10);
