@@ -34,6 +34,11 @@ class MovedInstall(unittest.TestCase):
         self.g['write_port_stamp'](os.path.join(self.new, 'build-linux'), self.old)
         self.assertTrue(self.moved())
 
+    def test_only_what_is_in_it_moved(self):
+        os.makedirs(os.path.join(self.old, 'logs'))   # (the old folder stayed, with neither the game's code nor its build)
+        self.g['write_port_stamp'](os.path.join(self.new, 'build-linux'), self.old)
+        self.assertTrue(self.moved())
+
     def test_copied(self):
         for folder in (self.old, self.new):
             self.g['write_port_stamp'](os.path.join(folder, 'build-linux'), self.old)
