@@ -1092,7 +1092,8 @@ static void release_surface(Surface *s) {
 int game_fight_on(void);   /* (hle_fight_test.c) */
 static void match_out_tick(void);  /* (the draws a match left out: with the match's wait) */
 int net_match_now(void);   /* (host.c: an online match set up or under way) */
-int game_fight_stale(void);   /* (hle_fight_test.c: the flag is the controls screen's, left behind) */
+int game_fight_stale(void);   /* (hle_fight_test.c: the flag is still set, but its scene has been left) */
+static int fight_now(void) { return game_fight_on() && !game_fight_stale(); }
 /* The render scale display.ini asks for (auto: the picture's height in the window now over the game's
  * 1080), as gpu_d3d11.c's scale_wanted: taken at the start and, when it changes (the menu, the window's
  * size), at a present: the targets whose size changes are made again. */
@@ -1846,10 +1847,10 @@ static int save_apart(void) {
 static VkPipelineCache pc_make_begin(int who) {
     for (;;) {
         InterlockedIncrement(&pc_makes);
-        if (!pc_hold || who == MAKE_DRAWING || game_fight_on()) break;
+        if (!pc_hold || who == MAKE_DRAWING || fight_now()) break;
         if (who == MAKE_DRAWN && InterlockedCompareExchange(&pc_hold, 0, 1) == 1) break;   /* (the save gives way) */
         InterlockedDecrement(&pc_makes);
-        while (pc_hold && !game_fight_on()) Sleep(1);
+        while (pc_hold && !fight_now()) Sleep(1);
     }
     return pc_use();
 }
@@ -3029,7 +3030,7 @@ static volatile size_t pipeline_cache_kept;   /* (the file's size, loaded or las
 static volatile LONG made_uncached;   /* (pipelines made without our cache) */
 static __thread u64 pipe_make_ns;     /* (what the driver took for this thread's last one) */
 int game_fight_on(void);   /* (hle_fight_test.c) */
-static int game_fight_on_vk(void) { return game_fight_on(); }
+static int game_fight_on_vk(void) { return fight_now(); }
 
 typedef struct TranslationHeader {
     u32 magic, version, info_size, bytes, checksum;
@@ -4911,7 +4912,7 @@ static void match_tick(void) {   /* (each frame's end, the drawing thread) */
     static int clear, fought;
     if (!match_on) return;
     if (match_new && InterlockedExchange(&match_new, 0)) off = clear = fought = 0;
-    if (game_fight_on() && !game_fight_stale()) {   /* (clear: the flag may still be the last fight's as the match is set up) */
+    if (fight_now()) {   /* (clear: the flag may still be the last fight's as the match is set up) */
         if (clear) fought = 1;
         off = 0;
         return;
@@ -5642,7 +5643,7 @@ static LONG warm_next(u32 *group) {
     LONG i;
     if (warm_parked == 2 && !warm_urgent) return -1;   /* (none at all while the games agree on a match) */
     if ((i = warm_take(&warm_groups[WG_BOOT])) >= 0) { *group = WG_BOOT; return i; }
-    int fight = !warm_urgent && (game_fight_on() || warm_parked);   /* (parked: a match loads, or is on) */
+    int fight = !warm_urgent && (fight_now() || warm_parked);   /* (parked: a match loads, or is on) */
     for (int maybe = 0; maybe < 2 - fight; maybe++) {   /* (the groups a match wants, the newest first; its "maybe" ones after common) */
         if (maybe && (i = warm_take(&warm_groups[WG_COMMON])) >= 0) { *group = WG_COMMON; return i; }
         for (;;) {
@@ -5689,7 +5690,7 @@ static LONG warm_next(u32 *group) {
 /* (any fight's, or those of a fighter or stage under a select screen's cursor, are left: a match would wait for them; not during a fight) */
 static int warm_hinted(void) {
     if (again_left) return 1;
-    if (game_fight_on() || warm_parked) return 0;
+    if (fight_now() || warm_parked) return 0;
     if (warm_ngroups > WG_COMMON && warm_groups[WG_COMMON].next < (LONG)warm_groups[WG_COMMON].n) return 1;
     for (u32 g = 2; g < warm_ngroups; g++)
         if (warm_groups[g].kind == WG_REST && warm_groups[g].next < (LONG)warm_groups[g].n && warm_group_here(&warm_groups[g])) return 1;
@@ -6274,7 +6275,7 @@ static void warm_evict_tick(void) {
     static VkPipeline *old;
     static u32 nold, at, mark;
     static u64 when;
-    int fight = game_fight_on();
+    int fight = fight_now();
     match_tick();
     if (old && !fight && gfx_stat_presented - when >= EVICT_FRAMES) {
         for (u32 k = 0; k < EVICT_AT_ONCE && at < nold; k++) vkDestroyPipeline(device, old[at++], NULL);
@@ -6326,7 +6327,7 @@ static void match_out_tick(void) {
     }
     if (!on) return;
     if (now != last) { frames++; last = now; }
-    int f = game_fight_on(), start = f && !fight, over = fight && (!f || ++n == 3600);
+    int f = fight_now(), start = f && !fight, over = fight && (!f || ++n == 3600);
     if (!start && !over) return;
     if (over && getenv("SSBU_VK_MAKE_LOG")) match_out_tell();
     fprintf(stderr, "[vulkan] match shaders: %llu draws left out for a pipeline not made yet and %llu for a program being translated, in %u frames, from the set-up to %s\n",
@@ -8500,7 +8501,7 @@ static void pipeline_cache_tick(void) {
     if (match_no_save()) return;   /* (once the match is over) */
     if (save_again && !saving && now - last >= SAVE_AGAIN_MS * 1000000ull) { InterlockedExchange(&save_again, 0); saved = ~0ull; last = 0; }
     if (made == saved || now - last < 60000000000ull || saving) return;   /* (a minute apart: the file is 100 MB and more) */
-    if ((game_fight_on() && !game_fight_stale()) || !nmakers) return;   /* (after the fight; with no maker thread the job would run here, on the renderer) */
+    if (pc_lost || fight_now() || !nmakers) return;   /* (after the fight; with no maker thread the job would run here, on the renderer) */
     saved = made;
     last = now;
     InterlockedExchange(&saving, 1);

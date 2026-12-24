@@ -93,7 +93,7 @@ static volatile LONG fight_flag;
 static volatile LONG fight_ended;
 int game_fight_on(void) { return (int)fight_flag; }
 int rb_ra_predicting(void);   /* (hle_rb_core.c: a run-ahead frame, thrown away at the load) */
-/* The flag as a pre-release's test data takes it (debug_perf_session.c), and, for a stale one, the renderer's match_tick (gpu_vk.c). The controls screen's test area
+/* The flag as a pre-release's test data takes it (debug_perf_session.c), and only that. The controls screen's test area
  * (stage 309, "settingstage" in the game's stage table) sets the ready-go flag too, and leaving the screen does not clear
  * it: the data had a fight of minutes, to the next match or the game's end. So there the scene is remembered, and once
  * it is another one the data's fight is over, until the game has cleared its flag. The scene record: gpu_news.c scene_now. */
@@ -104,8 +104,26 @@ static int scene_name(u64 name[2]) {
     return kernel_read64(SCENE_ROOT, &q) && q && kernel_read64(q + 0x20, &x) && x && kernel_read64(x + 0x60, &p) && p &&
            kernel_read64(p + 0x10, &name[0]) && kernel_read64(p + 0x18, &name[1]) && name[0];
 }
+/* A match left from its pause menu, or by a lost connection, leaves the flag set as well: it is still set on the character select
+ * screen, until the next match (24/12). So for a fight of any kind the scene is looked at twice a second, and once it has been
+ * another one for two seconds the flag is stale: the renderer's shader threads and cache saves go on (gpu_vk.c fight_now), and
+ * so do the select screens' choices (below). A scene that cannot be read says nothing. */
+#define STALE_EVERY 30
+#define STALE_TIMES 4
 static volatile LONG flag_stale;
-int game_fight_stale(void) { return (int)flag_stale; }   /* (gpu_vk.c: the flag is on, but the test area it belongs to has been left) */
+int game_fight_stale(void) { return (int)flag_stale; }
+static void stale_look(int on) {
+    static u32 frame, other;
+    static u64 scene[2];
+    u64 now[2];
+    if (!on) { frame = other = 0; scene[0] = 0; flag_stale = 0; return; }
+    if (flag_stale || ++frame % STALE_EVERY || !scene_name(now)) return;
+    if (!scene[0]) { scene[0] = now[0]; scene[1] = now[1]; return; }
+    if (now[0] == scene[0] && now[1] == scene[1]) { other = 0; return; }
+    if (++other < STALE_TIMES) return;
+    flag_stale = 1;
+    fprintf(stderr, "[fight] the match was left with the game's ready-go still set (scene %.16s, now %.16s)\n", (const char *)scene, (const char *)now);
+}
 static void data_flag(int on) {
     static int was, test_area, left;
     static u64 scene[2];
@@ -124,12 +142,12 @@ static void data_flag(int on) {
             else if (now[0] != scene[0] || now[1] != scene[1]) { left = 1; test_area = 0; }
         }
     }
-    flag_stale = left;
     if (was && (!on || left)) { was = 0; perf_fight_flag(0, 0, ~0u); }
 }
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {
     (void)c; (void)args; (void)unused;
     LONG on = ready_go(), was = InterlockedExchange(&fight_flag, on);
+    stale_look((int)on);
     data_flag((int)on);   /* (a pre-release's fight by fight; fight_flag, which the rest of the runtime reads, is the game's own) */
     /* (only a ready-go that stays cleared ends the fight: one cleared on a predicted frame, or by a "GAME!" a rollback
      * undoes, is set again at the next frame end and takes the end back) */
@@ -522,7 +540,7 @@ static u64 pictures[PICTURE_GRID];
 static volatile LONG pictures_n;
 void shaders_picture(unsigned long long chara, unsigned colour, unsigned kind) {
     static int say = -1;
-    if (fight_flag) return;
+    if (fight_flag && !flag_stale) return;
     if (say < 0) { const char *e = getenv("SSBU_CSS_LOG"); say = e && *e && *e != '0'; }
     if (say) fprintf(stderr, "[css] picture asked: fighter %010llx colour %u kind %u\n", chara, colour, kind);
     if (kind != 1 || !chara) return;
@@ -561,7 +579,7 @@ static void shaders_record(Cpu *c, const u64 args[8], void *ctx) {
 static void shaders_end(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
     if (shaders_pending && InterlockedExchange(&shaders_pending, 0)) gfx_match_wait();
-    else if (!fight_flag) {
+    else if (!fight_flag || flag_stale) {
         if (pictures_n) pictures_hint();
         u64 choice = ld64(stage_choice());
         if (choice >> 56 == 0x69 && (choice & 0xFFFFFFFFFFull) != shaders_stage_seen) {
