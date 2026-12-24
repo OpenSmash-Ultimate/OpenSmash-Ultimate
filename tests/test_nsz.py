@@ -194,12 +194,15 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(self.asked, 2)
 
     def test_killed_while_taken(self):
-        """Stopped before the move, and between the move and the cut to size: the next run ends with the same file."""
-        for step in ('replace', 'truncate'):
+        """Stopped before the move (with an older file in that place too), and between the move and the cut to size: the
+        next run ends with the same file."""
+        for step in ('replace', 'older', 'truncate'):
             with self.subTest(step):
                 for old in self.top.rglob('*.src'):
                     old.unlink()   # (a copy of its own each time)
                 out, dest = self.make(), self.top / ('patch-%s.bin' % step)
+                if step == 'older':
+                    dest.write_bytes(b'\x5a' * 0x20000)   # (as long as the new one)
                 real = os.replace
 
                 def replace(a, b):
@@ -220,6 +223,17 @@ class SplitTests(unittest.TestCase):
                 self.assertEqual(dest.read_bytes(), plain_body()[:0x20000])
                 again.close()
                 self.check(self.make()).close()
+
+    def test_taken_file_cut_short(self):
+        """A file shorter than it was made is not filled up with zeros and called good."""
+        dest, split = self.top / 'patch.bin', nsz.Split(self.make())
+        self.addCleanup(split.close)
+        self.assertTrue(split.take(str(dest), 0x20000))
+        self.assertTrue(split.take(str(dest), 0x20000))   # (there already, and whole)
+        os.truncate(dest, 0x1ffff)
+        with self.assertRaises(ValueError):
+            split.take(str(dest), 0x20000)
+        self.assertEqual(dest.stat().st_size, 0x1ffff)
 
     def test_a_whole_copy_after_a_split_one(self):
         out = self.make()

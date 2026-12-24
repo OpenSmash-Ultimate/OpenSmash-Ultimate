@@ -279,6 +279,8 @@ class Split:
             # (it is there already: a run stopped between the move and the cut to size, or the data set up again. Written anew
             # it would be read while it is replaced, which Windows refuses, each time)
             self.close()
+            if os.path.getsize(path) < size:   # (the cut would fill it up with zeros)
+                raise ValueError("%s is shorter than it was made: run this again" % path)
             with open(path, "r+b") as f:
                 f.truncate(size)
             return True
@@ -291,10 +293,13 @@ class Split:
                 out.write(data)
         self.close()
         was = self.parts
-        # (said first: cut short between the two, a part is missing, and the plain copy is made again - whole)
-        self.parts = [[path, size], [os.path.abspath(tail), whole - size]]
-        self.save()
         try:
+            # (an older one there goes first, or, cut short after the save, it would be taken for this one)
+            if os.path.exists(path):
+                os.remove(path)
+            # (said first: cut short between the two, a part is missing, and the plain copy is made again - whole)
+            self.parts = [[path, size], [os.path.abspath(tail), whole - size]]
+            self.save()
             os.replace(body, path)
         except OSError:
             self.parts = was
