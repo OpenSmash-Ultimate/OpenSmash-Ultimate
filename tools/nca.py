@@ -430,24 +430,26 @@ def sample(at, data):
     return at, len(data), zlib.crc32(data)
 
 
-def add_crypts(cfg, path, start, end, regions, samples=()):
+def add_crypts(cfg, path, start, end, regions, samples=(), damaged_ok=True):
     """romfs.crypt beside `cfg` with these regions and samples of `path`, all of them in its bytes [start, end). The same file's
     earlier lines go where they overlap those (the file was replaced, or set up again); others stay: one package can hold the
-    game and its update."""
+    game and its update. Samples are only ever the last set-up's: one of an earlier package under the same name, at another place in
+    it, would refuse this one at every start. damaged_ok False: a damaged romfs.crypt is not begun anew, as the lines this set-up
+    still needs (the base's) would be lost with it, unseen."""
     name, full = crypt_file(cfg), os.path.abspath(path)
 
     def stays(line):
         p = line.split("\t")
-        if len(p) == 5 and p[1] == "=" and p[2].isdigit() and p[3].isdigit():
-            p[1:4] = p[2], str(int(p[2]) + int(p[3])), ""
-        elif len(p) != 6:
+        if len(p) != 6:   # (a sample, or no line of ours)
             return False
         if _same(p[0]) != _same(path):
             return True
         return p[1].isdigit() and p[2].isdigit() and (int(p[2]) <= start or int(p[1]) >= end)
     try:
         keep = [l for l in crypt_lines(name) if stays(l)]
-    except (OSError, CryptDamaged):
+    except (OSError, CryptDamaged) as e:
+        if not damaged_ok and not isinstance(e, FileNotFoundError):
+            raise
         keep = []   # (written anew: what was in it can't be trusted)
     write_crypt(name, keep + [f"{full}\t{a}\t{b}\t{nca}\t{key.hex()}\t{counter.hex()}" for a, b, nca, key, counter in regions]
                 + [f"{full}\t=\t{at}\t{size}\t{crc:08x}" for at, size, crc in samples])

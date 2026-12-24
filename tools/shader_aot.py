@@ -1540,8 +1540,10 @@ def list_inputs(tree, pack, exe):
     """What a kept list stands for: the game's data (romfs.cfg and the files beside it), its executables, the pack and the tool."""
     folder = os.path.join(tree, "dump", "modules")
     with open(os.path.join(folder, "romfs.cfg"), "rb") as f:
-        out = [hashlib.sha256(f.read()).hexdigest()]
-    for path in [*(os.path.join(folder, n) for n in ("romfs_patch.bin", "romfs.layers")), *module_images(tree), pack, exe]:
+        cfg = f.read()
+    out = [hashlib.sha256(cfg).hexdigest()]
+    named = [l.strip() for l in cfg.decode("utf-8-sig", "replace").splitlines()[1:] if l.strip().endswith(".layers")]
+    for path in [os.path.join(folder, "romfs_patch.bin"), *(named or [os.path.join(folder, "romfs.layers")]), *module_images(tree), pack, exe]:
         st = os.stat(path) if os.path.exists(path) else None
         out.append([os.path.basename(path), st.st_size, st.st_mtime_ns] if st else [os.path.basename(path)])
     return out

@@ -74,16 +74,18 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import struct
 import sys
 import time
+import zlib
 from collections import defaultdict
 from contextlib import closing
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arc import Arc, data_arc_offset  # noqa: E402
 from game_version import needs  # noqa: E402
-from nca import (LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, nsp_ncas, open_source, pfs0_entries, read_layers,  # noqa: E402
+from nca import (LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, nsp_ncas, open_source, pfs0_entries, read_layers,  # noqa: E402
                  romfs_entries, sample as nca_sample, write_layers)
 
 ZERO = "zero"        # a piece of zeros
@@ -950,11 +952,24 @@ def recover(patch, cfg, bad, dry_run=False, said=None):
     return out
 
 
-def write_patch_data(patch, path, end):
+def write_patch_data(patch, path, end, cfg=None):
     """The patch's own data, decrypted, as one plain file (romfs_patch.bin). From an .nsz it is there already
-    (tools/nsz.py Split): moved, not written again."""
-    if patch.nca.split and patch.sec.start == 0x4000 and patch.nca.split.take(path, end):
-        return
+    (tools/nsz.py Split): moved, not written again. cfg: a romfs.cfg that reads the file of before goes just before the new one takes
+    its place - with the map of before it would be the wrong data, and a second copy for the time between is 3.8 GB. Stopped there,
+    the game data is not set up, which the launcher sees and goes on with."""
+    def ours():
+        if cfg and os.path.exists(path):
+            try:
+                with open(cfg, encoding="utf-8-sig") as f:
+                    named = os.path.basename(path).lower() in f.read().replace("\\", "/").lower().replace("/", "\n").splitlines()
+            except (OSError, UnicodeDecodeError):
+                named = False
+            if named:
+                os.remove(cfg)
+    if patch.nca.split and patch.sec.start == 0x4000:
+        ours()
+        if patch.nca.split.take(path, end):
+            return
     chunk, done, t0 = 64 << 20, 0, time.time()
     with open(path + ".partial", "wb") as f:
         while done < end:
@@ -965,6 +980,7 @@ def write_patch_data(patch, path, end):
                 log(f"  {path}: {done / 2**30:.1f} of {end / 2**30:.1f} GiB ({time.time() - t0:.0f}s)")
     if patch.nca.split:
         patch.nca.split.close()   # (one of its files may be this one: Windows replaces no open file)
+    ours()
     os.replace(path + ".partial", path)
 
 
@@ -988,13 +1004,49 @@ MERGED = "over a base that is not the original release"   # (in it: some blocks 
 APART = "romfs.found.json"   # (dump/modules: the blocks `check --apart` found elsewhere, not yet in the map: mend)
 
 
+def map_of(modules):
+    """The layer map romfs.cfg names: romfs.layers, or one of its own for data read in place (write_data)."""
+    try:
+        with open(os.path.join(modules, "romfs.cfg"), encoding="utf-8-sig") as f:
+            lines = [l.strip() for l in f.read().splitlines() if l.strip()]
+        if len(lines) > 1 and lines[0] == "layered":
+            return lines[1]
+    except (OSError, UnicodeDecodeError):
+        pass
+    return os.path.join(modules, "romfs.layers")
+
+
+MAP_IN_PLACE = re.compile(r"romfs_inplace_[0-9a-f]{8}\.layers")
+
+
+HALF = ("romfs_inplace.partial", "romfs.cfg.partial", "romfs.crypt.partial", "romfs_patch.bin.partial")   # (of a set-up cut short)
+
+
+def drop_maps(modules):
+    """The maps no cfg names any more, once the data is checked: those of data read in place, and the copy's while the data is; and
+    what a set-up cut short left half written."""
+    try:
+        named = set()
+        for name in os.listdir(modules):
+            if name.endswith(".cfg"):
+                with open(os.path.join(modules, name), encoding="utf-8-sig") as f:
+                    named |= {os.path.basename(l.strip().replace("\\", "/")).lower() for l in f.read().splitlines()}
+        if not any(MAP_IN_PLACE.fullmatch(n) for n in named):
+            named.add("romfs.layers")
+        for name in os.listdir(modules):
+            if (MAP_IN_PLACE.fullmatch(name) or name in HALF or name == "romfs.layers") and name not in named:
+                os.remove(os.path.join(modules, name))
+    except (OSError, UnicodeDecodeError) as e:
+        log(f"  a map of the game's data that is not needed any more could not be removed ({e})")
+
+
 def to_disk(modules):
     """(Linux) The updated data really on the disk, before VERIFY_PENDING goes: a power cut soon after could leave zeros in
     data that counts as set up. False when the disk says it could not."""
     if sys.platform != "linux":
         return True
     try:
-        for name in ("romfs_patch.bin", "romfs.crypt", "romfs.layers", "romfs.cfg", "."):
+        for name in dict.fromkeys(("romfs_patch.bin", "romfs.crypt", "romfs.layers", os.path.basename(map_of(modules)), "romfs.cfg", ".")):
             path = os.path.join(modules, name)
             if os.path.exists(path):
                 f = os.open(path, os.O_RDONLY)
@@ -1011,6 +1063,7 @@ def to_disk(modules):
 def drop_copy(modules):
     """romfs_patch.bin of an earlier set-up, once the checked romfs.cfg reads the update's data from the player's package instead.
     Only when it says so itself: a cfg that names any romfs_patch.bin (this one, or this one before the folder was moved) keeps it."""
+    drop_maps(modules)
     old = os.path.join(modules, "romfs_patch.bin")
     try:
         with open(os.path.join(modules, "romfs.cfg"), encoding="utf-8-sig") as f:
@@ -1077,7 +1130,10 @@ def patch_samples(patch, start, end, regions):
 
 def write_data(patch, base_path, layers, patch_end, dump, original):
     """The updated data for the game to read, its check still to come (VERIFY_PENDING): the update's own data copied, or left in the
-    player's package (left_where_it_is), the layer map, and romfs.cfg last. Returns romfs.cfg's path."""
+    player's package (left_where_it_is), the layer map, and romfs.cfg last. Returns romfs.cfg's path.
+    Cut short anywhere, romfs.cfg still names the data of before, whole, or there is none (a copy put in the place of a copy): the two
+    ways, and two packages, have other offsets in their maps, so a map in place has a name of its own, by what is in it, and
+    romfs.cfg is changed in one step."""
     modules = os.path.join(dump, "modules")
     bin_path = os.path.abspath(os.path.join(modules, "romfs_patch.bin"))
     map_path = os.path.abspath(os.path.join(modules, "romfs.layers"))
@@ -1091,14 +1147,26 @@ def write_data(patch, base_path, layers, patch_end, dump, original):
         layers = [(at, src, off + start if src == 1 else off) for at, src, off in layers]
     else:
         log(f"writing {bin_path} ({patch_end / 2**30:.2f} GiB) and {len(layers):,} layer pieces")
-        write_patch_data(patch, bin_path, patch_end)
+        write_patch_data(patch, bin_path, patch_end, cfg)
     with open(pending, "w", newline="\n") as f:   # (before the map: a run cut short here checks the data again)
         f.write("the updated game data is not checked yet: tools/update.py check\n" + ("" if original else MERGED + "\n"))
     if place:   # (after the mark, before the cfg that needs it)
-        add_crypts(cfg, bin_path, start, start + patch_end, regions, patch_samples(patch, start, patch_end, regions))
-    write_layers(map_path, patch.l6size, layers)
-    with open(cfg, "w", newline="\n") as f:
+        add_crypts(cfg, bin_path, start, start + patch_end, regions, patch_samples(patch, start, patch_end, regions), damaged_ok=False)
+        half = os.path.join(modules, "romfs_inplace.partial")
+        write_layers(half, patch.l6size, layers)
+        with open(half, "r+b") as f:
+            map_path = os.path.abspath(os.path.join(modules, f"romfs_inplace_{zlib.crc32(f.read()):08x}.layers"))
+            os.fsync(f.fileno())
+        os.replace(half, map_path)
+    else:
+        write_layers(map_path, patch.l6size, layers)
+    with open(cfg + ".partial", "w", newline="\n") as f:
         f.write(f"layered\n{map_path}\n{base_path}\n{bin_path}\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(cfg + ".partial", cfg)
+    if not place and os.path.exists(crypt_file(cfg)):   # (the samples of a package that is not read any more; after the cfg that read it)
+        add_crypts(cfg, bin_path, 0, 0, [], damaged_ok=False)
     return cfg
 
 

@@ -183,6 +183,103 @@ class InPlaceTests(unittest.TestCase):
                 update.drop_copy(self.modules)
                 self.assertTrue(os.path.exists(own))
 
+    def test_killed_at_any_write(self):
+        """From one way to the other, to another package, or a copy over a copy, and with a full disk: at each step that is seen on the disk, just before it and just after it,
+        the data romfs.cfg names is the one of before or the new one, whole; the next set-up ends the work."""
+        a, b = (self.patch(os.path.join(self.games, n + '.nsp')) for n in 'ab')
+        b.plain, b.storage = a.plain, a.storage   # (the same update in another package: other keys, another place in it)
+        b.nca.base = BASE + 0x700
+        stored = bytearray(self.r.randbytes(b.nca.base + SECTION))
+        for k, at in enumerate(b.cv):
+            stop = b.cv[k + 1] if k + 1 < len(b.cv) else b.cend
+            counter = struct.pack('>II', SECURE, b.ctr[k][2]) + ((SECTION + at) >> 4).to_bytes(8, 'big')
+            stored += aes_ctr.crypt(b.nca.body_key, counter, b.plain[at:stop])
+        with open(b.nca.path, 'wb') as f:
+            f.write(stored)
+        c = self.patch(os.path.join(self.games, 'c.nsp'))   # (another update)
+        one, two = self.layers(), self.layers()   # (the maps differ too, so that a mixture shows)
+        ways = {'copy': lambda l: self.write(a, l, on=False), 'a': lambda l: self.write(a, l), 'b': lambda l: self.write(b, l),
+                'other copy': lambda l: self.write(c, l, on=False)}
+        cfg, own = os.path.join(self.modules, 'romfs.cfg'), os.path.join(self.modules, 'romfs_patch.bin')
+        real, sync, done, full = os.replace, os.fsync, 0, 0
+        for first, then in (('copy', 'a'), ('a', 'copy'), ('a', 'b'), ('b', 'a'), ('copy', 'other copy')):
+            for how in ('before', 'after', 'full disk'):
+                for step in range(1, 9):
+                    ways[first](one)
+                    update.drop_copy(self.modules)
+                    was, count = self.image(cfg)[0], [0]
+
+                    def replace(x, y):
+                        count[0] += 1
+                        if count[0] == step and how == 'before':
+                            raise KeyboardInterrupt
+                        real(x, y)
+                        if count[0] == step:
+                            raise KeyboardInterrupt
+
+                    def no_room(f):
+                        count[0] += 1
+                        if count[0] == step:
+                            raise OSError(28, 'No space left on device')
+                        sync(f)
+                    with self.subTest(first=first, then=then, step=step, how=how):
+                        cut = False
+                        with mock.patch('os.fsync', no_room) if how == 'full disk' else mock.patch('os.replace', replace):
+                            try:
+                                ways[then](two)
+                            except (KeyboardInterrupt, OSError):
+                                cut = True
+                        now = self.image(cfg)[0] if os.path.exists(cfg) else None
+                        if now is None:   # (not set up: only where one copy takes the other's place)
+                            self.assertEqual((cut, then), (True, 'other copy'))
+                        new = self.image(ways[then](two))[0]
+                        self.assertNotEqual(was, new)
+                        self.assertIn(now, (was, new, None) if cut else (new,))
+                        done, full = done + cut, full + (cut and how == 'full disk')
+                    if not cut:
+                        break
+        self.assertGreaterEqual(done, 30)
+        self.assertGreaterEqual(full, 8)
+        with mock.patch.object(c, 'storage', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            ways['other copy'](one)   # (while the 3.8 GB are written: nothing of before is touched)
+        self.assertEqual(self.image(cfg)[0], new)
+        self.assertTrue(os.path.exists(own + '.partial'))
+        update.drop_copy(self.modules)
+        self.assertEqual(sorted(n for n in os.listdir(self.modules) if n.endswith(('.layers', '.partial', '.bin'))), ['romfs.layers', 'romfs_patch.bin'])
+        ways['a'](one)
+        update.drop_copy(self.modules)
+        self.assertEqual([n for n in os.listdir(self.modules) if n.endswith(('.layers', '.partial', '.bin'))], [os.path.basename(update.map_of(self.modules))])
+
+    def test_samples_of_before_go(self):
+        """Kept, they would refuse at every start a package later put under the same name."""
+        path = os.path.join(self.games, 'both.nsp')
+        patch, layers = self.patch(path), self.layers()
+
+        def samples():
+            return [l for l in nca.crypt_lines(os.path.join(self.modules, 'romfs.crypt')) if '\t=\t' in l]
+        cfg = self.write(patch, layers)
+        n = len(samples())
+        self.assertGreater(n, 60)
+        patch.nca.base += 0x100000   # (another package, its update at another place)
+        self.write(patch, layers)
+        self.assertLessEqual(len(samples()), n + 1)
+        self.assertGreaterEqual(min(int(l.split('\t')[2]) for l in samples()), patch.nca.base + SECTION)
+        self.write(patch, layers, on=False)
+        self.assertEqual(samples(), [])
+        self.write(patch, layers)
+        nca.add_crypt(cfg, path, 0, 100, 0, bytes(16), bytes(8))   # (the game set up again from the same package, before the update)
+        self.assertEqual(samples(), [])
+
+    def test_a_damaged_list_is_not_begun_anew(self):
+        path = os.path.join(self.games, 'a.nsp')
+        patch, layers = self.patch(path), self.layers()
+        name = os.path.join(self.modules, 'romfs.crypt')
+        nca.add_crypt(os.path.join(self.modules, 'romfs.cfg'), self.base, 0, 100, 0, bytes(16), bytes(8))
+        with open(name, 'r+b') as f:
+            f.truncate(os.path.getsize(name) - 3)
+        with self.assertRaises(nca.CryptDamaged):
+            self.write(patch, layers)
+
     def test_a_block_is_found_in_the_decrypted_bytes(self):
         path = os.path.join(self.games, 'a.nsp')
         patch = self.patch(path)

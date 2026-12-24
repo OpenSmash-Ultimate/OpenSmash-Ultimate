@@ -590,7 +590,8 @@ class DataCheck:
     so a build cut short checks it at the next run."""
     def __init__(self, args):
         self.args, self.lines, self.code, self.freed = args, [], None, None
-        self.layers = os.path.join(MODULES, "romfs.layers")
+        import update
+        self.layers = update.map_of(MODULES)
         self.found = os.path.join(MODULES, "romfs.found.json")   # (update.APART)
 
     def merged(self):
