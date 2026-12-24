@@ -60,7 +60,35 @@ def mode(env=None):
     text = (env or os.environ).get("SSBU_OCC", "").strip().lower() or (LINUX_DEFAULT if linux() else "1")
     if text == "0" or not linux() and sys.platform != "win32":
         return ""
-    return text if text in ("all", "cold") else "hot"
+    if text not in ("all", "cold"):
+        return "hot" if set_tested() else ""
+    return text
+
+
+@functools.lru_cache(maxsize=None)
+def _sets(path):
+    """The instruction sets (tools/isa.py) the list of untested functions was made for; one that names none: avx2, all sweeps' until 24/12/2026."""
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return next((tuple(line.split()[3:]) for line in f if line.startswith("# instruction sets ")), ("avx2",))
+    except OSError:
+        return ("avx2",)
+
+
+def set_tested():
+    """Whether our compiler's code was tested for the instruction set this build is for (cc.ISA: by the processor, or SSBU_ISA).
+    When not, the whole build is clang's, as with SSBU_OCC=0: the room asked for and the time shown go by mode() too."""
+    import cc
+    return cc.ISA in _sets(untested_list())
+
+
+def first_build(env=None):
+    """How long the first build takes, for the log."""
+    if mode(env):
+        return "from a few minutes to an hour"
+    if (env or os.environ).get("SSBU_OCC", "").strip() != "0" and not set_tested():
+        return "one to a few hours, because this processor has no AVX2: OpenSmash's own fast compiler is not tested for it yet, so clang makes the whole game"
+    return "one to a few hours, with clang alone"
 
 
 def linux():

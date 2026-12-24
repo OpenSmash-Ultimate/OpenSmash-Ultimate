@@ -35,6 +35,7 @@ class Chosen(unittest.TestCase):
     def tearDown(self):
         occ_build.UNTESTED, occ_build.sys = self.was, sys
         occ_build._compiler_listed.cache_clear()
+        occ_build._sets.cache_clear()
 
     def test_other_systems(self):
         """Linux and Windows by themselves, off when told; macOS never (it has a compiler of its own)."""
@@ -46,6 +47,23 @@ class Chosen(unittest.TestCase):
         self.assertEqual(occ_build.suffix(), "_occ.obj")
         occ_build.sys.platform = "darwin"
         self.assertEqual((self.chosen(), occ_build.fingerprint_tag("main", self.env)), (set(), ""))
+
+    def test_instruction_set(self):
+        """A processor the list was not made for: clang makes the whole game, and the build says so."""
+        import cc
+        was = cc.ISA
+        try:
+            for line, isa, on in (("", "avx2", True), ("", "x86-64-v2", False), ("# instruction sets avx2\n", "x86-64-v2", False),
+                                  ("# instruction sets avx2 x86-64-v2\n", "x86-64-v2", True), ("# instruction sets avx2 x86-64-v2\n", "avx2", True)):
+                self.untested(occ_opt.digest(), line + f"main {self.sha} 30\n")
+                cc.ISA = isa
+                self.assertEqual((occ_build.mode({"SSBU_OCC": ""}), occ_build.mode({"SSBU_OCC": "1"})), ("hot", "hot") if on else ("", ""), (line, isa))
+                self.assertEqual("AVX2" in occ_build.first_build({"SSBU_OCC": ""}), not on)
+                self.assertEqual(bool(self.chosen()), on)
+                self.assertEqual(occ_build.mode({"SSBU_OCC": "all"}), "all")
+            self.assertNotIn("AVX2", occ_build.first_build({"SSBU_OCC": "0"}))
+        finally:
+            cc.ISA = was
 
     def test_linux_objects(self):
         import cc
@@ -71,6 +89,7 @@ class Chosen(unittest.TestCase):
     def untested(self, compiler, lines):
         occ_build.UNTESTED = self.write(f"untested{len(os.listdir(self.dir))}.txt", f"# compiler {compiler}\n{lines}")   # (the lists read are kept by name)
         occ_build._compiler_listed.cache_clear()
+        occ_build._sets.cache_clear()
 
     def chosen(self, name="main"):
         return occ_build.chosen(name, self.module, FUNCS, log=lambda *_: None, env=self.env)
@@ -100,6 +119,7 @@ class Chosen(unittest.TestCase):
         hot, untested = coldcode._load(occ_build.HOT), coldcode._load(self.was)
         occ_build.UNTESTED = self.was
         occ_build._compiler_listed.cache_clear()
+        occ_build._sets.cache_clear()
         self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it, then tools/dev/occuntested.py")
         self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
         for name, some in occ_build.SLOW.items():
@@ -110,6 +130,7 @@ class Chosen(unittest.TestCase):
         occ_build.sys.platform = "linux"
         self.assertEqual(occ_build.untested_list(), occ_build.UNTESTED_LINUX)
         occ_build._compiler_listed.cache_clear()
+        occ_build._sets.cache_clear()
         self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it with --sysv 1, then tools/dev/occuntested.py --sysv 1")
         hot, untested = coldcode._load(occ_build.HOT), coldcode._load(occ_build.UNTESTED_LINUX)
         self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
