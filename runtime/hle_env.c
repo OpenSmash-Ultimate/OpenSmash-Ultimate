@@ -84,7 +84,13 @@ int save_language_wanted(const char **code) {
 HLE(_ZN2nn2oe18GetDesiredLanguageEv) { c->x[0] = desired_language(); }   /* a LanguageCode, by value */
 HLE(_ZN2nn2oe25GetProgramTotalActiveTimeEv) { c->x[0] = rt_now_ns(); }
 HLE(_ZN2nn2oe24GetExpectedVolumeBalanceEPfS1_) { *P(f32, c->x[0]) = 1.0f; *P(f32, c->x[1]) = 1.0f; }
-HLE(_ZN2nn2oe28RequestToRelaunchApplicationEv) { rt_fatal("the game asked to be relaunched"); }
+/* Options > Language, once a language is picked: the game saves it and asks the console to start it again (0.6.4-rc.4: a player's
+ * choice there was shown and sent as a crash). As the settings menu's restart: the save is written by now. */
+HLE(_ZN2nn2oe28RequestToRelaunchApplicationEv) {
+    fprintf(stderr, "[env] the game asks to be started again (its Options > Language does)\n");
+    settings_restart();
+    rt_fatal("the game asked to be started again, and that did not work: start it again yourself, nothing is lost");
+}
 /* Requests that only matter to the console's system software. */
 HLE(_ZN2nn2oe15SetCpuBoostModeENS0_12CpuBoostModeE) { (void)c; }
 HLE(_ZN2nn2oe16DisableRecordingEv) { (void)c; }
