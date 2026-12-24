@@ -1135,7 +1135,8 @@ static class Program
                     {
                         c.Append("[skyline] made-up line é ").Append(i).Append(eol);
                         if (fights == 0 || i % (60000 / fights) != 0) continue;
-                        foreach (string l in new[] { $"[rb] fight start: fight {i}, 0 frames", $"[rb] long wait 1: 751 ms at logic frame {i} for player 2: 46 messages came meanwhile", $"[rb] net pace, fight frame {i} (logic 5): 60.0 frames/s" })
+                        foreach (string l in new[] { $"[rb] fight start: fight {i}, 0 frames", $"[rb] long wait 1: 751 ms at logic frame {i} for player 2: 46 messages came meanwhile", $"[rb] net pace, fight frame {i} (logic 5): 60.0 frames/s",
+                                         $"[rb] net info (information only): the game's global generator is apart from player 2's at logic frame {i}", $"[rb]   global generator (information only): {i} frames compared" })
                         { c.Append(l).Append(eol); wanted.Add(l); }
                         c.Append("[rb] net compare, fight frame ").Append(i).Append(eol);
                     }
@@ -1147,7 +1148,7 @@ static class Program
                     string name = $"cut log, {fights} fights, {(eol.Length == 1 ? "LF" : "CRLF")}: ";
                     Check(size <= CrashReport.MaxReport && size > CrashReport.MaxReport - 400 && got.StartsWith("[boot] first line") && got.EndsWith("the last line" + eol), name + "within the limit and full (" + size + ")");
                     Check(wanted.All(w => lines.Count(l => l == w) <= 1) && (fights > 3 || wanted.All(w => lines.Contains(w))), name + "each fight's lines once");
-                    var have = wanted.Skip(3).Select(w => lines.Contains(w)).ToList();   // (the first fight is in the log's start, sent anyway)
+                    var have = wanted.Skip(5).Select(w => lines.Contains(w)).ToList();   // (the first fight is in the log's start, sent anyway)
                     Check(have.SkipWhile(h => !h).All(h => h), name + "when there are too many, the newest stay, without a gap");
                     Check(fights > 0 || got == CrashReport.HeadAndTail(cutLog, CrashReport.MaxReport, 1000), name + "none: as before");
                     var om = System.Text.RegularExpressions.Regex.Match(got, @"\n\.\.\. (\d+) bytes omitted \.\.\.\n\n");

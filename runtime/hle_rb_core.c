@@ -325,6 +325,7 @@ static void ms_fight_start(void);   /* (OpenSmash mastery points: what this game
 static void ms_fight_end(void);
 static void perf_net_over(void);   /* (debug_perf_session.c: a pre-release's fight by fight, below) */
 static void perf_net_live(void);
+static void gen_report(void);   /* (the global generators compared, below) */
 static void auto_cost_fight_end(void);   /* (0.6.0 Auto delay v5: this PC's rollback cost, below) */
 static void ms_gn_frame(void);
 static void ms_sample(void);
@@ -338,7 +339,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             int hold = sd_hold_begin(c);   /* (a tie: the match goes on with a sudden death, the same match's next fight) */
             summary(hold ? "fight over (a sudden death may follow)" : "fight over"); S.in_fight = 0; rb_pin(0); gc_skipf_summary();
             { void perf_rb_fight(int desyncs); perf_rb_fight(net_mode == 2 ? (int)net_desyncs : 0); }   /* (debug_perf_session.c) */
-            if (net_mode == 2) perf_net_over();
+            if (net_mode == 2) { perf_net_over(); gen_report(); }
             auto_cost_fight_end();   /* (0.6.0 Auto delay v5: the fight's catch-ups -> this PC's rollback cost for the next Auto pick) */
             if (!hold) online_restore();   /* (an Online match: the game's own set-up back for its results) */
             { void rb_state_map_fight(int on); rb_state_map_fight(0); }   /* (hle_rb_state.c: the alias area writable again) */
@@ -1774,10 +1775,8 @@ static void rg_end(void) {   /* (a round frame a little before the last one, so 
     if (c >= 38) rg_say((c - 8) / 30 * 30, " (the fight's end)");
     rg_last = 0;
 }
-static void gen_report(void);
 static void net_report(void) {
     char name[64];
-    gen_report();
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
     rb_prof_report("in the fight");
     if (net_mode == 2) snprintf(name, sizeof name, "build/rb_net_%d.txt", net_local);
@@ -1918,13 +1917,13 @@ static void gen_lines(u32 to, int n) {   /* the frames up to `to`, each with how
         int d = f > net_key0 && gen_hash(f - 1) ? rbn_gen_draws(gen_own[(f - 1) % 256].w, gen_own[f % 256].w, 4096) : -1;
         k += (size_t)snprintf(t + k, sizeof t - k, d < 0 ? " %u:%08x" : " %u:%08x+%d", f, gen_hash(f), d);
     }
-    fprintf(stderr, "[rb]   global generator here, frame:state's hash+draws since the frame before:%s\n", t);
+    fprintf(stderr, "[rb]   global generator here (information only), frame:state's hash+draws since the frame before:%s\n", t);
 }
 static void gen_report(void) {
     if (!gen_on()) return;
-    if (gen_bad) fprintf(stderr, "[rb]   global generator: first apart from the other game's at logic frame %u (last alike %u); %lld frames compared up to %u, %lld different\n", gen_first, gen_good, gen_n, gen_new, gen_bad);
-    else if (gen_n) fprintf(stderr, "[rb]   global generator: %lld frames compared with the other game's, up to logic frame %u, none different (nothing is known of later ones)\n", gen_n, gen_new);
-    else fprintf(stderr, "[rb]   global generator: not compared (the other game sent nothing of it: an older version, switched off there, or too short a fight)\n");
+    if (gen_bad) fprintf(stderr, "[rb]   global generator (information only): first apart from the other game's at logic frame %u (last alike %u); %lld frames compared up to %u, %lld different\n", gen_first, gen_good, gen_n, gen_new, gen_bad);
+    else if (gen_n) fprintf(stderr, "[rb]   global generator (information only): %lld frames compared with the other game's, up to logic frame %u, none different (nothing is known of later ones)\n", gen_n, gen_new);
+    else fprintf(stderr, "[rb]   global generator (information only): not compared (the other game sent nothing of it: an older version, switched off there, or too short a fight)\n");
 }
 static int net_gen_take(const u8 *buf, int len) {
     static RbnGen g;
@@ -1952,8 +1951,8 @@ static void gen_step(u32 key) {   /* (every 16 frames of the fight, at the safe 
         if (mine == gen_peer[p][f % 256].h) { if (!gen_bad && f > gen_good) gen_good = f; continue; }
         if (gen_bad++) continue;
         gen_first = f;
-        fprintf(stderr, "[rb] net info: the game's global generator is apart from player %d's at logic frame %u (last seen alike at %u; ours %08x, theirs %08x); "
-                "%lld DESYNCs so far. Said for the log alone\n", p + 1, f, gen_good, mine, gen_peer[p][f % 256].h, net_desyncs);
+        fprintf(stderr, "[rb] net info (information only): the game's global generator is apart from player %d's at logic frame %u (last seen alike at %u; ours %08x, theirs %08x); "
+                "%lld DESYNCs so far. Something only drawn may use it too\n", p + 1, f, gen_good, mine, gen_peer[p][f % 256].h, net_desyncs);
         gen_lines(f, 12);
     }
 }
