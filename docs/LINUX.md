@@ -560,6 +560,8 @@ Fedora and Bazzite) for the **performance** profile, as a program is allowed to;
 stay at half its speed during a fight. The profile you had chosen is back as soon as the game ends, also after a crash.
 It is not asked for on battery, nor with the power saver profile on. `SSBU_POWER_PROFILE=0` never asks, `=1` asks in
 those two cases too. Without the service nothing changes; the log has one `[power]` line either way.
+A game started from the launcher leaves this to the launcher: it asks once, at the first game, and holds the profile
+until you close it, so that the service isn't asked at every start and every end (Fedora's can stop answering after a few).
 
 ## Other launchers
 

@@ -45,6 +45,18 @@ class Queue(unittest.TestCase):
                 self.assertIsNone(S.run_queue("exe", "pack", "cache", 4, False, (keys, 0), True))
         self.assertEqual(passes, [(keys[:1], False)])
 
+    def test_menus_end_with_their_pipelines(self):
+        """Linux, --menus: the known shaders, the menus' pipelines, and no more: the player plays, a later run makes the rest."""
+        keys, made = [S.Key("vs", "00", None, 9), S.Key("ps", "01", "02", 7)], []
+        with mock.patch.object(S, "SPIRV", "g1.0"), mock.patch.object(S, "LINUX", False), mock.patch.object(S, "drawn_keys", lambda c: []), \
+                mock.patch.object(S, "known_first", lambda c, k: (k[:1], k[1:])), \
+                mock.patch.object(S, "start_compute", lambda *a: lambda: None), \
+                mock.patch.object(S, "run_spirv_pass", lambda e, p, c, k, j, rest=False: made.append((k, rest)) or True), \
+                mock.patch.object(S, "write_vulkan_ready", lambda *a: None), \
+                mock.patch.object(S, "pipeline_warm", lambda c, first=False, menus=False: made.append((first, menus)) or True):
+            self.assertIsNone(S.run_queue("exe", "pack", "cache", 4, False, (keys, 0), menus=True))
+        self.assertEqual(made, [(keys[:1], False), (True, True)])
+
 
 class Start(unittest.TestCase):
     def test_only_when_asked_and_once(self):
@@ -63,6 +75,36 @@ class Start(unittest.TestCase):
 
     def test_it_does_not_change_the_generated_c(self):
         self.assertIn("early_shaders", modcache.DRIVER_ONLY["recomp.py"])
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux's own build")
+class StartLinux(unittest.TestCase):
+    def test_beside_the_compile_of_a_first_install(self):
+        """tools/linux/build_linux.py early_shaders: when asked, once, not over a game that is there, never with little memory."""
+        import ast
+        import subprocess
+        text = (ROOT / "tools" / "linux" / "build_linux.py").read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        code = next(ast.get_source_segment(text, n) for n in tree.body if getattr(n, "name", "") == "early_shaders")
+        with tempfile.TemporaryDirectory() as d, mock.patch("subprocess.Popen") as popen, mock.patch.dict(os.environ):
+            room = {"os": os, "sys": sys, "subprocess": subprocess, "OUT": d, "PORT": d}
+            exec(code, room)   # (the module itself looks for the build's compiler at its import)
+            os.environ.pop("SSBU_SHADERS_EARLY", None)
+            room["early_shaders"]()
+            self.assertFalse(popen.called)
+            memory = "MemTotal: 16000000 kB\nMemAvailable: %d kB\n"
+            for free, there, starts in ((4 << 20, False, 0), (8 << 20, True, 0), (8 << 20, False, 1), (8 << 20, False, 2)):
+                os.environ["SSBU_SHADERS_EARLY"] = "1"
+                if there:
+                    Path(d, "ssbu").write_bytes(b"")
+                else:
+                    Path(d, "ssbu").unlink(missing_ok=True)
+                real = open
+                room["open"] = lambda p, *a, **k: __import__("io").StringIO(memory % free) if p == "/proc/meminfo" else real(p, *a, **k)
+                room["early_shaders"]()
+                room["early_shaders"]()   # (asked once)
+                self.assertEqual(popen.call_count, starts)
+            self.assertIn("--early", popen.call_args.args[0])
 
 
 if __name__ == "__main__":

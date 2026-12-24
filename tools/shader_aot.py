@@ -236,8 +236,8 @@ def list_jobs():
         n = int(os.environ.get("SSBU_AOT_LIST_JOBS", "0"))
     except ValueError:
         n = 0
-    if HOST_LINUX and n <= 0:   # (every core: a player waits for the list, some seconds)
-        return min(6, os.cpu_count() or 2)
+    if HOST_LINUX and n <= 0:   # (every core: a player waits for the list, some seconds; two beside a build)
+        return 2 if os.environ.get("SSBU_AOT_EARLY") else min(6, os.cpu_count() or 2)
     return n if n > 0 else min(6, max(1, (os.cpu_count() or 2) // 2))
 
 
@@ -751,6 +751,8 @@ def main():
                     "the ones the built game reads, so that the launcher asks for Prepare Shaders again")
     ap.add_argument("--early", action="store_true", help="beside the end of a first build (tools/build_game.py): the list and the "
                     "known shaders alone, going on from which the installer's own run starts")
+    ap.add_argument("--menus", action="store_true", help="Linux: what the first menus draw with (the known shaders and the menus' "
+                    "pipelines), then end: the player can play, and a later run makes the rest in the background")
     ap.add_argument("--by-game", action="store_true", help="run by the game itself at its start (runtime/gpu_vk.c), which "
                     "waits for this and needs the processors: the pause while a game runs is left out")
     a = ap.parse_args()
@@ -866,11 +868,14 @@ def prepare(a, tree, cache, t0):
                 found = found or discover(exe, pack, cache)
                 if not unread:
                     keep_list(tree, pack, exe, *found, len(programs) or kept or listed[2])
-            ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early, store=tree)
+            ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early, store=tree, menus=a.menus and HOST_LINUX and not LINUX)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
         return 1
     if a.early:
         print(f"done in {time.time() - t0:.0f} s: the list and the known shaders", flush=True)
+        return 0
+    if ok is None and a.menus:
+        print(f"done in {time.time() - t0:.0f} s: READY TO PLAY, the menus' shaders and pipelines are made; the rest follows in the background", flush=True)
         return 0
     if ok is None:   # (vulkan_part_only: the game goes on; the launcher's Prepare Shaders makes the rest)
         print(f"done in {time.time() - t0:.0f} s: the Vulkan renderer's shaders are prepared; the graphics driver's pipelines "
@@ -1384,7 +1389,7 @@ def say_playable():
         print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
 
 
-def pipeline_warm(cache, game=None, limit=3600.0, first=False):
+def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
     """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
     no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
     just made and ends (runtime/gpu_vk.c vk_warm_only_run). The driver keeps what it compiled by the exe's path, so
@@ -1393,7 +1398,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     At idle priority; it ends by itself when a game starts (and is started again here once that game has closed),
     and after `limit` seconds whatever happens (a PC whose game does not draw with Vulkan ends at once). Done once
     for an exe path and a version of the shaders (PIPELINE_DONE): an update that makes other SPIR-V needs other pipelines. `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
-    about a minute; the whole list's follow in a second call. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
+    about a minute; the whole list's follow in a second call. `menus` with it: the menus' alone (=2), which the player waits for. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
     warm_strict). True when it finished."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
@@ -1420,12 +1425,13 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
         pass
     data = os.path.join(ROOT, "dump", "aot", "warm_data")   # (a save of its own: the player's is not opened)
     os.makedirs(data, exist_ok=True)
-    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="1" if first else "0", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
+    env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="2" if first and menus else "1" if first else "0", SSBU_HEADLESS="1", SSBU_ERROR_DIALOG="0", SDL_AUDIO_DRIVER="dummy",
                SSBU_VOLUME="0", SSBU_SKIP_MOVIES="1", SSBU_DATA_ROOT=data, SSBU_CWD=ROOT)
     if HOST_LINUX:   # (it is no game: the power profile stays; the same renderer as the game's, whatever the shell's environment)
         env.update(SSBU_POWER_PROFILE="0")
     flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    print("the graphics driver's pipelines of the menus and of any fight: made now (about a minute)" if first else
+    print("the graphics driver's pipelines of the menus: made now" if first and menus else
+          "the graphics driver's pipelines of the menus and of any fight: made now (about a minute)" if first else
           "the graphics driver's pipelines: made now, in the background, so the first matches do not wait for them "
           "(some minutes; it stops while the game runs)", flush=True)
     t0 = time.time()
@@ -1436,7 +1442,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
         try:
             p = subprocess.Popen([game, os.path.join("dump", "modules")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
-                                 **({"preexec_fn": lambda: os.nice(max(0, 10 - os.nice(0)))} if HOST_LINUX else {"creationflags": flags}))
+                                 **({"preexec_fn": lambda: os.nice(max(0, (0 if menus else 10) - os.nice(0)))} if HOST_LINUX else {"creationflags": flags}))
         except OSError as e:
             print(f"the graphics driver's pipelines: not made ({e})", flush=True)
             return False
@@ -1594,10 +1600,10 @@ def store_beside(tree, cache):
     return finish
 
 
-def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, every=False):
+def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, every=False, menus=False):
     """Discovery once (found: done already), then the keys not cached yet through N workers pulling from one queue.
     early: the known shaders' SPIR-V alone. store: the tree whose shader files are stored beside the last pipelines.
-    every: all the keys, not only the likely ones (likely_only)."""
+    every: all the keys, not only the likely ones (likely_only). menus: ends once the menus' pipelines are made (None)."""
     if not found:
         print("getting ready: listing the shaders (translating the vertex programs)...", flush=True)
     keys, untranslated = found or discover(exe, pack, cache)
@@ -1624,6 +1630,9 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             PREP.say("rest")
         if early or vulkan_part_only():
             return None if made else False
+        if made and menus:
+            pipeline_warm(cache, first=True, menus=True)
+            return None
         if made and rest:
             pipeline_warm(cache, first=True)
             say_playable()   # (when the pass did not say so itself)

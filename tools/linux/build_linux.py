@@ -586,6 +586,25 @@ def dxvk_libs():
                 b.write(a.read())
 
 
+def early_shaders():
+    """(SSBU_SHADERS_EARLY=1: a first install that prepares the shaders next) The shaders' list and the known ones (tools/shader_aot.py
+    --early) beside the compile, at its priority: 46 s of one processor, so the compile ends some seconds later and the player waits
+    for them no more. (Idle priority: with every processor compiling they were not done when it ended.) The installer's own run
+    waits for this one and goes on from what it made. Never a reason to fail a build."""
+    if os.environ.pop("SSBU_SHADERS_EARLY", "") != "1" or os.path.exists(os.path.join(OUT, "ssbu")) or not sys.platform.startswith("linux"):
+        return
+    with open("/proc/meminfo", encoding="ascii") as f:
+        free = next((int(line.split()[1]) for line in f if line.startswith("MemAvailable")), 0)
+    if free < 5 << 20:   # (KB: up to 1.5 GB of it, beside the compilers)
+        return
+    try:
+        with open(os.path.join(OUT, "shaders_early.log"), "w", encoding="utf-8") as log:
+            subprocess.Popen([sys.executable, os.path.join(PORT, "tools", "shader_aot.py"), "--early", "--priority", "medium"], cwd=PORT,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    except OSError as e:
+        print(f"(the shaders are not begun beside the compile: {e})")
+
+
 def main():
     global STEPS
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
@@ -613,6 +632,8 @@ def main():
     shown.module("runtime", 0, [(job[0], estimate(job)) for job in rt])
     shown.module("game", 0, [(job[0], estimate(job)) for job in game])
     STEPS = new_ladder()
+    if not runtime_only:
+        early_shaders()
     with progress.Line(shown.status, title="building ssbu"):
         try:
             if not compile_all(rt, "runtime", shown):

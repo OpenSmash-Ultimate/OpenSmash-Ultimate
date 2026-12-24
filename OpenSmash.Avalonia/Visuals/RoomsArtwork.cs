@@ -214,6 +214,7 @@ public sealed partial class ClassicSurface
             }
             Directory.CreateDirectory(Path.Combine(repo, "build"));
             using var output = new StreamWriter(Path.Combine(repo, "build", "yuzu-ui-prepare.log"), false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+            if (!checkOnly && OperatingSystem.IsLinux()) PowerSession.BeforeGame();
             var game = await YuzuRoomLaunch.RunAsync(settings.StartInfo(repo, password, checkOnly), line =>
             {
                 lock (output) output.WriteLine(line);
