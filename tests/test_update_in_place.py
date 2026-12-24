@@ -280,6 +280,71 @@ class InPlaceTests(unittest.TestCase):
         with self.assertRaises(nca.CryptDamaged):
             self.write(patch, layers)
 
+    def test_a_damaged_list_and_repair(self):
+        """romfs.crypt cut in half, then the set-up's two steps, twice, over a base that is a plain file and over one read in place. Stopped
+        after any file it takes away, no cfg is left that names an encrypted file without its lines."""
+        path = os.path.join(self.games, 'a.nsp')
+        patch, layers = self.patch(path), self.layers()
+        name, cfg, base_cfg = (os.path.join(self.modules, n) for n in ('romfs.crypt', 'romfs.cfg', 'romfs_base.cfg'))
+        for plain in (True, False):
+            base = types.SimpleNamespace(plaintext=plain, base=0, body_key=bytes(16), section=lambda k: types.SimpleNamespace(
+                enc_type=1 if plain else 3, start=0, end=400_000, data_off=0, ctr_hi=bytes(8)))
+
+            def repair():
+                with mock.patch.object(nca, 'Nca', lambda *a: base), mock.patch.object(nca, 'is_plain_romfs', lambda p: False), mock.patch('builtins.print'), \
+                        mock.patch.object(sys, 'argv', ['nca.py', 'romfs-cfg', self.base, '--keys', 'k', '--out', base_cfg, *([] if plain else ['--in-place'])]):
+                    nca.main()
+                nca.RomfsImage(base_cfg).close()   # (as `update.py apply` opens it)
+                self.write(patch, layers)
+                return self.image(cfg)[0]
+            with self.subTest(plain=plain):
+                want = repair()
+                for _ in range(2):
+                    with open(name, 'r+b') as f:
+                        f.truncate(os.path.getsize(name) // 2)
+                    self.assertRaises(nca.CryptDamaged, self.image, cfg)
+                    self.assertTrue(repair() == want)
+                    self.assertTrue(repair() == want)
+                for step in range(1, 9):
+                    with open(name, 'r+b') as f:
+                        f.truncate(os.path.getsize(name) // 2)
+                    left, real = [step], os.remove
+
+                    def remove(p):
+                        real(p)
+                        left[0] -= 1
+                        if not left[0]:
+                            raise KeyboardInterrupt
+                    with mock.patch('os.remove', remove):
+                        try:
+                            repair()
+                        except KeyboardInterrupt:
+                            pass
+                    if os.path.exists(cfg):   # (then the list is there, whole or known to be damaged)
+                        self.assertTrue(os.path.exists(name))
+                    self.assertTrue(repair() == want)
+                    if left[0] > 0:
+                        break
+                self.assertGreater(step, 3)
+
+    def test_a_file_held_for_a_moment(self):
+        """(Windows) A scanner has the new file open: the rename is refused, and tried again."""
+        path, real, held = os.path.join(self.games, 'a.nsp'), os.replace, []
+
+        def replace(a, b):
+            if held.count(b) < 2:
+                held.append(b)
+                raise PermissionError(13, 'Access is denied')
+            real(a, b)
+        patch, layers = self.patch(path), self.layers()
+        want = self.image(self.write(patch, layers))[0]
+        with mock.patch('os.replace', replace), mock.patch('time.sleep'):
+            self.assertTrue(self.image(self.write(patch, layers))[0] == want)
+        self.assertEqual(sorted({os.path.basename(b).split('_')[0] for b in held}), ['romfs', 'romfs.cfg', 'romfs.crypt'])
+        with mock.patch('os.replace', side_effect=PermissionError(13, 'Access is denied')), mock.patch('time.sleep') as slept, self.assertRaises(PermissionError):
+            self.write(patch, layers)
+        self.assertEqual(slept.call_count, 20)   # (and it ends, after a second)
+
     def test_a_block_is_found_in_the_decrypted_bytes(self):
         path = os.path.join(self.games, 'a.nsp')
         patch = self.patch(path)
@@ -290,7 +355,7 @@ class InPlaceTests(unittest.TestCase):
                 mock.patch.object(update, 'block_matches', lambda p, b, data: data == patch.plain[at:at + 0x4000]):
             wanted = {5: [(100, patch.plain[at + 100:at + 100 + update.ANCHOR])]}
             self.assertEqual(update.find_blocks(looked, [self.base, path], wanted, nca.read_crypt(cfg)), {5: (1, BASE + SECTION + at)})
-            self.assertEqual(update.find_blocks(looked, [self.base, path], wanted), {})
+            self.assertEqual(update.find_blocks(looked, [self.base, path], wanted, {}), {})
 
 
 if __name__ == '__main__':

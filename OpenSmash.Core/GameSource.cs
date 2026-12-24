@@ -14,6 +14,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace OpenSmash.Core
 {
@@ -211,13 +212,46 @@ namespace OpenSmash.Core
         /// Relink that was cut short, or that an earlier set-up read it from</summary>
         static List<string> Twins(string root, string file)
         {
-            string Data(IEnumerable<CryptLine> of) => string.Join("\n", of.Select(c => $"{c.From} {c.To} {c.Nca} {Convert.ToHexString(c.Key)} {Convert.ToHexString(c.Counter)}")
-                                                                           .Distinct().OrderBy(s => s, StringComparer.Ordinal));
-            var all = ReadCrypt(root);
-            string own = Data(all.Where(c => Same(c.File, file)));
             var names = new List<string> { file };
-            if (own != "") names.AddRange(all.Select(c => c.File).Distinct().Where(f => !Same(f, file) && Data(all.Where(c => Same(c.File, f))) == own));
+            var all = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);   // (by name: an update read in place has thousands of lines)
+            try
+            {
+                foreach (string line in File.ReadAllLines(Path.Combine(Modules(root), CryptName)))
+                {
+                    int tab = line.IndexOf('\t');
+                    if (tab <= 0 || line.StartsWith(CryptHead, StringComparison.Ordinal)) continue;
+                    if (!all.TryGetValue(line.Substring(0, tab), out var data)) all[line.Substring(0, tab)] = data = new SortedSet<string>(StringComparer.Ordinal);
+                    data.Add(line.Substring(tab));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            var own = all.Where(n => Same(n.Key, file)).SelectMany(n => n.Value).ToHashSet();
+            if (own.Count > 0) names.AddRange(all.Where(n => !Same(n.Key, file) && own.SetEquals(n.Value)).Select(n => n.Key));
             return names;
+        }
+
+        const string CryptHead = "#romfs.crypt";
+
+        /// <summary>romfs.crypt's lines changed, and its first line, which says how many there are and their sum without the names
+        /// (tools/nca.py crypt_sum), written anew. A damaged one is not made to look whole: that throws.</summary>
+        static void RewriteCrypt(string path, Func<List<string>, IEnumerable<string>> map) => RewriteLines(path, all =>
+        {
+            bool headed = all.Count > 0 && all[0].StartsWith(CryptHead, StringComparison.Ordinal);
+            var lines = all.Skip(headed ? 1 : 0).Where(l => l.Trim() != "").ToList();
+            string Head(List<string> of) => CryptHead + "\t" + of.Count + "\t"
+                + Crc32(Encoding.UTF8.GetBytes(string.Concat(of.Select(l => l.Substring(l.IndexOf('\t') + 1) + "\n")))).ToString("x8", CultureInfo.InvariantCulture);
+            if (headed && all[0] != Head(lines)) throw new IOException(path + " is damaged: set the game's data up again");
+            var changed = map(lines).ToList();
+            return headed ? changed.Prepend(Head(changed)) : changed;
+        });
+
+        /// <summary>the bytes of the file a line of romfs.crypt is about; none for another line</summary>
+        static (long From, long To) Stretch(string line)
+        {
+            var p = line.Split('\t');
+            long N(int i) => p.Length > i && long.TryParse(p[i], NumberStyles.None, CultureInfo.InvariantCulture, out long n) ? n : 0;
+            return p.Length == 5 && p[1] == "=" ? (N(2), N(2) + N(3)) : (N(1), N(2));
         }
 
         static void Rewrite(string path, Func<string, string> map) => RewriteLines(path, l => l.Select(map));
@@ -253,16 +287,21 @@ namespace OpenSmash.Core
             // (a place that is still there keeps its lines in both: it is read as it is, and the cfg that names it stays right)
             var names = Twins(root, old).Where(n => Same(n, old) || !File.Exists(n)).ToList();
             static bool Of(string l, string file) { int tab = l.IndexOf('\t'); return tab > 0 && Same(l.Substring(0, tab), file); }
-            RewriteLines(crypt, lines =>
+            // (the lines of the new place go: of a file that had that name before, or a move cut short. When a cfg reads that place now, as the
+            // base in a package that holds the update too, only those about the same bytes)
+            bool read = Cfgs.Any(name => { try { return File.ReadAllLines(Path.Combine(Modules(root), name)).Any(l => l.Trim().Length > 2 && Same(l, full)); } catch (IOException) { return false; } });
+            RewriteCrypt(crypt, lines =>
             {
                 var moved = lines.Where(l => Of(l, old)).Select(l => full + l.Substring(l.IndexOf('\t'))).Distinct().ToList();
-                if (moved.Count > 0) return lines.Where(l => !Of(l, full)).Concat(moved);
+                var over = moved.Select(Stretch).ToList();
+                bool Stays(string l) { if (!Of(l, full)) return true; if (!read) return false; var s = Stretch(l); return !over.Any(o => s.From < o.To && s.To > o.From); }
+                if (moved.Count > 0) return lines.Where(Stays).Concat(moved);
                 if (lines.Any(l => Of(l, full))) return lines;   // (moved there already)
                 throw new IOException("the install does not read " + old);   // (a cfg naming a file without lines: read as it is, encrypted)
             });
             foreach (string name in Cfgs)
                 Rewrite(Path.Combine(Modules(root), name), l => l.Trim().Length > 2 && names.Any(n => Same(l, n)) ? full : l);
-            try { RewriteLines(crypt, lines => lines.Where(l => Of(l, full) || !names.Any(n => Of(l, n)))); }
+            try { RewriteCrypt(crypt, lines => lines.Where(l => Of(l, full) || !names.Any(n => Of(l, n)))); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (lines nothing reads any more)
             // (the set-up's record: a repair or a set-up again then looks in the folder the file is in now)
             string folders = Path.Combine(root, "dump", "build_folders.txt");

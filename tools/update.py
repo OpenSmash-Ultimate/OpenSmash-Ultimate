@@ -85,7 +85,7 @@ from contextlib import closing
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arc import Arc, data_arc_offset  # noqa: E402
 from game_version import needs  # noqa: E402
-from nca import (LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, nsp_ncas, open_source, pfs0_entries, read_layers,  # noqa: E402
+from nca import (LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, nsp_ncas, open_source, pfs0_entries, put_in_place, read_layers,  # noqa: E402
                  romfs_entries, sample as nca_sample, write_layers)
 
 ZERO = "zero"        # a piece of zeros
@@ -908,7 +908,7 @@ def remap(cfg, moves):
         after = [(end, s, o if s == LAYER_ZERO else o + (end - a))] if end < size else []
         entries = [e for e in entries if e[0] < start] + [(start, src, off)] + after + [e for e in entries if e[0] > end]
     write_layers(map_path + ".partial", size, entries)
-    os.replace(map_path + ".partial", map_path)
+    put_in_place(map_path + ".partial", map_path)
 
 
 def recover(patch, cfg, bad, dry_run=False, said=None):
@@ -981,7 +981,7 @@ def write_patch_data(patch, path, end, cfg=None):
     if patch.nca.split:
         patch.nca.split.close()   # (one of its files may be this one: Windows replaces no open file)
     ours()
-    os.replace(path + ".partial", path)
+    put_in_place(path + ".partial", path)
 
 
 def open_patch(nsp, keydir, inner=None):
@@ -1157,14 +1157,14 @@ def write_data(patch, base_path, layers, patch_end, dump, original):
         with open(half, "r+b") as f:
             map_path = os.path.abspath(os.path.join(modules, f"romfs_inplace_{zlib.crc32(f.read()):08x}.layers"))
             os.fsync(f.fileno())
-        os.replace(half, map_path)
+        put_in_place(half, map_path)
     else:
         write_layers(map_path, patch.l6size, layers)
     with open(cfg + ".partial", "w", newline="\n") as f:
         f.write(f"layered\n{map_path}\n{base_path}\n{bin_path}\n")
         f.flush()
         os.fsync(f.fileno())
-    os.replace(cfg + ".partial", cfg)
+    put_in_place(cfg + ".partial", cfg)
     if not place and os.path.exists(crypt_file(cfg)):   # (the samples of a package that is not read any more; after the cfg that read it)
         add_crypts(cfg, bin_path, 0, 0, [], damaged_ok=False)
     return cfg
@@ -1236,7 +1236,7 @@ def mend(cfg, apart):
     if wrong:
         with open(map_path + ".partial", "wb") as f:
             f.write(before)
-        os.replace(map_path + ".partial", map_path)
+        put_in_place(map_path + ".partial", map_path)
         raise SystemExit(f"{len(wrong)} of the {len(found['blocks'])} blocks found for the updated game data do not read back right: "
                          "the map is left as it was")
     os.remove(apart)
@@ -1258,7 +1258,7 @@ def check_result(patch, cfg, report, apart=None):
             with open(apart + ".partial", "w", encoding="utf-8", newline="\n") as f:
                 json.dump({"size": patch.block, "blocks": [[b * patch.block, block_size_at(patch, b), paths.index(path), off, patch.block_hash(b).hex()]
                                                            for b, (path, off) in sorted(found.items())]}, f)
-            os.replace(apart + ".partial", apart)
+            put_in_place(apart + ".partial", apart)
         bad = [b for b in bad if b not in found]
     loaded = report_unverified(cfg, bad, patch.block, report)
     if bad:

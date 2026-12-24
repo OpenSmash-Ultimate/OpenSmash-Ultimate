@@ -94,7 +94,7 @@ static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
  * many there are: one lost or damaged would leave encrypted bytes taken for the game's. */
 enum { ROM_SAMPLE_MAX = 65536 };
 typedef struct { u64 from, to, nca; u8 rk[11][16]; u8 ctr[8]; } RomCrypt;
-static struct { RomCrypt *v; u32 n, apart; } rom_crypt[ROM_SOURCES + 1];   /* by source; the last: the plain image's file. apart: in order, none over another (an update read in place has thousands: searched) */
+static struct { RomCrypt *v; u32 n; } rom_crypt[ROM_SOURCES + 1];   /* by source; the last: the plain image's file. In order, none over another: an update read in place has thousands, searched */
 static char rom_paths[ROM_SOURCES + 1][1024];
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -231,14 +231,13 @@ static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) { (void)c; (vo
 static int rom_src_read(u32 src, HANDLE h, u64 offset, void *buf, u64 size) {
     if (!pread_all(h, offset, buf, size)) return 0;
     u32 k = 0;
-    if (rom_crypt[src].apart)   /* the first that ends after `offset` */
-        for (u32 hi = rom_crypt[src].n; k < hi;) {
-            u32 mid = (k + hi) / 2;
-            if (rom_crypt[src].v[mid].to <= offset) k = mid + 1; else hi = mid;
-        }
+    for (u32 hi = rom_crypt[src].n; k < hi;) {   /* the first that ends after `offset` */
+        u32 mid = (k + hi) / 2;
+        if (rom_crypt[src].v[mid].to <= offset) k = mid + 1; else hi = mid;
+    }
     for (; k < rom_crypt[src].n; k++) {
         const RomCrypt *c = &rom_crypt[src].v[k];
-        if (rom_crypt[src].apart && c->from >= offset + size) break;
+        if (c->from >= offset + size) break;
         u64 lo = offset > c->from ? offset : c->from, hi = offset + size < c->to ? offset + size : c->to;
         if (lo < hi) rom_aes_ctr(c, lo - c->nca, (u8 *)buf + (lo - offset), hi - lo);
     }
@@ -343,12 +342,6 @@ static void rom_crypt_open(void) {
             c->from = from; c->to = to; c->nca = nca;
             if (!rom_hex(key, k, 16) || !rom_hex(ctr, c->ctr, 8)) rt_fatal("%s: a line's key cannot be read", path);
             rom_aes_key(k, c->rk);
-            /* (a line that is there twice would have its bytes decrypted twice, which encrypts them again; and two that differ cannot both be right) */
-            const RomCrypt *o = rom_crypt[s].v;
-            while (o < c && (o->from >= to || o->to <= from)) o++;
-            if (o < c && !memcmp(o, c, sizeof *c)) continue;
-            if (o < c) rt_fatal("%s has two different lines for the same part of %s: the game's data can't be read with it. Set the game's data up again: "
-                                "run the installer, or Repair in the launcher.", path, line);
             rom_crypt[s].n++;
             found++;
         }
@@ -360,9 +353,18 @@ static void rom_crypt_open(void) {
     for (u32 s = 0; s <= ROM_SOURCES; s++) {
         if (!rom_crypt[s].n) continue;
         qsort(rom_crypt[s].v, rom_crypt[s].n, sizeof *rom_crypt[s].v, rom_crypt_order);
-        rom_crypt[s].apart = 1;
-        for (u32 k = 1; k < rom_crypt[s].n; k++)
-            if (rom_crypt[s].v[k].from < rom_crypt[s].v[k - 1].to) rom_crypt[s].apart = 0;   /* (an old install's leftover lines: all looked at, as before) */
+        /* (a line that is there twice would have its bytes decrypted twice, which encrypts them again; and two that differ cannot both be right) */
+        RomCrypt *v = rom_crypt[s].v;
+        u32 n = 1;
+        for (u32 k = 1; k < rom_crypt[s].n; k++) {
+            if (!memcmp(&v[k], &v[n - 1], sizeof *v)) continue;
+            if (v[k].from < v[n - 1].to)
+                rt_fatal("%s has two different lines for the same part of %s: the game's data can't be read with it. Set the game's data up again: "
+                         "run the installer, or Repair in the launcher.", path, rom_paths[s]);
+            if (n != k) v[n] = v[k];
+            n++;
+        }
+        rom_crypt[s].n = n;
     }
     if (found && !rom_aes_ok())
         rt_fatal("the game's data is read in place from the game's own encrypted file (%s), which needs a processor with AES "

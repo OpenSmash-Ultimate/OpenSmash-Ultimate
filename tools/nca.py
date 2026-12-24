@@ -26,6 +26,7 @@ import bisect
 import os
 import struct
 import sys
+import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, under any Python: the installer's own keeps this folder out)
@@ -364,7 +365,7 @@ class Regions:
     thousands."""
 
     def __init__(self, regions):
-        self.all = sorted(regions)
+        self.all = sorted(set(regions))   # (a line that is there twice would have its bytes decrypted twice: encrypted again)
         self.ends = [r[1] for r in self.all]
         self.apart = all(a[1] <= b[0] for a, b in zip(self.all, self.all[1:]))   # (not so: an old install's leftover lines)
 
@@ -411,6 +412,33 @@ def crypt_lines(name):
     return lines
 
 
+def put_in_place(new, name):
+    """`new` renamed to `name`, tried again for a second where a scanner has one of them open for a moment (Windows: access denied)."""
+    for i in range(20):
+        try:
+            return os.replace(new, name)
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(new, name)
+
+
+def drop_damaged(cfg):
+    """A damaged romfs.crypt goes when the game's data is set up again from the start (`romfs-cfg`): nothing can be read with it, and
+    where the base is a plain file nothing would write it anew: each Repair would end at it. The cfgs go first: one that names an
+    encrypted file, without its lines, would have the game read encrypted bytes as its data, were the set-up stopped here."""
+    name = crypt_file(cfg)
+    try:
+        crypt_lines(name)
+    except OSError:
+        pass
+    except CryptDamaged:
+        print(f"  {name} is damaged: the game's data is set up from the start")
+        for gone in ("romfs.cfg", "romfs_vanilla.cfg", "romfs_base.cfg", CRYPT_FILE):
+            path = os.path.join(os.path.dirname(name), gone)
+            if os.path.exists(path):
+                os.remove(path)
+
+
 def write_crypt(name, lines):
     """Whole or not at all, also when the PC stops in the middle."""
     os.makedirs(os.path.dirname(name), exist_ok=True)
@@ -418,7 +446,7 @@ def write_crypt(name, lines):
         f.writelines(l + "\n" for l in [f"{CRYPT_HEAD}\t{len(lines)}\t{crypt_sum(lines)}", *lines])
         f.flush()
         os.fsync(f.fileno())
-    os.replace(name + ".partial", name)
+    put_in_place(name + ".partial", name)
 
 
 def add_crypt(cfg, path, start, end, nca, key, counter):
@@ -846,6 +874,7 @@ def main():
                              + (" or, with --in-place, when it is AES-CTR" if a.in_place else ""))
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         at = getattr(nca, "base", 0) + sec.start + sec.data_off   # (base: where the NCA starts in its package)
+        drop_damaged(a.out)
         if encrypted:   # (read in place, decrypted as it is read: romfs.crypt)
             add_crypt(a.out, a.nca, nca.base + sec.start, nca.base + sec.end, nca.base, nca.body_key, sec.ctr_hi)
         with open(a.out, "w") as f:

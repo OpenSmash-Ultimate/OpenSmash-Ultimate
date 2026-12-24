@@ -1480,6 +1480,44 @@ static class Program
                 Check(GameSource.Missing(inst).SequenceEqual(new[] { bare }) && GameSource.Fits(inst, bare, bareTo) == "" && GameSource.Fits(inst, bare, otherXci) != "", "game source: and found missing, its own file taken, another refused");
                 GameSource.Relink(inst, bare, bareTo);
                 Check(GameSource.Missing(inst).Count == 0 && GameSource.Sources(inst).SequenceEqual(new[] { to, bareTo }), "game source: and relinked");
+                // (romfs.crypt with its first line, how many lines there are and their sum without the names: written anew at each step, the samples moved too)
+                string Whole(params string[] ls) => "#romfs.crypt\t" + ls.Length + "\t" + Crc(System.Text.Encoding.UTF8.GetBytes(string.Concat(ls.Select(l => l.Substring(l.IndexOf('\t') + 1) + "\n")))).ToString("x8") + "\n" + string.Concat(ls.Select(l => l + "\n"));
+                bool Sound() { var ls = File.ReadAllLines(crypt); return File.ReadAllText(crypt) == Whole(ls.Skip(1).ToArray()); }
+                string[] Own(string file) => new[] { before.TrimEnd('\n').Replace(to + "\t", file + "\t"), Line(file, 1000, Plain(1000, 300)).TrimEnd('\n'), Line(file, 5003, Plain(5003, 1001)).TrimEnd('\n') };
+                string gonePath = Path.Combine(moved, "Gone.xci"), baseCfg = Path.Combine(mods, "romfs_base.cfg"), baseBefore = File.ReadAllText(baseCfg);
+                Check(Whole("a\tb") == "#romfs.crypt\t1\t" + Crc(new[] { (byte)'b', (byte)'\n' }).ToString("x8") + "\na\tb\n", "game source: the first line as tools/nca.py writes it");
+                foreach (string cut in new[] { "romfs.crypt", "romfs_base.cfg", "romfs.cfg", "" })
+                {
+                    File.WriteAllText(crypt, Whole(Own(gonePath)));
+                    File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath)); File.WriteAllText(baseCfg, baseBefore.Replace(to, gonePath));
+                    Check(GameSource.Fits(inst, gonePath, to) == "" && GameSource.Fits(inst, gonePath, changed) != "", "game source: with a first line, told from another");
+                    if (cut != "") Directory.CreateDirectory(Path.Combine(mods, cut + ".tmp"));
+                    try { GameSource.Relink(inst, gonePath, to); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    if (cut != "") Directory.Delete(Path.Combine(mods, cut + ".tmp"));
+                    var now = File.ReadAllLines(crypt).Skip(1).ToArray();
+                    Check(Sound() && now.SequenceEqual(cut == "romfs.crypt" ? Own(gonePath) : cut == "" ? Own(to) : Own(gonePath).Concat(Own(to))), "game source: with a first line, cut short at '" + cut + "': right, with the samples");
+                    if (cut != "") Check(GameSource.Missing(inst).SequenceEqual(new[] { gonePath }) && GameSource.Fits(inst, gonePath, changed).Contains("same game data"), "game source: with a first line, cut short at " + cut + ": asked for again, another file refused");
+                    GameSource.Relink(inst, gonePath, to); GameSource.Relink(inst, gonePath, to);
+                    Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(Own(to)) && GameSource.Missing(inst).Count == 0, "game source: with a first line, cut short at '" + cut + "': ended by the next, and once more");
+                }
+                // (the new place has lines of a file that had that name: they go; when a cfg reads it now, only those about the same bytes)
+                string stale = to + "\t=\t10\t20\t00000000", near = to + "\t0\t512\t0\t" + new string('0', 32) + "\t" + new string('0', 16);
+                File.WriteAllText(crypt, Whole(Own(gonePath).Append(stale).Append(near).ToArray()));
+                File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath)); File.WriteAllText(baseCfg, baseBefore.Replace(to, gonePath));
+                GameSource.Relink(inst, gonePath, to);
+                Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(Own(to)), "game source: lines of a file that had the name before go");
+                string part = to + "\t4096\t4112\t1024\t" + new string('1', 32) + "\t" + new string('0', 16);
+                File.WriteAllText(crypt, Whole(Own(gonePath).Append(near).Append(part).ToArray()));
+                File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath)); File.WriteAllText(baseCfg, "x\n0\n" + to + "\n");
+                GameSource.Relink(inst, gonePath, to);
+                Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(new[] { near }.Concat(Own(to))), "game source: the other data of one package keeps its lines");
+                // (a damaged one is not made to look whole)
+                string half = Whole(Own(gonePath)); half = half.Substring(0, half.Length - 30);
+                File.WriteAllText(crypt, half); File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath));
+                bool threw2 = false;
+                try { GameSource.Relink(inst, gonePath, to); } catch (IOException) { threw2 = true; }
+                Check(threw2 && File.ReadAllText(crypt) == half && File.ReadAllText(cfgFile).Contains(gonePath), "game source: a damaged romfs.crypt is refused, nothing written");
+                File.WriteAllText(baseCfg, baseBefore);
                 File.WriteAllText(crypt, before); File.WriteAllText(cfgFile, cfgBefore);
             }
             // (the set-up run again from another file: the file of before keeps its line in romfs.crypt, nothing reads it)
