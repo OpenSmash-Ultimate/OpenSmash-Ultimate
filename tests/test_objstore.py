@@ -69,14 +69,29 @@ class Store(unittest.TestCase):
         self.assertTrue(any("host.o cannot be read back" in line for line in self.said))
 
     def test_a_power_cut_while_unpacking(self):
+        big = {n for n, size in OBJECTS.items() if size >= objstore.MIN_SIZE}
+        packed = {n + ".zst" for n in big}
+        rest = set(self.before) - big
         self.pack()
-        packed = {n for n in self.all() if n.endswith(".zst")}
         seen = []
-        with mock.patch.object(os, "sync", create=True, side_effect=lambda: seen.append(set(self.all()))):
+        with mock.patch.object(objstore, "sync", side_effect=lambda: seen.append(set(self.all()))):
             self.unpack()
-        self.assertEqual(len(seen), 1)   # (on the disk, all of them, while every packed one is still there)
-        self.assertLessEqual(packed | set(self.before), seen[0])
+        # (at the first: no name yet, only the bytes beside the packed ones; at the second: the names, the packed ones still there)
+        self.assertEqual(seen, [rest | packed | {n + ".new" for n in big}, rest | packed | big])
         self.assertEqual(self.all(), self.before)
+        for stop in (1, 2):   # (cut there; what was not on the disk is empty)
+            self.pack()
+            calls = []
+            def cut():
+                calls.append(1)
+                if len(calls) == stop:
+                    raise KeyboardInterrupt
+            with mock.patch.object(objstore, "sync", side_effect=cut), self.assertRaises(KeyboardInterrupt):
+                self.unpack()
+            for n in big if stop == 1 else ():
+                (self.tree / (n + ".new")).write_bytes(b"")
+            self.unpack()
+            self.assertEqual(self.all(), self.before)
 
     def test_a_full_disk_loses_nothing(self):
         with mock.patch.object(objstore, "write", side_effect=OSError(28, "No space left on device")):
@@ -88,6 +103,15 @@ class Store(unittest.TestCase):
         with mock.patch.object(objstore, "write", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
             self.unpack()
         self.assertEqual(self.all(), packed)
+        real, calls = objstore.write, []
+        def one_too_many(*args):
+            calls.append(1)
+            if len(calls) == 3:
+                raise OSError(28, "No space left on device")
+            real(*args)
+        with mock.patch.object(objstore, "write", side_effect=one_too_many), self.assertRaises(OSError):
+            self.unpack()
+        self.assertEqual(self.all(), packed)   # (what it had written is gone again)
 
     def test_after_a_link(self):
         with mock.patch.dict(os.environ), mock.patch.object(objstore, "pack", return_value=7) as pack:

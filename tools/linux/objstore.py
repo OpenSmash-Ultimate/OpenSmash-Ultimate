@@ -7,7 +7,7 @@ Only a link reads them, at an update or when a plugin comes or goes: 1.3 GB in b
 fifth of that compressed. Windows and macOS store them compressed themselves (tools/compact.py); most Linux file systems cannot, so
 each lies beside its name as <object>.zst after a link that worked (build_linux.py), and is there again, with its date, before
 the next build looks at any (build_game.py build_linux_program, build_linux.py). Written aside, flushed and put in place before the
-other one goes (unpacking: all of them, one flush, then the packed ones), so that one of the two is whole on the disk at any moment; where both are, the plain one counts. One that cannot be read back is
+other one goes (unpacking: all of them aside, one flush, then their names, then the packed ones go), so that one of the two is whole on the disk at any moment; where both are, the plain one counts. One that cannot be read back is
 removed: the build makes that object again. SSBU_STORE_OBJECTS=0: not packed (what is packed is still unpacked)."""
 import os
 import sys
@@ -40,17 +40,18 @@ def files(tree, end):
                     yield os.path.join(at, n)
 
 
-def write(path, data, stat, flush):
-    """`path` with these bytes and `stat`'s dates, whole or not at all."""
+def write(path, data, stat, whole):
+    """These bytes with `stat`'s dates: as `path`, on the disk before it gets that name (whole), or left as <path>.new. Else nothing."""
     new = path + ".new"
     try:
         with open(new, "wb") as f:
             f.write(data)
-            if flush:
+            if whole:
                 f.flush()
                 os.fsync(f.fileno())
         os.utime(new, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        os.replace(new, path)
+        if whole:
+            os.replace(new, path)
     except OSError:
         if os.path.exists(new):
             os.remove(new)
@@ -61,6 +62,12 @@ def each(work, paths):
     """work(path) of each, several at a time: the sum of what they return; the first problem is raised once all are through."""
     with ThreadPoolExecutor(max(1, min(8, os.cpu_count() or 1))) as pool:
         return sum(f.result() for f in [pool.submit(work, p) for p in paths])
+
+
+def sync():
+    """What was written and renamed so far on the disk itself (Linux; once for all: a flush of each took far longer)."""
+    if hasattr(os, "sync"):
+        os.sync()
 
 
 def pack(tree=ROOT, log=print):
@@ -96,7 +103,7 @@ def unpack(tree=ROOT, log=print):
         return 0
     decompress = codec()[1]
 
-    def there(path):
+    def aside(path):
         plain, st = path[:-len(END)], os.stat(path)
         if not os.path.exists(plain):
             with open(path, "rb") as f:
@@ -110,9 +117,16 @@ def unpack(tree=ROOT, log=print):
                 write(plain, data, st, False)
         return 1
     t0 = time.time()
-    n = each(there, some)
-    if hasattr(os, "sync"):   # (once for all: a power cut after the removal could leave an empty object under a key that fits)
-        os.sync()
+    try:
+        n = each(aside, some)
+    except OSError:   # (their room given back)
+        for left in list(files(tree, ".o.new")):
+            os.remove(left)
+        raise
+    sync()   # (no name before its bytes are on the disk: an empty object under a key that fits would stay for good)
+    for new in list(files(tree, ".o.new")):
+        os.replace(new, new[:-len(".new")])
+    sync()   # (nor may the packed ones go before those names are)
     for path in some:
         os.remove(path)
     log(f"{n:,} objects unpacked for the build ({time.time() - t0:.0f} s)")
