@@ -1409,7 +1409,7 @@ class OpenTests(unittest.TestCase):
                               SSBU_NET_BIND='127.0.0.1', SSBU_NET_ROOM='mine', SSBU_LOG='/tmp/not-this', SSBU_CWD='/tmp')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         cwd, args, env = self.record()
-        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30'])
+        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30', '--online'])   # (the lobby's files are the game's to read too: a change in the menu counts at its next start)
         self.assertEqual(cwd, 'cwd=/')   # (open starts apps in /: the runtime goes to SSBU_CWD)
         # (what Play SSBU.bat clears is gone, SSBU_LOG and SSBU_CWD are the launcher's, the rest passes on)
         self.assertEqual(env, {'SSBU_CWD': str(self.top), 'SSBU_LOG': f'{tree}/build/play.log', 'SSBU_HITCH': '40',
@@ -1502,7 +1502,7 @@ class OpenTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         cwd, args, env = self.record()
-        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30'])
+        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30', '--online'])
         self.assertEqual(env['SSBU_CWD'], str(self.top))
         self.assertEqual(env['SSBU_LOG'], f'{tree}/build/play.log')
         self.assertNotIn('SSBU_NET_RELAY', env)

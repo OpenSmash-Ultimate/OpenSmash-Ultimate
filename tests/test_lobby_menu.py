@@ -419,22 +419,24 @@ class Pages(MenuTest):
 
     @unittest.skipIf(sys.platform == 'darwin', 'the Mac program has no Renderer row (Metal only)')
     def test_renderer_row(self):
-        """Display > Renderer: the system's own renderer (Windows: auto, then direct3d11), then Vulkan,
-        saved in display.ini for the next start (runtime/renderer.h's names)."""
-        own = 'auto (Direct3D 11)' if os.name == 'nt' else 'dxvk'   # (auto says which one this start drew with)
+        """Display > Renderer: auto (since 0.6.4 on Linux too), then direct3d11, then Vulkan, saved in display.ini for
+        the next start (runtime/renderer.h's names). macOS has Metal alone, and no such row."""
+        own = 'auto (Direct3D 11)' if os.name == 'nt' else 'auto (DXVK)'   # (auto says which one this start drew with)
         m = self.menu()   # (#429: the row shows without the advanced switch)
         m.key('ESC')
+        if sys.platform == 'darwin':
+            self.assertNotIn('Renderer', m.labels())
+            return
         labels = m.labels()
         at = labels.index('Renderer')
         self.assertEqual(m.row('Renderer')['value'], own)
-        self.assertIn('Vulkan on an AMD, NVIDIA or Intel card' if os.name == 'nt' else 'Vulkan: in development', m.row('Renderer')['help'])
+        self.assertIn('Vulkan on an AMD, NVIDIA or Intel card' if os.name == 'nt' else 'auto: Vulkan, and DXVK', m.row('Renderer')['help'])
         m.key('DOWN', sum(1 for r in m.rows()[:at] if r['kind'] != 0))   # (read-only rows are passed over: Viewtype at 16:9)
         self.assertEqual(m.at()['label'], 'Renderer')
-        if os.name == 'nt':
-            m.key('RIGHT')
-            self.assertEqual(m.row('Renderer')['value'], 'direct3d11')
-            self.assertIn('renderer = direct3d11', (m.dir / 'display.ini').read_text())
-            self.assertIn('renderer_menu = direct3d11', (m.dir / 'display.ini').read_text())   # (kept over an older launcher's d3d11)
+        m.key('RIGHT')
+        self.assertEqual(m.row('Renderer')['value'], 'direct3d11')
+        self.assertIn('renderer = direct3d11', (m.dir / 'display.ini').read_text())
+        self.assertIn('renderer_menu = direct3d11', (m.dir / 'display.ini').read_text())   # (kept over an older launcher's d3d11)
         m.key('RIGHT')
         self.assertEqual(m.row('Renderer')['value'], 'vulkan')
         self.assertIn('renderer = vulkan', (m.dir / 'display.ini').read_text())
