@@ -1825,18 +1825,21 @@ def share_on():
     return os.environ.get("SSBU_SHADER_SHARE", "1").strip() != "0"
 
 
-def display_vendors():
+def display_vendors(drm="/sys/class/drm"):
     """The PCI vendor ids (lower-case hex) of the display adapters Windows has present, [] when not known (not Windows,
-    or the query failed). Virtual and basic adapters (no PCI vendor) are left out."""
+    or the query failed). Virtual and basic adapters (no PCI vendor) are left out. Linux: an Intel processor's own
+    graphics (on PCI bus 0) too when another card is there: the game takes the separate one (runtime/gpu_vk.c kind_rank)."""
     if HOST_LINUX:
-        found = []
-        for path in sorted(glob.glob("/sys/class/drm/card[0-9]*/device/vendor")):
+        found, separate = [], []
+        for path in sorted(glob.glob(os.path.join(drm, "card[0-9]*", "device", "vendor"))):
             try:
                 with open(path) as f:
                     found.append(f.read().strip().lower().removeprefix("0x"))
             except OSError:
-                pass
-        return found
+                continue
+            if found[-1] != "8086" or not os.path.basename(os.path.realpath(os.path.dirname(path))).startswith("0000:00:"):
+                separate.append(found[-1])
+        return separate or found
     if sys.platform != "win32":
         return []
     try:

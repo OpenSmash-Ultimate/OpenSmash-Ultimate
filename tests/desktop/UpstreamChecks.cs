@@ -66,6 +66,24 @@ static class UpstreamChecks
         Check(For("g953","1002")&&!For("g953","10de")&&!For("g953","8086")&&!For("g903","1002")&&!For("g923","1002")&&!For("g923","8086")&&For("g923","10de")&&For("g903","10de")
             &&For("g903","8086")&&For("g903","1002","8086")&&For("g953","1002","8086")&&For("g923","1002","10de")&&For("g953"),
             "Linux: shaders prepared for another maker's card than the ones here do not count as done");
+        if(OperatingSystem.IsLinux())
+        {
+            string drm=project.PathIn("drm"),pci=project.PathIn("pci");
+            string Cards(params string[] cards)   // ("<PCI address> <vendor>")
+            {
+                if(Directory.Exists(drm))Directory.Delete(drm,true);
+                for(int i=0;i<cards.Length;i++)
+                {
+                    string[] w=cards[i].Split(' ');string device=Path.Combine(pci,w[0]);
+                    Directory.CreateDirectory(device);File.WriteAllText(Path.Combine(device,"vendor"),"0x"+w[1]+"\n");
+                    Directory.CreateDirectory(Path.Combine(drm,"card"+i));Directory.CreateSymbolicLink(Path.Combine(drm,"card"+i,"device"),device);
+                }
+                return string.Join(",",OpenSmash.Core.ShaderWarm.Cards(drm).Order());
+            }
+            Check(Cards("0000:00:02.0 8086","0000:03:00.0 1002")=="1002"&&Cards("0000:00:02.0 8086")=="8086"&&Cards("0000:00:02.0 8086","0000:03:00.0 8086")=="8086"
+                &&Cards("0000:03:00.0 8086","0000:07:00.0 1002")=="1002,8086"&&Cards("0000:01:00.0 10de","0000:07:00.0 1002")=="1002,10de",
+                "Linux: an Intel processor's own graphics do not count beside another card");
+        }
         File.WriteAllText(project.PathIn("dump","shadercache","warm.state"),"done\n");
         surface.ChangeSetting("renderer","auto");bool Done()=>(bool)typeof(MainWindow).GetMethod("ShadersDone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null)!;
         if(OperatingSystem.IsMacOS())Check(Done(),"macOS needs no prepared shaders (Metal caches its own, #542)");

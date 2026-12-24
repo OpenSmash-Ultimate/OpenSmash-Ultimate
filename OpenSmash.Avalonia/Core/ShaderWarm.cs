@@ -26,10 +26,11 @@ public static class ShaderWarm
             .Any(v=>v.Item2&&marker.Contains("\nspirv g"+v.Item1+"."));
     }
 
-    /// <summary>Linux: the makers (PCI vendor ids) of the graphics cards here, as tools/shader_aot.py display_vendors.</summary>
+    /// <summary>Linux: the makers (PCI vendor ids) of the graphics cards here, as tools/shader_aot.py display_vendors:
+    /// without an Intel processor's own graphics (PCI bus 0) when another card is there, which the game then takes.</summary>
     public static List<string> Cards(string folder="/sys/class/drm")
     {
-        var found=new List<string>();
+        List<string> found=[],separate=[];
         try
         {
             foreach(string card in Directory.GetDirectories(folder,"card*"))
@@ -37,11 +38,14 @@ public static class ShaderWarm
                 string vendor=Path.Combine(card,"device","vendor");
                 if(!File.Exists(vendor))continue;
                 string id=File.ReadAllText(vendor).Trim().ToLowerInvariant();
-                found.Add(id.StartsWith("0x")?id[2..]:id);
+                if(id.StartsWith("0x"))id=id[2..];
+                found.Add(id);
+                string? bus=new DirectoryInfo(Path.Combine(card,"device")).ResolveLinkTarget(true)?.Name;
+                if(id!="8086"||bus?.StartsWith("0000:00:")!=true)separate.Add(id);
             }
         }
         catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
-        return found;
+        return separate.Count>0?separate:found;
     }
 
     /// <summary>The game draws with DXVK here, so its shaders are the ones that count (tools/shader_aot.py dxvk_draws): display.ini

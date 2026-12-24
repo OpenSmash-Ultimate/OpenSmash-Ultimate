@@ -31,6 +31,26 @@ class AmdAutoTests(unittest.TestCase):
         self.assertFalse(S.amd_only_auto(["8086"]))
         self.assertFalse(S.amd_only_auto([]))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /sys/class/drm")
+    def test_an_intel_processors_own_graphics_beside_another_card(self):
+        import tempfile
+
+        def cards(*those):   # ((PCI address, vendor), ...)
+            with tempfile.TemporaryDirectory() as folder:
+                for i, (address, vendor) in enumerate(those):
+                    device = Path(folder, "pci", address)
+                    device.mkdir(parents=True)
+                    (device / "vendor").write_text(f"0x{vendor}\n")
+                    Path(folder, "drm", f"card{i}").mkdir(parents=True)
+                    Path(folder, "drm", f"card{i}", "device").symlink_to(device)
+                return S.display_vendors(os.path.join(folder, "drm"))
+        intel = ("0000:00:02.0", "8086")
+        self.assertEqual(cards(intel), ["8086"])
+        self.assertEqual(cards(intel, ("0000:03:00.0", "1002")), ["1002"])   # (the game draws with the AMD card)
+        self.assertEqual(cards(intel, ("0000:01:00.0", "10de")), ["10de"])
+        self.assertEqual(cards(("0000:03:00.0", "8086"), ("0000:0c:00.0", "1002")), ["8086", "1002"])   # (a separate Intel card)
+        self.assertEqual(cards(("0000:01:00.0", "10de"), ("0000:06:00.0", "1002")), ["10de", "1002"])
+
     def test_by_hand_wins_and_the_switch(self):
         os.environ["SSBU_EXACT_F16"] = "0"
         self.assertFalse(S.amd_only_auto(["1002"]))
