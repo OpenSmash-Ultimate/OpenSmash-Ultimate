@@ -1109,6 +1109,13 @@ static uint32_t hs_type_here(Hs *h) {   /* the type named here (its name eaten),
 }
 static uint32_t hs_parse_type(Hs *h) { uint32_t t = hs_type_here(h); if (!t) hs_no(h, "a type missing"); return t; }
 
+/* The vertex and pixel programs with jumps by an address (BRX) keep their return stacks in such arrays: glslang's where it
+ * is there, and here without it, as nothing else can translate them. */
+#ifdef SSBU_NO_GLSLANG
+#define HS_LOCAL_ARRAYS(h) 1
+#else
+#define HS_LOCAL_ARRAYS(h) ((h)->stage == 2)
+#endif
 static void hs_declare(Hs *h, uint32_t t) {   /* the type eaten; to the ; */
     do {
         uint32_t sym = hs_name(h);
@@ -1121,7 +1128,7 @@ static void hs_declare(Hs *h, uint32_t t) {   /* the type eaten; to the ; */
             if (h->why) return;
             if (v.t != t && v.k != HS_V_CONST) { hs_no(h, "a declaration's type"); return; }
             hs_store(h, &to, &v);
-        } else if (h->stage == 2 && t == HS_UINT && hs_eat(h, '[')) {   /* (uint lmem_[256]) */
+        } else if (HS_LOCAL_ARRAYS(h) && t == HS_UINT && hs_eat(h, '[')) {   /* (uint lmem_[256], uint ssy_[16]) */
             uint32_t n = hs_number(h), i = 0;
             hs_need(h, ']');
             while (i < h->narr && !(h->arr[i].elem == HS_UINT && h->arr[i].n == n)) i++;
