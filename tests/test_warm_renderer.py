@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import shader_aot as S  # noqa: E402
 
-CLEAN = {"SSBU_RENDERER": "", "SSBU_DISPLAY": "", "SSBU_WARM_STRICT": "", "SSBU_SHADER_WARM": "", "SSBU_AOT_BY_GAME": ""}
+CLEAN = {"SSBU_RENDERER": "", "SSBU_DISPLAY": "", "SSBU_WARM_STRICT": "", "SSBU_SHADER_WARM": "", "SSBU_AOT_BY_GAME": "", "SSBU_VK_REST_OUTSIDE": ""}
 
 
 def display_ini(root, text, folder="config"):
@@ -119,6 +119,35 @@ class WarmTests(unittest.TestCase):
             self.assertTrue(S.pipeline_warm(d, game=__file__))
             self.assertTrue(S.pipeline_warm(d, game=__file__))
             popen.assert_called_once()
+
+    def passes(self, codes, env=None):
+        """pipeline_warm over windowless starts that end with these codes: its answer, the starts, the lines and the marker."""
+        left = list(codes)
+
+        def start(*args, **kw):
+            code = left.pop(0)
+            return mock.Mock(returncode=code, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"] if code == 0 else []))
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "ROOT", d), \
+                mock.patch.object(S, "LINUX", False), mock.patch.object(S, "renderer_is_d3d11", return_value=False), \
+                mock.patch.object(S, "game_running", return_value=False), mock.patch.object(S.subprocess, "Popen", side_effect=start) as popen, \
+                mock.patch("builtins.print") as said:
+            ok = S.pipeline_warm(d, game=__file__)
+            return ok, popen.call_count, [str(c.args[0]) for c in said.call_args_list], os.path.exists(os.path.join(d, S.PIPELINE_DONE))
+
+    def test_a_crash_of_the_driver_does_not_end_the_pass(self):
+        ok, starts, lines, marker = self.passes([0xC0000005, 3, 0])   # (a crash, a game played meanwhile, through)
+        self.assertEqual((ok, starts, marker), (True, 3, True))
+        self.assertEqual(sum("the pass crashed (code 0xc0000005)" in x for x in lines), 1)
+
+    def test_crashes_without_end_do(self):
+        for code in (0xC0000005, -11):   # (Windows, Linux)
+            ok, starts, lines, marker = self.passes([code] * 9)
+            self.assertEqual((ok, starts, marker), (False, 1 + S.PASS_CRASHES, False))
+            self.assertEqual(sum("the pass stopped" in x for x in lines), 1)
+
+    def test_switched_off_a_crash_ends_it_as_before(self):
+        ok, starts, lines, marker = self.passes([0xC0000005, 0], {"SSBU_VK_REST_OUTSIDE": "0"})
+        self.assertEqual((ok, starts, marker), (False, 1, False))
 
     def test_switched_off_it_starts_as_before(self):
         self.warm(True, {"SSBU_WARM_STRICT": "0"}).assert_called_once()

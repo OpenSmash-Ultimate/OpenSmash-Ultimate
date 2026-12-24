@@ -1409,6 +1409,15 @@ FIRST_STEP_S = 27.0   # (what a player waits for before the first play, the shad
 #                       then the first pass goes on past the menus' pipelines, with those any match may draw)
 
 
+PASS_CRASHES = 3   # (how often pipeline_warm goes on after a crash of its windowless start)
+
+
+def pass_apart():
+    """SSBU_VK_REST_OUTSIDE (runtime/gpu_vk.c), on unless 0: a crash of the graphics driver in the windowless start does not end
+    the pass: that start wrote down what it was making, and the next one leaves it out."""
+    return os.environ.get("SSBU_VK_REST_OUTSIDE", "")[:1] != "0"
+
+
 def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
     """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
     no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
@@ -1419,7 +1428,8 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
     and after `limit` seconds whatever happens (a PC whose game does not draw with Vulkan ends at once). Done once
     for an exe path and a version of the shaders (PIPELINE_DONE): an update that makes other SPIR-V needs other pipelines. `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
     about a minute; the whole list's follow in a second call. `menus` with it: the menus' alone (=2), which the player waits for. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
-    warm_strict). True when it finished."""
+    warm_strict). True when it finished. A windowless start that crashes (the graphics driver's compiler) is started again
+    without the pipelines it was making, PASS_CRASHES times at most, a line each; the game makes those for their match."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
     if os.environ.get("SSBU_AOT_BY_GAME"):
@@ -1457,9 +1467,12 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
           "(some minutes; it stops while the game runs)", flush=True)
     t0 = time.time()
     said = -1
+    crashes = 0
     while time.time() - t0 < limit:
         while game_running():
             time.sleep(2.0)
+        if crashes and first and not menus:   # (what is left of the first step's time)
+            env["SSBU_VK_WARM_FIRST_S"] = f"{max(0.0, FIRST_STEP_S - (time.time() - STARTED)):.1f}"
         try:
             p = subprocess.Popen([game, os.path.join("dump", "modules")], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
@@ -1501,6 +1514,11 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
         if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here, or has no list)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
             return False
+        if p.returncode != 3 and pass_apart() and crashes < PASS_CRASHES and time.time() - t0 < limit:
+            crashes += 1
+            print(f"the graphics driver's pipelines: the pass crashed (code {p.returncode & 0xFFFFFFFF:#x}); it goes on without the pipelines it was "
+                  f"making, the game makes those for their match ({crashes} of {PASS_CRASHES} at most)", flush=True)
+            continue
         if p.returncode != 3:   # (3: a game was started - once it has closed, again)
             print(f"the graphics driver's pipelines: the pass stopped (code {p.returncode}); the game makes them as it runs", flush=True)
             return False
