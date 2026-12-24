@@ -7440,8 +7440,13 @@ static const char *fault_text(const char *in, char *out, size_t n) {
     size_t k = 0;
     for (; k + 1 < n && in[k]; k++) out[k] = in[k] >= 32 && in[k] < 127 ? in[k] : '?';
     out[k] = 0;
+#ifdef _WIN32
     if (strchr(out, '\\') || strstr(out, ":/")) return "(left out: it holds a path)";
     static const char *const own[] = {"USERNAME", "COMPUTERNAME"};
+#else
+    if (strchr(out, '/')) return "(left out: it holds a path)";
+    static const char *const own[] = {"USER", "HOSTNAME"};
+#endif
     for (int i = 0; i < 2; i++) {
         const char *v = getenv(own[i]);
         size_t len = v ? strlen(v) : 0;
@@ -7487,12 +7492,14 @@ static void lost_driver_words(void) {
 /* Whether one of these five, known to work inside games and touch their pictures, is loaded: a lost device may be theirs.
  * Yes or no for each, nothing else about the PC's programs. Smooth Motion: NVIDIA's frames between ours, a driver setting. */
 static void lost_guests(void) {
+#ifdef _WIN32
     static const char *const list[][2] = {{"Smooth Motion", "NvPresent64.dll"}, {"Steam overlay", "GameOverlayRenderer64.dll"},
                                           {"RivaTuner", "RTSSHooks64.dll"}, {"OBS", "graphics-hook64.dll"}, {"Discord overlay", "DiscordHook64.dll"}};
     int in[5];
     for (int i = 0; i < 5; i++) in[i] = GetModuleHandleA(list[i][1]) != NULL;
     fprintf(stderr, "[vulkan]   in the game: %s %s, %s %s, %s %s, %s %s, %s %s\n", list[0][0], in[0] ? "yes" : "no", list[1][0], in[1] ? "yes" : "no",
             list[2][0], in[2] ? "yes" : "no", list[3][0], in[3] ? "yes" : "no", list[4][0], in[4] ? "yes" : "no");
+#endif   /* (elsewhere they are not looked for: no line rather than five times "no") */
 }
 static void lost_report(const char *doing) {
     static volatile LONG told;
