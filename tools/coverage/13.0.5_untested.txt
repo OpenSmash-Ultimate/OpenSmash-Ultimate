@@ -4,7 +4,7 @@
 # file's SHA-256, the offsets (hex, from the module's start). A module that is not here, another file, or another compiler
 # than the one below: nothing of it goes to our compiler. Addresses only, no game content.
 # compiler 2b7c6a07f8c8e54b
-# The next one writes the same Windows objects, byte for byte: all 106 modules, 23 and 24 December 2026.
+# The next one writes the same Windows objects, byte for byte, in all 106 modules (tools/dev/occsamelist.py):
 # compiler 52212a2dec61f1bd
 arcropolis 92171b2f4dbd7afe9361a55922f01de7f46ffae09f05185c1cea4ab79dba9a1c 16a0c 1b140 473c0 598c0 5b014 72b68 7f0a4 846b8 b7a88 bcd70 d5074 104988 12a5c8 139470 1432f0 1439dc 1467cc 146e30 173db8 17f800 185174 18cce8 196460 197050 197fa4 199394 19a3fc 19ac8c 19ee84 1a0eb4 1a5870 1a8574 1abde0 1ad5d4
 lua2cpp_bayonetta cfbd10faaed88a6b24d2f787a11f0c97f5bda62d1143076cfdd8088593a79e71 0
