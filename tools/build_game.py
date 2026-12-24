@@ -2124,7 +2124,7 @@ def build(a):
             if compact.put_off(ROOT):   # (a slow disk: compact.py LATER)
                 log("  (this disk is slow: the files are stored compressed once the game can be played)")
             elif os.environ.get("SSBU_COMPACT_LATER") != "1":   # (1: the installer runs it beside the shaders' preparation)
-                compact.run_from_env(ROOT, only=("obj", "c", "deps", "dll"), log=log)
+                compact.run_from_env(ROOT, only=("obj", "c", "deps", "nro", "dll"), log=log)
         except Exception as e:   # (an update cut short that left tools/compact.py out, say: the build still worked)
             log(f"  (nothing compressed: {e})")
     # (Discord's files: tools/online_files.py)

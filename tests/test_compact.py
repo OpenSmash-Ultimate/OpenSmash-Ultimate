@@ -41,12 +41,12 @@ class CompactSettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SSBU_COMPACT", None)
             with tree() as d:   # (0.6.4: on by default in a new install)
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "dll"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "dll"})
             with tree("off\n") as d:
                 self.assertEqual(C.setting(d), set())
             with tree("on\n") as d:
                 self.assertEqual(C.setting(d), C.wanted(C.SAVE_DISK))
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "dll"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "dll"})
                 os.environ["SSBU_COMPACT"] = ""
                 self.assertEqual(C.setting(d), set())
                 os.environ["SSBU_COMPACT"] = "obj"
@@ -100,7 +100,7 @@ class CompactSettingTests(unittest.TestCase):
         finally:
             C.PRIORITY = before
         self.assertEqual([(only, prio) for only, _busy, prio in calls],
-                         [(("dll",), 0x40), (("obj", "c", "deps"), 0x40), (("obj", "c", "deps", "dll"), 0x4000)])
+                         [(("dll",), 0x40), (("obj", "c", "deps", "nro"), 0x40), (("obj", "c", "deps", "nro", "dll"), 0x4000)])
         self.assertEqual([busy is not None for _only, busy, _prio in calls], [True, True, False])
 
     def test_targets_name_what_the_docstring_says(self):
