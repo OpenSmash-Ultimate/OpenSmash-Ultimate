@@ -1108,7 +1108,7 @@ static DWORD WINAPI compiler_main(void *arg) {
     for (;;) @autoreleasepool {
         AcquireSRWLockExclusive(&jobs_lock);
         /* (the threads beyond the first warm_thread_base are for the menus and the loading screens: they rest during a fight) */
-        if ((!job_queue[0].head && !job_queue[1].head) || (id >= warm_thread_base && warm_urgent <= 0 && game_fight_on())) {
+        if ((!job_queue[0].head && !job_queue[1].head) || (id >= warm_thread_base && warm_urgent <= 0 && fight_now())) {
             ReleaseSRWLockExclusive(&jobs_lock);
             int keep = 0;
             LONG i = warm_next(id, &keep);

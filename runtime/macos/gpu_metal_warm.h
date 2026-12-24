@@ -292,7 +292,8 @@ static void warm_make(struct Compiler *me, u32 i, int keep) {
 }
 
 /* ---- what is made next ------------------------------------------------------------------ */
-int game_fight_on(void);   /* (hle_fight_test.c) */
+int game_fight_on(void), game_fight_stale(void);   /* (hle_fight_test.c; stale: the flag is set, but its match was left) */
+static int fight_now(void) { return game_fight_on() && !game_fight_stale(); }   /* (as gpu_vk.c's) */
 
 /* (under warm_lock) a group's next record, or -1 */
 static LONG warm_from(WarmGroup *g, int keep) {
@@ -311,7 +312,7 @@ static int warm_probable(const WarmGroup *g) { return g->kind == WG_MAYBE || (g-
  * the threads the game's shaders have. */
 static LONG warm_next(u32 thread, int *keep) {
     if (!warm_left) return -1;
-    int urgent = warm_urgent > 0, fight = !urgent && game_fight_on();
+    int urgent = warm_urgent > 0, fight = !urgent && fight_now();
     if (thread >= (urgent ? ncompilers : fight ? warm_thread_base : warm_thread_bg)) return -1;
     if (!urgent && !thread) return -1;   /* (the first stays free for the game's own) */
     LONG i = -1;
