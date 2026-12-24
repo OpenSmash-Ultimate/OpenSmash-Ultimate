@@ -2151,7 +2151,7 @@ static int function(J *j, Fn f) {
                     b1(j, 0x48 | (x >> 3 & 1) << 2); b1(j, 0x8D); b1(j, 5 | (x & 7) << 3); u32 rip = j->n; b4(j, 0);   /* lea x, [rip + table] */
                     { Mem m = {(i8)x, (i8)y, 0, 0}; rm_m(j, 0, 1, 0x63, y, m, 0); }
                     alu_rr(j, ADD, y, x, 1); rm_r(j, 0, 0, 0xFF, 4, y, 0);
-                    while (j->n & 3) b1(j, 0xCC);
+                    while (j->n & 3 && !j->bad) b1(j, 0xCC);
                     { u32 v = j->n - rip - 4; memcpy(j->t + rip, &v, 4); }
                     u32 cnt = (hi - lo) / 4 + 1, base = j->n; reserve(j, 4 * cnt + 4096);
                     GROW(j->to, j->nto, j->cto, 1); GROW(j->tl, j->ntl, j->ctl, cnt);
