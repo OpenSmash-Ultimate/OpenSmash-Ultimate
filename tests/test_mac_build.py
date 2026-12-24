@@ -925,7 +925,8 @@ class BuildOnMacTests(unittest.TestCase):
             os.utime(port / n, (old, old))
         self.assertTrue(current())
         mark = write(self.exe.parents[3] / 'ssbu.unfinished')   # (a build killed before the app was signed)
-        self.assertFalse(current())
+        with mock.patch.object(sys, 'platform', 'darwin'):
+            self.assertFalse(current())
         mark.unlink()
         self.assertTrue(current())
 

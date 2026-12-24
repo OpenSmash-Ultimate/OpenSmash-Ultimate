@@ -1501,7 +1501,8 @@ def unbuilt_mod_plugin(tree):
 def unfinished(tree):
     """macOS: the last build was killed between its link and the app's signature (tools/mac/build_mac.py UNFINISHED). What is in the
     program's place then is newer than everything, and may be the few KB signing.py puts there."""
-    return os.path.exists(os.path.join(tree, "build-mac", "ssbu.unfinished"))
+    # (only there: no build of another system takes the mark away from a folder brought from a Mac)
+    return sys.platform == "darwin" and os.path.exists(os.path.join(tree, "build-mac", "ssbu.unfinished"))
 
 
 def game_link_reason(tree, mods=True):

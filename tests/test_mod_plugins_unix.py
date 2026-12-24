@@ -92,8 +92,11 @@ class ModPlugins(unittest.TestCase):
                 mock.patch.object(skyline, 'stale_hooks', return_value=[]), mock.patch.dict('std_plugins.PLUGINS', clear=True):
             self.assertIsNone(skyline.game_link_reason(self.tree, mods=False))
             open(os.path.join(self.tree, 'build-mac', 'ssbu.unfinished'), 'w').close()
-            self.assertIn('stopped', skyline.game_link_reason(self.tree, mods=False))
-            self.assertIn('stopped', skyline.needs_build(self.tree))
+            with mock.patch.object(sys, 'platform', 'darwin'):
+                self.assertIn('stopped', skyline.game_link_reason(self.tree, mods=False))
+                self.assertIn('stopped', skyline.needs_build(self.tree))
+            with mock.patch.object(sys, 'platform', 'linux'):   # (the folder brought there: no build of theirs takes the mark away)
+                self.assertIsNone(skyline.game_link_reason(self.tree, mods=False))
 
 
 if __name__ == '__main__':

@@ -130,6 +130,9 @@ game_folder() {
 pick_game() {
     local cfg path
     game_folder
+    # (tools/mac/build_mac.py UNFINISHED: what is in the program's place may not be the game)
+    [ ! -e "$tree/build-mac/ssbu.unfinished" ] ||
+        fail "The game's last build was stopped before its end: double-click Install OpenSmash.command (in $root) to finish it."
     cfg="$tree/dump/modules/romfs.cfg"
     [ -f "$cfg" ] || fail "The game is not set up yet ($cfg is missing): double-click Install OpenSmash.command."
     while IFS= read -r path || [ -n "$path" ]; do
