@@ -176,7 +176,7 @@ the build needs, finds your game files, and builds the game. It needs:
 - **An x86-64 PC with AVX2** (recommended) **or at the least SSE4.2** (x86-64-v2: the game is built for it, and is
   expected to run slower; [the instruction set](BUILDING.md#the-instruction-set)), a Vulkan driver, and 8 GB of RAM or
   more (16 GB builds faster).
-- **About 30 GB of free space**, and an internet connection.
+- **About 20 GB of free space** (30 with *Save disk space* off), and an internet connection. Your game files stay where they are.
 - **Your password for `sudo`**, to install packages. It knows the package managers of Ubuntu,
   Debian, Linux Mint, Fedora, Arch, Manjaro and openSUSE, and the families built on them. It first looks at what is
   there already (a compiler that works, each library with its headers), whatever package it came from, and installs

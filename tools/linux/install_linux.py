@@ -60,6 +60,11 @@ DEPS = os.path.join(ROOT, "deps")
 VENV = os.path.join(DEPS, "venv")
 TOOLCHAIN = os.path.join(DEPS, "linux-toolchain")
 NEED_DISK_GB = 30   # (the C, the objects and the program: 7 GB; the update's data: 4; a game to decrypt first: 17)
+# (with "Save disk space", the default: the game's data is read from its own file, nothing is decrypted)
+NEED_DISK_IN_PLACE_GB, NEED_DISK_IN_PLACE_SLOW_GB = 14, 20   # (SLOW: clang makes everything, from 6 GB of C)
+# An update, the game's data there already: the program again beside the old one, and with clang the C and its objects at most.
+# (30 less what is there asked a 7 GB install for 23 GB free at every update: the smaller the install, the more.)
+NEED_DISK_READY_GB, NEED_DISK_READY_SLOW_GB = 4, 14
 MIN_RAM_GB = 7   # (8 GB machines report a little less)
 PY7ZR = "py7zr==1.1.4"   # (the Windows installer's pin)
 PYTHON_EXTRA = ["pillow"]   # (the overlay font: tools/linux/make_overlay_font.py)
@@ -265,6 +270,22 @@ def mem_total_gb(text):
 def disk_need_gb(need, already):
     """How much free space the build still needs: the full amount, less what it has made already."""
     return max(0.0, need - already)
+
+
+def build_need_gb(held, ready, tree=None):
+    """The free space asked for, of what the folders dump, build and build-linux hold (GB by name). ready: the game's files are set
+    up, only the build is to be done; never more then than a first setup would ask."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import occ_build
+    import save_disk
+    ours = bool(occ_build.mode())
+    in_place = NEED_DISK_IN_PLACE_GB if ours else NEED_DISK_IN_PLACE_SLOW_GB
+    whole = disk_need_gb(in_place if save_disk.saving(tree or ROOT, write=False) else NEED_DISK_GB, sum(held.values()))
+    if not ready:
+        return whole
+    build = held.get("build", 0) + held.get("build-linux", 0)
+    again = NEED_DISK_READY_GB if ours else disk_need_gb(NEED_DISK_READY_SLOW_GB, build)
+    return max(NEED_DISK_READY_GB, min(again, whole))
 
 
 def folder_candidates(home, data_home, config_home, flatpak_dirs=()):
@@ -729,9 +750,9 @@ def step_check_pc():
         raise Stop(f"This PC has {ram:.1f} GB of RAM; OpenSmash needs at least 8 GB (16 GB is comfortable).")
     if ram is not None:
         info(f"{ram:.0f} GB of RAM" + (": enough, but the build will be slow (16 GB is comfortable)" if ram < 15 else ""))
-    already = sum(folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-linux") if os.path.isdir(os.path.join(ROOT, d)))
+    held = {d: folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-linux") if os.path.isdir(os.path.join(ROOT, d))}
     free = shutil.disk_usage(ROOT).free / 2**30
-    need = disk_need_gb(NEED_DISK_GB, already)
+    need = build_need_gb(held, os.path.isfile(venv_python()) and files_ready())
     info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
     if free < need:
         raise Stop(f"Only {free:,.1f} GB are free in {ROOT}, and the build still needs {need:,.1f} GB there: free at least "
