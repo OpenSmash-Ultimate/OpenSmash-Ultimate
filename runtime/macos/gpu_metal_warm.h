@@ -318,9 +318,9 @@ static LONG warm_next(u32 thread, int *keep) {
     *keep = 1;
     AcquireSRWLockExclusive(&warm_lock);
     if (!warm_match) i = warm_from(&warm_groups[WG_FIRST], 1);
-    if (i < 0) i = warm_from(&warm_groups[WG_OWN], 1);
     for (int maybe = 0; i < 0 && maybe < 2 - fight; maybe++) {
         if (maybe && (i = warm_from(&warm_groups[WG_OFTEN], 1)) >= 0) break;
+        if (maybe && (i = warm_from(&warm_groups[WG_OWN], 1)) >= 0) break;
         for (;;) {
             WarmGroup *best = NULL;
             for (u32 g = WG_FIGHTER; g < warm_ngroups; g++) {
@@ -333,6 +333,7 @@ static LONG warm_next(u32 thread, int *keep) {
     static u32 turn;   /* (the other menus' and what a match often needs by turns: nobody knows which the player comes to first) */
     if (i < 0 && !warm_match && turn++ % 2) i = warm_from(&warm_groups[WG_BOOT], 1);
     if (i < 0) i = warm_from(&warm_groups[WG_OFTEN], 1);
+    if (i < 0) i = warm_from(&warm_groups[WG_OWN], 1);   /* (after those: this Mac's own are of every match so far) */
     if (i < 0 && !fight) i = warm_from(&warm_groups[WG_BOOT], 1);
     if (i < 0) i = warm_from(&warm_groups[WG_COMMON], 1);
     while (i < 0 && !fight) {   /* (the stage screen's choice) */
@@ -776,7 +777,8 @@ void gfx_match_want(unsigned long long key, int first) {
     WakeAllConditionVariable(&jobs_cv);
 }
 
-#define MATCH_MORE_S 15   /* (what only some matches draw with - metal_first.txt's "more" - is waited for no longer than that) */
+#define MATCH_MORE_S 15   /* (what only some matches draw with - metal_first.txt's "more", and this Mac's own of every match so far:
+ * 3,500 after some sixty - is waited for no longer than that) */
 void (*gfx_wait_hook)(void);   /* (online: the other games hear this one is still loading) */
 void gfx_match_wait(void) {
     const char *set = getenv("SSBU_SHADER_MATCH_WAIT");
@@ -787,7 +789,8 @@ void gfx_match_wait(void) {
     for (int waited = 0;; waited++) {
         AcquireSRWLockExclusive(&warm_lock);
         compute = 0;
-        left = warm_missing(&warm_groups[WG_OFTEN], (rt_clock_ns() - t0) / 1e9 < MATCH_MORE_S ? ~0u : warm_must, &compute) + warm_missing(&warm_groups[WG_OWN], ~0u, &compute);
+        int more = (rt_clock_ns() - t0) / 1e9 < MATCH_MORE_S;
+        left = warm_missing(&warm_groups[WG_OFTEN], more ? ~0u : warm_must, &compute) + (more ? warm_missing(&warm_groups[WG_OWN], ~0u, &compute) : 0);
         for (u32 g = WG_FIGHTER; g < warm_ngroups; g++)
             if (warm_match && warm_groups[g].wanted >= warm_match && !warm_probable(&warm_groups[g])) left += warm_missing(&warm_groups[g], ~0u, &compute);
         ReleaseSRWLockExclusive(&warm_lock);
