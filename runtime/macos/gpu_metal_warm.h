@@ -13,7 +13,8 @@
  * wants it, then has it in a millisecond or two - and only once: metal_made.bin remembers what this macOS has compiled.
  *
  * SSBU_SHADER_PREWARM=0: nothing is made ahead. SSBU_SHADER_PREWARM_WAIT=<s>: the first frame waits at most that long (0: not at
- * all). SSBU_SHADER_MATCH_WAIT=<s>: a match (30). SSBU_WARM_THREADS=<n>: that many threads behind the menus. */
+ * all). SSBU_SHADER_MATCH_WAIT=<s>: a match (30). SSBU_WARM_THREADS=<n>: that many threads behind the menus.
+ * SSBU_WARM_REST=0: they go on in a fight that rolls back too (warm_rests). */
 #include <compression.h>
 __asm__(".linker_option \"-lcompression\"");
 
@@ -311,6 +312,22 @@ static LONG warm_from(WarmGroup *g, int keep) {
 }
 static int warm_probable(const WarmGroup *g) { return g->kind == WG_MAYBE || (g->kind == WG_PAIR && g->key2); }   /* (gpu_vk.c: not waited for) */
 
+/* A fight that rolls back (an online match, a Local Wireless room's): all but the match's own stands still until it is over. Metal's
+ * compiler works in a process of its own, with some two processors for two threads here, and a first start has thousands to make when
+ * its first match begins: a rollback of two frames took 7.9 ms beside it, 4.5 without (an M4 without a fan; two and three runs). A thread
+ * asks for one at a time, so it is quiet as soon as the last one is there; what the picture lacks is made as the game's own (enqueue).
+ * SSBU_WARM_REST=0: never, as before; 2: in every fight (tests). */
+int rb_net_fight_now(void);   /* (hle_rb_core.c) */
+static int warm_rests(void) {
+    static int how = -1;
+    if (how < 0) { const char *e = getenv("SSBU_WARM_REST"); how = e && *e ? atoi(e) : 1; }
+    return how == 2 || (how == 1 && rb_net_fight_now());
+}
+static volatile LONG warm_loading;   /* (a match is set up, and its fight not seen yet) */
+static void warm_note(int *said, const char *what) {   /* (under warm_lock; once) */
+    if (!(*said)++) fprintf(stderr, "[gfx] prewarm: %s, the last ones under way, %.1f s after the threads began (%u made, %u more for Metal's cache)\n", what, (rt_clock_ns() - warm_t0) / 1e9, warm_stat.made, warm_stat.dropped);
+}
+
 /* (a compiler thread with nothing of the game's to do) the next record, or -1. During a fight only its own and any fight's, on
  * the threads the game's shaders have. */
 static LONG warm_next(u32 thread, int *keep) {
@@ -320,6 +337,7 @@ static LONG warm_next(u32 thread, int *keep) {
     if (!urgent && !thread) return -1;   /* (the first stays free for the game's own) */
     LONG i = -1;
     *keep = 1;
+    if (fight) warm_loading = 0;
     AcquireSRWLockExclusive(&warm_lock);
     if (!warm_match) i = warm_from(&warm_groups[WG_FIRST], 1);
     for (int maybe = 0; i < 0 && maybe < 2 - fight; maybe++) {
@@ -334,12 +352,14 @@ static LONG warm_next(u32 thread, int *keep) {
             if (!best || (i = warm_from(best, 1)) >= 0) break;
         }
     }
+    if (i < 0 && fight && warm_rests()) { ReleaseSRWLockExclusive(&warm_lock); return -1; }
     static u32 turn;   /* (the other menus' and what a match often needs by turns: nobody knows which the player comes to first) */
     if (i < 0 && !warm_match && turn++ % 2) i = warm_from(&warm_groups[WG_BOOT], 1);
     if (i < 0) i = warm_from(&warm_groups[WG_OFTEN], 1);
     if (i < 0) i = warm_from(&warm_groups[WG_OWN], 1);   /* (after those: this Mac's own are of every match so far) */
+    if (i < 0 && !fight && !warm_loading) i = warm_from(&warm_groups[WG_BOOT], 1);
+    if (i < 0) i = warm_from(&warm_groups[WG_COMMON], 1);   /* (while a match loads, before the menus': its fight draws with some, and may leave no thread to them) */
     if (i < 0 && !fight) i = warm_from(&warm_groups[WG_BOOT], 1);
-    if (i < 0) i = warm_from(&warm_groups[WG_COMMON], 1);
     while (i < 0 && !fight) {   /* (the stage screen's choice) */
         WarmGroup *best = NULL;
         for (u32 g = WG_FIGHTER; g < warm_ngroups; g++)
@@ -347,6 +367,8 @@ static LONG warm_next(u32 thread, int *keep) {
         if (!best) break;
         i = warm_from(best, 1);
     }
+    static int said_any, said_all;
+    if (i < 0 && !fight) warm_note(&said_any, "the menus' and any fight's");
     if (i < 0 && !fight && (i = warm_from(&warm_groups[WG_PLAYED], 1)) >= 0 && warm_recs[i].vs.stage != SHADER_COMPUTE) {
         warm_keep[i] = 0;   /* (for Metal's cache too: a compute program alone is worth its place) */
         *keep = 0;
@@ -356,7 +378,7 @@ static LONG warm_next(u32 thread, int *keep) {
         for (u32 g = WG_FIGHTER; g < warm_ngroups && i < 0; g++) if (warm_groups[g].kind != WG_PAIR && warm_groups[g].kind != WG_MAYBE) i = warm_from(&warm_groups[g], 0);
         for (u32 g = WG_FIGHTER; g < warm_ngroups && i < 0; g++) if (warm_groups[g].kind == WG_MAYBE) i = warm_from(&warm_groups[g], 0);
         if (i < 0) i = warm_from(&warm_groups[WG_REST], 0);
-        if (i < 0) warm_left = 0;
+        if (i < 0) { warm_left = 0; warm_note(&said_all, "all of the lists"); }
     }
     ReleaseSRWLockExclusive(&warm_lock);
     return i;
@@ -774,7 +796,7 @@ void gfx_match_want(unsigned long long key, int first) {
     if (!prewarm_table) return;
     AcquireSRWLockExclusive(&warm_lock);
     LONG seq = ++warm_seq;
-    if (first) warm_match = seq;
+    if (first) { warm_match = seq; warm_loading = 1; }
     warm_left = 1;   /* (0 once the menus had all made: what was given back is to be made again, and the match waits for it) */
     for (u32 g = WG_FIGHTER; g < warm_ngroups; g++) {
         WarmGroup *w = &warm_groups[g];
