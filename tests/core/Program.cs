@@ -579,6 +579,8 @@ static class Program
     static async Task<int> Main(string[] args)
     {
         if (ArenaChecks.Fake(args) is int fakeArena) return fakeArena;   // (this program standing in for SSBU-Arena.exe: ArenaChecks.cs)
+        if (GameLogChecks.Fake(args) is int fakeGame) return fakeGame;   // (this program standing in for the game: GameLogChecks.cs)
+        GameLogChecks.Run(Check);   // (0.6.4: play.log on a slow disk, GameLogChecks.cs)
         await SetupReportChecks.Run(Check);   // (v0.5.5: SetupReportChecks.cs)
         await BetaChecks.Run(Check);   // (0.6.4: a pre-release's own data, BetaChecks.cs)
         await ArenaChecks.Run(Check);   // (SSBU Arena for the Ranked card: ArenaChecks.cs)
