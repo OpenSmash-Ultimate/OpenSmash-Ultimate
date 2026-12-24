@@ -8881,17 +8881,30 @@ static volatile LONG memory_cleaning;
 /* (Linux, glibc; memory_cleanup's thread, its last step) What was freed goes back to the system. NVIDIA's driver takes the pipeline
  * cache's memory in small pieces from malloc, which keeps them once freed, and each way back runs on a new thread, so in another of malloc's
  * arenas: the drop gave back nothing, and every match left ~350 MB more (GTX 1050 Ti: 5.2 GB at the seventh fight, 3.1 with
- * this). Once the older matches' pipelines are destroyed too (warm_evict_tick; 3 s at most), and never in a fight. SSBU_HEAP_TRIM=0: not done. */
+ * this). Once the older matches' pipelines are destroyed too (warm_evict_tick), and never in a fight. malloc_trim holds each arena's lock
+ * while it works on it: 25-31 ms here, up to 200 with every core busy, and at a fight's start that shows (its first second's worst frame
+ * 33-36 ms, else 23-26; every core busy 89-96, else 48-51). So it starts only in the loading's first HEAP_TRIM_WITHIN_MS (a fight starts 216 of the game's frames after
+ * its loading began, or later; it starts after 0.1-2.1 s here), and not once an online match is set up. Left out: the next match's loading does it.
+ * SSBU_HEAP_TRIM=0: never done. */
+#define HEAP_TRIM_WITHIN_MS 3000
+static u64 clean_began;   /* (memory_cleanup_start: when this match began to load) */
 static void heap_give_back(void) {
 #ifdef __GLIBC__
     const char *e = getenv("SSBU_HEAP_TRIM");
     if (e && *e == '0') return;
-    for (int k = 0; k < 300 && evict_pending && !game_fight_on_vk(); k++) Sleep(10);
-    if (game_fight_on_vk()) return;
+    const char *why = NULL;
+    for (;; Sleep(10)) {
+        u64 since = (rt_clock_ns() - clean_began) / 1000000;
+        if (game_fight_on_vk()) why = "the fight is on";
+        else if (net_match_now() && !getenv("SSBU_VK_CLEAN_NET")) why = "a networked match";
+        else if (since > HEAP_TRIM_WITHIN_MS) why = "the fight may start soon";
+        if (why || !evict_pending || since > HEAP_TRIM_WITHIN_MS - 500) break;   /* (some pipelines still going: without them) */
+    }
+    if (why) { fprintf(stderr, "[vulkan] memory clean-up before the fight: the C library's free memory not given back: %s\n", why); return; }
     u64 t0 = rt_clock_ns(), p0 = private_bytes();
     malloc_trim(0);
-    fprintf(stderr, "[vulkan] memory clean-up before the fight: the C library's free memory given back: private %.0f -> %.0f MB, %.1f ms, on its own thread%s\n",
-            p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6, evict_pending ? " (older matches' pipelines still going)" : "");
+    fprintf(stderr, "[vulkan] memory clean-up before the fight: the C library's free memory given back: private %.0f -> %.0f MB, %.1f ms, on its own thread\n",
+            p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6);
 #endif
 }
 static DWORD WINAPI memory_cleanup(LPVOID unused) {
@@ -8921,6 +8934,7 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     if (!pipeline_cache_kept && !(unsaved && *unsaved == '1')) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the pipeline cache has no file yet\n"); return; }
     if (!warm_background() && warm_running) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the warm start still makes pipelines\n"); return; }
     if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
+    clean_began = rt_clock_ns();
     if (saving) fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a save of the pipeline cache is just ending\n");
     if (pc_drop_mode && !pc_lost && !saving && !warm_left_budget && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
     HANDLE t = CreateThread(NULL, 0, memory_cleanup, NULL, 0, NULL);
