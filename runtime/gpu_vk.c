@@ -4297,7 +4297,7 @@ typedef struct PipeKey {
     VkFormat color[8], depth;
     u32 blend[8][8];           /* enable, colour op, src, dst, alpha op, src, dst; write mask */
 } PipeKey;
-#define PIPE_SLOTS 65536   /* (the warm start fills half at most, the draws three quarters: WARM_RECORDS' pipelines and the game's own) */
+#define PIPE_SLOTS 131072   /* (the warm start fills half at most, the draws three quarters: WARM_RECORDS' pipelines and the game's own) */
 typedef struct Pipe {
     Job job;
     PipeKey key;
@@ -4451,7 +4451,7 @@ static VkPipeline get_pipeline(const PipeKey *k, const VShader *vs, const VShade
         AcquireSRWLockExclusive(&pipes_lock);
         for (u32 n = 0; n < PIPE_SLOTS && pipes[h]; n++, h = (h + 1) & (PIPE_SLOTS - 1))
             if (!memcmp(&pipes[h]->key, k, sizeof *k)) { e = pipes[h]; break; }
-        if (!e && npipes < PIPE_SLOTS * 3 / 4 && (e = calloc(1, sizeof *e)) != NULL) {   /* (full: 49,152 pipelines) */
+        if (!e && npipes < PIPE_SLOTS * 3 / 4 && (e = calloc(1, sizeof *e)) != NULL) {   /* (full: 98,304 pipelines) */
             e->key = *k;
             e->job.run = pipe_job;
             e->waited = 1;
@@ -4488,17 +4488,17 @@ static VkPipeline get_pipeline(const PipeKey *k, const VShader *vs, const VShade
  * The header says which translator and ssbu_glslang.dll wrote it last; another one keeps the records
  * (warm_head_fits) and writes its own there. Records are added as pipelines are made, each
  * with a checksum: a torn or doubled one is left out when the list is read, and the file written again
- * without it. The list holds WARM_RECORDS at most (the shipped records and the card's own: 32,768 since the shipped list
- * passed 16,384 with Fountain of Dreams' reflections, #395); SSBU_VK_WARM=0 makes nothing from it at the start (it is
+ * without it. The list holds WARM_RECORDS at most (the shipped records and the card's own; the shipped one
+ * may fill nine tenths: tools/dev/pipeline_sweep.py stops there), and a record there is no room for is said, never dropped in silence; SSBU_VK_WARM=0 makes nothing from it at the start (it is
  * still kept). */
 #define WARM_LIST_VERSION 1   /* (bump when PipeKey's fields change their meaning) */
-#define WARM_RECORDS 32768   /* (a power of two: warm_seen's slots; PIPE_SLOTS / 2 at most) */
+#define WARM_RECORDS 65536   /* (a power of two: warm_seen's slots; PIPE_SLOTS / 2 at most) */
 typedef struct WarmHeader { char magic[8]; u32 record_size, key_size, spv_version, library, list_version, zero; } WarmHeader;
 typedef struct WarmRecord { u32 kind, sum; WarmKey vs, ps; PipeKey key; } WarmRecord;   /* kind 1: a pipeline (key's modules zero); 2: a compute program (vs) */
 static SRWLOCK warm_list_lock = SRWLOCK_INIT;
 static FILE *warm_file;
 static u64 warm_seen[WARM_RECORDS * 4];   /* (the records listed, by their hashes: none twice) */
-static u32 warm_nseen;
+static u32 warm_nseen, warm_dropped;     /* (dropped: there was no room for them) */
 static WarmRecord *warm_records;          /* (the list as read at the start) */
 static u32 warm_nrecords;
 static u32 ship_sum;   /* (the shipped list's: ready_head) */
@@ -4516,7 +4516,13 @@ static int warm_see(const WarmRecord *r) {
     for (u32 at = (u32)(h >> 20) & (slots - 1);; at = (at + 1) & (slots - 1)) {
         if (warm_seen[at] == h) return 0;
         if (!warm_seen[at]) {
-            if (warm_nseen >= WARM_RECORDS) return 0;   /* (the list is full) */
+            if (warm_nseen >= WARM_RECORDS) {   /* (the list is full) */
+                if (warm_dropped++ < 64)
+                    fprintf(stderr, "[vulkan] load all: THE LIST IS FULL (%u), dropped and made in play: %s vs %016llx ps %016llx (sum %08x)\n", WARM_RECORDS,
+                            r->kind == 1 ? "pipeline" : "compute program", (unsigned long long)r->vs.hash,
+                            (unsigned long long)(r->kind == 1 && r->ps.stage != ~0u ? r->ps.hash : 0), r->sum);
+                return 0;
+            }
             warm_seen[at] = h;
             warm_nseen++;
             return 1;
@@ -6601,7 +6607,7 @@ static void load_all_told(void) {
                     (unsigned long long)r->vs.hash, (unsigned long long)(r->kind == 1 && r->ps.stage != ~0u ? r->ps.hash : 0), r->kind == 1 ? r->ps.vs_outputs : 0, r->sum, why[bad]);
     }
     fprintf(stderr, "[vulkan] load all: %u of %u listed are ready; %u without a file, %u refused, %u the driver stops at, %u not loaded; %ld compiled anew; private memory %llu MB more\n",
-            ready, warm_nrecords, n[0], n[1], n[2], n[3], (long)compiled_anew, (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
+            ready, warm_nrecords + warm_dropped, n[0], n[1], n[2], n[3] + warm_dropped, (long)compiled_anew, (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
 }
 
 static DWORD WINAPI warm_main(void *arg) {

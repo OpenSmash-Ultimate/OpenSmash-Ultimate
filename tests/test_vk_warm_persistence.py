@@ -214,6 +214,43 @@ int main(void) { recover(); return result ? 0 : 1; }
             self.assertEqual((path / 'list.warm').read_bytes(),
                              (path / 'list.warm.headerless.bak').read_bytes())
 
+    def test_room_for_the_shipped_list_and_a_name_for_what_has_none(self):
+        """The renderer's limits belong together, the shipped list keeps a tenth free, and a record without room is said, not dropped in silence."""
+        source = (ROOT / 'runtime/gpu_vk.c').read_text(encoding='utf-8')
+        number = lambda name: int(source.split('#define %s ' % name)[1].split()[0])
+        records = number('WARM_RECORDS')
+        self.assertEqual(records & (records - 1), 0)
+        self.assertGreaterEqual(number('PIPE_SLOTS'), 2 * records)
+        self.assertGreaterEqual(number('DONE_WORDS') * 32, records)
+        sweep = (ROOT / 'tools/dev/pipeline_sweep.py').read_text(encoding='utf-8')
+        self.assertIn('WARM_MAX = %d * 9 // 10 ' % records, sweep)
+        shipped = ((ROOT / 'media/vulkan_pipelines.warm').stat().st_size - 32) // 440
+        self.assertLessEqual(shipped, records * 9 // 10)
+        start = source.index('static int warm_see(')
+        block = source[start:source.index('\n}\n', start) + 3]
+        out = self.run_c(r"""
+#include <stdio.h>
+#include <stddef.h>
+typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
+#define WARM_RECORDS 4
+typedef struct { u64 hash; u32 stage; } K;
+typedef struct { u32 kind, sum; K vs, ps; } WarmRecord;
+static u64 warm_seen[WARM_RECORDS * 4];
+static u32 warm_nseen, warm_dropped;
+""" + block + r"""
+int main(void) {
+    for (u32 i = 1; i <= 7; i++) {
+        WarmRecord r = {1, i, {i, 0}, {i, 1}};
+        if (warm_see(&r) != (i <= 4)) return 1;
+        if (i <= 4 && warm_see(&r)) return 2;   /* known: neither new nor dropped */
+    }
+    return warm_dropped == 3 && warm_nseen == 4 ? 0 : 3;
+}
+""")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stderr.count('THE LIST IS FULL'), 3)
+        self.assertIn('(sum 00000007)', out.stderr)
+
     def test_a_start_after_a_failure_loads_the_menus_alone(self):
         """load_all puts every record into the group the first frame waits for; a start with .load-safe takes the menus' only, and without the
         groups file none."""
