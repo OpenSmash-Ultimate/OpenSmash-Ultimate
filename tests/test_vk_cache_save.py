@@ -32,6 +32,13 @@ typedef unsigned int DWORD;
 typedef int LONG;
 typedef struct { DWORD nFileSizeHigh, nFileSizeLow; } WIN32_FILE_ATTRIBUTE_DATA;
 enum { GetFileExInfoStandard, MOVEFILE_REPLACE_EXISTING };
+#define WINAPI
+#define THREAD_PRIORITY_LOWEST 0
+#define GetCurrentThread() 0
+#define SetThreadPriority(t, p) ((void)0)
+typedef void *HANDLE;   /* (leftovers_start's thread: its work done at once) */
+#define CreateThread(a, b, f, p, c, d) (f(p), (HANDLE)0)
+#define CloseHandle(h) ((void)0)
 #endif
 typedef unsigned int u32; typedef unsigned long long u64; typedef unsigned char u8;
 #define VkPipelineCache int
