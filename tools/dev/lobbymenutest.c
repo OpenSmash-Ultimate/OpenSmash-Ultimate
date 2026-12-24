@@ -368,6 +368,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(what, "draw")) cmd_draw();
         else if (!strcmp(what, "toast")) cmd_toast();
         else if (!strcmp(what, "fight")) { fight = atoi(line + 5); say("ok"); }
+        else if (!strcmp(what, "refused")) say("refused %d", menu_lobby_refused());
         else if (!strcmp(what, "old")) say("old %d", menu_too_old());
         else if (!strcmp(what, "present")) { menu_visible(); say("ok"); }   /* (as every present asks: private_play_notices) */
         else if (!strcmp(what, "mouse")) {

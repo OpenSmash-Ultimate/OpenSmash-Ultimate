@@ -32,4 +32,5 @@ void menu_draw(float w, float h);
 /* A message at the bottom of the picture for a few seconds (from any thread). */
 void menu_toast(const char *text);
 int menu_too_old(void);   /* the lobby or the host refuses this game for its version: said, and what to do (1); else 0 */
+int menu_lobby_refused(void);   /* that, or the lobby's words when the player has to sign in first */
 void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */

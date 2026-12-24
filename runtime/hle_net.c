@@ -51,8 +51,8 @@ HLE(_ZN2nn4nifm20SubmitNetworkRequestEv) { (void)c; }
 HLE(_ZN2nn4nifm27SubmitNetworkRequestAndWaitEv) {
     /* (a request waits a little for the relay, as one waits for a connection - unless it has not
      * answered for a while: then the game is offline at once, not after a wait each time) */
-    char why[8];
-    for (int i = 0; i < 50 && net_configured() && !net_local_ip() && !net_unreachable() && !net_too_old(why, sizeof why); i++) Sleep(100);
+    char why[8];   /* (nor once it has refused this game for its version or for want of a sign-in: waiting changes nothing) */
+    for (int i = 0; i < 50 && net_configured() && !net_local_ip() && !net_unreachable() && !net_too_old(why, sizeof why) && !net_sign_in_first(why, sizeof why); i++) Sleep(100);
     (void)c;
 }
 HLE(_ZN2nn4nifm20CancelNetworkRequestEv) { (void)c; }

@@ -91,6 +91,18 @@ int menu_too_old(void)
     return 1;
 }
 
+int menu_lobby_refused(void)
+{
+    char why[300];
+    if (menu_too_old())
+        return 1;
+    if (!net_sign_in_first(why, sizeof why))
+        return 0;
+    toast_for(why, 12000);
+    fprintf(stderr, "[net] said on screen: %s\n", why);
+    return 1;
+}
+
 static void copy_room_code(void)
 {
     char code[12];

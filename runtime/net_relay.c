@@ -122,7 +122,8 @@ enum { W_LOBBY = 1, W_INTRODUCES = 2, W_ROOMS = 4, W_MATCH = 8, W_RB = 16 };   /
 #define MOD_SET_MAX (1 + MODS_MAX * (5 + MOD_NAME))
 #define REJECT_SIZE (4 + 8 + 1 + 64)
 #define R_OTHER 6     /* REJECT's reason: another OpenSmash (simulation version) or other mods */
-#define R_CLIENT_LEVEL 8   /* REJECT's reason: below the lobby's minimum online level (net.h NET_CLIENT_LEVEL). (7: not signed in) */
+#define R_ACCOUNT 7   /* REJECT's reason: no sign-in the lobby takes (no ticket, or one it can't read) */
+#define R_CLIENT_LEVEL 8   /* REJECT's reason: below the lobby's minimum online level (net.h NET_CLIENT_LEVEL) */
 #define ROOM_MEMBERS 8
 #define TIMEOUT_MS 10000
 #define UNREACHABLE_MS 5000   /* unanswered this long: the game plays offline (and keeps asking) */
@@ -3089,6 +3090,17 @@ int net_too_old(char *why, size_t n) {
     if (old) snprintf(why, n, "%s%s%s", reject_text, reject_detail[0] ? "\n" : "", reject_detail);
     ReleaseSRWLockShared(&reject_lock);
     return old;
+}
+
+/* The lobby takes signed-in players only and this one is not: its words. */
+int net_sign_in_first(char *why, size_t n) {
+    if (n) why[0] = 0;
+    if (net_backend || !configured || joined) return 0;
+    AcquireSRWLockShared(&reject_lock);
+    int is = reject_reason == R_ACCOUNT && reject_text[0];
+    if (is) snprintf(why, n, "%s", reject_text);
+    ReleaseSRWLockShared(&reject_lock);
+    return is;
 }
 
 void net_status(char *out, size_t n) {
