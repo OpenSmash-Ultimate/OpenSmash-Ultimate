@@ -4741,6 +4741,7 @@ namespace OpenSmash.Launcher
 
             if (_gameProcess != null && _gameProcess.HasExited)
             {
+                GameFolder.LogWritten(_gameProcess, 2000);
                 string log = Path.Combine(_buildDir, "play.log");
                 string why = File.Exists(log) ? Tail(File.ReadAllText(log)) : "The game exited before its window opened.";
                 int? startExit = null;

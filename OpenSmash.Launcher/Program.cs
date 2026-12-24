@@ -243,8 +243,8 @@ namespace OpenSmash.Launcher
             OpenSmash.Core.CompleteSave.Apply(repo);
             // The last session's log kept as play.prev.log: a player who starts again before sending it still has it
             // (the settings' Experimental tab, "Open log folder"; docs/adr/0002).
-            try { if (File.Exists(log) && new FileInfo(log).Length > 0) File.Copy(log, Path.Combine(BuildDir(repo), "play.prev.log"), true); } catch { }
-            try { File.WriteAllText(log, ""); } catch { }
+            // (0.6.4: lines of a game just closed that a slow disk has not taken yet go there too)
+            OpenSmash.Core.GameLog.NewSession(s_log, log, Path.Combine(BuildDir(repo), "play.prev.log"));
             var psi = new ProcessStartInfo
             {
                 FileName = exe,
@@ -297,30 +297,27 @@ namespace OpenSmash.Launcher
 
         /// <summary>psi (its output redirected) started, every line it writes appended to log. A game started again from
         /// its settings (runtime/hle_settings.c settings_restart) is a new process with the same output, so its lines go
-        /// on into the same log after proc has ended.</summary>
+        /// on into the same log after proc has ended. (0.6.4) A slow disk never holds the game up: OpenSmash.Core GameLog.cs.</summary>
         internal static Process? StartLogged(ProcessStartInfo psi, string log)
         {
-            var logLock = new object();
             var proc = Process.Start(psi);
             if (proc == null) return null;
-            void Write(string? line)
+            void Seen(string line)
             {
-                if (line == null) return;
                 // (0.6.4) the game started again: opened while it runs, so that its exit code can be read at its end
                 if (System.Text.RegularExpressions.Regex.Match(line, @"^\[settings\] started again as process (\d{1,9})$") is { Success: true } again)
                     try { var p = Process.GetProcessById(int.Parse(again.Groups[1].Value)); _ = p.SafeHandle; s_again.AddOrUpdate(proc, p); }
                     catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                lock (logLock)
-                {
-                    try { File.AppendAllText(log, line + Environment.NewLine); } catch { }
-                }
             }
-            proc.OutputDataReceived += (_, e) => Write(e.Data);
-            proc.ErrorDataReceived += (_, e) => Write(e.Data);
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
+            var to = s_log = new OpenSmash.Core.GameLog(log);
+            s_logs.AddOrUpdate(proc, to);
+            to.Read(proc, Seen);
             return proc;
         }
+        static OpenSmash.Core.GameLog? s_log;   // (the last one)
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Process, OpenSmash.Core.GameLog> s_logs = new();
+        /// <summary>until the lines read from proc so far are in its log, at most ms</summary>
+        public static void LogWritten(Process proc, int ms) { if (s_logs.TryGetValue(proc, out var log)) log.WaitWritten(ms); }
 
         /// <summary>the end of a game StartLogged started: of proc and of every game started again after it. proc's Exited
         /// (and HasExited) come with proc's own end, the first of them; WaitForExit() with no time limit waits for the end
@@ -330,7 +327,7 @@ namespace OpenSmash.Launcher
         /// started again from its settings: such a game's crash made no report.)</returns>
         public static Task<int?> Ended(Process proc) => Task.Run(() =>
         {
-            try { proc.WaitForExit(); var last = Last(proc); if (last != proc) last.WaitForExit(); return (int?)last.ExitCode; }
+            try { proc.WaitForExit(); LogWritten(proc, 30000); var last = Last(proc); if (last != proc) last.WaitForExit(); return (int?)last.ExitCode; }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return null; }
         });
         /// <summary>proc, or the game started again from its settings after it</summary>
