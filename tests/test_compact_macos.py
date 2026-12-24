@@ -52,6 +52,13 @@ class CompactMac(unittest.TestCase):
                 self.assertEqual(f.read(70000), data[len(data) // 2 - 3:][:70000])
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted(cases))   # (nothing left beside them)
 
+    def test_flushed_to_the_disk_first(self):
+        p, data = self.make('module.reloc.bin', WORDS * 9000), WORDS * 9000
+        compact.compress([str(p)], flush=True)
+        self.assertTrue(compact.stored(str(p)))
+        self.assertEqual((p.read_bytes(), p.stat().st_mtime_ns), (data, 1_600_000_001_987_654_321))
+        self.assertEqual([q.name for q in self.dir.iterdir()], [p.name])
+
     def test_what_stays_plain(self):
         noise, small, linked = self.make('noise', random.Random(2).randbytes(200_000)), self.make('small', WORDS), self.make('linked', WORDS * 5000)
         os.link(linked, self.dir / 'other')

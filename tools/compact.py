@@ -241,16 +241,17 @@ def batches(files):
 PRIORITY = 0x00004000   # (BELOW_NORMAL_PRIORITY_CLASS: the PC stays usable; --beside: IDLE_PRIORITY_CLASS)
 
 
-def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
+def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None, flush=False):
     """compact.exe on files, in batches run by `workers` processes at once (jobs()); files already compressed are
     left out. Errors on single files (one in use, say) are ignored: they stay as they were. busy(): while it is true
     (a game runs) no batch is started, and one at work is stopped and done again after it: the file compact.exe was at
-    stays as it was, Windows changes over to the compressed copy once it is whole. What busy() raises ends it all."""
+    stays as it was, Windows changes over to the compressed copy once it is whole. What busy() raises ends it all. flush (macOS): each on the disk
+    itself before it takes the plain one's place, for files a build does not make again."""
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
     work = batches([p for p in files if not stored(p)])
     if not work:
         return
-    mac = ["nice", "-n", "10", mac_tool(), "lzfse"] if sys.platform == "darwin" else None   # (whatever algo: its best)
+    mac = ["nice", "-n", "10", mac_tool(), "lzfse", *(["--flush"] if flush else [])] if sys.platform == "darwin" else None   # (whatever algo: its best)
     flags = PRIORITY if sys.platform == "win32" else 0
 
     def one(item):
@@ -296,7 +297,7 @@ def compact(tree, what, dry=False, algo=None, log=print, busy=None):
         files = [p for folder, pats, rec in targets(tree, name) if can_store(folder) for p in files_of(folder, pats, rec)]
         logical, before = sizes(files)
         if not dry and files:
-            compress(files, algo or DEFAULT_ALGO, busy=busy)
+            compress(files, algo or DEFAULT_ALGO, busy=busy, flush=name in ("nro", "images"))
         after = sizes(files)[1] if not dry else before
         total += before - after
         log(f"  {name}: {len(files):,} files, {logical / 2**30:.2f} GB, on disk {before / 2**30:.2f} -> "

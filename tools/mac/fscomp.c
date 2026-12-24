@@ -1,12 +1,15 @@
 /* fscomp: stores files compressed by macOS (tools/compact.py; what compact.exe does on Windows).
  *
- *   fscomp lzfse|lzvn <file>...
+ *   fscomp lzfse|lzvn [--flush] <file>...
  *
  * APFS and HFS+ read a file whose content lies compressed in its resource fork (decmpfs, as the system's own files are
  * stored) like any other: same content, size, dates and mode for every program, the kernel decompresses what is read, and
  * a program that writes to it gets a plain file again. (ditto --hfsCompression made plain copies of files that are not the
  * system's on macOS 27.) Each file is written compressed beside itself, read back and compared, and only then put in its
  * own place; one that cannot be, or that would save less than an eighth, stays as it was. Exit code 1: some could not be.
+ *
+ * --flush: the new file is on the disk itself before it takes the old one's place (F_FULLFSYNC): for files that no build makes
+ * again when a power cut leaves half of one.
  *
  * The format: 64 KB blocks, each compressed by itself, after a table of their offsets (one more than there are blocks);
  * a block that does not shrink is stored whole after a byte that says so. */
@@ -27,6 +30,7 @@
 #define MIN_SIZE 8192
 #define MAX_SIZE 0xF0000000ll   /* (the offsets are 32-bit) */
 static int fail(const char *p, const char *w) { fprintf(stderr, "%s: %s: %s\n", p, w, strerror(errno)); return -1; }
+static int flush;
 static int one(const char *path, int type, compression_algorithm alg, uint8_t raw_mark) {
     int fd = open(path, O_RDONLY); struct stat st;
     if (fd < 0 || fstat(fd, &st)) return fail(path, "open");
@@ -54,6 +58,7 @@ static int one(const char *path, int type, compression_algorithm alg, uint8_t ra
         else if (fsetxattr(o, "com.apple.ResourceFork", out, at, 0, 0)) r = fail(tmp, "resource fork");
         else if (fsetxattr(o, "com.apple.decmpfs", &h, sizeof h, 0, XATTR_SHOWCOMPRESSION)) r = fail(tmp, "decmpfs");
         else if (fchflags(o, UF_COMPRESSED)) r = fail(tmp, "flags");
+        else if (flush && fcntl(o, F_FULLFSYNC) == -1) r = fail(tmp, "flush");
         else {
             close(o); o = open(tmp, O_RDONLY); struct stat s2;
             uint8_t *back = fstat(o, &s2) || (uint64_t)s2.st_size != n ? MAP_FAILED : mmap(0, n, PROT_READ, MAP_PRIVATE, o, 0);
@@ -74,8 +79,9 @@ static int one(const char *path, int type, compression_algorithm alg, uint8_t ra
     return r;
 }
 int main(int c, char **v) {
-    if (c < 2 || (strcmp(v[1], "lzfse") && strcmp(v[1], "lzvn"))) { fprintf(stderr, "usage: fscomp lzfse|lzvn <file>...\n"); return 2; }
+    if (c < 2 || (strcmp(v[1], "lzfse") && strcmp(v[1], "lzvn"))) { fprintf(stderr, "usage: fscomp lzfse|lzvn [--flush] <file>...\n"); return 2; }
     int lz = !strcmp(v[1], "lzfse"), bad = 0;
-    for (int i = 2; i < c; i++) bad |= one(v[i], lz ? 12 : 8, lz ? COMPRESSION_LZFSE : LZVN, lz ? 0xFF : 0x06) != 0;
+    flush = c > 2 && !strcmp(v[2], "--flush");
+    for (int i = 2 + flush; i < c; i++) bad |= one(v[i], lz ? 12 : 8, lz ? COMPRESSION_LZFSE : LZVN, lz ? 0xFF : 0x06) != 0;
     return bad;
 }

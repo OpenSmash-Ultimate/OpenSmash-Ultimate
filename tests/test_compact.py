@@ -121,7 +121,7 @@ class CompactSettingTests(unittest.TestCase):
         import shader_aot as S
         did, said = [], []
         with mock.patch.object(C, "files_of", lambda folder, _p, _r: [folder]), mock.patch.object(C, "sizes", lambda files: (0, 0)), \
-                mock.patch.object(C, "compress", lambda files, algo, **_k: did.append(os.path.basename(files[0]))), \
+                mock.patch.object(C, "compress", lambda files, algo, flush, **_k: did.append(os.path.basename(files[0]) if flush else "not flushed")), \
                 mock.patch.object(S, "drop_old_versions", lambda cache, log: did.append(os.path.basename(cache))), \
                 mock.patch.object(B, "log", said.append), mock.patch.dict(os.environ):
             for name in ("SSBU_COMPACT", "SSBU_SHADER_DROP_UNUSED"):
