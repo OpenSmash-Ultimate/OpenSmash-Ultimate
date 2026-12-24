@@ -37,7 +37,7 @@ static const struct { const char *path; int kind; u32 cls; } NODES[] = {
     {"/dev/nvhost-vic", DEV_HOST1X, 0x5D}, {"/dev/nvhost-nvjpg", DEV_HOST1X, 0xC0},
 };
 
-static struct { int kind; u32 syncpoint, cls; } files[256];
+static struct { int kind; u32 syncpoint, cls; int closing; } files[256];
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static volatile LONG lock_made;
@@ -568,18 +568,44 @@ HLE(NvOsDrvOpen) {
     c->x[0] = fd;
 }
 
-HLE(NvOsDrvClose) {
-    if (c->x[0] < 256 && guard_on() && (files[c->x[0]].kind == DEV_CHANNEL || files[c->x[0]].kind == DEV_HOST1X)) {
-        EnterCriticalSection(&lock);   /* (SSBU_NV_GUARD: its sync point id to the next one opened) */
-        u32 id = files[c->x[0]].syncpoint;
-        if (files[c->x[0]].kind && id >= 20 && id < SYNCPT_MAX && nsyncpt_free < SYNCPT_MAX) {
+/* (rollback, SSBU_RB_LATE_END) A movie's end closes its video engines' files, and a load can put the thread that did it back to before
+ * that (kernel.c, "late ends"): the file is in no state, so it is only marked, and stays as it was, its number not given out again,
+ * until the fight's states are dropped (nv_rb_closed_drop) or CLOSING_MOST are marked. A second close of it is the same one. */
+#define CLOSING_MOST 64
+extern int (*kernel_rb_end_late)(void);
+static u32 closing_n;
+static void file_close(u32 fd) {   /* (the lock held) */
+    if (guard_on() && (files[fd].kind == DEV_CHANNEL || files[fd].kind == DEV_HOST1X)) {   /* (SSBU_NV_GUARD: its sync point id to the next one opened) */
+        u32 id = files[fd].syncpoint;
+        if (id >= 20 && id < SYNCPT_MAX && nsyncpt_free < SYNCPT_MAX) {
             u32 k = 0;
             while (k < nsyncpt_free && syncpt_free[k] != id) k++;
             if (k == nsyncpt_free) syncpt_free[nsyncpt_free++] = id;
         }
-        files[c->x[0]].kind = 0;
+    }
+    files[fd].kind = 0;
+}
+void nv_rb_closed_drop(void) {
+    if (!closing_n) return;
+    EnterCriticalSection(&lock);
+    for (u32 fd = 0; fd < 256; fd++) if (files[fd].closing) { files[fd].closing = 0; file_close(fd); }
+    closing_n = 0;
+    LeaveCriticalSection(&lock);
+}
+HLE(NvOsDrvClose) {
+    if (c->x[0] < 256 && files[c->x[0]].kind && kernel_rb_end_late && kernel_rb_end_late()) {
+        u32 fd = (u32)c->x[0];
+        EnterCriticalSection(&lock);
+        int keep = files[fd].closing || closing_n < CLOSING_MOST;
+        if (keep && !files[fd].closing) { files[fd].closing = 1; closing_n++; }
         LeaveCriticalSection(&lock);
-    } else if (c->x[0] < 256) files[c->x[0]].kind = 0;
+        if (keep) { c->x[0] = NV_OK; return; }
+    }
+    if (c->x[0] < 256 && files[c->x[0]].kind) {
+        EnterCriticalSection(&lock);
+        file_close((u32)c->x[0]);
+        LeaveCriticalSection(&lock);
+    }
     c->x[0] = NV_OK;
 }
 HLE(NvOsDrvIoctl) { c->x[0] = ioctl((u32)c->x[0], (u32)c->x[1], c->x[2], 0, 0, 0, 0); }

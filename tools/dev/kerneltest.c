@@ -27,6 +27,10 @@
  *       without the switch, as before: handles 0xA000 + slot, thread objects kept after
  *       CloseHandle, which always succeeds, SetThreadCoreMask taking any handle, nothing said
  *       of the handle table
+ *   kerneltest ends
+ *       (rollback, SSBU_RB_LATE_END) 12 threads that end late: waiters woken at once, their host threads parked and
+ *       counted for a hold; a state from before their ends loaded, and one from after; let go once no state has them
+ *       alive, the later state then loaded without them, the earlier one refused for good
  *
  * Exit code 0 when every check passes. tests/test_kernel_threads.py builds and runs both. */
 #include <stdarg.h>
@@ -463,8 +467,47 @@ static void old_behaviour(Cpu *c) {
     CHECK(live() == base + 201, "%u threads, not %u: threads freed without the switch", live(), base + 201);
 }
 
+/* ---- late ends (rollback, SSBU_RB_LATE_END) -------------------------------------------------- */
+static int always(void) { return 1; }
+static u32 alive_now(Cpu *c) { u32 a, w, s, n; u64 b[1]; kernel_rb_census(c->thread, &a, &w, &s, b, 0, &n); return a; }
+static int leaving_is(void *n) { return kernel_rb_leaving() == (u32)(uintptr_t)n; }
+static void late_ends(Cpu *c) {
+    enum { N = 12 };
+    u32 t[N], ev = new_event(c), base = alive_now(c);
+    kernel_rb_end_late = always;
+    for (int i = 0; i < N; i++) {
+        u64 rec = MAIN_ARRAY + 0x100 + 0x20 * (u64)i;
+        st32(rec, ev); st32(rec + 4, 0); st64(rec + 8, 0);
+        CHECK(create(c, g_wait, rec, &t[i]) == R_OK && start(c, t[i]) == R_OK, "thread %d made", i);
+        CHECK(until(is_waiting, thread_of(t[i])), "thread %d waits", i);
+    }
+    CHECK(alive_now(c) == base + N, "%u alive", alive_now(c));
+    void *before = kernel_rb_save();
+    CHECK(signal_event(c, ev) == R_OK, "the event");
+    for (int i = 0; i < N; i++) CHECK(wait_on(c, MAIN_ARRAY, t[i], 10 * SECOND) == R_OK, "thread %d ended for the game", i);
+    CHECK(until(leaving_is, (void *)(uintptr_t)N) && alive_now(c) == base + N, "parked at their ends: %u, %u counted for a hold", kernel_rb_leaving(), alive_now(c));
+    CHECK(!kernel_rb_never(before) && !kernel_rb_check(before) && !kernel_rb_left(before), "the state from before their ends can be loaded");
+    void *after = kernel_rb_save();
+    void *both[2] = {after, before};
+    kernel_rb_let_go(both, 2);
+    CHECK(kernel_rb_leaving() == N, "a state kept has them alive: they stay (%u)", kernel_rb_leaving());
+    kernel_rb_load(before);
+    CHECK(!kernel_rb_leaving() && !thread_of(t[0])->exited && !objects[index_of(t[0])].signaled, "that state loaded: not ended");
+    kernel_rb_load(after);
+    CHECK(kernel_rb_leaving() == N && thread_of(t[0])->exited && objects[index_of(t[0])].signaled, "the later one: ended and parked");
+    kernel_rb_let_go(both, 1);
+    CHECK(!kernel_rb_leaving() && alive_now(c) == base, "no state has them alive: gone (%u, %u alive)", kernel_rb_leaving(), alive_now(c));
+    for (int i = 0; i < N; i++) CHECK(WaitForSingleObject(thread_of(t[i])->host, 10000) == WAIT_OBJECT_0, "host thread %d ended", i);
+    CHECK(kernel_rb_never(before) != NULL, "the state from before can never be loaded again");
+    CHECK(kernel_rb_left(after) == N && !kernel_rb_check(after) && !kernel_rb_never(after), "the one from after can, without them (%u)", kernel_rb_left(after));
+    kernel_rb_load(after);
+    CHECK(!kernel_rb_leaving() && alive_now(c) == base, "loaded: nobody parked (%u)", kernel_rb_leaving());
+    kernel_rb_free(before); kernel_rb_free(after);
+    kernel_rb_end_late = NULL;
+}
+
 int main(int argc, char **argv) {
-    int want = !(argc > 1 && !strcmp(argv[1], "old"));
+    int ends = argc > 1 && !strcmp(argv[1], "ends"), want = !(argc > 1 && !strcmp(argv[1], "old")) && !ends;
     setvbuf(stdout, NULL, _IONBF, 0);
 #ifdef __APPLE__
     if (!rt_guest_window()) { printf("cannot reserve the guest's address space\n"); return 2; }
@@ -477,7 +520,8 @@ int main(int argc, char **argv) {
     c->x[1] = 16 << 20;
     CHECK(svc(c, 0x01) == R_OK, "svcSetHeapSize");
     u64 t0 = rt_clock_ns();
-    if (recycle) {
+    if (ends) late_ends(c);
+    else if (recycle) {
         u64 id;
         CHECK(thread_id(c, CUR_THREAD, &id) == R_OK && id == 1, "GetThreadId of the current thread");
         generations(c);

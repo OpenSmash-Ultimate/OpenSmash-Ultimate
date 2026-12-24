@@ -74,6 +74,10 @@ class KernelThreadTests(unittest.TestCase):
         self.assertIn('8000 threads made', out)
         self.assertEqual(out.count('[kernel] half the handle table in use'), 1, out)   # (said once, with 2100 events open)
 
+    def test_late_ends(self):
+        """(rollback) A thread that ends in a networked fight: ended for the game at once, its host thread parked while a state has it alive."""
+        self.kerneltest('ends')
+
     def test_old_behaviour(self):
         self.assertNotIn('[kernel] half the handle table', self.kerneltest('old'))
 

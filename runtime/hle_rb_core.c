@@ -2762,6 +2762,13 @@ static void rb_late_stuck(u32 n, const char *why) {   /* (on the main thread, un
     io_force_save = 1;
     if (late_stuck <= 10) fprintf(stderr, "[rb] late start: %u guest thread(s) started in the middle of logic frame %u (%s)%s\n", n, ld32(LOGIC_FRAME), why, open ? ": unguarded" : ", nothing guessed");
 }
+/* (2026-12-24, SSBU_RB_LATE_END, default 1; 0: the wait for the pads before the end, above) A guest thread that ends in the fight ends
+ * for the game at once, with no wait; only its host thread stays parked while a state kept has it alive (kernel.c, "late ends"). */
+extern int (*kernel_rb_end_late)(void);
+void kernel_rb_leaving_said(long long out[4]);
+void rb_ring_let_go(void);
+static int end_on = -1;
+static int rb_end_late(void) { return io_on > 0 && end_on > 0 && io_fighting(); }
 static int rb_late_overdue(void) { return now_ms() - io_main_ms > 100; }
 static void rb_io_leave(int token) {
     if (token == 3) { io_force_save = 1; return; }
@@ -2776,8 +2783,13 @@ static void rb_io_tick(void) {
         late_on = !(e && *e == '0') && !(st && *st == '0');
         fprintf(stderr, "[rb] late start: %s (SSBU_RB_LATE_START)\n", late_on ? "on" : "off");
         kernel_rb_late_stuck = rb_late_stuck; kernel_rb_late_overdue = rb_late_overdue; kernel_rb_io_late = rb_io_late;
+        const char *en = getenv("SSBU_RB_LATE_END");
+        end_on = !(en && *en == '0');
+        fprintf(stderr, "[rb] late end: %s (SSBU_RB_LATE_END)\n", end_on ? "on" : "off");
+        kernel_rb_end_late = rb_end_late;
         kernel_rb_io_enter = rb_io_enter; kernel_rb_io_leave = rb_io_leave;
     }
+    rb_ring_let_go();
 }
 /* a normal fight safe point, after this game's pads went out (review: before them, with input delay 1 both games waited
  * for the other's pad of the next frame, which each sends only after its own wait - a second each, then unguarded: at the
@@ -2831,6 +2843,11 @@ static void rb_io_loaded(void) { io_force_save = 0; AcquireSRWLockExclusive(&io_
 static void rb_io_summary(void) {
     if (late_made) fprintf(stderr, "[rb] late start (%s): the main thread made %lld guest thread(s) in this fight, frames run again included; %lld started at once with nothing guessed, %lld put off; %lld started at safe points, %lld with the main thread stuck; %u guest threads in the kernel's table (1024 at most)\n",
                            late_on > 0 ? "on" : "off", late_made, late_real, late_asked, late_at_gate, late_stuck, kernel_rb_thread_count());
+    static long long was[4];
+    long long now[4]; kernel_rb_leaving_said(now);
+    if (now[0] > was[0]) fprintf(stderr, "[rb] late end (%s): %lld guest thread(s) ended in this fight with no wait, ends run again included; %lld put back to before their end by a load; "
+                                 "%lld parked at once at most this session; %lld slow to go\n", end_on > 0 ? "on" : "off", now[0] - was[0], now[1] - was[1], now[2], now[3] - was[3]);
+    memcpy(was, now, sizeof was);
     if (!io_req && io_on <= 0) return;
     fprintf(stderr, "[rb] io barrier (%s): %lld events asked in this fight (%lld on the main thread); %lld let go at safe points; waits %.1f ms in all, %.1f at most; "
             "timeouts: %lld asking thread (bound), %lld asking thread (main thread busy), %lld main; another player silent %lld; unguarded %lld; after the fight %lld; "
@@ -5065,6 +5082,7 @@ static void savestates(Cpu *c, u64 frame) {
     if (net_mode && S.in_fight && (net_mode != 2 || net_armed)) { net_step(c, frame); return; }
     io_live = 0;   /* (SSBU_RB_IO_BARRIER: no fight safe points now) */
     if (kernel_rb_late()) kernel_rb_start_late();   /* (SSBU_RB_LATE_START: the fight is over, nothing rolls back any more) */
+    rb_ring_let_go();   /* (SSBU_RB_LATE_END) */
     if (net_mode && !S.in_fight && rg_last) rg_end();
     /* (net mode: a fight that ended before <frames> still gets its report, and the whole fight is checked:
      * the launcher's 7200 is a floor, not a window - twopc8's report never came, its fight ending sooner) */

@@ -49,6 +49,9 @@ int profile_dump_some(const unsigned long *tids, unsigned n, void (*line)(const 
 const char *rt_describe(u64 addr, char *buf, size_t n);   /* (host.c) */
 void *kernel_rb_save(void);
 const char *kernel_rb_check(const void *p);
+u32 kernel_rb_left(const void *state), kernel_rb_leaving(void);   /* (kernel.c, "late ends") */
+void kernel_rb_let_go(void *const *states, int n);
+void nv_rb_closed_drop(void);   /* (hle_nv.c: the device files closed in the fight) */
 void kernel_rb_load(const void *p);
 void kernel_rb_free(void *p);   /* (kernel.c: a state's snapshot let go, SSBU_RB_KPOOL) */
 void kernel_rb_load_done(void);   /* (kernel.c: SSBU_RB_LOAD_SIGNALS, signals during a load wake their waiters at its end) */
@@ -3018,6 +3021,7 @@ typedef struct Slot {
 static Slot ring[RING_MAX];
 static int ring_size = 1, ring_count, ring_head;   /* ring_head: the newest */
 static Slot *loading;                /* the state a load is putting back */
+static u32 loading_n;                /* ... and the threads held for it, which copy their stacks back */
 static u8 *main_scratch;
 static long long saves, loads, refused, barriers;
 static volatile int rb_resumed;
@@ -3180,10 +3184,20 @@ const char *rb_ring_never(int age) {
     if (!why && !(e && *e == '1') && fs_rb_closed_since(s->fs_mark, s->fs)) why = "a game file open at the save was closed since";
     return why;
 }
+/* (the main thread, at its safe points) The guest threads that ended and that no state kept has alive any more: their host threads go
+ * (kernel.c, "late ends"). Not while a save keeps the threads held for the load that follows. */
+static int held;   /* (below) */
+void rb_ring_let_go(void) {
+    if (!kernel_rb_leaving() || held) return;
+    void *states[RING_MAX];
+    int n = 0;
+    for (int a = 0; a < ring_count; a++) if (slot_at(a)->kernel) states[n++] = slot_at(a)->kernel;
+    kernel_rb_let_go(states, n);
+}
 /* (the GO! freeze) every saved state let go; the copy of memory (the shadow) stays as at the last save, so the next save
  * copies only what changed since. A fight's states are of no use once it is over, and a state kept from before the
  * fight made the first save of the next one copy undo pages for all of memory (twopc14: 546 395 of them, 935 ms). */
-void rb_ring_drop(void) { while (ring_count) { slot_free(slot_at(ring_count - 1)); ring_count--; } }
+void rb_ring_drop(void) { while (ring_count) { slot_free(slot_at(ring_count - 1)); ring_count--; } rb_ring_let_go(); nv_rb_closed_drop(); }
 /* (guest threads held, or nothing of the states touched yet) The deferred part of the last save done. */
 static void gdef_settle(void) {
     if (!gdef.on) return;
@@ -3485,7 +3499,7 @@ static const char *check(Cpu *c, u64 frame, u32 n, const Slot *s) {
     extern int rb_load_anyframe;   /* (hle_rb_core.c rb_wait_point: a load from the wait for the display) */
     if (frame != s->main_frame && !rb_load_anyframe) return "the safe point's stack pointer differs from the save";
     if (current_fiber() != s->main_fiber || stack_base() != s->main_base) return "the main thread is on another fiber than at the save";
-    if (n != s->threads) return "another number of guest threads than at the save";
+    if (n + kernel_rb_left(s->kernel) != s->threads) return "another number of guest threads than at the save";   /* (kernel.c, "late ends": one parked at its end then is not needed) */
     const char *why = kernel_rb_check(s->kernel);
     if (why) return why;
     for (LONG i = 0; i < nrecs; i++) {
@@ -3658,7 +3672,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     }
     load_prof = prof_on;
     copied = 0;
-    loading = s;
+    loading = s; loading_n = n;
     mstat.age = age;
     park_set(copy_ev);   /* they copy their stacks back and park again, as at the save */
     run_on_scratch(&s->main, main_scratch, main_on_scratch, NULL);
@@ -3672,7 +3686,7 @@ void rb_load(Cpu *c, u64 frame) {
 /* In rb_save's frame as at the save, after a load. */
 static void finish_load(void) {
     step("back in the save's frame");
-    for (u32 looks = 0; (u32)copied < loading->threads;) spin_look(&looks);
+    for (u32 looks = 0; (u32)copied < loading_n;) spin_look(&looks);
     park_reset(copy_ev);
     kernel_rb_load_done();   /* (every stack the save's again: the signals that came during the load wake their waiters now) */
     double lt_back = now_ms();
