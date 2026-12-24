@@ -5250,7 +5250,9 @@ static void setup_heard(int idx, const RbnChoice *pc, u64 st, int compare) {
     }
     if (ld8(st + 0x90) != (u8)pc->colour) {
         snprintf(su_colours, sizeof su_colours, "; player %d's colour %d here, %d there", idx + 1, ld8(st + 0x90), pc->colour);
-        fprintf(stderr, "[rb] handshake: WARNING: player %d's colour differs between the games: %d here, %d in its own (nothing is changed)\n", idx + 1, ld8(st + 0x90), pc->colour);
+        /* (seen in Online matches of two alike, fighter and colour: each game keeps its own player's colour and gives the other
+         * another. No warning there, a desync's report says it) */
+        if (!net_online) fprintf(stderr, "[rb] handshake: WARNING: player %d's colour differs between the games: %d here, %d in its own (nothing is changed)\n", idx + 1, ld8(st + 0x90), pc->colour);
     }
 }
 static void setup_report(void) {
