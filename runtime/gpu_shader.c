@@ -2079,6 +2079,21 @@ int shader_exact_f16(void) {
     return v;
 }
 
+static int vertex_input = -1;   /* (as exact_f16; the tools ask the environment alone) */
+void shader_set_vertex_input(int on) { __atomic_store_n(&vertex_input, on != 0, __ATOMIC_RELEASE); }
+int shader_vertex_input(void) {
+    int v = __atomic_load_n(&vertex_input, __ATOMIC_ACQUIRE);
+#ifdef __linux__
+    if (v < 0) {
+        const char *e = getenv("SSBU_VK_VERTEX_INPUT");
+        int want = e && *e && atoi(e) != 0, none = -1;
+        __atomic_compare_exchange_n(&vertex_input, &none, want, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        v = __atomic_load_n(&vertex_input, __ATOMIC_ACQUIRE);
+    }
+#endif
+    return v > 0;
+}
+
 static const char LOP3[] =
     "uint lop3(uint a, uint b, uint c, uint lut) {\n"
     "  uint r = 0u;\n"
@@ -2338,10 +2353,12 @@ static void hlsl_out(Ctx *c, Str *out) {
     put(out, "};\n");
 
     if (stage == SHADER_VERTEX) {
-        if (c->texel_bufs) put_vertex_fetch_words(out);
+        int given = c->texel_bufs && shader_vertex_input();   /* (the attributes come fetched: gpu_spirv.c makes this block the inputs) */
+        if (given) put(out, "cbuffer VertexInputs : register(b31) { struct { uint4 a[32]; } given_; };\n");
+        else if (c->texel_bufs) put_vertex_fetch_words(out);
         else put(out, VERTEX_FETCH_COMPACT, raw, "[loop] ");
         for (u32 n = 0; n < 32; n++) {
-            if (!(info->inputs >> n & 1)) continue;
+            if (given || !(info->inputs >> n & 1)) continue;
             put(out, "%s vb%u : register(t%u);\n", raw, n, 18 + n);
             if (c->texel_bufs) put_fetch_words(out, n);
             else put_fetch(out, n);
@@ -2350,7 +2367,7 @@ static void hlsl_out(Ctx *c, Str *out) {
         put(out, "VSOut main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {\n");
         put(out, "  VSOut o = (VSOut)0; o.pos.w = 1.0f;\n");
         for (u32 n = 0; n < 32; n++)
-            if (info->inputs >> n & 1) put(out, "  uint4 va%u = fetch%u(vid, iid);\n", n, n);
+            if (info->inputs >> n & 1) put(out, given ? "  uint4 va%u = given_.a[%u];\n" : "  uint4 va%u = fetch%u(vid, iid);\n", n, n);
     } else {
         u32 target = *(const u32 *)(c->prog + 0x48), flags = *(const u32 *)(c->prog + 0x4C);
         put(out, "struct PSOut {\n");

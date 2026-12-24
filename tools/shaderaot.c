@@ -78,6 +78,7 @@ static unsigned long long clock_ms(void) {
 #endif
 
 u32 shader_size(const u8 *program, u32 max);
+int shader_vertex_input(void);
 int shader_exact_f16(void);   /* (gpu_shader.c: SSBU_EXACT_F16, #353) */
 #define MAX_SIZE 0x40000   /* (what the renderer reads of a program at most) */
 
@@ -235,7 +236,7 @@ static int spirv_on;   /* --spirv, and glslang's library is there */
 static int spirv_only; /* --spirv-only: no DXBC is compiled (serve mode) */
 /* The SPIR-V's version in its names: with SSBU_EXACT_F16=1 (set by an AMD card's game for the preparation it runs,
  * gpu_vk.c) the exact-f32tof16 translation's, under names of its own (#353), as the game's spv_version. */
-static inline unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0); }
+static inline unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0) + (shader_vertex_input() ? SHADER_CACHE_SPV_VERTEX_INPUT : 0); }
 enum { SPV_OFF, SPV_EXISTING, SPV_MADE, SPV_TABLES, SPV_FAILED };
 
 #ifdef SPV_PARTS

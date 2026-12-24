@@ -221,6 +221,76 @@ static int spirv_the_long_way(const char *hlsl, int stage, SpirvCode *out, char 
     return ok;
 }
 
+/* gpu_shader.c's vertex programs whose attributes the card fetches (shader_vertex_input) read them as a block of uint4 at
+ * binding 31, which this makes the inputs they are: attribute n at Location n, each read of the block one of that input. A
+ * read it does not expect: 0 (the program is not made). Done here, not in hlsl_spirv.h, which Windows' prebuilt DLL is made
+ * from (glslang_lib.py prebuilt_key). */
+static int spirv_vertex_inputs(uint32_t **words, size_t *count) {
+    enum { DECORATE = 71, ENTRY = 15, NAME = 5, CONSTANT = 43, TYPE_INT = 21, TYPE_VECTOR = 23, VARIABLE = 59, CHAIN = 65, INBOUNDS = 66, FUNCTION = 54 };
+    uint32_t *w = *words, var = 0, uint_ = 0, uint4_ = 0, used = 0, bound = w[3];
+    size_t n = *count, entry = 0, types = 0;
+    for (size_t i = 5; i < n; i += w[i] >> 16) {
+        if (!(w[i] >> 16) || i + (w[i] >> 16) > n) return 0;
+        if ((w[i] & 0xFFFF) == DECORATE && w[i + 2] == 33 && w[i + 3] == 31) var = w[i + 1];
+    }
+    if (!var) return 1;   /* (a program without attributes) */
+    uint32_t *value = calloc(bound, sizeof *value);   /* (a constant's value + 1) */
+    if (!value) return 0;
+    for (size_t i = 5; i < n; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xFFFF;
+        if (op == ENTRY) entry = i;
+        else if (op == TYPE_INT && w[i + 2] == 32 && !w[i + 3]) uint_ = w[i + 1];
+        else if (op == TYPE_VECTOR && uint_ && w[i + 2] == uint_ && w[i + 3] == 4) uint4_ = w[i + 1];
+        else if (op == CONSTANT && w[i + 2] < bound) value[w[i + 2]] = w[i + 3] + 1;
+        else if (op == FUNCTION && !types) types = i;
+        else if (op == CHAIN || op == INBOUNDS) {
+            if (w[i + 3] != var) continue;
+            uint32_t len = w[i] >> 16, k = len == 7 || len == 8 ? value[w[i + 6]] : 0;   /* (block's member, struct's member, element, component) */
+            if (!k || k > 32) { free(value); return 0; }
+            used |= 1u << (k - 1);
+        }
+    }
+    size_t extra = 32 * (1 + 4 + 4) + 8;
+    uint32_t *o = entry && types && uint4_ ? malloc((n + extra) * 4) : NULL;
+    if (!o) { free(value); return 0; }
+    /* new ids: an input for each attribute, the pointers to a uint4 and to a uint of the inputs */
+    uint32_t in[32], ptr4 = bound, ptr1 = bound + 1, next = bound + 2;
+    for (uint32_t k = 0; k < 32; k++) in[k] = used >> k & 1 ? next++ : 0;
+    size_t m = 5;
+    memcpy(o, w, 20);
+    o[3] = next;
+    int decorated = 0;
+    for (size_t i = 5; i < n;) {
+        uint32_t op = w[i] & 0xFFFF, len = w[i] >> 16;
+        size_t at = i;
+        i += len;
+        if (op == DECORATE && !decorated++)
+            for (uint32_t k = 0; k < 32; k++)
+                if (in[k]) { o[m++] = 4u << 16 | DECORATE; o[m++] = in[k]; o[m++] = 30; o[m++] = k; }
+        if (at == types) {
+            o[m++] = 4u << 16 | 32; o[m++] = ptr4; o[m++] = 1; o[m++] = uint4_;
+            o[m++] = 4u << 16 | 32; o[m++] = ptr1; o[m++] = 1; o[m++] = uint_;
+            for (uint32_t k = 0; k < 32; k++) if (in[k]) { o[m++] = 4u << 16 | VARIABLE; o[m++] = ptr4; o[m++] = in[k]; o[m++] = 1; }
+        }
+        if ((op == DECORATE || op == NAME) && w[at + 1] == var) continue;
+        if (op == VARIABLE && w[at + 2] == var) continue;
+        if ((op == CHAIN || op == INBOUNDS) && w[at + 3] == var) {
+            o[m++] = (len - 3) << 16 | op; o[m++] = len == 8 ? ptr1 : ptr4; o[m++] = w[at + 2]; o[m++] = in[value[w[at + 6]] - 1];
+            if (len == 8) o[m++] = w[at + 7];
+            continue;
+        }
+        memcpy(o + m, w + at, len * 4);
+        size_t head = m;
+        m += len;
+        if (op == ENTRY) for (uint32_t k = 0; k < 32; k++) if (in[k]) { o[m++] = in[k]; o[head] += 1u << 16; }
+    }
+    free(value);
+    free(w);
+    *words = o;
+    *count = m;
+    return 1;
+}
+
 int spirv_from_hlsl(const char *hlsl, int stage, SpirvCode *out, char *err, size_t err_size) {
     static int by = -1;
     if (by < 0) { const char *e = getenv("SSBU_HLSL"); by = e && !strcmp(e, "vkd3d") ? 2 : e && !strcmp(e, "own") ? 1 : 0; }
@@ -231,6 +301,11 @@ int spirv_from_hlsl(const char *hlsl, int stage, SpirvCode *out, char *err, size
     out->size = 0;
     if (by != 2) {
         if (ssbu_hlsl_to_spirv(stage, hlsl, &words, &count, why, sizeof why) && words && count) {
+            if (stage == 0 && strstr(hlsl, "cbuffer VertexInputs") && !spirv_vertex_inputs(&words, &count)) {
+                free(words);
+                if (err_size) snprintf(err, err_size, "its vertex inputs");
+                return 0;
+            }
             out->code = (void *)words;
             out->size = count * 4;
             return 1;

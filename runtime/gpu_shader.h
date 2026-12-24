@@ -213,3 +213,8 @@ int shader_uses_stacks(const u8 *program, u32 size);
  * names follow it (gpu_shader_cache.h shader_cache_spv_version). */
 void shader_set_exact_f16(int on);
 int shader_exact_f16(void);
+/* (Linux, Vulkan) glslang's HLSL of vertex programs without the vertex fetch: each attribute is an input the card fetches
+ * itself (VK_EXT_vertex_input_dynamic_state: gpu_vk.c vertex_input). Off unless SSBU_VK_VERTEX_INPUT=1; the game also sets it
+ * off for a card without the extensions. As exact_f16: set before the first translation, its SPIR-V under names of its own. */
+void shader_set_vertex_input(int on);
+int shader_vertex_input(void);

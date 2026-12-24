@@ -106,6 +106,61 @@ extern u64 gfx_stat_clears, gfx_stat_presented, gfx_stat_blits;   /* (gpu_d3d11.
 VK_INSTANCE_FUNCS(DECLARE)
 VK_DEVICE_FUNCS(DECLARE)
 #undef DECLARE
+#ifdef __linux__
+static PFN_vkCmdSetVertexInputEXT vkCmdSetVertexInputEXT;
+static PFN_vkCmdBindVertexBuffers2EXT vkCmdBindVertexBuffers2EXT;
+/* VERTEX INPUT (SSBU_VK_VERTEX_INPUT=1, a trial): the card fetches the vertices, not the programs. The fetch in the program's
+ * own code (gpu_shader.c VERTEX_FETCH_WORDS, once for each attribute) is half of what NVIDIA's compiler spends on a vertex
+ * program: the menus' 1,117 pipelines took 31.5 s on four cores with it, 15.7 without. The formats go with the draw
+ * (VK_EXT_vertex_input_dynamic_state: no more pipelines than before), and the programs read an attribute's bits whatever
+ * its format says they are (VK_EXT_legacy_vertex_attributes). */
+static int vertex_input;
+#define VERTEX_USAGE (vertex_input ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0)
+/* What each buffer view is of: the streams are found as views, and bound as buffers. */
+typedef struct ViewOf { VkBufferView view; VkBuffer buf; VkDeviceSize off, size; u32 next; } ViewOf;
+static ViewOf *view_ofs;   /* [0] unused; chains from view_heads, the free ones from view_free */
+static u32 view_heads[1 << 14], view_free, nview_ofs, view_cap;
+static u32 view_slot(VkBufferView v) { return (u32)((u64)(uintptr_t)v * 0x9E3779B97F4A7C15ull >> 50); }
+static VkResult view_make(VkDevice d, const VkBufferViewCreateInfo *ci, const VkAllocationCallbacks *a, VkBufferView *v) {
+    VkResult r = vkCreateBufferView(d, ci, a, v);
+    if (!vertex_input || r != VK_SUCCESS) return r;
+    u32 i = view_free;
+    if (i) view_free = view_ofs[i].next;
+    else {
+        if (nview_ofs + 1 >= view_cap) {
+            ViewOf *more = realloc(view_ofs, sizeof *more * (view_cap * 2 + 4096));
+            if (!more) return r;   /* (not known: its stream reads as zeros) */
+            view_ofs = more;
+            view_cap = view_cap * 2 + 4096;
+        }
+        i = ++nview_ofs;
+    }
+    u32 h = view_slot(*v);
+    view_ofs[i] = (ViewOf){*v, ci->buffer, ci->offset, ci->range, view_heads[h]};
+    view_heads[h] = i;
+    return r;
+}
+static void view_unmake(VkDevice d, VkBufferView v, const VkAllocationCallbacks *a) {
+    if (vertex_input && v)
+        for (u32 *at = &view_heads[view_slot(v)]; *at; at = &view_ofs[*at].next) {
+            u32 i = *at;
+            if (view_ofs[i].view != v) continue;
+            *at = view_ofs[i].next;
+            view_ofs[i].next = view_free;
+            view_free = i;
+            break;
+        }
+    vkDestroyBufferView(d, v, a);
+}
+static const ViewOf *view_of(VkBufferView v) {
+    for (u32 i = v ? view_heads[view_slot(v)] : 0; i; i = view_ofs[i].next) if (view_ofs[i].view == v) return &view_ofs[i];
+    return NULL;
+}
+#define vkCreateBufferView(d, ci, a, v) view_make(d, ci, a, v)
+#define vkDestroyBufferView(d, v, a) view_unmake(d, v, a)
+#else
+#define VERTEX_USAGE 0
+#endif
 static PFN_vkCreateInstance vkCreateInstance_;
 
 static VkInstance instance;
@@ -482,6 +537,11 @@ static void gpu_time_read(Frame *f, double waited_ms) {
     }
 }
 
+#ifdef __linux__
+extern volatile long long test_fight_frame;   /* (hle_fight_test.c) */
+static double ft_fight_ms;                    /* (the status line: the card's time over the frames of the fights so far) */
+static u64 ft_fight_n;
+#endif
 /* The GPU's time per frame shown (display.h: gpu_frame_time_push; SSBU_GPU_TIMESTAMPS=0: off). Two timestamps a slot - its
  * command buffer's first command and its last - in a pool of their own, on by default (SSBU_VK_GPU_TIME's is its
  * measuring with thousands a frame). Read where cmd() has waited for the slot's fence anyway: no wait of their own, and
@@ -549,6 +609,9 @@ static void ft_read(Frame *f) {   /* (cmd(), the slot's fence waited for) */
     ft_sum[slot] += (double)((t1 - t0) & ft_mask) * ft_period / 1e6;
     if (!ft_present[slot]) return;
     gpu_frame_time_push(ft_sum[slot], ft_submit_qpc[slot], ft_end_qpc(t1));
+#ifdef __linux__
+    if (test_fight_frame > 0) { ft_fight_ms += ft_sum[slot]; ft_fight_n++; }
+#endif
     ft_sum[slot] = 0;
 }
 static void ft_forget(Frame *f) { u32 slot = (u32)(f - frames); ft_written[slot] = 0; ft_sum[slot] = 0; }   /* (a part left behind in a slot: a new swap chain) */
@@ -624,7 +687,7 @@ static u8 *arena(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDeviceS
 static int block_make(Block *b, VkDeviceSize bs) {
     VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, bs,
                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-                                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VERTEX_USAGE,
                               VK_SHARING_MODE_EXCLUSIVE, 0, NULL};
     if (vkCreateBuffer(device, &bci, NULL, &b->buf) != VK_SUCCESS) return 0;
     VkMemoryRequirements mr;
@@ -2194,7 +2257,7 @@ static Resident *resident_acquire(u64 va, u64 size) {
     if (!n) { resident_drop(lru); n = lru; }
     Resident made = {lo, hi - lo, g, 0, gpu_stat_batches, ++tick, ((hi - lo + 15) & ~15ull) + 256, VK_NULL_HANDLE, {0}, gfx_stat_presented};
     made.buf = make_buffer(made.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                           VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &made.mem);
+                                           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VERTEX_USAGE, &made.mem);
     if (!made.buf) return NULL;
     *n = made;
     watch_written(g, hi - lo, &n->seen);   /* (before reading: a write meanwhile is news next time) */
@@ -2282,7 +2345,7 @@ static int still_make(Still *e) {   /* the bytes compared all along, onto the ca
     if (!p) return 0;
     memcpy(p, e->shadow, e->size);
     memset(p + e->size, 0, bytes - e->size);
-    if (!(e->buf = make_buffer(bytes, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &e->mem))) return 0;
+    if (!(e->buf = make_buffer(bytes, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VERTEX_USAGE, &e->mem))) return 0;
     VkBufferViewCreateInfo vci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, e->buf, VK_FORMAT_R32_UINT, 0, bytes};
     if (vkCreateBufferView(device, &vci, NULL, &e->view) != VK_SUCCESS) {
         bury_grave((Grave){VK_NULL_HANDLE, e->buf, VK_NULL_HANDLE, e->mem, VK_NULL_HANDLE});
@@ -2760,7 +2823,7 @@ static u64 fingerprint(const u8 *p, u32 size) {
 }
 
 /* The SPIR-V's version in its names, markers and lists: the exact-f32tof16 translation's on AMD (#353). */
-static unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0); }
+static unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0) + (shader_vertex_input() ? SHADER_CACHE_SPV_VERTEX_INPUT : 0); }
 
 static const char *cache_dir(void) {
     static char dir[1024];
@@ -3941,8 +4004,15 @@ static void pipe_make(Pipe *e) {
     }
     VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, VK_FALSE, VK_LOGIC_OP_COPY, k->ncolor, at};
     VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-                            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+                            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+#ifdef __linux__
+                            VK_DYNAMIC_STATE_VERTEX_INPUT_EXT   /* (the last: left out below unless vertex_input) */
+#endif
+    };
     VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, sizeof dyn / sizeof *dyn, dyn};
+#ifdef __linux__
+    if (!vertex_input) dy.dynamicStateCount--;
+#endif
     VkPipelineRenderingCreateInfoKHR ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR, NULL, 0, k->ncolor, k->color, k->depth,
                                            has_stencil(k->depth) ? k->depth : VK_FORMAT_UNDEFINED};
     VkGraphicsPipelineCreateInfo pci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, k->ps ? 2u : 1u, st, &vi, &ia, NULL, &vp, &rs, &ms,
@@ -6266,7 +6336,109 @@ static struct {
     VkIndexType itype;
     VkDescriptorSet sets[2];   /* (the vertex and pixel programs' sets, bound with the parameters at poff) */
     u32 poff;
+#ifdef __linux__
+    u32 vi_set, vi_mask, vi_key[32];   /* (vertex_input: the attributes' formats and strides, and what they are fetched from) */
+    VkBuffer vi_buf[32];
+    VkDeviceSize vi_off[32], vi_size[32];
+#endif
 } bound;
+
+#ifdef __linux__
+/* A Maxwell attribute format (its word's size, type and swap bits) as Vulkan's; UNDEFINED: this card can't fetch it. */
+static u64 vk_stat_vi_sets, vk_stat_vi_binds, vk_stat_vi_odd;
+static VkFormat vertex_format(u32 fmt) {
+    static struct { u32 fmt; VkFormat f; } memo[256];
+    u32 slot = (fmt >> 21) * 0x9E3779B1u >> 24;
+    if (memo[slot].fmt == (fmt | 1)) return memo[slot].f;
+    u32 size = (fmt >> 21) & 0x3F, type = (fmt >> 27) & 7, swap = fmt >> 31;
+    /* (Vulkan's formats of a size are in this order: UNORM, SNORM, USCALED, SSCALED, UINT, SINT, then 16 bits' SFLOAT) */
+    static const signed char nth[8] = {4, 1, 0, 5, 4, 2, 3, 6};
+    VkFormat f = VK_FORMAT_UNDEFINED, first = VK_FORMAT_UNDEFINED;
+    switch (size) {
+    case 0x01: case 0x02: case 0x04: case 0x12:
+        first = size == 0x01 ? VK_FORMAT_R32G32B32A32_UINT : size == 0x02 ? VK_FORMAT_R32G32B32_UINT : size == 0x04 ? VK_FORMAT_R32G32_UINT : VK_FORMAT_R32_UINT;
+        if (type == 7) f = first + 2;
+        else if (type == 3) f = first + 1;
+        else if (type == 4 || !type) f = first;
+        first = VK_FORMAT_UNDEFINED;
+        break;
+    case 0x03: first = VK_FORMAT_R16G16B16A16_UNORM; break;
+    case 0x05: first = VK_FORMAT_R16G16B16_UNORM; break;
+    case 0x0F: first = VK_FORMAT_R16G16_UNORM; break;
+    case 0x1B: first = VK_FORMAT_R16_UNORM; break;
+    case 0x0A: case 0x33: first = swap ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM; break;
+    case 0x13: first = swap ? VK_FORMAT_B8G8R8_UNORM : VK_FORMAT_R8G8B8_UNORM; break;
+    case 0x18: case 0x32: first = VK_FORMAT_R8G8_UNORM; break;
+    case 0x1D: case 0x34: first = VK_FORMAT_R8_UNORM; break;
+    case 0x30: first = swap ? VK_FORMAT_A2R10G10B10_UNORM_PACK32 : VK_FORMAT_A2B10G10R10_UNORM_PACK32; break;
+    }
+    int wide = size == 0x03 || size == 0x05 || size == 0x0F || size == 0x1B;
+    if (first && (type != 7 || wide)) f = first + nth[type];
+    if (f) {
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(physical, f, &fp);
+        if (!(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) f = VK_FORMAT_UNDEFINED;
+    }
+    if (!f) fprintf(stderr, "[vulkan] a vertex format the card does not fetch: size %02x type %u%s\n", size, type, swap ? ", swapped" : "");
+    memo[slot].fmt = fmt | 1;
+    memo[slot].f = f;
+    return f;
+}
+
+/* The draw's attributes for the card to fetch (params' words as the streams' loop leaves them, before shader_attr_words). */
+static void vertex_inputs(VkCommandBuffer c, u32 mask, const u32 attr[32][4], const VkBufferView *views, u32 base_instance) {
+    u32 key[32], lo = 32, hi = 0;
+    VkFormat format[32];
+    VkBuffer buf[32];
+    VkDeviceSize off[32], size[32];
+    for (u32 m = mask; m; m &= m - 1) {
+        u32 n = (u32)__builtin_ctz(m), fmt = attr[n][0];
+        const ViewOf *v = attr[n][3] && !(fmt & 0x40) ? view_of(views[n]) : NULL;
+        buf[n] = dummy_buffer; off[n] = 0; size[n] = 256;
+        u32 stride = 0;
+        format[n] = VK_FORMAT_R32_SFLOAT;   /* (nothing there: 0, 0, 0, 1.0) */
+        VkFormat f = v ? vertex_format(fmt & 0xFFE00000u) : VK_FORMAT_UNDEFINED;
+        if (v && !f) vk_stat_vi_odd++;
+        if (f) {
+            u64 at = ((fmt >> 7) & 0x3FFF) + (attr[n][2] ? (u64)base_instance * attr[n][1] : 0);   /* (each draw is one instance) */
+            format[n] = f;
+            if (at < v->size) {   /* (past the end: zeros, as the texel buffers read) */
+                buf[n] = v->buf; off[n] = v->off + at; size[n] = v->size - at;
+                stride = attr[n][2] ? 0 : attr[n][1];
+            }
+        }
+        key[n] = (u32)format[n] << 12 | stride;
+        if (buf[n] != bound.vi_buf[n] || off[n] != bound.vi_off[n] || size[n] != bound.vi_size[n]) { if (n < lo) lo = n; hi = n + 1; }
+    }
+    int same = bound.vi_set && bound.vi_mask == mask;
+    for (u32 m = mask; m && same; m &= m - 1) { u32 n = (u32)__builtin_ctz(m); same = bound.vi_key[n] == key[n]; }
+    if (!same) {
+        VkVertexInputBindingDescription2EXT b[32];
+        VkVertexInputAttributeDescription2EXT a[32];
+        u32 k = 0;
+        for (u32 m = mask; m; m &= m - 1, k++) {
+            u32 n = (u32)__builtin_ctz(m);
+            b[k] = (VkVertexInputBindingDescription2EXT){VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, NULL, n, key[n] & 0xFFF, VK_VERTEX_INPUT_RATE_VERTEX, 1};
+            a[k] = (VkVertexInputAttributeDescription2EXT){VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT, NULL, n, n, format[n], 0};
+            bound.vi_key[n] = key[n];
+        }
+        vkCmdSetVertexInputEXT(c, k, b, k, a);
+        bound.vi_set = 1;
+        bound.vi_mask = mask;
+        vk_stat_vi_sets++;
+    }
+    for (u32 n = lo; n < hi;) {   /* (the runs of attributes that changed) */
+        if (!(mask >> n & 1) || (buf[n] == bound.vi_buf[n] && off[n] == bound.vi_off[n] && size[n] == bound.vi_size[n])) { n++; continue; }
+        u32 e = n;
+        for (; e < hi && (mask >> e & 1) && !(buf[e] == bound.vi_buf[e] && off[e] == bound.vi_off[e] && size[e] == bound.vi_size[e]); e++) {
+            bound.vi_buf[e] = buf[e]; bound.vi_off[e] = off[e]; bound.vi_size[e] = size[e];
+        }
+        vkCmdBindVertexBuffers2EXT(c, n, e - n, &buf[n], &off[n], &size[n], NULL);
+        vk_stat_vi_binds++;
+        n = e;
+    }
+}
+#endif
 
 /* Sets already written this frame, by what they hold (the program, the parameters' buffer - its offset is
  * the bind's - and every view, image and sampler): a draw binding the same as an earlier one (a material's
@@ -6282,6 +6454,9 @@ static VkDescriptorSet stage_set(VShader *s, const StageBinds *b, VkBuffer pbuf)
     u32 nk = 0;
     u32 cmask = s->info.cbuf_mask & 0x3FFFFu;
     u32 imask = s->stage == SHADER_VERTEX ? s->info.inputs : 0;
+#ifdef __linux__
+    if (vertex_input) imask = 0;   /* (bound as vertex buffers) */
+#endif
     key[nk++] = (u64)(uintptr_t)s;
     key[nk++] = (u64)(uintptr_t)pbuf;
     for (u32 m = cmask; m; m &= m - 1) key[nk++] = (u64)(uintptr_t)b->cb[(u32)__builtin_ctz(m)];
@@ -6596,6 +6771,14 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     }
     params.base[0] = regs[M_GLOBAL_BASE_VERTEX];
     params.base[1] = regs[M_GLOBAL_BASE_INSTANCE] + instance_counter;
+#ifdef __linux__
+    u32 vi_attr[32][4], base_instance = 0;
+    if (vertex_input) {   /* (the formats are not the program's: the parameters stay the last draw's more often) */
+        for (u32 mask = vs->info.inputs; mask; mask &= mask - 1) { u32 n = (u32)__builtin_ctz(mask); memcpy(vi_attr[n], params.attr[n], sizeof vi_attr[n]); }
+        memset(params.attr, 0, sizeof params.attr);
+        base_instance = params.base[1];   /* (left in params too: a program may read its instance's number, the text's do) */
+    } else
+#endif
     if (vs->glslang)   /* (its text has them worked out: the others' reads them as they are) */
         for (u32 mask = vs->info.inputs; mask; mask &= mask - 1) {
             static AttrMemo memo[32];   /* (the drawing thread's) */
@@ -6788,6 +6971,9 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     /* (state the command buffer already has is not set again: bound) */
     if (bound.serial != frames[frame_at].serial) { memset(&bound, 0, sizeof bound); bound.serial = frames[frame_at].serial; }
     if (bound.pipe != pipe) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); bound.pipe = pipe; }
+#ifdef __linux__
+    if (vertex_input) vertex_inputs(c, vs->info.inputs, vi_attr, vb.vb, base_instance);
+#endif
     uint32_t dyn_off[2] = {(uint32_t)poff, (uint32_t)poff};
     if (!bound.have || !memo_on() || bound.sets[0] != sets[0] || bound.poff != (u32)poff || (ps && bound.sets[1] != sets[1])) {
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, gfx_layout, 0, ps ? 2 : 1, sets, ps ? 2 : 1, dyn_off);
@@ -7747,6 +7933,12 @@ static void vk_status_lines(void) {
     if (memo_on() == 2)
         fprintf(stderr, "[status] vulkan SSBU_VK_MEMO=check: %llu answers taken again checked, %llu differed (constant buffers %llu, shaders %llu, textures %llu)\n",
                 vk_stat_memo_checked, vk_stat_memo_wrong[0] + vk_stat_memo_wrong[1] + vk_stat_memo_wrong[2], vk_stat_memo_wrong[0], vk_stat_memo_wrong[1], vk_stat_memo_wrong[2]);
+#ifdef __linux__
+    if (ft_fight_n) fprintf(stderr, "[status] vulkan: the card's time a frame in fights %.3f ms on average (%llu frames)\n", ft_fight_ms / (double)ft_fight_n, ft_fight_n);
+    if (vertex_input)
+        fprintf(stderr, "[status] vulkan vertex input: %llu draws, formats set %llu times, buffers bound %llu times, %llu attributes the card could not fetch\n",
+                vk_stat_draws, vk_stat_vi_sets, vk_stat_vi_binds, vk_stat_vi_odd);
+#endif
     if (vk_stat_gone_reads)
         fprintf(stderr, "[status] vulkan: %llu reads found guest memory the game gave back under a GPU binding (read as zeros)\n",
                 (unsigned long long)vk_stat_gone_reads);
@@ -8199,7 +8391,7 @@ static int draw_objects(void) {
     free(initial);
 
     /* a raw buffer of zeros */
-    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, 256, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, 256, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VERTEX_USAGE,
                               VK_SHARING_MODE_EXCLUSIVE, 0, NULL};
     if (vkCreateBuffer(device, &bci, NULL, &dummy_buffer) != VK_SUCCESS) return 0;
     VkMemoryRequirements mr;
@@ -8596,7 +8788,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
         snprintf(why, size, "no shader translator for Vulkan: %s (and no vkd3d-shader in this build)", g);
         return start_undo();
     }
-    const char *want_ext[10] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME};
+    const char *want_ext[13] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME};
     uint32_t nwant = 2, timestamp_bits = 0;
     if (has_ext(dext, ndext, VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME)) want_ext[nwant++] = VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME;
     if (has_ext(dext, ndext, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) want_ext[nwant++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
@@ -8637,12 +8829,37 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     VkPhysicalDeviceShaderDrawParametersFeatures drawp_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES, NULL, VK_TRUE};
     VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
                                                               drawp.shaderDrawParameters ? &drawp_on : NULL, VK_TRUE};
+#ifdef __linux__
+    VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT vid = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
+    VkPhysicalDeviceLegacyVertexAttributesFeaturesEXT lva = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LEGACY_VERTEX_ATTRIBUTES_FEATURES_EXT, &vid};
+    if (shader_vertex_input()) {
+        VkPhysicalDeviceFeatures2 q = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &lva};
+        int all = has_ext(dext, ndext, "VK_EXT_vertex_input_dynamic_state") && has_ext(dext, ndext, "VK_EXT_legacy_vertex_attributes") &&
+                  has_ext(dext, ndext, "VK_EXT_extended_dynamic_state") && vkGetPhysicalDeviceFeatures2;
+        if (all) vkGetPhysicalDeviceFeatures2(physical, &q);
+        vertex_input = all && props.vendorID == 0x10de && vid.vertexInputDynamicState && lva.legacyVertexAttributes && props.limits.maxVertexInputBindings >= 32 &&
+                       props.limits.maxVertexInputAttributes >= 32;
+        shader_set_vertex_input(vertex_input);
+        fprintf(stderr, "[vulkan] SSBU_VK_VERTEX_INPUT: %s\n", vertex_input ? "the card fetches the vertices" : "not on this card: the programs fetch the vertices");
+        if (vertex_input) {
+            want_ext[nwant++] = "VK_EXT_vertex_input_dynamic_state";
+            want_ext[nwant++] = "VK_EXT_legacy_vertex_attributes";
+            want_ext[nwant++] = "VK_EXT_extended_dynamic_state";
+            vid.pNext = dynamic_on.pNext;
+            dynamic_on.pNext = &lva;
+        }
+    }
+#endif
     VkPhysicalDeviceFaultFeaturesEXT fault_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, &dynamic_on, VK_TRUE, VK_FALSE};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, fault.deviceFault ? (const void *)&fault_on : &dynamic_on, 0, 1, &qci, 0, NULL,
                               nwant, want_ext, &enable};
     if ((r = vkCreateDevice(physical, &dci, NULL, &device)) != VK_SUCCESS) { snprintf(why, size, "%s: vkCreateDevice failed (%d)", card, (int)r); return start_undo(); }
 #define LOAD_D(name) vk##name = (PFN_vk##name)vkGetDeviceProcAddr(device, "vk" #name);
     VK_DEVICE_FUNCS(LOAD_D)
+#ifdef __linux__
+    LOAD_D(CmdSetVertexInputEXT)
+    LOAD_D(CmdBindVertexBuffers2EXT)
+#endif
 #undef LOAD_D
     vk_fault_info = fault.deviceFault ? (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT") : NULL;
 #ifdef _WIN32
