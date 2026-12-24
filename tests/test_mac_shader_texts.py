@@ -146,6 +146,26 @@ class ShaderTexts(unittest.TestCase):
         self.assertEqual((self.main(self.WHOLE)[0], self.made), (0, 1))
         self.assertEqual((self.main(self.WHOLE)[0], self.made), (0, 0))
 
+    def test_killed_with_a_file_that_could_not_be_read(self):
+        """Wherever a run is killed while the programs are written, the next one does not take what is there for whole."""
+        work, real = self.folder / "dump" / "aot", os.replace
+        for at in ("before", "after"):
+            work.mkdir(parents=True, exist_ok=True)
+            (work / "programs.compute.pack").write_bytes(b"-")      # (an earlier one's, newer than the game's files)
+
+            def killed(src, dst):
+                if at == "after":
+                    real(src, dst)
+                raise KeyboardInterrupt
+            with mock.patch.object(shader_ahead.S, "compute_pack", return_value=str(work / "programs.compute.pack")), \
+                    mock.patch.object(shader_ahead.os, "replace", side_effect=killed), \
+                    mock.patch.object(shader_ahead, "leave_nothing"), self.assertRaises(KeyboardInterrupt):
+                self.main(self.WHOLE, unread=1)
+            while shader_ahead.HELD:
+                shader_ahead.HELD.pop().close()
+            both = [work / "programs.pack", work / "programs.compute.pack"]
+            self.assertFalse(all(p.exists() and p.stat().st_mtime > 0 for p in both), at)
+
     def test_no_pack_when_a_text_is_missing(self):
         """(it would be taken for a whole one, and the shaders left out made at their first draw for good)"""
         how, packs = self.main(self.FAILS, free=0.0)
