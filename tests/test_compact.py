@@ -80,7 +80,7 @@ class CompactSettingTests(unittest.TestCase):
         """xpress16k for everything; SSBU_COMPACT_ALGO names another."""
         used = []
         with tree() as d, mock.patch.object(C, "files_of", lambda folder, _p, _r: [folder]), \
-                mock.patch.object(C, "sizes", lambda files: (0, 0)), \
+                mock.patch.object(C, "sizes", lambda files: (0, 0)), mock.patch.object(C, "can_store", lambda _p: True), \
                 mock.patch.object(C, "compress", lambda files, algo, **_k: used.append(algo)), mock.patch.object(C.sys, "platform", "win32"):
             C.compact(d, {"obj", "deps", "dll", "shaders"}, log=lambda _m: None)
             self.assertEqual(used, ["xpress16k"] * 4)

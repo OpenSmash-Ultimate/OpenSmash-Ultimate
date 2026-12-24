@@ -87,7 +87,8 @@ class ShaderInfoTests(unittest.TestCase):
             if os.name == 'nt':
                 cmd = [cc.CLANG, '/nologo', '/O1', *cc.LINK_FLAGS, *cc.BASE_CFLAGS, '/I' + inc, src, '/Fe' + exe, '/Fo' + d + os.sep, '/link', *cc.LINK_OPTIONS]
             else:
-                cmd = [CLANG, '-O1', '-Wall', '-I' + inc, src, '-o', exe]
+                # (the Windows types host.h names: the platform layer's own headers, as tests/test_fs_journal.py takes them)
+                cmd = [CLANG, '-O1', '-w', '-D_GNU_SOURCE', '-I' + os.path.join(inc, 'macos', 'include'), '-I' + os.path.join(inc, 'linux', 'include'), '-I' + inc, src, '-o', exe]
             r = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run([exe, d], capture_output=True, text=True, timeout=60)
