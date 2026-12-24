@@ -1944,6 +1944,8 @@ def drop_old_versions(cache, log=None, seconds=None, busy=None):
         steps = [int(re.search(rf"#define SHADER_CACHE_SPV_{n} (\d+)", text).group(1)) for n in ("EXACT_F16", "VERTEX_INPUT")]
     except (OSError, AttributeError, TypeError, ValueError):   # (a header this cannot read: nothing is old)
         return 0, 0
+    # (today's own, asked first: a revision that reaches a step would be read as an older one with it)
+    today = {major * 100 + spv + a + b for a in (0, steps[0]) for b in (0, steps[1])}
 
     def old(name):
         m = OLD_FILE.fullmatch(name)
@@ -1951,6 +1953,8 @@ def drop_old_versions(cache, log=None, seconds=None, busy=None):
             return False
         if m.group(2):
             return int(m.group(2)) < dxbc
+        if int(m.group(1)) in today:
+            return False
         of, revision = divmod(int(m.group(1)), 100)
         for step in sorted(steps, reverse=True):   # (50: the exact-f32tof16 translation, 20: Linux's vertices)
             revision -= step if revision >= step else 0

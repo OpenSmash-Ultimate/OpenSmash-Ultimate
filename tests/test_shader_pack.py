@@ -1,6 +1,7 @@
 """tools/shader_aot.py drop_pack: the programs' pack goes once a preparation made everything, and only then."""
 import argparse
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -133,6 +134,22 @@ class OldVersions(unittest.TestCase):
     def test_an_unreadable_header_makes_nothing_old(self):
         with mock.patch.object(S, "SPV_VERSION", S.re.compile("not there")):
             self.assertEqual(S.drop_old_versions(self.cache), (0, 0))
+
+    def test_a_revision_as_high_as_a_step(self):
+        header = (Path(S.ROOT) / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")
+        for revision in (20, 50):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "runtime").mkdir()
+                Path(d, "runtime", "gpu_shader_cache.h").write_text(re.sub(r"(SHADER_CACHE_VERSION \* 100 \+ )\d+", rf"\g<1>{revision}", header), encoding="utf-8")
+                major, cache = S.cache_version(), Path(d, "cache")
+                cache.mkdir()
+                name = "g{}.01100600_vs_0123456789abcdef_00000001_0000000000000000.spv"
+                now = [name.format(int(major) * 100 + revision + step) for step in (0, 20, 50, 70)]
+                for n in [*now, name.format(int(major) * 100 + 3)]:
+                    (cache / n).write_bytes(b"x")
+                with mock.patch.object(S, "ROOT", d):
+                    self.assertEqual(S.drop_old_versions(str(cache), lambda _m: None)[0], 1)
+                self.assertEqual(sorted(os.listdir(cache)), sorted(now))
 
     def test_stops_for_a_game_and_after_its_time(self):
         for k in range(600):
