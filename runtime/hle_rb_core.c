@@ -2768,7 +2768,9 @@ extern int (*kernel_rb_end_late)(void);
 void kernel_rb_leaving_said(long long out[4]);
 void rb_ring_let_go(void);
 static int end_on = -1;
-static int rb_end_late(void) { return io_on > 0 && end_on > 0 && io_fighting(); }
+#define END_MOST 64   /* (parked at once at most, kernel_rb_let_go's list: a movie's end makes 14; one more waits for the pads as before) */
+u32 kernel_rb_leaving(void);
+static int rb_end_late(void) { return io_on > 0 && end_on > 0 && io_fighting() && kernel_rb_leaving() < END_MOST; }
 static int rb_late_overdue(void) { return now_ms() - io_main_ms > 100; }
 static void rb_io_leave(int token) {
     if (token == 3) { io_force_save = 1; return; }
@@ -5082,7 +5084,10 @@ static void savestates(Cpu *c, u64 frame) {
     if (net_mode && S.in_fight && (net_mode != 2 || net_armed)) { net_step(c, frame); return; }
     io_live = 0;   /* (SSBU_RB_IO_BARRIER: no fight safe points now) */
     if (kernel_rb_late()) kernel_rb_start_late();   /* (SSBU_RB_LATE_START: the fight is over, nothing rolls back any more) */
-    rb_ring_let_go();   /* (SSBU_RB_LATE_END) */
+    rb_ring_let_go();   /* (SSBU_RB_LATE_END: the fight's states are dropped, so every one of them goes) */
+    {   static long long said;   /* (S.fights of the last line) */
+        u32 n = kernel_rb_leaving();
+        if (n && !S.in_fight && !rb_ring_count() && said != S.fights) { said = S.fights; fprintf(stderr, "[rb] late end: %u ended guest thread(s) still parked with no state kept\n", n); } }
     if (net_mode && !S.in_fight && rg_last) rg_end();
     /* (net mode: a fight that ended before <frames> still gets its report, and the whole fight is checked:
      * the launcher's 7200 is a floor, not a window - twopc8's report never came, its fight ending sooner) */
