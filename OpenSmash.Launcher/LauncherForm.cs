@@ -4916,7 +4916,8 @@ namespace OpenSmash.Launcher
                 if (_gameProcess != null)
                 {
                     SetLoad("STARTING THE GAME", 0.05f);
-                    for (int i = 0; i < 450 && !_gameProcess.HasExited; i++)
+                    // (closed meanwhile: its text, "SAVING SHADERS", stays)
+                    for (int i = 0; i < 450 && !_gameProcess.HasExited && !_gameClosing; i++)
                     {
                         if (FindVisibleGameWindow() != IntPtr.Zero)
                         {
