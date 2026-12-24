@@ -273,8 +273,9 @@ def disk_need_gb(need, already):
 
 
 def build_need_gb(held, ready, tree=None):
-    """The free space asked for, of what the folders dump, build and build-linux hold (GB by name). ready: the game's files are set
-    up, only the build is to be done; never more then than a first setup would ask."""
+    """The free space asked for, of what the folders dump (without its shaders, which no setup's figure counts), build and
+    build-linux hold (GB by name). ready: the game's files are set up, only the build is to be done; never more then than a first
+    setup would ask."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import occ_build
     import save_disk
@@ -282,7 +283,7 @@ def build_need_gb(held, ready, tree=None):
     in_place = NEED_DISK_IN_PLACE_GB if ours else NEED_DISK_IN_PLACE_SLOW_GB
     whole = disk_need_gb(in_place if save_disk.saving(tree or ROOT, write=False) else NEED_DISK_GB, sum(held.values()))
     if not ready:
-        return whole
+        return max(NEED_DISK_READY_GB, whole)
     build = held.get("build", 0) + held.get("build-linux", 0)
     again = NEED_DISK_READY_GB if ours else disk_need_gb(NEED_DISK_READY_SLOW_GB, build)
     return max(NEED_DISK_READY_GB, min(again, whole))
@@ -751,6 +752,8 @@ def step_check_pc():
     if ram is not None:
         info(f"{ram:.0f} GB of RAM" + (": enough, but the build will be slow (16 GB is comfortable)" if ram < 15 else ""))
     held = {d: folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-linux") if os.path.isdir(os.path.join(ROOT, d))}
+    if held.get("dump"):
+        held["dump"] = max(0, held["dump"] - sum(folder_gb(os.path.join(ROOT, "dump", d)) for d in ("shadercache", "aot")))
     free = shutil.disk_usage(ROOT).free / 2**30
     need = build_need_gb(held, os.path.isfile(venv_python()) and files_ready())
     info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
