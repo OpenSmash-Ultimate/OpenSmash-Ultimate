@@ -1677,6 +1677,32 @@ static void rb_cost_report(void) {
     seg_report();
     rb_prof_report("so far");
 }
+/* How often each script random generator was drawn from, for setting two players' logs beside each other: every 600 logic
+ * frames and at the fight's end. The hashes say that the generators are alike, not whether they were used (number 3 on
+ * Town & City and Smashville). Each pass over a logic frame writes its counts again, and a line is only printed once that
+ * frame is final: its pads all real, and further back than a rollback goes. Reads only: nothing of it is hashed or sent. */
+static struct { u32 key, n[9]; } rg_at[128];
+static u32 rg_next, rg_last;
+static void rg_start(u32 key) { memset(rg_at, 0xff, sizeof rg_at); rg_next = (key / 600 + 1) * 600; rg_last = 0; }
+static void rg_say(u32 f, const char *when) {
+    const u32 *n = rg_at[f % 128].n;
+    if (rg_at[f % 128].key != f) return;
+    fprintf(stderr, "[rb] generators at logic frame %u%s: %u %u %u %u %u %u %u %u %u calls (number 1, the second, is not hashed)\n",
+            f, when, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8]);
+}
+static void rg_frame(u32 key) {
+    u64 rb = rng_base();
+    if (!rb) return;
+    rg_at[key % 128].key = rg_last = key;
+    for (int q = 0; q < 9; q++) rg_at[key % 128].n[q] = ld32(rb + 20ull * q + 16);
+    if (rb_fast <= 0 && key >= rg_next + 60 && rbn_confirmed() >= rg_next) { rg_say(rg_next, ""); rg_next += 600; }
+}
+static void rg_end(void) {   /* (a round frame a little before the last one, so that both logs name the same) */
+    u32 c = rbn_confirmed();
+    if (c > rg_last) c = rg_last;
+    if (c >= 38) rg_say((c - 8) / 30 * 30, " (the fight's end)");
+    rg_last = 0;
+}
 static void net_report(void) {
     char name[64];
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
@@ -2697,6 +2723,7 @@ static void net_step(Cpu *c, u64 frame) {
         net_rtt_min_s = 1e9; net_rtt_sum = 0; net_rtt_n = 0; net_adv_ours = net_adv_peer = 0;
         memset(net_sent_at, 0, sizeof net_sent_at);
         rbl_stats(&net_link_base[0], &net_link_base[1], &net_link_base[2]);
+        rg_start(key);
         net_key0 = net_low = key; net_t0 = now_ms(); net_done = 0;
         early_key = 0; early_sends = early_skipped = 0;   /* (SSBU_RB_EARLY_SEND) */
         we_sp_ok = 0;
@@ -2755,6 +2782,7 @@ static void net_step(Cpu *c, u64 frame) {
         gc_catch_tick = 1; gc_frame_ms = 0;
     } else if (rb_fast > 0 && catch_n < 16) catch_at[++catch_n] = now_ms();
     lite_in_post = rb_fast > 0;   /* (a frame run again, from its safe point to its poll: rb_pad clears it) */
+    if (lf_new) rg_frame(key);
     u32 i = key - net_key0;
     if (i < 1u << 20) {
         if (net_every < 0) { const char *e = getenv("SSBU_RB_NET_CHECK_EVERY"); net_every = e && atoi(e) > 0 ? atoi(e) : 1; }   /* (v0.9.6: every frame, was 10: a desync's first frame exact) */
@@ -4732,6 +4760,7 @@ static void savestates(Cpu *c, u64 frame) {
     }
     if (net_mode && S.in_fight && (net_mode != 2 || net_armed)) { net_step(c, frame); return; }
     io_live = 0;   /* (SSBU_RB_IO_BARRIER: no fight safe points now) */
+    if (net_mode && !S.in_fight && rg_last) rg_end();
     /* (net mode: a fight that ended before <frames> still gets its report, and the whole fight is checked:
      * the launcher's 7200 is a floor, not a window - twopc8's report never came, its fight ending sooner) */
     if (net_mode == 2 && !S.in_fight && net_got && pace_pending) { pace_pending = 0; pace_verdict(); rb_io_summary(); perf_summary((pace_end_ms - net_t0) / 1000, pace_now.key - net_key0); }   /* (the whole fight's, not the first <frames> of it that net_report covers) */
