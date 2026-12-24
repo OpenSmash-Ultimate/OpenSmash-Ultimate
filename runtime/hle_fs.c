@@ -275,9 +275,16 @@ static void rom_crypt_open(void) {
             u8 k[16];
             rom_crypt[s].v = realloc(rom_crypt[s].v, sizeof *c * (rom_crypt[s].n + 1));
             c = &rom_crypt[s].v[rom_crypt[s].n];
+            memset(c, 0, sizeof *c);
             c->from = from; c->to = to; c->nca = nca;
             if (!rom_hex(key, k, 16) || !rom_hex(ctr, c->ctr, 8)) rt_fatal("%s: a line's key cannot be read", path);
             rom_aes_key(k, c->rk);
+            /* (a line that is there twice would have its bytes decrypted twice, which encrypts them again; and two that differ cannot both be right) */
+            const RomCrypt *o = rom_crypt[s].v;
+            while (o < c && (o->from >= to || o->to <= from)) o++;
+            if (o < c && !memcmp(o, c, sizeof *c)) continue;
+            if (o < c) rt_fatal("%s has two different lines for the same part of %s: the game's data can't be read with it. Set the game's data up again: "
+                                "run the installer, or Repair in the launcher.", path, line);
             rom_crypt[s].n++;
             found++;
         }
