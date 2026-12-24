@@ -4894,6 +4894,13 @@ int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag
 #define MATCH_NONE_NET_MS 180000
 static volatile LONG match_on, match_new;
 static volatile LONG64 match_since;
+/* No save of the pipeline cache from a match's set-up until it is over, the close apart (pipeline_cache_tick, pipeline_cache_save): on
+ * a slow disk one took 2-12 s, inside a match's loading. SSBU_VK_SAVE_MATCH=0: only not in its fight, as before. */
+static int match_no_save(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_VK_SAVE_MATCH"); on = !(e && *e == '0'); }
+    return on && match_on;
+}
 static void match_begin(const char *what) {   /* (the game's thread) */
     InterlockedExchange64(&match_since, (LONG64)GetTickCount64());
     InterlockedExchange(&match_new, 1);
@@ -8410,6 +8417,7 @@ static volatile LONG pc_state, pc_lost;   /* (SSBU_VK_CACHE_DROP, below: 0 the f
 static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
     u64 t0 = rt_clock_ns();
     size_t size = 0;
+    if (!firm && match_no_save()) return 0;
     if (!pc_save_begin(wait_ms, firm)) {
         static volatile LONG told;
         if (firm || InterlockedIncrement(&told) <= 20)
@@ -8438,7 +8446,21 @@ static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
         snprintf(tmp, sizeof tmp, "%s.%lu.tmp", pipeline_cache_path, GetCurrentProcessId());
         FILE *f = fopen(tmp, "wb");
         if (f) {
-            int ok = fwrite(data, 1, size, f) == size;
+            int ok = 1, left = 0;
+            for (size_t at = 0; ok && !left && at < size;) {   /* (a match set up meanwhile: the rest is not written, the file stays as it was) */
+                size_t n = size - at < (4u << 20) ? size - at : 4u << 20;
+                ok = fwrite((char *)data + at, 1, n, f) == n;
+                at += n;
+                left = !firm && match_no_save();
+            }
+            if (left) {
+                fclose(f);
+                DeleteFileA(tmp);
+                free(data);
+                fprintf(stderr, "[vulkan] pipeline cache: a match is set up, its save left after %.0f ms (at %.1f s): tried again after the match\n",
+                        (rt_clock_ns() - t0) / 1e6, rt_now_ns() / 1e9);
+                return 0;
+            }
             if (pass_apart()) { ok = !fclose(f) && ok; f = NULL; pass_save_left = game_started(); ok = ok && !pass_save_left; }
             if ((f && fclose(f)) || !ok || !MoveFileExA(tmp, pipeline_cache_path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
             else pipeline_cache_kept = size;
@@ -8475,9 +8497,10 @@ static void pipeline_cache_tick(void) {
     if (pc_state) return;   /* (SSBU_VK_CACHE_DROP: dropped, or on its way back) */
     static Job job = {NULL, save_job};
     u64 made = vk_stat_pipelines + (u64)vk_stat_warm_pipelines, now = rt_now_ns();   /* (the warm threads' too: a lost cache file made again) */
+    if (match_no_save()) return;   /* (once the match is over) */
     if (save_again && !saving && now - last >= SAVE_AGAIN_MS * 1000000ull) { InterlockedExchange(&save_again, 0); saved = ~0ull; last = 0; }
     if (made == saved || now - last < 60000000000ull || saving) return;   /* (a minute apart: the file is 100 MB and more) */
-    if (game_fight_on() || !nmakers) return;   /* (after the fight; with no maker thread the job would run here, on the renderer) */
+    if ((game_fight_on() && !game_fight_stale()) || !nmakers) return;   /* (after the fight; with no maker thread the job would run here, on the renderer) */
     saved = made;
     last = now;
     InterlockedExchange(&saving, 1);
