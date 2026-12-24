@@ -558,8 +558,10 @@ def aoc_cfg(root, keydir, out, app, merge=False):
     `root` may be a list of folders and package files (the launcher's Settings > DLC hands the
     files the player picked). With `merge`, the add-on contents `out` already lists stay (the
     newest version of each wins), and when the files hold none of this application's, `out` is
-    left as it was ("no add-on content", said on stdout)."""
+    left as it was ("no add-on content", said on stdout). A file that cannot be read - empty,
+    cut short, on a drive that answers with an error - is named and left out: the others count."""
     found = {}   # application id -> {index: line}
+    bad = []     # (path, why)
 
     def meta(nca):
         if nca.content_type != 1:
@@ -582,6 +584,8 @@ def aoc_cfg(root, keydir, out, app, merge=False):
     def look(path):
         f = os.path.basename(path)
         try:
+            if f.lower().endswith((".nca",) + AOC_PACKAGES) and not os.path.getsize(path):
+                raise EOFError
             if f.endswith(".nca"):
                 meta(Nca(path, keydir))
             elif f.lower().endswith(AOC_PACKAGES):   # (a game card dump can hold the DLC too)
@@ -589,6 +593,15 @@ def aoc_cfg(root, keydir, out, app, merge=False):
                     meta(nca)
         except SystemExit:   # content under a title key we lack: not metadata
             pass
+        except (struct.error, ValueError, IndexError, KeyError, OverflowError, EOFError, OSError) as e:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = -1
+            why = "it is empty" if size == 0 else f"{e.strerror or e}" if isinstance(e, OSError) else "it is incomplete or damaged"
+            bad.append((path, why))
+            print(f"WARNING: left out {path}: {why}. If it is DLC, copy or download that file again, then add it in the launcher: "
+                  "Settings > DLC.", flush=True)
 
     roots = [root] if isinstance(root, str) else list(root)
     for r in roots:
@@ -600,6 +613,8 @@ def aoc_cfg(root, keydir, out, app, merge=False):
         for dp, _dirs, files in os.walk(r):
             for f in files:
                 look(os.path.join(dp, f))
+    if bad and not found and all(os.path.isfile(r) for r in roots):   # (files the player picked, and none of them could be read)
+        raise SystemExit("\n".join(f"{p}: {why}. Copy or download that file again." for p, why in bad))
     if app is None:
         if len(found) > 1:
             raise SystemExit("add-on content of several applications: pick one with --app " +

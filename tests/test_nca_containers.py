@@ -1,6 +1,8 @@
 """tools/nca.py's packages: the NCAs inside an .nsp (PFS0) and an .xci (HFS0), with made-up files,
 and an NCA under a title key: read with its NSP's ticket, then decrypted and read without it."""
 from pathlib import Path
+import contextlib
+import io
 import os
 import struct
 import subprocess
@@ -218,6 +220,30 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(out.read_bytes(), before)
         with self.assertRaises(SystemExit):   # (a path that is not there: an error, not "no DLC")
             nca.aoc_cfg([str(self.dir / 'gone.nsp')], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+
+    def test_aoc_cfg_names_a_file_it_cannot_read_and_goes_on(self):
+        # (0.6.4-rc.4: a package cut short - its ticket past the end - stopped a whole install with a struct.error)
+        folder = self.dir / 'dlc'
+        folder.mkdir()
+        whole = partition([('dd.tik', b't' * 0x300)], False)
+        (folder / 'cut.nsp').write_bytes(whole[:-0x300])
+        (folder / 'empty.nsp').write_bytes(b'')
+        (folder / 'hero.nsp').write_bytes(b'x')
+        real = nca.nsp_ncas
+        self.aoc_meta(('hero.nsp', [(8, 0)]))
+        stub = nca.nsp_ncas
+        nca.nsp_ncas = lambda p, *a: (stub if p.endswith('hero.nsp') else real)(p, *a)
+        out, said = self.dir / 'aoc.cfg', io.StringIO()
+        with contextlib.redirect_stdout(said):
+            nca.aoc_cfg(str(folder), str(self.dir), str(out), 0x01006A800016E000)
+        self.assertEqual([l.split()[0] for l in out.read_text().splitlines()[1:]], ['8'])
+        self.assertRegex(said.getvalue(), r'WARNING: left out .*cut\.nsp: it is incomplete or damaged')
+        self.assertRegex(said.getvalue(), r'WARNING: left out .*empty\.nsp: it is empty')
+        self.assertNotIn('hero.nsp', said.getvalue())
+        before = out.read_bytes()   # (picked in the launcher, and it is the only one: an error with its name)
+        with contextlib.redirect_stdout(said), self.assertRaisesRegex(SystemExit, r'cut\.nsp: it is incomplete or damaged'):
+            nca.aoc_cfg([str(folder / 'cut.nsp')], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertEqual(out.read_bytes(), before)
 
     def test_aoc_cfg_without_merge_writes_anew(self):
         # the build's first step 7: only what the folder holds
