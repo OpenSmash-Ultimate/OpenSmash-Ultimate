@@ -766,6 +766,13 @@ static void frec_text(char *s, size_t n, const FRec *r) {
     snprintf(s, n, "P%d st %#x sit %d mot %#llx mf %.3f pos %.4f,%.4f lr %d speed %.4f,%.4f dmg %.2f%%",
              r->entry + 1, r->st, r->sit, (unsigned long long)r->mot, r->mf, r->x, r->y, r->lr, r->sx, r->sy, r->dmg);
 }
+/* The same record's floats bit for bit, for the desync report: the text above is rounded, and two PCs were apart by the
+ * last digit of a position (0.6.4-rc.3, a throw's first frame), which only the hash showed. */
+static void frec_bits(char *s, size_t n, const FRec *r) {
+    u32 b[6]; memcpy(b, &r->mf, sizeof b);   /* (mf, x, y, sx, sy, dmg: one after the other) */
+    snprintf(s, n, "P%d bits: mf %08x pos %08x,%08x speed %08x,%08x dmg %08x", r->entry + 1, b[0], b[1], b[2], b[3], b[4], b[5]);
+}
+_Static_assert(offsetof(FRec, dmg) == offsetof(FRec, mf) + 5 * sizeof(float), "frec_bits copies FRec's six floats at once");
 static FFrame *ref_frames;      /* the reference run's frames 1..k */
 static long long hash_first_bad;
 static FILE *hash_out;
@@ -1187,7 +1194,7 @@ static long long net_again, net_again_bad;
 static void check_words(u32 *w) { u64 rb = rng_base(); for (int k = 0; k < 45; k++) w[k] = rb ? ld32(rb + 4ull * k) : 0; }
 static void check_show(const char *what, const CheckRec *r) {
     char t[256];
-    for (u32 k = 0; k < r->f.n; k++) { frec_text(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); }
+    for (u32 k = 0; k < r->f.n; k++) { frec_text(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); frec_bits(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); }
     char g[512]; size_t n = 0;
     for (int q = 0; q < 9; q++)
         n += snprintf(g + n, sizeof g - n, " %d:%08x %08x %08x %08x #%u%s", q, r->w[q * 5], r->w[q * 5 + 1], r->w[q * 5 + 2], r->w[q * 5 + 3], r->w[q * 5 + 4],
@@ -1820,7 +1827,11 @@ static void net_desync_dump(void) {
         if (r->key != key) continue;
         char t[256];
         fprintf(stderr, "[rb]   kept %u %s %08x\n", key, r->final ? "real" : "guess", (u32)r->h);
-        for (u32 q = 0; q < r->f.n; q++) { frec_text(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t); }
+        for (u32 q = 0; q < r->f.n; q++) {
+            frec_text(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t);
+            frec_bits(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t);
+        }
+        fprintf(stderr, "[rb]     generator calls %u %u %u %u %u %u %u %u %u\n", r->w[4], r->w[9], r->w[14], r->w[19], r->w[24], r->w[29], r->w[34], r->w[39], r->w[44]);
     }
     fprintf(stderr, "[rb]   the last rollbacks here (%lld in this fight):", rb_hist_n);
     for (long long k = rb_hist_n > RB_HIST ? rb_hist_n - RB_HIST : 0; k < rb_hist_n; k++) {
