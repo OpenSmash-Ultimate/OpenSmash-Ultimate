@@ -4761,7 +4761,10 @@ namespace OpenSmash.Launcher
             {
                 GameFolder.LogWritten(_gameProcess, 2000);
                 string log = Path.Combine(_buildDir, "play.log");
-                string why = File.Exists(log) ? Tail(File.ReadAllText(log)) : "The game exited before its window opened.";
+                string why = "The game exited before its window opened.";
+                // (a slow disk: the log may still be being written, and a plain read of it would be refused)
+                try { if (File.Exists(log)) why = Tail(OpenSmash.Core.CrashReport.Tail(log, 256 * 1024)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 int? startExit = null;
                 try { startExit = _gameProcess.ExitCode; } catch (InvalidOperationException) { }
                 // (0.6.2, U1: 0xC0E90002 - Smart App Control stopped it in the loader, play.log empty: say how to turn it off)
