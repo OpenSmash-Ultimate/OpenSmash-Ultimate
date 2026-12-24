@@ -15,9 +15,12 @@ Usage:
         the game's files are set up, so removed once they are (the program, data and DLC all in place). Setting
         the folder up again from the game's files makes it again (a minute or two). Not the copy the game's data is
         read from (the game itself given as an .nsz, with SSBU_DATA_IN_PLACE=1: romfs.crypt names it): that one stays.
-  map   build\\ssbu.map (0.8 GB): only the profiler reads it. SSBU_LINK_MAP=0 stops the link writing a new one.
+  map   build\\ssbu.map (0.8 GB; Linux: build-linux/ssbu.map, 43 MB): only the profiler reads it. SSBU_LINK_MAP=0 stops the
+        link writing a new one.
   img   build\\image-*.img (0.3 GB): each module's image as the C generator's workers read it (tools/recomp.py
-        image_file), written again whenever the C is written; nothing else reads them.
+        image_file), written again whenever the C is written; without them that build unpacks the modules itself.
+
+Linux and macOS: nsp, map and img (OFF_WINDOWS); the C stays (c looks for Windows' .obj files).
 
 The build does c and img itself on the way, module by module (tools/tidy.py): what is left of them goes here.
 Nothing of the game's data, the objects or the program is touched. tools/build_game.py runs this after a build
@@ -33,6 +36,7 @@ import copied   # noqa: E402
 import objcache   # noqa: E402
 
 WHAT = ("c", "nsp", "map", "img")
+OFF_WINDOWS = ("nsp", "map", "img")   # (what tools/build_game.py trims after a Linux or macOS build)
 
 
 def module_folders(build):
@@ -144,8 +148,8 @@ def trim_nsp(tree, dry=False):
 
 def trim_map(tree, dry=False):
     freed = count = 0
-    for n in ("ssbu.map", "ssbu_game.map"):
-        p = os.path.join(tree, "build", n)
+    for n in ("build/ssbu.map", "build/ssbu_game.map", "build-linux/ssbu.map"):
+        p = os.path.join(tree, *n.split("/"))
         if os.path.isfile(p):
             freed += os.path.getsize(p)
             count += 1

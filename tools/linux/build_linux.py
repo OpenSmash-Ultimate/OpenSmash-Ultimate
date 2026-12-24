@@ -467,6 +467,18 @@ def estimate(job):
     return ESTIMATES[job[0]]
 
 
+def link_map(exe):
+    """The linker's option for the program's map (43 MB; nothing in the tree reads it on Linux). SSBU_LINK_MAP=0 ("Save disk
+    space" sets it): none written, and one of an earlier link removed, as tools/cc.py's link_map."""
+    if os.environ.get("SSBU_LINK_MAP", "1").strip() != "0":
+        return ["-Wl,-Map=" + exe + ".map"]
+    try:
+        os.remove(exe + ".map")
+    except OSError:
+        pass
+    return []
+
+
 def link():
     objs = []
     rt_out = os.path.join(OUT, "rt")
@@ -490,7 +502,7 @@ def link():
                      "-L" + DXVK_LIBS, "-l:libdxvk_d3d11.so.0", "-l:libdxvk_dxgi.so.0", "-l:libSDL2-2.0.so.0",
                      "-lstdc++", "-lm", "-lpthread", "-ldl", "-lrt",
                      "-Wl,-rpath,$ORIGIN/lib", "-Wl,--allow-shlib-undefined", "-Wl,-z,noexecstack", "-Wl,--build-id",
-                     "-Wl,-Map=" + exe + ".map"])
+                     *link_map(exe)])
     if code:
         errors = [l for l in out.splitlines() if "error" in l.lower()] or out.splitlines()
         print("link failed\n" + "\n".join(errors)[:6000])

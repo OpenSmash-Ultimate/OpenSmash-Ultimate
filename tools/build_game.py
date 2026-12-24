@@ -691,6 +691,29 @@ def replace_changed_nros():
     return bool(changed)
 
 
+def trim_after_build():
+    """(SSBU_TRIM=c,nsp,map,img - the installer's -Slim, or "Save disk space") The disk a finished build no longer needs given
+    back (tools/trim.py); never a reason to fail a build that worked. On Linux and macOS all but the C (trim.OFF_WINDOWS):
+    nothing was done there, and a Linux install kept 0.3 GB of module images - a test install the 3.9 GB plain copy of the
+    update too, which trim_plain_copy had left. SSBU_TRIM_AFTER=0: nothing there, as before."""
+    if not os.environ.get("SSBU_TRIM", "").strip():
+        return
+    if (LINUX or MACOS) and os.environ.get("SSBU_TRIM_AFTER", "").strip() == "0":
+        return
+    try:
+        import trim
+        what = {w for w in os.environ["SSBU_TRIM"].replace(",", " ").split()}
+        what = set(trim.WHAT) if "all" in what else what & set(trim.WHAT)
+        if LINUX or MACOS:
+            what &= set(trim.OFF_WINDOWS)
+        if what and os.path.isfile(EXE):
+            log("  giving back the disk the build no longer needs (SSBU_TRIM: " + ", ".join(sorted(what)) + ")")
+            freed = trim.trim(ROOT, what, log=log)
+            log(f"  {freed / 2**30:.1f} GB freed")
+    except Exception as e:
+        log(f"  (nothing trimmed: {e})")
+
+
 def trim_plain_copy():
     """(SSBU_TRIM with nsp; 0.6.4) The plain copy of an .nsz (dump\\nsz, about 3.7 GB) is not read by the build:
     given back before the compile instead of after it - the install's peak is that much lower. The line that says so,
@@ -699,7 +722,9 @@ def trim_plain_copy():
         return None
     try:
         import trim
-        freed, count, _why = trim.trim_nsp(ROOT)
+        freed, count, why = trim.trim_nsp(ROOT)
+        if why:
+            return f"  (the plain package copy stays until after the build: {why})"
         return f"  the plain copy of the compressed package given back before the build: {freed / 2**30:.1f} GB" if count else None
     except Exception as e:
         return f"  (the plain package copy stays until after the build: {e})"
@@ -2181,19 +2206,7 @@ def build(a):
         # made again when stale; without it Vulkan does not start and Direct3D 11 draws, so a failure is not fatal
         import glslang_lib
         glslang_lib.ensure(os.path.join(os.path.dirname(EXE), glslang_lib.DLL_NAME), log=log)
-    if not LINUX and not MACOS and os.environ.get("SSBU_TRIM", "").strip():
-        # (SSBU_TRIM=c,nsp,map,img - the installer's -Slim: the disk a finished build no longer needs, tools/trim.py;
-        # never a reason to fail a build that worked)
-        try:
-            import trim
-            what = {w for w in os.environ["SSBU_TRIM"].replace(",", " ").split()}
-            what = set(trim.WHAT) if "all" in what else what & set(trim.WHAT)
-            if what and os.path.isfile(EXE):
-                log("  giving back the disk the build no longer needs (SSBU_TRIM: " + ", ".join(sorted(what)) + ")")
-                freed = trim.trim(ROOT, what, log=log)
-                log(f"  {freed / 2**30:.1f} GB freed")
-        except Exception as e:
-            log(f"  (nothing trimmed: {e})")
+    trim_after_build()
     if not LINUX and not MACOS and os.path.isfile(EXE):
         # (SSBU_COMPACT, or "Save disk space": the objects and the compiler stored compressed by Windows, tools/compact.py;
         # never a reason to fail a build that worked; the shaders are done by tools/shader_aot.py when it finishes)
