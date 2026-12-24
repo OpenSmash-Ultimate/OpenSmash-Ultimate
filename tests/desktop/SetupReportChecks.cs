@@ -61,7 +61,7 @@ static class SetupReportChecks
             // the line shown at once replaced by the result in an open message
             surface.Alert("UPDATE DID NOT FINISH","Update step stopped (exit 1).\n\nError code ABCD1234 — sending it to the developers…");
             surface.ShowReportLine("Error code ABCD1234 — sending it to the developers…","Error code ABCD1234 — this was sent to the developers.");
-            var modal=typeof(OpenSmash.Visuals.ClassicSurface).GetField("_modal",flags)!.GetValue(surface)!;
+            var modal=typeof(OpenSmash.Visuals.ClassicSurface).GetProperty("_modal",flags)!.GetValue(surface)!;
             string body=(string)modal.GetType().GetField("Body")!.GetValue(modal)!;
             Check(body.EndsWith("this was sent to the developers.")&&!body.Contains("sending"),"setup report: the message's line becomes the result");
             surface.Activate("modal:yes");

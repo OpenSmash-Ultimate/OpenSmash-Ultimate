@@ -999,7 +999,7 @@
     "Private rooms and This network (LAN) only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.": "仅用于私人房间和本地网络（LAN）。开：玩家之间直接连接（延迟更低），本地网络上的房间会被广播。关：一切都经由房主的游戏转发。官方大厅从不使用直连。",
     "Rooms on this network and private rooms only. On is faster and announces your room. The official lobbies never connect players directly.": "仅用于本地网络上的房间和私人房间。开启更快，并会广播你的房间。官方大厅从不让玩家直接连接。",
     "Save disk space": "节省磁盘空间",
-    "This install reads the game data from its own copy of 14 GB in dump, made by an older version. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "此安装从旧版本在 dump 中生成的 14 GB 副本读取游戏数据。该副本会保留：请不要手动删除。构建不再需要的文件会被删除，其余文件压缩存储。从下次更新起生效。",
+    "This install reads the game data from its own copy of 14 GB in dump, made by an earlier set-up. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "此安装从之前的设置在 dump 中生成的 14 GB 副本读取游戏数据。该副本会保留：请不要手动删除。构建不再需要的文件会被删除，其余文件压缩存储。从下次更新起生效。",
     "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.": "约少占 30 GB：游戏数据直接从你的游戏文件读取（请保持文件位置不变：若被移动，启动器会询问它的新位置），构建不再需要的文件会被删除，其余文件压缩存储。从下次设置或更新起生效。",
     "REBUILD SHADERS": "重新生成着色器",
     "PREPARING SHADERS…": "正在准备着色器…",

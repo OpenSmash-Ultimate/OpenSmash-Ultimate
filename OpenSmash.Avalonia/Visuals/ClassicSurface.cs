@@ -131,8 +131,16 @@ public sealed partial class ClassicSurface : Control
     {
         public string Title="",Body="",Yes="OK",Mid="",No="";
         public Action? OnYes,OnMid,OnNo;
+        public bool Waits;   // (something goes on only with an answer: MainWindow.GameSource.cs)
     }
-    Prompt? _modal;
+    Prompt? _modalShown;
+    /// <summary>the question or message on screen. One that Waits and is replaced (an alert from the background) or closed (another
+    /// page) without an answer is answered with its No: else Play would wait for it for good.</summary>
+    Prompt? _modal
+    {
+        get=>_modalShown;
+        set { var old=_modalShown;_modalShown=value;if(old is {Waits:true}&&old!=value){old.Waits=false;old.OnNo?.Invoke();} }
+    }
 
     public ClassicSurface()
     {
@@ -404,7 +412,7 @@ public sealed partial class ClassicSurface : Control
         if(!IsInstaller&&_view=="remap"&&_modal==null&&HandleRemapKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // remap page (RemapArtwork.cs)
         if(!IsInstaller&&_view=="settings"&&_modal==null&&HandleSettingsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
         if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings > Advanced
-        if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
+        if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;dismissed.Waits=false;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
         if(_modal!=null){e.Handled=true;return;}
         if(!IsInstaller&&_view=="mods"&&HandleModsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
         if(!IsInstaller&&_view=="play"&&!HasPrompt&&HandlePlayKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (PlayArtwork.cs)
@@ -419,7 +427,7 @@ public sealed partial class ClassicSurface : Control
         if(!IsInstaller&&_view=="remap"&&_modal==null&&ActivateRemap(id)) { InvalidateVisual();return; } // remap page (RemapArtwork.cs)
         if(_modal==null&&ActivateRooms(id)) { UpdateNativeControls();InvalidateVisual();return; }   // rooms: RoomsArtwork.cs
         if(ActivateDetails(id)) { InvalidateVisual();return; }
-        if(id.StartsWith("modal:")) { var prompt=_modal;_modal=null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;} }
+        if(id.StartsWith("modal:")) { var prompt=_modal;if(prompt!=null)prompt.Waits=false;_modal=null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;} }
         else if(id.StartsWith("opt:")) { switch(id){case "opt:shortcuts":_optShortcuts=!_optShortcuts;break;case "opt:firewall":_optFirewall=!_optFirewall;break;case "opt:shaders":_optShaders=!_optShaders;break;case "opt:updates":_optUpdates=!_optUpdates;break;case "opt:license":_optLicense=!_optLicense;break;} }
         else if(id=="jobs:-")_jobs=Math.Max(1,_jobs-1);
         else if(id=="jobs:+")_jobs=Math.Min(64,_jobs+1);
@@ -438,7 +446,7 @@ public sealed partial class ClassicSurface : Control
         UpdateNativeControls();InvalidateVisual();
     }
     public void Alert(string title,string message) { var again=ContainerAskedAgain();_modal=new Prompt{Title=title,Body=message,OnYes=again,OnNo=again};UpdateNativeControls();InvalidateVisual(); }
-    public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo};UpdateNativeControls();InvalidateVisual(); }
+    public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo,bool waits=false) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo,Waits=waits};UpdateNativeControls();InvalidateVisual(); }
     public void Confirm(string title,string message,Action yes) { _modal=new Prompt{Title=title,Body=message,Yes="YES",No="CANCEL",OnYes=yes,OnNo=ContainerAskedAgain()};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {

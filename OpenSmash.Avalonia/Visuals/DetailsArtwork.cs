@@ -352,15 +352,23 @@ public sealed partial class ClassicSurface
             g.Restore(st);
         }
 
+        string _saveText = "";   // (the Save disk space row: what it says, and its switch, read again after two seconds)
+        bool _saveOn;
+        double _saveReadAt = double.NegativeInfinity;
+        public void ReadSaveRow() { _saveReadAt = double.NegativeInfinity; InvalidateVisual(); }
+
         void PaintStorageSettings(Graphics g, int W, int H, float x, float cw, float listTop, float viewH)
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
             float cwIn = Math.Min(cw, 720 * s);
             float saveH = 0;   // (the Save disk space row, between the text and the buttons: as high as its text is in the player's language)
-            string saveText = Project == null ? "" : OpenSmash.Core.DiskSpace.About(Project.Root);
+            if (Project != null && Math.Abs(Now - _saveReadAt) > 2)   // (files: not at every frame)
+            {
+                _saveReadAt = Now;_saveOn = OpenSmash.Core.DiskSpace.Saving(Project.Root);_saveText = OpenSmash.Core.DiskSpace.About(Project.Root);
+            }
             if (Project != null)
-                saveH = Math.Max(78 * s, Math.Min(viewH - 190 * s, 44 * s + g.MeasureString(OpenSmash.Launcher.UiLocale.Text(saveText), FB(12 * s), (int)(cwIn - 186 * s)).Height));
+                saveH = Math.Max(78 * s, Math.Min(viewH - 190 * s, 44 * s + g.MeasureString(OpenSmash.Launcher.UiLocale.Text(_saveText), FB(12 * s), (int)(cwIn - 186 * s)).Height));
             float ch = Math.Min(viewH, 420 * s + saveH);
             float pad = 30 * s;
             using (var p = ArtworkTheme.CutCorners(x, listTop, cwIn, ch, 18 * s))
@@ -382,11 +390,11 @@ public sealed partial class ClassicSurface
             {
                 // Save disk space: the Windows launcher's switch (config/save_disk.txt, OpenSmash.Core DiskSpace.cs), read
                 // by the installer and every update's build
-                bool save = OpenSmash.Core.DiskSpace.Saving(Project.Root);
+                bool save = _saveOn;
                 float sy = by - saveH, wSw = 110 * s, hSw = 38 * s, xSw = x + cwIn - pad - wSw;
                 HLine(g, x + pad, x + cwIn - pad, sy);
                 ArtworkTheme.DrawText(g, "Save disk space", FB(15 * s), A(ArtworkTheme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
-                ArtworkTheme.DrawWrapped(g, saveText,
+                ArtworkTheme.DrawWrapped(g, _saveText,
                     FB(12 * s), A(ArtworkTheme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
                 ArtworkTheme.ButtonAnimated(g, save ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, save, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
                 AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);

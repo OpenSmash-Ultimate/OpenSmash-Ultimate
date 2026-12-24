@@ -213,7 +213,7 @@
     "Preparing the match": "対戦を準備中",
     "The game is preparing its shaders": "ゲームがシェーダーを準備中です",
     "Save disk space": "ディスク容量を節約",
-    "This install reads the game data from its own copy of 14 GB in dump, made by an older version. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "このインストールは、以前のバージョンが dump に作成した 14 GB のコピーからゲームデータを読み込みます。コピーはそのまま残ります。手動で削除しないでください。ビルドに不要になったものは削除し、残りは圧縮して保存します。次回のアップデートから有効です。",
+    "This install reads the game data from its own copy of 14 GB in dump, made by an earlier set-up. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "このインストールは、以前のセットアップで dump に作成された 14 GB のコピーからゲームデータを読み込みます。コピーはそのまま残ります。手動で削除しないでください。ビルドに不要になったものは削除し、残りは圧縮して保存します。次回のアップデートから有効です。",
     "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.": "約30 GB節約：ゲームデータはゲームファイルから直接読み込みます（ファイルは移動しないでください。移動した場合はランチャーが場所を尋ねます）。ビルドに不要になったものは削除し、残りは圧縮して保存します。次回のセットアップまたはアップデートから有効です。",
     "MASTERY": "マスタリー",
     "{0} POINTS IN ALL": "合計 {0} ポイント",

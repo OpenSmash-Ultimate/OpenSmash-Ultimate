@@ -58,14 +58,29 @@ namespace OpenSmash.Core
             File.WriteAllText(Path.Combine(root, "config", SettingFile), on ? "on\n" : "off\n");
         }
 
-        /// <summary>what the switch's row says (locales/*.json hold both): an install updated from 0.6.3 or older may read a decrypted
-        /// copy (romfs.cfg without romfs.crypt), which nothing removes: that it reads the game's file would not be true there</summary>
-        public static string About(string root)
+        /// <summary>the game data is read from the decrypted copy a set-up made (dump/modules/program-....nca, tools/build_game.py
+        /// decrypt_once) - not from the player's own file, encrypted (romfs.crypt) or plain (a romfs.bin, a decrypted game file)</summary>
+        static bool ReadsOwnCopy(string root)
         {
-            string modules = Path.Combine(root, "dump", "modules");
-            return File.Exists(Path.Combine(modules, "romfs.cfg")) && !File.Exists(Path.Combine(modules, "romfs.crypt"))
-                ? "This install reads the game data from its own copy of 14 GB in dump, made by an older version. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update."
-                : "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.";
+            try
+            {
+                if (GameSource.Sources(root).Count > 0) return false;
+                string modules = Path.Combine(root, "dump", "modules");
+                foreach (string raw in File.ReadAllLines(Path.Combine(modules, "romfs.cfg")))
+                {
+                    string name = raw.Trim().Split('/', '\\')[^1];
+                    if (name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(modules, name))) return true;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return false;
         }
+
+        /// <summary>what the switch's row says (locales/*.json hold both): nothing removes a copy that is read, so that the data is
+        /// read from the game's file would not be true there</summary>
+        public static string About(string root) => ReadsOwnCopy(root)
+            ? "This install reads the game data from its own copy of 14 GB in dump, made by an earlier set-up. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update."
+            : "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.";
     }
 }

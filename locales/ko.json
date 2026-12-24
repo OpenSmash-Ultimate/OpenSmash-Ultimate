@@ -213,7 +213,7 @@
     "Preparing the match": "대전 준비 중",
     "The game is preparing its shaders": "게임이 셰이더를 준비하는 중입니다",
     "Save disk space": "디스크 공간 절약",
-    "This install reads the game data from its own copy of 14 GB in dump, made by an older version. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "이 설치는 이전 버전이 dump에 만든 14GB 복사본에서 게임 데이터를 읽습니다. 복사본은 그대로 남습니다. 직접 삭제하지 마세요. 빌드에 더 이상 필요 없는 파일은 지우고 나머지는 압축해 저장합니다. 다음 업데이트부터 적용됩니다.",
+    "This install reads the game data from its own copy of 14 GB in dump, made by an earlier set-up. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "이 설치는 이전 설정에서 dump에 만든 14GB 복사본에서 게임 데이터를 읽습니다. 복사본은 그대로 남습니다. 직접 삭제하지 마세요. 빌드에 더 이상 필요 없는 파일은 지우고 나머지는 압축해 저장합니다. 다음 업데이트부터 적용됩니다.",
     "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.": "약 30GB 절약: 게임 데이터를 게임 파일에서 직접 읽습니다(파일을 그 자리에 두세요. 옮기면 런처가 새 위치를 묻습니다). 빌드에 더 이상 필요 없는 파일은 지우고 나머지는 압축해 저장합니다. 다음 설정 또는 업데이트부터 적용됩니다.",
     "MASTERY": "숙련도",
     "{0} POINTS IN ALL": "총 {0}포인트",

@@ -2372,7 +2372,7 @@ namespace OpenSmash.Launcher
         bool _persisting;
 
         // "Save disk space" (Settings > Storage): config\save_disk.txt, which the installer and tools\build_game.py read
-        // at every build (OpenSmash.Core DiskSpace.cs). On by default in a new install since 0.6.4; written at once, like
+        // at every build (OpenSmash.Core DiskSpace.cs). On by default since 0.6.4; written at once, like
         // the other switches.
         bool _saveDisk;
 

@@ -53,6 +53,17 @@ static class StorageChecks
             capture("launcher-game-file-missing");
             surface.Activate("modal:no");
             check(!Finish(ready),"without it the game does not start");
+            // (the shaders' preparation in the background stops with a message just then: Play waited for an answer for good)
+            ready=Call<Task<bool>>(window,"GameSourceReady",project);surface.Alert("SHADER COMPILE STOPPED","x");
+            check(!Finish(ready)&&surface.HasPrompt,"a message in the question's place answers it with No, and is itself shown");
+            surface.Activate("modal:yes");
+            ready=Call<Task<bool>>(window,"GameSourceReady",project);string view=surface.CurrentView;surface.Navigate("home");
+            check(!Finish(ready)&&!surface.HasPrompt,"so does another page");
+            var clock=surface.FrozenTime;surface.FrozenTime=10;surface.Navigate(view);surface.Activate("tab:6");surface.FrozenTime=clock;   // (its fade-in over, as before)
+            int yes=0,no=0;surface.Choose("T","B","YES","NO",()=>yes++,()=>no++,waits:true);surface.Activate("modal:yes");
+            check(yes==1&&no==0,"YES is only a yes");
+            surface.Choose("T","B","YES","NO",()=>yes++,()=>no++,waits:true);surface.Activate("modal:no");
+            check(yes==1&&no==1,"NO is said once");
             check(GameSource.Fits(project.Root,old,wrong)!=""&&GameSource.Fits(project.Root,old,now)=="","another file is not taken, the moved one is");
             GameSource.Relink(project.Root,old,now);
             check(Finish(Call<Task<bool>>(window,"GameSourceReady",project))&&!surface.HasPrompt,"once relinked nothing is asked");
