@@ -92,6 +92,27 @@ static class BetaChecks
         void Log(string s) => said.Add(s);
         var service = AccountService.Load(null);
         BetaReport.TestFolder = mine;
+        {   // (a fight's missing pipelines: exactly the seven keys, each of its form, no sum twice; any other entry is left out, and the fight stays)
+            const string good = "{\"s\":\"0000abcd\",\"v\":\"0123456789abcdef\",\"p\":\"0000000000000000\",\"o\":\"1f\",\"d\":\"3.0.0.2.1,1.1.4,0,82.25\",\"w\":0,\"ms\":12,\"name\":\"Zoë\"}";
+            string With(string list) => "{\"n\":1,\"pipelines_made\":3,\"pipelines_wait_ms\":40,\"pipelines_max_ms\":30,\"pipelines_list\":\"00005eed\",\"pipelines_missing\":" + list + "}";
+            string bad = string.Join(",", new[] { ("0000abcd", "0000ABCE"), ("0123456789abcdef", "123"), ("3.0.0.2.1,1.1.4,0,82.25", "Zoë"), ("\"w\":0", "\"w\":2"), ("\"ms\":12", "\"ms\":-1"), ("\"o\":\"1f\",", ""), ("0000abcd", "0000abcd\\n") }
+                .Select(x => good.Replace(x.Item1, x.Item2)));
+            var fight = BetaReport.FightData(With("[" + good + "," + good + "," + bad + ",7," + good.Replace("0000abcd", "0000abcf").Replace("\"w\":0", "\"w\":1") + "]"));
+            string sent = JsonSerializer.Serialize(fight["pipelines_missing"]), one = good.Replace(",\"name\":\"Zoë\"", "");
+            check(sent == "[" + one + "," + one.Replace("0000abcd", "0000abcf").Replace("\"w\":0", "\"w\":1") + "]" && (string)fight["pipelines_list"] == "00005eed" && (double)fight["pipelines_made"] == 3,
+                  "beta data: a fight's missing pipelines are sent in their form alone (" + sent + ")");
+            string many = "[" + string.Join(",", Enumerable.Range(0, 64).Select(i => good.Replace("0000abcd", i.ToString("x8")).Replace("3.0.0.2.1,1.1.4,0,82.25", new string('f', 160)))) + "]";
+            var full = (List<Dictionary<string, object>>)BetaReport.FightData(With(many))["pipelines_missing"];
+            int bytes = JsonSerializer.Serialize(full).Length;
+            check(bytes <= 7002 && bytes > 6600 && full.Select((x, i) => (string)x["s"] == i.ToString("x8")).All(x => x), "beta data: 64 missing pipelines with the longest states: the first ones, " + full.Count + " of them, " + bytes + " bytes");
+            // (200 of them, the shortest wait first, three of four in the list: the 50 in none come first, then the longest waits)
+            string Of(int i) => good.Replace("0000abcd", i.ToString("x8")).Replace("\"ms\":12", "\"ms\":" + (i + 1)).Replace("\"w\":0", "\"w\":" + (i % 4 == 0 ? 0 : 1)).Replace("3.0.0.2.1,1.1.4,0,82.25", "3");
+            var most = (List<Dictionary<string, object>>)BetaReport.FightData(With("[" + string.Join(",", Enumerable.Range(0, 200).Select(Of)) + "]").Replace("\"pipelines_made\":3", "\"pipelines_made\":200"))["pipelines_missing"];
+            var want = Enumerable.Range(0, 200).Reverse().OrderBy(i => i % 4 == 0 ? 0 : 1).Take(64).Select(i => i.ToString("x8"));
+            check(most.Count <= 64 && JsonSerializer.Serialize(most).Length <= 7002 && most.Count > 50 && most.Select(x => (string)x["s"]).SequenceEqual(want.Take(most.Count)),
+                  "beta data: 200 missing pipelines: " + most.Count + " sent, " + JsonSerializer.Serialize(most).Length + " bytes, in no list and longest wait first");
+            check(new[] { "[]", "null", "7", "[" + bad + "]" }.All(x => BetaReport.FightData(With(x)) is { } f && !f.ContainsKey("pipelines_missing") && f.ContainsKey("pipelines_made")), "beta data: a fight with none missing, or none of the form, is sent without them");
+        }
         string P(params string[] p) => Path.Combine(new[] { root }.Concat(p).ToArray());
         void Off(string file, bool off) { if (off) File.WriteAllText(P("config", file), "off\n"); else File.Delete(P("config", file)); }
         const string Summary = "{\"schema\":1,\"clean_exit\":true,\"session_s\":310,\"frames\":18600,\"ft_p50\":16.6,\"ft_p95\":17.1,\"ft_p99\":18.2,\"ft_max\":70.1,\"late_pct\":0.4,\"stutters\":2,\"hist\":{\"<8\":0,\"<17.5\":18000,\">=100\":1,\"Mario Rossi\":4},\"fights\":2,\"screens\":{\"fight\":{\"frames\":9000,\"ft_p50\":16.6},\"menu\":{\"frames\":9000},\"Mario Rossi\":{\"frames\":1}},\"player\":\"Mario Rossi\"}";

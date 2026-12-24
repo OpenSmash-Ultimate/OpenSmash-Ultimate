@@ -9,6 +9,7 @@
  *
  * Counted here from three places: ipc_vi.c's show (a frame shown), the renderers' first-use waits (gpu_d3d11.c
  * wait_logged, gpu_vk.c make_note_pipe) and hle_rb_core.c (a rollback's catch-up done, a fight over). */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,6 +84,7 @@ static void hist_print(FILE *f, const unsigned long long *h) {
 #define RTT_MS 500
 typedef struct { unsigned b[FT_BUCKETS]; unsigned long long frames, late, stutters, hist[HIST_N]; double max; } Times;
 enum { SCREEN_FIGHT, SCREEN_MENU, SCREEN_LOAD, SCREENS };
+#define PIPES 64   /* (a row of the testers' table has no room for more: the server's limit) */
 typedef struct {
     int n, again, online, end_quit, have_net;
     unsigned long long stage, chara[8];
@@ -93,7 +95,25 @@ typedef struct {
     unsigned long long tex_back, tex_back_mb, tex_again, tex_again_before;   /* (fight_textures) */
     unsigned long long shaders, rollbacks, again_frames, over, rtts, max_at;   /* (max_at: the longest frame, counted from the first after GO) */
     PerfFightNet net;
+    struct Pipes {   /* the pipelines its draws needed and were not ready, from its set-up on: all counted, PIPES different ones named */
+        unsigned long long made;
+        double ms, max;
+        int n;
+        struct { unsigned sum, outputs; unsigned long long vs, ps; int listed, ms; char state[161]; } e[PIPES];
+    } pipes;
 } Fight;
+/* (the drawing thread adds, the one that shows the frames takes and the helper looks) */
+static struct Pipes pipes_now;
+static volatile LONG pipes_busy, pipes_told;
+static unsigned pipes_list;
+static void pipes_lock(void) { while (InterlockedExchange(&pipes_busy, 1)) Sleep(0); }
+static void pipes_free(void) { InterlockedExchange(&pipes_busy, 0); }
+static void pipes_take(struct Pipes *to, int start) {   /* (start: the next fight's begin; to NULL: none wants them) */
+    pipes_lock();
+    if (to) *to = pipes_now;
+    if (start) memset(&pipes_now, 0, offsetof(struct Pipes, e));
+    pipes_free();
+}
 static Times screens[SCREENS];
 static Fight cur, done;
 static volatile LONG done_state;           /* done: 0 free, 1 to be written, 2 being written */
@@ -130,6 +150,27 @@ static int rtt_pct(const Fight *x, double p) {
 static int (*fighter_key)(unsigned long long ui_chara, char *out, size_t cap);
 extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);   /* (below) */
 extern unsigned perf_stat_pipelines;
+/* (OpenSmash.Core BetaReport.cs sends these fields and no others; the server keeps the first ones: those in no list come first, the longest
+ * wait first among them) */
+static int pipe_before(const struct Pipes *p, int a, int b) { return p->e[a].listed != p->e[b].listed ? p->e[a].listed < p->e[b].listed : p->e[a].ms > p->e[b].ms; }
+static void pipes_print(FILE *f, const struct Pipes *p) {
+    fprintf(f, "\"pipelines_list\":\"%08x\",\"pipelines_made\":%llu,\"pipelines_wait_ms\":%.0f,\"pipelines_max_ms\":%.0f,", pipes_list, p->made, p->ms, p->max);
+    if (!p->n) return;
+    const char *sep = "\"pipelines_missing\":[";
+    unsigned char order[PIPES];
+    for (int i = 0; i < p->n; i++) {
+        int k = i;
+        while (k && pipe_before(p, i, order[k - 1])) { order[k] = order[k - 1]; k--; }
+        order[k] = (unsigned char)i;
+    }
+    for (int k = 0; k < p->n; k++) {
+        int i = order[k];
+        fprintf(f, "%s{\"s\":\"%08x\",\"v\":\"%016llx\",\"p\":\"%016llx\",\"o\":\"%x\",\"d\":\"%s\",\"w\":%d,\"ms\":%d}", sep, p->e[i].sum, p->e[i].vs, p->e[i].ps,
+                p->e[i].outputs, p->e[i].state, p->e[i].listed, p->e[i].ms);
+        sep = ",";
+    }
+    fprintf(f, "],");
+}
 /* a fight's line, and the file closed (over: the fight has ended by itself) */
 static void fight_line(FILE *f, const Fight *x, int over) {
     fprintf(f, "{\"n\":%d,\"online\":%s,\"rollback\":%s,\"mode\":\"%s%s\",", x->n, x->online || x->have_net ? "true" : "false", x->have_net ? "true" : "false",
@@ -168,6 +209,7 @@ static void fight_line(FILE *f, const Fight *x, int over) {
     if (!card && over && gfx_card_ask) card = gfx_card_ask();
     if (card) fprintf(f, "\"card_mb\":%llu,", card >> 20);
     if (perf_stat_pipelines) fprintf(f, "\"pipelines\":%u,", perf_stat_pipelines);
+    if (pipes_told) pipes_print(f, &x->pipes);
     unsigned long long commit = 0, avail = 0;
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS pm;
@@ -206,6 +248,7 @@ static void fight_now_write(void) {
     static Fight x;
     if (!in_fight || done_state) return;
     x = cur;
+    pipes_take(&x.pipes, 0);
     if (live_on) { x.net = live; x.net.slipped -= skipped_before; x.have_net = 1; }
     CreateDirectoryA("reports", NULL);
     FILE *f = fopen(NOW_FILE ".tmp", "w");
@@ -236,6 +279,7 @@ static void fight_done(int quit) {
     /* (a rollback fight left from its pause menu: the rollback says that it is over only as the next match is set up, so its last totals) */
     if (live_on && !cur.have_net) { cur.net = live; cur.net.slipped -= skipped_before; cur.net.end = "left"; cur.have_net = 1; }
     InterlockedExchange(&live_on, 0);
+    pipes_take(&cur.pipes, 1);
     if (done_state) return;   /* (the fight before still being written, a disk that answers after minutes: this one is not kept) */
     cur.end_quit = quit;
     done = cur;
@@ -275,6 +319,7 @@ void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stag
     if (idx == 0) {
         memset(setup.chara, 0, sizeof setup.chara);
         setup.stage = stage; setup.t = now_ms();
+        pipes_take(NULL, 1);   /* (the menus' are no fight's) */
         InterlockedExchange(&setup.loading, 1); InterlockedExchange(&setup.fresh, 1);
     }
     setup.chara[idx] = chara;
@@ -460,6 +505,31 @@ void perf_shader_wait(double ms) {
     if (!is_on() || ms < 1) return;
     shader_waits++; shader_wait_ms += ms;
     if (in_fight) { cur.shaders++; cur.shader_ms += ms; }
+}
+void perf_pipe_list(unsigned sum) { pipes_list = sum; InterlockedExchange(&pipes_told, 1); }
+int perf_pipes_on(void) { return is_on() && fights_on && pipes_told; }
+void perf_pipe_made(const PerfPipe *p) {
+    if (!perf_pipes_on()) return;
+    double ms = p->ms > 0 ? p->ms : 0;
+    struct Pipes *q = &pipes_now;
+    int listed = p->listed > 0, i = 0, whole = (int)(ms < 600000 ? ms + 0.5 : 600000);
+    pipes_lock();
+    q->made++; q->ms += ms;
+    if (ms > q->max) q->max = ms;
+    while (i < q->n && q->e[i].sum != p->sum) i++;
+    if (i < q->n) { if (whole > q->e[i].ms) q->e[i].ms = whole; i = PIPES; }   /* (named already) */
+    else if (i == PIPES) {   /* (no room: in place of the least useful one, if that is less so) */
+        int last = 0;
+        for (int k = 1; k < PIPES; k++) if (pipe_before(q, last, k)) last = k;
+        if (listed != q->e[last].listed ? listed < q->e[last].listed : whole > q->e[last].ms) i = last;
+    }
+    if (i < PIPES) {
+        q->e[i].sum = p->sum; q->e[i].outputs = p->outputs; q->e[i].vs = p->vs; q->e[i].ps = p->ps; q->e[i].listed = listed;
+        q->e[i].ms = whole;
+        snprintf(q->e[i].state, sizeof q->e[i].state, "%s", p->state);
+        if (i == q->n) q->n++;
+    }
+    pipes_free();
 }
 /* hle_rb_core.c: a rollback's catch-up is done: depth frames run again, ms from its load to their end */
 void perf_rb_catch(int depth, double ms) {
