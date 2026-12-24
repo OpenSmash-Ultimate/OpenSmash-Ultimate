@@ -625,8 +625,8 @@ class FirmwareQuestionTests(unittest.TestCase):
         empty = self.top / 'empty'
         empty.mkdir()
         self.assertEqual(self.answer([str(empty), str(self.firmware)]), str(self.firmware))   # (asked again)
-        with self.assertRaises(self.ns['Failed']):   # (given: stops)
-            self.answer([], given=str(empty))
+        self.assertIsNone(self.answer([], given=str(empty)))   # (given: optional, so none - it does not stop the build)
+        self.assertIsNone(self.answer([], given=str(self.top / 'gone')))
 
     def test_no_firmware_argument(self):
         # (build() tells "not given" (None, asked) from --no-firmware ("") and a folder)

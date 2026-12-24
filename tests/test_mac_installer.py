@@ -697,10 +697,12 @@ class TerminalTests(unittest.TestCase):
         self.assertNotIn('--no-firmware', cmd)
         with mock.patch.object(im, 'ROOT', self.top), mock.patch.object(im, 'Checks', OptionalFirmwareChecks), \
                 mock.patch.object(im, 'detected_folders', lambda: {'game': None, 'keys': None, 'firmware': None}), \
-                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(im.Stop) as stop:
-            im.step_files(arguments(yes=True, game=self.dirs['My Game'], keys=self.dirs['My Keys'],
-                                    firmware=os.path.join(self.top, 'missing')), 'off')
-        self.assertIn('Name it with --firmware (or --no-firmware: the open fonts)', str(stop.exception))
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            # (optional: a wrong folder is none, it does not stop the setup)
+            files = im.step_files(arguments(yes=True, game=self.dirs['My Game'], keys=self.dirs['My Keys'],
+                                            firmware=os.path.join(self.top, 'missing')), 'off')
+        self.assertIsNone(files['firmware'])
+        self.assertIn('going on without it, with the open fonts', out.getvalue())
 
     def test_yes(self):
         a = arguments(yes=True, game=self.dirs['My Game'], keys=self.dirs['My Keys'], firmware=self.dirs['My Firmware'])

@@ -712,9 +712,17 @@ class NoFirmwareTests(unittest.TestCase):
     def test_found_and_given_as_before(self):
         files, _out = self.files(self.args(), found_firmware=str(self.dirs['firmware']))
         self.assertEqual(files['firmware'], str(self.dirs['firmware']))
-        with self.assertRaises(il.Stop) as stop:   # (one named that is no firmware: a mistake, it stops)
-            self.files(self.args(firmware=str(self.dirs['emulator firmware'])))
-        self.assertIn('Name it with --firmware (or --no-firmware: the open fonts)', str(stop.exception))
+
+    def test_a_wrong_one_does_not_stop_the_setup(self):
+        # (0.6.3 on CachyOS: the launcher filled in an emulator's empty folder, and eight setups in a row stopped here)
+        for wrong in (self.dirs['emulator firmware'], self.top / 'gone'):
+            files, out = self.files(self.args(firmware=str(wrong)))
+            self.assertIsNone(files['firmware'])
+            self.assertEqual(files['game'], str(self.dirs['game']))
+            self.assertIn('going on without it, with the open fonts', out)
+        with self.assertRaises(il.Stop) as stop:   # (the keys and the game are needed)
+            self.files(self.args(keys=str(self.top / 'gone')))
+        self.assertIn('Name it with --keys (see', str(stop.exception))
 
     def test_asked(self):
         # the question says it is optional and what for; Enter on nothing, or none over the one found, is none

@@ -949,10 +949,12 @@ def ask_folder(label, key, value, check, interactive):
         info(f"{label}: {value or '(none)'} - {text}")
         if ok:
             return os.path.abspath(value) if value else None
+        if not interactive and key == "firmware":   # (an emulator's folder that is there but empty)
+            info("that is no firmware, and the firmware is optional: going on without it, with the open fonts (no Chinese, "
+                 "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
+            return None
         if not interactive:
-            other = " (or --no-firmware: the open fonts)" if key == "firmware" else ""
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{key}{other} (see Install OpenSmash.command "
-                       "--help).")
+            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{key} (see Install OpenSmash.command --help).")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 

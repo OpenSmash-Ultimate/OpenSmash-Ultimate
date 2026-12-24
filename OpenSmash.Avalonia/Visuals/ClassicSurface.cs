@@ -238,23 +238,33 @@ public sealed partial class ClassicSurface : Control
         { int i=line.IndexOf('='); if(i<0)continue; string key=line[..i],value=line[(i+1)..]; if(key=="game")_gamePath=value; if(key=="keys")_keysPath=value; if(key=="firmware")_fwPath=value; }
         string app=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var bases=new[]{app,Path.Combine(home,".local","share"),Path.Combine(home,"Library","Application Support")};
+        // (an emulator makes these folders at its first start: one with files in it goes first, and an empty firmware one is none)
+        string emptyGame="";
         foreach(string basePath in bases) foreach(string name in new[]{"yuzu","eden","sudachi","citron","suyu","Ryujinx"})
         {
             string dir=Path.Combine(basePath,name);
             foreach(string key in new[]{Path.Combine(dir,"keys"),Path.Combine(dir,"system")}) if(_keysPath==""&&File.Exists(Path.Combine(key,"prod.keys")))_keysPath=key;
-            foreach(string game in new[]{Path.Combine(dir,"nand","user","Contents","registered"),Path.Combine(dir,"bis","user","Contents","registered")}) if(_gamePath==""&&Directory.Exists(game))_gamePath=game;
-            foreach(string fw in new[]{Path.Combine(dir,"nand","system","Contents","registered"),Path.Combine(dir,"bis","system","Contents","registered")}) if(_fwPath==""&&Directory.Exists(fw))_fwPath=fw;
+            foreach(string game in new[]{Path.Combine(dir,"nand","user","Contents","registered"),Path.Combine(dir,"bis","user","Contents","registered")})
+            { if(_gamePath==""&&HasNca(game))_gamePath=game;if(emptyGame==""&&Directory.Exists(game))emptyGame=game; }
+            foreach(string fw in new[]{Path.Combine(dir,"nand","system","Contents","registered"),Path.Combine(dir,"bis","system","Contents","registered")}) if(_fwPath==""&&HasNca(fw))_fwPath=fw;
         }
+        if(_gamePath=="")_gamePath=emptyGame;
         if(_keysPath==""&&File.Exists(Path.Combine(home,".switch","prod.keys")))_keysPath=Path.Combine(home,".switch");
         string online=Project.ConfigFile("online_name.txt"); if(File.Exists(online))_username.Text=File.ReadAllText(online).Trim();
         CheckFolders();
+    }
+    /// <summary>whether a folder has .nca files (or an emulator's folders named so)</summary>
+    static bool HasNca(string folder)
+    {
+        try{return Directory.Exists(folder)&&Directory.EnumerateFileSystemEntries(folder,"*.nca").Any();}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){return false;}
     }
     public bool CheckFolders()
     {
         _gameOk=Directory.Exists(_gamePath);_keysOk=File.Exists(Path.Combine(_keysPath,"prod.keys"));_fwOk=_fwPath==""||Directory.Exists(_fwPath);
         _gameStatus=_gameOk==true?"Game folder selected — Check files verifies the dump":"Choose the folder containing your own dumped game";
         _keysStatus=_keysOk==true?"prod.keys found":"prod.keys was not found in this folder";
-        _fwStatus=_fwPath==""?"Optional: open-source fonts will be used":_fwOk==true?"Firmware folder selected":"Folder not found";
+        _fwStatus=_fwPath==""?"Optional: open-source fonts will be used":_fwOk!=true?"Folder not found":HasNca(_fwPath)?"Firmware folder selected":"No .nca files here: open-source fonts will be used";
         _status=Installed?"Check the folders, then Rebuild. Steps already done are skipped.":"Choose your files, type a username, then Set up and build.";
         InvalidateVisual();return _gameOk==true&&_keysOk==true&&_fwOk==true;
     }

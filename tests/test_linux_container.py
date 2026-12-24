@@ -110,7 +110,8 @@ class ContainerTests(unittest.TestCase):
         self.tool("sudo")
         code, out, ran = self.run_script("install-opensmash.sh", "--yes")
         self.assertEqual((code, ran, self.noted()), (1, [], None), out)
-        self.assertRegex(out, r'bash ".*/install-opensmash.sh"')
+        # (the launcher shows the ERROR line alone: what to run is on it)
+        self.assertRegex(out, r'ERROR: one step needs you: open a terminal, run  bash ".*/install-opensmash.sh"')
         code, _out, ran = self.run_script("install-opensmash.sh", "--yes", "--container")
         self.assertEqual((code, len(ran)), (0, 2))
 
@@ -128,6 +129,7 @@ class ContainerTests(unittest.TestCase):
         code, out, ran = self.run_script("install-opensmash.sh", answer="y\n")
         self.assertEqual((code, ran), (1, []), out)
         self.assertIn("neither distrobox nor toolbox", out)
+        self.assertIn("ERROR: this system needs distrobox first", out)
 
     def test_no_container_where_none_is_needed(self):
         self.tool("distrobox")

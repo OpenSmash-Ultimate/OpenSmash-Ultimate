@@ -950,6 +950,9 @@ def ask_folder(key, given, saved):
             with open(SAVED, "w", encoding="utf-8", newline="\n") as f:
                 f.writelines(f"{k}={v}\n" for k, v in saved.items() if k in FOLDERS)
             return saved[key]
+        if given and key == "firmware":   # (optional: a wrong folder is none, it does not stop a build)
+            log(f"  {problem} The firmware is optional: going on without it, with the open fonts (no Chinese, Japanese or Korean text).")
+            return None
         if given:
             if NO_INPUT:
                 need_folder(key)

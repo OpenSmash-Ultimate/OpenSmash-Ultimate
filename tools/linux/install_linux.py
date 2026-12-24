@@ -999,10 +999,13 @@ def step_packages(a):
     elif manager == "rpm-ostree" and not a.host_packages:
         needed = [p for p in missing if p not in OPTIONAL]
         if needed:
-            raise Stop(f"missing: {', '.join(needed)}. This system comes as an image, and adding packages to it (rpm-ostree's "
-                       "layering) can hold back or break its updates, so it is not done by itself. Run bash install-opensmash.sh "
-                       "in a terminal: it sets OpenSmash up in a container, after asking. To layer them all the same, add "
-                       "--host-packages. docs/LINUX.md, \"Image-based systems\".")
+            script = next((p for p in (os.path.join(ROOT, "install-opensmash.sh"), os.path.join(ROOT, "tools", "linux", "install.sh"))
+                           if os.path.isfile(p)), "install-opensmash.sh")
+            # (the command first: the launcher cuts a long line)
+            raise Stop(f"one step needs you: open a terminal, run  bash \"{script}\"  and answer y. Then start the launcher again. "
+                       "(It sets OpenSmash up in a container: this system comes as an image, and adding packages to it, rpm-ostree's "
+                       f"layering, can hold back or break its updates. Missing: {', '.join(needed)}. To layer them all the same, add "
+                       "--host-packages. docs/LINUX.md, \"Image-based systems\".)")
         info(f"not added to the system (an image-based one), and not needed for the build: {', '.join(missing)}")
     elif manager == "rpm-ostree":
         info(f"--host-packages: adding {', '.join(missing)} to the system with rpm-ostree (an image-based system); sudo asks for your "
@@ -1200,10 +1203,12 @@ def ask_folder(label, value, check, interactive):
         info(f"{label}: {value or '(none)'} - {text}")
         if ok:
             return os.path.abspath(value) if value else None
+        if not interactive and label == "firmware":   # (the launcher's: an emulator's folder that is there but empty)
+            info("that is no firmware, and the firmware is optional: going on without it, with the open fonts (no Chinese, "
+                 "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
+            return None
         if not interactive:
-            other = " (or --no-firmware: the open fonts)" if label == "firmware" else ""
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label}{other} (see bash install-opensmash.sh "
-                       "--help).")
+            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label} (see bash install-opensmash.sh --help).")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 

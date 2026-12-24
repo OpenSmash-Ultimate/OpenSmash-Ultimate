@@ -123,8 +123,8 @@ container_setup() {
     echo "This system ($(_os_field PRETTY_NAME)) comes as an image: adding the build's packages to it can break its updates,"
     echo "or they are gone after the next one. OpenSmash does not do that unless you ask for it (--host-packages)."
     if [ -z "$tool" ]; then
-        echo "The way to do it here is a container, and neither distrobox nor toolbox is installed. Install one of them"
-        echo "(https://distrobox.it), then run this again."
+        echo "ERROR: this system needs distrobox first ( https://distrobox.it ): install it, then run this again."
+        echo "(The way to do it here is a container, and neither distrobox nor toolbox is installed.)"
         exit 1
     fi
     if [ "$tool" = toolbox ]; then create=(toolbox --assumeyes create --image "$image" "$CONTAINER_NAME")
@@ -140,10 +140,9 @@ container_setup() {
     echo "  \$ ${create[*]}"
     if [ -z "$yes" ]; then
         if [ ! -t 0 ] && [ -z "${SSBU_CONTAINER_ASK:-}" ]; then
+            # (one line, the command first: the launcher shows the ERROR line alone, and cuts a long one)
             echo
-            echo "ERROR: the container is not made without asking you. Open a terminal and run:"
-            echo "  bash \"$2\""
-            echo "Once that is done, OpenSmash and the OpenSmash Launcher in your applications menu use it."
+            echo "ERROR: one step needs you: open a terminal, run  bash \"$2\"  and answer y. Then start the launcher again."
             exit 1
         fi
         read -r -p "Make it? [y/N] " answer
