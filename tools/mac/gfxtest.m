@@ -80,6 +80,7 @@ void watchdog_pause(int on) { (void)on; }
 void display_loading_note(const char *text) { (void)text; }
 int game_fight_on(void) { return 0; }
 int game_fight_stale(void) { return 0; }
+int rb_net_fight_now(void) { return 0; }
 int net_match_now(void) { return 0; }
 unsigned long long gfx_stat_tex_back, gfx_stat_tex_back_bytes, gfx_stat_tex_remade;
 void hitch_present(void) {}
