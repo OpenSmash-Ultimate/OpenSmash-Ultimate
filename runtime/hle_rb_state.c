@@ -2624,6 +2624,28 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
         double tu = now_ms();
         undo_beside(age, 1);
         ld_undo_ms = now_ms() - tu;
+#ifdef __linux__
+        /* (the GPU's steady pages compared while its queue still runs - read only; those that differ are copied after it, and
+         * what its thread writes meanwhile is in its log, copied again below. SSBU_RB_LOAD_GPU_EARLY=0: compared after it) */
+        static int early = -1;
+        if (early < 0) { const char *e = getenv("SSBU_RB_LOAD_GPU_EARLY"); early = !(e && *e == '0'); }
+        if (early && gpu_queue_done_count() < gmark) {
+            for (u32 i = 0; i < ndjobs; i++) {
+                if (!djobs[i].same) continue;
+                job_add(NULL, NULL, NULL, NULL, NO_SLOT);
+                jobs[njobs - 1] = djobs[i];
+                jobs[njobs - 1].cmp_only = 1;
+            }
+            jobs_run();
+            u32 k = 0;
+            for (u32 i = 0; i < ndjobs; i++) {
+                if (djobs[i].same && *djobs[i].same) continue;
+                djobs[k] = djobs[i];
+                djobs[k++].same = NULL;
+            }
+            ndjobs = k;
+        }
+#endif
         double tw = now_ms();
         gpu_queue_wait(gmark);   /* (nothing more is queued: every guest thread is held) */
         ld_gpu_wait_ms = now_ms() - tw;
