@@ -1596,6 +1596,9 @@ static void residents_retire(void);
 static void vk_present_(u64 guest, u32 width, u32 height);
 static void textures_give_back(void);   /* (with the texture cache) */
 static void trial_passed(void);
+#ifdef __linux__
+static volatile u64 shown_last;   /* (rt_clock_ns at the last frame shown) */
+#endif
 static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char *detail);
 static const char *vk_detail(int details);
 static VkImage win_image;
@@ -1648,6 +1651,9 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
     watchdog_frame();
     hitch_present();
     gfx_stat_presented++;
+#ifdef __linux__
+    shown_last = rt_clock_ns();   /* (vk_window_closed) */
+#endif
     if (gfx_stat_presented == 600) trial_passed();   /* (renderer = auto: past its first seconds) */
     unsigned bw, bh;
     if (display_take_size(&bw, &bh)) recreate = 1;   /* the window's new size (F11, a drag) */
@@ -8654,9 +8660,16 @@ static void trial_undo(void) {   /* (the start declined or failed: no strike) */
 
 #ifndef _WIN32
 /* The player closed the window (linux/window.c). Before the first frame there was only the shader loading to see: no word
- * against Vulkan, so no strike - two of them and auto would draw with DXVK from then on, whose shaders are not prepared. */
+ * against Vulkan, so no strike - two of them and auto would draw with DXVK from then on, whose shaders are not prepared.
+ * Nor is it one while the game draws (a second's frames shown, the last of them less than two seconds ago): somebody who
+ * opened the game and closed it at once, twice, played every later match with DXVK, stopping for each new shader. A game
+ * that shows nothing any more, a crash and a killed one count as before. */
 void vk_window_closed(void) {
-    if (!gfx_stat_presented) trial_undo();
+    int draws = 0;
+#ifdef __linux__
+    draws = gfx_stat_presented >= 60 && rt_clock_ns() - shown_last < 2000000000ull;
+#endif
+    if (!gfx_stat_presented || draws) trial_undo();
     if (gfx_backend.closing == vk_closing) gfx_closing();   /* (as gpu_window.c's WM_CLOSE: the pipelines saved, and no warm start that seems to have died) */
 }
 static void exit_now(int code, void *unused) {
