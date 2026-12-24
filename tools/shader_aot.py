@@ -1421,6 +1421,8 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
                     if pct != said:
                         said = pct
                         print(f"{int(m.group(1)):,} of {int(m.group(2)):,} pipelines", flush=True)
+                elif line.startswith("[vulkan] warm only: the menus'"):   # (Linux: what the first frame waits for)
+                    print(line.strip().replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
                     result["line"] = line.strip()
         reader = threading.Thread(target=read, daemon=True)

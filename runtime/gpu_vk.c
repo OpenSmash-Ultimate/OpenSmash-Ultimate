@@ -4356,9 +4356,9 @@ static void warm_groups_open(void) {
         }
     }
     const char *only = getenv("SSBU_VK_WARM_ONLY"), *first = getenv("SSBU_VK_WARM_FIRST");
-    if (rest != WG_BOOT && only && *only == '1' && first && *first == '1') {   /* (vk_warm_only_run: these two groups and no more) */
+    if (rest != WG_BOOT && only && *only == '1' && first && (*first == '1' || *first == '2')) {   /* (vk_warm_only_run: these two groups and no more) */
         warm_first_only = 1;
-        for (u32 g = 2; g < warm_ngroups; g++) warm_groups[g].n = 0;
+        for (u32 g = *first == '2' ? 1 : 2; g < warm_ngroups; g++) warm_groups[g].n = 0;   /* (2: the menus' alone, to measure them) */
     }
     if (rest != WG_BOOT) {
         u32 nf = 0, ns = 0, np = 0, pr = 0, fr = 0, sr = 0, mr = 0;
@@ -4389,6 +4389,7 @@ static void warm_groups_open(void) {
 static volatile LONG warm_running, warm_stopped, warm_left, warm_ndone, warm_urgent;
 static volatile LONG warm_left_file, warm_left_budget, warm_left_full, warm_left_busy, warm_found;
 static u32 warm_threads_all, warm_threads_bg;
+static u32 warm_threads_wait;   /* those that work while something waits for the list: all, or (Linux) after the first frame every processor but two */
 static u64 warm_budget, warm_bytes0, warm_t0;
 int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag) */
 
@@ -5128,7 +5129,7 @@ static DWORD WINAPI warm_main(void *arg) {
             }
 again:
     for (;;) {
-        if (!worker && id >= (warm_urgent ? warm_threads_all : warm_threads_bg)) {   /* (this thread rests: nothing waits for the list) */
+        if (!worker && id >= (warm_urgent ? warm_threads_wait : warm_threads_bg)) {   /* (this thread rests: nothing waits for the list) */
             Sleep(25);
             if (!warm_work_left()) break;
             if (!warm_workers && InterlockedCompareExchange(&warm_workers, 1, 0) == 0) worker = 1;   /* (no worker left: this one) */
@@ -5297,7 +5298,13 @@ static void vk_warm_gate(void) {
     double limit_s = set && *set ? atof(set) : 0;
     prepare_wait();   /* (the loading screen shows "Preparing shaders N%" while a cold cache is made) */
     warm_note_end();
-    if ((set && *set && limit_s <= 0) || !warm_running || !warm_nrecords || !warm_ngroups) { InterlockedExchange(&warm_urgent, 0); return; }
+#ifndef _WIN32
+    u32 after = rt_cpu_count() > 3 ? rt_cpu_count() - 2 : 1;
+    if (getenv("SSBU_VK_WARM_THREADS") || after > warm_threads_all) after = warm_threads_all;
+#else
+    u32 after = warm_threads_all;
+#endif
+    if ((set && *set && limit_s <= 0) || !warm_running || !warm_nrecords || !warm_ngroups) { InterlockedExchange(&warm_urgent, 0); warm_threads_wait = after; return; }
     u64 t0 = GetTickCount64();
     watchdog_pause(1);
     const WarmGroup *b = &warm_groups[WG_BOOT];
@@ -5316,6 +5323,7 @@ static void vk_warm_gate(void) {
     display_loading_note(NULL);
     watchdog_pause(0);
     InterlockedExchange(&warm_urgent, 0);   /* (behind the menus from here: warm_threads_bg of the threads) */
+    warm_threads_wait = after;
     fprintf(stderr, "[vulkan] shader loading: the first frame waited %.1f s for the warm start (%ld of the %u records first needed, "
             "%lld pipelines made of %u listed so far; %u threads, %u of them behind the menus)\n", (GetTickCount64() - t0) / 1000.0, (long)b->done, b->n,
             (long long)vk_stat_warm_pipelines, warm_nrecords, warm_threads_all, warm_threads_bg);
@@ -5609,7 +5617,9 @@ static void warm_start(void) {
     u32 cpus = rt_cpu_count();
     warm_threads_all = cpus > 3 ? cpus - 2 : 1;
 #ifndef _WIN32
-    if (vk_warm_only()) warm_threads_all = cpus;   /* (Prepare Shaders' step, nothing else runs: it has a low priority of its own) */
+    /* (Every processor until the first frame: nothing else has work then, and four processors made the menus' 1,032 pipelines
+     * in 19 s where two took 40. After it, as on Windows: vk_warm_gate.) */
+    warm_threads_all = cpus;
 #endif
     if (getenv("SSBU_VK_WARM_THREADS") && atoi(getenv("SSBU_VK_WARM_THREADS")) > 0) warm_threads_all = (u32)atoi(getenv("SSBU_VK_WARM_THREADS"));
     if (warm_threads_all > 32) warm_threads_all = 32;
@@ -5620,6 +5630,7 @@ static void warm_start(void) {
     if (limits_integrated) warm_threads_bg = 1;
     if (getenv("SSBU_VK_WARM_BG") && atoi(getenv("SSBU_VK_WARM_BG")) > 0) warm_threads_bg = (u32)atoi(getenv("SSBU_VK_WARM_BG"));
     if (warm_threads_bg > warm_threads_all) warm_threads_bg = warm_threads_all;
+    warm_threads_wait = warm_threads_all;
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
     InterlockedExchange(&warm_running, (LONG)warm_threads_all);
     warm_tries = tries;
@@ -7771,6 +7782,9 @@ static void trial_undo(void) {   /* (the start declined or failed: no strike) */
 }
 
 #ifndef _WIN32
+/* The player closed the window (linux/window.c). Before the first frame there was only the shader loading to see: no word
+ * against Vulkan, so no strike - two of them and auto would draw with DXVK from then on, whose shaders are not prepared. */
+void vk_window_closed(void) { if (!gfx_stat_presented) trial_undo(); }
 static void exit_now(int code, void *unused) {
     (void)unused;
     prep_child_stop();
@@ -8091,6 +8105,9 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     makers_start();
     warm_start();
     if (limits_vendor == 0x10de) nv_cache_check(1);
+#ifndef _WIN32
+    if (vk_warm_only()) vk_warm_only_run();   /* (here, not at the first present: the game's own start took a core and five seconds for nothing) */
+#endif
     return &VULKAN;
 }
 
