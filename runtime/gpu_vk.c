@@ -8797,19 +8797,21 @@ static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_al
             p0 / 1048576.0, p1 / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
 }
 /* (any thread; pc_state 3, this thread the one bringing it back) The file's cache made again, the small one merged in. A file that cannot
- * be read just now (another program holds it, too little memory) is tried again, PC_TRIES times in all; and a fight that begins
- * meanwhile ends the try: nothing is read, made or swapped in it. Until then the small one stays in use (pc_state 2 again, pipeline_cache_drop_tick starts the next try). closing: no fight is
- * waited for, and the tries come one after the other (pipeline_cache_back). */
+ * be read just now (another program holds it, too little memory) is tried again, PC_TRIES times in all; and a match that is set up
+ * meanwhile, or the close, ends the try: nothing is read or swapped in its loading or its fight. Until then the small one stays in use
+ * (pc_state 2 again, pipeline_cache_drop_tick starts the next try). closing: no match is waited for, and the tries come one after the
+ * other (pipeline_cache_back). */
 #define PC_TRIES 12
 #define PC_AGAIN_MS 5000
 static volatile LONG64 pc_again_at;   /* (GetTickCount64: a way back that did not come through is tried again from then on; 0: none) */
+static LONG pc_tries;
+static int pc_restore_stops(void) { return pc_ending || game_fight_on_vk() || match_no_save(); }
 static void pc_restore_later(u64 t0) {
-    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: a fight began before the pipeline cache was back (%.0f ms): after the fight\n", (rt_clock_ns() - t0) / 1e6);
+    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: a %s before the pipeline cache was back (%.0f ms): after it\n", pc_ending ? "close came" : "match began", (rt_clock_ns() - t0) / 1e6);
     InterlockedExchange64(&pc_again_at, (LONG64)GetTickCount64());
     InterlockedExchange(&pc_state, 2);
 }
 static void pc_restore(int closing) {
-    static int tries;
     u64 t0 = rt_clock_ns(), p0 = private_bytes();
     void *initial = NULL;
     size_t size = 0;
@@ -8821,7 +8823,7 @@ static void pc_restore(int closing) {
         if (n > 0 && (initial = malloc((size_t)n))) {
             const char *slow = getenv("SSBU_VK_TEST_SLOW_READ");   /* (tests: ms a piece, a slow disk) */
             size_t at = 0, piece = 4u << 20;
-            while (at < (size_t)n && (closing || !game_fight_on_vk())) {
+            while (at < (size_t)n && (closing || !pc_restore_stops())) {
                 size_t want = (size_t)n - at < piece ? (size_t)n - at : piece;
                 if (fread((char *)initial + at, 1, want, f) != want) break;
                 at += want;
@@ -8832,14 +8834,14 @@ static void pc_restore(int closing) {
         fclose(f);
     }
     u64 tr = rt_clock_ns() - t0;
-    if (!closing && game_fight_on_vk()) { free(initial); pc_restore_later(t0); return; }
+    if (!closing && pc_restore_stops()) { free(initial); pc_restore_later(t0); return; }
     VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, size, initial};
     VkPipelineCache big = VK_NULL_HANDLE;
     int ok = size && vkCreatePipelineCache(device, &pcci, NULL, &big) == VK_SUCCESS;
     free(initial);
-    if (!ok && ++tries < PC_TRIES) {
+    if (!ok && ++pc_tries < PC_TRIES) {
         InterlockedIncrement(&pc_unread);
-        fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache file could not be read back (try %d of %d): tried again\n", tries, PC_TRIES);
+        fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache file could not be read back (try %d of %d): tried again\n", (int)pc_tries, PC_TRIES);
         InterlockedExchange64(&pc_again_at, (LONG64)GetTickCount64() + PC_AGAIN_MS);
         InterlockedExchange(&pc_state, 2);
         return;
@@ -8851,12 +8853,22 @@ static void pc_restore(int closing) {
         fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache file could not be read back (%s): the cache in use is not saved this run\n", pipeline_cache_path);
         return;
     }
-    tries = 0;
+    pc_tries = 0;
     size_t covered = pc_size_of(big);   /* (before what was made meanwhile is merged in: that is not in the file) */
-    /* (Tried, not waited for, as in pc_drop: a waiting exclusive lock holds up every maker after it, the drawing thread too.) */
+    /* (Tried, not waited for, as in pc_drop: a waiting exclusive lock holds up every maker after it, the drawing thread too.
+     * The warm threads work now, and with several of them there may never be a moment without one: they are asked for room, as by a save.) */
     int locked = 0;
+    u64 tw = rt_clock_ns();
     if (closing) { AcquireSRWLockExclusive(&pc_lock); locked = 1; }
-    else while (!game_fight_on_vk() && !(locked = TryAcquireSRWLockExclusive(&pc_lock))) Sleep(1);
+    else while (!pc_restore_stops()) {
+        if (pc_save_begin(SAVE_WAIT_MS, 0)) {
+            for (int k = 0; k < 20 && !(locked = TryAcquireSRWLockExclusive(&pc_lock)); k++) Sleep(1);
+            if (locked) break;
+            pc_save_end();
+        }
+        Sleep(20);
+    }
+    tw = rt_clock_ns() - tw;
     if (!locked) {
         vkDestroyPipelineCache(device, big, NULL);
         pc_restore_later(t0);
@@ -8871,6 +8883,7 @@ static void pc_restore(int closing) {
     pipeline_cache = big;
     pc_play = VK_NULL_HANDLE;
     ReleaseSRWLockExclusive(&pc_lock);
+    if (!closing) pc_save_end();
     tl = rt_clock_ns() - tl;
     u64 made = pc_made_now() - pc_made_drop;
     if (play) vkDestroyPipelineCache(device, play, NULL);
@@ -8881,9 +8894,9 @@ static void pc_restore(int closing) {
     InterlockedExchange64(&pc_again_at, 0);
     InterlockedExchange(&pc_state, 0);
     fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache back (%.1f MB read in %.0f ms, %llu pipelines made while dropped, their cache "
-            "%.1f KB merged %s: %llu -> %llu bytes, %.2f ms under the lock): private %.0f -> %.0f MB, %.0f ms in all\n", size / 1048576.0, tr / 1e6,
+            "%.1f KB merged %s: %llu -> %llu bytes, waited %.0f ms for pipelines being made, %.2f ms under the lock): private %.0f -> %.0f MB, %.0f ms in all\n", size / 1048576.0, tr / 1e6,
             (unsigned long long)made, play_size / 1024.0, merged == VK_SUCCESS ? "in" : "NOT (they are made again next time)", (unsigned long long)size,
-            (unsigned long long)big_size, tl / 1e6, p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6);
+            (unsigned long long)big_size, tw / 1e6, tl / 1e6, p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6);
 }
 static DWORD WINAPI pc_restore_thread(void *arg) {
     (void)arg;
@@ -8907,6 +8920,7 @@ static int pipeline_cache_back(void) {   /* (1: nothing to save - dropped with n
         if (InterlockedExchange(&made_due, 0)) warm_note_made();
         return 1;
     }
+    pc_tries = 0;
     for (int i = 0; i < PC_TRIES && InterlockedCompareExchange(&pc_state, 3, 2) == 2; i++) {
         pc_restore(1);
         if (pc_state == 2) Sleep(500);
@@ -8927,7 +8941,7 @@ static volatile int pc_clear;    /* (the game's fight flag seen cleared since th
 static void pipeline_cache_drop_tick(void) {
     static u32 off_frames;
     pc_mode_read();
-    if (!pc_drop_mode || pc_lost) return;
+    if (!pc_drop_mode || pc_lost || pc_ending) return;
     if (!game_fight_on()) pc_clear = 1;
     if (match_no_fight && InterlockedExchange(&match_no_fight, 0)) pc_fought = pc_state == 2;   /* (dropped for a match whose fight never came: no save until it is back) */
     if (game_fight_on_vk()) { off_frames = 0; if (pc_clear) pc_fought = pc_state == 2; return; }
@@ -8943,7 +8957,8 @@ static void pipeline_cache_drop_tick(void) {
         pc_fought = 0;
         InterlockedExchange64(&pc_again_at, 0);
         HANDLE t = CreateThread(NULL, 0, pc_restore_thread, NULL, 0, NULL);
-        if (t) CloseHandle(t); else InterlockedExchange(&pc_state, 2);
+        if (t) CloseHandle(t);
+        else { InterlockedExchange64(&pc_again_at, (LONG64)GetTickCount64() + PC_AGAIN_MS); InterlockedExchange(&pc_state, 2); }
     }
 }
 
