@@ -90,6 +90,7 @@ typedef struct {
     double t_go, t_end, load_ms, load_max, shader_ms;
     Times ft;
     unsigned rbt[FT_BUCKETS], rtt[RTT_MS], depth_max;
+    unsigned long long tex_back, tex_back_mb, tex_again, tex_again_before;   /* (fight_textures) */
     unsigned long long shaders, rollbacks, again_frames, over, rtts, max_at;   /* (max_at: the longest frame, counted from the first after GO) */
     PerfFightNet net;
 } Fight;
@@ -145,6 +146,8 @@ static void fight_line(FILE *f, const Fight *x) {
     fprintf(f, ",\"late_pct\":%.3f,\"stutters\":%llu,", x->ft.frames ? 100.0 * (double)x->ft.late / (double)x->ft.frames : 0.0, x->ft.stutters);
     hist_print(f, x->ft.hist);
     fprintf(f, "\"shader_compiles\":%llu,\"shader_hitch_ms\":%.0f,", x->shaders, x->shader_ms);
+    if (x->tex_back || x->tex_again || x->tex_again_before)
+        fprintf(f, "\"tex_back\":%llu,\"tex_back_mb\":%llu,\"tex_remade_before\":%llu,\"tex_remade\":%llu,", x->tex_back, x->tex_back_mb, x->tex_again_before, x->tex_again);
     if (x->rollbacks)
         fprintf(f, "\"rb_rollbacks\":%llu,\"rb_frames_again\":%llu,\"rb_depth_max\":%u,\"rb_tick_p50\":%.2f,\"rb_tick_p99\":%.2f,\"rb_over\":%llu,",
                 x->rollbacks, x->again_frames, x->depth_max, pct(x->rbt, x->rollbacks, 0.50), pct(x->rbt, x->rollbacks, 0.99), x->over);
@@ -202,8 +205,21 @@ static void fight_now_write(void) {
     MoveFileExA(NOW_FILE ".tmp", NOW_FILE, MOVEFILE_REPLACE_EXISTING);
 }
 #endif
+/* The renderers' old textures (gpu_texture_keep.h: they count, on the thread that shows the frames): given back since the
+ * fight before this one, and made again, in the way here and in the fight itself. */
+unsigned long long gfx_stat_tex_back, gfx_stat_tex_back_bytes, gfx_stat_tex_remade;
+static void fight_textures(int over) {
+    static unsigned long long back, bytes, again;
+    if (over) { cur.tex_again = gfx_stat_tex_remade - again; back = gfx_stat_tex_back; bytes = gfx_stat_tex_back_bytes; }
+    else {
+        cur.tex_back = gfx_stat_tex_back - back; cur.tex_back_mb = (gfx_stat_tex_back_bytes - bytes) >> 20;
+        cur.tex_again_before = gfx_stat_tex_remade - again;
+    }
+    again = gfx_stat_tex_remade;
+}
 static void fight_done(int quit) {
     in_fight = 0;
+    fight_textures(1);
     InterlockedExchange(&live_on, 0);
     if (done_state) return;   /* (the fight before still being written, a disk that answers after minutes: this one is not kept) */
     cur.end_quit = quit;
@@ -235,6 +251,7 @@ static void fight_frame(double now, double dt) {
         memcpy(cur.chara, setup.chara, sizeof cur.chara);
         cur.online = (int)flag_online; cur.t_go = cur.t_end = now;
         setup.loading = 0; load_max = 0; off_frames = 0; in_fight = 1;
+        fight_textures(0);
     }
 }
 /* hle_fight_test.c, the game's thread: a player's record is built for the next fight (idx 0, the first: with its stage) */

@@ -24,6 +24,7 @@
 #include "gpu_shader.h"
 #include "gpu_shader_cache.h"
 #include "gpu_texture.h"
+#include "gpu_texture_keep.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
 #include "kernel_watch.h"   /* (kernel_write_watch) */
@@ -99,6 +100,7 @@ typedef struct Surface {
 static Surface surfaces[2048];
 static u32 nsurfaces;
 static void bury(void *object);   /* (released after the frame is presented) */
+static u64 card_bytes;   /* (the card's own memory: the device's start) */
 static u64 tick;
 
 /* Maxwell render target formats (color) to DXGI. */
@@ -799,6 +801,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
     DXGI_ADAPTER_DESC ad;
     memset(&ad, 0, sizeof ad);
     int nvidia = SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &ad)) && ad.VendorId == 0x10DE;
+    card_bytes = ad.DedicatedVideoMemory;
     char name[128];
     {
         size_t i = 0;
@@ -4579,6 +4582,7 @@ typedef struct Texture {
     ID3D11Texture2D *tex;
     struct AsyncDecode *dec;   /* its sRGB BC decode queued (see AsyncDecode) */
     u64 used, asked;       /* (asked: the frame the write watch was last asked about it, gfx_stat_presented) */
+    u64 bytes;             /* on the card, about (a decoded one is bigger than the game's) */
 } Texture;
 static Texture textures[4096];
 static u32 ntextures;
@@ -4684,6 +4688,28 @@ static void texture_index_add(Texture *t) {
             if (textures[i].srv && &textures[i] != t) { texture_index_put(&textures[i]); texture_index_adds++; }
     }
     texture_index_put(t);
+}
+
+/* Old textures given back, a few a frame shown (gpu_texture_keep.h says which and when). Just after forget_draw_state:
+ * nothing of the draws' bindings names one any more, and Direct3D keeps what the GPU still reads. */
+static TexKeep tex_keep;
+static void textures_give_back(void) {
+    if (!tex_keep.on) tex_keep_start(&tex_keep, card_bytes);
+    if (!tex_keep_frame(&tex_keep, tick)) return;
+    for (int looks = 0, drops = 0; looks < TEX_KEEP_LOOKS && drops < TEX_KEEP_DROPS; looks++) {
+        int i = tex_keep_next(&tex_keep, ntextures);
+        if (i < 0) break;
+        Texture *t = &textures[i];
+        if (!t->srv) continue;
+        if (!tex_keep_old(&tex_keep, t->used)) { tex_keep.pass_bytes += t->bytes; continue; }
+        tex_keep_dropped(&tex_keep, t->guest, t->tic, t->bytes);
+        decode_cancel(&t->dec);
+        bury(t->srv);
+        bury(t->tex);
+        t->srv = NULL;
+        t->tex = NULL;
+        drops++;
+    }
 }
 
 static int depth_sampling = -1;   /* depth buffers as textures (shadow maps, ...); SSBU_NO_DEPTH_SAMPLING or F5: off */
@@ -4855,6 +4881,7 @@ static void apply_ready_decode(Texture *t) {
             bury(t->tex);
             t->srv = srv;
             t->tex = tex;
+            t->bytes = (u64)dec->d.width * dec->d.height * 4 * dec->layers * (dec->levels > 1 ? 4 : 3) / 3;
         }
     }
     decode_free(dec);
@@ -4974,9 +5001,10 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
             ID3D11Texture3D_Release(tex3); t->srv = NULL; return NULL;
         }
         t->tex = (ID3D11Texture2D *)tex3;   /* only ever released, and skipped by captures */
-        t->guest = g; t->size = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented;
+        t->guest = g; t->size = t->bytes = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented;
         memcpy(t->tic, tic, 32); t->sample_hash = sh; t->used = ++tick;
         gfx_stat_textures++;
+        tex_keep_made(g, tic);
         return t->srv;
     }
     u32 levels = d.levels, max_levels = 1;
@@ -5129,8 +5157,10 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
         ID3D11Texture2D_Release(t->tex); t->tex = NULL; t->srv = NULL; return NULL;
     }
     t->guest = g; t->size = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented;
+    t->bytes = cpu_bc ? (u64)d.width * d.height * 4 * layers * (levels > 1 ? 4 : 3) / 3 : size;
     memcpy(t->tic, tic, 32); t->sample_hash = sh; t->used = ++tick;
     gfx_stat_textures++;
+    tex_keep_made(g, tic);
     return t->srv;
 }
 
@@ -7318,6 +7348,7 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
     if (draw_logging) save_sampled();
     forget_draw_state();
     gfx_stat_presented++;
+    textures_give_back();
     release_graves();
     /* A new picture shape: the 16:9-shaped targets made again at its width. A new render scale (menu, window
      * size, shape; never inside an online fight, where a hitch is both players'): every target made again. */

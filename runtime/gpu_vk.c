@@ -38,6 +38,7 @@
 #include "gpu_shader_cache.h"
 #include "gpu_spirv.h"
 #include "gpu_texture.h"
+#include "gpu_texture_keep.h"
 #include "gpu_vulkan.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
@@ -194,22 +195,26 @@ static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
             a->ptr = chunks[i].map ? chunks[i].map + a->off : NULL;
             return 1;
         }
-    if (nchunks == sizeof chunks / sizeof *chunks) return 0;
-    Chunk *c = &chunks[nchunks];
+    u32 at = 0;
+    while (at < nchunks && chunks[at].mem) at++;   /* (a place chunks_give_back emptied, else a new one) */
+    if (at == sizeof chunks / sizeof *chunks) return 0;
+    Chunk *c = &chunks[at];
     VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, CHUNK_SIZE, (uint32_t)type};
     vk_allocs++;
-    if (vkAllocateMemory(device, &mai, NULL, &c->mem) != VK_SUCCESS) return 0;
+    if (vkAllocateMemory(device, &mai, NULL, &c->mem) != VK_SUCCESS) { c->mem = VK_NULL_HANDLE; return 0; }
     c->type = (uint32_t)type;
     c->nfree = 0;
     c->map = NULL;
     if (mappable && vkMapMemory(device, c->mem, 0, VK_WHOLE_SIZE, 0, (void **)&c->map) != VK_SUCCESS) c->map = NULL;
     if ((host && !c->map) || !range_insert(c, 0, (Range){0, CHUNK_SIZE}) || !chunk_take(c, mr->size, align, &a->off)) {
         vkFreeMemory(device, c->mem, NULL);
+        c->mem = VK_NULL_HANDLE; c->type = ~0u; c->nfree = 0; c->map = NULL;
         return 0;
     }
     vk_stat_device_bytes += CHUNK_SIZE;
     a->mem = c->mem;
-    a->chunk = (int)nchunks++;
+    a->chunk = (int)at;
+    if (at == nchunks) nchunks++;
     a->ptr = c->map ? c->map + a->off : NULL;
     return 1;
 }
@@ -220,6 +225,22 @@ static void dev_free(Alloc *a) {
     if (a->chunk < 0) { vkFreeMemory(device, a->mem, NULL); vk_stat_device_bytes -= a->size; }
     else chunk_give(&chunks[a->chunk], a->off, a->size);
     memset(a, 0, sizeof *a);
+}
+
+/* A chunk with nothing left in it goes back to the driver: one a call, and one empty one stays for what comes next. Its
+ * place in chunks[] stays too (an Alloc names its chunk by it). What was in it was let go of by the graves, so the GPU
+ * is done with all of it. Called by textures_give_back alone: in menus and loading. */
+static u64 vk_stat_chunks_back;
+static void chunks_give_back(void) {
+    int empty = -1, spare = 0;
+    for (u32 i = 0; i < nchunks; i++)
+        if (chunks[i].mem && chunks[i].nfree == 1 && chunks[i].free[0].size == CHUNK_SIZE) { spare++; empty = (int)i; }
+    if (spare < 2) return;
+    Chunk *c = &chunks[empty];
+    vkFreeMemory(device, c->mem, NULL);
+    c->mem = VK_NULL_HANDLE; c->type = ~0u; c->nfree = 0; c->map = NULL;
+    vk_stat_device_bytes -= CHUNK_SIZE;
+    vk_stat_chunks_back++;
 }
 
 /* An image in device memory, in the GENERAL layout once the command buffer runs (from `c`). */
@@ -1485,6 +1506,7 @@ static void vk_warm_gate(void);   /* (the shader loading at the first present) *
 static int vk_gated;   /* (the first present's shader loading done: what is made from here on is made during play) */
 static void residents_retire(void);
 static void vk_present_(u64 guest, u32 width, u32 height);
+static void textures_give_back(void);   /* (with the texture cache) */
 static void trial_passed(void);
 static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char *detail);
 static const char *vk_detail(int details);
@@ -1676,6 +1698,7 @@ static void vk_present_(u64 guest, u32 width, u32 height) {
             scaled_size(surfaces[i].width, surfaces[i].height, &w, &h);
             if (w != surfaces[i].hw || h != surfaces[i].hh) release_surface(&surfaces[i]);
         }
+    textures_give_back();
     residents_retire();
     pipeline_cache_tick();
     leave();
@@ -3348,6 +3371,30 @@ static void texture_drop(Texture *t) {
     memset(&t->alloc, 0, sizeof t->alloc);
 }
 
+/* Old textures given back, a few a frame shown (gpu_texture_keep.h says which and when), and the memory chunks they
+ * leave empty. Between frames: no draw is being put together, and the graves keep an image until the GPU is done with it. */
+static TexKeep tex_keep;
+static void textures_give_back(void) {
+    if (!tex_keep.on) {
+        u64 card = 0;
+        for (u32 i = 0; i < memory_props.memoryHeapCount; i++)
+            if ((memory_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && memory_props.memoryHeaps[i].size > card) card = memory_props.memoryHeaps[i].size;
+        tex_keep_start(&tex_keep, card);
+    }
+    if (!tex_keep_frame(&tex_keep, tick)) return;
+    for (int looks = 0, drops = 0; looks < TEX_KEEP_LOOKS && drops < TEX_KEEP_DROPS; looks++) {
+        int i = tex_keep_next(&tex_keep, ntextures);
+        if (i < 0) break;
+        Texture *t = &textures[i];
+        if (!t->image) continue;
+        if (!tex_keep_old(&tex_keep, t->used)) { tex_keep.pass_bytes += t->alloc.size; continue; }
+        tex_keep_dropped(&tex_keep, t->guest, t->tic, t->alloc.size);
+        texture_drop(t);
+        drops++;
+    }
+    chunks_give_back();
+}
+
 /* The view a shader declaring a texture of type `type` (TEX_*) reads it through, or NULL. */
 static VkImageView texture_view(Texture *t, u32 type) {
     type &= 7;
@@ -3632,6 +3679,7 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
     if (want1d) vk_stat_textures_1d++;
     t->is3d = is3d; t->cube = cube; t->levels = levels; t->layers = layers; t->format = format; t->map = map;
     vk_stat_textures++;
+    tex_keep_made(g, tic);
     tex_gen++;
     got_texture = t;
     return texture_view(t, shader_type);
@@ -7225,6 +7273,9 @@ static void vk_status_lines(void) {
         u32 n = blocks_now(&bytes);
         fprintf(stderr, "[status] vulkan upload memory: %u blocks, %llu MB; %llu given back so far (%llu MB)\n", n,
                 (unsigned long long)(bytes >> 20), (unsigned long long)vk_stat_blocks_back, (unsigned long long)(vk_stat_blocks_back_bytes >> 20));
+        fprintf(stderr, "[status] textures kept: %llu MB of a budget of %llu; %llu given back so far (%llu MB), %llu of them made again; %llu memory chunks given back\n",
+                (unsigned long long)(tex_keep.bytes >> 20), (unsigned long long)(tex_keep.budget >> 20), gfx_stat_tex_back, gfx_stat_tex_back_bytes >> 20,
+                gfx_stat_tex_remade, (unsigned long long)vk_stat_chunks_back);
     }
     present_spacing_report();
     {
