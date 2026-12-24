@@ -1238,7 +1238,7 @@ static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 
  * that come and go in the middle of holds, saves and loads. */
 #define TEST_MAKER 2ull
 void rb_thread_record(void *kthread);   /* (hle_rb_state.c) */
-void rb_thread_ended(void);             /* (likewise: the calling thread is held no more) */
+void *rb_thread_ended(void);            /* (likewise: the calling thread is held no more; -> its scratch stack, to give back) */
 static DWORD WINAPI thread_main(LPVOID param);
 static void thread_test(void) {
     static int done;
@@ -1290,7 +1290,7 @@ static _Noreturn void exit_thread(KThread *t) {
         if (trace) fprintf(stderr, "[rb-io] guest thread %u ends (entry %#llx)\n", (unsigned)t->id, (unsigned long long)t->entry);
     }
     sleep_thread_cleanup();
-    rb_thread_ended();
+    void *scratch = rb_thread_ended();
     EnterCriticalSection(&klock);
     t->exited = 1;
     ended[t->place] = 1;
@@ -1299,6 +1299,7 @@ static _Noreturn void exit_thread(KThread *t) {
     if (recycle) release(index_of(t->handle));   /* (freed now if its handle was closed already) */
     LeaveCriticalSection(&klock);
     if (io && kernel_rb_io_leave) kernel_rb_io_leave(io);
+    if (scratch) VirtualFree(scratch, 0, MEM_RELEASE);   /* (only now: a hold waits for this thread until it counts as ended) */
 #ifndef _WIN32
     if (exit_point) RT_LONGJMP(*exit_point, 1);
 #endif
