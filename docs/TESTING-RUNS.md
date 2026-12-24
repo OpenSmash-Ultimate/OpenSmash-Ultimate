@@ -260,6 +260,7 @@ The Vulkan back end ([`gpu_vk.c`](../runtime/gpu_vk.c)) is chosen with `SSBU_REN
 | `SSBU_VK_WARM_KEEP=<n>` | How many pipelines stay in memory (default 6000: the menus', any fight's, this match's and the one's before); the others are made for the driver's disk cache and given back. `all`: every one is kept. |
 | `SSBU_VK_REST_OUTSIDE=1` or `0` | Which process makes the pipelines of no match of this game's. `1`: the launcher's windowless pass alone, on any card (the default with NVIDIA's driver on Windows); the game makes the menus', any fight's and its matches' own. `0`: both, as before, and a crash of the pass ends it. |
 | `SSBU_VK_TEST_CRASH=<sum>` | The windowless pass ends at the pipeline with that record sum as if the graphics driver had crashed there: it must be started again and go on without what it was making. |
+| `SSBU_VK_SAVE_APART=0` | The pipeline cache is saved while pipelines are being made, as before. Unset, a save waits up to a second for those at the driver, the warm threads take no new one meanwhile, and it is tried again five seconds later when a draw needs one. |
 | `SSBU_CSS_HINT=0` | The fighter under a select screen's cursor is not made ahead. `SSBU_CSS_LOG=1` lists the pictures the game asks for. |
 | `SSBU_VK_CLEAN_NET=1` | The memory clean-up before a networked match too. |
 | `SSBU_VK_WARM_BG=<n>` | How many warm threads work behind the menus (default: a quarter of the processors; 1 on integrated graphics, which share the processor's power budget, #428). |
