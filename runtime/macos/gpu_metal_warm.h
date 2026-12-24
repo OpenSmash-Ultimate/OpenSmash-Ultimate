@@ -347,7 +347,10 @@ static LONG warm_next(u32 thread, int *keep) {
         if (!best) break;
         i = warm_from(best, 1);
     }
-    if (i < 0 && !fight) i = warm_from(&warm_groups[WG_PLAYED], 1);
+    if (i < 0 && !fight && (i = warm_from(&warm_groups[WG_PLAYED], 1)) >= 0 && warm_recs[i].vs.stage != SHADER_COMPUTE) {
+        warm_keep[i] = 0;   /* (for Metal's cache too: a compute program alone is worth its place) */
+        *keep = 0;
+    }
     if (i < 0 && !fight && !urgent && thread < warm_thread_base && ![NSProcessInfo processInfo].lowPowerModeEnabled) {   /* (for Metal's cache) */
         *keep = 0;
         for (u32 g = WG_FIGHTER; g < warm_ngroups && i < 0; g++) if (warm_groups[g].kind != WG_PAIR && warm_groups[g].kind != WG_MAYBE) i = warm_from(&warm_groups[g], 0);
