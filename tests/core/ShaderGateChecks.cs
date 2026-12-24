@@ -159,6 +159,18 @@ static class ShaderGateChecks
             g.Built();
             Is(g.Answered(ShaderState.Parse(Json("needed")), t) == ShaderGate.Next.Start && !g.Open, "until a build: then they are prepared");
 
+            // mods installed while the shaders are prepared: the run ends without theirs, and another follows; one that still leaves some is a failure
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t);
+            g.Built();
+            Is(g.Ended(0) == ShaderGate.Next.Ask && g.Answered(ShaderState.Parse(Json("needed")), t) == ShaderGate.Next.Start && !g.Open, "new ones came during the run: a second run");
+            Is(g.Ended(0) == ShaderGate.Next.Ask && g.Answered(ShaderState.Parse(Json("needed")), t) == ShaderGate.Next.Nothing && g.Now == ShaderGate.Phase.Failed, "and not a third without a word");
+
+            // a run that writes once, in its first second, and then hangs
+            File.WriteAllText(file, Json("failed"));
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t); now = t;
+            File.WriteAllText(file, Json("running", 1, 10));
+            Is(Looks(true, 130) == ShaderGate.Next.Stop && g.Ended(ShaderGate.Hung) == ShaderGate.Next.Nothing && g.Why.Contains("no sign of life"), "written once, then silent: no sign of life, not \"never written\"");
+
             // a launcher newer than its folder
             Directory.CreateDirectory(Path.Combine(root, "tools"));
             string tool = Path.Combine(root, "tools", "shader_aot.py");

@@ -62,6 +62,7 @@ public partial class LauncherForm
         }
     }
 
+    bool _gateMods;          // (the mods were being changed at the last tick)
     bool _olderShaderTool;   // (said once in the log)
     ShaderState? ShaderAnswer()
     {
@@ -128,6 +129,9 @@ public partial class LauncherForm
     void GateTick()
     {
         if (IsDisposed || !_built) return;
+        bool mods = _modsBusy, changed = _gateMods && !mods;
+        _gateMods = mods;
+        if (changed) { Gate.Built(); AskShadersIfNeeded(); return; }   // (mods installed, updated or removed: they can bring shaders of their own)
         if (_gateLater > 0)
         {
             if (--_gateLater == 0) AskShadersIfNeeded();

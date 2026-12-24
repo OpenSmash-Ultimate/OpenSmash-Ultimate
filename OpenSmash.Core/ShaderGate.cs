@@ -88,6 +88,7 @@ namespace OpenSmash.Core
         int _same, _stops;
         bool _wrote;      // (this run has changed prepared.json)
         string _hang = "";
+        bool _more;       // (Built during a run: it ends without the new shaders, which is no failure)
         const int MostStops = 5;
         bool _replaced;   // (a "running" that says nothing new was started over, once)
 
@@ -154,7 +155,7 @@ namespace OpenSmash.Core
         }
 
         /// <summary>another run begins: the silence of the one before is not its own</summary>
-        void Fresh() { _movedAt = _lifeAt = null; _wrote = false; }
+        void Fresh() { _movedAt = _lifeAt = null; _wrote = _more = false; _seen = ShaderState.Read(_root); }   // (_seen: what is written there from now on is the new run's)
 
         void Show(ShaderState s)
         {
@@ -174,7 +175,7 @@ namespace OpenSmash.Core
             }
             _looked = nowUtc;
             var s = ShaderState.Read(_root);
-            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; if (_lifeAt != null) _wrote = true; _lifeAt = nowUtc; if (s.State == "running") Show(s); }
+            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; _wrote = true; _lifeAt = nowUtc; if (s.State == "running") Show(s); }
             _lifeAt ??= nowUtc;
             var work = s == null ? _moved : (s.State, s.Done, s.Total, s.What);
             if (_movedAt == null || work != _moved) { _moved = work; _movedAt = nowUtc; }
@@ -191,13 +192,14 @@ namespace OpenSmash.Core
         /// launcher stopped it itself, for a build say</summary>
         public Next Ended(int? exit, bool byUs = false)
         {
+            bool more = _more;
             Fresh();
             _stops = exit == Stopped && !byUs ? _stops + 1 : 0;
             LaterSeconds = _stops > 1 ? 60 : 5;
             if (exit == Stopped) return _stops < MostStops ? Next.Later   // (closed from outside, say: no failure, the next run carries on)
                                       : Failed("other", $"it was stopped {MostStops} times in a row", _fails + 1);
             if (exit == Hung) return Failed("other", _hang, _fails + 1);
-            if (exit == 0) { _finished = true; return Next.Ask; }
+            if (exit == 0) { _finished = !more; return Next.Ask; }
             string code = exit switch { 10 => "disk_full", 11 => "driver", 12 or null => "program", 13 => "no_vulkan", _ => "other" };
             var s = ShaderState.Read(_root);
             Failed(code, s?.State == "failed" ? s.Why : "", Math.Max(_fails + 1, s?.State == "failed" ? s.Tries : 0));
@@ -218,7 +220,7 @@ namespace OpenSmash.Core
         public bool PlayAnyway() => _anyway = CanPlayAnyway;
 
         /// <summary>the game was built or updated: what is needed now is asked and prepared as at the start, PLAY ANYWAY or not</summary>
-        public void Built() => _anyway = false;
+        public void Built() { _anyway = false; _more = Now == Phase.Preparing; }
 
         public bool Anyway => _anyway && Now == Phase.Failed;
 
