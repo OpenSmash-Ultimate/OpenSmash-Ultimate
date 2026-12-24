@@ -1308,6 +1308,35 @@ static void settle_page(u8 *p, int now, int to_shadow) {
     mstat.whole_pages++;
 }
 
+/* (SSBU_RB_SETTLE_RUNS, on unless 0 on Linux, off unless 1 elsewhere) A load commits again and gives back pages in
+ * whole runs: the renderer asked once for a run (gpu_memory_unmapping looks through every GPU allocation: some 10 us, for each
+ * page before), one decommit for it. 2,112 pages - a stage or a fighter's move that takes some MB - cost a load 26 ms. */
+static int settle_runs(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("SSBU_RB_SETTLE_RUNS");
+#ifdef __linux__
+        on = !(e && *e == '0');
+#else
+        on = e && *e == '1';
+#endif
+    }
+    return on;
+}
+static void settle_give_back(u8 *lo, u8 *hi) {   /* (settle_page's last case, for each page of [lo, hi): there now, not in the shadow) */
+    gpu_memory_unmapping(H2G(lo), (u64)(hi - lo));
+    for (u8 *p = lo; p < hi;) {
+        if (kernel_rb_keep_page(p)) { ld_ev_note(2, p); p += 0x1000; continue; }
+        u8 *q = p + 0x1000;
+        while (q < hi && !kernel_rb_keep_page(q)) q += 0x1000;
+        ld_ev_note(0, p); ld_ev_note(0, q - 0x1000);
+        VirtualFree(p, (SIZE_T)(q - p), MEM_DECOMMIT);
+        for (; p < q; p += 0x1000) sm_gone(p);
+        if (q < hi) { ld_ev_note(2, q); p = q + 0x1000; }   /* (that one is kept, and said so) */
+    }
+    mstat.whole_pages += (u64)(hi - lo) >> 12;
+}
+
 /* Pages in [lo, hi) as they are now, against the shadow (Windows asked about that range only). */
 static void settle_range(u8 *lo, u8 *hi, int to_shadow) {
     MEMORY_BASIC_INFORMATION m;
@@ -1316,6 +1345,20 @@ static void settle_range(u8 *lo, u8 *hi, int to_shadow) {
         u8 *end = (u8 *)m.BaseAddress + m.RegionSize;
         if (end > hi) end = hi;
         int now = rw_committed(&m);
+        if (now && !to_shadow && settle_runs()) {
+            while (p < end) {
+                u8 *q = p;
+                for (; q < end; q += 0x1000) {
+                    Chunk *c = chunk_of(q, 0);
+                    if (is_present(c, c ? (u32)((q - c->base) >> 12) : 0)) break;
+                    sm_present(q);
+                }
+                if (q > p) settle_give_back(p, q);
+                if (q < end) { sm_present(q); settle_page(q, 1, 0); q += 0x1000; }
+                p = q;
+            }
+            continue;
+        }
         if (now) { for (; p < end; p += 0x1000) { sm_present(p); settle_page(p, 1, to_shadow); } continue; }
         if ((sm_on || lazy_pages) && m.State == MEM_COMMIT && m.Protect == PAGE_READONLY && sm_alias(p)) {
             /* (the state map's cold pages: present, and the shadow's own since it made them read-only) */
@@ -1333,6 +1376,20 @@ static void settle_range(u8 *lo, u8 *hi, int to_shadow) {
             u8 *ce = (u8 *)(uintptr_t)((((u64)(uintptr_t)p >> CH_SHIFT) + 1) << CH_SHIFT);
             if (ce > end) ce = end;
             Chunk *c = chunk_of(p, 0);
+            if (c && !to_shadow && settle_runs()) {   /* (its pages committed again in runs, then taken from the shadow as ones that are there) */
+                while (p < ce) {
+                    u8 *q = p;
+                    while (q < ce && is_present(c, (u32)((q - c->base) >> 12)) && !(lazy_pages && sm_alias(q) && sm_bit(sm_lazy, sm_ap(q)))) q += 0x1000;
+                    if (q > p && VirtualAlloc(p, (SIZE_T)(q - p), MEM_COMMIT, PAGE_READWRITE)) {
+                        ld_ev_note(1, p); ld_ev_note(1, q - 0x1000);
+                        for (; p < q; p += 0x1000) { sm_present(p); settle_page(p, 1, 0); }
+                    } else {
+                        if (is_present(c, (u32)((p - c->base) >> 12))) settle_page(p, 0, 0);
+                        p += 0x1000;
+                    }
+                }
+                continue;
+            }
             if (c) for (; p < ce; p += 0x1000) if (is_present(c, (u32)((p - c->base) >> 12))) settle_page(p, 0, to_shadow);
             p = ce;
         }
@@ -3516,7 +3573,8 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     fs_rb_load(s->fs, s->fs_mark);   /* (the RomFS handles as at the save: SSBU_RB_FS_ROM) */
     kmap_refresh();
     double lt_fs = now_ms();
-    if (check_after && age) {   /* (memory and the shadow, after the undo records: contents and presence; after the kernel's map is that state's) */
+    if (check_after) {   /* (memory and the shadow, after the undo records: contents and presence; after the kernel's map is that state's: the check in
+                            * memory_load is before that, and calls pages it committed again present in one of them only) */
         u64 first, lay, bad = shadow_mismatches(&first, &lay);
         fprintf(stderr, "[rb] check after the undo records: %llu pages differ from the shadow (first %#llx), %llu pages' presence differs\n", bad, first, lay);
     }
