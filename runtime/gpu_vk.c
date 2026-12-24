@@ -4926,6 +4926,15 @@ static int prep_run(const char *root) {
     /* (--by-game: the tool pauses while a game runs, and this one is the game, waiting for it; it ends when its parent does) */
     char *argv[] = {py, "-u", tool, "--priority", "low", "--no-warm", "--by-game", NULL};
     extern char **environ;
+    char **env = environ;
+#ifdef __linux__   /* (which vertex programs this game reads, said to the tool alone: no setenv here, other threads may be in getenv) */
+    size_t nenv = 0, k = 0;
+    while (environ[nenv]) nenv++;
+    if (!(env = malloc((nenv + 2) * sizeof *env))) { close(out[0]); close(out[1]); return 0; }
+    for (size_t i = 0; i < nenv; i++) if (strncmp(environ[i], "SSBU_VK_VERTEX_INPUT=", 21)) env[k++] = environ[i];
+    env[k++] = vertex_input ? "SSBU_VK_VERTEX_INPUT=1" : "SSBU_VK_VERTEX_INPUT=0";
+    env[k] = NULL;
+#endif
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
     sigset_t none;
@@ -4938,7 +4947,8 @@ static int prep_run(const char *root) {
     posix_spawnattr_init(&at);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK);   /* (its own group, stopped as one) */
     posix_spawnattr_setsigmask(&at, &none);
-    int failed = posix_spawnp(&child, py, &fa, &at, argv, environ);
+    int failed = posix_spawnp(&child, py, &fa, &at, argv, env);
+    if (env != environ) free(env);
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&at);
     close(out[1]);
@@ -6448,7 +6458,7 @@ static void vertex_inputs(VkCommandBuffer c, u32 mask, const u32 attr[32][4], co
         u32 stride = 0;
         format[n] = VK_FORMAT_R32_SFLOAT;   /* (nothing there: 0, 0, 0, 1.0) */
         VkFormat f = v ? vertex_format(fmt & 0xFFE00000u) : VK_FORMAT_UNDEFINED;
-        if (v && !f) vk_stat_vi_odd++;
+        if (v && (!f || attr[n][1] > 2048)) vk_stat_vi_odd++;   /* (or a stride over the 2,048 bytes Vulkan promises) */
         if (f) {
             u64 at = ((fmt >> 7) & 0x3FFF) + (attr[n][2] ? (u64)base_instance * attr[n][1] : 0);   /* (each draw is one instance) */
             format[n] = f;
@@ -8889,16 +8899,21 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
 #ifdef __linux__
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT vid = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
     VkPhysicalDeviceLegacyVertexAttributesFeaturesEXT lva = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LEGACY_VERTEX_ATTRIBUTES_FEATURES_EXT, &vid};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, &lva};   /* (vkCmdBindVertexBuffers2EXT) */
     char nv_driver[64];
     const char *by_hand = getenv("SSBU_VK_VERTEX_INPUT");
     int by_itself = !(by_hand && *by_hand), new_enough = nvidia_driver(nv_driver, sizeof nv_driver) >= VERTEX_INPUT_DRIVER;
     if (by_itself) shader_set_vertex_input(props.vendorID == 0x10de && new_enough);
+    if (shader_vertex_input() && !glslang_for(SHADER_VERTEX)) {   /* (only glslang's SPIR-V is turned to it, gpu_spirv.c: vkd3d-shader's fetches) */
+        shader_set_vertex_input(0);   /* (nothing said to the preparations to come: the card is not why) */
+        fprintf(stderr, "[vulkan] vkd3d-shader makes the vertex programs: they fetch the vertices\n");
+    }
     if (shader_vertex_input()) {
-        VkPhysicalDeviceFeatures2 q = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &lva};
+        VkPhysicalDeviceFeatures2 q = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &eds};
         int all = has_ext(dext, ndext, "VK_EXT_vertex_input_dynamic_state") && has_ext(dext, ndext, "VK_EXT_legacy_vertex_attributes") &&
                   has_ext(dext, ndext, "VK_EXT_extended_dynamic_state") && vkGetPhysicalDeviceFeatures2;
         if (all) vkGetPhysicalDeviceFeatures2(physical, &q);
-        vertex_input = all && props.vendorID == 0x10de && vid.vertexInputDynamicState && lva.legacyVertexAttributes && props.limits.maxVertexInputBindings >= 32 &&
+        vertex_input = all && props.vendorID == 0x10de && vid.vertexInputDynamicState && lva.legacyVertexAttributes && eds.extendedDynamicState && props.limits.maxVertexInputBindings >= 32 &&
                        props.limits.maxVertexInputAttributes >= 32 && vertex_formats_all();
         shader_set_vertex_input(vertex_input);
         if (by_itself) vertex_input_refused(!vertex_input, nv_driver);
@@ -8908,10 +8923,9 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
             want_ext[nwant++] = "VK_EXT_legacy_vertex_attributes";
             want_ext[nwant++] = "VK_EXT_extended_dynamic_state";
             vid.pNext = dynamic_on.pNext;
-            dynamic_on.pNext = &lva;
+            dynamic_on.pNext = &eds;
         }
     }
-    setenv("SSBU_VK_VERTEX_INPUT", vertex_input ? "1" : "0", 1);   /* (said to the preparation this start runs) */
 #endif
     VkPhysicalDeviceFaultFeaturesEXT fault_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, &dynamic_on, VK_TRUE, VK_FALSE};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, fault.deviceFault ? (const void *)&fault_on : &dynamic_on, 0, 1, &qci, 0, NULL,
