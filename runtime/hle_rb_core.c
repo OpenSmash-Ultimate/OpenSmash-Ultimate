@@ -330,7 +330,8 @@ static void ms_fight_start(void);   /* (OpenSmash mastery points: what this game
 static void ms_fight_end(void);
 static void perf_net_over(void);   /* (debug_perf_session.c: a pre-release's fight by fight, below) */
 static void perf_net_live(void);
-static void gen_report(void);   /* (the global generators compared, below) */
+static int gen_fight;              /* (this fight is a networked one that has begun: its generators are compared, below) */
+static void gen_report(void);
 static void auto_cost_fight_end(void);   /* (0.6.0 Auto delay v5: this PC's rollback cost, below) */
 static void ms_gn_frame(void);
 static void ms_sample(void);
@@ -344,7 +345,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             int hold = sd_hold_begin(c);   /* (a tie: the match goes on with a sudden death, the same match's next fight) */
             summary(hold ? "fight over (a sudden death may follow)" : "fight over"); S.in_fight = 0; rb_pin(0); gc_skipf_summary();
             { void perf_rb_fight(int desyncs); perf_rb_fight(net_mode == 2 ? (int)net_desyncs : 0); }   /* (debug_perf_session.c) */
-            if (net_mode == 2) { perf_net_over(); gen_report(); }
+            if (net_mode == 2) { perf_net_over(); if (gen_fight) gen_report(); gen_fight = 0; }
             auto_cost_fight_end();   /* (0.6.0 Auto delay v5: the fight's catch-ups -> this PC's rollback cost for the next Auto pick) */
             if (!hold) online_restore();   /* (an Online match: the game's own set-up back for its results) */
             { void rb_state_map_fight(int on); rb_state_map_fight(0); }   /* (hle_rb_state.c: the alias area writable again) */
@@ -1909,7 +1910,7 @@ static int gen_on(void) {
     if (v < 0) { const char *e = getenv("SSBU_RB_GEN_CHECK"); v = !(e && *e == '0'); }
     return v && net_mode == 2;
 }
-static void gen_reset(void) { memset(gen_own, 0, sizeof gen_own); memset(gen_peer, 0, sizeof gen_peer); gen_n = gen_bad = 0; gen_first = gen_good = gen_new = 0; }
+static void gen_reset(void) { memset(gen_own, 0, sizeof gen_own); memset(gen_peer, 0, sizeof gen_peer); gen_n = gen_bad = 0; gen_first = gen_good = gen_new = 0; gen_fight = 1; }
 static void gen_note(u32 key) {   /* (where a frame's hash is taken) */
     if (!gen_on()) return;
     gen_own[key % 256].key = key;
