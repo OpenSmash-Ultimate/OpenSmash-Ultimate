@@ -5,8 +5,9 @@
 The same recompiled game as the Windows build, as a native x86-64 Linux program. It is
 **experimental**.
 
-- The renderer is still the Direct3D 11 one, running on Vulkan through **DXVK**.
-- Shaders are compiled by **vkd3d-shader** when they aren't already in the shader cache. The
+- The game draws with its own **Vulkan** renderer, as on Windows. When Vulkan can't start, or `renderer = direct3d11` says
+  so, the Direct3D 11 renderer draws, running on Vulkan through **DXVK**.
+- DXVK's shaders are compiled by **vkd3d-shader** when they aren't already in the shader cache. The
   cache from the Windows build comes with this folder.
 - The window, controllers and sound use **SDL2**.
 
@@ -518,7 +519,7 @@ log names each pad as it connects, with its type and GUID.
 | `pacing = display` | Follows the monitor's refreshes on Windows; on Linux, it's the clock. |
 | `latency`, `hide_cursor` | As on Windows: 1–3 frames the GPU may work ahead, and hiding the idle mouse pointer. |
 | `render_scale` | As on Windows: draws the picture this many times bigger than 1920 × 1080 (`0.5`–`4`, or `auto` to match the screen at start). On a software Vulkan driver such as llvmpipe, keep `1`. |
-| `renderer` | `dxvk` (default): Direct3D 11 through DXVK, as above. `vulkan` asks for the Vulkan renderer that is in development; the Linux build has no Vulkan renderer of its own yet, so the log says so and DXVK draws. |
+| `renderer` | As on Windows: `auto` (default) draws with Vulkan, and with Direct3D 11 through DXVK where Vulkan cannot start or stopped the game in its first seconds twice in a row. `vulkan` or `direct3d11` asks for that one. |
 
 **Shaders:** this folder carries the Windows build's compiled shaders that the game has used. Any
 other shader is compiled the first time it's needed, so a new effect can show a moment late once.
