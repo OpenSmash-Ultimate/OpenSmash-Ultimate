@@ -785,13 +785,13 @@ void kernel_map_status(void) {
 u64 rb_mem_changed[RB_CHANGES][2];
 volatile LONG rb_mem_nchanged;
 static int rb_switch = -1;   /* kernel_rb_switch(), once */
-#if defined(_WIN32) || defined(__APPLE__)   /* (Linux's shadow shares nothing with memory: hle_rb_state.c, rb_state_map_fight) */
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 void rb_shadow_note(u64 at, u64 size);   /* (hle_rb_state.c: the shadow's copies of pages it shares with memory, made now) */
 #endif
 void rb_mem_note(u64 at, u64 size) {   /* (host.c too: modules loaded) */
     if (rb_switch < 0) rb_switch = kernel_rb_switch();
     if (!rb_switch) return;
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     rb_shadow_note(at, size);
 #endif
     LONG i = InterlockedIncrement(&rb_mem_nchanged) - 1;

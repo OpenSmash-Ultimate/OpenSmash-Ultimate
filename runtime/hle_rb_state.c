@@ -477,6 +477,34 @@ static u64 *sm_lazy, *sm_unc;          /* (below) */
  * into fully committed chunks (~750 ms, the match's set-up), and the state map gave ~1.9 GB of it back some 300 frames
  * later - the rollback match's peak (9.1 GB private). The other areas (heap, stacks, modules) are copied as before. */
 static int lazy1_want = -1;
+/* The shadow's pages shared with memory (see "the shadow's cold pages" below): SSBU_RB_LAZY_SHADOW, on by default on
+ * Windows and macOS, off on Linux (=1 on; the state map must be able to run: rb_state_map_fight). */
+static int lazy_want = -1;
+static int lazy_on(void) {
+    if (lazy_want < 0) {
+        const char *e = getenv("SSBU_RB_LAZY_SHADOW");
+#if defined(_WIN32) || defined(__APPLE__)
+        lazy_want = !(e && *e == '0');
+#elif defined __linux__
+        lazy_want = e && *e && *e != '0' && !strncmp(rt_ww_mode(), "kernel", 6);
+#else
+        (void)e;
+        lazy_want = 0;
+#endif
+    }
+    return lazy_want;
+}
+/* A copy's pages given back and taken again. Linux: they stay readable and writable, only their memory goes (the next
+ * write brings a page back by itself) - changing the protection of single pages instead would cut the copies into
+ * thousands of mappings, each change a system call that holds up every other thread's page faults. */
+#ifdef __linux__
+#include <sys/mman.h>
+static int copy_back(void *p) { (void)p; return 1; }
+static int copy_give(void *p, u64 n) { return !madvise(p, n, MADV_DONTNEED); }
+#else
+static int copy_back(void *p) { return VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_READWRITE) != NULL; }
+static int copy_give(void *p, u64 n) { return VirtualFree(p, n, MEM_DECOMMIT) != 0; }
+#endif
 static long long lazy1_pages, lazy1_copied;
 static double lazy1_ms;
 static int lazy1_on(void) {
@@ -484,6 +512,9 @@ static int lazy1_on(void) {
 #if defined(_WIN32) || defined(__APPLE__)
         const char *e = getenv("SSBU_RB_LAZY_FIRST");
         lazy1_want = !(e && *e == '0');   /* (test/os-opt: on by default; =0 off) */
+#elif defined __linux__
+        const char *e = getenv("SSBU_RB_LAZY_FIRST");
+        lazy1_want = lazy_on() && !(e && *e == '0');   /* (with the shared shadow, which is off by default here) */
 #else
         lazy1_want = 0;
 #endif
@@ -503,7 +534,11 @@ static Chunk *chunk_of(const u8 *p, int make) {
     c->kind = kind_of(id << CH_SHIFT);
     /* (SSBU_RB_LAZY_FIRST: an alias chunk's copy reserved only, every page of it marked not committed - sm_unc) */
     int reserve_only = lazy1_want > 0 && sm_unc && sm_lazy && c->kind == K_ALIAS;
+#ifdef __linux__
+    c->copy = VirtualAlloc(NULL, 1ull << CH_SHIFT, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);   /* (memory comes with the first write) */
+#else
     c->copy = VirtualAlloc(NULL, 1ull << CH_SHIFT, reserve_only ? MEM_RESERVE | MEM_TOP_DOWN : MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
+#endif
     if (!c->copy) { free(c); return NULL; }
     if (reserve_only) {   /* (whole words: a chunk is 512 pages, 2 MB aligned, so no other chunk shares them) */
         u64 b = ((id << CH_SHIFT) - ALIAS_BASE) >> 12;
@@ -664,7 +699,6 @@ static void sm_protect(void *at, u64 len, DWORD prot) {
  * (shadow_page). Such a page (LAZY) stays read-only after the fight too, until written: memory and shadow never differ
  * on it, whatever is saved or loaded. sm_unc: the shadow's copy is not committed (a lazy page's, or one a load
  * decommitted since). SSBU_RB_LAZY_SHADOW=0: off (the shadow keeps a copy of every page, as before). */
-static int lazy_want = -1;
 static long long lazy_filled, lazy_lost, lazy_between;   /* (lazy_between: lazy pages given their copy between fights) */
 static int sm_ap_lazy(const u8 *p) { return sm_unc && sm_alias(p) && (sm_unc[sm_ap(p) >> 6] >> (sm_ap(p) & 63) & 1); }   /* (its shadow copy not committed) */
 /* (sm_lock held) Alias page a: its shadow copy committed, and memory's bytes in it if it was lazy. */
@@ -674,7 +708,7 @@ static void lazy_fill_locked(u64 a) {
     Chunk *c = chunk_of(p, 0);
     if (!c) return;
     u8 *sh = c->copy + (p - c->base);
-    if (!VirtualAlloc(sh, 0x1000, MEM_COMMIT, PAGE_READWRITE)) rt_fatal("rollback: cannot commit a page of the shadow (error %lu)", (unsigned long)GetLastError());
+    if (!copy_back(sh)) rt_fatal("rollback: cannot commit a page of the shadow (error %lu)", (unsigned long)GetLastError());
     int was_lazy = sm_bit(sm_lazy, a);
     if (was_lazy) { memcpy(sh, p, 0x1000); sm_lazy[a >> 6] &= ~(1ull << (a & 63)); lazy_filled++; InterlockedDecrement64(&lazy_pages); }
     sm_unc[a >> 6] &= ~(1ull << (a & 63));
@@ -2143,6 +2177,9 @@ static void sync(int to_shadow) {
 
 /* SSBU_RB_CHECKLOAD: present pages that differ from the shadow, and pages whose presence differs
  * from the layout (both 0 right after a save or a load). */
+#ifdef __linux__
+static u64 mism_gpu;   /* (of the pages that differ, the GPU's own: SSBU_RB_CHECKLOAD=3) */
+#endif
 static u64 shadow_mismatches(u64 *first, u64 *layout_bad) {
     static u64 guest[16384][2];
     u32 ng;
@@ -2171,7 +2208,11 @@ static u64 shadow_mismatches(u64 *first, u64 *layout_bad) {
                 if (!n) *first = H2G(p);   /* (writable: it may have changed, and its copy is gone - a desync) */
                 n++; continue;
             }
-            if (was && memcmp(p, shadow_page(c, p), 0x1000)) { if (!n) *first = H2G(p); n++; }
+            if (was && memcmp(p, shadow_page(c, p), 0x1000)) { if (!n) *first = H2G(p); n++;
+#ifdef __linux__
+                if (is_gpu_page(p)) mism_gpu++;
+#endif
+            }
         }
     }
     return n;
@@ -2204,12 +2245,7 @@ static int sm_alloc(void) {
             if (!sm_hv) sm_hash_want = 0;
         }
         if (!sm_cold || !sm_hot || !sm_steady || !sm_wr || !sm_dirty || !sm_streak || !sm_same) { sm_want = 0; return 0; }
-#if !defined(_WIN32) && !defined(__APPLE__)
-        if (lazy_want < 0) lazy_want = 0;   /* (Linux: the lazy shadow needs the fault handler, see rb_state_map_fight) */
-#else
-        if (lazy_want < 0) { const char *lz = getenv("SSBU_RB_LAZY_SHADOW"); lazy_want = !(lz && *lz == '0'); }
-#endif
-        if (lazy_want) {
+        if (lazy_on()) {
             sm_unc = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
             sm_lazy = sm_unc ? VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
         }
@@ -2314,7 +2350,7 @@ static void sm_begin(u64 before) {
                 if (!SM_SHARES(k)) { k++; continue; }
                 u32 e = k;
                 while (e < CH_PAGES && SM_SHARES(e)) e++;
-                if (VirtualFree(c->copy + ((u64)k << 12), (u64)(e - k) << 12, MEM_DECOMMIT))
+                if (copy_give(c->copy + ((u64)k << 12), (u64)(e - k) << 12))
                     for (u32 j = k; j < e; j++) {
                         sm_unc[(b + j) >> 6] |= 1ull << ((b + j) & 63);
                         if (is_present(c, j)) { sm_lazy[(b + j) >> 6] |= 1ull << ((b + j) & 63); lazied++; }
@@ -2410,8 +2446,7 @@ static int lazy_first(u64 *clock) {
     if (!lazy1_on()) return 0;
     lazy1_vp_ms = lazy1_ch_ms = 0; lazy1_vp_calls = 0;
     if (sm_want < 0) { const char *e = getenv("SSBU_RB_SM"); sm_want = !(e && *e == '0'); }
-    if (lazy_want < 0) { const char *lz = getenv("SSBU_RB_LAZY_SHADOW"); lazy_want = !(lz && *lz == '0'); }
-    if (!sm_want || !lazy_want || !sm_alloc() || !sm_lazy || !sm_unc) { lazy1_want = 0; fprintf(stderr, "[rb] SSBU_RB_LAZY_FIRST: off (needs the state map and the lazy shadow)\n"); return 0; }
+    if (!sm_want || !lazy_on() || !sm_alloc() || !sm_lazy || !sm_unc) { lazy1_want = 0; fprintf(stderr, "[rb] SSBU_RB_LAZY_FIRST: off (needs the state map and the lazy shadow)\n"); return 0; }
     double t0 = now_ms();
     static u64 guest[16384][2];
     u32 ng;
@@ -2697,6 +2732,25 @@ static u64 gpu_pages_all(void) {
     return n;
 }
 static void memory_check_after_save(void) {
+#ifdef __linux__
+    /* SSBU_RB_CHECKLOAD=3 (Linux, a test): the check after a save, twice. The save does not wait for the GPU's thread: what
+     * that writes meanwhile goes into the shadow later (gdef_settle, before anything reads the state). So pages of the GPU
+     * may differ right after the copies; with those bytes put in, none may. */
+    if (check_after == 3) {
+        int late = gdef.on;
+        u64 first, lay, first2 = 0, lay2 = 0, g, bad2;
+        mism_gpu = 0;
+        u64 bad = shadow_mismatches(&first, &lay);
+        g = mism_gpu;
+        gdef_settle();
+        mism_gpu = 0;
+        bad2 = shadow_mismatches(&first2, &lay2);
+        fprintf(stderr, "[rb] check after the save, GPU bytes %s: before them %llu pages differ (%llu the GPU's; first %#llx, presence %llu), with them %llu (%llu the GPU's; first %#llx, presence %llu)\n",
+                late ? "later" : "not later", (unsigned long long)bad, (unsigned long long)g, (unsigned long long)first, (unsigned long long)lay,
+                (unsigned long long)bad2, (unsigned long long)mism_gpu, (unsigned long long)first2, (unsigned long long)lay2);
+        return;
+    }
+#endif
     if (check_after == 1) {
         u64 first, lay, bad = shadow_mismatches(&first, &lay);
         fprintf(stderr, "[rb] check after the save: %llu pages differ from the shadow (first %#llx), %llu pages' presence differs\n", bad, first, lay);
