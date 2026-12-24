@@ -124,9 +124,14 @@ static void rb_keep_dump(const char *why) {
     double now = (double)GetTickCount64();
     if (last && now - last < 20000) return;   /* (one report per event, not one per frame) */
     last = now;
+#ifndef _WIN32   /* (host.c: with this system's own separator; Windows' made a file called "reports\rollback_..." beside the folder) */
+    void rt_report_path(char *path, size_t n, const char *kind, const char *ext);
+    rt_report_path(rb_kept_path, sizeof rb_kept_path, "rollback", "txt");
+#else
     SYSTEMTIME st; GetLocalTime(&st);
     CreateDirectoryA("reports", NULL);
     snprintf(rb_kept_path, sizeof rb_kept_path, "reports\\rollback_%04d%02d%02d_%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+#endif
     FILE *f = fopen(rb_kept_path, "w");
     if (!f) { rb_kept_path[0] = 0; return; }
     fputs("Rollback netplay report (hle_rb_core.c rb_keep_dump): the log's last [rb] lines, oldest first.\n", f);
