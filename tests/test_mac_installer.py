@@ -103,6 +103,8 @@ class RoomTests(unittest.TestCase):
         """The game's data set up already: what an update writes is asked for, not a first setup's 40 GB (a plain copy, 0.6.3
         and older) nor the plain copy of a compressed game, and never nothing."""
         write(self.root / 'dump' / 'modules' / 'romfs.cfg', '')
+        self.assertEqual(im.setup_need_gb(), 8)   # ("Save disk space" is on after an update from an older version too)
+        write(self.root / 'config' / 'save_disk.txt', 'off\n')
         self.assertEqual(im.setup_need_gb(), 40)
         self.game('base.nsz', 14)
         def check(gb, ready, already=0, ram=16, **kw):
