@@ -385,12 +385,20 @@ def check_firmware(folder):
 
 
 # ---- step 1: the newest OpenSmash ---------------------------------------------------------------
+ASK_LIMIT = 90   # (seconds for one whole answer; urlopen's time-out is for each wait for data)
+
+
 def http(url, accept="*/*"):
     """(status, body bytes or None, error text or None): a 404 is an answer here, not an error."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
     try:
+        end, body = time.monotonic() + ASK_LIMIT, bytearray()
         with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, r.read(), None
+            while chunk := r.read1(1 << 16):
+                body += chunk
+                if time.monotonic() > end:
+                    return 0, None, f"no whole answer in {ASK_LIMIT} s"
+            return r.status, bytes(body), None
     except urllib.error.HTTPError as e:
         return e.code, None, f"HTTP {e.code}"
     except (urllib.error.URLError, OSError) as e:
@@ -1482,6 +1490,7 @@ def main(argv=None):
             os.execv(sys.executable, [sys.executable, "-u", os.path.join(ROOT, "tools", "linux", "install_linux.py"),
                                       *args, "--no-update"])
         if a.update_only:
+            step("[7/8] The OpenSmash launcher")   # (its own name: its time stood under "Get the newest OpenSmash")
             step_opensmash_launcher(a)   # (the launcher's Update: a launcher of the updated sources, or a newer release's)
             print("Update done." if not a.dry_run else "")
             return 0

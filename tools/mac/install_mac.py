@@ -1360,6 +1360,7 @@ def main(argv=None):
             os.execv(sys.executable, [sys.executable, "-u", os.path.join(ROOT, "tools", "mac", "install_mac.py"),
                                       *args, "--no-update"])
         if a.update_only:
+            step_header(8, "The OpenSmash launcher")   # (its own name: its time stood under "Get the newest OpenSmash")
             step_opensmash_launcher(a)   # (the launcher's Update: a launcher of the updated sources, or a newer release's)
             print("Update done." if not a.dry_run else "")
             return 0

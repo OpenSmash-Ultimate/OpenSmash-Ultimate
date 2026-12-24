@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -221,6 +222,111 @@ class LauncherFetch(unittest.TestCase):
         with self.assertRaises(lf.Error):
             lf.fetch_release(self.root, "linux-x64", get, log=lambda s: None)
         self.assertFalse(os.path.exists(os.path.join(self.root, "OpenSmash-Launcher")))
+
+    def line(self, *rates, body=b"x" * (20 << 20), ranges=True):
+        """a server and a clock for lf.steady: rates, for each connection, bytes a second, or (rate, bytes after which it
+        stands still)"""
+        clock, asked, rates = [0.0], [], list(rates)
+
+        class Answer:
+            def __init__(self, req, timeout):
+                at = int(req.headers["Range"][6:-1]) if ranges and "Range" in req.headers else 0
+                asked.append(req.headers.get("Range"))
+                rate = rates.pop(0) if len(rates) > 1 else rates[0]
+                if isinstance(rate, Exception):
+                    raise rate
+                self.rate, self.stop = rate if isinstance(rate, tuple) else (rate, None)
+                self.rest, self.timeout, self.given = memoryview(body)[at:], timeout, 0
+                self.status = 206 if at else 200
+                self.headers = {"Content-Length": str(len(self.rest)), "Content-Range": f"bytes {at}-{len(body) - 1}/{len(body)}"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read1(self, n):
+                if self.stop is not None and self.given >= self.stop:
+                    clock[0] += self.timeout
+                    if self.timeout < 1:
+                        raise AssertionError(self.timeout)
+                    raise TimeoutError("The read operation timed out")
+                out, self.rest = self.rest[:min(n, self.rate)], self.rest[min(n, self.rate):]
+                self.given += len(out)
+                clock[0] += len(out) / self.rate
+                return out
+        logs = []
+
+        def run():
+            return lf.steady("https://github.com/x", logs.append, opened=lambda r, timeout: Answer(r, timeout), now=lambda: clock[0],
+                             sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+        return run, logs, asked, clock, body
+
+    def test_steady_good_line(self):
+        run, logs, asked, clock, body = self.line(1 << 20)
+        self.assertEqual(run(), body)
+        self.assertEqual(asked, [None])
+        self.assertEqual(logs[-1], "the OpenSmash launcher: 20.0 MB in 20s")   # (BetaInstall.cs reads this one)
+        self.assertRegex(logs[0], r"^the OpenSmash launcher: 10 of 20 MB, 1,024 KB/s$")
+
+    def test_steady_crawling_connection_replaced(self):
+        run, logs, asked, clock, body = self.line(20 << 10, 4 << 20)   # (the tester's 20 KB/s, then a good one)
+        self.assertEqual(run(), body)
+        self.assertEqual(len(asked), 2)
+        self.assertRegex(asked[1], r"^bytes=\d+-$")
+        self.assertLess(clock[0], 45)
+        self.assertTrue(any("only 20 KB/s; going on over a new connection" in l for l in logs))
+
+    def test_steady_stopped_connection_and_no_ranges(self):
+        run, logs, asked, clock, body = self.line((4 << 20, 8 << 20), 4 << 20)
+        self.assertEqual(run(), body)
+        self.assertEqual(asked, [None, f"bytes={8 << 20}-"])
+        run, logs, asked, clock, body = self.line((4 << 20, 8 << 20), 4 << 20, ranges=False)
+        self.assertEqual(run(), body)   # (sent from its start again: not joined to the first part)
+
+    def test_steady_slow_line_kept_until_the_limit(self):
+        run, logs, asked, clock, body = self.line(50 << 10)   # (slow, but it arrives: 410 s)
+        self.assertEqual(run(), body)
+        self.assertEqual(len(asked), 1 + lf.RECONNECTS)
+        run, logs, asked, clock, body = self.line(60 << 10, body=b"x" * (49 << 20))   # (the launcher's size: 14 minutes)
+        self.assertEqual(run(), body)
+        run, logs, asked, clock, body = self.line(20 << 10)
+        with self.assertRaises(lf.Error) as e:
+            run()
+        self.assertIn("not complete after 15 minutes", str(e.exception))
+        self.assertLess(clock[0], lf.LIMIT + lf.STALL)
+
+    def test_steady_standing_still(self):
+        run, logs, asked, clock, body = self.line((1 << 20, 0))
+        with self.assertRaises(lf.Error):
+            run()
+        self.assertEqual(clock[0], lf.STALL * (1 + lf.RECONNECTS) + 17)
+
+    def test_steady_errors_of_the_server(self):
+        def http(code):
+            return lf.urllib.error.HTTPError("https://github.com/x", code, "no", {}, None)
+        run, logs, asked, clock, body = self.line((4 << 20, 8 << 20), http(503), 4 << 20)
+        self.assertEqual(run(), body)
+        self.assertEqual(asked[-1], f"bytes={8 << 20}-")
+        run, logs, asked, clock, body = self.line(http(404))
+        with self.assertRaises(lf.Error) as e:
+            run()
+        self.assertIn("404", str(e.exception))
+        self.assertEqual(len(asked), 1)
+
+    def test_steady_line_cut_every_few_mb(self):
+        run, logs, asked, clock, body = self.line((4 << 20, 3 << 20))   # (each connection brings 4 MB, then nothing)
+        self.assertEqual(run(), body)
+        self.assertGreater(len(asked), 1 + lf.RECONNECTS)
+
+    def test_steady_used_for_the_real_download(self):
+        get, _ = self.release(LINUX)
+        said = []
+        with mock.patch.object(lf, "download", get), \
+                mock.patch.object(lf, "steady", lambda url, log, limit=None: said.append(url) or get(url)):
+            self.assertIsNotNone(lf.fetch_release(self.root, "linux-x64", get, force=True, log=lambda s: None))
+        self.assertEqual([u.rsplit("/", 1)[1] for u in said], ["OpenSmash-linux-x64.tar.gz"])
 
     def test_release_without_this_platform(self):
         get, _ = self.release(MAC, key="macos-arm64", name="OpenSmash-macos-arm64.tar.gz")

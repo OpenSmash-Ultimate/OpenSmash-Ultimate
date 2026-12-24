@@ -22,6 +22,7 @@ Nothing here is needed to play: when neither works the web launcher stays. Only 
 """
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -31,6 +32,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -45,6 +48,10 @@ ARCHIVED = "OpenSmash.Avalonia"
 APP = "OpenSmash.Avalonia.app"
 ICONS = "opensmash-fighter-icons.zip"
 ICONS_MAX = 16 << 20
+# One download of the launcher (about 50 MB): the longest it may take in all, a line every so often, and when the
+# connection is given up for a new one: nothing for STALL seconds, or less than SLOW bytes a second over WINDOW seconds
+LIMIT, SAY, STALL, WINDOW, SLOW, RECONNECTS = 900, 10, 30, 30, 100 << 10, 3
+ASK_LIMIT = 60   # (the release's small answers: its list of files, the tags)
 # the manifest's launcher keys (tools/release/make_release.py LAUNCHERS) and the dotnet runtime ids
 KEYS = {"linux-x64": "linux-x64", "macos-arm64": "osx-arm64", "macos-x64": "osx-x64"}
 SOURCES = ("OpenSmash.Avalonia", "OpenSmash.Core", os.path.join("OpenSmash.Launcher", "SettingDefaults.cs"), "locales")
@@ -71,14 +78,76 @@ def installed(root, key):
 
 
 def download(url):
+    """one of the release's small answers, never waited for longer than ASK_LIMIT"""
+    return steady(url, lambda line: None, ASK_LIMIT)
+
+
+def steady(url, log=print, limit=None, what="the OpenSmash launcher", opened=urllib.request.urlopen, now=time.monotonic,
+           sleep=time.sleep):
+    """a file of github.com: says how far it is and how fast; a connection that stands still or
+    crawls is given up and the file goes on over a new one, where it stopped; Error after limit seconds in all.
+    (0.6.4: a tester's update stood 40 minutes here, without a word, on a line that had just brought 18 MB in 2 s:
+    urlopen's time-out is for each wait for data, not for the whole file.)"""
     if not url.startswith("https://github.com/"):
         raise Error(f"not a GitHub address: {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash-launcher-fetch"})
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            return r.read()
-    except OSError as e:
-        raise Error(f"{url}: {e}") from None
+    t0, data, total, left, why, limit = now(), bytearray(), 0, RECONNECTS, "", limit or LIMIT
+
+    def late():
+        return Error(f"{url}: not complete after {(now() - t0) / 60:.0f} minutes ({len(data) / 2**20:.0f}"
+                     + (f" of {total / 2**20:.0f}" if total else "") + " MB): tried again the next time")
+    while True:
+        headers, first = {"User-Agent": "OpenSmash-launcher-fetch"}, len(data)
+        if data:
+            headers["Range"] = f"bytes={len(data)}-"
+        try:
+            with opened(urllib.request.Request(url, headers=headers), timeout=max(1, min(STALL, limit - (now() - t0)))) as r:
+                if data and (r.status != 206 or not (r.headers.get("Content-Range") or "").startswith(f"bytes {len(data)}-")):
+                    data.clear()   # (the server sends the file from its start)
+                    if r.status == 206:
+                        raise OSError("another part of the file than the one asked for")
+                length = int(r.headers.get("Content-Length") or 0)
+                total = len(data) + length if length else 0
+                said = began = now()
+                had = first = len(data)
+                while True:
+                    chunk = r.read1(1 << 18)
+                    t = now()
+                    if not chunk:
+                        break
+                    data += chunk
+                    if t - t0 > limit and (not total or len(data) < total):
+                        raise late()
+                    if t - said >= SAY:
+                        log(f"{what}: {len(data) / 2**20:.0f}" + (f" of {total / 2**20:.0f}" if total else "")
+                            + f" MB, {(len(data) - had) / 1024 / max(t - began, 0.001):,.0f} KB/s")
+                        said = t
+                    if t - began >= WINDOW:
+                        if left and (len(data) - had) / (t - began) < SLOW and (not total or len(data) < total):
+                            first = len(data)   # (such a connection gives no new tries)
+                            why = f"only {(len(data) - had) / 1024 / (t - began):,.0f} KB/s"
+                            break
+                        began, had = t, len(data)
+                if not chunk:
+                    if not total or len(data) >= total:
+                        if limit == LIMIT:
+                            log(f"{what}: {len(data) / 2**20:.1f} MB in {now() - t0:.0f}s")
+                        return bytes(data)
+                    why = "the connection ended early"
+                if len(data) - first >= 1 << 20:
+                    left = RECONNECTS
+        except (OSError, http.client.HTTPException) as e:   # (a time-out is one too)
+            why = str(e) or type(e).__name__
+            if len(data) - first >= 1 << 20:   # (it brought a good piece: the tries begin again)
+                left = RECONNECTS
+            if not left or (isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429):
+                raise Error(f"{url}: {why}") from None
+        if not left:
+            raise Error(f"{url}: {why}")
+        if now() - t0 > limit:
+            raise late()
+        sleep((10, 5, 2)[min(left, 3) - 1])
+        left -= 1
+        log(f"{what}: {why}; going on over a new connection, from {len(data) / 2**20:.0f} MB")
 
 
 def pick(manifest, key):
@@ -298,7 +367,8 @@ def fetch_release(root, key, get=download, force=False, log=print, dry_run=False
     if dry_run:
         log(f"would download the OpenSmash launcher {version} ({name})")
         return None
-    data = get(ASSET.format(version=version, name=name))
+    url = ASSET.format(version=version, name=name)
+    data = steady(url, log) if get is download else get(url)
     if hashlib.sha256(data).hexdigest() != sha:
         raise Error(f"{name} does not match the SHA-256 its release names: not used")
     path = unpack(data, key, root)
