@@ -376,9 +376,14 @@ class TooOld(MenuTest):
     def test_not_signed_in_is_not_too_old(self):
         m = self.refused(7, b'sign in to OpenSmash (the launcher) to play online')   # (rb_oslobby: 7 the account, 8 the version)
         self.assertTrue(until(lambda: m.ask('refused') == 'refused 1', 5))
-        self.assertEqual(m.toast(), 'sign in to OpenSmash (the launcher) to play online')   # (instead of 2124-0300: the lobby's words)
+        self.assertEqual(m.toast(), 'Sign in to OpenSmash in the launcher to play online.')   # (instead of 2124-0300)
         self.assertEqual(m.ask('old'), 'old 0')
         self.assertEqual(m.toast(), '')
+        for language, words, says in (('de', b'sign in to OpenSmash (the launcher) to play online', 'Melde dich im Launcher bei OpenSmash an, um online zu spielen.'),
+                                      ('en', b'this account is closed', 'Sign in to OpenSmash in the launcher to play online./this account is closed')):
+            m = self.refused(7, words, SSBU_UI_LANGUAGE=language)
+            self.assertTrue(until(lambda: m.ask('refused') == 'refused 1', 5))
+            self.assertEqual(m.toast(), says)
 
     def test_after_the_fight(self):
         """The launcher's Join, the host back with a newer version while a fight goes on here: said after it."""

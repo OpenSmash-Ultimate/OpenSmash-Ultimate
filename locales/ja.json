@@ -1,6 +1,7 @@
 {
   "name": "日本語",
   "messages": {
+    "Sign in to OpenSmash in the launcher to play online.": "オンラインでプレイするには、ランチャーでOpenSmashにログインしてください。",
     "Your OpenSmash is too old to play online. Close the game and update it in the launcher.": "お使いのOpenSmashは古いため、オンラインでプレイできません。ゲームを終了し、ランチャーで更新してください。",
     "Settings": "設定",
     "Play": "プレイ",

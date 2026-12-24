@@ -1,6 +1,7 @@
 {
   "name": "한국어",
   "messages": {
+    "Sign in to OpenSmash in the launcher to play online.": "온라인으로 플레이하려면 런처에서 OpenSmash에 로그인하세요.",
     "Your OpenSmash is too old to play online. Close the game and update it in the launcher.": "사용 중인 OpenSmash가 오래되어 온라인으로 플레이할 수 없습니다. 게임을 종료하고 런처에서 업데이트하세요.",
     "Settings": "설정",
     "Play": "플레이",

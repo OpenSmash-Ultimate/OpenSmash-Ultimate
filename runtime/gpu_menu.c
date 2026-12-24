@@ -93,13 +93,17 @@ int menu_too_old(void)
 
 int menu_lobby_refused(void)
 {
-    char why[300];
+    char why[300], t[480];
     if (menu_too_old())
         return 1;
     if (!net_sign_in_first(why, sizeof why))
         return 0;
-    toast_for(why, 12000);
-    fprintf(stderr, "[net] said on screen: %s\n", why);
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());
+    /* (the lobby's own words below, where they are not these) */
+    snprintf(t, sizeof t, "%s%s%s", ui_text("Sign in to OpenSmash in the launcher to play online."), strncmp(why, "sign in to OpenSmash", 20) ? "\n" : "",
+             strncmp(why, "sign in to OpenSmash", 20) ? why : "");
+    toast_for(t, 12000);
+    fprintf(stderr, "[net] said on screen: not signed in (%s)\n", why);
     return 1;
 }
 
