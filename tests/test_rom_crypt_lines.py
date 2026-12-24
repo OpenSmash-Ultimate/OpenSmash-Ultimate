@@ -1,0 +1,133 @@
+"""The game's own reader (runtime/hle_fs.c rom_crypt_open, rom_src_read) against each list the launcher's Relink can leave behind
+(OpenSmash.Core/GameSource.cs), and against lists that are wrong: the game's data is read right, or refused with a message. Never
+encrypted bytes taken for the game's: a region decrypted twice is encrypted again."""
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import aes_ctr  # noqa: E402
+import cc  # noqa: E402
+
+CLANG = sys.platform == 'win32' and (os.path.exists(cc.CLANG) or shutil.which(cc.CLANG))
+MAIN = r'''
+#include <windows.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
+const char *rt_data_dir; char rt_romfs_warning[400];
+_Noreturn void rt_fatal(const char *fmt, ...) { va_list a; va_start(a, fmt); vprintf(fmt, a); printf("\n"); fflush(stdout); exit(3); }
+void rb_guest_writing(void *p, u64 n) { (void)p; (void)n; }
+%s
+int main(int argc, char **argv) {
+    unsigned long long at, n;
+    rt_data_dir = argv[1];
+    rom_open();
+    while (scanf("%%llu %%llu", &at, &n) == 2) {
+        u8 *p = malloc(n + 1);
+        if (!rom_read(at, p, n)) { printf("no\n"); continue; }
+        u32 crc = ~0u;
+        for (u64 i = 0; i < n; i++) { crc ^= p[i]; for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320u & (0u - (crc & 1))); }
+        printf("%%08x\n", ~crc);
+        free(p);
+    }
+    return 0;
+}
+'''
+
+
+@unittest.skipUnless(CLANG, 'needs clang on Windows')
+class RomCryptLines(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.built.cleanup)
+        with open(os.path.join(ROOT, 'runtime', 'hle_fs.c'), encoding='utf-8') as f:
+            s = f.read()
+        src, cls.exe = os.path.join(cls.built.name, 'rom.c'), os.path.join(cls.built.name, 'rom.exe')
+        with open(src, 'w', encoding='utf-8') as f:
+            f.write(MAIN % s[s.index('/* ---- the RomFS ----'):s.index('static RomDir *rom_dir(u32 off)')])
+        subprocess.run([cc.CLANG, '--target=x86_64-pc-windows-msvc', '-O2', '-w', src, '-o', cls.exe], check=True)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp, r = temp.name, random.Random(5)
+        self.file, self.gone = os.path.join(self.temp, 'Moved', 'A Game.xci'), os.path.join(self.temp, 'Games', 'A Game.xci')
+        self.plain, self.region = bytearray(r.randbytes(200_000)), (0x4000, 0x4000 + 200_000 // 16 * 16)
+        struct.pack_into('<10Q', self.plain, 0, 0x50, 0, 0, 0x50, 64, 0, 0, 0x90, 64, 0x200)
+        self.key, self.counter = r.randbytes(16), r.randbytes(8)
+        os.mkdir(os.path.dirname(self.file))
+        with open(self.file, 'wb') as f:   # (the image 0x100 into the encrypted region, as a set-up's cfg has it)
+            f.write(bytes(0x4000) + aes_ctr.crypt(self.key, self.counter + bytes(8), bytes(0x100) + bytes(self.plain)))
+        self.region = (0x4000, 0x4100 + len(self.plain))
+
+    def line(self, path=None, region=None, key=None):
+        a, b = region or self.region
+        return f'{path or self.file}\t{a}\t{b}\t{0x4000}\t{(key or self.key).hex()}\t{self.counter.hex()}'
+
+    def game(self, lines, named=None, layered=False):
+        """what the game says, its exit code and whether what it read is the game's data"""
+        named, reads = named or self.file, [(0, 80), (7, 100_001), (4096, 65536), (0, len(self.plain))]
+        with open(os.path.join(self.temp, 'romfs.crypt'), 'w', newline='\n') as f:
+            f.writelines(l + '\n' for l in lines)
+        with open(os.path.join(self.temp, 'romfs.layers'), 'wb') as f:   # (at, offset, source: the file's image cut in two, with the place each half has in it)
+            f.write(struct.pack('<8sQII', b'SSBUROM1', len(self.plain), 2, 0) + struct.pack('<QQII', 0, 0x4100, 0, 0) + struct.pack('<QQII', 5000, 0x4100 + 5000, 0, 0))
+        with open(os.path.join(self.temp, 'romfs.cfg'), 'w', newline='\n') as f:
+            f.write(f'layered\n{os.path.join(self.temp, "romfs.layers")}\n{named}\n' if layered else f'{named}\n{0x4100}\n')
+        r = subprocess.run([self.exe, self.temp], input=''.join(f'{a} {n}\n' for a, n in reads), capture_output=True, text=True)
+        return r.returncode, r.stdout.split() == [f'{zlib.crc32(self.plain[a:a + n]):08x}' for a, n in reads], r.stdout
+
+    def right(self, *a, **k):
+        for layered in (False, True):
+            code, same, said = self.game(*a, layered=layered, **k)
+            self.assertTrue(code == 0 and same, (layered, code, said[-300:]))
+
+    def refused(self, word, *a, **k):
+        for layered in (False, True):
+            code, _, said = self.game(*a, layered=layered, **k)
+            self.assertEqual(code, 3, (layered, said[-300:]))
+            self.assertIn(word, said)
+
+    def test_a_move_cut_short(self):
+        self.right([self.line()])
+        both = [self.line(self.gone), self.line()]
+        for lines in (both, both[::-1], both + [self.line(os.path.join(self.temp, 'Again', 'A Game.xci'))]):
+            self.right(lines)   # romfs.cfg names the new place already
+            self.refused('cannot open the game\'s RomFS', lines, named=self.gone)   # romfs.cfg still names the old one: asked for, not read
+
+    def test_a_line_there_twice(self):
+        other = [self.file.replace('\\', '/'), self.file.upper(), self.file.lower().replace('\\', '/')]
+        for again in [self.file, *other]:
+            self.right([self.line(), self.line(again)])
+            self.right([self.line(again), self.line(), self.line(again)])
+            self.right([self.line(again)])
+            self.right([self.line()], named=again)
+
+    def test_two_that_differ(self):
+        a, b = self.region
+        for wrong in (self.line(key=bytes(16)), self.line(region=(a, b - 16)), self.line(region=(a + 0x1000, a + 0x2000)), self.line(self.file.upper().replace('\\', '/'), key=bytes(16))):
+            self.refused('two different lines for the same part', [self.line(), wrong])
+            self.refused('two different lines for the same part', [wrong, self.line()])
+            self.refused('two different lines for the same part', [self.line(), self.line(), wrong])
+
+    def test_side_by_side(self):
+        a, b = self.region
+        for cuts in ([a, a + 0x3000, b], [a, a + 16, a + 0x8000, b]):
+            lines = [self.line(region=r) for r in zip(cuts, cuts[1:])]
+            self.right(lines)
+            self.right(lines[::-1] + lines)
+
+
+if __name__ == '__main__':
+    unittest.main()
