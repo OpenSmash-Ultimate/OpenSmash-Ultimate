@@ -729,7 +729,7 @@ class BuildGame(unittest.TestCase):
         self.calls = []
         self.ns = runpy.run_path(str(ROOT / 'tools' / 'build_game.py'), run_name='build_game_dll')['build'].__globals__
         self.ns.update(ROOT=str(self.port), log=lambda msg='': None,
-                       run=lambda args, failure: self.calls.append([str(a) for a in args]))
+                       run=lambda args, failure, by_code=None: self.calls.append([str(a) for a in args]))
 
     def test_the_library_beside_the_program(self):
         for linux, macos, exe, library in ((True, False, ('build-linux', 'ssbu'), ('build-linux', 'ssbu_game.so')),

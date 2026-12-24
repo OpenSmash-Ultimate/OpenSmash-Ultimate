@@ -20,6 +20,7 @@ build folder that clang made whole stays so while its C is current. Apple silico
 
 This file patches occ_build when it is imported, not only when it is run: the generator's worker processes import it too."""
 import contextlib
+import errno
 import functools
 import hashlib
 import os
@@ -307,4 +308,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(0 if main() else 1)
+    try:
+        sys.exit(0 if main() else 1)
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            raise
+        import disk_room
+        print(e)
+        sys.exit(disk_room.EXIT)   # (said by build_game.py: what this step takes away as it ends leaves room again)

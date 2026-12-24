@@ -126,6 +126,16 @@ def said(tree=ROOT):
         return None
 
 
+FULL = ("The disk was full, so the step above could not write its files. Free at least 3 GB there. Nothing is lost: the setup goes "
+        "on from the last file it finished.")
+
+
+def was_full(words, tree=ROOT):
+    """Whether a step failed for want of space: asked as it fails (words: what its tool said), as the half-written files it takes
+    away leave room again. macOS (tools/mac/build_mac.py), which ends with EXIT then."""
+    return on() and ("No space left on device" in words or when_full(tree) is not None)
+
+
 def when_full(tree=ROOT):
     """After a step that failed: the text for the player when the disk is as good as full, else None."""
     free = free_gb(tree) if on() else None

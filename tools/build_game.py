@@ -145,7 +145,8 @@ def run(args, failure, by_code=None):
     code = subprocess.run(args, cwd=ROOT).returncode
     if code:
         import disk_room
-        raise Failed((disk_room.said(ROOT) if code == disk_room.EXIT else None) or (by_code or {}).get(code) or failure)
+        raise Failed((by_code or {}).get(code) or
+                     (disk_room.said(ROOT) or (disk_room.FULL if MACOS else None) if code == disk_room.EXIT else None) or failure)
 
 
 # ---- what the steps decide by (also tested: tests/test_build_game.py) ---------------------
@@ -2212,6 +2213,8 @@ def build(a):
             data_check = None
     if data_check:   # (nothing was built)
         data_check.finish()
+    if MACOS and current:
+        mac_shader_texts()
     if not LINUX and not MACOS:
         # the Vulkan renderer's shader translator (glslang, ssbu_glslang.dll beside the program): fetched once,
         # made again when stale; without it Vulkan does not start and Direct3D 11 draws, so a failure is not fatal
@@ -2309,10 +2312,21 @@ def mac_writers(gen_jobs):
     return max(gen_jobs, os.cpu_count() or 1) if ours else gen_jobs
 
 
+def mac_shader_texts():
+    """The shaders' texts (tools/mac/shader_ahead.py, which build_mac.py runs beside its link) when the program is up to date: a build
+    stopped after the link, or a full disk, left them out, and no later one would have made them. Nothing to do where they are there.
+    Never a reason to fail: without them the game makes each shader at its first draw."""
+    if os.environ.get("SSBU_SHADER_AHEAD") == "0" or not os.path.isfile(os.path.join(MODULES, "romfs.cfg")):
+        return
+    if subprocess.run([sys.executable, os.path.join("tools", "mac", "shader_ahead.py"), "--tree", ROOT, "--if-needed"], cwd=ROOT).returncode:
+        log("  the shaders were not prepared: the game makes each at its first draw, and the next setup tries again")
+
+
 def build_mac_program(jobs, dll=False, gen_jobs=None, ahead=None):
     """build-mac/OpenSmash.app: the game's C generated into build/, then compiled and linked for
     macOS, with the Mac kept from sleeping while this runs (an idle Mac would stop the build). dll:
     --game-dll. gen_jobs: the processes writing the C, where they are not as many as the compilers. ahead: a RuntimeAhead."""
+    import disk_room
     rebuild = '"launchers/Build OpenSmash.command"'
     if not os.path.isfile(os.path.join(ROOT, "launchers", "Build OpenSmash.command")):
         rebuild = (os.path.relpath(sys.executable, ROOT) if sys.executable.startswith(ROOT + os.sep) else sys.executable) + \
@@ -2340,7 +2354,7 @@ def build_mac_program(jobs, dll=False, gen_jobs=None, ahead=None):
     log("  compiling it for macOS:")
     run([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--port", ROOT, "--jobs", str(jobs),
          *(["--game-dll"] if dll else [])],
-        "The build failed (see above). " + retry)
+        "The build failed (see above). " + retry, {disk_room.EXIT: disk_room.FULL})
 
 
 def main():
@@ -2388,7 +2402,10 @@ def main():
     except Failed as e:
         import disk_room
         full = disk_room.when_full(ROOT)   # (what failed for want of space says something else, or nothing)
-        log(f"\nERROR: {full} (What failed: {e})" if full else f"\nERROR: {e}")
+        if str(e) == disk_room.FULL:   # (the step said so as it failed)
+            full = None
+        what = str(e).split(" If the Mac ran out of memory")[0] if MACOS else e   # (build_mac_program's advice: not for a full disk)
+        log(f"\nERROR: {full} (What failed: {what})" if full else f"\nERROR: {e}")
         return COMPILER_FAILED if isinstance(e, CompilerFailed) else 1
     except OSError as e:
         import disk_room

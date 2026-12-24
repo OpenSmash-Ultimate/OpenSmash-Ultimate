@@ -32,6 +32,7 @@ A file the compiler crashes on, or a generated one that runs over its time limit
 another way (tools/ladder.py: <out>/ladder_report.txt lists them, and its line in game_sources.tsv
 says how); obj/compile_times.json keeps what each generated file took, for the next build's time
 left and time limits (its order too, only with SSBU_LONGEST_FIRST=1)."""
+import errno
 import hashlib
 import glob
 import os
@@ -51,6 +52,7 @@ from toolchain import (AR, CFLAGS, CLANG, CODESIGN, CXXFLAGS, MIN_MACOS, NM, REP
 import game_dll  # noqa: E402
 import icon  # noqa: E402
 import localization  # noqa: E402
+import disk_room  # noqa: E402
 import ladder  # noqa: E402
 import progress  # noqa: E402
 import signing  # noqa: E402
@@ -631,7 +633,8 @@ def compile_all(jobs, what, compiled=None):
     if failures:
         print(f"{what}: {len(failures)} of {len(jobs)} files did not compile: "
               + ", ".join(os.path.relpath(src, REPO) if src.startswith(REPO) else os.path.basename(src) for src, _e in failures))
-    return not failures
+        return failed("\n".join(str(err) for _src, err in failures))
+    return True
 
 
 def codecs():
@@ -688,7 +691,7 @@ def copy_sdl3():
     r = subprocess.run(["ditto", SDL3_FRAMEWORK, dst], capture_output=True, text=True)
     if r.returncode:
         print(f"could not copy {SDL3_FRAMEWORK} into the app:\n{(r.stdout + r.stderr)[:2000]}")
-        return False
+        return failed(r.stdout + r.stderr)
     return True
 
 
@@ -718,7 +721,7 @@ def bundle():
     r = subprocess.run([CODESIGN, "--force", "--deep", "--sign", "-", APP], capture_output=True, text=True)
     if r.returncode:
         print(f"could not sign {APP}:\n{(r.stdout + r.stderr)[:2000]}")
-        return False
+        return failed(r.stdout + r.stderr)
     os.utime(APP)   # (Finder and Launch Services read the app again)
     return True
 
@@ -750,7 +753,7 @@ def link():
         libs = codecs()
     except RuntimeError as e:
         print(f"the codecs could not be built: {e}")
-        return False
+        return failed(str(e))
     filelist = os.path.join(OUT, "ssbu.filelist")   # (one path a line: the linker's own list, spaces and all)
     with open(filelist, "w", newline="\n") as f:
         f.write("".join(o + "\n" for o in objs))
@@ -763,7 +766,7 @@ def link():
                      "-Wl,-no_deduplicate"])
     if code:
         print("link failed\n" + "\n".join(link_errors(out))[:6000])
-        return False
+        return failed(out)
     os.makedirs(os.path.dirname(EXE), exist_ok=True)
     with open(UNFINISHED, "w"):
         pass
@@ -803,11 +806,14 @@ def link_library(objs):
                      "-Wl,-no_deduplicate", "-Wl,-exported_symbol,_" + game_dll.ENTRY, "-install_name", "@rpath/" + game_dll.DYLIB])
     if code:
         print("the game library's link failed\n" + "\n".join(link_errors(out))[:6000])
-        return False
+        return failed(out)
     os.makedirs(os.path.dirname(LIBRARY), exist_ok=True)
     os.replace(partial, LIBRARY)
     print(f"linked {len(objs)} objects into {LIBRARY} ({os.path.getsize(LIBRARY) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
     return True
+
+
+TOGETHER_GB = 4.0   # (the link writes 0.9 GB and the shaders' texts take 1.5 for a moment)
 
 
 def shader_texts():
@@ -816,6 +822,16 @@ def shader_texts():
     if os.environ.get("SSBU_SHADER_AHEAD") == "0" or not os.path.isfile(os.path.join(PORT, "dump", "modules", "romfs.cfg")):
         return None
     return subprocess.Popen([sys.executable, os.path.join(REPO, "tools", "mac", "shader_ahead.py"), "--tree", PORT, "--if-needed"])
+
+
+FULL = False   # (a step failed on a full disk: the program ends with disk_room.EXIT, and build_game.py says so)
+
+
+def failed(words):
+    """False, for a step that failed; whether the disk was full is noted now: what is taken away after it leaves room again."""
+    global FULL
+    FULL = FULL or disk_room.was_full(words, PORT)
+    return False
 
 
 def main():
@@ -853,12 +869,30 @@ def main():
             STEPS.end(OUT)
             if CLEAN:
                 CLEAN.finish()   # (before the link, which reads them)
-    texts = shader_texts()   # (beside the link, which has one thread)
-    linked = link()
-    if texts and texts.wait():
-        print("the shaders' texts were not made: the game makes each at its first draw", file=sys.stderr)
+    free = disk_room.free_gb(PORT)
+    late = free is not None and free < TOGETHER_GB   # (each has the room to itself)
+    texts, linked = None if late else shader_texts(), False   # (beside the link, which has one thread)
+    try:
+        linked = link()
+    finally:
+        if late and linked:
+            texts = shader_texts()
+        gone = texts.wait() if texts else 0
+    if gone:
+        print("the shaders were not prepared: the game makes each at its first draw, and the next setup tries again", file=sys.stderr)
     return linked
 
 
+def ended():
+    """The program's exit code."""
+    try:
+        return 0 if main() else disk_room.EXIT if FULL else 1
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            raise
+        print(e)
+        return disk_room.EXIT
+
+
 if __name__ == "__main__":
-    sys.exit(0 if main() else 1)
+    sys.exit(ended())
