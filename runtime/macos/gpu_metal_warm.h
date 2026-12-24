@@ -764,6 +764,7 @@ void gfx_match_want(unsigned long long key, int first) {
     AcquireSRWLockExclusive(&warm_lock);
     LONG seq = ++warm_seq;
     if (first) warm_match = seq;
+    warm_left = 1;   /* (0 once the menus had all made: what was given back is to be made again, and the match waits for it) */
     for (u32 g = WG_FIGHTER; g < warm_ngroups; g++) {
         WarmGroup *w = &warm_groups[g];
         if (w->kind == WG_PAIR) {
@@ -821,7 +822,7 @@ void gfx_warm_hint(unsigned long long key, int pick) {
     LONG seq = ++warm_seq;
     for (u32 g = WG_FIGHTER; g < warm_ngroups; g++) {
         WarmGroup *w = &warm_groups[g];
-        if (w->key == key && (w->kind == WG_STAGE || (w->kind == WG_PAIR && !w->key2))) { w->likely = seq; w->next = 0; }
+        if (w->key == key && (w->kind == WG_STAGE || (w->kind == WG_PAIR && !w->key2))) { w->likely = seq; w->next = 0; warm_left = 1; }
     }
     ReleaseSRWLockExclusive(&warm_lock);
     WakeAllConditionVariable(&jobs_cv);
