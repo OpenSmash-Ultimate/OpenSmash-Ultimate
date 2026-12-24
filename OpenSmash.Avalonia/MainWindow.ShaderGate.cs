@@ -14,7 +14,7 @@ public sealed partial class MainWindow
     string _gateRoot="";
     Task? _gateAsk;
     int _gateLater;           // (seconds until it is asked again; 0: not waited for)
-    bool _gateBusy;
+    bool _gateBusy,_gateBuild;
     DispatcherTimer? _gateTimer;
     static bool ShadersByHand=>Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO")=="0";
 
@@ -40,6 +40,8 @@ public sealed partial class MainWindow
         if(_closed){_gateTimer?.Stop();return;}
         if(Shaders() is not { } gate||Surface.IsInstalling)return;
         bool busy=Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning,over=_gateBusy&&!busy;_gateBusy=busy;
+        if(Surface.OperationRunning||Surface.ModsRunning)_gateBuild=true;
+        if(over&&_gateBuild){_gateBuild=false;gate.Built();if(gate.Now==ShaderGate.Phase.Failed){_=AskShaders();return;}}
         if(over&&gate.Now==ShaderGate.Phase.Ready){_=AskShaders();return;}   // (an update or a build may have brought new ones, a game may have changed the renderer)
         if(_gateLater>0){if(--_gateLater==0)_=AskShaders();return;}
         if(_gateAsk is {IsCompleted:false})return;

@@ -91,6 +91,7 @@ public partial class LauncherForm
             });
             if (left.Any(p => p.Repair == FileRepair.Shaders) && !left.Any(p => p.Repair != FileRepair.Shaders))
             {
+                Gate.Built();
                 AskShadersIfNeeded();   // (LauncherForm.ShaderGate.cs: prepared now, Play shut until they are)
                 return;
             }

@@ -1214,6 +1214,7 @@ namespace OpenSmash.Launcher
             finally
             {
                 ClearLoad();
+                Gate.Built();
                 AskShadersIfNeeded();   // (an update may have brought new shaders: Play shut until they are made. A run stopped for the build carries on)
             }
         }
@@ -1967,6 +1968,7 @@ namespace OpenSmash.Launcher
                                  "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            Gate.Built();
             AskShadersIfNeeded();
         }
 

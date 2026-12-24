@@ -137,12 +137,27 @@ static class ShaderGateChecks
             g = new ShaderGate(root); now = t; int asked = 0; var got = g.Answered(still, now);
             while (got == ShaderGate.Next.Watch && asked < 50) { Is(Looks(false, 40) == ShaderGate.Next.Ask, "nothing new: asked"); asked++; got = g.Answered(still, now); }
             Is(got == ShaderGate.Next.Start && asked == 4, "four answers with nothing new: started over");
+            Is(Looks(true, 100) == ShaderGate.Next.Nothing, "and the new run has its own two minutes");
+            Is(Looks(true, 30) == ShaderGate.Next.Stop && g.Ended(ShaderGate.Hung) == ShaderGate.Next.Nothing && g.Why.Contains("not written"), "one that never writes: said so");
+            g = new ShaderGate(root); now = t; got = g.Answered(still, now);
+            while (got == ShaderGate.Next.Watch) { Looks(false, 40); got = g.Answered(still, now); }
             Is(g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && g.LaterSeconds == 5, "closed from outside: it goes on 5 seconds later");
             Is(g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && g.LaterSeconds == 60, "closed again: a minute, not every 5 seconds");
             got = g.Answered(still, now);
             for (asked = 0; asked < 50 && g.Now != ShaderGate.Phase.Failed; asked++) if (Looks(false, 40) == ShaderGate.Next.Ask) got = g.Answered(still, now);
             Is(g.Now == ShaderGate.Phase.Failed && got == ShaderGate.Next.Watch && asked < 30, "still the same: no third start, a failure with TRY AGAIN");
             Is(g.Ended(ShaderGate.Stopped, byUs: true) == ShaderGate.Next.Later && g.LaterSeconds == 5, "stopped by the launcher itself, for a build: 5 seconds");
+
+            // stopped from outside again and again: a button in the end
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t);
+            for (asked = 1; g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && asked < 50; asked++) g.Answered(ShaderState.Parse(Json("needed")), t);
+            Is(asked == 5 && g.Now == ShaderGate.Phase.Failed && g.Retry() == ShaderGate.Next.Start && g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later, "stopped 5 times in a row: a failure, and TRY AGAIN counts anew");
+
+            // PLAY ANYWAY, then an update brings new shaders
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t); g.Ended(10); g.Retry(); g.Ended(10);
+            Is(g.PlayAnyway() && g.Answered(ShaderState.Parse(Json("needed")), t) == ShaderGate.Next.Nothing, "PLAY ANYWAY holds");
+            g.Built();
+            Is(g.Answered(ShaderState.Parse(Json("needed")), t) == ShaderGate.Next.Start && !g.Open, "until a build: then they are prepared");
 
             // a launcher newer than its folder
             Directory.CreateDirectory(Path.Combine(root, "tools"));

@@ -86,7 +86,9 @@ namespace OpenSmash.Core
         (string, double, double, string) _moved;   // (what has changed when work was done; `at` and left_s change by themselves)
         DateTime? _movedAt, _lifeAt, _looked;
         int _same, _stops;
+        bool _wrote;      // (this run has changed prepared.json)
         string _hang = "";
+        const int MostStops = 5;
         bool _replaced;   // (a "running" that says nothing new was started over, once)
 
         public ShaderGate(string root) { _root = root; }
@@ -126,13 +128,13 @@ namespace OpenSmash.Core
                     _same = Now == Phase.Preparing && s == _seen ? _same + 1 : 0;
                     Now = Phase.Preparing; Show(s); _seen = s; _seenAt = nowUtc; _anyway = false;
                     if (_same < SameAnswers || _replaced) return Next.Watch;   // (_replaced: Look gives up on it after Stuck)
-                    _replaced = true; _same = 0;
+                    _replaced = true; _same = 0; Fresh();
                     return Next.Start;
                 case "failed" when first:   // (an earlier start's failure: every start of a launcher tries once by itself)
                     Failed(s.Code, s.Why, Math.Max(s.Tries, 1));
                     return Retry();
                 case "needed" when !finished:
-                    Now = Phase.Preparing; Show(s); _anyway = false;
+                    Now = Phase.Preparing; Show(s); _anyway = false; Fresh();
                     return Next.Start;
                 case "needed":   // (it ended well and still not all is there: starting it again would go on for ever)
                     return Failed("other", "", _fails + 1);
@@ -147,9 +149,12 @@ namespace OpenSmash.Core
 
         Next Failed(string code, string why, int fails)
         {
-            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null; _movedAt = _lifeAt = null;
+            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null; Fresh();
             return Next.Nothing;
         }
+
+        /// <summary>another run begins: the silence of the one before is not its own</summary>
+        void Fresh() { _movedAt = _lifeAt = null; _wrote = false; }
 
         void Show(ShaderState s)
         {
@@ -169,11 +174,11 @@ namespace OpenSmash.Core
             }
             _looked = nowUtc;
             var s = ShaderState.Read(_root);
-            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; _lifeAt = nowUtc; if (s.State == "running") Show(s); }
+            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; if (_lifeAt != null) _wrote = true; _lifeAt = nowUtc; if (s.State == "running") Show(s); }
             _lifeAt ??= nowUtc;
             var work = s == null ? _moved : (s.State, s.Done, s.Total, s.What);
             if (_movedAt == null || work != _moved) { _moved = work; _movedAt = nowUtc; }
-            _hang = (nowUtc - _lifeAt.Value).TotalSeconds > Lifeless && (ours || _replaced) ? "no sign of life for 2 minutes"   // (another window's: started over once first, SameAnswers)
+            _hang = (nowUtc - _lifeAt.Value).TotalSeconds > Lifeless && (ours || _replaced) ? _wrote ? "no sign of life for 2 minutes" : "prepared.json was not written for 2 minutes"   // (another window's: started over once first, SameAnswers)
                   : (nowUtc - _movedAt.Value).TotalSeconds > Stuck ? "no progress for 10 minutes" : "";
             if (_hang != "") return ours ? Next.Stop : Failed("other", _hang, _fails + 1);
             if (ours) return Next.Nothing;
@@ -186,10 +191,11 @@ namespace OpenSmash.Core
         /// launcher stopped it itself, for a build say</summary>
         public Next Ended(int? exit, bool byUs = false)
         {
-            _movedAt = _lifeAt = null;
+            Fresh();
             _stops = exit == Stopped && !byUs ? _stops + 1 : 0;
             LaterSeconds = _stops > 1 ? 60 : 5;
-            if (exit == Stopped) return Next.Later;   // (closed from outside, say: no failure, the next run carries on)
+            if (exit == Stopped) return _stops < MostStops ? Next.Later   // (closed from outside, say: no failure, the next run carries on)
+                                      : Failed("other", $"it was stopped {MostStops} times in a row", _fails + 1);
             if (exit == Hung) return Failed("other", _hang, _fails + 1);
             if (exit == 0) { _finished = true; return Next.Ask; }
             string code = exit switch { 10 => "disk_full", 11 => "driver", 12 or null => "program", 13 => "no_vulkan", _ => "other" };
@@ -202,13 +208,17 @@ namespace OpenSmash.Core
         public Next Retry()
         {
             if (Now != Phase.Failed) return Next.Nothing;
-            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false; _movedAt = _lifeAt = null;
+            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false; _stops = 0; Fresh();
             return Next.Start;
         }
 
-        /// <summary>PLAY ANYWAY, after two real failures in a row and never while a preparation runs: open until one runs again
-        /// (TRY AGAIN, another window's), or the launcher closes; its next start tries by itself</summary>
+        /// <summary>PLAY ANYWAY, after two real failures in a row and never while this launcher's preparation runs: open until TRY AGAIN,
+        /// a build or an update (Built), or the launcher's end; its next start tries by itself. One that another window starts
+        /// meanwhile is not looked for: it waits for the game's end by itself</summary>
         public bool PlayAnyway() => _anyway = CanPlayAnyway;
+
+        /// <summary>the game was built or updated: what is needed now is asked and prepared as at the start, PLAY ANYWAY or not</summary>
+        public void Built() => _anyway = false;
 
         public bool Anyway => _anyway && Now == Phase.Failed;
 
