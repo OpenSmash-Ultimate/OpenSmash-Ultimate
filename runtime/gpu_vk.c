@@ -36,6 +36,9 @@
 #include "linux/include/vk_compat.h"
 #include <errno.h>
 #include <fcntl.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -6422,6 +6425,7 @@ static volatile LONG match_out_new;
 #define EVICT_AT_ONCE 64
 static PipeKey draw_last_key;     /* (vk_draw_: the last draw's) */
 static VkPipeline draw_last_pipe;
+static volatile LONG evict_pending;   /* (asked for, or some still to be destroyed: heap_give_back waits for them) */
 static void warm_evict_tick(void) {
     static VkPipeline *old;
     static u32 nold, at, mark;
@@ -6432,6 +6436,7 @@ static void warm_evict_tick(void) {
         for (u32 k = 0; k < EVICT_AT_ONCE && at < nold; k++) vkDestroyPipeline(device, old[at++], NULL);
         if (at == nold) { free(old); old = NULL; }
     }
+    if (evict_pending != (evict_asked || old)) InterlockedExchange(&evict_pending, evict_asked || old);
     if (!evict_asked || fight || old || warm_busy || again_left) return;
     InterlockedExchange(&evict_asked, 0);
     if (!(old = malloc((warm_nrecords + 1) * sizeof *old))) return;
@@ -6567,7 +6572,7 @@ void vk_match_wait(void) {
     InterlockedCompareExchange(&warm_parked, 1, 2);   /* (its own are made now) */
     match_pipelines_wait();
     match_begin("its loading begins");   /* (match_tick's minute from here) */
-    if (warm_give_back) InterlockedExchange(&evict_asked, 1);
+    if (warm_give_back) { InterlockedExchange(&evict_asked, 1); InterlockedExchange(&evict_pending, 1); }
     if (warm_background()) InterlockedExchange(&warm_parked, 1);
     InterlockedExchange(&match_out_new, 1);
     memory_cleanup_start();   /* (never waited for) */
@@ -8842,6 +8847,22 @@ static void pipeline_cache_drop_tick(void) {
  *    made at their first draw, from the cache: that one stays.
  *  - Not for a networked match: this PC's loading must not get longer for the other players (SSBU_VK_CLEAN_NET=1: there too). */
 static volatile LONG memory_cleaning;
+/* (Linux, glibc; memory_cleanup's thread, its last step) What was freed goes back to the system. NVIDIA's driver takes the pipeline
+ * cache's memory in small pieces from malloc, which keeps them once freed, and each way back runs on a new thread, so in another of malloc's
+ * arenas: the drop gave back nothing, and every match left ~350 MB more (GTX 1050 Ti: 5.2 GB at the seventh fight, 3.1 with
+ * this). Once the older matches' pipelines are destroyed too (warm_evict_tick; 3 s at most), and never in a fight. SSBU_HEAP_TRIM=0: not done. */
+static void heap_give_back(void) {
+#ifdef __GLIBC__
+    const char *e = getenv("SSBU_HEAP_TRIM");
+    if (e && *e == '0') return;
+    for (int k = 0; k < 300 && evict_pending && !game_fight_on_vk(); k++) Sleep(10);
+    if (game_fight_on_vk()) return;
+    u64 t0 = rt_clock_ns(), p0 = private_bytes();
+    malloc_trim(0);
+    fprintf(stderr, "[vulkan] memory clean-up before the fight: the C library's free memory given back: private %.0f -> %.0f MB, %.1f ms, on its own thread%s\n",
+            p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6, evict_pending ? " (older matches' pipelines still going)" : "");
+#endif
+}
 static DWORD WINAPI memory_cleanup(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
@@ -8853,6 +8874,7 @@ static DWORD WINAPI memory_cleanup(LPVOID unused) {
             if (pc_all_saved(&made) && !game_fight_on_vk()) pc_drop(made); else InterlockedExchange(&pc_state, 0);
         }
     }
+    heap_give_back();
     InterlockedExchange(&memory_cleaning, 0);
     return 0;
 }
