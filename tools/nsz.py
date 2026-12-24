@@ -73,8 +73,15 @@ def _patiently(do, what):
 
 
 def _cut(path, size):
-    with open(path, "r+b") as f:
-        f.truncate(size)
+    """The file without what follows its first `size` bytes. Refused for good, it stays longer: disk space, and nothing
+    reads by its length (the layer map and .split say how much of it counts). The next run cuts it."""
+    def cut():
+        with open(path, "r+b") as f:
+            f.truncate(size)
+    try:
+        _patiently(cut, "cutting " + os.path.basename(path))
+    except PermissionError:
+        _log("[nsz] %s stays %d bytes longer than it needs to be" % (path, os.path.getsize(path) - size))
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -306,7 +313,7 @@ class Split:
             self.close()
             if os.path.getsize(path) < size:   # (the cut would fill it up with zeros)
                 raise ValueError("%s is shorter than it was made: run this again" % path)
-            _patiently(lambda: _cut(path, size), "cutting " + os.path.basename(path))
+            _cut(path, size)
             return True
         if rest or whole < size or os.path.normcase(body) == os.path.normcase(path):
             return False
@@ -316,7 +323,7 @@ class Split:
             while data := f.read(CHUNK):
                 out.write(data)
         self.close()
-        was = self.parts
+        was, said = self.parts, False
         try:
             # (an older one there goes first, or, cut short after the save, it would be taken for this one)
             if os.path.exists(path):
@@ -324,12 +331,14 @@ class Split:
             # (said first: cut short between the two, a part is missing, and the plain copy is made again - whole)
             self.parts = [[path, size], [os.path.abspath(tail), whole - size]]
             self.save()
+            said = True
             _patiently(lambda: os.replace(body, path), "moving " + os.path.basename(path))   # (given up, it is copied: 3.6 GB)
         except OSError:
             self.parts = was
-            self.save()
+            if said:   # (else the list on the disk is still the old one)
+                self.save()
             return False
-        _patiently(lambda: _cut(path, size), "cutting " + os.path.basename(path))
+        _cut(path, size)
         return True
 
 

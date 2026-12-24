@@ -336,6 +336,43 @@ class SplitTests(unittest.TestCase):
                 self.assertEqual(dest.read_bytes(), plain_body()[:0x20000])
         self.check(out).close()
 
+    def test_cut_refused_for_good(self):
+        """The file is moved and whole, with bytes too many at its end: used as it is, and cut by the next run."""
+        out, dest, real = self.make(), self.top / 'patch.bin', open
+
+        def opened(path, mode='r', *a, **k):
+            if mode == 'r+b':
+                raise PermissionError(errno.EACCES, 'made up')
+            return real(path, mode, *a, **k)
+        split = nsz.Split(out)
+        self.addCleanup(split.close)
+        with mock.patch.object(nsz, 'open', opened, create=True), self.quick():
+            for _ in range(2):   # (just moved, and there already)
+                self.assertTrue(split.take(str(dest), 0x20000))
+                self.assertEqual(dest.stat().st_size, self.END - 0x4000)
+                self.assertEqual(dest.read_bytes()[:0x20000], plain_body()[:0x20000])
+                self.check(out).close()
+        self.assertTrue(split.take(str(dest), 0x20000))
+        self.assertEqual(dest.stat().st_size, 0x20000)
+        self.check(out).close()
+
+    def test_list_refused_for_good(self):
+        """The list can't be written: nothing is moved, and what is on the disk is as it was."""
+        out, real, asked = self.make(), os.replace, []
+
+        def replace(a, b):
+            if str(a).endswith('.split.partial'):
+                asked.append(a)
+                raise PermissionError(errno.EACCES, 'made up')
+            return real(a, b)
+        split = nsz.Split(out)
+        self.addCleanup(split.close)
+        with mock.patch.object(nsz.os, 'replace', side_effect=replace), self.quick():
+            self.assertFalse(split.take(str(self.top / 'patch.bin'), 0x20000))
+        self.assertEqual(len(asked), 40)
+        self.assertEqual(split.read(0x4000, 0x20000), plain_body()[:0x20000])
+        self.check(out).close()
+
     @staticmethod
     def quick():
         return mock.patch.object(nsz.time, 'sleep')
