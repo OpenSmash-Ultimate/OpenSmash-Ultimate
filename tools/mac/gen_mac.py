@@ -262,7 +262,7 @@ def generate_all(rc, exefs, out, jobs, gen_jobs):
     def stamped(target, *a, **k):   # (a module is written: with our own compiler build_all hands no C over)
         stamp(target, *a, **k)
         if clean and clean.objects and mode():
-            some = (occ_build.SUFFIX,) if clean.c else (occ_build.SUFFIX, ".c")   # (the little C left is gone once it is compiled)
+            some = (occ_build.suffix(),) if clean.c else (occ_build.suffix(), ".c")   # (the little C left is gone once it is compiled)
             clean._do(clean._store, [os.path.join(target, n) for n in os.listdir(target) if n.startswith("g") and n.endswith(some)])
     tidy.from_env, rc.modcache.write_stamp, rc.gen_order, rc.build = mine, stamped, scripts_first, together
     there = rc._generate, rc.Pool, rc.hle_names, rc.runtime_wraps
