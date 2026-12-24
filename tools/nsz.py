@@ -350,7 +350,8 @@ def convert(src_path, out_path, log=_log, split=None):
     os.replace(partial, out_path)
 
 
-def _stamp(path):
+def stamp_of(path):
+    """An .nsz's size and time, as its plain copy's <name>.nsp.src says (tools/trim.py looks for it too)."""
     st = os.stat(path)
     return "%d %d" % (st.st_size, int(st.st_mtime))
 
@@ -372,7 +373,7 @@ def plain_nsp(nsz_path, cache=CACHE, log=_log, split=None):
     os.makedirs(cache, exist_ok=True)
     out = os.path.join(cache, os.path.splitext(os.path.basename(nsz_path))[0] + ".nsp")
     stamp = out + ".src"
-    want = _stamp(nsz_path)
+    want = stamp_of(nsz_path)
     want_split = want + _boot() + " split"
     try:
         with open(stamp, encoding="utf-8") as f:

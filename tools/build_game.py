@@ -724,7 +724,7 @@ def trim_plain_copy():
         import trim
         freed, count, why = trim.trim_nsp(ROOT)
         if why:
-            return f"  (the plain package copy stays until after the build: {why})"
+            return f"  (the plain package copy stays for now: {why})"
         return f"  the plain copy of the compressed package given back before the build: {freed / 2**30:.1f} GB" if count else None
     except Exception as e:
         return f"  (the plain package copy stays until after the build: {e})"

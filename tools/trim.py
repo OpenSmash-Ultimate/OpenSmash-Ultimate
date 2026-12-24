@@ -15,6 +15,8 @@ Usage:
         the game's files are set up, so removed once they are (the program, data and DLC all in place). Setting
         the folder up again from the game's files makes it again (a minute or two). Not the copy the game's data is
         read from (the game itself given as an .nsz, with SSBU_DATA_IN_PLACE=1: romfs.crypt names it): that one stays.
+        Nor one whose .nsz is not in the player's game folder any more, or a package someone put there: it may be the
+        last copy there is.
   map   build\\ssbu.map (0.8 GB; Linux: build-linux/ssbu.map, 43 MB): only the profiler reads it. SSBU_LINK_MAP=0 stops the
         link writing a new one.
   img   build\\image-*.img (0.3 GB): each module's image as the C generator's workers read it (tools/recomp.py
@@ -123,9 +125,55 @@ def data_files(tree):
     return "\n".join(out).replace("/", "\\").lower()
 
 
+def packages(tree):
+    """The compressed packages that are there and can be read now, as {name of its plain copy, lowercase: {"size time" of
+    each}}: in the folder the game was set up from (dump\\build_folders.txt) and one level of folders in it, where
+    tools/gamefiles.py list_ncas takes them from."""
+    import nsz
+    found, game = {}, ""
+    try:
+        with open(os.path.join(tree, "dump", "build_folders.txt"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("game="):
+                    game = line[5:].strip()
+    except (OSError, ValueError):
+        return found
+    if not os.path.isabs(game):
+        return found
+
+    def visit(folder, level):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return
+        for n in names:
+            p = os.path.join(folder, n)
+            if n.lower().endswith(".nsz"):
+                try:
+                    with open(p, "rb") as f:
+                        if f.read(4) == b"PFS0":
+                            found.setdefault(n[:-4].lower() + ".nsp", set()).add(nsz.stamp_of(p))
+                except OSError:   # (there, but not to be read: as if it were gone)
+                    pass
+            elif level and os.path.isdir(p):
+                visit(p, level - 1)
+    visit(game, 1)
+    return found
+
+
+def made_from_one(copy, there):
+    """Whether a plain copy can be made again: the .nsz it was made from (its size and time, in <copy>.src) is among `there`."""
+    try:
+        with open(copy + ".src", encoding="utf-8") as f:
+            said = f.read().split()
+    except (OSError, ValueError):   # (none: not made by tools/nsz.py, or not to its end)
+        return False
+    return " ".join(said[:2]) in there.get(os.path.basename(copy).lower(), ())
+
+
 def trim_nsp(tree, dry=False):
     """dump\\nsz's plain copies, once the game's files are all set up (build_game.py --check-ready), but those the game's
-    data is read from."""
+    data is read from and those that cannot be made again (packages: never what may be a player's last copy)."""
     cache = os.path.join(tree, "dump", "nsz")
     if not os.path.isdir(cache):
         return 0, 0, None
@@ -134,17 +182,21 @@ def trim_nsp(tree, dry=False):
     if not ready:
         return 0, 0, "the game's files are not all set up yet"
     freed = count = 0
-    data = data_files(tree)
-    read = {n.lower() for n in os.listdir(cache) if n.lower().endswith(".nsp") and "\\nsz\\" + n.lower() in data}
+    data, there = data_files(tree), packages(tree)
+    copies = [n for n in os.listdir(cache) if n.lower().endswith(".nsp")]
+    read = {n.lower() for n in copies if "\\nsz\\" + n.lower() in data}
+    last = {n.lower() for n in copies if n.lower() not in read and not made_from_one(os.path.join(cache, n), there)}
     for n in os.listdir(cache):
         p = os.path.join(cache, n)
-        if any(n.lower().startswith(r) for r in read):
+        if any(n.lower().startswith(r) for r in read | last):
             continue
         if os.path.isfile(p) and n.lower().endswith((".nsp", ".nsp.src", ".nsp.partial", ".nsp.split", ".nsp.body", ".nsp.tail")):
             freed += on_disk(p)   # (a split copy has a hole: tools/nsz.py)
             count += 1
             if not dry:
                 os.remove(p)
+    if last and not count:
+        return 0, 0, "the .nsz it was made from is not in your game folder any more, so it may be the last copy: " + ", ".join(sorted(last))
     return freed, count, None
 
 

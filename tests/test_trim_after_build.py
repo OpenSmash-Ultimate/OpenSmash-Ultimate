@@ -11,10 +11,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
+import nsz  # noqa: E402
 import trim  # noqa: E402
 
 FILES = ['build/image-0123456789abcdef.img', 'build/main/g0.c', 'build/main/g0_occ.o', 'build-linux/ssbu', 'build-linux/ssbu.map',
-         'build-linux/ssbu.syms', 'dump/nsz/update.nsp', 'dump/nsz/update.nsp.src', 'dump/modules/romfs_patch.bin', 'dump/nro/a.nro']
+         'build-linux/ssbu.syms', 'dump/nsz/update.nsp', 'dump/nsz/update.nsp.src', 'dump/modules/romfs_patch.bin', 'dump/nro/a.nro', 'dump/build_folders.txt']
 
 
 class TrimAfterBuild(unittest.TestCase):
@@ -25,6 +26,12 @@ class TrimAfterBuild(unittest.TestCase):
         for n in FILES:
             (self.tree / n).parent.mkdir(parents=True, exist_ok=True)
             (self.tree / n).write_bytes(b'x' * 10)
+        game = tempfile.TemporaryDirectory(prefix='trim-after-game-')   # (the .nsz is still there: its plain copy may go)
+        self.addCleanup(game.cleanup)
+        package = Path(game.name, 'update.nsz')
+        package.write_bytes(b'PFS0')
+        (self.tree / 'dump/nsz/update.nsp.src').write_text(nsz.stamp_of(str(package)), encoding='utf-8')
+        (self.tree / 'dump/build_folders.txt').write_text(f'game={game.name}\n', encoding='utf-8')
         self.g = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_trim')['trim_after_build'].__globals__
         self.said = []
         self.g.update(ROOT=str(self.tree), LINUX=True, MACOS=False, EXE=str(self.tree / 'build-linux' / 'ssbu'), log=self.said.append)
