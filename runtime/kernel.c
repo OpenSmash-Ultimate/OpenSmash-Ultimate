@@ -1233,8 +1233,8 @@ static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 
  * are made, started and ended first, 32 at a time, each with a record in the rollback's table as one held in a fight has: a
  * session that has gone on for hours, in a second. */
 #define TEST_ENTRY 1ull   /* (no guest code is at 1, nor at 2) */
-/* SSBU_THREAD_TEST_EVERY=<ms>[,<n>] (likewise): one guest thread more, which every ms milliseconds makes and starts one that ends at
- * once, n times (2000) - through the game's own system calls, so past the networked fight's barrier as the game's: threads
+/* SSBU_THREAD_TEST_EVERY=<ms>[,<n>[,<s>]] (likewise): one guest thread more, which every ms milliseconds makes and starts one that ends at
+ * once, n times (2000), the first after s seconds (0) - through the game's own system calls, so past the networked fight's barrier as the game's: threads
  * that come and go in the middle of holds, saves and loads. */
 #define TEST_MAKER 2ull
 void rb_thread_record(void *kthread);   /* (hle_rb_state.c) */
@@ -1310,6 +1310,9 @@ static void thread_test_maker(Cpu *c) {
     const char *e = getenv("SSBU_THREAD_TEST_EVERY"), *comma = strchr(e, ',');
     i64 ms = atoi(e);
     int n = comma ? atoi(comma + 1) : 2000;
+    if (comma) comma = strchr(comma + 1, ',');
+    c->x[0] = comma ? (u64)atoi(comma + 1) * 1000000000 : 0;   /* (to begin in the fight) */
+    if (c->x[0]) rt_svc(c, 0x0B);
     for (int i = 0; i < n; i++) {
         c->x[0] = (u64)(ms * 1000000);
         rt_svc(c, 0x0B);
