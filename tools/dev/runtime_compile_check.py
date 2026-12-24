@@ -77,6 +77,7 @@ LEFT_OUT = {
               "gpu_window.c": "the Win32 / SDL2 window: macos/window.m is macOS's",
               "gpu_overlay.c": "the overlay, drawn with Direct3D 11: macos/gpu_metal_overlay.m is macOS's",
               "linux/d3dcompile_vkd3d.c": "D3DCompile through vkd3d-shader, for DXVK: the Metal renderer takes no DXBC",
+              "linux/power_profile.c": "the desktop's power profile, over Linux's system bus",
               "linux/profile.c": "Linux's profiler: macos/profile.c is macOS's",
               "linux/window.c": "Linux's SDL2 window: macos/window.m is macOS's"},
 }
