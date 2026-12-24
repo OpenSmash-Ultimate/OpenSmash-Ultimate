@@ -241,11 +241,10 @@ namespace OpenSmash.Launcher
             // (0.6.0) the save completed first, while the game is still closed: everything unlocked and already shown, so the
             // game announces nothing new (OpenSmash.Core CompleteSave.cs; Settings > Save, SSBU_COMPLETE_SAVE; build\complete_save.log)
             OpenSmash.Core.CompleteSave.Apply(repo);
-            s_log?.WaitWritten(2000);   // (a game just closed: its last lines belong to its own log)
             // The last session's log kept as play.prev.log: a player who starts again before sending it still has it
             // (the settings' Experimental tab, "Open log folder"; docs/adr/0002).
-            try { if (File.Exists(log) && new FileInfo(log).Length > 0) File.Copy(log, Path.Combine(BuildDir(repo), "play.prev.log"), true); } catch { }
-            try { File.WriteAllText(log, ""); } catch { }
+            // (0.6.4: lines of a game just closed that a slow disk has not taken yet go there too)
+            OpenSmash.Core.GameLog.NewSession(s_log, log, Path.Combine(BuildDir(repo), "play.prev.log"));
             var psi = new ProcessStartInfo
             {
                 FileName = exe,

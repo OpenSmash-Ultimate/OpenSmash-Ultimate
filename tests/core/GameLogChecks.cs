@@ -56,6 +56,7 @@ static class GameLogChecks
             Full(check);
             Failed(check);
             FileInUse(check, Path.Combine(dir, "held.log"));
+            Sessions(check, Path.Combine(dir, "play.log"), Path.Combine(dir, "play.prev.log"));
             // a game that writes and dies while the disk stands still for HoldMs
             var (ms, lines) = Game(dir, true);
             check(ms < HoldMs / 2, "log: the game did not wait for the disk: " + ms + " ms for " + GameLines + " lines");
@@ -114,6 +115,37 @@ static class GameLogChecks
         check(!all && t.ElapsedMilliseconds < 1000, "log: a disk that takes nothing more: the wait ends at once: " + t.ElapsedMilliseconds + " ms");
         t.Restart();
         check(!log.WaitWritten(10000) && t.ElapsedMilliseconds < 1000, "log: and every wait after it: " + t.ElapsedMilliseconds + " ms");
+    }
+
+    /// <summary>a second game started while the disk is still busy with the first one's lines (5 s): two logs, not mixed</summary>
+    static void Sessions(Action<bool, string> check, string log, string prev)
+    {
+        string All(params string[] lines) => string.Concat(lines.Select(l => l + Environment.NewLine));
+        using var open = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        File.WriteAllText(prev, "older");
+        var first = new GameLog(log, null, true, GameLog.MaxLines, GameLog.MaxChars) { Opened = () => { open.Set(); go.Wait(); } };
+        first.Add("first 1");
+        check(open.Wait(5000), "log: the first game's file is open");
+        first.Add("first 2");
+        first.End(); first.End();
+        using var later = new Timer(_ => go.Set(), null, 5000, Timeout.Infinite);
+        var t = Stopwatch.StartNew();
+        GameLog.NewSession(first, log, prev);
+        check(t.ElapsedMilliseconds is >= 1900 and < 4000 && !go.IsSet, "log: the second start waits 2 s, not for the disk: " + t.ElapsedMilliseconds + " ms");
+        var second = new GameLog(log, null, true, GameLog.MaxLines, GameLog.MaxChars);
+        second.Add("second 1");
+        check(second.WaitWritten(5000) && !go.IsSet && File.ReadAllText(log) == All("second 1"), "log: the second game's log has its own lines only");
+        check(first.WaitWritten(10000) && go.IsSet, "log: the first game's lines are written when the disk is free");
+        second.Add("second 2");
+        second.End(); second.End();
+        check(second.WaitWritten(5000) && File.ReadAllText(log) == All("second 1", "second 2"), "log: nothing of the first game in the second one's log: " + File.ReadAllText(log));
+        check(File.ReadAllText(prev) == All("first 1", "first 2"), "log: all of the first game in play.prev.log: " + File.ReadAllText(prev));
+        // the usual case: the last game's log is complete, and a session that wrote nothing leaves play.prev.log as it is
+        GameLog.NewSession(second, log, prev);
+        check(File.ReadAllText(prev) == All("second 1", "second 2") && File.ReadAllText(log) == "", "log: a complete log becomes play.prev.log");
+        GameLog.NewSession(null, log, prev);
+        check(File.ReadAllText(prev) == All("second 1", "second 2"), "log: an empty one does not");
     }
 
     static void FileInUse(Action<bool, string> check, string path)

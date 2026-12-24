@@ -9,6 +9,8 @@
 //     still in the pipe is read to its end. WaitWritten: before the log is read, after the game's end.
 //   - The launcher's own normal end waits for the queue as well (at most ExitWaitMs). A launcher ended by force loses
 //     what the disk had not taken yet.
+//   - A new start does not wait for a disk that is busy with the last game's lines: NewSession gives that log, open or
+//     not, its own file (play.prev.log), where the rest of it goes. The two never mix.
 // OPENSMASH_LOG_QUEUE=0 (or off): each line written as it is read, as before.
 // Linux, macOS and the Avalonia launcher do not need it: there the game writes to the file itself, no launcher between.
 using System;
@@ -37,14 +39,17 @@ namespace OpenSmash.Core
         long _failed;               // (lines the file did not take, a full disk: they come before _lines)
         bool _writing;
         bool _ended;                // (the thread is done: what it could not write stays unwritten, nobody waits for it)
+        readonly object _opening = new();
+        string _path;               // (under _opening: MoveTo)
+        internal Action Opened;     // (the tests': called with the file open, before the lines go into it)
 
         public GameLog(string path) : this(path, null, On(Environment.GetEnvironmentVariable(Variable)), MaxLines, MaxChars) { }
 
         /// <summary>write: instead of the file (the tests' slow disk)</summary>
         internal GameLog(string path, Action<string> write, bool queued, int maxLines, int maxChars)
         {
-            _queued = queued; _maxLines = maxLines; _maxChars = maxChars;
-            _write = write ?? (queued ? text => Append(path, text) : text => File.AppendAllText(path, text));
+            _queued = queued; _maxLines = maxLines; _maxChars = maxChars; _path = path;
+            _write = write ?? (queued ? Append : text => File.AppendAllText(path, text));
             if (!queued) return;
             new Thread(Run) { IsBackground = true, Name = "play.log" }.Start();
             AppDomain.CurrentDomain.ProcessExit += (_, _) => WaitWritten(ExitWaitMs);
@@ -140,18 +145,45 @@ namespace OpenSmash.Core
             }
         }
 
+        /// <summary>Before a new game's log is begun: log, the last game's (last: its GameLog, or null), becomes prev, and log is
+        /// empty. The last game's lines are waited for at most waitMs; those still to come then go into prev as well.</summary>
+        public static void NewSession(GameLog last, string log, string prev, int waitMs = 2000)
+        {
+            last?.WaitWritten(waitMs);
+            if (last == null || !last.MoveTo(prev))
+                try { if (File.Exists(log) && new FileInfo(log).Length > 0) File.Copy(log, prev, true); } catch { }
+            try { File.WriteAllText(log, ""); } catch { }
+        }
+
+        /// <summary>this log goes on in another file, with what it has: its open file is renamed (Open allows it), so a write the
+        /// disk is still busy with goes there too. False: nothing was renamed (the log is complete, or another program holds
+        /// the file; the lines still to come go to the other file in that case too).</summary>
+        bool MoveTo(string path)
+        {
+            if (!_queued) return false;
+            lock (_lock) if (_ended) return false;
+            lock (_opening)
+            {
+                string old = _path;
+                _path = path;
+                try { File.Move(old, path, true); return true; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            }
+        }
+
         // Opened and closed each time, as before: File.ReadAllText and File.Copy refuse a file somebody has open to write.
-        static void Append(string path, string text)
+        void Append(string text)
         {
             byte[] data = new UTF8Encoding(false).GetBytes(text);
-            using var f = Open(path);
+            using var f = Open();
+            Opened?.Invoke();
             f.Write(data, 0, data.Length);
         }
 
-        static FileStream Open(string path)
+        FileStream Open()
         {
             for (int i = 1; ; i++)
-                try { return new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read); }
+                try { lock (_opening) return new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read | FileShare.Delete); }
                 catch (Exception e) when (i < OpenTries && e is IOException or UnauthorizedAccessException) { Thread.Sleep(OpenPauseMs); }
         }
     }
