@@ -5229,12 +5229,18 @@ static int prep_run(const char *root) {
     char *argv[] = {py, "-u", tool, "--priority", "low", "--no-warm", "--by-game", NULL};
     extern char **environ;
     char **env = environ;
-#ifdef __linux__   /* (which vertex programs this game reads, said to the tool alone: no setenv here, other threads may be in getenv) */
+#ifdef __linux__   /* (what this game reads, said to the tool alone (no setenv here: other threads may be in getenv): which vertex programs; which
+                    * f32tof16, or an AMD card's game waits for files under the plain names and reads none; and Vulkan's, not DXVK's: this
+                    * start's own strike in TRIAL_FILE, there until frame 600, is no reason for those) */
     size_t nenv = 0, k = 0;
     while (environ[nenv]) nenv++;
-    if (!(env = malloc((nenv + 2) * sizeof *env))) { close(out[0]); close(out[1]); return 0; }
-    for (size_t i = 0; i < nenv; i++) if (strncmp(environ[i], "SSBU_VK_VERTEX_INPUT=", 21)) env[k++] = environ[i];
+    if (!(env = malloc((nenv + 4) * sizeof *env))) { close(out[0]); close(out[1]); return 0; }
+    for (size_t i = 0; i < nenv; i++)
+        if (strncmp(environ[i], "SSBU_VK_VERTEX_INPUT=", 21) && strncmp(environ[i], "SSBU_EXACT_F16=", 15) && strncmp(environ[i], "SSBU_LINUX_DXVK=", 16))
+            env[k++] = environ[i];
     env[k++] = vertex_input ? "SSBU_VK_VERTEX_INPUT=1" : "SSBU_VK_VERTEX_INPUT=0";
+    env[k++] = shader_exact_f16() ? "SSBU_EXACT_F16=1" : "SSBU_EXACT_F16=0";
+    env[k++] = "SSBU_LINUX_DXVK=0";
     env[k] = NULL;
 #endif
     posix_spawn_file_actions_t fa;
@@ -9532,7 +9538,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     shader_set_exact_f16(limits_vendor == 0x1002);
     if (shader_exact_f16() && use_glslang()) {
 #ifdef _WIN32
-        SetEnvironmentVariableA("SSBU_EXACT_F16", "1");   /* (Windows alone prepares SPIR-V ahead: shader_aot.py spirv_names) */
+        SetEnvironmentVariableA("SSBU_EXACT_F16", "1");   /* (Linux: prep_run says it) */
 #endif
         fprintf(stderr, "[vulkan] f32tof16 written out exactly in the shaders (#353), their SPIR-V under g%u names\n", spv_version());
     }
