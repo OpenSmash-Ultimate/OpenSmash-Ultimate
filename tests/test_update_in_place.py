@@ -169,6 +169,194 @@ class InPlaceTests(unittest.TestCase):
                 update.drop_copy(self.modules)
                 self.assertTrue(os.path.exists(own))   # (it is read)
 
+    def test_the_setting_keeps_a_copy_that_is_there_or_was_asked_for(self):
+        path, own = os.path.join(self.games, 'a.nsp'), os.path.join(self.modules, 'romfs_patch.bin')
+        patch, layers = self.patch(path), self.layers()
+
+        def new():
+            with mock.patch.dict(os.environ, {'SSBU_UPDATE_IN_PLACE': 'new'}):
+                paths = self.image(update.write_data(patch, self.base, layers, END, self.dump, True))[1]
+            update.drop_copy(self.modules)
+            return paths[1]
+        self.write(patch, layers, on=False)
+        self.assertEqual(new(), own)   # (its player may have deleted the update's file, or be about to)
+        for name in ('romfs.cfg', 'romfs_patch.bin'):
+            os.remove(os.path.join(self.modules, name))
+        self.assertEqual(new(), path)
+        self.assertEqual(new(), path)   # (a repair)
+        with mock.patch('drives.why_not', return_value='it is on a network drive'):
+            self.assertEqual(new(), own)
+        self.assertIn('it is on a network drive, so the update', ' '.join(self.said))
+        os.remove(os.path.join(self.modules, 'romfs.cfg'))
+        self.assertEqual(new(), path)
+        os.remove(os.path.join(self.modules, update.VERIFY_PENDING))
+        self.assertTrue(update.own_copy(self.modules, self.log))
+        os.remove(os.path.join(self.modules, 'romfs.cfg'))   # (set up again: the choice stays)
+        self.assertEqual(new(), own)
+
+    def ready(self, name='a.nsp', mods=False, layers=None):
+        """an install that reads the update in place, checked; mods: a mod's cfg over it, as tools/mods.py writes one"""
+        patch = self.patch(os.path.join(self.games, name))
+        patch.plain = self.header(patch)
+        patch.storage = lambda off, n: patch.plain[off:off + n]
+        self.store(patch)
+        cfg = self.write(patch, layers or self.layers())
+        os.remove(os.path.join(self.modules, update.VERIFY_PENDING))
+        update.drop_copy(self.modules)
+        if mods:
+            vanilla, extra, mapped = (os.path.join(self.modules, n) for n in ('romfs_vanilla.cfg', 'mod.bin', 'romfs_mods.layers'))
+            os.replace(cfg, vanilla)
+            with open(vanilla, encoding='utf-8') as f:
+                lines = f.read().splitlines()
+            size, entries = nca.read_layers(lines[1])
+            with open(extra, 'wb') as f:
+                f.write(self.r.randbytes(5000))
+            nca.write_layers(mapped, size + 5000, [*entries, (size, 2, 0)])
+            with open(cfg, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(['layered', mapped, *lines[2:], extra]) + '\n')
+        return patch, cfg
+
+    def store(self, patch):
+        """the package written for patch.plain as it is now"""
+        with open(patch.nca.path, 'rb') as f:
+            stored = bytearray(f.read(patch.nca.base + SECTION))
+        for k, at in enumerate(patch.cv):
+            stop = patch.cv[k + 1] if k + 1 < len(patch.cv) else patch.cend
+            stored += aes_ctr.crypt(patch.nca.body_key, struct.pack('>II', SECURE, patch.ctr[k][2]) + ((SECTION + at) >> 4).to_bytes(8, 'big'), patch.plain[at:stop])
+        with open(patch.nca.path, 'wb') as f:
+            f.write(stored)
+
+    def test_my_own_copy(self):
+        for mods in (False, True):
+            with self.subTest(mods=mods):
+                patch, cfg = self.ready(mods=mods)
+                was = self.image(cfg)[0]
+                self.assertTrue(update.own_copy(self.modules, self.log))
+                os.remove(patch.nca.path)   # (what it is for)
+                now, paths = self.image(cfg)
+                self.assertTrue(now == was)
+                self.assertEqual(paths[1], os.path.join(self.modules, 'romfs_patch.bin'))
+                self.assertEqual((nca.read_crypt(cfg), [n for n in os.listdir(self.modules) if n.endswith('.partial')]), ({}, []))
+                if mods:
+                    self.assertEqual(self.image(os.path.join(self.modules, 'romfs_vanilla.cfg'))[1], paths[:2])
+                if rom.RomCryptTests.exe:
+                    reads = [(0, 0x50), (12_345, 400_000)]
+                    self.assertEqual(self.game(reads)[:2], (0, [f'{zlib.crc32(now[a:a + n]):08x}' for a, n in reads]))
+                self.assertFalse(update.own_copy(self.modules, self.log))   # (asked for again)
+                self.assertTrue(self.image(cfg)[0] == was)
+                for name in os.listdir(self.modules):
+                    os.remove(os.path.join(self.modules, name))
+
+    def test_my_own_copy_of_an_update_in_the_games_package(self):
+        """One file holds the game and its update: its lines for the game stay, and it goes on being read for that."""
+        patch, cfg = self.ready()
+        package = patch.nca.path
+        key, plain, at = self.r.randbytes(16), self.r.randbytes(500_000), (os.path.getsize(package) + 15) // 16 * 16
+        with open(package, 'r+b') as f:
+            f.seek(at)
+            f.write(aes_ctr.crypt(key, bytes(8) + (0).to_bytes(8, 'big'), plain))
+        nca.add_crypts(os.path.join(self.modules, 'x.cfg'), package, at, at + 500_000, [])   # (its samples go with every change: written below)
+        start = BASE + SECTION
+        nca.add_crypts(cfg, package, at, at + 500_000, [(at, at + 500_000, at, key, bytes(8))])
+        nca.add_crypts(cfg, package, start, start + END, update.patch_regions(patch, start, END), update.patch_samples(patch, start, END, update.patch_regions(patch, start, END)))
+        with open(cfg, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        size, entries = nca.read_layers(lines[1])
+        nca.write_layers(lines[1], size, [(a, s, o + at if s == 0 else o) for a, s, o in entries])
+        lines[2] = package
+        with open(cfg, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+        was = self.image(cfg)[0]
+        self.assertTrue(update.own_copy(self.modules, self.log))
+        now, paths = self.image(cfg)
+        self.assertTrue(now == was)
+        self.assertEqual(paths, [package, os.path.join(self.modules, 'romfs_patch.bin')])
+        self.assertEqual([len(r) for r in nca.read_crypt(cfg).values()], [1])
+
+    def test_my_own_copy_killed_at_any_write(self):
+        """Just before and just after each rename, with a full disk at each flush, and in the middle of the copy: the game reads the same
+        data, and the next run ends the work, without a second copy where the first was whole."""
+        real, sync, cuts = os.replace, os.fsync, 0
+        for mods in (False, True):
+            for how in ('before', 'after', 'full disk', 'while it is copied'):
+                for step in range(1, 9):
+                    _, cfg = self.ready(mods=mods)
+                    was, count = self.image(cfg)[0], [0]
+
+                    def hit():
+                        count[0] += 1
+                        return count[0] == step
+
+                    def replace(x, y):
+                        now = hit()
+                        if now and how == 'before':
+                            raise KeyboardInterrupt
+                        real(x, y)
+                        if now and how == 'after':
+                            raise KeyboardInterrupt
+
+                    def flush(f):
+                        if how == 'full disk' and hit():
+                            raise OSError(28, 'No space left on device')
+                        sync(f)
+
+                    def say(m):
+                        if how == 'while it is copied' and hit():
+                            raise KeyboardInterrupt
+                    cut = False
+                    with self.subTest(mods=mods, how=how, step=step):
+                        with mock.patch('os.fsync', flush), mock.patch('os.replace', replace if how in ('before', 'after') else real):
+                            try:
+                                update.own_copy(self.modules, say)
+                            except (KeyboardInterrupt, OSError):
+                                cut = True
+                        cuts += cut
+                        self.assertTrue(self.image(cfg)[0] == was)
+                        if mods:
+                            nca.RomfsImage(os.path.join(self.modules, 'romfs_vanilla.cfg')).close()
+                        update.own_copy(self.modules, self.log)
+                        now, paths = self.image(cfg)
+                        self.assertTrue(now == was)
+                        self.assertEqual(paths[1], os.path.join(self.modules, 'romfs_patch.bin'))
+                    for name in os.listdir(self.modules):
+                        os.remove(os.path.join(self.modules, name))
+                    if not cut:
+                        break
+        self.assertGreaterEqual(cuts, 20)
+
+    def test_no_copy_of_the_wrong_file_or_without_room(self):
+        patch, cfg = self.ready()
+        with open(patch.nca.path, 'rb') as f:
+            whole = f.read()
+        with open(cfg, 'rb') as f:
+            before = f.read()
+        import shutil
+        room = mock.patch.object(shutil, 'disk_usage', return_value=types.SimpleNamespace(free=END + (50 << 20)))
+        with room, self.assertRaisesRegex(update.NoCopy, 'Not enough free space'):
+            update.own_copy(self.modules, self.log)
+        for what, data in (('another file', whole[:9] + self.r.randbytes(len(whole) - 9)), ('cut short', whole[:len(whole) // 2]), ('gone', None)):
+            with self.subTest(what):
+                if data is None:
+                    os.remove(patch.nca.path)
+                else:
+                    with open(patch.nca.path, 'wb') as f:
+                        f.write(data)
+                with self.assertRaises(update.NoCopy):
+                    update.own_copy(self.modules, self.log)
+                with open(cfg, 'rb') as f:
+                    self.assertEqual(f.read(), before)
+                self.assertFalse(os.path.exists(os.path.join(self.modules, 'romfs_patch.bin')))
+
+    def test_which_drives(self):
+        import drives
+        self.assertIsNone(drives.why_not(os.path.join(self.top, 'not there')))
+        mounts = ['22 1 259:2 / / rw - ext4 /dev/nvme0n1p2 rw', '40 22 8:17 / /run/media/deck/My\\040Disk rw - ext4 /dev/sdb1 rw',
+                  '41 22 0:50 / /mnt/nas rw - cifs //nas/games rw']
+        self.assertEqual(drives._mount('/home/x/a.nsp', mounts), ('259:2', 'ext4'))
+        self.assertEqual(drives._mount('/run/media/deck/My Disk/a.nsp', mounts), ('8:17', 'ext4'))
+        self.assertEqual(drives._mount('/mnt/nas/a.nsp', mounts), ('0:50', 'cifs'))
+        self.assertEqual(drives._mount('/mnt/nasty/a.nsp', mounts), ('259:2', 'ext4'))
+
     def test_an_old_copy_is_kept_while_anything_names_one(self):
         own, cfg, path = os.path.join(self.modules, 'romfs_patch.bin'), os.path.join(self.modules, 'romfs.cfg'), os.path.join(self.games, 'a.nsp')
         layers = os.path.join(self.modules, 'romfs.layers')

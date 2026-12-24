@@ -70,11 +70,13 @@ every block; an update that doesn't is not 13.0.5's, and is refused (Patch.hash_
 """
 import argparse
 import bisect
+import contextlib
 import hashlib
 import itertools
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import time
@@ -85,7 +87,8 @@ from contextlib import closing
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arc import Arc, data_arc_offset  # noqa: E402
 from game_version import needs  # noqa: E402
-from nca import (LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, nsp_ncas, open_source, pfs0_entries, put_in_place, read_layers,  # noqa: E402
+from nsz import make_sparse  # noqa: E402
+from nca import (CryptDamaged, LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, crypt_lines, nsp_ncas, open_source, pfs0_entries, put_in_place, read_crypt, read_layers,  # noqa: E402
                  romfs_entries, sample as nca_sample, write_layers)
 
 ZERO = "zero"        # a piece of zeros
@@ -1079,13 +1082,23 @@ def drop_copy(modules):
 
 
 def left_where_it_is(patch, dump):
-    """(SSBU_UPDATE_IN_PLACE=1, off unless set) (file, where the patch's section starts in it) when the update's own data can be read
-    from the player's package, decrypted as it is read, instead of from a copy (romfs_patch.bin, 3.8 GB); else None. Not a copy of
-    ours (the plain copy of an .nsz, in dump), nor an emulator's store, which the emulator changes as it likes."""
-    if os.environ.get("SSBU_UPDATE_IN_PLACE", "").strip() != "1" or patch.nca.split or patch.sec.nca is not patch.nca:
+    """(SSBU_UPDATE_IN_PLACE=1 or new, off unless set) (file, where the patch's section starts in it) when the update's own data can be
+    read from the player's package, decrypted as it is read, instead of from a copy (romfs_patch.bin, 3.8 GB); else None. Not a copy of
+    ours (the plain copy of an .nsz, in dump), nor an emulator's store, which the emulator changes as it likes, nor a drive that can go
+    away (tools/drives.py). new ("Save disk space"): not in an install that has its copy either, whose player may count on it."""
+    want = os.environ.get("SSBU_UPDATE_IN_PLACE", "").strip()
+    if want not in ("1", "new") or patch.nca.split or patch.sec.nca is not patch.nca:
         return None
+    import drives
     import gamefiles
     path = os.path.abspath(patch.nca.path)
+    if want == "new":
+        if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(dump)), OWN_COPY)):
+            log("  the update's data is copied: your own copy was asked for (Settings > Storage)")
+            return None
+        if has_copy(os.path.join(dump, "modules")):
+            log("  this install has its own copy of the update's data: it keeps one")
+            return None
     for folder, whose in ((dump, "OpenSmash's own copy"), (DUMP, "OpenSmash's own copy")):
         if os.path.normcase(path).startswith(os.path.normcase(os.path.abspath(folder)) + os.sep):
             log(f"  {path}: {whose}, so the update's data is copied from it")
@@ -1096,7 +1109,139 @@ def left_where_it_is(patch, dump):
             log(f"  {path}: in an emulator's folder, so the update's data is copied from it")
             return None
         parts = os.path.dirname(parts)
+    away = drives.why_not(path)
+    if away:
+        log(f"  {path}: {away}, so the update's data is copied from it")
+        return None
     return path, patch.nca.base + patch.sec.start
+
+
+OWN_COPY = os.path.join("config", "own_copy.txt")   # (the player's choice, "Make my own copy": a later set-up copies the update's data too)
+
+
+def cfg_lines(cfg):
+    """A layered cfg's lines; [] for another one, or none."""
+    try:
+        with open(cfg, encoding="utf-8-sig") as f:
+            lines = [l.strip() for l in f.read().splitlines() if l.strip()]
+    except (OSError, UnicodeDecodeError):
+        return []
+    return lines if lines[:1] == ["layered"] else []
+
+
+def has_copy(modules):
+    """Whether romfs.cfg reads the update's data from romfs_patch.bin, and that is there."""
+    return any(os.path.basename(l.replace("\\", "/")).lower() == "romfs_patch.bin" and os.path.isfile(l)
+               for l in cfg_lines(os.path.join(modules, "romfs.cfg"))[3:])
+
+
+class NoCopy(Exception):
+    """Why no own copy was made, for the player."""
+
+
+def own_copy(modules, say=log):
+    """("Make my own copy") The update's data, read from the player's package until now, copied to romfs_patch.bin, and the package not
+    needed any more. The copy has every byte at the place it has in the package (what is before it is a hole), so no map changes, not a
+    mod's either: only the name in the cfgs, one after the other, each in one step, with both files there. Cut short anywhere, the game
+    reads the package or the copy, whole; the next run ends the work."""
+    cfg, own = os.path.join(modules, "romfs.cfg"), os.path.abspath(os.path.join(modules, "romfs_patch.bin"))
+    names = [os.path.join(modules, n) for n in ("romfs_vanilla.cfg", "romfs.cfg")]
+    package = next((l[3] for l in map(cfg_lines, reversed(names)) if len(l) > 3 and l[3] and not _is(l[3], own)), None)
+    crypt = crypt_file(cfg)
+    if package is None:
+        if not has_copy(modules):
+            raise NoCopy("The game's data is not set up here.")
+        return False
+    if os.path.exists(os.path.join(modules, VERIFY_PENDING)):
+        raise NoCopy("The game's data is not checked yet. Finish the set-up first.")
+    if not os.path.isfile(package):
+        raise NoCopy(f"The update file is not there: {package}")
+    samples = []
+    for line in crypt_lines(crypt) if os.path.exists(crypt) else []:
+        p = line.split("\t")
+        if len(p) == 5 and p[1] == "=" and _is(p[0], package):
+            samples.append((int(p[2]), int(p[3]), int(p[4], 16)))
+    if not samples:
+        raise NoCopy("The game's data was not set up from an update file read where it is.")
+    start, end = min(s[0] for s in samples), max(s[0] + s[1] for s in samples)   # (patch_samples: the first and the last byte)
+    with closing(open_source(package, read_crypt(cfg))) as f:
+        def right(source):
+            for at, size, crc in samples:
+                source.seek(at)
+                if zlib.crc32(source.read(size)) != crc:
+                    return False
+            return True
+        if not right(f):
+            raise NoCopy(f"This is not the update file the game was set up with: {package}")
+        half, done, crc, t0 = own + ".partial", start, 0, 0.0
+        ready = os.path.isfile(own) and os.path.getsize(own) == end
+        if ready:   # (a run cut short after the copy: it got its name when it was whole)
+            with open(own, "rb") as there:
+                ready = right(there)
+        if not ready:
+            free = shutil.disk_usage(modules).free + (on_disk(half) if os.path.exists(half) else 0)
+            if free < end - start + ROOM:
+                raise NoCopy(f"Not enough free space: the copy needs {(end - start + ROOM) / 1e9:.1f} GB, {free / 1e9:.1f} GB are free.")
+            with open(half, "wb") as out:
+                make_sparse(out)
+                out.seek(start)
+                f.seek(start)
+                while done < end:
+                    data = f.read(min(16 << 20, end - done))
+                    if not data:
+                        raise NoCopy(f"The update file ends too soon: {package}")
+                    out.write(data)
+                    crc, done = zlib.crc32(data, crc), done + len(data)
+                    if time.time() - t0 > 0.5 or done == end:
+                        t0 = time.time()
+                        say(f"own copy {(done - start) * 90 // (end - start)} %")
+                out.flush()
+                os.fsync(out.fileno())
+            with open(half, "rb") as back:   # (as it is on the disk: what the game will read)
+                back.seek(start)
+                got, left = 0, end - start
+                while left:
+                    data = back.read(min(16 << 20, left))
+                    if not data:
+                        break
+                    got, left = zlib.crc32(data, got), left - len(data)
+                if left or got != crc or not right(back):
+                    raise NoCopy("The copy did not read back right. The disk may be damaged. Nothing was changed.")
+    say("own copy 98 %")
+    choice = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(modules))), OWN_COPY)
+    os.makedirs(os.path.dirname(choice), exist_ok=True)
+    with open(choice, "w", encoding="utf-8", newline="\n") as f:   # (before the switch: a later set-up must not go back to a file that may be gone)
+        f.write("on\n")
+    if not ready:
+        put_in_place(half, own)
+    for name in names:   # (romfs.cfg last: what the game reads)
+        with contextlib.suppress(FileNotFoundError):
+            with open(name, encoding="utf-8-sig") as f:
+                lines = f.read().splitlines()
+            at = [k for k, l in enumerate(lines) if l.strip()]
+            if len(at) > 3 and lines[at[0]].strip() == "layered" and _is(lines[at[3]].strip(), package):
+                lines[at[3]] = own
+                with open(name + ".partial", "w", encoding="utf-8", newline="\n") as f:
+                    f.write("\n".join(lines) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                put_in_place(name + ".partial", name)
+    add_crypts(cfg, package, start, end, [], damaged_ok=False)   # (after the last cfg that needed them)
+    say("own copy 100 %")
+    return True
+
+
+ROOM = 200 << 20   # (left free beside the copy)
+
+
+def on_disk(path):
+    import trim
+    return trim.on_disk(path)
+
+
+def _is(a, b):
+    """One file, as runtime/hle_fs.c rom_same_path has it."""
+    return a.replace("/", "\\").lower() == b.replace("/", "\\").lower()
 
 
 def patch_regions(patch, start, end):

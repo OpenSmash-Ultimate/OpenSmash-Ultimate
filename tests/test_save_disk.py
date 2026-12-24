@@ -92,17 +92,17 @@ class SaveDiskTests(unittest.TestCase):
                 env = {"PATH": "x"}
                 self.assertTrue(B.save_disk_setting(d))
                 made = B.save_disk_apply(d, env)
-                on = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
+                on = {"SSBU_DATA_IN_PLACE": "1", "SSBU_UPDATE_IN_PLACE": "new", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
                 self.assertEqual(made, on)
                 self.assertEqual(env, {"PATH": "x", **on})
 
     def test_a_variable_set_by_hand_wins(self):
         with tree("on\n") as d:
-            env = {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": "", "SSBU_LINK_MAP": "1"}
+            env = {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": "", "SSBU_LINK_MAP": "1"}   # (no copy of the game: nor of its update)
             self.assertEqual(B.save_disk_apply(d, env), {})
             self.assertEqual(env, {"SSBU_DATA_IN_PLACE": "0", "SSBU_TRIM": "", "SSBU_LINK_MAP": "1"})
             env = {"SSBU_TRIM": "map", "SSBU_LINK_MAP": "1"}
-            self.assertEqual(B.save_disk_apply(d, env), {"SSBU_DATA_IN_PLACE": "1"})
+            self.assertEqual(B.save_disk_apply(d, env), {"SSBU_DATA_IN_PLACE": "1", "SSBU_UPDATE_IN_PLACE": "new"})
             self.assertEqual(env["SSBU_TRIM"], "map")
 
     def test_the_trim_names_are_trims_own(self):

@@ -1383,7 +1383,7 @@ def write_romfs_cfg(game, keys, the_program):
 
 
 SAVE_DISK_FILE = os.path.join("config", "save_disk.txt")
-SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
+SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_UPDATE_IN_PLACE": "new", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
 
 
 def save_disk_setting(root=ROOT):
@@ -1395,7 +1395,8 @@ def save_disk_setting(root=ROOT):
 
 def save_disk_apply(root=ROOT, env=None):
     """With the setting on, the build runs as with SSBU_DATA_IN_PLACE=1 (the game's data read from the game's own
-    file: about 14 GB less, the game files must stay where they are), SSBU_TRIM=c,nsp,map,img (the disk a finished
+    file: about 14 GB less, the game files must stay where they are), SSBU_UPDATE_IN_PLACE=new (an .nsp update's data as well, 3.8 GB,
+    but where the install has its own copy, or one was asked for: tools/update.py left_where_it_is), SSBU_TRIM=c,nsp,map,img (the disk a finished
     build no longer needs given back) and SSBU_LINK_MAP=0 (no map written at all: 0.8 GB less at the build's peak).
     tools/compact.py reads the same setting (objects, compiler and shaders stored compressed). A variable already set, to anything, is left as it is: by hand wins.
     Returns what it set."""
@@ -1403,6 +1404,8 @@ def save_disk_apply(root=ROOT, env=None):
     if not save_disk_setting(root):
         return {}
     made = {k: v for k, v in SAVE_DISK.items() if k not in env}
+    if env.get("SSBU_DATA_IN_PLACE", "1").strip() != "1":   # (copies wanted, by hand: the update's data too)
+        made.pop("SSBU_UPDATE_IN_PLACE", None)
     env.update(made)
     return made
 
