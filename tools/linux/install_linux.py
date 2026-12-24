@@ -1417,7 +1417,7 @@ def step_build(a, files):
         would("run: " + " ".join(cmd))
         return False
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
-         ", then the build: one to a few hours the first time"))
+         ", then the build: a few minutes to an hour the first time"))
     env = {**os.environ, "SSBU_LINUX_TOOLCHAIN": TOOLCHAIN}
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run bash install-opensmash.sh again: it "

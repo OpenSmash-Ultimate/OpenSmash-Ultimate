@@ -37,8 +37,8 @@ class Chosen(unittest.TestCase):
         occ_build._compiler_listed.cache_clear()
 
     def test_other_systems(self):
-        """Linux only when it is asked for (so far), macOS never."""
-        for system, value, mode in (("linux", "", occ_build.LINUX_DEFAULT.replace("0", "") and "hot"), ("linux", "1", "hot"), ("linux", "all", "all"),
+        """Linux and Windows by themselves, off when told; macOS never (it has a compiler of its own)."""
+        for system, value, mode in (("linux", "", "hot"), ("linux", "1", "hot"), ("linux", "all", "all"),
                                     ("linux", "0", ""), ("darwin", "1", ""), ("win32", "", "hot")):
             occ_build.sys = OnWindows()
             occ_build.sys.platform = system
@@ -115,6 +115,24 @@ class Chosen(unittest.TestCase):
         self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
         with open(occ_build.UNTESTED_LINUX, encoding="ascii") as f:
             self.assertFalse("PROVISIONAL" in f.read() and occ_build.LINUX_DEFAULT != "0")
+
+    def test_shift_by_zero(self):
+        """occ_opt.c does not clear the upper half of a 32-bit register that is shifted by zero: no list lets one through to it."""
+        sys.path.insert(0, os.path.join(os.path.dirname(occ_build.__file__), "dev"))
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("the list is made with numpy")
+        import occuntested
+        yes = {"lsr w8, w8, #0": 0x53007D08, "asr w8, w8, #0": 0x13007D08, "bfm w1, w2, #0, #31": 0x33007C41, "ror w1, w2, #0": 0x13820041,
+               "orr w1, w2, w3, lsr #0": 0x2A430041, "and w1, w2, w3, ror #0": 0x0AC30041, "add w1, w2, w3, asr #0": 0x0B830041}
+        no = {"lsr w8, w8, #1": 0x53017D08, "lsr x8, x8, #0": 0xD340FD08, "uxth w1, w2": 0x53003C41, "lsl w1, w2, #1": 0x531F7841, "mov w1, w2": 0x2A0203E1,
+              "add w1, w2, w3": 0x0B030041, "orr x1, x2, x3, lsr #0": 0xAA430041, "ror w1, w2, #4": 0x13821041, "nop": 0xD503201F}
+        self.assertEqual({n for n, w in (yes | no).items() if occuntested.zero_shifts([w])[0]}, set(yes))
+        image = b"".join(w.to_bytes(4, "little") for w in (0xD503201F, 0xD65F03C0, 0xD503201F, 0x53007D08, 0xD65F03C0, 0x53007D08))
+        self.assertEqual(occuntested.refused(image, [(0, 8), (8, 12)]), {8})   # (the last word is in no function)
+        for shipped in (self.was, occ_build.UNTESTED_LINUX):   # (13.0.5's only one)
+            self.assertIn(0x43A920, coldcode._load(occ_build.HOT)["sdk"][2] | coldcode._load(shipped)["sdk"][2])
 
     def test_slow_file(self):
         (insns, seconds), other = occ_build.SLOW["main"][0x36924B0], occ_build.slow_file

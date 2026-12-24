@@ -2276,7 +2276,7 @@ def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
     for Linux (dll: --game-dll). ahead: a RuntimeAhead."""
     retry = (f"If the PC ran out of memory, build with fewer jobs at a time: bash install-opensmash.sh --jobs "
              f"{max(1, jobs // 2)}")
-    log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
+    log("  the first build takes from a few minutes to an hour, later ones minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
     unpack_objects()
     log("  the game's code, as C:")
