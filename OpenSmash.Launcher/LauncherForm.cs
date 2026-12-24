@@ -4760,6 +4760,7 @@ namespace OpenSmash.Launcher
                 {
                     var old = _gameProcess;
                     await Task.Run(() => GameFolder.Close(old, saving: () => SetLoad("SAVING SHADERS", -1)));   // (WM_CLOSE first: a clean end, then Kill)
+                    if (_gameClosing) return;
                     _gameProcess = null;
                     await LaunchGameNow();
                     shown = _gameProcess != null;
@@ -4771,6 +4772,7 @@ namespace OpenSmash.Launcher
                 shown = _gameProcess != null;
             }
 
+            if (_gameClosing) return;   // (the launcher was closed meanwhile: it ends the game itself, FormClosing, and that is no failed start)
             if (_gameProcess != null && _gameProcess.HasExited)
             {
                 GameFolder.LogWritten(_gameProcess, 2000);
