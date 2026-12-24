@@ -2462,6 +2462,10 @@ static VkBufferView upload_slot(int stage, u32 slot, u64 va, u32 size) {
 }
 
 /* ---- shaders ---------------------------------------------------------------------------------------- */
+typedef struct WarmKey { u64 hash, table_hash; u32 vs_outputs, stage; } WarmKey;   /* (no padding: hashed and compared as bytes) */
+/* A program's shader module, there while something needs it (prog_take, prog_give, below). The program's address is its name in
+ * the pipelines' keys: a module's own handle is given out again by the driver once the module is gone. */
+typedef struct Prog { WarmKey k; VkShaderModule module; SRWLOCK lock; int use, keep; } Prog;   /* (keep: no file to make it from again) */
 typedef struct TranslationInput {
     u8 *program, *cb[18];
     u32 size, cb_size[18], local[3], shared;
@@ -2480,10 +2484,6 @@ static u32 translation_input_read(void *user, u32 bank, u32 offset) {
         memcpy(&v, in->cb[bank] + offset, 4);
     return v;
 }
-typedef struct WarmKey { u64 hash, table_hash; u32 vs_outputs, stage; } WarmKey;   /* (no padding: hashed and compared as bytes) */
-/* A program's shader module, there while something needs it (prog_take, prog_give, below). The program's address is its name in
- * the pipelines' keys: a module's own handle is given out again by the driver once the module is gone. */
-typedef struct Prog { WarmKey k; VkShaderModule module; SRWLOCK lock; int use, keep; } Prog;   /* (keep: no file to make it from again) */
 typedef struct VShader {
     Job job;            /* (first: the job is the shader) */
     TranslationInput *input;
