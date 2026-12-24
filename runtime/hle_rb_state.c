@@ -39,6 +39,7 @@
 #include "host.h"
 #include "cpu_count.h"
 #include "gpu.h"
+#include "hle_rb_movie.h"
 
 extern int rb_log;   /* (hle_rb_core.c) */
 
@@ -3046,6 +3047,7 @@ typedef struct Slot {
     u32 tag;                         /* the caller's name for it (hle_rb_core.c: the logic frame) */
     void *kernel, *fibers, *setjmps, *vi, *audio, *ipc, *net, *map;
     u64 nv_files[8];                 /* (hle_nv.c) the device files open, and those the game had closed (late ends) */
+    RbMovie movie;                   /* (hle_rb_movie.c) when the last movie was prepared and started */
     u64 fs_mark;                     /* (hle_fs.c) its count of file opens and closes at the save */
     void *fs;                        /* (hle_fs.c fs_rb_save) the RomFS handles open at the save, NULL: none */
     u32 threads;                     /* other threads in the save */
@@ -3440,6 +3442,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     s->map = rb_map_save(ring_count ? slot_at(ring_count - 1)->map : NULL);   /* (the oldest state kept besides this one) */
     tx[5] = now_ms();
     nv_rb_closed_save(s->nv_files);
+    rb_movie_save(&s->movie);
     s->fs_mark = fs_rb_mark();
     s->fs = fs_rb_save(); tx[6] = now_ms();
     if (prof_on) for (int i = 0; i < 7; i++) psx[i] += tx[i] - (i ? tx[i - 1] : th2);
@@ -3685,6 +3688,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     kernel_rb_load(s->kernel);
     double lt_k1 = now_ms();
     nv_rb_closed_load(s->nv_files);
+    rb_movie_load(&s->movie);
     fs_rb_load(s->fs, s->fs_mark);   /* (the RomFS handles as at the save: SSBU_RB_FS_ROM) */
     kmap_refresh();
     double lt_fs = now_ms();
