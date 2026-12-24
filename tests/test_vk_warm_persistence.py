@@ -115,6 +115,53 @@ int main(void) {
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
                 self.assertEqual(subprocess.run([str(exe)]).returncode, 40 + want)
 
+    def test_the_close_waits_for_a_way_back_whenever_it_begins(self):
+        source = (ROOT / 'runtime/gpu_vk.c').read_text(encoding='utf-8')
+        start = source.index('static int pipeline_cache_back(void) {')
+        block = source[start:source.index('\n}\n', start) + 3]
+        harness = r'''
+#include <stdio.h>
+typedef long LONG;
+typedef unsigned long long u64;
+#define PC_TRIES 12
+static LONG pc_state, pc_tries, made_due;
+static u64 made, pc_made_drop;
+static int restores, fails, slept, steal, busy_until;
+static u64 pc_made_now(void) { return made; }
+static void warm_note_made(void) {}
+static LONG InterlockedExchange(LONG *p, LONG v) { LONG o = *p; *p = v; return o; }
+static LONG InterlockedCompareExchange(LONG *p, LONG v, LONG c) {
+    if (steal) { steal = 0; *p = 3; busy_until = slept + 200; }   /* (the drawing thread's tick was quicker) */
+    LONG o = *p; if (o == c) *p = v; return o;
+}
+static void Sleep(int ms) { slept += ms; if (pc_state == 3 && busy_until && slept >= busy_until) { pc_state = 0; busy_until = 0; } }
+static void pc_restore(int closing) { (void)closing; restores++; pc_state = fails-- > 0 ? 2 : 0; }
+''' + block + r'''
+static int run(LONG state, u64 n, int f, int s, int until) {
+    pc_state = state; made = n; pc_made_drop = 0; restores = slept = 0; fails = f; steal = s; busy_until = until; return pipeline_cache_back();
+}
+int main(void) {
+    if (run(0, 5, 0, 0, 0) || restores || slept) return 1;                       /* in use: nothing to do */
+    if (run(2, 0, 0, 0, 0) != 1 || restores) return 2;                           /* nothing made since the drop */
+    if (run(2, 5, 0, 0, 0) || restores != 1 || pc_state) return 3;               /* read back once */
+    if (run(3, 5, 0, 0, 20000) || restores || pc_state || slept < 20000) return 4;   /* one under way: waited for */
+    if (run(2, 5, 0, 1, 0) || restores || pc_state) return 5;                    /* the tick took it first: waited for */
+    if (run(2, 5, 3, 0, 0) || restores != 4 || pc_state) return 6;               /* three failures, then back */
+    if (run(2, 5, 99, 0, 0) || restores != 12) return 7;                         /* never: it ends */
+    if (run(3, 5, 0, 0, 1 << 30) || slept != 60000) return 8;                    /* a minute at most */
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            src, exe = Path(directory) / 'back.c', Path(directory) / 'back.exe'
+            src.write_text(harness)
+            built = subprocess.run(
+                [cc.CLANG, '/nologo', *cc.LINK_FLAGS, str(src), '/Fo' + directory + os.sep, '/Fe' + str(exe),
+                 '/link', *cc.LINK_OPTIONS] if os.name == 'nt' else ['cc', '-std=c11', str(src), '-o', str(exe)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertEqual(subprocess.run([str(exe)]).returncode, 0)
+
     def test_headerless_recovery_keeps_backup(self):
         source = (ROOT / 'runtime/gpu_vk.c').read_text()
         start = source.index('    int recovered_header = 0;')

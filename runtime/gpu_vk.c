@@ -8798,16 +8798,16 @@ static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_al
 }
 /* (any thread; pc_state 3, this thread the one bringing it back) The file's cache made again, the small one merged in. A file that cannot
  * be read just now (another program holds it, too little memory) is tried again, PC_TRIES times in all; and a match that is set up
- * meanwhile, or the close, ends the try: nothing is read or swapped in its loading or its fight. Until then the small one stays in use
+ * meanwhile ends the try: nothing is read or swapped in its loading or its fight. Until then the small one stays in use
  * (pc_state 2 again, pipeline_cache_drop_tick starts the next try). closing: no match is waited for, and the tries come one after the
  * other (pipeline_cache_back). */
 #define PC_TRIES 12
 #define PC_AGAIN_MS 5000
 static volatile LONG64 pc_again_at;   /* (GetTickCount64: a way back that did not come through is tried again from then on; 0: none) */
 static LONG pc_tries;
-static int pc_restore_stops(void) { return pc_ending || game_fight_on_vk() || match_no_save(); }
+static int pc_restore_stops(void) { return game_fight_on_vk() || match_no_save(); }
 static void pc_restore_later(u64 t0) {
-    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: a %s before the pipeline cache was back (%.0f ms): after it\n", pc_ending ? "close came" : "match began", (rt_clock_ns() - t0) / 1e6);
+    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: a match began before the pipeline cache was back (%.0f ms): after it\n", (rt_clock_ns() - t0) / 1e6);
     InterlockedExchange64(&pc_again_at, (LONG64)GetTickCount64());
     InterlockedExchange(&pc_state, 2);
 }
@@ -8866,7 +8866,7 @@ static void pc_restore(int closing) {
             if (locked) break;
             pc_save_end();
         }
-        Sleep(20);
+        Sleep(250);   /* (compiles longer than SAVE_WAIT_MS: the warm threads work in between) */
     }
     tw = rt_clock_ns() - tw;
     if (!locked) {
@@ -8912,16 +8912,21 @@ static DWORD WINAPI pc_restore_thread(void *arg) {
  * small cache and are merged in as with 1. A close with nothing made since the drop has nothing to save (the file is
  * the whole cache): the cache is not read back for it either. */
 static int pc_drop_mode;   /* (SSBU_VK_CACHE_DROP: 1 or 2) */
-/* (vk_closing) The file's cache back before the close saves: a drop or a way back under way is waited for. */
+/* (vk_closing) The file's cache back before the close saves: a drop or a way back under way is waited for, a minute at most, whenever it
+ * is seen - the drawing thread may begin one just as the close comes (pipeline_cache_drop_tick). */
 static int pipeline_cache_back(void) {   /* (1: nothing to save - dropped with nothing made since) */
-    for (int i = 0; i < 600 && (pc_state == 1 || pc_state == 3); i++) Sleep(50);
-    if (pc_state == 2 && pc_made_now() == pc_made_drop) {
-        fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: closing with the cache dropped and no pipeline made since: the file is the whole cache, not read back\n");
-        if (InterlockedExchange(&made_due, 0)) warm_note_made();
-        return 1;
-    }
     pc_tries = 0;
-    for (int i = 0; i < PC_TRIES && InterlockedCompareExchange(&pc_state, 3, 2) == 2; i++) {
+    for (int tries = 0, waits = 0; tries < PC_TRIES && waits < 1200;) {
+        LONG state = pc_state;
+        if (state == 1 || state == 3) { Sleep(50); waits++; continue; }
+        if (state != 2) break;
+        if (pc_made_now() == pc_made_drop) {
+            fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: closing with the cache dropped and no pipeline made since: the file is the whole cache, not read back\n");
+            if (InterlockedExchange(&made_due, 0)) warm_note_made();
+            return 1;
+        }
+        if (InterlockedCompareExchange(&pc_state, 3, 2) != 2) continue;
+        tries++;
         pc_restore(1);
         if (pc_state == 2) Sleep(500);
     }
@@ -9054,7 +9059,7 @@ static void pc_session_told(void) {
  * thread) and a WM_CLOSE meanwhile (the window's, a player clicking the window's X while the Quit saves) each saved it
  * before - two exports of a 400-1200 MB cache into the same .tmp at once - and a close with nothing new made since
  * the last save (vkGetPipelineCacheData's size the file's) wrote it all again (0.5.4: 1-27 s). A second close waits
- * for the first's save, which ExitProcess would otherwise cut: up to 90 s, as the first itself may wait 30 s for the cache to come back,
+ * for the first's save, which ExitProcess would otherwise cut: up to 90 s, as the first itself may wait 60 s for the cache to come back,
  * 15 s for a save under way and 10 s for a pipeline before it writes. The line it begins with tells the launcher to wait longer too. SSBU_VK_CACHE_QUIT=0: as before. */
 static void vk_closing(void) {
     /* (Closed while it warms: the threads make no more, and the marker goes - a close is not a warm start that died.) */
