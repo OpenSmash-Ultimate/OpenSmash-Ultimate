@@ -4035,17 +4035,31 @@ static void net_rules_setup(u64 st) {
  * stands still through the loading and runs from the entrances on; GO! comes some 216 after); 0: at the fight's first
  * save, as before. Left on with no fight after (a set-up given up), it is turned off at the next set-up. */
 void rb_state_map_fight(int on);   /* (hle_rb_state.c) */
+#ifdef __linux__   /* (2: the entrances' first frame. Until the map is on, each refresh of the copy made a frame of some 33 ms; two games
+                    * on one PC, frame time lost in the entrances: 563 ms a game at 60 (4 games), 382 at 2 (6); 1, in the loading: 548 (2)) */
+#define SM_PRE_RUNS 2
+#else
+#define SM_PRE_RUNS 60
+#endif
 static int sm_pre = -1, sm_pre_armed;
 static u32 sm_pre_logic, sm_pre_runs;
+/* (the frames the logic frame has run since the set-up, the value it stood at counted as one) */
+static void sm_pre_count(u32 lf) {
+#ifdef __linux__   /* (a rematch's set-up begins with the last match's value: its going back to the start is no run) */
+    if (sm_pre_runs && (int)(lf - sm_pre_logic) < 0) sm_pre_runs = 0;
+#endif
+    if (lf != sm_pre_logic) { sm_pre_logic = lf; sm_pre_runs++; }
+}
 static void sm_pre_reset(void) {
     if (sm_pre_armed && !S.in_fight) rb_state_map_fight(0);
     sm_pre_armed = 0; sm_pre_runs = 0; sm_pre_logic = 0;
 }
 static void sm_pre_step(long long pre_frame) {
-    if (sm_pre < 0) { const char *e = getenv("SSBU_RB_SM_PRE"); sm_pre = e && *e ? atoi(e) : 60; }
+    if (sm_pre < 0) { const char *e = getenv("SSBU_RB_SM_PRE"); sm_pre = e && *e ? atoi(e) : SM_PRE_RUNS; }
     u32 lf = ld32(LOGIC_FRAME);
-    if (lf != sm_pre_logic) { sm_pre_logic = lf; sm_pre_runs++; }
-    if (sm_pre <= 0 || sm_pre_armed || sm_pre_runs < (u32)sm_pre) return;
+    sm_pre_count(lf);
+    u32 want = sm_pre < 60 && sd_holding ? 60 : (u32)sm_pre;   /* (after a tie it runs on through TIME!: no entrances yet) */
+    if (sm_pre <= 0 || sm_pre_armed || sm_pre_runs < want) return;
     sm_pre_armed = 1;
     rb_state_map_fight(1);   /* (the next refresh that holds the threads turns it on) */
     fprintf(stderr, "[rb] before the fight: frame %lld since the set-up, the logic frame has run %u times (the entrances): the state map goes on at the next refresh\n",
