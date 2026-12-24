@@ -747,7 +747,7 @@ class BuildGame(unittest.TestCase):
         fake_subprocess.Popen = lambda args, **kw: None   # (caffeinate, on a Mac)
         # (Discord's file goes into the app before build_mac.py, which signs it; nothing is downloaded here)
         signed_before = []
-        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc,
+        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc, unpack_objects=lambda: None,
                        online_files=lambda log: signed_before.append(any(c[1].endswith('build_mac.py') for c in self.calls)))
         for dll in (False, True):
             self.calls.clear()
