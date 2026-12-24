@@ -1161,6 +1161,19 @@ def listed_alpha(cache, keys):
     return [Key("pa", by_file[k[1]].hash, k[2], by_file[k[1]].size) for k in sorted(listed) if k[0] == "ps" and k[1] in by_file]
 
 
+def listed_more(cache, keys):
+    """What the lists of pipelines name and the files' own keys lack: the alpha-tested variants (listed_alpha), and a known pixel
+    program with another set of vertex outputs than its files pair it with. Without them those pipelines were never made ahead
+    (24/12, Windows: 253 of the shipped list's)."""
+    if os.environ.get("SSBU_SHADER_KNOWN_FIRST", "1").strip() == "0":
+        return []
+    more = listed_alpha(cache, keys)
+    have = {k.key for k in keys} | {key_of("ps", alpha_file_hash(k.hash), k.mask) for k in more}
+    program = {k.hash: k for k in keys if k.kind == "ps"}
+    listed = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)]) - have
+    return more + [Key("ps", k[1], k[2], program[k[1]].size) for k in sorted(listed) if k[0] == "ps" and k[1] in program]
+
+
 EFFECT_OUTPUTS = 0xF   # (likely_keys: a program that reads at most these vertex outputs is made for each of its sets of them)
 
 
@@ -1722,8 +1735,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
         # a match waits for those of its own fighters and stage, but not for a program in no list, whose first draw would
         # then translate it too, 15 ms)
         first, rest = known_first(cache, keys)
-        if HOST_LINUX:
-            first += listed_alpha(cache, first + rest)
+        first += listed_more(cache, first + rest)
         compute = start_compute(exe, pack, cache)
         # (Linux: every core for these, some seconds that the player waits for; the rest leaves two free)
         made = run_spirv_pass(exe, pack, cache, first, max(jobs, min(os.cpu_count() or 1, 2 * default_jobs())) if HOST_LINUX else jobs)
