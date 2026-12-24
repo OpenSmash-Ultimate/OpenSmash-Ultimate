@@ -7768,7 +7768,7 @@ static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name)
     return 0;
 }
 
-/* renderer = auto's trial (gpu_vk.h): vulkan_auto_trial.txt in the shader cache's folder, holding the number of auto
+/* renderer = auto's trial (gpu_vk.h): vulkan_auto_trial2.txt in the shader cache's folder, holding the number of auto
  * starts in a row that did not reach their 600th frame ("strikes N"). Written before anything of Vulkan's is made
  * (a driver or a layer crashing in vkCreateInstance or vkCreateDevice counts too), put back as it was when the start
  * declines or fails (Direct3D 11 then draws, and that is no strike), taken away at the 600th frame shown. Two strikes:
@@ -7776,18 +7776,30 @@ static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name)
  * Prepare Shaders' windowless passes (vk_warm_only) are not counted: each left a strike until 0.6.4, so a player whose first
  * game closed early got Direct3D 11 from then on, and two passes in one preparation gave it to everybody. Nor is the
  * plugins' test start (tools/skyline.py, SSBU_SKYLINE_PROBE): it ends by itself after a few seconds, and two updates with no
- * game played between them gave Direct3D 11 the same way, with its 65,000 shaders to prepare (0.6.3 did it too). */
+ * game played between them gave Direct3D 11 the same way, with its 65,000 shaders to prepare (0.6.3 did it too).
+ * Versions up to 0.6.4-rc.4 kept the count in vulkan_auto_trial.txt, wrong ones among it. So a PC they gave Direct3D 11 to
+ * gets one more start with Vulkan: two strikes there are one here, and a start that fails again is the second. The launcher
+ * and Prepare Shaders read the two files the same way (OpenSmash.Core/ShaderParts.cs, tools/shader_aot.py). Who chose
+ * renderer = direct3d11 keeps it: nothing here is asked then. */
 #define TRIAL_STRIKES 2
-static char trial_path[1100];
+static char trial_path[1100], trial_old[1100];   /* (trial_old: the count of the versions up to 0.6.4-rc.4) */
 static int trial_open, trial_before;   /* (a trial running; the strikes before it) */
-static void trial_path_make(void) { snprintf(trial_path, sizeof trial_path, "%s/vulkan_auto_trial.txt", cache_dir()); }
-static int trial_read(void) {
-    FILE *f = fopen(trial_path, "r");
+static void trial_path_make(void) {
+    snprintf(trial_path, sizeof trial_path, "%s/vulkan_auto_trial2.txt", cache_dir());
+    snprintf(trial_old, sizeof trial_old, "%s/vulkan_auto_trial.txt", cache_dir());
+}
+static void trial_forget(void) { DeleteFileA(trial_path); DeleteFileA(trial_old); }
+static int trial_count(const char *path) {   /* (-1: no such file) */
+    FILE *f = fopen(path, "r");
     int n = 0;
-    if (!f) return 0;
+    if (!f) return -1;
     if (fscanf(f, "strikes %d", &n) != 1 || n < 1) n = 1;   /* (an older or broken file: one) */
     fclose(f);
     return n;
+}
+static int trial_read(void) {
+    int n = trial_count(trial_path);
+    return n >= 0 ? n : trial_count(trial_old) >= TRIAL_STRIKES ? TRIAL_STRIKES - 1 : 0;
 }
 static int trial_write(int strikes) {
     FILE *f = fopen(trial_path, "w");
@@ -7796,25 +7808,27 @@ static int trial_write(int strikes) {
                "renderer = auto started the Vulkan renderer this many times in a row without it showing 600 frames (a crash,\n"
                "or the game closed early). At %d, auto starts Direct3D 11 instead; renderer = vulkan (display.ini or the\n"
                "settings menu) tries Vulkan again. The file goes when Vulkan shows its 600th frame.\n", strikes, TRIAL_STRIKES);
-    return !fclose(f);
+    if (fclose(f)) return 0;
+    DeleteFileA(trial_old);
+    return 1;
 }
 static void trial_passed(void) {   /* (vk_present_, at the 600th frame shown) */
     if (!trial_open) return;
     trial_open = 0;
-    DeleteFileA(trial_path);
+    trial_forget();
 }
 static void trial_undo(void) {   /* (the start declined or failed: no strike) */
     if (!trial_open) return;
     trial_open = 0;
     if (trial_before) trial_write(trial_before);
-    else DeleteFileA(trial_path);
+    else trial_forget();
 }
 
 static const GfxBackend *start_backend(char *why, size_t size, int automatic);
 
 const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
     trial_path_make();
-    if (!automatic) DeleteFileA(trial_path);   /* (asked for by name: auto tries it again after this) */
+    if (!automatic) trial_forget();   /* (asked for by name: auto tries it again after this) */
     else {
         trial_before = trial_read();
         if (trial_before >= TRIAL_STRIKES) {
@@ -7822,6 +7836,8 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
                      "closed early): Direct3D 11. Settings > Display > Renderer = vulkan tries Vulkan again", trial_before, trial_path);
             return NULL;
         }
+        if (trial_count(trial_path) < 0 && trial_before)
+            fprintf(stderr, "[vulkan] renderer = auto: an earlier version gave Vulkan up on this PC, and it counted starts that had not failed: tried once more\n");
         if (vk_warm_only() || getenv("SSBU_SKYLINE_PROBE")) {}   /* (Prepare Shaders' pass, the plugins' test: no start that failed) */
         else if (trial_write(trial_before + 1)) trial_open = 1;
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);

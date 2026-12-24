@@ -107,8 +107,18 @@ class DxbcSkipTests(unittest.TestCase):
     def test_made_when_the_game_draws_with_direct3d11(self):
         self.assertEqual(self.run_skip({"config/display.ini": "renderer = direct3d11\n"}), "")
         self.assertEqual(self.run_skip({"build/play.log": "x\n[gfx] Direct3D 11 ready\n"}), "")
-        self.assertEqual(self.run_skip({"dump/shadercache/vulkan_auto_trial.txt": "strikes 2\n"}), "")
-        self.assertTrue(self.run_skip({"dump/shadercache/vulkan_auto_trial.txt": "strikes 1\n"}))   # (one strike: still Vulkan)
+        self.assertEqual(self.run_skip({"dump/shadercache/vulkan_auto_trial2.txt": "strikes 2\n"}), "")
+        self.assertTrue(self.run_skip({"dump/shadercache/vulkan_auto_trial2.txt": "strikes 1\n"}))   # (one strike: still Vulkan)
+
+    def test_left_out_where_the_next_game_tries_vulkan_once_more(self):
+        old, new = "dump/shadercache/vulkan_auto_trial.txt", "dump/shadercache/vulkan_auto_trial2.txt"
+        by_count = ("[gfx] renderer = auto: the Vulkan renderer stopped before showing its first 600 frames the last 2 times (x): "
+                    "Direct3D 11. Direct3D 11 draws\n[gfx] Direct3D 11 ready\n")
+        self.assertIn(S.TRIAL_SAID.decode(), (ROOT / "runtime" / "gpu_vk.c").read_text(encoding="utf-8"))
+        self.assertTrue(self.run_skip({old: "strikes 2\n", "build/play.log": by_count}))
+        self.assertEqual(self.run_skip({old: "strikes 2\n", "build/play.log": "[gfx] Direct3D 11 ready\n"}), "")   # (for another reason)
+        self.assertEqual(self.run_skip({old: "strikes 2\n", "build/play.log": by_count, "config/display.ini": "renderer = direct3d11\n"}), "")
+        self.assertEqual(self.run_skip({new: "strikes 2\n", "build/play.log": by_count}), "")   # (tried again, and stopped early again)
 
     def test_the_switch(self):
         self.assertEqual(self.run_skip(env={"SSBU_SHADER_DXBC": "1"}), "")
@@ -122,8 +132,8 @@ class DxbcSkipTests(unittest.TestCase):
     def test_the_launcher_and_the_file_check_read_the_same_signs(self):
         core = (ROOT / "OpenSmash.Core" / "ShaderParts.cs").read_text(encoding="utf-8")
         self.assertIn("[gfx] Direct3D 11 ready", core)
-        self.assertIn("vulkan_auto_trial.txt", core)
-        self.assertIn(S.TRIAL_FILE, core)
+        for sign in (S.TRIAL_FILE, S.TRIAL_OLD, S.TRIAL_SAID.decode()):
+            self.assertIn(f'"{sign}"', core)
         launcher = (ROOT / "OpenSmash.Launcher" / "LauncherForm.cs").read_text(encoding="utf-8")
         self.assertIn("ShaderParts.Direct3D11Drawn(_repo)", launcher)
 

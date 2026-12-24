@@ -979,7 +979,9 @@ def spirv_first():
 
 
 DXBC_SKIPPED = False   # (this run left the Direct3D 11 pass out: dxbc_skip)
-TRIAL_FILE = "vulkan_auto_trial.txt"   # (runtime/gpu_vk.c: renderer = auto's Vulkan starts that did not reach frame 600)
+TRIAL_FILE = "vulkan_auto_trial2.txt"   # (runtime/gpu_vk.c: renderer = auto's Vulkan starts that did not reach frame 600)
+TRIAL_OLD = "vulkan_auto_trial.txt"   # (up to 0.6.4-rc.4, with starts that had not failed: such a PC gets Vulkan once more)
+TRIAL_SAID = b"stopped before showing its first 600 frames"   # (why, in the log of a game that auto gave Direct3D 11)
 TRIAL_STRIKES = 2
 
 
@@ -992,6 +994,11 @@ def auto_trial_failed(cache):
     except OSError:
         return False
     return int(m.group(1)) >= TRIAL_STRIKES if m else True
+
+
+def vulkan_once_more(cache):
+    """The next game tries Vulkan again: only the old count is there (runtime/gpu_vk.c trial_read)."""
+    return os.path.exists(os.path.join(cache, TRIAL_OLD)) and not os.path.exists(os.path.join(cache, TRIAL_FILE))
 
 
 def dxbc_skip(cache, root=None):
@@ -1278,7 +1285,8 @@ PLAY_LOG_HEAD = 256 * 1024   # (the game's start, where it says which renderer d
 
 def drew_with_d3d11(root=None):
     """True when the last game (build\\play.log, else play.prev.log) drew with Direct3D 11: "[gfx] Direct3D 11 ready" in
-    its start - an auto or vulkan setting that fell back (no Vulkan driver, Vulkan refused), as well as direct3d11."""
+    its start - an auto or vulkan setting that fell back (no Vulkan driver, Vulkan refused), as well as direct3d11.
+    Not one that did so by the old count of failed starts, when the next game tries Vulkan again (vulkan_once_more)."""
     build = os.path.join(root or ROOT, "build")
     for name in ("play.log", "play.prev.log"):
         try:
@@ -1286,7 +1294,9 @@ def drew_with_d3d11(root=None):
                 head = f.read(PLAY_LOG_HEAD)
         except OSError:
             continue
-        return b"[gfx] Direct3D 11 ready" in head
+        if b"[gfx] Direct3D 11 ready" not in head:
+            return False
+        return not (TRIAL_SAID in head and vulkan_once_more(os.path.join(root or ROOT, "dump", "shadercache")))
     return False
 
 

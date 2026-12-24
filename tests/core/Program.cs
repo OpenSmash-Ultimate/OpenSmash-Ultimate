@@ -1343,10 +1343,18 @@ static class Program
             File.WriteAllText(Path.Combine(sroot, "build", "play.log"), "x\n[gfx] Direct3D 11 ready\n");
             Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: the last game fell back to Direct3D 11");
             File.Delete(Path.Combine(sroot, "build", "play.log")); File.Delete(Path.Combine(sroot, "build", "play.prev.log"));
-            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), "strikes 1\n");
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), "strikes 1\n");
             Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: one strike: still Vulkan");
-            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), "strikes 2\n");
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), "strikes 2\n");
             Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: auto gave Vulkan up");
+            string oldCount = Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), newCount = Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), log = Path.Combine(sroot, "build", "play.log");
+            const string byCount = "[gfx] renderer = auto: the Vulkan renderer stopped before showing its first 600 frames the last 2 times (x): Direct3D 11. Direct3D 11 draws\n[gfx] Direct3D 11 ready\n";
+            File.WriteAllText(log, byCount); File.WriteAllText(oldCount, "strikes 2\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: Vulkan given up by the count of today");
+            File.Delete(newCount);
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: given up by an earlier version's count: the next game tries Vulkan");
+            File.WriteAllText(log, "[gfx] Direct3D 11 ready\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: Direct3D 11 for another reason: as before");
             Directory.Delete(sroot, true);
         }
 
