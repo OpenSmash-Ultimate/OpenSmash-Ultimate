@@ -27,7 +27,10 @@ SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,nro,dll); with "Save disk spac
 against 10.1-10.2 s plain, the first match the same, the game's memory the same; 0.73 GB less).
 Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: xpress16k (default), lzx (smaller, 5 to 30 times the processor time), xpress8k, xpress4k.
 SSBU_COMPACT_JOBS: how many compact.exe processes run at once (default half the processors, at most 8).
-"Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py)."""
+"Save disk space" is on by default in a new install since 0.6.4 (tools/save_disk.py).
+
+macOS (APFS) has the same: the build's own tidying (tools/tidy.py) hands its files to compress() there too, which runs
+tools/mac/fscomp.c in place of compact.exe. The command line and what runs after a build are Windows' alone."""
 import fnmatch
 import os
 import subprocess
@@ -88,8 +91,31 @@ def targets(tree, what):
     }[what]
 
 
+def mac_tool():
+    """tools/mac/fscomp.c compiled (once for each version of it, into build/fscomp): what stores files compressed on macOS."""
+    import hashlib
+    src = os.path.join(HERE, "mac", "fscomp.c")
+    with open(src, "rb") as f:
+        exe = os.path.join(ROOT, "build", "fscomp", hashlib.sha256(f.read()).hexdigest()[:16])
+    if not os.path.exists(exe):
+        sys.path.insert(0, os.path.join(HERE, "mac"))
+        import toolchain
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
+        tmp = f"{exe}.{os.getpid()}"
+        code, out = toolchain.run([toolchain.CLANG, "-O2", *toolchain.TARGET, "-w", src, "-lcompression", "-o", tmp])
+        if code:
+            raise OSError(f"tools/mac/fscomp.c did not compile: {out.strip()[:300]}")
+        os.replace(tmp, exe)
+    return exe
+
+
 def allocated(path):
-    """The bytes a file takes on the disk (compressed or not), as Windows counts them; the size elsewhere."""
+    """The bytes a file takes on the disk (compressed or not), as Windows and macOS count them; the size elsewhere."""
+    if sys.platform == "darwin":
+        try:
+            return os.stat(path).st_blocks * 512
+        except OSError:
+            return 0
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -110,6 +136,8 @@ def stored(path):
     """Whether a file is compressed already (the shaders are, as they are made): it takes less than its size on the disk.
     compact.exe finds that out itself, but opens each to do so: 6 s for 65,000 shaders."""
     try:
+        if sys.platform == "darwin":   # (a file with holes takes less than its size too)
+            return bool(os.stat(path).st_flags & 0x20)   # (UF_COMPRESSED)
         return allocated(path) < os.path.getsize(path)
     except OSError:
         return False
@@ -203,11 +231,12 @@ def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None):
     work = batches([p for p in files if not stored(p)])
     if not work:
         return
+    mac = ["nice", "-n", "10", mac_tool(), "lzfse"] if sys.platform == "darwin" else None   # (whatever algo: its best)
     flags = PRIORITY if sys.platform == "win32" else 0
 
     def one(item):
         folder, names = item
-        cmd, how = [exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], dict(cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        cmd, how = [*mac, *names] if mac else [exe, "/C", f"/EXE:{algo}", "/I", "/Q", *names], dict(cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         if not busy:
             subprocess.run(cmd, **how)
             return

@@ -5,8 +5,8 @@ tools/mac/toolchain.py).
 Usage: build_mac.py [--port <tree>] [--out <dir>] [--jobs N] [--runtime-only] [--link-only] [--replace] [--game-dll]
 
 The recompiled game is the C tools/recomp.py generates into <tree>/build/{main,subsdk0,sdk,nro/*}
-(recomp.py all --generate-only); this compiles it, with the runtime, into <out> (default
-<tree>/build-mac). <tree> is a game tree, a folder with dump/ and build/ at its top: the port's
+(gen_mac.py all), and the objects our own compiler wrote beside it (occ.tsv names them); this
+compiles and links it, with the runtime, into <out> (default <tree>/build-mac). <tree> is a game tree, a folder with dump/ and build/ at its top: the port's
 own (the default), or another laid out the same way (tools/mac/boottest's made-up game). Files
 with exception landing
 sites (guest C++ try/catch) are compiled as C++ (see recomp.h). The runtime is runtime/*.c without
@@ -32,14 +32,14 @@ A file the compiler crashes on, or a generated one that runs over its time limit
 another way (tools/ladder.py: <out>/ladder_report.txt lists them, and its line in game_sources.tsv
 says how); obj/compile_times.json keeps what each generated file took, for the next build's time
 left and time limits (its order too, only with SSBU_LONGEST_FIRST=1)."""
+import hashlib
+import glob
 import os
 import plistlib
 import re
 import shutil
-import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -49,9 +49,12 @@ sys.path.insert(1, os.path.dirname(HERE))         # a script's folder off sys.pa
 from toolchain import (AR, CFLAGS, CLANG, CODESIGN, CXXFLAGS, MIN_MACOS, NM, REPO, RUNTIME, SDL3_DIR,  # noqa: E402
                        SDL3_FRAMEWORK, TARGET, compile_command, run, wrapped)
 import game_dll  # noqa: E402
+import icon  # noqa: E402
 import localization  # noqa: E402
 import ladder  # noqa: E402
 import progress  # noqa: E402
+import signing  # noqa: E402
+import tidy  # noqa: E402
 
 
 def arg(name, default=None):
@@ -68,7 +71,6 @@ APP = os.path.join(OUT, "OpenSmash.app")
 OLD_APP = "WindowSmash.app"   # (the app's name before the rename: removed when this one is made)
 EXE = os.path.join(APP, "Contents", "MacOS", "ssbu")
 BUNDLE_ID = "io.github.sno2207.windowsmash"
-ICON = os.path.join(REPO, "media", "opensmash.ico")
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "macos", "include"), "-I", os.path.join(RUNTIME, "linux", "include"),
                     "-I", RUNTIME, "-I", GEN, "-F", SDL3_DIR, "-I", os.path.join(REPO, "third_party", "libvpx")]
@@ -186,8 +188,17 @@ def manifest_rows(src_dir):
     return rows + [["g_module.c", "0", "0"]]
 
 
+def own_objects(src_dir):
+    """The objects of the functions our own compiler took (tools/mac/gen_mac.py): beside the module's C, named in occ.tsv."""
+    try:
+        with open(os.path.join(src_dir, "occ.tsv"), encoding="ascii") as f:
+            return [os.path.join(src_dir, line.split("\t")[0]) for line in f if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
 def game_objects(src_dir, out_dir):
-    return [os.path.join(out_dir, fname[:-2] + ".o") for fname, _i, _b in manifest_rows(src_dir)]
+    return [os.path.join(out_dir, fname[:-2] + ".o") for fname, _i, _b in manifest_rows(src_dir)] + own_objects(src_dir)
 
 
 def game_opt(fname, biggest, cxx):
@@ -276,6 +287,7 @@ compiled_from = {}   # object -> (key, level, c or c++, source_id, how) for its 
 INFOS = {}           # object -> its ladder.Info, of each generated file to compile (game_jobs)
 TIMES = None         # obj/compile_times.json (ladder.Times), once game_jobs has read it
 STEPS = None         # the build's ladder.Ladder (main): one pace, one report
+CLEAN = None         # the build's tidy.Tidy (main): the objects stored compressed as they are recorded ("Save disk space")
 _record_lock = threading.Lock()
 
 
@@ -287,6 +299,8 @@ def record_compiled(job, _level=None, step=None):
         key, opt, lang, ident, how = was
         with _record_lock, open(GAME_SOURCES, "a", encoding="utf-8", newline="\n") as f:
             f.write(record_line(key, opt, lang, ident, how + (f"|ladder {step.tag()}" if step else "")))
+        if CLEAN:
+            CLEAN.compiled(job[1])
 
 
 def game_jobs():
@@ -432,57 +446,22 @@ def overlay_font():
             f.write("static const unsigned char overlay_font[%d] = {0};\n" % OVERLAY_FONT_SIZE)
 
 
-def ico_png(path, size=256):
-    """The PNG picture of a size in a .ico file (Windows keeps the 256-pixel one as PNG), or None."""
-    with open(path, "rb") as f:
-        data = f.read()
-    _reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-    for i in range(count if kind == 1 else 0):
-        w, h, _c, _r, _planes, _bpp, length, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        png = data[offset:offset + length]
-        if (w or 256) == size and (h or 256) == size and png.startswith(b"\x89PNG\r\n\x1a\n"):
-            return png
-    return None
-
-
-# the pictures an .icns holds (name in the .iconset, pixels): from 16 to 256, the .ico's largest
-ICONSET = (("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
-           ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256))
-
-
 def app_icon():
-    """gen/opensmash.icns, the app's icon: media/opensmash.ico's 256-pixel picture at
-    each size (sips), made into an .icns (iconutil); made once. None without one (the app then
-    has the system's icon)."""
-    icns = os.path.join(GEN, "opensmash.icns")
-    if not needs(icns, ICON, os.path.abspath(__file__)):
+    """gen/opensmash-<what it is made from>.icns, the app's icon (icon.py): made once, and again when its pictures change, whatever
+    the files' dates (an update unpacks them with older ones). None without one (the app then has the system's icon)."""
+    of = icon.pictures() if os.path.isfile(icon.ICO) else {}
+    icns = os.path.join(GEN, f"opensmash-{hashlib.sha256(repr((icon.ICONSET, sorted(of.items()))).encode()).hexdigest()[:12]}.icns")
+    if os.path.isfile(icns):
         return icns
-    png = ico_png(ICON)
-    if not png:
-        print(f"no 256-pixel picture in {ICON}: the app has no icon of its own")
+    partial = f"{icns[:-5]}.{os.getpid()}.icns"
+    why = icon.make(partial, of)
+    if why:
+        print(f"the app has no icon of its own: {why}")
         return None
-    os.makedirs(GEN, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="opensmash-icon-", dir=GEN) as tmp:
-        src = os.path.join(tmp, "icon.png")
-        with open(src, "wb") as f:
-            f.write(png)
-        iconset = os.path.join(tmp, "opensmash.iconset")
-        os.makedirs(iconset)
-        for name, px in ICONSET:
-            dst = os.path.join(iconset, name + ".png")
-            if px == 256:
-                shutil.copyfile(src, dst)
-                continue
-            r = subprocess.run(["sips", "-z", str(px), str(px), src, "--out", dst], capture_output=True, text=True)
-            if r.returncode:
-                print(f"sips could not scale the icon: the app has no icon of its own\n{(r.stdout + r.stderr)[:1000]}")
-                return None
-        partial = os.path.join(tmp, "opensmash.icns")
-        r = subprocess.run(["iconutil", "-c", "icns", iconset, "-o", partial], capture_output=True, text=True)
-        if r.returncode:
-            print(f"iconutil could not make the icon: the app has no icon of its own\n{(r.stdout + r.stderr)[:1000]}")
-            return None
-        os.replace(partial, icns)
+    for old in glob.glob(os.path.join(GEN, "opensmash*.icns")):
+        if old != partial:
+            os.remove(old)
+    os.replace(partial, icns)
     return icns
 
 
@@ -552,12 +531,19 @@ def library_sources():
     return out
 
 
+def landing_source():
+    """tools/mac/occ_landed.cpp, which our own compiler's code calls where a guest exception lands: (source, object, flags). It
+    goes where that code goes, into the program or the library, and names the exception's type as that side's C++ does."""
+    return (os.path.join(HERE, "occ_landed.cpp"), os.path.join(OBJ, "rt", "occ_landed.o"), ["-I", RUNTIME] + (GAME_DLL_CXX if GAME_DLL else []))
+
+
 def runtime_command():
     """What the runtime's objects were compiled with: all of them again when it changes."""
     return subprocess.list2cmdline([CLANG, *CFLAGS, *RUNTIME_INCLUDES, *RUNTIME_DEFINES]) + "\n"
 
 
-def runtime_jobs():
+def runtime_jobs(ahead=False):
+    """The runtime's files to compile; ahead: those alone that do not depend on the game's modules."""
     stamp = os.path.join(OBJ, "rt", "cflags.txt")
     try:
         with open(stamp, encoding="utf-8") as f:
@@ -570,10 +556,21 @@ def runtime_jobs():
         if every or needs(obj, src, *headers):
             jobs.append((src, obj, "-O2", RUNTIME_INCLUDES + RUNTIME_DEFINES
                          + (GAME_DLL_CXX if GAME_DLL and src.endswith(".cpp") else [])))
-    for src, obj, flags in generated_sources() + (library_sources() if GAME_DLL else []):
+    for src, obj, flags in ([] if ahead else generated_sources() + (library_sources() if GAME_DLL else [])) + [landing_source()]:
         if every or needs(obj, src, *headers):
             jobs.append((src, obj, "-O1", flags))
     return jobs
+
+
+def generator_tools():
+    """What the writing of the game's C begins with compiling, made ahead of it: our own compiler, and the disk's (tools/tidy.py)."""
+    import compact
+    import gen_mac
+    gen_mac.prepare(lambda line: None)
+    try:
+        compact.mac_tool()
+    except (OSError, RuntimeError):   # (said by the one that needs it)
+        pass
 
 
 def runtime_objects():
@@ -582,8 +579,9 @@ def runtime_objects():
 
 def new_ladder():
     """A build's compile ladder (tools/ladder.py), its compilers at the priority run() gives them; its
-    time limits go by the Linux build's cost model (progress.clang_cost) at this Mac's pace."""
-    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1])
+    time limits go by the Linux build's cost model (progress.clang_cost) at this Mac's pace; no more at once
+    than the Mac's memory holds, 3 GB left for the rest (ladder.memory_setting, SSBU_COMPILE_MEMORY_MB)."""
+    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1], memory=ladder.memory_setting())
 
 
 def compile_all(jobs, what, compiled=None):
@@ -708,6 +706,12 @@ def bundle():
     icns = app_icon()
     if icns:
         shutil.copyfile(icns, os.path.join(contents, "Resources", "opensmash.icns"))
+    if not os.path.exists(LIBRARY):   # (a --game-dll build's own gigabyte is in the library)
+        why = signing.sign_app(APP, EXE, CODESIGN, CLANG, TARGET, os.path.join(OUT, "ssbu.unsigned"))
+        if not why:
+            os.utime(APP)
+            return True
+        print(f"(signed by codesign alone: {why[:500]})")
     r = subprocess.run([CODESIGN, "--force", "--deep", "--sign", "-", APP], capture_output=True, text=True)
     if r.returncode:
         print(f"could not sign {APP}:\n{(r.stdout + r.stderr)[:2000]}")
@@ -731,6 +735,7 @@ def link_errors(out):
 
 def link():
     objs, library = runtime_objects(), [obj for _src, obj, _f in library_sources()] if GAME_DLL else None
+    (objs if library is None else library).append(landing_source()[1])
     for _name, src_dir, out_dir in modules():
         (objs if library is None else library).extend(game_objects(src_dir, out_dir))
     absent = [o for o in objs + (library or []) if not os.path.isfile(o)]
@@ -798,32 +803,40 @@ def link_library(objs):
 
 
 def main():
-    global STEPS
+    global STEPS, CLEAN
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
     os.makedirs(OUT, exist_ok=True)
     if not os.path.isfile(os.path.join(SDL3_FRAMEWORK, "Headers", "SDL.h")):
         raise SystemExit(f"SDL3.framework is not in {SDL3_DIR}: Install OpenSmash.command downloads it "
                          "(SSBU_SDL3_DIR names another folder holding one)")
-    if not modules() and "--runtime-only" not in sys.argv:
-        raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/recomp.py all --generate-only)")
+    ahead = "--ahead" in sys.argv   # (tools/build_game.py's, while the game's files are read: what the game does not change)
+    if not modules() and "--runtime-only" not in sys.argv and not ahead:
+        raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/mac/gen_mac.py all)")
     print(f"game tree: {PORT}")
-    if "--runtime-only" not in sys.argv:
+    if "--runtime-only" not in sys.argv and not ahead:
         use_tree()
     if "--link-only" not in sys.argv:
         STEPS = new_ladder()
         try:
+            if ahead:
+                generator_tools()
             overlay_font()
-            compiled = compile_all(runtime_jobs(), "runtime")
+            compiled = compile_all(runtime_jobs(ahead), "runtime")
             with open(os.path.join(OBJ, "rt", "cflags.txt"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(runtime_command())   # (a file that did not compile has no object: it is tried again)
             if not compiled:
                 return False
+            if ahead:
+                return bool(codecs())
             if "--runtime-only" in sys.argv:
                 return True
+            CLEAN = tidy.from_env(PORT)
             if not compile_all(game_jobs(), "game", record_compiled):
                 return False
         finally:
             STEPS.end(OUT)
+            if CLEAN:
+                CLEAN.finish()   # (before the link, which reads them)
     return link()
 
 

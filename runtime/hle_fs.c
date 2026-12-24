@@ -168,6 +168,57 @@ ROM_AES static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
         p += m; n -= m; skip = 0; block++;
     }
 }
+#elif defined(__APPLE__) && defined(__aarch64__)
+/* The same with Arm's AES instructions, which every Apple silicon processor has (-mcpu=apple-m1 turns them on). aese is
+ * the round key's xor, then the bytes' substitution and the rows' shift; aesmc the columns' mix: so a block's rounds
+ * take the keys one step earlier than x86's aesenc, and the last key is xored by itself. */
+#include <arm_neon.h>
+static int rom_aes_ok(void) { return 1; }
+static void rom_aes_key(const u8 *key, u8 rk[11][16]) {
+    memcpy(rk[0], key, 16);
+    for (int i = 1, rcon = 1; i < 11; i++, rcon = rcon << 1 ^ (rcon >> 7) * 0x11B) {
+        u32 w[4], t;
+        memcpy(w, rk[i - 1], 16);
+        /* (four equal columns: the rows' shift changes nothing, which leaves the substitution alone) */
+        t = vgetq_lane_u32(vreinterpretq_u32_u8(vaeseq_u8(vreinterpretq_u8_u32(vdupq_n_u32(w[3])), vdupq_n_u8(0))), 0);
+        w[0] ^= (t >> 8 | t << 24) ^ (u32)rcon;
+        w[1] ^= w[0]; w[2] ^= w[1]; w[3] ^= w[2];
+        memcpy(rk[i], w, 16);
+    }
+}
+static inline uint8x16_t rom_aes_counter(uint8x16_t iv, u64 block) {
+    return vreinterpretq_u8_u64(vsetq_lane_u64(__builtin_bswap64(block), vreinterpretq_u64_u8(iv), 1));
+}
+/* p[0..n): the bytes at offset pos of the NCA, decrypted in place (CTR: the same for encrypting). */
+static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
+    uint8x16_t rk[11], iv = vcombine_u8(vld1_u8(c->ctr), vdup_n_u8(0));
+    for (int i = 0; i < 11; i++) rk[i] = vld1q_u8(c->rk[i]);
+    u64 block = pos >> 4;
+    u32 skip = (u32)(pos & 15);
+    while (n) {
+        if (!skip && n >= 64) {   /* four blocks at a time: the processor runs their rounds side by side */
+            uint8x16_t s0 = rom_aes_counter(iv, block), s1 = rom_aes_counter(iv, block + 1);
+            uint8x16_t s2 = rom_aes_counter(iv, block + 2), s3 = rom_aes_counter(iv, block + 3);
+            for (int i = 0; i < 9; i++) {
+                s0 = vaesmcq_u8(vaeseq_u8(s0, rk[i])); s1 = vaesmcq_u8(vaeseq_u8(s1, rk[i]));
+                s2 = vaesmcq_u8(vaeseq_u8(s2, rk[i])); s3 = vaesmcq_u8(vaeseq_u8(s3, rk[i]));
+            }
+            s0 = veorq_u8(vaeseq_u8(s0, rk[9]), rk[10]); s1 = veorq_u8(vaeseq_u8(s1, rk[9]), rk[10]);
+            s2 = veorq_u8(vaeseq_u8(s2, rk[9]), rk[10]); s3 = veorq_u8(vaeseq_u8(s3, rk[9]), rk[10]);
+            vst1q_u8(p, veorq_u8(vld1q_u8(p), s0)); vst1q_u8(p + 16, veorq_u8(vld1q_u8(p + 16), s1));
+            vst1q_u8(p + 32, veorq_u8(vld1q_u8(p + 32), s2)); vst1q_u8(p + 48, veorq_u8(vld1q_u8(p + 48), s3));
+            p += 64; n -= 64; block += 4;
+            continue;
+        }
+        uint8x16_t s = rom_aes_counter(iv, block);
+        for (int i = 0; i < 9; i++) s = vaesmcq_u8(vaeseq_u8(s, rk[i]));
+        u8 ks[16];
+        vst1q_u8(ks, veorq_u8(vaeseq_u8(s, rk[9]), rk[10]));
+        u32 m = 16 - skip < n ? 16 - skip : (u32)n;
+        for (u32 i = 0; i < m; i++) p[i] ^= ks[skip + i];
+        p += m; n -= m; skip = 0; block++;
+    }
+}
 #else
 static int rom_aes_ok(void) { return 0; }
 static void rom_aes_key(const u8 *key, u8 rk[11][16]) { (void)key; (void)rk; }

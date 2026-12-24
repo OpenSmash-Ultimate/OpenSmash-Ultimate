@@ -633,7 +633,7 @@ int kernel_rb_online;
  * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
  * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
  * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
- * Rollback netcode says so (gpu_menu.c). macOS: no (its program has the rollback stand-ins). */
+ * Rollback netcode says so (gpu_menu.c). macOS: no, SSBU_RB=1 only (its rollback is new). */
 int kernel_rb_auto_allowed(void) {
 #if defined(_WIN32)
     return 1;
@@ -655,7 +655,7 @@ int kernel_rb_switch(void) {
     v = getenv("SSBU_RUNAHEAD");   /* (run-ahead needs the savestates) */
     return v && atoi(v) > 0;
 #else
-    return 0;   /* (macOS' arm64 program has the rollback stand-ins: hle_rb_core.c) */
+    return 0;   /* (macOS: only when asked for, above) */
 #endif
 }
 
@@ -785,13 +785,13 @@ void kernel_map_status(void) {
 u64 rb_mem_changed[RB_CHANGES][2];
 volatile LONG rb_mem_nchanged;
 static int rb_switch = -1;   /* kernel_rb_switch(), once */
-#ifdef _WIN32   /* (hle_rb_state.c is Windows-only, as rollback is) */
+#if defined(_WIN32) || defined(__APPLE__)   /* (Linux's shadow shares nothing with memory: hle_rb_state.c, rb_state_map_fight) */
 void rb_shadow_note(u64 at, u64 size);   /* (hle_rb_state.c: the shadow's copies of pages it shares with memory, made now) */
 #endif
 void rb_mem_note(u64 at, u64 size) {   /* (host.c too: modules loaded) */
     if (rb_switch < 0) rb_switch = kernel_rb_switch();
     if (!rb_switch) return;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     rb_shadow_note(at, size);
 #endif
     LONG i = InterlockedIncrement(&rb_mem_nchanged) - 1;
@@ -1519,7 +1519,7 @@ static void system_call(Cpu *c, u32 n) {
         void *s = kernel_session_of(h);
         if (!s) { x[0] = R_INVALID_HANDLE; return; }
         x[0] = ipc_request(c, s, n == 0x21 ? c->tpidrro : x[0], n == 0x21 ? 0x100 : x[1]);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {   /* (rollback: the display buffer was handed out or refused - hle_rb_core.c rb_wait_point; no lock is held here) */
             extern volatile LONG rb_vi_point; void rb_wait_point(Cpu *c);
             if (rb_vi_point) rb_wait_point(c);
@@ -2119,6 +2119,9 @@ void kernel_init(void) {
     int ring = kernel_ring_frames();
     kernel_watch_shared = ring > 0;
     rb_switch = kernel_rb_switch();   /* (SSBU_RB, rollback netplay: its savestates ask the system's write watch for every area) */
+#ifdef __APPLE__
+    rt_query_exact = rb_switch;   /* (the savestates ask VirtualQuery which pages are there, and which are read-only: macos/memory.c) */
+#endif
     if (rb_switch && getenv("SSBU_ROLLBACK_RING") && *getenv("SSBU_ROLLBACK_RING"))
         fprintf(stderr, "[kernel] SSBU_ROLLBACK_RING left off: SSBU_RB's savestates use the write watch\n");
     for (u32 i = 0; i < sizeof areas / sizeof *areas; i++) {

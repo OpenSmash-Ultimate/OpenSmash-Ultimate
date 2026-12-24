@@ -1554,7 +1554,8 @@ def build(tree, jobs, log=print, again=True):
             log(f"writing {mod}'s C again")
             src = os.path.join(exefs, mod) if mod in ("main", "subsdk0", "sdk") else os.path.join(tree, "dump", "nro", mod + ".nro")
             out = os.path.join(tree, "build", mod) if mod in ("main", "subsdk0", "sdk") else os.path.join(tree, "build", "nro", mod)
-            recomp_stream(Paths(tree), log, "build", src, "--out", out, "--jobs", str(jobs))
+            if run_logged([sys.executable, os.path.join(HERE, "mac", "gen_mac.py"), "build", src, "--out", out, "--jobs", str(jobs), "--tree", tree], log):
+                raise SystemExit(f"tools/mac/gen_mac.py build {mod} failed")
         log(f"linking the game once ({reason})")
         for cmd in link_commands(tree, jobs):
             log(" ".join(cmd))

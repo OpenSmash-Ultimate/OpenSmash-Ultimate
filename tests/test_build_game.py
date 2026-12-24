@@ -1072,5 +1072,18 @@ class VersionFileTests(unittest.TestCase):
         self.assertIn('could not be read', self.logged[-1])
 
 
+
+class MacWritersTests(unittest.TestCase):
+    """The processes writing the C on macOS: a processor each with our own compiler, what the memory holds with clang's."""
+    def test_writers(self):
+        def writers(machine, **env):
+            with mock.patch.object(os, 'uname', lambda: types.SimpleNamespace(machine=machine), create=True), \
+                    mock.patch.object(os, 'cpu_count', lambda: 8), mock.patch.dict(os.environ, env):
+                if not env:
+                    os.environ.pop('SSBU_OCC', None)
+                return BUILD['mac_writers'](4)
+        self.assertEqual([writers('arm64'), writers('arm64', SSBU_OCC='0'), writers('x86_64')], [8, 4, 4])
+
+
 if __name__ == '__main__':
     unittest.main()
