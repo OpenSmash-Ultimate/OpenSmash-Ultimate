@@ -42,5 +42,8 @@ void rbl_relay_report(void);   /* (the fight's report) which way the messages we
 #define RBL_HERE_BYTES 6   /* (type | "HERE" | rollback's message version, RBN_VERSION) */
 void rbl_relay_here(unsigned ip, int version);
 double rbl_relay_heard_ago(unsigned ip);
+/* the message version that address last named (its HERE, its HELLO) when it is another than this game's, 0 else: no
+ * rollback with it, and the player is told which side has the older OpenSmash */
+int rbl_relay_other_version(unsigned ip);
 
 #endif

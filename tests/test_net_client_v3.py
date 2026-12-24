@@ -586,7 +586,7 @@ class Mismatch(ClientTest):
     build or mods - here ARCropolis' code patches, an entry of the mod set (SSBU_CODE_PATCHES) - with its
     host's build, simulation version and mod set after the text (REJECT's detail), and the refused game
     says which; a lobby's REJECT with a detail (ssbu_relay.reject_detail) the same. A game without the
-    tail (an older one) is let in as before."""
+    tail (older than 0.3.0) is told to update."""
     def host(self, **kw):
         port = free_udp_port()
         host = self.game(None, protocol=2, name='Host', SSBU_NET_HOST=1, SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1',
@@ -619,17 +619,45 @@ class Mismatch(ClientTest):
         self.assertIn(f"Game build differs: the room's (or lobby's) is {BUILD[:8]}, yours 01234567", status)
 
     def test_older_game_without_the_tail(self):
-        """A JOIN of version 2 with no tail (an older game's): in, as before, whatever its mods."""
+        """A JOIN of version 2 with no tail (OpenSmash before 0.3.0): refused, with the words that say what to do."""
         port, host = self.host()
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.addCleanup(s.close)
         s.settimeout(3)
         join = b'SN\x02\x01' + secrets.token_bytes(8) + b'v3client'.ljust(32, b'\0') + b'Old'.ljust(32, b'\0') + BUILD.encode().ljust(40, b'\0')
         s.sendto(join, ('127.0.0.1', port))
-        kinds = []
-        while R.WELCOME not in kinds and R.REJECT not in kinds:   # (MEMBERS may come first)
-            kinds.append(s.recvfrom(2048)[0][3])
-        self.assertIn(R.WELCOME, kinds)
+        got = s.recvfrom(2048)[0]
+        self.assertEqual(got[3], R.REJECT)
+        self.assertEqual(got[13:77].rstrip(b'\0').decode(), "update OpenSmash to play online: the host's is newer")
+        self.assertEqual(host.join()[4], 1)
+
+    def test_a_guest_before_the_host(self):
+        """An older game asking while the room is being opened never becomes its host: the room is this game's."""
+        port = free_udp_port()
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(s.close)
+        s.settimeout(0.002)
+        join = (b'SN\x02\x01' + secrets.token_bytes(8) + b'v3client'.ljust(32, b'\0') + b'Early'.ljust(32, b'\0') + BUILD.encode().ljust(40, b'\0')
+                + b'WS' + struct.pack('>I', SIM - 1) + b'\0')
+        kinds, stop = [], threading.Event()
+
+        def ask():
+            while not stop.is_set():
+                try:
+                    s.sendto(join, ('127.0.0.1', port))
+                    kinds.append(s.recvfrom(2048)[0][3])
+                except OSError:   # (nobody there yet: a timeout, or Windows' "port unreachable")
+                    pass
+        t = threading.Thread(target=ask)
+        t.start()
+        try:
+            host = self.game(None, protocol=2, name='Host', SSBU_NET_HOST=1, SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1', SSBU_CODE_PATCHES=0)
+            self.assertEqual(host.join()[4], 1)
+            self.assertTrue(until(lambda: kinds, 5))
+        finally:
+            stop.set()
+            t.join()
+        self.assertEqual(set(kinds), {R.REJECT})
 
     def test_older_and_newer_opensmash(self):
         """This game's room refuses another OpenSmash (simulation version), and its words are what an older game shows:

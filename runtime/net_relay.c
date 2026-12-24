@@ -554,6 +554,11 @@ static void drop_member(Room *r, int i) {
     tell_members(r);
 }
 
+static u64 nonce;   /* (this game's own, the client's below) */
+/* A guest whose JOIN comes before this game's own must not be taken for the host, or the room would be held to the
+ * guest's game: until this game is in, the room it hosts answers nobody else (a JOIN is repeated until answered). */
+static int before_the_host(const char *want, u64 who) { return hosting && who != nonce && !strcmp(want, room); }
+
 static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
     if (n < 4 || p[0] != MAGIC0 || p[1] != MAGIC1) return;
     u8 out[4 + 8 + 4 + 8 + 1 + 1 + ROOM_MEMBERS * (4 + NAME_LEN)];
@@ -592,10 +597,11 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
             r = NULL;
             for (int i = 0; i < ROOMS && !r; i++) if (rooms[i].count && !strcmp(rooms[i].name, want)) r = &rooms[i];
             for (int i = 0; i < ROOMS && !r; i++) if (!rooms[i].count) { r = &rooms[i]; snprintf(r->name, sizeof r->name, "%s", want); }
+            if (r && !r->count && before_the_host(want, nonce)) return;
             u32 jsim = 0;
             const u8 *jmods = NULL;
             int jlen = join_tail(p, n, &jsim, &jmods), other_build = r && r->count && memcmp(r->build, build, BUILD_LEN);
-            int other_sim = r && r->count && r->tail && jlen && jsim != r->sim;
+            int other_sim = r && r->count && r->tail && jsim != r->sim;   /* (no tail: older than 0.3.0, simulation 0) */
             int other_mods = r && r->count && r->tail && jlen && !other_sim && !mod_sets_same(r->mods, jmods);
             const char *why = !r ? "the relay is full" : r->count == ROOM_MEMBERS ? "the room is full (8 players)"
                             : other_build ? "the host has another game version" : other_sim ? jsim < r->sim ? "update OpenSmash to play online: the host's is newer" : "the host must update OpenSmash to play online"
@@ -908,7 +914,7 @@ static struct sockaddr_in relay_at;
 static volatile LONG joined;           /* WELCOME seen and not timed out */
 static volatile LONG lobby;            /* ...from a lobby */
 static volatile u32 my_ip;
-static u64 nonce, cookie, last_pong, unjoined_since;
+static u64 cookie, last_pong, unjoined_since;
 static volatile LONG members, rooms_open, ping_ms = -1;
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
 static volatile LONG key_searching = -1, code_players = -1;   /* version 3's PONG: players of this key searching; of the code */

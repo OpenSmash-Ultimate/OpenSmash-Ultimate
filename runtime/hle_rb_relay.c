@@ -32,6 +32,7 @@ typedef int hle_rb_relay_unused;   /* (rollback netplay is written for Windows: 
 #include <string.h>
 #include "net.h"
 #include "hle_rb_link.h"
+#include "hle_rb_net.h"   /* (a HELLO names its sender's message version) */
 
 #define LP 8
 #define QN 1024
@@ -60,18 +61,19 @@ static void ip_text(u32 ip, char *s, size_t n) { snprintf(s, n, "%u.%u.%u.%u", i
  * runs rollback and is up, whether or not its match set-up has come yet. A HERE message (RBL_HERE_MSG, below) only says
  * that and is not queued. */
 #define SEEN_N 16
-static struct { u32 ip; double at; } seen_ip[SEEN_N];
+static struct { u32 ip; double at; int version; } seen_ip[SEEN_N];   /* (version: the last it named, 0 none; at 0: only that) */
 static SRWLOCK seen_lock = SRWLOCK_INIT;
 static volatile int here_version = -1;
-static void seen_note(u32 ip, double at) {
+static void seen_note(u32 ip, double at, int version) {   /* (version: 0 when the message names none; another than this game's: not one to wait for) */
     AcquireSRWLockExclusive(&seen_lock);
     int k = -1, old = 0;
     for (int i = 0; i < SEEN_N; i++) {
         if (seen_ip[i].ip == ip) { k = i; break; }
         if (seen_ip[i].at < seen_ip[old].at) old = i;
     }
-    if (k < 0) k = old;
-    seen_ip[k].ip = ip; seen_ip[k].at = at;
+    if (k < 0) { k = old; seen_ip[k].ip = ip; seen_ip[k].at = 0; seen_ip[k].version = 0; }
+    if (version) seen_ip[k].version = version;
+    if (at > 0) seen_ip[k].at = at;
     ReleaseSRWLockExclusive(&seen_lock);
 }
 /* (the netplay client's thread) a message from the room, kept with when it came, as hle_rb_link.c's receive thread */
@@ -79,10 +81,11 @@ static void sink(u32 src, const void *data, u32 len) {
     if (!open_now || !len || len > QBYTES) return;
     double at = clock_ms();
     if (len == RBL_HERE_BYTES && ((const u8 *)data)[0] == RBL_HERE_MSG && !memcmp((const u8 *)data + 1, "HERE", 4)) {
-        if (((const u8 *)data)[5] == here_version) seen_note(src, at);   /* (another rollback version: not one to wait for) */
+        int v = ((const u8 *)data)[5];
+        seen_note(src, v == here_version ? at : 0, v);   /* (another rollback version: not one to wait for) */
         return;
     }
-    seen_note(src, at);
+    seen_note(src, at, len == RBN_HELLO_BYTES && ((const u8 *)data)[0] == RBN_MSG_HELLO ? ((const u8 *)data)[2] : 0);
     AcquireSRWLockExclusive(&q_lock);
     if (q_tail - q_head < QN) {
         unsigned k = q_tail++ % QN;
@@ -283,6 +286,13 @@ double rbl_relay_heard_ago(u32 ip) {
     for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip && ip) at = seen_ip[i].at;
     ReleaseSRWLockShared(&seen_lock);
     return at > 0 ? clock_ms() - at : 1e12;
+}
+int rbl_relay_other_version(u32 ip) {
+    int v = 0;
+    AcquireSRWLockShared(&seen_lock);
+    for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip && ip) v = seen_ip[i].version;
+    ReleaseSRWLockShared(&seen_lock);
+    return v == here_version ? 0 : v;
 }
 
 #endif   /* _WIN32 */
