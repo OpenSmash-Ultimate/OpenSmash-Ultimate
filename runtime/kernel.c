@@ -1975,6 +1975,25 @@ const char *kernel_rb_check(const void *p) {
     return NULL;
 }
 
+/* A load of that state refused now and for good, whatever the threads do from here on (kernel_rb_check and the count of the
+ * threads alive can be right again later): a thread that ran at the save has ended since, or one was made since. The second
+ * only while no thread's record is freed (SSBU_THREAD_RECYCLING: such a thread may be gone again when it has ended). A thread
+ * only started since is not among them: once it ends, the count is the save's again. */
+const char *kernel_rb_never(const void *p) {
+    const KSnap *s = p;
+    const char *why = NULL;
+    EnterCriticalSection(&klock);
+    if (!recycle && nthreads > s->nthreads) why = "a guest thread was made since the save";
+    for (u32 i = 0; i < s->nthreads && !why; i++) {
+        if (!s->th[i].started || s->th[i].exited) continue;
+        const KThread *t = i < nthreads && threads[i] == s->ptr[i] ? threads[i] : NULL;   /* (its place is nearly always the same) */
+        for (u32 k = 0; k < nthreads && !t; k++) if (threads[k] == s->ptr[i]) t = threads[k];
+        if (!t || t->exited || t->id != s->th[i].id) why = "a guest thread of the save has ended";
+    }
+    LeaveCriticalSection(&klock);
+    return why;
+}
+
 void kernel_rb_load(const void *p) {
     const KSnap *s = p;
     EnterCriticalSection(&klock);

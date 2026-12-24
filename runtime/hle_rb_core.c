@@ -2607,6 +2607,17 @@ static volatile LONG64 io_req, io_t_timeouts;
 static long long io_granted, io_m_timeouts, io_inline, io_unguarded, io_sp_waits;
 static int io_force_save;   /* (a state is saved at this safe point, after the event: the older ones cannot be loaded across it) */
 static double io_wait_sum, io_wait_max;   /* (the main thread's time held for them: at safe points and inline) */
+/* (2026-12-24) A WRONG GUESS THAT NO STATE CAN TAKE BACK ANY MORE is given up at once (SSBU_RB_GIVE_UP, default 1; 0: tried on, as before).
+ * An event that went on with a guess outstanding (said above as "unguarded") leaves every state before it refused for good: a guest
+ * thread made or ended, a game file closed. The guess stayed pending and was tried at every frame, 4 loads each, while only one frame in 9
+ * was saved, until the last state from before it had left the ring: some 180 frames without a rollback, and every other wrong guess
+ * of that time was lost with it (four times in three matches with Final Smash movies). Now it is dropped as soon as the states
+ * that would be tried are all refused for good (rb_ring_never: never for a thread in a job or a hold that failed, which pass),
+ * its later frames are rolled back from the first state after the event, and saves and rollbacks go on. What stays are
+ * the frames up to the event: they ran on the wrong pads. Their hashes stay too, so a difference is found and said. */
+static int io_give_up = -1;
+static volatile LONG64 io_row;   /* (events gone on unguarded, whatever the reason: the fight's row) */
+static int give_up_on(void) { if (io_give_up < 0) { const char *e = getenv("SSBU_RB_GIVE_UP"); io_give_up = !(e && *e == '0'); } return io_give_up; }
 static int io_enabled(void) {
     if (io_on < 0) {
         const char *e = getenv("SSBU_RB_IO_BARRIER"), *m = getenv("SSBU_RB_IO_BARRIER_MS");
@@ -2675,12 +2686,12 @@ static int rb_io_enter(void *kthread, const char *what) {
             }
         double w = now_ms() - t0; io_note_wait(w);
         if (!io_confirmed(sp + 1)) {
-            io_unguarded++;
+            io_unguarded++; InterlockedIncrement64(&io_row);
             if (io_unguarded <= 5) fprintf(stderr, "[rb] io barrier: %s by the main thread at logic frame %u%s: %s after %.1f ms: unguarded\n", what, ld32(LOGIC_FRAME),
                                            rb_fast > 0 ? " (a catch-up)" : "", rbn_peek_mismatch() ? "a wrong guess pending" : "pads still guessed", w);
         }
         /* (review: a state saved at the next safe point, after the event, as for another thread's) */
-        if (rb_fast <= 0) io_force_save = 1;
+        if (rb_fast <= 0 || give_up_on()) io_force_save = 1;   /* (in a catch-up too: the state after it is the one a later rollback needs) */
         return 0;
     }
     AcquireSRWLockExclusive(&io_lock); io_want++; LONG gen = io_gen; ReleaseSRWLockExclusive(&io_lock);
@@ -2712,16 +2723,18 @@ static int rb_io_enter(void *kthread, const char *what) {
         if (over || busy || late) io_want--;
         ReleaseSRWLockExclusive(&io_lock);
         if (over || busy || late) {
+            if (!over) InterlockedIncrement64(&io_row);
             if (over) InterlockedIncrement64(&io_t_over);
             else if (busy ? InterlockedIncrement64(&io_t_busy) <= 5 : InterlockedIncrement64(&io_t_timeouts) <= 5)
                 fprintf(stderr, "[rb] io barrier: %s waited %.0f ms and goes on unguarded (%s)\n", what, now - t0,
                         busy ? "the main thread waits in the kernel (its pads still guessed), or is neither at a safe point nor waiting for the network for 500 ms: it may wait on this thread" : "the bound");
-            return 0;
+            return !over && give_up_on() ? 3 : 0;   /* (3: a state saved once it is past its event) */
         }
         kernel_rb_nap(kthread, 1);   /* (a kernel wait, as SleepThread's under rollback: a savestate's hold parks this thread there) */
     }
 }
 static void rb_io_leave(int token) {
+    if (token == 3) { io_force_save = 1; return; }
     if (token != 2) return;
     AcquireSRWLockExclusive(&io_lock); if (io_inside > 0) io_inside--; ReleaseSRWLockExclusive(&io_lock);
 }
@@ -2737,16 +2750,16 @@ static void rb_io_tick(void) {
 static void rb_io_gate(u32 key) {
     if (!io_want || !io_on) return;
     double t0 = now_ms(), last = t0, deadline = t0 + io_max_ms;
-    if (io_peer_silent()) io_said_silent(key, "a guest thread's event");
+    if (io_peer_silent()) { io_said_silent(key, "a guest thread's event"); InterlockedIncrement64(&io_row); }
     else while (!io_confirmed(key + 1)) {
         u32 mm = rbn_peek_mismatch();
         if (mm && mm <= key + 1) return;   /* (its rollback first, at this net_step's end; the load sets the asking threads back) */
         if (now_ms() > deadline) {
-            io_m_timeouts++;
+            io_m_timeouts++; InterlockedIncrement64(&io_row);
             if (io_m_timeouts <= 5) fprintf(stderr, "[rb] io barrier: logic frame %u: the pads through %u still guessed after %.0f ms: the event goes on unguarded\n", key, key + 1, now_ms() - t0);
             break;
         }
-        if (io_peer_silent()) { io_said_silent(key, "a guest thread's event"); break; }
+        if (io_peer_silent()) { io_said_silent(key, "a guest thread's event"); InterlockedIncrement64(&io_row); break; }
         Sleep(1); io_beat();
         net_receive(key);
         if (now_ms() - last > 16) { net_send(key); last = now_ms(); }
@@ -2820,7 +2833,7 @@ static void perf_summary(double sec, u32 logic) {
             net_rollbacks ? net_catch_ms / net_rollbacks : 0.0, net_catch_ms, fps, 100 * fps / 60, sec,
             (long long)io_req, io_sp_waits, io_wait_sum, io_wait_max, (long long)io_t_timeouts, io_m_timeouts, io_unguarded);
 }
-static void rb_io_reset(void) { io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
+static void rb_io_reset(void) { io_row = 0; io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
 int rb_load_anyframe;        /* (hle_rb_state.c check: this load comes from the wait for the display, not from a safe point) */
 static void net_step(Cpu *c, u64 frame) {
     int bn_was_real = rb_fast <= 0;
@@ -3059,6 +3072,7 @@ static void net_step(Cpu *c, u64 frame) {
                 keep = alive != rb_ring_threads(0);
                 if (!keep) net_rerun_left++;
             }
+            if (io_force_save && give_up_on()) { keep = 1; io_force_save = 0; }   /* (an event in this catch-up: the state after it) */
             if (keep) net_rerun_saved++;
         } else keep = rerun_save == 1 || (rerun_save != 0 && done % rerun_save == 0);
         if (keep && rerun_real) net_saves_real++;
@@ -3296,9 +3310,45 @@ static void net_step(Cpu *c, u64 frame) {
 /* The rollback for a wrong guess at logic frame m, this game at (or, from the wait for the display, about to reach) the
  * safe point of logic frame `key`: the newest state before m loaded, the frames up to `key` run again. Returns only when
  * no state was loaded. */
+const char *rb_ring_never(int age);   /* (hle_rb_state.c) */
+/* (SSBU_RB_GIVE_UP) why every state the rollback to m would try is refused for good; NULL: one can or may still be loaded */
+static const char *no_state_ever(int age) {
+    const char *first = NULL;
+    if (!give_up_on()) return NULL;
+    for (int k = age; k <= age + 3; k++) {
+        u32 tag = rb_ring_tag(k);
+        if (k > age && (!tag || tag < net_key0)) break;
+        const char *why = rb_ring_never(k);
+        if (!why) return NULL;
+        if (!first) first = why;
+    }
+    return first;
+}
 static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
     u32 found = 0;
     int age = rb_ring_find(m - 1, &found);
+    const char *never = age >= 0 ? no_state_ever(age) : NULL;
+    if (never) {
+        net_impossible++;
+        int resync = net_resync_pending && m == net_resync_last;
+        if (resync) { net_resync_pending = 0; if (net_resync_same > 0) net_resync_same--; net_resync_hopeless = m + 1; }   /* (as below) */
+        /* the oldest state after the event, and the first wrong guess it is still in time for */
+        u32 from = 0, again = 0, wrong = 0, last = 0;
+        for (int k = age - 1; k >= 0 && !from; k--) if (!rb_ring_never(k)) from = rb_ring_tag(k);
+        for (u32 f = m; f <= key; f++) {
+            int w = 0;
+            for (int p = 0; p < net_n && !w; p++) w = rbn_wrong(p, f);
+            if (!w) continue;
+            if (!resync && from && f > from && f < key + (frame != 0)) { again = f; break; }
+            wrong++; last = f;
+        }
+        if (++net_too_deep <= 20)
+            fprintf(stderr, "[rb] net mode: ROLLBACK IMPOSSIBLE: a wrong guess at logic frame %u (this game at %u, the newest state before it %u): refused for good, %s: given up at once; "
+                    "%u frames stay as they ran on wrong pads (to %u), %s %u\n",
+                    m, key, found, never, wrong, wrong ? last : m, again ? "the later ones run again from" : "the next state is", again ? again : from);
+        if (again) { net_rollback(c, frame, key, again); return; }
+        rb_release_held(); return;
+    }
     if (age < 0) {   /* (#181: said, not left silently) */
         net_impossible++;
         if (net_resync_pending && m == net_resync_last) { net_resync_pending = 0; if (net_resync_same > 0) net_resync_same--; net_resync_hopeless = m + 1; }   /* (nothing ran again: no try; and none to that frame will run) */
@@ -5640,12 +5690,14 @@ static void perf_net_over(void) {
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, MS.ready && MS.end >= 0 && MS.end < 3 ? END[MS.end] : NULL};
     char m[768];
     n.mem_mb = rb_ring_memory(m, sizeof m);
+    n.impossible = net_impossible; n.unguarded = (long long)io_row;
     perf_fight_net(&n);
 }
 /* ... and while it runs, once a second: a copy in this program's memory, for a fight that a crash cuts off */
 static void perf_net_live(void) {
     PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, NULL};
+    n.impossible = net_impossible; n.unguarded = (long long)io_row;
     perf_fight_live(&n);
 }
 /* (#686) An Online match rollback left to the game's own netcode (3 or more players, or the other game's rollback off):

@@ -23,6 +23,7 @@ void rbn_reset(int nplayers, int local, int delay);   /* a match starts: frames 
 int rbn_delay(void);
 RbnPad rbn_rest(RbnPad p);                             /* sticks and triggers as both sides store them */
 int rbn_same(const RbnPad *a, const RbnPad *b);
+int rbn_wrong(int p, uint32_t frame);   /* 1: `frame` ran on a guess of player p's pad that the real one contradicted (within RBN_RING frames) */
 /* the local pad read at `frame`: kept for frame + delay; returns the one for `frame` (none in the first frames) */
 RbnPad rbn_local(uint32_t frame, RbnPad now);
 int rbn_local_get(uint32_t frame, RbnPad *out);

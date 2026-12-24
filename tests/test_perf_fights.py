@@ -54,7 +54,9 @@ int main(int argc, char **argv) {
     perf_fight_flag(0, 1, 7);
     PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal", 710};
     gfx_stat_card_bytes = 1536ull << 20; perf_stat_pipelines = 15752;   /* (Vulkan's) */
+    n.impossible = 2; n.unguarded = 9;
     perf_fight_net(&n);
+    n.impossible = n.unguarded = 0;
     show(100);
     /* the second: offline, another stage */
     gfx_stat_card_bytes = 0; perf_stat_pipelines = 0; gfx_card_ask = card;   /* (Direct3D 11's: asked after a fight alone) */
@@ -124,6 +126,8 @@ class PerfFights(unittest.TestCase):
                          {'online': True, 'rollback': True, 'stage': '11aabbccdd', 'stage_id': 7, 'fighters': ['mario', 'fox'], 'rb_rollbacks': 100, 'rb_frames_again': 204, 'rb_depth_max': 6,
                           'rb_tick_p50': 3.12, 'rb_tick_p99': 20.12, 'rb_over': 1, 'rtt_p50': 60, 'rtt_p95': 90, 'delay': 3, 'waits': 5, 'slipped': 40, 'desyncs': 2, 'desync_frame': 7, 'resyncs': 1,
                           'match': '00112233aabbccdd', 'shader_compiles': 1})
+        self.assertEqual([(x.get('rb_impossible'), x.get('rb_unguarded')) for x in f], [(2, 9), (None, None), (None, None), (0, 0), (None, None), (0, 0)],
+                         'the wrong guesses no state could take back and the events with a guess open: every rollback fight, no other')
         self.assertTrue(55 <= a['frames'] <= 62 and sum(a['hist'].values()) == a['frames'], a)
         self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
         self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)

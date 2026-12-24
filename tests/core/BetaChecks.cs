@@ -95,7 +95,7 @@ static class BetaChecks
         string P(params string[] p) => Path.Combine(new[] { root }.Concat(p).ToArray());
         void Off(string file, bool off) { if (off) File.WriteAllText(P("config", file), "off\n"); else File.Delete(P("config", file)); }
         const string Summary = "{\"schema\":1,\"clean_exit\":true,\"session_s\":310,\"frames\":18600,\"ft_p50\":16.6,\"ft_p95\":17.1,\"ft_p99\":18.2,\"ft_max\":70.1,\"late_pct\":0.4,\"stutters\":2,\"hist\":{\"<8\":0,\"<17.5\":18000,\">=100\":1,\"Mario Rossi\":4},\"fights\":2,\"screens\":{\"fight\":{\"frames\":9000,\"ft_p50\":16.6},\"menu\":{\"frames\":9000},\"Mario Rossi\":{\"frames\":1}},\"player\":\"Mario Rossi\"}";
-        string Fight(int n) => "{\"n\":" + n + ",\"online\":true,\"rollback\":true,\"mode\":\"rollback\",\"stage\":\"battlefield\",\"match\":\"00112233aabbccdd\",\"fighters\":[\"mario\",\"Mario Rossi\",\"ice_climber\"],\"length_s\":120.5,\"ft_max\":41.5,\"ft_max_at\":3120,\"ft_p50\":16.67,\"frames\":7200,\"rb_rollbacks\":531,\"delay\":3,\"rtt_p50\":62,\"desyncs\":1,\"desync_frame\":7,\"end\":\"normal\",\"name\":\"Zoë\",\"hist\":{\"<17.5\":7000}}";
+        string Fight(int n) => "{\"n\":" + n + ",\"online\":true,\"rollback\":true,\"mode\":\"rollback\",\"stage\":\"battlefield\",\"match\":\"00112233aabbccdd\",\"fighters\":[\"mario\",\"Mario Rossi\",\"ice_climber\"],\"length_s\":120.5,\"ft_max\":41.5,\"ft_max_at\":3120,\"ft_p50\":16.67,\"frames\":7200,\"rb_rollbacks\":531,\"delay\":3,\"rtt_p50\":62,\"desyncs\":1,\"desync_frame\":7,\"rb_impossible\":2,\"rb_unguarded\":9,\"end\":\"normal\",\"name\":\"Zoë\",\"hist\":{\"<17.5\":7000}}";
         void Played(DateTime at, string log, bool crash = false)
         {
             File.WriteAllText(P("reports", "perf_session.json"), Summary);
@@ -154,7 +154,7 @@ static class BetaChecks
             var d0 = items[0].GetProperty("data"); var d2 = items[2].GetProperty("data");
             check(d0.GetProperty("frames").GetDouble() == 18600 && d0.GetProperty("boot_s").GetDouble() == 4.2 && d0.GetProperty("mods").GetInt32() == 5 && !d0.GetProperty("crashed").GetBoolean() && d0.GetProperty("renderer").GetString() == "vulkan"
                   && d0.GetProperty("screens").GetProperty("fight").GetProperty("frames").GetDouble() == 9000 && d0.TryGetProperty("os", out _), "beta data: the session's numbers, start time, mods, screens and PC kind");
-            check(d2.GetProperty("n").GetInt32() == 2 && d2.GetProperty("fighters").GetArrayLength() == 2 && d2.GetProperty("match").GetString() == "00112233aabbccdd" && d2.GetProperty("desync_frame").GetInt32() == 7 && d2.GetProperty("ft_max_at").GetInt32() == 3120 && d2.GetProperty("online").GetBoolean() && !d2.TryGetProperty("name", out _),
+            check(d2.GetProperty("n").GetInt32() == 2 && d2.GetProperty("fighters").GetArrayLength() == 2 && d2.GetProperty("match").GetString() == "00112233aabbccdd" && d2.GetProperty("desync_frame").GetInt32() == 7 && d2.GetProperty("rb_impossible").GetInt32() == 2 && d2.GetProperty("rb_unguarded").GetInt32() == 9 && d2.GetProperty("ft_max_at").GetInt32() == 3120 && d2.GetProperty("online").GetBoolean() && !d2.TryGetProperty("name", out _),
                   "beta data: the second fight's numbers; a fighter that is no key and an unknown field left out");
             check(!File.Exists(P("reports", "perf_session.json")) && !File.Exists(P("reports", "perf_fights.jsonl")), "beta data: the game's files are used once");
             Played(started.AddSeconds(-60), log0); BetaReport.CollectGame(root, started, 0, null, null, Log, null);

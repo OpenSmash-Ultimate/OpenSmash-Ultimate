@@ -116,6 +116,11 @@ static void tick(Peer *p, int t) {
     }
     /* a wrong guess: back to before it, run again */
     uint32_t m = rbn_take_mismatch();
+    if (m && !leave) {   /* (rbn_wrong names that frame, and the player whose guess it was) */
+        int w = 0;
+        for (int j = 0; j < np; j++) w += rbn_wrong(j, m);
+        if (!w || rbn_wrong(p->who, m)) { fprintf(stderr, "FAIL: frame %u ran on a wrong guess, and rbn_wrong does not say so\n", m); exit(1); }
+    }
     if (m && m <= p->cur && !sabotage) {
         long back = (long)(p->cur - m + 1);
         if (back > p->max_back) p->max_back = back;

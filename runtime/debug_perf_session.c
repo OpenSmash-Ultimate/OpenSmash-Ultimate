@@ -157,6 +157,7 @@ static void fight_line(FILE *f, const Fight *x, int over) {
     if (x->have_net) {
         if (!x->rollbacks) fprintf(f, "\"rb_rollbacks\":0,");
         fprintf(f, "\"delay\":%d,\"slipped\":%lld,\"waits\":%lld,\"desyncs\":%lld,\"resyncs\":%lld,", x->net.delay, x->net.slipped, x->net.waits, x->net.desyncs, x->net.resyncs);
+        fprintf(f, "\"rb_impossible\":%lld,\"rb_unguarded\":%lld,", x->net.impossible, x->net.unguarded);
         if (x->net.desyncs > 0) fprintf(f, "\"desync_frame\":%lld,", x->net.first_desync);
         if (x->net.mem_mb) fprintf(f, "\"rb_mem_mb\":%u,", x->net.mem_mb);
         if (x->net.match) fprintf(f, "\"match\":\"%016llx\",", x->net.match);

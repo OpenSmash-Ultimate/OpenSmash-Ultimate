@@ -9,6 +9,7 @@ typedef struct {
     unsigned long long match;                   /* the same number on both sides' PCs, 0 when no seed was agreed */
     const char *end;                            /* "normal", "time", "left" or NULL */
     unsigned mem_mb;                            /* what the rollback states hold in memory (at the fight's end alone) */
+    long long impossible, unguarded;            /* wrong guesses no state could take back; guest threads made or ended and files closed with a guess outstanding */
 } PerfFightNet;
 void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage);
 int perf_loading(void);   /* 1: a match is set up and its fight has not begun (0 without SSBU_PERF_FIGHTS) */

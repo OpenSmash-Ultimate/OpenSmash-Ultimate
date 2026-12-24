@@ -11,6 +11,7 @@
 typedef struct Remote {
     RbnPad pad[RBN_RING]; uint32_t at[RBN_RING];       /* real pads received */
     RbnPad guess[RBN_RING]; uint32_t guess_at[RBN_RING];   /* the guess a frame ran on, until its real pad comes */
+    uint32_t wrong_at[RBN_RING];   /* (the frame whose guess the real pad contradicted: rbn_wrong) */
     uint32_t newest;                                   /* every frame up to this one received */
     uint32_t gone;                                     /* (v0.9.2) gone from the fight after this frame: none from then on, 0: here */
     int gone_none;                                     /* gone before its first pad (cutoff 0; gone is then 1): none of its pads is real */
@@ -112,6 +113,7 @@ void rbn_remote(int p, uint32_t frame, RbnPad pad) {
             if (d && d < 2048) rbn_miss[4]++;
         }
         if (!rbn_same(&r->guess[frame & MASK], &pad) && (!mismatch || frame < mismatch)) mismatch = frame;
+        if (!rbn_same(&r->guess[frame & MASK], &pad)) r->wrong_at[frame & MASK] = frame;
         r->guess_at[frame & MASK] = 0;
     }
 }
@@ -133,6 +135,7 @@ RbnPad rbn_get(int p, uint32_t frame, int *guessed) {
     return g;
 }
 
+int rbn_wrong(int p, uint32_t frame) { return p >= 0 && p < nplayers && p != local_player && frame && remote[p].wrong_at[frame & MASK] == frame; }
 uint32_t rbn_peek_mismatch(void) { return mismatch; }
 uint32_t rbn_take_mismatch(void) { uint32_t m = mismatch; mismatch = 0; return m; }
 void rbn_put_mismatch(uint32_t m) { if (m && (!mismatch || m < mismatch)) mismatch = m; }

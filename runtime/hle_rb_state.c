@@ -3171,6 +3171,15 @@ int rb_ring_find(u32 target, u32 *tag) {
         if (slot_at(a)->tag <= target) { *tag = slot_at(a)->tag; return a; }
     return -1;
 }
+/* Why the state `age` saves ago can never be loaded again, NULL when it can or may (nobody is held for the question). */
+const char *kernel_rb_never(const void *p);
+const char *rb_ring_never(int age) {
+    if (age < 0 || age >= ring_count) return "no such state";
+    const Slot *s = slot_at(age);
+    const char *why = kernel_rb_never(s->kernel), *e = why ? NULL : getenv("SSBU_RB_FS_LOAD");
+    if (!why && !(e && *e == '1') && fs_rb_closed_since(s->fs_mark, s->fs)) why = "a game file open at the save was closed since";
+    return why;
+}
 /* (the GO! freeze) every saved state let go; the copy of memory (the shadow) stays as at the last save, so the next save
  * copies only what changed since. A fight's states are of no use once it is over, and a state kept from before the
  * fight made the first save of the next one copy undo pages for all of memory (twopc14: 546 395 of them, 935 ms). */
