@@ -93,7 +93,7 @@ static volatile LONG fight_flag;
 static volatile LONG fight_ended;
 int game_fight_on(void) { return (int)fight_flag; }
 int rb_ra_predicting(void);   /* (hle_rb_core.c: a run-ahead frame, thrown away at the load) */
-/* The flag as a pre-release's test data takes it (debug_perf_session.c), and only that. The controls screen's test area
+/* The flag as a pre-release's test data takes it (debug_perf_session.c), and, for a stale one, the renderer's match_tick (gpu_vk.c). The controls screen's test area
  * (stage 309, "settingstage" in the game's stage table) sets the ready-go flag too, and leaving the screen does not clear
  * it: the data had a fight of minutes, to the next match or the game's end. So there the scene is remembered, and once
  * it is another one the data's fight is over, until the game has cleared its flag. The scene record: gpu_news.c scene_now. */
@@ -104,6 +104,8 @@ static int scene_name(u64 name[2]) {
     return kernel_read64(SCENE_ROOT, &q) && q && kernel_read64(q + 0x20, &x) && x && kernel_read64(x + 0x60, &p) && p &&
            kernel_read64(p + 0x10, &name[0]) && kernel_read64(p + 0x18, &name[1]) && name[0];
 }
+static volatile LONG flag_stale;
+int game_fight_stale(void) { return (int)flag_stale; }   /* (gpu_vk.c: the flag is on, but the test area it belongs to has been left) */
 static void data_flag(int on) {
     static int was, test_area, left;
     static u64 scene[2];
@@ -122,6 +124,7 @@ static void data_flag(int on) {
             else if (now[0] != scene[0] || now[1] != scene[1]) { left = 1; test_area = 0; }
         }
     }
+    flag_stale = left;
     if (was && (!on || left)) { was = 0; perf_fight_flag(0, 0, ~0u); }
 }
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {

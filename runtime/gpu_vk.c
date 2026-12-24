@@ -1092,6 +1092,7 @@ static void release_surface(Surface *s) {
 int game_fight_on(void);   /* (hle_fight_test.c) */
 static void match_out_tick(void);  /* (the draws a match left out: with the match's wait) */
 int net_match_now(void);   /* (host.c: an online match set up or under way) */
+int game_fight_stale(void);   /* (hle_fight_test.c: the flag is the controls screen's, left behind) */
 /* The render scale display.ini asks for (auto: the picture's height in the window now over the game's
  * 1080), as gpu_d3d11.c's scale_wanted: taken at the start and, when it changes (the menu, the window's
  * size), at a present: the targets whose size changes are made again. */
@@ -4882,10 +4883,39 @@ static int warm_give_back;
 static u32 warm_keep_max;
 static volatile LONG warm_kept, warm_given;
 static volatile LONG warm_busy;      /* (threads making one right now) */
-static volatile LONG warm_parked;    /* (from a match's loading to its end) */
+static volatile LONG warm_parked;    /* (1: from a match's loading to its end; 2: a networked match is being set up, before that) */
 static volatile LONG evict_asked;
 static u64 warm_budget, warm_bytes0, warm_t0;
 int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag) */
+/* A match under way: from its set-up (a networked one's from before the games agree on it: vk_match_setup) until a second after
+ * its fight, or, when no fight comes, a minute after its set-up or its loading - three while the other games are still there, a
+ * slow PC's loading has taken more than one. However it ends - a connection lost, an error - it is over by then. */
+#define MATCH_NONE_MS 60000
+#define MATCH_NONE_NET_MS 180000
+static volatile LONG match_on, match_new;
+static volatile LONG64 match_since;
+static void match_begin(const char *what) {   /* (the game's thread) */
+    InterlockedExchange64(&match_since, (LONG64)GetTickCount64());
+    InterlockedExchange(&match_new, 1);
+    if (!InterlockedExchange(&match_on, 1)) fprintf(stderr, "[vulkan] match under way: %s at %.1f s\n", what, rt_now_ns() / 1e9);
+}
+static void match_tick(void) {   /* (each frame's end, the drawing thread) */
+    static u32 off;
+    static int clear, fought;
+    if (!match_on) return;
+    if (match_new && InterlockedExchange(&match_new, 0)) off = clear = fought = 0;
+    if (game_fight_on() && !game_fight_stale()) {   /* (clear: the flag may still be the last fight's as the match is set up) */
+        if (clear) fought = 1;
+        off = 0;
+        return;
+    }
+    clear = 1;
+    u64 none = GetTickCount64() - (u64)match_since;
+    if (fought ? ++off < 60 : none < MATCH_NONE_MS || (none < MATCH_NONE_NET_MS && net_match_now())) return;   /* (a rollback may take a fight's end back) */
+    InterlockedExchange(&match_on, 0);
+    InterlockedExchange(&warm_parked, 0);
+    fprintf(stderr, "[vulkan] match over: %s at %.1f s\n", fought ? "its fight has ended" : "no fight came", rt_now_ns() / 1e9);
+}
 
 static u64 private_bytes(void) {   /* (as gpu_d3d11.c's) */
 #ifndef _WIN32
@@ -5603,6 +5633,7 @@ static LONG warm_take(WarmGroup *g) {
  * first seconds, two frames of 27 and 37 ms.) */
 static LONG warm_next(u32 *group) {
     LONG i;
+    if (warm_parked == 2 && !warm_urgent) return -1;   /* (none at all while the games agree on a match) */
     if ((i = warm_take(&warm_groups[WG_BOOT])) >= 0) { *group = WG_BOOT; return i; }
     int fight = !warm_urgent && (game_fight_on() || warm_parked);   /* (parked: a match loads, or is on) */
     for (int maybe = 0; maybe < 2 - fight; maybe++) {   /* (the groups a match wants, the newest first; its "maybe" ones after common) */
@@ -5739,7 +5770,7 @@ again:
         }
         u32 g = 0, a;
         InterlockedIncrement(&warm_busy);   /* (before it takes one: memory_cleanup waits until no thread is at one) */
-        if (again_take(&a)) {
+        if ((warm_parked != 2 || warm_urgent) && again_take(&a)) {
             pipe_make_ns = 0;
             LONG got = warm_one(a & ~AGAIN_KEEP, (a & AGAIN_KEEP) != 0);
             if (probe_left > 0) noted_probe();
@@ -6227,21 +6258,17 @@ void vk_warm_hint(unsigned long long key, int pick) {
 static volatile LONG match_out_new;
 /* Each frame's end, the drawing thread: the older matches' pipelines given back (nothing of this frame is being recorded; the
  * frames before may still be drawn by the card, so they are destroyed EVICT_FRAMES later, some at a time), and the parked
- * threads let go once the match is over - or a minute after its loading, when no fight came. */
+ * threads let go once the match is over (match_tick). */
 #define EVICT_FRAMES 16
 #define EVICT_AT_ONCE 64
 static PipeKey draw_last_key;     /* (vk_draw_: the last draw's) */
 static VkPipeline draw_last_pipe;
 static void warm_evict_tick(void) {
     static VkPipeline *old;
-    static u32 nold, at, mark, fought;
-    static u64 when, parked;
+    static u32 nold, at, mark;
+    static u64 when;
     int fight = game_fight_on();
-    if (warm_parked) {
-        if (!parked) { parked = GetTickCount64(); fought = 0; }
-        if (fight) fought = 1;
-        else if (fought || GetTickCount64() - parked > 60000) { parked = 0; InterlockedExchange(&warm_parked, 0); }
-    }
+    match_tick();
     if (old && !fight && gfx_stat_presented - when >= EVICT_FRAMES) {
         for (u32 k = 0; k < EVICT_AT_ONCE && at < nold; k++) vkDestroyPipeline(device, old[at++], NULL);
         if (at == nold) { free(old); old = NULL; }
@@ -6367,8 +6394,20 @@ static void match_pipelines_wait_(void) {
 }
 
 static void memory_cleanup_start(void);   /* (below, with the pipeline cache's drop) */
+/* (hle_rb_core.c, the game's thread) A networked match's set-up begins: the games still have to agree on it. The warm threads
+ * finish the one they are at and take no other until the match waits for its own (vk_match_wait): on a slow PC their reading and
+ * compiling held up the set-up, which the other game waits for. SSBU_VK_NET_PARK=0: they stop at the loading only, as before. */
+void vk_match_setup(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_VK_NET_PARK"); on = !(e && *e == '0'); }
+    match_begin("a networked one is being set up");
+    if (on && warm_background()) InterlockedExchange(&warm_parked, 2);
+}
 void vk_match_wait(void) {
+    match_begin("it is set up");
+    InterlockedCompareExchange(&warm_parked, 1, 2);   /* (its own are made now) */
     match_pipelines_wait();
+    match_begin("its loading begins");   /* (match_tick's minute from here) */
     if (warm_give_back) InterlockedExchange(&evict_asked, 1);
     if (warm_background()) InterlockedExchange(&warm_parked, 1);
     InterlockedExchange(&match_out_new, 1);
@@ -9365,6 +9404,7 @@ int vk_present_again(void) {
 int vk_present_again(void) { return 0; }
 void vk_match_want(unsigned long long key, int first) { (void)key; (void)first; }
 void vk_match_wait(void) {}
+void vk_match_setup(void) {}
 void vk_warm_only_go(void) {}
 void vk_warm_hint(unsigned long long key, int pick) { (void)key; (void)pick; }
 
