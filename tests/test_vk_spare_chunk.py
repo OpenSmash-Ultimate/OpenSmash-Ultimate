@@ -16,6 +16,7 @@ STUBS = r'''
 #include <string.h>
 #include <stdint.h>
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
+u64 gfx_stat_card_bytes;
 typedef uint64_t VkDeviceSize; typedef uint32_t VkMemoryPropertyFlags; typedef int VkResult; typedef u64 VkDeviceMemory;
 #ifndef _WIN32
 typedef long LONG; typedef unsigned DWORD; typedef void *HANDLE;

@@ -284,7 +284,7 @@ static Chunk *chunk_spare_take(void) {   /* (state 2, the drawing thread: the on
     if (!range_insert(c, 0, (Range){0, CHUNK_SIZE})) { c->mem = VK_NULL_HANDLE; c->type = ~0u; c->map = NULL; return NULL; }
     if (at == nchunks) nchunks++;
     vk_allocs++;
-    vk_stat_device_bytes += CHUNK_SIZE;
+    gfx_stat_card_bytes += CHUNK_SIZE;
     InterlockedExchange(&spare_state, 0);
     return c;
 }

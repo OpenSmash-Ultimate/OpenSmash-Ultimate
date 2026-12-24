@@ -61,6 +61,7 @@ static int match_no_save(void) { return 0; } static int fight_now(void) { return
 static int pc_save_begin(u32 ms, int firm) { (void)ms; (void)firm; return 1; } static void pc_save_end(void) {}
 static int pc_use(void) { return 1; } static void pc_done(void) {}
 static int noted; static void warm_note_made(void) { noted++; } static int pass_apart(void) { return 0; } static int game_started(void) { return 0; }
+static const char *cache_dir(void) { return "."; } static int leftovers_remove(const char *d, u64 *n) { (void)d; *n = 0; return 0; }
 static u64 rt_clock_ns(void) { return 0; } static u64 rt_now_ns(void) { return 0; }
 '''
 JOB = r'''
