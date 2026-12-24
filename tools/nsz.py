@@ -203,8 +203,9 @@ def ncz_to_nca(src, start, size, dst, body=None, end=0):
 
 def make_sparse(f):
     """The open file marked sparse (Windows; the parts never written take no disk). False where it can't be. APFS leaves
-    out what was never written of any file; a Mac's disk that does not (exFAT) holds zeros there, which read the same."""
-    if sys.platform == "darwin":
+    out what was never written of any file, and so do Linux's file systems; a disk that does not (exFAT) holds zeros there,
+    which read the same."""
+    if sys.platform in ("darwin", "linux"):
         return True
     if sys.platform != "win32":
         return False
@@ -221,7 +222,7 @@ def make_sparse(f):
 def split_wanted(env=os.environ):
     """Whether an update's plain copy is made split: only in a build that removes the copy as soon as the game data is
     set up (SSBU_TRIM with nsp: "Save disk space", on by default). SSBU_NSZ_SPLIT=0: never, as before."""
-    return (sys.platform in ("win32", "darwin") and env.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
+    return (sys.platform in ("win32", "darwin", "linux") and env.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
             and "nsp" in env.get("SSBU_TRIM", "").lower().replace(",", " ").split())
 
 
@@ -354,6 +355,16 @@ def _stamp(path):
     return "%d %d" % (st.st_size, int(st.st_mtime))
 
 
+def _boot():
+    """(Linux) Which start of the PC this is: after another one, a power cut perhaps, a split copy is made again. Nothing
+    is flushed to the disk while it is made, and a file cut to its size can then hold zeros. "" elsewhere."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+            return " " + f.read().strip()
+    except (OSError, ValueError):
+        return ""
+
+
 def plain_nsp(nsz_path, cache=CACHE, log=_log, split=None):
     """The plain .nsp for an .nsz: dump/nsz/<name>.nsp, made now unless it is there from this
     very .nsz (its size and time, in <name>.nsp.src; a split copy's says "split" too, so that an older OpenSmash's
@@ -362,11 +373,13 @@ def plain_nsp(nsz_path, cache=CACHE, log=_log, split=None):
     out = os.path.join(cache, os.path.splitext(os.path.basename(nsz_path))[0] + ".nsp")
     stamp = out + ".src"
     want = _stamp(nsz_path)
+    want_split = want + _boot() + " split"
     try:
         with open(stamp, encoding="utf-8") as f:
             said = f.read().strip()
         if os.path.isfile(out) and (said == want and not os.path.exists(out + ".split")
-                                    or said == want + " split" and Split(out).whole()):
+                                    or said == want_split and os.environ.get("SSBU_NSZ_SPLIT", "1").strip() != "0"
+                                    and Split(out).whole()):
             return out
     except (OSError, ValueError, KeyError):
         pass
@@ -375,7 +388,7 @@ def plain_nsp(nsz_path, cache=CACHE, log=_log, split=None):
     log("  %s: compressed (.nsz); making a plain copy in dump\\nsz (once, a few minutes)" % os.path.basename(nsz_path))
     convert(nsz_path, out, log, split() if split else None)
     with open(stamp, "w", encoding="utf-8") as f:
-        f.write(want + (" split" if os.path.exists(out + ".split") else "") + "\n")
+        f.write((want_split if os.path.exists(out + ".split") else want) + "\n")
     return out
 
 

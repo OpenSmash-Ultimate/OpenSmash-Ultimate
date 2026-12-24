@@ -102,6 +102,8 @@ def trim_c(folder, dry=False):
 
 def on_disk(path):
     try:
+        if sys.platform == "linux":
+            return os.stat(path).st_blocks * 512   # (a split copy's hole takes nothing)
         import compact
         return compact.allocated(path)
     except Exception:

@@ -3,6 +3,7 @@ an NCA with an AES-CTR section and a plain one, compressed as NCZ in both forms 
 and NCZBLOCK blocks, one of them stored), next to a ticket; the plain package must hold the very
 NCA and ticket, and plain_nsp must make its copy once and again only when the .nsz changes."""
 from pathlib import Path
+import errno
 import os
 import struct
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -129,7 +131,6 @@ class NszTests(unittest.TestCase):
             self.assertGreater(len(said), made, 'made again once the .nsz changed')
 
 
-@unittest.skipUnless(sys.platform in ('win32', 'darwin'), 'Windows and macOS')
 class SplitTests(unittest.TestCase):
     """A split plain copy: one section decrypted in a file of its own, a hole in its place (nsz.Split)."""
     END = 0x4000 + 0x28000   # (the hole ends inside the encrypted section: both kinds of piece)
@@ -191,6 +192,35 @@ class SplitTests(unittest.TestCase):
         Path(out + '.body').unlink()
         self.assertEqual(entries_of(self.make(split=False))['aa.nca'], nca_bytes())
         self.assertFalse(os.path.exists(out + '.split'))
+
+    def test_after_another_start_of_the_pc(self):
+        out = self.make()
+        self.assertTrue(nsz.Split(out).take(str(self.top / 'patch.bin'), 0x20000))
+        with mock.patch.object(nsz, '_boot', return_value=' another'):
+            self.make()
+        self.assertEqual(self.asked, 2)   # (made again: what the disk holds of the first is not known)
+
+    def test_switched_off_with_a_split_copy_there(self):
+        self.make()
+        with mock.patch.dict(os.environ, SSBU_NSZ_SPLIT='0'):
+            self.assertEqual(entries_of(self.make(split=False))['aa.nca'], nca_bytes())
+
+    def test_another_disk(self):
+        out = self.make()
+        split = nsz.Split(out)
+        self.addCleanup(split.close)
+        with mock.patch.object(nsz.os, 'replace', side_effect=self.no_move(os.replace)):
+            self.assertFalse(split.take(str(self.top / 'patch.bin'), 0x20000))
+        self.assertEqual(split.read(0x4000, 0x20000), plain_body()[:0x20000])   # (copied from there, then)
+        self.check(out).close()
+
+    @staticmethod
+    def no_move(real):
+        def replace(a, b):
+            if str(a).endswith('.body'):
+                raise OSError(errno.EXDEV, 'made up')
+            return real(a, b)
+        return replace
 
     def test_wanted(self):
         self.assertTrue(nsz.split_wanted({'SSBU_TRIM': 'c,nsp,map'}))

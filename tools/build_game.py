@@ -1068,7 +1068,11 @@ def find_program(game, keys, quick=False):
     (SSBU_NSZ_QUICK_LOOK=0: the copy is made, as 0.6.3)."""
     import gamefiles
     quick = quick and os.environ.get("SSBU_NSZ_QUICK_LOOK", "1").strip() != "0"
-    result = gamefiles.scan(game, keys, convert_nsz=not quick)
+    try:
+        result = gamefiles.scan(game, keys, convert_nsz=not quick)
+    except ValueError as e:   # (tools/nsz.py convert: an .nsz cut short)
+        raise Failed(f"A compressed package could not be read ({e}): most often a copy or a download cut short. Get the whole "
+                     "file again.")
     contents, unread = result["contents"], result["unread"]
     for line in gamefiles.summary(result):
         log(f"  {line}")
