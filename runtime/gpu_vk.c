@@ -3097,8 +3097,21 @@ static int rest_mode(void) {   /* (-1: by the card) */
     if (v == -2) { const char *e = getenv("SSBU_VK_REST_OUTSIDE"); v = e && *e ? *e != '0' : -1; }
     return v;
 }
+/* Every listed pipeline and program is made ahead (tools/shader_aot.py, the windowless pass) and loaded at every start before the
+ * menus, and all of them stay in memory: nothing is made, loaded or given back while a match is played (the owner's rule,
+ * 24/12: made but not loaded, the first match still left out draws in 93 frames). What the list lacks is made at its first
+ * draw as ever, named in the log, and listed from then on. SSBU_VK_LOAD_ALL=0: as before - the menus' and any fight's, then
+ * each match's own, 6,000 at most in memory. */
+static int load_all(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("SSBU_VK_LOAD_ALL"), *first = getenv("SSBU_VK_WARM_FIRST");
+        v = !(e && *e == '0') && !(vk_warm_only() && first && *first && *first != '0');
+    }
+    return v;
+}
 static int rest_outside(void) {
-    if (!rest_mode() || vk_warm_only() || !warm_background()) return 0;
+    if (load_all() || !rest_mode() || vk_warm_only() || !warm_background()) return 0;
     if (rest_mode() == 1) return 1;
 #ifdef _WIN32
     return limits_vendor == 0x10de;
@@ -4345,7 +4358,7 @@ static void pipe_make(Pipe *e) {
         VkPipelineCache cache = pc_make_begin(e->warm ? MAKE_WARM : MAKE_DRAWN);   /* (one given back at once is not put into ours where the driver has its own: driver_keeps) */
         making_begin(e->warm ? MAKING_WARM_PIPE : MAKING_PIPE, sum, e->wvs.hash, e->wps.hash);   /* (for a crash report) */
         if (pass_apart() || e->warm) pass_test_crash(sum);
-        int alone = e->given && driver_keeps();
+        int alone = (e->given || load_all()) && driver_keeps();   /* (all loaded at each start: ours would be a second copy of the driver's, read and held for nothing) */
         u64 t1 = rt_clock_ns();
         r = vkCreateGraphicsPipelines(device, alone ? VK_NULL_HANDLE : cache, 1, &pci, NULL, &p);
         pipe_make_ns = rt_clock_ns() - t1;
@@ -4870,7 +4883,7 @@ static void warm_groups_open(void) {
     if (slash) { strcpy(slash + 1, "vulkan_pipelines.groups"); text = (char *)read_file(path, &size); }
     if (!text) { snprintf(path, sizeof path, "media/vulkan_pipelines.groups"); text = (char *)read_file(path, &size); }
     const char *off = getenv("SSBU_VK_WARM_GROUPS");
-    if (text && off && *off == '0') { free(text); text = NULL; }
+    if (text && (load_all() || (off && *off == '0'))) { free(text); text = NULL; }   /* (all in the one group the first frame waits for) */
     if (text) {   /* (a NUL after it: read_file's has none) */
         char *t = realloc(text, size + 1);
         if (t) { text = t; text[size] = 0; }
@@ -5624,7 +5637,8 @@ static WarmShader *warm_ready(const WarmKey *k) {
     WarmShader *w = warm_find(k);
     if (!w) return NULL;
     if (InterlockedCompareExchange(&w->state, WARM_LOADING, WARM_LISTED) == WARM_LISTED) warm_load(w);
-    for (u64 until = GetTickCount64() + 2000; (w->state == WARM_LOADING || w->state == WARM_GAME) && GetTickCount64() < until;) Sleep(1);
+    /* (load_all: as long as it takes. A slow disk's two seconds were a pipeline left out, and the program counted as without a file) */
+    for (u64 until = GetTickCount64() + 2000; (w->state == WARM_LOADING || w->state == WARM_GAME) && (GetTickCount64() < until || (load_all() && !warm_stopped));) Sleep(1);
     if (w->state == WARM_LOADING || w->state == WARM_GAME) InterlockedIncrement(&warm_left_busy);
     return w->state == WARM_READY ? w : NULL;
 }
@@ -5733,6 +5747,7 @@ static void warm_crash_note(const char *module) {
     if (!match) return;
     auto_skip_note();   /* (the pipeline it crashed on, if one alone was being made: left out from the next start) */
     if (pass_apart()) { pass_over_note(); return; }   /* (the pass alone: the game's own start is not told to make none) */
+    if (load_all() && warm_running) pass_over_note();   /* (the next start loads all but those) */
     if (!warm_running || !warm_marker[0] || !(marker_always() || warm_at_driver())) {   /* (outside the warm start: renderer = auto takes Direct3D 11 next time, lost_note) */
         char what[160];
         snprintf(what, sizeof what, "The graphics driver (%.60s) crashed the game outside the warm start", module);
@@ -5749,14 +5764,32 @@ static void warm_crash_note(const char *module) {
 }
 
 static VkFormat warm_z24 = VK_FORMAT_D24_UNORM_S8_UINT;   /* (Z24S8 on this card: set by warm_start before its threads) */
+/* (load_all) The PC is out of memory: the loading ends with a word on the screen and in the log, instead of the game with a crash.
+ * No share of the memory, as the budget was: only what Windows can still hand out. SSBU_VK_LOAD_ROOM_MB, tests: that much must be left. */
+static volatile LONG load_no_room;
+static int load_room(void) {
+#ifdef _WIN32
+    static u64 need;
+    if (!need) { const char *e = getenv("SSBU_VK_LOAD_ROOM_MB"); need = (e && atoi(e) > 0 ? (u64)atoi(e) : 768) << 20; }
+    MEMORYSTATUSEX m = {sizeof m};
+    if (!GlobalMemoryStatusEx(&m) || m.ullAvailPageFile > need) return 1;
+    if (!InterlockedExchange(&load_no_room, 1))
+        fprintf(stderr, "[vulkan] load all: STOPPED, this PC is out of memory (%llu MB left to hand out): the pipelines not loaded are made as they are drawn, "
+                "with short gaps\n", (unsigned long long)(m.ullAvailPageFile >> 20));
+    return 0;
+#else
+    return 1;
+#endif
+}
 /* One record made (or left out, and counted).
  * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 7 or 8. */
 static LONG warm_one(u32 i, int keep) {
     if (!warm_stopped && !warm_give_back && warm_budget && (i & 15) == 0 && private_bytes() > warm_bytes0 + warm_budget) InterlockedExchange(&warm_stopped, 1);
+    if (load_all() && !warm_stopped && !vk_warm_only() && (i & 15) == 0 && !load_room()) InterlockedExchange(&warm_stopped, 1);
     if (warm_stopped) { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_budget); return 7; }
     const WarmRecord *r = &warm_records[i];
     WarmShader *vs = warm_ready(&r->vs), *ps = r->ps.stage != ~0u ? warm_ready(&r->ps) : NULL;
-    if (r->kind != 1) { if (!vs) InterlockedIncrement(&warm_left); return 2; }
+    if (r->kind != 1) { if (!vs) InterlockedIncrement(&warm_left); return vs ? 2 : 8; }
     LONG made = 2;
     if (!vs || (r->ps.stage != ~0u && !ps)) { InterlockedIncrement(&warm_left); made = 8; goto out; }
     PipeKey key;
@@ -5934,7 +5967,7 @@ static volatile LONG warm_workers;
  * animation are there a second after the start, the first present only once the game has loaded its own things - 8 s, and 90 s
  * were seen on a busy PC - and until then nothing said what was going on. Only once the loading has taken WARM_NOTE_AFTER_MS:
  * a start whose pipelines the driver has is through in two seconds, and shows no number as before. */
-#define WARM_NOTE_AFTER_MS 3000
+#define WARM_NOTE_AFTER_MS 2000
 static SRWLOCK warm_note_lock = SRWLOCK_INIT;
 static int warm_note_over;   /* (under the lock: the first present has come, or every first needed record is made) */
 static void warm_note_early(void) {
@@ -5972,6 +6005,24 @@ static void jump_table_old_files(void) {
         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
             fprintf(stderr, "[vulkan] jump table of zeros: program %016llx, a file from an earlier start; %u so far\n", (unsigned long long)programs[i], ++found);
     }
+}
+
+/* (load_all, the last thread out) Listed = ready + those named here, one line each: what a match may still lack. */
+static void load_all_told(void) {
+    u32 ready = 0, n[4] = {0}, said = 0;
+    static const char *const why[4] = {"its program has no file", "the driver refused it", "passed over after a driver crash", "no room for it"};
+    for (u32 i = 0; i < warm_nrecords; i++) {
+        const WarmRecord *r = &warm_records[i];
+        LONG t = warm_taken[i];
+        int bad = t == 8 ? 0 : t == 6 ? 2 : t == 3 || (t == 2 && (r->kind != 1 || (warm_pipe[i] && warm_pipe[i]->state == 1))) ? -1 : t == 2 ? 1 : 3;
+        if (bad < 0) { ready++; continue; }
+        n[bad]++;
+        if (said++ < 400)
+            fprintf(stderr, "[vulkan] load all: missing %s vs %016llx ps %016llx/%08x (sum %08x): %s\n", r->kind == 1 ? "pipeline" : "compute program",
+                    (unsigned long long)r->vs.hash, (unsigned long long)(r->kind == 1 && r->ps.stage != ~0u ? r->ps.hash : 0), r->kind == 1 ? r->ps.vs_outputs : 0, r->sum, why[bad]);
+    }
+    fprintf(stderr, "[vulkan] load all: %u of %u listed are ready; %u without a file, %u refused, %u passed over, %u without room; private memory %llu MB more\n",
+            ready, warm_nrecords, n[0], n[1], n[2], n[3], (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
 }
 
 static DWORD WINAPI warm_main(void *arg) {
@@ -6052,6 +6103,7 @@ again:
                 warm_stopped ? ": the memory budget, SSBU_SHADER_PREWARM_MB" : "", rt_now_ns() / 1e9);
         fprintf(stderr, "[vulkan] warm start: %ld pipelines kept in memory, %ld in the driver's cache alone; %ld shader modules given back\n",
                 (long)warm_kept, (long)warm_given, (long)mod_given);
+        if (load_all()) load_all_told();
         if (driver_keeps() && !vk_warm_only()) warm_note_made();
         else InterlockedExchange(&made_due, !vk_warm_only());   /* (the game: with the next save; the pass: vk_warm_only_run) */
         fprintf(stderr, "[vulkan] warm start, the records left out: %ld whose programs had no SPIR-V file (%ld programs; translated at their first use "
@@ -6319,12 +6371,16 @@ static void vk_warm_gate(void) {
     while (warm_running && warm_group_left(b)) {
         if (limit_s > 0 && (GetTickCount64() - t0) / 1000.0 >= limit_s) break;
         int pct = (int)((long long)b->done * 100 / (b->n ? b->n : 1));
-        if (pct != last) {
+        if (pct != last && (!load_all() || (rt_clock_ns() - warm_t0) / 1000000 >= WARM_NOTE_AFTER_MS)) {
             snprintf(note, sizeof note, "Shaders %d%%", pct);
             display_loading_note(note);
             last = pct;
         }
         Sleep(20);
+    }
+    if (load_no_room) {   /* (long enough to be read) */
+        display_loading_note("Not enough memory for all shaders: expect short gaps. Close other programs.");
+        Sleep(6000);
     }
     display_loading_note(NULL);
     watchdog_pause(0);
@@ -6701,6 +6757,11 @@ static void warm_start(void) {
              * laptop, #430. Warming again would crash again, so this start warms nothing (the list is kept), and from
              * now on this card's warm starts stop at WARM_CAPPED_MB: "<list>.capped". A crash anywhere else - a mod's,
              * the game's - is not this, and the list is warmed again as below.) */
+            if (load_all()) {   /* (what was at the driver then is passed over: pass_over_read) */
+                fprintf(stderr, "[vulkan] load all: the last start crashed inside the graphics driver's compiler (%s): all but what it was making then\n", driver);
+                DeleteFileA(warm_marker);
+                tries = 0;
+            } else {
             fprintf(stderr, "[vulkan] warm start: the last one crashed inside the graphics driver's compiler (%s): not warmed this time; "
                     "from now on this card's warm start stops at %d MB (%s; SSBU_SHADER_PREWARM_MB sets another budget)\n",
                     driver, WARM_CAPPED_MB, warm_capped);
@@ -6708,6 +6769,10 @@ static void warm_start(void) {
             if (cf) { fprintf(cf, "%s\n", driver); fclose(cf); }
             DeleteFileA(warm_marker);
             skip = 1;   /* (the list opened and kept up to date below, as with SSBU_VK_WARM=0) */
+            }
+        } else if (load_all()) {   /* (a game closed while it loaded: no sign of anything, however often) */
+            fprintf(stderr, "[vulkan] load all: the last start was closed while it loaded\n");
+            tries = 0;
         } else if (tries < WARM_RETRIES)
             fprintf(stderr, "[vulkan] warm start: the last one did not finish (%s, %d in a row): warmed again\n", warm_marker, tries);
         else if (tries < 2 * WARM_RETRIES || rest_outside()) {   /* (long ones, in the background: most are a game closed by force, not a bad record) */
@@ -6748,7 +6813,7 @@ static void warm_start(void) {
      * 1,000-1,250 pipelines before nvgpucomp64.dll crashed the process (0xc0000005, from a driver thread; one pipeline
      * at a time did not help, and 239, 443, 600 and 621 pipelines were fine, #430), while an RX 9070 XT made 13,433 and
      * an RTX 5000 Ada 6,682 in one start. The rest are made at their first use. SSBU_SHADER_PREWARM_MB sets it. */
-    int capped = GetFileAttributesA(warm_capped) != INVALID_FILE_ATTRIBUTES;
+    int capped = !load_all() && GetFileAttributesA(warm_capped) != INVALID_FILE_ATTRIBUTES;
     warm_budget = 1024ull << 20;
     if (GlobalMemoryStatusEx(&m) && m.ullTotalPhys / 3 > warm_budget) warm_budget = m.ullTotalPhys / 3;
     if (capped) warm_budget = (u64)WARM_CAPPED_MB << 20;
@@ -6758,7 +6823,7 @@ static void warm_start(void) {
     rt_crash_module_hook = warm_crash_note;
     if (pass_apart()) pass_over_read();
     if (rest_outside()) fprintf(stderr, "[vulkan] warm start: the game makes the menus', any fight's and its matches' pipelines, the launcher's pass the others (SSBU_VK_REST_OUTSIDE)\n");
-    if (vk_warm_only()) warm_budget = 0;   /* (its pipelines are given back as they are made: warm_one) */
+    if (vk_warm_only() || load_all()) warm_budget = 0;   /* (its pipelines are given back as they are made: warm_one; load_all: none may be left out) */
     warm_bytes0 = private_bytes();
     warm_t0 = rt_clock_ns();
     /* every processor but two while the first frame (or a fight's) waits; a quarter of them behind the menus */
@@ -6786,7 +6851,7 @@ static void warm_start(void) {
     if (warm_threads_pick > warm_threads_all) warm_threads_pick = warm_threads_all;
     const char *keep = getenv("SSBU_VK_WARM_KEEP");
     warm_keep_max = keep && atoi(keep) > 0 ? (u32)atoi(keep) : WARM_KEEP;
-    warm_give_back = !capped && warm_background() && !(keep && !strcmp(keep, "all"));
+    warm_give_back = !load_all() && !capped && warm_background() && !(keep && !strcmp(keep, "all"));
     if (warm_give_back && (careful || !vk_warm_only())) warm_noted(careful);
     if (pass_over_path[0] && !vk_warm_only()) pass_over_read();   /* (after warm_noted, which says 0 or 5 of them) */
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
