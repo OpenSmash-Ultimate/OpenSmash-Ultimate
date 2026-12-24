@@ -2795,7 +2795,7 @@ static int rb_late_wait(int how, double ms) {
 /* (2026-12-24, SSBU_RB_LATE_END, default 1; 0: the wait for the pads before the end, above) A guest thread that ends in the fight ends
  * for the game at once, with no wait; only its host thread stays parked while a state kept has it alive (kernel.c, "late ends"). */
 extern int (*kernel_rb_end_late)(void);
-void kernel_rb_leaving_said(long long out[4]);
+void kernel_rb_leaving_said(long long out[6]);
 void rb_ring_let_go(void);
 static int end_on = -1;
 #define END_MOST 64   /* (parked at once at most, kernel_rb_let_go's list: a movie's end makes 14; one more waits for the pads as before) */
@@ -2874,10 +2874,11 @@ static void rb_io_loaded(void) { io_force_save = 0; AcquireSRWLockExclusive(&io_
 static void rb_io_summary(void) {
     if (late_made) fprintf(stderr, "[rb] late start (%s): the main thread made %lld guest thread(s) in this fight, frames run again included; %lld started at once with nothing guessed, %lld put off, %lld of them in a catch-up; %u dropped by a load; %lld started at safe points, %lld in a frame with nothing guessed, %lld UNGUARDED (a player silent %lld, it waited for that thread %lld, over the bound with a wrong guess open %lld, with pads missing %lld; %lld in a catch-up); %u guest threads in the kernel's table\n",
                            late_on > 0 ? "on" : "off", late_made, late_real, late_asked, late_catch, kernel_rb_dropped() - late_drop0, late_at_gate, late_in_frame, late_stuck, late_why[0], late_why[1], late_why[2], late_why[3], late_stuck_catch, kernel_rb_thread_count());
-    static long long was[4];
-    long long now[4]; kernel_rb_leaving_said(now);
+    static long long was[6];
+    long long now[6]; kernel_rb_leaving_said(now);
     if (now[0] > was[0]) fprintf(stderr, "[rb] late end (%s): %lld guest thread(s) ended in this fight with no wait, ends run again included; %lld put back to before their end by a load; "
-                                 "%lld parked at once at most this session; %lld slow to go\n", end_on > 0 ? "on" : "off", now[0] - was[0], now[1] - was[1], now[2], now[3] - was[3]);
+                                 "%lld parked at once at most this session; %lld slow to go; %lld looks at a thread with a time limit (0 included), %lld found it ended\n",
+                                 end_on > 0 ? "on" : "off", now[0] - was[0], now[1] - was[1], now[2], now[3] - was[3], now[4] - was[4], now[5] - was[5]);
     memcpy(was, now, sizeof was);
     if (!io_req && io_on <= 0) return;
     fprintf(stderr, "[rb] io barrier (%s): %lld events asked in this fight (%lld on the main thread); %lld let go at safe points; waits %.1f ms in all, %.1f at most; "

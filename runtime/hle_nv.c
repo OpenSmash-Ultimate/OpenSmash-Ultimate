@@ -570,10 +570,13 @@ HLE(NvOsDrvOpen) {
 
 /* (rollback, SSBU_RB_LATE_END) A movie's end closes its video engines' files, and a load can put the thread that did it back to before
  * that (kernel.c, "late ends"): the file is in no state, so it is only marked, and stays as it was, its number not given out again,
- * until the fight's states are dropped (nv_rb_closed_drop) or CLOSING_MOST are marked. A second close of it is the same one. */
+ * until the fight's states are dropped (nv_rb_closed_drop) or CLOSING_MOST are marked. A second close of it is the same one.
+ * The marks are in the state: a load to before the close takes the mark off, else the drop closed a file the game still has open (the
+ * frames run again need not close it), and later a close of the game's own hit whatever had its number by then. Not off a file that
+ * was not open yet at the save: the frames run again open another. */
 #define CLOSING_MOST 64
 extern int (*kernel_rb_end_late)(void);
-static u32 closing_n;
+static u32 closing_n, closing_loaded, closing_full;
 static void file_close(u32 fd) {   /* (the lock held) */
     if (guard_on() && (files[fd].kind == DEV_CHANNEL || files[fd].kind == DEV_HOST1X)) {   /* (SSBU_NV_GUARD: its sync point id to the next one opened) */
         u32 id = files[fd].syncpoint;
@@ -589,8 +592,21 @@ void nv_rb_closed_drop(void) {
     if (!closing_n) return;
     EnterCriticalSection(&lock);
     for (u32 fd = 0; fd < 256; fd++) if (files[fd].closing) { files[fd].closing = 0; file_close(fd); }
-    closing_n = 0;
+    fprintf(stderr, "[rb] late end: %u device file(s) the game closed in the fight closed now; %u open again by a load, %u closed at once (over %u)\n", closing_n, closing_loaded, closing_full, CLOSING_MOST);
+    closing_n = closing_loaded = closing_full = 0;
     LeaveCriticalSection(&lock);
+}
+/* (hle_rb_state.c, every guest thread held at a safe point: nobody is in here) at: the files open, then those marked, a bit each */
+void nv_rb_closed_save(u64 at[8]) {
+    memset(at, 0, 8 * sizeof *at);
+    for (u32 fd = 0; fd < 256; fd++) {
+        if (files[fd].kind) at[fd >> 6] |= 1ull << (fd & 63);
+        if (files[fd].closing) at[4 + (fd >> 6)] |= 1ull << (fd & 63);
+    }
+}
+void nv_rb_closed_load(const u64 at[8]) {
+    for (u32 fd = 0; fd < 256 && closing_n; fd++)
+        if (files[fd].closing && at[fd >> 6] >> (fd & 63) & 1 && !(at[4 + (fd >> 6)] >> (fd & 63) & 1)) { files[fd].closing = 0; closing_n--; closing_loaded++; }
 }
 HLE(NvOsDrvClose) {
     if (c->x[0] < 256 && files[c->x[0]].kind && kernel_rb_end_late && kernel_rb_end_late()) {
@@ -598,6 +614,7 @@ HLE(NvOsDrvClose) {
         EnterCriticalSection(&lock);
         int keep = files[fd].closing || closing_n < CLOSING_MOST;
         if (keep && !files[fd].closing) { files[fd].closing = 1; closing_n++; }
+        if (!keep && !closing_full++) fprintf(stderr, "[rb] late end: %u device files closed in this fight already: this one (%u) and later ones close at once, and a load to before that finds them closed\n", closing_n, fd);
         LeaveCriticalSection(&lock);
         if (keep) { c->x[0] = NV_OK; return; }
     }

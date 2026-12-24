@@ -52,6 +52,8 @@ const char *kernel_rb_check(const void *p);
 u32 kernel_rb_left(const void *state), kernel_rb_leaving(void);   /* (kernel.c, "late ends") */
 void kernel_rb_let_go(void *const *states, int n);
 void nv_rb_closed_drop(void);   /* (hle_nv.c: the device files closed in the fight) */
+void nv_rb_closed_save(u64 at[8]);
+void nv_rb_closed_load(const u64 at[8]);
 void kernel_rb_load(const void *p);
 void kernel_rb_free(void *p);   /* (kernel.c: a state's snapshot let go, SSBU_RB_KPOOL) */
 void kernel_rb_load_done(void);   /* (kernel.c: SSBU_RB_LOAD_SIGNALS, signals during a load wake their waiters at its end) */
@@ -3043,6 +3045,7 @@ typedef struct Slot {
     long long seq;                   /* the save's number */
     u32 tag;                         /* the caller's name for it (hle_rb_core.c: the logic frame) */
     void *kernel, *fibers, *setjmps, *vi, *audio, *ipc, *net, *map;
+    u64 nv_files[8];                 /* (hle_nv.c) the device files open, and those the game had closed (late ends) */
     u64 fs_mark;                     /* (hle_fs.c) its count of file opens and closes at the save */
     void *fs;                        /* (hle_fs.c fs_rb_save) the RomFS handles open at the save, NULL: none */
     u32 threads;                     /* other threads in the save */
@@ -3436,6 +3439,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     s->ipc = ipc_rb_save(); tx[4] = now_ms();
     s->map = rb_map_save(ring_count ? slot_at(ring_count - 1)->map : NULL);   /* (the oldest state kept besides this one) */
     tx[5] = now_ms();
+    nv_rb_closed_save(s->nv_files);
     s->fs_mark = fs_rb_mark();
     s->fs = fs_rb_save(); tx[6] = now_ms();
     if (prof_on) for (int i = 0; i < 7; i++) psx[i] += tx[i] - (i ? tx[i - 1] : th2);
@@ -3680,6 +3684,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     double lt_k0 = now_ms();
     kernel_rb_load(s->kernel);
     double lt_k1 = now_ms();
+    nv_rb_closed_load(s->nv_files);
     fs_rb_load(s->fs, s->fs_mark);   /* (the RomFS handles as at the save: SSBU_RB_FS_ROM) */
     kmap_refresh();
     double lt_fs = now_ms();

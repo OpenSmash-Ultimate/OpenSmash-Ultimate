@@ -1340,10 +1340,10 @@ static __thread jmp_buf *exit_point;
  * thread waiting for it in the kernel, pads still guessed, it went on, and no state from before could be loaded any more. */
 static volatile u32 leaving_n;
 static u32 leaving_most;
-static long long leaves, leaves_undone, leaves_slow;
+static long long leaves, leaves_undone, leaves_slow, looks, looks_ended;   /* (looks: waits with a time limit, 0 included, on a guest thread in a fight: what they find hangs on the computer; those that found it ended) */
 int (*kernel_rb_end_late)(void);   /* (hle_rb_core.c, set while a networked fight runs) 1: this end is a late one */
 u32 kernel_rb_leaving(void) { return leaving_n; }
-void kernel_rb_leaving_said(long long out[4]) { out[0] = leaves; out[1] = leaves_undone; out[2] = leaving_most; out[3] = leaves_slow; }
+void kernel_rb_leaving_said(long long out[6]) { out[0] = leaves; out[1] = leaves_undone; out[2] = leaving_most; out[3] = leaves_slow; out[4] = looks; out[5] = looks_ended; }
 int kernel_rb_state_has(const void *state, const void *kthread);
 /* The main thread at a safe point, nobody held: the threads that ended and that none of these states has alive go now; it waits until
  * they are past the kernel's lock for the last time, so that no hold counts them. */
@@ -1557,6 +1557,11 @@ static u32 wait_objects(Cpu *c, u64 handles, u32 count, i64 timeout, u32 *index)
     KWaitNode local[64], *nodes = count <= 64 ? local : malloc(count * sizeof *nodes);
     if (!nodes) rt_fatal("kernel: svcWaitSynchronization on %u handles", count);
     u32 r = ~0u;
+    if (timeout >= 0 && kernel_rb_end_late && kernel_rb_end_late())
+        for (u32 i = 0; i < count; i++) {
+            u32 k = slot_of(ld32(handles + 4 * i));
+            if (k && objects[k].type == OBJ_THREAD) { looks++; looks_ended += objects[k].signaled != 0; }
+        }
     while (r == ~0u) {
         for (u32 i = 0; i < count && r == ~0u; i++) {
             u32 h = ld32(handles + 4 * i), k = recycle ? index_of(h) : slot_of(h);   /* (recycling: held, closed or not) */
