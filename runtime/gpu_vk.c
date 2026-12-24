@@ -43,6 +43,8 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #define DIR_SEP '/'
 #define DIR_SEP_S "/"
@@ -1894,6 +1896,7 @@ static VkDescriptorSetLayout gfx_set_layout, cs_set_layout;
 static VkPipelineLayout gfx_layout, cs_layout;
 static VkPipelineCache pipeline_cache;
 static char pipeline_cache_path[1024];
+#define OLD_CACHE_MB 32
 /* (SSBU_VK_CACHE_DROP: pipeline_cache_drop, below) Every use of pipeline_cache - the five pipeline makers, the saves - holds
  * pc_lock shared; the cache is swapped for another, and destroyed, only under it held exclusive. */
 static SRWLOCK pc_lock = SRWLOCK_INIT;
@@ -2639,6 +2642,11 @@ static struct { volatile DWORD tid; volatile LONG busy; u32 sum; u8 kind; u64 vs
 static volatile LONG making_n;
 static _Thread_local int making_at = -1;
 enum { MAKING_PIPE = 1, MAKING_WARM_PIPE, MAKING_COMPUTE, MAKING_WARM_COMPUTE };
+/* "<list>.at-driver" (at_driver_open): the warm start's and the pass's pipelines that are at the driver right now, in a small file mapped
+ * into memory. However the process ends - a crash no handler sees, killed - the system keeps what it says, and the next start reads it. */
+#define AT_DRIVER_MAGIC 0x31445441u
+typedef struct AtDriver { u32 magic, driver; volatile LONG alone; u32 pad; volatile u64 sum[MAKING_SLOTS]; } AtDriver;   /* (alone: one at a time, suspects_make) */
+static AtDriver *at_driver;
 static void making_begin(int kind, u32 sum, u64 vs, u64 ps) {
     if (making_at < 0) {
         LONG i = InterlockedIncrement(&making_n) - 1;
@@ -2648,9 +2656,14 @@ static void making_begin(int kind, u32 sum, u64 vs, u64 ps) {
     if (making_at >= MAKING_SLOTS) return;
     making[making_at].kind = (u8)kind; making[making_at].sum = sum; making[making_at].vs = vs; making[making_at].ps = ps;
     making[making_at].since = GetTickCount64();
+    if (at_driver && (kind == MAKING_WARM_PIPE || kind == MAKING_WARM_COMPUTE)) at_driver->sum[making_at] = sum ? sum : vs;
     InterlockedExchange(&making[making_at].busy, 1);
 }
-static void making_end(void) { if (making_at >= 0 && making_at < MAKING_SLOTS) InterlockedExchange(&making[making_at].busy, 0); }
+static void making_end(void) {
+    if (making_at < 0 || making_at >= MAKING_SLOTS) return;
+    InterlockedExchange(&making[making_at].busy, 0);
+    if (at_driver) at_driver->sum[making_at] = 0;
+}
 
 /* SSBU_VK_SKIP_PIPE: record sums (up to 8 hex digits) and program hashes (more), as the crash reports name them. */
 static u64 skip_pipes[64];
@@ -3027,7 +3040,7 @@ static void write_file(const char *path, const void *data, size_t size) {
  * takes its module from here instead of making its own - the same module a listed pipeline was made with,
  * which is what a pipeline is found by (PipeKey). glslang's programs only: vkd3d-shader's are not listed. */
 enum { WARM_LISTED, WARM_LOADING, WARM_READY, WARM_NONE, WARM_GAME };   /* (GAME: a draw makes it, and gives it: READY or NONE after) */
-typedef struct WarmShader { WarmKey k; u32 used; volatile LONG state; Prog prog; VkPipeline compute; u32 info; } WarmShader;   /* (info: its record in infos, its place + 1) */
+typedef struct WarmShader { WarmKey k; u32 used; volatile LONG state; Prog prog; VkPipeline compute; u32 info, refused; } WarmShader;   /* (info: its record in infos, its place + 1; refused: it has a file, the driver did not take it) */
 static WarmShader *warm_shaders;   /* by key, open addressing; not changed once the warm threads run (the states are) */
 static u32 warm_shader_slots;
 static u64 vk_stat_warm_taken;
@@ -3102,8 +3115,10 @@ static int rest_mode(void) {   /* (-1: by the card) */
  * 24/12: made but not loaded, the first match still left out draws in 93 frames). What the list lacks is made at its first
  * draw as ever, named in the log, and listed from then on. SSBU_VK_LOAD_ALL=0: as before - the menus' and any fight's, then
  * each match's own, 6,000 at most in memory. */
+static int load_safe;   /* (LOAD_SAFE_AFTER starts in a row ended while they loaded: as with SSBU_VK_LOAD_ALL=0, warm_start) */
 static int load_all(void) {
     static int v = -1;
+    if (load_safe) return 0;
     if (v < 0) {
         const char *e = getenv("SSBU_VK_LOAD_ALL"), *first = getenv("SSBU_VK_WARM_FIRST");
         v = !(e && *e == '0') && !(vk_warm_only() && first && *first && *first != '0');
@@ -3129,6 +3144,8 @@ static size_t pc_size_of(VkPipelineCache pc) {
     return pc && vkGetPipelineCacheData(device, pc, &size, NULL) == VK_SUCCESS ? size : 0;
 }
 static __thread u64 pipe_make_ns;     /* (what the driver took for this thread's last one) */
+static volatile LONG compiled_anew;    /* (pipelines that took the driver COMPILED_NS or more: not from a cache) */
+#define COMPILED_NS 5000000
 int game_fight_on(void);   /* (hle_fight_test.c) */
 static int game_fight_on_vk(void) { return fight_now(); }
 
@@ -4362,6 +4379,7 @@ static void pipe_make(Pipe *e) {
         u64 t1 = rt_clock_ns();
         r = vkCreateGraphicsPipelines(device, alone ? VK_NULL_HANDLE : cache, 1, &pci, NULL, &p);
         pipe_make_ns = rt_clock_ns() - t1;
+        if (pipe_make_ns >= COMPILED_NS) InterlockedIncrement(&compiled_anew);
         making_end();
         pc_make_end(!alone && r == VK_SUCCESS);
     }
@@ -4464,6 +4482,7 @@ static u64 warm_seen[WARM_RECORDS * 4];   /* (the records listed, by their hashe
 static u32 warm_nseen;
 static WarmRecord *warm_records;          /* (the list as read at the start) */
 static u32 warm_nrecords;
+static u32 ship_sum;   /* (the shipped list's: ready_head) */
 static int warm_listing = -1;
 
 static int warm_list_on(void) { return warm_listing > 0; }
@@ -4647,7 +4666,7 @@ static void warm_list_open(void) {
     if (!ship) ship = read_file("media/vulkan_pipelines.warm", &ship_size);
     /* (made on NVIDIA under one translator: its records serve every card and translator, #353 - taken with this start's header) */
     if (ship && (ship_size < sizeof head || !warm_head_fits(ship, &head))) { free(ship); ship = NULL; }
-    if (ship) memcpy(ship, &head, sizeof head);
+    if (ship) { ship_sum = desc_hash(ship + sizeof head, ship_size - sizeof head); memcpy(ship, &head, sizeof head); }
     int renamed = 0;
     if (data && size >= sizeof head && memcmp(data, &head, sizeof head) && warm_head_fits(data, &head)) {
         memcpy(data, &head, sizeof head);   /* (another translator's: written again below, under this one's header) */
@@ -4767,8 +4786,10 @@ static u32 warm_ngroups, warm_grouped;
 static volatile LONG warm_want_seq, warm_match_seq;   /* (the newest match's groups have wanted >= warm_match_seq) */
 static volatile LONG *warm_taken;   /* (per record: one in several groups is made by the first thread that takes it) */
 /* ... 0 not made yet, 1 being made, 2 made and kept, 3 made and given back (in the driver's cache on the disk), 4 asked for
- * again (warm_again), 5 as 3, by what an earlier start noted (warm_noted), 6 passed over (pass_over_read), 7 left out (no
- * room), 8 the same as a program's file is missing: made when a draw asks for it, and not noted as made. */
+ * again (warm_again), 5 as 3, by what an earlier start noted (warm_noted), 6 passed over (suspects_open), 7 left out (no
+ * room), 8 the same as a program's file is missing: made when a draw asks for it, and not noted as made; 9 the driver refused it (one that
+ * would have been given back); SUSPECT: made last, alone (suspects_make). */
+#define SUSPECT 10
 static Pipe **warm_pipe;            /* (per record: its pipeline, while one is kept) */
 static volatile LONG warm_match_prev;   /* (as warm_match_seq, the match before) */
 static int warm_first_only;   /* (SSBU_VK_WARM_FIRST: [0] and [1] alone) */
@@ -5501,6 +5522,241 @@ static int prep_run(const char *root) {
 #endif
 }
 
+/* ---- the pipelines of a driver that has not seen them (a first start, a new driver or list) --------------------------------------------
+ * Not in the game's own process: NVIDIA's compiler has crashed in one that made a thousand and more (#430), and the game would go with it. The game
+ * starts the pass (vk_warm_only_run) as a process of its own, waits behind its loading screen, and starts it again when it crashes, for as
+ * long as each run gets further. Then the game loads them all from the cache. SSBU_VK_PASS_FIRST=0: it makes them itself; =1: test runs too. */
+static volatile LONG prep_files;   /* (prepare_begin: SPIR-V files are to be made) */
+static volatile LONG pass_failed;
+static volatile LONG warm_stopped;
+static int ready_read(void);
+static void pc_restore(int closing);
+static int pass_wanted(void) {
+    const char *e = getenv("SSBU_VK_PASS_FIRST");
+    return load_all() && !vk_warm_only() && !(e && *e == '0') && warm_nrecords && !ready_read();
+}
+#define PASS_IDLE 3   /* (runs in a row that ended early and got nowhere) */
+/* What a screen of the loading shows while this start prepares, and its two answers (gpu_backend.h). Without such a screen
+ * (gfx_shader_prep_asks 0) a preparation that failed is not asked about: the game goes on with gaps, and says so. */
+static ShaderPrep prep_told = {.left_s = -1};
+static SRWLOCK prep_told_lock = SRWLOCK_INIT;
+static volatile LONG prep_answer;   /* (1: again, 2: play anyway) */
+volatile int gfx_shader_prep_asks;
+void gfx_shader_prep(ShaderPrep *out) {
+    AcquireSRWLockShared(&prep_told_lock);
+    *out = prep_told;
+    ReleaseSRWLockShared(&prep_told_lock);
+}
+void gfx_shader_prep_again(void) { InterlockedCompareExchange(&prep_answer, 1, 0); }
+void gfx_shader_prep_anyway(void) { InterlockedCompareExchange(&prep_answer, 2, 0); }
+static u64 prep_from;       /* (this run's first count, and when: left_s) */
+static long prep_from_n;
+static void prep_tell(int state, const char *code, const char *why) {
+    AcquireSRWLockExclusive(&prep_told_lock);
+    prep_told.state = state;
+    snprintf(prep_told.code, sizeof prep_told.code, "%s", code);
+    snprintf(prep_told.why, sizeof prep_told.why, "%s", why);
+    if (state == SHADERS_FAILED) prep_told.tries++;
+    prep_told.left_s = -1;
+    prep_from = 0;
+    ReleaseSRWLockExclusive(&prep_told_lock);
+}
+static void prep_tell_count(long done, long total) {
+    u64 now = GetTickCount64();
+    AcquireSRWLockExclusive(&prep_told_lock);
+    prep_told.done = (int)done;
+    prep_told.total = (int)total;
+    if (!prep_from) { prep_from = now; prep_from_n = done; }
+    else if (now - prep_from >= 5000 && done > prep_from_n) prep_told.left_s = (int)((double)(now - prep_from) / 1000.0 * (total - done) / (done - prep_from_n) + 0.5);
+    ReleaseSRWLockExclusive(&prep_told_lock);
+}
+static void pass_line(const char *line, long *fresh) {
+    long a = 0;
+    unsigned of = 0;
+    static int last = -1;
+    if (sscanf(line, "[vulkan] warm only: %ld of %u", &a, &of) == 2 && of) {
+        int pct = (int)((long long)a * 100 / of);
+        prep_tell_count(a, (long)of);
+        if (pct == last) return;
+        last = pct;
+        char note[96];
+        snprintf(note, sizeof note, "Preparing the shaders for this graphics driver %d%%", pct);
+        display_loading_note(note);
+    } else if (sscanf(line, "[vulkan] warm only, compiled anew: %ld", &a) == 1) *fresh = a;
+    else if (!strncmp(line, "[vulkan] warm", 13) || !strncmp(line, "[vulkan] load all", 17) || !strncmp(line, "[vulkan] cannot make", 20)) fprintf(stderr, "  (the preparation) %s\n", line);
+}
+static const char *const pass_env[] = {"SSBU_VK_WARM_ONLY=1", "SSBU_VK_WARM_FOR_GAME=1", "SSBU_HEADLESS=1", "SSBU_ERROR_DIALOG=0", "SDL_AUDIO_DRIVER=dummy", "SSBU_VOLUME=0",
+                                       "SSBU_SKIP_MOVIES=1", "SSBU_DATA_ROOT=dump/aot/warm_data", "SSBU_POWER_PROFILE=0", "SSBU_VK_WARM_FIRST=0"};
+#define PASS_ENV (sizeof pass_env / sizeof *pass_env)
+static int pass_env_ours(const char *v) {
+    for (u32 i = 0; i < PASS_ENV; i++) if (!strncmp(v, pass_env[i], (size_t)(strchr(pass_env[i], '=') - pass_env[i]) + 1)) return 1;
+    return 0;
+}
+typedef struct PassText { char line[600]; size_t used; } PassText;
+static void pass_text(PassText *t, const char *p, size_t n, long *fresh) {
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] == '\n' || t->used + 1 >= sizeof t->line) {
+            t->line[t->used] = 0;
+            if (t->used && t->line[t->used - 1] == '\r') t->line[t->used - 1] = 0;
+            if (t->line[0]) pass_line(t->line, fresh);
+            t->used = 0;
+        }
+        if (p[i] != '\n') t->line[t->used++] = p[i];
+    }
+}
+/* One run of it: its exit code (-1: it could not be started). fresh: how many it compiled. */
+static int pass_child(long *fresh) {
+    char chunk[4096];
+    PassText t = {{0}, 0};
+#ifdef _WIN32
+    char exe[1200], cmd[1300];
+    CreateDirectoryA("dump\\aot", NULL);
+    CreateDirectoryA("dump\\aot\\warm_data", NULL);
+    if (!GetModuleFileNameA(NULL, exe, sizeof exe - 1)) return -1;
+    snprintf(cmd, sizeof cmd, "\"%s\" dump\\modules", exe);
+    char *now = GetEnvironmentStringsA();
+    size_t size = 1;
+    for (const char *p = now; p && *p; p += strlen(p) + 1) size += strlen(p) + 1;
+    for (u32 i = 0; i < PASS_ENV; i++) size += strlen(pass_env[i]) + 1;
+    char *env = malloc(size), *at = env;
+    if (!env) { if (now) FreeEnvironmentStringsA(now); return -1; }
+    for (const char *p = now; p && *p; p += strlen(p) + 1)
+        if (!pass_env_ours(p)) { size_t n = strlen(p) + 1; memcpy(at, p, n); at += n; }
+    for (u32 i = 0; i < PASS_ENV; i++) { size_t n = strlen(pass_env[i]) + 1; memcpy(at, pass_env[i], n); at += n; }
+    *at = 0;
+    if (now) FreeEnvironmentStringsA(now);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) { free(env); return -1; }
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si = {sizeof si};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = wr;
+    PROCESS_INFORMATION pi;
+    int ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, env, NULL, &si, &pi);
+    DWORD error = GetLastError();
+    free(env);
+    CloseHandle(wr);
+    if (!ok) {
+        fprintf(stderr, "[vulkan] preparing pipelines: cannot start %s (error %lu)\n", exe, (unsigned long)error);
+        CloseHandle(rd);
+        return -1;
+    }
+    HANDLE job = CreateJobObjectA(NULL, NULL);   /* (it goes with the game: a window closed meanwhile) */
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        memset(&li, 0, sizeof li);
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) || !AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = NULL; }
+    }
+    ResumeThread(pi.hThread);
+    for (int ended = 0;;) {
+        DWORD avail = 0, got = 0;
+        if (!PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL)) break;
+        if (!avail) {
+            if (ended) break;
+            ended = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
+            continue;
+        }
+        if (!ReadFile(rd, chunk, avail < sizeof chunk ? avail : (DWORD)sizeof chunk, &got, NULL) || !got) break;
+        pass_text(&t, chunk, got, fresh);
+    }
+    pass_text(&t, "\n", 1, fresh);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(rd);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (job) CloseHandle(job);
+    return (int)(code & 0x7FFFFFFF);
+#else
+    char exe[1200] = "";
+    mkdir("dump/aot", 0755);
+    mkdir("dump/aot/warm_data", 0755);
+    if (!GetModuleFileNameA(NULL, exe, sizeof exe - 1)) return -1;
+    char arg[] = "dump/modules", *argv[] = {exe, arg, NULL};
+    extern char **environ;
+    size_t n = 0, k = 0;
+    while (environ[n]) n++;
+    char **env = malloc((n + PASS_ENV + 1) * sizeof *env);
+    int out[2];
+    if (!env) return -1;
+    if (pipe2(out, O_CLOEXEC)) { free(env); return -1; }
+    for (size_t i = 0; i < n; i++) if (!pass_env_ours(environ[i])) env[k++] = environ[i];
+    for (u32 i = 0; i < PASS_ENV; i++) env[k++] = (char *)(uintptr_t)pass_env[i];
+    env[k] = NULL;
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    sigset_t none;
+    pid_t child = 0;
+    sigemptyset(&none);
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+    posix_spawn_file_actions_adddup2(&fa, out[1], 2);
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK);
+    posix_spawnattr_setsigmask(&at, &none);
+    int failed = posix_spawn(&child, exe, &fa, &at, argv, env);
+    free(env);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    close(out[1]);
+    if (failed) {
+        fprintf(stderr, "[vulkan] preparing pipelines: cannot start %s (%s)\n", exe, strerror(failed));
+        close(out[0]);
+        return -1;
+    }
+    prep_child = child;   /* (stopped with the game: prep_child_stop) */
+    int status = 0, ended = 0;
+    for (;;) {
+        struct pollfd pf = {out[0], POLLIN, 0};
+        if (poll(&pf, 1, 50) <= 0) {
+            if (ended) break;
+            ended = waitpid(child, &status, WNOHANG) == child;
+            continue;
+        }
+        ssize_t got = read(out[0], chunk, sizeof chunk);
+        if (got <= 0) break;
+        pass_text(&t, chunk, (size_t)got, fresh);
+    }
+    pass_text(&t, "\n", 1, fresh);
+    close(out[0]);
+    if (!ended) waitpid(child, &status, 0);
+    prep_child = 0;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 0x100 + WTERMSIG(status);
+#endif
+}
+static void pass_run(void) {
+    u64 t0 = GetTickCount64();
+    int code = -1, runs = 0;
+    fprintf(stderr, "[vulkan] preparing pipelines: this driver has not been given this list yet: made now in a process of its own, before the menus\n");
+    for (;;) {
+        prep_tell(SHADERS_RUNNING, "none", "");
+        for (int idle = 0; idle < PASS_IDLE;) {
+            long fresh = 0;
+            code = pass_child(&fresh);
+            runs++;
+            if (code <= 0) break;
+            fprintf(stderr, "[vulkan] preparing pipelines: run %d ended with code %#x after %ld compiled: started again\n", runs, (unsigned)code, fresh);
+            idle = code == 4 || fresh >= 20 ? 0 : idle + 1;   /* (4: PASS_AGAIN) */
+        }
+        if (!code) break;
+        prep_tell(SHADERS_FAILED, code < 0 ? "other" : "driver", code < 0 ? "The preparation could not be started" : "The graphics driver stopped the preparation several times");
+        InterlockedExchange(&prep_answer, 0);
+        while (gfx_shader_prep_asks && !prep_answer) Sleep(50);
+        if (prep_answer != 1) break;
+    }
+    if (!code) {
+        if (!driver_keeps()) pc_restore(1);   /* (our file, written by it) */
+        prep_tell(SHADERS_READY, "none", "");
+    } else {   /* (each is made when it is drawn, from what the caches have by now; the next start goes on) */
+        InterlockedExchange(&pass_failed, 1);
+        InterlockedExchange(&warm_stopped, 1);
+    }
+    fprintf(stderr, "[vulkan] preparing pipelines: %s in %.1f s, %d runs\n", code ? "NOT done" : "done", (GetTickCount64() - t0) / 1000.0, runs);
+}
+
 /* The preparation, on a thread of its own: the loading animation keeps drawing (the vsync thread) while the warm
  * threads and the first frame wait for it (prepare_wait). */
 static int prep_tries(int add);
@@ -5509,8 +5765,9 @@ static DWORD WINAPI prep_main(void *arg) {
     (void)arg;
     watchdog_pause(1);
     HANDLE waits = INVALID_HANDLE_VALUE;
-    int other = prep_shared() ? prep_follow(&waits) : 0;
-    if (other > 0) fprintf(stderr, "[vulkan] preparing shaders: the cache is ready (prepared by the run that was going on)\n");
+    int other = prep_files && prep_shared() ? prep_follow(&waits) : 0;
+    if (!prep_files) ;
+    else if (other > 0) fprintf(stderr, "[vulkan] preparing shaders: the cache is ready (prepared by the run that was going on)\n");
     else if (other < 0) fprintf(stderr, "[vulkan] preparing shaders: the preparation that is running makes no Vulkan shaders; "
                                         "the game translates each program at its first use\n");
     else if (prep_tool(root, sizeof root)) {
@@ -5519,6 +5776,7 @@ static DWORD WINAPI prep_main(void *arg) {
         if (prep_run(root)) prep_tries(-1);
     } else fprintf(stderr, "[vulkan] preparing shaders: tools\\shader_aot.py is not here, so the game translates each program at its first use\n");
     if (waits != INVALID_HANDLE_VALUE) prep_waits_close(waits);
+    if (pass_wanted()) pass_run();
     display_loading_note(NULL);
     InterlockedExchange(&prep_state, 2);
     watchdog_pause(0);
@@ -5549,25 +5807,29 @@ static int prep_tries(int add) {
 static void prepare_begin(void) {
     if (prep_state || InterlockedCompareExchange(&prep_state, 1, 0) != 0) return;   /* (already running or done) */
     const char *set = getenv("SSBU_PREPARE_SHADERS");
-    int force = set && *set && atoi(set) != 0, off = set && *set && !atoi(set);
-    if (off || (!force && shader_cache_prepared())) {
+    int force = set && *set && atoi(set) != 0, off = set && *set && !atoi(set), pass = pass_wanted();
+    prep_files = force || !shader_cache_prepared();
+    if (off || (!prep_files && !pass)) {
         InterlockedExchange(&prep_state, 2);
         return;
     }
     /* (test runs, and a cache of its own: the tool prepares the repository's dump/shadercache, not that folder) */
     const char *headless = getenv("SSBU_HEADLESS");
-    if (!force && ((headless && !strcmp(headless, "1")) || getenv("SSBU_SHADER_CACHE"))) {
+    const char *first = getenv("SSBU_VK_PASS_FIRST");
+    if (!force && !(first && *first == '1') && ((headless && !strcmp(headless, "1")) || getenv("SSBU_SHADER_CACHE"))) {
         InterlockedExchange(&prep_state, 2);
         return;
     }
-    if (!force && prep_tries(0) >= PREP_TRIES) {
+    if (prep_files && !force && prep_tries(0) >= PREP_TRIES) {
         fprintf(stderr, "[vulkan] preparing shaders: not done, %d starts did not finish it; the launcher's Prepare Shaders "
                         "(or SSBU_PREPARE_SHADERS=1) does it, else each program is translated at its first use\n", PREP_TRIES);
-        InterlockedExchange(&prep_state, 2);
-        return;
+        prep_files = 0;
     }
-    if (!spirv_available()) {   /* (no translator: nothing could be prepared, and the tool would fail at each start) */
+    if (prep_files && !spirv_available()) {   /* (no translator: nothing could be prepared, and the tool would fail at each start) */
         fprintf(stderr, "[vulkan] preparing shaders: not done, this build has no shader translator (ssbu_glslang.dll / vkd3d-shader)\n");
+        prep_files = 0;
+    }
+    if (!prep_files && !pass) {
         InterlockedExchange(&prep_state, 2);
         return;
     }
@@ -5609,6 +5871,7 @@ static void warm_load(WarmShader *w) {
             }
             if (!made) { vkDestroyShaderModule(device, module, NULL); w->compute = VK_NULL_HANDLE; }
         }
+        w->refused = !made;
         w->prog.k = w->k;
         if (made) { w->prog.module = module; w->prog.keep = w->k.stage == SHADER_COMPUTE; }
     }
@@ -5655,7 +5918,10 @@ static void auto_skip_note(void) {
     u64 v = 0;
     LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
     for (LONG i = 0; i < n; i++)
-        if (making[i].busy) { busy++; v = making[i].sum ? making[i].sum : making[i].vs; }
+        if (making[i].busy) {
+            busy++; v = making[i].sum ? making[i].sum : making[i].vs;
+            if ((load_all() || pass_apart()) && making[i].kind != MAKING_PIPE && making[i].kind != MAKING_COMPUTE) return;   /* (none drawn: suspects_open finds out which it was) */
+        }
     if (busy != 1 || !v) return;
     char text[40];
     int len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)v);
@@ -5713,26 +5979,33 @@ static char warm_capped[1200];   /* "<list>.capped": this card's driver crashed 
 #define WARM_CAPPED_MB 320   /* (some four hundred pipelines, the menus' first) */
 extern void (*rt_crash_module_hook)(const char *module);   /* host.c: called with the faulting module's name */
 
-/* "<list>.passed-over": what the pass was making as the driver's compiler crashed it, one a line (a record's sum, a compute
- * program's hash). Which of them it was is not known with several threads, so all are left out of the pass started next and of
- * the game's own warm start, and are made when a draw asks for them. The list stays for as long as the graphics driver is the one it was
- * written with ("# driver <version>", before each crash's lines): the game would otherwise make what crashed the pass, behind its
- * menus, at every start. */
-static char pass_over_path[1200];
-static void pass_over_note(void) {   /* (the crash handler's report thread: Win32 calls and snprintf only) */
-    HANDLE f = pass_over_path[0] ? CreateFileA(pass_over_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
-    if (f == INVALID_HANDLE_VALUE) return;
-    LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
-    char text[40];
-    DWORD put;
-    int len = snprintf(text, sizeof text, "# driver %x\n", lost_driver);
-    WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
-    for (LONG i = 0; i < n; i++) {
-        if (!making[i].busy) continue;
-        len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)(making[i].sum ? making[i].sum : making[i].vs));
-        WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
-    }
-    CloseHandle(f);
+/* "<list>.passed-over": the pipelines the warm start and the pass died on, one a line (a record's sum, a compute program's hash), for this
+ * version of the graphics driver. "? <sum>": a suspect, at the driver as a process ended without a word (at_driver); with several threads that
+ * is some ten of them, all but one innocent, and all of them if the process was only killed. Suspects are made after all the others, one at
+ * a time (suspects_make), and are cleared when that goes well. One it ends with a second time, alone at the driver, is the guilty one: it is
+ * passed over until the driver changes, and named in the log. */
+static char pass_over_path[1200], at_driver_path[1200];
+static void at_driver_over(void) { if (at_driver) at_driver->magic = 0; }   /* (closed as it should: what is still at the driver is no suspect) */
+
+/* "<list>.load-safe": LOAD_SAFE_AFTER starts in a row ended while they loaded all, whatever the reason (an overlay's layer, the memory).
+ * From then on the game loads as with SSBU_VK_LOAD_ALL=0, so that it can be played, and says so on the screen, until the driver
+ * changes or the preparation has been through once more (Prepare Shaders). */
+#define LOAD_SAFE_AFTER 5
+static char load_safe_path[1200];
+static int load_tries;
+static int load_safe_read(void) {
+    FILE *f = fopen(load_safe_path, "r");
+    unsigned driver = 0;
+    if (!f) return 0;
+    int same = fscanf(f, "driver %x", &driver) == 1 && driver == lost_driver;
+    fclose(f);
+    if (!same) DeleteFileA(load_safe_path);
+    else fprintf(stderr, "[vulkan] load all: OFF, %d starts in a row ended while they loaded (%s): the menus' and each match's own are loaded; Prepare Shaders tries again\n",
+                 LOAD_SAFE_AFTER, load_safe_path);
+    return same;
+}
+static void load_safe_over(void) {   /* (the pass, through to its end) */
+    if (load_safe_path[0]) DeleteFileA(load_safe_path);
 }
 /* The crash handler's report thread, while the process dies: a crash inside a graphics driver's shader compiler during
  * the warm start is written into the marker ("<n> driver <dll>"), so the next start does not warm the same list into
@@ -5746,8 +6019,7 @@ static void warm_crash_note(const char *module) {
     for (u32 i = 0; i < sizeof compilers / sizeof *compilers && !match; i++) match = !_stricmp(module, compilers[i]);
     if (!match) return;
     auto_skip_note();   /* (the pipeline it crashed on, if one alone was being made: left out from the next start) */
-    if (pass_apart()) { pass_over_note(); return; }   /* (the pass alone: the game's own start is not told to make none) */
-    if (load_all() && warm_running) pass_over_note();   /* (the next start loads all but those) */
+    if (pass_apart() || (load_all() && warm_running && warm_at_driver())) return;   /* (the next start reads what was at the driver: suspects_open) */
     if (!warm_running || !warm_marker[0] || !(marker_always() || warm_at_driver())) {   /* (outside the warm start: renderer = auto takes Direct3D 11 next time, lost_note) */
         char what[160];
         snprintf(what, sizeof what, "The graphics driver (%.60s) crashed the game outside the warm start", module);
@@ -5765,24 +6037,50 @@ static void warm_crash_note(const char *module) {
 
 static VkFormat warm_z24 = VK_FORMAT_D24_UNORM_S8_UINT;   /* (Z24S8 on this card: set by warm_start before its threads) */
 /* (load_all) The PC is out of memory: the loading ends with a word on the screen and in the log, instead of the game with a crash.
- * No share of the memory, as the budget was: only what Windows can still hand out. SSBU_VK_LOAD_ROOM_MB, tests: that much must be left. */
+ * No share of the memory, as the budget was: only what the system can still hand out, with LOAD_ROOM_MB left for the match itself.
+ * SSBU_VK_LOAD_ROOM_MB, tests: that much must be left. */
 static volatile LONG load_no_room;
+#define LOAD_ROOM_MB 1536   /* (a match's own textures and buffers) */
 static int load_room(void) {
-#ifdef _WIN32
     static u64 need;
-    if (!need) { const char *e = getenv("SSBU_VK_LOAD_ROOM_MB"); need = (e && atoi(e) > 0 ? (u64)atoi(e) : 768) << 20; }
+    if (!need) { const char *e = getenv("SSBU_VK_LOAD_ROOM_MB"); need = (e && atoi(e) > 0 ? (u64)atoi(e) : LOAD_ROOM_MB) << 20; }
+    u64 left = 0;
+#ifdef _WIN32
+    /* (The page file grows when it is asked for more than there is: so asked for, and given back untouched.) */
+    static SRWLOCK one = SRWLOCK_INIT;
     MEMORYSTATUSEX m = {sizeof m};
     if (!GlobalMemoryStatusEx(&m) || m.ullAvailPageFile > need) return 1;
-    if (!InterlockedExchange(&load_no_room, 1))
-        fprintf(stderr, "[vulkan] load all: STOPPED, this PC is out of memory (%llu MB left to hand out): the pipelines not loaded are made as they are drawn, "
-                "with short gaps\n", (unsigned long long)(m.ullAvailPageFile >> 20));
-    return 0;
+    AcquireSRWLockExclusive(&one);
+    for (int k = 0; k < 4 && !load_no_room; k++) {
+        void *p = VirtualAlloc(NULL, (SIZE_T)need, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (p) { VirtualFree(p, 0, MEM_RELEASE); ReleaseSRWLockExclusive(&one); return 1; }
+        Sleep(500);
+    }
+    ReleaseSRWLockExclusive(&one);
+    left = m.ullAvailPageFile;
+#elif defined(__linux__)
+    /* (Nothing is refused there: the system ends the process instead. What is free, what it can take back, and the swap.) */
+    FILE *f = fopen("/proc/meminfo", "r");
+    char ln[128];
+    unsigned long long kb, avail = 0, swap = 0;
+    if (!f) return 1;
+    while (fgets(ln, sizeof ln, f)) {
+        if (sscanf(ln, "MemAvailable: %llu", &kb) == 1) avail = kb;
+        else if (sscanf(ln, "SwapFree: %llu", &kb) == 1) swap = kb;
+    }
+    fclose(f);
+    left = (avail + swap) << 10;
+    if (!avail || left > need) return 1;
 #else
     return 1;
 #endif
+    if (!InterlockedExchange(&load_no_room, 1))
+        fprintf(stderr, "[vulkan] load all: STOPPED, this PC is out of memory (%llu MB left to hand out, %llu are kept for the match): the pipelines not loaded are made "
+                "as they are drawn, with short gaps\n", (unsigned long long)(left >> 20), (unsigned long long)(need >> 20));
+    return 0;
 }
 /* One record made (or left out, and counted).
- * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 7 or 8. */
+ * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 7, 8 or 9. */
 static LONG warm_one(u32 i, int keep) {
     if (!warm_stopped && !warm_give_back && warm_budget && (i & 15) == 0 && private_bytes() > warm_bytes0 + warm_budget) InterlockedExchange(&warm_stopped, 1);
     if (load_all() && !warm_stopped && !vk_warm_only() && (i & 15) == 0 && !load_room()) InterlockedExchange(&warm_stopped, 1);
@@ -5816,7 +6114,7 @@ static LONG warm_one(u32 i, int keep) {
         pipe_make(&t);
         if (t.state == 1 && t.pipe) vkDestroyPipeline(device, t.pipe, NULL);
         if (!keep) InterlockedIncrement(&warm_given);
-        made = 3;
+        made = t.state == 1 ? 3 : 9;
         goto out;
     }
     if (!found && (e = calloc(1, sizeof *e)) != NULL) {   /* (made before the lock the draws take: this thread runs below them) */
@@ -5846,7 +6144,8 @@ static LONG warm_one(u32 i, int keep) {
         warm_pipe[i] = found;
         InterlockedIncrement(&warm_kept);
         if (InterlockedCompareExchange(&found->state, 0, 3) == 3) pipe_make(found);
-        else InterlockedIncrement(&warm_found);   /* (the game drew with it first: made by a draw) */
+        else InterlockedIncrement(&warm_found);
+        while (load_all() && !found->state && !warm_stopped) Sleep(1);   /* (the game drew with it first: made by a draw) */
     } else { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_full); made = 7; }
 out:
     if (vs) prog_give(&vs->prog, 0);
@@ -5854,33 +6153,146 @@ out:
     return made;
 }
 
-/* (warm_start, the pass and the game) The records a pass crashed on: passed over (warm_taken 6: not made, and not noted as made). */
-static void pass_over_read(void) {
-    FILE *f = fopen(pass_over_path, "r");
-    char ln[64];
-    u32 n = 0;
-    if (!f) return;
-    unsigned driver = 0;
-    if (!fgets(ln, sizeof ln, f) || sscanf(ln, "# driver %x", &driver) != 1 || driver != lost_driver) {   /* (another driver version may well make them) */
-        fclose(f);
-        if (pass_apart()) DeleteFileA(pass_over_path);
-        return;
+/* ---- the suspects (pass_over_path) ---- */
+#define SUSPECTS 512
+static u64 guilty_sums[SUSPECTS], suspect_sums[SUSPECTS];
+static u32 nguilty, nsuspects, suspect_recs[SUSPECTS], nsuspect_recs;
+static volatile LONG suspects_left;   /* (still to be made: the first frame, and the pass's end, wait for them) */
+static volatile LONG pass_again;      /* (the pass ends with PASS_AGAIN: started once more for the suspects) */
+#define PASS_AGAIN 4                  /* (tools/shader_aot.py PASS_AGAIN) */
+#define PASS_FRESH 50                 /* (compiled anew at most in a process that then makes the suspects) */
+static int sum_known(const u64 *a, u32 n, u64 v) {
+    for (u32 i = 0; i < n; i++) if (a[i] == v) return 1;
+    return 0;
+}
+static void pass_over_write(void) {
+    if (!nguilty && !nsuspects) { DeleteFileA(pass_over_path); return; }
+    FILE *f = fopen(pass_over_path, "w");
+    if (!f) { fprintf(stderr, "[vulkan] warm start: %s could not be written\n", pass_over_path); return; }
+    fprintf(f, "# made alone, driver %x\n", lost_driver);
+    for (u32 i = 0; i < nguilty; i++) fprintf(f, "%llx\n", (unsigned long long)guilty_sums[i]);
+    for (u32 i = 0; i < nsuspects; i++) fprintf(f, "? %llx\n", (unsigned long long)suspect_sums[i]);
+    fclose(f);
+}
+/* What was at the driver as the last process ended (was), and the file mapped anew for this one. Held alone: a second game beside this
+ * one neither reads nor writes it. */
+static void at_driver_open(AtDriver *was) {
+    AtDriver zero = {AT_DRIVER_MAGIC, lost_driver};
+    memset(was, 0, sizeof *was);
+#ifdef _WIN32
+    HANDLE f = CreateFileA(at_driver_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL), m = NULL;
+    DWORD n = 0;
+    if (f != INVALID_HANDLE_VALUE) {
+        if (!ReadFile(f, was, sizeof *was, &n, NULL) || n != sizeof *was) memset(was, 0, sizeof *was);
+        SetFilePointer(f, 0, NULL, FILE_BEGIN);
+        if (WriteFile(f, &zero, sizeof zero, &n, NULL) && n == sizeof zero) m = CreateFileMappingA(f, NULL, PAGE_READWRITE, 0, sizeof zero, NULL);
     }
-    while (fgets(ln, sizeof ln, f)) {
-        unsigned long long v = strtoull(ln, NULL, 16);
-        for (u32 i = 0; i < warm_nrecords && v; i++) {
-            const WarmRecord *r = &warm_records[i];
-            int same = r->kind == 2 ? r->vs.hash == v : r->sum == v;
-            if (!same && r->kind == 1 && r->key.depth == VK_FORMAT_D24_UNORM_S8_UINT && warm_z24 != r->key.depth) {   /* (as warm_one makes it) */
-                WarmRecord z = *r;
-                z.key.depth = warm_z24;
-                same = desc_hash(&z.vs, sizeof z - offsetof(WarmRecord, vs)) == v;
-            }
-            if (same && warm_taken[i] != 6) { warm_taken[i] = 6; n++; }
+    if (m) at_driver = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof zero);
+#else
+    int f = open(at_driver_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (f >= 0 && !flock(f, LOCK_EX | LOCK_NB)) {
+        if (pread(f, was, sizeof *was, 0) != (ssize_t)sizeof *was) memset(was, 0, sizeof *was);
+        if (pwrite(f, &zero, sizeof zero, 0) == (ssize_t)sizeof zero) {
+            void *p = mmap(NULL, sizeof zero, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
+            if (p != MAP_FAILED) at_driver = p;
         }
     }
-    fclose(f);
-    fprintf(stderr, "[vulkan] warm start: %u pipelines passed over, the graphics driver crashed as they were made (%s): each made when a draw asks for it\n", n, pass_over_path);
+#endif
+    if (!at_driver) fprintf(stderr, "[vulkan] warm start: %s could not be opened: a crash of the driver will not be known by name\n", at_driver_path);
+}
+static u32 suspect_mark(u64 v, LONG state) {
+    u32 n = 0;
+    for (u32 i = 0; i < warm_nrecords; i++) {
+        const WarmRecord *r = &warm_records[i];
+        int same = r->kind == 2 ? r->vs.hash == v : r->sum == v;
+        if (!same && r->kind == 1 && r->key.depth == VK_FORMAT_D24_UNORM_S8_UINT && warm_z24 != r->key.depth) {   /* (as warm_one makes it) */
+            WarmRecord z = *r;
+            z.key.depth = warm_z24;
+            same = desc_hash(&z.vs, sizeof z - offsetof(WarmRecord, vs)) == v;
+        }
+        if (!same || warm_taken[i] == 6 || warm_taken[i] == SUSPECT) continue;
+        if (state == SUSPECT) {
+            if (nsuspect_recs >= SUSPECTS) continue;
+            suspect_recs[nsuspect_recs++] = i;
+        }
+        warm_taken[i] = state;
+        n++;
+        if (state == 6) fprintf(stderr, "[vulkan] warm start: passed over, the graphics driver crashed on it twice: %s vs %016llx ps %016llx (sum %08x)\n",
+                                r->kind == 1 ? "pipeline" : "compute program", (unsigned long long)r->vs.hash,
+                                (unsigned long long)(r->kind == 1 && r->ps.stage != ~0u ? r->ps.hash : 0), r->sum);
+    }
+    return n;
+}
+/* (warm_start, before the threads) */
+static void suspects_open(void) {
+    FILE *f = fopen(pass_over_path, "r");
+    char ln[80];
+    unsigned driver = 0;
+    if (f) {
+        int ours = fgets(ln, sizeof ln, f) && sscanf(ln, "# made alone, driver %x", &driver) == 1 && driver == lost_driver;   /* (another driver version may well make them) */
+        while (ours && fgets(ln, sizeof ln, f)) {
+            int maybe = ln[0] == '?';
+            u64 v = strtoull(ln + maybe, NULL, 16);
+            if (v && maybe && nsuspects < SUSPECTS) suspect_sums[nsuspects++] = v;
+            else if (v && !maybe && nguilty < SUSPECTS) guilty_sums[nguilty++] = v;
+        }
+        fclose(f);
+    }
+    AtDriver was;
+    at_driver_open(&was);
+    if (was.magic == AT_DRIVER_MAGIC && was.driver == lost_driver) {
+        u32 busy = 0;
+        u64 last = 0;
+        for (u32 i = 0; i < MAKING_SLOTS; i++) if (was.sum[i]) { busy++; last = was.sum[i]; }
+        if (busy == 1 && was.alone && sum_known(suspect_sums, nsuspects, last)) {
+            if (nguilty < SUSPECTS) guilty_sums[nguilty++] = last;
+            u32 k = 0;
+            for (u32 i = 0; i < nsuspects; i++) if (suspect_sums[i] != last) suspect_sums[k++] = suspect_sums[i];
+            nsuspects = k;
+        } else
+            for (u32 i = 0; i < MAKING_SLOTS; i++)
+                if (was.sum[i] && nsuspects < SUSPECTS && !sum_known(suspect_sums, nsuspects, was.sum[i]) && !sum_known(guilty_sums, nguilty, was.sum[i]))
+                    suspect_sums[nsuspects++] = was.sum[i];
+        if (busy) fprintf(stderr, "[vulkan] warm start: the last one ended with %u pipelines at the graphics driver: they are made last, one at a time\n", busy);
+    }
+    pass_over_write();
+    for (u32 i = 0; i < nguilty; i++) suspect_mark(guilty_sums[i], 6);
+    for (u32 i = 0; i < nsuspects; i++) suspect_mark(suspect_sums[i], SUSPECT);
+    InterlockedExchange(&suspects_left, (LONG)nsuspect_recs);
+}
+/* (the last warm thread out: every other record is made) */
+static void suspects_make(void) {
+    if (vk_warm_only() && compiled_anew > PASS_FRESH) {   /* (a driver that crashes after so many in one process would crash on an innocent one: a new process) */
+        fprintf(stderr, "[vulkan] warm only: %u pipelines are left for a process of their own\n", nsuspect_recs);
+        InterlockedExchange(&pass_again, 1);
+        InterlockedExchange(&suspects_left, 0);
+        return;
+    }
+    if (at_driver) InterlockedExchange(&at_driver->alone, 1);
+    u32 made = 0;
+    for (; made < nsuspect_recs && !warm_stopped; made++) {
+        u32 i = suspect_recs[made];
+        InterlockedExchange(&warm_taken[i], warm_one(i, !vk_warm_only()));
+        InterlockedIncrement(&warm_ndone);
+    }
+    if (at_driver) InterlockedExchange(&at_driver->alone, 0);
+    if (!warm_stopped) {
+        nsuspects = 0;
+        pass_over_write();
+        fprintf(stderr, "[vulkan] warm start: the %u that were at the driver as an earlier one ended are made, one at a time: none of them is to blame\n", made);
+    }
+    InterlockedExchange(&suspects_left, 0);
+}
+/* (warm_start) The last starts in a row that ended while they loaded, *tries of them. 1: too many, the game loads as before from now on. */
+static int load_ended(int *tries) {
+    load_tries = *tries;
+    if (*tries < LOAD_SAFE_AFTER || vk_warm_only()) return 0;
+    FILE *f = fopen(load_safe_path, "w");
+    if (f) { fprintf(f, "driver %x\n", lost_driver); fclose(f); }
+    load_safe = load_safe_read();
+    DeleteFileA(warm_marker);
+    *tries = 0;
+    return load_safe;
 }
 
 static LONG warm_take(WarmGroup *g) {
@@ -6010,19 +6422,20 @@ static void jump_table_old_files(void) {
 /* (load_all, the last thread out) Listed = ready + those named here, one line each: what a match may still lack. */
 static void load_all_told(void) {
     u32 ready = 0, n[4] = {0}, said = 0;
-    static const char *const why[4] = {"its program has no file", "the driver refused it", "passed over after a driver crash", "no room for it"};
+    const char *const why[4] = {"its program has no file", "the driver refused it", "the driver crashed on it twice", pass_failed ? "the preparation failed" : "no room for it"};
     for (u32 i = 0; i < warm_nrecords; i++) {
         const WarmRecord *r = &warm_records[i];
         LONG t = warm_taken[i];
-        int bad = t == 8 ? 0 : t == 6 ? 2 : t == 3 || (t == 2 && (r->kind != 1 || (warm_pipe[i] && warm_pipe[i]->state == 1))) ? -1 : t == 2 ? 1 : 3;
+        const WarmShader *p = t == 8 ? warm_find(&r->vs) : NULL, *q = t == 8 && r->ps.stage != ~0u ? warm_find(&r->ps) : NULL;
+        int bad = t == 9 || (p && p->refused) || (q && q->refused) ? 1 : t == 8 ? 0 : t == 6 ? 2 : t == 3 || (t == 2 && (r->kind != 1 || (warm_pipe[i] && warm_pipe[i]->state == 1))) ? -1 : t == 2 ? 1 : 3;
         if (bad < 0) { ready++; continue; }
         n[bad]++;
         if (said++ < 400)
             fprintf(stderr, "[vulkan] load all: missing %s vs %016llx ps %016llx/%08x (sum %08x): %s\n", r->kind == 1 ? "pipeline" : "compute program",
                     (unsigned long long)r->vs.hash, (unsigned long long)(r->kind == 1 && r->ps.stage != ~0u ? r->ps.hash : 0), r->kind == 1 ? r->ps.vs_outputs : 0, r->sum, why[bad]);
     }
-    fprintf(stderr, "[vulkan] load all: %u of %u listed are ready; %u without a file, %u refused, %u passed over, %u without room; private memory %llu MB more\n",
-            ready, warm_nrecords, n[0], n[1], n[2], n[3], (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
+    fprintf(stderr, "[vulkan] load all: %u of %u listed are ready; %u without a file, %u refused, %u the driver crashed on, %u not loaded; %ld compiled anew; private memory %llu MB more\n",
+            ready, warm_nrecords, n[0], n[1], n[2], n[3], (long)compiled_anew, (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
 }
 
 static DWORD WINAPI warm_main(void *arg) {
@@ -6092,6 +6505,12 @@ again:
             }
             return 0;
         }
+        static volatile LONG suspects_on;
+        if (suspects_left && !InterlockedExchange(&suspects_on, 1)) {
+            InterlockedIncrement(&warm_running);
+            suspects_make();
+            if (InterlockedDecrement(&warm_running)) return 0;
+        }
         AcquireSRWLockExclusive(&warm_marker_lock);   /* (not after warm_wake has written it again for its threads) */
         int restarted = warm_running != 0;
         if (!restarted) { DeleteFileA(warm_marker); InterlockedExchange(&marker_on, 0); }
@@ -6130,6 +6549,7 @@ static void warm_threads_go(u32 n, int first) {
             if (i < warm_threads_bg) InterlockedDecrement(&warm_workers);
             if (!InterlockedDecrement(&warm_running)) {   /* (no thread at all: at the start, nothing is loaded) */
                 if (first) warm_shader_slots = 0;
+                InterlockedExchange(&suspects_left, 0);
                 DeleteFileA(warm_marker);
             }
             continue;
@@ -6155,8 +6575,37 @@ static void made_head(MadeHead *h) {
     h->path = desc_hash(exe, strlen(exe) & ~3u);
 }
 static void made_path(char *path, size_t size) { snprintf(path, size, "%s/vulkan_%04x_%04x.warm.made", cache_dir(), limits_vendor, limits_device); }
+/* "<list>.ready": every listed pipeline has been given to this card's driver once, by the pass or by a game that loaded them all: for this
+ * program's path, shader files, driver and shipped list. Written when the file of ours that holds them is (made_due), or at once where the
+ * driver keeps them itself. Without it the game has the pass made before it loads (pass_wanted). */
+static void ready_head(MadeHead *h) {
+    made_head(h);
+    memcpy(h->magic, "OSREADY", 8);
+    h->n = ship_sum;
+}
+static void ready_path(char *path, size_t size) { snprintf(path, size, "%s/vulkan_%04x_%04x.warm.ready", cache_dir(), limits_vendor, limits_device); }
+static int ready_read(void) {
+    char path[1200];
+    size_t size = 0;
+    MadeHead h;
+    ready_path(path, sizeof path);
+    ready_head(&h);
+    u8 *have = read_file(path, &size);
+    int same = have && size == sizeof h && !memcmp(have, &h, sizeof h);
+    free(have);
+    return same && (driver_keeps() || pipeline_cache_kept);   /* (else they were in our file, and it is gone) */
+}
+static void ready_write(void) {
+    char path[1200];
+    MadeHead h;
+    if (warm_stopped) return;
+    ready_path(path, sizeof path);
+    ready_head(&h);
+    write_file(path, &h, sizeof h);
+}
 static int sum_order(const void *a, const void *b) { u32 x = *(const u32 *)a, y = *(const u32 *)b; return x < y ? -1 : x > y; }
 static void warm_note_made(void) {
+    if (load_all()) { ready_write(); return; }
     if (!warm_give_back || warm_stopped || warm_first_only) return;
     for (u32 g = 0; g < warm_ngroups; g++)
         if (warm_groups[g].next < (LONG)warm_groups[g].n && warm_groups[g].kind != WG_PAIR) return;
@@ -6280,6 +6729,9 @@ static int game_locked(void) {   /* (a game runs now: it cannot be taken exclusi
 #endif
 /* (the pass) A game runs now. */
 static int game_started(void) {
+    static int for_game = -1;   /* (the game that waits for this pass: pass_run) */
+    if (for_game < 0) { const char *e = getenv("SSBU_VK_WARM_FOR_GAME"); for_game = e && *e == '1'; }
+    if (for_game) return 0;
 #ifndef _WIN32
     return game_locked();
 #else
@@ -6303,7 +6755,17 @@ static void vk_warm_only_run(void) {
     const char *fs = getenv("SSBU_VK_WARM_FIRST_S");
     double first_s = warm_first_only && fs && *fs ? atof(fs) : 0;
     watchdog_pause(1);
-    while (warm_running && !stopped) {
+    LONG64 saved_made = pc_made;
+    u64 saved_at = GetTickCount64(), save_ms = 0;
+    while ((warm_running || suspects_left) && !stopped) {
+        /* (Where our own file is the cache: written as it goes, so a crash or a PC switched off loses a minute, not all. A tenth of the time at most.) */
+        if (!driver_keeps() && pc_made - saved_made >= 500 && GetTickCount64() - saved_at >= (save_ms * 10 > 20000 ? save_ms * 10 : 20000)) {
+            u64 at = GetTickCount64();
+            saved_made = pc_made;
+            pipeline_cache_save(SAVE_CLOSE_MS, 1, 0);
+            saved_at = GetTickCount64();
+            save_ms = saved_at - at;
+        }
         if (!playable && warm_ngroups > WG_COMMON && !warm_group_left(&warm_groups[WG_BOOT]) && (GetTickCount64() - t0) / 1000.0 >= first_s) {
             /* (from here on the game shows its first frame at once; any fight's are made behind its menus, and a match waits for them) */
             playable = 1;
@@ -6322,7 +6784,7 @@ static void vk_warm_only_run(void) {
         static u64 said;
         if (GetTickCount64() - said >= 2000) {   /* (tools/shader_aot.py's bar reads these) */
             said = GetTickCount64();
-            fprintf(stderr, "[vulkan] warm only: %ld of %u\n", (long)warm_ndone < (long)of ? (long)warm_ndone : (long)of, of);
+            fprintf(stderr, "[vulkan] warm only: %ld of %u\n[vulkan] warm only, compiled anew: %ld\n", (long)warm_ndone < (long)of ? (long)warm_ndone : (long)of, of, (long)compiled_anew);
             fflush(stderr);
         }
         Sleep(100);
@@ -6332,7 +6794,7 @@ static void vk_warm_only_run(void) {
     LONG saves = pc_saves;
     if (!stopped) pipeline_cache_save(SAVE_CLOSE_MS, 1, 0);
     if (pass_apart() && pass_save_left) stopped = 1;
-    if (!stopped && (driver_keeps() || pc_saves != saves)) warm_note_made();   /* (only now: a pass cut short in its save has not kept them) */
+    if (!stopped && !pass_again && (driver_keeps() || pc_saves != saves)) { warm_note_made(); load_safe_over(); }   /* (only now: a pass cut short in its save has not kept them) */
     if (pass_apart() && stopped) {   /* (no new ones, and those at the driver ended if that is soon: none is cut short in its cache) */
         InterlockedExchange(&warm_stopped, 1);
         for (int k = 0; k < 50 && warm_busy; k++) Sleep(10);
@@ -6345,7 +6807,10 @@ static void vk_warm_only_run(void) {
             (long long)vk_stat_pipeline_failures, stopped ? "; stopped: the game was started" : "");
     fflush(stderr);
     if (stopped) DeleteFileA(warm_marker);   /* (ended for the game, not by a crash) */
-    ExitProcess(stopped ? 3 : 0);
+    at_driver_over();
+    fprintf(stderr, "[vulkan] warm only, compiled anew: %ld\n", (long)compiled_anew);
+    fflush(stderr);
+    ExitProcess(stopped ? 3 : pass_again ? PASS_AGAIN : 0);
 }
 /* (gpu_backend.c, the back end just started) The windowless pass needs the graphics card and the list, not the game: it is
  * run here and the process ends, without the game's start-up beside it. */
@@ -6366,20 +6831,23 @@ static void vk_warm_gate(void) {
     u64 t0 = GetTickCount64();
     watchdog_pause(1);
     const WarmGroup *b = &warm_groups[WG_BOOT];
-    char note[64];
+    char note[96];
     int last = -1;
-    while (warm_running && warm_group_left(b)) {
+    while ((warm_running && warm_group_left(b)) || suspects_left) {
         if (limit_s > 0 && (GetTickCount64() - t0) / 1000.0 >= limit_s) break;
         int pct = (int)((long long)b->done * 100 / (b->n ? b->n : 1));
         if (pct != last && (!load_all() || (rt_clock_ns() - warm_t0) / 1000000 >= WARM_NOTE_AFTER_MS)) {
-            snprintf(note, sizeof note, "Shaders %d%%", pct);
+            if (load_tries >= WARM_RETRIES) snprintf(note, sizeof note, "Shaders %d%% (the last %d starts ended here)", pct, load_tries);
+            else snprintf(note, sizeof note, "Shaders %d%%", pct);
             display_loading_note(note);
             last = pct;
         }
         Sleep(20);
     }
-    if (load_no_room) {   /* (long enough to be read) */
-        display_loading_note("Not enough memory for all shaders: expect short gaps. Close other programs.");
+    if (load_no_room || pass_failed || load_safe) {   /* (long enough to be read) */
+        display_loading_note(load_no_room ? "Not enough memory for all shaders: expect short gaps. Close other programs."
+                             : pass_failed ? "The shaders could not be prepared: expect short gaps. Prepare Shaders in OpenSmash tries again."
+                             : "The last starts ended while the shaders loaded: not all are loaded now. Prepare Shaders in OpenSmash tries again.");
         Sleep(6000);
     }
     display_loading_note(NULL);
@@ -6739,12 +7207,14 @@ static void warm_start(void) {
         snprintf(warm_marker, sizeof warm_marker, "%s.warming-ahead", list);
         DeleteFileA(warm_marker);
     }
-    if (rest_mode()) snprintf(pass_over_path, sizeof pass_over_path, "%s.passed-over", list);   /* (0: as before the pass was made to live through a crash) */
+    if (rest_mode() || load_all()) snprintf(pass_over_path, sizeof pass_over_path, "%s.passed-over", list);   /* (0: as before the pass was made to live through a crash) */
+    snprintf(load_safe_path, sizeof load_safe_path, "%s.load-safe", list);
+    if (!vk_warm_only() && load_all() && load_safe_read()) load_safe = 1;
     /* (A warm start that did not finish leaves its marker, holding how many in a row did not. Most are a game closed or
      * killed during the shader loading, not a bad record: the list is warmed again; only after WARM_RETRIES unfinished
      * ones in a row is it started again - 2026-11-11: a single killed start used to throw the whole list away, and the
      * next start then compiled every pipeline at its first draw.) */
-    int tries = 0, skip = 0, careful = 0;
+    int tries = 0, skip = 0, careful = load_safe;
     snprintf(warm_capped, sizeof warm_capped, "%s.capped", list);
     if (GetFileAttributesA(warm_marker) != INVALID_FILE_ATTRIBUTES) {
         char driver[64] = "";
@@ -6757,10 +7227,9 @@ static void warm_start(void) {
              * laptop, #430. Warming again would crash again, so this start warms nothing (the list is kept), and from
              * now on this card's warm starts stop at WARM_CAPPED_MB: "<list>.capped". A crash anywhere else - a mod's,
              * the game's - is not this, and the list is warmed again as below.) */
-            if (load_all()) {   /* (what was at the driver then is passed over: pass_over_read) */
-                fprintf(stderr, "[vulkan] load all: the last start crashed inside the graphics driver's compiler (%s): all but what it was making then\n", driver);
-                DeleteFileA(warm_marker);
-                tries = 0;
+            if (load_all()) {
+                fprintf(stderr, "[vulkan] load all: the last start crashed inside the graphics driver's compiler (%s)\n", driver);
+                careful = load_ended(&tries);
             } else {
             fprintf(stderr, "[vulkan] warm start: the last one crashed inside the graphics driver's compiler (%s): not warmed this time; "
                     "from now on this card's warm start stops at %d MB (%s; SSBU_SHADER_PREWARM_MB sets another budget)\n",
@@ -6770,9 +7239,9 @@ static void warm_start(void) {
             DeleteFileA(warm_marker);
             skip = 1;   /* (the list opened and kept up to date below, as with SSBU_VK_WARM=0) */
             }
-        } else if (load_all()) {   /* (a game closed while it loaded: no sign of anything, however often) */
-            fprintf(stderr, "[vulkan] load all: the last start was closed while it loaded\n");
-            tries = 0;
+        } else if (load_all()) {
+            fprintf(stderr, "[vulkan] load all: the last start ended while it loaded, not closed by the player (%d in a row)\n", tries);
+            careful = load_ended(&tries);
         } else if (tries < WARM_RETRIES)
             fprintf(stderr, "[vulkan] warm start: the last one did not finish (%s, %d in a row): warmed again\n", warm_marker, tries);
         else if (tries < 2 * WARM_RETRIES || rest_outside()) {   /* (long ones, in the background: most are a game closed by force, not a bad record) */
@@ -6821,7 +7290,6 @@ static void warm_start(void) {
     if (capped) fprintf(stderr, "[vulkan] warm start: this card's driver crashed in a warm start before (%s): at most %llu MB of pipelines\n",
                         warm_capped, (unsigned long long)(warm_budget >> 20));
     rt_crash_module_hook = warm_crash_note;
-    if (pass_apart()) pass_over_read();
     if (rest_outside()) fprintf(stderr, "[vulkan] warm start: the game makes the menus', any fight's and its matches' pipelines, the launcher's pass the others (SSBU_VK_REST_OUTSIDE)\n");
     if (vk_warm_only() || load_all()) warm_budget = 0;   /* (its pipelines are given back as they are made: warm_one; load_all: none may be left out) */
     warm_bytes0 = private_bytes();
@@ -6853,7 +7321,10 @@ static void warm_start(void) {
     warm_keep_max = keep && atoi(keep) > 0 ? (u32)atoi(keep) : WARM_KEEP;
     warm_give_back = !load_all() && !capped && warm_background() && !(keep && !strcmp(keep, "all"));
     if (warm_give_back && (careful || !vk_warm_only())) warm_noted(careful);
-    if (pass_over_path[0] && !vk_warm_only()) pass_over_read();   /* (after warm_noted, which says 0 or 5 of them) */
+    if (pass_over_path[0]) {   /* (after warm_noted, which says 0 or 5 of them) */
+        snprintf(at_driver_path, sizeof at_driver_path, "%s.at-driver%s", list, vk_warm_only() ? "-ahead" : "");
+        suspects_open();
+    }
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
     InterlockedExchange(&warm_running, (LONG)warm_threads_all);
     warm_tries = tries;
@@ -9069,7 +9540,7 @@ static void pc_mode_read(void) {
     static int read;
     if (read) return;
     const char *e = getenv("SSBU_VK_CACHE_DROP");
-    pc_drop_mode = e && *e ? (*e == '1' || *e == '2' ? *e - '0' : 0) : driver_keeps() ? 2 : 1;   /* (1: a match's pipelines given back are made again from it) */
+    pc_drop_mode = e && *e ? (*e == '1' || *e == '2' ? *e - '0' : 0) : driver_keeps() || load_all() ? 2 : 1;   /* (1: a match's pipelines given back are made again from it) */
     read = 1;
 }
 /* The way back after a fight (each frame, the drawing thread). After a fight only: while the match loads the drop has just
@@ -9201,6 +9672,7 @@ static void pc_session_told(void) {
 static void vk_closing(void) {
     /* (Closed while it warms: the threads make no more, and the marker goes - a close is not a warm start that died.) */
     if (warm_running) { InterlockedExchange(&warm_stopped, 1); DeleteFileA(warm_marker); }
+    at_driver_over();
     const char *v = getenv("SSBU_VK_CACHE_QUIT");
     if (v && *v == '0') { if (!saving) pipeline_cache_save(SAVE_CLOSE_MS, 1, 0); return; }
     static volatile LONG closing;   /* (1: a close is saving, 2: done) */
@@ -9298,6 +9770,16 @@ static int draw_objects(void) {
     void *initial = NULL;
     size_t initial_size = 0;
     FILE *f = fopen(pipeline_cache_path, "rb");
+    if (f && driver_keeps() && load_all()) {   /* (an earlier version's, 400-1,200 MB: the driver has them all itself, and nothing of the list goes into ours any more) */
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        if (size > OLD_CACHE_MB << 20) {
+            fclose(f);
+            f = NULL;
+            int gone = DeleteFileA(pipeline_cache_path);
+            fprintf(stderr, "[vulkan] pipeline cache: an earlier version's (%.1f MB) is not needed any more, the driver keeps its own: %s\n", size / 1048576.0, gone ? "removed" : "not read");
+        }
+    }
     if (f) {
         fseek(f, 0, SEEK_END);
         long size = ftell(f);
@@ -9959,6 +10441,10 @@ int vk_present_again(void) {
 #else
 
 int vk_present_again(void) { return 0; }
+volatile int gfx_shader_prep_asks;
+void gfx_shader_prep(ShaderPrep *out) { memset(out, 0, sizeof *out); out->left_s = -1; }
+void gfx_shader_prep_again(void) {}
+void gfx_shader_prep_anyway(void) {}
 void vk_match_want(unsigned long long key, int first) { (void)key; (void)first; }
 void vk_match_wait(void) {}
 void vk_match_setup(void) {}

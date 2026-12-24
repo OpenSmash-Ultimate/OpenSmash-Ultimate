@@ -98,14 +98,16 @@ int main(void) {
         pick = lambda name: source[source.index(name):source.index('\n}\n', source.index(name)) + 3]
         block = pick('static int driver_keeps(void) {') + pick('static void pc_mode_read(void) {')
         amd, nvidia = 0x1002, 0x10de
-        for windows, vendor, switch, want in ((1, amd, None, 2), (1, nvidia, None, 1), (1, 0x8086, None, 1), (0, amd, None, 1), (0, nvidia, None, 1),
-                                              (1, amd, '', 2), (1, amd, '0', 0), (0, nvidia, '0', 0), (1, amd, '1', 1), (1, nvidia, '2', 2)):
+        # (all: every listed pipeline is loaded and kept, so nothing is made again from the cache after a match: 2 everywhere)
+        for windows, vendor, switch, want, all_ in ((1, amd, None, 2, 0), (1, nvidia, None, 1, 0), (1, 0x8086, None, 1, 0), (0, amd, None, 1, 0), (0, nvidia, None, 1, 0),
+                                                    (1, amd, '', 2, 0), (1, amd, '0', 0, 0), (0, nvidia, '0', 0, 0), (1, amd, '1', 1, 0), (1, nvidia, '2', 2, 0),
+                                                    (1, nvidia, None, 2, 1), (0, amd, None, 2, 1), (0, nvidia, '1', 1, 1)):
             harness = ('#include <stdlib.h>\n#undef _WIN32\n' + ('#define _WIN32 1\n' if windows else '') +
-                       'static int pc_drop_mode, limits_vendor = %d;\n' % vendor +
+                       'static int pc_drop_mode, limits_vendor = %d;\nstatic int load_all(void) { return %d; }\n' % (vendor, all_) +
                        'static char *test_env(const char *n) { (void)n; return %s; }\n#define getenv test_env\n' %
                        ('NULL' if switch is None else '"%s"' % switch) + block +
                        'int main(void) { pc_mode_read(); pc_mode_read(); return 40 + pc_drop_mode; }\n')
-            with self.subTest(windows=windows, vendor=vendor, switch=switch), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(windows=windows, vendor=vendor, switch=switch, all=all_), tempfile.TemporaryDirectory() as directory:
                 src, exe = Path(directory) / 'drop.c', Path(directory) / 'drop.exe'
                 src.write_text(harness)
                 built = subprocess.run(
