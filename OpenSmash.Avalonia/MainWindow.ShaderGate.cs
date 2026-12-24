@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         if(gate.Now==ShaderGate.Phase.Asking){_=AskShaders();return;}
         if(gate.Now!=ShaderGate.Phase.Preparing)return;
         var next=gate.Look(_shaderCancel!=null,DateTime.UtcNow);
-        if(next==ShaderGate.Next.Nothing)Surface.ShowShaderProgress();else GateDo(next);
+        if(next==ShaderGate.Next.Nothing){Surface.ShowShaderProgress();ShaderFailureSaid(_project!,gate);}else GateDo(next);
     }
 
     Task AskShaders()
@@ -62,8 +62,14 @@ public sealed partial class MainWindow
         }
     }
 
-    static async Task<ShaderState?> ShaderAnswer(Project p)
+    bool _olderShaderTool;   // (said once in the log)
+    async Task<ShaderState?> ShaderAnswer(Project p)
     {
+        if(!ShaderGate.ToolAnswers(p.Root))
+        {
+            if(!_olderShaderTool)Updater.Log(p.Root,"tools/shader_aot.py is an older OpenSmash's: the shaders are not asked about, Play is open");
+            _olderShaderTool=true;return ShaderGate.OlderTool;
+        }
         try
         {
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(60));var lines=new List<string>();
@@ -78,9 +84,10 @@ public sealed partial class MainWindow
         switch(next)
         {
             case ShaderGate.Next.Ask:_=AskShaders();break;
-            case ShaderGate.Next.Start when Surface.IsInstalling||Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning:_gateLater=ShaderGate.LaterSeconds;break;   // (a build holds the program: after it)
+            case ShaderGate.Next.Start when Surface.IsInstalling||Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning:_gateLater=5;break;   // (a build holds the program: after it)
             case ShaderGate.Next.Start:_=CompileShaders("high");break;   // (the player waits for it)
-            case ShaderGate.Next.Later:_gateLater=ShaderGate.LaterSeconds;break;
+            case ShaderGate.Next.Later:_gateLater=_gate?.LaterSeconds??5;break;
+            case ShaderGate.Next.Stop:ShaderRunHangs();break;
         }
         Surface.ShowShaderProgress();
     }
@@ -92,14 +99,29 @@ public sealed partial class MainWindow
         var p=RequireProject();var gate=Shaders()??new ShaderGate(p.Root);using var cancel=new CancellationTokenSource();_shaderCancel=cancel;int? exit;
         try{exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),_=>{},cancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));}
         catch(OperationCanceledException){exit=ShaderGate.Stopped;}
-        catch(Exception e)when(e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){exit=null;}
-        finally{_shaderCancel=null;}
-        if(cancel.IsCancellationRequested)exit=ShaderGate.Stopped;   // (this launcher stopped it: no failure)
+        catch(Exception){exit=null;}   // (whatever kept it from running: said as a failure, never a Play that waits)
+        if(_shaderCancel!=cancel)return;   // (it hung and was given up: ShaderRunHangs)
+        _shaderCancel=null;bool byUs=cancel.IsCancellationRequested;
+        if(byUs)exit=ShaderGate.Stopped;   // (this launcher stopped it: no failure)
         if(_closed||gate!=_gate)return;
-        GateDo(gate.Ended(exit));
+        GateDo(gate.Ended(exit,byUs));ShaderFailureSaid(p,gate);
+    }
+
+    void ShaderFailureSaid(Project p,ShaderGate gate)
+    {
         if(gate.Now!=ShaderGate.Phase.Failed)return;
         Updater.Log(p.Root,"the preparation of the shaders failed: "+gate.Code+(gate.Why==""?"":", "+gate.Why));
         if(!gate.Open&&IsVisible&&!Surface.HasPrompt)ShowShaderFailure();
+    }
+
+    /// <summary>its run made no progress for a long time (ShaderGate.Look): ended, and said as a failure. Not waited for: one
+    /// that hangs inside the driver may not even go when it is ended</summary>
+    void ShaderRunHangs()
+    {
+        var cancel=_shaderCancel;_shaderCancel=null;
+        try{cancel?.Cancel();}catch(ObjectDisposedException){}
+        if(_project is not { } p||_gate is not { } gate)return;
+        GateDo(gate.Ended(ShaderGate.Hung));ShaderFailureSaid(p,gate);
     }
 
     void RetryShaders(){if(Shaders() is { } gate)GateDo(gate.Retry());}
@@ -118,7 +140,8 @@ public sealed partial class MainWindow
     async Task<bool> ShadersLetPlay()
     {
         if(!_backgroundActions||Shaders() is not { } gate||OpenSmash.Core.ShaderGate.Off)return true;
-        if(!gate.Open)return false;
+        if(gate.Anyway)return true;
+        if(!gate.Open&&gate.Now!=OpenSmash.Core.ShaderGate.Phase.Asking)return false;   // (Asking: the first answer is waited for, below; --play comes here before it)
         await AskShaders();
         return gate.Open;
     }

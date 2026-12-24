@@ -13,7 +13,7 @@ import install_linux  # noqa: E402
 
 class Linux(unittest.TestCase):
     def run_step(self, code=0, **env):
-        with mock.patch.dict(os.environ, env), mock.patch.object(install_linux.subprocess, "call", return_value=code) as call, \
+        with mock.patch.dict(os.environ, env), mock.patch.object(install_linux.subprocess, "call", side_effect=code if isinstance(code, type) else [code]) as call, \
                 mock.patch("builtins.print") as say:
             for name in ("SSBU_GUI_INSTALL", "OPENSMASH_SHADERS_AUTO"):
                 if name not in env:
@@ -33,6 +33,9 @@ class Linux(unittest.TestCase):
 
     def test_a_failure_is_said_and_stops_nothing(self):
         self.assertIn("not all made", self.run_step(code=10)[1])
+
+    def test_ctrl_c_ends_them_and_not_the_finished_set_up(self):
+        self.assertIn("not all made", self.run_step(code=KeyboardInterrupt)[1])
 
 
 class Windows(unittest.TestCase):

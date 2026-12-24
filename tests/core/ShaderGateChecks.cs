@@ -92,6 +92,64 @@ static class ShaderGateChecks
                 Is(g.Code == code && g.Cause.Contains("TRY AGAIN"), "exit " + exit + " is " + code);
             }
 
+            // PLAY ANYWAY holds when the question before the start is answered "needed" (the disk was full: nothing was written) or not at all
+            foreach (var answer in new[] { ShaderState.Parse(Json("needed")), null, ShaderState.Parse(Json("failed", code: "disk_full", tries: 1)) })
+            {
+                g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t); g.Ended(10); g.Retry(); g.Ended(10);
+                Is(g.PlayAnyway() && g.Answered(answer, t) == ShaderGate.Next.Nothing && g.Open && g.ForTheGame() is { Anyway: "nostart", Why: "disk_full" },
+                   "PLAY ANYWAY, then asked again: open, the game is told (" + (answer?.State ?? "no answer") + ")");
+            }
+            Is(g.Answered(ShaderState.Parse(Json("running", 1, 2)), t) == ShaderGate.Next.Watch && !g.Open, "a preparation that really runs ends it");
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("ready")), t);
+            Is(g.Answered(null, t) == ShaderGate.Next.Nothing && g.Open, "ready, and the next question gets no answer: open as it was");
+
+            // the launcher's own run hangs: ended and said, TRY AGAIN and then PLAY ANYWAY are there
+            g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t);
+            var now = t;
+            ShaderGate.Next Looks(bool ours, int seconds, Action<int> each = null)
+            {
+                for (int i = 0; i < seconds; i++)
+                {
+                    now = now.AddSeconds(1); each?.Invoke(i);
+                    var next = g.Look(ours, now);
+                    if (next != ShaderGate.Next.Nothing || g.Now == ShaderGate.Phase.Failed) return next;
+                }
+                return ShaderGate.Next.Nothing;
+            }
+            File.WriteAllText(file, Json("running", 3, 10, "20"));
+            Is(Looks(true, 590) == ShaderGate.Next.Nothing, "ten minutes without progress are waited for");
+            File.WriteAllText(file, Json("running", 4, 10, "20"));
+            Is(Looks(true, 590) == ShaderGate.Next.Nothing, "a step done: counted anew");
+            now = now.AddHours(8);
+            Is(Looks(true, 5) == ShaderGate.Next.Nothing, "the PC slept: no silence of the run's");
+            Is(Looks(true, 30, i => File.WriteAllText(file, Json("running", 4, 10, (20 + i).ToString()))) == ShaderGate.Next.Stop, "only the clock and the time left change: it hangs, and is stopped");
+            Is(g.Ended(ShaderGate.Hung) == ShaderGate.Next.Nothing && g.Now == ShaderGate.Phase.Failed && g.Code == "other" && g.Why.Contains("10 minutes") && !g.CanPlayAnyway, "said as a failure, with TRY AGAIN");
+            Is(g.Retry() == ShaderGate.Next.Start && Looks(true, 700) == ShaderGate.Next.Stop, "tried again, it hangs again");
+            g.Ended(ShaderGate.Hung); Is(g.CanPlayAnyway, "PLAY ANYWAY after the second time");
+
+            // a run that died and left "running", taken for running for ever
+            ShaderState still = ShaderState.Read(root);
+            g = new ShaderGate(root); now = t; int asked = 0; var got = g.Answered(still, now);
+            while (got == ShaderGate.Next.Watch && asked < 50) { Is(Looks(false, 40) == ShaderGate.Next.Ask, "nothing new: asked"); asked++; got = g.Answered(still, now); }
+            Is(got == ShaderGate.Next.Start && asked == 4, "four answers with nothing new: started over");
+            Is(g.Ended(ShaderGate.Stopped) == ShaderGate.Next.Later && g.LaterSeconds == 60, "it made way (another one holds the place, a game is on): a minute, not every 5 seconds");
+            got = g.Answered(still, now);
+            for (asked = 0; asked < 50 && g.Now != ShaderGate.Phase.Failed; asked++) if (Looks(false, 40) == ShaderGate.Next.Ask) got = g.Answered(still, now);
+            Is(g.Now == ShaderGate.Phase.Failed && got == ShaderGate.Next.Watch && asked < 30, "still the same: no third start, a failure with TRY AGAIN");
+            Is(g.Ended(ShaderGate.Stopped, byUs: true) == ShaderGate.Next.Later && g.LaterSeconds == 5, "stopped by the launcher itself, for a build: 5 seconds");
+
+            // a launcher newer than its folder
+            Directory.CreateDirectory(Path.Combine(root, "tools"));
+            string tool = Path.Combine(root, "tools", "shader_aot.py");
+            Is(ShaderGate.ToolAnswers(root), "no tool there: asked, and the failure says why");
+            File.WriteAllText(tool, "ap.add_argument(\"--priority\")\n");
+            Is(!ShaderGate.ToolAnswers(root) && new ShaderGate(root).Answered(ShaderGate.OlderTool, t) == ShaderGate.Next.Nothing, "an older tool is not asked");
+            g = new ShaderGate(root); g.Answered(ShaderGate.OlderTool, t);
+            Is(g.Open, "and Play is open, as it was with it");
+            File.WriteAllText(tool, "ap.add_argument(\"--state\")\n");
+            Is(ShaderGate.ToolAnswers(root), "one that answers is asked");
+            File.Delete(file);
+
             // another one's run (an installer's window): watched, asked about when it is over or says nothing any more
             g = new ShaderGate(root);
             File.WriteAllText(file, Json("running", 1, 10, "20"));

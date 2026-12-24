@@ -1476,7 +1476,11 @@ def step_shaders():
     if os.environ.get("SSBU_GUI_INSTALL") == "1" or os.environ.get("OPENSMASH_SHADERS_AUTO") == "0":
         return
     print("\nThe shaders are made now, before the first start (Ctrl+C stops it; what is made is kept).", flush=True)
-    if subprocess.call(["bash", os.path.join(ROOT, "launchers", "prepare-shaders.sh"), "--priority", "high"]) != 0:
+    try:
+        made = subprocess.call(["bash", os.path.join(ROOT, "launchers", "prepare-shaders.sh"), "--priority", "high"]) == 0
+    except KeyboardInterrupt:   # (the set-up itself is done: this is no "stopped")
+        made = False
+    if not made:
         print("The shaders are not all made (see above). The next start of the game goes on with them.")
 
 

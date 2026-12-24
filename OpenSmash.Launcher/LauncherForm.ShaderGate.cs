@@ -62,8 +62,15 @@ public partial class LauncherForm
         }
     }
 
+    bool _olderShaderTool;   // (said once in the log)
     ShaderState? ShaderAnswer()
     {
+        if (!ShaderGate.ToolAnswers(_repo))
+        {
+            if (!_olderShaderTool) Updater.Log(_repo, "tools\\shader_aot.py is an older OpenSmash's: the shaders are not asked about, Play is open");
+            _olderShaderTool = true;
+            return ShaderGate.OlderTool;
+        }
         try
         {
             using var p = Process.Start(ShaderTool("--state"));
@@ -96,9 +103,10 @@ public partial class LauncherForm
         {
             case ShaderGate.Next.Ask: AskShadersIfNeeded(); break;
             case ShaderGate.Next.Start when ShadersByHand: _shaderPrompt = true; _shaderPromptAt = Now; break;
-            case ShaderGate.Next.Start when Busy || _storageBusy || _shaderClearing: _gateLater = ShaderGate.LaterSeconds; break;   // (a build holds the program: after it)
+            case ShaderGate.Next.Start when Busy || _storageBusy || _shaderClearing: _gateLater = 5; break;   // (a build holds the program: after it)
             case ShaderGate.Next.Start: StartShaders("high"); break;   // (the player waits for it)
-            case ShaderGate.Next.Later: _gateLater = ShaderGate.LaterSeconds; break;
+            case ShaderGate.Next.Later: _gateLater = Gate.LaterSeconds; break;
+            case ShaderGate.Next.Stop: ShaderRunHangs(); break;
             case ShaderGate.Next.Nothing:
                 if (ShadersReady) StoreTheRest();
                 break;
@@ -129,7 +137,9 @@ public partial class LauncherForm
         if (Gate.Now == ShaderGate.Phase.Asking) { AskShadersIfNeeded(); return; }
         if (Gate.Now != ShaderGate.Phase.Preparing) return;
         var next = Gate.Look(ShadersRun, DateTime.UtcNow);
-        if (next == ShaderGate.Next.Nothing) GateShow(); else GateDo(next);
+        if (next != ShaderGate.Next.Nothing) { GateDo(next); return; }
+        GateShow();
+        ShaderFailureSaid();   // (another window's run that hangs)
     }
 
     // the strip at the bottom (LauncherForm.Paint.cs PaintStatus): the bar, the percent and the time left
@@ -161,14 +171,15 @@ public partial class LauncherForm
         {
             int code;
             try { code = proc.ExitCode; } catch (InvalidOperationException) { code = 1; }
-            try { BeginInvoke(() => ShadersEnded(_shadersStopped ? ShaderGate.Stopped : code)); } catch (InvalidOperationException) { }
+            try { BeginInvoke(() => { if (_shaderProc == proc) ShadersEnded(_shadersStopped ? ShaderGate.Stopped : code); }); } catch (InvalidOperationException) { }
         };
         try
         {
+            _shaderProc = null;
             proc.Start();
+            _shaderProc = proc;
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
-            _shaderProc = proc;
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { ShadersEnded(null); }
     }
@@ -176,7 +187,12 @@ public partial class LauncherForm
     void ShadersEnded(int? code)
     {
         if (IsDisposed) return;
-        GateDo(Gate.Ended(code));
+        GateDo(Gate.Ended(code, byUs: _shadersStopped));
+        ShaderFailureSaid();
+    }
+
+    void ShaderFailureSaid()
+    {
         if (Gate.Now != ShaderGate.Phase.Failed) return;
         Updater.Log(_repo, "the preparation of the shaders failed: " + Gate.Code + (Gate.Why == "" ? "" : ", " + Gate.Why));
         if (Visible && !ShadersOpen && !_waitingForGame) ShowShaderFailure();
@@ -189,6 +205,21 @@ public partial class LauncherForm
         _shadersStopped = true;
         try { _shaderProc!.Kill(entireProcessTree: true); _shaderProc.WaitForExit(10000); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+    }
+
+    /// <summary>its run made no progress for a long time (ShaderGate.Look): ended, and said as a failure. Not waited for: one
+    /// that hangs inside the driver may not even go when it is ended</summary>
+    void ShaderRunHangs()
+    {
+        var proc = _shaderProc;
+        _shaderProc = null;
+        _shadersStopped = false;
+        Task.Run(() =>
+        {
+            try { proc?.Kill(entireProcessTree: true); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or AggregateException) { }
+        });
+        ShadersEnded(ShaderGate.Hung);
     }
 
     void RetryShaders()
@@ -226,7 +257,8 @@ public partial class LauncherForm
     async Task<bool> ShadersLetPlay()
     {
         if (ShadersByHand || ShaderGate.Off) return true;
-        if (!Gate.Open) return false;
+        if (Gate.Anyway) return true;
+        if (!Gate.Open && Gate.Now != ShaderGate.Phase.Asking) return false;   // (Asking: the first answer is waited for, below)
         SetLoad("CHECKING THE SHADERS", -1);
         try { await AskShaders(); }
         finally { ClearLoad(); }

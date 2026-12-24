@@ -63,10 +63,15 @@ namespace OpenSmash.Core
     {
         public enum Phase { Asking, Preparing, Ready, Failed }
         /// <summary>Start: run the preparation. Watch: another one runs (an installer's window, the game): Look at it, ask again
-        /// when it says so. Later: ask again in LaterSeconds. Nothing: Play is open, or the player's TRY AGAIN is waited for.</summary>
-        public enum Next { Nothing, Ask, Start, Watch, Later }
-        public const int LaterSeconds = 5, Stopped = 20;   // (Stopped: shader_aot.py's exit code when a game was started or the player closed it)
-        const double Silent = 30;   // (seconds: a run that writes every second and said nothing for so long is asked about)
+        /// when it says so. Later: ask again in LaterSeconds. Stop: the launcher's own run hangs, end it and say Ended(Hung).
+        /// Nothing: Play is open, or the player's TRY AGAIN is waited for.</summary>
+        public enum Next { Nothing, Ask, Start, Watch, Later, Stop }
+        public const int Stopped = 20, Hung = -20;   // (Stopped: shader_aot.py's exit code when a game was started or the player closed it)
+        /// <summary>5 s after what the launcher does itself; 60 s after a run that made way for a game</summary>
+        public int LaterSeconds { get; private set; } = 5;
+        const double Silent = 30;     // (seconds: a run that writes every second and said nothing for so long is asked about)
+        const double Stuck = 600;     // (seconds without any progress: a run that hangs, in the driver say, or a dead one still taken for running)
+        const int SameAnswers = 4;    // ("running" so often in a row with nothing new in it: it is not believed any more)
 
         /// <summary>after two failures in a row PLAY ANYWAY stands beside TRY AGAIN: a match's loading screen makes what is missing</summary>
         public static bool AnywayOffered = true;
@@ -77,6 +82,10 @@ namespace OpenSmash.Core
         bool _anyway, _finished, _first = true;
         ShaderState? _seen;
         DateTime _seenAt;
+        (string, double, double, string) _moved;   // (what has changed when work was done; `at` and left_s change by themselves)
+        DateTime? _movedAt, _looked;
+        int _same;
+        bool _replaced;   // (a "running" that says nothing new was started over, once)
 
         public ShaderGate(string root) { _root = root; }
 
@@ -90,19 +99,33 @@ namespace OpenSmash.Core
         public double? LeftS { get; private set; }
         public string What { get; private set; } = "";
 
+        /// <summary>tools/shader_aot.py of an older OpenSmash has no --state (a launcher newer than its folder): there is nothing
+        /// to ask, and Play is open as it was with it. True also when the file cannot be read: asking then says why.</summary>
+        public static bool ToolAnswers(string root)
+        {
+            try { return File.ReadAllText(Path.Combine(root, "tools", "shader_aot.py")).Contains("--state", StringComparison.Ordinal); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+        }
+        public static readonly ShaderState OlderTool = new("none", 0, 0, null, "", "none", "", 0, 0);
+
         /// <summary>the answer to --state (null: none came, or none that can be read)</summary>
         public Next Answered(ShaderState? s, DateTime nowUtc)
         {
             bool finished = _finished, first = _first;
             _finished = _first = false;
+            if (s?.State != "running") _same = 0;
+            if (Anyway && (s?.State is null or "needed" or "failed")) return Next.Nothing;   // (PLAY ANYWAY holds: only a preparation that runs, or a finished one, ends it)
             switch (s?.State)
             {
                 case "ready": case "none":
-                    Now = Phase.Ready; _fails = 0; _anyway = false;
+                    Now = Phase.Ready; _fails = 0; _anyway = _replaced = false;
                     return Next.Nothing;
                 case "running":
+                    _same = Now == Phase.Preparing && s == _seen ? _same + 1 : 0;
                     Now = Phase.Preparing; Show(s); _seen = s; _seenAt = nowUtc; _anyway = false;
-                    return Next.Watch;
+                    if (_same < SameAnswers || _replaced) return Next.Watch;   // (_replaced: Look gives up on it after Stuck)
+                    _replaced = true; _same = 0;
+                    return Next.Start;
                 case "failed" when first:   // (an earlier start's failure: every start of a launcher tries once by itself)
                     Failed(s.Code, s.Why, Math.Max(s.Tries, 1));
                     return Retry();
@@ -113,6 +136,8 @@ namespace OpenSmash.Core
                     return Failed("other", "", _fails + 1);
                 case "failed":
                     return Failed(s.Code, s.Why, Math.Max(s.Tries, Math.Max(_fails, 1)));
+                case null when Now == Phase.Ready:   // (it was ready, and now the question itself failed: no reason to shut Play)
+                    return Next.Nothing;
                 default:
                     return Failed("program", "", _fails + 1);
             }
@@ -120,7 +145,7 @@ namespace OpenSmash.Core
 
         Next Failed(string code, string why, int fails)
         {
-            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null;
+            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null; _movedAt = null;
             return Next.Nothing;
         }
 
@@ -135,18 +160,34 @@ namespace OpenSmash.Core
         public Next Look(bool ours, DateTime nowUtc)
         {
             if (Now != Phase.Preparing) return Next.Nothing;
+            if (_looked is { } last && (nowUtc - last).TotalSeconds is > 15 or < 0)   // (the PC slept, or its clock was set: no silence of the run's)
+            {
+                var gap = nowUtc - _looked.Value;
+                _seenAt += gap; if (_movedAt != null) _movedAt += gap;
+            }
+            _looked = nowUtc;
             var s = ShaderState.Read(_root);
             if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; if (s.State == "running") Show(s); }
+            var work = s == null ? _moved : (s.State, s.Done, s.Total, s.What);
+            if (_movedAt == null || work != _moved) { _moved = work; _movedAt = nowUtc; }
+            if ((nowUtc - _movedAt.Value).TotalSeconds > Stuck)
+                return ours ? Next.Stop : Failed("other", NoProgress, _fails + 1);
             if (ours) return Next.Nothing;
             bool over = s != null && s.State != "running", silent = (nowUtc - _seenAt).TotalSeconds > Silent;
             if (silent) _seenAt = nowUtc;
             return over || silent ? Next.Ask : Next.Nothing;
         }
 
-        /// <summary>the launcher's own run ended with this code (null: it could not be started)</summary>
-        public Next Ended(int? exit)
+        const string NoProgress = "no progress for 10 minutes";
+
+        /// <summary>the launcher's own run ended with this code (null: it could not be started; Hung: after Stop). byUs: the
+        /// launcher stopped it itself, for a build say</summary>
+        public Next Ended(int? exit, bool byUs = false)
         {
+            _movedAt = null;
+            LaterSeconds = exit == Stopped && !byUs ? 60 : 5;
             if (exit == Stopped) return Next.Later;   // (a game is on, say: no failure, the next run carries on)
+            if (exit == Hung) return Failed("other", NoProgress, _fails + 1);
             if (exit == 0) { _finished = true; return Next.Ask; }
             string code = exit switch { 10 => "disk_full", 11 => "driver", 12 or null => "program", 13 => "no_vulkan", _ => "other" };
             var s = ShaderState.Read(_root);
@@ -158,12 +199,12 @@ namespace OpenSmash.Core
         public Next Retry()
         {
             if (Now != Phase.Failed) return Next.Nothing;
-            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false;
+            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false; _movedAt = null;
             return Next.Start;
         }
 
-        /// <summary>PLAY ANYWAY, after two real failures in a row and never while a preparation runs: open until the shaders are
-        /// asked about anew and are needed, or the launcher closes</summary>
+        /// <summary>PLAY ANYWAY, after two real failures in a row and never while a preparation runs: open until one runs again
+        /// (TRY AGAIN, another window's), or the launcher closes; its next start tries by itself</summary>
         public bool PlayAnyway() => _anyway = CanPlayAnyway;
 
         public bool Anyway => _anyway && Now == Phase.Failed;
