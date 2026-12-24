@@ -8572,11 +8572,20 @@ static void *vk_display_output(void) {
 int game_fight_on(void);   /* (hle_fight_test.c) */
 
 static volatile LONG pc_state, pc_lost;   /* (SSBU_VK_CACHE_DROP, below: 0 the file's cache in use, 1 dropping, 2 dropped, 3 restoring) */
-/* wait_ms, firm: pc_save_begin's. changed: only when its size is not the file's. 0: not saved, pipelines were being made all the time. */
+/* Is there nothing in the cache (size: the driver's, asked with no pipeline being made) that the file has not? The same size as when the
+ * file last had all of it (pc_covered: at the load, a save put in place, the way back after a drop) - a cache grows with what is new in it - and
+ * the file still there, as long as it was (file: pc_file_size's, asked before the makers are held). Anything else is written. */
+static u64 pc_file_size(void) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    return GetFileAttributesExA(pipeline_cache_path, GetFileExInfoStandard, &a) ? ((u64)a.nFileSizeHigh << 32) | a.nFileSizeLow : 0;
+}
+static int pc_file_has(size_t size, u64 file) { return size && size == pc_covered && pipeline_cache_kept && file == pipeline_cache_kept; }
+/* wait_ms, firm: pc_save_begin's. changed: only when it is not the file's (pc_file_has). 0: not saved, pipelines were being made all the time. */
 static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
     u64 t0 = rt_clock_ns();
     size_t size = 0;
     if (!firm && match_no_save()) return 0;
+    u64 file = changed ? pc_file_size() : 0;
     if (!pc_save_begin(wait_ms, firm)) {
         static volatile LONG told;
         if (firm || InterlockedIncrement(&told) <= 20)
@@ -8589,7 +8598,7 @@ static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
     VkPipelineCache pc = pc_use();
     /* (the cache dropped, or one that could not be loaded again: the file is the whole cache, not this one) */
     if (pc_state || pc_lost || !pc || vkGetPipelineCacheData(device, pc, &size, NULL) != VK_SUCCESS || !size) { pc_done(); pc_save_end(); return 1; }
-    if (changed && pipeline_cache_kept && size == pipeline_cache_kept) {
+    if (changed && pc_file_has(size, file)) {
         pc_done(); pc_save_end();
         fprintf(stderr, "[vulkan] pipeline cache unchanged (%.1f MB): not saved again\n", size / 1048576.0);
         if (due && InterlockedExchange(&made_due, 0)) warm_note_made();
@@ -8669,9 +8678,12 @@ static const char *pipeline_cache_not_ours(const void *data, size_t size) {
     if (memcmp((const u8 *)data + 16, p.pipelineCacheUUID, VK_UUID_SIZE)) return "made by another version of the graphics driver";
     return NULL;
 }
+/* (Its trigger counts pipelines made, those found in the cache too: with every pipeline of a match in it already, 345 MB were copied and
+ * written again after each match. SSBU_VK_SAVE_SAME=1: written all the same, as before.) */
 static void save_job(Job *j) {
     (void)j;
-    if (!pipeline_cache_save(SAVE_WAIT_MS, 0, 0)) InterlockedExchange(&save_again, 1);
+    const char *same = getenv("SSBU_VK_SAVE_SAME");
+    if (!pipeline_cache_save(SAVE_WAIT_MS, 0, !(same && *same == '1'))) InterlockedExchange(&save_again, 1);
     InterlockedExchange(&saving, 0);
 }
 static void pipeline_cache_drop_tick(void);
@@ -8715,13 +8727,14 @@ static int pc_all_saved(u64 *made) {
     *made = ~0ull;
     if (e && *e == '1') return 1;
     int room = 0;
+    u64 file = pc_file_size();
     for (int k = 0; k < 3 && !room; k++) room = pc_save_begin(SAVE_WAIT_MS, SAVE_ASK);
     if (!room) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, pipelines are being made\n"); return 0; }
     *made = pc_made_now();
     size_t size = pc_size_of(pc_use());
     pc_done();
     pc_save_end();
-    if (size && pipeline_cache_kept && size == pc_covered) return 1;
+    if (pc_file_has(size, file)) return 1;
     fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the file has not all of the pipeline cache (%.1f MB, the file's %.1f MB): saved after the match\n",
             size / 1048576.0, pc_covered / 1048576.0);
     return 0;
