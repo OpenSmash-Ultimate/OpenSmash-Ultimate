@@ -1322,7 +1322,7 @@ def write_romfs_cfg(game, keys, the_program):
         run([sys.executable, os.path.join("tools", "nca.py"), "romfs-cfg", *nca_ref(program), "--keys", keys, "--out", cfg],
             f"The game data inside {gamefiles.where(program)} can't be read in place (see above). Put the game's data in "
             f"{game} as romfs.bin: unencrypted, with the 13.0.5 update applied (setup guide part 2).")
-    elif state == "encrypted" and data_in_place():   # (no decrypted copy: read where it is, decrypted as read)
+    elif state == "encrypted" and data_in_place() and not decrypted_copy(program):   # (no decrypted copy: read where it is, decrypted as read)
         log(f"  {gamefiles.where(program)}: the game's data read in place, decrypted as it is read (SSBU_DATA_IN_PLACE=1: "
             "no copy; the file must stay where it is)")
         run([sys.executable, os.path.join("tools", "nca.py"), "romfs-cfg", *nca_ref(program), "--keys", keys, "--out", cfg, "--in-place"],
@@ -1340,7 +1340,7 @@ def write_romfs_cfg(game, keys, the_program):
                          f"OpenSmash also needs the game itself (its program .nca, or its .nsp) in {game}, next to it."
                          + (" " + hint if hint else ""))
         base_cfg = os.path.join("dump", "modules", "romfs_base.cfg")
-        if base["romfs"] != "plain" and data_in_place():   # (the base read where it is: no decrypted copy of it)
+        if base["romfs"] != "plain" and data_in_place() and not decrypted_copy(base):   # (the base read where it is: no decrypted copy of it)
             log(f"  {gamefiles.where(base)}: the game's own data read in place, decrypted as it is read (SSBU_DATA_IN_PLACE=1: "
                 "no copy; the file must stay where it is)")
             base_ref = [*nca_ref(base), "--in-place"]
@@ -1423,11 +1423,19 @@ def unverified_warning(report):
             "merged in, gives data with every block confirmed.")
 
 
+def decrypted_copy(record):
+    """The whole decrypted copy of this NCA an older set-up made in dump/modules, or None. The data set up again (a check cut
+    short, a repair) reads it as before, whatever "Save disk space" says: read from the game's own file instead, its 14 GB
+    would stay there, read by nothing."""
+    out = os.path.join(MODULES, f"{record['kind']}-{record['title_id'].lower()}.nca")
+    return out if os.path.isfile(out) and os.path.getsize(out) == record["size"] else None
+
+
 def decrypt_once(record, keys):
     """The NCA decrypted into dump/modules, for reading in place; kept once it is complete."""
     import gamefiles
     out = os.path.join(MODULES, f"{record['kind']}-{record['title_id'].lower()}.nca")
-    if os.path.isfile(out) and os.path.getsize(out) == record["size"]:
+    if decrypted_copy(record):
         log(f"  {os.path.relpath(out, ROOT)}: already decrypted")
         return out
     log(f"  decrypting {gamefiles.where(record)} into {os.path.relpath(out, ROOT)} ({record['size'] / 2**30:.1f} GB: "
