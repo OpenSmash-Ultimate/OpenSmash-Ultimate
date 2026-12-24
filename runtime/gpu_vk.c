@@ -4979,6 +4979,10 @@ int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag
 #define MATCH_NONE_MS 180000
 #define MATCH_AFTER_FRAMES 600
 static volatile LONG match_on, match_new, match_no_fight;
+/* A networked match the games did not agree on (vk_match_refused) goes on with the game's own netcode, or never comes: the other game is
+ * gone. Then nothing of it has been heard for 15 s (net_match_now), and once that has lasted another 15 s the match is over. */
+#define MATCH_GONE_MS 15000
+static volatile LONG match_net, match_refused;
 static volatile LONG64 match_since;
 /* No save of the pipeline cache from a match's set-up until it is over, the close apart (pipeline_cache_tick, pipeline_cache_save): on
  * a slow disk one took 2-12 s, inside a match's loading. SSBU_VK_SAVE_MATCH=0: only not in its fight, as before. */
@@ -5003,8 +5007,14 @@ static void match_tick(void) {   /* (each frame's end, the drawing thread) */
         return;
     }
     if (!game_fight_on()) clear = 1;
-    u64 none = GetTickCount64() - (u64)match_since;
+    static u64 gone;
+    u64 now = GetTickCount64(), none = now - (u64)match_since;
+    if (!match_refused || fought || net_match_now()) gone = 0;
+    else if (!gone) gone = now;
+    if (gone && now - gone >= MATCH_GONE_MS) none = MATCH_NONE_MS;
     if (fought ? ++off < (game_fight_stale() ? 60 : MATCH_AFTER_FRAMES) : none < MATCH_NONE_MS) return;
+    gone = 0;
+    InterlockedExchange(&match_refused, 0);
     if (!fought) InterlockedExchange(&match_no_fight, 1);   /* (pipeline_cache_drop_tick) */
     InterlockedExchange(&match_on, 0);
     InterlockedExchange(&warm_parked, 0);
@@ -6572,16 +6582,15 @@ static void memory_cleanup_start(void);   /* (below, with the pipeline cache's d
 void vk_match_setup(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("SSBU_VK_NET_PARK"); on = !(e && *e == '0'); }
+    InterlockedExchange(&match_net, 1);
     match_begin("a networked one is being set up");
     if (on && warm_background()) InterlockedExchange(&warm_parked, 2);
 }
-/* (hle_rb_core.c) The games did not agree: the match may go on with the game's own netcode, and its loading (vk_match_wait) then counts
- * anew, or it may never come (the other one gone). Then the warm threads and the saves go on after half a minute, not three. */
-#define MATCH_REFUSED_MS 30000
-void vk_match_refused(void) {
-    if (match_on) InterlockedExchange64(&match_since, (LONG64)(GetTickCount64() - (MATCH_NONE_MS - MATCH_REFUSED_MS)));
-}
+/* (hle_rb_core.c) The games did not agree on it: match_tick watches whether the other one is still there. (Called for every match that is
+ * not rollback's, one of this game alone too: match_net.) */
+void vk_match_refused(void) { InterlockedExchange(&match_refused, InterlockedExchange(&match_net, 0)); }
 void vk_match_wait(void) {
+    if (InterlockedExchange(&match_net, 0)) InterlockedExchange(&match_refused, 0);   /* (agreed) */
     match_begin("it is set up");
     InterlockedCompareExchange(&warm_parked, 1, 2);   /* (its own are made now) */
     match_pipelines_wait();
