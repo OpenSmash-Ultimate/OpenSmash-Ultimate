@@ -1248,7 +1248,7 @@ extern volatile u32 fp_test_mode;
  * first DESYNC on, the frames after it and after each resync go to the log, AP_AFTER of them. Two small stores a frame. */
 #define AP_KEEP 512
 #define AP_AFTER 60
-typedef struct ApartRec { u32 key, ours, was, theirs[RBN_PLAYERS]; u8 final, again; } ApartRec;
+typedef struct ApartRec { u32 key, ours, was, theirs[RBN_PLAYERS]; u8 final, again, old; } ApartRec;   /* (old: ap_old) */
 static ApartRec ap_recs[AP_KEEP];
 static struct { u32 from, to, wait; const char *what; } ap_win[6]; static int ap_nwin;   /* (frames still to be shown; at most 6 windows a fight) */
 static int ap_shown;
@@ -1262,14 +1262,20 @@ static ApartRec *ap_at(u32 key, int make) {
     memset(r, 0, sizeof *r); r->key = key;
     return r;
 }
+/* A rollback at frame `key` takes back the hashes from `from` on, and not every frame run again is hashed again: what stands there is old.
+ * 1: a wrong guess's, not to be compared with anything; 2: a resync's own, what stood there before it - what its count is against. */
+static void ap_old(u32 from, u32 key) {
+    int resync = net_resync_pending || (ap_rs.on && ap_rs.at == key);
+    for (u32 f = from; f <= key; f++) { ApartRec *r = ap_at(f, 0); if (r && r->old != 1) r->old = resync ? 2 : 1; }
+}
 static void ap_ours(u32 key, u32 h) {
     ApartRec *r = ap_at(key, 1);
     if (!r) return;
     /* (a resync's count: each of its frames once, against what stood there before. One hashed on a guess counts too, if its pads were in
      * when the resync ran: a wrong guess never corrected is what a resync is for. The newest frames, still guessed then, do not) */
-    if (ap_rs.on && r->ours && key >= ap_rs.from && key <= ap_rs.conf && key > ap_rs.last) { ap_rs.last = key; ap_rs.again++; ap_rs.same += h == r->ours; }
+    if (ap_rs.on && r->ours && r->old != 1 && key >= ap_rs.from && key <= ap_rs.conf && key > ap_rs.last) { ap_rs.last = key; ap_rs.again++; ap_rs.same += h == r->ours; }
     if (r->final) { r->was = r->ours; r->again = 1; }
-    r->ours = h; r->final = rbn_confirmed() >= key;
+    r->ours = h; r->old = 0; r->final = rbn_confirmed() >= key;
 }
 static void ap_theirs(int p, u32 key, u32 h) { ApartRec *r = ap_at(key, 1); if (r) r->theirs[p] = h; }
 static void ap_compared(u32 f, int alike) {
@@ -1282,12 +1288,13 @@ static void ap_window(u32 from, u32 to, const char *what) {
     ap_shown++; ap_win[ap_nwin].from = from; ap_win[ap_nwin].to = to; ap_win[ap_nwin].wait = to + 30; ap_win[ap_nwin++].what = what;   /* (+ 30: the other game's hashes come later) */
 }
 static void ap_frames(u32 from, u32 to, const char *what) {
-    fprintf(stderr, "[rb]   both games' hashes, logic frames %u..%u (%s). ours = alike, ours/theirs apart, ? not heard; r: ran again here with its real pads and came out the same, R: different; g: hashed on a guess alone\n", from, to, what);
+    fprintf(stderr, "[rb]   both games' hashes, logic frames %u..%u (%s). ours = alike, ours/theirs apart, ? not heard, - run again and not hashed since; r: ran again here with its real pads and came out the same, R: different; g: hashed on a guess alone\n", from, to, what);
     char t[256]; size_t k = 0; int n = 0; t[0] = 0;
     for (u32 f = from; f <= to; f++) {
         const ApartRec *r = ap_at(f, 0);
         if (r && r->ours) for (int p = 0; p < net_n; p++) {
             if (p == net_local) continue;
+            if (r->old) { k += (size_t)snprintf(t + k, sizeof t - k, " %u:-", f); if (++n % 6 == 0) { fprintf(stderr, "[rb]    %s\n", t); k = 0; t[0] = 0; } continue; }
             k += (size_t)snprintf(t + k, sizeof t - k, " %u:%08x", f, r->ours);
             if (!r->theirs[p]) k += (size_t)snprintf(t + k, sizeof t - k, "?");
             else if (r->theirs[p] == r->ours) k += (size_t)snprintf(t + k, sizeof t - k, "=");
@@ -2364,6 +2371,7 @@ static void net_receive(u32 key) {
     u32 bad = rbn_take_mismatch();
     if (bad) {
         for (u32 f = bad; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;   /* (bad too: M6, net_final_frame) */
+        ap_old(bad, key);
         rbn_put_mismatch(bad);
     }
 }
@@ -3657,6 +3665,7 @@ static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
      * alike. A guess made otherwise, a stick carried on, must clear from found + 1 again) */
     catch_hash_from = m;
     for (u32 f = m; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;
+    ap_old(m, key);
     pending_fast = depth;
     ring_load_t0 = now_ms();
     bn_mark("load", m);
@@ -3675,6 +3684,7 @@ static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
         int d = (int)(key - tag);
         net_rollbacks++; net_rerun += d; net_depth[d < 15 ? d : 15]++; net_older++;
         for (u32 f = tag + 1; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;
+        ap_old(tag + 1, key);
         pending_fast = d;
         rb_hist_add(key, tag, 1);
         rb_load_age(c, frame, older);   /* (returns only if refused) */
