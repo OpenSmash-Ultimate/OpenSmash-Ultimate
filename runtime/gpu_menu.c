@@ -1491,8 +1491,8 @@ static void build(void)
             else
                 snprintf(r->value, sizeof r->value, ui_text("Auto"));
         }
-#if defined(_WIN32) || defined(__linux__)   /* (rollback netplay: hle_rb_core.c) */
-        {   int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows; Linux only with SSBU_RB_LINUX=1, 0.6.1) */
+        {   /* (rollback netplay: hle_rb_core.c) */
+            int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows and macOS; Linux only with SSBU_RB_LINUX=1, 0.6.1) */
             if (kernel_rb_auto_allowed()) {
                 r = add(R_NET_ROLLBACK, K_CHOICE, W_RESTART, "Rollback netcode",
                         "On: Quickplay and Local Wireless room matches are played with rollback when the other player has it on too (your inputs answer at once). Off: the game's own netcode.");
@@ -1503,11 +1503,14 @@ static void build(void)
                 snprintf(r->value, sizeof r->value, "%s", on_off(0));
             }
         }
-#endif
         for (int i = 1; i < nrows; i++)
         {
             if (rows[i].id == R_NET_COPY_CODE || (rows[i].id == R_NET_ROLLBACK && rows[i].kind == K_INFO))
                 continue; /* (no setting: nothing overrides it) */
+#ifdef __APPLE__
+            if (rows[i].id == R_NET_ROLLBACK && launcher)
+                continue; /* (every start names the lobby in SSBU_NET_RELAY, tools/mac/launch.sh, which says nothing about this row) */
+#endif
             if (launcher)
                 snprintf(rows[i].note, sizeof rows[i].note, "%s", launcher);
             else if (!settings_online())

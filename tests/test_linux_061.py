@@ -16,9 +16,9 @@ class LinuxRollbackOff(unittest.TestCase):
     def test_switch(self):
         k = read("runtime", "kernel.c")
         allowed = k[k.index("int kernel_rb_auto_allowed(void) {"):k.index("int kernel_rb_switch(void) {")]
-        self.assertRegex(allowed, r"#if defined\(_WIN32\)\s+return 1;", "Windows unchanged")
+        self.assertRegex(allowed, r"#if defined\(_WIN32\)[^\n]*\s+return 1;", "Windows unchanged")
         self.assertIn('getenv("SSBU_RB_LINUX")', allowed)
-        self.assertRegex(allowed, r"#else\s+return 0;", "macOS: never by itself, as before")
+        self.assertRegex(allowed, r"#if[^\n]*defined\(__APPLE__\)\s+return 1;", "macOS: by default too, since 0.6.4")
         switch = k[k.index("int kernel_rb_switch(void) {"):]
         switch = switch[:switch.index("\n}\n")]
         self.assertLess(switch.index('getenv("SSBU_RB")'), switch.index("kernel_rb_auto_allowed()"), "SSBU_RB=1 still turns it on")

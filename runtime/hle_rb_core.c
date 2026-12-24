@@ -20,7 +20,7 @@
  * guest thread is asleep in kwait (kernel_rb_census), which threads were not, and the fibers. */
 #if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
 /* Rollback netplay's savestates copy host stacks and the platform layer's fiber blocks: it is
- * built for Windows, Linux and macOS (there on with SSBU_RB=1 only: kernel.c, kernel_rb_switch).
+ * built for Windows, Linux and macOS (on by default online there too since 0.6.4: kernel.c, kernel_rb_auto_allowed).
  * Elsewhere these stand-ins keep the other files and the wraps (hle_rb_wraps.c) as they are with
  * it off. */
 #include <string.h>

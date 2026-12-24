@@ -633,9 +633,10 @@ int kernel_rb_online;
  * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
  * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
  * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
- * Rollback netcode says so (gpu_menu.c). macOS: no, SSBU_RB=1 only (its rollback is new). */
+ * Rollback netcode says so (gpu_menu.c). macOS: yes since 0.6.4 (up to 0.6.3 with SSBU_RB=1 only); the way back is
+ * Windows': that row, or SSBU_RB=0. */
 int kernel_rb_auto_allowed(void) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     return 1;
 #elif defined(__linux__)
     const char *l = getenv("SSBU_RB_LINUX");
@@ -655,7 +656,7 @@ int kernel_rb_switch(void) {
     v = getenv("SSBU_RUNAHEAD");   /* (run-ahead needs the savestates) */
     return v && atoi(v) > 0;
 #else
-    return 0;   /* (macOS: only when asked for, above) */
+    return kernel_rb_online;   /* (macOS: run-ahead, which nobody's settings turn on, was never tried there) */
 #endif
 }
 

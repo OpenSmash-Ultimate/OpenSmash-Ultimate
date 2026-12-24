@@ -379,5 +379,5 @@ launchers share `tools/mac/launch.sh`.
 | **Game version** | **13.0.5**, the only one OpenSmash builds, runs its opening movie, the menus and full matches with four fighters at 60 fps (on an M4 MacBook Air with 16 GB). |
 | **Graphics** | A new Metal renderer. The shaders the game is known to use are compiled before a match needs them. |
 | **Controllers, sound** | Through SDL3, as on Windows. Testing with real pads has been limited. |
-| **Multiplayer** | The same online lobby and private rooms as on Windows and Linux. Matches between a Mac and a Linux PC on a home network have stayed in step in tests; over the internet, and with many other computers, it has been tried little. |
+| **Multiplayer** | The same online lobby and private rooms as on Windows and Linux. Rollback is on by default as on Windows (the game's settings, **Online > Rollback netcode**, turn it off); a match uses it when the other player has it on too. Matches between a Mac and a Linux PC on a home network have stayed in step in tests; over the internet, and with many other computers, it has been tried little. |
 | **Macs** | Apple silicon with macOS 14.5 or newer. Not tried yet: M1 to M3, a Mac with 8 GB, and OpenSmash on an external disk. Intel Macs aren't supported. |
