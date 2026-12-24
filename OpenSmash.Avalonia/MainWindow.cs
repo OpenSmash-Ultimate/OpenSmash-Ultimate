@@ -258,6 +258,7 @@ public sealed partial class MainWindow : Window
         finally{_shaderPriority=null;_installerInput=null;_installerCancel.Dispose();_installerCancel=null;Surface.EndInstall(exit);
             if(_beta!=null){var (wrong,step)=Surface.InstallFailureInfo();BetaOver(p,exit==0,exit,exit==130?"stopped":wrong,step,p.PathIn("build","logs","installer_window.log"));}
             if(exit!=0&&exit!=130&&!_closeAfterInstall)ReportInstallStop(p,exit);Surface.SetProject(p);if(_closeAfterInstall)Close();}
+        if(exit==0&&!_closeAfterInstall)Surface.SayUnconfirmed();
         if(exit==0&&options.Shaders&&OperatingSystem.IsLinux())_=AskShaders();
     }
     async Task Play()

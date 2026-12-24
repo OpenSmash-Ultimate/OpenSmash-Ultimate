@@ -1,6 +1,8 @@
 {
   "name": "日本語",
   "messages": {
+    "SOME GAME FILES ARE NOT CONFIRMED": "確認できないゲームファイルがあります",
+    "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.": "ゲームに古い更新データが組み込まれているため、一部のゲームファイルを確認できませんでした。一部のファイターの見た目がおかしくなったり、オンライン対戦の同期がずれたりすることがあります。対処法：自分で吸い出した元のバージョンのデータを 13.0.5 の更新データと一緒に使うか、13.0.5 がすでに含まれたデータを使ってください。",
     "Settings": "設定",
     "Play": "プレイ",
     "Mods": "MOD",
