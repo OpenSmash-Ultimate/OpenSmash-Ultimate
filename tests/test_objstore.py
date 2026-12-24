@@ -1,0 +1,125 @@
+"""tools/linux/objstore.py: the Linux build's objects packed between two builds, and the free space the Linux setup asks for.
+Made-up objects, on any system."""
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "linux")]
+import install_linux as il  # noqa: E402
+import objstore  # noqa: E402
+
+OBJECTS = {"build/main/g0001_occ.o": 90000, "build/nro/lua2cpp_fox/g0001_occ.o": 50000, "build-linux/main/g_module.o": 70000,
+           "build-linux/rt/host.o": 20000, "build-linux/rt/small.o": 100}
+OTHERS = {"build/main/g0001.c": 9000, "build/main/occ.tsv": 9000, "build/main/g0002_occ.obj": 9000, "build/other.o": 9000,
+          "build-linux/ssbu": 9000, "deps/vkd3d/a.o": 9000}
+
+
+class Store(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tree, self.said = Path(d.name), []
+        for k, (n, size) in enumerate({**OBJECTS, **OTHERS}.items()):
+            p = self.tree / n
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(bytes([k + 1]) * size)
+            os.utime(p, ns=(10**18 + k, 10**18 + 1000 * k))
+        self.before = self.all()
+
+    def all(self):
+        return {p.relative_to(self.tree).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns // 1000) for p in self.tree.rglob("*") if p.is_file()}
+
+    def pack(self):
+        return objstore.pack(str(self.tree), self.said.append)
+
+    def unpack(self):
+        return objstore.unpack(str(self.tree), self.said.append)
+
+    def test_there_and_back(self):
+        self.assertGreater(self.pack(), 200000)
+        names = set(self.all())
+        big = {n for n, size in OBJECTS.items() if size >= objstore.MIN_SIZE}
+        self.assertEqual(names, set(self.before) - big | {n + ".zst" for n in big})
+        self.assertEqual(self.pack(), 0)
+        self.assertEqual(self.unpack(), len(big))
+        self.assertEqual(self.all(), self.before)   # (content and dates: build_linux.py goes by both)
+        self.assertEqual(self.unpack(), 0)
+
+    def test_killed_between_the_two(self):
+        self.pack()
+        packed = self.tree / "build/main/g0001_occ.o.zst"
+        plain = packed.with_suffix("")
+        plain.write_bytes(b"a newer one")             # (both there: the plain one counts)
+        for n in ("build/main/g0001_occ.o.zst.new", "build-linux/rt/host.o.new"):
+            (self.tree / n).write_bytes(b"half")
+        self.unpack()
+        self.assertEqual(plain.read_bytes(), b"a newer one")
+        self.assertEqual(set(self.all()), set(self.before))
+
+    def test_one_cut_short_is_made_again(self):
+        self.pack()
+        packed = self.tree / "build-linux/rt/host.o.zst"
+        packed.write_bytes(packed.read_bytes()[:9])
+        self.unpack()
+        self.assertEqual(set(self.all()), set(self.before) - {"build-linux/rt/host.o"})
+        self.assertTrue(any("host.o cannot be read back" in line for line in self.said))
+
+    def test_a_full_disk_loses_nothing(self):
+        with mock.patch.object(objstore, "write", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.pack(), 0)
+            self.assertEqual(self.all(), self.before)
+        self.assertIn("stay as they are", self.said[-1])
+        self.pack()
+        packed = self.all()
+        with mock.patch.object(objstore, "write", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+            self.unpack()
+        self.assertEqual(self.all(), packed)
+
+    def test_after_a_link(self):
+        with mock.patch.dict(os.environ), mock.patch.object(objstore, "pack", return_value=7) as pack:
+            for n in ("SSBU_STORE_OBJECTS", "OPENSMASH_SAVE_DISK_DEFAULT"):
+                os.environ.pop(n, None)
+            self.assertEqual(objstore.after_link(str(self.tree)), 7)
+            os.environ["SSBU_STORE_OBJECTS"] = "0"
+            self.assertEqual(objstore.after_link(str(self.tree)), 0)
+            os.environ.pop("SSBU_STORE_OBJECTS")
+            (self.tree / "config").mkdir()
+            (self.tree / "config" / "save_disk.txt").write_text("off\n")
+            self.assertEqual(objstore.after_link(str(self.tree)), 0)
+            self.assertEqual(pack.call_count, 1)
+
+    def test_unpacked_before_anything_looks(self):
+        text = (ROOT / "tools" / "build_game.py").read_text(encoding="utf-8")
+        body = text[text.index("def build_linux_program"):]
+        self.assertLess(body.index("objstore.unpack("), body.index('"recomp.py"'))
+        text = (ROOT / "tools" / "linux" / "build_linux.py").read_text(encoding="utf-8")
+        body = text[text.index("\ndef main():"):]
+        self.assertLess(body.index("objstore.unpack("), body.index("link_only()"))
+        self.assertLess(body.index("ok = link()"), body.index("objstore.after_link("))
+
+
+class Room(unittest.TestCase):
+    def need(self, ready, ours=True, saving=True, **held):
+        import occ_build
+        import save_disk
+        with mock.patch.object(occ_build, "mode", return_value="hot" if ours else ""), mock.patch.object(save_disk, "saving", return_value=saving):
+            return il.build_need_gb({k.replace("_", "-"): v for k, v in held.items()}, ready, "x")
+
+    def test_a_first_setup(self):
+        self.assertEqual(self.need(False), 14)
+        self.assertEqual(self.need(False, ours=False), 20)
+        self.assertEqual(self.need(False, saving=False), 30)
+        self.assertEqual(self.need(False, dump=4), 10)   # (one stopped on the way)
+
+    def test_an_update(self):
+        self.assertEqual(self.need(True, dump=5, build=0.5, build_linux=1.2), 4)               # (23 before)
+        self.assertEqual(self.need(True, ours=False, dump=5, build=6, build_linux=3), 6 - 1)   # (14 less what the build holds)
+        self.assertEqual(self.need(True, ours=False, dump=18, build=9, build_linux=4), 4)      # (34 GB there: 0 before)
+
+
+if __name__ == "__main__":
+    unittest.main()

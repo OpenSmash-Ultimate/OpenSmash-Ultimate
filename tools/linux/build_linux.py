@@ -662,6 +662,8 @@ def main():
     if not modules():
         raise SystemExit(f"no recompiled game in {os.path.join(PORT, 'build')} (tools/recomp.py all)")
     print(f"game tree: {PORT}")
+    import objstore
+    objstore.unpack(PORT)   # (build_game.py did it before the C was written; a run by hand)
     if "--runtime-only" not in sys.argv:
         use_tree()
     if "--link-only" in sys.argv:
@@ -689,7 +691,9 @@ def main():
         shown.begin("link")
         ok = link()
         shown.end("link")
-        return ok
+    if ok and HOST_LINUX:
+        objstore.after_link(PORT)
+    return ok
 
 
 if __name__ == "__main__":

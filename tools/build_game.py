@@ -2259,6 +2259,9 @@ def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
              f"{max(1, jobs // 2)}")
     log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
+    linux_toolchain()   # (tools/linux on the path)
+    import objstore
+    objstore.unpack(ROOT, log=lambda line: log("  " + line))   # (before anything looks whether an object is there)
     log("  the game's code, as C:")
     run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
          "--jobs", str(gen_jobs or jobs), "--generate-only"],
