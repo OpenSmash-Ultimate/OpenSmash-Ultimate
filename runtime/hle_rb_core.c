@@ -6130,10 +6130,15 @@ static void quit_watch_arm_gn(void) {
             quit_errq_orig ? "yes" : "no");
 }
 int rb_movie_ready(void);   /* (hle_rb_movie.c: Final Smash movies by the logic frame) */
+#ifdef __linux__
+int rt_ww_whole(void);      /* (linux/win32.c: 0 when some guest memory's writes are seen by nobody) */
+#else
+static int rt_ww_whole(void) { return 1; }
+#endif
 static void online_here(void) {
     static double last;
     double t = now_ms();
-    if (t - last < 250.0 || t < here_quiet_until || !rb_movie_ready()) return;
+    if (t - last < 250.0 || t < here_quiet_until || !rb_movie_ready() || !rt_ww_whole()) return;
     last = t;
     u32 ips[8];
     int n = net_recent_peers(ips, 8, 3000);
@@ -6161,6 +6166,10 @@ static int online_setup_try(u64 st) {
     } else peers = net_recent_peers(seen, 8, 30000);
     if (!rb_movie_ready()) {
         fprintf(stderr, "[rb] online: Final Smash movies cannot follow the logic frame here (movie frames: NOT on): the game's own netcode plays this match\n");
+        return 0;
+    }
+    if (!rt_ww_whole()) {
+        fprintf(stderr, "[rb] online: some of the game's memory is not watched for writes ([mem] above): the game's own netcode plays this match\n");
         return 0;
     }
     if (!readable(st, 0x460)) return 0;

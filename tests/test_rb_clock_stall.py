@@ -209,7 +209,7 @@ class MovieHooksMissing(unittest.TestCase):
         self.assertLess(s.index('played here alone'), ready)   # a match with no other game is no matter of netcode
         self.assertLess(ready, s.index('if (peers != 1) {'))
         self.assertLess(ready, s.index('rbl_relay_online('))
-        self.assertIn('|| !rb_movie_ready()) return;', core)   # and no HERE, so the other game does not wait on
+        self.assertIn('|| !rb_movie_ready() || !rt_ww_whole()) return;', core)   # and no HERE, so the other game does not wait on
 
 
 if __name__ == '__main__':

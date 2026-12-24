@@ -1209,9 +1209,14 @@ const char *rt_ww_mode(void) {
     return ww_mode == WW_SCAN ? "kernel (userfaultfd + PAGEMAP_SCAN)" : "page protection (fallback)";
 }
 
+/* 0: an area's registration failed after the start. The kernel was to list the written pages of all of them; now nothing watches
+ * some, and a savestate would miss what is written there (hle_rb_core.c: no rollback online then). */
+static int ww_lost;
+int rt_ww_whole(void) { return !ww_lost; }
+
 static void ww_register(u64 base, u64 size) {
     ww_init();
-    if (nareas == RT_WW_AREAS) { fprintf(stderr, "[mem] too many write-watched areas\n"); return; }
+    if (nareas == RT_WW_AREAS) { fprintf(stderr, "[mem] too many write-watched areas\n"); ww_lost = 1; return; }
     struct WatchArea *a = &areas[nareas];
     u64 pages = size / PAGE;
     a->committed = calloc(1, pages / 8 + 1);
@@ -1224,6 +1229,7 @@ static void ww_register(u64 base, u64 size) {
         if (ioctl(uffd, UFFDIO_REGISTER, &reg)) {
             fprintf(stderr, "[mem] userfaultfd registration failed (errno %d): using page protection\n", errno);
             ww_mode = WW_PROTECT;
+            ww_lost = 1;
         }
     }
     nareas++;

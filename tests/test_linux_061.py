@@ -34,6 +34,19 @@ class LinuxRollback(unittest.TestCase):
         self.assertIn('"[rb] rollback netplay off: the game\'s own netcode (%s)\\n"', c)
         self.assertNotIn("off on Linux for now", c)
 
+    def test_unwatched_memory(self):
+        """An area whose registration failed after the start is watched by nobody: no rollback online then, nor a HERE for it."""
+        w = read("runtime", "linux", "win32.c")
+        reg = w[w.index("static void ww_register(u64 base, u64 size) {\n"):]
+        reg = reg[:reg.index("\n}\n")]
+        self.assertEqual(reg.count("ww_lost = 1;"), 2, "no room for it, or the kernel refused it")
+        self.assertIn("int rt_ww_whole(void) { return !ww_lost; }", w)
+        c = read("runtime", "hle_rb_core.c")
+        here = c[c.index("static void online_here(void) {"):]
+        self.assertIn("|| !rt_ww_whole()) return;", here[:here.index("\n}\n")])
+        setup = c[c.index("static int online_setup_try(u64 st) {"):]
+        self.assertLess(setup.index("if (!rt_ww_whole()) {"), setup.index("rbl_relay_online("))
+
     def test_menu(self):
         m = read("runtime", "gpu_menu.c")
         self.assertIn("if (kernel_rb_auto_allowed()) {", m)
