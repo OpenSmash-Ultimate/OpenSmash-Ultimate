@@ -25,7 +25,7 @@ public sealed partial class ClassicSurface
                 done += step.Est * fraction;
             }
             // Linux shader preparation runs separately after the backend finishes (the Mac's is part of its build).
-            if (_optShaders && Project?.Platform is not (OpenSmash.Core.DesktopPlatform.Windows or OpenSmash.Core.DesktopPlatform.MacOS)
+            if (Project?.Platform is not (OpenSmash.Core.DesktopPlatform.Windows or OpenSmash.Core.DesktopPlatform.MacOS)
                 && !_steps.Any(step => step.Id == "shaders")) total += 600;
             if (total > 0) _overallProgress = Math.Max(_overallProgress, Math.Min(.99, done / total));
         }

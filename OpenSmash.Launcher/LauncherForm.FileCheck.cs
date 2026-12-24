@@ -91,9 +91,7 @@ public partial class LauncherForm
             });
             if (left.Any(p => p.Repair == FileRepair.Shaders) && !left.Any(p => p.Repair != FileRepair.Shaders))
             {
-                _shaderPrompt = true;   // (the launcher's own Prepare Shaders prompt: the priority is the player's to pick)
-                PlayPopup();
-                Invalidate();
+                AskShadersIfNeeded();   // (LauncherForm.ShaderGate.cs: prepared now, Play shut until they are)
                 return;
             }
             UiLocale.Message(left.Count == 0 ? "Repaired. " + FileCheck.Report(left) : "Still to look at:\n" + FileCheck.Report(left), "Verify game files");

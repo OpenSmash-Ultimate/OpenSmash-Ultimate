@@ -1282,6 +1282,23 @@
     "Send the logs with a report code.": "发送日志并附上报告代码。",
     "PLAY RANKED": "开始排位",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "请先关闭 SSBU Arena 的游戏：之后 OpenSmash 会更新。",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena 正在设置中。完成后请更新 OpenSmash。"
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena 正在设置中。完成后请更新 OpenSmash。",
+    "PREPARING SHADERS": "正在准备着色器",
+    "PREPARING SHADERS  ·  Play opens when they are done": "正在准备着色器  ·  完成后即可开始游戏",
+    "TRY AGAIN": "重试",
+    "CLOSE": "关闭",
+    "What happened?": "发生了什么？",
+    "CHECKING THE SHADERS": "正在检查着色器",
+    "The shaders could not be prepared.": "无法准备着色器。",
+    "The shaders could not be prepared. Press to see why.": "无法准备着色器。点按查看原因。",
+    "Play opens when they are done.": "完成后即可开始游戏。",
+    "PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.": "仍然游玩：缺少的着色器会在加载画面中生成，加载时间会变长。",
+    "The shaders are prepared after the build, before the first start: Play opens when they are done.": "着色器会在构建之后、首次启动之前准备。完成后即可开始游戏。",
+    "less than a minute left": "剩余不到 1 分钟",
+    "The disk is full. Free some space, then press TRY AGAIN. What is done is kept.": "磁盘已满。请先释放一些空间，然后按“重试”。已完成的部分会保留。",
+    "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN.": "准备着色器时显卡驱动停止了工作。请更新驱动或重启电脑，然后按“重试”。",
+    "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again.": "无法开始准备：OpenSmash 的某个文件缺失或被阻止。请按“重试”，或重新运行更新。",
+    "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN.": "未找到支持 Vulkan 的显卡。请更新显卡驱动，然后按“重试”。",
+    "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.": "着色器的准备已停止。按“重试”会从停止的地方继续。"
   }
 }

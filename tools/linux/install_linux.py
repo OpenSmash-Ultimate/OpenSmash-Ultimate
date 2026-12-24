@@ -1470,6 +1470,16 @@ def start_install_sh(command):
     os.execvp(command[0], command)
 
 
+def step_shaders():
+    """Every shader before the first start. From the launcher's window (SSBU_GUI_INSTALL) the launcher does it, with its bar and
+    PLAY shut until they are made. Stopped or failed: what is made is kept, and the game waits for the rest before its menu."""
+    if os.environ.get("SSBU_GUI_INSTALL") == "1" or os.environ.get("OPENSMASH_SHADERS_AUTO") == "0":
+        return
+    print("\nThe shaders are made now, before the first start (Ctrl+C stops it; what is made is kept).", flush=True)
+    if subprocess.call(["bash", os.path.join(ROOT, "launchers", "prepare-shaders.sh"), "--priority", "high"]) != 0:
+        print("The shaders are not all made (see above). The next start of the game goes on with them.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="install-opensmash.sh", description="Set up OpenSmash on Linux in one go.")
     ap.add_argument("--game", help="the folder with the game's files (found or asked)")
@@ -1535,7 +1545,7 @@ def main(argv=None):
         print()
         print("Done. Start the game with ./play-ssbu.sh, or OpenSmash in your applications menu." if built else "Setup done.")
         if built:
-            print("To make the game's shaders in advance (no hitch when an effect shows first): bash launchers/prepare-shaders.sh")
+            step_shaders()
         return 0
     except Stop as e:
         print(f"\nERROR: {e}")

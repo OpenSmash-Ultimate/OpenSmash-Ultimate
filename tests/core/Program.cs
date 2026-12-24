@@ -400,7 +400,7 @@ static class Program
             Put("dump/modules/arcropolis.reloc.bin");
             Put("dump/modules/romfs.cfg", "layered\n" + Path.Combine(root, "dump", "modules", "romfs.layers") + "\n" + xci + "\n" + Path.Combine(root, "dump", "modules", "romfs_patch.bin") + "\n");
             Put("dump/skyline/plugins.txt", "arcropolis\n");
-            Put("dump/shadercache/complete.txt", "version 10\nspirv g1\n");
+            Put("dump/shadercache/prepared.json", "{\"state\": \"ready\"}\n");
             Put("build/ssbu.exe", "MZ");
             Put("build/ssbu_glslang.dll", "MZ");
             var bad = FileCheck.Check(root);
@@ -454,7 +454,7 @@ static class Program
             Check(bad.Count == 1 && bad[0].Area == "Build" && bad[0].Repair == FileRepair.Build, "file check: no game program built: " + FileCheck.Report(bad));
             Put("build/ssbu.exe", "MZ");
             File.Delete(Path.Combine(root, "dump", "modules", "arcropolis.reloc.bin"));
-            File.Delete(Path.Combine(root, "dump", "shadercache", "complete.txt"));
+            File.Delete(Path.Combine(root, "dump", "shadercache", "prepared.json"));
             bad = FileCheck.Check(root);
             Check(bad.Any(p => p.Repair == FileRepair.Plugins) && bad.Any(p => p.Repair == FileRepair.Shaders), "file check: a plugin not built in, shaders not prepared: " + FileCheck.Report(bad));
             Check(FileCheck.Repairs(bad).SequenceEqual(new[] { FileRepair.Build, FileRepair.Plugins, FileRepair.Shaders }), "file check: the repairs in their order");
@@ -1484,6 +1484,7 @@ static class Program
         FileChecks();
         BuildCommitChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
+        ShaderGateChecks.Run(Check);   // (0.6.4: Play is shut until the shaders are prepared, ShaderGateChecks.cs)
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,

@@ -59,7 +59,7 @@ namespace OpenSmash.Launcher
 
         // Options
         bool _optShortcuts = true, _optUpdates = true, _optRuntime = true, _optFast, _optDry;
-        bool _optFirewall = true, _optShaders = true, _optLicense = true;
+        bool _optFirewall = true, _optLicense = true;
         string _gamePath = "", _keysPath = "", _fwPath = "", _onlineName = "";
         string _gameStatus = "Looking…", _keysStatus = "Looking…", _fwStatus = "Looking…";
         bool? _gameOk, _keysOk, _fwOk;
@@ -746,7 +746,7 @@ namespace OpenSmash.Launcher
             // that here, for the usual PC. After that, what changed: minutes, mostly the link.
             // one guess each: the build's own bar replaces it as soon as it has a time left)
             if (t.Contains("build the game")) return GameFolder.IsBuilt(_repo) ? 300 : 600;
-            if (t.Contains("shader")) return _optShaders ? 600 : 5;   // (none when not wanted)
+            if (t.Contains("shader")) return 600;
             if (t.Contains("compiler") || t.Contains("python package")) return 180;
             if (t.Contains("fighter")) return 120;
             if (t.Contains("font")) return 90;
@@ -1015,7 +1015,7 @@ namespace OpenSmash.Launcher
             cmd.Append(" -OnlineName '").Append(PsQuote(_onlineName.Trim())).Append("'");
             if (_optShortcuts) cmd.Append(" -Shortcut");
             if (_optFirewall) cmd.Append(" -Firewall");
-            if (_optShaders) cmd.Append(" -Shaders");
+            cmd.Append(" -Shaders");
             if (dry) cmd.Append(" -DryRun");
             if (!_optUpdates) cmd.Append(" -NoUpdate");
             if (_optLicense) cmd.Append(" -AcceptLicense");
@@ -1814,9 +1814,11 @@ namespace OpenSmash.Launcher
             oy += 10 * s;
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
             PaintOption(g, "opt:firewall", "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-            PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
             using (var f = Theme.Body(12 * s))
-                Theme.DrawWrapped(g, "Then the game is built, which takes 10 minutes to an hour. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
+                Theme.DrawWrapped(g, "Then the game is built, which takes 10 minutes to an hour. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
+            oy += 56 * s;
+            using (var f = Theme.Body(12.5f * s))
+                Theme.DrawWrapped(g, "The shaders are prepared after the build, before the first start: Play opens when they are done.", f, Theme.Muted, rx + 16 * s, oy, rightW - 32 * s, oh - 8 * s);
             oy += 54 * s;
             using (var pen = new Pen(Theme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
@@ -2273,7 +2275,6 @@ namespace OpenSmash.Launcher
 
                 case "opt:shortcuts": _optShortcuts = !_optShortcuts; break;
                 case "opt:firewall": _optFirewall = !_optFirewall; break;
-                case "opt:shaders": _optShaders = !_optShaders; break;
                 case "pick:game": PickFolder("game"); break;
                 case "pick:keys": PickFolder("keys"); break;
                 case "pick:firmware": PickFolder("firmware"); break;

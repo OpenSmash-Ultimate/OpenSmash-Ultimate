@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Play stays shut until every shader is prepared: after an install, an update, and a change of the graphics card or its driver.
+// Whether that is so is asked in one place, `python tools/shader_aot.py --state`: one line of JSON, the object the preparation
+// keeps in dump/shadercache/prepared.json, compared with this PC as it is now. The launchers have no rule of their own for it.
+//   state  needed | running | ready | failed | none (none: nothing can be prepared on this system)
+//   done, total  work, not files; left_s  seconds, or null while it is not known; what  one line; at  when it was written
+//   code   none | disk_full | driver | program | no_vulkan | other; why  one line; tries  failures in a row
+// This class holds what both launchers do with it. It starts nothing itself: Answered and Ended say what to do next.
+// A preparation that fails, or a question nobody answers, never shuts Play for good: the cause is shown with TRY AGAIN.
+// OPENSMASH_SHADER_GATE=0: Play is open while the shaders are prepared, as 0.6.3.
+#nullable enable
+using System;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+
+namespace OpenSmash.Core
+{
+    public sealed record ShaderState(string State, double Done, double Total, double? LeftS, string What, string Code, string Why, int Tries, double At)
+    {
+        public static ShaderState? Parse(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var o = doc.RootElement;
+                if (o.ValueKind != JsonValueKind.Object) return null;
+                string Text(string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+                double? Number(string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
+                string state = Text("state");
+                if (state is not ("needed" or "running" or "ready" or "failed" or "none")) return null;
+                return new ShaderState(state, Number("done") ?? 0, Number("total") ?? 0, Number("left_s"), Text("what"), Text("code"), Text("why"),
+                                       (int)Math.Clamp(Number("tries") ?? 0, 0, 1000), Number("at") ?? 0);
+            }
+            catch (JsonException) { return null; }
+        }
+
+        /// <summary>what `shader_aot.py --state` printed: its last line that is one (Python's warnings may stand before it)</summary>
+        public static ShaderState? FromOutput(string? output)
+        {
+            var lines = (output ?? "").Split('\n');
+            for (int i = lines.Length - 1; i >= 0; i--)
+                if (Parse(lines[i].Trim()) is { } s) return s;
+            return null;
+        }
+
+        /// <summary>prepared.json as it is now, or null (not there, or just being replaced)</summary>
+        public static ShaderState? Read(string root)
+        {
+            try
+            {
+                using var f = new FileStream(Path.Combine(root, "dump", "shadercache", "prepared.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var r = new StreamReader(f);
+                return Parse(r.ReadToEnd());
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    public sealed class ShaderGate
+    {
+        public enum Phase { Asking, Preparing, Ready, Failed }
+        /// <summary>Start: run the preparation. Watch: another one runs (an installer's window, the game): Look at it, ask again
+        /// when it says so. Later: ask again in LaterSeconds. Nothing: Play is open, or the player's TRY AGAIN is waited for.</summary>
+        public enum Next { Nothing, Ask, Start, Watch, Later }
+        public const int LaterSeconds = 5, Stopped = 20;   // (Stopped: shader_aot.py's exit code when a game was started or the player closed it)
+        const double Silent = 30;   // (seconds: a run that writes every second and said nothing for so long is asked about)
+
+        /// <summary>after two failures in a row PLAY ANYWAY stands beside TRY AGAIN: a match's loading screen makes what is missing</summary>
+        public static bool AnywayOffered = true;
+        public static bool Off => (Environment.GetEnvironmentVariable("OPENSMASH_SHADER_GATE") ?? "").Trim() == "0";
+
+        readonly string _root;
+        int _fails;       // (in a row, counted here too: a full disk cannot take the file's own count)
+        bool _anyway, _finished, _first = true;
+        ShaderState? _seen;
+        DateTime _seenAt;
+
+        public ShaderGate(string root) { _root = root; }
+
+        public Phase Now { get; private set; } = Phase.Asking;
+        public bool Open => Now == Phase.Ready || _anyway || Off;
+        public bool CanPlayAnyway => AnywayOffered && Now == Phase.Failed && _fails >= 2;
+        public string Code { get; private set; } = "";
+        public string Why { get; private set; } = "";
+        /// <summary>0..1, or -1 while it is not known</summary>
+        public float Fraction { get; private set; } = -1;
+        public double? LeftS { get; private set; }
+        public string What { get; private set; } = "";
+
+        /// <summary>the answer to --state (null: none came, or none that can be read)</summary>
+        public Next Answered(ShaderState? s, DateTime nowUtc)
+        {
+            bool finished = _finished, first = _first;
+            _finished = _first = false;
+            switch (s?.State)
+            {
+                case "ready": case "none":
+                    Now = Phase.Ready; _fails = 0; _anyway = false;
+                    return Next.Nothing;
+                case "running":
+                    Now = Phase.Preparing; Show(s); _seen = s; _seenAt = nowUtc; _anyway = false;
+                    return Next.Watch;
+                case "failed" when first:   // (an earlier start's failure: every start of a launcher tries once by itself)
+                    Failed(s.Code, s.Why, Math.Max(s.Tries, 1));
+                    return Retry();
+                case "needed" when !finished:
+                    Now = Phase.Preparing; Show(s); _anyway = false;
+                    return Next.Start;
+                case "needed":   // (it ended well and still not all is there: starting it again would go on for ever)
+                    return Failed("other", "", _fails + 1);
+                case "failed":
+                    return Failed(s.Code, s.Why, Math.Max(s.Tries, Math.Max(_fails, 1)));
+                default:
+                    return Failed("program", "", _fails + 1);
+            }
+        }
+
+        Next Failed(string code, string why, int fails)
+        {
+            Now = Phase.Failed; Code = code; Why = why; _fails = fails; Fraction = -1; LeftS = null;
+            return Next.Nothing;
+        }
+
+        void Show(ShaderState s)
+        {
+            Fraction = s.Total > 0 ? (float)Math.Clamp(s.Done / s.Total, 0, 1) : -1;
+            LeftS = s.LeftS is >= 0 ? s.LeftS : null;
+            What = s.What;
+        }
+
+        /// <summary>once a second while Preparing. ours: the launcher's own run, whose end it is told of</summary>
+        public Next Look(bool ours, DateTime nowUtc)
+        {
+            if (Now != Phase.Preparing) return Next.Nothing;
+            var s = ShaderState.Read(_root);
+            if (s != null && s != _seen) { _seen = s; _seenAt = nowUtc; if (s.State == "running") Show(s); }
+            if (ours) return Next.Nothing;
+            bool over = s != null && s.State != "running", silent = (nowUtc - _seenAt).TotalSeconds > Silent;
+            if (silent) _seenAt = nowUtc;
+            return over || silent ? Next.Ask : Next.Nothing;
+        }
+
+        /// <summary>the launcher's own run ended with this code (null: it could not be started)</summary>
+        public Next Ended(int? exit)
+        {
+            if (exit == Stopped) return Next.Later;   // (a game is on, say: no failure, the next run carries on)
+            if (exit == 0) { _finished = true; return Next.Ask; }
+            string code = exit switch { 10 => "disk_full", 11 => "driver", 12 or null => "program", 13 => "no_vulkan", _ => "other" };
+            var s = ShaderState.Read(_root);
+            Failed(code, s?.State == "failed" ? s.Why : "", Math.Max(_fails + 1, s?.State == "failed" ? s.Tries : 0));
+            return Next.Nothing;
+        }
+
+        /// <summary>TRY AGAIN: the count stays, so that PLAY ANYWAY comes with the second failure; shut while it runs, also after PLAY ANYWAY</summary>
+        public Next Retry()
+        {
+            if (Now != Phase.Failed) return Next.Nothing;
+            Now = Phase.Preparing; Fraction = -1; LeftS = null; What = ""; _anyway = false;
+            return Next.Start;
+        }
+
+        /// <summary>PLAY ANYWAY, after two real failures in a row and never while a preparation runs: open until the shaders are
+        /// asked about anew and are needed, or the launcher closes</summary>
+        public bool PlayAnyway() => _anyway = CanPlayAnyway;
+
+        public bool Anyway => _anyway && Now == Phase.Failed;
+
+        /// <summary>what the game is told after PLAY ANYWAY, for this one start (never the user's or the system's variables): without
+        /// it, it waits before its own menu. "1": the failures stand in prepared.json, where the game looks for itself. "nostart":
+        /// they don't (the disk was full, Python blocked), so the game takes the launcher's word and logs the reason. Null: nothing to tell.</summary>
+        public (string Anyway, string Why)? ForTheGame()
+        {
+            if (!Anyway) return null;
+            bool written = ShaderState.Read(_root) is { State: "failed", Tries: >= 2 };
+            return (written ? "1" : "nostart", Code);
+        }
+        public const string AnywayVariable = "OPENSMASH_SHADERS_ANYWAY", WhyVariable = "OPENSMASH_SHADERS_WHY";
+
+        /// <summary>the launcher's text (a message id of locales/*.json, and its numbers)</summary>
+        public (string Text, object[] Args) Left() => LeftS switch
+        {
+            null => ("", Array.Empty<object>()),
+            < 60 => ("less than a minute left", Array.Empty<object>()),
+            < 3570 and var t => ("about {0} min left", new object[] { (int)Math.Ceiling(t / 60) }),
+            var t => ("about {0} h {1} min left", new object[] { (int)(Math.Round(t.Value / 60) / 60), (int)Math.Round(t.Value / 60) % 60 }),
+        };
+
+        public string Percent => Fraction < 0 ? "" : ((int)Math.Floor(Fraction * 100)).ToString(CultureInfo.InvariantCulture) + " %";
+
+        /// <summary>what the player reads when it failed (message ids of locales/*.json); Why, in English, stands under it</summary>
+        public string Cause => Code switch
+        {
+            "disk_full" => "The disk is full. Free some space, then press TRY AGAIN. What is done is kept.",
+            "driver" => "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN.",
+            "program" => "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again.",
+            "no_vulkan" => "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN.",
+            _ => "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.",
+        };
+    }
+}

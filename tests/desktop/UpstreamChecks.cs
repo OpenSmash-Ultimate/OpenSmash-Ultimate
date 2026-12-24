@@ -32,19 +32,6 @@ static class UpstreamChecks
         Check(((string[])shaderSetting.GetType().GetField("Values")!.GetValue(shaderSetting)!).Length==0,"Preload all shaders is an action without dropdown values");
         string? shaderAction=null;surface.ActionRequested+=id=>shaderAction=id;
         surface.Activate("set:"+shaderIndex);Check(shaderAction=="settings:shaders","Display shader button requests the installer's shader compilation");
-        File.WriteAllText(project.PathIn("tools","shader_aot.py"),"import pathlib,sys,time\np=pathlib.Path('.')\nwith (p/'shader-runs.txt').open('a') as f:f.write(' '.join(sys.argv[1:])+'\\n')\nprint('42 of 100 shaders, about a minute left',flush=True)\nwhile not (p/'shader-release').exists():time.sleep(.05)\nprint('100 of 100 shaders, done',flush=True)\n");
-        var compile=typeof(MainWindow).GetMethod("CompileShaders",BindingFlags.Instance|BindingFlags.NonPublic)!;
-        var active=(bool?)false;
-        void WaitForProgress(){var until=DateTime.UtcNow.AddSeconds(15);while((float)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_shaderFrac",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!<.42f){Dispatcher.UIThread.RunJobs();if(DateTime.UtcNow>until)throw new TimeoutException("Shader progress fixture did not run");Thread.Sleep(10);}}
-        var shaderTask=(Task)compile.Invoke(window,["medium"])!;WaitForProgress();
-        Check(((Task)compile.Invoke(window,["medium"])!).IsCompleted&&File.ReadAllLines(project.PathIn("shader-runs.txt")).Length==1,"repeated starts do not launch a second shader compiler");
-        File.WriteAllText(project.PathIn("shader-release"),"");Finish(shaderTask);
-        active=(bool)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_shaderUi",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;
-        Check(active==false&&File.ReadAllText(project.PathIn("shader-runs.txt")).Contains("--priority medium"),"shader action uses the existing compiler and clears progress on success");
-        File.Delete(project.PathIn("shader-release"));shaderTask=(Task)compile.Invoke(window,["medium"])!;WaitForProgress();
-        surface.Activate("set:"+shaderIndex);Check(shaderAction=="shaders:cancel","running shader button offers cancellation");
-        Finish((Task)typeof(MainWindow).GetMethod("Action",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,["shaders:cancel"])!);Finish(shaderTask);
-        Check(!(bool)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_shaderUi",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!&&!File.ReadAllText(project.ConfigFile("display.ini")).Contains("preload_shaders"),"cancel stops compilation without saving a shader toggle");
         File.WriteAllText(project.ConfigFile("display.ini"),"renderer = vulkan\nwindow = fullscreen\nvolume = 100\n");
         var definitions=(Array)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settings",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;
         var renderer=definitions.Cast<object>().Single(s=>(string)s.GetType().GetField("Key")!.GetValue(s)! == "renderer");
@@ -54,48 +41,6 @@ static class UpstreamChecks
         surface.ChangeSetting("volume","22");surface.ValidateSettingsForPlay();
         string saved=File.ReadAllText(project.ConfigFile("display.ini"));Check(saved.Contains("renderer = vulkan")&&saved.Contains("window = fullscreen")&&saved.Contains("volume = 22"),"settings writes preserve external/game renderer and window changes");
         surface.ChangeSetting("renderer","auto");Check(File.ReadAllText(project.ConfigFile("display.ini")).Contains("renderer = auto"),"explicitly reselecting the cached renderer still saves the user's choice");
-        Directory.CreateDirectory(project.PathIn("dump","shadercache"));File.WriteAllText(project.PathIn("runtime","gpu_shader_cache.h"),"#define SHADER_CACHE_VERSION 9");
-        File.WriteAllText(project.PathIn("build","ssbu_glslang.dll"),"fixture");string marker=project.PathIn("dump","shadercache","complete.txt");File.WriteAllText(marker,"version 9\n");
-        Check(OpenSmash.Core.ShaderWarm.Pending("pending 1\n",true)&&OpenSmash.Core.ShaderWarm.Pending(null,false)&&!OpenSmash.Core.ShaderWarm.Pending(null,true)
-            &&!OpenSmash.Core.ShaderWarm.Pending("done\n",true)&&!OpenSmash.Core.ShaderWarm.Pending("failed\n",false),"a Linux warm pass that was cut short is taken up again, one that ended or keeps failing is not");
-        const string spirvHeader="#define SHADER_CACHE_VERSION 9\n#define SHADER_CACHE_SPV_VERSION (SHADER_CACHE_VERSION * 100 + 3)\n#define SHADER_CACHE_SPV_EXACT_F16 50\n#define SHADER_CACHE_SPV_VERTEX_INPUT 20\n";
-        bool Counts(string name)=>OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\nspirv "+name+".01100600\n");
-        Check(Counts("g903")&&Counts("g953")&&Counts("g923")&&!Counts("g902")&&!Counts("g933")&&!OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\n"),
-            "Linux: an AMD card's and NVIDIA's own prepared shaders count as done, an older version's do not");
-        bool For(string name,params string[] cards)=>OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\nspirv "+name+".01100600\n",cards);
-        Check(For("g953","1002")&&!For("g953","10de")&&!For("g953","8086")&&!For("g903","1002")&&!For("g923","1002")&&!For("g923","8086")&&For("g923","10de")&&For("g903","10de")
-            &&For("g903","8086")&&For("g903","1002","8086")&&For("g953","1002","8086")&&For("g923","1002","10de")&&For("g953"),
-            "Linux: shaders prepared for another maker's card than the ones here do not count as done");
-        if(OperatingSystem.IsLinux())
-        {
-            string drm=project.PathIn("drm"),pci=project.PathIn("pci");
-            string Cards(params string[] cards)   // ("<PCI address> <vendor>")
-            {
-                if(Directory.Exists(drm))Directory.Delete(drm,true);
-                for(int i=0;i<cards.Length;i++)
-                {
-                    string[] w=cards[i].Split(' ');string device=Path.Combine(pci,w[0]);
-                    Directory.CreateDirectory(device);File.WriteAllText(Path.Combine(device,"vendor"),"0x"+w[1]+"\n");
-                    Directory.CreateDirectory(Path.Combine(drm,"card"+i));Directory.CreateSymbolicLink(Path.Combine(drm,"card"+i,"device"),device);
-                }
-                return string.Join(",",OpenSmash.Core.ShaderWarm.Cards(drm).Order());
-            }
-            Check(Cards("0000:00:02.0 8086","0000:03:00.0 1002")=="1002"&&Cards("0000:00:02.0 8086")=="8086"&&Cards("0000:00:02.0 8086","0000:03:00.0 8086")=="8086"
-                &&Cards("0000:03:00.0 8086","0000:07:00.0 1002")=="1002,8086"&&Cards("0000:01:00.0 10de","0000:07:00.0 1002")=="1002,10de",
-                "Linux: an Intel processor's own graphics do not count beside another card");
-        }
-        File.WriteAllText(project.PathIn("dump","shadercache","warm.state"),"done\n");
-        surface.ChangeSetting("renderer","auto");bool Done()=>(bool)typeof(MainWindow).GetMethod("ShadersDone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null)!;
-        if(OperatingSystem.IsMacOS())Check(Done(),"macOS needs no prepared shaders (Metal caches its own, #542)");
-        else{Check(!Done(),"Vulkan-capable shader cache is unfinished until SPIR-V is recorded");Check(surface.ShadersPending(),"preload button remains available for unfinished shaders");File.AppendAllText(marker,"spirv fixture\n");Check(Done(),"complete SPIR-V marker satisfies shader readiness");Check(!surface.ShadersPending(),"preload button disappears when shaders are complete");File.WriteAllText(marker,"version 9\n");surface.ChangeSetting("renderer","direct3d11");Check(Done(),"explicit Direct3D does not demand a SPIR-V cache");
-            if(OperatingSystem.IsWindows())
-            {
-                // (auto may fall back to Direct3D 11: this DXBC revision's programs too, #567; an explicit Vulkan needs only SPIR-V)
-                File.WriteAllText(project.PathIn("runtime","gpu_shader_cache.h"),"#define SHADER_CACHE_VERSION 9\n#define SHADER_CACHE_DXBC_VERSION (SHADER_CACHE_VERSION * 100 + 1)\n");
-                File.WriteAllText(marker,"version 9\nspirv fixture\n");surface.ChangeSetting("renderer","auto");Check(!Done(),"auto needs the Direct3D 11 programs it may fall back to");
-                File.WriteAllText(marker,"version 9\ndxbc v901\nspirv fixture\n");Check(Done(),"auto with SPIR-V and this DXBC revision is ready");
-                File.WriteAllText(marker,"version 9\nspirv fixture\n");surface.ChangeSetting("renderer","vulkan");Check(Done(),"explicit Vulkan needs only SPIR-V");
-            }}
         Directory.CreateDirectory(project.PathIn("OpenSmash.Avalonia","bin"));File.WriteAllText(project.PathIn("OpenSmash.Avalonia","source.cs"),"source");string fingerprint=UpdateState.LauncherFingerprint(project);File.WriteAllText(project.PathIn("OpenSmash.Avalonia","bin","generated.dll"),"ignored");Check(UpdateState.LauncherFingerprint(project)==fingerprint,"launcher update fingerprint ignores build outputs");File.AppendAllText(project.PathIn("OpenSmash.Avalonia","source.cs"),"changed");Check(UpdateState.LauncherFingerprint(project)!=fingerprint,"launcher update fingerprint detects source changes");
         if(OperatingSystem.IsWindows())
         {
