@@ -58,6 +58,7 @@
 #include "gpu_spirv.h"
 #include "gpu_texture.h"
 #include "gpu_texture_keep.h"
+#include "gpu_vk_leftovers.h"
 #include "gpu_vulkan.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
@@ -8637,6 +8638,23 @@ static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
             size / 1048576.0, (rt_clock_ns() - t0) / 1e6, rt_now_ns() / 1e9, (t1 - t0) / 1e6, (t2 - t1) / 1e6, beside);
     return 1;
 }
+/* (gpu_vk_leftovers.h) On a thread of its own at the lowest priority, nothing waits for it: the folder holds some 27,000 files. */
+static DWORD WINAPI leftovers_thread(void *arg) {
+    (void)arg;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    unsigned long long bytes;
+    u64 t0 = rt_clock_ns();
+    int n = leftovers_remove(cache_dir(), &bytes);
+    if (n) fprintf(stderr, "[vulkan] %d half-written pipeline cache file%s of games cut short removed: %.1f MB (%.0f ms, on its own thread)\n", n, n > 1 ? "s" : "",
+                   bytes / 1048576.0, (rt_clock_ns() - t0) / 1e6);
+    return 0;
+}
+static void leftovers_start(void) {
+    const char *e = getenv("SSBU_VK_TMP_CLEAN");
+    if (e && *e == '0') return;
+    HANDLE t = CreateThread(NULL, 0, leftovers_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
 static volatile LONG saving, save_again;   /* (save_again: it gave way) */
 /* Why the driver will not take a saved pipeline cache (the header every driver writes: VkPipelineCacheHeaderVersionOne), NULL
  * when it is this card's and this driver's. */
@@ -9641,6 +9659,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
 #endif
     makers_start();
     warm_start();
+    leftovers_start();
     if (limits_vendor == 0x10de) nv_cache_check(1);
 #ifndef _WIN32
     if (vk_warm_only()) vk_warm_only_run();   /* (here, not at the first present: the game's own start took a core and five seconds for nothing) */

@@ -271,6 +271,7 @@ The Vulkan back end ([`gpu_vk.c`](../runtime/gpu_vk.c)) is chosen with `SSBU_REN
 | `SSBU_VK_SAVE_MATCH=0` | The pipeline cache may be saved between a match's set-up and its fight, as before. |
 | `SSBU_VK_DROP_UNSAVED=1` | The pipeline cache is let go before a fight whether or not its file has all of it, as before: what was made since the last save is lost from it, and with no file yet (a fresh install's first match) it is not saved in that session at all. Unset, it stays in memory for that match and is saved after it. |
 | `SSBU_CSS_HINT=0` | The fighter under a select screen's cursor is not made ahead. `SSBU_CSS_LOG=1` lists the pictures the game asks for. |
+| `SSBU_VK_TMP_CLEAN=0` | Half-written pipeline cache files (`vulkan_*.pipelines.<process>.tmp`, 70-400 MB each) that a game cut short left stay; else each start removes those older than 10 minutes whose process has ended. |
 | `SSBU_VK_CLEAN_NET=1` | The memory clean-up before a networked match too. |
 | `SSBU_VK_WARM_BG=<n>` | How many warm threads work behind the menus (default: a quarter of the processors; 1 on integrated graphics, which share the processor's power budget, #428). |
 | `SSBU_SHADER_PREWARM_MB=<n>` | The warm start's memory budget, as Direct3D 11's prewarm has it: it stops once the process has grown by n MB (unset: a third of the PC's memory, 1 GB at least; 320 MB on a card whose driver's compiler crashed in a warm start before, `<list>.capped`). |
