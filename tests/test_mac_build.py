@@ -924,6 +924,10 @@ class BuildOnMacTests(unittest.TestCase):
             self.assertFalse(current(), n)
             os.utime(port / n, (old, old))
         self.assertTrue(current())
+        mark = write(self.exe.parents[3] / 'ssbu.unfinished')   # (a build killed before the app was signed)
+        self.assertFalse(current())
+        mark.unlink()
+        self.assertTrue(current())
 
     @unittest.skipUnless(DARWIN, 'libproc, and the Command Line Tools to build a program to run')
     def test_running_from(self):

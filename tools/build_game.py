@@ -1455,6 +1455,10 @@ def build_is_current(dll=False):
             return False
     if MACOS and not os.path.isfile(os.path.join(os.path.dirname(os.path.dirname(EXE)), "Frameworks", "SDL3.framework", "SDL3")):
         return False
+    if MACOS:
+        import skyline
+        if skyline.unfinished(ROOT):
+            return False
     if not LINUX and not MACOS:
         import cc
         if cc.SDL3_DLL and not os.path.isfile(os.path.join(ROOT, "build", "SDL3.dll")):

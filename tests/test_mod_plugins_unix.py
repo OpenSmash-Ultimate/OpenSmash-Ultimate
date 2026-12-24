@@ -83,6 +83,18 @@ class ModPlugins(unittest.TestCase):
             open(os.path.join(self.tree, 'runtime', 'host.c'), 'w').close()
             self.assertEqual(skyline.game_link_reason(self.tree, mods=False), 'runtime/host.c is newer than the game')
 
+    def test_a_mac_build_that_was_killed_is_a_reason(self):
+        """tools/mac/build_mac.py's mark, there from the program's change until the app is signed."""
+        exe = os.path.join(self.tree, 'build-mac', 'OpenSmash.app', 'Contents', 'MacOS', 'ssbu')
+        os.makedirs(os.path.dirname(exe))
+        open(exe, 'wb').close()
+        with mock.patch.object(skyline, 'program', return_value=exe), mock.patch.object(skyline, 'unbuilt_standard', return_value=None), \
+                mock.patch.object(skyline, 'stale_hooks', return_value=[]), mock.patch.dict('std_plugins.PLUGINS', clear=True):
+            self.assertIsNone(skyline.game_link_reason(self.tree, mods=False))
+            open(os.path.join(self.tree, 'build-mac', 'ssbu.unfinished'), 'w').close()
+            self.assertIn('stopped', skyline.game_link_reason(self.tree, mods=False))
+            self.assertIn('stopped', skyline.needs_build(self.tree))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1498,6 +1498,12 @@ def unbuilt_mod_plugin(tree):
     return None
 
 
+def unfinished(tree):
+    """macOS: the last build was killed between its link and the app's signature (tools/mac/build_mac.py UNFINISHED). What is in the
+    program's place then is newer than everything, and may be the few KB signing.py puts there."""
+    return os.path.exists(os.path.join(tree, "build-mac", "ssbu.unfinished"))
+
+
 def game_link_reason(tree, mods=True):
     """Why the program itself must be linked again, or None. On Windows a mod plugin's own file is not
     a reason: the game loads that at start. On macOS and Linux it is compiled into the program.
@@ -1506,6 +1512,8 @@ def game_link_reason(tree, mods=True):
     exe = program(tree)
     if not exe:
         return "the game isn't built"
+    if unfinished(tree):
+        return "the last build was stopped before its end"
     built = os.path.getmtime(exe)
     for top in ("runtime", "tools"):
         for dp, dirs, files in os.walk(os.path.join(tree, top)):
@@ -1645,6 +1653,8 @@ def needs_build(tree):
     built = max((os.path.getmtime(x) for x in programs if os.path.exists(x)), default=0)
     if not built:
         return "it isn't built"
+    if unfinished(tree):
+        return "the last build was stopped before its end"
     # (SSBU_BUILD_COMMIT_CHECK, on unless 0) the commit build/ssbu.exe says it was built from, against the sources':
     # an update whose build was skipped or failed left a program its dates call current (tools/build_commit.py)
     import build_commit

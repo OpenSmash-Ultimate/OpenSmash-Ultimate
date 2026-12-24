@@ -70,6 +70,9 @@ GEN = os.path.join(OUT, "gen")
 APP = os.path.join(OUT, "OpenSmash.app")
 OLD_APP = "WindowSmash.app"   # (the app's name before the rename: removed when this one is made)
 EXE = os.path.join(APP, "Contents", "MacOS", "ssbu")
+UNSIGNED = os.path.join(OUT, "ssbu.unsigned")   # (the program while its app is signed: signing.py's aside)
+UNFINISHED = os.path.join(OUT, "ssbu.unfinished")   # (there from the program's change until the app is signed: left by a build that was
+                                                    # killed, whose program is dated now and not whole. tools/skyline.py unfinished)
 BUNDLE_ID = "io.github.sno2207.windowsmash"
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "macos", "include"), "-I", os.path.join(RUNTIME, "linux", "include"),
@@ -707,7 +710,7 @@ def bundle():
     if icns:
         shutil.copyfile(icns, os.path.join(contents, "Resources", "opensmash.icns"))
     if not os.path.exists(LIBRARY):   # (a --game-dll build's own gigabyte is in the library)
-        why = signing.sign_app(APP, EXE, CODESIGN, CLANG, TARGET, os.path.join(OUT, "ssbu.unsigned"))
+        why = signing.sign_app(APP, EXE, CODESIGN, CLANG, TARGET, UNSIGNED)
         if not why:
             os.utime(APP)
             return True
@@ -762,6 +765,10 @@ def link():
         print("link failed\n" + "\n".join(link_errors(out))[:6000])
         return False
     os.makedirs(os.path.dirname(EXE), exist_ok=True)
+    with open(UNFINISHED, "w"):
+        pass
+    if os.path.exists(UNSIGNED):   # (such a build's: a gigabyte)
+        os.remove(UNSIGNED)
     os.replace(partial, EXE)
     with open(os.path.join(OUT, "ssbu.syms"), "w", newline="\n") as f:
         r = subprocess.run([NM, "-n", "--defined-only", EXE], stdout=f, stderr=subprocess.PIPE, text=True)
@@ -775,6 +782,7 @@ def link():
     if not bundle():
         os.remove(EXE)   # (not a finished app: the next build makes it again, and no launcher starts it)
         return False
+    os.remove(UNFINISHED)
     old = os.path.join(OUT, OLD_APP)
     if os.path.isdir(old):   # (the same game, made before the rename: this one replaces it)
         shutil.rmtree(old, ignore_errors=True)
