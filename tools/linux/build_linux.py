@@ -37,7 +37,7 @@ from collections import Counter
 
 from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, KIT, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_AR, LLVM_NM, REPO,
                        RUNTIME, SYSROOT, TARGET, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_command, default_port,
-                       read_port_stamp, run, same_path, wrapped, write_port_stamp)
+                       moved_tree, read_port_stamp, run, same_path, wrapped, write_port_stamp)
 
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import game_dll  # noqa: E402
@@ -123,8 +123,11 @@ def module_objects(src_dir):
 def use_tree():
     """<out>'s game objects must all be from one tree: of another tree's, one newer than this
     tree's source would be kept, and one this tree has no source for linked. So another tree's
-    are only started over with --replace."""
+    are only started over with --replace. An install whose folder was moved, renamed or copied keeps its game."""
     built = read_port_stamp(OUT)
+    if built and not same_path(built, PORT) and moved_tree(built, PORT, OUT):
+        print(f"{OUT} holds this tree's game, compiled when it was {built}: kept")
+        built = PORT
     game = [os.path.join(OUT, n) for n in ("main", "subsdk0", "sdk", "nro")]
     if (built is None or not same_path(built, PORT)) and any(os.path.isdir(d) for d in game):
         if "--replace" not in sys.argv or "--link-only" in sys.argv:

@@ -72,6 +72,14 @@ def write_port_stamp(folder, port):
         f.write(port + "\n")
 
 
+def moved_tree(built, port, out):
+    """Whether the game in `out`, stamped `built`, is this tree's own from before its folder was moved, renamed or copied: `out`
+    is this tree's build-linux, and the folder of the stamp is gone, or has a build-linux of its own (this is a copy)."""
+    if not built or not same_path(out, os.path.join(port, "build-linux")):
+        return False
+    return not os.path.isdir(built) or same_path(read_port_stamp(os.path.join(built, "build-linux")) or os.sep, built)
+
+
 LLVM_TOOLS = ("clang", "ld.lld", "llvm-ar", "llvm-nm")
 
 
