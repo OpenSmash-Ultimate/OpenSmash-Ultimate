@@ -742,7 +742,8 @@ static VkBufferView arena_view(VkBuffer buf, VkDeviceSize off, VkDeviceSize size
  * and they stayed for the rest of the run: 576 to 896 MB on the NVIDIA cards of 0.6.4-rc.3's testers. As a frame's slot is
  * taken back - the GPU is done with it, so with its blocks - the last block goes when no frame of this slot has used it for
  * SSBU_VK_BLOCK_IDLE seconds (5; 0: never, as before): the arena fills them in order, so the last are the ones not needed.
- *  - never while a fight is drawn, and never a block a fight has used: no fight has to make one again in its middle;
+ *  - never while a fight is drawn or was two seconds ago (a rollback clears the fight's flag for a frame: nothing is freed
+ *    in the middle of an online fight), and never a block a fight has used: no fight has to make one again in its middle;
  *  - one a frame at most, and two always stay.
  * The views kept of a block (arena_views) go with it: the driver may give a new buffer the old one's handle. */
 #define BLOCKS_STAY 2
@@ -753,11 +754,13 @@ static void blocks_give_back(Frame *f) {
     if (idle < 0) { const char *e = getenv("SSBU_VK_BLOCK_IDLE"); idle = e && *e ? atof(e) : 5; }
     if (idle <= 0 || !f->nblocks) return;
     u64 now = rt_clock_ns();
+    static u64 fight_at;   /* (0: none yet) */
     int fight = game_fight_on_vk();
+    if (fight) fight_at = now;
     for (u32 i = 0; i < f->nblocks; i++)
         if (f->blocks[i].used) { f->blocks[i].last = now; f->blocks[i].fought |= fight; }
     Block *b = &f->blocks[f->nblocks - 1];
-    if (fight || f->nblocks <= BLOCKS_STAY || b->fought || (double)(now - b->last) < idle * 1e9) return;
+    if (fight || (fight_at && now - fight_at < 2000000000ull) || f->nblocks <= BLOCKS_STAY || b->fought || (double)(now - b->last) < idle * 1e9) return;
     for (u32 i = 0; i < ARENA_VIEWS; i++)
         if (arena_views[i].view && arena_views[i].buf == b->buf) {
             vkDestroyBufferView(device, arena_views[i].view, NULL);

@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,12 +42,12 @@ class CompactSettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SSBU_COMPACT", None)
             with tree() as d:   # (0.6.4: on by default in a new install)
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "dll"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "images", "dll"})
             with tree("off\n") as d:
                 self.assertEqual(C.setting(d), set())
             with tree("on\n") as d:
                 self.assertEqual(C.setting(d), C.wanted(C.SAVE_DISK))
-                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "dll"})
+                self.assertEqual(C.setting(d), {"obj", "deps", "shaders", "nro", "images", "dll"})
                 os.environ["SSBU_COMPACT"] = ""
                 self.assertEqual(C.setting(d), set())
                 os.environ["SSBU_COMPACT"] = "obj"
@@ -100,7 +101,7 @@ class CompactSettingTests(unittest.TestCase):
         finally:
             C.PRIORITY = before
         self.assertEqual([(only, prio) for only, _busy, prio in calls],
-                         [(("dll",), 0x40), (("obj", "c", "deps", "nro"), 0x40), (("obj", "c", "deps", "nro", "dll"), 0x4000)])
+                         [(("dll",), 0x40), (("obj", "c", "deps", "nro", "images"), 0x40), (("obj", "c", "deps", "nro", "images", "dll"), 0x4000)])
         self.assertEqual([busy is not None for _only, busy, _prio in calls], [True, True, False])
 
     def test_targets_name_what_the_docstring_says(self):
@@ -149,6 +150,23 @@ class CompactWindowsTests(unittest.TestCase):
                 with mock.patch.object(C.subprocess, "run") as run:
                     C.compress(files, "xpress16k")
                 self.assertEqual(run.call_args.args[0][-1], "b.spv")
+
+    def test_the_modules_images_stay_the_same_and_can_be_made_plain_again(self):
+        """dump\\modules: the images alone are stored; same bytes and date (tools/recomp.py makes an older one again), and
+        `compact /U /EXE` gives the plain file back."""
+        with tempfile.TemporaryDirectory() as d:
+            mods = Path(d, "dump", "modules")
+            mods.mkdir(parents=True)
+            img, other = mods / "main.reloc.bin", mods / "romfs_patch.bin"
+            for p in (img, other):
+                p.write_bytes(b"".join(i.to_bytes(4, "little") * 8 for i in range(40_000)))
+            whole, date = img.read_bytes(), img.stat().st_mtime_ns
+            self.assertGreater(C.compact(d, C.wanted(C.SAVE_DISK), log=lambda _m: None), 0)
+            self.assertEqual((C.stored(str(img)), C.stored(str(other))), (True, False))
+            self.assertEqual((img.read_bytes(), img.stat().st_mtime_ns), (whole, date))
+            subprocess.run(["compact.exe", "/U", "/EXE", "/Q", img.name], cwd=mods, stdout=subprocess.DEVNULL, check=True)
+            self.assertFalse(C.stored(str(img)))
+            self.assertEqual((img.read_bytes(), img.stat().st_mtime_ns), (whole, date))
 
     def test_a_game_that_starts_stops_a_file_half_way_and_it_stays_whole(self):
         with tempfile.TemporaryDirectory() as d:
