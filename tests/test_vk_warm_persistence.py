@@ -93,6 +93,28 @@ int main(void) {
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             self.assertEqual(subprocess.run([str(exe)]).returncode, 0)
 
+    def test_the_cache_is_let_go_by_default_on_every_system(self):
+        source = (ROOT / 'runtime/gpu_vk.c').read_text(encoding='utf-8')
+        pick = lambda name: source[source.index(name):source.index('\n}\n', source.index(name)) + 3]
+        block = pick('static int driver_keeps(void) {') + pick('static void pc_mode_read(void) {')
+        amd, nvidia = 0x1002, 0x10de
+        for windows, vendor, switch, want in ((1, amd, None, 2), (1, nvidia, None, 1), (1, 0x8086, None, 1), (0, amd, None, 1), (0, nvidia, None, 1),
+                                              (1, amd, '', 2), (1, amd, '0', 0), (0, nvidia, '0', 0), (1, amd, '1', 1), (1, nvidia, '2', 2)):
+            harness = ('#include <stdlib.h>\n#undef _WIN32\n' + ('#define _WIN32 1\n' if windows else '') +
+                       'static int pc_drop_mode, limits_vendor = %d;\n' % vendor +
+                       'static char *test_env(const char *n) { (void)n; return %s; }\n#define getenv test_env\n' %
+                       ('NULL' if switch is None else '"%s"' % switch) + block +
+                       'int main(void) { pc_mode_read(); pc_mode_read(); return 40 + pc_drop_mode; }\n')
+            with self.subTest(windows=windows, vendor=vendor, switch=switch), tempfile.TemporaryDirectory() as directory:
+                src, exe = Path(directory) / 'drop.c', Path(directory) / 'drop.exe'
+                src.write_text(harness)
+                built = subprocess.run(
+                    [cc.CLANG, '/nologo', *cc.LINK_FLAGS, str(src), '/Fo' + directory + os.sep, '/Fe' + str(exe),
+                     '/link', *cc.LINK_OPTIONS] if os.name == 'nt' else ['cc', '-std=c11', str(src), '-o', str(exe)],
+                    capture_output=True, text=True)
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                self.assertEqual(subprocess.run([str(exe)]).returncode, 40 + want)
+
     def test_headerless_recovery_keeps_backup(self):
         source = (ROOT / 'runtime/gpu_vk.c').read_text()
         start = source.index('    int recovered_header = 0;')
