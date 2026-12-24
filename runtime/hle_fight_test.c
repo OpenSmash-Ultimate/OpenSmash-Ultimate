@@ -108,20 +108,32 @@ static int scene_name(u64 name[2]) {
  * screen, until the next match (24/12). So for a fight of any kind the scene is looked at twice a second, and once it has been
  * another one for two seconds the flag is stale: the renderer's shader threads and cache saves go on (gpu_vk.c fight_now), and
  * so do the select screens' choices (below). The fight's scene seen again takes that back at once: a scene that only changes for a
- * while must not leave a real fight without its quiet. A scene that cannot be read says nothing. */
+ * while must not leave a real fight without its quiet - but not once the next match has been set up (game_fight_next). A scene that cannot be read says nothing. */
 #define STALE_EVERY 30
 #define STALE_TIMES 4
 static volatile LONG flag_stale;
+static volatile LONG stale_kept;   /* (a match has been set up since: the flag is the left one's until the game clears it) */
 int game_fight_stale(void) { return (int)flag_stale; }
+/* (gpu_vk.c match_begin, the game's thread) The next match reaches the scene the left one had while it loads, before the game clears the
+ * flag: that is no fight coming back. */
+void game_fight_next(void) { if (flag_stale) InterlockedExchange(&stale_kept, 1); }
+/* SSBU_FIGHT_SCENE=0: the scene is not looked at, as before - only the controls screen's test area, left, ends a fight (data_flag). */
+static int stale_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_FIGHT_SCENE"); on = !(e && *e == '0'); }
+    return on;
+}
 static void stale_look(int on) {
     static u32 frame, other;
     static u64 scene[2];
     u64 now[2];
-    if (!on) { frame = other = 0; scene[0] = 0; flag_stale = 0; return; }
+    if (!stale_on()) return;
+    if (!on) { frame = other = 0; scene[0] = 0; flag_stale = stale_kept = 0; return; }
     if (++frame % STALE_EVERY || !scene_name(now)) return;
     if (!scene[0]) { scene[0] = now[0]; scene[1] = now[1]; return; }
-    if (now[0] == scene[0] && now[1] == scene[1]) {   /* (back in it: a fight after all, or the next one with the flag never cleared) */
+    if (now[0] == scene[0] && now[1] == scene[1]) {   /* (back in it: a fight after all) */
         other = 0;
+        if (stale_kept) return;
         if (flag_stale) fprintf(stderr, "[fight] the match's scene is back: its fight counts again\n");
         flag_stale = 0;
         return;
@@ -148,6 +160,7 @@ static void data_flag(int on) {
             else if (now[0] != scene[0] || now[1] != scene[1]) { left = 1; test_area = 0; }
         }
     }
+    if (!stale_on()) flag_stale = left;
     if (was && (!on || left)) { was = 0; perf_fight_flag(0, 0, ~0u); }
 }
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {

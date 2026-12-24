@@ -4907,7 +4907,9 @@ static int match_no_save(void) {
     if (on < 0) { const char *e = getenv("SSBU_VK_SAVE_MATCH"); on = !(e && *e == '0'); }
     return on && match_on;
 }
+void game_fight_next(void);   /* (hle_fight_test.c: a flag still set is the left match's) */
 static void match_begin(const char *what) {   /* (the game's thread) */
+    game_fight_next();
     InterlockedExchange64(&match_since, (LONG64)GetTickCount64());
     InterlockedExchange(&match_new, 1);
     if (!InterlockedExchange(&match_on, 1)) fprintf(stderr, "[vulkan] match under way: %s at %.1f s\n", what, rt_now_ns() / 1e9);
@@ -4917,12 +4919,12 @@ static void match_tick(void) {   /* (each frame's end, the drawing thread) */
     static int clear, fought;
     if (!match_on) return;
     if (match_new && InterlockedExchange(&match_new, 0)) off = clear = fought = 0;
-    if (fight_now()) {   /* (clear: the flag may still be the last fight's as the match is set up) */
+    if (fight_now()) {   /* (clear: the flag may still be the last fight's as the match is set up: only one seen cleared since then can start this one's) */
         if (clear) fought = 1;
         off = 0;
         return;
     }
-    clear = 1;
+    if (!game_fight_on()) clear = 1;
     u64 none = GetTickCount64() - (u64)match_since;
     if (fought ? ++off < 60 : none < MATCH_NONE_MS || (none < MATCH_NONE_NET_MS && net_match_now())) return;   /* (a rollback may take a fight's end back) */
     InterlockedExchange(&match_on, 0);
@@ -8655,11 +8657,13 @@ static void pc_mode_read(void) {
 /* The way back after a fight (each frame, the drawing thread). After a fight only: while the match loads the drop has just
  * been made. */
 static volatile int pc_fought;   /* (a fight since the last match was set up) */
+static volatile int pc_clear;    /* (the game's fight flag seen cleared since then: before that it is the last fight's, match_tick) */
 static void pipeline_cache_drop_tick(void) {
     static u32 off_frames;
     pc_mode_read();
     if (!pc_drop_mode || pc_lost) return;
-    if (game_fight_on_vk()) { off_frames = 0; pc_fought = pc_state == 2; return; }
+    if (!game_fight_on()) pc_clear = 1;
+    if (game_fight_on_vk()) { off_frames = 0; if (pc_clear) pc_fought = pc_state == 2; return; }
     if (++off_frames < 60 || !pc_fought || pc_state != 2) return;
     if (pc_drop_mode == 2 && pc_made_now() == pc_made_drop) {   /* (nothing made since the drop: stays dropped) */
         if (off_frames == 60) fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP=2: the fight made no pipeline: the cache stays dropped (not read back)\n");
@@ -8700,6 +8704,7 @@ static DWORD WINAPI memory_cleanup(LPVOID unused) {
 static void memory_cleanup_start(void) {   /* (the game's thread, as the match starts to load) */
     pc_mode_read();
     if (!pc_drop_mode) return;
+    pc_fought = pc_clear = 0;
     if (net_match_now() && !getenv("SSBU_VK_CLEAN_NET")) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a networked match\n"); return; }
     /* (A first install's first match: no file yet, so nothing to read the cache back from. Dropped all the same, every pipeline in it
      * was lost, nothing was saved for the rest of the session, and the fight's new ones were made from an empty cache. A file that
@@ -8707,7 +8712,6 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     const char *unsaved = getenv("SSBU_VK_DROP_UNSAVED");
     if (!pipeline_cache_kept && !(unsaved && *unsaved == '1')) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the pipeline cache has no file yet\n"); return; }
     if (!warm_background() && warm_running) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the warm start still makes pipelines\n"); return; }
-    pc_fought = 0;
     if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
     if (saving) fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a save of the pipeline cache is just ending\n");
     if (pc_drop_mode && !pc_lost && !saving && !warm_left_budget && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
