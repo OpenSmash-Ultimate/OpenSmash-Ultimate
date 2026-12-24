@@ -53,6 +53,8 @@ static class ReferenceImages
             if(reference=="settings-online"&&x>=100&&x<1360&&y>=246&&y<760)continue;
             // The plugins page's description names the mod manager by its name now, not the one captured here.
             if(reference=="plugins"&&x>=100&&x<1340&&y>=196&&y<266)continue;
+            // Save disk space: its row, and the card longer by it (as the Windows launcher's since 0.6.4).
+            if(reference=="settings-storage"&&x>=100&&x<920&&y>=560&&y<760)continue;
             // Upstream's Remap a controller row comes after controllers.ini.
             if(reference=="settings-controllers"&&x>=100&&x<1340&&y>=553)continue;
             if(!a.Slice(y*expected.RowBytes+x*4,4).SequenceEqual(b.Slice(y*actual.RowBytes+x*4,4))){differences++;x0=Math.Min(x0,x);y0=Math.Min(y0,y);x1=Math.Max(x1,x);y1=Math.Max(y1,y);}

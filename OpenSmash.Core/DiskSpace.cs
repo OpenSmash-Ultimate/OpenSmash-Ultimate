@@ -57,5 +57,15 @@ namespace OpenSmash.Core
             Directory.CreateDirectory(Path.Combine(root, "config"));
             File.WriteAllText(Path.Combine(root, "config", SettingFile), on ? "on\n" : "off\n");
         }
+
+        /// <summary>what the switch's row says (locales/*.json hold both): an install updated from 0.6.3 or older may read a decrypted
+        /// copy (romfs.cfg without romfs.crypt), which nothing removes: that it reads the game's file would not be true there</summary>
+        public static string About(string root)
+        {
+            string modules = Path.Combine(root, "dump", "modules");
+            return File.Exists(Path.Combine(modules, "romfs.cfg")) && !File.Exists(Path.Combine(modules, "romfs.crypt"))
+                ? "This install reads the game data from its own copy of 14 GB in dump, made by an older version. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update."
+                : "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.";
+        }
     }
 }

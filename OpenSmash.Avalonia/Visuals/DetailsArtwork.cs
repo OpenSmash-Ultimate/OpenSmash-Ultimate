@@ -357,7 +357,11 @@ public sealed partial class ClassicSurface
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
             float cwIn = Math.Min(cw, 720 * s);
-            float ch = Math.Min(viewH, 420 * s);
+            float saveH = 0;   // (the Save disk space row, between the text and the buttons: as high as its text is in the player's language)
+            string saveText = Project == null ? "" : OpenSmash.Core.DiskSpace.About(Project.Root);
+            if (Project != null)
+                saveH = Math.Max(78 * s, Math.Min(viewH - 190 * s, 44 * s + g.MeasureString(OpenSmash.Launcher.UiLocale.Text(saveText), FB(12 * s), (int)(cwIn - 186 * s)).Height));
+            float ch = Math.Min(viewH, 420 * s + saveH);
             float pad = 30 * s;
             using (var p = ArtworkTheme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
@@ -370,10 +374,23 @@ public sealed partial class ClassicSurface
             float rule = x + pad + ArtworkTheme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
             if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
-            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, ch - 140 * s);
+            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH));
             float bh = 44 * s, by = listTop + ch - bh - 28 * s, wMove = 260 * s, wRef = 150 * s;
             float xMove = x + cwIn - pad - wMove, xRef = xMove - 12 * s - wRef;
             bool can = !_storageBusy;
+            if (Project != null)
+            {
+                // Save disk space: the Windows launcher's switch (config/save_disk.txt, OpenSmash.Core DiskSpace.cs), read
+                // by the installer and every update's build
+                bool save = OpenSmash.Core.DiskSpace.Saving(Project.Root);
+                float sy = by - saveH, wSw = 110 * s, hSw = 38 * s, xSw = x + cwIn - pad - wSw;
+                HLine(g, x + pad, x + cwIn - pad, sy);
+                ArtworkTheme.DrawText(g, "Save disk space", FB(15 * s), A(ArtworkTheme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
+                ArtworkTheme.DrawWrapped(g, saveText,
+                    FB(12 * s), A(ArtworkTheme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
+                ArtworkTheme.ButtonAnimated(g, save ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, save, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
+                AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);
+            }
             ArtworkTheme.ButtonAnimated(g, "REFRESH", xRef, by, wRef, bh, s, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 12 * s, _alpha, press: Press("storage:refresh"));
             if (can) AddHit("storage:refresh", xRef, by, wRef, bh);
             ArtworkTheme.ButtonAnimated(g, _storageBusy ? "WORKING…" : "MOVE TO ANOTHER DRIVE", xMove, by, wMove, bh, s, true, Hov("storage:move", can && _hover == "storage:move"), can, 13 * s, _alpha, press: Press("storage:move"));

@@ -196,6 +196,7 @@ public sealed partial class MainWindow : Window
                 case "update:apply":await ApplyUpdate();break;
                 case "update:build":await RebuildAll();break;   // Maintenance.cs
                 case "storage:refresh":Surface.SetStorageResult(await Python("data_location.py"));break;
+                case "storage:save_disk":string saveRoot=RequireProject().Root;OpenSmash.Core.DiskSpace.SetSaving(saveRoot,!OpenSmash.Core.DiskSpace.Saving(saveRoot));Surface.InvalidateVisual();break;
                 case "storage:move":
                     var targets=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose a destination for dump and build",AllowMultiple=false});
                     if(targets.FirstOrDefault()?.TryGetLocalPath() is string target)Surface.Confirm("MOVE GAME FILES?","Move dump and build into "+target+"? Close the game first. This can take a while; links are left in their place.",async()=>{try{Surface.SetStorageResult(await Python("data_location.py","--move",target));}catch(Exception error){Surface.Alert("MOVE STOPPED",error.Message);}});break;
@@ -269,6 +270,7 @@ public sealed partial class MainWindow : Window
         {
             if(!await PrepareExternalChanges(forPlay:true))return;
             if(!Surface.ValidateSettingsForPlay())return;
+            if(!await GameSourceReady(p))return;   // (the game's own file, moved: MainWindow.GameSource.cs)
         }
         finally{_playPreflight=false;}
         if(_closed)return;

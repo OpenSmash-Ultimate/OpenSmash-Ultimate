@@ -282,6 +282,7 @@ try
     {
         if(tab==6)surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
         surface.Activate("tab:"+tab);Capture("launcher-settings-"+name);
+        if(tab==6)StorageChecks.Run(window,project,Check,Capture);
     }
     surface.Activate("tab:0");surface.Activate("set:0");surface.FrozenTime=16;
     var hover=(Dictionary<string,float>)surface.GetType().GetField("_hov",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;hover["set:0"]=1;hover["set:0:dd"]=1;

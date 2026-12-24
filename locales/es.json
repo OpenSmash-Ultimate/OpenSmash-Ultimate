@@ -213,6 +213,7 @@
     "Preparing the match": "Preparando el combate",
     "The game is preparing its shaders": "El juego está preparando sus sombreadores",
     "Save disk space": "Ahorrar espacio en disco",
+    "This install reads the game data from its own copy of 14 GB in dump, made by an older version. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update.": "Esta instalación lee los datos del juego de su propia copia de 14 GB en dump, hecha por una versión anterior. La copia se queda: no la borres a mano. Lo que la compilación ya no necesita se borra y el resto se guarda comprimido. Cuenta desde la próxima actualización.",
     "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.": "Unos 30 GB menos: los datos del juego se leen de tu archivo del juego (déjalo donde está: si se mueve, el launcher pregunta dónde está), lo que la compilación ya no necesita se borra y el resto se guarda comprimido. Cuenta desde la próxima configuración o actualización.",
     "MASTERY": "MAESTRÍA",
     "{0} POINTS IN ALL": "{0} PUNTOS EN TOTAL",

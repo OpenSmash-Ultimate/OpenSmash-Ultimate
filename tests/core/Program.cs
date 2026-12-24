@@ -1258,7 +1258,9 @@ static class Program
         File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.cfg"), "layered\n");
         Check(DiskSpace.Saving(droot) && !File.Exists(Path.Combine(droot, "config", "save_disk.txt")),
               "save disk space: on in an older install with a data copy (romfs.cfg, no romfs.crypt) too, nothing written");
+        string aboutCopy = DiskSpace.About(droot);
         File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.crypt"), "x\n");
+        Check(aboutCopy.Contains("own copy of 14 GB") && DiskSpace.About(droot).Contains("read from your game file"), "save disk space: the row says which data the install reads");
         Check(DiskSpace.Saving(droot), "save disk space: data read in place already: on");
         Directory.Delete(Path.Combine(droot, "dump"), true);
         DiskSpace.SetSaving(droot, true);
