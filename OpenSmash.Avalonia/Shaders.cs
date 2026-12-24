@@ -33,7 +33,7 @@ public sealed partial class MainWindow
         // Auto may fall back from Vulkan to Direct3D 11 on Windows: its programs must be this DXBC revision's too (#567),
         // so only an explicit Vulkan, or a system with no Direct3D, asks for the SPIR-V alone.
         // Linux draws with Vulkan too, and with DXVK (Direct3D 11) when asked or when Vulkan can't here (Core.ShaderWarm.Dxvk).
-        if(OperatingSystem.IsLinux()&&!Core.ShaderWarm.Dxvk(renderer,p.PathIn("dump","shadercache")))return Core.ShaderWarm.Spirv(source,text);
+        if(OperatingSystem.IsLinux()&&!Core.ShaderWarm.Dxvk(renderer,p.PathIn("dump","shadercache")))return Core.ShaderWarm.Spirv(source,text,Core.ShaderWarm.Cards());
         if(renderer!="direct3d11"&&File.Exists(p.PathIn("build","ssbu_glslang.dll")))
         {
             if(!text.Contains(want))return false;

@@ -62,6 +62,10 @@ static class UpstreamChecks
         bool Counts(string name)=>OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\nspirv "+name+".01100600\n");
         Check(Counts("g903")&&Counts("g953")&&Counts("g923")&&!Counts("g902")&&!Counts("g933")&&!OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\n"),
             "Linux: an AMD card's and NVIDIA's own prepared shaders count as done, an older version's do not");
+        bool For(string name,params string[] cards)=>OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\nspirv "+name+".01100600\n",cards);
+        Check(For("g953","1002")&&!For("g953","10de")&&!For("g953","8086")&&!For("g903","1002")&&!For("g923","1002")&&!For("g923","8086")&&For("g923","10de")&&For("g903","10de")
+            &&For("g903","8086")&&For("g903","1002","8086")&&For("g953","1002","8086")&&For("g923","1002","10de")&&For("g953"),
+            "Linux: shaders prepared for another maker's card than the ones here do not count as done");
         File.WriteAllText(project.PathIn("dump","shadercache","warm.state"),"done\n");
         surface.ChangeSetting("renderer","auto");bool Done()=>(bool)typeof(MainWindow).GetMethod("ShadersDone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null)!;
         if(OperatingSystem.IsMacOS())Check(Done(),"macOS needs no prepared shaders (Metal caches its own, #542)");
