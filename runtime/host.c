@@ -1555,6 +1555,7 @@ void rt_backtrace_thread(HANDLE thread, int max_frames) {
 
 #ifdef __linux__
 #include "linux/include/read_guard.h"
+#include "crash_torn.h"
 _Thread_local RtReadGuard rt_read_guard;
 #endif
 /* A host fault inside recompiled code is a guest fault: report where, and what it touched.
@@ -1580,9 +1581,15 @@ static void on_fault(int sig, siginfo_t *si, void *ucv) {
     u64 addr = (u64)si->si_addr, pc = (u64)uc->uc_mcontext.gregs[REG_RIP];
     static volatile pid_t reporter;
     pid_t me = gettid(), none = 0;
+    static TornFault first;
+    static volatile int torn;
+    if (reporter == me && !torn) { torn = 1; torn_report(2, report_fd, &first, (int)me, pc, sig, addr, rt_build_commit()); }
 #endif
     if (reporter == me) _exit(6);   /* (a fault while reporting one) */
     if (!__atomic_compare_exchange_n(&reporter, &none, me, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) for (;;) pause();   /* (one report at a time) */
+#ifndef __APPLE__
+    first = (TornFault){pc, addr, (u64)uc->uc_mcontext.gregs[REG_RSP], (u64)uc->uc_mcontext.gregs[REG_RBP], sig};
+#endif
     char name[96], report[MAX_PATH];
     fflush(stdout);
     report_open("crash", report, sizeof report);
@@ -2675,10 +2682,14 @@ static int game_version_ok(void) {
 }
 
 /* SSBU_CRASH_TEST=<seconds>[,<guest address, hex>]: a deliberate fault then (to try the crash report and minidump):
- * a write to address 0, or a read of that guest address (an unmapped one: the report's memory section). */
+ * a write to address 0, or a read of that guest address (an unmapped one: the report's memory section).
+ * Linux, "stack" for the address: a fault with its frame pointer ruined, which the report itself falls over (crash_torn.h). */
 static DWORD WINAPI crash_test(void *seconds) {
     Sleep((DWORD)(uintptr_t)seconds * 1000);
     const char *e = getenv("SSBU_CRASH_TEST"), *comma = e ? strchr(e, ',') : NULL;
+#ifdef __linux__
+    if (comma && !strcmp(comma + 1, "stack")) { fprintf(stderr, "[test] SSBU_CRASH_TEST: a fault with a ruined stack\n"); torn_test(); }
+#endif
     if (comma) {
         u64 g = strtoull(comma + 1, NULL, 16);
         fprintf(stderr, "[test] SSBU_CRASH_TEST: reading guest address %#llx\n", g);
