@@ -1000,6 +1000,18 @@ static HANDLE jobs_go[16], jobs_th[16];
 static int nworkers = -1;
 static DWORD_PTR jobs_mask;   /* (rb_copy_threads_mask: where the copy threads run; 0: anywhere) */
 static double jobs_ms;
+#ifdef __linux__
+/* Who works on the listed jobs. Before, the listing thread waited until every copy thread had woken and come by, also
+ * when nothing was left to do: with 4 processors, all busy, one of them could stay in the queue for up to 67 ms, the
+ * game standing still meanwhile. Now a copy thread enters by the gate, open only while there is work: one that wakes too
+ * late finds it closed and touches nothing, and only those inside, with jobs taken, are waited for. One word for both
+ * (JOBS_OPEN and how many are inside), so that no thread can enter unseen while it closes.
+ * SSBU_RB_COPY_GATE=0: as before. */
+#define JOBS_OPEN 0x40000000
+static volatile LONG jobs_gate;
+static int jobs_gate_on = -1;
+static long long jobs_waits, jobs_waits_long; static double jobs_wait_sum, jobs_wait_max;
+#endif
 static void job_add(u8 *d1, const u8 *s1, u8 *d2, const u8 *s2, u32 slot) {
     if (njobs == jobs_cap) jobs = realloc(jobs, sizeof *jobs * (jobs_cap = jobs_cap ? jobs_cap * 2 : 8192));
     jobs[njobs++] = (CopyJob){d1, s1, d2, s2, slot, NULL, 0, 0, 0, 0};
@@ -1177,7 +1189,37 @@ static void jobs_work(void) {
 }
 static DWORD WINAPI jobs_worker(void *p) {
     HANDLE go = p;
+#ifdef __linux__
+    for (;;) {
+        WaitForSingleObject(go, INFINITE);
+        if (!jobs_gate_on) { jobs_work(); InterlockedIncrement(&jobs_done); continue; }
+        if (InterlockedIncrement(&jobs_gate) & JOBS_OPEN) jobs_work();
+        InterlockedDecrement(&jobs_gate);
+    }
+#else
     for (;;) { WaitForSingleObject(go, INFINITE); jobs_work(); InterlockedIncrement(&jobs_done); }
+#endif
+}
+/* the copy threads called, the work done with them, and the last of it waited for (jobs_next is 0, the lists are ready) */
+static void jobs_together(int helpers) {
+#ifdef __linux__
+    if (jobs_gate_on < 0) { const char *e = getenv("SSBU_RB_COPY_GATE"); jobs_gate_on = !(e && *e == '0'); }
+    if (helpers && jobs_gate_on) InterlockedExchangeAdd(&jobs_gate, JOBS_OPEN);
+    for (int i = 0; i < helpers; i++) SetEvent(jobs_go[i]);
+    jobs_work();
+    if (!helpers) return;
+    double t = now_ms();
+    if (jobs_gate_on) InterlockedExchangeAdd(&jobs_gate, -JOBS_OPEN);
+    /* (one with jobs in hand may have lost its processor, to this very thread too: after a moment it is given way) */
+    for (int n = 0; jobs_gate_on ? jobs_gate != 0 : jobs_done < helpers; n++)
+        if (jobs_gate_on && n >= 2000) SwitchToThread(); else YieldProcessor();
+    t = now_ms() - t;
+    jobs_waits++; jobs_wait_sum += t; if (t > 2) jobs_waits_long++; if (t > jobs_wait_max) jobs_wait_max = t;
+#else
+    for (int i = 0; i < helpers; i++) SetEvent(jobs_go[i]);
+    jobs_work();
+    while (jobs_done < helpers) YieldProcessor();
+#endif
 }
 static void jobs_run(void) {
     double t = now_ms();
@@ -1198,9 +1240,7 @@ static void jobs_run(void) {
     jobs_undo = undo_to;
     jobs_next = 0; jobs_done = 0;
     int helpers = njobs >= 256 ? nworkers : 0;
-    for (int i = 0; i < helpers; i++) SetEvent(jobs_go[i]);
-    jobs_work();
-    while (jobs_done < helpers) YieldProcessor();
+    jobs_together(helpers);
     njobs = 0;
     jobs_ms += now_ms() - t;
 }
@@ -1215,9 +1255,7 @@ void rb_copy_threads_mask(u64 mask) {
 static void scan_run(void) {
     if (nworkers < 0) jobs_run();   /* (starts the copy threads: no jobs listed) */
     jobs_next = 0; jobs_done = 0;
-    for (int i = 0; i < nworkers; i++) SetEvent(jobs_go[i]);
-    jobs_work();
-    while (jobs_done < nworkers) YieldProcessor();
+    jobs_together(nworkers);
     nscan = 0;
 }
 /* part 0: every entry; 1: only the content of pages not the GPU's (a load beside the GPU's queue, before it is done:
@@ -2474,6 +2512,10 @@ static void sm_end(void) {
     fprintf(stderr, "[rb] state map: off (the fight is over): %llu pages were hot at the end (%llu MB), %lld faults opened %lld pages, %lld opened for the system; "
             "%lld pages became steady, %lld steady again asked about; on in %.1f ms, off in %.1f ms\n", hot, hot >> 8, (long long)sm_faults, (long long)sm_opened, (long long)sm_sys_opened, sm_promoted, sm_demoted, sm_on_ms, sm_off_ms);
     if (SM_COOL > 0) fprintf(stderr, "[rb] state map: cooling after %d saves unwritten: %lld pages made cold again, %lld of them opened again at once (written meanwhile)\n", SM_COOL, sm_cooled_wr, sm_cool_back);
+#ifdef __linux__
+    if (jobs_waits) fprintf(stderr, "[rb] copy threads: waited for %lld times (SSBU_RB_COPY_GATE=%d): %.1f ms in all, %lld over 2 ms, worst %.1f ms\n", jobs_waits, jobs_gate_on, jobs_wait_sum, jobs_waits_long, jobs_wait_max);
+    jobs_waits = jobs_waits_long = 0; jobs_wait_sum = jobs_wait_max = 0;
+#endif
     if (cool_checks) fprintf(stderr, "[rb] state map: cooling check: %lld checks, %lld cold pages compared, %lld differed from the shadow\n", cool_checks, cool_checked, cool_bad);
     if (sm_cmap) memset(sm_cmap, 0, SM_PAGES / 8);
     sm_faults = sm_opened = sm_sys_opened = 0; sm_promoted = sm_demoted = 0; sm_cooled_wr = sm_cool_back = 0;
