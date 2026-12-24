@@ -754,8 +754,9 @@ class CheckToolsTests(unittest.TestCase):
     def test_missing_header_named(self):
         # SDL2's headers gone (SteamOS): the check says which file, before trying the compiler
         ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_check')['build'].__globals__
-        tc = types.SimpleNamespace(DXVK_LIBS='dxvk', DXVK_INCLUDE='include', VKD3D_SRC='vkd3d', TOOLCHAIN='deps',
-                                   CLANG='/usr/bin/clang', TARGET=[], KIT=False)
+        import cc
+        tc = types.SimpleNamespace(DXVK_LIBS='dxvk', DXVK_INCLUDE='include', VKD3D_SRC='vkd3d', TOOLCHAIN='deps', LLVM='/usr/bin',
+                                   CLANG='/usr/bin/clang', TARGET=[], KIT=False, clang_major=lambda folder: cc.MIN_CLANG)
         ns.update(linux_toolchain=lambda: tc, log=lambda msg='': None)
         with unittest.mock.patch('shutil.which', return_value='/usr/bin/bison'), \
                 unittest.mock.patch('os.path.exists', side_effect=lambda p: not p.endswith('SDL.h')), \
@@ -764,6 +765,9 @@ class CheckToolsTests(unittest.TestCase):
                 ns['check_linux_tools']()
         self.assertIn('SDL2/SDL.h missing from /usr/include', str(failed.exception))
         run.assert_not_called()
+        tc.clang_major = lambda folder: cc.MIN_CLANG - 1   # (a distribution's older clang: said first)
+        with self.assertRaisesRegex(ns['Failed'], 'is clang 16: OpenSmash needs clang 17 or newer'):
+            ns['check_linux_tools']()
 
 
 class GenerateOnlyTests(unittest.TestCase):

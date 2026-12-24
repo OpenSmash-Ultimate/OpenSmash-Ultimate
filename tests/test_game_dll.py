@@ -471,6 +471,48 @@ class WindowsLink(made_up.Folder):
         with mock.patch.object(subprocess, 'run', lambda args, **kw: failed), self.assertRaises(RuntimeError) as e:
             cc.link_library(objs, dll)
         self.assertEqual(str(e.exception), "the game library's link failed\nlld-link: error: undefined symbol: rt_made_up")
+        self.assertIsInstance(e.exception, cc.LinkFailed)
+
+    def linked(self, *results):
+        """cc.link_library with a made-up linker that gives these (exit code, output) in turn: (the commands, what was
+        printed, the error or None)"""
+        dll, ran, left, said, error = str(self.dll), [], list(results), io.StringIO(), None
+        self.dll.parent.mkdir(parents=True, exist_ok=True)
+
+        def linker(args, **kw):
+            ran.append(args)
+            code, out = left.pop(0)
+            return subprocess.CompletedProcess(args, code, out, '')
+        with mock.patch.object(subprocess, 'run', linker), contextlib.redirect_stdout(said):
+            try:
+                cc.link_library([str(self.dir / 'g0000.obj')], dll)
+            except cc.LinkFailed as e:
+                error = str(e)
+        return ran, said.getvalue(), error
+
+    def test_a_map_that_cannot_be_written(self):
+        """The link is done again without the map, which only the profiler reads; one line says so. (A tester's linker
+        did not know /MAP: and took it for a file: five installs in a row stopped there.)"""
+        old = self.dir / 'build' / 'ssbu_game.map'
+        for words in (f"lld-link: error: could not open '/MAP:{old}': invalid argument\n",
+                      f"lld-link: error: cannot open {old}: permission denied\n"):
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_text('of an earlier link')
+            ran, said, error = self.linked((1, words), (0, ''))
+            self.assertIsNone(error)
+            self.assertEqual([[a for a in c if a.startswith('/MAP')] for c in ran], [['/MAP:' + str(old)], []])
+            self.assertEqual([a for a in ran[0] if not a.startswith('/MAP')], ran[1])
+            self.assertEqual(said.count('\n'), 1)
+            self.assertIn('ssbu_game.map', said)
+            self.assertFalse(old.exists())
+        # (an error of its own the second time is the one said; another error is not tried again)
+        ran, _said, error = self.linked((1, words), (1, 'lld-link: error: undefined symbol: rt_made_up\n'))
+        self.assertEqual((len(ran), error), (2, "the game library's link failed\nlld-link: error: undefined symbol: rt_made_up"))
+        self.assertEqual(len(self.linked((1, 'lld-link: error: undefined symbol: rt_made_up\n'))[0]), 1)
+
+    def test_a_library_in_use_is_named(self):
+        _ran, _said, error = self.linked((1, f"lld-link: error: failed to write output '{self.dll}': permission denied\n"))
+        self.assertIn('ssbu_game.dll is in use: close the game', error)
 
 
 class LinuxBuild(made_up.Folder):

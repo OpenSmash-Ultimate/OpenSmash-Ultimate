@@ -1576,6 +1576,8 @@ def compile_dirs(outdirs, jobs, shown=None, steps=None, fatal=None, done=None, l
     todo, keys, infos, owner, records = [], {}, {}, {}, {}   # (owner: source -> its folder)
     for d in outdirs:
         files, records[d], k, why, i = plan(d, times)
+        if files:
+            cc.want_newer()
         if files and objcache.summary(why):
             print(f"{os.path.basename(d)}: {objcache.summary(why)}")
         records[d].forget([obj for _src, obj, _opt, _cost in files])
@@ -1924,6 +1926,8 @@ def link(dirs, exe, rt_dir=None, steps=None):
     workers = max(4, min(os.cpu_count() or 4, 12, int((ladder.installed_mb() or 0) // 1536)))
 
     def compile_now(chosen):   # (as compile_dir: a file that fails to compile leaves no old object)
+        if chosen:
+            cc.want_newer()
         record.forget([obj for _src, obj, _opt in chosen])
         for _src, obj, _opt in chosen:
             if os.path.exists(obj):
@@ -2252,7 +2256,13 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clea
         shown.begin("link")
         early_shaders()
         clean.finish()
-        ok = link([t for n, t in targets.items() if n not in left_out], exe, steps=steps)
+        import cc
+        try:
+            ok = link([t for n, t in targets.items() if n not in left_out], exe, steps=steps)
+        except cc.LinkFailed as e:   # (its text without a traceback, and an exit code of its own: tools/build_game.py)
+            sys.stdout.flush()
+            print(e, file=sys.stderr, flush=True)
+            raise SystemExit(cc.LINK_FAILED)
         shown.end("link")
         return ok
     finally:

@@ -121,7 +121,7 @@ class BuildStepsTests(unittest.TestCase):
             find_program=lambda game, keys, quick=False: (self.program['path'], BASE, self.program, {'contents': self.contents}),
             romfs_cfg_ok=lambda cfg: True, missing_fonts=lambda folder: [], check_same_game=lambda rec: None,
             check_game_data=lambda cfg, game: None,
-            run=lambda args, failure: self.calls.append([str(a) for a in args]))
+            run=lambda args, failure, by_code=None: self.calls.append([str(a) for a in args]))
         self.args = types.SimpleNamespace(game=str(self.game), keys=str(keys), firmware=str(firmware), jobs=None,
                                           prepare_only=True)
 
@@ -348,7 +348,7 @@ class BuildStepsTests(unittest.TestCase):
         self.program.update(version=None)
         probe = self.top / 'port' / 'dump' / 'exefs.probe'
         for build_id, refused in (('1234567890ABCDEF1234567890ABCDEF12345678', True), (MAIN_13, False)):
-            def run(args, failure, build_id=build_id):
+            def run(args, failure, by_code=None, build_id=build_id):
                 self.calls.append([str(a) for a in args])
                 if 'exefs.probe' in ' '.join(map(str, args)):
                     write_main(probe / 'main', build_id)
@@ -776,6 +776,72 @@ class CompilerDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
                 self.ns['check_tools']()
 
+    def update_with_an_old_compiler(self, compiles, accept=False, asks='', download=0):
+        """build_with_newer after the soft check, with a made-up recomp.py that stops before its first compile as
+        cc.want_newer does: (its runs' exit codes, the error or None)"""
+        import cc
+        codes, error = [], None
+
+        def recomp(args, **kw):
+            codes.append(cc.COMPILER_OLD if compiles and os.environ.get('SSBU_COMPILER_OLD') == '1' else 0)
+            return subprocess.CompletedProcess(args, codes[-1])
+        self.deps.result = download
+        env = {'SSBU_COMPILER_CHECK_SOFT': '1', 'OPENSMASH_ASKS_LICENSE': asks}
+        self.ns['NO_INPUT'] = True
+        with mock.patch.dict(os.environ, env), mock.patch.object(cc, 'clang_version', lambda clang: (10, 'clang version 10.0.0')), \
+                mock.patch('importlib.reload', lambda module: module), mock.patch.object(subprocess, 'run', recomp), \
+                mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            for name in ('SSBU_CLANG', 'SSBU_COMPILER_OLD'):
+                os.environ.pop(name, None)
+            self.problems = ['The compiler on this PC is too old: clang version 10.0.0.']
+            self.assertIsNone(self.ns['check_tools']())
+            self.assertEqual(os.environ.get('SSBU_COMPILER_OLD'), '1')
+            try:
+                self.ns['build_with_newer']((['recomp'], 'the build failed', {}), accept)
+            except self.ns['Failed'] as e:
+                error = str(e)
+        self.said = out.getvalue() + '\n'.join(self.logged)
+        return codes, error
+
+    def test_an_update_with_an_old_compiler(self):
+        import cc
+        old = cc.COMPILER_OLD
+        self.assertEqual(self.update_with_an_old_compiler(False, accept=True), ([0], None))   # (compiles nothing)
+        self.assertEqual(self.deps.accepted, [])   # (so nothing was asked or downloaded)
+        self.assertNotIn('WARNING', self.said)
+        self.assertEqual(self.update_with_an_old_compiler(True, accept=True), ([old, 0], None))
+        self.assertEqual(self.deps.accepted, [True])
+        self.assertNotIn('WARNING', self.said)
+        for kw in ({'accept': True, 'download': 1}, {'accept': True, 'download': OSError('no network')}, {}, {'asks': '0'}):
+            self.logged.clear()
+            self.assertEqual(self.update_with_an_old_compiler(True, **kw), ([old, 0], None), kw)   # (it goes on, with the warning)
+            for word in ('WARNING', 'clang version 10.0.0', 'ARCropolis'):
+                self.assertIn(word, self.said, kw)
+
+    def test_the_launcher_asks_for_the_license(self):
+        import cc
+        codes, error = self.update_with_an_old_compiler(True, asks='1')
+        self.assertEqual(codes, [cc.COMPILER_OLD])
+        self.assertIn("Microsoft's license terms", error)
+        self.assertIn('__OPENSMASH_NEED_LICENSE__\n', self.said)
+        launcher = (ROOT / 'OpenSmash.Launcher/LauncherForm.cs').read_text(encoding='utf-8')
+        self.assertIn('__OPENSMASH_NEED_LICENSE__', launcher)
+        self.assertIn('"OPENSMASH_ASKS_LICENSE", "1"', launcher)
+        setup = (ROOT / 'OpenSmash.Launcher/InstallerForm.cs').read_text(encoding='utf-8')
+        question = "The compiler needs Microsoft's C runtime and the Windows SDK (about 570 MB)."
+        self.assertTrue(question in launcher and question in setup)
+
+    def test_nothing_is_removed_before_a_newer_compiler(self):
+        """cc.want_newer: ends the program only with SSBU_COMPILER_OLD=1"""
+        import cc
+        with mock.patch.dict(os.environ, {'SSBU_COMPILER_OLD': '1'}), mock.patch('sys.stdout', new_callable=io.StringIO):
+            with self.assertRaises(SystemExit) as stop:
+                cc.want_newer()
+        self.assertEqual(stop.exception.code, cc.COMPILER_OLD)
+        with mock.patch.dict(os.environ):
+            os.environ.pop('SSBU_COMPILER_OLD', None)
+            self.assertIsNone(cc.want_newer())
+
     def test_downloaded(self):
         self.problems = ['No compiler (clang-cl.exe) was found.']
         import cc
@@ -825,6 +891,46 @@ class CompilerDownloadTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'SSBU_CLANG': 'C:\\mine\\clang-cl.exe'}):
             with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
                 self.ns['check_tools']()
+
+
+class OldCompilerTests(unittest.TestCase):
+    """windows_compiler_problem with a clang older than cc.MIN_CLANG (a tester's LLVM in Program Files knew neither
+    __builtin_roundeven nor /MAP:): refused before anything is compiled, so check_tools gets one of ours."""
+    def problem(self, said, env=None):
+        import cc
+        ran = []
+
+        def run(args, **kw):
+            ran.append(args)
+            if '--version' in args:
+                return subprocess.CompletedProcess(args, 0, said, '')
+            return subprocess.CompletedProcess(args, 1, '', 'made up: not compiled')
+        with mock.patch.object(subprocess, 'run', run), mock.patch.object(cc, 'CLANG', sys.executable), \
+                mock.patch.dict(os.environ, env or {}):
+            if not env:
+                os.environ.pop('SSBU_CLANG', None)
+            return BUILD['windows_compiler_problem'](cc), ran
+
+    def test_versions(self):
+        for said, old in (('clang version 10.0.0\nTarget: x86_64-pc-windows-msvc\n', True), ('clang version 16.0.6\n', True),
+                          ('clang version 17.0.1\n', False), ('clang version 23.1.3 (https://github.com/llvm/llvm-project 1234)\n', False),
+                          ('clang version 9.0.1 (tags/RELEASE_901/final)\n', True), ('something else\n', False)):
+            problem, ran = self.problem(said)
+            self.assertEqual('too old' in problem, old, said)
+            self.assertEqual(len(ran), 1 if old else 2, said)   # (an old one: nothing compiled)
+        self.assertIn('clang version 10.0.0', self.problem('clang version 10.0.0\n')[0])
+        self.assertIn('SSBU_CLANG', self.problem('clang version 10.0.0\n', {'SSBU_CLANG': 'C:\\mine\\clang-cl.exe'})[0])
+
+
+class RunTests(unittest.TestCase):
+    def test_a_failed_link_does_not_blame_the_memory(self):
+        """run(): the text for the exit code that has one of its own, else the general one"""
+        ns = dict(BUILD, log=lambda *a: None)
+        run = types.FunctionType(BUILD['run'].__code__, ns, 'run', BUILD['run'].__defaults__)
+        for code, said in ((29, 'the linker'), (1, 'fewer jobs')):
+            with mock.patch.object(subprocess, 'run', lambda args, **kw: subprocess.CompletedProcess(args, code)):
+                with self.assertRaisesRegex(BUILD['Failed'], said):
+                    run(['x'], 'fewer jobs', {29: 'the linker'})
 
 
 class MarkerTests(unittest.TestCase):

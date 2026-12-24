@@ -2,6 +2,8 @@
 import glob
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -73,6 +75,47 @@ def _find_toolchain():
 
 
 CLANG, WINSYSROOT, TOOLCHAIN = _find_toolchain()
+# The oldest clang that builds the game: __builtin_roundeven, which the generated C uses, came with 17. An older one lost
+# every plugin that rounds (ARCropolis, and with it the mods). Before 13 musttail was unknown as well, and -w hides the
+# warning: the game's tail calls would become plain calls that use up the stack. lld-link knows /MAP: since 11.
+MIN_CLANG = 17
+
+
+def clang_version(clang):
+    """(major, what --version says: "clang version 23.1.3") of a clang; (None, "") when it can't be read."""
+    try:
+        said = subprocess.run([clang, "--version"], capture_output=True, text=True, errors="replace").stdout
+    except OSError:
+        return None, ""
+    m = re.search(r"clang version (\d+)[.\w]*", said)
+    return (int(m.group(1)), m.group(0)) if m else (None, " ".join(said.split()[:3]))
+
+
+def too_old():
+    """What to tell the player when the compiler is older than MIN_CLANG, or None: for a build that compiles without
+    build_game.py's check of it (tools/skyline.py build: the mods' plugins)."""
+    clang = CLANG if os.path.isfile(CLANG) else shutil.which(CLANG)
+    major, version = clang_version(clang) if clang else (None, "")
+    if not major or major >= MIN_CLANG:
+        return None
+    return (f"the compiler on this PC is {version}, older than the clang {MIN_CLANG} OpenSmash needs. A mod's plugin may not "
+            "compile with it, and then that mod does not run. To mend it, " +
+            ("remove the setting SSBU_CLANG, which names it, or name a newer one." if os.environ.get("SSBU_CLANG") else
+             "open Setup and press Set up and build again: OpenSmash gets a compiler of its own."))
+
+
+COMPILER_OLD = 30   # (recomp.py's exit code for want_newer)
+
+
+def want_newer():
+    """Called before anything is compiled or an old object removed. In an update that goes on with a compiler older than
+    MIN_CLANG (build_game.py's SSBU_COMPILER_OLD=1) it ends the program: build_game.py gets a newer one, then runs it
+    again. An update that compiles nothing never comes here."""
+    if os.environ.get("SSBU_COMPILER_OLD") == "1":
+        print("something is to be compiled, and the compiler on this PC is too old for it", flush=True)
+        raise SystemExit(COMPILER_OLD)
+
+
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; why, in words; and
 # whether SSBU_ISA chose it (build/isa.txt keeps that for the next build; on Linux build-linux/isa.txt, tools/linux/toolchain.py).
 ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build-linux" if sys.platform.startswith("linux") else "build"))
@@ -233,6 +276,39 @@ def link_map(out):
     return []
 
 
+LINK_FAILED = 29   # (recomp.py's exit code for LinkFailed: build_game.py then does not blame the PC's memory)
+
+
+class LinkFailed(RuntimeError):
+    """The linker stopped; its errors are the text."""
+
+
+def _run_link(command, out):
+    """command(the map's options) run: the link of `out`. Only the profiler reads the map, so a link that stops over it
+    is done again without it, and never fails a build for it."""
+    options = link_map(out)
+    r = subprocess.run(command(options), capture_output=True, text=True)
+    name = os.path.basename(out[:-4] + ".map")
+    if r.returncode and options and any(name in l and "error" in l.lower() for l in (r.stdout + r.stderr).splitlines()):
+        print(f"the linker could not write {name} (only the profiler reads it): linking again without it", flush=True)
+        try:   # (one left by an earlier link: another program's addresses)
+            os.remove(out[:-4] + ".map")
+        except OSError:
+            pass
+        r = subprocess.run(command([]), capture_output=True, text=True)
+    return r
+
+
+def _held_note(output, out):
+    """The line that names the program or library the linker could not write because it is in use, or ""."""
+    name = os.path.basename(out)
+    for line in output.splitlines():
+        if name in line and re.search(r"permission denied|access is denied|used by another process|user-mapped section", line, re.I):
+            return (f"\n{name} is in use: close the game, and any other program that has it open (an antivirus scanning it, a "
+                    "debugger, a mod tool), then build again")
+    return ""
+
+
 def write_response_file(rsp, paths, encoding="utf-8"):
     """The response file clang-cl (and llvm-lib) reads its object list from: one quoted path a line, in UTF-8,
     which is how LLVM reads a response file without a byte order mark. (F2B74FAB: written in the ANSI code page,
@@ -316,9 +392,8 @@ def link(objs, exe, options=()):
     res = manifest_res(exe[:-4] + ".res")
     for inputs in ([*objs, res], objs):   # (a linker that takes no .res still links: without the manifest)
         write_response_file(rsp, inputs)
-        r = subprocess.run(link_command(rsp, exe, ["/HIGHENTROPYVA:NO", "/MANIFEST:NO", "/OPT:REF", "/OPT:NOICF",
-                                                   *link_map(exe), *options], EXTRA_LIBS),
-                           capture_output=True, text=True)
+        r = _run_link(lambda map_options: link_command(rsp, exe, ["/HIGHENTROPYVA:NO", "/MANIFEST:NO", "/OPT:REF", "/OPT:NOICF",
+                                                                  *map_options, *options], EXTRA_LIBS), exe)
         if not r.returncode:
             break
         if inputs is objs or ".res" not in r.stdout + r.stderr:
@@ -327,7 +402,7 @@ def link(objs, exe, options=()):
     if r.returncode:
         lines = (r.stdout + r.stderr).splitlines()
         errors = [l for l in lines if "error" in l.lower()] or lines   # (the third-party libraries' CRT warnings drown them)
-        raise RuntimeError("link failed\n" + "\n".join(errors)[:4000] + _damaged_note(r.stdout + r.stderr, objs))
+        raise LinkFailed("link failed\n" + "\n".join(errors)[:4000] + _held_note(r.stdout + r.stderr, exe) + _damaged_note(r.stdout + r.stderr, objs))
     return exe
 
 
@@ -342,22 +417,24 @@ def _damaged_note(output, objs):
     return "\n" + note if note else ""
 
 
-def library_command(rsp, dll):
+def library_command(rsp, dll, map_options=None):
     """clang-cl's command that links the objects listed in `rsp` into the DLL `dll`: the game's modules
     (--game-dll: tools/game_dll.py), as link() links the program but with none of its libraries, which only
     the runtime calls (the game's C reaches the runtime through the tables the library hands it). Placed as
-    the program is (/HIGHENTROPYVA:NO); its one export is the function that hands over those tables."""
+    the program is (/HIGHENTROPYVA:NO); its one export is the function that hands over those tables.
+    map_options: link_map's unless given."""
     return [CLANG, "/nologo", "/LD", *LINK_FLAGS, "@" + rsp, "/Fe" + dll, "/link", *LINK_OPTIONS, "/HIGHENTROPYVA:NO",
-            *link_map(dll)]
+            *(link_map(dll) if map_options is None else map_options)]
 
 
 def link_library(objs, dll):
     """Link objects into a DLL (library_command)."""
     rsp = dll + ".rsp"
     write_response_file(rsp, objs)
-    r = subprocess.run(library_command(rsp, dll), capture_output=True, text=True)
+    r = _run_link(lambda map_options: library_command(rsp, dll, map_options), dll)
     if r.returncode:
         lines = (r.stdout + r.stderr).splitlines()
         errors = [l for l in lines if "error" in l.lower()] or lines
-        raise RuntimeError("the game library's link failed\n" + "\n".join(errors)[:4000] + _damaged_note(r.stdout + r.stderr, objs))
+        raise LinkFailed("the game library's link failed\n" + "\n".join(errors)[:4000] + _held_note(r.stdout + r.stderr, dll) +
+                         _damaged_note(r.stdout + r.stderr, objs))
     return dll

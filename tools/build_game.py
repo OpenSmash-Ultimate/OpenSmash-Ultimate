@@ -138,13 +138,14 @@ def shown(path):
     return path.replace("\\", "/") if LINUX or MACOS else path
 
 
-def run(args, failure):
-    """Run a tool from the port's folder, showing its command; `failure` explains a failed run."""
+def run(args, failure, by_code=None):
+    """Run a tool from the port's folder, showing its command; `failure` explains a failed run (by_code {exit code: text}:
+    one that ended with that code)."""
     log("  " + subprocess.list2cmdline(["python" if a == sys.executable else a for a in args]))
     code = subprocess.run(args, cwd=ROOT).returncode
     if code:
         import disk_room
-        raise Failed((disk_room.said(ROOT) if code == disk_room.EXIT else None) or failure)
+        raise Failed((disk_room.said(ROOT) if code == disk_room.EXIT else None) or (by_code or {}).get(code) or failure)
 
 
 # ---- what the steps decide by (also tested: tests/test_build_game.py) ---------------------
@@ -396,6 +397,9 @@ def check_tools(fetch=True, accept=False):
         # (the installer's, after a release's update whose check failed on a PC where this compiler built the game:
         # install_opensmash.ps1 Test-SoftCompilerCheck. Nothing downloaded; a compile that fails says why.)
         log(f"  the compiler check failed; going on, as the update's build may compile nothing: {problem.splitlines()[0]}")
+        major, _version = cc.clang_version(cc.CLANG)
+        if major and major < cc.MIN_CLANG:
+            os.environ["SSBU_COMPILER_OLD"] = "1"   # (cc.want_newer: one of ours once something is to be compiled, build_with_newer)
         return None
     if not fetch or os.environ.get("SSBU_CLANG"):
         raise Failed(problem)
@@ -427,6 +431,11 @@ def windows_compiler_problem(cc):
         return ("No compiler (clang-cl.exe) was found. OpenSmash.exe gets one by itself (or python "
                 "tools\\msvc_deps.py install), or install Visual Studio with Desktop development with C++ and C++ Clang tools "
                 "for Windows (setup guide step 4).")
+    major, version = cc.clang_version(clang)
+    if major and major < cc.MIN_CLANG:
+        return (f"The compiler on this PC is too old: {version} ({cc.TOOLCHAIN}). OpenSmash needs clang {cc.MIN_CLANG} or newer. " +
+                ("The setting SSBU_CLANG names it: remove that setting, or name a newer one." if os.environ.get("SSBU_CLANG") else
+                 "OpenSmash.exe gets one of its own by itself (or python tools\\msvc_deps.py install); the old one can stay."))
     if cc.WINSYSROOT:
         fix = "Set it up again: python tools\\msvc_deps.py remove, then python tools\\msvc_deps.py install (setup guide step 4)."
     else:
@@ -436,6 +445,7 @@ def windows_compiler_problem(cc):
         src, obj, rsp, exe = (os.path.join(tmp, "check" + ext) for ext in (".c", ".obj", ".rsp", ".exe"))
         with open(src, "w") as f:
             f.write("#include <windows.h>\n#include <stdio.h>\n#include <d3d11.h>\n#include <d3dcompiler.h>\n"
+                    "double rounded(double x) { return __builtin_roundeven(x); }\n"   # (the generated C's: cc.MIN_CLANG)
                     "int main(void) { printf(\"%lu %d\\n\", GetCurrentProcessId(), D3DCompile != 0); return 0; }\n")
         r = subprocess.run([clang, "/c", *cc.CFLAGS, src, "/Fo" + obj], capture_output=True, text=True)
         if not r.returncode:
@@ -446,8 +456,7 @@ def windows_compiler_problem(cc):
         r = subprocess.run([exe], capture_output=True, text=True)
         if r.returncode:
             return f"the test program {clang} built does not run. {fix}\n" + (r.stdout + r.stderr)[-1000:]
-        version = " ".join(subprocess.run([clang, "--version"], capture_output=True, text=True).stdout.split()[:3])   # clang version N
-    log(f"  clang-cl: {clang} ({version})")
+    log(f"  clang-cl ({version}): {clang}")   # (the version first: a tester's log is sent with the paths taken out)
     log(f"  toolchain: {cc.TOOLCHAIN}")
     return None
 
@@ -457,6 +466,40 @@ class CompilerFailed(Failed):
 
 
 COMPILER_FAILED = 3
+NEED_LICENSE = "__OPENSMASH_NEED_LICENSE__"
+
+
+def build_with_newer(recomp, accept):
+    """run(*recomp), the game's build. In an update whose compiler is too old (SSBU_COMPILER_OLD) it stops before the
+    first compile: then our own compiler is downloaded, as an install does, and it runs again (every object of the old
+    compiler is compiled again: their keys name it). Without the download it goes on with the old one, and says so."""
+    import cc
+    args, failure, by_code = recomp
+    old = "the compiler is too old for this update"
+    try:
+        return run(args, failure, {**by_code, cc.COMPILER_OLD: old})
+    except Failed as e:
+        if str(e) != old:
+            raise
+    del os.environ["SSBU_COMPILER_OLD"]
+    version = cc.clang_version(cc.CLANG)[1]
+    import msvc_deps
+    accept = accept or bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
+    if not accept and not can_ask() and os.environ.get("OPENSMASH_ASKS_LICENSE") == "1":
+        # (the launcher's update: it reads this line, asks, and runs the update again with the answer)
+        print(NEED_LICENSE, flush=True)
+        raise Failed("The update needs a newer compiler, and for it your answer to Microsoft's license terms.")
+    try:
+        if not accept and not can_ask():
+            raise Failed("Microsoft's license terms were not accepted")
+        download = CompilerDownload.ask(accept=accept)
+        download.start()
+        download.finish()
+    except Failed as e:
+        log(f"  no newer compiler: {str(e).splitlines()[0]}")
+        log(f"  WARNING: going on with {version}, older than the clang {cc.MIN_CLANG} OpenSmash needs. Mods may stop working: "
+            "ARCropolis, which loads them, does not compile with it. To mend it, open Setup and press Set up and build again.")
+    return run(args, failure, by_code)
 
 
 class CompilerDownload:
@@ -693,6 +736,12 @@ def check_linux_tools():
     into deps/linux-toolchain), and a test program linked as the game is: C++ with exceptions,
     SDL2, libopus and libvpx."""
     tc = linux_toolchain()
+    import cc
+    major = tc.clang_major(tc.LLVM)
+    if 0 < major < cc.MIN_CLANG:
+        raise Failed(f"{tc.CLANG} is clang {major}: OpenSmash needs clang {cc.MIN_CLANG} or newer. Install a newer clang, lld and "
+                     "llvm, or name their folder in SSBU_LLVM_BIN, or build with OpenSmash's own kit (without SSBU_KIT=0 and "
+                     "SSBU_LLVM_BIN). Nothing on this system was changed.")
     missing = [n for n in ("bison", "flex") if not shutil.which(n)]
     if missing and not tc.KIT:
         raise Failed(f"{' and '.join(missing)} not found (vkd3d's shader compiler is made with them). Run "
@@ -2107,7 +2156,8 @@ def build(a):
                        "--out", "build", "--jobs", str(jobs), *(["--gen-jobs", str(gen_jobs)] if gen_jobs != jobs else []),
                        *(["--game-dll"] if dll else [])],
                       "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
-                      "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
+                      "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.",
+                      {cc.LINK_FAILED: "The game compiled, but the linker could not put it together: the message above says why."})
             if os.environ.get("SSBU_SHADERS_EARLY") == "1":   # (the installer's, before the shaders: recomp.py early_shaders)
                 if not shaders_early(gb, data_check):
                     del os.environ["SSBU_SHADERS_EARLY"]
@@ -2116,9 +2166,9 @@ def build(a):
                     glslang_lib.ensure(os.path.join(os.path.dirname(EXE), glslang_lib.DLL_NAME), log=log)
             lap("shader translator")
             log(lap.line())
-            run(*recomp)
+            build_with_newer(recomp, getattr(a, "accept_license", False))
             if data_check and data_check.finish():
-                run(*recomp)
+                build_with_newer(recomp, getattr(a, "accept_license", False))
             data_check = None
     if data_check:   # (nothing was built)
         data_check.finish()
