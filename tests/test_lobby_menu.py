@@ -926,6 +926,23 @@ class Version(MenuTest):
         join = lobby.next(R.JOIN)[0]
         self.assertEqual((join[2], join[12:20], join[44:49]), (3, b'ourcode\0', b'Alpha'))
 
+    def test_two_hosts_on_one_port(self):
+        """The launcher's Host with its port taken: said, also where the other game's room lets this one in or nobody answers; once."""
+        port = free_udp_port()
+        first = self.menu(None, SSBU_PRIVATE_PLAY='host', SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1')
+        self.assertEqual(first.net(), (2, 2, 0))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent:   # (another program's port)
+            silent.bind(('127.0.0.1', 0))
+            for taken in (port, silent.getsockname()[1]):
+                with self.subTest(taken == port and 'a game' or 'another program'):
+                    m = self.menu(None, SSBU_PRIVATE_PLAY='host', SSBU_NET_PORT=taken, SSBU_NET_BIND='127.0.0.1')
+                    m.ask('net 1')
+                    time.sleep(0.3)   # (the client's thread has cleared the lobby's words by now)
+                    said = []
+                    self.assertTrue(until(lambda: m.ok('present') or said.append(m.toast()) or 'cannot' in said[-1], 5), said)
+                    self.assertEqual(said[-1], f'cannot use port {taken} for the relay (in use?)')
+                    self.assertFalse(until(lambda: m.ok('present') or m.toast(), 1))
+
     def test_hosting_stays_2(self):
         port = free_udp_port()
         m = self.menu(None, files={'online_protocol.txt': '3\n'}, SSBU_NET_HOST=1, SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1')

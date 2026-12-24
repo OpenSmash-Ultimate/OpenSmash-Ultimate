@@ -143,8 +143,8 @@ static void private_play_notices(void)
             copied = 1;
             copy_room_code();
         }
-        else if (state == NET_JOIN_REFUSED && (!said || now - said >= 30000))
-        { /* (the port in use: another game hosts already) */
+        else if (state == NET_JOIN_REFUSED && !said)
+        { /* (the port in use: another game hosts already; once, only a new start of the game helps) */
             said = now;
             toast_for(why, 10000);
         }

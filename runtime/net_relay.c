@@ -926,6 +926,9 @@ static int reject_reason;         /* the last REJECT's (R_*); 0: no REJECT, the 
 static char reject_detail[600];   /* what differs, from a REJECT's detail (refusal_detail): "" for none */
 /* The three are one: written together by reject_say (text "": nothing refused), read by others than the client's thread under the lock. */
 static SRWLOCK reject_lock = SRWLOCK_INIT;
+/* Hosting, and its port is another program's (a second game that hosts): kept apart from the lobby's words, which the client's
+ * thread clears at its start and at each answer. Written once in start(), before that thread is there. */
+static char no_port[64];
 static void reject_say(int reason, const char *text, const char *detail) {
     AcquireSRWLockExclusive(&reject_lock);
     reject_reason = reason;
@@ -3001,10 +3004,8 @@ static void start(void) {
             if (only && *only) inet_pton(AF_INET, only, &a.sin_addr);
             if (ntohl(a.sin_addr.s_addr) >> 24 == 127) lan_test = 1;   /* (a relay on loopback: announced to this PC's loopback only) */
             if (relay_sock == INVALID_SOCKET || bind(relay_sock, (struct sockaddr *)&a, sizeof a)) {
-                char t[sizeof reject_text];
-                snprintf(t, sizeof t, "cannot use port %u for the relay (in use?)", port);
-                reject_say(0, t, "");
-                fprintf(stderr, "[net] %s\n", t);
+                snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
+                fprintf(stderr, "[net] %s\n", no_port);
             } else {
                 setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
                 no_connreset(relay_sock);
@@ -3074,6 +3075,7 @@ int net_join_state(char *why, size_t n) {
     start();
     if (n) why[0] = 0;
     if (!configured) return NET_JOIN_TRYING;
+    if (no_port[0]) { snprintf(why, n, "%s", no_port); return NET_JOIN_REFUSED; }   /* (even let in by the other game that hosts there) */
     if (joined) return NET_JOIN_JOINED;
     if (reject_words(why, n, "")) return NET_JOIN_REFUSED;
     return net_unreachable() ? NET_JOIN_UNREACHABLE : NET_JOIN_TRYING;
@@ -3108,6 +3110,7 @@ void net_status(char *out, size_t n) {
     if (net_backend) { net_backend->status(out,n); return; }
     if (!configured) { if (n) out[0] = 0; return; }
     if (no_ticket && !joined) { snprintf(out, n, "Netplay: not signed in, the official lobby takes signed-in players only\n%s", no_ticket_hint()); return; }
+    if (!joined && no_port[0]) { snprintf(out, n, "Netplay: %s", no_port); return; }
     if (!joined && reject_words(out, n, "Netplay: ")) return;
     if (lan_mode && !joined && lan_state != NET_LAN_FOUND) { snprintf(out, n, "Netplay: looking for a room on this network..."); return; }
     if (!joined && net_unreachable()) { snprintf(out, n, "Netplay: no answer from %s - playing offline (still trying)", relay_text); return; }
