@@ -424,6 +424,7 @@ static int hold(void *self, u32 *n) {
     *n = others(self);
     double t0 = now_ms();
     u32 looks = 0;
+    double counted = t0;
     double limit = rb_park_quick_ms > 0 ? rb_park_quick_ms : park_limit_ms;
     int slow_said = hold_slow_ms <= 0;
     while (parked_now(self) < *n) {
@@ -433,6 +434,9 @@ static int hold(void *self, u32 *n) {
             release();
             return 0;
         }
+        /* (a thread that was still ending when they were counted never parks: without a new count now and then the hold waited
+         * for it until the limit, 500 ms, and gave up) */
+        if (now_ms() - counted > 1) { *n = others(self); counted = now_ms(); }
         if (!slow_said && now_ms() - t0 > hold_slow_ms) { slow_said = 1; hold_report(self); }
         spin_look(&looks);
     }
