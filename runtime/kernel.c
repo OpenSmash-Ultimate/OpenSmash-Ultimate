@@ -1232,7 +1232,11 @@ static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 
 /* SSBU_THREAD_TEST=<n> (a test aid, off by default): when the game starts its first thread, n guest threads that do nothing
  * are made, started and ended first, 32 at a time, each with a record in the rollback's table as one held in a fight has: a
  * session that has gone on for hours, in a second. */
-#define TEST_ENTRY 1ull   /* (no guest code is at 1) */
+#define TEST_ENTRY 1ull   /* (no guest code is at 1, nor at 2) */
+/* SSBU_THREAD_TEST_EVERY=<ms>[,<n>] (likewise): one guest thread more, which every ms milliseconds makes and starts one that ends at
+ * once, n times (2000) - through the game's own system calls, so past the networked fight's barrier as the game's: threads
+ * that come and go in the middle of holds, saves and loads. */
+#define TEST_MAKER 2ull
 void rb_thread_record(void *kthread);   /* (hle_rb_state.c) */
 void rb_thread_ended(void);             /* (likewise: the calling thread is held no more) */
 static DWORD WINAPI thread_main(LPVOID param);
@@ -1240,7 +1244,16 @@ static void thread_test(void) {
     static int done;
     if (done) return;
     done = 1;
-    const char *e = getenv("SSBU_THREAD_TEST");
+    const char *e = getenv("SSBU_THREAD_TEST_EVERY");
+    if (e && atoi(e) > 0) {
+        EnterCriticalSection(&klock);
+        KThread *m = new_thread(TEST_MAKER, 0, 0, 44, -1);
+        m->started = 1;
+        m->host = CreateThread(NULL, HOST_STACK, thread_main, m, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        LeaveCriticalSection(&klock);
+        fprintf(stderr, "[kernel] SSBU_THREAD_TEST_EVERY=%s: guest threads made and ended all along (a test)\n", e);
+    }
+    e = getenv("SSBU_THREAD_TEST");
     int n = e ? atoi(e) : 0;
     if (n <= 0) return;
     fprintf(stderr, "[kernel] SSBU_THREAD_TEST=%d: that many guest threads made and ended now (a test)\n", n);
@@ -1292,6 +1305,20 @@ static _Noreturn void exit_thread(KThread *t) {
     ExitThread(0);
 }
 
+static void thread_test_maker(Cpu *c) {
+    const char *e = getenv("SSBU_THREAD_TEST_EVERY"), *comma = strchr(e, ',');
+    i64 ms = atoi(e);
+    int n = comma ? atoi(comma + 1) : 2000;
+    for (int i = 0; i < n; i++) {
+        c->x[0] = (u64)(ms * 1000000);
+        rt_svc(c, 0x0B);
+        c->x[1] = TEST_ENTRY; c->x[2] = c->x[3] = 0; c->x[4] = 44; c->x[5] = 0;
+        rt_svc(c, 0x08);
+        c->x[0] = c->x[1];
+        rt_svc(c, 0x09);
+    }
+}
+
 static DWORD WINAPI thread_main(LPVOID param) {
     KThread *t = param;
     char where[96];
@@ -1311,6 +1338,7 @@ static DWORD WINAPI thread_main(LPVOID param) {
     if (RT_SETJMP(out)) return 0;
 #endif
     if (t->entry == TEST_ENTRY) rb_thread_record(t);   /* (SSBU_THREAD_TEST) */
+    else if (t->entry == TEST_MAKER) thread_test_maker(t->cpu);
     else rt_call(t->cpu, t->entry);
     exit_thread(t);
 }
