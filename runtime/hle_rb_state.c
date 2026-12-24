@@ -478,7 +478,8 @@ static u64 *sm_lazy, *sm_unc;          /* (below) */
  * later - the rollback match's peak (9.1 GB private). The other areas (heap, stacks, modules) are copied as before. */
 static int lazy1_want = -1;
 /* The shadow's pages shared with memory (see "the shadow's cold pages" below): SSBU_RB_LAZY_SHADOW, on by default on
- * Windows and macOS, off on Linux (=1 on; the state map must be able to run: rb_state_map_fight). */
+ * Windows, macOS and Linux, =0 off. Linux: only with the kernel's own write watch (without it a page that changes cannot
+ * be told from one that did not); the state map must be able to run (rb_state_map_fight). */
 static int lazy_want = -1;
 static int lazy_on(void) {
     if (lazy_want < 0) {
@@ -486,7 +487,7 @@ static int lazy_on(void) {
 #if defined(_WIN32) || defined(__APPLE__)
         lazy_want = !(e && *e == '0');
 #elif defined __linux__
-        lazy_want = e && *e && *e != '0' && !strncmp(rt_ww_mode(), "kernel", 6);
+        lazy_want = !(e && *e == '0') && !strncmp(rt_ww_mode(), "kernel", 6);
 #else
         (void)e;
         lazy_want = 0;
@@ -514,7 +515,7 @@ static int lazy1_on(void) {
         lazy1_want = !(e && *e == '0');   /* (test/os-opt: on by default; =0 off) */
 #elif defined __linux__
         const char *e = getenv("SSBU_RB_LAZY_FIRST");
-        lazy1_want = lazy_on() && !(e && *e == '0');   /* (with the shared shadow, which is off by default here) */
+        lazy1_want = lazy_on() && !(e && *e == '0');   /* (only with the shared shadow) */
 #else
         lazy1_want = 0;
 #endif
