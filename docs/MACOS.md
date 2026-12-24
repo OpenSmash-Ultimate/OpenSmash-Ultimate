@@ -155,8 +155,11 @@ Terminal window that shows the game's log as it goes; closing that window leaves
 
 - The first time you play online, it asks for the name other players see and keeps it in
   `online_name.txt`.
-- There is no **Prepare Shaders** on a Mac yet: each shader is compiled when it is first needed, so a
-  new effect can show a moment late, or stutter, the first time.
+- There is no **Prepare Shaders** on a Mac, and none to press: the build writes the shaders' Metal texts
+  from your game (some 15 seconds, 140 MB), and the game has Metal compile what a match needs before it
+  starts, the chosen fighters and stage first. The first match waits for that some 15 seconds, later ones
+  less. An effect that no list knows can still show a moment late the first time. `SSBU_SHADER_PREWARM=0`
+  turns it off, `SSBU_SHADER_MATCH_WAIT=<s>` is the longest wait (30).
 - `controllers.ini` and `display.ini` in the OpenSmash folder's `config` folder work as on Windows
   ([Playing](PLAYING.md#controllers)). In `display.ini`, the window's width and height are points,
   as macOS sizes windows: on a Retina display each point is 2×2 pixels. `borderless` and
@@ -365,7 +368,7 @@ launchers share `tools/mac/launch.sh`.
 | :--- | :--- |
 | **Overall** | Experimental, and the newest of the three versions. Expect problems that Windows doesn't have. |
 | **Game version** | **13.0.5**, the only one OpenSmash builds, runs its opening movie, the new-save screens, Challenges, stage select and fighter select at 60 fps (on an M5 Pro). Full matches haven't been checked yet. |
-| **Graphics** | A new Metal renderer. Shaders are compiled the first time each is used; there is no ahead-of-time preparation yet. |
+| **Graphics** | A new Metal renderer. The shaders the game is known to use are compiled before a match needs them. |
 | **Controllers, sound** | Through SDL3, as on Windows. Testing with real pads has been limited. |
 | **Multiplayer** | The same online lobby and private rooms as on Windows and Linux. Playing between a Mac and the other two hasn't been tested yet. |
 | **Macs** | Apple silicon with macOS 14.5 or newer. Intel Macs aren't supported. |

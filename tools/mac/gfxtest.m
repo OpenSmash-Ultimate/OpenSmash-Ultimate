@@ -76,6 +76,9 @@ _Noreturn void rt_fatal(const char *fmt, ...) {
     _exit(2);
 }
 void watchdog_present(void) {}
+void watchdog_pause(int on) { (void)on; }
+void display_loading_note(const char *text) { (void)text; }
+int game_fight_on(void) { return 0; }
 void hitch_present(void) {}
 /* the overlay, the settings menu, the latency trace and rollback: none here */
 int display_overlay(void) { return 0; }

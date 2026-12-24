@@ -802,6 +802,14 @@ def link_library(objs):
     return True
 
 
+def shader_texts():
+    """The shaders' Metal texts from the player's game files (tools/mac/shader_ahead.py: some 15 s, unless they are there), as a
+    process of its own; None where there is no game to read. SSBU_SHADER_AHEAD=0: not made."""
+    if os.environ.get("SSBU_SHADER_AHEAD") == "0" or not os.path.isfile(os.path.join(PORT, "dump", "modules", "romfs.cfg")):
+        return None
+    return subprocess.Popen([sys.executable, os.path.join(REPO, "tools", "mac", "shader_ahead.py"), "--tree", PORT, "--if-needed"])
+
+
 def main():
     global STEPS, CLEAN
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
@@ -837,7 +845,11 @@ def main():
             STEPS.end(OUT)
             if CLEAN:
                 CLEAN.finish()   # (before the link, which reads them)
-    return link()
+    texts = shader_texts()   # (beside the link, which has one thread)
+    linked = link()
+    if texts and texts.wait():
+        print("the shaders' texts were not made: the game makes each at its first draw", file=sys.stderr)
+    return linked
 
 
 if __name__ == "__main__":
