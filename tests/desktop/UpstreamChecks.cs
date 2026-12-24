@@ -58,6 +58,10 @@ static class UpstreamChecks
         File.WriteAllText(project.PathIn("build","ssbu_glslang.dll"),"fixture");string marker=project.PathIn("dump","shadercache","complete.txt");File.WriteAllText(marker,"version 9\n");
         Check(OpenSmash.Core.ShaderWarm.Pending("pending 1\n",true)&&OpenSmash.Core.ShaderWarm.Pending(null,false)&&!OpenSmash.Core.ShaderWarm.Pending(null,true)
             &&!OpenSmash.Core.ShaderWarm.Pending("done\n",true)&&!OpenSmash.Core.ShaderWarm.Pending("failed\n",false),"a Linux warm pass that was cut short is taken up again, one that ended or keeps failing is not");
+        const string spirvHeader="#define SHADER_CACHE_VERSION 9\n#define SHADER_CACHE_SPV_VERSION (SHADER_CACHE_VERSION * 100 + 3)\n#define SHADER_CACHE_SPV_EXACT_F16 50\n#define SHADER_CACHE_SPV_VERTEX_INPUT 20\n";
+        bool Counts(string name)=>OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\nspirv "+name+".01100600\n");
+        Check(Counts("g903")&&Counts("g953")&&Counts("g923")&&!Counts("g902")&&!Counts("g933")&&!OpenSmash.Core.ShaderWarm.Spirv(spirvHeader,"version 9\n"),
+            "Linux: an AMD card's and NVIDIA's own prepared shaders count as done, an older version's do not");
         File.WriteAllText(project.PathIn("dump","shadercache","warm.state"),"done\n");
         surface.ChangeSetting("renderer","auto");bool Done()=>(bool)typeof(MainWindow).GetMethod("ShadersDone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null)!;
         if(OperatingSystem.IsMacOS())Check(Done(),"macOS needs no prepared shaders (Metal caches its own, #542)");
