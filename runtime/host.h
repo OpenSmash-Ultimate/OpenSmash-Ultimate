@@ -56,6 +56,7 @@ const char *rt_describe(u64 guest_addr, char *buf, size_t n);   /* "module+0x123
 void rt_backtrace(void);
 void rt_backtrace_thread(HANDLE thread, int max_frames);   /* another thread's guest frames */
 void kernel_dump_threads(void);
+void kernel_thread_counts(u64 *made, u32 *alive, u32 *kept, u32 *most, u32 *limit);   /* guest threads so far */
 _Noreturn void rt_fatal(const char *fmt, ...);         /* message + guest backtrace, then exit */
 extern int rt_trace;
 extern const char *rt_data_dir;                        /* where the module images (and romfs.cfg) live */

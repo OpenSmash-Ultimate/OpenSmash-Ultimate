@@ -269,7 +269,12 @@ static RbThread *my_record(void *kthread) {
         t = calloc(1, sizeof *t);
         t->kthread = kthread;
         t->scratch = VirtualAlloc(NULL, SCRATCH, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!t->scratch) rt_fatal("rollback: no memory for a guest thread's record");
         AcquireSRWLockExclusive(&recs_lock);
+        if (nrecs >= (LONG)(sizeof recs / sizeof *recs)) {   /* (never past the table's end: that would write over what follows it) */
+            ReleaseSRWLockExclusive(&recs_lock);
+            rt_fatal("rollback: too many guest threads have been held");
+        }
         recs[nrecs] = t;
         InterlockedIncrement(&nrecs);
         ReleaseSRWLockExclusive(&recs_lock);
@@ -280,6 +285,7 @@ static RbThread *my_record(void *kthread) {
     if (!t->home) t->home = t->fiber;
     return t;
 }
+void rb_thread_record(void *kthread) { my_record(kthread); }   /* (kernel.c SSBU_THREAD_TEST, a test) */
 /* kernel.c kwait, during a hold (the kernel's lock not held). */
 void rb_park_thread(void *kthread) {
     RbThread *t = my_record(kthread);

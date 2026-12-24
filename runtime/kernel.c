@@ -91,6 +91,8 @@ static CRITICAL_SECTION klock;
  * still be waited on), or without recycling every thread the kernel made. */
 static KThread *threads[1024];
 static u32 nthreads;
+static u32 thread_limit = sizeof threads / sizeof *threads;   /* (SSBU_THREAD_LIMIT, a test aid: fewer, to reach the end of the table soon) */
+static u32 threads_most;                     /* the most of the table ever in use at once */
 static KObject objects[4096];
 #define REGIONS 16384
 static Region regions[REGIONS];
@@ -1174,8 +1176,12 @@ static i32 processor_of(i32 core, u64 mask) { return core >= 0 ? core : __builti
 /* ---- threads --------------------------------------------------------------------- */
 static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 core) {
     KThread *t = calloc(1, sizeof *t);
-    if (nthreads == sizeof threads / sizeof *threads) rt_fatal("kernel: too many threads");
+    if (nthreads >= thread_limit) {
+        fprintf(stderr, "[kernel] %llu guest threads made, %u in the table, which holds %u\n", (unsigned long long)next_thread_id - 1, nthreads, thread_limit);
+        rt_fatal("kernel: too many threads");
+    }
     threads[nthreads++] = t;
+    if (nthreads > threads_most) threads_most = nthreads;
     InitializeConditionVariable(&t->woken);
     t->entry = entry; t->arg = arg; t->stack_top = stack_top; t->priority = priority; t->core = core;
     t->mask = (u32)core < 3 ? 1ull << core : CORES;   /* (any core without SSBU_CORE_MASKS) */
@@ -1207,6 +1213,37 @@ static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 
     t->cpu->x[0] = arg;
     t->handle = new_handle(OBJ_THREAD, t);
     return t;
+}
+
+/* SSBU_THREAD_TEST=<n> (a test aid, off by default): when the game starts its first thread, n guest threads that do nothing
+ * are made, started and ended first, 32 at a time, each with a record in the rollback's table as one held in a fight has: a
+ * session that has gone on for hours, in a second. */
+#define TEST_ENTRY 1ull   /* (no guest code is at 1) */
+void rb_thread_record(void *kthread);   /* (hle_rb_state.c) */
+static DWORD WINAPI thread_main(LPVOID param);
+static void thread_test(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    const char *e = getenv("SSBU_THREAD_TEST");
+    int n = e ? atoi(e) : 0;
+    if (n <= 0) return;
+    fprintf(stderr, "[kernel] SSBU_THREAD_TEST=%d: that many guest threads made and ended now (a test)\n", n);
+    for (int left = n; left > 0;) {
+        KThread *t[32];
+        int k = left < 32 ? left : 32;
+        EnterCriticalSection(&klock);
+        for (int i = 0; i < k; i++) {
+            t[i] = new_thread(TEST_ENTRY, 0, 0, 44, -1);
+            t[i]->started = 1;
+            t[i]->host = CreateThread(NULL, HOST_STACK, thread_main, t[i], STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+            if (!t[i]->host) rt_fatal("kernel: cannot start a host thread (error %lu)", (unsigned long)GetLastError());
+        }
+        LeaveCriticalSection(&klock);
+        for (int i = 0; i < k; i++) WaitForSingleObject(t[i]->host, INFINITE);
+        left -= k;
+    }
+    fprintf(stderr, "[kernel] SSBU_THREAD_TEST: done, %u places of the table taken\n", nthreads);
 }
 
 #ifndef _WIN32
@@ -1256,7 +1293,8 @@ static DWORD WINAPI thread_main(LPVOID param) {
     exit_point = &out;
     if (RT_SETJMP(out)) return 0;
 #endif
-    rt_call(t->cpu, t->entry);
+    if (t->entry == TEST_ENTRY) rb_thread_record(t);   /* (SSBU_THREAD_TEST) */
+    else rt_call(t->cpu, t->entry);
     exit_thread(t);
 }
 
@@ -1753,6 +1791,7 @@ void rt_svc(Cpu *c, u32 n) {
     /* (a thread made, 0x08, or started, 0x09: review of #498 - a start changes what a state holds of the threads too) */
     static int start_on = -1;   /* (SSBU_RB_IO_START=0: a start not waited for, as before) */
     if (start_on < 0 && kernel_rb_io_enter) { const char *e = getenv("SSBU_RB_IO_START"); start_on = !(e && *e == '0'); }
+    if (n == 0x09) thread_test();   /* (SSBU_THREAD_TEST) */
     int io = (n == 0x08 || (n == 0x09 && start_on > 0)) && kernel_rb_io_enter ? kernel_rb_io_enter(c->thread, n == 0x08 ? "a guest thread made" : "a guest thread started") : 0;
     system_call(c, n);
     if (io && kernel_rb_io_leave) kernel_rb_io_leave(io);
@@ -2046,6 +2085,14 @@ void kernel_rb_load_done(void) {
                 "%lld of them a queue that disagreed with the stacks not yet put back - what crashed before; %lld disagreed still at its end)\n", n, rb_sig_loads, rb_sig_deferred, rb_sig_stale, rb_sig_bad_after);
 }
 
+/* The guest threads so far, for the log: a session that comes near the table's end shows in it. */
+void kernel_thread_counts(u64 *made, u32 *alive, u32 *kept, u32 *most, u32 *limit) {
+    EnterCriticalSection(&klock);
+    *made = next_thread_id - 1; *kept = nthreads; *most = threads_most; *limit = thread_limit; *alive = 0;
+    for (u32 i = 0; i < nthreads; i++) *alive += threads[i]->started && !threads[i]->exited;
+    LeaveCriticalSection(&klock);
+}
+
 void kernel_dump_threads(void) {
     EnterCriticalSection(&klock);
     for (u32 i = 1; i < 4096; i++) {
@@ -2107,6 +2154,13 @@ void kernel_init(void) {
     InitializeCriticalSection(&klock);
     recycle = getenv("SSBU_THREAD_RECYCLING") && !strcmp(getenv("SSBU_THREAD_RECYCLING"), "1");
     if (recycle) fprintf(stderr, "[kernel] exited threads and their handles recycled (SSBU_THREAD_RECYCLING=1)\n");
+    {   const char *e = getenv("SSBU_THREAD_LIMIT");
+        int n = e ? atoi(e) : 0;
+        if (n > 0 && n < (int)(sizeof threads / sizeof *threads)) {
+            thread_limit = (u32)n;
+            fprintf(stderr, "[kernel] SSBU_THREAD_LIMIT=%d: a table of %d guest threads (a test)\n", n, n);
+        }
+    }
     rt_clock_ns();   /* (the clock set up - and its line logged - before the game asks it) */
     /* Reserve the areas the guest maps into; pages are committed as they are used. The alias
      * area, where the game keeps its GPU memory, has its writes watched so that the renderer
