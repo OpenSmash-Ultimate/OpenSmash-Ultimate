@@ -245,7 +245,7 @@ static VkImage make_image(const VkImageCreateInfo *ici, Alloc *a) {
 #define MAX_BLOCKS 64
 #define MAX_POOLS 64
 typedef struct Grave { VkImage image; VkBuffer buffer; VkImageView view; Alloc alloc; VkBufferView bview; } Grave;
-typedef struct Block { VkBuffer buf; VkDeviceMemory mem; u8 *map; VkDeviceSize size, used; } Block;
+typedef struct Block { VkBuffer buf; VkDeviceMemory mem; u8 *map; VkDeviceSize size, used; u64 last; int fought; } Block;   /* (last, fought: blocks_give_back) */
 typedef struct Frame {
     VkCommandBuffer cmd;
     VkFence done;
@@ -272,6 +272,7 @@ static u64 vk_stat_local_blocks, vk_ns_draw, vk_ns_dispatch, vk_ns_wait, vk_ns_p
 static u64 vk_stat_pipelines, vk_stat_shaders, vk_stat_shader_failures, vk_stat_textures, vk_stat_upload_bytes, vk_stat_reused, vk_stat_passes;
 
 static void slabs_rewind(u32 frame);
+static void blocks_give_back(Frame *f);
 static VkCommandBuffer cmd(void);
 /* Something the GPU may still use, destroyed once the frame recording now is done. The frame is begun first: a
  * slot not yet begun frees its graves as it begins, after waiting for its own last work only, while the frames
@@ -533,6 +534,7 @@ static VkCommandBuffer cmd(void) {
         dev_free(&g->alloc);
     }
     f->ngraves = 0;
+    blocks_give_back(f);
     for (u32 i = 0; i < f->nblocks; i++) f->blocks[i].used = 0;
     slabs_rewind(frame_at);
     for (u32 i = 0; i < f->npools; i++) vkResetDescriptorPool(device, f->pools[i], 0);
@@ -627,6 +629,8 @@ static int block_make(Block *b, VkDeviceSize bs) {
     }
     b->size = bs;
     b->used = 0;
+    b->last = rt_clock_ns();
+    b->fought = 0;
     return 1;
 }
 
@@ -651,7 +655,7 @@ static VkBufferView texel_view(VkBuffer buf, VkDeviceSize off, VkDeviceSize size
     return v;
 }
 
-/* A view of upload memory, kept: the frames' upload blocks live as long as the device, and the same
+/* A view of upload memory, kept: the frames' upload blocks live on (until blocks_give_back), and the same
  * (block, offset, size) comes back frame after frame (the arena hands out the same places in the same
  * order), so a view made once is used again instead of made per draw. A view pushed out of its slot is
  * destroyed with this frame (frames before it that used it are done by then: the queue runs in order). */
@@ -689,6 +693,48 @@ static VkBufferView arena_view(VkBuffer buf, VkDeviceSize off, VkDeviceSize size
     arena_views[k].buf = buf; arena_views[k].off = off; arena_views[k].size = size; arena_views[k].view = v;
     arena_views[k].used = ++arena_view_use;
     return v;
+}
+
+/* Upload blocks given back. A match's loading fills many more of them than its frames do (every texture passes through),
+ * and they stayed for the rest of the run: 576 to 896 MB on the NVIDIA cards of 0.6.4-rc.3's testers. As a frame's slot is
+ * taken back - the GPU is done with it, so with its blocks - the last block goes when no frame of this slot has used it for
+ * SSBU_VK_BLOCK_IDLE seconds (5; 0: never, as before): the arena fills them in order, so the last are the ones not needed.
+ *  - never while a fight is drawn, and never a block a fight has used: no fight has to make one again in its middle;
+ *  - one a frame at most, and two always stay.
+ * The views kept of a block (arena_views) go with it: the driver may give a new buffer the old one's handle. */
+#define BLOCKS_STAY 2
+static u64 vk_stat_blocks_back, vk_stat_blocks_back_bytes;
+static int game_fight_on_vk(void);
+static void blocks_give_back(Frame *f) {
+    static double idle = -1;
+    if (idle < 0) { const char *e = getenv("SSBU_VK_BLOCK_IDLE"); idle = e && *e ? atof(e) : 5; }
+    if (idle <= 0 || !f->nblocks) return;
+    u64 now = rt_clock_ns();
+    int fight = game_fight_on_vk();
+    for (u32 i = 0; i < f->nblocks; i++)
+        if (f->blocks[i].used) { f->blocks[i].last = now; f->blocks[i].fought |= fight; }
+    Block *b = &f->blocks[f->nblocks - 1];
+    if (fight || f->nblocks <= BLOCKS_STAY || b->fought || (double)(now - b->last) < idle * 1e9) return;
+    for (u32 i = 0; i < ARENA_VIEWS; i++)
+        if (arena_views[i].view && arena_views[i].buf == b->buf) {
+            vkDestroyBufferView(device, arena_views[i].view, NULL);
+            memset(&arena_views[i], 0, sizeof arena_views[i]);
+        }
+    vkUnmapMemory(device, b->mem);
+    vkDestroyBuffer(device, b->buf, NULL);
+    vkFreeMemory(device, b->mem, NULL);
+    vk_stat_blocks_back++;
+    vk_stat_blocks_back_bytes += b->size;
+    memset(b, 0, sizeof *b);
+    f->nblocks--;
+}
+/* (the status line) the blocks there are now, over all the frames */
+static u32 blocks_now(u64 *bytes) {
+    u32 n = 0;
+    *bytes = 0;
+    for (u32 i = 0; i < MAX_FRAMES; i++)
+        for (u32 k = 0; k < frames[i].nblocks; k++) { n++; *bytes += frames[i].blocks[k].size; }
+    return n;
 }
 
 /* Small uploads (constant buffers, short vertex streams: up to 4 KB) in fixed slots: each frame keeps chunks of
@@ -7174,6 +7220,12 @@ static void vk_status_lines(void) {
             vk_stat_residents_made, vk_stat_resident_refills, vk_stat_residents_retired, vk_stat_resident_copies, vk_stat_resident_flushed,
             vk_stat_learned, vk_stat_flushes, vk_ns_draw / 1e9, vk_ns_dispatch / 1e9, vk_ns_present / 1e9, vk_ns_wait / 1e9,
             vk_stat_local_blocks);
+    {
+        u64 bytes;
+        u32 n = blocks_now(&bytes);
+        fprintf(stderr, "[status] vulkan upload memory: %u blocks, %llu MB; %llu given back so far (%llu MB)\n", n,
+                (unsigned long long)(bytes >> 20), (unsigned long long)vk_stat_blocks_back, (unsigned long long)(vk_stat_blocks_back_bytes >> 20));
+    }
     present_spacing_report();
     {
         char said[300];
