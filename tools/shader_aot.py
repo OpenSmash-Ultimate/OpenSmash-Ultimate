@@ -770,6 +770,8 @@ def main():
         os.environ["SSBU_EXACT_F16"] = "1"   # (the translation this PC's game reads: see amd_only_auto)
         print("every graphics card here is AMD's: the Vulkan shaders are made in the translation an AMD card's game reads "
               "(#353; SSBU_SHADER_AMD_AUTO=0: the plain one, as 0.6.3)", flush=True)
+    if not a.by_game and vertices_by_card(os.path.join(ROOT, "dump", "shadercache")):
+        os.environ["SSBU_VK_VERTEX_INPUT"] = "1"
     if a.early:
         os.environ["SSBU_AOT_EARLY"] = "1"
     if a.files:
@@ -1755,6 +1757,32 @@ def amd_only_auto(vendors=None):
         return False
     vendors = display_vendors() if vendors is None else vendors
     return bool(vendors) and all(v == "1002" for v in vendors)
+
+
+VERTEX_INPUT_DRIVER = 555   # (runtime/gpu_vk.c has the same)
+
+
+def vertices_by_card(cache, vendors=None, driver="/sys/module/nvidia/version"):
+    """Linux: with NVIDIA's own driver, new enough, the game lets the card fetch the vertices (runtime/gpu_vk.c vertex_input),
+    and reads vertex programs under names of their own: the preparation makes those. SSBU_VK_VERTEX_INPUT set by hand wins.
+    A game that started and could not leaves vertices_by_program.txt, with the driver's version: the plain ones are made."""
+    if not HOST_LINUX or os.environ.get("SSBU_VK_VERTEX_INPUT"):
+        return False
+    try:
+        with open(driver, encoding="ascii", errors="replace") as f:
+            version = f.readline().strip()
+    except OSError:
+        return False
+    number = re.match(r"\d+", version)
+    if not number or int(number.group(0)) < VERTEX_INPUT_DRIVER:
+        return False
+    if "10de" not in (display_vendors() if vendors is None else vendors):
+        return False
+    try:
+        with open(os.path.join(cache, "vertices_by_program.txt"), encoding="ascii", errors="replace") as f:
+            return f.readline().strip() != version
+    except OSError:
+        return True
 
 
 def drop_unused_on(tree):

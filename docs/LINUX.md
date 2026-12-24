@@ -349,6 +349,12 @@ short, which a game or warm pass that is killed leaves behind. Before it starts 
 back to its last whole entry, and only one copy of the game or warm pass uses the file at a time; a second one waits up
 to 15 seconds, then runs without it. `SSBU_DXVK_CACHE_GUARD=0` turns both off.
 
+With NVIDIA's own driver (555 or later), the Vulkan renderer lets the card fetch the vertices, and the driver compiles the
+programs in about half the time. The game asks the card at its start for everything this needs. If something is missing,
+the programs fetch the vertices, as on other cards, and the game leaves `vertices_by_program.txt` in `dump/shadercache` so that the
+shader preparation makes those programs too. `SSBU_VK_VERTEX_INPUT=0` or `1` decides by hand; delete the prepared shaders after a change
+only if you want their space back, since each kind has file names of its own.
+
 A warm pass that is cut short (the launcher closed, the PC turned off) is taken up again at the launcher's next start;
 `python tools/shader_aot.py --warm-only` does it by hand. It saves what it drew every minute, and renews its device
 every 2,048 shaders, because a device keeps the memory of every pipeline it made (some 200 MB a thousand).

@@ -109,7 +109,7 @@ VK_DEVICE_FUNCS(DECLARE)
 #ifdef __linux__
 static PFN_vkCmdSetVertexInputEXT vkCmdSetVertexInputEXT;
 static PFN_vkCmdBindVertexBuffers2EXT vkCmdBindVertexBuffers2EXT;
-/* VERTEX INPUT (SSBU_VK_VERTEX_INPUT=1, a trial): the card fetches the vertices, not the programs. The fetch in the program's
+/* VERTEX INPUT (Linux with NVIDIA's driver; SSBU_VK_VERTEX_INPUT=0 / 1 decides by hand): the card fetches the vertices, not the programs. The fetch in the program's
  * own code (gpu_shader.c VERTEX_FETCH_WORDS, once for each attribute) is half of what NVIDIA's compiler spends on a vertex
  * program: the menus' 1,117 pipelines took 31.5 s on four cores with it, 15.7 without. The formats go with the draw
  * (VK_EXT_vertex_input_dynamic_state: no more pipelines than before), and the programs read an attribute's bits whatever
@@ -6346,10 +6346,7 @@ static struct {
 #ifdef __linux__
 /* A Maxwell attribute format (its word's size, type and swap bits) as Vulkan's; UNDEFINED: this card can't fetch it. */
 static u64 vk_stat_vi_sets, vk_stat_vi_binds, vk_stat_vi_odd;
-static VkFormat vertex_format(u32 fmt) {
-    static struct { u32 fmt; VkFormat f; } memo[256];
-    u32 slot = (fmt >> 21) * 0x9E3779B1u >> 24;
-    if (memo[slot].fmt == (fmt | 1)) return memo[slot].f;
+static VkFormat vertex_format_of(u32 fmt) {
     u32 size = (fmt >> 21) & 0x3F, type = (fmt >> 27) & 7, swap = fmt >> 31;
     /* (Vulkan's formats of a size are in this order: UNORM, SNORM, USCALED, SSCALED, UINT, SINT, then 16 bits' SFLOAT) */
     static const signed char nth[8] = {4, 1, 0, 5, 4, 2, 3, 6};
@@ -6374,11 +6371,58 @@ static VkFormat vertex_format(u32 fmt) {
     }
     int wide = size == 0x03 || size == 0x05 || size == 0x0F || size == 0x1B;
     if (first && (type != 7 || wide)) f = first + nth[type];
-    if (f) {
-        VkFormatProperties fp;
-        vkGetPhysicalDeviceFormatProperties(physical, f, &fp);
-        if (!(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) f = VK_FORMAT_UNDEFINED;
-    }
+    return f;
+}
+static int vertex_format_fetched(VkFormat f) {
+    VkFormatProperties fp;
+    vkGetPhysicalDeviceFormatProperties(physical, f, &fp);
+    return (fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+}
+/* Every format a program of the game can ask for (vertex_format_of), asked of the card once at the start: 1 if it fetches them all. With one
+ * missing the programs fetch the vertices, as on the other cards - the choice is in their code, so it can't change while the game runs. */
+static int vertex_formats_all(void) {
+    static const unsigned char sizes[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x0A, 0x0F, 0x12, 0x13, 0x18, 0x1B, 0x1D, 0x30, 0x32, 0x33, 0x34};
+    const char *fake = getenv("SSBU_VK_VERTEX_INPUT_LACKS");   /* (a test: a Vulkan format's number, as if the card did not fetch it) */
+    int lacks = fake && *fake ? atoi(fake) : 0;
+    for (u32 i = 0; i < sizeof sizes; i++)
+        for (u32 type = 0; type < 8; type++)
+            for (u32 swap = 0; swap < 2; swap++) {
+                VkFormat f = vertex_format_of((u32)sizes[i] << 21 | type << 27 | swap << 31);
+                if (f && ((int)f == lacks || !vertex_format_fetched(f))) {
+                    fprintf(stderr, "[vulkan] the card does not fetch vertices of Vulkan's format %d (size %02x type %u%s)\n", (int)f, sizes[i], type, swap ? ", swapped" : "");
+                    return 0;
+                }
+            }
+    return 1;
+}
+/* The version of NVIDIA's own driver (its first number), 0: another driver, or another card. VK_EXT_legacy_vertex_attributes came with 555.
+ * tools/shader_aot.py vertices_by_card reads the same, so that the preparation makes the programs this start reads. */
+#define VERTEX_INPUT_DRIVER 555
+static int nvidia_driver(char *line, size_t size) {
+    line[0] = 0;
+    FILE *f = fopen("/sys/module/nvidia/version", "r");
+    if (!f) return 0;
+    if (!fgets(line, (int)size, f)) line[0] = 0;
+    fclose(f);
+    line[strcspn(line, "\r\n")] = 0;
+    return atoi(line);
+}
+/* The card or its driver has not all of it: said in a file to the preparations to come (the driver's version, so that a newer one is
+ * asked again), which then make the programs that fetch. */
+static void vertex_input_refused(int refused, const char *driver) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/vertices_by_program.txt", cache_dir());
+    if (!refused) { remove(path); return; }
+    FILE *f = fopen(path, "w");
+    if (f) { fprintf(f, "%s\n", driver); fclose(f); }
+}
+static VkFormat vertex_format(u32 fmt) {
+    static struct { u32 fmt; VkFormat f; } memo[256];
+    u32 slot = (fmt >> 21) * 0x9E3779B1u >> 24;
+    if (memo[slot].fmt == (fmt | 1)) return memo[slot].f;
+    u32 size = (fmt >> 21) & 0x3F, type = (fmt >> 27) & 7, swap = fmt >> 31;
+    VkFormat f = vertex_format_of(fmt);
+    if (f && !vertex_format_fetched(f)) f = VK_FORMAT_UNDEFINED;
     if (!f) fprintf(stderr, "[vulkan] a vertex format the card does not fetch: size %02x type %u%s\n", size, type, swap ? ", swapped" : "");
     memo[slot].fmt = fmt | 1;
     memo[slot].f = f;
@@ -8832,15 +8876,20 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
 #ifdef __linux__
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT vid = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
     VkPhysicalDeviceLegacyVertexAttributesFeaturesEXT lva = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LEGACY_VERTEX_ATTRIBUTES_FEATURES_EXT, &vid};
+    char nv_driver[64];
+    const char *by_hand = getenv("SSBU_VK_VERTEX_INPUT");
+    int by_itself = !(by_hand && *by_hand), new_enough = nvidia_driver(nv_driver, sizeof nv_driver) >= VERTEX_INPUT_DRIVER;
+    if (by_itself) shader_set_vertex_input(props.vendorID == 0x10de && new_enough);
     if (shader_vertex_input()) {
         VkPhysicalDeviceFeatures2 q = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &lva};
         int all = has_ext(dext, ndext, "VK_EXT_vertex_input_dynamic_state") && has_ext(dext, ndext, "VK_EXT_legacy_vertex_attributes") &&
                   has_ext(dext, ndext, "VK_EXT_extended_dynamic_state") && vkGetPhysicalDeviceFeatures2;
         if (all) vkGetPhysicalDeviceFeatures2(physical, &q);
         vertex_input = all && props.vendorID == 0x10de && vid.vertexInputDynamicState && lva.legacyVertexAttributes && props.limits.maxVertexInputBindings >= 32 &&
-                       props.limits.maxVertexInputAttributes >= 32;
+                       props.limits.maxVertexInputAttributes >= 32 && vertex_formats_all();
         shader_set_vertex_input(vertex_input);
-        fprintf(stderr, "[vulkan] SSBU_VK_VERTEX_INPUT: %s\n", vertex_input ? "the card fetches the vertices" : "not on this card: the programs fetch the vertices");
+        if (by_itself) vertex_input_refused(!vertex_input, nv_driver);
+        fprintf(stderr, "[vulkan] %s\n", vertex_input ? "the card fetches the vertices" : "not on this card: the programs fetch the vertices");
         if (vertex_input) {
             want_ext[nwant++] = "VK_EXT_vertex_input_dynamic_state";
             want_ext[nwant++] = "VK_EXT_legacy_vertex_attributes";
@@ -8849,6 +8898,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
             dynamic_on.pNext = &lva;
         }
     }
+    setenv("SSBU_VK_VERTEX_INPUT", vertex_input ? "1" : "0", 1);   /* (said to the preparation this start runs) */
 #endif
     VkPhysicalDeviceFaultFeaturesEXT fault_on = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, &dynamic_on, VK_TRUE, VK_FALSE};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, fault.deviceFault ? (const void *)&fault_on : &dynamic_on, 0, 1, &qci, 0, NULL,
