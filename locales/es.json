@@ -209,6 +209,8 @@
     "Player 8": "Jugador 8",
     "Report a problem": "Informar de un problema",
     "Preparing the graphics driver  {0:N0} / {1:N0}": "Preparando el controlador gráfico  {0:N0} / {1:N0}",
+    "You can play now. The rest is prepared in the background  {0:N0} / {1:N0}": "Ya puedes jugar. El resto se prepara en segundo plano  {0:N0} / {1:N0}",
+    "Preparing the match": "Preparando el combate",
     "The game is preparing its shaders": "El juego está preparando sus sombreadores",
     "Save disk space": "Ahorrar espacio en disco",
     "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.": "Unos 30 GB menos: los datos del juego se leen de tu archivo del juego (déjalo donde está: si se mueve, el launcher pregunta dónde está), lo que la compilación ya no necesita se borra y el resto se guarda comprimido. Cuenta desde la próxima configuración o actualización.",

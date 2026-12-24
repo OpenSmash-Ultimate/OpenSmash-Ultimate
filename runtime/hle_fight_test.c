@@ -510,6 +510,34 @@ void gfx_match_wait(void);
 void gfx_warm_hint(unsigned long long key, int pick);
 static volatile LONG shaders_pending;
 static u64 shaders_stage_seen;
+/* (hle_skyline.c ui_path: the game asks for a fighter's picture) A fighter under a select screen's cursor has its pictures
+ * asked in a burst of its own, within a frame; the screen's grid asks for every fighter's at once. So the few fighters of
+ * one frame are the ones being looked at: their pipelines are made next, seconds before the match is set up
+ * (shaders_end). SSBU_CSS_LOG=1 lists what is asked. Any thread; nothing in a fight. */
+#define PICTURE_GRID 6   /* (more fighters than this in a frame: the grid) */
+static u64 pictures[PICTURE_GRID];
+static volatile LONG pictures_n;
+void shaders_picture(unsigned long long chara, unsigned colour, unsigned kind) {
+    static int say = -1;
+    if (fight_flag) return;
+    if (say < 0) { const char *e = getenv("SSBU_CSS_LOG"); say = e && *e && *e != '0'; }
+    if (say) fprintf(stderr, "[css] picture asked: fighter %010llx colour %u kind %u\n", chara, colour, kind);
+    if (kind != 1 || !chara) return;
+    LONG n = pictures_n;
+    for (LONG i = 0; i < n && i < PICTURE_GRID; i++)
+        if (pictures[i] == chara) return;
+    n = InterlockedIncrement(&pictures_n) - 1;
+    if (n < PICTURE_GRID) pictures[n] = chara;
+}
+static void pictures_hint(void) {   /* (the frame end) */
+    LONG n = InterlockedExchange(&pictures_n, 0);
+    static int on = -1;
+    if (on < 0) {   /* (either 0: not told, as before) */
+        const char *e = getenv("SSBU_CSS_HINT"), *b = getenv("SSBU_SHADER_BACKGROUND");
+        on = !(e && *e == '0') && !(b && *b == '0');
+    }
+    for (LONG i = n; on && n <= PICTURE_GRID && i-- > 0;) gfx_warm_hint(pictures[i], 0);   /* (the one asked first last: the newest choice goes first, the one left behind after it) */
+}
 static void shaders_record(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)ctx;
     int idx = (int)args[1];
@@ -531,6 +559,7 @@ static void shaders_end(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
     if (shaders_pending && InterlockedExchange(&shaders_pending, 0)) gfx_match_wait();
     else if (!fight_flag) {
+        if (pictures_n) pictures_hint();
         u64 choice = ld64(stage_choice());
         if (choice >> 56 == 0x69 && (choice & 0xFFFFFFFFFFull) != shaders_stage_seen) {
             shaders_stage_seen = choice & 0xFFFFFFFFFFull;

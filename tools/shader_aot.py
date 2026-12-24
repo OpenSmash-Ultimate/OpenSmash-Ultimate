@@ -1371,6 +1371,19 @@ def d3d11_first_warm(root=None):
     return ""
 
 
+PLAYABLE = False
+
+
+def say_playable():
+    """What a player waits for is made: said once a run (both launchers look for this line's start). From here on the game
+    shows its first frame at once; what is left of any fight's pipelines it makes behind its menus, a match's fighters'
+    and stage's from their choice on the select screens, and the match waits for what is still missing."""
+    global PLAYABLE
+    if not PLAYABLE:
+        PLAYABLE = True
+        print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
+
+
 def pipeline_warm(cache, game=None, limit=3600.0, first=False):
     """The graphics driver's own pipelines, made before the first play (Windows, Vulkan): the game started once with
     no window (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it makes every pipeline of its list from the SPIR-V
@@ -1438,6 +1451,8 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False):
                     if pct != said:
                         said = pct
                         print(f"{int(m.group(1)):,} of {int(m.group(2)):,} pipelines", flush=True)
+                elif line.startswith("[vulkan] warm only, the menus' made:"):
+                    say_playable()
                 elif line.startswith("[vulkan] warm only: the menus'"):   # (Linux: what the first frame waits for)
                     print(line.strip().replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
@@ -1611,7 +1626,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             return None if made else False
         if made and rest:
             pipeline_warm(cache, first=True)
-            print("the game's known shaders and first pipelines are ready; the rest is made in the background", flush=True)
+            say_playable()   # (when the pass did not say so itself)
             made = run_spirv_pass(exe, pack, cache, rest if every else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
         if made:
             finish = store_beside(store, cache)

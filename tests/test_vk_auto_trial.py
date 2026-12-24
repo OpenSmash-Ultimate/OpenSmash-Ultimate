@@ -28,6 +28,7 @@ class AutoTrialTests(unittest.TestCase):
 typedef struct GfxBackend { void *x; } GfxBackend;
 static int warm_only, fails;
 static int vk_warm_only(void) { return warm_only; }
+static void vk_warm_only_go(void) {}
 static const char *cache_dir(void) { return "."; }
 static void start_undo(void) {}
 """ + block + r"""

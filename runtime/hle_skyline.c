@@ -1797,6 +1797,8 @@ static u64 ui_path_original;
 static void ui_path(Cpu *c) {
     u64 h = c->x[0] & 0xFFFFFFFFFFull;
     int color = (int)c->x[1];
+    void shaders_picture(unsigned long long chara, unsigned colour, unsigned kind);   /* hle_fight_test.c */
+    shaders_picture(h, (unsigned)color, (unsigned)c->x[2]);
     bench_note("portrait path asked");
     for (u32 i = 0; i < redirect_n; i++) {
         Redirect *r = &redirects[i];
@@ -1966,7 +1968,10 @@ void skyline_load_plugins(Cpu *c) {
         ui_path_original = rt_hook_function(MAIN_BASE + UI_PATH, rt_native(ui_path, "csk portrait paths"));
         return;
     }
-    if (!f) return;
+    if (!f) {   /* (no plugins: only for the select screens' choices, shaders_picture) */
+        ui_path_original = rt_hook_function(MAIN_BASE + UI_PATH, rt_native(ui_path, "csk portrait paths"));
+        return;
+    }
     const char *q = getenv("SSBU_SKYLINE_LOG");
     quiet = q && *q == '0';
     u64 saved[31];
