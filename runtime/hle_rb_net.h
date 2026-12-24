@@ -101,7 +101,12 @@ enum { RBN_MSG_HELLO = 2 };
 /* (0.6.0, Auto delay v5) cost, byte 36: what this game's own rollback cost adds to the Auto delay (hle_rb_autodelay.h
  * rbad_v5_cost_frames, 0..2) + 1, so 0 = not said (an older game, which sends 0 there and reads nothing from it). A joiner says it
  * in every hello; the host adds the largest of everyone's to the delay it picks. No version change: the byte was always 0. */
-typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost; } RbnHello;
+/* (0.6.4) runs, bytes 38-39: what the sending game runs on, for the log alone (hle_rb_core.c rb_runs), so that one player's
+ * log of a desync says what the other PC was: 0 = not said (an older game, which sends 0 there and reads nothing from it).
+ * Nothing is decided by it. Bits 0-1 the system (1 Windows, 2 Linux, 3 macOS), 2-3 the instruction set the game is
+ * compiled for (1 avx2, 2 x86-64-v2, 3 arm64, 0 another), 4-5 the processor's maker (1 Intel, 2 AMD, 3 another), 6 the
+ * processor has FMA3, 7 a mod runs, 8-15 the first two hex digits of the build's commit. */
+typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost, runs; } RbnHello;
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);
 /* The input delay for a round trip (ms), when it is left to the handshake (RB_DELAY=auto): 1 up to 50 ms,
  * one more for each 50 ms, at most 5. The rest of the trip the rollback covers (RBN_MAX_BACK frames). */

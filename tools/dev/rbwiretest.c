@@ -102,7 +102,7 @@ static void test_hello(void) {
     RbnHello h, back;
     memset(buf, 0, sizeof buf);
     h.player = 2; h.version = RBN_VERSION; h.agreed = 1; h.input_delay = 4; h.players = 3; h.assign = 4; h.delay_how = 2;
-    h.seed = 0x123456789abcdefull; h.t = 1000000000000ull; h.echo = 999000000000ull; h.hold = 4000; h.cost = 0;
+    h.seed = 0x123456789abcdefull; h.t = 1000000000000ull; h.echo = 999000000000ull; h.hold = 4000; h.cost = 0; h.runs = 0;
     size_t k = rbn_hello_build(buf, sizeof buf, &h);
     CHECK(k == RBN_HELLO_BYTES, "HELLO: %zu bytes, expected %d", k, RBN_HELLO_BYTES);
     CHECK(buf[0] == RBN_MSG_HELLO && buf[1] == 2 && buf[2] == RBN_VERSION, "HELLO type/player/version at 0-2");
@@ -118,6 +118,11 @@ static void test_hello(void) {
     CHECK(rbn_hello_parse(buf, k, &back) && back.cost == 3 && back.input_delay == 4, "HELLO Auto v5 cost back");
     buf[36] = 9; CHECK(rbn_hello_parse(buf, k, &back) && back.cost == 0, "HELLO a cost byte out of 1..3 reads as not said");
     h.cost = 0;
+    CHECK(back.runs == 0, "HELLO what the game runs on: not said by an older game");
+    h.runs = 0xd4e5; k = rbn_hello_build(buf, sizeof buf, &h);   /* (0.6.4: bytes 38-39, for the log alone; nothing else moves) */
+    CHECK(k == RBN_HELLO_BYTES && buf[36] == 0 && buf[37] == 0 && buf[38] == 0xe5 && buf[39] == 0xd4 && buf[4] == 4 && buf[35] == 0, "HELLO what the game runs on at bytes 38-39");
+    CHECK(rbn_hello_parse(buf, k, &back) && back.runs == 0xd4e5 && back.cost == 0 && back.input_delay == 4, "HELLO what the game runs on back");
+    h.runs = 0;
 
     /* (a joiner with no number: player -1 goes out as 0xFF) */
     h.player = -1; h.seed = 7; h.t = h.echo = h.hold = 0; h.agreed = 0;

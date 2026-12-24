@@ -687,7 +687,9 @@ int rb_pad_sampling(u64 *sampling) {
  * 0x71052c25b0 one page on as all of main's data). The calls run on the main thread at the
  * safe point, its registers kept around them (they use the guest stack below its pointer). */
 typedef struct FRec { int entry, st, sit, lr; u64 mot; float mf, x, y, sx, sy, dmg; } FRec;
-typedef struct FFrame { u32 n; u32 rng_calls; u64 rng; u64 h; FRec f[8]; } FFrame;
+/* body: each fighter's body area (left, bottom, right, top: what pushes two fighters apart), for the desync report alone.
+ * Not in the hash: two versions must still compare alike. */
+typedef struct FFrame { u32 n; u32 rng_calls; u64 rng; u64 h; FRec f[8]; u32 body[8][4]; } FFrame;
 #define LB(s) "_ZN3app8lua_bind" s "EPNS_26BattleObjectModuleAccessorE"
 static u64 hfnv(u64 h, const void *p, size_t n) { const u8 *b = p; while (n--) { h ^= *b++; h *= 0x100000001b3ull; } return h; }
 /* [a, a + n) committed and readable, region by region: a region ends where the protection changes, and in a fight
@@ -731,6 +733,17 @@ static float getf(Cpu *c, const char *sym, u64 boma, int n, u64 arg) {
     rt_callsym(c, sym, n, boma, arg);
     u32 b = (u32)c->v[0].d[0]; float f; memcpy(&f, &b, 4); return f;
 }
+/* The body area the push between fighters is computed from (FighterAreaModule: 13.0.5 main+0x6b4e80 writes it). It follows
+ * the pose, which no hashed value holds: two PCs were apart by two of the smallest float steps in one edge, and the
+ * report could not show it (0.6.4-rc.4, a push one step weaker a frame later). Only reads; 0 where there is none. */
+static void body_area(u64 boma, u32 out[4]) {
+    u64 p = ld64(boma + 0xC0);
+    if (p) p = ld64(p + 0x18);
+    if (p) p = ld64(p + 0x18);
+    if (p) p = ld64(p + 0x98);
+    if (!p) return;
+    out[0] = ld32(p + 0x40); out[1] = ld32(p + 0x44); out[2] = ld32(p + 0x50); out[3] = ld32(p + 0x54);
+}
 static void fight_frame(Cpu *c, FFrame *o) {
     static Cpu keep;   /* (the main thread's only) */
     keep = *c;
@@ -753,6 +766,7 @@ static void fight_frame(Cpu *c, FFrame *o) {
         r->sx = getf(c, LB("35KineticModule__get_sum_speed_x_impl") "i", boma, 2, (u64)(u32)-1);
         r->sy = getf(c, LB("35KineticModule__get_sum_speed_y_impl") "i", boma, 2, (u64)(u32)-1);
         r->dmg = getf(c, LB("25DamageModule__damage_impl") "i", boma, 2, 0);
+        body_area(boma, o->body[o->n - 1]);
         if (o->n == 8) break;
     }
     rb_ff_get_ms += now_ms() - t0; rb_ff_get_n++;
@@ -771,6 +785,9 @@ static void frec_text(char *s, size_t n, const FRec *r) {
 static void frec_bits(char *s, size_t n, const FRec *r) {
     u32 b[6]; memcpy(b, &r->mf, sizeof b);   /* (mf, x, y, sx, sy, dmg: one after the other) */
     snprintf(s, n, "P%d bits: mf %08x pos %08x,%08x speed %08x,%08x dmg %08x", r->entry + 1, b[0], b[1], b[2], b[3], b[4], b[5]);
+}
+static void body_bits(char *s, size_t n, const FFrame *f, u32 k) {
+    snprintf(s, n, "P%d body: x %08x..%08x y %08x..%08x", f->f[k].entry + 1, f->body[k][0], f->body[k][2], f->body[k][1], f->body[k][3]);
 }
 _Static_assert(offsetof(FRec, dmg) == offsetof(FRec, mf) + 5 * sizeof(float), "frec_bits copies FRec's six floats at once");
 static FFrame *ref_frames;      /* the reference run's frames 1..k */
@@ -1194,7 +1211,8 @@ static long long net_again, net_again_bad;
 static void check_words(u32 *w) { u64 rb = rng_base(); for (int k = 0; k < 45; k++) w[k] = rb ? ld32(rb + 4ull * k) : 0; }
 static void check_show(const char *what, const CheckRec *r) {
     char t[256];
-    for (u32 k = 0; k < r->f.n; k++) { frec_text(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); frec_bits(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); }
+    for (u32 k = 0; k < r->f.n; k++) { frec_text(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); frec_bits(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t);
+        body_bits(t, sizeof t, &r->f, k); fprintf(stderr, "[rb]   %s: %s\n", what, t); }
     char g[512]; size_t n = 0;
     for (int q = 0; q < 9; q++)
         n += snprintf(g + n, sizeof g - n, " %d:%08x %08x %08x %08x #%u%s", q, r->w[q * 5], r->w[q * 5 + 1], r->w[q * 5 + 2], r->w[q * 5 + 3], r->w[q * 5 + 4],
@@ -1553,6 +1571,45 @@ static void net_take_number(int p, int players) {
 /* A hello came: 1 if it is the other game's and speaks our version; then its sender is the peer (rbl_accept),
  * its clock is kept for our next hello's echo, and its echo of ours is a round trip. All by when it arrived
  * (the link's receive thread), not when the game read it: a frame's wait on each side is no part of the trip. */
+/* What this game runs on, said in every hello for the other game's log (RbnHello.runs, hle_rb_net.h) */
+int mods_running_count(void);          /* (hle_mod_switch.c) */
+const char *rt_build_commit(void);     /* (hle_build_commit.c) */
+static int rb_runs(void) {
+    static int v;
+    if (v) return v;
+    int r[4], maker, sys, isa, fma;
+#ifdef _WIN32
+    sys = 1;
+#elif defined(__APPLE__)
+    sys = 3;
+#else
+    sys = 2;
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    isa = 3; maker = 3; fma = 1; (void)r;
+#else
+    __cpuid(r, 0); maker = r[1] == 0x756e6547 ? 1 : r[1] == 0x68747541 ? 2 : 3;   /* ("Genu", "Auth") */
+    __cpuid(r, 1); fma = r[2] >> 12 & 1;
+#ifdef __AVX2__
+    isa = 1;
+#else
+    isa = 2;
+#endif
+#endif
+    const char *b = rt_build_commit();
+    int two = 0;
+    if (b) for (int k = 0; k < 2; k++) two = two << 4 | (b[k] <= '9' ? b[k] - '0' : b[k] - 'a' + 10);
+    return v = sys | isa << 2 | maker << 4 | fma << 6 | (mods_running_count() > 0) << 7 | two << 8;
+}
+static void runs_text(char *s, size_t n, int v) {
+    static const char *const sys[4] = {"?", "Windows", "Linux", "macOS"}, *const isa[4] = {"another instruction set", "avx2", "x86-64-v2", "arm64"},
+                             *const maker[4] = {"unknown", "Intel", "AMD", "another maker's"};
+    if (!(v & 3)) { snprintf(s, n, "not said (an older version)"); return; }
+    char build[8] = "?";   /* (a build whose commit is not written in) */
+    if (v >> 8 & 255) snprintf(build, sizeof build, "%02x...", v >> 8 & 255);
+    snprintf(s, n, "%s, %s, %s processor%s, mods %s, build %s", sys[v & 3], isa[v >> 2 & 3], maker[v >> 4 & 3], v >> 6 & 1 ? " with FMA" : " without FMA",
+             v >> 7 & 1 ? "on" : "off", build);
+}
 static int net_hello_heard(const RbnHello *h) {
     int p = h->player;
     if (h->version != RBN_VERSION) return 0;
@@ -1565,6 +1622,13 @@ static int net_hello_heard(const RbnHello *h) {
         if (rbl_accept(p) < 0) return 0;
     }
     if (net_local == 0) { hs_heard_ms[p] = now_ms(); hs_peer_cost[p] = h->cost; }
+    static int runs_said[RBN_PLAYERS];
+    if (runs_said[p] != h->runs + 1) {   /* (once a player, and again when another one comes) */
+        char a[160], b[160];
+        runs_said[p] = h->runs + 1;
+        runs_text(a, sizeof a, h->runs); runs_text(b, sizeof b, rb_runs());
+        fprintf(stderr, "[rb] handshake: player %d runs on: %s. This game: %s\n", p + 1, a, b);
+    }
     if (net_local != 0 && h->assign) net_take_number(h->assign - 1, h->players);
     u64 now = (u64)(rbl_last_arrival_ms() * 1000.0);
     if (h->t) { hs_peer_t[p] = h->t; hs_peer_t_at[p] = now; }
@@ -1819,6 +1883,7 @@ static void rb_hist_add(u32 at, u32 to, int older) {
     rb_hist[k].at = at; rb_hist[k].to = to; rb_hist[k].depth = (int)(at - to); rb_hist[k].older = older;
 }
 static void net_desync_dump(void) {
+    fprintf(stderr, "[rb]   this thread's MXCSR now %08x\n", _mm_getcsr());
     fprintf(stderr, "[rb]   frames kept here (logic frame, pads all real when hashed or not, hash, each fighter):\n");
     u32 lo = ~0u;
     for (int k = 0; k < 64; k++) if (check_recs[k].key && check_recs[k].key < lo) lo = check_recs[k].key;
@@ -1830,6 +1895,7 @@ static void net_desync_dump(void) {
         for (u32 q = 0; q < r->f.n; q++) {
             frec_text(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t);
             frec_bits(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t);
+            body_bits(t, sizeof t, &r->f, q); fprintf(stderr, "[rb]     %s\n", t);
         }
         fprintf(stderr, "[rb]     generator calls %u %u %u %u %u %u %u %u %u\n", r->w[4], r->w[9], r->w[14], r->w[19], r->w[24], r->w[29], r->w[34], r->w[39], r->w[44]);
     }
@@ -3312,6 +3378,7 @@ static void net_hello_send(void) {
             h.seed = hs_join_id;
         }
         if (net_local == 0 && hs_delay_ready) { h.input_delay = net_delay + 1; h.delay_how = net_delay_how; }
+        h.runs = rb_runs();
         if (auto_v5_on()) h.cost = 1 + auto_v5_bump();   /* (0.6.0 Auto v5: what this PC's rollback cost adds, for the host) */
         u64 now = now_us();
         h.t = now;
