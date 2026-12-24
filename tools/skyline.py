@@ -1389,6 +1389,19 @@ __declspec(dllexport) void ssbu_plugin_bind(GuestFn *(*lookup)(u64), GuestFn *(*
 """
 
 
+def warn_old_compiler(log):
+    """(Windows) Said before a plugin is compiled, or the game is linked again with one: the compiler is too old for it
+    (cc.MIN_CLANG). It goes on: a plugin that needs nothing newer still compiles. True when it is too old. This program is
+    run by itself (the installer's last step, the Mods app), so build_game.py's check of the compiler does not cover it."""
+    if os.name != "nt":
+        return False
+    import cc
+    old = cc.too_old()
+    if old:
+        log(f"WARNING: {old}")
+    return bool(old)
+
+
 def cache_mod_plugins(tree, jobs, log=print, quiet=False):
     """Compile each turned-on mod's plugin into build/plugins/<name>.dll and list those files.
     The standard plugins stay in the program. Returns the module names that translated."""
@@ -1399,7 +1412,7 @@ def cache_mod_plugins(tree, jobs, log=print, quiet=False):
     p = Paths(tree)
     out_dir = os.path.join(tree, "build", "plugins")
     os.makedirs(out_dir, exist_ok=True)
-    ready = []
+    ready, old = [], None   # (old: whether the compiler is too old, looked at once, when there is something to compile)
     for mod, source in turned_on(tree):
         if mod.startswith("(standard) "):
             continue
@@ -1410,9 +1423,12 @@ def cache_mod_plugins(tree, jobs, log=print, quiet=False):
             log(f"{mod}: {name} has no C yet")
             continue
         if not dll_current(tree, name):
+            if old is None:
+                old = warn_old_compiler(log)
             log(f"translating {name}")
             if not recomp.compile_dir(folder, max(1, jobs)):
-                log(f"{name}: this plugin did not compile, so its mod will not run")
+                log(f"{name}: this plugin did not compile, so its mod will not run" +
+                    (" (the compiler is too old: the WARNING above says how to mend it)" if old else ""))
                 continue
             bind = os.path.join(out_dir, name + "_bind.c")
             text = _BIND.format(name=name)
@@ -1557,6 +1573,7 @@ def build(tree, jobs, log=print, again=True):
             if run_logged([sys.executable, os.path.join(HERE, "mac", "gen_mac.py"), "build", src, "--out", out, "--jobs", str(jobs), "--tree", tree], log):
                 raise SystemExit(f"tools/mac/gen_mac.py build {mod} failed")
         log(f"linking the game once ({reason})")
+        warn_old_compiler(log)   # (a standard plugin, ARCropolis, is compiled here)
         for cmd in link_commands(tree, jobs):
             log(" ".join(cmd))
             rc = run_logged(cmd, log, later=PROBE)

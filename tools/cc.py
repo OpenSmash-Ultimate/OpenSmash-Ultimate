@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -88,6 +89,19 @@ def clang_version(clang):
         return None, ""
     m = re.search(r"clang version (\d+)[.\w]*", said)
     return (int(m.group(1)), m.group(0)) if m else (None, " ".join(said.split()[:3]))
+
+
+def too_old():
+    """What to tell the player when the compiler is older than MIN_CLANG, or None: for a build that compiles without
+    build_game.py's check of it (tools/skyline.py build: the mods' plugins)."""
+    clang = CLANG if os.path.isfile(CLANG) else shutil.which(CLANG)
+    major, version = clang_version(clang) if clang else (None, "")
+    if not major or major >= MIN_CLANG:
+        return None
+    return (f"the compiler on this PC is {version}, older than the clang {MIN_CLANG} OpenSmash needs. A mod's plugin may not "
+            "compile with it, and then that mod does not run. To mend it, " +
+            ("remove the setting SSBU_CLANG, which names it, or name a newer one." if os.environ.get("SSBU_CLANG") else
+             "open Setup and press Set up and build again: OpenSmash gets a compiler of its own."))
 
 
 COMPILER_OLD = 30   # (recomp.py's exit code for want_newer)
