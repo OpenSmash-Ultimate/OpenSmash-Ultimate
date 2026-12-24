@@ -710,6 +710,8 @@ unsigned d3d11_card_vendor(char *name, size_t size) {
 /* SSBU_D3D_DEBUG=1: Direct3D's debug layer (Windows' optional "Graphics Tools" feature) checks
  * every call; its complaints go to the log at each present - each kind the first 3 times, then
  * every 1000th - as uses of the API one driver forgives and another does not. */
+static unsigned long long card_now(void);   /* (below) */
+extern unsigned long long (*gfx_card_ask)(void);
 #ifdef _WIN32
 static ID3D11InfoQueue *debug_queue;
 
@@ -734,8 +736,6 @@ static void debug_messages(void) {
     }
     ID3D11InfoQueue_ClearStoredMessages(debug_queue);
 }
-static unsigned long long card_now(void);   /* (below) */
-extern unsigned long long (*gfx_card_ask)(void);
 #else
 static void debug_messages(void) {}
 #endif

@@ -129,7 +129,7 @@ static int rtt_pct(const Fight *x, double p) {
 }
 static int (*fighter_key)(unsigned long long ui_chara, char *out, size_t cap);
 extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);   /* (below) */
-extern unsigned gfx_stat_pipelines;
+extern unsigned perf_stat_pipelines;
 /* a fight's line, and the file closed (over: the fight has ended by itself) */
 static void fight_line(FILE *f, const Fight *x, int over) {
     fprintf(f, "{\"n\":%d,\"online\":%s,\"rollback\":%s,\"mode\":\"%s%s\",", x->n, x->online || x->have_net ? "true" : "false", x->have_net ? "true" : "false",
@@ -166,7 +166,7 @@ static void fight_line(FILE *f, const Fight *x, int over) {
     unsigned long long card = gfx_stat_card_bytes;
     if (!card && over && gfx_card_ask) card = gfx_card_ask();
     if (card) fprintf(f, "\"card_mb\":%llu,", card >> 20);
-    if (gfx_stat_pipelines) fprintf(f, "\"pipelines\":%u,", gfx_stat_pipelines);
+    if (perf_stat_pipelines) fprintf(f, "\"pipelines\":%u,", perf_stat_pipelines);
     unsigned long long commit = 0, avail = 0;
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS pm;
@@ -218,7 +218,7 @@ static void fight_now_write(void) {
 unsigned long long gfx_stat_tex_back, gfx_stat_tex_back_bytes, gfx_stat_tex_remade;
 /* ... and what they hold (Vulkan's own counts, as they change; Direct3D 11 is asked, card_ask, and has no pipelines) */
 unsigned long long gfx_stat_card_bytes;
-unsigned gfx_stat_pipelines;
+unsigned perf_stat_pipelines;
 unsigned long long (*gfx_card_ask)(void);
 static void fight_textures(int over) {
     static unsigned long long back, bytes, again;

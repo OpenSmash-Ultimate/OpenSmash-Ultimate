@@ -28,7 +28,7 @@ static int key(unsigned long long c, char *out, size_t cap) { snprintf(out, cap,
 static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
 static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage); perf_fight_setup(1, 2, 0); perf_fight_setup(2, 9, 0); perf_fight_setup(9, 9, 0); }
 extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);
-extern unsigned gfx_stat_pipelines;
+extern unsigned perf_stat_pipelines;
 static unsigned long long card(void) { return 900ull << 20; }
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
@@ -53,11 +53,11 @@ int main(int argc, char **argv) {
     perf_shader_wait(12); show(30);
     perf_fight_flag(0, 1, 7);
     PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal", 710};
-    gfx_stat_card_bytes = 1536ull << 20; gfx_stat_pipelines = 15752;   /* (Vulkan's) */
+    gfx_stat_card_bytes = 1536ull << 20; perf_stat_pipelines = 15752;   /* (Vulkan's) */
     perf_fight_net(&n);
     show(100);
     /* the second: offline, another stage */
-    gfx_stat_card_bytes = 0; gfx_stat_pipelines = 0; gfx_card_ask = card;   /* (Direct3D 11's: asked after a fight alone) */
+    gfx_stat_card_bytes = 0; perf_stat_pipelines = 0; gfx_card_ask = card;   /* (Direct3D 11's: asked after a fight alone) */
     setup(1); show(10); perf_fight_flag(1, 0, ~0u); show(12); Sleep(90); show(8); perf_fight_flag(0, 0, 0); show(100);
     /* the same match's sudden death */
     perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(100);

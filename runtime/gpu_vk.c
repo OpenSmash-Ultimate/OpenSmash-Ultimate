@@ -4052,7 +4052,7 @@ typedef struct Pipe {
 static Pipe *pipes[PIPE_SLOTS];   /* (pipes_lock: the drawing thread and the warm threads put pipelines in) */
 static SRWLOCK pipes_lock = SRWLOCK_INIT;
 static u32 npipes;
-extern u32 gfx_stat_pipelines;   /* (npipes, for the fight's line) */
+extern u32 perf_stat_pipelines;   /* (npipes, for the fight's line) */
 static void warm_list_pipe(const Pipe *e);
 static u64 vk_stat_pipeline_failures, vk_stat_skip_pipeline;
 static volatile LONG64 pipeline_ns;   /* (the makers' time making pipelines) */
@@ -4184,7 +4184,7 @@ static VkPipeline get_pipeline(const PipeKey *k, const VShader *vs, const VShade
                 e->wps = ps ? (WarmKey){ps->hash, ps->table_hash, ps->vs_outputs, SHADER_PIXEL} : (WarmKey){0, 0, 0, ~0u};
             }
             pipes[h] = e;
-            gfx_stat_pipelines = ++npipes;
+            perf_stat_pipelines = ++npipes;
             made = 1;
         }
         ReleaseSRWLockExclusive(&pipes_lock);
@@ -5433,7 +5433,7 @@ static LONG warm_one(u32 i, int keep) {
             if (!memcmp(&pipes[h]->key, &key, sizeof key)) found = pipes[h];
         if (!found && npipes < PIPE_SLOTS / 2) {   /* (room left for the game's own) */
             pipes[h] = e;
-            gfx_stat_pipelines = ++npipes;
+            perf_stat_pipelines = ++npipes;
             put = 1;
         }
         ReleaseSRWLockExclusive(&pipes_lock);
