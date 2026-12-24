@@ -129,6 +129,25 @@ def make_build_list(tree):
             f.write("\t".join((name, *row)) + "\n")
 
 
+def lists(tree=ROOT):
+    """The hook points and code patches of the standard plugins in <tree>/dump/skyline, which are part of the game's C (tools/skyline_seed), as the installer's
+    plugin step leaves them: added when that step has not run yet. What to say about it, or None."""
+    import skyline
+    p = skyline.Paths(tree)
+
+    def count():
+        n = 0
+        for name in ("hooks.txt", "patches.txt"):
+            path = os.path.join(p.skyline, name)
+            n += len(open(path, encoding="utf-8").read().splitlines()) if os.path.exists(path) else 0
+        return n
+    before = count()
+    if not skyline.standard(p.tree):
+        return "NOTE: no standard plugins in skyline/plugins: the installer's plugin step has not run, and the game's C is without their hook points (same-build will differ)"
+    skyline.hook_lists(p)
+    return f"{count() - before} hook points and code patches of the standard plugins added to dump/skyline, as the installer's plugin step does" if count() != before else None
+
+
 class Check:
     def __init__(self):
         self.work = os.path.abspath(arg("--work") or sys.exit(__doc__))
@@ -224,6 +243,10 @@ class Check:
         vkd3d-shader are this folder's."""
         tree, env, t = os.path.join(self.work, arm), {"SSBU_OCC": "1" if arm == "occ" else "0"}, time.time()
         os.makedirs(tree, exist_ok=True)
+        os.makedirs(os.path.join(ROOT, "dump", "modules"), exist_ok=True)   # (the installer's data step makes it, after the modules are there; recomp.py writes the modules' images in it)
+        note = lists()
+        if note:
+            self.say("  " + note)
         import build_game
         import isa
         tc = build_game.linux_toolchain()
@@ -275,6 +298,9 @@ class Check:
             else:
                 bad.append(name + (" (our objects)" if rows[name][3:5] != row[3:5] else " (the C)"))
         self.say(f"  {same} modules the same, byte for byte; not compared {len(other)} {other[:8]}; DIFFERENT {len(bad)} {bad[:8]}")
+        note = lists() if bad else None
+        if note:
+            self.say(f"  {note}\n  This build was made without them: when they are there, --again build-occ, then compare again")
         return not bad and {"main", "sdk", "subsdk0"} <= set(got) - set(other)
 
     def game(self, arm, tag, extra, seconds=1800):
@@ -283,6 +309,8 @@ class Check:
         save = arg("--save")
         if not save or not os.path.isdir(os.path.join(save, "save")):
             raise SystemExit("--save: a folder with save/ in it (python3 tools/dev/rb_bench.py save DIR)")
+        if not os.path.isfile(os.path.join(ROOT, "dump", "modules", "romfs.cfg")):
+            raise SystemExit("no dump/modules/romfs.cfg here: the game's data is not connected (install-opensmash.sh --skip-build --no-update)")
         data = os.path.join(self.work, "run", tag)
         shutil.rmtree(data, ignore_errors=True)
         shutil.copytree(os.path.join(save, "save"), os.path.join(data, "save"))

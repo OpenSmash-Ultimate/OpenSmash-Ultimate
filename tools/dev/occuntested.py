@@ -3,13 +3,19 @@
 which tools/occ_build.py leaves to clang.
 
 Usage: occuntested.py <dump folder> --work DIR[!FILE][,DIR] --cache DIR [--cover FILE[,FILE]] [--out FILE] [--jobs 2] [--values] [--sysv 1]
+       occuntested.py <dump folder> --ways FILE[,FILE] --cache DIR [--cover ...] [--out FILE] [--jobs 2] [--values] [--sysv 1]
 
 A case is the set of the compiler's branches one guest instruction takes (occcases.py). It is tested when a run that agreed
 went over code made that way (occcover.py: --cover its cover.npz), or when a run of the sweep that agreed went over an
 instruction of the game that has it (--work: occsweep.py's folders, state.npz; !FILE: but for these functions, by address:
 their code was not the build's in those runs, occsame.py --out). Then every function of every swept module is
 compiled once more, copies too, and one with any other case goes on the list. The list names the module's file and the
-compiler's source by their SHA-256: with another of either, occ_build takes nothing of the module."""
+compiler's source by their SHA-256: with another of either, occ_build takes nothing of the module.
+
+--ways, the stricter count: only occways.py's files (FILE may have a *), the ways on the very code that ran, in runs to the
+function's end; every module of the dump gets its line, swept or not.
+
+A function with a 32-bit shift by zero is on the list whatever was tested (zero_shifts)."""
 import glob
 import hashlib
 import json
@@ -39,10 +45,27 @@ from occtest import nro_base
 arg = occcases.arg
 HEAD = """# The functions of 13.0.5 with a way through our own compiler (tools/occ_opt.c) that no test has been over: they stay on
 # clang (tools/occ_build.py, SSBU_OCC=1). A way: what is computed and how; which register or slot has a value the compiler
-# checks itself, in every function. Made by tools/dev/occuntested.py --values, never by hand. A line a module: its name, its
+# checks itself, in every function. And those with a 32-bit shift by zero (occuntested.py zero_shifts). Made by tools/dev/occuntested.py --values, never by hand. A line a module: its name, its
 # file's SHA-256, the offsets (hex, from the module's start). A module that is not here, another file, or another compiler
 # than the one below: nothing of it goes to our compiler. Addresses only, no game content.
 """
+
+
+
+def zero_shifts(words):
+    """Which of these instructions shift a 32-bit register by zero: lsr and asr (ubfm, sbfm #0, #31), bfm #0, #31, ror
+    (extr #0), an operand shifted right by zero. occ_opt.c writes nothing for the first two when the register stays the same
+    one, and takes the upper half for cleared, which it need not be. 13.0.5 has one such place, sdk 43ab40, in a function
+    that is hot (clang's) anyway; no other version, and no other compiler's list, is to meet it."""
+    w = np.asarray(words, "u4")
+    return (((w & 0x9FFFFC00) == 0x13007C00) & ((w & 0x60000000) != 0x60000000) | (w & 0xFFE0FC00 == 0x13800000)
+            | (((w & 0x9F000000) == 0x0A000000) | ((w & 0x9F200000) == 0x0B000000)) & ((w >> 22 & 3) > 0) & ((w >> 10 & 63) == 0))
+
+
+def refused(image, funcs):
+    """The functions (offset, size) that hold one."""
+    at = np.nonzero(zero_shifts(np.frombuffer(bytes(image[:len(image) & ~3]), "<u4")))[0] * 4
+    return {a for a, z in funcs if np.searchsorted(at, a) < np.searchsorted(at, a + z)} if len(at) else set()
 
 
 _count = {}
@@ -103,24 +126,34 @@ def left(dump, state, cache, kept, mark):
     m.sysv = sysv()
     others = np.zeros(len(m.img) // 4 + 1, "u1")
     c = count(m, funcs, np.zeros(len(others), "u1"), obj, (tested, others))
+    zero = refused(L.img, funcs)
+    np.savez(kept[:-10] + ".pairs.npz", pairs=count.pairs, funcs=np.array(funcs, "u8"), base=L.base)   # (which function waits for which case: what to sweep next)
     with open(kept + ".new", "w") as f:
         json.dump({"mark": mark, "base": f"{L.base:x}", "sha": coldcode.file_sha256(path), "functions": len(funcs), "insns": sum(z // 4 for _a, z in funcs),
-                   "left": [[a, z // 4] for a, z in funcs if others[a // 4]], "cases": len(c), "uses": int(c["used"].sum()),
+                   "left": [[a, z // 4] for a, z in funcs if others[a // 4] or a in zero], "zero": sorted(zero), "cases": len(c), "uses": int(c["used"].sum()),
                    "keys": {f"{int(x['key']):x}": [int(x["used"]), int(x["kind"]), int(x["op"]), int(x["word"]), int(x["some"][0])] for x in c}}, f)
     os.replace(kept + ".new", kept)
 
 
 def main():
     dump, cache, void = sys.argv[1], arg("--cache"), {}
-    works = [w.split("!")[0] for w in arg("--work").split(",")]
-    for w in arg("--work").split(","):
+    works = [w.split("!")[0] for w in arg("--work", "").split(",") if w]
+    for w in arg("--work", "").split(","):
         if "!" in w:
             void[w.split("!")[0]] = {int(a, 16) for a in open(w.split("!")[1]).read().split(",")}
     os.makedirs(cache, exist_ok=True)
     t0, digest = time.time(), occ_opt.digest()
     tested = [np.load(f)["tested"] for f in arg("--cover", "").split(",") if f]
+    for f in sorted(x for g in arg("--ways", "").split(",") if g for x in glob.glob(g) or [g]):
+        with np.load(f) as z:
+            if "rule" not in z or (str(z["digest"]), str(z["rule"]), bool(z["values"]), bool(z["sysv"])) != (digest, occcases.rule(), "--values" in sys.argv, sysv()):
+                raise SystemExit(f"{f}: another compiler's, or counted in another way")
+            tested.append(z["end"])
     states = [x for w in works for x in sorted(glob.glob(os.path.join(w, "*", "state.npz")), key=os.path.getsize, reverse=True)]
     byname = {os.path.basename(os.path.dirname(x)): x for x in states}
+    if arg("--ways"):   # (module() takes the name only)
+        byname = {n: os.path.join(n, "state.npz") for n in [n for n in ("main", "sdk", "subsdk0") if os.path.exists(os.path.join(dump, "exefs", n))]
+                  + sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(dump, "nro", "*.nro")))}
     with ProcessPoolExecutor(int(arg("--jobs", "2")), initializer=sys.argv.extend, initargs=(["--values"] * ("--values" in sys.argv) + ["--sysv", "1"] * sysv(),)) as pool:
         files, wait = [], []
         for state in states:
@@ -132,7 +165,7 @@ def main():
             f.result()
         tested = np.unique(np.concatenate(tested + [np.load(f) for f in files])).astype("u8")
         np.save(os.path.join(cache, "tested.npy"), tested)
-        mark = hashlib.sha256(tested.tobytes() + digest.encode()).hexdigest()
+        mark = hashlib.sha256(tested.tobytes() + digest.encode() + occcases.rule().encode()).hexdigest()
         print(f"{len(tested):,} cases tested; {time.time() - t0:.0f} s", flush=True)
         wait = []
         for name, state in byname.items():
@@ -152,6 +185,8 @@ def main():
         now = [old["functions"], old["insns"], len(old["left"]), len(mine), sum(z for _a, z in mine), old["uses"]]
         sums += now
         every += [(old["base"], a) for a, _z in old["left"]]
+        if old["zero"]:
+            print(f"{name}: a 32-bit shift by zero, refused: {', '.join(f'{a:x}' for a in old['zero'])}")
         print(f"{name}: {now[0]:,} functions; {now[2]:,} with an untested case ({old['cases']:,} cases, {now[5]:,} uses), {now[3]:,} of them on our compiler, {now[4]:,} instructions")
     with open(os.path.join(cache, "functions.txt"), "w") as f:   # (for occcover.py --only @FILE)
         f.write(",".join(f"{int(b, 16) + a:x}" for b, a in every))

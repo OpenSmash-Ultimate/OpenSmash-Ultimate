@@ -2,8 +2,6 @@
 function the stack is followed instruction by instruction (capstone), over every jump, and compared at each instruction with what .eh_frame says there:
 where the CFA is and where each kept register lies. Exit 1 on any difference."""
 import struct, sys, collections
-import capstone
-from capstone import x86
 K = {"rbx": 3, "rbp": 6, "r12": 12, "r13": 13, "r14": 14, "r15": 15}
 def uleb(b, p):
     v = s = 0
@@ -57,6 +55,11 @@ def fdes(e):
 def pads(e, at):
     d = e.data(".rodata.occ_pads"); n, sp = struct.unpack_from("<II", d, at); return sp, [struct.unpack_from("<IIIIQ", d, at + 8 + 24 * k) for k in range(n)]
 def check(path, limit=None, plant=None):
+    try:
+        import capstone
+        from capstone import x86
+    except ImportError:
+        sys.exit("occelf.py follows the machine code with capstone: python3 -m pip install capstone")
     e = Elf(path); text = e.data(".text"); rt = e.rela(".rela.text"); F = fdes(e); bad = []; md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64); md.detail = True; cnt = collections.Counter()
     fn = sorted((v, z, n) for n, i, o, sh, v, z in e.syms if i == 0x12); 
     for n, i, o, sh, v, z in e.syms[1:]: assert (i >> 4 == 0) or o == 2
