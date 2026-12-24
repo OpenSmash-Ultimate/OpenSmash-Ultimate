@@ -1838,7 +1838,8 @@ static void pc_done(void) { ReleaseSRWLockShared(&pc_lock); }
 #define SAVE_AGAIN_MS 5000
 #define SAVE_CLOSE_MS 10000   /* (at the close, where nothing plays any more) */
 enum { MAKE_DRAWING, MAKE_DRAWN, MAKE_WARM };   /* (the drawing thread itself, a maker for a draw, the warm start) */
-static volatile LONG pc_makes, pc_hold;
+static volatile LONG pc_makes, pc_hold, pc_ending;   /* (pc_ending: the game is being closed) */
+static volatile LONG64 pc_made;   /* (pipelines made into our cache, of any kind) */
 static int save_apart(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("SSBU_VK_SAVE_APART"); on = !(e && *e == '0'); }
@@ -1847,14 +1848,18 @@ static int save_apart(void) {
 static VkPipelineCache pc_make_begin(int who) {
     for (;;) {
         InterlockedIncrement(&pc_makes);
-        if (!pc_hold || who == MAKE_DRAWING || fight_now()) break;
+        if (!pc_hold || who == MAKE_DRAWING || (fight_now() && !pc_ending)) break;
         if (who == MAKE_DRAWN && InterlockedCompareExchange(&pc_hold, 0, 1) == 1) break;   /* (the save gives way) */
         InterlockedDecrement(&pc_makes);
-        while (pc_hold && !fight_now()) Sleep(1);
+        while (pc_hold && !(fight_now() && !pc_ending)) Sleep(1);
     }
     return pc_use();
 }
-static void pc_make_end(void) { pc_done(); InterlockedDecrement(&pc_makes); }
+static void pc_make_end(int ours) {   /* (ours: one more is in our cache - counted before the cache can be swapped, pc_drop) */
+    if (ours) InterlockedIncrement64(&pc_made);
+    pc_done();
+    InterlockedDecrement(&pc_makes);
+}
 static int match_no_save(void);
 #define SAVE_FIRM 1
 #define SAVE_ASK 2
@@ -3039,7 +3044,6 @@ static size_t pc_size_of(VkPipelineCache pc) {
     size_t size = 0;
     return pc && vkGetPipelineCacheData(device, pc, &size, NULL) == VK_SUCCESS ? size : 0;
 }
-static volatile LONG made_uncached;   /* (pipelines made without our cache) */
 static __thread u64 pipe_make_ns;     /* (what the driver took for this thread's last one) */
 int game_fight_on(void);   /* (hle_fight_test.c) */
 static int game_fight_on_vk(void) { return fight_now(); }
@@ -3165,7 +3169,7 @@ static void shader_make(VShader *s, const char *hlsl) {
             making_begin(MAKING_COMPUTE, 0, s->hash, 0);   /* (for a crash report) */
             made = vkCreateComputePipelines(device, cache, 1, &cpi, NULL, &s->compute) == VK_SUCCESS;
             making_end();
-            pc_make_end();
+            pc_make_end(made);
             if (!made) fprintf(stderr, "[vulkan] %s: cannot make its pipeline\n", s->name);
         }
     }
@@ -4212,9 +4216,8 @@ static void pipe_make(Pipe *e) {
         u64 t1 = rt_clock_ns();
         r = vkCreateGraphicsPipelines(device, alone ? VK_NULL_HANDLE : cache, 1, &pci, NULL, &p);
         pipe_make_ns = rt_clock_ns() - t1;
-        if (alone && r == VK_SUCCESS) InterlockedIncrement(&made_uncached);
         making_end();
-        pc_make_end();
+        pc_make_end(!alone && r == VK_SUCCESS);
     }
     prog_give(vs, st[0].module != VK_NULL_HANDLE);
     if (ps) prog_give(ps, st[1].module != VK_NULL_HANDLE);
@@ -5436,7 +5439,7 @@ static void warm_load(WarmShader *w) {
                 making_begin(MAKING_WARM_COMPUTE, 0, w->k.hash, 0);   /* (for a crash report) */
                 made = vkCreateComputePipelines(device, cache, 1, &cpi, NULL, &w->compute) == VK_SUCCESS;
                 making_end();
-                pc_make_end();
+                pc_make_end(made);
             }
             if (!made) { vkDestroyShaderModule(device, module, NULL); w->compute = VK_NULL_HANDLE; }
         }
@@ -7817,7 +7820,7 @@ static VkPipeline clear_pipeline(VkFormat format, u32 mask) {
                                         &ds, &cb, &dy, gfx_layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
     VkPipeline p;
     VkResult made = vkCreateGraphicsPipelines(device, pc_make_begin(MAKE_DRAWING), 1, &pci, NULL, &p);
-    pc_make_end();
+    pc_make_end(made == VK_SUCCESS);
     if (made != VK_SUCCESS) return VK_NULL_HANDLE;
     clear_pipes[nclear_pipes].format = format;
     clear_pipes[nclear_pipes].mask = mask;
@@ -7937,7 +7940,7 @@ static VkPipeline small_pipeline(VkShaderModule vs, VkShaderModule ps, VkFormat 
                                         &ds, &cb, &dy, gfx_layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
     VkPipeline p;
     VkResult made = vkCreateGraphicsPipelines(device, pc_make_begin(MAKE_DRAWING), 1, &pci, NULL, &p);
-    pc_make_end();
+    pc_make_end(made == VK_SUCCESS);
     return made == VK_SUCCESS ? p : VK_NULL_HANDLE;
 }
 
@@ -8599,7 +8602,7 @@ static void pipeline_cache_tick(void) {
  * =2 (the default where the driver has a cache of its own, driver_keeps; else 1): brought back after a fight only when a pipeline has been made since the drop. =1: after every fight.
  * =0: never dropped. */
 static VkPipelineCache pc_play;   /* (the small cache while dropped) */
-static u64 pc_made_now(void) { return vk_stat_pipelines + (u64)vk_stat_warm_pipelines - (u64)made_uncached; }   /* (into our cache) */
+static u64 pc_made_now(void) { return (u64)pc_made; }   /* (into our cache) */
 static u64 pc_made_drop;          /* (pipelines made by then) */
 /* (memory_cleanup's thread) Has the file every pipeline that is in the cache? Those that are not would be lost with it: the match's own,
  * just made while it waited, and the menus' and a select screen's since the last save - and no save is begun in a match's loading. So a
@@ -8805,10 +8808,12 @@ static void vk_closing(void) {
     if (v && *v == '0') { if (!saving) pipeline_cache_save(SAVE_CLOSE_MS, 1, 0); return; }
     static volatile LONG closing;   /* (1: a close is saving, 2: done) */
     if (InterlockedCompareExchange(&closing, 1, 0)) { for (int i = 0; i < 600 && closing != 2; i++) Sleep(50); return; }
+    InterlockedExchange(&pc_ending, 1);   /* (closed in a fight: its makers wait for the copy now, as anywhere else) */
     if (pipeline_cache_back()) { InterlockedExchange(&closing, 2); return; }   /* (SSBU_VK_CACHE_DROP: the file's cache, with what this fight made merged in, before the save) */
-    for (int i = 0; i < 300 && saving && pc_hold; i++) Sleep(10);   /* (one that has not got the driver yet may still give way) */
-    if (saving && !save_again) {}   /* (a minute's save under way: the file stays whole either way) */
-    else pipeline_cache_save(SAVE_CLOSE_MS, 1, 1);
+    /* (A save under way is seen through - it would be cut off as the process ends, and what was made lost - and then this one writes only
+     * what is new since. On a disk that needs longer than that, the file stays as it was, whole.) */
+    for (int i = 0; i < 1500 && saving; i++) Sleep(10);
+    if (!saving) pipeline_cache_save(SAVE_CLOSE_MS, 1, 1);
     InterlockedExchange(&closing, 2);
 }
 
