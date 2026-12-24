@@ -275,12 +275,13 @@ namespace OpenSmash.Launcher
         /// <summary>(v0.5.5) the launcher wants the game closed: WM_CLOSE to its window (class "ssbu") first - the game's own close
         /// (runtime/gpu_window.c: the session's summary with clean_exit true, the caches saved) - and Kill only when it
         /// has not ended after waitMs (or has no window). Before, Kill at once: telemetry counted that as a crash.
-        /// (0.6.4) A game that has said it is saving its shaders (runtime/gpu_vk.c vk_closing) gets SaveMs more, and saving is called so
-        /// that the player is told: killed after 2 s, a slow disk's save was lost, and those shaders were made again.
+        /// (0.6.4) A game that has said it is saving its shaders (runtime/gpu_vk.c vk_closing) gets SaveMs more (the game's own longest
+        /// wait is 90 s) when the caller gives saving, called then so that the player is told: killed after 2 s, a slow disk's save was
+        /// lost, and those shaders were made again. Not on the window's own thread: it would not answer meanwhile.
         /// OPENSMASH_CLEAN_EXIT=0: Kill at once, as before. True when it ended by itself.</summary>
         public static bool Close(Process proc, int waitMs = 2000, Action? saving = null)
         {
-            const int SaveMs = 60000;
+            const int SaveMs = 95000;
             try
             {
                 if (proc.HasExited) return true;
@@ -292,9 +293,9 @@ namespace OpenSmash.Launcher
                     EnumWindows((w, _) => { if (GetWindowThreadProcessId(w, out uint pid) != 0 && pid == id && IsGameWindow(w)) asked |= PostMessage(w, 0x0010, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
                 }
                 if (asked && proc.WaitForExit(waitMs)) return true;
-                if (asked && s_saving.TryGetValue(proc, out _))
+                if (asked && saving != null && s_saving.TryGetValue(proc, out _))
                 {
-                    saving?.Invoke();
+                    saving();
                     if (proc.WaitForExit(SaveMs)) return true;
                 }
                 proc.Kill();

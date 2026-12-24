@@ -160,6 +160,7 @@ namespace OpenSmash.Launcher
         Process? _shaderProc;
         bool _gameLaunched = false;
         bool _gameReady = false;
+        bool _gameClosing, _gameClosed;   // (the launcher closes, and with it the game it had started in the background)
         bool _waitingForGame = false;
 
         // Settings dropdown state
@@ -292,6 +293,18 @@ namespace OpenSmash.Launcher
             { 
                 if (_yuzuPage?.IsBusy == true) { e.Cancel = true; return; }
                 if (BootCloseRefused()) { e.Cancel = true; return; }   // (0.6.0: the start screen's update runs)
+                // (0.6.4) A game still in the background is closed first, off this thread, and may take a while to save its shaders:
+                // the launcher shows so and closes after it. At Windows' own shutdown there is no time for that (below).
+                if (e.CloseReason == CloseReason.UserClosing && !_closingForUpdate && !_waitingForGame && !_gameClosed && _gameProcess is { HasExited: false } still)
+                {
+                    e.Cancel = true;
+                    if (_gameClosing) return;
+                    _gameClosing = true;
+                    Enabled = false;
+                    Task.Run(() => GameFolder.Close(still, saving: () => SetLoad("SAVING SHADERS", -1)))
+                        .ContinueWith(_ => { try { BeginInvoke(new Action(() => { _gameClosed = true; Close(); })); } catch (InvalidOperationException) { } });
+                    return;
+                }
                 _bootChoice?.TrySetResult(false);
                 CommitEdit();
                 PersistSettings();
@@ -301,7 +314,7 @@ namespace OpenSmash.Launcher
                 // launched it (Play sets _waitingForGame and lets it run on).
                 if (!_waitingForGame && _gameProcess != null && !_gameProcess.HasExited)
                 {
-                    GameFolder.Close(_gameProcess, saving: () => { SetLoad("SAVING SHADERS", -1); Refresh(); });   // (WM_CLOSE first: a clean end, then Kill)
+                    GameFolder.Close(_gameProcess);   // (WM_CLOSE first: a clean end, then Kill)
                 }
                 if (_shaderProc != null && !_shaderProc.HasExited)
                 {
