@@ -36,6 +36,7 @@ namespace OpenSmash.Core
         long _left;                 // (lines left out because the queue was full: they come after _lines)
         long _failed;               // (lines the file did not take, a full disk: they come before _lines)
         bool _writing;
+        bool _ended;                // (the thread is done: what it could not write stays unwritten, nobody waits for it)
 
         public GameLog(string path) : this(path, null, On(Environment.GetEnvironmentVariable(Variable)), MaxLines, MaxChars) { }
 
@@ -86,7 +87,8 @@ namespace OpenSmash.Core
 
         bool Empty => _lines.Count == 0 && _left == 0 && _failed == 0;
 
-        /// <summary>until every line read so far is in the file, at most ms; false: not all of them are</summary>
+        /// <summary>until every line read so far is in the file, at most ms; false: not all of them are (at once when they never
+        /// will be: the game has ended and the disk took nothing)</summary>
         public bool WaitWritten(int ms)
         {
             var t = Stopwatch.StartNew();
@@ -95,7 +97,7 @@ namespace OpenSmash.Core
                 while (_writing || !Empty)
                 {
                     long rest = ms - t.ElapsedMilliseconds;
-                    if (rest <= 0) return false;
+                    if (rest <= 0 || _ended) return false;
                     Monitor.Wait(_lock, (int)rest);
                 }
                 return true;
@@ -112,7 +114,7 @@ namespace OpenSmash.Core
                 lock (_lock)
                 {
                     while (Empty && _open > 0) Monitor.Wait(_lock);
-                    if (Empty) return;
+                    if (Empty) { _ended = true; return; }
                     lines = _lines; left = _left; failed = _failed;
                     _lines = new(); _chars = 0; _left = _failed = 0;
                     _writing = true;
@@ -128,11 +130,13 @@ namespace OpenSmash.Core
                 {
                     if (!ok) _failed = failed + lines.Count + left;   // (said when the file can be written again)
                     _writing = false;
+                    _ended = !ok && last;   // (the game has ended and the file still takes nothing)
                     Monitor.PulseAll(_lock);
+                    if (_ended) return;
+                    if (ok) continue;
+                    var t = Stopwatch.StartNew();   // (then again; at once when the game ends)
+                    for (long rest = FailedPauseMs; rest > 0 && _open > 0; rest = FailedPauseMs - t.ElapsedMilliseconds) Monitor.Wait(_lock, (int)rest);
                 }
-                if (ok) continue;
-                if (last) return;   // (the game has ended and the file still takes nothing)
-                Thread.Sleep(FailedPauseMs);
             }
         }
 

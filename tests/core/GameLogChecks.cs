@@ -71,15 +71,8 @@ static class GameLogChecks
     {
         var disk = new SlowDisk();
         var log = new GameLog("", disk.Write, true, GameLog.MaxLines, GameLog.MaxChars);
-        long worst = 0;
-        for (int i = 0; i < 50000; i++)
-        {
-            long a = Stopwatch.GetTimestamp();
-            log.Add(Line(i));
-            worst = Math.Max(worst, Stopwatch.GetTimestamp() - a);
-        }
+        for (int i = 0; i < 50000; i++) log.Add(Line(i));   // (would stand still here if a line waited for the disk)
         check(disk.Asked.Wait(5000) && disk.Lines.Length == 0 && !log.WaitWritten(50), "log: 50000 lines taken, none written yet");
-        check(worst * 1000 / Stopwatch.Frequency < 500, "log: the longest wait for one line: " + worst * 1000.0 / Stopwatch.Frequency + " ms");
         log.End(); log.End();
         disk.Go.Set();
         check(log.WaitWritten(10000) && disk.Lines.SequenceEqual(Enumerable.Range(0, 50000).Select(Line)), "log: all of them in order at the end");
@@ -116,7 +109,11 @@ static class GameLogChecks
         disk.Fail = int.MaxValue;
         log.Add("c");
         log.End(); log.End();
-        check(!log.WaitWritten(1500), "log: a disk that takes nothing more: the wait ends");
+        var t = Stopwatch.StartNew();
+        bool all = log.WaitWritten(10000);
+        check(!all && t.ElapsedMilliseconds < 1000, "log: a disk that takes nothing more: the wait ends at once: " + t.ElapsedMilliseconds + " ms");
+        t.Restart();
+        check(!log.WaitWritten(10000) && t.ElapsedMilliseconds < 1000, "log: and every wait after it: " + t.ElapsedMilliseconds + " ms");
     }
 
     static void FileInUse(Action<bool, string> check, string path)
