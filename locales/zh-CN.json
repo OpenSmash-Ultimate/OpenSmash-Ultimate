@@ -271,7 +271,7 @@
     "ESC  BACK": "ESC 返回",
     "EVERYONE NEEDS IT": "所有玩家都需要",
     "Earlier rooms": "上一页房间",
-    "Eden is the default. Use Historical yuzu for older clients.": "默认使用 Eden。旧版客户端请选择 Historical yuzu。",
+    "Eden is the default. Use Historical yuzu for older clients. Everyone needs the same OpenSmash version: not checked here.": "默认使用 Eden。旧版客户端请选择 Historical yuzu。房间内所有人的 OpenSmash 版本必须相同：此处不会检查。",
     "Effects": "特效",
     "Empty: OpenSmash goes here.": "空文件夹：将在此安装 OpenSmash。",
     "Enable": "启用",
