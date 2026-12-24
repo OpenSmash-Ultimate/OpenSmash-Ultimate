@@ -6390,12 +6390,13 @@ static void suspect_mark(u64 v, LONG state) {
     }
 }
 static void ready_write(void);
-/* (the pass, as a round begins; before: records done, made: those of them the driver really made) 1: the rounds before it got nowhere. */
+/* (the pass, as a round begins; before: records that stay done, made: those the last round left really made, also where nothing keeps them yet)
+ * 1: the rounds before it got nowhere. */
 static int rounds_stuck(int died, u32 before, u32 made) {
     const AtDriver *was = &at_driver_was;
     at_driver->before = before;
     at_driver->most = made > was->most ? made : was->most;
-    at_driver->idle = !died || before > was->before ? 0 : was->idle + 1;
+    at_driver->idle = !died || before > was->before || made > was->most ? 0 : was->idle + 1;
     at_driver->named = !died || made > was->most ? 0 : was->named + 1;
     return at_driver->idle >= PASS_ROUNDS_IDLE || at_driver->named >= PASS_ROUNDS_NAMED || nguilty > GIVE_UP_MAX;
 }

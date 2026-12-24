@@ -321,6 +321,7 @@ static AtDriver at_driver_was, now, *at_driver = &now;
 static u32 nguilty;
 """ + block + r"""
 /* rounds until it gives up (0: not within n): each makes `gain` records and dies, and names one if `names` */
+static int kept = 1;   /* 0: no file holds what a round made, so none counts as done before the next */
 static u32 rounds(u32 n, u32 gain, int names, int every) {
     at_driver_was = now = (AtDriver){0};
     nguilty = 0;
@@ -330,7 +331,7 @@ static u32 rounds(u32 n, u32 gain, int names, int every) {
         at_driver_was = now;
         if (!every || k % every == 0) made += gain;
         nguilty += names;
-        if (rounds_stuck(1, made + nguilty, made)) return k;
+        if (rounds_stuck(1, (kept ? made : 0) + nguilty, made)) return k;
     }
     return 0;
 }
@@ -340,6 +341,9 @@ int main(void) {
     if (rounds(1000, 1, 1, 0) != GIVE_UP_MAX + 1) return 3;        /* each makes some too: until too many are left out */
     if (rounds(100, 1, 1, PASS_ROUNDS_NAMED - 1)) return 4;        /* some neighbours in the list, then further */
     if (rounds(1000, 50, 0, 0)) return 5;
+    kept = 0;
+    if (rounds(1000, 50, 0, 0)) return 6;                          /* further each time, but no cache file yet */
+    if (rounds(1000, 0, 0, 0) != PASS_ROUNDS_IDLE) return 7;
     return 0;
 }
 """)
