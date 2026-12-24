@@ -9055,7 +9055,8 @@ static volatile LONG memory_cleaning;
  * SSBU_HEAP_TRIM=0: never done. */
 #define HEAP_TRIM_WITHIN_MS 3000
 static u64 clean_began;   /* (memory_cleanup_start: when this match began to load) */
-static void heap_give_back(void) {
+static void heap_give_back(int dropped) {   /* (dropped: the cache was let go just before; what comes back here is counted with it) */
+    (void)dropped;
 #ifdef __GLIBC__
     const char *e = getenv("SSBU_HEAP_TRIM");
     if (e && *e == '0') return;
@@ -9070,14 +9071,17 @@ static void heap_give_back(void) {
     if (why) { fprintf(stderr, "[vulkan] memory clean-up before the fight: the C library's free memory not given back: %s\n", why); return; }
     u64 t0 = rt_clock_ns(), p0 = private_bytes();
     malloc_trim(0);
+    u64 p1 = private_bytes();
+    if (dropped) pc_drop_mb += ((double)p0 - (double)p1) / 1048576.0;
     fprintf(stderr, "[vulkan] memory clean-up before the fight: the C library's free memory given back: private %.0f -> %.0f MB, %.1f ms, on its own thread\n",
-            p0 / 1048576.0, private_bytes() / 1048576.0, (rt_clock_ns() - t0) / 1e6);
+            p0 / 1048576.0, p1 / 1048576.0, (rt_clock_ns() - t0) / 1e6);
 #endif
 }
 static DWORD WINAPI memory_cleanup(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     for (int k = 0; k < 300 && warm_busy; k++) Sleep(10);   /* (the warm threads park: each finishes the one it is at) */
+    LONG drops = pc_drops;
     if (pc_state == 1) {
         if (game_fight_on_vk()) InterlockedExchange(&pc_state, 0);   /* (this thread came to run only in the fight: the next match's loading) */
         else {
@@ -9085,7 +9089,7 @@ static DWORD WINAPI memory_cleanup(LPVOID unused) {
             if (pc_all_saved(&made) && !game_fight_on_vk()) pc_drop(made); else InterlockedExchange(&pc_state, 0);
         }
     }
-    heap_give_back();
+    heap_give_back(pc_drops != drops);
     InterlockedExchange(&memory_cleaning, 0);
     return 0;
 }
