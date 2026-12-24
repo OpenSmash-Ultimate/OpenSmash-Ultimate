@@ -1311,6 +1311,8 @@ int input_seq_on(void) { return 0; }   /* (hle_hid.c's SSBU_SEQ, and hle_movie_s
 void input_seq_mark(const char *what) { (void)what; }
 void movie_test_start(void) {}
 void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }   /* (hle_rb_*.c: no rollback here) */
+void rb_thread_record(void *kthread) { (void)kthread; }
+void *rb_thread_ended(void) { return 0; }
 void rb_wait_point(Cpu *c) { (void)c; }
 volatile LONG rb_vi_point;
 void zstd_native_install(void) {}   /* (hle_zstd.c: no game code to unpack for here) */

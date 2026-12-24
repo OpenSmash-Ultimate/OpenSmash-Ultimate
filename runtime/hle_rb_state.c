@@ -114,6 +114,7 @@ extern volatile int rb_keep_fibers;   /* (hle_fiber.c) */
 typedef struct ThrSave { CONTEXT saved; u64 saved_base; void *saved_fiber; u8 *stack; u64 n; int in_save, asleep; } ThrSave;   /* asleep: saved where it slept (rb_presleep), not parked */
 typedef struct RbThread {
     void *kthread;
+    LONG at;                     /* its index in recs[] */
     CONTEXT now;                 /* recorded at each park */
     u64 base;                    /* its stack's base (TEB) at that park */
     void *fiber;                 /* the fiber it is on then (NULL: not a fiber) */
@@ -127,8 +128,12 @@ typedef struct RbThread {
 #endif
 } RbThread;
 
-static RbThread *recs[1024];
+static RbThread *recs[KERNEL_THREADS];
+/* 1 once the thread has ended: its record stays in its place (a state's thread records go by it) and every loop passes by it */
+static volatile u8 rec_gone[KERNEL_THREADS];
 static volatile LONG nrecs, on_scratch, copied;
+/* nrecs, for a loop over recs[]: the records up to it are written (an ARM processor may show the two in another order) */
+static LONG rec_count(void) { return __atomic_load_n(&nrecs, __ATOMIC_ACQUIRE); }
 static SRWLOCK recs_lock = SRWLOCK_INIT;
 #ifndef __APPLE__
 static HANDLE release_ev[2], load_ev, copy_ev;
@@ -183,7 +188,9 @@ static const CONTEXT *ctx_of(const RbThread *t) { return asleep_here(t) ? &t->pr
 #define asleep_here(t) 0
 #define ctx_of(t) (&(t)->now)
 #endif
-static int parked(const RbThread *t) { return t->in_park == hold_no || asleep_here(t); }
+/* (the thread's registers are written before in_park says that it is parked, and read after it) */
+static int in_park_of(const RbThread *t) { return __atomic_load_n(&t->in_park, __ATOMIC_ACQUIRE); }
+static int parked(const RbThread *t) { return in_park_of(t) == hold_no || asleep_here(t); }
 static double park_limit_ms = 500;
 double rb_park_quick_ms;   /* (the GO! freeze: > 0, a hold that waits only this long and says nothing when it gives up) */
 
@@ -272,7 +279,13 @@ static RbThread *my_record(void *kthread) {
         t = calloc(1, sizeof *t);
         t->kthread = kthread;
         t->scratch = VirtualAlloc(NULL, SCRATCH, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!t->scratch) rt_fatal("rollback: no memory for a guest thread's record");
         AcquireSRWLockExclusive(&recs_lock);
+        if (nrecs >= (LONG)(sizeof recs / sizeof *recs)) {   /* (never past the table's end: that would write over what follows it) */
+            ReleaseSRWLockExclusive(&recs_lock);
+            rt_fatal("rollback: too many guest threads have been held");
+        }
+        t->at = nrecs;
         recs[nrecs] = t;
         InterlockedIncrement(&nrecs);
         ReleaseSRWLockExclusive(&recs_lock);
@@ -283,6 +296,19 @@ static RbThread *my_record(void *kthread) {
     if (!t->home) t->home = t->fiber;
     return t;
 }
+void rb_thread_record(void *kthread) { my_record(kthread); }   /* (kernel.c SSBU_THREAD_TEST, a test) */
+/* kernel.c exit_thread, on the thread itself just before it counts as ended: it runs, so no hold is complete now and no save or
+ * load at work, and it parks no more. -> its scratch stack, which it gives back to the system once it has ended (256 KB a thread,
+ * for a session's hundreds; not here: a hold may be waiting for it). */
+void *rb_thread_ended(void) {
+    RbThread *t = mine;
+    if (!t) return NULL;
+    mine = NULL;
+    rec_gone[t->at] = 1;
+    void *scratch = t->scratch;
+    t->scratch = NULL;
+    return scratch;
+}
 /* kernel.c kwait, during a hold (the kernel's lock not held). */
 void rb_park_thread(void *kthread) {
     RbThread *t = my_record(kthread);
@@ -290,12 +316,12 @@ void rb_park_thread(void *kthread) {
     /* (a load resumes here, with this frame as at the save) */
     t = mine;
     LONG k = hold_no;
-    t->in_park = k;
+    __atomic_store_n(&t->in_park, k, __ATOMIC_RELEASE);
     for (;;) {
         if (!park_wait(k)) break;
         run_on_scratch(&t->now, t->scratch, thread_on_scratch, t);
     }
-    t->in_park = 0;
+    __atomic_store_n(&t->in_park, 0, __ATOMIC_RELEASE);
 }
 
 #ifdef __linux__
@@ -319,8 +345,8 @@ extern int (*kernel_rb_resumed)(void);
 void kernel_rb_wake_some(int (*asleep)(void *kthread));
 static int hold_asleep;   /* (a save's hold: the threads asleep stay so) */
 static int count_asleep(void *kthread) {   /* (the kernel's lock held, the thread in its sleep in kwait) */
-    for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread == kthread) { if (!recs[i]->pre.Rsp) return 0; recs[i]->in_sleep = hold_no; return 1; }
+    for (LONG i = 0, nr = rec_count(); i < nr; i++)
+        if (!rec_gone[i] && recs[i]->kthread == kthread) { if (!recs[i]->pre.Rsp) return 0; recs[i]->in_sleep = hold_no; return 1; }
     return 0;
 }
 #endif
@@ -334,7 +360,7 @@ static u32 others(void *self) {
 /* Records of threads parked now, other than self's. */
 static u32 parked_now(void *self) {
     u32 n = 0;
-    for (LONG i = 0; i < nrecs; i++) if (recs[i]->kthread != self && parked(recs[i])) n++;
+    for (LONG i = 0, nr = rec_count(); i < nr; i++) if (!rec_gone[i] && recs[i]->kthread != self && parked(recs[i])) n++;
     return n;
 }
 
@@ -359,7 +385,7 @@ static void hold_report(void *self) {
     char name[160];
     for (u32 i = 0; i < n; i++) {
         int parked = 0;
-        for (LONG r = 0; r < nrecs; r++) if (recs[r]->kthread == kt[i] && recs[r]->in_park == hold_no) { parked = 1; break; }
+        for (LONG r = 0, nr = rec_count(); r < nr; r++) if (!rec_gone[r] && recs[r]->kthread == kt[i] && in_park_of(recs[r]) == hold_no) { parked = 1; break; }
         if (parked) continue;
         fprintf(stderr, "[rb] hold: guest thread %llu (host thread %lu, entry %s) not parked\n", id[i], tid[i], rt_describe(entry[i], name, sizeof name));
         busy[nbusy++] = tid[i];
@@ -401,15 +427,26 @@ static int hold(void *self, u32 *n) {
     *n = others(self);
     double t0 = now_ms();
     u32 looks = 0;
+    double counted = t0;
     double limit = rb_park_quick_ms > 0 ? rb_park_quick_ms : park_limit_ms;
     int slow_said = hold_slow_ms <= 0;
-    while (parked_now(self) < *n) {
+    for (;;) {
+        if (parked_now(self) >= *n) {
+            /* (counted once more: a thread started after the last count, by one that then parked, still runs - the hold was
+             * complete without it. The one that started it is parked by now, so none is missed here.) */
+            u32 now = others(self);
+            if (now == *n) break;
+            *n = now; counted = now_ms();
+        }
         if (now_ms() - t0 > limit) {
             if (rb_park_quick_ms <= 0) fprintf(stderr, "[rb] hold: %u of %u threads parked within %.0f ms: not now\n", parked_now(self), *n, limit);
             if (limit >= 50 || hold_report_short) hold_report(self);
             release();
             return 0;
         }
+        /* (a thread that was still ending when they were counted never parks: without a new count now and then the hold waited
+         * for it until the limit, 500 ms, and gave up) */
+        if (now_ms() - counted > 1) { *n = others(self); counted = now_ms(); }
         if (!slow_said && now_ms() - t0 > hold_slow_ms) { slow_said = 1; hold_report(self); }
         spin_look(&looks);
     }
@@ -3014,7 +3051,8 @@ typedef struct Slot {
     void *main_fiber;
     u8 *main_stack; u64 main_n;
     u8 *stk; u64 stk_cap;   /* (stk_keep: every stack of this state and its thread records in one buffer that stays with the slot) */
-    ThrSave *thr; u32 nthr;          /* per thread record (recs[] order) */
+    ThrSave *thr; u32 nthr;          /* the threads' records, those of ended ones left out */
+    u32 nrec; u16 thr_at[KERNEL_THREADS];   /* recs[] at the save: each one's index in thr + 1, 0: ended by then (thr_of) */
     Undo undo;                       /* this state's pages the next save overwrote in the shadow */
 } Slot;
 #define RING_MAX 64
@@ -3032,6 +3070,7 @@ double rb_save_parts[4]; long long rb_save_count;
 long long rb_save_gpu_pages, rb_save_gpu_overrun;   /* (pages the GPU wrote during saves' copies, copied again; saves whose GPU log ran over) */
 double rb_load_parts[6]; long long rb_load_count;   /* (run-ahead's profile: every load's hold, check and scratch stacks, GPU drain, memory, host state, in all (ms), summed) */   /* (M6: every save's parking, GPU drain, memory, in all (ms), summed; hle_rb_core.c reads and clears them) */
 
+static ThrSave *thr_of(const Slot *s, LONG i) { return (u32)i < s->nrec && s->thr_at[i] ? &s->thr[s->thr_at[i] - 1] : NULL; }
 static Slot *slot_at(int age) { return &ring[(ring_head - age + ring_size * 2) % ring_size]; }
 
 /* (a load beside the GPU's queue, memory_load) The undo records of states 1..age, in that order. Phase 1, before the
@@ -3093,7 +3132,7 @@ static void slot_free(Slot *s) {
     s->freed = 1;
     gdef_settle();
     if (!s->stk) { for (u32 i = 0; i < s->nthr; i++) free(s->thr[i].stack); free(s->thr); }
-    s->thr = NULL; s->nthr = 0;
+    s->thr = NULL; s->nthr = s->nrec = 0;
     free(s->fs); s->fs = NULL;
     kernel_rb_free(s->kernel); fiber_rb_free(s->fibers); setjmp_rb_free(s->setjmps); free(s->vi); free(s->audio); free(s->net); ipc_rb_free(s->ipc); if (!s->stk) free(s->main_stack); rb_map_free(s->map);
     s->kernel = s->fibers = s->setjmps = s->vi = s->audio = s->ipc = s->map = NULL; s->main_stack = NULL; s->net = NULL;
@@ -3236,8 +3275,8 @@ static u32 live_stacks(void *self, u64 *live) {
     volatile u64 here = (u64)(uintptr_t)&here;
     u32 n = 0;
     live[n++] = here;
-    for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread != self && parked(recs[i])) live[n++] = ctx_of(recs[i])->Rsp;
+    for (LONG i = 0, nr = rec_count(); i < nr; i++)
+        if (!rec_gone[i] && recs[i]->kthread != self && parked(recs[i])) live[n++] = ctx_of(recs[i])->Rsp;
     return n;
 }
 
@@ -3251,8 +3290,8 @@ static void step(const char *what) {   /* (a load's progress, for a crash in the
  * call saved). (noinline: its frame is the one a load returns into) */
 /* (run-ahead: rb_save_home_only) A parked thread on a job's fiber, not its own. */
 static int away_from_home(void *self) {
-    for (LONG i = 0; i < nrecs; i++)
-        if (recs[i]->kthread != self && parked(recs[i]) && recs[i]->fiber != recs[i]->home) return 1;
+    for (LONG i = 0, nr = rec_count(); i < nr; i++)
+        if (!rec_gone[i] && recs[i]->kthread != self && parked(recs[i]) && recs[i]->fiber != recs[i]->home) return 1;
     return 0;
 }
 /* Run-ahead sets it: a save only with every guest thread on its own fiber. A state saved with a thread
@@ -3383,7 +3422,8 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     undo_to = NULL;
     if (barrier && ring_count) { ring_keep(0); barriers++; }   /* (s is not among them: it was free) */
     double th0 = now_ms();
-    u64 fib_bytes, live[1025]; u32 suspended, jmps, in_use;
+    static u64 live[KERNEL_THREADS + 1];   /* (the main thread's alone) */
+    u64 fib_bytes; u32 suspended, jmps, in_use;
     u32 nlive = live_stacks(c->thread, live);
     s->kernel = kernel_rb_save();
     double th1 = now_ms();
@@ -3402,12 +3442,14 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     double th3 = now_ms();
     u64 thread_bytes = 0;
     s->threads = 0;
-    s->nthr = (u32)nrecs;
+    s->nrec = (u32)rec_count(); s->nthr = 0;
+    for (u32 i = 0; i < s->nrec; i++) s->thr_at[i] = rec_gone[i] ? 0 : (u16)++s->nthr;
     s->main_base = stack_base();
     s->main_n = s->main_base - s->main.Rsp;
     u8 *at = NULL, *end = NULL;
     u64 stacks_n = 0;
-    for (u32 i = 0; i < s->nthr; i++) {   /* (each thread's place read once, here: stk_seen) */
+    for (u32 i = 0; i < s->nrec; i++) {   /* (each thread's place read once, here: stk_seen) */
+        if (!s->thr_at[i]) continue;
         stk_seen[i].rsp = 0;
         if (recs[i]->kthread == c->thread || !parked(recs[i])) continue;
         stk_seen[i].base = recs[i]->base; stk_seen[i].rsp = ctx_of(recs[i])->Rsp;
@@ -3424,11 +3466,12 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
         if (at) { end = at + s->stk_cap; s->thr = (ThrSave *)at; memset(at, 0, recs_n); at += recs_n; }
     }
     if (!at) s->thr = calloc(s->nthr ? s->nthr : 1, sizeof *s->thr);
-    for (u32 i = 0; i < s->nthr; i++) {
+    for (u32 i = 0; i < s->nrec; i++) {
+        if (!s->thr_at[i]) continue;
         RbThread *t = recs[i];
         if (t->kthread == c->thread) continue;
         if (!stk_seen[i].rsp) { if (parked(t)) stk_left_out(&stk_moved, i, "it parked after the buffer was sized"); continue; }
-        ThrSave *ts = &s->thr[i];
+        ThrSave *ts = thr_of(s, i);
         ts->saved = *ctx_of(t); ts->asleep = asleep_here(t); ts->saved_base = t->base; ts->saved_fiber = t->fiber;
         if (!parked(t) || ts->saved.Rsp != stk_seen[i].rsp || ts->saved_base != stk_seen[i].base) { stk_left_out(&stk_moved, i, "it ran on since it was counted"); continue; }
         ts->n = ts->saved_base - ts->saved.Rsp;
@@ -3502,18 +3545,20 @@ static const char *check(Cpu *c, u64 frame, u32 n, const Slot *s) {
     if (n + kernel_rb_left(s->kernel) != s->threads) return "another number of guest threads than at the save";   /* (kernel.c, "late ends": one parked at its end then is not needed) */
     const char *why = kernel_rb_check(s->kernel);
     if (why) return why;
-    for (LONG i = 0; i < nrecs; i++) {
+    for (LONG i = 0, nr = rec_count(); i < nr; i++) {
+        if (rec_gone[i]) continue;
         RbThread *t = recs[i];
+        const ThrSave *ts = thr_of(s, i);
         if (t->kthread == c->thread || !parked(t)) continue;
-        if ((u32)i >= s->nthr || !s->thr[i].in_save) return "a guest thread that was not in the save";
-        if (t->fiber != s->thr[i].saved_fiber || t->base != s->thr[i].saved_base) {
+        if (!ts || !ts->in_save) return "a guest thread that was not in the save";
+        if (t->fiber != ts->saved_fiber || t->base != ts->saved_base) {
             snprintf(fiber_why, sizeof fiber_why, "thread %ld was on %s at the save, is on %s now", (long)i,
-                     s->thr[i].saved_fiber == t->home ? "its own fiber" : "a job's fiber", t->fiber == t->home ? "its own fiber" : "a job's fiber");
+                     ts->saved_fiber == t->home ? "its own fiber" : "a job's fiber", t->fiber == t->home ? "its own fiber" : "a job's fiber");
             fiber_now_in_job = t->fiber != t->home;
             return FIBER_MISMATCH;
         }
     }
-    u64 live[1025];
+    static u64 live[KERNEL_THREADS + 1];   /* (the main thread's alone, here and in rb_load) */
     u32 nlive = live_stacks(c->thread, live);
     why = fiber_rb_check(s->fibers, live, nlive);
     if (why) return why;
@@ -3588,14 +3633,14 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     /* every other thread onto its scratch stack */
     park_reset(copy_ev);
     on_scratch = 0;
-    for (LONG i = 0; i < nrecs; i++) { recs[i]->abort = 0; recs[i]->ld = (u32)i < s->nthr ? &s->thr[i] : NULL; }
+    for (LONG i = 0, nr = rec_count(); i < nr; i++) if (!rec_gone[i]) { recs[i]->abort = 0; recs[i]->ld = thr_of(s, i); }
     step("threads to their scratch stacks");
     park_set(load_ev);
     for (u32 looks = 0; (u32)on_scratch < n;) spin_look(&looks);
-    for (LONG i = 0; i < nrecs; i++)
-        if (parked(recs[i]) && recs[i]->kthread != c->thread && !(recs[i]->ld && recs[i]->ld->in_save)) recs[i]->abort = 1;
+    for (LONG i = 0, nr = rec_count(); i < nr; i++)
+        if (!rec_gone[i] && parked(recs[i]) && recs[i]->kthread != c->thread && !(recs[i]->ld && recs[i]->ld->in_save)) recs[i]->abort = 1;
     park_reset(load_ev);
-    u64 live[1025]; u32 skipped;
+    static u64 live[KERNEL_THREADS + 1]; u32 skipped;
     u32 nlive = live_stacks(c->thread, live);
     double lt_scratch = now_ms();
     /* (the GPU's queue may read memory a load writes, and write memory it restores: drained first. With the GPU's

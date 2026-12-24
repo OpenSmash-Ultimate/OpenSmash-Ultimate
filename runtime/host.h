@@ -14,6 +14,7 @@
 #define STACK_BASE   0x7700000000ull   /* thread stacks mapped by svcMapMemory, and the main stack */
 #define STACK_SIZE   0x80000000ull
 #define KERNEL_BASE  0x7780000000ull   /* thread-local regions */
+#define KERNEL_THREADS 4000             /* guest threads a session can make: none's place is used again (kernel.c, hle_rb_state.c) */
 #define SHARED_BASE  0x7800000000ull   /* memory system services share with the game (fonts) */
 #define ASPACE_BASE  0x8000000ull
 #define ASPACE_SIZE  0x7FF8000000ull
@@ -56,6 +57,7 @@ const char *rt_describe(u64 guest_addr, char *buf, size_t n);   /* "module+0x123
 void rt_backtrace(void);
 void rt_backtrace_thread(HANDLE thread, int max_frames);   /* another thread's guest frames */
 void kernel_dump_threads(void);
+void kernel_thread_line(const char *tag);              /* a log line: the guest threads so far */
 _Noreturn void rt_fatal(const char *fmt, ...);         /* message + guest backtrace, then exit */
 extern int rt_trace;
 extern const char *rt_data_dir;                        /* where the module images (and romfs.cfg) live */

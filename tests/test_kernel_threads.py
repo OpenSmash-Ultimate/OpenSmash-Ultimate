@@ -81,6 +81,16 @@ class KernelThreadTests(unittest.TestCase):
     def test_old_behaviour(self):
         self.assertNotIn('[kernel] half the handle table', self.kerneltest('old'))
 
+    def test_hours_of_play(self):
+        self.kerneltest('full')
+
+    def test_no_room_left(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_THREAD_')}
+        r = subprocess.run([self.exe, 'limit'], capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('this session has made 4000', r.stdout)
+        self.assertIn('[kernel] 3000 guest threads made in this session', r.stderr)
+
     def test_other_values_keep_the_old_behaviour(self):
         self.kerneltest('old', '0')
         self.kerneltest('old', 'yes')
