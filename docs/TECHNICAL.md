@@ -312,18 +312,21 @@ Status: on Windows the default on AMD cards. `display.ini`'s `renderer` (`auto` 
 
 **One preparation, shared with the launcher.** The launcher runs the same tool in the background (the SPIR-V first, then the driver's pipelines through a windowless start, then Direct3D 11's shaders), and the two work on one cache, so they share three files in `dump/shadercache` (`SSBU_SHADER_SHARE=0`: not shared, each by itself as before). `prepare.lock` is held by the run that prepares, for its life (it goes with the process), and holds its state (`list N`, `vulkan N`, `rest`): a second run of the tool waits for the first, and a game that starts while the launcher's run is still making the SPIR-V waits for that run and shows its progress on the loading screen instead of starting its own. `game_waits.lock` is held by a game while it waits, so the run it waits for does not pause for it (the tool pauses its compile while a game runs). `vulkan_ready.txt` (`spirv <names>`) is written as soon as every SPIR-V file is made and counts for the game as `complete.txt`'s `spirv` line, which only comes after Direct3D 11's shaders, about an hour later. A run started by the game (`--by-game`) makes the SPIR-V alone and never starts the windowless game; the driver's pipelines and Direct3D 11's shaders stay with the launcher's run, which finds the SPIR-V made and goes on from there.
 
-**What the short preparation costs (since 24/12).** A player waits for about 20 s of pipelines (RX 6800 XT, twelve threads; 151-154 s before) and about 8 s of shader files; the rest is made behind the game. Measured there in the first match after a fresh install, against the full preparation, over the fight's first minute (one run of the old way for each match, two to four of the new one; Ike - Pit once with the new way and twice with the old):
+**What the short preparation costs (since 24/12).** A player waits for about 20 s of pipelines (RX 6800 XT, twelve threads; 151-167 s before) and about 8 s of shader files; the rest is made behind the game. Measured there after a fresh install, against the full preparation, over the first minute of each of the first two fights of one start. The same test ran three times for the first fight and twice for the second; in the last two of them other programs were working on the PC, so the times are less sure than the counts:
 
-| | Four fighters: before | now | Lucas - Duck Hunt: before | now | Ike - Pit: before | now |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Frames with something left out | 416 | 298-318 | 213 | 150-151 | 219, 187 | 187 |
-| Draws left out in the fight | 6,229 | 7,422-7,589 | 1,773 | 3,326-3,546 | 1,541, 1,191 | 1,122 |
-| Draws left out before the fight | 2,183 | 14 | 527 | 4 | 744, 665 | 18 |
-| Frame time, p99.9 | 20.5 ms | 21.1-22.1 ms | 17.4 ms | 21.3-21.6 ms | 17.8, 17.2 ms | 18.1 ms |
-| Frames over 20 ms | 4 | 4-5 | 2 | 4 | 3, 3 | 2 |
-| Most memory | 6.1 GB | 4.7-4.8 GB | 5.6 GB | 4.4 GB | not measured | 4.5 GB |
+| | First match (Lucas - Duck Hunt): before | now | Second match (four fighters): before | now |
+| :--- | :--- | :--- | :--- | :--- |
+| Frames with something left out | 278, 283, 289 | 134, 136, 137 | 370, 209 | 115, 109 |
+| Draws left out in the fight | 5,951, 6,399, 6,921 | 5,015, 5,410, 5,967 | 3,449, 1,979 | 2,618, 2,647 |
+| Draws left out before the fight | 739, 614, 613 | 4, 4, 4 | 502, 505 | 6, 6 |
+| Frame time, p99.9 | 21.6, 22.0, 20.4 ms | 17.2, 17.0, 17.2 ms | 20.1, 26.7 ms | 20.5, 19.1 ms |
+| Frames over 20 ms | 4, 5, 5 | 2, 2, 2 | 4, 5 | 4, 3 |
+| Longest frame | 33.4 ms (each time) | 39.8, 40.1, 40.2 ms | 40.0, 39.6 ms | 45.7, 46.0 ms |
+| Most memory | 5.7 GB | 4.4 GB | 6.5 GB | 5.2-5.3 GB |
 
-Three things are worse in that first match: more draws are left out with four fighters and with Lucas (in fewer frames), those two matches have 4-5 frames over 20 ms in the minute instead of 2-4, and the longest frame in the menus is 67-100 ms instead of 50-67. A match also waits for its own pipelines before it loads, 2.6-2.8 s with two fighters and 5.7-6.7 s with four. Other cards were not measured. `SSBU_SHADER_BACKGROUND=0` goes back to the full preparation's way.
+In the second and third start (one run each) the first match left out 46 draws and then none, against 1,379 both times before.
+
+What is worse: the longest single frame of each fight is 6-7 ms longer, and the longest frame in the menus was 67-100 ms instead of 50-67 in earlier runs. A match also waits for its own pipelines before it loads, 2.5-3.0 s here and up to 6.7 s when four fighters are the first match. (Earlier numbers in this place had more draws left out than before with Lucas and with four fighters. They came from a version that let the pipeline cache go before its file had all of it. That is mended; four fighters as the very first match were not measured again.) Other cards were not measured. `SSBU_SHADER_BACKGROUND=0` goes back to the full preparation's way.
 
 **NVIDIA: the big part stays out of the game.** NVIDIA's compiler has crashed inside a process that was making many pipelines, and in the game that is a crash of the game. So with its driver on Windows the game makes the menus' pipelines, any fight's, those of a fighter or stage chosen on the select screens and those of the match being set up; all others are left to the launcher's windowless pass (`SSBU_VK_REST_OUTSIDE`, `=1` for any card, `=0` as before). The pass looks for a game ten times a second and ends as one starts. It writes the cache file only while no game runs, and looks once more before it puts the new file in place. When the driver crashes it, on any card, it has written down what it was making (`<list>.passed-over`), is started again without those (three times at most, a line each) and leaves them to the game, whose warm threads leave them out too: each is made when a draw first asks for it. The list stays until the graphics driver is another version. This was tested on an RX 6800 XT with the switch and a made-up crash, not on an NVIDIA card with Windows.
 
