@@ -4909,9 +4909,7 @@ static int match_no_save(void) {
     if (on < 0) { const char *e = getenv("SSBU_VK_SAVE_MATCH"); on = !(e && *e == '0'); }
     return on && match_on;
 }
-void game_fight_next(void);   /* (hle_fight_test.c: a flag still set is the left match's) */
 static void match_begin(const char *what) {   /* (the game's thread) */
-    game_fight_next();
     InterlockedExchange64(&match_since, (LONG64)GetTickCount64());
     InterlockedExchange(&match_new, 1);
     if (!InterlockedExchange(&match_on, 1)) fprintf(stderr, "[vulkan] match under way: %s at %.1f s\n", what, rt_now_ns() / 1e9);

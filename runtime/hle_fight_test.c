@@ -113,8 +113,8 @@ static int scene_name(u64 name[2]) {
 #define STALE_TIMES 4
 static volatile LONG flag_stale;
 static volatile LONG stale_kept;   /* (a match has been set up since: the flag is the left one's until the game clears it) */
-int game_fight_stale(void) { return (int)flag_stale; }
-/* (gpu_vk.c match_begin, the game's thread) The next match reaches the scene the left one had while it loads, before the game clears the
+int game_fight_stale(void) { return (int)flag_stale; }   /* (any thread, any renderer, all systems: the flag is set, but its fight's scene has been left) */
+/* (shaders_end below and hle_rb_core.c, the game's thread, any renderer) The next match reaches the scene the left one had while it loads, before the game clears the
  * flag: that is no fight coming back. */
 void game_fight_next(void) { if (flag_stale) InterlockedExchange(&stale_kept, 1); }
 /* SSBU_FIGHT_SCENE=0: the scene is not looked at, as before - only the controls screen's test area, left, ends a fight (data_flag). */
@@ -597,7 +597,7 @@ static void shaders_record(Cpu *c, const u64 args[8], void *ctx) {
 }
 static void shaders_end(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
-    if (shaders_pending && InterlockedExchange(&shaders_pending, 0)) gfx_match_wait();
+    if (shaders_pending && InterlockedExchange(&shaders_pending, 0)) { game_fight_next(); gfx_match_wait(); }
     else if (!fight_flag || flag_stale) {
         if (pictures_n) pictures_hint();
         u64 choice = ld64(stage_choice());
