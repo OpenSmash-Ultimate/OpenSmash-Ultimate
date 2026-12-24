@@ -1047,6 +1047,7 @@ static u32 net_last_cmp, net_gap_max;   /* (#389: the newest frame compared, the
 static void net_cmp_seen(u32 f) { if (net_last_cmp && f > net_last_cmp && f - net_last_cmp > net_gap_max) net_gap_max = f - net_last_cmp; if (f > net_last_cmp) net_last_cmp = f; }
 static u32 net_resync_last, net_resync_key, net_last_good, net_resync_seen; static int net_resync_pending;
 static u32 net_alike_from, net_last_bad, net_resync_min;   /* (the first frame of the newest run hashed alike; the last found different; a resync's oldest usable state) */
+static long long net_saves_anchor;   /* (SSBU_RB_RESYNC_ANCHOR: states made only for a resync) */
 static long long net_saves_refused, net_resync_impossible;   /* (net_resync_key: the frame this game was at when the resync's rollback ran) */
 /* (a resync that joined nothing: net_last_good when the last one was asked, how many asked since it last moved, the
  * fight's resyncs given up, the ones left out as too deep) */
@@ -1921,6 +1922,7 @@ static void net_report(void) {
     fprintf(stderr, "[rb] saves' spacing measured at the fight's end (used with SSBU_RB_NET_SAVE_EVERY=auto): every %d guessed logic frames (a frame run again %.1f ms)\n", net_save_every, net_sp_cr);
     fprintf(stderr, "[rb] resyncs: %lld (%lld DESYNCs at frames 30 or more after the last one's rollback), rollbacks impossible: %lld, saves left out while a wrong guess waited: %lld; at most %u logic frames between two compared\n",
             net_resyncs, net_desyncs_at_resync, net_impossible, net_saves_pending, net_gap_max);
+    if (net_saves_anchor) fprintf(stderr, "[rb] saves made only for a resync to come: %lld (SSBU_RB_RESYNC_ANCHOR)\n", net_saves_anchor);
     fprintf(stderr, "[rb] resyncs with no state in the frames hashed alike: %lld; saves refused (a thread stayed in a job): %lld\n", net_resync_impossible, net_saves_refused);
     fprintf(stderr, "[rb] resyncs given up (no frame hashed alike after them): %s; left out as too deep: %lld\n", net_resync_off ? "yes" : "no", net_resync_too_deep);
     fprintf(stderr, "[rb] saves held up by a thread in a job: %lld waited for it, %lld not made (SSBU_RB_SAVE_HOME)\n", rb_save_away_waits, rb_save_away_refused);
@@ -2144,7 +2146,26 @@ static void net_desync_pads(u32 f) {
  * the target stays at the frame after the last one alike, and each resync went back further (a player's Quickplay:
  * 30 resyncs, all to logic frame 130, rollbacks of 100 and more frames, 7.5 logic frames/s). So: SSBU_RB_RESYNC_TRIES
  * (3) resyncs while no frame hashes alike, then none more this fight - the games play on apart at full speed, as with
- * SSBU_RB_RESYNC=0; and no try after the first further back than SSBU_RB_RESYNC_DEPTH (90) logic frames. */
+ * SSBU_RB_RESYNC=0; and no try after the first further back than SSBU_RB_RESYNC_DEPTH (90) logic frames.
+ * (24/12) SSBU_RB_RESYNC_SHORT (default on; 0: as before) adds two rules:
+ *  - the first try too goes back no further than SSBU_RB_RESYNC_FIRST (60) logic frames. It went as far as the states kept, and
+ *    those can be hundreds of frames old: none is made while the other game's pads come in time. But then nothing was guessed
+ *    either, and a resync corrects only what a wrong guess left; a guess always has a state a few frames before it. A tester's
+ *    game stood still while 637 frames ran again, for the same hashes.
+ *  - a resync whose frames all hashed here as they had before is the last one, until a frame hashes alike again: this game gets the
+ *    same fight from the same pads, and three times is no different (a match apart by the last bit of a joint).
+ * SSBU_RB_RESYNC_ANCHOR=<n> (default 0, off): a state at least every n logic frames, guessed or not, so that a try is always
+ * near. It costs a save every n frames of a stretch that has none now. */
+static int resync_short(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_RESYNC_SHORT"); v = !(e && *e == '0'); }
+    return v;
+}
+static int resync_first(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_RESYNC_FIRST"); v = e && *e ? atoi(e) : 60; if (v < 10) v = 10; }
+    return v;
+}
 static void net_resync(u32 f, u32 key) {
     static int on = -1, tries = -1;
     if (net_resync_off) return;
@@ -2176,16 +2197,25 @@ static void net_resync(u32 f, u32 key) {
                 net_resync_same, f);
         return;
     }
+    static u32 same_said;
+    if (resync_short() && ap_rs.on && ap_rs.again > 0 && ap_rs.same == ap_rs.again && net_resync_same > 0 && net_last_good == net_resync_good_at) {
+        net_resync_seen = seen;
+        if (same_said != ap_rs.at) fprintf(stderr, "[rb] net mode: NO MORE RESYNCS until the games agree again: the one to logic frame %u gave this game the same hashes as before (%lld of %lld): "
+                                           "what differs is not in the pads (SSBU_RB_RESYNC_SHORT=0: tried again)\n", ap_rs.from, ap_rs.same, ap_rs.again);
+        same_said = ap_rs.at;
+        return;
+    }
     /* (a try after the first: no further back than SSBU_RB_RESYNC_DEPTH from the state its rollback would load, which
      * can be far older than the frame - saves are left out while the pads come in time. The first goes as far as the
      * states kept: a wrong guess left uncorrected is joined by one run again, however long. Checked here, before the
      * mismatch is put: in net_step it would have taken the place of a wrong guess's own, never rolled back then) */
     u32 found = 0;
-    if (net_resync_same > 0 && f > 0 && key > f && rb_ring_find(f - 1, &found) >= 0 && key - found > (u32)net_resync_deep) {
+    int most = net_resync_same > 0 ? net_resync_deep : resync_short() ? resync_first() : 0;   /* (0: no limit) */
+    if (most > 0 && f > 0 && key > f && rb_ring_find(f - 1, &found) >= 0 && key - found > (u32)most) {
         net_resync_seen = seen;
         if (++net_resync_too_deep <= 3)
-            fprintf(stderr, "[rb] net mode: RESYNC LEFT OUT: the games differ from logic frame %u, the newest state before it is %u, %u frames before this game's %u (at most %d, SSBU_RB_RESYNC_DEPTH)\n",
-                    f, found, key - found, key, net_resync_deep);
+            fprintf(stderr, "[rb] net mode: RESYNC LEFT OUT: the games differ from logic frame %u, the newest state before it is %u, %u frames before this game's %u (at most %d, %s)\n",
+                    f, found, key - found, key, most, net_resync_same > 0 ? "SSBU_RB_RESYNC_DEPTH" : "SSBU_RB_RESYNC_FIRST");
         return;
     }
     net_resync_same++; net_resync_good_at = net_last_good;
@@ -3116,7 +3146,7 @@ static void net_step(Cpu *c, u64 frame) {
         }
         memset(catch_d_n, 0, sizeof catch_d_n); memset(catch_d_ms, 0, sizeof catch_d_ms); memset(catch_d_load, 0, sizeof catch_d_load);
         catch_over = catch_lines = 0; memset(rbn_miss, 0, sizeof rbn_miss); catch_hash_from = 0;
-        net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
+        net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = net_saves_anchor = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
         net_first_desync = -1; gen_reset();
         lw_n = 0; lw_ms = 0; lw_p = -1; memset(net_arrived_ms, 0, sizeof net_arrived_ms);
         memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0; ap_reset();
@@ -3306,6 +3336,10 @@ static void net_step(Cpu *c, u64 frame) {
         if (loop_early && lazy && rb_fast <= 0 && net_mode == 1) net_deliver(key, 0);
     }
     int skip_save = lazy && rb_fast <= 0 && net_remote_low() >= key + 1;   /* (every other player's: M7) */
+    {   static int anchor = -1;   /* (SSBU_RB_RESYNC_ANCHOR, at net_resync) */
+        if (anchor < 0) { const char *e = getenv("SSBU_RB_RESYNC_ANCHOR"); anchor = e && atoi(e) > 0 ? atoi(e) : 0; }
+        if (anchor && skip_save && net_mode == 2 && rb_ring_count() > 0 && key >= rb_ring_tag(0) + (u32)anchor) { skip_save = 0; net_saves_anchor++; }
+    }
     /* SSBU_RB_NET_SAVE_EVERY=<n> (default 2): a state at least every n-th logic frame while pads are guessed, not every
      * one. A wrong guess at m then loads the newest state at m - 1 or before (rb_ring_find): at most n - 1 frames more
      * run again, and only on a rollback, while a save is paid at every guessed frame (a save cost 6.7 ms on average,
