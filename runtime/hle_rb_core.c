@@ -6126,10 +6126,11 @@ static void quit_watch_arm_gn(void) {
     fprintf(stderr, "[rb] quit notice: watching the other game's traffic after a fight of the game's own netcode (SSBU_QUIT_NOTICE; its connection error held and dropped then: %s)\n",
             quit_errq_orig ? "yes" : "no");
 }
+int rb_movie_ready(void);   /* (hle_rb_movie.c: Final Smash movies by the logic frame) */
 static void online_here(void) {
     static double last;
     double t = now_ms();
-    if (t - last < 250.0 || t < here_quiet_until) return;
+    if (t - last < 250.0 || t < here_quiet_until || !rb_movie_ready()) return;
     last = t;
     u32 ips[8];
     int n = net_recent_peers(ips, 8, 3000);
@@ -6155,6 +6156,10 @@ static int online_setup_try(u64 st) {
         if (!peers) { fprintf(stderr, "[rb] online: a match of melee mode %u (not an Online one, no Local Wireless room): played here alone\n", mode); return 0; }
         what = "a Local Wireless room's match";
     } else peers = net_recent_peers(seen, 8, 30000);
+    if (!rb_movie_ready()) {
+        fprintf(stderr, "[rb] online: Final Smash movies cannot follow the logic frame here (movie frames: NOT on): the game's own netcode plays this match\n");
+        return 0;
+    }
     if (!readable(st, 0x460)) return 0;
     if (peers != 1) {
         fprintf(stderr, "[rb] online: %s with %d other players' games: left to the game's own netcode (rollback plays 2)\n", what, peers);

@@ -108,6 +108,10 @@ static GuestFn *hook(u64 at, GuestFn *fn, const char *name) {
     return o ? rt_lookup(o) : NULL;
 }
 static volatile LONG installed;
+static volatile int hooks_in;   /* (all four) */
+/* (hle_rb_core.c, a match's set-up) 0: this game cannot answer by the logic frame - a hook is not in, or none was tried - and would go
+ * out of step with the other game at a Final Smash movie. 1 when asked not to (the switches: tests, both games alike). */
+int rb_movie_ready(void) { return hooks_in || !movie_switch(); }
 static void movie_frame_end(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
     if (installed || InterlockedExchange(&installed, 1)) return;
@@ -116,8 +120,9 @@ static void movie_frame_end(Cpu *c, const u64 args[8], void *ctx) {
     orig_prepared = hook(0x71021418a0ull, prepared_hook, "rb movie: is_prepared_movie");
     orig_start = hook(0x71021418f0ull, start_hook, "rb movie: start_movie");
     orig_end = hook(0x7102141910ull, end_hook, "rb movie: is_end_movie");
-    if (!orig_prepare || !orig_prepared || !orig_start || !orig_end)
-        fprintf(stderr, "[rb] movie frames: NOT on - a fighter manager movie function is not where 13.0.5 has it\n");
+    hooks_in = orig_prepare && orig_prepared && orig_start && orig_end;
+    if (!hooks_in)
+        fprintf(stderr, "[rb] movie frames: NOT on - a fighter manager movie function is not where 13.0.5 has it: no rollback online in this session, the game's own netcode plays\n");
     else
         fprintf(stderr, "[rb] movie frames: on (SSBU_RB_MOVIE_FRAMES): in a fight with the fixed clock a Final Smash movie counts as loaded %d logic frames "
                         "after prepare_movie and over %d after start_movie, the same on every PC\n", prep_frames, end_frames);
@@ -125,6 +130,7 @@ static void movie_frame_end(Cpu *c, const u64 args[8], void *ctx) {
 __attribute__((constructor)) static void rb_movie_init(void) {
     const char *e = getenv("SSBU_RB_MOVIE_FRAMES"), *s = getenv("SSBU_RB_CLOCK_STALL_SYNC");
     if ((e && *e == '0') || (s && *s == '0')) return;   /* (off: nothing registered) */
-    frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_NETPLAY + 1, movie_frame_end, NULL, NULL);
+    if (!frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_NETPLAY + 1, movie_frame_end, NULL, NULL))
+        fprintf(stderr, "[rb] movie frames: NOT on - no room at the frame end: no rollback online in this session\n");
 }
 #endif

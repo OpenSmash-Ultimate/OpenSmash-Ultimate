@@ -2,10 +2,17 @@
 stuck in a kernel wait mid-frame (a DLC Final Smash movie froze online rollback fights). Checked against the source:
 the stall needs the game (it was reproduced and checked with Sephiroth's Final Smash, see the commit)."""
 from pathlib import Path
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+import cc
 K = (ROOT / 'runtime' / 'kernel.c').read_text(encoding='utf-8')
 
 
@@ -116,6 +123,93 @@ class MovieFrames(unittest.TestCase):
     def test_movie_now(self):
         self.assertIn('int kernel_rb_movie_now(void) {', K)
         self.assertIn('if (w > h) h = w;', body('void rb_clock_frame(int fight, u64 gpu_now) {'))
+
+
+# hle_rb_movie.c as it is, compiled beside stand-ins for the two headers of the runtime it includes: which hooks go in is the test's
+READY_HOST = r'''
+#pragma once
+#include <stdlib.h>
+typedef unsigned long long u64; typedef unsigned u32;
+typedef struct { u64 x[31]; } Cpu; typedef void GuestFn(Cpu *);
+static u64 missing;   /* (the function that is not where it should be) */
+static int asked;
+static u64 ld64(u64 a) { return a ? 0 : 0; }
+static u32 ld32(u64 a) { return a ? 0 : 0; }
+static void none(Cpu *c) { (void)c; }
+static u64 rt_native(GuestFn *f, const char *n) { return f && n ? 1 : 0; }
+static u64 rt_hook_function(u64 at, u64 by) { asked++; return at == missing || !by ? 0 : at; }
+static GuestFn *rt_lookup(u64 a) { return a ? none : NULL; }
+'''
+READY_HOOKS = r'''
+#pragma once
+enum { FRAME_HOOK_END, FRAME_ORDER_NETPLAY = 150 };
+typedef void FrameHookFn(Cpu *, const u64 *, void *);
+static FrameHookFn *frame_end;
+static int frame_hook_add(int p, int o, FrameHookFn *b, FrameHookFn *a, void *x) { (void)p; (void)o; (void)a; (void)x; frame_end = b; return 1; }
+'''
+READY_WINDOWS = r'''
+#pragma once
+typedef int LONG;
+#define InterlockedExchange(p, v) __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST)
+static u64 GetTickCount64(void) { return 0; }
+static void Sleep(int ms) { (void)ms; }
+'''
+READY_MAIN = r'''
+#include "hle_rb_movie.c"
+volatile int rb_clock_fixed;
+int kernel_rb_switch(void) { return 1; }
+int kernel_rb_movie_now(void) { return 0; }
+int main(int argc, char **argv) {   /* the missing function's address or 0; prints: ready before the first frame, after it, hooks asked for */
+    missing = argc > 1 ? strtoull(argv[1], NULL, 16) : 0;
+    int before = rb_movie_ready();
+    for (int i = 0; i < 3 && frame_end; i++) frame_end(NULL, NULL, NULL);
+    printf("%d %d %d\n", before, rb_movie_ready(), asked);
+    return 0;
+}
+'''
+
+
+CC = cc.CLANG if os.name == 'nt' else 'cc'
+HAVE_CC = os.path.exists(CC) or shutil.which(CC) is not None
+
+
+class MovieHooksMissing(unittest.TestCase):
+    """A game whose movie hooks did not all go in would answer from its own decoder and go out of step: it offers no rollback."""
+    @unittest.skipUnless(HAVE_CC, 'no C compiler')
+    def test_ready(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name, text in (('host.h', READY_HOST), ('frame_hooks.h', READY_HOOKS), ('windows.h', READY_WINDOWS), ('main.c', READY_MAIN),
+                               ('hle_rb_movie.c', M)):
+                (d / name).write_text(text, encoding='utf-8')
+            exe = d / ('t.exe' if os.name == 'nt' else 't')
+            args = ['/nologo', '/O1', *cc.LINK_FLAGS, '/I' + tmp, str(d / 'main.c'), '/Fo' + str(d / 't.obj'), '/Fe' + str(exe),
+                    '/link', *cc.LINK_OPTIONS] if os.name == 'nt' else ['-O1', '-I', tmp, str(d / 'main.c'), '-o', str(exe)]
+            r = subprocess.run([CC, *args], capture_output=True, text=True, errors='replace')
+            self.assertEqual(r.returncode, 0, r.stdout[-1000:] + r.stderr[-2000:])
+
+            def run(missing='0', **switches):
+                e = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_RB_')}
+                e.update(switches)
+                r = subprocess.run([str(exe), missing], capture_output=True, text=True, env=e, timeout=30)
+                return r.stdout.strip(), r.stderr
+            self.assertEqual(run()[0], '0 1 4')   # not before the hooks are in; then yes
+            for a in ('7102141890', '71021418a0', '71021418f0', '7102141910'):
+                out, log = run(a)
+                self.assertEqual(out, '0 0 4', a)   # any one missing: no
+                self.assertIn('no rollback online in this session', log)
+            self.assertEqual(run(SSBU_RB_MOVIE_FRAMES='0')[0], '1 1 0')   # switched off by hand (tests): as before
+            self.assertEqual(run(SSBU_RB_CLOCK_STALL_SYNC='0')[0], '1 1 0')
+
+    def test_asked_at_the_set_up(self):
+        core = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
+        s = core[core.index('static int online_setup_try(u64 st) {'):]
+        s = s[:s.index('\n}\n')]
+        ready = s.index('if (!rb_movie_ready()) {')
+        self.assertLess(s.index('played here alone'), ready)   # a match with no other game is no matter of netcode
+        self.assertLess(ready, s.index('if (peers != 1) {'))
+        self.assertLess(ready, s.index('rbl_relay_online('))
+        self.assertIn('|| !rb_movie_ready()) return;', core)   # and no HERE, so the other game does not wait on
 
 
 if __name__ == '__main__':
