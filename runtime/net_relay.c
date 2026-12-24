@@ -598,7 +598,7 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
             int other_sim = r && r->count && r->tail && jlen && jsim != r->sim;
             int other_mods = r && r->count && r->tail && jlen && !other_sim && !mod_sets_same(r->mods, jmods);
             const char *why = !r ? "the relay is full" : r->count == ROOM_MEMBERS ? "the room is full (8 players)"
-                            : other_build ? "the host has another game version" : other_sim ? "the host has another OpenSmash version"
+                            : other_build ? "the host has another game version" : other_sim ? jsim < r->sim ? "update OpenSmash to play online: the host's is newer" : "the host must update OpenSmash to play online"
                             : other_mods ? "the host runs other mods" : NULL;
             if (why) {
                 u8 rej[REJECT_SIZE + 2 + BUILD_LEN + 5 + MOD_SET_MAX];
@@ -2225,8 +2225,9 @@ static void refusal_detail(const u8 *d, int n, char *out, size_t size) {
     if (_stricmp(build, mine)) { snprintf(out, size, "Game build differs: the room's (or lobby's) is %.8s, yours %.8s", build, mine); return; }
     if (!known) return;
     if (sim != SIM_VERSION) {
-        snprintf(out, size, "OpenSmash differs: simulation version %u in the room, %u in yours (the older one needs updating)", (unsigned)sim,
-                 (unsigned)SIM_VERSION);
+        snprintf(out, size, sim > SIM_VERSION ? "Update OpenSmash to play online: yours is older (simulation version %u in the room, %u in yours)"
+                                              : "The host has an older OpenSmash and must update it to play online (simulation version %u in the room, %u in yours)",
+                 (unsigned)sim, (unsigned)SIM_VERSION);
         return;
     }
     Mod theirs[MODS_MAX], own[MODS_MAX];
@@ -2621,6 +2622,22 @@ static void lan_count(int *rooms_out, int *others) {   /* the hosts heard lately
     if (others) *others = other;
 }
 
+/* Nothing of this game's on this network, but a host of the same game and room with another OpenSmash: 1 newer, -1 older, 0 none. */
+static int lan_other_version(void) {
+    char mine[BUILD_LEN + 1];
+    snprintf(mine, sizeof mine, "%.40s", rt_module_main.build_id ? rt_module_main.build_id : "");
+    int is = 0;
+    u64 t = now_ms();
+    AcquireSRWLockShared(&lan_lock);
+    for (int i = 0; i < nlan_hosts && !is; i++) {
+        const LanHost *h = &lan_hosts[i];
+        if (t - h->seen < LAN_FRESH_MS && h->sim != SIM_VERSION && !strcmp(h->build, mine) && (!room_named || !strcmp(h->room, room)))
+            is = h->sim > SIM_VERSION ? 1 : -1;
+    }
+    ReleaseSRWLockShared(&lan_lock);
+    return is;
+}
+
 int net_lan(int *rooms_out, int *others) {
     start();
     lan_count(rooms_out, others);
@@ -2667,7 +2684,7 @@ static void lan_listen(void) {   /* (client thread, LAN mode) */
 /* (client thread, LAN mode) Waits until a host of this game's is heard (listened for 1.5 s first),
  * then makes it the relay: its address, and its room. */
 static void lan_wait(void) {
-    int said = 0;
+    int said = 0, was = 2;
     InterlockedExchange(&lan_state, NET_LAN_LOOKING);
     for (;;) {
         u64 t = now_ms();
@@ -2705,10 +2722,17 @@ static void lan_wait(void) {
             int others = 0;
             lan_count(NULL, &others);   /* (not net_lan: start() may not be done yet) */
             InterlockedExchange(&lan_state, NET_LAN_NONE);
-            snprintf(reject_text, sizeof reject_text, "no room on this network yet (still looking)");
             if (others) fprintf(stderr, "[net] lan: %d room%s on this network, of another game version or room only; still looking\n", others,
                                 others == 1 ? "" : "s");
             else fprintf(stderr, "[net] lan: no room on this network yet; still looking\n");
+        }
+        int is = said ? lan_other_version() : 2;
+        if (is != was) {   /* (a host may start, or be updated, later) */
+            was = is;
+            snprintf(reject_text, sizeof reject_text, "%s", is > 0 ? "update OpenSmash to play online: the room on this network is newer"
+                                                          : is < 0 ? "the room on this network is older: its host must update OpenSmash"
+                                                                   : "no room on this network yet (still looking)");
+            if (is) fprintf(stderr, "[net] lan: %s\n", reject_text);
         }
         Sleep(100);
     }

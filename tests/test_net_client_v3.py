@@ -631,6 +631,45 @@ class Mismatch(ClientTest):
             kinds.append(s.recvfrom(2048)[0][3])
         self.assertIn(R.WELCOME, kinds)
 
+    def test_older_and_newer_opensmash(self):
+        """This game's room refuses another OpenSmash (simulation version), and its words are what an older game shows:
+        0.6.3 prints the text as it comes. The host stays alone in its room."""
+        port, host = self.host()
+        for sim, says in ((SIM - 1, "update OpenSmash to play online: the host's is newer"), (SIM + 1, 'the host must update OpenSmash to play online')):
+            with self.subTest(sim), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(3)
+                s.sendto(b'SN\x02\x01' + secrets.token_bytes(8) + b'v3client'.ljust(32, b'\0') + b'Other'.ljust(32, b'\0') + BUILD.encode().ljust(40, b'\0')
+                         + b'WS' + struct.pack('>I', sim) + b'\0', ('127.0.0.1', port))
+                got = s.recvfrom(2048)[0]
+                self.assertEqual(got[3], R.REJECT)
+                self.assertEqual(got[13:77].rstrip(b'\0').decode(), says)
+                self.assertEqual(struct.unpack('>I', got[77 + 2 + 40:77 + 2 + 44]), (SIM,))
+        self.assertEqual(host.join()[4], 1)
+
+    def test_refused_by_an_older_or_newer_host(self):
+        """...and refused by the relay of 0.6.3 (its words, its detail), this game says who has to update."""
+        for sim, says in ((SIM - 1, 'The host has an older OpenSmash and must update it to play online'), (SIM + 1, 'Update OpenSmash to play online: yours is older')):
+            with self.subTest(sim):
+                lobby = FakeLobby()
+                self.fakes.append(lobby)
+                g = self.game(lobby.address, protocol=2, SSBU_CODE_PATCHES=0)
+                g.status()
+                join, at = lobby.next(R.JOIN)
+                lobby.s.sendto(b'SN\x02' + bytes((R.REJECT,)) + join[4:12] + b'\x06' + b'the host has another OpenSmash version'.ljust(64, b'\0')
+                               + R.reject_detail(BUILD.encode(), sim, b'\0'), at)
+                self.assertTrue(until(lambda: says in g.status(), 5), g.status())
+
+    def test_told_to_update_by_the_lobby(self):
+        """The official lobby below its minimum online level (--min-client-level): its words reach the player."""
+        lobby = FakeLobby()
+        self.fakes.append(lobby)
+        g = self.game(lobby.address, protocol=3)
+        g.status()
+        join, at = lobby.next(R.JOIN)
+        self.assertEqual(join[-4:], CV)   # (what the lobby reads: this game's online level)
+        lobby.s.sendto(b'SN\x03' + bytes((R.REJECT,)) + join[4:12] + b'\x07' + b'update OpenSmash (the launcher) to play online'.ljust(64, b'\0'), at)
+        self.assertTrue(until(lambda: 'Netplay: update OpenSmash (the launcher) to play online' in g.status(), 5), g.status())
+
     def test_lobby_detail(self):
         """A lobby's REJECT with a detail of mods: the game says which mods differ."""
         lobby = FakeLobby()
