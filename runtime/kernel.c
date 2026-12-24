@@ -19,6 +19,7 @@
 
 #include "host.h"
 #include "gpu.h"   /* (gpu_memory_unmapping) */
+#include "fp_mode.h"   /* (fp_look) */
 #include "kernel_watch.h"   /* (the write watch shared with the rollback ring) */
 #include "fight_test.h"   /* (SSBU_FIXED_SEED) */
 #include "sleep.h"   /* (svcSleepThread) */
@@ -79,7 +80,9 @@ typedef struct KThread {
     CONDITION_VARIABLE woken;   /* what this thread sleeps on (kwait): wakes go to the threads concerned */
     struct KThread *next_dead;   /* (recycling) the next thread waiting for its host thread to end */
     volatile int rb_state;   /* (rollback, SSBU_RB) 1 while asleep in kwait: kernel_rb_census */
+    u32 fp_odd;              /* (fp_look) (SSBU_FP_GUARD=0) its last floating point mode that was not the usual one */
 } KThread;
+void fp_look(void *kthread, const char *where, u32 n);   /* (below, before rt_svc) */
 
 /* refs: handles open on it; waits: WaitSynchronization calls holding it; gen: how often its slot
  * was used, in the handle's upper bits (these three for recycling: see new_handle); first, last:
@@ -1419,6 +1422,7 @@ static DWORD WINAPI thread_main(LPVOID param) {
     exit_point = &out;
     if (RT_SETJMP(out)) return 0;
 #endif
+    fp_look(t, "its start, priority", (u32)priority);   /* (Linux: a new thread has its maker's mode) */
     if (t->entry == TEST_ENTRY) rb_thread_record(t);   /* (SSBU_THREAD_TEST) */
     else if (t->entry == TEST_MAKER) thread_test_maker(t->cpu);
     else rt_call(t->cpu, t->entry);
@@ -1934,7 +1938,36 @@ void kernel_rb_nap(void *kthread, u32 ms) {
 int (*kernel_rb_io_enter)(void *kthread, const char *what);
 void (*kernel_rb_io_leave)(int token);
 int (*kernel_rb_io_late)(void *kthread, int start);   /* (hle_rb_core.c, SSBU_RB_LATE_START) 1: no barrier; a start is a late one */
+/* The floating point mode of the threads that run the game's code: what it must be, why, and the check: fp_mode.h. Each guest thread is
+ * looked at when it starts, as it enters a system call and as it leaves it (a driver runs inside: the game must not compute with what
+ * it left), when a fiber goes on on it (each has a mode of its own), and the main thread at rollback's safe point too. Another mode is
+ * put back, counted, and the first ones said with where they were met. What a library called from elsewhere leaves is met at the next
+ * of these: the frames before may have been computed with it, and the report says so. SSBU_FP_GUARD=0: only counted. */
+static volatile LONG fp_odd_n; static u64 fp_odd_id; static u32 fp_odd_mode; static char fp_odd_where[48];
+static int fp_repair = -1;
+volatile u32 fp_test_mode;   /* (SSBU_RB_TEST_FPMODE: hle_rb_core.c) */
+void fp_look(void *kthread, const char *where, u32 n) {
+    if (fp_repair < 0) { const char *e = getenv("SSBU_FP_GUARD"); fp_repair = !(e && *e == '0'); }
+    u32 v = fp_mode_check(fp_repair);
+    if (__builtin_expect(!v, 1)) return;
+    KThread *t = kthread;
+    if (!fp_repair && t) { if (t->fp_odd == v) return; t->fp_odd = v; }   /* (left as it is: once a thread and mode, not at every call) */
+    LONG k = InterlockedIncrement(&fp_odd_n);
+    if (k == 1) { fp_odd_id = t ? t->id : 0; fp_odd_mode = v & ~FP_MODE_ODD; snprintf(fp_odd_where, sizeof fp_odd_where, "%s %x", where, n); }
+    if (k <= 8 || !(k & (k - 1)))
+        fprintf(stderr, "[kernel] floating point mode %08x, not %08x, on guest thread %llu (entry %llx) at %s %x, %s: a library in this process left it (%ld times so far)\n",
+                v & ~FP_MODE_ODD, FP_MODE_USUAL, (unsigned long long)(t ? t->id : 0), (unsigned long long)(t ? t->entry : 0), where, n,
+                fp_repair ? "put back" : "left as it is (SSBU_FP_GUARD=0)", (long)k);
+}
+int fp_odd_text(char *out, size_t cap) {   /* (for a desync's report) how many times another mode was met, and the first */
+    LONG n = fp_odd_n;
+    if (!n) snprintf(out, cap, "the usual one (%08x) before and after every system call of the game's threads since it started", FP_MODE_USUAL);
+    else snprintf(out, cap, "NOT THE USUAL ONE (%08x) %ld times, %s; the first: %08x on guest thread %llu at %s", FP_MODE_USUAL, (long)n,
+                  fp_repair ? "put back each time (what was computed just before may have been computed with it)" : "left as it was", fp_odd_mode, (unsigned long long)fp_odd_id, fp_odd_where);
+    return (int)n;
+}
 void rt_svc(Cpu *c, u32 n) {
+    fp_look(c->thread, "system call", n);
     if (late_n && c->thread == rb_main_kthread && kernel_rb_late_overdue && kernel_rb_late_overdue()) {   /* (it may poll for that thread) */
         u32 k = kernel_rb_start_late();
         if (k && kernel_rb_late_stuck) kernel_rb_late_stuck(k, "no safe point for 100 ms");
@@ -1950,6 +1983,8 @@ void rt_svc(Cpu *c, u32 n) {
     if (late) late_now = 0;
     if (io && kernel_rb_io_leave) kernel_rb_io_leave(io);
     if (host_priorities) follow_priority(c->thread);   /* (a priority changed during the call, its own or by another thread) */
+    if (__builtin_expect(fp_test_mode != 0, 0)) fp_mode_set((fp_mode_get() & ~FP_MODE_MASK) | fp_test_mode);
+    fp_look(c->thread, "the end of system call", n);
 }
 
 /* For diagnosis: where is every guest thread right now? */

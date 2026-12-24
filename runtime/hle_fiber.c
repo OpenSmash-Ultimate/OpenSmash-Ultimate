@@ -252,6 +252,7 @@ static void reclaim(void) {
 /* On the fiber just switched to: the one switched away from has stopped now. (Not inlined: the
  * thread-local must be found again after a switch, which may have moved the fiber to another
  * thread.) */
+void fp_look(void *kthread, const char *where, u32 n);   /* (kernel.c) */
 static __declspec(noinline) void arrived(void) {
     Fib *l = left;
     left = NULL;
@@ -267,6 +268,7 @@ static __declspec(noinline) void arrived(void) {
 static void WINAPI fiber_main(void *param) {
     Fib *f = param;
     arrived();
+    fp_look(f->cpu->thread, "a fiber's start", 0);
     rt_lookup(f->cpu->x[30])(f->cpu);
     rt_fatal("a fiber's entry function returned");
 }
@@ -344,4 +346,5 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
     SwitchToFiber(next->host);
     /* Resumed - possibly on another thread, whose identity the switcher handed us. */
     arrived();
+    fp_look(c->thread, "a fiber going on", 0);
 }

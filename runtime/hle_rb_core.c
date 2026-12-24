@@ -74,6 +74,7 @@ int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollb
 
 #include "host.h"
 #include "frame_hooks.h"
+#include "fp_mode.h"
 #include "kernel_watch.h"   /* (kernel_rb_switch) */
 #include "runahead.h"
 #include "perf_fight.h"   /* (a pre-release's fight by fight: debug_perf_session.c) */
@@ -1232,6 +1233,8 @@ static void check_show(const char *what, const CheckRec *r) {
                       q == 1 ? "(not hashed)" : "");
     fprintf(stderr, "[rb]   %s: generators%s\n", what, g);
 }
+void fp_look(void *kthread, const char *where, u32 n);   /* (kernel.c) */
+extern volatile u32 fp_test_mode;
 /* the frame `key` was just hashed (h): kept, or, if it was final before and differs now, both passes logged */
 static void check_again(u32 key, const FFrame *f, u64 h) {
     CheckRec *r = &check_recs[(key / (u32)(net_every > 0 ? net_every : 10)) % 64];
@@ -3294,6 +3297,15 @@ static void net_step(Cpu *c, u64 frame) {
             if (ex > 0) { pace_excused = 1; net_ts_n++; net_ts_ms += ex; if (display_tick_stretch(ex)) InterlockedIncrement(&rb_vsync_skip); }
         }
         if (S.frames % 60 == 1) perf_net_live();
+        {   static int odd_at = -1;   /* (SSBU_RB_TEST_FPMODE=<logic frame>[,<mode, hex>], tests: from that frame on every system call of a guest thread leaves that mode, as a driver would: kernel.c) */
+            if (odd_at < 0) { const char *e = getenv("SSBU_RB_TEST_FPMODE"); odd_at = e && atoi(e) > 0 ? atoi(e) : 0; }
+            if (odd_at && key >= (u32)odd_at && !fp_test_mode) {
+                const char *m = strchr(getenv("SSBU_RB_TEST_FPMODE"), ',');
+                fp_test_mode = (m ? (u32)strtoul(m + 1, NULL, 16) : FP_MODE_USUAL ? 0x9FC0u : 1u << 24) & FP_MODE_MASK;
+                fprintf(stderr, "[rb] TEST: from logic frame %u on every system call leaves floating point mode %08x\n", key, fp_test_mode);
+            }
+        }
+        fp_look(c->thread, "logic frame", key);
         if (S.frames % 60 == 0) {
             static int report_at = -1;   /* (SSBU_RB_REPORT_AT=<fight frames>, tests: the rollbacks' cost so far, once, that many frames in) */
             if (report_at < 0) { const char *ra = getenv("SSBU_RB_REPORT_AT"); report_at = ra && atoi(ra) > 0 ? atoi(ra) : 0; }
