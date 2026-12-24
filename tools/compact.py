@@ -23,7 +23,7 @@ Usage:
 The files keep their content, size, dates and names: every program reads them as before, Windows decompresses
 what is read. A file written again (an update's new object, a shader made again) is written plain, and the next
 run compresses it; files already compressed are skipped, so a run after an update only does the new ones.
-Nothing is ever removed. Windows only (NTFS; elsewhere nothing is done). tools/build_game.py runs this after a
+Nothing is ever removed. Windows only (NTFS; on a drive of another file system, exFAT say, nothing is done). tools/build_game.py runs this after a
 build that worked (obj, c, deps, nro, images, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
 SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,nro,images,dll); with "Save disk space" on and SSBU_COMPACT not set, those six
 (0.6.4: dll too - measured with the standby list emptied, a Ryzen 5 3600 with a SATA SSD: the first frame 10.3 s
@@ -50,6 +50,20 @@ import bigdir   # noqa: E402
 # the launcher at its next start (--setting --later), which takes the note away once it is through. Killed on the way, the note
 # stays and the next go does what is left: files already stored are skipped.
 LATER = os.path.join("build", "compact_later.txt")
+
+
+FILE_COMPRESSION = 0x10   # (GetVolumeInformation's FILE_FILE_COMPRESSION)
+
+
+def can_store(path):
+    """Whether the disk path is on can store files compressed. exFAT and FAT cannot, and compact.exe says nothing of it: it opened
+    each of a tester's 27,220 shaders for nothing, 11 minutes on a slow disk. NTFS always counts, whatever its flags say, and
+    so does a disk Windows tells nothing about: tried, as before."""
+    if sys.platform != "win32":
+        return True
+    import disk_room
+    v = disk_room.volume(path)
+    return v is None or bool(v[1] & FILE_COMPRESSION) or v[0].upper() == "NTFS"
 
 
 def leave_for_later(tree):
@@ -278,7 +292,7 @@ def compact(tree, what, dry=False, algo=None, log=print, busy=None):
     total = 0
     for name in [w for w in WHAT if w in what]:
         t0 = time.time()
-        files = [p for folder, pats, rec in targets(tree, name) for p in files_of(folder, pats, rec)]
+        files = [p for folder, pats, rec in targets(tree, name) if can_store(folder) for p in files_of(folder, pats, rec)]
         logical, before = sizes(files)
         if not dry and files:
             compress(files, algo or DEFAULT_ALGO, busy=busy)
@@ -307,6 +321,12 @@ def save_disk_on(tree):
 
 
 def setting(tree):
+    """What is stored compressed in this tree: what chosen() names, nothing on a disk that cannot (can_store)."""
+    what = chosen(tree)
+    return what if what and can_store(tree) else set()
+
+
+def chosen(tree):
     """SSBU_COMPACT when set (to anything, "" or 0 for nothing: by hand wins), else SAVE_DISK when "Save disk space"
     is on, else nothing."""
     value = os.environ.get("SSBU_COMPACT")
@@ -319,10 +339,13 @@ def run_from_env(tree, only=None, log=print, busy=None):
     """For the build and the shader preparation: compress what setting() names (of `only`, when given).
     Never fails: a problem is said and nothing more."""
     try:
-        what = setting(tree)
+        what = chosen(tree)
         if only is not None:
             what &= set(only)
         if not what or sys.platform != "win32":
+            return 0
+        if not can_store(tree):
+            log("  (the files stay as they are: this drive's file system cannot store them compressed, NTFS can)")
             return 0
         log("  storing files compressed by Windows (SSBU_COMPACT: " + ", ".join(sorted(what)) + ")")
         freed = compact(tree, what, algo=os.environ.get("SSBU_COMPACT_ALGO", "").strip().lower() or None, log=log, busy=busy)
