@@ -394,7 +394,7 @@ class DiskRoomTests(unittest.TestCase):
                     build_game.run(['x'], 'the usual words')
             return str(e.exception)
         self.assertEqual(run(disk_room.EXIT, 3.0, 'free 4 GB'), 'free 4 GB')
-        self.assertEqual(run(disk_room.EXIT, 3.0), 'the usual words')
+        self.assertEqual(run(disk_room.EXIT, 3.0), disk_room.FULL if build_game.MACOS else 'the usual words')   # (a Mac's steps end so when the disk was full)
         self.assertEqual(run(1, 3.0, 'old words'), 'the usual words')
 
     def test_a_full_disk(self):
