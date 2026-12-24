@@ -85,7 +85,9 @@ static void sink(u32 src, const void *data, u32 len) {
         seen_note(src, v == here_version ? at : 0, v);   /* (another rollback version: not one to wait for) */
         return;
     }
-    seen_note(src, at, len == RBN_HELLO_BYTES && ((const u8 *)data)[0] == RBN_MSG_HELLO ? ((const u8 *)data)[2] : 0);
+    /* (a HELLO of another version is not one to wait for either: its game says it every 16 ms, and the wait would last its longest) */
+    int v = len == RBN_HELLO_BYTES && ((const u8 *)data)[0] == RBN_MSG_HELLO ? ((const u8 *)data)[2] : 0;
+    seen_note(src, v && here_version > 0 && v != here_version ? 0 : at, v);
     AcquireSRWLockExclusive(&q_lock);
     if (q_tail - q_head < QN) {
         unsigned k = q_tail++ % QN;

@@ -301,6 +301,10 @@ class RelayLinkTests(unittest.TestCase):
             self.assertEqual(g.ask(f'here {other.ip} {version}'), 'ok')
         heard(guest, host, 'heard 0 15')
         heard(host, guest, 'heard 0 14')
+        before = self.stats(host)['in_relayed']
+        self.assertEqual(guest.ask(f'greet {host.ip} 14'), 'ok')   # (its HELLO too: 0.6.3 says it every 16 ms)
+        self.assertTrue(until(lambda: self.stats(host)['in_relayed'] > before, 5), self.logs(host, guest))
+        heard(host, guest, 'heard 0 14')
         self.assertEqual(guest.ask(f'here {host.ip} 15'), 'ok')
         heard(host, guest, 'heard 1 0')
 

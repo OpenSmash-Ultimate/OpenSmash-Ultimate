@@ -20,6 +20,7 @@
  *                          (rbl_relay_online: this game player P, the other at address PEER): "online OK NUMBER"
  *   offline                the Online match over (rbl_relay_online_end): "offline NUMBER" (-1)
  *   here IP VERSION        rbl_relay_here, this game's message version VERSION from now on: "ok"
+ *   greet IP VERSION       one HELLO of message version VERSION, to that address: "ok"
  *   heard IP               "heard H OTHER": H 1 when that game's rollback was heard, OTHER rbl_relay_other_version
  *   note IP / recent MS    net_note_peer (as hle_net.c for each datagram sent) / net_recent_peers: "recent N IP..."
  *   hello SECS             the handshake: "hello OK PLAYER" or "hello FAIL ..."
@@ -248,7 +249,13 @@ int main(void) {
             rbl_relay_online_end();
             say("offline %d", rbl_relay_number());
         } else if (!strcmp(what, "here") && sscanf(line, "here %u %d", &u1, &a) == 2) { rbl_relay_here(u1, a); say("ok"); }
-        else if (!strcmp(what, "heard") && sscanf(line, "heard %u", &u1) == 1) say("heard %d %d", rbl_relay_heard_ago(u1) < 1e11, rbl_relay_other_version(u1));
+        else if (!strcmp(what, "greet") && sscanf(line, "greet %u %d", &u1, &a) == 2) {
+            RbnHello h = {me, a};
+            u8 out[RBN_HELLO_BYTES];
+            size_t k = rbn_hello_build(out, sizeof out, &h);
+            if (k) net_rb_send(u1, out, (u32)k);
+            say(k ? "ok" : "error");
+        } else if (!strcmp(what, "heard") && sscanf(line, "heard %u", &u1) == 1) say("heard %d %d", rbl_relay_heard_ago(u1) < 1e11, rbl_relay_other_version(u1));
         else if (!strcmp(what, "note") && sscanf(line, "note %u", &u1) == 1) { net_note_peer(u1); say("ok"); }
         else if (!strcmp(what, "recent") && sscanf(line, "recent %u", &u1) == 1) {
             u32 r[8];
