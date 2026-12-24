@@ -1658,8 +1658,8 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
     (SSBU_VK_WARM_FIRST; Linux' --menus). SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (warm_strict).
     True when it finished, else `fail` says why.
     A start that crashes (the graphics driver's compiler), or that finishes nothing for `still` seconds, is started again and told so: it knows
-    what was at the driver, makes that last, one at a time, and leaves out what it stops at once more. It ends by itself: a start that would add
-    nothing gives up what is left, and says its names (suspects_open)."""
+    what was at the driver, makes that last, one at a time, and leaves out what it stops at once more. It ends by itself: after some starts that
+    made nothing it gives up what is left, and says its names, or has failed if that is too much (rounds_stuck)."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
     if os.environ.get("SSBU_AOT_BY_GAME"):   # (the game that waits for this tool makes them itself next: runtime/gpu_vk.c pass_run)

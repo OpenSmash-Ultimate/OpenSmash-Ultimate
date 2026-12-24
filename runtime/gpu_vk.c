@@ -2647,12 +2647,13 @@ static _Thread_local int making_at = -1;
 enum { MAKING_PIPE = 1, MAKING_WARM_PIPE, MAKING_COMPUTE, MAKING_WARM_COMPUTE };
 /* "<list>.at-driver" (at_driver_open): the warm start's and the pass's pipelines that are at the driver right now, in a small file mapped
  * into memory. However the process ends - a crash no handler sees, killed - the system keeps what it says, and the next start reads it. */
-#define AT_DRIVER_MAGIC 0x32445441u
+#define AT_DRIVER_MAGIC 0x33445441u
 #define DONE_WORDS 2048   /* (65,536 records, by their place in the list) */
 typedef struct AtDriver {
     u32 magic, driver, list;
     volatile LONG alone, ended;    /* (one at a time: suspects_make; the process ended as it should: at_driver_over) */
     u32 idle, before;              /* (the pass: rounds in a row that added nothing, and how many were done as this one began) */
+    u32 named, most;               /* (rounds in a row that at best found one to leave out, and the most records a round has seen really made) */
     u32 pad;
     u64 last_alone;                /* (what the process before this one ended with, alone at the driver) */
     volatile u64 sum[MAKING_SLOTS];
@@ -5817,7 +5818,7 @@ static int pass_cache_read(void) {
     }
     return 0;
 }
-/* (The rounds end by themselves: each has done some of the list, or the pass gives up what is left - suspects_open.) */
+/* (The rounds end by themselves: each has done some of the list, or the pass gives up what is left - rounds_stuck.) */
 static void pass_run(void) {
     u64 t0 = GetTickCount64();
     int code = -1, runs = 0, clean = 0;
@@ -5942,9 +5943,11 @@ static void prepare_wait(void) {
     while (prep_state == 1) Sleep(20);
 }
 
+static int compute_guilty(u64 hash);
 static void warm_load(WarmShader *w) {
     char path[1200];
     prepare_wait();   /* (a cache that is not prepared for this translator is prepared now, before a file is missed) */
+    if (w->k.stage == SHADER_COMPUTE && compute_guilty(w->k.hash)) { InterlockedExchange(&w->state, WARM_NONE); return; }   /* (the preparation just waited for found it) */
     shader_cache_file_spv_v(path, sizeof path, cache_dir(), spv_version(), (int)w->k.stage, w->k.hash, w->k.vs_outputs, w->k.table_hash, spirv_glslang_version());
     size_t size;
     void *code = read_file(path, &size);
@@ -6198,6 +6201,10 @@ static int rec_guilty(const WarmRecord *r) {
     for (u32 i = 0; i < nguilty; i++) if (rec_is(r, guilty_sums[i])) return 1;
     return 0;
 }
+static int compute_guilty(u64 hash) {
+    for (u32 i = 0; i < nguilty; i++) if (guilty_sums[i] == hash) return 1;
+    return 0;
+}
 /* One record made (or left out, and counted).
  * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 6, 7, 8 or 9. */
 static LONG warm_one(u32 i, int keep) {
@@ -6206,7 +6213,11 @@ static LONG warm_one(u32 i, int keep) {
     if (warm_stopped) { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_budget); return 7; }
     const WarmRecord *r = &warm_records[i];
     WarmShader *vs = warm_ready(&r->vs), *ps = r->ps.stage != ~0u ? warm_ready(&r->ps) : NULL;
-    if (r->kind != 1) { if (!vs) InterlockedIncrement(&warm_left); return vs ? 2 : 8; }
+    if (r->kind != 1) {
+        if (!vs && nguilty && rec_guilty(r)) return 6;
+        if (!vs) InterlockedIncrement(&warm_left);
+        return vs ? 2 : 8;
+    }
     LONG made = 2;
     if (!vs || (r->ps.stage != ~0u && !ps)) { InterlockedIncrement(&warm_left); made = 8; goto out; }
     if (nguilty && rec_guilty(r)) { made = 6; goto out; }   /* (taken before the pass, which this thread waited for, found it) */
@@ -6280,7 +6291,8 @@ static volatile LONG done_new;        /* (the pass: records done by this process
 #define PASS_AGAIN 4                  /* (tools/shader_aot.py PASS_AGAIN) */
 #define PASS_FRESH 50                 /* (done anew at most in a process that then makes the suspects) */
 #define PASS_ROUNDS_IDLE 2            /* (rounds in a row that died and added nothing: what is left of the list is given up) */
-#define GIVE_UP_MAX 200               /* (of some 19,000: more, and the preparation has failed) */
+#define PASS_ROUNDS_NAMED 5           /* (and in a row that made nothing either, only found one more to leave out) */
+#define GIVE_UP_MAX 200               /* (left out in all, found one by one or given up at the end: more, and the preparation has failed) */
 static int done_has(u32 i) { return i / 32 < DONE_WORDS && (at_driver->done[i / 32] >> (i & 31) & 1); }
 static void done_put(u32 i) {
     if (!at_driver || i / 32 >= DONE_WORDS || done_has(i)) return;
@@ -6378,11 +6390,20 @@ static void suspect_mark(u64 v, LONG state) {
     }
 }
 static void ready_write(void);
+/* (the pass, as a round begins; before: records done, made: those of them the driver really made) 1: the rounds before it got nowhere. */
+static int rounds_stuck(int died, u32 before, u32 made) {
+    const AtDriver *was = &at_driver_was;
+    at_driver->before = before;
+    at_driver->most = made > was->most ? made : was->most;
+    at_driver->idle = !died || before > was->before ? 0 : was->idle + 1;
+    at_driver->named = !died || made > was->most ? 0 : was->named + 1;
+    return at_driver->idle >= PASS_ROUNDS_IDLE || at_driver->named >= PASS_ROUNDS_NAMED || nguilty > GIVE_UP_MAX;
+}
 /* (the pass) Its round is only for this: what no round has done is left out from now on, by name. More than GIVE_UP_MAX, and it has failed. */
 static void pass_give_up(void) {
     u32 left = 0;
     for (u32 i = 0; i < warm_nrecords; i++) left += !done_has(i);
-    int ready = left <= GIVE_UP_MAX && nguilty + left <= SUSPECTS;
+    int ready = nguilty + left <= GIVE_UP_MAX;
     if (ready) {
         nsuspects = 0;
         for (u32 i = 0; i < warm_nrecords; i++)
@@ -6395,8 +6416,8 @@ static void pass_give_up(void) {
         at_driver->magic = 0;
         ready_write();
         load_safe_over();
-        fprintf(stderr, "[vulkan] warm only: ready, %u given up: the graphics driver stops at them each time\n", left);
-    } else fprintf(stderr, "[vulkan] warm only: the graphics driver stops each time, %u of the %u listed are not done\n", left, warm_nrecords);
+        fprintf(stderr, "[vulkan] warm only: ready, %u given up: the graphics driver stops at them each time\n", nguilty);
+    } else fprintf(stderr, "[vulkan] warm only: the graphics driver stops each time, %u of the %u listed are not done, %u found to leave out\n", left, warm_nrecords, nguilty);
     fflush(stderr);
     ExitProcess(ready ? 0 : PASS_GAVE_UP);
 }
@@ -6429,17 +6450,19 @@ static void suspects_open(void) {
     if (busy) fprintf(stderr, "[vulkan] warm start: the last one ended with %u pipelines at the graphics driver%s\n", busy, load_safe ? "" : ": they are made last, one at a time");
     if (at_driver && alone) at_driver->last_alone = last;
     if (pass) {
-        u32 before = 0;
+        u32 before = 0, made = 0;
         if (driver_keeps() || pipeline_cache_kept)   /* (else they were in our file, and it is gone) */
             for (u32 i = 0; i < DONE_WORDS; i++) at_driver->done[i] = was->done[i];
-        for (u32 i = 0; i < nguilty; i++)
-            for (u32 k = 0; k < warm_nrecords; k++) if (rec_is(&warm_records[k], guilty_sums[i])) done_put(k);   /* (decided: that is getting further too) */
+        for (u32 i = 0; i < warm_nrecords; i++) {
+            int guilty = nguilty && rec_guilty(&warm_records[i]);
+            made += !guilty && i / 32 < DONE_WORDS && (was->done[i / 32] >> (i & 31) & 1);
+            if (guilty) done_put(i);   /* (decided: that is getting further too, but not for ever: rounds_stuck) */
+        }
         for (u32 i = 0; i < warm_nrecords; i++) before += done_has(i);
-        at_driver->before = before;
-        at_driver->idle = !died ? 0 : before > was->before ? 0 : was->idle + 1;
+        int stuck = rounds_stuck(died, before, made);
         fprintf(stderr, "[vulkan] warm only, done before: %u\n", before);
         fflush(stderr);
-        if (at_driver->idle >= PASS_ROUNDS_IDLE) pass_give_up();
+        if (stuck) pass_give_up();
         InterlockedExchange(&done_new, 0);
     }
     pass_over_write();

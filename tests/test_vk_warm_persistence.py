@@ -307,6 +307,44 @@ int main(void) {
         out = self.run_c(head + block + main)
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    def test_the_rounds_of_a_driver_that_stops_at_everything_end(self):
+        """A round that only finds one more to leave out is no progress for long, and never more than GIVE_UP_MAX are left out; a driver with a
+        few it stops at is prepared to the end."""
+        source = (ROOT / 'runtime/gpu_vk.c').read_text(encoding='utf-8')
+        pick = lambda a, b: source[source.index(a):source.index(b, source.index(a)) + len(b)]
+        block = (''.join(pick('#define %s ' % n, '\n') for n in ('PASS_ROUNDS_IDLE', 'PASS_ROUNDS_NAMED', 'GIVE_UP_MAX')) +
+                 pick('static int rounds_stuck(', '\n}\n'))
+        out = self.run_c(r"""
+typedef unsigned int u32;
+typedef struct { u32 idle, before, named, most; } AtDriver;
+static AtDriver at_driver_was, now, *at_driver = &now;
+static u32 nguilty;
+""" + block + r"""
+/* rounds until it gives up (0: not within n): each makes `gain` records and dies, and names one if `names` */
+static u32 rounds(u32 n, u32 gain, int names, int every) {
+    at_driver_was = now = (AtDriver){0};
+    nguilty = 0;
+    u32 made = 0;
+    if (rounds_stuck(0, 0, 0)) return 1;
+    for (u32 k = 1; k <= n; k++) {
+        at_driver_was = now;
+        if (!every || k % every == 0) made += gain;
+        nguilty += names;
+        if (rounds_stuck(1, made + nguilty, made)) return k;
+    }
+    return 0;
+}
+int main(void) {
+    if (rounds(1000, 0, 0, 0) != PASS_ROUNDS_IDLE) return 1;       /* nothing at all */
+    if (rounds(1000, 0, 1, 0) != PASS_ROUNDS_NAMED) return 2;      /* one thread: each round names one */
+    if (rounds(1000, 1, 1, 0) != GIVE_UP_MAX + 1) return 3;        /* each makes some too: until too many are left out */
+    if (rounds(100, 1, 1, PASS_ROUNDS_NAMED - 1)) return 4;        /* some neighbours in the list, then further */
+    if (rounds(1000, 50, 0, 0)) return 5;
+    return 0;
+}
+""")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     def run_c(self, text):
         with tempfile.TemporaryDirectory() as directory:
             src, exe = Path(directory) / 'piece.c', Path(directory) / 'piece.exe'
