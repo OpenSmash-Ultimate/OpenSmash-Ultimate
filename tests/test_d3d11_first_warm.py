@@ -24,7 +24,7 @@ def write(root, rel, text):
 
 class FirstWarmTests(unittest.TestCase):
     def setUp(self):
-        for p in (mock.patch.dict(os.environ, CLEAN), mock.patch.object(S, "LINUX", False)):
+        for p in (mock.patch.dict(os.environ, CLEAN), mock.patch.object(S, "LINUX", False), mock.patch.object(S, "HOST_LINUX", False)):
             p.start()
             self.addCleanup(p.stop)
 
