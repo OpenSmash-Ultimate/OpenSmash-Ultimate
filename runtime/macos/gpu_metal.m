@@ -835,6 +835,12 @@ static MTLCompileOptions *msl_options(void) {
     if (!o) {
         MTLCompileOptions *n = [MTLCompileOptions new];
         n.preserveInvariance = YES;
+        /* The language of macOS 13, which is all the translator writes. Without it Metal takes its newest, whose header has
+         * far more in it for textures: 105 ms for a program of one texture line on macOS 27, 33 ms with 3.0 (and the game's
+         * own programs 144 -> 58 ms, measured on an M4). SSBU_MSL_VERSION=0: Metal's own choice; 31: 3.1. */
+        const char *e = getenv("SSBU_MSL_VERSION");
+        int v = e ? atoi(e) : 30;
+        if (v) n.languageVersion = (MTLLanguageVersion)((NSUInteger)(v / 10) << 16 | (NSUInteger)(v % 10));
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
         if (@available(macOS 15.0, *)) n.mathMode = MTLMathModeSafe;
         else
