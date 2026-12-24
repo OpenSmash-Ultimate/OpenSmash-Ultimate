@@ -2,8 +2,8 @@
 """Store an install's read-mostly files compressed by Windows (NTFS / WOF, as `compact /EXE:LZX`).
 
 Usage:
-  compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, nro, dll, or all
-  compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, nro, dll of it)
+  compact.py [--tree <dir>] [--dry] [--algo lzx|xpress8k|xpress16k] <what>...    what: obj, c, shaders, deps, nro, images, dll, or all
+  compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, nro, images, dll of it)
   compact.py --setting --beside            the same beside the shaders' preparation of a first install (tools/install_opensmash.ps1):
                                            at idle priority, nothing new started while a game runs
   compact.py --setting --later             what a slow disk's build left (LATER, below), the same careful way; without --later
@@ -14,6 +14,9 @@ Usage:
   shaders  the prepared shaders (dump\\shadercache\\*.spv, *.dxbc and dump\\aot\\programs.pack, 5-9 GB)
   deps     the compiler (deps\\llvm, deps\\msvc): read only while a build runs
   nro      the fighters' modules taken out of the game data (dump\\nro\\*.nro, about 0.2 GB): read while a build runs, never in play
+  images   the game's modules as they lie in memory (dump\\modules\\*.reloc.bin, about 0.3 GB): read at each start and when a
+           fighter is first loaded. Measured with nothing cached, a SATA SSD, five times each: those of a start 235 ms against
+           361 plain, two fighters 19 ms against 26
   dll      the game library and plugins (build\\*.dll, build\\plugins\\*.dll): left out of "all"; with "Save disk
            space" (0.6.4, measured: no cost at a cold start, the game's memory the same)
 
@@ -21,8 +24,8 @@ The files keep their content, size, dates and names: every program reads them as
 what is read. A file written again (an update's new object, a shader made again) is written plain, and the next
 run compresses it; files already compressed are skipped, so a run after an update only does the new ones.
 Nothing is ever removed. Windows only (NTFS; elsewhere nothing is done). tools/build_game.py runs this after a
-build that worked (obj, c, deps, nro, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
-SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,nro,dll); with "Save disk space" on and SSBU_COMPACT not set, those five
+build that worked (obj, c, deps, nro, images, dll) and tools/shader_aot.py after a preparation that finished (shaders), with what
+SSBU_COMPACT names (SSBU_COMPACT=obj,deps,shaders,nro,images,dll); with "Save disk space" on and SSBU_COMPACT not set, those six
 (0.6.4: dll too - measured with the standby list emptied, a Ryzen 5 3600 with a SATA SSD: the first frame 10.3 s
 against 10.1-10.2 s plain, the first match the same, the game's memory the same; 0.73 GB less).
 Otherwise nothing is compressed, as before. SSBU_COMPACT_ALGO: xpress16k (default), lzx (smaller, 5 to 30 times the processor time), xpress8k, xpress4k.
@@ -62,8 +65,8 @@ def put_off(tree):
     return os.path.isfile(os.path.join(tree, LATER)) and free is not None and free >= tidy.ROOMY_GB
 
 
-WHAT = ("obj", "c", "shaders", "deps", "nro", "dll")
-ALL = ("obj", "c", "shaders", "deps", "nro")     # ("all": not dll, which costs at each start)
+WHAT = ("obj", "c", "shaders", "deps", "nro", "images", "dll")
+ALL = ("obj", "c", "shaders", "deps", "nro", "images")     # ("all": not dll, which costs at each start)
 ALGOS = ("lzx", "xpress8k", "xpress16k", "xpress4k")
 DEFAULT_ALGO = "xpress16k"
 # (lzx until 0.6.4.) Ryzen 5 3600, SATA SSD, processor seconds in brackets: the objects, 2.14 GB, in 2.4 s (19) against
@@ -84,6 +87,7 @@ def targets(tree, what):
                     (os.path.join(tree, "dump", "aot"), ["programs.pack"], False)],
         "deps": [(os.path.join(tree, "deps", "llvm"), ["*"], True), (os.path.join(tree, "deps", "msvc"), ["*"], True)],
         "nro": [(os.path.join(tree, "dump", "nro"), ["*.nro"], False)],
+        "images": [(os.path.join(tree, "dump", "modules"), ["*.reloc.bin"], False)],
         "dll": [(b, ["*.dll"], False), (os.path.join(b, "plugins"), ["*.dll"], False)],
     }[what]
 
@@ -264,7 +268,7 @@ def wanted(value):
     return what & set(WHAT)
 
 
-SAVE_DISK = "obj,deps,shaders,nro,dll"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
+SAVE_DISK = "obj,deps,shaders,nro,images,dll"   # (what "Save disk space" compresses when SSBU_COMPACT is not set)
 
 
 def save_disk_on(tree):
@@ -323,7 +327,7 @@ def main():
         if ("--beside" in args or later) and sys.platform == "win32":
             from shader_aot import game_running
             PRIORITY, busy = 0x00000040, game_running
-        for part in (("dll",), ("obj", "c", "deps", "nro")) if busy else (("obj", "c", "deps", "nro", "dll"),):   # (the game's library before a game is likely to start)
+        for part in (("dll",), ("obj", "c", "deps", "nro", "images")) if busy else (("obj", "c", "deps", "nro", "images", "dll"),):   # (the game's library before a game is likely to start)
             run_from_env(tree, only=part, busy=busy)
         try:
             os.remove(os.path.join(tree, LATER))
