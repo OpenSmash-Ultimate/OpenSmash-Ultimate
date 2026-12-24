@@ -393,6 +393,30 @@ int rbn_pre_parse(const uint8_t *b, size_t len, RbnPre *p) {
     return 1;
 }
 
+size_t rbn_gen_build(uint8_t *b, size_t cap, const RbnGen *g) {
+    if (g->player < 0 || g->player >= RBN_PLAYERS || g->count < 1 || g->count > RBN_GEN_MAX || cap < RBN_GEN_HEAD + 4u * (size_t)g->count) return 0;
+    b[0] = RBN_MSG_GEN; b[1] = (uint8_t)g->player; b[2] = (uint8_t)g->count; b[3] = 0; put32(b + 4, g->first);
+    for (int i = 0; i < g->count; i++) put32(b + RBN_GEN_HEAD + 4 * i, g->h[i]);
+    return RBN_GEN_HEAD + 4u * (size_t)g->count;
+}
+int rbn_gen_parse(const uint8_t *b, size_t len, RbnGen *g) {
+    if (len < RBN_GEN_HEAD || b[0] != RBN_MSG_GEN || b[1] >= RBN_PLAYERS || b[2] < 1 || b[2] > RBN_GEN_MAX || len != RBN_GEN_HEAD + 4u * (size_t)b[2]) return 0;
+    g->player = b[1]; g->count = b[2]; g->first = get32(b + 4);
+    for (int i = 0; i < g->count; i++) g->h[i] = get32(b + RBN_GEN_HEAD + 4 * i);
+    return 1;
+}
+int rbn_gen_draws(const uint32_t from[4], const uint32_t to[4], int most) {
+    uint32_t s[4];
+    memcpy(s, from, sizeof s);
+    for (int n = 0; n <= most; n++) {
+        if (!memcmp(s, to, sizeof s)) return n;
+        uint32_t t = s[0] ^ (s[0] << 11);
+        s[0] = s[1]; s[1] = s[2]; s[2] = s[3];
+        s[3] = s[3] ^ (s[3] >> 19) ^ t ^ (t >> 8);
+    }
+    return -1;
+}
+
 /* ---- frame advantage ---- */
 static void sync_clear(void) { memset(ndiff, 0, sizeof ndiff); memset(next_diff, 0, sizeof next_diff); }
 void rbn_sync_reset(void) { sync_clear(); owed = 0; N.ts_extra = N.ts_gap = 0; N.ts_left = 0; }

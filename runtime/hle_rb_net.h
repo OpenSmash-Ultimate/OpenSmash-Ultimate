@@ -172,6 +172,17 @@ enum { RBN_MSG_PRE = 8 };
 typedef struct RbnPre { int player; uint32_t frames; } RbnPre;
 size_t rbn_pre_build(uint8_t *buf, size_t cap, const RbnPre *p);
 int rbn_pre_parse(const uint8_t *buf, size_t len, RbnPre *p);
+/* GEN (0.6.4), information only: the game's global random generator at the sender's last final frames, for the log to say at
+ * which frame two games' generators went apart. It is in no hash the games compare and nothing is decided by it.
+ * type 10 | player u8 | count u8 | 0 | first frame u32 | count x u32 (its state's hash; 0: that frame was not looked at).
+ * (Older games drop it. 9 is the relay's HERE: hle_rb_link.h.) */
+enum { RBN_MSG_GEN = 10, RBN_GEN_MAX = 32 };
+#define RBN_GEN_HEAD 8
+typedef struct RbnGen { int player, count; uint32_t first, h[RBN_GEN_MAX]; } RbnGen;
+size_t rbn_gen_build(uint8_t *buf, size_t cap, const RbnGen *g);
+int rbn_gen_parse(const uint8_t *buf, size_t len, RbnGen *g);
+/* how often a xorshift128 (the game's: 4 words) was drawn from between two of its states, at most `most`; -1: more, or not its states */
+int rbn_gen_draws(const uint32_t from[4], const uint32_t to[4], int most);
 int rbn_ready_parse(const uint8_t *buf, size_t len, RbnReady *r);
 int rbn_rules_parse(const uint8_t *buf, size_t len, RbnRules *r);
 int rbn_choice_parse(const uint8_t *buf, size_t len, RbnChoice *c);

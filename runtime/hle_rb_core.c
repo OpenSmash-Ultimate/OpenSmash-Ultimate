@@ -1774,8 +1774,10 @@ static void rg_end(void) {   /* (a round frame a little before the last one, so 
     if (c >= 38) rg_say((c - 8) / 30 * 30, " (the fight's end)");
     rg_last = 0;
 }
+static void gen_report(void);
 static void net_report(void) {
     char name[64];
+    gen_report();
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
     rb_prof_report("in the fight");
     if (net_mode == 2) snprintf(name, sizeof name, "build/rb_net_%d.txt", net_local);
@@ -1882,10 +1884,84 @@ static void rb_hist_add(u32 at, u32 to, int older) {
     int k = (int)(rb_hist_n++ % RB_HIST);
     rb_hist[k].at = at; rb_hist[k].to = to; rb_hist[k].depth = (int)(at - to); rb_hist[k].older = older;
 }
+/* The game's global random generator (a xorshift128) in the two games, for the log alone (0.6.4). Some sixty places draw from it, a
+ * changing stage's next form among them, and it is not in the hash the games compare: were it drawn from a different number of times in
+ * one of them, the games would go apart only when something visible comes of it, maybe minutes later, and a desync's report would show
+ * that and not the cause. So each game sends its last final frames' states (GEN, every 16 frames; an older game drops the message and
+ * sends none), and the first frame that differs is logged. Nothing is decided by it. SSBU_RB_GEN_CHECK=0: off. */
+#define GLOBAL_GEN 0x71052391c0ull
+static struct { u32 key, w[4]; } gen_own[256];
+static struct { u32 key, h, done; } gen_peer[RBN_PLAYERS][256];   /* done: the frame this slot last compared */
+static long long gen_n, gen_bad;
+static u32 gen_first, gen_good, gen_new;   /* the first frame that differed; the newest alike before it; the newest compared */
+static int gen_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_GEN_CHECK"); v = !(e && *e == '0'); }
+    return v && net_mode == 2;
+}
+static void gen_reset(void) { memset(gen_own, 0, sizeof gen_own); memset(gen_peer, 0, sizeof gen_peer); gen_n = gen_bad = 0; gen_first = gen_good = gen_new = 0; }
+static void gen_note(u32 key) {   /* (where a frame's hash is taken) */
+    if (!gen_on()) return;
+    gen_own[key % 256].key = key;
+    for (int k = 0; k < 4; k++) gen_own[key % 256].w[k] = ld32(GLOBAL_GEN + 4ull * k);
+}
+static u32 gen_hash(u32 f) {   /* 0: this game's frame f was not hashed, or runs again */
+    u32 i = f - net_key0;
+    if (f < net_key0 || i >= 1u << 20 || !net_final[i] || gen_own[f % 256].key != f) return 0;
+    u32 h = (u32)hfnv(0xcbf29ce484222325ull, gen_own[f % 256].w, 16);
+    return h ? h : 1;
+}
+static void gen_lines(u32 to, int n) {   /* the frames up to `to`, each with how often it was drawn from since the one before */
+    char t[600]; size_t k = 0; t[0] = 0;
+    for (u32 f = to >= net_key0 + (u32)n ? to - (u32)n : net_key0; f <= to && k < sizeof t - 40; f++) {
+        if (!gen_hash(f)) continue;
+        int d = f > net_key0 && gen_hash(f - 1) ? rbn_gen_draws(gen_own[(f - 1) % 256].w, gen_own[f % 256].w, 4096) : -1;
+        k += (size_t)snprintf(t + k, sizeof t - k, d < 0 ? " %u:%08x" : " %u:%08x+%d", f, gen_hash(f), d);
+    }
+    fprintf(stderr, "[rb]   global generator here, frame:state's hash+draws since the frame before:%s\n", t);
+}
+static void gen_report(void) {
+    if (!gen_on()) return;
+    if (gen_bad) fprintf(stderr, "[rb]   global generator: first apart from the other game's at logic frame %u (last alike %u); %lld frames compared up to %u, %lld different\n", gen_first, gen_good, gen_n, gen_new, gen_bad);
+    else if (gen_n) fprintf(stderr, "[rb]   global generator: %lld frames compared with the other game's, up to logic frame %u, none different (nothing is known of later ones)\n", gen_n, gen_new);
+    else fprintf(stderr, "[rb]   global generator: not compared (the other game sent nothing of it: an older version, switched off there, or too short a fight)\n");
+}
+static int net_gen_take(const u8 *buf, int len) {
+    static RbnGen g;
+    if (!rbn_gen_parse(buf, (size_t)len, &g)) return 0;
+    if (!gen_on() || g.player == net_local || g.player >= net_n || rbl_accept(g.player) < 0) return 1;
+    for (int i = 0; i < g.count; i++) if (g.h[i]) { u32 f = g.first + (u32)i; if (gen_peer[g.player][f % 256].done == f) continue; gen_peer[g.player][f % 256].key = f; gen_peer[g.player][f % 256].h = g.h[i]; }
+    return 1;
+}
+static void gen_step(u32 key) {   /* (every 16 frames of the fight, at the safe point) */
+    if (!gen_on() || key % 16) return;
+    u32 c = rbn_confirmed();   /* (final: see net_final_frame) */
+    if (c > key) c = key;
+    if (c < net_key0) return;
+    static RbnGen g;
+    static u8 out[RBN_GEN_HEAD + 4 * RBN_GEN_MAX];
+    g.player = net_local; g.count = c - net_key0 >= RBN_GEN_MAX ? RBN_GEN_MAX : (int)(c - net_key0) + 1; g.first = c - (u32)g.count + 1;
+    for (int i = 0; i < g.count; i++) g.h[i] = gen_hash(g.first + (u32)i);
+    size_t k = rbn_gen_build(out, sizeof out, &g);
+    if (k) rbl_send(out, (int)k);
+    for (u32 f = c > net_key0 + 128 ? c - 128 : net_key0; f <= c; f++) for (int p = 0; p < net_n; p++) {
+        u32 mine = gen_hash(f);
+        if (p == net_local || !mine || gen_peer[p][f % 256].key != f || (rbn_gone_after(p) && f > rbn_gone_after(p))) continue;
+        gen_peer[p][f % 256].key = 0; gen_peer[p][f % 256].done = f;   /* (each frame once: a frame comes in two messages) */
+        gen_n++; if (f > gen_new) gen_new = f;
+        if (mine == gen_peer[p][f % 256].h) { if (!gen_bad && f > gen_good) gen_good = f; continue; }
+        if (gen_bad++) continue;
+        gen_first = f;
+        fprintf(stderr, "[rb] net info: the game's global generator is apart from player %d's at logic frame %u (last seen alike at %u; ours %08x, theirs %08x); "
+                "%lld DESYNCs so far. Said for the log alone\n", p + 1, f, gen_good, mine, gen_peer[p][f % 256].h, net_desyncs);
+        gen_lines(f, 12);
+    }
+}
 static void setup_report(void);   /* (the match's set-up here and in the other game, beside record_before) */
 static void net_desync_dump(void) {
     fprintf(stderr, "[rb]   this thread's MXCSR now %08x\n", _mm_getcsr());
     setup_report();
+    gen_report(); gen_lines(net_first_desync >= 0 ? (u32)net_first_desync : 0, 12);
     fprintf(stderr, "[rb]   frames kept here (logic frame, pads all real when hashed or not, hash, each fighter):\n");
     u32 lo = ~0u;
     for (int k = 0; k < 64; k++) if (check_recs[k].key && check_recs[k].key < lo) lo = check_recs[k].key;
@@ -2031,6 +2107,7 @@ static void net_receive(u32 key) {
         if (net_menu_take(buf, n)) continue;
         if (net_left_take(buf, n)) continue;
         if (net_pre_take(buf, n)) continue;
+        if (net_gen_take(buf, n)) continue;
         if (net_choice_take(buf, n)) continue;
         if (!rbn_parse(buf, (size_t)n, &m) || m.player == net_local || m.player >= net_n) continue;
         if (rbl_accept(m.player) < 0) continue;
@@ -2796,7 +2873,7 @@ static void net_step(Cpu *c, u64 frame) {
         memset(catch_d_n, 0, sizeof catch_d_n); memset(catch_d_ms, 0, sizeof catch_d_ms); memset(catch_d_load, 0, sizeof catch_d_load);
         catch_over = catch_lines = 0; memset(rbn_miss, 0, sizeof rbn_miss); catch_hash_from = 0;
         net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
-        net_first_desync = -1;
+        net_first_desync = -1; gen_reset();
         lw_n = 0; lw_ms = 0; lw_p = -1; memset(net_arrived_ms, 0, sizeof net_arrived_ms);
         memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0;
         net_rtt_min_s = 1e9; net_rtt_sum = 0; net_rtt_n = 0; net_adv_ours = net_adv_peer = 0;
@@ -2883,6 +2960,7 @@ static void net_step(Cpu *c, u64 frame) {
             u64 h = hfnv(0xcbf29ce484222325ull, f.f, sizeof(FRec) * f.n), rb = rng_base();
             for (int q = 0; q < 9 && rb; q++) if (q != 1) { u32 w[5]; for (int k = 0; k < 5; k++) w[k] = ld32(rb + 20ull * q + 4ull * k); h = hfnv(h, w, sizeof w); }
             net_final[i] = h ? h : 1;
+            gen_note(key);
             net_work(0, t0);
             if (bn_on_ > 0) bn_hash += now_ms() - t0;
             check_again(key, &f, net_final[i]);
@@ -3068,6 +3146,7 @@ static void net_step(Cpu *c, u64 frame) {
         if (net_sent_at[nw & (RBN_RING - 1)] != nw) { net_sent_at[nw & (RBN_RING - 1)] = nw; net_sent_ms[nw & (RBN_RING - 1)] = now_ms(); }
         net_receive(key);
         net_compare(key);
+        gen_step(key);
         if (early_send_on() == 1 && early_key && early_key + 1 == key) early_skipped++;   /* (SSBU_RB_EARLY_SEND: sent at the frame's first read) */
         else net_send(key);
         net_gone_check(key, 0);
@@ -3351,9 +3430,9 @@ static int net_pad_for(u32 id, u32 key, u64 *buttons, i32 *lx, i32 *ly, i32 *rx,
  * messages heard in the menus are dropped (the peer's pads come again in every message: nothing is
  * lost). The characters and the stage are still chosen by hand in both games; a match set up
  * differently shows as a desync on the fight's first frames, said as such (net_compare). */
-/* The game's global xorshift128 (13.0.5 0x71052391c0) set from the agreed seed. */
+/* The game's global xorshift128 (GLOBAL_GEN) set from the agreed seed. */
 static void net_seed_global(const char *why) {
-    const u64 g = 0x71052391c0ull;
+    const u64 g = GLOBAL_GEN;
     if (!hs_agreed || !readable(g, 16)) return;
     static int shown;
     if (shown < 4) {
