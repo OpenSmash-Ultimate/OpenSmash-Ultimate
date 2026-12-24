@@ -30,6 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aes_ctr  # noqa: E402
+import objcache  # noqa: E402
 
 try:
     from compression.zstd import ZstdDecompressor, decompress as zstd_decompress   # Python 3.14
@@ -296,11 +297,11 @@ class Split:
         try:
             # (an older one there goes first, or, cut short after the save, it would be taken for this one)
             if os.path.exists(path):
-                os.remove(path)
+                objcache._retried(lambda: os.remove(path))
             # (said first: cut short between the two, a part is missing, and the plain copy is made again - whole)
             self.parts = [[path, size], [os.path.abspath(tail), whole - size]]
             self.save()
-            os.replace(body, path)
+            objcache._retried(lambda: os.replace(body, path))   # (an antivirus reads the new file: refused for a moment, it would be copied, 3.6 GB)
         except OSError:
             self.parts = was
             self.save()
