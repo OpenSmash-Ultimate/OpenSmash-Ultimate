@@ -2430,10 +2430,7 @@ static void print_status(void) {
     fprintf(stderr, "[status] fibers: %llu started, %u host fibers (%u finalized, kept for the next ones)\n",
             (unsigned long long)fibers_made, fiber_slots, fibers_finalized);
     kernel_map_status();
-    {   u64 made; u32 alive, kept, most, limit;
-        kernel_thread_counts(&made, &alive, &kept, &most, &limit);
-        fprintf(stderr, "[status] guest threads: %llu made, %u running, %u of %u places taken (at most %u)\n", (unsigned long long)made, alive, kept, limit, most);
-    }
+    kernel_thread_line("status");
     kernel_dump_threads();
     fflush(stderr);
 }
