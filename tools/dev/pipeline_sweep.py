@@ -44,7 +44,7 @@ FIGHTERS = """mario donkey link samus samusd yoshi kirby fox pikachu luigi ness 
 ice_climber sheik zelda mariod pichu falco marth lucina younglink ganon mewtwo roy chrom gamewatch metaknight pit
 pitb szerosuit wario snake ike ptrainer diddy lucas sonic dedede pikmin lucario robot toonlink wolf murabito rockman
 wiifit rosetta littlemac gekkouga palutena pacman reflet shulk koopajr duckhunt ryu ken cloud kamui bayonetta inkling
-ridley simon richter krool shizue gaogaen packun jack brave buddy dolly master tantan pickel edge element demon trail""".split()
+ridley simon richter krool shizue gaogaen packun jack brave buddy dolly master tantan pickel edge flame_first light_first demon trail""".split()
 # (not the Mii Fighters: a debug match with one crashes as it loads - their Mii is chosen on the select screen, which
 # SSBU_DEBUG_MATCH does not walk; their moves' effects are the other fighters' and the items')
 STAGES = """battle_field battle_field_l battle_field_s end mario_castle64 dk_jungle zelda_hyrule yoshi_story
