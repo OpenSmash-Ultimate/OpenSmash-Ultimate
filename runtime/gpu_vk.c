@@ -36,6 +36,7 @@
 #include "gpu_nvcache.h"
 #include "gpu_shader.h"
 #include "gpu_shader_cache.h"
+#include "gpu_shader_info.h"
 #include "gpu_spirv.h"
 #include "gpu_texture.h"
 #include "gpu_vulkan.h"
@@ -2461,11 +2462,11 @@ static VkBufferView upload_slot(int stage, u32 slot, u64 va, u32 size) {
     return v;
 }
 
-/* ---- shaders ---------------------------------------------------------------------------------------- */
 typedef struct WarmKey { u64 hash, table_hash; u32 vs_outputs, stage; } WarmKey;   /* (no padding: hashed and compared as bytes) */
 /* A program's shader module, there while something needs it (prog_take, prog_give, below). The program's address is its name in
  * the pipelines' keys: a module's own handle is given out again by the driver once the module is gone. */
 typedef struct Prog { WarmKey k; VkShaderModule module; SRWLOCK lock; int use, keep; } Prog;   /* (keep: no file to make it from again) */
+/* ---- shaders ---------------------------------------------------------------------------------------- */
 typedef struct TranslationInput {
     u8 *program, *cb[18];
     u32 size, cb_size[18], local[3], shared;
@@ -2502,6 +2503,7 @@ typedef struct VShader {
     struct WarmShader *publish;   /* our module given to the warm start */
     char name[64];
     ShaderInfo info;
+    ShaderInfo *told;   /* (SSBU_VK_INFO_CHECK: the stored one, compared with the translation) */
 } VShader;
 static VShader **vshaders;
 static u32 nvshaders, vshaders_cap;
@@ -2610,7 +2612,7 @@ static void write_file(const char *path, const void *data, size_t size) {
  * takes its module from here instead of making its own - the same module a listed pipeline was made with,
  * which is what a pipeline is found by (PipeKey). glslang's programs only: vkd3d-shader's are not listed. */
 enum { WARM_LISTED, WARM_LOADING, WARM_READY, WARM_NONE, WARM_GAME };   /* (GAME: a draw makes it, and gives it: READY or NONE after) */
-typedef struct WarmShader { WarmKey k; u32 used; volatile LONG state; Prog prog; VkPipeline compute; } WarmShader;
+typedef struct WarmShader { WarmKey k; u32 used; volatile LONG state; Prog prog; VkPipeline compute; u32 info; } WarmShader;   /* (info: its record in infos, its place + 1) */
 static WarmShader *warm_shaders;   /* by key, open addressing; not changed once the warm threads run (the states are) */
 static u32 warm_shader_slots;
 static u64 vk_stat_warm_taken;
@@ -2827,9 +2829,83 @@ static int spirv_vkd3d(VShader *s, const char *hlsl, SpirvCode *spv) {
     return ok;
 }
 
+/* ---- the stored descriptions (gpu_shader_info.h) ----------------------------------------------------------------------
+ * A program first met in play was translated by a worker before anything was drawn with it, even with its shader module and
+ * its pipelines ready: its draws were left out for a frame or more (some 300 programs, 280 frames in a match's first
+ * minute, at each start of the game). For the programs of the warm list the preparation stores what the translation
+ * says of them; the draw takes it from there and is made at once. No record, one that does not fit, or a program with
+ * jump tables: translated by a worker, as before - which adds the record, for the next start.
+ * SSBU_VK_INFOS=0: not used. SSBU_VK_INFO_CHECK=1: not used but compared with each translation. */
+static void warm_load(WarmShader *w);
+static u8 *infos;
+static u32 infos_n;
+static volatile LONG infos_taken;
+static volatile LONG infos_same, infos_differ;
+static int infos_check;
+static char infos_path[1200];
+static void info_here(const InfoRecord *r, const u8 *data, void *user) {
+    (void)user;
+    WarmShader *w = warm_find(&(WarmKey){r->hash, 0, r->vs_outputs, r->stage});
+    if (w && !w->info) { w->info = (u32)(data - sizeof *r - infos) + 1; infos_n++; }
+}
+static void infos_open(void) {   /* (warm_start: the list is read, its threads not started) */
+    const char *e = getenv("SSBU_VK_INFOS"), *k = getenv("SSBU_VK_INFO_CHECK");
+    if ((e && *e == '0') || !glslang_for(SHADER_VERTEX)) return;
+    u64 t0 = rt_clock_ns();
+    size_t size = 0;
+    infos_check = k && *k == '1';
+    info_path(infos_path, sizeof infos_path, cache_dir(), spv_version(), spirv_glslang_version());
+    infos = read_file(infos_path, &size);
+    if (infos && size < 64u << 20) info_each(infos, size, spv_version(), spirv_glslang_version(), info_here, NULL);
+    fprintf(stderr, "[vulkan] stored descriptions: %u programs, %.1f MB, read in %.1f ms%s\n", infos_n, size / 1048576.0, (rt_clock_ns() - t0) / 1e6,
+            infos_check ? " (only compared)" : "");
+}
+/* 1: the program is ready. The drawing thread takes one whose file the warm start has read; a worker (shader_job) reads the
+ * file itself, instead of translating. */
+static int info_take(VShader *s, int worker) {
+    if (!infos_n) return 0;
+    WarmShader *w = warm_find(&(WarmKey){s->hash, 0, s->vs_outputs, (u32)s->stage});
+    if (!w || !w->info) return 0;
+    InfoRecord r;
+    memcpy(&r, infos + w->info - 1, sizeof r);
+    const u8 *data = infos + w->info - 1 + sizeof r;
+    if (infos_check) {
+        if (!s->told) s->told = calloc(1, sizeof *s->told);
+        if (s->told) info_unpack(data, r.bytes, s->told);
+        return 0;
+    }
+    if (worker && InterlockedCompareExchange(&w->state, WARM_LOADING, WARM_LISTED) == WARM_LISTED) { warm_load(w); prog_give(&w->prog, 0); }
+    if (w->state != WARM_READY) return 0;
+    if (!info_unpack(data, r.bytes, &s->info) || !info_fits(&s->info, s->stage)) { memset(&s->info, 0, sizeof s->info); return 0; }
+    s->prog = &w->prog;
+    s->compute = w->compute;
+    InterlockedExchange(&s->translated, 1);
+    InterlockedIncrement(&infos_taken);
+    InterlockedIncrement64((volatile LONG64 *)&vk_stat_warm_taken);
+    InterlockedIncrement64((volatile LONG64 *)&vk_stat_shaders);
+    InterlockedExchange(&s->state, 1);
+    return 1;
+}
+/* (a worker, the translation done) compared, or added for the next start */
+static void info_note(VShader *s) {
+    if (s->told) {
+        int same = !memcmp(s->told, &s->info, sizeof s->info);
+        LONG n = InterlockedIncrement(same ? &infos_same : &infos_differ);
+        if (!same || n % 100 == 0) fprintf(stderr, "[vulkan] stored descriptions: %s %s; %ld the same, %ld different so far\n", s->name,
+                                           same ? "the same" : "DIFFERENT", (long)infos_same, (long)infos_differ);
+        free(s->told);
+        s->told = NULL;
+        return;
+    }
+    if (!infos_path[0] || s->info.ntables || s->table_hash) return;
+    WarmShader *w = warm_find(&(WarmKey){s->hash, 0, s->vs_outputs, (u32)s->stage});
+    if (w && !w->info) info_add(infos_path, spv_version(), spirv_glslang_version(), s->hash, s->vs_outputs, &s->info);
+}
+
 static void shader_job(Job *j) {
     VShader *s = (VShader *)j;
     TranslationInput *in = s->input;
+    if (s->glslang && info_take(s, 1)) { translation_input_free(in); s->input = NULL; return; }
     char *hlsl = s->glslang ? translation_load(s) : NULL;
     int hit = hlsl != NULL;
     if (!hlsl && s->glslang) hlsl = in->alpha
@@ -2860,6 +2936,7 @@ static void shader_job(Job *j) {
         return;
     }
     if (s->glslang && !hit) translation_save(s, hlsl);
+    if (s->glslang) info_note(s);
     const char *dump = getenv("SSBU_DUMP_HLSL");
     if (dump) {
         char path[1024];
@@ -2962,6 +3039,7 @@ static VShader *find_shader_new(u64 g, int stage, u32 vs_outputs, const CbBindin
     u64 t_new = rt_clock_ns();
     int glslang = glslang_for(stage);   /* (its own dialect of the HLSL: gpu_shader.h) */
     s->glslang = glslang;
+    if (glslang && info_take(s, 0)) return s;
     cache_dir();
     TranslationInput *in = calloc(1, sizeof *in);
     if (in) {
@@ -5739,6 +5817,7 @@ static void warm_start(void) {
     warm_keep_max = keep && atoi(keep) > 0 ? (u32)atoi(keep) : WARM_KEEP;
     warm_give_back = !capped && warm_background() && !(keep && !strcmp(keep, "all"));
     if (warm_give_back && (careful || !vk_warm_only())) warm_noted(careful);
+    infos_open();
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
     InterlockedExchange(&warm_running, (LONG)warm_threads_all);
     warm_tries = tries;

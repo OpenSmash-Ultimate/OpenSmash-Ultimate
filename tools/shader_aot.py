@@ -481,7 +481,7 @@ def write_compute_pack(compute, path):
 
 def build_tool(exe):
     sources = [os.path.join(ROOT, "tools", "shaderaot.c"), os.path.join(ROOT, "runtime", "gpu_shader.c")]
-    headers = [os.path.join(ROOT, "runtime", n) for n in ("host.h", "gpu_shader.h", "gpu_shader_cache.h")]
+    headers = [os.path.join(ROOT, "runtime", n) for n in ("host.h", "gpu_shader.h", "gpu_shader_cache.h", "gpu_shader_info.h")]
     if LINUX:
         sources.append(os.path.join(ROOT, "runtime", "linux", "d3dcompile_vkd3d.c"))
     else:   # (--spirv: the Vulkan back end's translator, through ssbu_glslang.dll beside the tool)
@@ -1220,6 +1220,8 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
     env = dict(os.environ, SSBU_SPV_STORE=stored_as())
+    if rest:
+        env["SSBU_SHADER_INFOS"] = "0"   # (runtime/gpu_shader_info.h: the game looks there only for the programs in its list)
     popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
     t0 = time.time()

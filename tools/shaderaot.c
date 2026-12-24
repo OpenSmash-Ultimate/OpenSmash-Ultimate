@@ -72,6 +72,7 @@ static unsigned long long clock_ms(void) {
 #endif
 
 #include "../runtime/gpu_shader_cache.h"
+#include "../runtime/gpu_shader_info.h"
 #ifdef _WIN32
 #include "../runtime/gpu_spirv.h"
 #endif
@@ -229,7 +230,71 @@ static int spirv_only; /* --spirv-only: no DXBC is compiled (serve mode) */
 static inline unsigned spv_version(void) { return SHADER_CACHE_SPV_VERSION + (shader_exact_f16() ? SHADER_CACHE_SPV_EXACT_F16 : 0); }
 enum { SPV_OFF, SPV_EXISTING, SPV_MADE, SPV_TABLES, SPV_FAILED };
 
+/* What each translation says of its program, one record beside its file (runtime/gpu_shader_info.h): the game then draws with
+ * it at once. SSBU_SHADER_INFOS=0: not written (the programs in no list of what the game draws: it would not look there).
+ * --infos-only: the records alone, for shader files made before there were any; --infos-check: a fresh translation of
+ * each key compared with its record. */
+enum { INFOS_WITH_FILES, INFOS_ONLY, INFOS_CHECK };
+static int infos_mode;
+static int infos_wanted(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_SHADER_INFOS"); on = !(e && *e == '0'); }
+    return on;
+}
+
 #ifdef _WIN32
+static char *translate_spirv(Program *p, int stage, u32 vs_outputs, int alpha, ShaderInfo *info) {   /* (the glslang dialect's HLSL, NULL: failed) */
+    char *volatile hlsl = NULL;
+    if (!setjmp(on_fatal))
+        hlsl = alpha ? shader_translate_alpha_tested(SHADER_HLSL_GLSLANG, p->bytes, p->size, vs_outputs, info, zero_cbuf, NULL)
+                     : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, p->local, 0, info, zero_cbuf, NULL);
+    return hlsl;
+}
+static void info_write(const char *dir, u64 file_hash, u32 vs_outputs, const ShaderInfo *info) {
+    char path[1200];
+    info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
+    info_add(path, spv_version(), spirv_glslang_version(), file_hash, vs_outputs, info);
+}
+typedef struct InfoSeen { InfoRecord r; ShaderInfo info; int ok; } InfoSeen;
+static InfoSeen *infos;
+static u32 ninfos, infos_cap;
+static void info_seen(const InfoRecord *r, const u8 *data, void *user) {
+    (void)user;
+    if (ninfos == infos_cap) { infos_cap = infos_cap * 2 + 1024; infos = realloc(infos, infos_cap * sizeof *infos); if (!infos) exit(1); }
+    infos[ninfos].r = *r;
+    infos[ninfos].ok = info_unpack(data, r->bytes, &infos[ninfos].info) && info_fits(&infos[ninfos].info, r->stage);
+    ninfos++;
+}
+/* (--infos-check, --infos-only) one key: "same", "differs", "none" (no record), "made", "tables", "untranslated" */
+static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *dir) {
+    ShaderInfo info;
+    memset(&info, 0, sizeof info);
+    char *hlsl = translate_spirv(p, stage, vs_outputs, alpha, &info);
+    if (!hlsl) return "untranslated";
+    free(hlsl);
+    if (info.ntables) return "tables";
+    if (infos_mode == INFOS_ONLY) { info_write(dir, file_hash, vs_outputs, &info); return "made"; }
+    if (!infos) {
+        char path[1200];
+        info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
+        FILE *f = fopen(path, "rb");
+        if (!f) return "none";
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        u8 *all = malloc((size_t)n + 1);
+        if (all && fread(all, 1, (size_t)n, f) == (size_t)n) info_each(all, (size_t)n, spv_version(), spirv_glslang_version(), info_seen, NULL);
+        free(all);
+        fclose(f);
+    }
+    const char *said = "none";
+    for (u32 i = 0; i < ninfos; i++) {   /* (every record of the key, if it has more than one) */
+        if (infos[i].r.hash != file_hash || infos[i].r.stage != stage || infos[i].r.vs_outputs != vs_outputs) continue;
+        if (!infos[i].ok || memcmp(&infos[i].info, &info, sizeof info)) return "differs";
+        said = "same";
+    }
+    return said;
+}
 /* A key's SPIR-V, if its file is not there yet: the program in the glslang dialect (gpu_vk.c's
  * find_shader), through glslang, written dated as not yet used. file_hash: the cache's (an
  * alpha-tested variant's salted one). */
@@ -239,10 +304,7 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
     shader_cache_file_spv_v(path, sizeof path, dir, spv_version(), stage, file_hash, vs_outputs, 0, spirv_glslang_version());
     if (exists(path)) return SPV_EXISTING;
     ShaderInfo info;
-    char *volatile hlsl = NULL;
-    if (!setjmp(on_fatal))
-        hlsl = alpha ? shader_translate_alpha_tested(SHADER_HLSL_GLSLANG, p->bytes, p->size, vs_outputs, &info, zero_cbuf, NULL)
-                     : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, p->local, 0, &info, zero_cbuf, NULL);
+    char *hlsl = translate_spirv(p, stage, vs_outputs, alpha, &info);
     if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
     if (info.ntables) { free(hlsl); return SPV_TABLES; }   /* (its key depends on a draw's constant buffers) */
     SpirvCode spv;
@@ -262,6 +324,7 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
         fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         return SPV_FAILED;
     }
+    if (infos_wanted()) info_write(dir, file_hash, vs_outputs, &info);
     count.spirv++;
     return SPV_MADE;
 }
@@ -358,6 +421,14 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             snprintf(name, sizeof name, "%s_%016llx%s", stage == SHADER_VERTEX ? "vs" : "ps", hash, alpha ? "_alphatest" : "");
             /* (the alpha test's salt, as gpu_d3d11.c's find_shader_ex adds it to the cache key) */
             u64 file_hash = alpha ? (p->hash ^ 0x616C706861743032ull) * 1099511628211ull : p->hash;
+#ifdef _WIN32
+            if (infos_mode) {
+                printf("done %s %016llx %08x %s %llu\n", stage == SHADER_VERTEX ? "vs" : alpha ? "pa" : "ps", hash, vs_outputs,
+                       info_key(p, stage, vs_outputs, alpha, file_hash, dir), clock_ms() - t0);
+                fflush(stdout);
+                continue;
+            }
+#endif
             shader_cache_file(path, sizeof path, dir, stage, file_hash, vs_outputs, 0);
             int v = spirv_only ? spirv_to(p, stage, vs_outputs, alpha, file_hash, name, dir) : SPV_OFF;   /* (first: its own translation says the rest) */
             if (v == SPV_TABLES) { count.tables++; outcome = "tables"; }
@@ -560,6 +631,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--vertex-known") && a + 1 < argc) shares[nshares++] = argv[++a];
         else if (!strcmp(argv[a], "--spirv")) spirv = 1;
         else if (!strcmp(argv[a], "--spirv-only")) spirv = spirv_only = 1;
+        else if (!strcmp(argv[a], "--infos-only")) { spirv = spirv_only = 1; infos_mode = INFOS_ONLY; }
+        else if (!strcmp(argv[a], "--infos-check")) { spirv = spirv_only = 1; infos_mode = INFOS_CHECK; }
         else if (argv[a][0] != '-' && positional < 2) {   /* <part> <parts> */
             if (positional++ == 0) part = (u32)atoi(argv[a]); else parts = (u32)atoi(argv[a]);
         }
