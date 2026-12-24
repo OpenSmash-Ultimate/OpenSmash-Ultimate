@@ -59,5 +59,14 @@ class PerfCleanExit(unittest.TestCase):
             self.assertEqual(run('quit')['frames'], 5)
 
 
+class MacWindowClose(unittest.TestCase):
+    def test_close_ends_as_quit(self):   # (it ended without either: a crash in the numbers, and what Metal had compiled was forgotten)
+        s = (ROOT / 'runtime' / 'macos' / 'window.m').read_text(encoding='utf-8')
+        close = s[s.index('case SDL_EVENT_QUIT:'):]
+        close = close[:close.index('ExitProcess(0);')]
+        self.assertIn('perf_session_clean_exit();', close)
+        self.assertIn('gfx_closing();', close)
+
+
 if __name__ == '__main__':
     unittest.main()

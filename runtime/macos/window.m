@@ -288,6 +288,7 @@ _Noreturn void rt_window_loop(int every, void (*status)(void)) {
             switch (e.type) {
             case SDL_EVENT_QUIT:   /* (the close button, Cmd+Q) */
                 fprintf(stderr, "[gfx] window closed\n");
+                { void perf_session_clean_exit(void), gfx_closing(void); perf_session_clean_exit(); gfx_closing(); }   /* (as gpu_menu.c's Quit: a clean end, and what Metal has compiled is noted) */
                 upnp_remove_bounded();   /* (ExitProcess runs no atexit handlers: as svcExitProcess does) */
                 ExitProcess(0);
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;

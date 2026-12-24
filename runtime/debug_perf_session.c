@@ -309,7 +309,7 @@ void perf_session_write(int clean) {
         fight_write();
         if (clean && in_fight) { for (int i = 0; i < 20 && done_state; i++) Sleep(10); fight_done(1); fight_write(); }   /* (closed in a fight) */
     }
-#ifdef _WIN32
+#if defined _WIN32 || defined __APPLE__   /* (macOS: the window's close comes on another thread than the write every 30 s) */
     if (InterlockedExchange(&busy, 1)) return;
 #endif
     memory_look();
@@ -346,7 +346,7 @@ void perf_session_write(int clean) {
 #endif
     }
     t_written = now_ms();
-#ifdef _WIN32
+#if defined _WIN32 || defined __APPLE__
     InterlockedExchange(&busy, 0);
 #endif
 }
@@ -361,7 +361,7 @@ void perf_session_write(int clean) {
 void perf_session_clean_exit(void) {
     const char *v = getenv("OPENSMASH_CLEAN_EXIT");
     if (v && (!strcmp(v, "0") || !strcmp(v, "off"))) return;
-#ifdef _WIN32
+#if defined _WIN32 || defined __APPLE__
     for (int i = 0; i < 20 && busy; i++) Sleep(10);
 #endif
     perf_session_write(1);
