@@ -7784,7 +7784,10 @@ static void trial_undo(void) {   /* (the start declined or failed: no strike) */
 #ifndef _WIN32
 /* The player closed the window (linux/window.c). Before the first frame there was only the shader loading to see: no word
  * against Vulkan, so no strike - two of them and auto would draw with DXVK from then on, whose shaders are not prepared. */
-void vk_window_closed(void) { if (!gfx_stat_presented) trial_undo(); }
+void vk_window_closed(void) {
+    if (!gfx_stat_presented) trial_undo();
+    if (gfx_backend.closing == vk_closing) gfx_closing();   /* (as gpu_window.c's WM_CLOSE: the pipelines saved, and no warm start that seems to have died) */
+}
 static void exit_now(int code, void *unused) {
     (void)unused;
     prep_child_stop();
