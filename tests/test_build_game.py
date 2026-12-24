@@ -121,7 +121,7 @@ class BuildStepsTests(unittest.TestCase):
             find_program=lambda game, keys, quick=False: (self.program['path'], BASE, self.program, {'contents': self.contents}),
             romfs_cfg_ok=lambda cfg: True, missing_fonts=lambda folder: [], check_same_game=lambda rec: None,
             check_game_data=lambda cfg, game: None,
-            run=lambda args, failure: self.calls.append([str(a) for a in args]))
+            run=lambda args, failure, by_code=None: self.calls.append([str(a) for a in args]))
         self.args = types.SimpleNamespace(game=str(self.game), keys=str(keys), firmware=str(firmware), jobs=None,
                                           prepare_only=True)
 
@@ -348,7 +348,7 @@ class BuildStepsTests(unittest.TestCase):
         self.program.update(version=None)
         probe = self.top / 'port' / 'dump' / 'exefs.probe'
         for build_id, refused in (('1234567890ABCDEF1234567890ABCDEF12345678', True), (MAIN_13, False)):
-            def run(args, failure, build_id=build_id):
+            def run(args, failure, by_code=None, build_id=build_id):
                 self.calls.append([str(a) for a in args])
                 if 'exefs.probe' in ' '.join(map(str, args)):
                     write_main(probe / 'main', build_id)
@@ -825,6 +825,17 @@ class CompilerDownloadTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'SSBU_CLANG': 'C:\\mine\\clang-cl.exe'}):
             with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
                 self.ns['check_tools']()
+
+
+class RunTests(unittest.TestCase):
+    def test_a_failed_link_does_not_blame_the_memory(self):
+        """run(): the text for the exit code that has one of its own, else the general one"""
+        ns = dict(BUILD, log=lambda *a: None)
+        run = types.FunctionType(BUILD['run'].__code__, ns, 'run', BUILD['run'].__defaults__)
+        for code, said in ((29, 'the linker'), (1, 'fewer jobs')):
+            with mock.patch.object(subprocess, 'run', lambda args, **kw: subprocess.CompletedProcess(args, code)):
+                with self.assertRaisesRegex(BUILD['Failed'], said):
+                    run(['x'], 'fewer jobs', {29: 'the linker'})
 
 
 class MarkerTests(unittest.TestCase):

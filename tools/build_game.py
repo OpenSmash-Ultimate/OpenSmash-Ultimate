@@ -138,13 +138,14 @@ def shown(path):
     return path.replace("\\", "/") if LINUX or MACOS else path
 
 
-def run(args, failure):
-    """Run a tool from the port's folder, showing its command; `failure` explains a failed run."""
+def run(args, failure, by_code=None):
+    """Run a tool from the port's folder, showing its command; `failure` explains a failed run (by_code {exit code: text}:
+    one that ended with that code)."""
     log("  " + subprocess.list2cmdline(["python" if a == sys.executable else a for a in args]))
     code = subprocess.run(args, cwd=ROOT).returncode
     if code:
         import disk_room
-        raise Failed((disk_room.said(ROOT) if code == disk_room.EXIT else None) or failure)
+        raise Failed((disk_room.said(ROOT) if code == disk_room.EXIT else None) or (by_code or {}).get(code) or failure)
 
 
 # ---- what the steps decide by (also tested: tests/test_build_game.py) ---------------------
@@ -2107,7 +2108,8 @@ def build(a):
                        "--out", "build", "--jobs", str(jobs), *(["--gen-jobs", str(gen_jobs)] if gen_jobs != jobs else []),
                        *(["--game-dll"] if dll else [])],
                       "The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time: open "
-                      "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.")
+                      "OpenSmash.exe, set Compiler jobs to 4, and press Set up and build again.",
+                      {cc.LINK_FAILED: "The game compiled, but the linker could not put it together: the message above says why."})
             if os.environ.get("SSBU_SHADERS_EARLY") == "1":   # (the installer's, before the shaders: recomp.py early_shaders)
                 if not shaders_early(gb, data_check):
                     del os.environ["SSBU_SHADERS_EARLY"]

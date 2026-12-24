@@ -2252,7 +2252,13 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clea
         shown.begin("link")
         early_shaders()
         clean.finish()
-        ok = link([t for n, t in targets.items() if n not in left_out], exe, steps=steps)
+        import cc
+        try:
+            ok = link([t for n, t in targets.items() if n not in left_out], exe, steps=steps)
+        except cc.LinkFailed as e:   # (its text without a traceback, and an exit code of its own: tools/build_game.py)
+            sys.stdout.flush()
+            print(e, file=sys.stderr, flush=True)
+            raise SystemExit(cc.LINK_FAILED)
         shown.end("link")
         return ok
     finally:
