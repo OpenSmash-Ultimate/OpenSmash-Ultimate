@@ -128,8 +128,10 @@ static int rtt_pct(const Fight *x, double p) {
     return RTT_MS;
 }
 static int (*fighter_key)(unsigned long long ui_chara, char *out, size_t cap);
-/* a fight's line, and the file closed */
-static void fight_line(FILE *f, const Fight *x) {
+extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);   /* (below) */
+extern unsigned gfx_stat_pipelines;
+/* a fight's line, and the file closed (over: the fight has ended by itself) */
+static void fight_line(FILE *f, const Fight *x, int over) {
     fprintf(f, "{\"n\":%d,\"online\":%s,\"rollback\":%s,\"mode\":\"%s%s\",", x->n, x->online || x->have_net ? "true" : "false", x->have_net ? "true" : "false",
             x->have_net ? "rollback" : x->online ? "online" : "offline", x->again ? "_again" : "");
     fprintf(f, "\"stage\":\"%010llx\",", x->stage);
@@ -156,9 +158,15 @@ static void fight_line(FILE *f, const Fight *x) {
         if (!x->rollbacks) fprintf(f, "\"rb_rollbacks\":0,");
         fprintf(f, "\"delay\":%d,\"slipped\":%lld,\"waits\":%lld,\"desyncs\":%lld,\"resyncs\":%lld,", x->net.delay, x->net.slipped, x->net.waits, x->net.desyncs, x->net.resyncs);
         if (x->net.desyncs > 0) fprintf(f, "\"desync_frame\":%lld,", x->net.first_desync);
+        if (x->net.mem_mb) fprintf(f, "\"rb_mem_mb\":%u,", x->net.mem_mb);
         if (x->net.match) fprintf(f, "\"match\":\"%016llx\",", x->net.match);
     }
     if (x->end_quit || x->net.end) fprintf(f, "\"end\":\"%s\",", x->end_quit ? "quit" : x->net.end);
+    /* (Direct3D's own figure costs a call to the driver: asked after a fight alone, never in one nor as the game closes) */
+    unsigned long long card = gfx_stat_card_bytes;
+    if (!card && over && gfx_card_ask) card = gfx_card_ask();
+    if (card) fprintf(f, "\"card_mb\":%llu,", card >> 20);
+    if (gfx_stat_pipelines) fprintf(f, "\"pipelines\":%u,", gfx_stat_pipelines);
     unsigned long long commit = 0, avail = 0;
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS pm;
@@ -179,7 +187,7 @@ static void fight_write(void) {
 #else
     FILE *f = lines_n < 200 ? fopen("reports/perf_fights.jsonl", "a") : NULL;
 #endif
-    if (f) { lines_n++; fight_line(f, &done); }
+    if (f) { lines_n++; fight_line(f, &done, !done.end_quit); }
 #ifdef _WIN32
     DeleteFileA(NOW_FILE);   /* (it has its own line now) */
 #endif
@@ -201,13 +209,17 @@ static void fight_now_write(void) {
     CreateDirectoryA("reports", NULL);
     FILE *f = fopen(NOW_FILE ".tmp", "w");
     if (!f) return;
-    fight_line(f, &x);
+    fight_line(f, &x, 0);
     MoveFileExA(NOW_FILE ".tmp", NOW_FILE, MOVEFILE_REPLACE_EXISTING);
 }
 #endif
 /* The renderers' old textures (gpu_texture_keep.h: they count, on the thread that shows the frames): given back since the
  * fight before this one, and made again, in the way here and in the fight itself. */
 unsigned long long gfx_stat_tex_back, gfx_stat_tex_back_bytes, gfx_stat_tex_remade;
+/* ... and what they hold (Vulkan's own counts, as they change; Direct3D 11 is asked, card_ask, and has no pipelines) */
+unsigned long long gfx_stat_card_bytes;
+unsigned gfx_stat_pipelines;
+unsigned long long (*gfx_card_ask)(void);
 static void fight_textures(int over) {
     static unsigned long long back, bytes, again;
     if (over) { cur.tex_again = gfx_stat_tex_remade - again; back = gfx_stat_tex_back; bytes = gfx_stat_tex_back_bytes; }

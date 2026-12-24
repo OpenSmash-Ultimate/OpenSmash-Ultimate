@@ -734,6 +734,8 @@ static void debug_messages(void) {
     }
     ID3D11InfoQueue_ClearStoredMessages(debug_queue);
 }
+static unsigned long long card_now(void);   /* (below) */
+extern unsigned long long (*gfx_card_ask)(void);
 #else
 static void debug_messages(void) {}
 #endif
@@ -946,6 +948,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
 #ifdef __linux__
     on_exit(exit_now, NULL);
 #endif
+    gfx_card_ask = card_now;
     ready = 1;
     fprintf(stderr, "[gfx] Direct3D 11 ready%s\n", compile_dev ? " (shaders compile on a device of their own first)" : "");
     if (nvidia) nv_cache_check(0);   /* (the driver's cache size against its setting, in the log: gpu_nvcache.c) */
@@ -3330,6 +3333,8 @@ static void video_memory(u64 *local, u64 *shared) {
     if (a) IDXGIAdapter_Release(a);
     if (dd) IDXGIDevice_Release(dd);
 }
+/* (debug_perf_session.c: a fight's line, once after the fight on the thread that writes it) */
+static unsigned long long card_now(void) { u64 local, shared; video_memory(&local, &shared); return local; }
 #ifdef __linux__
 /* The processor time DXVK's own threads took since the last [status] line: its compilers (dxvk-shader) and the one
  * that records the commands (dxvk-cs), which also waits for a pipeline that is not made yet. The first-draws line

@@ -195,7 +195,7 @@ typedef struct Chunk { VkDeviceMemory mem; uint32_t type; Range *free; u32 nfree
 static Chunk chunks[512];
 static u32 nchunks;
 typedef struct Alloc { VkDeviceMemory mem; VkDeviceSize off, size; int chunk; u8 *ptr; } Alloc;   /* (chunk -1: memory of its own; ptr: where the CPU sees it, if it can) */
-static u64 vk_stat_device_bytes;
+extern u64 gfx_stat_card_bytes;   /* (this renderer's allocations: debug_perf_session.c, the fight's line) */
 static VkDeviceSize granularity = 1024;   /* (buffers and images share chunks: bufferImageGranularity) */
 
 static int range_insert(Chunk *c, u32 at, Range r) {
@@ -263,7 +263,7 @@ static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
         if (mappable && vkMapMemory(device, a->mem, 0, VK_WHOLE_SIZE, 0, (void **)&a->ptr) != VK_SUCCESS) a->ptr = NULL;
         if (host && !a->ptr) { vkFreeMemory(device, a->mem, NULL); a->mem = VK_NULL_HANDLE; return 0; }
         a->chunk = -1;
-        vk_stat_device_bytes += mr->size;
+        gfx_stat_card_bytes += mr->size;
         return 1;
     }
     for (u32 i = 0; i < nchunks; i++)
@@ -289,7 +289,7 @@ static int dev_alloc_in(const VkMemoryRequirements *mr, Alloc *a, int host) {
         c->mem = VK_NULL_HANDLE; c->type = ~0u; c->nfree = 0; c->map = NULL;
         return 0;
     }
-    vk_stat_device_bytes += CHUNK_SIZE;
+    gfx_stat_card_bytes += CHUNK_SIZE;
     a->mem = c->mem;
     a->chunk = (int)at;
     if (at == nchunks) nchunks++;
@@ -300,7 +300,7 @@ static int dev_alloc(const VkMemoryRequirements *mr, Alloc *a) { return dev_allo
 
 static void dev_free(Alloc *a) {
     if (!a->mem) return;
-    if (a->chunk < 0) { vkFreeMemory(device, a->mem, NULL); vk_stat_device_bytes -= a->size; }
+    if (a->chunk < 0) { vkFreeMemory(device, a->mem, NULL); gfx_stat_card_bytes -= a->size; }
     else chunk_give(&chunks[a->chunk], a->off, a->size);
     memset(a, 0, sizeof *a);
 }
@@ -317,7 +317,7 @@ static void chunks_give_back(void) {
     Chunk *c = &chunks[empty];
     vkFreeMemory(device, c->mem, NULL);
     c->mem = VK_NULL_HANDLE; c->type = ~0u; c->nfree = 0; c->map = NULL;
-    vk_stat_device_bytes -= CHUNK_SIZE;
+    gfx_stat_card_bytes -= CHUNK_SIZE;
     vk_stat_chunks_back++;
 }
 
@@ -4052,6 +4052,7 @@ typedef struct Pipe {
 static Pipe *pipes[PIPE_SLOTS];   /* (pipes_lock: the drawing thread and the warm threads put pipelines in) */
 static SRWLOCK pipes_lock = SRWLOCK_INIT;
 static u32 npipes;
+extern u32 gfx_stat_pipelines;   /* (npipes, for the fight's line) */
 static void warm_list_pipe(const Pipe *e);
 static u64 vk_stat_pipeline_failures, vk_stat_skip_pipeline;
 static volatile LONG64 pipeline_ns;   /* (the makers' time making pipelines) */
@@ -4183,7 +4184,7 @@ static VkPipeline get_pipeline(const PipeKey *k, const VShader *vs, const VShade
                 e->wps = ps ? (WarmKey){ps->hash, ps->table_hash, ps->vs_outputs, SHADER_PIXEL} : (WarmKey){0, 0, 0, ~0u};
             }
             pipes[h] = e;
-            npipes++;
+            gfx_stat_pipelines = ++npipes;
             made = 1;
         }
         ReleaseSRWLockExclusive(&pipes_lock);
@@ -5432,7 +5433,7 @@ static LONG warm_one(u32 i, int keep) {
             if (!memcmp(&pipes[h]->key, &key, sizeof key)) found = pipes[h];
         if (!found && npipes < PIPE_SLOTS / 2) {   /* (room left for the game's own) */
             pipes[h] = e;
-            npipes++;
+            gfx_stat_pipelines = ++npipes;
             put = 1;
         }
         ReleaseSRWLockExclusive(&pipes_lock);
@@ -8126,7 +8127,7 @@ static void vk_status_lines(void) {
                     "%llu shaders (%llu failed), %llu pipelines (%llu failed; %.1f s making them), %llu MB uploaded (%llu reused); %llu compute launches (%llu run, %llu skipped), %u resident regions (%llu made, %llu taken again, %llu given up, %llu copies, %llu flushed), %llu programs learned, %llu waits for results; "
                     "time in draws %.1f s, launches %.1f s, presents %.1f s (of it waiting for the GPU %.1f s), %llu upload blocks in the card's memory\n",
             card, gfx_stat_presented, vk_stat_presents_skipped, gfx_stat_clears, vk_stat_masked_clears, vk_stat_clears_skipped, gfx_stat_blits, vk_stat_blits_skipped,
-            nsurfaces, ntextures, vk_stat_textures, vk_stat_cpu_decoded, vk_stat_device_bytes >> 20, vk_stat_draws, vk_stat_drawn, vk_stat_passes, vk_stat_skip_shader, vk_stat_skip_pipeline,
+            nsurfaces, ntextures, vk_stat_textures, vk_stat_cpu_decoded, gfx_stat_card_bytes >> 20, vk_stat_draws, vk_stat_drawn, vk_stat_passes, vk_stat_skip_shader, vk_stat_skip_pipeline,
             vk_stat_skip_target, vk_stat_skip_topology, vk_stat_skip_other, vk_stat_shaders, vk_stat_shader_failures, vk_stat_pipelines, vk_stat_pipeline_failures, pipeline_ns / 1e9,
             vk_stat_upload_bytes >> 20, vk_stat_reused, vk_stat_dispatches, vk_stat_dispatched, vk_stat_skip_compute, nresidents,
             vk_stat_residents_made, vk_stat_resident_refills, vk_stat_residents_retired, vk_stat_resident_copies, vk_stat_resident_flushed,
@@ -8670,7 +8671,7 @@ static const GfxBackend *start_undo(void) {
         }
         memset(chunks, 0, sizeof chunks);
         nchunks = 0;
-        vk_stat_device_bytes = 0;
+        gfx_stat_card_bytes = 0;
         if (pipeline_cache) vkDestroyPipelineCache(device, pipeline_cache, NULL);
         if (cs_layout) vkDestroyPipelineLayout(device, cs_layout, NULL);
         if (gfx_layout) vkDestroyPipelineLayout(device, gfx_layout, NULL);

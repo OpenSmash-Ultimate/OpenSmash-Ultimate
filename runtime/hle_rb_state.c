@@ -3020,7 +3020,7 @@ static void undo_window(u32 n) {
 
 /* (hle_rb_core.c: a line now and then) What the states hold: the shadow (one copy of guest memory: the newest state),
  * the older states' undo records, and their host state (thread stacks). */
-void rb_ring_memory(char *buf, size_t size) {
+unsigned rb_ring_memory(char *buf, size_t size) {   /* (returns: MB committed in all) */
     u64 present = 0, stacks = 0, entries = 0, used = 0, unc = 0;
     for (u32 i = 0; i < nchunks; i++) {
         const Chunk *c = chunk_map[chunk_ids[i]];
@@ -3040,6 +3040,7 @@ void rb_ring_memory(char *buf, size_t size) {
              "written pages found unchanged at a save %lld of %lld (%.1f%%: no undo entry)",
              ((unsigned long long)nchunks * CH_PAGES - unc) >> 8, nchunks, present >> 8, (unsigned long long)lazy_pages >> 8, lazy_filled, lazy_lost, ring_count,
              used >> 8, (unsigned long long)undo_committed >> 8, entries >> 20, undo_trims, stacks >> 20, wr_same, wr, wr ? 100.0 * (double)wr_same / (double)wr : 0.0);
+    return (unsigned)(((((u64)nchunks * CH_PAGES - unc + (u64)undo_committed) << 12) + entries + stacks) >> 20);
 }
 
 /* Keeps the newest `keep` states (the rest dropped). */

@@ -1727,7 +1727,7 @@ static void net_deliver(u32 now, int force) {
     }
     while (net_low - net_key0 < 1u << 20 && net_got[net_low - net_key0]) net_low++;
 }
-void rb_ring_memory(char *buf, size_t size);   /* (hle_rb_state.c) */
+unsigned rb_ring_memory(char *buf, size_t size);   /* (hle_rb_state.c; returns MB) */
 void rb_prof_report(const char *when); void rb_prof_reset(void); static int rb_prof_bench(void) { const char *e = getenv("SSBU_RB_PROF"); return e && *e == '1'; }   /* (hle_rb_state.c: every save's and load's parts, round 5) */
 static int early_send_on(void); static long long early_sends, early_skipped;   /* (SSBU_RB_EARLY_SEND, below) */
 /* (SSBU_RB_REPORT_AT, tests) What the rollbacks cost so far in this fight: net_report's cost lines, without ending anything. */
@@ -5513,6 +5513,8 @@ static void perf_net_over(void) {
     static const char *const END[3] = {"normal", "time", "left"};
     PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, MS.ready && MS.end >= 0 && MS.end < 3 ? END[MS.end] : NULL};
+    char m[768];
+    n.mem_mb = rb_ring_memory(m, sizeof m);
     perf_fight_net(&n);
 }
 /* ... and while it runs, once a second: a copy in this program's memory, for a fight that a crash cuts off */

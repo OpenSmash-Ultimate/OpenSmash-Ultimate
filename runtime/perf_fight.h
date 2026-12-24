@@ -8,6 +8,7 @@ typedef struct {
     long long first_desync;                     /* the fight's frame of the first difference (desyncs > 0) */
     unsigned long long match;                   /* the same number on both sides' PCs, 0 when no seed was agreed */
     const char *end;                            /* "normal", "time", "left" or NULL */
+    unsigned mem_mb;                            /* what the rollback states hold in memory (at the fight's end alone) */
 } PerfFightNet;
 void perf_fight_setup(int idx, unsigned long long chara, unsigned long long stage);
 int perf_loading(void);   /* 1: a match is set up and its fight has not begun (0 without SSBU_PERF_FIGHTS) */

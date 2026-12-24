@@ -27,6 +27,9 @@ void perf_shader_wait(double ms);
 static int key(unsigned long long c, char *out, size_t cap) { snprintf(out, cap, "%s", c == 1 ? "mario" : "fox"); return c != 9; }
 static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
 static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage); perf_fight_setup(1, 2, 0); perf_fight_setup(2, 9, 0); perf_fight_setup(9, 9, 0); }
+extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);
+extern unsigned gfx_stat_pipelines;
+static unsigned long long card(void) { return 900ull << 20; }
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
     perf_fight_keys(key);
@@ -49,16 +52,18 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 100; i++) { perf_rb_catch(i == 7 ? 6 : 2, i < 99 ? 3 : 20); perf_fight_rtt(i < 90 ? 60 : 90); }
     perf_shader_wait(12); show(30);
     perf_fight_flag(0, 1, 7);
-    PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal"};
+    PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal", 710};
+    gfx_stat_card_bytes = 1536ull << 20; gfx_stat_pipelines = 15752;   /* (Vulkan's) */
     perf_fight_net(&n);
     show(100);
     /* the second: offline, another stage */
+    gfx_stat_card_bytes = 0; gfx_stat_pipelines = 0; gfx_card_ask = card;   /* (Direct3D 11's: asked after a fight alone) */
     setup(1); show(10); perf_fight_flag(1, 0, ~0u); show(12); Sleep(90); show(8); perf_fight_flag(0, 0, 0); show(100);
     /* the same match's sudden death */
     perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(100);
     /* the third: rollback again, the counters of the skipped refreshes go on; closed in it */
     setup(0); show(5); perf_fight_flag(1, 1, 7); show(10);
-    n.slipped = 45; n.desyncs = 0; n.end = 0; perf_fight_net(&n);
+    n.slipped = 45; n.desyncs = 0; n.end = 0; n.mem_mb = 0; perf_fight_net(&n);
     if (argc > 1) perf_session_clean_exit();
     return 0;
 }
@@ -114,6 +119,8 @@ class PerfFights(unittest.TestCase):
         self.assertTrue(55 <= a['frames'] <= 62 and sum(a['hist'].values()) == a['frames'], a)
         self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
         self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)
+        self.assertEqual([[x.get(k) for k in ('card_mb', 'rb_mem_mb', 'pipelines')] for x in f], [[1536, 710, 15752], [900, None, None], [900, None, None], [None, None, None]],
+                         'what the card, the states and the pipelines hold; Direct3D is not asked as the game closes')
         self.assertNotIn('load_s', c)
         self.assertEqual((b['ft_max_at'], b['ft_max'] >= 80), (12, True), 'the longest frame, counted from the first after GO')
         self.assertNotIn('stage_id', b, 'not known: left out')
