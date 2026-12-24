@@ -235,6 +235,8 @@ class LauncherFetch(unittest.TestCase):
                 rate = rates.pop(0) if len(rates) > 1 else rates[0]
                 if isinstance(rate, Exception):
                     raise rate
+                if at >= len(body):
+                    raise lf.urllib.error.HTTPError(req.full_url, 416, "Range Not Satisfiable", {}, None)
                 self.rate, self.stop = rate if isinstance(rate, tuple) else (rate, None)
                 self.rest, self.timeout, self.given = memoryview(body)[at:], timeout, 0
                 self.status = 206 if at else 200
@@ -258,9 +260,11 @@ class LauncherFetch(unittest.TestCase):
                 return out
         logs = []
 
+        parts = lambda r, timeout: Answer(r, timeout), lambda: clock[0], lambda s: clock.__setitem__(0, clock[0] + s)
+
         def run():
-            return lf.steady("https://github.com/x", logs.append, opened=lambda r, timeout: Answer(r, timeout), now=lambda: clock[0],
-                             sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+            return lf.steady("https://github.com/x", logs.append, opened=parts[0], now=parts[1], sleep=parts[2])
+        run.parts = parts
         return run, logs, asked, clock, body
 
     def test_steady_good_line(self):
@@ -324,9 +328,42 @@ class LauncherFetch(unittest.TestCase):
         get, _ = self.release(LINUX)
         said = []
         with mock.patch.object(lf, "download", get), \
-                mock.patch.object(lf, "steady", lambda url, log, limit=None: said.append(url) or get(url)):
+                mock.patch.object(lf, "kept", lambda url, root, sha, log: said.append(url) or get(url)):
             self.assertIsNotNone(lf.fetch_release(self.root, "linux-x64", get, force=True, log=lambda s: None))
         self.assertEqual([u.rsplit("/", 1)[1] for u in said], ["OpenSmash-linux-x64.tar.gz"])
+
+    def test_part_kept_for_the_next_try(self):
+        body, sha = b"y" * (20 << 20), hashlib.sha256(b"y" * (20 << 20)).hexdigest()
+        cache = os.path.join(self.root, "build", "cache")
+        part = os.path.join(cache, f"launcher_{sha}.partial")
+
+        def go(*rates, body=body):
+            """one update's try over a line like that: (the file or None, the Range of each connection)"""
+            clock_run, logs, asked, clock, _ = self.line(*rates, body=body)
+            opened, now, sleep = clock_run.parts
+            get = lambda url, log, data: lf.steady(url, log, opened=opened, now=now, sleep=sleep, data=data)
+            try:
+                return lf.kept("https://github.com/x", self.root, sha, logs.append, get), asked
+            except lf.Error:
+                return None, asked
+        got, asked = go(15 << 10)   # (15 KB/s: 13 MB in 15 minutes)
+        self.assertIsNone(got)
+        size = os.path.getsize(part)
+        self.assertGreater(size, 10 << 20)
+        got, asked = go(4 << 20)
+        self.assertEqual((got, asked), (body, [f"bytes={size}-"]))   # (only the rest)
+        self.assertFalse(os.path.exists(part))
+        for damaged in (b"z" * (5 << 20), b"z" * (30 << 20)):   # (other bytes; more of them than the file has)
+            os.makedirs(cache, exist_ok=True)
+            with open(part, "wb") as f:
+                f.write(damaged)
+            self.assertEqual(go(4 << 20)[0], body)
+            self.assertFalse(os.path.exists(part))
+        other = os.path.join(cache, "launcher_" + "0" * 64 + ".partial")   # (another release's)
+        with open(other, "wb") as f:
+            f.write(b"z" * (5 << 20))
+        self.assertEqual(go(4 << 20), (body, [None]))
+        self.assertFalse(os.path.exists(other))
 
     def test_release_without_this_platform(self):
         get, _ = self.release(MAC, key="macos-arm64", name="OpenSmash-macos-arm64.tar.gz")

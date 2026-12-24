@@ -83,14 +83,16 @@ def download(url):
 
 
 def steady(url, log=print, limit=None, what="the OpenSmash launcher", opened=urllib.request.urlopen, now=time.monotonic,
-           sleep=time.sleep):
+           sleep=time.sleep, data=None):
     """a file of github.com: says how far it is and how fast; a connection that stands still or
     crawls is given up and the file goes on over a new one, where it stopped; Error after limit seconds in all.
     (0.6.4: a tester's update stood 40 minutes here, without a word, on a line that had just brought 18 MB in 2 s:
-    urlopen's time-out is for each wait for data, not for the whole file.)"""
+    urlopen's time-out is for each wait for data, not for the whole file.) data: a bytearray with the file's first part,
+    if any is there already; what came stays in it after an Error."""
     if not url.startswith("https://github.com/"):
         raise Error(f"not a GitHub address: {url}")
-    t0, data, total, left, why, limit = now(), bytearray(), 0, RECONNECTS, "", limit or LIMIT
+    data = bytearray() if data is None else data
+    t0, total, left, why, limit = now(), 0, RECONNECTS, "", limit or LIMIT
 
     def late():
         return Error(f"{url}: not complete after {(now() - t0) / 60:.0f} minutes ({len(data) / 2**20:.0f}"
@@ -137,6 +139,9 @@ def steady(url, log=print, limit=None, what="the OpenSmash launcher", opened=url
                     left = RECONNECTS
         except (OSError, http.client.HTTPException) as e:   # (a time-out is one too)
             why = str(e) or type(e).__name__
+            if isinstance(e, urllib.error.HTTPError) and e.code == 416 and data:
+                data.clear()   # (the file has no more bytes after these: they are not its first part)
+                continue
             if len(data) - first >= 1 << 20:   # (it brought a good piece: the tries begin again)
                 left = RECONNECTS
             if not left or (isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429):
@@ -148,6 +153,38 @@ def steady(url, log=print, limit=None, what="the OpenSmash launcher", opened=url
         sleep((10, 5, 2)[min(left, 3) - 1])
         left -= 1
         log(f"{what}: {why}; going on over a new connection, from {len(data) / 2**20:.0f} MB")
+
+
+def kept(url, root, sha, log=print, get=steady):
+    """steady's file with this SHA-256, going on from what an earlier try left in build/cache (0.6.4: a line of half a Mbit
+    brings the launcher in more than LIMIT; each update began again from nothing). The part's name is the file's SHA-256:
+    another release's part is never joined to it, and goes."""
+    path, data = stamp(root, f"launcher_{sha}.partial"), bytearray()
+    folder = os.path.dirname(path)
+    for name in os.listdir(folder) if os.path.isdir(folder) else ():
+        if re.fullmatch(r"launcher_[0-9a-f]{64}\.partial", name) and name != os.path.basename(path):
+            os.remove(os.path.join(folder, name))
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            data += f.read()
+        log(f"the OpenSmash launcher: going on from the {len(data) / 2**20:.0f} MB an earlier try left")
+    had = bool(data)
+    try:
+        whole = get(url, log, data=data)
+        if had and hashlib.sha256(whole).hexdigest() != sha:
+            log("the OpenSmash launcher: the part left by an earlier try was damaged; from the start again")
+            data = bytearray()
+            whole = get(url, log, data=data)
+    except BaseException:   # (stopped by the player too)
+        if len(data) >= 1 << 20:
+            os.makedirs(folder, exist_ok=True)
+            with open(path + ".new", "wb") as f:
+                f.write(data)
+            os.replace(path + ".new", path)
+        raise
+    if os.path.exists(path):
+        os.remove(path)
+    return whole
 
 
 def pick(manifest, key):
@@ -368,7 +405,7 @@ def fetch_release(root, key, get=download, force=False, log=print, dry_run=False
         log(f"would download the OpenSmash launcher {version} ({name})")
         return None
     url = ASSET.format(version=version, name=name)
-    data = steady(url, log) if get is download else get(url)
+    data = kept(url, root, sha, log) if get is download else get(url)
     if hashlib.sha256(data).hexdigest() != sha:
         raise Error(f"{name} does not match the SHA-256 its release names: not used")
     path = unpack(data, key, root)

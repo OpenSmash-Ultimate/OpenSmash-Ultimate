@@ -30,6 +30,7 @@ A step whose result is there already is skipped, so running it again carries on 
 import argparse
 import glob
 import hashlib
+import http.client as http_client   # (http is a function here)
 import json
 import os
 import platform
@@ -420,11 +421,14 @@ def http(url, accept="*/*"):
                 body += chunk
                 if time.monotonic() > end:
                     return 0, None, f"no whole answer in {ASK_LIMIT} s"
+            want = r.headers.get("Content-Length") or ""   # (read1 ends without an error when the line is cut)
+            if want.isdigit() and len(body) != int(want):
+                return 0, None, f"the answer was cut short ({len(body)} of {want} bytes)"
             return r.status, bytes(body), None
     except urllib.error.HTTPError as e:
         return e.code, None, f"HTTP {e.code}"
-    except (urllib.error.URLError, OSError) as e:
-        return 0, None, str(getattr(e, "reason", e))
+    except (urllib.error.URLError, OSError, http_client.HTTPException) as e:
+        return 0, None, str(getattr(e, "reason", None) or e or type(e).__name__)
 
 
 def api(url):

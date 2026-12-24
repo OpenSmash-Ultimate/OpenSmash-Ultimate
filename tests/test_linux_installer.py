@@ -918,6 +918,35 @@ class LauncherTests(unittest.TestCase):
 
 
 @unittest.skipUnless(BASH, 'needs bash')
+class AnswerTests(unittest.TestCase):
+    def ask(self, head, body):
+        """http()'s answer from a server on this PC that sends these bytes and hangs up"""
+        import socket
+        import threading
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def serve():
+                with server.accept()[0] as c:
+                    c.recv(4096)
+                    c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + head + b"\r\n" + body)
+            t = threading.Thread(target=serve)
+            t.start()
+            try:
+                with unittest.mock.patch.dict(os.environ, {"no_proxy": "*"}):
+                    return il.http(f"http://127.0.0.1:{server.getsockname()[1]}/")
+            finally:
+                t.join()
+
+    def test_whole(self):
+        self.assertEqual(self.ask(b"Content-Length: 5\r\n", b"12345"), (200, b"12345", None))
+        self.assertEqual(self.ask(b"", b"123"), (200, b"123", None))   # (no length said)
+
+    def test_cut_short(self):
+        self.assertEqual(self.ask(b"Content-Length: 50\r\n", b"12345"), (0, None, "the answer was cut short (5 of 50 bytes)"))
+        code, body, error = self.ask(b"Transfer-Encoding: chunked\r\n", b"32\r\n12345")
+        self.assertEqual((code, body), (0, None))
+        self.assertTrue(error)
+
+
 class ScriptSyntaxTests(unittest.TestCase):
     def test_bash_syntax(self):
         scripts = [ROOT / n for n in il.LAUNCHERS] + sorted((ROOT / 'tools' / 'linux' / 'bundle').rglob('*.sh'))
