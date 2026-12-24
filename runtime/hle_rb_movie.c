@@ -25,7 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
 #include <windows.h>
 
 int kernel_rb_switch(void);          /* (kernel.c: SSBU_RB, rollback online, or run-ahead) */
