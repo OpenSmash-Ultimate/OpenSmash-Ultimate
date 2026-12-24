@@ -2218,6 +2218,8 @@ def build(a):
         data_check.finish()
     if MACOS and current:
         mac_shader_texts()
+    if LINUX and current:
+        tidy_objects(ahead)
     if not LINUX and not MACOS:
         # the Vulkan renderer's shader translator (glslang, ssbu_glslang.dll beside the program): fetched once,
         # made again when stale; without it Vulkan does not start and Direct3D 11 draws, so a failure is not fatal
@@ -2303,6 +2305,21 @@ def unpack_objects():
     linux_toolchain()   # (tools/linux on the path)
     import objstore
     objstore.unpack(ROOT, log=lambda line: log("  " + line))
+
+
+def tidy_objects(ahead=None):
+    """Linux, the program up to date: what a build killed while it packed or unpacked its objects left (hundreds of MB) goes now,
+    not at the next one that has something to do (tools/linux/objstore.py tidy)."""
+    if ahead:   # (it unpacked them, and may still write some)
+        ahead.finish()
+    here = os.path.join(ROOT, "tools", "linux")
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import objstore
+        objstore.tidy(ROOT, log=lambda line: log("  " + line))
+    except Exception as e:
+        log(f"  (disk space: {e})")
 
 
 class RuntimeAhead:

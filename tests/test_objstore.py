@@ -113,6 +113,59 @@ class Store(unittest.TestCase):
             self.unpack()
         self.assertEqual(self.all(), packed)   # (what it had written is gone again)
 
+    def tidy(self, **env):
+        with mock.patch.dict(os.environ):
+            for n in ("SSBU_STORE_OBJECTS", "OPENSMASH_SAVE_DISK_DEFAULT"):
+                os.environ.pop(n, None)
+            os.environ.update(env)
+            return objstore.tidy(str(self.tree), self.said.append)
+
+    def test_nothing_to_build_after_a_kill(self):
+        self.pack()
+        packed = self.all()
+        self.said.clear()
+        self.assertEqual(self.tidy(), 0)
+        self.assertEqual((self.all(), self.said), (packed, []))   # (nothing left behind: nothing done, nothing said)
+        big = [n for n, size in OBJECTS.items() if size >= objstore.MIN_SIZE]
+        def half(*names):
+            for n in names:
+                (self.tree / n).write_bytes(b"half")
+        half(*(n + ".new" for n in big))                    # (killed while it unpacked, before the names)
+        self.tidy()
+        self.assertEqual(self.all(), packed)
+        for n in big:                                       # (after the names, some of the packed ones gone)
+            data, date = self.before[n]
+            (self.tree / n).write_bytes(data)
+            os.utime(self.tree / n, ns=(date * 1000, date * 1000))
+        os.remove(self.tree / (big[0] + ".zst"))
+        self.assertGreater(self.tidy(), 0)
+        self.assertEqual(self.all(), packed)
+        self.unpack()
+        half(*(n + ".zst.new" for n in big))                # (while it packed)
+        self.tidy()
+        self.assertEqual(self.all(), packed)
+        self.unpack()
+        half(big[0] + ".zst.new")
+        self.assertEqual(self.tidy(SSBU_STORE_OBJECTS="0"), 0)   # (not packed: only the half one goes)
+        self.assertEqual(self.all(), self.before)
+        half(big[0] + ".new")
+        with mock.patch.object(objstore.os, "remove", side_effect=PermissionError(13, "x")):
+            self.assertEqual(self.tidy(), 0)                # (never a reason to fail)
+
+    def test_the_quick_way_out_tidies(self):
+        import build_game as B
+        self.pack()
+        packed = self.all()
+        (self.tree / "build-linux/rt/host.o.new").write_bytes(b"half")
+        ahead = mock.Mock()
+        with mock.patch.multiple(B, ROOT=str(self.tree), log=self.said.append), mock.patch.dict(os.environ):
+            os.environ.pop("SSBU_STORE_OBJECTS", None)
+            B.tidy_objects(ahead)
+        ahead.finish.assert_called_once_with()
+        self.assertEqual(self.all(), packed)
+        text = (ROOT / "tools" / "build_game.py").read_text(encoding="utf-8")
+        self.assertIn("    if LINUX and current:\n        tidy_objects(ahead)\n", text)
+
     def test_after_a_link(self):
         with mock.patch.dict(os.environ), mock.patch.object(objstore, "pack", return_value=7) as pack:
             for n in ("SSBU_STORE_OBJECTS", "OPENSMASH_SAVE_DISK_DEFAULT"):

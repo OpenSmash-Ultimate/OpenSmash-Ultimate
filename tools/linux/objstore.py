@@ -70,6 +70,12 @@ def sync():
         os.sync()
 
 
+def drop_half_written(tree):
+    """What a run killed while it packed or unpacked left aside: the object is whole under one of its two names."""
+    for left in [*files(tree, ".o.new"), *files(tree, ".o" + END + ".new")]:
+        os.remove(left)
+
+
 def pack(tree=ROOT, log=print):
     """Every object packed: the bytes given back. Never a reason to fail the build that made them."""
     try:
@@ -96,8 +102,7 @@ def pack(tree=ROOT, log=print):
 
 def unpack(tree=ROOT, log=print):
     """Every packed object there again: how many. A full disk is raised (nothing is lost); a packed one that cannot be read goes."""
-    for left in [*files(tree, ".o.new"), *files(tree, ".o" + END + ".new")]:   # (a run killed while it wrote)
-        os.remove(left)
+    drop_half_written(tree)
     some = sorted(files(tree, ".o" + END))
     if not some:
         return 0
@@ -133,14 +138,25 @@ def unpack(tree=ROOT, log=print):
     return n
 
 
-def after_link(tree):
+def tidy(tree=ROOT, log=print):
+    """A build with nothing to do (build_game.py): what one killed on the way left goes, and packing that was cut short is finished;
+    where neither is, only the folders are read. Never a reason to fail."""
+    try:
+        drop_half_written(tree)
+        return after_link(tree, log)
+    except Exception as e:
+        log(f"(the objects stay as they are: {e})")
+        return 0
+
+
+def after_link(tree, log=print):
     """build_linux.py, once the program is linked."""
     if os.environ.get("SSBU_STORE_OBJECTS", "").strip() == "0":
         return 0
     if os.path.dirname(HERE) not in sys.path:
         sys.path.insert(0, os.path.dirname(HERE))
     import save_disk
-    return pack(tree) if save_disk.saving(tree, write=False) else 0
+    return pack(tree, log) if save_disk.saving(tree, write=False) else 0
 
 
 if __name__ == "__main__":
