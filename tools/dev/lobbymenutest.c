@@ -31,6 +31,10 @@
  *                  frames until the keyboard is open: "ok"
  *   oskstate       a frame, then "oskstate EDITING ROW COL|TEXT" (EDITING: 1 the game's text box is open)
  *   oskresult SECS wait for the game's answer: "oskresult OK|TEXT" (OK 1 typed, 0 cancelled; "oskresult pending")
+ *   wait STATE TRIES DONE TOTAL LEFT CODE [WHY]   the wait for the shaders before the first picture (menu_shader_wait; STATE:
+ *                  gpu_backend.h's number; "wait off": over), then a frame: "wait CHOSEN BLOCKS" (what the player had chosen
+ *                  before it; whether the game's input is held back)
+ *   shapes FILE    the menu drawn at 1920 x 1080 into FILE: "R x y w h colour" and "T x y size colour text" lines: "ok"
  *   quit           ends (net_relay.c's exit handler sends LEAVE)
  * Anything else: "error". */
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
@@ -179,9 +183,18 @@ void ldn_list_end(u32 seq) { (void)seq; }
 /* The overlay: the text the menu draws, kept while "draw" asks for it. */
 static char drawn[64][700];
 static int ndrawn, drawing;
-void ovl_rect(float x, float y, float w, float h, unsigned color) { (void)x; (void)y; (void)w; (void)h; (void)color; }
+static FILE *shapes;
+void ovl_rect(float x, float y, float w, float h, unsigned color) { if (shapes) fprintf(shapes, "R %.1f %.1f %.1f %.1f %08x\n", x, y, w, h, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) {
-    (void)x; (void)color;
+    if (shapes) {   /* (its lines one by one; the return is the y below the last, as gpu_overlay.c's) */
+        for (;; s++) {
+            size_t n = strcspn(s, "\n");
+            fprintf(shapes, "T %.1f %.1f %.1f %08x %.*s\n", x, y, size, color, (int)n, s);
+            y += size;
+            if (!s[n]) return y;
+            s += n;
+        }
+    }
     if (drawing && ndrawn < (int)(sizeof drawn / sizeof *drawn)) snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", s);
     return y + size;
 }
@@ -362,6 +375,21 @@ int main(int argc, char **argv) {
         else if (!strcmp(what, "rows")) cmd_rows();
         else if (!strcmp(what, "draw")) cmd_draw();
         else if (!strcmp(what, "toast")) cmd_toast();
+        else if (!strcmp(line, "wait off")) { int c = menu_shader_wait(NULL); frame(); say("wait %d %d", c, menu_blocks_input()); }
+        else if (!strcmp(what, "wait")) {
+            ShaderPrep p;
+            memset(&p, 0, sizeof p);
+            if (sscanf(line, "wait %d %d %d %d %d %15s %159[^\n]", &p.state, &p.tries, &p.done, &p.total, &p.left_s, p.code, p.why) < 6) { say("error"); continue; }
+            int c = menu_shader_wait(&p);
+            frame();
+            say("wait %d %d", c, menu_blocks_input());
+        }
+        else if (!strcmp(what, "shapes") && sscanf(line, "shapes %399s", arg) == 1) {
+            shapes = fopen(arg, "wb");
+            if (shapes) { menu_draw(1920, 1080); fclose(shapes); }
+            shapes = NULL;
+            say("ok");
+        }
         else if (!strcmp(what, "mouse")) {
             int x = 0, y = 0, w = 1920, h = 1080;
             if (sscanf(line, "mouse %d %d %d %d", &x, &y, &w, &h) < 2) { say("error"); continue; }

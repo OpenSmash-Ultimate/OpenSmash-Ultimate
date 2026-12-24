@@ -500,6 +500,7 @@
     "CHECKING THE SHADERS": "シェーダーを確認中",
     "The shaders could not be prepared.": "シェーダーを準備できませんでした。",
     "The shaders could not be prepared. Press to see why.": "シェーダーを準備できませんでした。押すと理由を表示します。",
+    "The game starts by itself when they are done.": "準備が終わると、ゲームは自動で始まります。",
     "Play opens when they are done.": "完了するとプレイできます。",
     "PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.": "このままプレイ：不足しているシェーダーはロード画面で作成されるため、ロードが長くなります。",
     "The shaders are prepared after the build, before the first start: Play opens when they are done.": "シェーダーはビルド後、最初の起動の前に準備されます。完了するとプレイできます。",
