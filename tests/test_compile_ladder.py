@@ -740,16 +740,25 @@ class WindowsLadderTests(made_up.Folder):
             if not any(a.startswith('/FI') for a in argv):
                 return real(argv, limit, stop, **kw)
             t0 = time.monotonic()
+            headers.append(len(procs))
 
             def ctrl_c():   # (the pressed key, a second into the try with the header)
                 if time.monotonic() - t0 > 1:
                     raise KeyboardInterrupt
             return real(argv, ctrl_c, stop, **kw)
-        t0 = time.time()
-        with mock.patch.object(ladder, 'run', interrupted), self.assertRaises(KeyboardInterrupt), \
-                mock.patch.dict(os.environ, LIMIT), contextlib.redirect_stdout(io.StringIO()):
+        procs, headers, popen = [], [], subprocess.Popen
+
+        def kept(*a, **kw):
+            procs.append(popen(*a, **kw))
+            return procs[-1]
+        with mock.patch.object(ladder, 'run', interrupted), mock.patch.object(subprocess, 'Popen', kept), \
+                self.assertRaises(KeyboardInterrupt), mock.patch.dict(os.environ, LIMIT), contextlib.redirect_stdout(io.StringIO()):
             recomp.compile_dir(str(self.module), 2)
-        self.assertLess(time.time() - t0, 30)
+        # (stopped at once: the compile with the header was ended before it was over, which takes it a minute; no clock,
+        # which a busy PC's own slowness breaks)
+        slow = [p for p in procs[headers[0]:] if any(str(a).startswith('/FI') for a in p.args)]
+        self.assertEqual(len(slow), 1)
+        self.assertNotIn(slow[0].poll(), (None, 0))
         self.assertEqual([bool([a for a in args if a.startswith('/FI')]) for args in self.cc.commands()
                           if any(a.endswith('g0001.c') for a in args)], [False, True])
         self.assertEqual(self.left_behind(), [])
