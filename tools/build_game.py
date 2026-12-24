@@ -549,7 +549,7 @@ class DataCheck:
 
     @staticmethod
     def wanted():
-        return not LINUX and os.environ.get("SSBU_VERIFY_LATER", "1").strip() != "0"
+        return os.environ.get("SSBU_VERIFY_LATER", "1").strip() != "0"
 
     def start(self):
         self.started, self.before = time.time(), self.digest()
@@ -558,7 +558,7 @@ class DataCheck:
         env = dict(os.environ)
         env.setdefault("SSBU_VERIFY_JOBS", "2")   # (the disk is its limit; the processors are the build's)
         self.proc = subprocess.Popen(self.args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                     encoding="utf-8", errors="replace", **({"start_new_session": True} if MACOS else {}))
+                                     encoding="utf-8", errors="replace", **({"start_new_session": True} if MACOS or LINUX else {}))
         atexit.register(self.stop)   # (a build that fails does not leave it running)
         self.thread = threading.Thread(target=self.follow, daemon=True)
         self.thread.start()
@@ -587,7 +587,7 @@ class DataCheck:
 
     def stop(self):
         if self.proc.poll() is None:   # (with its worker processes)
-            if MACOS:   # (a session of its own: start)
+            if MACOS or LINUX:   # (a session of its own: start)
                 with contextlib.suppress(OSError):
                     os.killpg(self.proc.pid, signal.SIGTERM)
                 return
@@ -649,10 +649,10 @@ def replace_changed_nros():
 
 
 def trim_plain_copy():
-    """(Windows and macOS, SSBU_TRIM with nsp; 0.6.4) The plain copy of an .nsz (dump\\nsz, about 3.7 GB) is not read by the build:
+    """(SSBU_TRIM with nsp; 0.6.4) The plain copy of an .nsz (dump\\nsz, about 3.7 GB) is not read by the build:
     given back before the compile instead of after it - the install's peak is that much lower. The line that says so,
     or None. Never a reason to fail the build."""
-    if LINUX or "nsp" not in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
+    if "nsp" not in {w.strip().lower() for w in os.environ.get("SSBU_TRIM", "").replace(",", " ").split()}:
         return None
     try:
         import trim
@@ -1917,7 +1917,7 @@ def build(a):
     if old:
         upgrade_old_folder(old, game, the_program()[2], keys)
 
-    ahead = MacAhead(getattr(a, "game_dll", False)) if MACOS and not a.prepare_only and not (exefs_done and romfs_done) else None
+    ahead = RuntimeAhead(getattr(a, "game_dll", False)) if (MACOS or LINUX) and not a.prepare_only and not (exefs_done and romfs_done) else None
     log(shown("\n[4/9] Copy the game's program (dump\\exefs)"))
     if exefs_done:
         if game:
@@ -2083,7 +2083,12 @@ def build(a):
             log(f"  {jobs} jobs at a time, for {gb:.0f} GB of RAM" + (f" and {os.cpu_count()} processor threads" if jobs != gen_jobs else "")
                 if gb else f"  {jobs} jobs at a time (the RAM size is unknown)")
         if LINUX:
-            build_linux_program(jobs, dll, gen_jobs)
+            if data_check and data_check.merged():   # (its search reads the data and may change the map: shaders_early)
+                os.environ.pop("SSBU_SHADERS_EARLY", None)
+            build_linux_program(jobs, dll, gen_jobs, ahead)
+            if data_check and data_check.finish():
+                build_linux_program(jobs, dll, gen_jobs)
+            data_check = None
         elif MACOS:
             build_mac_program(jobs, dll, gen_jobs if a.jobs else mac_writers(gen_jobs), ahead)
             if data_check and data_check.finish():
@@ -2163,9 +2168,9 @@ def online_files(log):
     of.ensure(os.path.dirname(EXE), log=log)
 
 
-def build_linux_program(jobs, dll=False, gen_jobs=None):
+def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
     """build-linux/ssbu: the game's C generated into build/ (gen_jobs processes, else jobs), then compiled and linked
-    for Linux (dll: --game-dll)."""
+    for Linux (dll: --game-dll). ahead: a RuntimeAhead."""
     retry = (f"If the PC ran out of memory, build with fewer jobs at a time: bash install-opensmash.sh --jobs "
              f"{max(1, jobs // 2)}")
     log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
@@ -2174,6 +2179,8 @@ def build_linux_program(jobs, dll=False, gen_jobs=None):
     run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
          "--jobs", str(gen_jobs or jobs), "--generate-only"],
         "The game's code could not be turned into C (see above). " + retry)
+    if ahead:
+        ahead.finish()
     tc = linux_toolchain()
     import isa
     vkd3d = os.path.join(tc.VKD3D_BUILD, "linux")
@@ -2189,16 +2196,17 @@ def build_linux_program(jobs, dll=False, gen_jobs=None):
         "The build failed (see above). " + retry)
 
 
-class MacAhead:
-    """macOS: the part of the build that no game file changes (the runtime and the codecs: build_mac.py --ahead) compiled while
-    the game's files are read, which leaves most processors idle. Whatever comes of it the build is the same: what is not
+class RuntimeAhead:
+    """macOS and Linux: the part of the build that no game file changes (the runtime and the codecs, on Linux vkd3d-shader too:
+    build_mac.py --ahead, build_linux.py --ahead) compiled while the game's files are read, which leaves most processors idle. Whatever comes of it the build is the same: what is not
     there, or not up to date, it compiles as before. SSBU_RUNTIME_AHEAD=0: nothing ahead."""
     def __init__(self, dll=False):
         self.proc = None
         if os.environ.get("SSBU_RUNTIME_AHEAD", "").strip() == "0":
             return
         try:
-            self.proc = subprocess.Popen([sys.executable, os.path.join("tools", "mac", "build_mac.py"), "--ahead", "--port", ROOT,
+            script = [os.path.join("tools", "linux", "build_linux.py"), "--out", "build-linux"] if LINUX else [os.path.join("tools", "mac", "build_mac.py")]
+            self.proc = subprocess.Popen([sys.executable, *script, "--ahead", "--port", ROOT,
                                           *(["--game-dll"] if dll else [])],
                                          cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
@@ -2226,7 +2234,7 @@ def mac_writers(gen_jobs):
 def build_mac_program(jobs, dll=False, gen_jobs=None, ahead=None):
     """build-mac/OpenSmash.app: the game's C generated into build/, then compiled and linked for
     macOS, with the Mac kept from sleeping while this runs (an idle Mac would stop the build). dll:
-    --game-dll. gen_jobs: the processes writing the C, where they are not as many as the compilers. ahead: a MacAhead."""
+    --game-dll. gen_jobs: the processes writing the C, where they are not as many as the compilers. ahead: a RuntimeAhead."""
     rebuild = '"launchers/Build OpenSmash.command"'
     if not os.path.isfile(os.path.join(ROOT, "launchers", "Build OpenSmash.command")):
         rebuild = (os.path.relpath(sys.executable, ROOT) if sys.executable.startswith(ROOT + os.sep) else sys.executable) + \

@@ -19,7 +19,7 @@ class AesCtrTests(unittest.TestCase):
         for counter in (bytes(16), os.urandom(16), os.urandom(8) + b"\xff" * 8, b"\xff" * 16):   # (carries out of the lower half too)
             for size in (0, 1, 15, 16, 17, 4096, 100_003):
                 ours = bytes(aes_ctr.crypt(key, counter, memoryview(data)[:size]))
-                with mock.patch.object(aes_ctr, "_system", return_value=None):
+                with mock.patch.object(aes_ctr, "_system", return_value=None), mock.patch.object(aes_ctr, "_openssl", return_value=None):
                     self.assertEqual(ours, bytes(aes_ctr.crypt(key, counter, memoryview(data)[:size])), (counter.hex(), size))
 
 

@@ -1,5 +1,6 @@
 """AES-128-CTR for tools/nca.py and tools/nsz.py: pycryptodomex's, and on a Mac the system's own (CommonCrypto), which uses
-the Arm processor's AES where pycryptodomex's is plain C there (5.0 against 0.43 GB a second on an M4)."""
+the Arm processor's AES where pycryptodomex's is plain C there (5.0 against 0.43 GB a second on an M4). On Linux OpenSSL's, which
+Python's own hashlib has loaded already (1.4 against 0.42 GB a second on an i5-7400)."""
 import ctypes
 import functools
 import sys
@@ -24,8 +25,44 @@ def _system():
     return make, update, release
 
 
+@functools.lru_cache(maxsize=None)
+def _openssl():
+    """OpenSSL's calls and its AES-128-CTR, or None where they are not (or on another system than Linux)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        lib = ctypes.CDLL("libcrypto.so.3")
+        new, free, cipher, init, update = (lib.EVP_CIPHER_CTX_new, lib.EVP_CIPHER_CTX_free, lib.EVP_aes_128_ctr,
+                                           lib.EVP_EncryptInit_ex, lib.EVP_EncryptUpdate)
+    except (OSError, AttributeError):
+        return None
+    new.argtypes, cipher.argtypes, free.argtypes, free.restype = [], [], [ctypes.c_void_p], None
+    new.restype = cipher.restype = ctypes.c_void_p
+    init.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_char_p] * 2
+    update.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_void_p, ctypes.c_int]
+    aes = cipher()
+    return (new, free, aes, init, update) if aes else None
+
+
+def _openssl_here(key, counter, at, size):
+    calls = _openssl()
+    if not calls or len(key) != 16 or size >= 1 << 30:   # (its lengths are ints)
+        return False
+    new, free, aes, init, update = calls
+    ctx, done = new(), ctypes.c_int()
+    if not ctx:
+        return False
+    try:
+        return (init(ctx, aes, None, bytes(key), bytes(counter)) == 1 and update(ctx, at, ctypes.byref(done), at, size) == 1
+                and done.value == size)
+    finally:
+        free(ctx)
+
+
 def crypt_here(key, counter, at, size):
-    """crypt in place, `size` bytes of memory at address `at`; whether it was done (False: crypt does it)."""
+    """crypt in place, `size` bytes of memory at address `at`; whether it was done (False: crypt does it, on what is there)."""
+    if _openssl():
+        return _openssl_here(key, counter, at, size)
     calls = _system()
     if not calls or int.from_bytes(counter[8:], "big") + (size + 15) // 16 >= 1 << 64:
         return False
@@ -42,7 +79,7 @@ def crypt_here(key, counter, at, size):
 def crypt(key, counter, data):
     """data encrypted, or decrypted (the same in CTR), with the 16-byte big-endian counter its first byte has."""
     # (the system's does not carry from the counter's lower half into the upper one: such a piece is pycryptodomex's)
-    if data and _system():
+    if data and (_system() or _openssl()):
         out = bytearray(data)
         if crypt_here(key, counter, ctypes.addressof(ctypes.c_char.from_buffer(out)), len(out)):
             return out

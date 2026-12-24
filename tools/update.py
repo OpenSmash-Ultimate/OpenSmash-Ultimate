@@ -651,7 +651,7 @@ def verify_jobs():
 def hash_blocks(cfg, block, first, count):
     """The SHA-256s, one after another, of `count` blocks from `first` of the RomFS image `cfg` describes; a block the
     image ends in is hashed with zeros after it."""
-    if sys.platform == "darwin":
+    if sys.platform != "win32":
         import romfs_hash
         return romfs_hash.hash_blocks(cfg, block, first, count)
     img = RomfsImage(cfg)

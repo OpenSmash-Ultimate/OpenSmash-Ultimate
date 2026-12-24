@@ -297,7 +297,8 @@ def runtime_sources():
     return sources
 
 
-def runtime_jobs():
+def runtime_jobs(ahead=False):
+    """The runtime's files to compile; ahead: those alone that do not depend on the game's modules."""
     os.makedirs(GEN, exist_ok=True)
     rt_out = os.path.join(OUT, "rt")
     font = os.path.join(GEN, "overlay_font.h")
@@ -333,7 +334,7 @@ def runtime_jobs():
         record.save()
         if objcache.summary(why):
             print(f"runtime: {objcache.summary(why)}")
-        return jobs + library_jobs(headers)
+        return jobs if ahead else jobs + library_jobs(headers)
     # A wrapped function no module of this build has (a made-up game's): the original its wrapper names
     # (f_<address>_orig, which nothing reaches) is rt_wrap_missing. The Windows link says so
     # with /alternatename (tools/recomp.py); here it is a weak stub a module's own replaces.
@@ -342,6 +343,9 @@ def runtime_jobs():
                      + "".join(f"__attribute__((weak)) void f_{a:x}_orig(Cpu *c) {{ rt_wrap_missing(c); }}\n"
                                for a in hle_wraps()))
     want((missing, os.path.join(rt_out, "wrap_missing.o"), "-O1", RUNTIME_INCLUDES + RUNTIME_DEFINES))
+    if ahead:
+        record.save()
+        return jobs
     nros =[n for n, src, _o in modules() if os.path.basename(os.path.dirname(src)) == "nro"]
     nro_table = os.path.join(GEN, "nro_table.c")
     write_if_changed(nro_table, '#include "module.h"\n\n' + "".join(f"extern const RtModule rt_module_{n};\n" for n in nros)
@@ -586,6 +590,27 @@ def dxvk_libs():
                 b.write(a.read())
 
 
+def ahead():
+    """--ahead (tools/build_game.py's, while the game's files are read, which leaves most processors idle): what no game file
+    changes - vkd3d-shader, the runtime, the codecs. The build finds them made, and makes what is not."""
+    global STEPS
+    os.nice(5)   # (the reading goes first)
+    folder = os.path.join(VKD3D_BUILD, "linux")
+    if not os.path.isfile(os.path.join(folder, "libvkd3d-shader.a")) or (isa.recorded(folder) or (None,))[0] != ISA:
+        if subprocess.run([sys.executable, os.path.join(REPO, "tools", "linux", "build_vkd3d.py"), "linux"]).returncode:
+            return False
+    if not overlay_font():
+        return False
+    STEPS = new_ladder()
+    try:
+        if not compile_all(in_order(runtime_jobs(ahead=True)), "runtime"):
+            return False
+    finally:
+        STEPS.end(OUT)
+    codec_lib("opus"), codec_lib("vpx")
+    return True
+
+
 def early_shaders():
     """(SSBU_SHADERS_EARLY=1: a first install that prepares the shaders next) The shaders' list and the known ones (tools/shader_aot.py
     --early) beside the compile, at its priority: 46 s of one processor, so the compile ends some seconds later and the player waits
@@ -609,6 +634,8 @@ def main():
     global STEPS
     ladder.settings()   # (SSBU_COMPILE_LIMIT, SSBU_OPTNONE_ABOVE, SSBU_LONGEST_FIRST: one that is not a number stops the build now)
     os.makedirs(OUT, exist_ok=True)
+    if "--ahead" in sys.argv:
+        return ahead()
     if not os.path.exists(os.path.join(VKD3D_BUILD, "linux", "libvkd3d-shader.a")):
         raise SystemExit("vkd3d-shader is not built: run tools/linux/build_vkd3d.py linux")
     vkd3d = isa.recorded(os.path.join(VKD3D_BUILD, "linux"))   # (none: an older version built it, with its own flags)

@@ -1,4 +1,4 @@
-"""tools/romfs_hash.py (macOS): the same digests as tools/update.py's own reading, on made-up images whose pieces, encrypted regions
+"""tools/romfs_hash.py (macOS and Linux): the same digests as tools/update.py's own reading, on made-up images whose pieces, encrypted regions
 and ends fall anywhere."""
 import os
 import random
@@ -14,7 +14,7 @@ import update  # noqa: E402
 BLOCK = 0x4000
 
 
-@unittest.skipUnless(sys.platform == 'darwin', 'for macOS')
+@unittest.skipIf(sys.platform == 'win32', 'for macOS and Linux')
 class RomfsHashTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -31,7 +31,7 @@ class RomfsHashTests(unittest.TestCase):
         blocks = -(-size // BLOCK)
         for first, count in ((0, blocks), (blocks // 3, blocks // 2), (max(0, blocks - 3), 3)):
             ours = update.hash_blocks(cfg, BLOCK, first, count)
-            with mock.patch.object(sys, 'platform', 'linux'):
+            with mock.patch.object(sys, 'platform', 'win32'):
                 theirs = update.hash_blocks(cfg, BLOCK, first, count)
             self.assertEqual(len(ours), 32 * count)
             self.assertEqual(ours, theirs)

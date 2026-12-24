@@ -1,5 +1,5 @@
-"""tools/update.py's hash_blocks on a Mac: the same digests at half the processor's time, and none of the 17 GB it reads left in
-macOS's cache of the disk. The check runs beside the build (tools/build_game.py DataCheck), whose processors and whose files in that
+"""tools/update.py's hash_blocks on a Mac and on Linux: the same digests at half the processor's time, and on a Mac none of the 17 GB it reads left in
+the system's cache of the disk. The check runs beside the build (tools/build_game.py DataCheck), whose processors and whose files in that
 cache it took. What is read goes straight into one buffer, is decrypted there and hashed from there."""
 import bisect
 import ctypes
@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import mmap
 import os
+import sys
 
 import aes_ctr
 from nca import LAYER_ZERO, RomfsImage
@@ -20,10 +21,11 @@ class Source:
 
     def __init__(self, f):
         self.f, self.fd, self.regions = f, getattr(f, "f", f).fileno(), getattr(f, "regions", ())
-        try:
-            fcntl.fcntl(self.fd, F_NOCACHE, 1)
-        except OSError:
-            pass
+        if sys.platform == "darwin":
+            try:
+                fcntl.fcntl(self.fd, F_NOCACHE, 1)
+            except OSError:
+                pass
 
     def read(self, buf, at, off, size):
         """The bytes [off, off + size) of the file into buf, a view at address `at`; the view of them (shorter at the file's end)."""
