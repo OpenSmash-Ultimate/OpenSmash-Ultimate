@@ -4040,8 +4040,10 @@ namespace OpenSmash.Launcher
                     await Task.Run(() => OsMods(new[] { "vanilla" }));
                     _modsModded = false;
                 }
-                else if (_presetNeedsApply || (!_modsModded && _mods.Any(m => m.Enabled)))
+                else if (_presetNeedsApply || (!_modsModded && _mods.Any(m => m.Enabled)) || File.Exists(Path.Combine(_repo, "dump", "skyline", "plugins_vanilla.txt")))
                 {
+                    // (0.6.4: the last: Vanilla took the player's own plugins off the game's list - tools\skyline.py write_list -
+                    // and with every mod off nothing else would put them back)
                     // (a launch preset switched mods.json: applied here, whatever the last apply says, about 5 s with
                     // ARCropolis; then the game's own apply at its start - os_mods.py switch's apply_pending - is not needed)
                     SetLoad(_presetNeedsApply && _presetApplyLabel != "" ? _presetApplyLabel : "APPLYING MODS", -1);

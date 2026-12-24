@@ -79,7 +79,7 @@ public sealed partial class ClassicSurface
             string id = choices[i];
             var (badge, title, desc) = id switch
             {
-                "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods stay off."),
+                "play:vanilla" => ("VANILLA", "PLAY VANILLA", "The game as it is: your mods and their plugins stay off."),
                 "play:mods" => ("MODS", "PLAY MODDED", "The game with your enabled mods."),
                 "play:arena" => ("SSBU ARENA", "COMPETITIVE",
                     !ArenaSupported ? "Ranked and tournament play. Not available on this system yet."

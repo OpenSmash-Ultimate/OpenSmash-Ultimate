@@ -532,7 +532,7 @@ namespace OpenSmash.Launcher
             g.TranslateTransform(ix, y + 66 * s - tb.Top);
             using (var b = new SolidBrush(A(Theme.Text))) g.FillPath(b, tpath);
             g.Restore(ts);
-            ArenaTextBlock(g, new[] { ("The game as it is: your mods stay off. Quickplay online and mastery points count here.", A(Theme.Mix(Theme.Muted, Theme.Text, 0.35f))) },
+            ArenaTextBlock(g, new[] { ("The game as it is: your mods and their plugins stay off. Quickplay online and mastery points count here.", A(Theme.Mix(Theme.Muted, Theme.Text, 0.35f))) },
                 ix, y + 66 * s + tb.Height + 20 * s, Math.Min(iw, 520 * s), 80 * s, 15 * s);
             float actH = 58 * s, actY = y + h - 34 * s - actH;
             bool on = _built && !Busy;
@@ -575,7 +575,7 @@ namespace OpenSmash.Launcher
                 {
                     Badge(g, "VANILLA", ix, y + 16 * s, Color.Empty, Theme.Text, outline: true);
                     CardTitle(g, "VANILLA", ix, y + 44 * s, iw);
-                    Theme.DrawWrapped(g, "The game as it is. Quickplay, mastery.", FB(12.5f * s), A(Theme.Muted), ix, y + 82 * s, iw, Math.Max(16 * s, goY - y - 86 * s));
+                    Theme.DrawWrapped(g, "No mods, no mod plugins. Quickplay, mastery.", FB(12.5f * s), A(Theme.Muted), ix, y + 82 * s, iw, Math.Max(16 * s, goY - y - 86 * s));
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:vanilla", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
                     if (live) PaintLink(g, "play:vanilla:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);

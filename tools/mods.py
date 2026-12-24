@@ -644,13 +644,16 @@ def close_image(image):
 def play_vanilla(tree, log=print):
     """The game without mods, the list of mods staying as it is (Apply brings them back): romfs.cfg the
     game's own, and for the real ARCropolis no mod in sd:/ultimate/mods (dump/skyline/mods.txt), so it
-    loads none and runs none of their plugins. The community plugins still load; with no mods they
-    change nothing."""
+    loads none and runs none of their plugins. The community plugins OpenSmash brings still load - with no
+    mods they change nothing - and no other: a mod's plugin with a name of its own is on the game's own list
+    (dump/skyline/plugins.txt), not ARCropolis', so it is taken off that (skyline.write_list)."""
     vanilla_cfg(tree)
     shutil.copyfile(tree.vanilla_cfg, tree.cfg)
     listed = os.path.join(tree.root, "dump", "skyline", "mods.txt")
     if os.path.exists(listed):
         open(listed, "w").close()
+    import skyline
+    skyline.write_list(tree.root, log, vanilla=True)
     arcropolis = os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libarcropolis.nro"))
     os.makedirs(tree.work, exist_ok=True)
     with open(os.path.join(tree.work, "applied.json"), "w", encoding="utf-8") as f:
