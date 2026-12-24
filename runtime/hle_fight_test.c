@@ -117,7 +117,7 @@ int game_fight_stale(void) { return (int)flag_stale; }   /* (any thread, any ren
 /* (shaders_end below and hle_rb_core.c, the game's thread, any renderer) The next match reaches the scene the left one had while it loads, before the game clears the
  * flag: that is no fight coming back. */
 void game_fight_next(void) { if (flag_stale) InterlockedExchange(&stale_kept, 1); }
-/* SSBU_FIGHT_SCENE=0: the scene is not looked at, as before - only the controls screen's test area, left, ends a fight (data_flag). */
+/* SSBU_FIGHT_SCENE=0: the scene is not looked at, as before. */
 static int stale_on(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("SSBU_FIGHT_SCENE"); on = !(e && *e == '0'); }
@@ -160,7 +160,6 @@ static void data_flag(int on) {
             else if (now[0] != scene[0] || now[1] != scene[1]) { left = 1; test_area = 0; }
         }
     }
-    if (!stale_on()) flag_stale = left;
     if (was && (!on || left)) { was = 0; perf_fight_flag(0, 0, ~0u); }
 }
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {

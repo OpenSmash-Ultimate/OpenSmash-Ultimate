@@ -1855,18 +1855,23 @@ static VkPipelineCache pc_make_begin(int who) {
     return pc_use();
 }
 static void pc_make_end(void) { pc_done(); InterlockedDecrement(&pc_makes); }
-/* (a save) Room in the driver, within ms: 1, then pc_save_end; 0: not now. firm: does not give way. */
+static int match_no_save(void);
+#define SAVE_FIRM 1
+#define SAVE_ASK 2
+/* (a save) Room in the driver, within ms: 1, then pc_save_end; 0: not now. firm: 0 gives way to a draw and to a match that is set up,
+ * SAVE_FIRM does not, SAVE_ASK (pc_all_saved, in a match's loading) to a draw alone. */
 static int pc_save_begin(u32 ms, int firm) {
     if (!save_apart()) return 1;
     u64 t0 = GetTickCount64();
     do {
         if (InterlockedCompareExchange(&pc_hold, 1, 0)) { Sleep(1); continue; }   /* (another save) */
-        while (pc_hold == 1 && pc_makes && GetTickCount64() - t0 < ms) Sleep(1);
+        while (pc_hold == 1 && pc_makes && GetTickCount64() - t0 < ms && (firm || !match_no_save())) Sleep(1);
+        if (!firm && match_no_save()) { InterlockedCompareExchange(&pc_hold, 0, 1); return 0; }
         if (InterlockedCompareExchange(&pc_hold, 2, 1) == 1) {
             for (int k = 0; k < 20 && pc_makes; k++) Sleep(1);   /* (one that saw it just before) */
             if (!pc_makes) return 1;
             InterlockedExchange(&pc_hold, 0);
-        } else if (!firm) return 0;
+        } else if (firm != SAVE_FIRM) return 0;
     } while (GetTickCount64() - t0 < ms);
     return 0;
 }
@@ -4896,11 +4901,13 @@ static volatile LONG evict_asked;
 static u64 warm_budget, warm_bytes0, warm_t0;
 int game_fight_on(void);   /* hle_fight_test.c: a fight is on (its ready-go flag) */
 /* A match under way: from its set-up (a networked one's from before the games agree on it: vk_match_setup) until a second after
- * its fight, or, when no fight comes, a minute after its set-up or its loading - three while the other games are still there, a
- * slow PC's loading has taken more than one. However it ends - a connection lost, an error - it is over by then. */
-#define MATCH_NONE_MS 60000
-#define MATCH_NONE_NET_MS 180000
-static volatile LONG match_on, match_new;
+ * its fight's scene has been left, or ten seconds after its fight when the scene stays (the results; a tie goes on with a sudden
+ * death some 200 frames after its fight's end, in the same scene and with no new set-up: hle_rb_core.c), or, when no fight comes, three
+ * minutes after its set-up or its loading: a slow PC's has taken more than one. However it ends - a connection lost, an error - it is
+ * over by then. */
+#define MATCH_NONE_MS 180000
+#define MATCH_AFTER_FRAMES 600
+static volatile LONG match_on, match_new, match_no_fight;
 static volatile LONG64 match_since;
 /* No save of the pipeline cache from a match's set-up until it is over, the close apart (pipeline_cache_tick, pipeline_cache_save): on
  * a slow disk one took 2-12 s, inside a match's loading. SSBU_VK_SAVE_MATCH=0: only not in its fight, as before. */
@@ -4926,7 +4933,8 @@ static void match_tick(void) {   /* (each frame's end, the drawing thread) */
     }
     if (!game_fight_on()) clear = 1;
     u64 none = GetTickCount64() - (u64)match_since;
-    if (fought ? ++off < 60 : none < MATCH_NONE_MS || (none < MATCH_NONE_NET_MS && net_match_now())) return;   /* (a rollback may take a fight's end back) */
+    if (fought ? ++off < (game_fight_stale() ? 60 : MATCH_AFTER_FRAMES) : none < MATCH_NONE_MS) return;
+    if (!fought) InterlockedExchange(&match_no_fight, 1);   /* (pipeline_cache_drop_tick) */
     InterlockedExchange(&match_on, 0);
     InterlockedExchange(&warm_parked, 0);
     fprintf(stderr, "[vulkan] match over: %s at %.1f s\n", fought ? "its fight has ended" : "no fight came", rt_now_ns() / 1e9);
@@ -8518,7 +8526,7 @@ static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
                 ok = fwrite((char *)data + at, 1, n, f) == n;
                 at += n;
                 if (slow && *slow) Sleep((DWORD)atoi(slow));
-                left = !firm && match_no_save();
+                left = !firm && (match_no_save() || fight_now());
             }
             if (left) {
                 fclose(f);
@@ -8602,7 +8610,7 @@ static int pc_all_saved(u64 *made) {
     *made = ~0ull;
     if (e && *e == '1') return 1;
     int room = 0;
-    for (int k = 0; k < 3 && !room; k++) room = pc_save_begin(SAVE_WAIT_MS, 0);
+    for (int k = 0; k < 3 && !room; k++) room = pc_save_begin(SAVE_WAIT_MS, SAVE_ASK);
     if (!room) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, pipelines are being made\n"); return 0; }
     *made = pc_made_now();
     size_t size = pc_size_of(pc_use());
@@ -8727,13 +8735,14 @@ static void pipeline_cache_drop_tick(void) {
     pc_mode_read();
     if (!pc_drop_mode || pc_lost) return;
     if (!game_fight_on()) pc_clear = 1;
+    if (match_no_fight && InterlockedExchange(&match_no_fight, 0)) pc_fought = pc_state == 2;   /* (dropped for a match whose fight never came: no save until it is back) */
     if (game_fight_on_vk()) { off_frames = 0; if (pc_clear) pc_fought = pc_state == 2; return; }
     if (++off_frames < 60 || !pc_fought || pc_state != 2) return;
     if (pc_drop_mode == 2 && pc_made_now() == pc_made_drop) {   /* (nothing made since the drop: stays dropped) */
         if (off_frames == 60) fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP=2: the fight made no pipeline: the cache stays dropped (not read back)\n");
         return;
     }
-    if (net_match_now()) return;   /* (an online match may be loading: once it is over) */
+    if (net_match_now() || match_no_save()) return;   /* (an online match may be loading, a sudden death may follow: once it is over) */
     if (InterlockedCompareExchange(&pc_state, 3, 2) == 2) {
         pc_fought = 0;
         HANDLE t = CreateThread(NULL, 0, pc_restore_thread, NULL, 0, NULL);
