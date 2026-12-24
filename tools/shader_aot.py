@@ -1429,7 +1429,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
     for an exe path and a version of the shaders (PIPELINE_DONE): an update that makes other SPIR-V needs other pipelines. `first`: only the pipelines of the menus and of any fight (SSBU_VK_WARM_FIRST=1),
     about a minute; the whole list's follow in a second call. `menus` with it: the menus' alone (=2), which the player waits for. SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (#665,
     warm_strict). True when it finished. A windowless start that crashes (the graphics driver's compiler) is started again
-    without the pipelines it was making, PASS_CRASHES times at most, a line each; the game makes those for their match."""
+    without the pipelines it was making, PASS_CRASHES times at most, a line each; the game makes those when a draw asks for them."""
     if LINUX or os.environ.get("SSBU_SHADER_WARM") == "0":
         return False
     if os.environ.get("SSBU_AOT_BY_GAME"):
@@ -1517,7 +1517,7 @@ def pipeline_warm(cache, game=None, limit=3600.0, first=False, menus=False):
         if p.returncode != 3 and pass_apart() and crashes < PASS_CRASHES and time.time() - t0 < limit:
             crashes += 1
             print(f"the graphics driver's pipelines: the pass crashed (code {p.returncode & 0xFFFFFFFF:#x}); it goes on without the pipelines it was "
-                  f"making, the game makes those for their match ({crashes} of {PASS_CRASHES} at most)", flush=True)
+                  f"making, the game makes those when it draws with them ({crashes} of {PASS_CRASHES} at most)", flush=True)
             continue
         if p.returncode != 3:   # (3: a game was started - once it has closed, again)
             print(f"the graphics driver's pipelines: the pass stopped (code {p.returncode}); the game makes them as it runs", flush=True)

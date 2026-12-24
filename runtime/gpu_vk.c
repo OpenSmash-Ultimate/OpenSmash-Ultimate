@@ -4133,7 +4133,7 @@ static volatile LONG64 pipeline_ns;   /* (the makers' time making pipelines) */
 
 static u32 pipe_sum(const Pipe *e);   /* (below, with the warm list's records) */
 static void warm_crash_note(const char *module);
-/* SSBU_VK_TEST_CRASH=<record sum>, tests: the windowless pass ends at that pipeline as if NVIDIA's compiler had crashed there. */
+/* SSBU_VK_TEST_CRASH=<record sum>, tests: the windowless pass, or the game's own warm start, ends at that pipeline as if NVIDIA's compiler had crashed there. */
 static void pass_test_crash(u32 sum) {
     static LONG64 at = -1;
     if (at < 0) { const char *e = getenv("SSBU_VK_TEST_CRASH"); at = e && *e ? (LONG64)strtoull(e, NULL, 16) : 0; }
@@ -4200,7 +4200,7 @@ static void pipe_make(Pipe *e) {
     if (st[0].module && (!ps || st[1].module)) {
         VkPipelineCache cache = pc_make_begin(e->warm ? MAKE_WARM : MAKE_DRAWN);   /* (one given back at once is not put into ours where the driver has its own: driver_keeps) */
         making_begin(e->warm ? MAKING_WARM_PIPE : MAKING_PIPE, sum, e->wvs.hash, e->wps.hash);   /* (for a crash report) */
-        if (pass_apart()) pass_test_crash(sum);
+        if (pass_apart() || e->warm) pass_test_crash(sum);
         int alone = e->given && driver_keeps();
         u64 t1 = rt_clock_ns();
         r = vkCreateGraphicsPipelines(device, alone ? VK_NULL_HANDLE : cache, 1, &pci, NULL, &p);
@@ -5496,18 +5496,22 @@ static int warm_tries;   /* (what the marker says while the warm threads run) */
 extern void (*rt_crash_module_hook)(const char *module);   /* host.c: called with the faulting module's name */
 
 /* "<list>.passed-over": what the pass was making as the driver's compiler crashed it, one a line (a record's sum, a compute
- * program's hash). Which of them it was is not known with several threads, so all are left out of the pass started next, and
- * made in the game for their match. Gone once a pass has been through (vk_warm_only_run). */
+ * program's hash). Which of them it was is not known with several threads, so all are left out of the pass started next and of
+ * the game's own warm start, and are made when a draw asks for them. The list stays for as long as the graphics driver is the one it was
+ * written with ("# driver <version>", before each crash's lines): the game would otherwise make what crashed the pass, behind its
+ * menus, at every start. */
 static char pass_over_path[1200];
 static void pass_over_note(void) {   /* (the crash handler's report thread: Win32 calls and snprintf only) */
     HANDLE f = pass_over_path[0] ? CreateFileA(pass_over_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
     if (f == INVALID_HANDLE_VALUE) return;
     LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
+    char text[40];
+    DWORD put;
+    int len = snprintf(text, sizeof text, "# driver %x\n", lost_driver);
+    WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
     for (LONG i = 0; i < n; i++) {
-        char text[40];
-        DWORD put;
         if (!making[i].busy) continue;
-        int len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)(making[i].sum ? making[i].sum : making[i].vs));
+        len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)(making[i].sum ? making[i].sum : making[i].vs));
         WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
     }
     CloseHandle(f);
@@ -5613,12 +5617,18 @@ out:
     return made;
 }
 
-/* (warm_start, the pass) The records an earlier pass crashed on: passed over (warm_taken 6: not made, and not noted as made). */
+/* (warm_start, the pass and the game) The records a pass crashed on: passed over (warm_taken 6: not made, and not noted as made). */
 static void pass_over_read(void) {
     FILE *f = fopen(pass_over_path, "r");
     char ln[64];
     u32 n = 0;
     if (!f) return;
+    unsigned driver = 0;
+    if (!fgets(ln, sizeof ln, f) || sscanf(ln, "# driver %x", &driver) != 1 || driver != lost_driver) {   /* (another driver version may well make them) */
+        fclose(f);
+        if (pass_apart()) DeleteFileA(pass_over_path);
+        return;
+    }
     while (fgets(ln, sizeof ln, f)) {
         unsigned long long v = strtoull(ln, NULL, 16);
         for (u32 i = 0; i < warm_nrecords && v; i++) {
@@ -5633,7 +5643,7 @@ static void pass_over_read(void) {
         }
     }
     fclose(f);
-    fprintf(stderr, "[vulkan] warm start: %u pipelines passed over, the graphics driver crashed as they were made (%s): the game makes them for their match\n", n, pass_over_path);
+    fprintf(stderr, "[vulkan] warm start: %u pipelines passed over, the graphics driver crashed as they were made (%s): each made when a draw asks for it\n", n, pass_over_path);
 }
 
 static LONG warm_take(WarmGroup *g) {
@@ -6050,7 +6060,6 @@ static void vk_warm_only_run(void) {
         InterlockedExchange(&warm_stopped, 1);
         for (int k = 0; k < 50 && warm_busy; k++) Sleep(10);
     }
-    if (pass_apart() && !stopped && !warm_first_only) DeleteFileA(pass_over_path);   /* (been through) */
 #ifndef _WIN32
     if (stopped) DeleteFileA(warm_marker);   /* (ended on purpose) */
 #endif
@@ -6440,9 +6449,9 @@ static void warm_start(void) {
 #endif
     if (pass_apart()) {   /* (its own on every system, and not counted: how often it is started again is the tool's to say) */
         snprintf(warm_marker, sizeof warm_marker, "%s.warming-ahead", list);
-        snprintf(pass_over_path, sizeof pass_over_path, "%s.passed-over", list);
         DeleteFileA(warm_marker);
     }
+    if (rest_mode()) snprintf(pass_over_path, sizeof pass_over_path, "%s.passed-over", list);   /* (0: as before the pass was made to live through a crash) */
     /* (A warm start that did not finish leaves its marker, holding how many in a row did not. Most are a game closed or
      * killed during the shader loading, not a bad record: the list is warmed again; only after WARM_RETRIES unfinished
      * ones in a row is it started again - 2026-11-11: a single killed start used to throw the whole list away, and the
@@ -6547,6 +6556,7 @@ static void warm_start(void) {
     warm_keep_max = keep && atoi(keep) > 0 ? (u32)atoi(keep) : WARM_KEEP;
     warm_give_back = !capped && warm_background() && !(keep && !strcmp(keep, "all"));
     if (warm_give_back && (careful || !vk_warm_only())) warm_noted(careful);
+    if (pass_over_path[0] && !vk_warm_only()) pass_over_read();   /* (after warm_noted, which says 0 or 5 of them) */
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
     InterlockedExchange(&warm_running, (LONG)warm_threads_all);
     warm_tries = tries;
