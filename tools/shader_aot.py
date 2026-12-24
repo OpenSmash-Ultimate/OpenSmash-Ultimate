@@ -236,6 +236,8 @@ def list_jobs():
         n = int(os.environ.get("SSBU_AOT_LIST_JOBS", "0"))
     except ValueError:
         n = 0
+    if HOST_LINUX and n <= 0:   # (every core: a player waits for the list, some seconds)
+        return min(6, os.cpu_count() or 2)
     return n if n > 0 else min(6, max(1, (os.cpu_count() or 2) // 2))
 
 
@@ -817,8 +819,9 @@ def prepare(a, tree, cache, t0):
     exe = os.path.join(ROOT, "build-linux", "shaderaot") if HOST_LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     listed = None if a.dry else kept_list(tree, pack, exe)
     compute = None if LINUX or a.dry else {}
+    kept = kept_pack(tree, pack) if HOST_LINUX and not listed and compute is not None else None
     try:
-        programs, unread = ([], 0) if listed else find_programs(
+        programs, unread = ([], 0) if listed or kept else find_programs(
             arc, read_errors, modules=module_images(tree), progress=report,
             cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"), compute=compute)
     except DiskGone as e:
@@ -827,6 +830,8 @@ def prepare(a, tree, cache, t0):
                          "then run this again: what is done stays done.")
     if listed:
         print(f"{listed[2]} distinct programs, listed while the game was built", flush=True)
+    elif kept:
+        print(f"{kept} distinct programs, read from the game's files before (the files are the same)", flush=True)
     else:
         nvs = sum(1 for p in programs if p[0] == 0)
         print(f"{len(programs)} distinct programs ({nvs} vertex, {len(programs) - nvs} pixel) in {time.time() - t0:.0f} s"
@@ -837,6 +842,8 @@ def prepare(a, tree, cache, t0):
         store_pack(pack)
         if compute is not None:
             write_compute_pack(compute, compute_pack(pack))
+            if HOST_LINUX and not unread:
+                keep_pack(tree, pack, len(programs))
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
@@ -858,7 +865,7 @@ def prepare(a, tree, cache, t0):
             if a.early:
                 found = found or discover(exe, pack, cache)
                 if not unread:
-                    keep_list(tree, pack, exe, *found, len(programs) or listed[2])
+                    keep_list(tree, pack, exe, *found, len(programs) or kept or listed[2])
             ok = run_queue(exe, pack, cache, jobs, a.dry, found, a.early, store=tree)
     except KeyboardInterrupt:   # (said by run_parts or run_queue, under the bar)
         return 1
@@ -1480,6 +1487,38 @@ def kept_list(tree, pack, exe):
         os.remove(path)
         if fresh and kept["inputs"] == json.loads(json.dumps(list_inputs(tree, pack, exe))) and kept["keys"]:
             return [Key(*k) for k in kept["keys"]], kept["untranslated"], kept["programs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+PACK_KEPT = "programs.json"   # (Linux: what the pack beside it was read from)
+
+
+def pack_inputs(tree, pack):
+    """What the pack holds the programs of (the game's data, its executables, the code that looks for them) and its own files."""
+    code = []
+    for path in (__file__, A.__file__, os.path.join(ROOT, "media", "vulkan_pipelines.warm")):   # (the list: write_compute_pack)
+        with open(path, "rb") as f:
+            code.append(hashlib.sha256(f.read()).hexdigest())
+    return [*code, *list_inputs(tree, pack, compute_pack(pack))]
+
+
+def keep_pack(tree, pack, programs):
+    path = os.path.join(os.path.dirname(pack), PACK_KEPT)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"inputs": pack_inputs(tree, pack), "programs": programs}, f)
+    os.replace(path + ".tmp", path)
+
+
+def kept_pack(tree, pack):
+    """How many programs the pack of an earlier run holds when the game's files are still those it was read from, else None: an
+    update that makes the shaders again does not read them again (14 s of a first preparation's 54 on four cores)."""
+    try:
+        with open(os.path.join(os.path.dirname(pack), PACK_KEPT), encoding="utf-8") as f:
+            kept = json.load(f)
+        if os.path.exists(pack) and kept["inputs"] == json.loads(json.dumps(pack_inputs(tree, pack))):
+            return int(kept["programs"]) or None
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
