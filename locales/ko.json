@@ -492,6 +492,26 @@
     "Send the logs with a report code.": "보고 코드와 함께 로그를 보냅니다.",
     "PLAY RANKED": "랭크 플레이",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "먼저 SSBU Arena 게임을 닫으세요. 그다음 OpenSmash가 업데이트됩니다.",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena를 설정하는 중입니다. 완료되면 OpenSmash를 업데이트하세요."
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena를 설정하는 중입니다. 완료되면 OpenSmash를 업데이트하세요.",
+    "PREPARING SHADERS": "셰이더 준비 중",
+    "PREPARING SHADERS  ·  Play opens when they are done": "셰이더 준비 중  ·  완료되면 플레이할 수 있습니다",
+    "TRY AGAIN": "다시 시도",
+    "PLAY ANYWAY": "그래도 플레이",
+    "CLOSE": "닫기",
+    "What happened?": "무슨 일이 있었나요?",
+    "CHECKING THE SHADERS": "셰이더 확인 중",
+    "The shaders could not be prepared.": "셰이더를 준비하지 못했습니다.",
+    "The shaders could not be prepared. Press to see why.": "셰이더를 준비하지 못했습니다. 누르면 이유를 볼 수 있습니다.",
+    "The game starts by itself when they are done.": "준비가 끝나면 게임이 자동으로 시작됩니다.",
+    "Play opens when they are done.": "완료되면 플레이할 수 있습니다.",
+    "PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.": "그래도 플레이: 없는 셰이더는 로딩 화면에서 만들어지므로 로딩이 더 오래 걸립니다.",
+    "The shaders are prepared after the build, before the first start: Play opens when they are done.": "셰이더는 빌드 후 첫 실행 전에 준비됩니다. 완료되면 플레이할 수 있습니다.",
+    "less than a minute left": "1분 미만 남음",
+    "about {0} h {1} min left": "약 {0}시간 {1}분 남음",
+    "The disk is full. Free some space, then press TRY AGAIN. What is done is kept.": "디스크가 가득 찼습니다. 공간을 확보한 다음 다시 시도를 누르세요. 완료된 부분은 유지됩니다.",
+    "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN.": "셰이더를 준비하는 동안 그래픽 드라이버가 중지되었습니다. 드라이버를 업데이트하거나 PC를 다시 시작한 다음 다시 시도를 누르세요.",
+    "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again.": "준비를 시작하지 못했습니다. OpenSmash 파일이 없거나 차단되었습니다. 다시 시도를 누르거나 업데이트를 다시 실행하세요.",
+    "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN.": "Vulkan을 지원하는 그래픽 카드를 찾지 못했습니다. 그래픽 드라이버를 업데이트한 다음 다시 시도를 누르세요.",
+    "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.": "셰이더 준비가 중지되었습니다. 다시 시도를 누르면 중지된 곳부터 계속합니다."
   }
 }

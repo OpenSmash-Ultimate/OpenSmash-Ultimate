@@ -23,7 +23,7 @@ public sealed partial class MainWindow
 
     async Task CheckMods()
     {
-        CheckModIdle(); Surface.SetOperationLabel("CHECKING MODS"); Surface.OperationRunning = true;
+        CheckModIdle(); Surface.SetOperationLabel("CHECKING MODS"); _gateLooks = true; Surface.OperationRunning = true;
         try
         {
             var conflicts = ModResult(await Python("os_mods.py", "conflicts"));
@@ -42,7 +42,7 @@ public sealed partial class MainWindow
             foreach (var item in available) text.AppendLine("  " + item.title);
             Surface.ShowModCheck(text.ToString().Trim(), available);
         }
-        finally { Surface.OperationRunning = false; Surface.InvalidateVisual(); }
+        finally { Surface.OperationRunning = _gateLooks = false; Surface.InvalidateVisual(); }
     }
 
     async Task AddLocalMod()
@@ -105,7 +105,7 @@ public sealed partial class MainWindow
             path = files.FirstOrDefault()?.TryGetLocalPath();
         }
         if (path == null) return;
-        CheckModIdle(); Surface.SetOperationLabel(export?"SAVING THE LIST":"INSTALLING THE LIST"); Surface.OperationRunning = true;
+        CheckModIdle(); Surface.SetOperationLabel(export?"SAVING THE LIST":"INSTALLING THE LIST"); _gateLooks = export; Surface.OperationRunning = true;
         try
         {
             var result = ModResult(await Python("os_mods.py", export ? "export-list" : "import-list", path));
@@ -119,6 +119,6 @@ public sealed partial class MainWindow
                 Surface.Alert("MOD LIST", $"{Count("installed")} installed, {Count("already")} already here" + (missing.Length > 0 ? $", not on GameBanana (ask your friend for them): {missing}" : "."));
             }
         }
-        finally { Surface.OperationRunning = false; Surface.InvalidateVisual(); }
+        finally { Surface.OperationRunning = _gateLooks = false; Surface.InvalidateVisual(); }
     }
 }

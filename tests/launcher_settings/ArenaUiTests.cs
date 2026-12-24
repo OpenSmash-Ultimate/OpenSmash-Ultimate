@@ -196,7 +196,8 @@ static partial class Tests
         void Set(string f, object? v) => type.GetField(f, Any)!.SetValue(form, v);
         object? Get(string f) => type.GetField(f, Any)!.GetValue(form);
         var oldSize = form.ClientSize; var oldLoc = form.Location; var oldStart = form.StartPosition;
-        string? oldCard = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_CARD");
+        string? oldCard = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_CARD"), oldAuto = Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO");
+        Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", "0");   // (Play open: no shaders to wait for here)
         Set("_built", true);
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new Point(-20000, -20000);
@@ -239,6 +240,20 @@ static partial class Tests
                     }
                     Check(seen.Count == focus.Count, $"play page {w}x{h}, {st}: the arrows reach all {focus.Count} controls ({string.Join(" ", focus.Select(f => f.Id).Except(seen))})");
                 }
+                // the shaders are being prepared, then failed (LauncherForm.ShaderGate.cs)
+                Show("ready");
+                var gate = new ShaderGate(Path.Combine(Path.GetTempPath(), "no shaders here"));
+                Set("_gate", gate);
+                Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", null);
+                gate.Answered(new ShaderState("needed", 0, 0, null, "", "", "", 0, 0), DateTime.UtcNow);
+                var shut = Paint(w, h, $"shaders-preparing-{w}.png");
+                Check(!gate.Open && !shut.Any(x => x.Id is "play:vanilla" or "play:mods" or "play:vanilla:room" or "play:mods:room" or "shaders:retry"), $"play page {w}x{h}: nothing starts the game while the shaders are prepared");
+                gate.Ended(10); gate.Retry(); gate.Ended(10);
+                shut = Paint(w, h, $"shaders-failed-{w}.png");
+                Check(!gate.Open && shut.Any(x => x.Id == "shaders:retry") && shut.Any(x => x.Id == "shaders:why") && !shut.Any(x => x.Id is "play:vanilla" or "play:mods"), $"play page {w}x{h}: a failed preparation has TRY AGAIN and its reason");
+                Check(shut.All(x => x.R.Left >= 0 && x.R.Right <= w + 0.5f && x.R.Bottom <= h + 0.5f), $"play page {w}x{h}: and all of it is on the page");
+                Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", "0");
+                Set("_gate", null);
                 Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", "0");
                 Show("ready");
                 var two = Paint(w, h, null).Where(x => x.Id.StartsWith("play:") || x.Id.StartsWith("arena:") || x.Id.StartsWith("hdr:")).ToArray();
@@ -251,6 +266,7 @@ static partial class Tests
         finally
         {
             Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", oldCard);
+            Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", oldAuto);
             form.Hide();
             form.ClientSize = oldSize; form.StartPosition = oldStart; form.Location = oldLoc;
         }

@@ -104,7 +104,7 @@ public sealed partial class ClassicSurface
             if (Project?.Platform != OpenSmash.Core.DesktopPlatform.MacOS)
             {
                 PaintOption(g, "opt:firewall", (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows ? "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)" : "Allow the game through the system firewall (asks for authorization when needed for hosting rooms)"), _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-                PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
+                oy += 8 * s;
             }
             else   // (nothing to choose: macOS asks about the firewall itself, and its build prepares the shaders)
             {
@@ -116,6 +116,12 @@ public sealed partial class ClassicSurface
                 ArtworkTheme.DrawWrapped(g, Project?.Platform == OpenSmash.Core.DesktopPlatform.MacOS ? "Then the game is built, which takes a few minutes, more on an older Mac. If it stops, run it again: it carries on where it stopped."
                     : "Then the game is built, which takes 30 minutes to a few hours. If it stops, run it again: it carries on where it stopped.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
             oy += 54 * s;
+            if (Project?.Platform != OpenSmash.Core.DesktopPlatform.MacOS)
+            {
+                using (var f = ArtworkTheme.Body(12.5f * s))
+                    ArtworkTheme.DrawWrapped(g, "The shaders are prepared after the build, before the first start: Play opens when they are done.", f, ArtworkTheme.Muted, rx + 16 * s, oy - 6 * s, rightW - 32 * s, 46 * s);
+                oy += 48 * s;
+            }
             using (var pen = new Pen(ArtworkTheme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
             oy += 10 * s;

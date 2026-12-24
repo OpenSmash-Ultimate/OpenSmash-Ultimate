@@ -699,6 +699,116 @@ class Pad(MenuTest):
         self.assertNotIn('Reset keyboard keys to defaults?', m.draw())
 
 
+class ShaderWait(MenuTest):
+    """The wait before the game's first picture while it prepares the shaders itself (menu_shader_wait), by keys, pad and pointer."""
+    RUNNING, FAILED = 1, 3
+
+    def wait(self, m, state, tries=0, done=0, total=0, left=-1, code='none', why=''):
+        """(what the player had chosen: 1 again, 2 play anyway, 0 nothing; the game's input held back)."""
+        return tuple(map(int, m.ask(f'wait {state} {tries} {done} {total} {left} {code} {why}'.rstrip()).split()[1:]))
+
+    def test_progress(self):
+        m = self.menu()
+        self.assertEqual(self.wait(m, self.RUNNING, 0, 50, 200, 170), (0, 1))
+        self.assertEqual(m.draw(), ['PREPARING SHADERS', '25 %', 'The game starts by itself when they are done.', 'about 3 min left', 'Quit the game'])
+        self.wait(m, self.RUNNING, 0, 199, 200, 59)
+        self.assertEqual(m.draw()[1:4:2], ['99 %', 'less than a minute left'])
+        self.wait(m, self.RUNNING, 0, 1, 200, 5400)
+        self.assertEqual(m.draw()[-2], 'about 1 h 30 min left')
+        self.wait(m, self.RUNNING)   # (nothing known yet: no number is made up)
+        self.assertEqual(m.draw(), ['PREPARING SHADERS', 'The game starts by itself when they are done.', 'Quit the game'])
+        for key in ('ENTER', 'ESC'):   # (nothing is chosen by itself while it runs, and the settings stay shut)
+            m.key(key)
+        m.pad('A')
+        self.assertEqual(self.wait(m, self.RUNNING), (0, 1))
+        self.assertEqual(m.page()[0], 0)
+
+    def test_quit_while_it_runs(self):
+        m = self.menu()
+        self.wait(m, self.RUNNING, 0, 1, 200, 5400)
+        m.pad('DOWN')
+        self.wait(m, self.RUNNING, 0, 2, 200, 5400)   # (what is done changes, the cursor stays)
+        m.p.stdin.write('pad A\n')
+        m.p.stdin.flush()
+        self.assertEqual(m.p.wait(10), 0)
+
+    def test_ready_ends_it(self):
+        for state in (0, 2):
+            m = self.menu()
+            self.wait(m, self.RUNNING)
+            self.wait(m, state)
+            m.frames(0.05)
+            self.assertEqual(self.wait(m, state), (0, 0))
+            m.key('ESC')
+            self.assertEqual(m.page()[0], 1)
+
+    def test_home_held_over_the_end(self):
+        m = self.menu()
+        self.wait(m, self.RUNNING)
+        m.ok('home 1')
+        m.ask('wait off')
+        m.frames(0.05)
+        self.assertEqual(m.page()[0], 0)
+        m.ok('home 0')
+        m.ok('home 1')
+        self.assertEqual(m.page()[0], 1)   # (pressed anew: it opens them)
+
+    def test_other_buttons_put_the_cursor_back(self):
+        m = self.menu()
+        self.wait(m, self.FAILED, 1)
+        m.key('RIGHT')   # (on Quit the game)
+        self.wait(m, self.FAILED, 2)
+        m.key('ENTER')
+        self.assertEqual(self.wait(m, self.FAILED, 2), (1, 1))   # (TRY AGAIN, not PLAY ANYWAY)
+
+    def test_first_failure_offers_no_play(self):
+        m = self.menu()
+        self.wait(m, self.FAILED, 1, code='disk_full', why='No space left on device')
+        shown = m.draw()
+        self.assertIn('The shaders could not be prepared.', shown)
+        self.assertTrue(any(t.startswith('The disk is full.') for t in shown), shown)
+        self.assertIn('No space left on device', shown)
+        self.assertEqual(shown[-2:], ['TRY AGAIN', 'Quit the game'])
+        m.key('ENTER')
+        self.assertEqual(self.wait(m, self.RUNNING), (1, 1))
+        self.assertEqual(self.wait(m, self.RUNNING), (0, 1))   # (said once)
+
+    def test_second_failure_by_pad(self):
+        m = self.menu()
+        self.wait(m, self.FAILED, 2, code='driver')
+        self.assertEqual(m.draw()[-3:], ['TRY AGAIN', 'PLAY ANYWAY', 'Quit the game'])
+        m.pad('RIGHT')
+        m.pad('A')
+        self.assertEqual(self.wait(m, self.FAILED, 2, code='driver'), (2, 1))
+        m.ask('wait off')
+        m.frames(0.05)
+        self.assertEqual(int(m.ask('wait off').split()[2]), 0)   # (over, nothing held: the game has its input)
+        m.key('ESC')
+        self.assertEqual(m.page()[0], 1)   # (and the settings open as ever)
+
+    def test_pointer(self):
+        m = self.menu()
+        self.wait(m, self.FAILED, 2, code='other')
+        m.ok('mouse 960 710')
+        m.ok('click L')
+        self.assertEqual(self.wait(m, self.FAILED, 2, code='other'), (2, 1))
+
+    def test_a_key_from_before_chooses_nothing(self):
+        m = self.menu()
+        self.wait(m, self.RUNNING)
+        m.key('ENTER', 3)
+        self.assertEqual(self.wait(m, self.FAILED, 1), (0, 1))
+        self.assertEqual(self.wait(m, self.FAILED, 1), (0, 1))
+
+    def test_quit(self):
+        m = self.menu()
+        self.wait(m, self.FAILED, 1)
+        m.key('RIGHT')
+        m.p.stdin.write('key ENTER\n')
+        m.p.stdin.flush()
+        self.assertEqual(m.p.wait(10), 0)
+
+
 class PcModeSticks(MenuTest):
     """A GameCube adapter in PC mode on the Sticks page (a stub pad_info, LOBBYMENUTEST_PCPAD)."""
     def sticks_page(self, mode):

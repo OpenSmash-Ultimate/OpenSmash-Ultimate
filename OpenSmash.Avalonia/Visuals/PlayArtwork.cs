@@ -28,10 +28,11 @@ public sealed partial class ClassicSurface
         {
             case "play:vanilla":
             case "play:mods":
+                if (StartShut()) return true;   // (ShaderProgress.cs)
                 if (!Busy) { SetLaunchMode(id == "play:vanilla" ? "vanilla" : "mods"); ActionRequested?.Invoke("play"); }
                 return true;
             case "play:arena": if (ArenaSupported) ActionRequested?.Invoke("community:arena"); return true;
-            case "play:hostjoin": if (!Busy) ActionRequested?.Invoke("hostjoin"); return true;
+            case "play:hostjoin": if (!StartShut() && !Busy) ActionRequested?.Invoke("hostjoin"); return true;
             default: return false;
         }
     }
@@ -88,6 +89,11 @@ public sealed partial class ClassicSurface
                 _ => ("FRIENDS", "HOST / JOIN", "A private room by code, with your mods."),
             };
             bool live = id == "play:arena" ? ArenaSupported : !Busy;
+            if (id != "play:arena" && PlayShut)
+            {   // (until every shader is prepared: ShaderProgress.cs)
+                live &= ShadersFailed;
+                if (ShutCard() is { } shut) (title, desc) = shut;
+            }
             bool selected = _keys && i == _sel && !_hover.StartsWith("play:");
             PaintCard(g, live ? id : "", x + (i % 2) * (cw + gap), y + 16 * s + (i / 2) * (ch + gap), cw, ch, i, selected,
                 badge, id == "play:mods" ? ArtworkTheme.Accent : Color.Empty, ArtworkTheme.Text, title, desc);

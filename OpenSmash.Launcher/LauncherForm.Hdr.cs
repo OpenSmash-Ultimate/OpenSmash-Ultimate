@@ -82,7 +82,7 @@ namespace OpenSmash.Launcher
             if (IsHandleCreated) BeginInvoke(new Action(() =>
             {
                 Invalidate();
-                if (!IsDisposed && !_hdrBusy && RestToStore && ShadersDone()) StoreTheRest();   // (HdrRun stopped it)
+                if (!IsDisposed && !_hdrBusy && RestToStore && ShadersReady) StoreTheRest();   // (HdrRun stopped it)
             }));
         }
 
@@ -311,6 +311,7 @@ namespace OpenSmash.Launcher
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             foreach (string a in args) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("python did not start");
+            using var noted = new AtEnd(() => NoteMods(args));   // (LauncherForm.ShaderGate.cs; a cancelled one may have changed some too)
             _hdrProcess = p;
             void Take(string? line)
             {
@@ -528,7 +529,7 @@ namespace OpenSmash.Launcher
         /// as it is). The pinned HDR differing from the installed one: updated first, unless skipUpdate.</summary>
         async void HdrPlay(bool skipUpdate)
         {
-            if (Busy || _hdrBusy) return;
+            if (Busy || _hdrBusy || !ShadersOpen) return;
             if (!await HdrReadyToStart(skipUpdate)) return;
             string mode = _launchMode;
             _launchMode = "mods";   // (not written to launch_mode.txt)
@@ -549,7 +550,7 @@ namespace OpenSmash.Launcher
         /// the same HDR - the pinned one - as the online mod set is HDR's.</summary>
         async void HdrPrivateRoom()
         {
-            if (Busy || _hdrBusy) return;
+            if (Busy || _hdrBusy || !ShadersOpen) return;
             if (!await HdrReadyToStart(skipUpdate: false)) return;
             await StartHostJoinCore(hdr: true);
         }

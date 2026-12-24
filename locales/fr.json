@@ -493,6 +493,26 @@
     "Send the logs with a report code.": "Envoyer les journaux avec un code de rapport.",
     "PLAY RANKED": "JOUER EN CLASSÉ",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "Fermez d’abord le jeu de SSBU Arena : OpenSmash se met à jour ensuite.",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena est en cours d’installation. Mettez à jour OpenSmash quand c’est terminé."
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena est en cours d’installation. Mettez à jour OpenSmash quand c’est terminé.",
+    "PREPARING SHADERS": "PRÉPARATION DES SHADERS",
+    "PREPARING SHADERS  ·  Play opens when they are done": "PRÉPARATION DES SHADERS  ·  Vous pourrez jouer ensuite",
+    "TRY AGAIN": "RÉESSAYER",
+    "PLAY ANYWAY": "JOUER QUAND MÊME",
+    "CLOSE": "FERMER",
+    "What happened?": "Que s’est-il passé ?",
+    "CHECKING THE SHADERS": "VÉRIFICATION DES SHADERS",
+    "The shaders could not be prepared.": "Les shaders n’ont pas pu être préparés.",
+    "The shaders could not be prepared. Press to see why.": "Shaders non préparés. Appuyez pour savoir pourquoi.",
+    "The game starts by itself when they are done.": "Le jeu démarre tout seul dès qu’ils sont prêts.",
+    "Play opens when they are done.": "Vous pourrez jouer dès qu’ils seront prêts.",
+    "PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.": "JOUER QUAND MÊME : les shaders manquants sont créés pendant les écrans de chargement, qui durent alors plus longtemps.",
+    "The shaders are prepared after the build, before the first start: Play opens when they are done.": "Les shaders sont préparés après la compilation, avant le premier démarrage : vous pourrez jouer dès qu’ils seront prêts.",
+    "less than a minute left": "moins d’une minute restante",
+    "about {0} h {1} min left": "environ {0} h {1} min restantes",
+    "The disk is full. Free some space, then press TRY AGAIN. What is done is kept.": "Le disque est plein. Libérez de l’espace, puis appuyez sur RÉESSAYER. Ce qui est fait est conservé.",
+    "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN.": "Le pilote graphique s’est arrêté pendant la préparation des shaders. Mettez le pilote à jour ou redémarrez le PC, puis appuyez sur RÉESSAYER.",
+    "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again.": "La préparation n’a pas pu démarrer : un fichier d’OpenSmash est manquant ou bloqué. Appuyez sur RÉESSAYER, ou relancez la mise à jour.",
+    "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN.": "Aucune carte graphique avec Vulkan n’a été trouvée. Mettez le pilote graphique à jour, puis appuyez sur RÉESSAYER.",
+    "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.": "La préparation des shaders s’est arrêtée. Appuyez sur RÉESSAYER : elle reprend là où elle s’est arrêtée."
   }
 }

@@ -47,7 +47,7 @@ Steps, each skipped when it is already done, so running it again carries on wher
                build\ssbu.exe (asks for administrator rights once).
   9. build     tools\build_game.py with those folders: the game's program, fonts, data, DLC,
                fighters, then the build itself (10 minutes to an hour; minutes after an update).
- 10. shaders   if ticked, compiled in this same window. The setup window asks low, medium, or high.
+ 10. shaders   prepared in this same window; Play opens in the launcher when they are done.
 Everything is written to install.log next to this folder's launchers.
 
 Why the embeddable Python and not `winget install Python.Python.3.14`: the embeddable zip goes
@@ -2067,8 +2067,7 @@ function Show-Wizard {
     $checks = @{}
     foreach ($spec in @(
         @{ Key = 'Shortcut'; Text = 'Make a desktop shortcut'; On = $true },
-        @{ Key = 'Firewall'; Text = 'Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)'; On = $true },
-        @{ Key = 'Shaders'; Text = 'After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter of effects)'; On = $true }
+        @{ Key = 'Firewall'; Text = 'Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)'; On = $true }
     )) {
         $cb = New-Object Windows.Forms.CheckBox
         $cb.Text = $spec.Text
@@ -2156,7 +2155,7 @@ function Show-Wizard {
     if ($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return $null }
     return @{
         Game = $rows['Game'].Box.Text.Trim().Trim('"'); Keys = $rows['Keys'].Box.Text.Trim().Trim('"'); Firmware = $rows['Firmware'].Box.Text.Trim().Trim('"')
-        OnlineName = $nameBox.Text.Trim(); Shortcut = $checks['Shortcut'].Checked; Firewall = $checks['Firewall'].Checked; Shaders = $checks['Shaders'].Checked
+        OnlineName = $nameBox.Text.Trim(); Shortcut = $checks['Shortcut'].Checked; Firewall = $checks['Firewall'].Checked
     }
 }
 
@@ -2185,7 +2184,6 @@ function Read-Answers {
     $answers['OnlineName'] = $n
     $answers['Shortcut'] = ((Read-Host 'Put a shortcut on the desktop? [Y/n]').Trim() -notmatch '^n')
     $answers['Firewall'] = ((Read-Host 'Allow the game through Windows Firewall (asks for administrator rights)? [Y/n]').Trim() -notmatch '^n')
-    $answers['Shaders'] = ((Read-Host 'Prepare the shaders after the build, in this window? [Y/n]').Trim() -notmatch '^n')
     return $answers
 }
 
@@ -2653,20 +2651,12 @@ function Step-Shaders {
     param([hashtable]$Answers, [bool]$Built)
     Write-Step '[10/10] Shaders'
     if (-not $Answers.Shaders) { Write-Info 'not wanted (`python tools\shader_aot.py` does it any time)'; return }
-    if ($DryRun -or -not $Built) { Write-Would 'ask low, medium, or high, then compile the shaders in this window'; return }
+    if ($DryRun -or -not $Built) { Write-Would 'prepare the shaders in this window'; return }
     $compact = Start-Compact
-    Write-Host ''
-    Write-Host 'How hard should this PC work on the shaders? low keeps it usable, high finishes sooner.'
-    Write-Host 'SHADER_PRIORITY?'
-    $choice = ''
-    try { $choice = [Console]::In.ReadLine() } catch { $choice = '' }
-    if ($null -eq $choice) { $choice = '' }
-    $choice = $choice.Trim().ToLower()
-    if ($choice -notin @('low', 'medium', 'high')) { $choice = 'low' }
-    Write-Info "shader priority: $choice"
-    $py = @((Join-Path $Root 'tools\shader_aot.py'), '--priority', $choice)
+    # (high: every core at normal priority. Nobody is asked: the game waits for them)
+    $py = @((Join-Path $Root 'tools\shader_aot.py'), '--priority', 'high')
     if ((Invoke-Python $py) -ne 0) {
-        Write-Warn 'the shader compile stopped (see above). What finished is kept; `python tools\shader_aot.py` runs the rest.'
+        Write-Warn 'the shaders are not all made (see above). What is made is kept; OpenSmash.exe goes on with them, or says what is wrong.'
         $full = Get-FullDiskAdvice $Root
         if ($full) { Write-Warn $full }
     }
@@ -2724,6 +2714,7 @@ function Main {
         Step-Sdl3
         Step-Codecs
         $answers = Step-GameFiles
+        $answers['Shaders'] = [string]$env:OPENSMASH_SHADERS_AUTO -ne '0'   # (always: Play stays shut until they are made. 0: tests, developers)
         Step-Extras $answers
         # (what "Save disk space" compresses after the build: beside the shaders when they follow; SSBU_COMPACT_LATER=0: before them)
         # (and the shaders' list and the known ones begun beside the link: recomp.py early_shaders; SSBU_SHADERS_EARLY=0: after the build)
@@ -2740,7 +2731,7 @@ function Main {
             Step-Launcher
             if ($built -and $answers.Shaders -and -not $DryRun) {
                 Write-Host ''
-                Write-Host 'The game is ready: it can be played from now on (OpenSmash.exe). The shaders below only make its first matches smoother; closing this window keeps what is compiled.' -ForegroundColor Green
+                Write-Host 'The game is built. Its shaders are made now, and PLAY opens in OpenSmash.exe when they are done. Closing this window keeps what is made: OpenSmash.exe goes on with the rest.' -ForegroundColor Green
             }
         }
         Step-Shaders $answers $built

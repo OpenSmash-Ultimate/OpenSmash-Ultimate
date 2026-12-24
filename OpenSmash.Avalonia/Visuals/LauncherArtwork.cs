@@ -251,7 +251,7 @@ public sealed partial class ClassicSurface
             }
 
             float x = 40 * s, dot = 8 * s, dy = y + h / 2;
-            Color dc = _built ? ArtworkTheme.Ready : ArtworkTheme.Bad;
+            Color dc = _built && !ShadersFailed ? ArtworkTheme.Ready : ArtworkTheme.Bad;
             if (_built)
             {
                 float ph = (float)(Now % 2.0 / 2.0);
@@ -266,8 +266,8 @@ public sealed partial class ClassicSurface
 
             var fb = FM(11 * s, true);
             float sp = 11 * s * 0.12f;
-            float lw = ArtworkTheme.Label(g, _built ? "READY" : "NOT BUILT", fb, A(ArtworkTheme.Text), x + dot + 10 * s, y, h, sp);
-            string info = _built
+            float lw = ArtworkTheme.Label(g, _built ? ShadersFailed ? "The shaders could not be prepared." : "READY" : "NOT BUILT", fb, A(ArtworkTheme.Text), x + dot + 10 * s, y, h, sp);
+            string info = ShadersFailed ? "" : _built
                 ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
                 : "RUN THE INSTALLER TO BUILD THE GAME";
             ArtworkTheme.Label(g, info, FM(11 * s), A(ArtworkTheme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);

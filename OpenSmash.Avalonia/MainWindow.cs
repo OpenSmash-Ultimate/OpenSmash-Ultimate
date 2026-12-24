@@ -16,7 +16,6 @@ public sealed partial class MainWindow : Window
     Project? _project;
     CancellationTokenSource? _installerCancel;
     StreamWriter? _installerInput;
-    TaskCompletionSource<string>? _shaderPriority;
     bool _closeAfterInstall;
     readonly bool _backgroundActions;
     readonly SemaphoreSlim _modStatusGate=new(1,1);
@@ -29,7 +28,8 @@ public sealed partial class MainWindow : Window
         Background=Avalonia.Media.Brush.Parse("#050505");Width=1440;Height=810;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Content=Surface;
         InitializeWindowsChrome();
-        Surface.ShadersPending=()=>_project?.IsBuilt==true&&!ShadersDone();
+        Surface.ShadersPending=()=>_project?.IsBuilt==true&&(ShadersByHand||Shaders() is {Now:ShaderGate.Phase.Failed});
+        if(enableBackgroundActions)WatchShaders();
         using(var stream=typeof(MainWindow).Assembly.GetManifestResourceStream("opensmash.ico")) if(stream!=null)Icon=new WindowIcon(stream);
         if(enableBackgroundActions)Surface.ActionRequested+=async id=>await Action(id);
         Surface.DragRequested+=e=>
@@ -43,7 +43,7 @@ public sealed partial class MainWindow : Window
         else Resized+=(_,e)=>{if(e.Reason==WindowResizeReason.User)Dispatcher.UIThread.Post(KeepAspect);};
         if(enableBackgroundActions)Surface.RegionChangedRequested+=()=>_=RegionChanged();   // (MainWindow.Discord.cs)
         if(enableBackgroundActions)Surface.MarketplaceMessage+=async message=>await MarketplaceMessage(message);
-        Surface.InputRequested+=answer=> {if(_shaderPriority!=null){_shaderPriority.TrySetResult(answer);return;}try{_installerInput?.WriteLine(answer);}catch(IOException error){Surface.Alert("INPUT FAILED",error.Message);} };
+        Surface.InputRequested+=answer=> {try{_installerInput?.WriteLine(answer);}catch(IOException error){Surface.Alert("INPUT FAILED",error.Message);} };
         Closing+=(_,e)=>
         {
             if(Surface.GameRunning&&!Surface.StartingGame){e.Cancel=true;Surface.Alert("CLOSE THE GAME","Close the game before exiting the launcher.");}
@@ -156,9 +156,9 @@ public sealed partial class MainWindow : Window
                 case "bootstrap:cancel":_bootstrapCancel?.Cancel();break;
                 case "play":await Play();break;
                 case "hostjoin":await HostJoin();break;
-                case "settings:shaders":await CompileShaders("medium");break;
+                case "settings:shaders":if(ShadersByHand)await CompileShaders("medium");else RetryShaders();break;
                 case "settings:game":Surface.Navigate("setup");break;   // the build re-reads the game folder's DLC; finished steps are skipped
-                case "shaders:cancel":_shaderCancel?.Cancel();break;
+                case "shaders:why":ShowShaderFailure();break;
                 case "pick:game":case "pick:keys":case "pick:firmware":
                     var folders=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose "+id[5..]+" folder",AllowMultiple=false});
                     if(folders.FirstOrDefault()?.TryGetLocalPath() is string folder)Surface.SetFolder(id[5..],folder);break;
@@ -227,7 +227,7 @@ public sealed partial class MainWindow : Window
         if(Surface.Username==""){Surface.Alert("TYPE A USERNAME","Type a username before the build can start.");return;}
         if(p.Platform==DesktopPlatform.Windows&&!Surface.AcceptLicense){Surface.Alert("LICENSE TERMS","Accept Microsoft's license terms in Options before installing the compiler, or install the build tools yourself first.");return;}
         var options=new Commands.InstallOptions(Surface.GameFolder,Surface.KeysFolder,Surface.FirmwareFolder,Surface.Username,Surface.Jobs,
-            Surface.Shortcuts,Surface.Firewall,Surface.Shaders,Surface.Updates,Surface.AcceptLicense);
+            Surface.Shortcuts,Surface.Firewall,true,Surface.Updates,Surface.AcceptLicense);
         Directory.CreateDirectory(p.PathIn("build","logs"));
         BetaStart(p,"install");
         Surface.BeginInstall();_installerCancel=new CancellationTokenSource();int exit=1;
@@ -235,30 +235,15 @@ public sealed partial class MainWindow : Window
         {
             exit=await ProcessRunner.Run(Commands.Install(p,options),line=>{_beta?.Line(line);Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line));},_installerCancel.Token,
                 logPath:p.PathIn("build","logs","installer_window.log"),inputReady:writer=>_installerInput=writer,
-                environment:Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall,shadersNext:options.Shaders));
-            // (macOS: Metal makes its own shaders as it plays, ShadersDone; tools/shader_aot.py has nothing to do there.)
-            if(exit==0&&p.IsBuilt&&options.Shaders&&p.Platform!=DesktopPlatform.Windows&&p.Platform!=DesktopPlatform.MacOS)
-            {
-                // Linux: only what the menus draw with is waited for, most of it made while the game was compiled; the rest is made in the
-                // background once the install has ended (AskShaders), so there is no priority to choose. With DXVK: all of it, as before.
-                bool menus=OperatingSystem.IsLinux()&&!Core.ShaderWarm.Dxvk(Surface.GetSetting("renderer"),p.PathIn("dump","shadercache"));
-                _installerInput=null;string priority="high";
-                if(!menus)
-                {
-                    _shaderPriority=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    _beta?.Line(ShaderQuestion.Asked);Surface.ReceiveInstallLine(ShaderQuestion.Asked);priority=await _shaderPriority.Task.WaitAsync(_installerCancel.Token);_shaderPriority=null;_beta?.Line("shader priority: "+priority);
-                }
-                Surface.BeginShaderStep();
-                exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority,..(menus?new[]{"--menus"}:[])],p.Root),
-                    line=>Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line)),_installerCancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));
-            }
+                environment:Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall,shadersNext:true));
+            // (the shaders after it, with the bar at the bottom and Play shut until they are done: MainWindow.ShaderGate.cs)
         }
         catch(OperationCanceledException){exit=130;Surface.ReceiveInstallLine("Build stopped. Completed work is kept; press Resume to continue.");}
         catch(Exception error){Surface.ReceiveInstallLine("ERROR: "+error.Message);}
-        finally{_shaderPriority=null;_installerInput=null;_installerCancel.Dispose();_installerCancel=null;Surface.EndInstall(exit);
+        finally{_installerInput=null;_installerCancel.Dispose();_installerCancel=null;Surface.EndInstall(exit);
             if(_beta!=null){var (wrong,step)=Surface.InstallFailureInfo();BetaOver(p,exit==0,exit,exit==130?"stopped":wrong,step,p.PathIn("build","logs","installer_window.log"));}
             if(exit!=0&&exit!=130&&!_closeAfterInstall)ReportInstallStop(p,exit);Surface.SetProject(p);if(_closeAfterInstall)Close();}
-        if(exit==0&&options.Shaders&&OperatingSystem.IsLinux())_=AskShaders();
+        if(exit==0){Shaders()?.Built();_=AskShaders();}
     }
     async Task Play()
     {
@@ -270,6 +255,7 @@ public sealed partial class MainWindow : Window
         {
             if(!await PrepareExternalChanges(forPlay:true))return;
             if(!Surface.ValidateSettingsForPlay())return;
+            if(!await ShadersLetPlay())return;
             if(!await GameSourceReady(p))return;   // (the game's own file, moved: MainWindow.GameSource.cs)
         }
         finally{_playPreflight=false;}
@@ -294,7 +280,7 @@ public sealed partial class MainWindow : Window
             DateTime started=DateTime.UtcNow;
             try
             {
-                exit=await GameLaunch.Monitor(Commands.Play(p,true) with {Environment=WithPrivatePlay(ticket)},log,()=>{Surface.StartingGame=false;AccountGameStarted();Hide();},
+                exit=await GameLaunch.Monitor(Commands.Play(p,true) with {Environment=WithShaderWord(WithPrivatePlay(ticket))},log,()=>{Surface.StartingGame=false;AccountGameStarted();Hide();},
                     nativeLog:p.Platform==DesktopPlatform.MacOS?p.PathIn("build","play.log"):null);
             }
             finally{AccountGameEnded(p.Root);}
@@ -322,8 +308,9 @@ public sealed partial class MainWindow : Window
     Task<string> Python(string script,params string[] args)=>Python(script,args,null);
     async Task<string> Python(string script,string[] args,Action<string>? observe)
     {
-        var p=RequireProject();var output=new StringBuilder();
-        int exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},CancellationToken.None);
+        var p=RequireProject();var output=new StringBuilder();int exit;
+        try{exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},CancellationToken.None);}
+        finally{if(ShaderGate.ChangesMods(script,args.FirstOrDefault()??""))_gateBuild=true;}   // (however short it ran: MainWindow.ShaderGate.cs)
         if(exit!=0)throw new InvalidOperationException(output.Length>0?output.ToString():$"{script} failed (exit {exit}).");
         return output.ToString().Trim();
     }
@@ -351,6 +338,7 @@ public sealed partial class MainWindow : Window
         if(Surface.OperationRunning)throw new InvalidOperationException("Wait for the current mod operation to finish.");
         Surface.SetOperationLabel(command switch {"fetch"=>"DOWNLOADING PLUGINS","install"=>"INSTALLING MODS","remove"=>"REMOVING MODS","build"=>"UPDATING PLUGINS","refresh"=>"REFRESHING PLUGINS","apply"=>"PREPARING MODS","vanilla"=>"PREPARING VANILLA",_=>"UPDATING MODS"});
         _modMutationVersion++;
+        _gateLooks=!ShaderGate.ChangesMods("os_mods.py",command);   // (a start's own apply)
         Surface.OperationRunning=true;Surface.InvalidateVisual();
         bool pluginJob=command is "enable" or "disable" or "refresh" or "build";
         if(pluginJob)Surface.PluginBuildActivity(true);
@@ -366,6 +354,6 @@ public sealed partial class MainWindow : Window
         if(refresh)await RefreshMods();
         if(command is "enable" or "install")_dismissedPluginState=PluginPromptState();
         }
-        finally{if(pluginJob)Surface.PluginBuildActivity(false);Surface.OperationRunning=false;Surface.InvalidateVisual();}
+        finally{if(pluginJob)Surface.PluginBuildActivity(false);Surface.OperationRunning=_gateLooks=false;Surface.InvalidateVisual();}
     }
 }

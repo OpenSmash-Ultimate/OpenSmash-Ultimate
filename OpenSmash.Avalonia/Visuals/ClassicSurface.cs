@@ -38,7 +38,6 @@ public sealed partial class ClassicSurface : Control
     public string Username => _username.Text?.Trim() ?? "";
     public bool Shortcuts => _optShortcuts;
     public bool Firewall => _optFirewall;
-    public bool Shaders => _optShaders;
     public bool Updates => _optUpdates;
     public bool AcceptLicense => _optLicense;
     public int Jobs => _jobs;
@@ -107,7 +106,7 @@ public sealed partial class ClassicSurface : Control
     string _gamePath="",_keysPath="",_fwPath="";
     string _gameStatus="Not chosen",_keysStatus="Not chosen",_fwStatus="Optional: open-source fonts will be used";
     bool? _gameOk,_keysOk,_fwOk=true;
-    bool _optShortcuts=true,_optFirewall=true,_optShaders=true,_optUpdates=true,_optLicense=true;
+    bool _optShortcuts=true,_optFirewall=true,_optUpdates=true,_optLicense=true;
     int _jobs=Math.Max(1,Math.Min(24,Environment.ProcessorCount-2));
     sealed class Step
     {
@@ -428,7 +427,7 @@ public sealed partial class ClassicSurface : Control
         if(_modal==null&&ActivateRooms(id)) { UpdateNativeControls();InvalidateVisual();return; }   // rooms: RoomsArtwork.cs
         if(ActivateDetails(id)) { InvalidateVisual();return; }
         if(id.StartsWith("modal:")) { var prompt=_modal;if(prompt!=null)prompt.Waits=false;_modal=null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;} }
-        else if(id.StartsWith("opt:")) { switch(id){case "opt:shortcuts":_optShortcuts=!_optShortcuts;break;case "opt:firewall":_optFirewall=!_optFirewall;break;case "opt:shaders":_optShaders=!_optShaders;break;case "opt:updates":_optUpdates=!_optUpdates;break;case "opt:license":_optLicense=!_optLicense;break;} }
+        else if(id.StartsWith("opt:")) { switch(id){case "opt:shortcuts":_optShortcuts=!_optShortcuts;break;case "opt:firewall":_optFirewall=!_optFirewall;break;case "opt:updates":_optUpdates=!_optUpdates;break;case "opt:license":_optLicense=!_optLicense;break;} }
         else if(id=="jobs:-")_jobs=Math.Max(1,_jobs-1);
         else if(id=="jobs:+")_jobs=Math.Min(64,_jobs+1);
         else if(ActivatePlayHit(id)) { }   // (PlayArtwork.cs)
