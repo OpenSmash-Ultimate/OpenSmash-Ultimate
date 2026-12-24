@@ -2393,7 +2393,7 @@ function Step-Build {
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
     else { Write-Info 'the program, fonts, data, DLC and fighters, then the build: 10 minutes to an hour' }
-    if ($Script:CompilerLater) { $build += '--accept-license' }
+    if ($Script:CompilerLater -or ($BuildAfterUpdate -and $AcceptLicense)) { $build += '--accept-license' }   # (the second: LauncherForm.cs asked)
     $code = Invoke-Python $build
     if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)
         Write-Warn 'the compiler could not be set up in the background (see above): trying again now'

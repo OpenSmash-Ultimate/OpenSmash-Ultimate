@@ -776,6 +776,72 @@ class CompilerDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
                 self.ns['check_tools']()
 
+    def update_with_an_old_compiler(self, compiles, accept=False, asks='', download=0):
+        """build_with_newer after the soft check, with a made-up recomp.py that stops before its first compile as
+        cc.want_newer does: (its runs' exit codes, the error or None)"""
+        import cc
+        codes, error = [], None
+
+        def recomp(args, **kw):
+            codes.append(cc.COMPILER_OLD if compiles and os.environ.get('SSBU_COMPILER_OLD') == '1' else 0)
+            return subprocess.CompletedProcess(args, codes[-1])
+        self.deps.result = download
+        env = {'SSBU_COMPILER_CHECK_SOFT': '1', 'OPENSMASH_ASKS_LICENSE': asks}
+        self.ns['NO_INPUT'] = True
+        with mock.patch.dict(os.environ, env), mock.patch.object(cc, 'clang_version', lambda clang: (10, 'clang version 10.0.0')), \
+                mock.patch('importlib.reload', lambda module: module), mock.patch.object(subprocess, 'run', recomp), \
+                mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            for name in ('SSBU_CLANG', 'SSBU_COMPILER_OLD'):
+                os.environ.pop(name, None)
+            self.problems = ['The compiler on this PC is too old: clang version 10.0.0.']
+            self.assertIsNone(self.ns['check_tools']())
+            self.assertEqual(os.environ.get('SSBU_COMPILER_OLD'), '1')
+            try:
+                self.ns['build_with_newer']((['recomp'], 'the build failed', {}), accept)
+            except self.ns['Failed'] as e:
+                error = str(e)
+        self.said = out.getvalue() + '\n'.join(self.logged)
+        return codes, error
+
+    def test_an_update_with_an_old_compiler(self):
+        import cc
+        old = cc.COMPILER_OLD
+        self.assertEqual(self.update_with_an_old_compiler(False, accept=True), ([0], None))   # (compiles nothing)
+        self.assertEqual(self.deps.accepted, [])   # (so nothing was asked or downloaded)
+        self.assertNotIn('WARNING', self.said)
+        self.assertEqual(self.update_with_an_old_compiler(True, accept=True), ([old, 0], None))
+        self.assertEqual(self.deps.accepted, [True])
+        self.assertNotIn('WARNING', self.said)
+        for kw in ({'accept': True, 'download': 1}, {'accept': True, 'download': OSError('no network')}, {}, {'asks': '0'}):
+            self.logged.clear()
+            self.assertEqual(self.update_with_an_old_compiler(True, **kw), ([old, 0], None), kw)   # (it goes on, with the warning)
+            for word in ('WARNING', 'clang version 10.0.0', 'ARCropolis'):
+                self.assertIn(word, self.said, kw)
+
+    def test_the_launcher_asks_for_the_license(self):
+        import cc
+        codes, error = self.update_with_an_old_compiler(True, asks='1')
+        self.assertEqual(codes, [cc.COMPILER_OLD])
+        self.assertIn("Microsoft's license terms", error)
+        self.assertIn('__OPENSMASH_NEED_LICENSE__\n', self.said)
+        launcher = (ROOT / 'OpenSmash.Launcher/LauncherForm.cs').read_text(encoding='utf-8')
+        self.assertIn('__OPENSMASH_NEED_LICENSE__', launcher)
+        self.assertIn('"OPENSMASH_ASKS_LICENSE", "1"', launcher)
+        setup = (ROOT / 'OpenSmash.Launcher/InstallerForm.cs').read_text(encoding='utf-8')
+        question = "The compiler needs Microsoft's C runtime and the Windows SDK (about 570 MB)."
+        self.assertTrue(question in launcher and question in setup)
+
+    def test_nothing_is_removed_before_a_newer_compiler(self):
+        """cc.want_newer: ends the program only with SSBU_COMPILER_OLD=1"""
+        import cc
+        with mock.patch.dict(os.environ, {'SSBU_COMPILER_OLD': '1'}), mock.patch('sys.stdout', new_callable=io.StringIO):
+            with self.assertRaises(SystemExit) as stop:
+                cc.want_newer()
+        self.assertEqual(stop.exception.code, cc.COMPILER_OLD)
+        with mock.patch.dict(os.environ):
+            os.environ.pop('SSBU_COMPILER_OLD', None)
+            self.assertIsNone(cc.want_newer())
+
     def test_downloaded(self):
         self.problems = ['No compiler (clang-cl.exe) was found.']
         import cc

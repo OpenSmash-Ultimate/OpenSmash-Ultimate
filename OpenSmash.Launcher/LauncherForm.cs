@@ -1173,18 +1173,28 @@ namespace OpenSmash.Launcher
             try
             {
                 var folders = new List<string>();
+                Environment.SetEnvironmentVariable("OPENSMASH_ASKS_LICENSE", "1");   // (build_game.py build_with_newer: this window can ask)
                 var built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine));
                 // (0.5.7's reports: the keys or the game files moved after the first build, and the update stopped on
                 // "Nobody can answer here". The build names the folder it still needs - build_game.py need_folder -: it is
-                // asked for here and the build runs again with it, twice at most: the keys, then the game files)
-                for (int ask = 0; ask < 2 && built.Code != 0; ask++)
+                // asked for here and the build runs again with it: the keys, then the game files. 0.6.4: also the terms of
+                // our own compiler's download, when the one on this PC is too old; asked once, a no builds with the old one)
+                for (int ask = 0; ask < 3 && built.Code != 0; ask++)
                 {
                     string? need = NeededFolder(built.Output);
-                    if (need == null) break;
-                    string? chosen = AskBuildFolder(need);
-                    if (chosen == null) break;
-                    folders.Add(need == "keys" ? "-Keys" : "-Game");
-                    folders.Add(chosen);
+                    if (need != null)
+                    {
+                        string? chosen = AskBuildFolder(need);
+                        if (chosen == null) break;
+                        folders.Add(need == "keys" ? "-Keys" : "-Game");
+                        folders.Add(chosen);
+                    }
+                    else if (NeedsLicense(built.Output))
+                    {
+                        if (AskCompilerLicense()) folders.Add("-AcceptLicense");
+                        Environment.SetEnvironmentVariable("OPENSMASH_ASKS_LICENSE", "0");
+                    }
+                    else break;
                     SetLoad("REBUILDING THE GAME", -1);
                     var args = folders.ToArray();
                     built = await Task.Run(() => RunPowerShellUpdate(script, "-BuildAfterUpdate", NoteGameBuildLine, args));
@@ -1205,6 +1215,14 @@ namespace OpenSmash.Launcher
             var m = Regex.Matches(output ?? "", @"(?m)^\s*__OPENSMASH_NEED_FOLDER__ (game|keys)\s*$");
             return m.Count > 0 ? m[m.Count - 1].Groups[1].Value : null;
         }
+
+        /// <summary>Whether the update's build stopped for Microsoft's license terms (tools\build_game.py build_with_newer).</summary>
+        internal static bool NeedsLicense(string output) => Regex.IsMatch(output ?? "", @"(?m)^\s*__OPENSMASH_NEED_LICENSE__\s*$");
+
+        // (the setup window's own question: InstallerForm.cs)
+        bool AskCompilerLicense() =>
+            MessageBox.Show(this, UiLocale.Text("The compiler needs Microsoft's C runtime and the Windows SDK (about 570 MB). They come from Microsoft. Yes accepts the Visual Studio Build Tools license terms. Read them first:\n")
+                + "https://go.microsoft.com/fwlink/?LinkId=2327714", "OpenSmash update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
 
         string? AskBuildFolder(string need)
         {

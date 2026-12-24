@@ -90,6 +90,18 @@ def clang_version(clang):
     return (int(m.group(1)), m.group(0)) if m else (None, " ".join(said.split()[:3]))
 
 
+COMPILER_OLD = 30   # (recomp.py's exit code for want_newer)
+
+
+def want_newer():
+    """Called before anything is compiled or an old object removed. In an update that goes on with a compiler older than
+    MIN_CLANG (build_game.py's SSBU_COMPILER_OLD=1) it ends the program: build_game.py gets a newer one, then runs it
+    again. An update that compiles nothing never comes here."""
+    if os.environ.get("SSBU_COMPILER_OLD") == "1":
+        print("something is to be compiled, and the compiler on this PC is too old for it", flush=True)
+        raise SystemExit(COMPILER_OLD)
+
+
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; why, in words; and
 # whether SSBU_ISA chose it (build/isa.txt keeps that for the next build; on Linux build-linux/isa.txt, tools/linux/toolchain.py).
 ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build-linux" if sys.platform.startswith("linux") else "build"))

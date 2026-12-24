@@ -397,6 +397,9 @@ def check_tools(fetch=True, accept=False):
         # (the installer's, after a release's update whose check failed on a PC where this compiler built the game:
         # install_opensmash.ps1 Test-SoftCompilerCheck. Nothing downloaded; a compile that fails says why.)
         log(f"  the compiler check failed; going on, as the update's build may compile nothing: {problem.splitlines()[0]}")
+        major, _version = cc.clang_version(cc.CLANG)
+        if major and major < cc.MIN_CLANG:
+            os.environ["SSBU_COMPILER_OLD"] = "1"   # (cc.want_newer: one of ours once something is to be compiled, build_with_newer)
         return None
     if not fetch or os.environ.get("SSBU_CLANG"):
         raise Failed(problem)
@@ -463,6 +466,40 @@ class CompilerFailed(Failed):
 
 
 COMPILER_FAILED = 3
+NEED_LICENSE = "__OPENSMASH_NEED_LICENSE__"
+
+
+def build_with_newer(recomp, accept):
+    """run(*recomp), the game's build. In an update whose compiler is too old (SSBU_COMPILER_OLD) it stops before the
+    first compile: then our own compiler is downloaded, as an install does, and it runs again (every object of the old
+    compiler is compiled again: their keys name it). Without the download it goes on with the old one, and says so."""
+    import cc
+    args, failure, by_code = recomp
+    old = "the compiler is too old for this update"
+    try:
+        return run(args, failure, {**by_code, cc.COMPILER_OLD: old})
+    except Failed as e:
+        if str(e) != old:
+            raise
+    del os.environ["SSBU_COMPILER_OLD"]
+    version = cc.clang_version(cc.CLANG)[1]
+    import msvc_deps
+    accept = accept or bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
+    if not accept and not can_ask() and os.environ.get("OPENSMASH_ASKS_LICENSE") == "1":
+        # (the launcher's update: it reads this line, asks, and runs the update again with the answer)
+        print(NEED_LICENSE, flush=True)
+        raise Failed("The update needs a newer compiler, and for it your answer to Microsoft's license terms.")
+    try:
+        if not accept and not can_ask():
+            raise Failed("Microsoft's license terms were not accepted")
+        download = CompilerDownload.ask(accept=accept)
+        download.start()
+        download.finish()
+    except Failed as e:
+        log(f"  no newer compiler: {str(e).splitlines()[0]}")
+        log(f"  WARNING: going on with {version}, older than the clang {cc.MIN_CLANG} OpenSmash needs. Mods may stop working: "
+            "ARCropolis, which loads them, does not compile with it. To mend it, open Setup and press Set up and build again.")
+    return run(args, failure, by_code)
 
 
 class CompilerDownload:
@@ -699,6 +736,12 @@ def check_linux_tools():
     into deps/linux-toolchain), and a test program linked as the game is: C++ with exceptions,
     SDL2, libopus and libvpx."""
     tc = linux_toolchain()
+    import cc
+    major = tc.clang_major(tc.LLVM)
+    if 0 < major < cc.MIN_CLANG:
+        raise Failed(f"{tc.CLANG} is clang {major}: OpenSmash needs clang {cc.MIN_CLANG} or newer. Install a newer clang, lld and "
+                     "llvm, or name their folder in SSBU_LLVM_BIN, or build with OpenSmash's own kit (without SSBU_KIT=0 and "
+                     "SSBU_LLVM_BIN). Nothing on this system was changed.")
     missing = [n for n in ("bison", "flex") if not shutil.which(n)]
     if missing and not tc.KIT:
         raise Failed(f"{' and '.join(missing)} not found (vkd3d's shader compiler is made with them). Run "
@@ -2123,9 +2166,9 @@ def build(a):
                     glslang_lib.ensure(os.path.join(os.path.dirname(EXE), glslang_lib.DLL_NAME), log=log)
             lap("shader translator")
             log(lap.line())
-            run(*recomp)
+            build_with_newer(recomp, getattr(a, "accept_license", False))
             if data_check and data_check.finish():
-                run(*recomp)
+                build_with_newer(recomp, getattr(a, "accept_license", False))
             data_check = None
     if data_check:   # (nothing was built)
         data_check.finish()
