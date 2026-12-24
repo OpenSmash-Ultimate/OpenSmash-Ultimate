@@ -15,6 +15,7 @@ export SSBU_NET_NAME="${SSBU_NET_NAME:-$USER}" SSBU_NET_ROOM="${SSBU_NET_ROOM:-s
 rm -f netplay_address.txt
 mkdir -p build
 "$SSBU_EXE" dump/modules --status 30 > build/play.log 2>&1 &
+game=$!
 echo
 echo "Starting the game as host of room \"$SSBU_NET_ROOM\"..."
 echo "In the game: Online > Local Wireless > Create a Room. The others pick your room from the list."
@@ -24,4 +25,5 @@ if [ -f netplay_address.txt ]; then cat netplay_address.txt; else echo "(The add
 echo
 echo "(In a VMware virtual machine with NAT networking, players outside this PC reach the relay"
 echo " only if VMware forwards the UDP port to this VM - see docs/LINUX.md.)"
-wait
+wait "$game"
+game_ended $?

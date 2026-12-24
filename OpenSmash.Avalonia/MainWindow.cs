@@ -312,7 +312,7 @@ public sealed partial class MainWindow : Window
     void RestoreAfterGame(int exit,string log,string logsDirectory)
     {
         Surface.GameRunning=false;Surface.StartingGame=false;
-        if(exit!=0)
+        if(GameExitReport.Unexpected(exit))
         {   // (v0.5.5) a game that could not use its game library, or wrote nothing: reported, its code in the message
             string line=ReportGameStart(_project?.Root,exit,log);
             Surface.ShowGameFailure(GameExitReport.Describe(exit,log)+(line.Length>0?"\n\n"+line:""),()=>Commands.OpenPath(logsDirectory));

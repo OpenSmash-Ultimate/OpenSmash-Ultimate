@@ -1172,6 +1172,21 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.online('off\n', None, 'off')[0], 'R=|C=|N=|D=0')   # (as Play SSBU.bat: read either way)
         self.assertFalse((self.top / 'online_name.txt').exists())                # (offline: no name asked)
 
+    def test_how_the_game_ended(self):
+        """Only an error's own line in the log is told as one: a game closed by its player, or started again after a language
+        change, is not (tools/mac/launch.sh follow; open -W tells no exit code)."""
+        def follow(*lines):
+            log = self.top / 'game.log'
+            log.write_text('\n'.join(('[boot] ready', *lines)) + '\n')
+            r = self.sh('pause() { :; }; log="$PWD/game.log"; opened="$PWD/open.txt"; : > "$opened"; true & opener=$!; follow', gui=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+        self.assertNotIn('stopped with an error', follow('[kernel] ExitProcess: the player closed the game'))
+        self.assertNotIn('stopped with an error', follow('[settings] the game starts again: another language', '[boot] ready'))
+        said = follow('*** stopped during boot: cannot open x', 'more')
+        self.assertIn('The game stopped with an error: stopped during boot: cannot open x.', said)
+        self.assertIn('The game stopped with an error: host exception', follow('*** host exception C0000005 at 0x10'))
+
     def test_only_online_play_names_the_files(self):
         """--online for Play alone: what the settings menu wrote to the files counts when the game starts again from there."""
         body = ('open() { echo "OPEN $*" > "$root/opened"; }; pick_game() { tree=$root app=X; }; go_online() { :; }; online_ticket() { :; }; '
