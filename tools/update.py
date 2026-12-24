@@ -83,7 +83,8 @@ from contextlib import closing
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arc import Arc, data_arc_offset  # noqa: E402
 from game_version import needs  # noqa: E402
-from nca import LAYER_ZERO, Nca, RomfsImage, copy_out, nsp_ncas, open_source, pfs0_entries, read_layers, romfs_entries, write_layers  # noqa: E402
+from nca import (LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, nsp_ncas, open_source, pfs0_entries, read_layers,  # noqa: E402
+                 romfs_entries, sample as nca_sample, write_layers)
 
 ZERO = "zero"        # a piece of zeros
 DUMP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dump")
@@ -993,7 +994,7 @@ def to_disk(modules):
     if sys.platform != "linux":
         return True
     try:
-        for name in ("romfs_patch.bin", "romfs.layers", "romfs.cfg", "."):
+        for name in ("romfs_patch.bin", "romfs.crypt", "romfs.layers", "romfs.cfg", "."):
             path = os.path.join(modules, name)
             if os.path.exists(path):
                 f = os.open(path, os.O_RDONLY)
@@ -1005,6 +1006,100 @@ def to_disk(modules):
         log(f"the updated game data could not be written to the disk ({e}): it is set up again the next time")
         return False
     return True
+
+
+def drop_copy(modules):
+    """romfs_patch.bin of an earlier set-up, once the checked romfs.cfg reads the update's data from the player's package instead.
+    Only when it says so itself: a cfg that names any romfs_patch.bin (this one, or this one before the folder was moved) keeps it."""
+    old = os.path.join(modules, "romfs_patch.bin")
+    try:
+        with open(os.path.join(modules, "romfs.cfg"), encoding="utf-8-sig") as f:
+            lines = [l.strip() for l in f.read().splitlines() if l.strip()]
+        if not os.path.exists(old) or len(lines) < 4 or lines[0] != "layered" or not all(map(os.path.isfile, lines[1:])):
+            return
+        if any(os.path.basename(l.replace("\\", "/")).lower() == "romfs_patch.bin" for l in lines):
+            return
+        os.remove(old)
+        log(f"  {old}: not read any more, removed")
+    except OSError as e:
+        log(f"  {old} is not needed any more and could not be removed ({e})")
+
+
+def left_where_it_is(patch, dump):
+    """(SSBU_UPDATE_IN_PLACE=1, off unless set) (file, where the patch's section starts in it) when the update's own data can be read
+    from the player's package, decrypted as it is read, instead of from a copy (romfs_patch.bin, 3.8 GB); else None. Not a copy of
+    ours (the plain copy of an .nsz, in dump), nor an emulator's store, which the emulator changes as it likes."""
+    if os.environ.get("SSBU_UPDATE_IN_PLACE", "").strip() != "1" or patch.nca.split or patch.sec.nca is not patch.nca:
+        return None
+    import gamefiles
+    path = os.path.abspath(patch.nca.path)
+    for folder, whose in ((dump, "OpenSmash's own copy"), (DUMP, "OpenSmash's own copy")):
+        if os.path.normcase(path).startswith(os.path.normcase(os.path.abspath(folder)) + os.sep):
+            log(f"  {path}: {whose}, so the update's data is copied from it")
+            return None
+    parts = os.path.dirname(path)
+    while parts != os.path.dirname(parts):
+        if gamefiles.emulator_store(parts):
+            log(f"  {path}: in an emulator's folder, so the update's data is copied from it")
+            return None
+        parts = os.path.dirname(parts)
+    return path, patch.nca.base + patch.sec.start
+
+
+def patch_regions(patch, start, end):
+    """The encrypted regions of the patch's data [0, end), for romfs.crypt: its section starts at byte `start` of its file."""
+    if patch.sec.enc_type == 1 or patch.nca.plaintext:
+        return []
+    out = []
+    for k, (at, _size, generation) in enumerate(patch.ctr):
+        stop = min(patch.cv[k + 1] if k + 1 < len(patch.ctr) else patch.cend, end)
+        if at >= stop:
+            continue
+        counter = struct.pack(">II", patch.secure, generation)
+        if out and out[-1][1] == start + at and out[-1][4] == counter:
+            out[-1] = (out[-1][0], start + stop, *out[-1][2:])
+        else:
+            out.append((start + at, start + stop, patch.nca.base, patch.nca.body_key, counter))
+    return out
+
+
+SAMPLES = 64
+
+
+def patch_samples(patch, start, end, regions):
+    """SAMPLES pieces of the patch's data, spread over it, with its first and last region: each start of the game looks at them."""
+    size = 4096
+    at = {end * i // SAMPLES for i in range(SAMPLES)} | {max(0, end - size)}
+    if regions:
+        at |= {regions[0][0] - start, regions[-1][0] - start, max(0, regions[0][1] - start - size)}
+    return [nca_sample(start + a, patch.storage(a, min(size, end - a))) for a in sorted(at) if a < end]
+
+
+def write_data(patch, base_path, layers, patch_end, dump, original):
+    """The updated data for the game to read, its check still to come (VERIFY_PENDING): the update's own data copied, or left in the
+    player's package (left_where_it_is), the layer map, and romfs.cfg last. Returns romfs.cfg's path."""
+    modules = os.path.join(dump, "modules")
+    bin_path = os.path.abspath(os.path.join(modules, "romfs_patch.bin"))
+    map_path = os.path.abspath(os.path.join(modules, "romfs.layers"))
+    cfg, pending = os.path.join(modules, "romfs.cfg"), os.path.join(modules, VERIFY_PENDING)
+    place = left_where_it_is(patch, dump)
+    if place:
+        bin_path, start = place
+        regions = patch_regions(patch, start, patch_end)
+        log(f"the update's data ({patch_end / 2**30:.2f} GiB) is read from {bin_path}, which must stay where it is: "
+            f"{len(regions):,} encrypted regions, {len(layers):,} layer pieces")
+        layers = [(at, src, off + start if src == 1 else off) for at, src, off in layers]
+    else:
+        log(f"writing {bin_path} ({patch_end / 2**30:.2f} GiB) and {len(layers):,} layer pieces")
+        write_patch_data(patch, bin_path, patch_end)
+    with open(pending, "w", newline="\n") as f:   # (before the map: a run cut short here checks the data again)
+        f.write("the updated game data is not checked yet: tools/update.py check\n" + ("" if original else MERGED + "\n"))
+    if place:   # (after the mark, before the cfg that needs it)
+        add_crypts(cfg, bin_path, start, start + patch_end, regions, patch_samples(patch, start, patch_end, regions))
+    write_layers(map_path, patch.l6size, layers)
+    with open(cfg, "w", newline="\n") as f:
+        f.write(f"layered\n{map_path}\n{base_path}\n{bin_path}\n")
+    return cfg
 
 
 def apply_romfs(patch, base_cfg, keydir, dump, later=False):
@@ -1037,16 +1132,8 @@ def apply_romfs(patch, base_cfg, keydir, dump, later=False):
     layers = b.layers()
     patch_end = max([s.off + (s.e - s.v) for s in b.segs if s.kind == 1] +
                     [s.pick[1] + (s.e - s.v) for s in b.segs if isinstance(s.pick, tuple)])
-    bin_path = os.path.abspath(os.path.join(modules, "romfs_patch.bin"))
-    map_path = os.path.abspath(os.path.join(modules, "romfs.layers"))
-    log(f"writing {bin_path} ({patch_end / 2**30:.2f} GiB) and {len(layers):,} layer pieces")
-    write_patch_data(patch, bin_path, patch_end)
-    write_layers(map_path, patch.l6size, layers)
-    cfg, pending = os.path.join(modules, "romfs.cfg"), os.path.join(modules, VERIFY_PENDING)
-    with open(pending, "w", newline="\n") as f:   # (before romfs.cfg: a run cut short here checks the data again)
-        f.write("the updated game data is not checked yet: tools/update.py check\n" + ("" if original else MERGED + "\n"))
-    with open(cfg, "w", newline="\n") as f:
-        f.write(f"layered\n{map_path}\n{b.base_path}\n{bin_path}\n")
+    cfg = write_data(patch, b.base_path, layers, patch_end, dump, original)
+    pending = os.path.join(modules, VERIFY_PENDING)
     if later:
         log(f"wrote {cfg}; its blocks are checked beside the build (done in {time.time() - t0:.0f}s)")
         return []
@@ -1054,6 +1141,7 @@ def apply_romfs(patch, base_cfg, keydir, dump, later=False):
     bad = check_result(patch, cfg, os.path.join(modules, "romfs.unverified.txt"))
     if to_disk(modules):
         os.remove(pending)
+        drop_copy(modules)
     log(f"done in {time.time() - t0:.0f}s")
     return bad
 

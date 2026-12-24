@@ -92,6 +92,7 @@ static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
  * them; without them the game says so at start and the installer's decrypted copy is the way). Without a
  * romfs.crypt nothing here runs. Its first line, "#romfs.crypt\t<lines>\t<crc32>" (tools/nca.py crypt_sum), says how
  * many there are: one lost or damaged would leave encrypted bytes taken for the game's. */
+enum { ROM_SAMPLE_MAX = 65536 };
 typedef struct { u64 from, to, nca; u8 rk[11][16]; u8 ctr[8]; } RomCrypt;
 static struct { RomCrypt *v; u32 n, apart; } rom_crypt[ROM_SOURCES + 1];   /* by source; the last: the plain image's file. apart: in order, none over another (an update read in place has thousands: searched) */
 static char rom_paths[ROM_SOURCES + 1][1024];
@@ -276,6 +277,23 @@ static int rom_crypt_order(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+/* Samples of a file read in place ("<file>\t=\t<at>\t<size>\t<crc32>" in romfs.crypt, tools/update.py patch_samples), looked at at
+ * each start: a file that was changed, replaced or cut short under its name would be read as the game's data. */
+typedef struct { u64 at; u32 src, size, crc; } RomSample;
+static HANDLE rom_source(u32 s) { return s == ROM_SOURCES ? rom.file : rom.sources[s]; }
+
+static void rom_samples_check(const RomSample *v, u32 n) {
+    if (!n) return;
+    ULONGLONG t0 = GetTickCount64();
+    char *p = malloc(ROM_SAMPLE_MAX);
+    for (u32 i = 0; i < n; i++)
+        if (!rom_src_read(v[i].src, rom_source(v[i].src), v[i].at, p, v[i].size) || rom_crc32(0, p, v[i].size) != v[i].crc)
+            rt_fatal("%s is not the file OpenSmash was set up with any more: it was changed, replaced or cut short. Put the same file back, "
+                     "or set the game's data up again from your game files.", rom_paths[v[i].src]);
+    free(p);
+    fprintf(stderr, "[fs] RomFS: %u samples of the files read in place are right (%llu ms)\n", n, (unsigned long long)(GetTickCount64() - t0));
+}
+
 /* romfs.crypt beside romfs.cfg, once the sources are open (rom_paths: their names as romfs.cfg has them). */
 static void rom_crypt_open(void) {
     char path[1100], line[2048];
@@ -284,6 +302,8 @@ static void rom_crypt_open(void) {
     if (!f) return;
     u32 found = 0, lines = 0, sum = 0, want_lines = 0, want_sum = 0;
     int headed = 0;
+    RomSample *samples = NULL;
+    u32 nsamples = 0;
     while (fgets(line, sizeof line, f)) {
         size_t len = strcspn(line, "\r\n");
         if (!len) continue;
@@ -301,6 +321,17 @@ static void rom_crypt_open(void) {
         *tab = 0;
         unsigned long long from, to, nca;
         char key[40], ctr[24];
+        RomSample one;
+        if (sscanf(tab + 1, "=\t%llu\t%u\t%x", &from, &one.size, &one.crc) == 3) {
+            if (one.size > ROM_SAMPLE_MAX) rt_fatal("%s: a sample of %u bytes", path, one.size);
+            for (one.at = from, one.src = 0; one.src <= ROM_SOURCES; one.src++)
+                if (rom_paths[one.src][0] && rom_same_path(rom_paths[one.src], line)) {
+                    samples = realloc(samples, sizeof one * (nsamples + 1));
+                    samples[nsamples++] = one;
+                    break;   /* (a file named twice is the same file) */
+                }
+            continue;
+        }
         if (sscanf(tab + 1, "%llu\t%llu\t%llu\t%32s\t%16s", &from, &to, &nca, key, ctr) != 5 || strlen(key) != 32 || strlen(ctr) != 16) continue;
         for (u32 s = 0; s <= ROM_SOURCES; s++) {
             if (!rom_paths[s][0] || !rom_same_path(rom_paths[s], line)) continue;
@@ -326,7 +357,6 @@ static void rom_crypt_open(void) {
     if (headed && (lines != want_lines || sum != want_sum))
         rt_fatal("%s is damaged (cut short or changed): the game's data can't be read with it. Set the game's data up again: "
                  "run the installer, or Repair in the launcher.", path);
-    if (!found) return;
     for (u32 s = 0; s <= ROM_SOURCES; s++) {
         if (!rom_crypt[s].n) continue;
         qsort(rom_crypt[s].v, rom_crypt[s].n, sizeof *rom_crypt[s].v, rom_crypt_order);
@@ -334,10 +364,12 @@ static void rom_crypt_open(void) {
         for (u32 k = 1; k < rom_crypt[s].n; k++)
             if (rom_crypt[s].v[k].from < rom_crypt[s].v[k - 1].to) rom_crypt[s].apart = 0;   /* (an old install's leftover lines: all looked at, as before) */
     }
-    if (!rom_aes_ok())
+    if (found && !rom_aes_ok())
         rt_fatal("the game's data is read in place from the game's own encrypted file (%s), which needs a processor with AES "
                  "instructions: this one has none. Run the installer again without SSBU_DATA_IN_PLACE (it makes a decrypted copy).", path);
-    fprintf(stderr, "[fs] RomFS: %u encrypted region%s of the game's own file read in place, decrypted as read (%s)\n", found, found == 1 ? "" : "s", path);
+    if (found) fprintf(stderr, "[fs] RomFS: %u encrypted region%s of the game's own file read in place, decrypted as read (%s)\n", found, found == 1 ? "" : "s", path);
+    rom_samples_check(samples, nsamples);
+    free(samples);
 }
 
 /* Read image bytes [at, at + size). */

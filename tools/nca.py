@@ -345,6 +345,8 @@ def read_layers(path):
 # Its first line: "#romfs.crypt\t<lines>\t<crc32>", the CRC-32 (8 hex digits) of the lines without their file
 # names, which the launcher changes when a file is moved. A line that is lost or damaged would leave encrypted bytes taken
 # for the game's: the readers stop instead. A file without that line (an older install's) is read as it always was.
+# A line "<file>\t=\t<at>\t<size>\t<crc32>" is a sample of that file as it is read (decrypted): the game looks at them at each start and
+# the launcher at a file it is given, so that another file under the same name is not read as the game's (tools/update.py).
 CRYPT_FILE = "romfs.crypt"
 CRYPT_HEAD = "#romfs.crypt"
 
@@ -420,13 +422,25 @@ def write_crypt(name, lines):
 
 
 def add_crypt(cfg, path, start, end, nca, key, counter):
-    """romfs.crypt beside `cfg` with this region of `path`. The same file's earlier lines go where they overlap it (the file
-    was replaced, or set up again); others stay: one package can hold the game and its update."""
-    name = crypt_file(cfg)
+    """romfs.crypt beside `cfg` with this region of `path`."""
+    add_crypts(cfg, path, start, end, [(start, end, nca, key, counter)])
+
+
+def sample(at, data):
+    return at, len(data), zlib.crc32(data)
+
+
+def add_crypts(cfg, path, start, end, regions, samples=()):
+    """romfs.crypt beside `cfg` with these regions and samples of `path`, all of them in its bytes [start, end). The same file's
+    earlier lines go where they overlap those (the file was replaced, or set up again); others stay: one package can hold the
+    game and its update."""
+    name, full = crypt_file(cfg), os.path.abspath(path)
 
     def stays(line):
         p = line.split("\t")
-        if len(p) != 6:
+        if len(p) == 5 and p[1] == "=" and p[2].isdigit() and p[3].isdigit():
+            p[1:4] = p[2], str(int(p[2]) + int(p[3])), ""
+        elif len(p) != 6:
             return False
         if _same(p[0]) != _same(path):
             return True
@@ -435,7 +449,8 @@ def add_crypt(cfg, path, start, end, nca, key, counter):
         keep = [l for l in crypt_lines(name) if stays(l)]
     except (OSError, CryptDamaged):
         keep = []   # (written anew: what was in it can't be trusted)
-    write_crypt(name, keep + [f"{os.path.abspath(path)}\t{start}\t{end}\t{nca}\t{key.hex()}\t{counter.hex()}"])
+    write_crypt(name, keep + [f"{full}\t{a}\t{b}\t{nca}\t{key.hex()}\t{counter.hex()}" for a, b, nca, key, counter in regions]
+                + [f"{full}\t=\t{at}\t{size}\t{crc:08x}" for at, size, crc in samples])
 
 
 class CryptFile:

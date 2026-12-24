@@ -640,6 +640,7 @@ class DataCheck:
             if not update.to_disk(MODULES):
                 return
             os.remove(verify_pending())
+            update.drop_copy(MODULES)
         self.freed = trim_plain_copy()
 
     def stop(self):

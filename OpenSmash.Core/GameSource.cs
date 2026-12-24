@@ -7,7 +7,7 @@
 // those lines to the new place - nothing is downloaded, set up or built again.
 // A file picked is taken only when it holds the same game data: the RomFS header the install reads from it (romfs_base.cfg
 // or romfs.cfg's offset, decrypted with romfs.crypt's key) must be one, and the file must reach as far as romfs.crypt
-// says. The files rewritten are kept as they were beside them (<name>.before-relink, the first time).
+// says; the samples romfs.crypt has of it must be in it too. The files rewritten are kept as they were beside them (<name>.before-relink, the first time).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -43,6 +43,28 @@ namespace OpenSmash.Core
 
         sealed record CryptLine(string File, long From, long To, long Nca, byte[] Key, byte[] Counter);
 
+        sealed record Sample(string File, long At, int Size, uint Crc);
+
+        /// <summary>romfs.crypt's samples ("file\t=\tat\tsize\tcrc32", tools/update.py patch_samples): pieces of a file read in
+        /// place, decrypted, that the same file has</summary>
+        static List<Sample> ReadSamples(string root)
+        {
+            var list = new List<Sample>();
+            try
+            {
+                foreach (string line in File.ReadAllLines(Path.Combine(Modules(root), CryptName)))
+                {
+                    var p = line.Split('\t');
+                    if (p.Length == 5 && p[1] == "=" && long.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out long at)
+                        && int.TryParse(p[3], NumberStyles.None, CultureInfo.InvariantCulture, out int size) && size <= 65536
+                        && uint.TryParse(p[4], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint crc)) list.Add(new Sample(p[0], at, size, crc));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return list;
+        }
+
         static List<CryptLine> ReadCrypt(string root)
         {
             var list = new List<CryptLine>();
@@ -75,9 +97,9 @@ namespace OpenSmash.Core
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             var out_ = new List<string>();
-            foreach (var c in ReadCrypt(root))
+            foreach (string file in ReadCrypt(root).Select(c => c.File).Concat(ReadSamples(root).Select(s => s.File)).Distinct())
             {
-                string name = read == null ? c.File : read.FirstOrDefault(l => l.Trim().Length > 2 && Same(l, c.File))?.Trim();
+                string name = read == null ? file : read.FirstOrDefault(l => l.Trim().Length > 2 && Same(l, file))?.Trim();
                 if (name != null && !out_.Any(p => Same(p, name))) out_.Add(name);
             }
             return out_;
@@ -122,14 +144,50 @@ namespace OpenSmash.Core
             return data;
         }
 
+        static uint Crc32(byte[] data)
+        {
+            uint crc = 0xFFFFFFFF;
+            foreach (byte b in data)
+            {
+                crc ^= b;
+                for (int i = 0; i < 8; i++) crc = crc >> 1 ^ (0xEDB88320 & (0u - (crc & 1)));
+            }
+            return ~crc;
+        }
+
+        /// <summary>a sample's bytes of `f`, decrypted where a line of romfs.crypt says so</summary>
+        static byte[] Read(FileStream f, IEnumerable<CryptLine> lines, long at, int size)
+        {
+            var data = new byte[size];
+            f.Position = at;
+            f.ReadExactly(data);
+            foreach (var c in lines.Where(c => c.From < at + size && c.To > at))
+            {
+                long lo = Math.Max(at, c.From), hi = Math.Min(at + size, c.To), first = (lo - c.Nca) >> 4, last = (hi - 1 - c.Nca) >> 4;
+                var stream = new byte[(last - first + 1) * 16];
+                for (long b = first; b <= last; b++)
+                {
+                    int o = (int)(b - first) * 16;
+                    Array.Copy(c.Counter, 0, stream, o, 8);
+                    for (int i = 0; i < 8; i++) stream[o + 8 + i] = (byte)((ulong)b >> (56 - 8 * i));
+                }
+                using var aes = Aes.Create();
+                aes.Key = c.Key;
+                stream = aes.EncryptEcb(stream, PaddingMode.None);
+                for (long k = lo; k < hi; k++) data[k - at] ^= stream[k - c.Nca - first * 16];
+            }
+            return data;
+        }
+
         /// <summary>'' when `candidate` can stand for `old` (the same game data), else why not, in words</summary>
         public static string Fits(string root, string old, string candidate)
         {
             if (string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate)) return "that file is not there";
             if (Inside(Path.Combine(root, "dump"), candidate)) return "that file is one of the install's own, not the game's";
             var lines = ReadCrypt(root).Where(c => Same(c.File, old)).ToList();
-            if (lines.Count == 0) return "the install does not read " + old;
-            long length = new FileInfo(candidate).Length, need = lines.Max(c => c.To);
+            var samples = ReadSamples(root).Where(s => Same(s.File, old)).ToList();
+            if (lines.Count == 0 && samples.Count == 0) return "the install does not read " + old;
+            long length = new FileInfo(candidate).Length, need = lines.Select(c => c.To).Concat(samples.Select(s => s.At + s.Size)).Max();
             if (length < need) return "that file is smaller than the game's data the install reads (" + length.ToString("N0", CultureInfo.InvariantCulture)
                                        + " bytes, at least " + need.ToString("N0", CultureInfo.InvariantCulture) + " needed): another file, or a copy cut short";
             long image = ImageOffset(root, old);
@@ -143,6 +201,7 @@ namespace OpenSmash.Core
                     var head = Decrypt16(f, at, image);
                     if (BitConverter.ToUInt64(head, 0) != 0x50) return "that file does not hold the same game data (another dump, version or game)";
                 }
+                if (samples.Any(s => Crc32(Read(f, lines, s.At, s.Size)) != s.Crc)) return "that file does not hold the same game data (another dump, version or game)";
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return "that file could not be read: " + e.Message; }
             return "";
