@@ -4621,7 +4621,8 @@ static u32 warm_ngroups, warm_grouped;
 static volatile LONG warm_want_seq, warm_match_seq;   /* (the newest match's groups have wanted >= warm_match_seq) */
 static volatile LONG *warm_taken;   /* (per record: one in several groups is made by the first thread that takes it) */
 /* ... 0 not made yet, 1 being made, 2 made and kept, 3 made and given back (in the driver's cache on the disk), 4 asked for
- * again (warm_again), 5 as 3, by what an earlier start noted (warm_noted). */
+ * again (warm_again), 5 as 3, by what an earlier start noted (warm_noted), 6 passed over (pass_over_read), 7 left out (a program's file
+ * missing, no room): made when a draw asks for it, and not noted as made. */
 static Pipe **warm_pipe;            /* (per record: its pipeline, while one is kept) */
 static volatile LONG warm_match_prev;   /* (as warm_match_seq, the match before) */
 static int warm_first_only;   /* (SSBU_VK_WARM_FIRST: [0] and [1] alone) */
@@ -4665,6 +4666,7 @@ static u32 warm_again(const WarmGroup *g, int keep) {
  * compiled anew: the note is wrong, and every noted one is made again behind the menus. */
 #define PROBES 8
 static volatile LONG probe_left, probe_slow, redo_next = 0x40000000;
+#define REST_LACK_MAX 100
 static volatile LONG rest_known;      /* (rest_outside: the pass has been through - its note was read, and the probe agrees) */
 static volatile LONG match_waiting;   /* (match_pipelines_wait is at it) */
 static void noted_probe(void) {
@@ -5597,15 +5599,15 @@ static void warm_crash_note(const char *module) {
 
 static VkFormat warm_z24 = VK_FORMAT_D24_UNORM_S8_UINT;   /* (Z24S8 on this card: set by warm_start before its threads) */
 /* One record made (or left out, and counted).
- * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or not to be made at all) or 3. */
+ * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3 or 7. */
 static LONG warm_one(u32 i, int keep) {
     if (!warm_stopped && !warm_give_back && warm_budget && (i & 15) == 0 && private_bytes() > warm_bytes0 + warm_budget) InterlockedExchange(&warm_stopped, 1);
-    if (warm_stopped) { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_budget); return 2; }
+    if (warm_stopped) { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_budget); return 7; }
     const WarmRecord *r = &warm_records[i];
     WarmShader *vs = warm_ready(&r->vs), *ps = r->ps.stage != ~0u ? warm_ready(&r->ps) : NULL;
     if (r->kind != 1) { if (!vs) InterlockedIncrement(&warm_left); return 2; }
     LONG made = 2;
-    if (!vs || (r->ps.stage != ~0u && !ps)) { InterlockedIncrement(&warm_left); goto out; }
+    if (!vs || (r->ps.stage != ~0u && !ps)) { InterlockedIncrement(&warm_left); made = 7; goto out; }
     PipeKey key;
     memcpy(&key, &r->key, sizeof key);
     /* (Z24S8 is drawn as D32S8 on a card without D24S8, AMD's: depth_format. The shipped list was made on NVIDIA,
@@ -5661,7 +5663,7 @@ static LONG warm_one(u32 i, int keep) {
         InterlockedIncrement(&warm_kept);
         if (InterlockedCompareExchange(&found->state, 0, 3) == 3) pipe_make(found);
         else InterlockedIncrement(&warm_found);   /* (the game drew with it first: made by a draw) */
-    } else { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_full); }
+    } else { InterlockedIncrement(&warm_left); InterlockedIncrement(&warm_left_full); made = 7; }
 out:
     if (vs) prog_give(&vs->prog, 0);
     if (ps) prog_give(&ps->prog, 0);
@@ -5980,7 +5982,16 @@ static void warm_noted(int careful) {
     u32 *sums = NULL, n = 0, told = 0;
     if (!driver_keeps() && !pipeline_cache_kept) want.n = ~have.n;   /* (they were in our file, and it is gone) */
     if (file && !memcmp(&want, &have, sizeof have) && size == sizeof have + 4 * (size_t)have.n) { sums = (u32 *)(file + sizeof have); n = have.n; qsort(sums, n, 4, sum_order); }
-    if (n) rest_known = 1;
+    if (n) {   /* (those in no group that the note lacks: a few are ones added in play, which the driver has; a list with many new ones has not been through the pass) */
+        u32 lack = 0;
+        for (u32 g = WG_COMMON + 1; g < warm_ngroups; g++)
+            for (u32 k = 0; warm_groups[g].kind == WG_REST && k < warm_groups[g].n; k++) {
+                const WarmRecord *r = &warm_records[warm_groups[g].idx[k]];
+                lack += r->kind == 1 && !bsearch(&r->sum, sums, n, 4, sum_order);
+            }
+        rest_known = lack <= REST_LACK_MAX;
+        if (!rest_known && rest_outside()) fprintf(stderr, "[vulkan] warm start: %u of the pipelines in no group are new since the launcher's pass: left to it, or to their match\n", lack);
+    }
     if (n || careful) {
         for (u32 g = WG_COMMON + 1; g < warm_ngroups; g++) {
             WarmGroup *w = &warm_groups[g];
