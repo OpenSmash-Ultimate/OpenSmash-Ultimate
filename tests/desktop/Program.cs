@@ -124,6 +124,8 @@ try
     {
         var p=new Project(root,platform);var install=Commands.Install(p,new Commands.InstallOptions("game with ' & spaces","keys","","Player",2,Updates:false));
         Check(install.Arguments.Contains("game with ' & spaces")&&install.Arguments.Contains(platform==DesktopPlatform.Windows?"-NoWizard":"--yes"),$"{platform}: installer receives literal folder arguments without another wizard");
+        bool Told(bool shortcuts)=>Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",2,Shortcuts:shortcuts)).Arguments.Contains("--no-launcher");
+        Check(!Told(true)&&Told(false)==(platform==DesktopPlatform.MacOS),$"{platform}: the Mac's setup is told when no shortcut is wanted");
     }
 
     Check(BootstrapSource.Bundled().Revision.Length>=40,"launcher contains valid embedded project download information");
