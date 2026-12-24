@@ -1172,6 +1172,15 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.online('off\n', None, 'off')[0], 'R=|C=|N=|D=0')   # (as Play SSBU.bat: read either way)
         self.assertFalse((self.top / 'online_name.txt').exists())                # (offline: no name asked)
 
+    def test_only_online_play_names_the_files(self):
+        """--online for Play alone: what the settings menu wrote to the files counts when the game starts again from there."""
+        body = ('open() { echo "OPEN $*" > "$root/opened"; }; pick_game() { tree=$root app=X; }; go_online() { :; }; online_ticket() { :; }; '
+                'follow() { wait; }; clear_net() { :; }; root=$PWD; ')
+        for mode, end in (('mode_play', '/dump/modules --status 30 --online'), ('mode_offline', '/dump/modules --status 30')):
+            r = self.sh(body + mode)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((self.top / 'opened').read_text().strip().endswith(end), mode)
+
     def test_name_asked_the_first_time(self):
         self.assertEqual(self.online('a.example:1\n', None, None, 'Samus Aran\n')[0], 'R=a.example:1|C=|N=Samus Aran|D=')
         self.assertEqual((self.top / 'online_name.txt').read_text(), 'Samus Aran\n')

@@ -280,7 +280,7 @@ launch() {
             SSBU_*) args+=(--env "$name=${!name}") ;;
         esac
     done
-    open "${args[@]}" -a "$app" --args "$tree/dump/modules" --status 30 2> "$opened" &
+    open "${args[@]}" -a "$app" --args "$tree/dump/modules" --status 30 "$@" 2> "$opened" &
     opener=$!
     trap 'kill $tailer $opener 2>/dev/null; exit 130' INT TERM HUP
 }
@@ -325,7 +325,7 @@ mode_play() {
     pick_game
     go_online
     online_ticket
-    launch
+    launch --online   # (the game reads those files itself too, so the settings menu's changes count when it starts again, as on Linux)
     say "Starting the game..."
     follow
 }
