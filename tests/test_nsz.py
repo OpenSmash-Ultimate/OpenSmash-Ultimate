@@ -10,12 +10,14 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import nsz  # noqa: E402
+import update  # noqa: E402
 from Cryptodome.Cipher import AES  # noqa: E402
 from Cryptodome.Util import Counter  # noqa: E402
 
@@ -185,6 +187,34 @@ class SplitTests(unittest.TestCase):
         dest.unlink()
         self.check(self.make()).close()                       # (the data gone: made again)
         self.assertEqual(self.asked, 2)
+
+    def test_killed_while_taken(self):
+        """Stopped before the move, and between the move and the cut to size: the next run ends with the same file."""
+        for step in ('replace', 'truncate'):
+            with self.subTest(step):
+                for old in self.top.rglob('*.src'):
+                    old.unlink()   # (a copy of its own each time)
+                out, dest = self.make(), self.top / ('patch-%s.bin' % step)
+                real = os.replace
+
+                def replace(a, b):
+                    if str(a).endswith('.body'):
+                        if step == 'truncate':
+                            real(a, b)
+                        raise KeyboardInterrupt
+                    real(a, b)
+                split = nsz.Split(out)
+                with mock.patch.object(nsz.os, 'replace', side_effect=replace), self.assertRaises(KeyboardInterrupt):
+                    split.take(str(dest), 0x20000)
+                split.close()
+                self.assertEqual(dest.exists() and dest.stat().st_size, self.END - 0x4000 if step == 'truncate' else False)
+                again = nsz.Split(self.make())   # (the next run: the copy as it is, or made anew)
+                patch = types.SimpleNamespace(nca=types.SimpleNamespace(split=again), sec=types.SimpleNamespace(start=0x4000),
+                                              storage=lambda at, n: again.read(0x4000 + at, n))
+                update.write_patch_data(patch, str(dest), 0x20000)
+                self.assertEqual(dest.read_bytes(), plain_body()[:0x20000])
+                again.close()
+                self.check(self.make()).close()
 
     def test_a_whole_copy_after_a_split_one(self):
         out = self.make()

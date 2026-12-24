@@ -983,6 +983,26 @@ MERGED = "over a base that is not the original release"   # (in it: some blocks 
 APART = "romfs.found.json"   # (dump/modules: the blocks `check --apart` found elsewhere, not yet in the map: mend)
 
 
+def to_disk(modules):
+    """(Linux) The updated data really on the disk, before VERIFY_PENDING goes: a power cut soon after could leave zeros in
+    data that counts as set up. False when the disk says it could not."""
+    if sys.platform != "linux":
+        return True
+    try:
+        for name in ("romfs_patch.bin", "romfs.layers", "romfs.cfg", "."):
+            path = os.path.join(modules, name)
+            if os.path.exists(path):
+                f = os.open(path, os.O_RDONLY)
+                try:
+                    os.fsync(f)
+                finally:
+                    os.close(f)
+    except OSError as e:
+        log(f"the updated game data could not be written to the disk ({e}): it is set up again the next time")
+        return False
+    return True
+
+
 def apply_romfs(patch, base_cfg, keydir, dump, later=False):
     """The updated RomFS over the base's: <dump>/modules/romfs.cfg and its files.
     Returns the blocks left unconfirmed. later (apply --verify-later): the check of every block is left to
@@ -1028,7 +1048,8 @@ def apply_romfs(patch, base_cfg, keydir, dump, later=False):
         return []
     log(f"wrote {cfg}; verifying the result as the runtime will read it:")
     bad = check_result(patch, cfg, os.path.join(modules, "romfs.unverified.txt"))
-    os.remove(pending)
+    if to_disk(modules):
+        os.remove(pending)
     log(f"done in {time.time() - t0:.0f}s")
     return bad
 

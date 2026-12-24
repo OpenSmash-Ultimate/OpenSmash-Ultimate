@@ -626,6 +626,9 @@ class DataCheck:
     def confirm(self):
         """The data counts as set up; the plain copy of the package, which the check read, can go."""
         if not romfs_checked():
+            import update
+            if not update.to_disk(MODULES):
+                return
             os.remove(verify_pending())
         self.freed = trim_plain_copy()
 
