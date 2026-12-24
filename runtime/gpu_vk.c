@@ -3027,6 +3027,11 @@ static int rest_outside(void) {
 }
 static int pass_apart(void) { return vk_warm_only() && rest_mode() != 0; }   /* (this process is the pass) */
 static volatile size_t pipeline_cache_kept;   /* (the file's size, loaded or last saved: vk_closing) */
+static volatile size_t pc_covered;   /* (how big the driver says the cache is that the file has all of: at the load, the last save, the way back) */
+static size_t pc_size_of(VkPipelineCache pc) {
+    size_t size = 0;
+    return pc && vkGetPipelineCacheData(device, pc, &size, NULL) == VK_SUCCESS ? size : 0;
+}
 static volatile LONG made_uncached;   /* (pipelines made without our cache) */
 static __thread u64 pipe_make_ns;     /* (what the driver took for this thread's last one) */
 int game_fight_on(void);   /* (hle_fight_test.c) */
@@ -8464,7 +8469,7 @@ static int pipeline_cache_save(u32 wait_ms, int firm, int changed) {
             }
             if (pass_apart()) { ok = !fclose(f) && ok; f = NULL; pass_save_left = game_started(); ok = ok && !pass_save_left; }
             if ((f && fclose(f)) || !ok || !MoveFileExA(tmp, pipeline_cache_path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
-            else pipeline_cache_kept = size;
+            else { pipeline_cache_kept = size; pc_covered = size; }
         }
     }
     free(data);
@@ -8523,13 +8528,40 @@ static void pipeline_cache_tick(void) {
 static VkPipelineCache pc_play;   /* (the small cache while dropped) */
 static u64 pc_made_now(void) { return vk_stat_pipelines + (u64)vk_stat_warm_pipelines - (u64)made_uncached; }   /* (into our cache) */
 static u64 pc_made_drop;          /* (pipelines made by then) */
-static void pc_drop(void) {   /* (pc_state 1, set by the caller) */
+/* (memory_cleanup's thread) Has the file every pipeline that is in the cache? Those that are not would be lost with it: the match's own,
+ * just made while it waited, and the menus' and a select screen's since the last save - and no save is begun in a match's loading. So a
+ * match that brought something new leaves the cache in memory (it is saved after it), and the next one lets it go. *made: how many were
+ * made by then. Asked like a save, with no pipeline being made; nobody waits for it but the warm threads, which are parked. */
+static int pc_all_saved(u64 *made) {
+    const char *e = getenv("SSBU_VK_DROP_UNSAVED");
+    *made = ~0ull;
+    if (e && *e == '1') return 1;
+    int room = 0;
+    for (int k = 0; k < 3 && !room; k++) room = pc_save_begin(SAVE_WAIT_MS, 0);
+    if (!room) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, pipelines are being made\n"); return 0; }
+    *made = pc_made_now();
+    size_t size = pc_size_of(pc_use());
+    pc_done();
+    pc_save_end();
+    if (size && pipeline_cache_kept && size == pc_covered) return 1;
+    fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the file has not all of the pipeline cache (%.1f MB, the file's %.1f MB): saved after the match\n",
+            size / 1048576.0, pc_covered / 1048576.0);
+    return 0;
+}
+static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_all_saved's) */
     u64 t0 = rt_clock_ns(), p0 = private_bytes();
     VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL};
     VkPipelineCache fresh = VK_NULL_HANDLE;
     if (vkCreatePipelineCache(device, &pcci, NULL, &fresh) != VK_SUCCESS) { InterlockedExchange(&pc_state, 0); return; }
     u64 tl = rt_clock_ns();
     AcquireSRWLockExclusive(&pc_lock);
+    if (made != ~0ull && pc_made_now() != made) {   /* (one was made since: it is not in the file) */
+        ReleaseSRWLockExclusive(&pc_lock);
+        vkDestroyPipelineCache(device, fresh, NULL);
+        InterlockedExchange(&pc_state, 0);
+        fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a pipeline was made as it began\n");
+        return;
+    }
     VkPipelineCache old = pipeline_cache;
     pipeline_cache = pc_play = fresh;
     pc_made_drop = pc_made_now();
@@ -8539,8 +8571,9 @@ static void pc_drop(void) {   /* (pc_state 1, set by the caller) */
     if (old) vkDestroyPipelineCache(device, old, NULL);
     td = rt_clock_ns() - td;
     InterlockedExchange(&pc_state, 2);
-    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache dropped before the fight: private %.0f -> %.0f MB, destroyed in %.1f ms "
-            "(%.2f ms under the lock), %.1f ms in all, on its own thread\n", p0 / 1048576.0, private_bytes() / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
+    fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache dropped before the fight (%s): private %.0f -> %.0f MB, destroyed in %.1f ms "
+            "(%.2f ms under the lock), %.1f ms in all, on its own thread\n", made == ~0ull ? "not asked whether the file has all of it" : "the file has all of it",
+            p0 / 1048576.0, private_bytes() / 1048576.0, td / 1e6, tl / 1e6, (rt_clock_ns() - t0) / 1e6);
 }
 /* (any thread; pc_state 2 or 3, this thread the one bringing it back) The file's cache made again, the small one merged in. */
 static void pc_restore(void) {
@@ -8566,6 +8599,7 @@ static void pc_restore(void) {
         fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache file could not be read back (%s): the cache in use is not saved this run\n", pipeline_cache_path);
         return;
     }
+    size_t covered = pc_size_of(big);   /* (before what was made meanwhile is merged in: that is not in the file) */
     u64 tl = rt_clock_ns();
     AcquireSRWLockExclusive(&pc_lock);
     VkPipelineCache play = pipeline_cache;
@@ -8580,6 +8614,7 @@ static void pc_restore(void) {
     u64 made = pc_made_now() - pc_made_drop;
     if (play) vkDestroyPipelineCache(device, play, NULL);
     pipeline_cache_kept = size;   /* (the file's, as when it was loaded: a close with nothing made since does not save it again) */
+    pc_covered = covered;
     InterlockedExchange(&pc_state, 0);
     fprintf(stderr, "[vulkan] SSBU_VK_CACHE_DROP: the pipeline cache back (%.1f MB read in %.0f ms, %llu pipelines made while dropped, their cache "
             "%.1f KB merged %s: %llu -> %llu bytes, %.2f ms under the lock): private %.0f -> %.0f MB, %.0f ms in all\n", size / 1048576.0, tr / 1e6,
@@ -8654,7 +8689,10 @@ static DWORD WINAPI memory_cleanup(LPVOID unused) {
     for (int k = 0; k < 300 && warm_busy; k++) Sleep(10);   /* (the warm threads park: each finishes the one it is at) */
     if (pc_state == 1) {
         if (game_fight_on_vk()) InterlockedExchange(&pc_state, 0);   /* (this thread came to run only in the fight: the next match's loading) */
-        else pc_drop();
+        else {
+            u64 made;
+            if (pc_all_saved(&made) && !game_fight_on_vk()) pc_drop(made); else InterlockedExchange(&pc_state, 0);
+        }
     }
     InterlockedExchange(&memory_cleaning, 0);
     return 0;
@@ -8664,13 +8702,14 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     if (!pc_drop_mode) return;
     if (net_match_now() && !getenv("SSBU_VK_CLEAN_NET")) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a networked match\n"); return; }
     /* (A first install's first match: no file yet, so nothing to read the cache back from. Dropped all the same, every pipeline in it
-     * was lost, nothing was saved for the rest of the session, and the fight's new ones were made from an empty cache.
-     * SSBU_VK_DROP_UNSAVED=1: dropped, as before.) */
+     * was lost, nothing was saved for the rest of the session, and the fight's new ones were made from an empty cache. A file that
+     * has not all of it: pc_all_saved, on the thread. SSBU_VK_DROP_UNSAVED=1: dropped in both cases, as before.) */
     const char *unsaved = getenv("SSBU_VK_DROP_UNSAVED");
     if (!pipeline_cache_kept && !(unsaved && *unsaved == '1')) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the pipeline cache has no file yet\n"); return; }
     if (!warm_background() && warm_running) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the warm start still makes pipelines\n"); return; }
     pc_fought = 0;
     if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
+    if (saving) fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a save of the pipeline cache is just ending\n");
     if (pc_drop_mode && !pc_lost && !saving && !warm_left_budget && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
     HANDLE t = CreateThread(NULL, 0, memory_cleanup, NULL, 0, NULL);
     if (t) CloseHandle(t);
@@ -8805,17 +8844,23 @@ static int draw_objects(void) {
         pcci.initialDataSize = 0;
         if (vkCreatePipelineCache(device, &pcci, NULL, &pipeline_cache) != VK_SUCCESS) pipeline_cache = VK_NULL_HANDLE;
     }
+    const char *why = NULL;
     if (initial_size) {
         /* (The driver says nothing when it does not take the file: it starts empty, and every pipeline is made again. Its header
          * names the card and the driver it is from - vkCreatePipelineCache checks the same - so the log can say why.) */
-        const char *why = pipeline_cache_not_ours(initial, initial_size);
+        why = pipeline_cache_not_ours(initial, initial_size);
         if (!why && !pcci.initialDataSize) why = "the driver returned an error for it";
         if (why)
             fprintf(stderr, "[vulkan] pipeline cache: %s (%.1f MB) refused: %s. Every pipeline is made again, this once\n", pipeline_cache_path,
                     initial_size / 1048576.0, why);
         else fprintf(stderr, "[vulkan] pipeline cache: %.1f MB from %s\n", initial_size / 1048576.0, pipeline_cache_path);
     }
-    if (pipeline_cache && pcci.initialDataSize) pipeline_cache_kept = initial_size;
+    if (pipeline_cache && pcci.initialDataSize && !why) {   /* (one refused is no file: nothing in it can be read back) */
+        u64 t0 = rt_clock_ns();
+        pipeline_cache_kept = initial_size;
+        pc_covered = pc_size_of(pipeline_cache);
+        fprintf(stderr, "[vulkan] pipeline cache: %.1f MB in the driver (asked in %.1f ms)\n", pc_covered / 1048576.0, (rt_clock_ns() - t0) / 1e6);
+    }
     free(initial);
 
     /* a raw buffer of zeros */
