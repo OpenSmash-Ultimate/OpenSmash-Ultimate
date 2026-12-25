@@ -889,6 +889,7 @@ typedef struct Shader {
     id<MTLLibrary> lib;
     id<MTLFunction> fn;    /* vs_main or cs_main (ps_main is specialised for each pipeline) */
     id<MTLComputePipelineState> cs;
+    NSString *entry;       /* ps_main's name in lib, nil: that (gpu_metal_ready.h's libraries hold many programs) */
     char *msl;             /* while compiling */
     char name[64];
     ShaderInfo info;
@@ -1043,8 +1044,7 @@ static int source1(u8 f);
 static void warm_pipe_made(struct Pipeline *p);
 
 /* (on a compiler thread) the pipeline of a vertex function and a pixel program's library (or nil), with a key's targets and blending */
-static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, const char *vs_name, const char *ps_name) {
-    me->step = STEP_PIPELINE;
+static MTLRenderPipelineDescriptor *pso_descriptor(const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, NSString *ps_entry, const char *vs_name, const char *ps_name) {
     /* (what Metal's validation would abort the process for, refused here: dual_source keeps draws from it) */
     for (u32 i = 1; i < 8; i++)
         if ((k->rt_types & SHADER_MSL_DUAL_SOURCE && k->color[i]) ||
@@ -1059,7 +1059,7 @@ static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k
         MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new];
         u32 types = k->rt_types;
         [cv setConstantValue:&types type:MTLDataTypeUInt atIndex:SHADER_MSL_RT_TYPES];
-        id<MTLFunction> ps = [ps_lib newFunctionWithName:@"ps_main" constantValues:cv error:&err];
+        id<MTLFunction> ps = [ps_lib newFunctionWithName:ps_entry ? ps_entry : @"ps_main" constantValues:cv error:&err];
         if (!ps) {
             fprintf(stderr, "[gfx] %s cannot be specialised for targets %#x: %s\n", ps_name, k->rt_types, first_error(err));
             return nil;
@@ -1078,7 +1078,16 @@ static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k
     }
     d.depthAttachmentPixelFormat = (MTLPixelFormat)k->depth;
     d.stencilAttachmentPixelFormat = (MTLPixelFormat)k->stencil;
-    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+    return d;
+}
+/* archives: where its GPU code is (gpu_metal_ready.h: from there or not at all), or nil */
+static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, NSString *ps_entry, const char *vs_name, const char *ps_name, NSArray *archives) {
+    me->step = STEP_PIPELINE;
+    MTLRenderPipelineDescriptor *d = pso_descriptor(k, vs_fn, ps_lib, ps_entry, vs_name, ps_name);
+    if (!d) return nil;
+    NSError *err = nil;
+    if (archives) d.binaryArchives = archives;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:d options:archives ? MTLPipelineOptionFailOnBinaryArchiveMiss : MTLPipelineOptionNone reflection:nil error:&err];
     if (!pso) {
         static volatile LONG reported;
         if (InterlockedIncrement(&reported) <= 64)
@@ -1087,9 +1096,15 @@ static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k
     return pso;
 }
 
+static int warm_from_text(struct Compiler *me, struct Prewarm *p, id<MTLLibrary> *lib, id<MTLFunction> *fn);
 static LONG make_pipeline(struct Compiler *me, Pipeline *p) {
     const PipeKey *k = &p->key;
-    p->pso = make_pso(me, k, k->vs->fn, k->ps ? k->ps->lib : nil, k->vs->name, k->ps ? k->ps->name : "-");
+    id<MTLFunction> vs = k->vs->fn, unused = nil;
+    id<MTLLibrary> ps = k->ps ? k->ps->lib : nil, none = nil;
+    /* (programs of the set-up's archives, in a pipeline no archive has: gpu_metal_ready.h) */
+    if (k->vs->entry && !warm_from_text(me, k->vs->pw, &none, &vs)) return 2;
+    if (k->ps && k->ps->entry && !warm_from_text(me, k->ps->pw, &ps, &unused)) return 2;
+    p->pso = make_pso(me, k, vs, ps, nil, k->vs->name, k->ps ? k->ps->name : "-", nil);
     if (p->pso) warm_pipe_made(p);
     return p->pso ? 1 : 2;
 }
@@ -1098,6 +1113,7 @@ static MTLBlendFactor alpha_factor(MTLBlendFactor b);
 static MTLColorWriteMask write_mask(u32 rgba);
 static int prewarm_on;   /* (SSBU_SHADER_PREWARM is not 0) */
 #include "gpu_metal_warm.h"
+#include "gpu_metal_ready.h"
 
 static DWORD WINAPI compiler_main(void *arg) {
     struct Compiler *me = arg;
@@ -1111,6 +1127,7 @@ static DWORD WINAPI compiler_main(void *arg) {
         if ((!job_queue[0].head && !job_queue[1].head) || (id >= warm_thread_base && warm_urgent <= 0 && fight_now())) {
             ReleaseSRWLockExclusive(&jobs_lock);
             int keep = 0;
+            if (!id) warm_count();
             LONG i = warm_next(id, &keep);
             if (i >= 0) {
                 me->since_ms = GetTickCount64();
@@ -3079,8 +3096,9 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
         u32 size = cb[mstage][b].size;
         if (size > 0x10000) size = 0x10000;
         if (size > s->info.cbuf_extent[b]) size = s->info.cbuf_extent[b];   /* only what the program can read */
+        u32 least = s->info.cbuf_fixed[b] > 16 ? s->info.cbuf_fixed[b] : 16;   /* (and all it reads without a check, below) */
         View v = {0};
-        if (size >= 0x1000 && cb[mstage][b].address && !draw_logging && (v = kept_cb(cb[mstage][b].address, size)).b) {   /* big ones stay on the GPU */
+        if (size >= 0x1000 && size >= least && cb[mstage][b].address && !draw_logging && (v = kept_cb(cb[mstage][b].address, size)).b) {   /* big ones stay on the GPU */
             out->bt.cb[b] = bind_of(v);
             need(v.b, 0);
             continue;
@@ -3091,14 +3109,15 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
             gfx_stat_biggest_cb.extent = s->info.cbuf_extent[b];
             snprintf(gfx_stat_biggest_cb.shader, sizeof gfx_stat_biggest_cb.shader, "%s", s->name);
         }
-        if (cb[mstage][b].address && size && !draw_logging) {
+        if (cb[mstage][b].address && size && size >= s->info.cbuf_fixed[b] && !draw_logging) {
             v = upload_gpu(stage, b, cb[mstage][b].address, size);
             out->bt.cb[b] = bind_of(v);
             need(v.b, 0);
             continue;
         }
         if (cb[mstage][b].address && size) read_gpu(cb[mstage][b].address, size, data);
-        else { size = 16; memset(data, 0, 16); }
+        else size = 0;
+        if (size < least) { memset(data + size, 0, least - size); size = least; }   /* a buffer shorter than what is read at fixed addresses: zeros after it */
         if (size < 32) memset(data + size, 0, 32 - size);   /* (not the previous buffer's words: the log shows 8) */
         if (draw_logging) {
             const float *f = (const float *)data;
@@ -4070,6 +4089,7 @@ static void save_sampled(void) {
  * SSBU_CAPTURE_WINDOW too, the window's picture as well, as fitted into it (window_N.bmp, saved
  * by gfx_present once it is drawn: capture_window names it). */
 static char capture_window[1100];
+extern volatile long long test_fight_frame;
 static void capture(void) {
     static const char *dir;
     static int checked, count;
@@ -4081,7 +4101,22 @@ static void capture(void) {
         if (getenv("SSBU_CAPTURE_MAX")) most = atoi(getenv("SSBU_CAPTURE_MAX"));
         if (getenv("SSBU_CAPTURE_EVERY")) every = (u64)(atof(getenv("SSBU_CAPTURE_EVERY")) * 1e9);
     }
-    if (!dir || count >= most || rt_now_ns() - last < every) return;
+    /* SSBU_CAPTURE_AT=<fight frame>,...: one at each of these frames of a test fight, as gpu_d3d11.c has it */
+    static long long at[32];
+    static int nat = -1, next_at;
+    if (nat < 0) {
+        nat = 0;
+        for (const char *e = getenv("SSBU_CAPTURE_AT"); e && *e && nat < 32;) {
+            at[nat++] = atoll(e);
+            e = strchr(e, ',');
+            if (e) e++;
+        }
+    }
+    if (nat > 0) {
+        if (!dir || next_at >= nat || !test_fight_frame || test_fight_frame < at[next_at]) return;
+        while (next_at < nat && at[next_at] <= test_fight_frame) next_at++;
+        fprintf(stderr, "[capture] frame_%03d.bmp at fight frame %lld\n", count, test_fight_frame);
+    } else if (!dir || count >= most || rt_now_ns() - last < every) return;
     last = rt_now_ns();
     char path[1024];
     snprintf(path, sizeof path, "%s/frame_%03d.bmp", dir, count);
@@ -4327,7 +4362,9 @@ void gfx_dispatch(const u32 *regs, const u32 *q) {
         u32 size = cb[b].size > 0x10000 ? 0x10000 : cb[b].size;
         if (size > cs->info.cbuf_extent[b]) size = cs->info.cbuf_extent[b];
         if (cb[b].address && size) read_gpu(cb[b].address, size, data);
-        else { size = 16; memset(data, 0, 16); }
+        else size = 0;
+        u32 least = cs->info.cbuf_fixed[b] > 16 ? cs->info.cbuf_fixed[b] : 16;   /* (read without a check: bind_resources) */
+        if (size < least) { memset(data + size, 0, least - size); size = least; }
         View v = upload_raw(SHADER_COMPUTE, b, data, size);
         bt.cb[b] = bind_of(v);
         need(v.b, 0);
