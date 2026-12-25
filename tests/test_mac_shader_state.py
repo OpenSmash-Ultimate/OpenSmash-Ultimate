@@ -130,10 +130,27 @@ class MacState(unittest.TestCase):
         self.assertTrue((self.cache / "metal_ready_00.marc").exists())
         self.assertEqual(self.said()["missing"], {})
 
+    def test_a_check_that_says_not_all(self):
+        body = "import sys; print('9 made, 2 not made'); sys.exit('check' in sys.argv)"
+        self.assertEqual(self.prepare(body), 0)
+        self.assertEqual((self.said()["state"], self.said()["missing"]), ("ready", {"refused": 2, "check": 1}))
+        self.assertIn("not every shader came from", self.out)
+
+    def test_a_check_that_hangs(self):
+        """(the files stay, the log says why, and the player can play)"""
+        with mock.patch.object(S, "STUCK_S", 0.5):
+            self.assertIsNone(S.opened([sys.executable, "-c", "import time; time.sleep(30)"], str(self.d)))
+        (self.cache / "metal_ready_00.marc").touch()
+        with mock.patch.object(S, "opened", return_value=None):
+            self.assertEqual(self.prepare(self.ALL), 0)
+        self.assertTrue((self.cache / "metal_ready_00.marc").exists())
+        self.assertEqual((self.said()["state"], self.said()["missing"]), ("ready", {"check_slow": 1}))
+        self.assertIn("they are kept", self.out)
+
     def test_its_program_says_what_is_read_here(self):
         """(the pass's own words and codes, runtime/macos/gpu_metal_ready.h)"""
         source = (ROOT / "runtime" / "macos" / "gpu_metal_ready.h").read_text(encoding="utf-8")
-        for words in ('"%s/metal_ready_%02u.%s"', '"shaders: %u of %u (%u %%), about', '%u not made\\n"', '"check"', '"rewarm"'):
+        for words in ('"%s/metal_ready_%02u.%s"', '"shaders: %u of %u (%u %%), about', '%u not made\\n"', '"check"', '"rewarm"', 'ready_job.told >= 5000000000ull'):
             self.assertIn(words, source)
         self.assertEqual(S.NOT_MADE.search("shaders: all made in 382 s, 39 archives, 2 not made").group(1), "2")
         self.assertIsNone(S.LINE.search("shaders: 1024 pipelines are there, 20 to make, 8 threads"))

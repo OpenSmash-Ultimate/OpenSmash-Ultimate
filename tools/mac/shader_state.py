@@ -22,7 +22,7 @@ MARK = b"metal_ready_"     # (the archives' names, in a program that makes them)
 LINE = re.compile(r"shaders: (\d+) of (\d+)")
 NOT_MADE = re.compile(r"(\d+) not made")
 ROOM = 3 << 30             # (what the pass needs free; 0.3 to 0.4 GB of it stay)
-STUCK_S = 120
+STUCK_S = 120              # (nothing finished: no pipeline more, which the pass says every 5 s, and no archive that came or grew)
 R.WHY = dict(R.WHY, driver="macOS is another version", cards="it is another Mac")
 
 
@@ -41,7 +41,8 @@ def can(root):
 
 
 def parts(root, cache, cards=None):
-    """What the archives depend on (shader_ready.key_of). None: a file that says it is missing."""
+    """What the archives depend on (shader_ready.key_of). None: a file that says it is missing. (Not in it: the archives' own form,
+    gpu_metal_ready.h ReadyHead. Whoever changes that adds it here, or --state says ready while the game reads none of them.)"""
     try:
         with open(os.path.join(root, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
             text = f.read()
@@ -148,13 +149,13 @@ def make(command, root, cache, run, stuck=STUCK_S, look=5.0):
 
 
 def opened(command, root):
-    """All opened once as a start does it, in a process of its own: False when that stopped it, as it would stop the game at every start
-    (Apple's driver has done so)."""
+    """All opened once as a start does it, in a process of its own: its exit code. 1: not every pipeline came from the archives;
+    below 0: that stopped it, as it would the game at every start (Apple's driver has done so); None: it was not over in time."""
     p = subprocess.Popen([c for c in command if c != "rewarm"] + ["check"], cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        return not 0 > p.wait(STUCK_S)
+        return p.wait(STUCK_S)
     except subprocess.TimeoutExpired:
-        return False
+        return None
     finally:
         if p.poll() is None:
             p.kill()
@@ -222,13 +223,23 @@ def steps(root, cache, again, run, command, texts):
     elif code:
         return failed(*(("disk_full", low(cache)) if low(cache) else ("other", f"the pass that makes the shaders ended with code {code}")))
     else:   # (what Metal refuses is no reason to fail: another run would find the same)
-        run.missing({"refused": lost}, [f"{lost} pipelines Metal refused"] if lost else [])
         run.say("Checking the shaders")
-        if opened(command, root) is False:
+        count, names = {"refused": lost}, [f"{lost} pipelines Metal refused"] if lost else []
+        checked = opened(command, root)
+        if checked is None:   # (slow is no refusal: the files stay, and the player plays)
+            print(f"the check of the compiled shaders was not over in {STUCK_S // 60} minutes: they are kept", flush=True)
+            count["check_slow"] = 1
+            names.append("the check of the compiled shaders was not over in time")
+        elif checked < 0:
             print("this macOS does not open the compiled shaders: they are removed, and the game makes them behind its menus", flush=True)
             for name, _, _ in archives(cache):
                 os.remove(os.path.join(cache, name))
-            run.missing({"not_opened": 1}, ["every pipeline: the archives stop this macOS's program"])
+            count, names = {"not_opened": 1}, ["every pipeline: the archives stop this macOS's program"]
+        elif checked:
+            print(f"not every shader came from the compiled ones (the check ended with code {checked}): the game makes those behind its menus", flush=True)
+            count["check"] = checked
+            names.append(f"the check of the compiled shaders ended with code {checked}")
+        run.missing(count, names)
     now = parts(root, cache)
     if not now:
         return failed("program", "a file of OpenSmash is missing")

@@ -199,7 +199,7 @@ static struct {
     ReadyProgram *progs;   /* (by its place in the table of programs) */
     const WarmRec *todo; u32 n, at, chunk;
     ReadyBatch open[READY_OPEN], *now;   /* (recs NULL: free) */
-    u32 have, done; int code; u64 t0;
+    u32 have, done; int code; u64 t0, told;   /* (done: tried, an archive's file or not. told: when the last line said so) */
     volatile LONG64 text_ns, gpu_ns, file_ns;
     pthread_mutex_t lock; pthread_cond_t there;
 } ready_job = {.lock = PTHREAD_MUTEX_INITIALIZER, .there = PTHREAD_COND_INITIALIZER};
@@ -382,6 +382,16 @@ static int ready_write(id<MTLBinaryArchive> archive, const char *path, NSError *
 }
 static void ready_slot(char *path, size_t n, u32 slot) { snprintf(path, n, "%s/metal_ready_%u.tmp", cache_dir(), slot); }
 static int ready_slot_of(NSDictionary *places, const ReadyProgram *p) { return [places[@((uintptr_t)p)] intValue]; }
+/* (lock held) How far it is. tools/mac/shader_state.py ends a pass that says nothing new for 2 minutes, so it is said as the pipelines are
+ * made, not at each archive's end alone: on a slow Mac the first of those comes late. */
+static void ready_tell(void) {
+    ready_job.told = rt_clock_ns();
+    if (!ready_job.done) return;
+    double s = (ready_job.told - ready_job.t0) / 1e9, left = s / ready_job.done * (ready_job.n - ready_job.done);
+    if (left < 60) printf("shaders: %u of %u (%u %%), under a minute left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n));
+    else printf("shaders: %u of %u (%u %%), about %.0f min left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n), left / 60);
+    fflush(stdout);
+}
 /* (its last pipeline is made) an archive's file, and its number once the file is good: the numbers have no gap, whichever is ready first */
 static void ready_finish(ReadyBatch *b) {
     u64 t0 = rt_clock_ns();
@@ -428,12 +438,8 @@ static void ready_finish(ReadyBatch *b) {
     else if (nr) { ready_job.code = 1; fprintf(stderr, "[gfx] %s could not be made: %s\n", tmp, err ? first_error(err) : strerror(errno)); }
     if (!ok) unlink(tmp);
     ready_missed += nf;
-    ready_job.done += b->n;
     ready_job.file_ns += (LONG64)(rt_clock_ns() - t0);
-    double s = (rt_clock_ns() - ready_job.t0) / 1e9, left = s / ready_job.done * (ready_job.n - ready_job.done);
-    if (left < 60) printf("shaders: %u of %u (%u %%), under a minute left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n));
-    else printf("shaders: %u of %u (%u %%), about %.0f min left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n), left / 60);
-    fflush(stdout);
+    ready_tell();
     b->archive = nil;
     free(b->recs); free(b->good);
     b->recs = NULL;
@@ -476,6 +482,10 @@ static void *ready_thread(void *unused) {
         pthread_mutex_unlock(&ready_job.lock);
         if (!b) return NULL;
         ready_one(b, i);
+        pthread_mutex_lock(&ready_job.lock);
+        ready_job.done++;
+        if (rt_clock_ns() - ready_job.told >= 5000000000ull) ready_tell();
+        pthread_mutex_unlock(&ready_job.lock);
         if (!InterlockedDecrement(&b->left)) ready_finish(b);
     }
 }
