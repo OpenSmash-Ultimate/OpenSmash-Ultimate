@@ -56,6 +56,19 @@ INSTEAD = ((r"^#define GROW\(.*$", "#define GROW(p, n, c, more) ((p) = enlarged(
            (r"^    const u8 \(\*order\)\[15\] = order_ \+ \(SYSV \? 2 : 0\);$", "    const u8 (*order)[15] = order_ + (j->in->sysv ? 2 : 0);"),   # (alloc: which register is free first)
            (r"^static Mem slot\(J \*j, int k\) \{ return M\(RSP, j->slots", "static Mem slot(J *j, int k) { return M(RSP, asked(0) + j->slots"))
 FRAME = r"M\((RSP|RDX), j->fb", r"M(\1, asked(0) + j->fb"   # (the function's own room on the stack is elsewhere on each system)
+# Room for the start of a function whose runs can begin at many places (In.enter, only a sweep's): occ_opt.c reserves for its prologue once, and
+# the jumps to those places use it up. What came after was written past the table's end (24/12/2026: other code each time, or a crash). No
+# game function has such places, and none comes near the end without them (occgrow.py), so the compiler itself stays as it is. Not part of
+# rule(): a reservation has no number, so no count changes.
+ROOM = "    /* the first block, when a jump leads back to it: a state of its own */\n"
+
+
+def roomy(text):
+    if text.count(ROOM) != 1:
+        raise SystemExit("occcases.py ROOM: not in the compiler as it was")
+    return text.replace(ROOM, "    reserve(j, 4096);\n" + ROOM)
+
+
 ARITHMETIC = {"I_" + n for n in ("ADDI ADDR ADDX LOGI LOGR MOVK BFM EXTR MADD MADDL MULH ADC CCMP CSEL REV SHV FARITH VARITH FCMP FCSEL FABS FNEG SCVTF VLOGIC VCVT VNOT").split()}
 
 
@@ -93,7 +106,7 @@ def build(folder):
     if n < 10:
         raise SystemExit("occcases.py FRAME: not in the compiler as it was")
     with open(counted, "w", encoding="utf-8") as f:
-        f.write(text)
+        f.write(roomy(text))
     win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []
     obj = path[:-4] + ".obj"   # (compiled and linked apart: the driver would ask for a sanitizer's library, the functions it calls are in occcases.c)
     for cmd in (["/c", "/Od", "/Z7", "/MT", "/D_CRT_SECURE_NO_WARNINGS", "/W0", "-fsanitize-coverage=trace-pc-guard,pc-table", "-fsanitize-coverage-ignorelist=" + ignore, f'/DOCC_SOURCE="{counted}"', os.path.join(HERE, "occcases.c"), "/Fo" + obj],

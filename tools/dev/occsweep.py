@@ -576,6 +576,13 @@ def main():
         raise SystemExit("--rounds: 64 at most")
     if arg("--source"):
         occ_opt.SOURCE = arg("--source")
+    import occcases
+    with open(occ_opt.SOURCE, encoding="utf-8") as f:   # (occcases.py ROOM)
+        text = occcases.roomy(f.read())
+    os.makedirs(work, exist_ok=True)
+    occ_opt.SOURCE = os.path.join(os.path.abspath(work), "occ_opt_roomy.c")
+    with open(occ_opt.SOURCE, "w", encoding="utf-8") as f:
+        f.write(text)
     import recomp
     from occtest import nro_base
     paths = [os.path.join(dump, "exefs", n) for n in ("main", "subsdk0", "sdk")] + sorted(glob.glob(os.path.join(dump, "nro", "*.nro")))
