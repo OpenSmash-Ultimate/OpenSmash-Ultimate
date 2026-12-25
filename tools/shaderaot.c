@@ -369,6 +369,19 @@ static void info_seen(const InfoRecord *r, const u8 *data, void *user) {
     infos[ninfos].ok = info_unpack(data, r->bytes, &infos[ninfos].info) && info_fits(&infos[ninfos].info, r->stage);
     ninfos++;
 }
+static void infos_load(const char *dir) {
+    char path[1200];
+    info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *all = malloc((size_t)n + 1);
+    if (all && fread(all, 1, (size_t)n, f) == (size_t)n) info_each(all, (size_t)n, spv_version(), spirv_glslang_version(), info_seen, NULL);
+    free(all);
+    fclose(f);
+}
 /* (--infos-check, --infos-only) one key: "same", "differs", "none" (no record), "made", "unwritten", "unfit" (it can have
  * none), "tables", "untranslated" */
 static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *dir) {
@@ -379,19 +392,7 @@ static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u6
     free(hlsl);
     if (info.ntables) return "tables";
     if (infos_mode == INFOS_ONLY) return !info_fits(&info, stage) ? "unfit" : info_write(dir, file_hash, vs_outputs, &info) ? "made" : "unwritten";
-    if (!infos) {
-        char path[1200];
-        info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
-        FILE *f = fopen(path, "rb");
-        if (!f) return "none";
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        u8 *all = malloc((size_t)n + 1);
-        if (all && fread(all, 1, (size_t)n, f) == (size_t)n) info_each(all, (size_t)n, spv_version(), spirv_glslang_version(), info_seen, NULL);
-        free(all);
-        fclose(f);
-    }
+    if (!infos) infos_load(dir);
     const char *said = "none";
     for (u32 i = 0; i < ninfos; i++) {   /* (every record of the key, if it has more than one) */
         if (infos[i].r.hash != file_hash || infos[i].r.stage != stage || infos[i].r.vs_outputs != vs_outputs) continue;
@@ -475,7 +476,7 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
     if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
     if (info.ntables) { free(hlsl); return alpha ? SPV_TABLES : spirv_tables(p, stage, vs_outputs, &info, name, dir); }   /* (its key depends on a draw's constant buffers) */
     int got = spirv_write(hlsl, stage, name, path);
-    if (got == SPV_MADE && infos_wanted() && stage != SHADER_COMPUTE) info_write(dir, file_hash, vs_outputs, &info);
+    if (got == SPV_MADE && infos_wanted()) info_write(dir, file_hash, vs_outputs, &info);
     return got;
 }
 #else
@@ -709,6 +710,7 @@ static int make_compute(const char *file, const char *dir) {
 #ifndef __APPLE__
     spirv_on = spirv_have_glslang(why, sizeof why);
     if (!spirv_on) { fprintf(stderr, "--compute: %s\n", why); return 3; }
+    infos_load(dir);
 #else
     (void)why;
 #endif
@@ -721,7 +723,7 @@ static int make_compute(const char *file, const char *dir) {
     u8 *pack = n >= 12 ? malloc((size_t)n) : NULL;
     if (!pack || fread(pack, 1, (size_t)n, f) != (size_t)n || memcmp(pack, "SAOC", 4)) { fprintf(stderr, "bad pack\n"); return 1; }
     fclose(f);
-    u32 nlisted, total, found = 0, there = 0, listed_found = 0;
+    u32 nlisted, total, found = 0, there = 0, listed_found = 0, described = 0;
     memcpy(&nlisted, pack + 4, 4);
     memcpy(&total, pack + 8, 4);
     if (nlisted > ((size_t)n - 12) / 8) { fprintf(stderr, "bad pack\n"); return 1; }
@@ -746,7 +748,14 @@ static int make_compute(const char *file, const char *dir) {
         found++;
         listed_found += in_list;
 #ifndef __APPLE__
-        there += spirv_to(&p, SHADER_COMPUTE, 0, 0, p.hash, name, dir) == SPV_EXISTING;
+        if (spirv_to(&p, SHADER_COMPUTE, 0, 0, p.hash, name, dir) != SPV_EXISTING) continue;
+        there++;
+        int has = !infos_wanted();   /* (its description too: without it the game translates it at its first use, in a match too) */
+        for (u32 k = 0; k < ninfos && !has; k++) has = infos[k].ok && infos[k].r.hash == p.hash && infos[k].r.stage == SHADER_COMPUTE;
+        ShaderInfo info;
+        char *hlsl = has ? NULL : translate_spirv(&p, SHADER_COMPUTE, 0, 0, &info, NULL);
+        if (hlsl && !info.ntables) described += info_write(dir, p.hash, 0, &info);
+        free(hlsl);
 #else
         char path[1200];
         ShaderInfo info;
@@ -759,6 +768,7 @@ static int make_compute(const char *file, const char *dir) {
     }
     printf("compute programs: %u found (%u of the %u the game is known to use), %u there already, %u made in %.1f s%s\n", found, listed_found, nlisted,
            there, count.spirv, (clock_ms() - began) / 1000.0, count.spirv_failed ? "; some could not be made" : "");
+    if (described) printf("compute programs: %u descriptions made beside their files\n", described);
     if (count.unwritten) printf("compute programs, not written: %u\n", count.unwritten);
     return 0;
 }
