@@ -16,13 +16,15 @@
  * output, SSBU_AUDIO_LOG=1 logs every buffer the game appends.
  *
  * No output device at all (a PC with nothing plugged in, a monitor's HDMI audio asleep): the sound
- * is still taken, and dropped, at the device's pace (the null clock below), and on Windows a
- * device that turns up later starts playing. Handing every buffer straight back instead - what
+ * is still taken, and dropped, at the device's pace (the null clock below), and a device that
+ * turns up later starts playing (Windows: WASAPI's thread looks twice a second; Linux and macOS:
+ * late_thread, every 3 s). Handing every buffer straight back instead - what
  * this did before - left the game's sound thread mixing flat out: one core busy for nothing, and
  * the thread never waited, so it never parked for a rollback savestate: no state was saved and
  * every wrong guess online ended in "ROLLBACK IMPOSSIBLE". SSBU_AUDIO_NULLCLOCK=0: as before.
  * TEST ONLY: SSBU_AUDIO=none plays as a PC with no device; SSBU_AUDIO_TEST_DROP=<from>,<to> makes
- * the WASAPI device vanish between those seconds of the game's run and come back after. */
+ * the WASAPI device vanish between those seconds of the game's run and come back after; on Linux and
+ * macOS there is no device to open between them (<from> 0: none at the start). */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +34,7 @@
 #include "audio.h"
 #include "display.h"    /* (display_ini_path) */
 #include "settings.h"
+#include "gpu_menu.h"   /* (menu_toast_for) */
 #ifdef _WIN32
 #define COBJMACROS
 #include <mmsystem.h>   /* after windows.h */
@@ -127,19 +130,35 @@ static void feed(u8 *out, u32 len) {
                 rt_now_ns() / 1e9, (unsigned long long)dry, audio.lead / (RATE / 1000 * FRAME) / 2);
 }
 
+/* TEST ONLY, SSBU_AUDIO_TEST_DROP=<from>,<to>: whether the device is "unplugged" now */
+static int test_dropped(void) {
+    static double from = -1, to;
+    if (from < 0) {
+        const char *e = getenv("SSBU_AUDIO_TEST_DROP");
+        double a = 0, b = 0;
+        if (e && *e) sscanf(e, "%lf,%lf", &a, &b);
+        to = b; from = a;
+    }
+    if (to <= from) return 0;
+    double s = rt_now_ns() / 1e9;
+    return s >= from && s < to;
+}
+
 /* ---- the null clock: no device, the sound taken in real time and dropped */
+static volatile LONG null_end;   /* (a device turned up: the null clock's thread ends) */
 static DWORD WINAPI null_thread(void *arg) {
     (void)arg;
     SetThreadDescription(GetCurrentThread(), L"audio output (no device)");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     static u8 scratch[RATE / 50 * FRAME];   /* 20 ms */
     u64 last = rt_now_ns();
-    for (;;) {
+    while (!null_end) {
         Sleep(5);
         u64 now = rt_now_ns(), frames = (now - last) * RATE / 1000000000ull;
         if (frames > RATE / 50) { frames = RATE / 50; last = now - frames * 1000000000ull / RATE; }   /* (held up: no burst after) */
         if (frames) { feed(scratch, (u32)frames * FRAME); last += frames * 1000000000ull / RATE; }
     }
+    return 0;
 }
 
 static int null_clock_wanted(void) {
@@ -176,20 +195,6 @@ typedef struct {
     UINT32 frames;
     HRESULT failed;   /* the last error reported (said once, not twice a second while there is no device) */
 } Wasapi;
-
-/* TEST ONLY, SSBU_AUDIO_TEST_DROP=<from>,<to>: whether the device is "unplugged" now */
-static int test_dropped(void) {
-    static double from = -1, to;
-    if (from < 0) {
-        const char *e = getenv("SSBU_AUDIO_TEST_DROP");
-        double a = 0, b = 0;
-        if (e && *e) sscanf(e, "%lf,%lf", &a, &b);
-        to = b; from = a;
-    }
-    if (to <= from) return 0;
-    double s = rt_now_ns() / 1e9;
-    return s >= from && s < to;
-}
 
 static void wasapi_close(Wasapi *w) {
     if (w->client) IAudioClient_Stop(w->client);
@@ -385,18 +390,31 @@ static void SDLCALL pull(void *user, SDL_AudioStream *stream, int wanted, int to
 }
 #endif
 
-static int start_output(void) {
+#ifdef __APPLE__
+static SDL_AudioStream *sdl_out;
+#else
+static SDL_AudioDeviceID sdl_out;
+#endif
+
+/* Opens the default output, not playing yet (sdl_play); quiet: a later try, a failure is not said again. */
+static int sdl_open(int quiet) {
+    if (test_dropped()) {
+        if (!quiet) fprintf(stderr, "[audio] no audio device (SSBU_AUDIO_TEST_DROP); sound is dropped\n");
+        return 0;
+    }
 #ifdef __APPLE__
     /* (SDL's audio started with the window, on the main thread) */
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");
     if (!SDL_WasInit(SDL_INIT_AUDIO)) SDL_InitSubSystem(SDL_INIT_AUDIO);
     SDL_AudioSpec want = {SDL_AUDIO_S16, CHANNELS, RATE}, got;
     int frames = 0;
-    SDL_AudioStream *out = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, pull, NULL);
-    if (!out) { fprintf(stderr, "[audio] no audio device (%s); sound is dropped\n", SDL_GetError()); return 0; }
-    if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(out), &got, &frames)) got.freq = 0;
+    sdl_out = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, pull, NULL);
+    if (!sdl_out) {
+        if (!quiet) fprintf(stderr, "[audio] no audio device (%s); sound is dropped\n", SDL_GetError());
+        return 0;
+    }
+    if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(sdl_out), &got, &frames)) got.freq = 0;
     fprintf(stderr, "[audio] SDL %s output, %d Hz, %d-sample periods\n", SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", got.freq, frames);
-    SDL_ResumeAudioStreamDevice(out);
 #else
     SDL_AudioSpec want, got;
     memset(&want, 0, sizeof want);
@@ -406,12 +424,50 @@ static int start_output(void) {
     want.samples = 256;
     want.callback = sdl_feed;
     if (!SDL_WasInit(SDL_INIT_AUDIO)) SDL_InitSubSystem(SDL_INIT_AUDIO);
-    SDL_AudioDeviceID out = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
-    if (!out) { fprintf(stderr, "[audio] no audio device (%s); sound is dropped\n", SDL_GetError()); return 0; }
+    sdl_out = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
+    if (!sdl_out) {
+        if (!quiet) fprintf(stderr, "[audio] no audio device (%s); sound is dropped\n", SDL_GetError());
+        return 0;
+    }
     fprintf(stderr, "[audio] SDL %s output, %d Hz, %d-sample periods\n", SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", got.freq, got.samples);
-    SDL_PauseAudioDevice(out, 0);
 #endif
     return 1;
+}
+
+static void sdl_play(void) {
+#ifdef __APPLE__
+    SDL_ResumeAudioStreamDevice(sdl_out);
+#else
+    SDL_PauseAudioDevice(sdl_out, 0);
+#endif
+}
+
+static int start_output(void) {
+    if (!sdl_open(0)) return 0;
+    sdl_play();
+    return 1;
+}
+
+/* No device at the start: one is looked for every 3 s, on a thread of its own (opening one can take a
+ * while, and the null clock must go on meanwhile); then it takes over from the null clock (arg: its thread). */
+static DWORD WINAPI late_thread(void *arg) {
+    SetThreadDescription(GetCurrentThread(), L"audio output (looks for a device)");
+    for (int look = 1, tries = 0;; look++) {
+        Sleep(3000);
+#ifndef __APPLE__
+        /* (ALSA writes lines of its own to the log at every failed open: once a minute only while SDL lists no
+         * output, or after ten tries that failed) */
+        if (((SDL_WasInit(SDL_INIT_AUDIO) && !SDL_GetNumAudioDevices(0)) || tries >= 10) && look % 20) continue;
+#endif
+        if (sdl_open(1)) break;
+        tries++;
+    }
+    InterlockedExchange(&null_end, 1);
+    WaitForSingleObject(arg, INFINITE);   /* (one of the two at a time takes the sound) */
+    CloseHandle(arg);
+    sdl_play();
+    fprintf(stderr, "[audio] an audio device turned up at %.1f s: the sound plays\n", rt_now_ns() / 1e9);
+    return 0;
 }
 #endif
 
@@ -448,9 +504,15 @@ static void open_device(void) {
     if (!audio.output && null_clock_wanted()) {
         HANDLE null_t = CreateThread(NULL, 0, null_thread, NULL, 0, NULL);
         if (null_t) {
-            CloseHandle(null_t);
             audio.output = 1;
-            fprintf(stderr, "[audio] no audio device: the sound is dropped at the device's pace\n");
+            fprintf(stderr, "[audio] no audio device: the sound is dropped at the device's pace until there is one\n");
+            HANDLE late = CreateThread(NULL, 0, late_thread, null_t, 0, NULL);
+            if (late) {
+                CloseHandle(late);
+                menu_toast_for("No sound device found: the sound starts by itself once there is one", 8000);
+            } else {
+                CloseHandle(null_t);
+            }
         }
     }
 #endif
