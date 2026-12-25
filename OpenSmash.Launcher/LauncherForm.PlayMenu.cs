@@ -626,7 +626,7 @@ namespace OpenSmash.Launcher
             float s = _s, pad = 20 * s;
             var hdr = HdrStatus();
             bool live = _built && !Busy;
-            string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
+            string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrFiles.ShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
             string ver = shownVer != null ? "v" + shownVer.TrimStart('v', 'V') : "";
             float titleW = CardTitle(g, "HDR", ix, y + 18 * s, iw);
             // (2026-12-20) the full name and the version under the title, while nothing else is written there

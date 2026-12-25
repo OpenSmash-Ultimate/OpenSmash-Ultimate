@@ -997,6 +997,38 @@ class HdrUpdate(unittest.TestCase):
             hdr.fetch_asset(info, str(target), None, lambda s: None)
         self.assertEqual(target.read_bytes(), body)
 
+    def test_without_a_connection_the_download_gives_up_soon(self):
+        """fetch_asset: nothing arrives - said after two tries; a connection that drops half way is waited for, all six."""
+        info = {'url': 'https://example/x.zip', 'size': 100, 'sha256': '0' * 64}
+        asked = []
+
+        def offline(*a, **k):
+            asked.append(1)
+            raise OSError('no route')
+
+        class Drops(io.BytesIO):
+            status = 206
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                if self.tell():
+                    raise OSError('dropped')
+                return super().read(1)
+
+        def dropping(*a, **k):
+            asked.append(1)
+            return Drops(b'xy')
+        for answer, tries in ((offline, 2), (dropping, 6)):
+            asked.clear()
+            with mock.patch.object(hdr.urllib.request, 'urlopen', answer), mock.patch.object(hdr.time, 'sleep'), self.assertRaises(hdr.Error):
+                hdr.fetch_asset(info, str(self.root / 'y.zip'), None, lambda s: None)
+            self.assertEqual(len(asked), tries)
+
     def test_a_zip_without_hdr_s_files_changes_nothing(self):
         bad = self.root / 'bad.zip'
         with self.zipfile.ZipFile(bad, 'w') as z:
@@ -1107,6 +1139,31 @@ class Fix062(unittest.TestCase):
             os_mods.set_switches(self.tree, ['hdr'], True)
         self.assertIn('PLAY HDR', str(e.exception))
         os_mods.set_switches(self.tree, ['hdr'], False)   # (off: fine)
+
+    def test_hdr_is_in_no_list_of_the_players_mods(self):
+        """Not on the mods page, nor in a list or a code to share; its folders, order and mount stay as they are."""
+        import contextlib
+        import os_mods
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            os_mods.status(self.tree, fetch=False)
+        page = json.loads(said.getvalue().splitlines()[-1])
+        self.assertEqual([m['name'] for m in page['mods']], ['My Skin', os_mods.CODE])
+        self.assertTrue(page['hdr']['installed'])
+        self.assertEqual([m['name'] for m in mods.export_list(self.tree, str(self.root / 'list.json'))], ['My Skin'])
+        said = io.StringIO()
+        with mock.patch.object(os_mods, 'ROOT', str(self.root)), contextlib.redirect_stdout(said):
+            self.assertEqual(os_mods.main(['os_mods.py', 'export-code']), 0)
+        self.assertEqual(json.loads(said.getvalue().split('RESULT ', 1)[1])['count'], 1)
+        state = self.tree.load()
+        self.assertLessEqual(set(hdr.MODS), set(state['order']))
+        self.assertLessEqual(set(hdr.MODS), set(mods.seen(self.tree, state)))
+        # (while its folders are swapped, before installed.json is there; and without HDR such a folder is a mod like any other)
+        record = self.root / 'dump' / 'hdr' / 'installed.json'
+        record.rename(record.with_name('replace.json'))
+        self.assertEqual(mods.players_mods(self.tree, self.tree.load()), ['My Skin'])
+        record.with_name('replace.json').unlink()
+        self.assertIn('hdr', mods.players_mods(self.tree, self.tree.load()))
 
     def test_netplay_version_2_in_hdr_mode_and_back(self):
         proto = self.root / 'config' / 'online_protocol.txt'

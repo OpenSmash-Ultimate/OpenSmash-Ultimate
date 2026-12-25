@@ -296,6 +296,8 @@ static int capture_key_held = 1; /* (keys still held from before: they must go f
 static ULONGLONG capture_quiet;  /* until then the window's queued keys are passed over (the key just bound) */
 static int restart_pending;
 static int *overlay_on;           /* the frame-rate overlay's switch (gpu_d3d11.c) */
+static int *overlay_details;      /* and the switch of its details (F2), so that the row can show and set all three steps */
+void menu_overlay_details(int *details) { overlay_details = details; }
 /* Switch player: the controllers claimed so far, in player order */
 static int assign_n = 1, assign_dirty, assign_wait;
 static char assign_guid[PAD_SLOTS][100]; /* (each claimed pad's own unit) */
@@ -1111,7 +1113,10 @@ static void build(void)
         r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the cursor over the game after 2 seconds without moving it.");
         snprintf(r->value, sizeof r->value, "%s", ds.hide_cursor ? "When idle" : "Never");
         r = add(R_OVERLAY, K_CHOICE, W_NOW, "Show FPS", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
-        snprintf(r->value, sizeof r->value, "%s", on_off(overlay_on ? *overlay_on : ds.overlay));
+        {   /* (overlay = 0, 1, 2 in display.ini: off, the frame rate, with its details) */
+            int level = overlay_on ? (*overlay_on ? (overlay_details && *overlay_details ? 2 : 1) : 0) : ds.overlay;
+            snprintf(r->value, sizeof r->value, "%s", ui_text(level == 2 ? "Details" : level ? "FPS" : "Off"));
+        }
         note_env(r, "SSBU_OVERLAY");
 #ifdef __APPLE__
         r = add(R_SIZE, K_CHOICE, W_RESTART, "Window size", "The size of the game's window when it is not full screen, in points (on a Retina display, a point is 2 x 2 pixels).");
@@ -1168,7 +1173,7 @@ static void build(void)
         snprintf(r->value, sizeof r->value, "%s", !_stricmp(ds.gpu, "auto") ? "Auto (fastest)" : !_stricmp(ds.gpu, "warp") ? "WARP (no card, slow)" : ds.gpu);
         note_env(r, "SSBU_GPU");
 #endif
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__linux__) /* (Linux always draws through DXVK: the row changed nothing there) */
         r = add(R_RENDERER, K_CHOICE, W_RESTART, "Renderer",
 #ifdef _WIN32
                 "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card."
@@ -1881,10 +1886,16 @@ static void change(const Row *row, int dir)
         set_display("hide_cursor", ds.hide_cursor ? "0" : "1");
         break;
     case R_OVERLAY:
+    {   /* off, the frame rate, with its details: as the launcher's row has them */
+        int level = overlay_on && *overlay_on ? (overlay_details && *overlay_details ? 2 : 1) : 0;
+        level = cycle(level, overlay_details ? 3 : 2, dir);
         if (overlay_on)
-            *overlay_on = !*overlay_on;
-        set_display("overlay", overlay_on && *overlay_on ? "1" : "0");
+            *overlay_on = level != 0;
+        if (overlay_details)
+            *overlay_details = level == 2;
+        set_display("overlay", level == 2 ? "2" : level ? "1" : "0");
         break;
+    }
     case R_SIZE:
 #ifndef __APPLE__
     { /* the height, among those that fit the monitor at the picture's shape; the width follows the shape */

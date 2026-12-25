@@ -63,7 +63,7 @@ namespace OpenSmash.Core
             o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : 0;
 
         static string Str(JsonElement o, string name) =>
-            o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            o.TryGetProperty(name, out var v) ? v.Text() : "";
 
         /// <summary>several lobbies' answers as one: the first (the lobby played on) gives the row, the place and the name;
         /// each fighter's highest GSP of them all (with that lobby's place for it)</summary>

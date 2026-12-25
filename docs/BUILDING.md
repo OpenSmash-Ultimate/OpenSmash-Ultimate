@@ -218,7 +218,7 @@ When it's finished, go to [step 15](#step-15-play). Steps 6–14 below do the sa
 
 ### Rebuild the game and launcher
 
-In the Windows launcher, open **Settings → Manage install → Update** and choose **Build game + launcher**. The status bar shows the build's live progress. The game build and launcher publish are incremental; only changed inputs are rebuilt. When publishing finishes, the launcher closes and the new `OpenSmash.exe` opens.
+In the Windows launcher, open **Settings → Manage Install → Update** and choose **Build game + launcher**. The status bar shows the build's live progress. The game build and launcher publish are incremental; only changed inputs are rebuilt. When publishing finishes, the launcher closes and the new `OpenSmash.exe` opens.
 
 To run the same process outside the launcher, use PowerShell in the repository folder:
 

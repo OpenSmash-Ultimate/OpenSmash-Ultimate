@@ -680,7 +680,7 @@ class BuildGame(unittest.TestCase):
         for n in ('runtime/host.c', 'tools/recomp.py', 'tools/mac/build_mac.py', 'dump/exefs/main'):
             made_up.write(self.port / n, '', age=100)
         exe = self.port / 'build-mac' / 'OpenSmash.app' / 'Contents' / 'MacOS' / 'ssbu'
-        made_up.write(exe, '', age=0)
+        made_up.write(exe, 'program', age=0)   # (an empty one is no build)
         made_up.write(exe.parent.parent / 'Frameworks' / 'SDL3.framework' / 'SDL3', '')
         self.ns.update(LINUX=False, MACOS=True, EXE=str(exe), TOOLS=str(self.port / 'tools'), DUMP=str(dump),
                        EXEFS=str(dump / 'exefs'))

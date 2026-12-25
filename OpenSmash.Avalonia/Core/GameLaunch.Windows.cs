@@ -7,11 +7,16 @@ namespace OpenSmash.Core;
 
 public static partial class GameLaunch
 {
-    static bool IsGameWindow(IntPtr window)
+    // Looked for by its class. The process's "main window" can be another one: Windows puts windows of its own into a program, for
+    // input languages for one, and the first in sight is taken for the main one.
+    static bool HasGameWindow(int process) => GameWindow(process) != IntPtr.Zero;
+    // (hidden ones too: one that hangs is hidden by Windows, which shows a pale copy in its place)
+    static bool HasAnyWindow(int process) => GameWindow(process, seen: false) != IntPtr.Zero;
+    static IntPtr GameWindow(int process, bool seen = true)
     {
-        if(window==IntPtr.Zero)return false;
-        var name=new StringBuilder(64);
-        return GetClassName(window,name,name.Capacity)>0&&name.ToString().Equals("ssbu",StringComparison.OrdinalIgnoreCase);
+        for (IntPtr window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "ssbu", null); window != IntPtr.Zero; window = FindWindowEx(IntPtr.Zero, window, "ssbu", null))
+            if (GetWindowThreadProcessId(window, out uint owner) != 0 && owner == process && (!seen || IsWindowVisible(window))) return window;
+        return IntPtr.Zero;
     }
     static Child StartWindows(Command command, string log)
     {
@@ -39,6 +44,22 @@ public static partial class GameLaunch
         finally { Marshal.FreeHGlobal(block); }
     }
 
+    // Another process of this game than `before`, opened to be waited for and asked how it ended.
+    static Child? FindWindows(string executable, int before)
+    {
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
+            using (process)
+            {
+                if (process.Id == before) continue;
+                try { if (!string.Equals(process.MainModule?.FileName, Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase)) continue; }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException) { continue; }
+                var handle = OpenProcess(0x00101000, false, (uint)process.Id);   // (SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION)
+                if (!handle.IsInvalid) return new Child(handle, process.Id);
+                handle.Dispose();
+            }
+        return null;
+    }
+
     // CommandLineToArgvW / C runtime quoting; no shell expansion of %, &, quotes or spaces.
     public static string QuoteWindowsArgument(string argument)
     {
@@ -58,6 +79,15 @@ public static partial class GameLaunch
         readonly SafeProcessHandle? _native;
         public Child(SafeProcessHandle handle, int id) { _native = handle; Id = id; }
         bool NativeExited => WaitForSingleObject(_native!, 0) != 258;
+        Task NativeExit()
+        {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handle = new ProcessWait(_native!);
+            var wait = ThreadPool.RegisterWaitForSingleObject(handle, (_, _) => ended.TrySetResult(), null, Timeout.Infinite, true);
+            return ended.Task.ContinueWith(_ => { wait.Unregister(null); handle.Dispose(); }, TaskScheduler.Default);
+        }
+        // (the process itself as what is waited for; its handle stays the Child's)
+        sealed class ProcessWait : WaitHandle { public ProcessWait(SafeProcessHandle process) => SafeWaitHandle = new SafeWaitHandle(process.DangerousGetHandle(), false); }
         int NativeExitCode { get { if (!GetExitCodeProcess(_native!, out uint code)) throw new Win32Exception(Marshal.GetLastWin32Error()); return (int)code; } }
     }
 
@@ -76,8 +106,11 @@ public static partial class GameLaunch
     [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetHandleInformation(SafeFileHandle handle,uint mask,uint flags);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern SafeProcessHandle OpenProcess(uint access,bool inherit,uint process);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(SafeProcessHandle handle,uint milliseconds);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(SafeProcessHandle handle,out uint code);
-    [DllImport("user32.dll",EntryPoint="GetClassNameW",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window,StringBuilder name,int capacity);
+    [DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string? title);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr window);
 }

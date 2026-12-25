@@ -872,6 +872,7 @@ def fetch_asset(info, target, progress=None, log=print, tries=6, zip_only=True):
     if not url or not want:
         raise Error("OpenSmash's HDR version file names no download or checksum: update OpenSmash")
     ctx = ssl_context()
+    came = False   # (something arrived in this run: a connection that drops is worth waiting for, one that isn't there is not)
     for attempt in range(1, tries + 1):
         have = os.path.getsize(target) if os.path.exists(target) else 0
         if not size or have < size:
@@ -884,13 +885,14 @@ def fetch_asset(info, target, progress=None, log=print, tries=6, zip_only=True):
                         while chunk := r.read(1 << 20):
                             out.write(chunk)
                             done += len(chunk)
+                            came = True
                             if progress and size:
                                 progress(done * 0.9, size)
             except urllib.error.HTTPError as e:
                 if not (have and e.code == 416):
                     raise Error(f"HDR didn't download (GitHub said {e.code} {e.reason}): try again later")
             except (OSError, urllib.error.URLError) as e:
-                if attempt == tries:
+                if attempt == tries or not came and attempt == 2:
                     raise Error(f"HDR didn't download ({e}): try again - it carries on from where it stopped")
                 log(f"the download stopped ({e}); trying again ({attempt + 1} of {tries})")
                 time.sleep(3 * attempt)

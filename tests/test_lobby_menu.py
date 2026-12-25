@@ -172,9 +172,10 @@ class Menu:
         return self.ask('toast')[len('toast '):]
 
     def toast_when(self, text, wait=5.0):
-        """The message, waiting up to `wait` s for that one: match_follow says it on a later frame than the row's value."""
-        got = []
-        until(lambda: got.append(self.toast()) or got[-1] == text, wait)
+        """The message, waiting up to `wait` s for that one: match_follow says it on a later frame than the row's value
+        when the lobby's answer comes between the two, and "toast" runs no frame, so frames go on here."""
+        got = [self.toast()]
+        until(lambda: got[-1] == text or self.frames(0.02) or got.append(self.toast()), wait)
         return got[-1]
 
     def net(self, wait=5):
@@ -385,7 +386,7 @@ class Pages(MenuTest):
     def test_other_pages_as_before(self):
         m = self.menu()
         m.key('ESC')
-        renderer = ['Renderer'] if sys.platform != 'darwin' else []   # (#429: in sight, under Picture)
+        renderer = ['Renderer'] if os.name == 'nt' else []   # (#429: in sight, under Picture. Windows only: Linux always draws through DXVK, the Mac through Metal)
         display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
                    'Motion between frames', 'Show advanced settings']
         self.assertEqual(m.labels(), display)   # (the everyday rows; the rest are behind the switch)
@@ -422,7 +423,23 @@ class Pages(MenuTest):
                 else ['F1', 'F2', 'F3', 'F11, Alt+Enter'])
         self.assertEqual(m.labels(), ['Interface language', 'Game language', 'Volume', 'Restart the game', 'Quit the game', 'Esc / Home button', *keys, 'Game version', 'OpenSmash (recomp)', 'Launcher'])
 
-    @unittest.skipIf(sys.platform == 'darwin', 'the Mac program has no Renderer row (Metal only)')
+    def test_show_fps_has_three_steps(self):
+        """Display > Show FPS: Off, FPS, Details, saved as overlay = 0, 1, 2 (the launcher's row has the same three)."""
+        m = self.menu()
+        m.key('ESC')
+        m.go_to('Show advanced settings')
+        m.key('RIGHT')
+        m.go_to('Show FPS')
+        self.assertEqual(m.row('Show FPS')['value'], 'Off')
+        seen = []
+        for _ in range(3):
+            m.key('RIGHT')
+            seen.append((m.row('Show FPS')['value'], re.search(r'^overlay\s*=\s*(\w+)', m.file('display.ini'), re.M).group(1)))
+        self.assertEqual(seen, [('FPS', '1'), ('Details', '2'), ('Off', '0')])
+        m.key('LEFT')
+        self.assertEqual(m.row('Show FPS')['value'], 'Details')
+
+    @unittest.skipIf(os.name != 'nt', 'only the Windows program has a Renderer row (Linux: DXVK, the Mac: Metal)')
     def test_renderer_row(self):
         """Display > Renderer: the system's own renderer (Windows: auto, then direct3d11), then Vulkan,
         saved in display.ini for the next start (runtime/renderer.h's names)."""

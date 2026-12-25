@@ -357,8 +357,8 @@ namespace OpenSmash.Launcher
             PresetsReload();   // (LauncherForm.Presets.cs)
 
             // (the rows, their names, choices and help: SettingCatalog.cs, shared with OpenSmash.Avalonia; the tabs with no rows are this launcher's own pages)
-            // Five everyday tabs at the left; Manage install (Update, DLC, Storage) set apart at the right.
-            // Tabs that share a Group are one pill on the strip, with their own row under it (LauncherForm.SettingsTabs.cs).
+            // Five everyday tabs first in the list at the left; Manage Install (Update, DLC, Storage) set apart under them.
+            // Tabs that share a Group are one entry of the list, with their own names under it (LauncherForm.SettingsTabs.cs).
             SettingTab Rows(string tab) => new SettingTab { Name = tab, SettingKeys = SettingCatalog.Keys(tab, SettingLaunchers.WinForms) };
             SettingTab Page(string name) => new SettingTab { Name = name, SettingKeys = Array.Empty<string>() };
             SettingTab In(SettingTab t, string? group, bool side = false, string? label = null) { t.Group = group; t.Side = side; t.Label = label; return t; }
@@ -2691,21 +2691,20 @@ namespace OpenSmash.Launcher
         Rectangle _editPlaced;
         float _editPlacedS;
 
-        // The field is the same slanted box as the other settings. The text sits inside it.
+        // The field is the same rounded box as the other settings. The text sits inside it.
         void FitSettingEdit(Rectangle r)
         {
             if (_settingEdit == null || r.Width < 4 || r.Height < 4) return;
-            var font = FM(13 * _s);
+            var font = FB(15 * _s);
             if (_settingEdit.Font != font) _settingEdit.Font = font;
             if (_settingEdit.Bounds != r) _settingEdit.Bounds = r;
             if (_editPlaced == r && _editPlacedS == _s && _settingEdit.Region != null) return;
             _editPlaced = r;
             _editPlacedS = _s;
-            float cut = 8 * _s;
             float inset = Math.Max(1.5f, 1.5f * _s);
             _settingEdit.Region?.Dispose();
-            _settingEdit.Region = new Region(Theme.Para(inset, inset, r.Width - inset * 2, r.Height - inset * 2, Math.Max(1, cut - inset)));
-            int pad = (int)Math.Ceiling(cut + 8 * _s);
+            _settingEdit.Region = new Region(Theme.RoundRect(inset, inset, r.Width - inset * 2, r.Height - inset * 2, Math.Max(1, 5 * _s - inset)));
+            int pad = (int)Math.Ceiling(16 * _s);
             int textH = TextRenderer.MeasureText("Ag", font, Size.Empty, TextFormatFlags.NoPadding).Height;
             int top = Math.Max(2, (r.Height - textH) / 2);
             var rc = new RECT { Left = pad, Top = top, Right = r.Width - pad, Bottom = top + textH + 2 };
@@ -3193,7 +3192,7 @@ namespace OpenSmash.Launcher
             {
                 ShowSettingsSection(int.Parse(id.Substring(4)));
             }
-            else if (id.StartsWith("tabg:"))   // (a group's pill: its first tab, unless the group is already open)
+            else if (id.StartsWith("tabg:"))   // (a group's entry: its first tab, unless the group is already open)
             {
                 int first = int.Parse(id.Substring(5));
                 if (first < _settingsTabs.Length && TabGroup(first) != TabGroup(_settingsTab)) ShowSettingsSection(first);
@@ -5847,9 +5846,9 @@ namespace OpenSmash.Launcher
     {
         public string Name;
         public string[] SettingKeys;
-        public string? Group;   // (tabs with the same Group share one pill on the strip; null: the tab is its own)
-        public string? Label;   // (its name in its group's row, when that differs from Name)
-        public bool Side;       // (at the right of the strip, apart from the everyday tabs: Manage install)
+        public string? Group;   // (tabs with the same Group share one entry of the list; null: the tab is its own)
+        public string? Label;   // (its name under its group, when that differs from Name)
+        public bool Side;       // (under the everyday tabs, apart from them: Manage Install)
     }
 
     class Setting

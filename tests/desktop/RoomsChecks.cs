@@ -159,7 +159,7 @@ static class RoomsChecks
         Check(surface.RoomStatus.StartsWith("Could not start"),"room startup error displayed in the page");
         window.Show();
         using(var frame=window.CaptureRenderedFrame())Check(frame!=null,"renders the rooms view");
-        surface.Activate("nav:home");
+        surface.Activate("nav:play");
         Check(!surface.RoomField("server").IsVisible,"room inputs hidden on the home page");
         window.Close();
         var fake=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};

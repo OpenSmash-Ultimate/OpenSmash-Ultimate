@@ -1,425 +1,265 @@
-// Original Windows installer layouts, now maintained in the shared launcher.
+// Setup's pages in the look of the game's Options: the header with the way through setup, the files and the options as rows with the
+// main action in the corner. Choosing and moving: SetupMenu.cs.
 using System.Drawing;
 using System.Globalization;
 namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
-        void PaintHeader(Graphics g, int W, string eyebrow, string title, string subtitle)
+    void PaintInstaller(Graphics g, int W, int H)
+    {
+        SetupPoint();
+        if (IsFirstRun) PaintBootstrap(g, W, H); else if (_view == "build") PaintBuild(g, W, H); else PaintSetup(g, W, H);
+        PaintSettingsLeaving(g, W, H);
+        PaintHelpBar(g, W, H); PaintSettingsCorner(g, W, H);
+        using (OnBlack()) PaintSetupHeader(g, W);
+        SetupKeep();
+    }
+
+    // Setup opens as Play does: the mark lands on black. Then a round hole opens round it and the first page comes in behind.
+    const float SetupLead = .85f, SetupOpens = .34f;
+    // The page draws the name itself, so that it moves with its row; the box shows it only while it is written in.
+    bool NameWritten => _username.IsFocused && (!Lively || SettingsIn(3) >= 1 && !Opening);
+    bool Opening => IsInstaller && _lead > 0 && Lively && Lead >= 0 && Lead < _lead + SetupOpens;
+    /// <summary>a press while the first page is still covered opens it at once, and does nothing on the page</summary>
+    bool SkipOpening()
+    {
+        if (!Opening || Lead >= _lead) return false;
+        _shownAt = Now - _lead; _viewAt = Now; InvalidateVisual(); return true;
+    }
+    void PaintSetupOpening(Graphics g, int W, int H)
+    {
+        if (!Opening) return;
+        float t = Lead, s = _s, cx = W / 2f, cy = H * .45f, r = 104 * s, rim = 14 * s, p = Clamp01((t - _lead) / SetupOpens), land = Land(t / .34f), k = Math.Max(.01f, .3f + .7f * land + .5f * p * p);
+        float open = p <= 0 ? 0 : r + (MathF.Sqrt(cx * cx + H * H) - r) * p * p * (3 - 2 * p);
+        using (var b = new SolidBrush(Color.Black))
+        using (var hole = new GraphicsPath())
         {
-            float s = _s, left = 96 * s;
-
-            // Eyebrow: a red skewed dash and mono red caps, as on the launcher's pages
-            float ey = 34 * s, eh = 16 * s, k = 2 * s * 0.577f;
-            using (var b = new SolidBrush(ArtworkTheme.Accent))
-                g.FillPolygon(b, new[] { new PointF(left + k, ey + eh / 2 - s), new PointF(left + 34 * s + k, ey + eh / 2 - s), new PointF(left + 34 * s, ey + eh / 2 + s), new PointF(left, ey + eh / 2 + s) });
-            using (var f = ArtworkTheme.Mono(13 * s))
-                ArtworkTheme.Label(g, eyebrow, f, ArtworkTheme.Accent, left + 46 * s, ey, eh, 13 * s * 0.2f);
-
-            // Title with the red period
-            using (var f = ArtworkTheme.Display(46 * s))
-            {
-                float tw = ArtworkTheme.Label(g, title, f, ArtworkTheme.Text, left, 60 * s, 38 * s, 0.4f * s);
-                ArtworkTheme.Label(g, ".", f, ArtworkTheme.Accent, left + tw + 0.4f * s, 60 * s, 38 * s);
-            }
-            using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawText(g, subtitle, f, ArtworkTheme.Muted, left, 106 * s, W - 2 * left - 60 * s, 22 * s);
+            hole.Holes(); hole.AddRectangle(new RectangleF(-2, -2, W + 4, H + 4));
+            if (open > 1) hole.AddEllipse(new RectangleF(cx - open, cy - open, 2 * open, 2 * open));
+            g.FillPath(b, hole);
         }
-
-        void SectionLabel(Graphics g, string text, float x, float y)
+        float seen = p > 0 ? 1 - Clamp01(p / .55f) : Clamp01(t / .1f); if (seen <= 0) return;
+        using (OnBlack())
         {
-            using var f = ArtworkTheme.Mono(11 * _s);
-            ArtworkTheme.Label(g, text, f, ArtworkTheme.Dim, x, y, 18 * _s, 11 * _s * 0.16f);
+            var st = PushFade(g, seen, 0); var turn = g.Save(); g.TranslateTransform(cx - cx * k, cy - cy * k); g.ScaleTransform(k, k);
+            void Disc(float q, Color c) { using var b = new SolidBrush(A(c)); g.FillEllipse(b, cx - q, cy - q, 2 * q, 2 * q); }
+            Disc(r + rim, Color.White);
+            using (var round = new GraphicsPath())
+            {
+                round.AddEllipse(new RectangleF(cx - r, cy - r, 2 * r, 2 * r)); var inner = g.Save(); g.SetClip(round, CombineMode.Intersect);
+                g.DrawImage(SceneImage(PageColor(), 2 * r, 2 * r), new RectangleF(cx - r, cy - r, 2 * r, 2 * r), _alpha); g.Restore(inner);
+            }
+            LandingLight(g, cx, cy, r); g.Restore(turn);
+            // (the name follows the mark, and leaves with it)
+            float word = Clamp01((t - .2f) / .16f); var name = PushFade(g, word * (1 - Clamp01(p / .12f)), (1 - ArtworkTheme.Ease(word)) * 14 * s);
+            PaintName(g, "OpenSmash Ultimate", cx, cy + r + 74 * s, 36 * s, Color.White, 0, Color.Transparent); PopFade(g, name);
+            PopFade(g, st);
         }
+    }
 
-        void RowWash(Graphics g, float x, float y, float w, float h, int alpha = 36)
+    // The black bar at the top: the brand, and the steps of setup where the other pages have their names.
+    void PaintSetupHeader(Graphics g, int W)
+    {
+        float s = _s, h = HeaderH * s, cy = h / 2, mark = 40 * s, x = 28 * s, wx = x + mark + 10 * s;
+        using (var bar = new SolidBrush(Color.Black)) g.FillRectangle(bar, 0, 0, W, h);
+        float right = PaintWindowButtons(g, W);
+        if (_logo != null) g.DrawImage(_logo, new RectangleF((int)x, (int)(cy - mark / 2), (int)mark, (int)mark), 1);
+        Font brand = Fnt(7, 21 * s), small = Fnt(7, 9.5f * s);
+        float w1 = ArtworkTheme.TextWidth(g, "OPENSMASH", brand, 0, false), spread = (w1 - ArtworkTheme.TextWidth(g, "ULTIMATE", small, 0, false) - 2 * s) / 7;
+        ArtworkTheme.Label(g, "OPENSMASH", brand, ArtworkTheme.Text, wx, cy - 19 * s, 24 * s);
+        ArtworkTheme.Label(g, "ULTIMATE", small, ArtworkTheme.Mix(ArtworkTheme.Bg, ArtworkTheme.Text, .72f), wx + s, cy + 6 * s, 12 * s, spread);
+
+        string[] names = Installed && _view == "setup" || _jobKind != "install" && _view == "build" ? [] : ["Folder", "Game files", "Build"];
+        int at = IsFirstRun ? 0 : _view == "setup" ? 1 : 2;
+        if (names.Length == 0) return;
+        float px = 17.5f * s, z = 24 * s, gap = 40 * s, all = names.Sum(n => NameWidth(n, px) + z + 9 * s) + gap * (names.Length - 1), left = Math.Max((W - all) / 2, wx + w1 + 30 * s);
+        if (left + all > right - 20 * s) return;
+        for (int i = 0; i < names.Length; i++)
         {
-            using (var lg = new LinearGradientBrush(new RectangleF(x - 1, y, w + 2, h), Color.FromArgb(alpha, ArtworkTheme.Accent), Color.FromArgb(0, ArtworkTheme.Accent), LinearGradientMode.Horizontal))
-                g.FillRectangle(lg, x, y, w, h);
-            using (var b = new SolidBrush(ArtworkTheme.Accent))
-                g.FillRectangle(b, x, y, 3 * _s, h);
+            float w = NameWidth(names[i], px); bool on = i == at, done = i < at || i == 2 && _view == "build" && _succeeded;
+            Color ink = on ? Color.White : Color.FromArgb(255, 168, 174, 180), disc = done ? SetupGreen : on ? Vivid(PageColor()) : Color.FromArgb(255, 58, 64, 70);
+            using (var b = new SolidBrush(disc)) g.FillEllipse(b, left, cy - z / 2, z, z);
+            if (done) DrawMarkIn(g, "check", left + z * .22f, cy - z * .28f, z * .56f, Color.White); else PaintName(g, (i + 1).ToString(), left + z / 2, cy, 14 * s, Color.White, 0, Color.Transparent);
+            PaintName(g, names[i], left + z + 9 * s + w / 2, cy, px, ink, 0, Color.Transparent);
+            if (on) Poly(g, ArtworkTheme.Mix(PageColor(), Color.White, .12f), (left + (z + 9 * s + w) / 2, h - 11 * s), (left + (z + 9 * s + w) / 2 + 11 * s, h), (left + (z + 9 * s + w) / 2 - 11 * s, h));
+            left += z + 9 * s + w; if (i == names.Length - 1) break;
+            Poly(g, Color.FromArgb(255, 92, 98, 104), (left + gap / 2 - 4 * s, cy - 6 * s), (left + gap / 2 + 4 * s, cy), (left + gap / 2 - 4 * s, cy + 6 * s));
+            left += gap;
         }
+    }
+    static readonly Color SetupGreen = Color.FromArgb(255, 34, 142, 70), SetupRed = Color.FromArgb(255, 200, 38, 32);
 
-        void StatusMark(Graphics g, Color c, float x, float cy)
+    // The band with the page's name, the way back when there is one, and the page's tabs hanging in it.
+    void PaintSetupHead(Graphics g, int W, string title, string? under, string[] tabs, int tab)
+    {
+        _bandEnd = tabs.Length > 0 ? 54 : 40; PaintBand(g, W, title, under, (float)(Now - _viewAt)); _bandEnd = 40;
+        if (under != null) PaintBack(g);
+        float s = _s, y = HeaderH * s, h = 60 * s, th = 46 * s, px = 19 * s, gap = 8 * s;
+        var widths = tabs.Select(t => Math.Max(132 * s, NameWidth(t, px) + 48 * s)).ToArray();
+        float x = W - 40 * s - widths.Sum() - gap * (tabs.Length - 1);
+        for (int i = 0; i < tabs.Length; i++)
         {
-            float s = _s;
-            using var b = new SolidBrush(c);
-            g.FillPolygon(b, new[] { new PointF(x + 2 * s, cy - 3 * s), new PointF(x + 8 * s, cy - 3 * s), new PointF(x + 6 * s, cy + 3 * s), new PointF(x, cy + 3 * s) });
+            string id = "setup:tab:" + i; bool on = i == tab; float w = widths[i], hv = ArtworkTheme.Ease(Hov(id, _hover == id));
+            using (var p = new GraphicsPath())
+            {
+                p.AddPolygon([.. ArcLine(x + 18 * s, y + h - th + 16 * s, 16 * s, 186, 84, 10).Select(q => new PointF(q.X, q.Y)), .. ArcLine(x + w - 18 * s, y + h - th + 16 * s, 16 * s, 270, 84, 10).Select(q => new PointF(q.X, q.Y)), new(x + w + 4 * s, y + h), new(x - 4 * s, y + h)]);
+                using var b = new SolidBrush(on ? ArtworkTheme.Bg : ArtworkTheme.Mix(Color.FromArgb(255, 104, 104, 116), Color.FromArgb(255, 190, 190, 200), hv)); g.FillPath(b, p);
+            }
+            PaintName(g, tabs[i], x + w / 2, y + h - th / 2 + 1 * s, px, on ? OptInk : TabInk(hv), 0, Color.Transparent);
+            Says(id, tabs[i]); AddHit(id, x, y + h - th, w, th);
+            x += w + gap;
         }
+    }
 
-        void Pill(Graphics g, string id, string label, float x, float y, float w, float h, bool enabled = true)
+    // The rows' place: in the middle, never wider than the game's.
+    // In a tall window the page stays together, a little over the middle: its buttons do not fall to the bottom, far from the rest.
+    (float Down, float Foot) SetupSpan(int H) { float over = Math.Max(0, H - (720 + 90) * _s); return (over * .4f, H - StatusH * _s - over * .6f); }
+    (float X, float W) SetupColumn(int W) { float w = Math.Min(W - 2 * 60 * _s, 1040 * _s); return ((W - w) / 2, w); }
+
+    const string GameHint = "With update 13.0.5 and DLC. yuzu and Ryujinx folders work.", KeysHint = "The folder with prod.keys and title.keys.", FirmwareHint = "Optional. Adds the console's own fonts.", BuildHint = "Takes 30 minutes to a few hours. You can stop and pick up later.";
+    void PaintSetup(Graphics g, int W, int H)
+    {
+        float s = _s; var (down, foot) = SetupSpan(H); var (x, w) = SetupColumn(W);
+        PaintSetupHead(g, W, Installed ? "Rebuild the game" : "Set up the game", Installed ? SetupParent : null, ["Your files", "Options"], _setupTab);
+        bool windows = Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows, files = _setupTab == 0;
+        int n = files ? windows ? 5 : 4 : SaveDiskSupported ? 6 : 5; float h = (n > 5 ? 56 : n > 4 && files ? 59 : n > 4 ? 64 : 68) * s, gap = (n > 5 ? 12 : n > 4 ? files ? 13 : 15 : 18) * s;
+        string note = files ? windows ? "Building downloads Microsoft's compiler, about 570 MB." : "Missing build tools are installed first. Your system may ask for your password." : "";
+        bool tight = files && ShortOfSpace;
+        if (tight) note = OpenSmash.Launcher.UiLocale.Format("Only {0} GB free on this drive. Building needs about {1} GB.", Math.Floor(FreeSpace(Project!.Root)!.Value), BuildSpace(Project));
+        float all = n * h + (n - 1) * gap, room = foot - 146 * s - down - 116 * s, y = 146 * s + down + Math.Max(8 * s, (room - all) * .45f); int i = 0;
+        // (the chosen row last: its frame lies over its neighbours)
+        var rows = new List<(string Id, Action<float, int> Paint)>();
+        if (files)
         {
-            ArtworkTheme.Button(g, label, x, y, w, h, _s, primary: false, hot: enabled && _hover == id, enabled, 11 * _s);
-            if (enabled) Hit(id, x, y, w, h);
+            rows.Add(("game", (ry, k) => PaintPathRow(g, "game", "opt:card", "Game files", _gamePath, _gameStatus, _gameOk, GameHint, x, ry, w, h)));
+            rows.Add(("keys", (ry, k) => PaintPathRow(g, "keys", "opt:key", "Keys", _keysPath, _keysStatus, _keysOk, KeysHint, x, ry, w, h)));
+            rows.Add(("firmware", (ry, k) => PaintPathRow(g, "firmware", "opt:chip", "Firmware", _fwPath, _fwStatus, _fwOk, FirmwareHint, x, ry, w, h)));
+            rows.Add(("name", (ry, k) => PaintNameRow(g, x, ry, w, h, k)));
+            if (windows) rows.Add(("license", (ry, k) => PaintOption(g, "opt:license", "opt:page", "Microsoft license terms", "Decline", "Accept", "Accepts the license terms for the C runtime and Windows SDK.", x, ry, w, h)));
         }
-
-        float ActionButton(Graphics g, string id, string label, float x, float y, bool primary, bool enabled = true)
+        else
         {
-            float s = _s;
-            float w, h;
-            if (primary) { w = 230 * s; h = 46 * s; }
-            else
-            {
-                using var f = ArtworkTheme.Body(13 * s, true);
-                w = Math.Max(124 * s, g.MeasureString(label, f).Width + 34 * s);
-                h = 36 * s;
-                y += 5 * s;
-            }
-            ArtworkTheme.Button(g, label, x, y, w, h, s, primary, enabled && _hover == id, enabled);
-            if (enabled) Hit(id, x, y, w, h);
-            return x + w + 12 * s;
+            rows.Add(("shortcuts", (ry, k) => PaintOption(g, "opt:shortcuts", "opt:pointer", "Desktop shortcut", "Off", "On", "A desktop shortcut that starts OpenSmash.", x, ry, w, h)));
+            rows.Add(("firewall", (ry, k) => PaintOption(g, "opt:firewall", "opt:online", "Allow online play", "Off", "On", windows ? "Opens Windows Firewall for the game. Asks for administrator rights once." : "Opens the firewall for the game. Asks for administrator rights once.", x, ry, w, h)));
+            rows.Add(("shaders", (ry, k) => PaintOption(g, "opt:shaders", "opt:spark", "Prepare shaders", "Off", "On", "Stops the first-time stutter of effects. Adds a step after the build.", x, ry, w, h)));
+            rows.Add(("jobs", (ry, k) => PaintJobs(g, x, ry, w, h)));
+            if (SaveDiskSupported) rows.Add(("save_disk", (ry, k) => PaintOption(g, "opt:save_disk", "opt:drive", "Save disk space", "Off", "On", "About 14 GB less. Don't move your game files. Applies at the next build.", x, ry, w, h)));
+            rows.Add(("updates", (ry, k) => PaintOption(g, "opt:updates", "opt:manage", "Check for updates first", "Off", "On", "Looks for a newer OpenSmash on GitHub before building.", x, ry, w, h)));
         }
+        var places = rows.Select(r => (r.Id, r.Paint, Y: y + i * (h + gap), K: i++)).ToList();
+        foreach (var r in places.OrderBy(r => _setupSel.EndsWith(":" + r.Id))) { var st = PushIn(g, r.K); r.Paint(r.Y, r.K); PopFade(g, st); }
 
-        void PaintSetup(Graphics g, int W, int H)
+        float by = foot - 100 * s, bx = x + EdgeIn * s;
+        var last = PushIn(g, n);
+        if (note != "") ArtworkTheme.DrawText(g, note, FB(16 * s), A(tight ? SetupRed : ArtworkTheme.Muted), x - 2 * s, y + all + 14 * s, w, 24 * s);
+        PopFade(g, last); last = PushRound(g, n);
+        bx = SetupButton(g, "act:check", CheckingFiles ? "Checking\u2026" : "Check files", "check", bx, by, "Checks your game files, without building.");
+        // (before the first build there are no logs, but questions)
+        bool logs = Installed || BuildBegun || _failedBefore;
+        if (logs && !ByPad) bx = SetupButton(g, "act:logs", "Open logs", "opt:page", bx, by, "The folder with the build's logs.");
+        else if (!logs) bx = SetupButton(g, "setup:guide", "Guide", "about", bx, by, "What you need and which game files work. Opens in your browser.");
+        if (windows && files) SetupButton(g, "setup:terms", "Read the terms", "opt:page", bx, by, "Opens Microsoft's license terms in your browser.");
+        PopFade(g, last);
+        if (_setupSel == _setupNeed && SetupMissing(_setupNeed)) _help = OpenSmash.Launcher.UiLocale.Text(_setupNeedText);
+        string label = _failedBefore || BuildBegun ? "Resume" : _succeeded && _jobKind == "install" && !_jobDry ? "Build again" : Installed ? "Rebuild" : "Build the game";
+        _corner = ("act:install", label, "build", true);
+        if (Sel("act:install")) _help = OpenSmash.Launcher.UiLocale.Text(_gameOk == true && _keysOk == true ? BuildHint : "Choose your game files and keys first.");
+    }
+
+    // One of the smaller buttons under the rows; returns where the next one goes.
+    float SetupButton(Graphics g, string id, string label, string mark, float x, float y, string help, bool enabled = true)
+    {
+        float s = _s, h = 46 * s, w = NameWidth(label, 19 * s) + h * .92f + 44 * s; var (dx, dy) = Sel(id) ? Nudge : (0, 0);
+        OptButton(g, id, label, mark, x + dx, y + dy, w, h, enabled, Sel(id));
+        if (Sel(id)) _help = OpenSmash.Launcher.UiLocale.Text(help);
+        return x + w + 22 * s;
+    }
+
+    // A row's dark end with its name; returns where its pale end starts.
+    float SetupRow(Graphics g, bool on, string mark, string name, float x, float y, float w, float h, float split, string help)
+    {
+        float s = _s; var (dx, dy) = on ? Nudge : (0, 0);
+        var (names, px, _) = OptName(name, 25 * s, split - x - OptNameLeft(h, true) - 24 * s);
+        OptRow(g, x + dx, y + dy, w, h, split + dx, mark, names, px, on, on ? OptSince("setup:" + name) : 1);
+        if (on) _help = OpenSmash.Launcher.UiLocale.Text(help);
+        return split + h * .21f + 18 * s;
+    }
+
+    // A row's own button gives way while it is held, as every other one (SettingsMenu.cs Sink).
+    void SinkDoes(Graphics g, string id, string label, string mark, float x, float y, float w, float h, bool on)
+    {
+        var st = g.Save(); Sink(g, id, x, y, w, h, .94f); OptDoes(g, label, x, y, w, h, on, mark: mark); g.Restore(st);
+    }
+
+    void PaintPathRow(Graphics g, string id, string mark, string title, string path, string status, bool? ok, string hint, float x, float y, float w, float h, string? pick = null)
+    {
+        pick ??= "pick:" + id;
+        float s = _s, ph = 38 * s, pw = Math.Max(150 * s, Math.Max(WordWidth("Browse", 19 * s), WordWidth("Clear", 19 * s)) + ph * 1.1f + 30 * s), end = x + w - 22 * s;
+        bool clear = id == "firmware" && path != "" && !ByPad, on = Sel(pick) || Sel("clear:" + id), chosen = path != "";
+        float from = SetupRow(g, on, mark, title, x, y, w, h, x + Math.Min(330 * s, w * .34f), hint), py = y + (h - ph) / 2;
+        if (clear)
         {
-            float s = _s, left = 96 * s, right = W - 96 * s;
-            float rightW = 400 * s, gap = 24 * s;
-            float leftW = right - left - rightW - gap;
-            float rx = left + leftW + gap;
-
-            if (Installed)
-                PaintHeader(g, W, "GAME FILES", "REBUILD THE GAME",
-                    "For new DLC, add it to the game folder or your emulator, then Rebuild.");
-            else
-                PaintHeader(g, W, "FIRST-TIME SETUP", "BUILD THE GAME",
-                    "Folders found on this PC are filled in. Use Browse to change one.");
-
-            SectionLabel(g, "YOUR FILES", left, 138 * s);
-            float y = 158 * s;
-            y = PaintPathRow(g, "game", "GAME FILES", "The game, its 13.0.5 update and DLC. A yuzu or Ryujinx folder works too.", _gamePath, _gameStatus, _gameOk, left, y, leftW);
-            y = PaintPathRow(g, "keys", "KEYS", "The folder with prod.keys and title.keys", _keysPath, _keysStatus, _keysOk, left, y, leftW);
-            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional. Adds the console's own fonts, including Chinese, Japanese and Korean.", _fwPath, _fwStatus, _fwOk, left, y, leftW);
-
-            float nameY = y + 8 * s;
-            using (var f = ArtworkTheme.Body(16 * s, true))
-                ArtworkTheme.DrawText(g, "Username", f, ArtworkTheme.Text, left + 4 * s, nameY, 108 * s, 36 * s);
-            // The native username control is arranged at these same coordinates by ClassicSurface.
-
-            SectionLabel(g, "OPTIONS", rx, 138 * s);
-            float oy = 158 * s;
-            float cardH = 392 * s;
-            ArtworkTheme.Card(g, rx, oy, rightW, cardH, 10 * s, s);
-            float oh = 36 * s;
-            oy += 10 * s;
-            PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
-            PaintOption(g, "opt:firewall", (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows ? "Allow online play through Windows Firewall" : "Allow online play through the firewall"), _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-            PaintOption(g, "opt:shaders", "Prepare shaders after the build, to stop stutter", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
-            using (var f = ArtworkTheme.Body(12 * s))
-                ArtworkTheme.DrawWrapped(g, "Building takes 30 minutes to a few hours. If it stops, run it again and it picks up where it left off.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
-            oy += 54 * s;
-            using (var pen = new Pen(ArtworkTheme.Line, Math.Max(1, s)))
-                g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
-            oy += 10 * s;
-            const string jobsTip = "Compilers running at once. Fewer leaves the PC usable.";
-            using (var f = ArtworkTheme.Body(12.5f * s))
-                ArtworkTheme.DrawText(g, "Compiler jobs", f, ArtworkTheme.Text, rx + 16 * s, oy, 120 * s, 28 * s);
-            float jx = rx + 140 * s;
-            Pill(g, "jobs:-", "\u2212", jx, oy + 1 * s, 26 * s, 26 * s, _jobs > 1);
-            using (var f = ArtworkTheme.Body(13 * s, true))
-                ArtworkTheme.DrawText(g, _jobs.ToString(CultureInfo.InvariantCulture), f, ArtworkTheme.Text, jx + 26 * s, oy, 36 * s, 28 * s, StringAlignment.Center);
-            Pill(g, "jobs:+", "+", jx + 62 * s, oy + 1 * s, 26 * s, 26 * s, _jobs < 64);
-            using (var f = ArtworkTheme.Body(11.5f * s))
-                ArtworkTheme.DrawText(g, "fewer = PC stays usable", f, ArtworkTheme.Dim, jx + 98 * s, oy, rightW - (jx - rx) - 110 * s, 28 * s);
-            _tips["jobs:-"] = _tips["jobs:+"] = jobsTip;
-            PaintOption(g, "opt:updates", "Check for updates first", _optUpdates, rx, oy + 32 * s, rightW, 32 * s, "Looks for a newer OpenSmash on GitHub before building.");
-            if (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows)
-                PaintOption(g, "opt:license", "Accept Microsoft's license terms for the C runtime and Windows SDK (the compiler download, about 570 MB)", _optLicense, rx, oy + 64 * s, rightW, 72 * s, "Read them first: https://go.microsoft.com/fwlink/?LinkId=2327714");
-            else using (var f = ArtworkTheme.Body(12.5f * s)) ArtworkTheme.DrawWrapped(g, "Missing build tools are installed first. Your system may ask for your password.", f, ArtworkTheme.Muted, rx + 16 * s, oy + 70 * s, rightW - 32 * s, 68 * s);
-
-            float ay = 574 * s;
-            string label = _failedBefore ? "RESUME"
-                : _succeeded && _jobKind == "install" && !_jobDry ? "BUILD AGAIN"
-                : Installed ? "REBUILD"
-                : "SET UP AND BUILD";
-            float ax = ActionButton(g, "act:check", "CHECK FILES", left, ay, primary: false);
-            ax = ActionButton(g, "act:install", label, ax, ay, primary: true);
-            ax = ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
-            if (Installed) ActionButton(g, "act:home", "BACK", ax, ay, false);
+            SinkDoes(g, "clear:" + id, "Clear", "bin", end - pw, py, pw, ph, Sel("clear:" + id)); AddHit("clear:" + id, end - pw - 6 * s, y, pw + 6 * s + 22 * s, h); end -= pw + 14 * s;
         }
-
-        float PaintPathRow(Graphics g, string id, string title, string hint, string path, string status, bool? ok, float x, float y, float w)
+        Says(pick, title, chosen ? path : UiLocaleText(status)); Says("clear:" + id, "Clear", UiLocaleText(title));
+        SinkDoes(g, pick, "Browse", "folder", end - pw, py, pw, ph, Sel(pick));
+        AddHit(pick, x, y, (clear ? end + 7 * s : x + w) - x, h);
+        // the folder, and under it what was found there
+        float room = end - pw - 22 * s - from; Color tone = ok == false && chosen || SetupMissing(pick) ? SetupRed : ok == true && chosen ? SetupGreen : ArtworkTheme.Fade(OptInk, .75f);
+        float line = y + h / 2 + (chosen ? 11 * s : 0), z = 14 * s, left = from;
+        if (chosen)
         {
-            float s = _s, h = 112 * s, gap = 8 * s;
-            ArtworkTheme.Card(g, x, y, w, h - gap, 10 * s, s);
-            bool hot = _hover == "pick:" + id || _hover == "clear:" + id;
-            if (hot) RowWash(g, x, y, w, h - gap, 22);
-            using (var f = ArtworkTheme.Display(16 * s))
-                ArtworkTheme.Label(g, title, f, ArtworkTheme.Text, x + 14 * s, y + 8 * s, 18 * s, 0.16f * s);
-            using (var f = ArtworkTheme.Body(11.5f * s))
-                ArtworkTheme.DrawText(g, hint, f, ArtworkTheme.Muted, x + 14 * s, y + 28 * s, w - 28 * s, 16 * s);
-            string shown = string.IsNullOrEmpty(path) ? "Not chosen" : path;
-            float bw = 78 * s, bh = 26 * s;
-            int buttons = id == "firmware" && !string.IsNullOrEmpty(path) ? 2 : 1;
-            float bx = x + w - 12 * s - buttons * bw - (buttons - 1) * 8 * s;
-            using (var f = ArtworkTheme.Body(12.5f * s))
-            {
-                if (string.IsNullOrEmpty(path))
-                    ArtworkTheme.DrawText(g, shown, f, ArtworkTheme.Dim, x + 14 * s, y + 46 * s, bx - x - 22 * s, 22 * s);
-                else
-                    ArtworkTheme.DrawPath(g, shown, f, ArtworkTheme.Text, x + 14 * s, y + 46 * s, bx - x - 22 * s, 22 * s);
-            }
-            if (buttons == 2) Pill(g, "clear:" + id, "CLEAR", bx, y + 44 * s, bw, bh);
-            Pill(g, "pick:" + id, "BROWSE", x + w - 12 * s - bw, y + 44 * s, bw, bh);
-            Color sc = ok == true ? ArtworkTheme.Ready : ok == false ? ArtworkTheme.Bad : ArtworkTheme.Dim;
-            StatusMark(g, sc, x + 16 * s, y + 84 * s);
-            using (var f = ArtworkTheme.Body(11.5f * s))
-                ArtworkTheme.DrawWrapped(g, status, f, sc, x + 30 * s, y + 72 * s, w - 44 * s, 30 * s);
-            return y + h;
+            var pf = FB(17 * s, true); string shown = path;
+            while (shown.Length > 4 && ArtworkTheme.TextWidth(g, shown, pf, 0, false) > room) shown = "\u2026" + shown.TrimStart('\u2026')[1..];   // (a path keeps its end)
+            ArtworkTheme.DrawText(g, shown, pf, A(OptInk), from - 2 * s, y + h / 2 - 25 * s, room + 8 * s, 24 * s, localize: false);
         }
+        if (chosen && ok != null) { DrawMarkIn(g, ok == false ? "opt:warn" : "check", left, line - z / 2, z, A(tone)); left += z + 8 * s; }
+        var (sf, text) = FitNav(g, status, (chosen ? 14.5f : 16.5f) * s, end - pw - 22 * s - left, false);
+        if (text != status) (sf, text) = FitNav(g, status, 14 * s, end - pw - 22 * s - left, false);   // (all of it, a little smaller, before any of it is cut off)
+        ArtworkTheme.Label(g, text, sf, A(tone), left, line - 12 * s, 24 * s);
+    }
 
-        void PaintOption(Graphics g, string id, string label, bool on, float x, float y, float w, float h, string tip)
+    Avalonia.Rect _nameRect;   // (where the text box goes: ClassicSurface.cs ArrangeOverride)
+    void PaintNameRow(Graphics g, float x, float y, float w, float h, int k)
+    {
+        float s = _s, bh = 42 * s, from = SetupRow(g, Sel("setup:name"), "person", "Your name", x, y, w, h, x + Math.Min(330 * s, w * .34f), "Shown to other players online."), bw = x + w - 22 * s - from;
+        using (new Scheme(ArtworkTheme, Color.White, OptInk, Slate)) SettingsBox(g, from, y + (h - bh) / 2, bw, bh, 0, _username.IsFocused);
+        if (SetupMissing("setup:name")) using (var pen = new Pen(A(SetupRed), 3 * s)) g.DrawRectangle(pen, from, y + (h - bh) / 2, bw, bh);
+        if (!NameWritten || string.IsNullOrEmpty(_username.Text))
         {
-            float s = _s;
-            bool hot = _hover == id;
-            if (hot) RowWash(g, x + 1, y, w - 2, h, 28);
-            float bs = 14 * s, bxx = x + 16 * s, byy = y + (h - bs) / 2;
-            using (var p = ArtworkTheme.Para(bxx, byy, bs + 3 * s, bs, 3 * s))
-            {
-                if (on)
-                {
-                    using (var b = new SolidBrush(ArtworkTheme.Accent)) g.FillPath(b, p);
-                    using var pen = new Pen(Color.White, Math.Max(1.4f, 1.8f * s)) { LineJoin = LineJoin.Miter };
-                    float cx = bxx + 1.5f * s;
-                    g.DrawLines(pen, new[] { new PointF(cx + bs * 0.24f, byy + bs * 0.52f), new PointF(cx + bs * 0.43f, byy + bs * 0.72f), new PointF(cx + bs * 0.77f, byy + bs * 0.30f) });
-                }
-                else
-                {
-                    using var pen = new Pen(hot ? ArtworkTheme.Text : ArtworkTheme.Dim, Math.Max(1, s));
-                    g.DrawPath(pen, p);
-                }
-            }
-            using (var f = ArtworkTheme.Body(12.5f * s))
-            {   // (centred on the checkbox: drawn from the row's top, a one-line label sat about 8 px above it)
-                float th = Math.Min(h - 4 * s, g.MeasureString(OpenSmash.Launcher.UiLocale.Text(label), f, (int)(w - 52 * s)).Height);
-                ArtworkTheme.DrawWrapped(g, label, f, on ? ArtworkTheme.Text : ArtworkTheme.Muted, x + 40 * s, y + (h - th) / 2, w - 52 * s, th + 2 * s);
-            }
-            Hit(id, x, y, w, h);
-            _tips[id] = tip;
+            string shown = string.IsNullOrEmpty(_username.Text) ? OpenSmash.Launcher.UiLocale.Text("Shown to other players online") : _username.Text;
+            ArtworkTheme.DrawText(g, shown, FB(16 * s), A(string.IsNullOrEmpty(_username.Text) ? Color.FromArgb(255, 94, 102, 109) : OptInk), from + 11 * s, y, bw, h, localize: false);
         }
+        Says("setup:name", "Your name", _username.Text ?? ""); AddHit("setup:name", x, y, w, h);
+        var r = new Avalonia.Rect((from + 12 * s) / _pixelScale, (y + (h - bh) / 2 + 4 * s) / _pixelScale, Math.Max(1, (bw - 24 * s) / _pixelScale), (bh - 8 * s) / _pixelScale);
+        if (r != _nameRect || NameWritten != _username.Opacity > .5) { _nameRect = r; Avalonia.Threading.Dispatcher.UIThread.Post(() => { UpdateNativeControls(); InvalidateArrange(); }); }
+    }
 
-        void PaintBuild(Graphics g, int W, int H)
+    // Off and On (or the license terms' two answers) beside each other, as in Settings.
+    void PaintOption(Graphics g, string id, string mark, string label, string no, string yes, string help, float x, float y, float w, float h)
+    {
+        float s = _s, ph = 38 * s, pw = Math.Max(136 * s, Math.Max(WordWidth(no, 19 * s), WordWidth(yes, 19 * s)) + 30 * s), ctl = 2 * pw + 14 * s, cx = x + w - 24 * s - ctl;
+        SetupRow(g, Sel(id), mark, label, x, y, w, h, cx - 40 * s, help);
+        OptTwo(g, id, no, yes, cx, y + (h - ph) / 2, ctl, ph, 14 * s);
+        Says(id, label); AddHit(id, x, y, w, h);
+    }
+
+    // How many compilers run at once: less and more, the number between them.
+    void PaintJobs(Graphics g, float x, float y, float w, float h)
+    {
+        float s = _s, ph = 38 * s, pw = 64 * s, ctl = 2 * 136 * s + 14 * s, cx = x + w - 24 * s - ctl; bool on = Sel("opt:jobs");
+        SetupRow(g, on, "opt:chip", "Compiler jobs", x, y, w, h, cx - 40 * s, "Compilers running at once. Fewer leaves the PC usable.");
+        Says("opt:jobs", "Compiler jobs", _jobs.ToString(CultureInfo.CurrentCulture)); Says("jobs:-", "Compiler jobs", "-"); Says("jobs:+", "Compiler jobs", "+");
+        AddHit("opt:jobs", x, y, cx - x - 8 * s, h);
+        foreach (int way in new[] { -1, 1 })
         {
-            float s = _s, left = 96 * s, right = W - 96 * s;
-            bool failed = !_running && !_succeeded;
-
-            string what = _jobKind == "bootstrap" ? "SETUP" : _jobKind == "update" ? "UPDATE" : _jobDry ? "DRY RUN" : "BUILD";
-            string title = _running
-                ? (_jobKind == "bootstrap" ? "GETTING READY" : _jobKind == "update" ? "UPDATING" : _jobDry ? "DRY RUN" : "BUILDING THE GAME")
-                : _succeeded
-                    ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
-                    : what + " STOPPED";
-            string sub = _running
-                ? (_jobKind == "bootstrap" ? "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide."
-                   : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes 30 minutes to a few hours. You can close the window and pick up later.")
-                : _succeeded ? _status
-                : "Nothing that finished is lost. Fix the problem below, then resume.";
-            PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);
-
-            // Steps
-            float lw = 380 * s;
-            SectionLabel(g, "STEPS", left, 142 * s);
-            float y0 = 166 * s, y1 = 552 * s, rowH = 26 * s;
-            int visible = Math.Max(1, (int)((y1 - y0) / rowH));
-            if (_steps.Count > visible) visible--;                 // the last row says how many are hidden
-            int focus = _steps.FindIndex(x => x.State == "run");
-            if (focus < 0) focus = _steps.FindIndex(x => x.State == "fail");
-            if (focus < 0) focus = _succeeded ? 0 : _steps.FindLastIndex(x => x.State != "wait");
-            int first = Math.Clamp(focus - visible / 2, 0, Math.Max(0, _steps.Count - visible));
-            int hidden = _steps.Count - Math.Min(_steps.Count, first + visible);
-            if (hidden > 0)
-                using (var f = ArtworkTheme.Body(12 * s))
-                    ArtworkTheme.DrawText(g, $"\u2026and {hidden} more", f, ArtworkTheme.Dim, left + 30 * s, y0 + visible * rowH, lw - 40 * s, rowH);
-            if (_steps.Count == 0)
-                using (var f = ArtworkTheme.Body(13 * s))
-                    ArtworkTheme.DrawText(g, _running ? "Waiting for the first step\u2026" : "No steps ran.", f, ArtworkTheme.Dim, left + 4 * s, y0, lw, rowH);
-            for (int i = first; i < Math.Min(_steps.Count, first + visible); i++)
-            {
-                var st = _steps[i];
-                float ry = y0 + (i - first) * rowH;
-                if (st.State == "run") ArtworkTheme.FillAccentBar(g, left, ry + 1 * s, lw, rowH - 2 * s, 6 * s, 90);
-                float dx = left + 12 * s, dy = ry + rowH / 2 - 4 * s, dd = 8 * s;
-                Color dc = st.State switch
-                {
-                    "run" => Color.White, "done" => ArtworkTheme.Ready, "fail" => ArtworkTheme.Bad, "dry" => ArtworkTheme.Warn, _ => ArtworkTheme.Dim
-                };
-                if (st.State == "wait")
-                    using (var pen = new Pen(ArtworkTheme.Dim, Math.Max(1, 1.2f * s))) g.DrawEllipse(pen, dx, dy, dd, dd);
-                else
-                    using (var b = new SolidBrush(dc)) g.FillEllipse(b, dx, dy, dd, dd);
-                Color tc = st.State switch
-                {
-                    "run" => ArtworkTheme.Text, "done" => ArtworkTheme.Muted, "fail" => ArtworkTheme.Bad, "dry" => ArtworkTheme.Warn, _ => ArtworkTheme.Dim
-                };
-                using (var f = ArtworkTheme.Body(13 * s, st.State == "run"))
-                    ArtworkTheme.DrawText(g, st.Title, f, tc, left + 30 * s, ry, lw - 110 * s, rowH);
-                string t = st.State switch
-                {
-                    "run" when st.T0 != null => FmtDur((DateTime.Now - st.T0.Value).TotalSeconds),
-                    "skip" => "skipped",
-                    "dry" => "would run",
-                    "fail" => "failed",
-                    _ => st.Secs > 0 ? FmtDur(st.Secs) : ""
-                };
-                using (var f = ArtworkTheme.Body(12 * s))
-                    ArtworkTheme.DrawText(g, t, f, st.State == "run" ? ArtworkTheme.Text : ArtworkTheme.Dim, left + lw - 84 * s, ry, 74 * s, rowH, StringAlignment.Far);
-                Hit("step:" + i, left, ry, lw, rowH);
-                _tips["step:" + i] = st.Title + (st.Msg != "" ? " \u2014 " + st.Msg : "");
-            }
-
-            // Progress
-            float rx = left + lw + 48 * s, rw = right - rx;
-            var curNow = _steps.FirstOrDefault(x => x.State == "run");
-            double frac = Progress;
-            using (var f = ArtworkTheme.Display(60 * s))
-                ArtworkTheme.DrawText(g, $"{(int)Math.Round(frac * 100)}%", f, ArtworkTheme.Text, rx - 4 * s, 132 * s, 260 * s, 70 * s);
-
-            float barY = 206 * s, barH = 10 * s;
-            using (var p = ArtworkTheme.Para(rx, barY, rw, barH, barH * 0.5f))
-            using (var b = new SolidBrush(Color.FromArgb(26, 255, 255, 255)))
-                g.FillPath(b, p);
-            float fw = (float)(rw * frac);
-            if (fw >= barH)
-                using (var p = ArtworkTheme.Para(rx, barY, fw, barH, barH * 0.5f))
-                using (var b = new SolidBrush(failed ? Color.FromArgb(255, 150, 60, 60) : _succeeded ? ArtworkTheme.Ready : ArtworkTheme.Accent))
-                    g.FillPath(b, p);
-
-            var cur = _steps.FirstOrDefault(x => x.State == "run") ?? _steps.FirstOrDefault(x => x.State == "fail");
-            string curText = cur == null ? ""
-                : cur.Total > 0
-                    ? cur.Title + "  \u2014  " + (cur.Msg != "" ? cur.Msg + ", " : "") + $"{cur.Done:N0} / {cur.Total:N0}"
-                    : cur.Title + (cur.Msg != "" ? "  \u2014  " + cur.Msg : "");
-            string eta = _running
-                ? "elapsed " + FmtDur((DateTime.Now - _jobStart).TotalSeconds)
-                : _jobEnd > _jobStart ? $"took {FmtDur((_jobEnd - _jobStart).TotalSeconds)}" : "";
-            if (_running && curNow != null && curNow.Total > 0 && curNow.Done > 0 && curNow.T0 != null)
-            {
-                double f = Math.Clamp(curNow.Done / curNow.Total, 0, 0.999);
-                double elap = (DateTime.Now - curNow.T0.Value).TotalSeconds;
-                if (f >= 0.03 && elap >= 8) eta += ", " + FmtLeft(elap * (1 - f) / f) + " on this step";
-            }
-            using (var f = ArtworkTheme.Body(13.5f * s, true))
-                ArtworkTheme.DrawText(g, curText, f, failed ? ArtworkTheme.Bad : ArtworkTheme.Text, rx, 222 * s, rw - 260 * s, 26 * s);
-            using (var f = ArtworkTheme.Body(12.5f * s))
-                ArtworkTheme.DrawText(g, eta, f, ArtworkTheme.Muted, rx + rw - 260 * s, 222 * s, 260 * s, 26 * s, StringAlignment.Far);
-
-            // What stopped it
-            float logLabelY = 262 * s;
-            if (failed)
-            {
-                float ey = 258 * s, eh = 104 * s;
-                ArtworkTheme.Card(g, rx, ey, rw, eh, 10 * s, s);
-                using (var p = ArtworkTheme.CutCorner(rx, ey, rw, eh, 16 * s))
-                using (var pen = new Pen(Color.FromArgb(170, 255, 100, 100), Math.Max(1, s)))
-                    g.DrawPath(pen, p);
-                using (var b = new SolidBrush(ArtworkTheme.Bad)) g.FillRectangle(b, rx + 1, ey + 1, 3 * s, eh - 2);
-                using (var f = ArtworkTheme.Display(17 * s))
-                    ArtworkTheme.DrawText(g, "WHAT STOPPED IT", f, ArtworkTheme.Bad, rx + 20 * s, ey + 10 * s, rw - 40 * s, 22 * s);
-                using (var f = ArtworkTheme.Body(13 * s, true))
-                    ArtworkTheme.DrawWrapped(g, _errMsg, f, ArtworkTheme.Text, rx + 20 * s, ey + 36 * s, rw - 40 * s, 34 * s);
-                using (var f = ArtworkTheme.Body(12.5f * s))
-                    ArtworkTheme.DrawWrapped(g, _errHint, f, ArtworkTheme.Muted, rx + 20 * s, ey + 70 * s, rw - 40 * s, 30 * s);
-                logLabelY = 374 * s;
-            }
-
-            // Log
-            SectionLabel(g, "LOG", rx, logLabelY);
-            float ly = logLabelY + 24 * s, lh = y1 - ly;
-            ArtworkTheme.Card(g, rx, ly, rw, lh, 10 * s, s);
-            Hit("log", rx, ly, rw, lh);
-            float lineH = 15 * s;
-            int rows = Math.Max(1, (int)((lh - 16 * s) / lineH));
-            _logScroll = Math.Clamp(_logScroll, 0, Math.Max(0, _log.Count - rows));
-            int start = Math.Max(0, _log.Count - rows - _logScroll);
-            using (var f = ArtworkTheme.Mono(11.5f * s))
-                for (int i = 0; i < rows && start + i < _log.Count; i++)
-                {
-                    string line = _log[start + i];
-                    Color c = line.StartsWith("ERROR") || line.Contains("FAILED") ? ArtworkTheme.Bad
-                        : line.StartsWith("  hint:") ? ArtworkTheme.Warn : ArtworkTheme.Dim;
-                    ArtworkTheme.DrawText(g, line, f, c, rx + 14 * s, ly + 8 * s + i * lineH, rw - 28 * s, lineH);
-                }
-
-            // Actions
-            float ay = 574 * s, ax = left;
-            if (_running)
-            {
-                ax = ActionButton(g, "act:stop", "STOP", ax, ay, false);
-                ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
-            }
-            else if (_succeeded)
-            {
-                if (_jobKind == "install" && !_jobDry)
-                    ax = ActionButton(g, "act:continue", Installed ? "CONTINUE" : "CLOSE", ax, ay, true);
-                else
-                    ax = ActionButton(g, "act:back", "BACK", ax, ay, true);
-                ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
-            }
-            else
-            {
-                ax = ActionButton(g, "act:resume", _jobKind == "install" ? "RESUME" : "RETRY", ax, ay, true);
-                if (_jobKind != "bootstrap") ax = ActionButton(g, "act:back", "BACK TO FILES", ax, ay, false);
-                if (_errAction == "msvc") ax = ActionButton(g, "act:msvc", "INSTALL BUILD TOOLS", ax, ay, false);
-                ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
-            }
+            string id = way < 0 ? "jobs:-" : "jobs:+"; float at = way < 0 ? cx : cx + ctl - pw; bool can = way < 0 ? _jobs > 1 : _jobs < 64;
+            var st = g.Save(); if (can) Sink(g, id, at, y + (h - ph) / 2, pw, ph, .94f);
+            OptPill(g, "", at, y + (h - ph) / 2, pw, ph, on, can, false, Hov(id, can && _hover == id));
+            using (var b = new SolidBrush(A(can ? OptInk : ArtworkTheme.Fade(OptInk, .4f)))) { g.FillRectangle(b, at + pw / 2 - 8 * s, y + h / 2 - 2 * s, 16 * s, 4 * s); if (way > 0) g.FillRectangle(b, at + pw / 2 - 2 * s, y + h / 2 - 8 * s, 4 * s, 16 * s); }
+            g.Restore(st); if (can) AddHit(id, at, y, pw, h);
         }
-
-        void PaintFooter(Graphics g, int W, int H)
-        {
-            float s = _s, left = 96 * s, bottom = H - 54 * s;
-            string text = _tips.TryGetValue(_hover, out var tip) && _modal == null ? tip : _status;
-            Color col = text == _status ? (_statusColor == ArtworkTheme.Muted ? ArtworkTheme.Muted : Blend(_statusColor)) : ArtworkTheme.Text;
-            Color dot = text != _status ? ArtworkTheme.Muted : _running ? ArtworkTheme.Accent : _statusColor == ArtworkTheme.Muted ? ArtworkTheme.Ready : _statusColor;
-            StatusMark(g, dot, left, bottom + 14 * s);
-            using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 15 * s, 28 * s);
-        }
-
-        void PaintModal(Graphics g, int W, int H)
-        {
-            var m = _modal!;
-            float s = _s;
-            _hits.Clear();
-            using (var b = new SolidBrush(Color.FromArgb(180, 0, 0, 0))) g.FillRectangle(b, 0, 0, W, H);
-
-            float mw = (m.Mid != "" ? 720 : 540) * s, pad = 26 * s;
-            float bodyH;
-            using (var f = ArtworkTheme.Body(13.5f * s))
-                bodyH = Math.Min(260 * s, g.MeasureString(m.Body, f, (int)(mw - 2 * pad)).Height + 4 * s);
-            float mh = pad + 34 * s + 12 * s + bodyH + 24 * s + 44 * s + pad;
-            float mx = (W - mw) / 2, my = (H - mh) / 2;
-
-            using (var p = ArtworkTheme.CutCorners(mx, my, mw, mh, 30 * s))
-            {
-                using (var b = new SolidBrush(ArtworkTheme.Bg2)) g.FillPath(b, p);
-                using (var pen = new Pen(ArtworkTheme.Line, Math.Max(1, s))) g.DrawPath(pen, p);
-                var cs = g.Save();
-                g.SetClip(p, CombineMode.Intersect);
-                using (var b = new SolidBrush(ArtworkTheme.Accent)) g.FillRectangle(b, mx, my, mw, 4 * s);
-                g.Restore(cs);
-            }
-            using (var f = ArtworkTheme.Display(28 * s))
-                ArtworkTheme.Label(g, m.Title.ToUpperInvariant(), f, ArtworkTheme.Text, mx + pad, my + pad + 4 * s, 26 * s, 0.28f * s);
-            using (var f = ArtworkTheme.Body(13.5f * s))
-                ArtworkTheme.DrawWrapped(g, m.Body, f, ArtworkTheme.Muted, mx + pad, my + pad + 46 * s, mw - 2 * pad, bodyH);
-
-            float gap = 12 * s, bh = 44 * s, by = my + mh - pad - bh;
-            int nBtn = 1 + (m.Mid != "" ? 1 : 0) + (m.No != "" ? 1 : 0);
-            float bw = Math.Min(190 * s, (mw - 2 * pad - gap * (nBtn - 1)) / nBtn);
-            float yesX = mx + mw - pad - bw;
-            ArtworkTheme.Button(g, m.Yes, yesX, by, bw, bh, s, primary: true, hot: _hover == "modal:yes");
-            Hit("modal:yes", yesX, by, bw, bh);
-            float left = yesX;
-            if (m.Mid != "")
-            {
-                left -= gap + bw;
-                ArtworkTheme.Button(g, m.Mid, left, by, bw, bh, s, primary: false, hot: _hover == "modal:mid");
-                Hit("modal:mid", left, by, bw, bh);
-            }
-            if (m.No != "")
-            {
-                left -= gap + bw;
-                ArtworkTheme.Button(g, m.No, left, by, bw, bh, s, primary: false, hot: _hover == "modal:no");
-                Hit("modal:no", left, by, bw, bh);
-            }
-        }
+        if (_editRow == "opt:jobs") EditArrows(g, cx + ctl / 2 - 26 * s, cx + ctl / 2 + 26 * s, y + h / 2, _jobs > 1, _jobs < 64);
+        PaintName(g, _jobs.ToString(CultureInfo.InvariantCulture), cx + ctl / 2, y + h / 2, 25 * s, OptInk, 0, Color.Transparent);
+    }
 }

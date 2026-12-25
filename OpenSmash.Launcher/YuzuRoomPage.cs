@@ -102,7 +102,7 @@ internal sealed class YuzuRoomPage : UserControl
             server.Text = saved.Server; nickname.Text = saved.Nickname;
             selectedProfile = saved.Profile;
             if (selectedProfile != "eden" && selectedProfile != "yuzu")
-                SetStatus("The saved format is unsupported. Select a compatibility format below.", true);
+                SetStatus("The saved room format isn't supported. Choose another one below.", true);
         }
         catch (Exception e) { nickname.Text = "OpenSmash"; SetStatus("Saved settings could not be read: " + e.Message, true); }
         UpdateEnabled();

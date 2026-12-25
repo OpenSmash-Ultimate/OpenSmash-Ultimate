@@ -143,7 +143,9 @@ static class SetupReportChecks
                      "apikey: sb_publishable_ABCDEFGHIJKLMNOP\npassword = hunter2hunter2\nhttps://x.test/cb?state=s3cr3t&code=abc&refresh_token=zzzzzz\n" +
                      @"D:\Users\Another Person\AppData\Local\Temp\a.txt" + "\n/home/someone/opensmash/tools\n";
         string t = SetupReport.Scrub(raw, root);
-        check(!t.Contains(Environment.UserName + " on") && !t.Contains(Environment.MachineName) && !t.Contains(home) && !t.Contains(root), "scrub: user, PC, home and install folders: " + t);
+        // (CrashReport.Clean leaves names of one or two letters: a PC called "vm" would take those letters out of every word)
+        static bool Left(string all, string name, string with = "") => name.Length >= 3 && all.Contains(name + with);
+        check(!Left(t, Environment.UserName, " on") && !Left(t, Environment.MachineName) && !t.Contains(home) && !t.Contains(root), "scrub: user, PC, home and install folders: " + t);
         check(t.Contains("<install>") && t.Contains("<home>") && !t.Contains("someone.real@example.org") && !t.Contains("93.184.216.34") && t.Contains("10.13.0.2"),
               "scrub: e-mail and internet addresses, not the rooms' 10.x");
         check(!t.Contains("abcdefghijklmnop") && !t.Contains("eyJhbGci") && !t.Contains("sb_publishable_ABC") && !t.Contains("hunter2") && !t.Contains("s3cr3t") && !t.Contains("zzzzzz"),

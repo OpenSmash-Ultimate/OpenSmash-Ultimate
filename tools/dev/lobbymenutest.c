@@ -245,8 +245,8 @@ static void one_line(const char *s, char *out, size_t n) {   /* (newlines as " /
     out[k] = 0;
 }
 
-static int overlay_switch;
-static void frame(void) { menu_frame(&overlay_switch, 0); }
+static int overlay_switch, details_switch;
+static void frame(void) { menu_overlay_details(&details_switch); menu_frame(&overlay_switch, 0); }
 
 static void frames(double secs) {
     u64 end = GetTickCount64() + (u64)(secs * 1000);

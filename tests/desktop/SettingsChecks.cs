@@ -36,9 +36,51 @@ static class SettingsChecks
         CommentsKept(temporary);
         Language(temporary);
         GameMenuSettings(temporary);
-        Keyboard(temporary);
+        bool side = ClassicSurface.SettingsSide; ClassicSurface.SettingsSide = false;   // (the tiles' keys; the column's: PadMenuChecks.cs)
+        try { Keyboard(temporary); NarrowWindows(temporary); } finally { ClassicSurface.SettingsSide = side; }
+        ClassicSurface.SettingsSide = true;
+        try { NarrowWindows(temporary); } finally { ClassicSurface.SettingsSide = side; }
         OtherSizes(temporary);
-        NarrowWindows(temporary);
+        HeadingsLeave(temporary, null);
+    }
+
+    // A section's name leaves the list at the top before the band's edge can cut it, on every page that scrolls and at every
+    // size (2026-12-24, seen on SSBU Arena's page in a real window: half of "Save replays" stuck out under the band).
+    public static void HeadingsLeave(string temporary, string? shots)
+    {
+        string root = Root(temporary, "settings-headings", true);
+        string exe = new OpenSmash.Core.Project(root, OpenSmash.Core.Project.CurrentPlatform).GameExecutable;
+        Directory.CreateDirectory(Path.GetDirectoryName(exe)!); File.WriteAllText(exe, "synthetic fixture");
+        var window = new MainWindow([], root, enableBackgroundActions: false); window.Show();
+        var s = window.Surface; s.FrozenTime = 5;
+        FieldInfo Private(string name) => typeof(ClassicSurface).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var rowsWere = ClassicSurface.RowsOf; ClassicSurface.RowsOf = OpenSmash.Core.DesktopPlatform.Windows;   // (as in OtherSizes)
+        int looked = 0, went = 0;
+        foreach (var (w, h) in new[] { (1440, 810), (1280, 720), (960, 540), (800, 1000), (1000, 500) })
+        {
+            window.Width = w; window.Height = h; s.Navigate("settings"); s.FrozenTime += 10;
+            int tabs = ((Array)Private("_settingsTabs").GetValue(s)!).Length;
+            for (int t = 0; t < tabs; t++)
+            {
+                s.Activate("tab:" + t); s.FrozenTime += 10; Private("_settingsScroll").SetValue(s, 0f); Render("");
+                var heads = (List<(string Name, float Top, float Seen)>)Private("_headsShown").GetValue(s)!;
+                float scale = (float)Private("_s").GetValue(s)!, most = (float)Private("_settingsMaxScroll").GetValue(s)!, first = (w < 900 * scale ? 174 : 160) * scale - 33 * scale;
+                for (float at = 0; at < most; at += 5 * scale)
+                {
+                    var before = heads.Select(x => x.Name).ToArray();
+                    Private("_settingsScroll").SetValue(s, at); s.FrozenTime += 5; Render(shots != null && t == 1 && (int)(at / (5 * scale)) % 4 == 0 ? $"heads-{w}x{h}-{(int)at}" : "");
+                    if (heads.FirstOrDefault(x => x.Top < first - 8 * scale) is { Name: not null } cut) throw new Exception($"FAIL {cut.Name} is cut by the band at {w}x{h}, scrolled {at}");
+                    looked += heads.Count; went += before.Except(heads.Select(x => x.Name)).Count();
+                }
+            }
+        }
+        ClassicSurface.RowsOf = rowsWere; window.Close();
+        Check(looked > 50 && went >= 5, $"a heading leaves a scrolled page before the band cuts it ({looked} looked at, {went} left)");
+        void Render(string name)
+        {
+            s.InvalidateVisual(); using var f = Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(window);
+            if (name != "") f!.Save(Path.Combine(shots!, name + ".png"));
+        }
     }
 
     // (2026-12-19) The page at other window sizes (16:9 from 640 × 360 up, drawn from the height): a text box left open
@@ -61,6 +103,13 @@ static class SettingsChecks
         var box = ((Avalonia.Controls.TextBox)Private("_settingEdit").GetValue(s)!).Bounds;
         var field = ((Dictionary<string, System.Drawing.Rectangle>)Private("_editRects").GetValue(s)!)["name"];
         Check(box.X >= field.X && box.Right <= field.Right && box.Y >= field.Y && box.Bottom <= field.Bottom, $"resized while typing a name: the box {box} stays in its field {field}");
+        using (var typing = Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(window)!)
+        {   // (the theme's own dark box over the field hid the letters)
+            var pixel = new byte[4]; var hold = System.Runtime.InteropServices.GCHandle.Alloc(pixel, System.Runtime.InteropServices.GCHandleType.Pinned);
+            try { typing.CopyPixels(new Avalonia.PixelRect((int)box.Right - 6, (int)box.Center.Y, 1, 1), hold.AddrOfPinnedObject(), 4, 4); } finally { hold.Free(); }
+            Check(pixel.Take(3).All(c => c > 200), "the field stays light while a name is typed in it");
+        }
+        var rowsWere = ClassicSurface.RowsOf; ClassicSurface.RowsOf = OpenSmash.Core.DesktopPlatform.Windows;   // (the longest Graphics page: on macOS it is too short to scroll)
         s.Activate("tab:" + Array.IndexOf(tabs, "Display & Graphics")); Render();
         float max = (float)Private("_settingsMaxScroll").GetValue(s)!;
         Private("_settingsScroll").SetValue(s, max); Render();
@@ -70,7 +119,7 @@ static class SettingsChecks
         float top = (float)Private("_settingsViewTop").GetValue(s)!, bottom = top + (float)Private("_settingsViewH").GetValue(s)!;
         var hits = (List<(string Id, System.Drawing.RectangleF R)>)Private("_hits").GetValue(s)!;
         Check(hits.Where(h => h.Id.EndsWith(":dd") || h.Id.StartsWith("vol:")).All(h => h.R.Top >= top - 0.5f && h.R.Bottom <= bottom + 0.5f), "the controls are clickable only inside the list, not over the status bar");
-        window.Close();
+        ClassicSurface.RowsOf = rowsWere; window.Close();
     }
 
     // (2026-12-19) Windows that are not 16:9 (Windows Snap's halves: 960 × 1040, 1280 × 1440; a tiling window manager): the
@@ -78,7 +127,7 @@ static class SettingsChecks
     // under its control, and the Update and Storage cards' buttons stay inside their card without overlapping.
     static void NarrowWindows(string temporary)
     {
-        string root = Root(temporary, "settings-narrow", true);
+        string root = Root(temporary, "settings-narrow" + ClassicSurface.SettingsSide, true);
         string exe = new OpenSmash.Core.Project(root, OpenSmash.Core.Project.CurrentPlatform).GameExecutable;
         Directory.CreateDirectory(Path.GetDirectoryName(exe)!); File.WriteAllText(exe, "synthetic fixture");
         var window = new MainWindow([], root, enableBackgroundActions: false);
@@ -89,26 +138,53 @@ static class SettingsChecks
         string[] tabs = ((Array)Private("_settingsTabs").GetValue(s)!).Cast<object>().Select(t => Field<string>(t, "Name")).ToArray();
         var rows = (System.Collections.IList)Private("_settingRowRects").GetValue(s)!;
         var hits = (List<(string Id, System.Drawing.RectangleF R)>)Private("_hits").GetValue(s)!;
+        void Shot(string name)   // (by hand: every tab at every size, with OPENSMASH_TEST_SCREENSHOT set)
+        {
+            if (Environment.GetEnvironmentVariable("OPENSMASH_TEST_SCREENSHOT") is not string shot) return;
+            s.InvalidateVisual();
+            using var frame = Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(window);
+            Directory.CreateDirectory(Path.GetDirectoryName(shot)!);
+            frame?.Save(Path.Combine(Path.GetDirectoryName(shot)!, name + ".png"));
+        }
+        // tiles or tabs: each once, inside the window, over the help bar and clear of each other
+        void Entries(string what, string[] pages, bool group)
+        {
+            if (ClassicSurface.SettingsSide) (what, pages, group) = ("column, " + what, tabs, false);   // (every category, on every page)
+            var list = hits.Where(hit => hit.Id.StartsWith("tab:") || hit.Id.StartsWith("tabg:")).ToArray();
+            Check(list.All(hit => hit.R.Left >= 0 && hit.R.Right <= window.Width && hit.R.Bottom < window.Height * 672 / 720) && list.All(a => list.All(b => a.Id == b.Id || !a.R.IntersectsWith(b.R))), what + ": they are apart and in the window");
+            Check(list.Length == pages.Length + (group ? 1 : 0) && pages.All(page => list.Count(hit => hit.Id == "tab:" + Array.IndexOf(tabs, page)) == 1) && list.Count(hit => hit.Id.StartsWith("tabg:")) == (group ? 1 : 0), what + ": " + string.Join(", ", pages) + (group ? " and Manage Install" : ""));
+        }
+        string[] everyday = tabs.Except(new[] { "Update", "DLC", "Storage" }).ToArray();
         s.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
-        s.SaveDiskSupported = true;   // (macOS has no Save disk space row; its place is checked on every OS)
+        s.SaveDiskSupported = s.ShaderRebuildSupported = true;   // (macOS has neither row; their place is checked on every OS)
         foreach (var (w, h) in new[] { (960, 1040), (1280, 1440), (800, 1000), (1440, 810) })
         {
             window.Width = w; window.Height = h;
-            float scale = h / 720f, x = 96 * scale, pad = 30 * scale, cardRight = w - x;   // (DetailsArtwork.cs: the card is as wide as the other tabs' rows)
-            foreach (string tab in new[] { "Game", "Display & Graphics", "Controls", "Online" })
+            Render();
+            float scale = h / 720f, x = (float)typeof(ClassicSurface).GetProperty("Gutter", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)! * scale, right = w - x;
+            if (ClassicSurface.SettingsSide)   // (the options' side has its own)
+            { var side = ((float X, float W, float OptX, float OptW))typeof(ClassicSurface).GetMethod("SideLayout", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, [w])!; (x, right) = (side.OptX, side.OptX + side.OptW); }
+            s.Navigate("play"); s.Navigate("settings"); s.FrozenTime += 1; Render(); Render();
+            Entries($"{w} × {h}: the tiles", everyday, true);
+            Shot($"settings-{w}x{h}-tiles");
+            foreach (string tab in new[] { "Game", "Display & Graphics", "Online", "Privacy" })
             {
-                s.Activate("tab:" + Array.IndexOf(tabs, tab)); Render(); Render();
+                s.FrozenTime += 1; s.Activate("tab:" + Array.IndexOf(tabs, tab)); s.FrozenTime += 1; Render(); Render();
                 var bad = rows.Cast<(string Key, System.Drawing.RectangleF Name, System.Drawing.RectangleF Control)>().Where(r => r.Name.Right > r.Control.Left || r.Name.Height > r.Control.Height + 20 * scale).Select(r => r.Key).ToArray();
                 Check(rows.Count > 0 && bad.Length == 0, $"{w} × {h}, {tab}: every row's name is clear of its control ({string.Join(", ", bad)})");
+                Entries($"{w} × {h}, {tab}: no tabs", [], false);
+                Shot($"settings-{w}x{h}-{tab.Split(' ')[0].ToLowerInvariant()}");
             }
-            foreach (var (tab, state, ids) in new[] { ("Update", "", new[] { "update:build", "update:check" }), ("Update", "available", new[] { "update:build", "update:check", "update:apply" }), ("Storage", "", new[] { "storage:save_disk", "storage:refresh", "storage:move" }) })
+            foreach (var (tab, state, ids) in new[] { ("Update", "", new[] { "update:build", "update:report", "update:check" }), ("Update", "available", new[] { "update:build", "update:check", "update:report", "update:apply" }), ("Storage", "", new[] { "storage:save_disk", "storage:shaders", "storage:move" }) })
             {
                 s.SetUpdateResult(state, state == "" ? "" : "A newer OpenSmash is on GitHub.", "0123456789", "abcdef0123", 3);
-                s.Activate("tab:" + Array.IndexOf(tabs, tab)); Render(); Render();
+                s.Activate("tab:" + Array.IndexOf(tabs, tab)); s.FrozenTime += 1; Render(); Render();
                 var buttons = ids.Select(id => hits.Single(hit => hit.Id == id).R).ToArray();
-                bool inside = buttons.All(r => r.Left >= x + pad - 0.5f && r.Right <= cardRight - pad + 0.5f);
+                bool inside = ids.Zip(buttons).All(b => b.Second.Left >= x - 0.5f && b.Second.Right <= (b.Second.Bottom > h - 1 ? w : right) + 0.5f);   // (the main action is in the window's corner)
                 bool apart = buttons.SelectMany((r, i) => buttons.Skip(i + 1).Select(o => (r, o))).All(p => !p.r.IntersectsWith(p.o));
-                Check(inside && apart, $"{w} × {h}, {tab}{(state == "" ? "" : " (" + state + ")")}: the buttons stay inside the card's margins, apart");
+                Check(inside && apart, $"{(ClassicSurface.SettingsSide ? "column, " : "")}{w} × {h}, {tab}{(state == "" ? "" : " (" + state + ")")}: the buttons stay inside the page's margins, apart");
+                Entries($"{w} × {h}, {tab}: the group's tabs", ["Update", "DLC", "Storage"], false);
+                Shot($"settings-{w}x{h}-{tab.ToLowerInvariant()}{state}");
             }
             s.SetUpdateResult("", "");
         }
@@ -132,7 +208,7 @@ static class SettingsChecks
         string[] before = Files(root);
         var window = new MainWindow([], root, enableBackgroundActions: false);
         var surface = window.Surface;
-        foreach (var row in SettingDefaults.Table.Where(r => r.Key != "" && r.Key != "ui_language"))
+        foreach (var row in SettingDefaults.Table.Where(r => r.Key is not ("" or "ui_language" or "background")))
             Check(surface.GetSetting(row.Key) == (row.Key == "renderer" ? SettingDefaults.Renderer(row.Default) : row.Default), $"fresh: {row.Key} shows the game's default {row.Default}");
         // (the official lobby is the launchers' default: an unset online_server.txt is written "auto", nothing else)
         Check(surface.GetSetting("lobby") == "auto" && surface.GetSetting("direct") == "off" && surface.GetSetting("code") == "" && surface.GetSetting("name") == "", "fresh: no online file is the official lobby, direct off");
@@ -141,8 +217,8 @@ static class SettingsChecks
         Check(Field<string[]>(Setting(surface, "lobby"), "Values").Where(v => v != "yuzu").SequenceEqual(SettingDefaults.Choices["lobby"].Where(v => v != "host")) && Field<string[]>(Setting(surface, "window"), "Values").SequenceEqual(SettingDefaults.Choices["window"]), "lists offer the game menu's choices (Online mode's Yuzu room aside: the launcher's own, never written for the game)");
         Check(surface.ValidateSettingsForPlay() && Files(root).SequenceEqual(before), "fresh: Play writes no file (" + string.Join(", ", Files(root).Except(before)) + ")");
         string? asked = null; surface.ActionRequested += a => asked = a;
-        surface.Activate("set:" + Array.IndexOf(Settings(surface), Setting(surface, "remap")));
-        Check(asked == "settings:remap", "Controllers' remap row asks for the remap page");
+        surface.Navigate("remap"); surface.Activate("settings:pads");
+        Check(asked == "settings:pads", "Controls' button asks for controllers.ini");
         window.Close();
     }
 
@@ -246,7 +322,68 @@ static class SettingsChecks
         surface.ValidateSettingsForPlay();
         Check(File.ReadAllText(file).Contains("ui_language = en"), "launcher does not overwrite a newer in-game language choice");
         window.Close();
+        HeaderInEveryLanguage(root);
+        MessagesInEveryLanguage(root);
         UiLocale.Select("en");
+    }
+
+    // The launcher's own messages that carry a number or a path are translated where they are shown (UiLocale.Messages.cs).
+    static void MessagesInEveryLanguage(string temporary)
+    {
+        const string stopped = "Could not start: Update step stopped (exit 9).", path = "Missing internal setup script: C:\\{0}\\setup.py";
+        UiLocale.Select("en");
+        Check(UiLocale.Message(stopped) == stopped && UiLocale.Message(null) == "", "messages stay as they are in English");
+        UiLocale.Select("de");
+        Check(UiLocale.Message(stopped) == "Start nicht möglich: Ein Schritt des Updates wurde abgebrochen (Exit 9).", "a message with numbers is translated, and so is the message inside it");
+        Check(UiLocale.Message(path).EndsWith("C:\\{0}\\setup.py") && UiLocale.Message(path) != path, "a path in a message stays as it is");
+        Check(UiLocale.Message("Not signed in.\nsynthetic words") == "Nicht angemeldet.\nsynthetic words", "a message is translated line by line, and another program's words are left alone");
+        const string folder = "There are no game files here (.nsp, .xci, .nsz or .nca). ";
+        Check(UiLocale.Message(folder + "Choose the folder with the game's .nsp or .xci and its 13.0.5 update.") == "Hier sind keine Spieldateien (.nsp, .xci, .nsz oder .nca). Wähle den Ordner mit der .nsp oder .xci des Spiels und dem Update 13.0.5.", "two sentences are translated one by one");
+        Check(UiLocale.Message(folder + "Synthetic words.") == folder + "Synthetic words.", "a message is never half translated");
+        // (every way CrashBlame words it: the plugin and the mod keep their names)
+        string game = Path.Combine(temporary, "crash-words"), skyline = Path.Combine(game, "dump", "skyline"), at = " (libx_1+0x10)";
+        Directory.CreateDirectory(skyline);
+        File.WriteAllText(Path.Combine(skyline, "plugins.json"), """{"a.nro":{"mod":"Synthetic Mod 2.","module":"libx_1"},"b.nro":{"mod":"(standard) Hook","module":"libstd"}}""");
+        string[] crashes = [.. new[] { "libx_1", "libstd", "libunknown" }.SelectMany(plugin => new[] { $"in plugin {plugin}{at}", $"in code called from plugin {plugin}{at}, built for game 13.0.4", $"with plugin {plugin} (a known crash with it loaded: main+0x10)" })
+            .Select(where => OpenSmash.Core.CrashBlame.HintFor(game, "*** host exception - " + where).Text)];
+        // (and the mods that add characters through the CSK collection: one, two, more than are named)
+        foreach (int count in new[] { 1, 2, 8 })
+        {
+            string[] names = [.. Enumerable.Range(1, count).Select(i => "chara" + i)];
+            File.WriteAllText(Path.Combine(skyline, "plugins.json"), "{" + string.Join(",", names.Select(n => $"\"{n}.nro\":{{\"mod\":\"{n} mod\",\"module\":\"{n}\"}}")) + "}");
+            File.WriteAllText(Path.Combine(skyline, "csk.json"), "[" + string.Join(",", names.Select(n => $"{{\"plugin\":\"{n}\"}}")) + "]");
+            crashes = [.. crashes, OpenSmash.Core.CrashBlame.HintFor(game, "*** host exception - with plugin the_csk_collection (a known crash with it loaded: main+0x10)").Text];
+        }
+        Check(crashes.All(c => c != null) && crashes.Distinct().Count() == crashes.Length, "the crash words of the check are all there");
+        foreach (string code in UiLocale.Codes.Where(c => c is not ("auto" or "en")))
+        {
+            UiLocale.Select(code);
+            Check(crashes.Select(UiLocale.Message).All(said => !said.Contains("crashed") && !said.Contains("happens again")), code + ": what a crash came from is said in this language");
+            Check(UiLocale.MessageTemplates.All(t => UiLocale.Text(t) != t), code + ": every message template has a translation");
+        }
+    }
+
+    // Long page names in a narrow window: they stay between the emblem and the player's picture.
+    static void HeaderInEveryLanguage(string root)
+    {
+        string? screenshot = Environment.GetEnvironmentVariable("OPENSMASH_TEST_SCREENSHOT");
+        var window = new MainWindow([], root, enableBackgroundActions: false);
+        window.Show(); window.Width = 800; window.Height = 1000;
+        foreach (string code in UiLocale.Codes.Where(c => c != "auto"))
+        {
+            window.Surface.ChangeSetting("ui_language", code);   // (the page reads the file again: selecting alone is undone)
+            foreach (string page in new[] { "nav:play", "nav:mods", "nav:settings" })
+            {
+                window.Surface.Activate(page); window.Surface.InvalidateVisual(); Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                if (screenshot != null) typeof(OpenSmash.Visuals.ClassicSurface).GetField("_viewAt", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(window.Surface, -10d);   // (the page faded in)
+                using var frame = window.CaptureRenderedFrame();
+                if (screenshot != null) frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!, $"language-{code}-{page[4..]}-800x1000.png"));
+            }
+            var hits = (List<(string Id, System.Drawing.RectangleF R)>)window.Surface.GetType().GetField("_hits", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(window.Surface)!;
+            System.Drawing.RectangleF At(string id) => hits.First(h => h.Id == id).R;
+            Check(At("nav:play").Left >= At("brand").Right && At("nav:settings").Right <= At("nav:profile").Left + 16, $"{code}: the header's page names stay clear of the emblem and the player at 800x1000");
+        }
+        window.Close();
     }
 
     // Every row is shown (the launchers have no Show advanced settings switch; the in-game Display page keeps its own), and
@@ -260,7 +397,7 @@ static class SettingsChecks
         var s = window.Surface;
         s.Navigate("settings");
         string[] Visible() => ((Array)typeof(ClassicSurface).GetMethod("GetVisibleSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, null)!).Cast<object>().Select(x => Field<string>(x, "Key")).ToArray();
-        Check(SettingDefaults.AdvancedKeys.All(Visible().Contains) && !Visible().Contains("show_advanced"), "every row shown, with no Show advanced settings switch");
+        Check(SettingDefaults.AdvancedKeys.Where(k => k is not ("gpu" or "renderer") || OperatingSystem.IsWindows()).Where(k => k != "aspect" || !OperatingSystem.IsMacOS()).All(Visible().Contains) && !Visible().Contains("show_advanced"), "every row shown, with no Show advanced settings switch");
         Check(s.GetSetting("language") == "it" && s.GetSetting("aspect") == "16:9" && s.GetSetting("online_delay") == "25", "game menu settings read as the game reads them (language case, aspect default, delay capped at 25)");
         Check(File.ReadAllText(display) == "language = IT\nwindow = borderless\n" && File.ReadAllText(Path.Combine(config, "online_delay.txt")) == "40\n", "reading the game menu settings writes nothing");
         s.ChangeSetting("language", "fr-CA"); s.ChangeSetting("aspect", "21:9"); s.ChangeSetting("online_delay", "3");
@@ -293,8 +430,8 @@ static class SettingsChecks
         Check(s.GetSetting("lobby") == "auto" && s.GetSetting("code") == "" && s.GetSetting("server") == "" && s.GetSetting("direct") == "off",
               "official lobby: an old launcher.ini's code and server and an online_direct.txt 'on' are not shown");
         Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name"), "official lobby: only the name and the server region are shown");
-        Check(Field<string[]>(Setting(s, "region"), "Values").SequenceEqual(new[] { "eu", "na-east", "sa" }) && Field<string[]>(Setting(s, "region"), "Labels").SequenceEqual(new[] { "Europe", "North America East", "South America" }),
-              "Server region: Europe, North America East and South America");
+        Check(Field<string[]>(Setting(s, "region"), "Values").SequenceEqual(new[] { "auto", "eu", "na-east", "sa" }) && Field<string[]>(Setting(s, "region"), "Labels").SequenceEqual(new[] { "Closest", "Europe", "North America East", "South America" }),
+              "Server region: Closest, Europe, North America East and South America");
         Check(File.ReadAllText(server) == "auto\n" && File.ReadAllText(direct) == "on\n", "reading writes nothing");
         s.ChangeSetting("lobby", "custom");
         Check(s.GetSetting("code") == "" && s.GetSetting("server") == "" && s.GetSetting("direct") == "on" && On("code") && On("server") && On("direct") && !On("region"),
@@ -324,6 +461,25 @@ static class SettingsChecks
         s2.ChangeSetting("lobby", "auto"); s2.ChangeSetting("lobby", "custom"); s2.ChangeSetting("lobby", "auto");
         Check(File.ReadAllText(server).Trim() == "auto" && s2.GetSetting("code") == "" && s2.GetSetting("server") == "" && File.ReadAllText(direct).Trim() == "off", "back and forth: the official lobby, consistent");
         again.Close();
+        // HDR's Quickplay code (tools/hdr_queue.py) stays in the file until a start that isn't HDR's: the page shows the player's own line
+        string hdr = OpenSmash.Core.OfficialLobby.Default + " hdr2", mark = Path.Combine(root, "dump", "hdr", "queue.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(mark)!);
+        foreach (var (before, lobby, code) in new[] { ("auto", "auto", ""), (SettingDefaults.PublicLobby + " friends1", "private", "friends1"), ("lan", "lan", "") })   // (LAN has no code row: the last private one is remembered)
+        {
+            File.WriteAllText(server, hdr + "\n");
+            File.WriteAllText(mark, System.Text.Json.JsonSerializer.Serialize(new { before, set = hdr }));
+            var after = new MainWindow([], root, enableBackgroundActions: false);
+            after.Surface.Navigate("settings");
+            Check(after.Surface.GetSetting("lobby") == lobby && (lobby == "lan" || after.Surface.GetSetting("code") == code) && File.ReadAllText(server).Trim() == hdr, $"after an HDR game: Online mode is the player's own ({before}), the file is left to HDR");
+            after.Surface.ChangeSetting("lobby", "offline");
+            Check(File.ReadAllText(server).Trim() == "off", $"after an HDR game: another Online mode is written ({before})");
+            after.Close();
+        }
+        File.Delete(mark); File.WriteAllText(server, hdr + "\n");
+        var own = new MainWindow([], root, enableBackgroundActions: false);
+        own.Surface.Navigate("settings");
+        Check(own.Surface.GetSetting("lobby") == "private" && own.Surface.GetSetting("code") == "hdr2", "HDR's code typed by the player is the player's");
+        own.Close();
     }
     // The Settings page by the keys (Up / Down rows, Left / Right tabs, Enter, Esc): what each lands on, through the tabs
     // without rows, the dimmed rows, the open lists and the text box.
@@ -334,7 +490,7 @@ static class SettingsChecks
         try
         {
             window.Show(); window.Width = 1280; window.Height = 720;
-            var s = window.Surface; s.FrozenTime = 5;
+            var s = window.Surface; s.FrozenTime = 5; s.SaveDiskSupported = s.ShaderRebuildSupported = true;   // (macOS has neither row; its Storage has one button, which Enter presses)
             var asked = new List<string>(); s.ActionRequested += a => asked.Add(a);
             object? Get(string name) => typeof(ClassicSurface).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s);
             object[] Visible() => ((Array)typeof(ClassicSurface).GetMethod("GetVisibleSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, null)!).Cast<object>().ToArray();
@@ -347,15 +503,24 @@ static class SettingsChecks
             void Press(PhysicalKey key, bool focus = true) { if (focus) s.Focus(); window.KeyPressQwerty(key, RawInputModifiers.None); Frame(); }
             bool DownTo(string key) { for (int i = 0; i < 12 && SelKey() != key; i++) Press(PhysicalKey.ArrowUp); for (int i = 0; i < 12 && SelKey() != key; i++) Press(PhysicalKey.ArrowDown); return SelKey() == key; }
 
-            s.Navigate("home"); Frame();
-            Press(PhysicalKey.ArrowRight); Press(PhysicalKey.ArrowRight); Press(PhysicalKey.Enter);
-            Check(s.CurrentView == "settings" && Sel() == Start(0), "keys: Settings from the home menu starts on the tab's first row, not the menu's third");
+            s.Navigate("play"); Frame();
+            Press(PhysicalKey.ArrowRight); Press(PhysicalKey.ArrowRight); s.Activate("nav:settings"); Frame();
+            Check(s.CurrentView == "settings" && Sel() == Start(0), "keys: Settings starts on the tab's first row, not where the Play page's selection was");
 
-            // (a tab without rows keeps no row of the last tab: Enter opened its list unseen, Left / Right moved its slider)
+            // (Settings opens on its tiles, two beside each other: the arrows move over them, Enter opens one, Esc comes back)
             int storage = Tab("Storage");
-            Press(PhysicalKey.ArrowDown);
-            Press(PhysicalKey.ArrowLeft);
-            Check((int)Get("_settingsTab")! == storage, "keys: Left from the first tab wraps to Storage");
+            Press(PhysicalKey.ArrowRight);
+            Check((int)Get("_settingsTab")! == Tab("Display & Graphics") && !(bool)Get("_settingsOpen")!, "keys: Right goes to the tile beside it");
+            Press(PhysicalKey.ArrowDown); Press(PhysicalKey.ArrowLeft); Press(PhysicalKey.Enter);
+            Check((int)Get("_settingsTab")! == Tab("Controls") && (bool)Get("_settingsOpen")! && Sel() == Start(Tab("Controls")), "keys: Down, Left and Enter open Controls on its first row");
+            Press(PhysicalKey.Escape);
+            Check(s.CurrentView == "settings" && !(bool)Get("_settingsOpen")! && (int)Get("_settingsTab")! == Tab("Controls"), "keys: Esc goes back to the tiles, on the same one");
+            Press(PhysicalKey.Escape);
+            Check(s.CurrentView == "play", "keys: Esc on the tiles goes to Play");
+            s.Activate("nav:settings"); Frame();
+
+            // (a page without rows keeps no row of the last one: Enter opened its list unseen, Left / Right moved its slider)
+            s.Activate("tab:" + storage); Frame();
             Press(PhysicalKey.Enter);
             Check(Get("_openDropdownKey") == null && asked.Count == 0, "keys: Enter on Storage opens no list of the last tab's row");
             s.Activate("tab:0"); Frame();
@@ -382,8 +547,10 @@ static class SettingsChecks
             var heads = ((float[])Get("_rowHeadH")!).Skip(Start(display)).Take(rows).ToArray();
             var headed = Visible().Skip(Start(display)).Take(rows).Where((_, i) => heads[i] > 0).Select(r => SettingCatalog.Get(Field<string>(r, "Key")).Section).ToArray();
             Check(headed.SequenceEqual(new[] { "Window", "Graphics", "Interface" }), "sections: Display & Graphics lists its rows under Window, Graphics and Interface");
+            s.Activate("tab:" + Tab("Privacy")); Frame();
+            Check(((float[])Get("_rowHeadH")!).Skip(Start(Tab("Privacy"))).Take(2).All(h => h == 0), "sections: a tab with one section (Privacy, here) has no heading");
             s.Activate("tab:" + Tab("Game")); Frame();
-            Check(((float[])Get("_rowHeadH")!).Skip(Start(Tab("Game"))).Take(4).All(h => h == 0), "sections: a tab with one section (Game, here) has no heading");
+            Check(((float[])Get("_rowHeadH")!).Skip(Start(Tab("Game"))).Take(6).Count(h => h > 0) == 2, "sections: Game's save switches stand under a heading of their own");
 
             // (an open list: the highlight starts on the current choice, Down steps from it, Esc closes it unchanged)
             s.ChangeSetting("lobby", "lan");

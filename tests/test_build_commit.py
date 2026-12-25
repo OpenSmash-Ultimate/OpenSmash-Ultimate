@@ -181,6 +181,8 @@ class NeedsBuild(Tree):
             self.assertFalse(ns['build_is_current']())
             with mock.patch.dict(os.environ, {'SSBU_BUILD_COMMIT_CHECK': '0'}):
                 self.assertTrue(ns['build_is_current']())
+                self.exe.write_bytes(b'')   # (new, and nothing in it)
+                self.assertFalse(ns['build_is_current']())
 
 
 class LibraryPlace(unittest.TestCase):

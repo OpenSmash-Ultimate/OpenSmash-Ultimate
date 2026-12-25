@@ -117,36 +117,11 @@ namespace OpenSmash.Launcher
 
         /// <summary>OpenSmash's game (build\ssbu.exe of this folder) started by an earlier launcher: Play Vanilla and Host close
         /// the launcher, so the next one has no _gameProcess for it. Read when PLAY is pressed (not at every paint).</summary>
-        bool OpenSmashGameRunningElsewhere()
-        {
-            if (!OperatingSystem.IsWindows()) return false;
-            string exe = Path.GetFullPath(Path.Combine(_repo, "build", "ssbu.exe"));
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName("ssbu"))
-            {
-                try { if (string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase)) return true; }
-                catch { }
-                finally { p.Dispose(); }
-            }
-            return false;
-        }
+        bool OpenSmashGameRunningElsewhere() => ArenaProcesses.OpenSmashGame(_repo);
 
         /// <summary>SSBU Arena's game runs: the last status (read every 30 s at most) or, read now, a game process under its
         /// install folder (started by SSBU Arena's own launcher since the last status). For OpenSmash's Play and Host / Join.</summary>
-        bool ArenaGameRunningNow()
-        {
-            if (_arenaState.GameRunning) return true;
-            string dir = _arenaState.InstallDir;
-            if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(dir)) return false;
-            string under = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
-            foreach (var n in new[] { "ssbu_native", "ssbu_native_rb", "ssbu_ui_native" })
-                foreach (var p in System.Diagnostics.Process.GetProcessesByName(n))
-                {
-                    try { if (p.MainModule?.FileName is string f && f.StartsWith(under, StringComparison.OrdinalIgnoreCase)) return true; }
-                    catch { }
-                    finally { p.Dispose(); }
-                }
-            return false;
-        }
+        bool ArenaGameRunningNow() => ArenaProcesses.ArenaGame(_arenaState);
 
         void ArenaPlay(bool offline, bool originalMenu = false)
         {
@@ -240,16 +215,7 @@ namespace OpenSmash.Launcher
 
         void ArenaDetails()
         {
-            var s = _arenaState;
-            var lines = new List<string>();
-            if (!string.IsNullOrEmpty(s.Message)) lines.Add(s.Message);   // (SSBU Arena's own sentence, in English)
-            if (s.ErrorCode != null) lines.Add(UiLocale.Format("Code {0} ({1})", s.ErrorCode, s.ErrorName ?? ""));
-            if (!string.IsNullOrEmpty(s.ErrorStep)) lines.Add(UiLocale.Format("Step: {0}", s.ErrorStep));
-            if (s.Problems is { Length: > 0 } p)
-                lines.Add(UiLocale.Text("Files:") + "\n" + string.Join("\n", p.Take(12)) + (p.Length > 12 ? "\n..." : ""));
-            if (s.Play?.HintMessage is string hm) lines.Add(hm);
-            if (s.Version != null) lines.Add("SSBU Arena " + s.Version + (s.InstallDir != null ? " - " + s.InstallDir : ""));
-            UiLocale.Message(this, string.Join("\n\n", lines), "SSBU Arena", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            UiLocale.Message(this, ArenaText.Details(_arenaState, UiLocale.Text), "SSBU Arena", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         /// <summary>SSBU Arena's window on one page (Controls, Replays, Benchmark, Help and logs); the settings read again after it</summary>
@@ -304,13 +270,7 @@ namespace OpenSmash.Launcher
                 case "arena:verify": _ = VerifyGameFilesAsync(); break;
                 case "arena:setup": ArenaStartInstall(); break;
                 case "arena:fix":
-                    string action = s.ErrorAction ?? s.Offer switch
-                    {
-                        ArenaOffer.InstallCodecs => "install-codecs",
-                        ArenaOffer.RepairCode => "repair-code",
-                        _ => "repair-files",
-                    };
-                    _ = ArenaFix(action, thenPlay: s.Operation == "play");
+                    _ = ArenaFix(ArenaText.FixAction(s), thenPlay: s.Operation == "play");
                     break;
                 default: return false;
             }
@@ -323,122 +283,18 @@ namespace OpenSmash.Launcher
         /// <summary>the card's buttons for a state, left to right (On = can be pressed now)</summary>
         List<(string Id, string Label, bool Primary, bool On)> ArenaButtons(ArenaState s)
         {
-            var list = new List<(string, string, bool, bool)>();
-            bool canPlay = ArenaCanPlay(out _);
-            bool signedIn = _account != null && _account.SignedIn;
-            bool v2 = s.Protocol >= 2;
-            switch (s.Kind)
+            var inputs = new ArenaButtonInputs
             {
-                case ArenaStateKind.NotInstalled:
-                    list.Add(("arena:install", "INSTALL", true, !_updateApplying));
-                    break;
-                case ArenaStateKind.Incomplete:
-                    list.Add(("arena:install", "RESUME INSTALL", true, true));
-                    break;
-                case ArenaStateKind.Installing:
-                case ArenaStateKind.Starting:
-                    list.Add(("arena:cancel", "CANCEL", false, true));
-                    break;
-                case ArenaStateKind.UpdateAvailable:
-                    list.Add(("arena:update", "UPDATE", true, !ArenaPlayBusy));
-                    if (!s.UpdateRequired && s.Ready) list.Add(("arena:play", "PLAY", false, canPlay && (signedIn || !AccountMode)));
-                    break;
-                case ArenaStateKind.Ready:
-                    if (AccountMode && !signedIn) list.Add(("arena:signin", "SIGN IN TO PLAY RANKED", true, !_accountBusy));
-                    else list.Add(("arena:play", "PLAY", true, canPlay));
-                    // (0.2.80, protocol 1, has no offline play: its --play-ranked opens SSBU Arena's own window on Ranked)
-                    if (v2) list.Add(("arena:offline", "PLAY OFFLINE", false, canPlay));
-                    break;
-                case ArenaStateKind.Error:
-                    switch (s.Offer)
-                    {
-                        case ArenaOffer.Retry: case ArenaOffer.RetryLater: case ArenaOffer.CloseArena: case ArenaOffer.CloseGame:
-                        case ArenaOffer.FreeSpace: case ArenaOffer.FinishOpenSmashSetup: case ArenaOffer.NewTicket:
-                            list.Add(("arena:retry", "RETRY", true, true)); break;
-                        case ArenaOffer.OtherFolder: list.Add(("arena:folder", "CHOOSE A FOLDER", true, true)); break;
-                        case ArenaOffer.RepairOpenSmashFiles:
-                            list.Add(("arena:verify", "VERIFY GAME FILES", true, !Busy));
-                            list.Add(("arena:retry", "RETRY", false, true)); break;
-                        case ArenaOffer.Install: list.Add(("arena:install", "INSTALL", true, true)); break;
-                        case ArenaOffer.OpenSettings: list.Add(("arena:settings", "SSBU ARENA SETTINGS", true, true)); break;
-                        case ArenaOffer.RepairFiles:
-                            list.Add(("arena:fix", "REPAIR", true, true));
-                            if (s.ErrorCode == ArenaCodes.ArenaMenu) list.Add(("arena:origmenu", "PLAY WITH THE ORIGINAL MENU", false, canPlay));
-                            break;
-                        case ArenaOffer.InstallCodecs: list.Add(("arena:fix", "INSTALL CODECS", true, true)); break;
-                        case ArenaOffer.RepairCode: list.Add(("arena:fix", "REBUILD", true, true)); break;
-                        case ArenaOffer.Setup: list.Add(("arena:setup", "LINK AGAIN", true, true)); break;
-                        case ArenaOffer.SignIn:
-                            list.Add(("arena:signin", "SIGN IN", true, !_accountBusy));
-                            if (v2) list.Add(("arena:offline", "PLAY OFFLINE", false, canPlay));
-                            break;
-                    }
-                    if (s.Installed && v2) list.Add(("arena:logs", "SEND LOGS", false, true));
-                    if (!string.IsNullOrEmpty(s.Message)) list.Add(("arena:details", "DETAILS", false, true));
-                    break;
-            }
-            return list;
+                CanPlay = ArenaCanPlay(out _), CanInstall = !_updateApplying, CanVerify = !Busy, PlayBusy = ArenaPlayBusy,
+                AccountMode = AccountMode, SignedIn = _account != null && _account.SignedIn, SignInBusy = _accountBusy,
+            };
+            return ArenaText.Buttons(s, inputs).Select(b => (b.Id, b.Label.ToUpperInvariant(), b.Primary, b.On)).ToList();
         }
 
-        static string ArenaPhaseText(string? phase, bool play) => phase switch
-        {
-            "download" => "Downloading SSBU Arena",
-            "tools" => "Getting the build tools",
-            "check" => play ? "Checking the game files" : "Checking your OpenSmash files",
-            "install" => "Installing",
-            "build" => "Compiling the game",
-            "finish" => "Finishing",
-            "relink" => "Linking OpenSmash's game files",
-            "shaders" => "Preparing the shaders",
-            "ticket" => "Getting your online pass",
-            "launch" => "Starting the game",
-            "launcher" => "SSBU Arena's window is getting ready",
-            "sign_in" => "Sign in in SSBU Arena's window",
-            "uninstall" => "Removing SSBU Arena",
-            _ => play ? "Starting SSBU Arena" : "Preparing",
-        };
-
-        /// <summary>an error code's sentence for the player (English source, translated by the catalogs; SSBU Arena's own
-        /// sentence is under DETAILS)</summary>
-        static string ArenaErrorText(string? name) => name switch
-        {
-            "bad_arguments" => "OpenSmash asked SSBU Arena something it does not know. Update OpenSmash.",
-            "busy" => "SSBU Arena is open or busy. Close its window, then retry.",
-            "game_running" => "SSBU Arena's game is running. Close it, then retry.",
-            "opensmash_not_found" => "SSBU Arena did not find a finished OpenSmash install. Finish OpenSmash's setup first.",
-            "game_files_invalid" => "Some of OpenSmash's game files are missing or changed. Verify them, then retry.",
-            "opensmash_data_damaged" => "OpenSmash's game data is damaged, so SSBU Arena cannot use it. Verify OpenSmash's game files (or dump the game again), then retry.",
-            "game_version_unsupported" => "SSBU Arena does not support this game version yet.",
-            "disk_space" => "There is not enough free space on the disk.",
-            "install_dir_invalid" => "SSBU Arena cannot be installed in that folder. Choose another one.",
-            "download_failed" => "GitHub did not answer. Try again in a few minutes.",
-            "tools_failed" => "The build tools could not be prepared. Retry: it goes on where it stopped.",
-            "install_failed" => "The install stopped. Retry: it goes on where it stopped.",
-            "build_failed" => "Compiling the game failed. Retry: it goes on where it stopped.",
-            "not_installed" => "SSBU Arena is not installed.",
-            "launch_failed" => "SSBU Arena's game did not start. Retry, or send the logs.",
-            "not_supported" => "SSBU Arena runs on Windows only (not under Wine, Proton or CrossOver).",
-            "online_settings" => "SSBU Arena's online settings need a look before you play online.",
-            "game_files" => "Some game files of SSBU Arena are damaged or missing. Repair them, then play.",
-            "codecs" => "The video codecs of the opening movie are missing.",
-            "arena_menu" => "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.",
-            "game_code" => "SSBU Arena's game code has to be built again (a few minutes).",
-            "shared_data" => "OpenSmash's game files moved or changed: SSBU Arena has to link them again.",
-            "no_pass" => "The online pass was refused. Retry; if it happens again, sign in again.",
-            _ => "Something went wrong in SSBU Arena. Retry, or send the logs.",
-        };
-
-        static string ArenaResultNote(string? operation, string? result) => (operation, result) switch
-        {
-            ("install", _) => "SSBU Arena is installed.",
-            ("update", "up_to_date") => "SSBU Arena is up to date.",
-            ("update", _) => "SSBU Arena is updated.",
-            ("uninstall", "dry_run") => "",
-            ("uninstall", _) => "SSBU Arena was removed.",
-            ({ } op, "up_to_date") when op.StartsWith("action:") => "Nothing to do: everything is in order.",
-            ({ } op, _) when op.StartsWith("action:") => "Done.",
-            _ => "",
-        };
+        // (the texts and the buttons' rules: OpenSmash.Core.Arena.ArenaText, shared with the Avalonia launcher)
+        static string ArenaPhaseText(string? phase, bool play) => ArenaText.Phase(phase, play);
+        static string ArenaErrorText(string? name) => ArenaText.Error(name);
+        static string ArenaResultNote(string? operation, string? result) => ArenaText.Result(operation, result);
 
         /// <summary>(title, the line under it, a second line) for a state</summary>
         (string Title, string Line, string More) ArenaTexts(ArenaState s)
@@ -473,10 +329,7 @@ namespace OpenSmash.Launcher
                 {
                     string more = "";
                     if (OpenSmashGameRunning) more = "Close OpenSmash's game to play SSBU Arena.";
-                    else if (s.Play?.Hint == "graphics") more = "SSBU Arena's game could not start its graphics: update the graphics driver.";
-                    // (SSBU Arena 0.2.90, SmartAppControl.cs) the game ended with 0xC0E90002: Windows' Smart App Control blocked it
-                    else if (s.Play?.Hint == "smart_app_control") more = "Windows Smart App Control blocked SSBU Arena's game. Windows Security > App & browser control > Smart App Control: Off.";
-                    else if (s.Play?.Crash != null && s.Play.Crash.Kind == "crash") more = s.Play.CrashSent == true ? "The game closed with an error. The report was sent: thank you." : "The game closed with an error.";
+                    else if (ArenaText.LastPlay(s) is { Length: > 0 } last) more = last;
                     else if (s.Protocol < 2) more = "This version opens SSBU Arena's own window first.";
                     else if (AccountMode && _account?.SignedIn != true) more = "Sign in to play online. Offline works without an account.";
                     return ("RANKED 1V1", "Same account as OpenSmash. The game opens on SSBU Arena's menu: Ranked is there.", more);

@@ -95,6 +95,12 @@ argument sequences, changed .NET placeholder names/formats, and stale output.
 It also runs in the existing source-only CI pipeline. The tool uses Python's
 standard library; the launcher and runtime acquire no new package dependency.
 
+Errors and progress lines are written in English where they arise, so logs and
+error reports keep them that way. The Avalonia launcher translates them where it
+shows them, with `UiLocale.Message` (`OpenSmash.Avalonia/UiLocale.Messages.cs`). A
+message without a number or a path only needs an entry in the catalogs; one with such
+a part also needs its template (`Setup stopped (exit {0}).`) in the list in that file.
+
 ## Adding a language
 
 Add `locales/<code>.json` with a native display name and the translated messages:

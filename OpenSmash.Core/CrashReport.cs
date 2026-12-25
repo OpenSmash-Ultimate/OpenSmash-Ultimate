@@ -18,6 +18,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenSmash.Core
@@ -57,6 +58,39 @@ namespace OpenSmash.Core
             catch { return null; }
         }
 
+        // What the game calls its reports: rt_report_path (runtime/host.c, debug_watchdog.c) and rb_keep_dump (hle_rb_core.c). A crash
+        // or a freeze on Windows has its minidump beside it, under the same name.
+        static readonly Regex Written = new(@"^((?:crash|freeze|rollback|stopped)_[0-9]{8}_[0-9]{6})\.(?:txt|dmp)$", RegexOptions.CultureInvariant);
+        public const int KeepNewest = 20, KeepDays = 30;
+        static int sending;   // (reports on their way right now: Tidy waits for another start)
+
+        /// <summary>the reports folder grew without end (a freeze's minidump alone can have hundreds of MB): a report goes, with its
+        /// minidump, once it is older than KeepDays days AND not among the KeepNewest newest. Only files named as the game names them;
+        /// nothing that is a link, or lies behind one. Not while a game runs or a report is sent. Never throws; what it did goes to log.
+        /// How many reports went.</summary>
+        public static int Tidy(string root, DateTime nowUtc, Action<string> log)
+        {
+            int gone = 0;
+            try
+            {
+                var dir = new DirectoryInfo(Path.Combine(root, "reports"));
+                if (!dir.Exists || dir.LinkTarget != null) return 0;
+                var old = dir.GetFiles().Where(f => f.LinkTarget == null).Select(f => (File: f, Name: Written.Match(f.Name))).Where(f => f.Name.Success)
+                             .GroupBy(f => f.Name.Groups[1].Value, f => f.File).Select(g => (Files: g.ToList(), At: g.Max(f => f.LastWriteTimeUtc)))
+                             .OrderByDescending(r => r.At).Skip(KeepNewest).Where(r => r.At < nowUtc.AddDays(-KeepDays)).ToList();
+                if (old.Count == 0 || CompleteSave.GameRunning(root)) return 0;
+                foreach (var report in old)
+                {
+                    if (Volatile.Read(ref sending) > 0) break;
+                    try { foreach (var f in report.Files) f.Delete(); gone++; }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { log?.Invoke("old reports: " + report.Files[0].Name + " not deleted: " + e.Message); }
+                }
+                if (gone > 0) log?.Invoke("old reports: " + gone + " deleted (older than " + KeepDays + " days, and not among the newest " + KeepNewest + ")");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { log?.Invoke("old reports: not looked through: " + e.Message); }
+            return gone;
+        }
+
         /// <summary>what identifies the player or the PC removed from a text (paths, user and PC names, tickets, long
         /// signatures, internet addresses but the rooms' own 10.x, e-mail addresses)</summary>
         public static string Clean(string t, params string[] paths)
@@ -68,8 +102,8 @@ namespace OpenSmash.Core
             Add(Environment.UserName, "<user>"); Add(Environment.MachineName, "<pc>");
             foreach (var w in words.OrderByDescending(w => w.Key.Length))
             {
-                t = Regex.Replace(t, Regex.Escape(w.Key), w.Value, RegexOptions.IgnoreCase);
-                if (w.Key.Contains('\\')) t = Regex.Replace(t, Regex.Escape(w.Key.Replace('\\', '/')), w.Value, RegexOptions.IgnoreCase);
+                t = Regex.Replace(t, Regex.Escape(w.Key), w.Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (w.Key.Contains('\\')) t = Regex.Replace(t, Regex.Escape(w.Key.Replace('\\', '/')), w.Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             }
             t = Regex.Replace(t, @"[0-9a-fA-F-]{36}\|[^|\s]{1,64}\|\d+(\|\d+)?\.[0-9a-fA-F]{64}", "<pass>");
             t = Regex.Replace(t, @"\b[0-9a-fA-F]{64}\b", "<signature>");
@@ -148,16 +182,24 @@ namespace OpenSmash.Core
             bool windows = OperatingSystem.IsWindows(), mac = OperatingSystem.IsMacOS();
             var pending = Pending(root, startedUtc, exitCode, windows, mac, Environment.GetEnvironmentVariable(ExitCodeReport.Variable));
             if (pending == null) return false;
-            string file = pending.Value.File;
+            Interlocked.Increment(ref sending);
+            try { return await SendAsync(pending.Value, account, root, enabled, commit, log, logPath, windows, mac); }
+            finally { Interlocked.Decrement(ref sending); }
+        }
+
+        static async Task<bool> SendAsync((string Kind, string File, int? ExitCode) pending, Account account, string root, bool enabled, string commit, Action<string> log,
+                                          string logPath, bool windows, bool mac)
+        {
+            string file = pending.File;
             string playLog = logPath ?? Path.Combine(root, "build", "play.log");
-            if (file == null) log("crash report: the game ended with " + ExitCodeReport.Describe(pending.Value.ExitCode.Value, windows, mac) + " and wrote none");
+            if (file == null) log("crash report: the game ended with " + ExitCodeReport.Describe(pending.ExitCode.Value, windows, mac) + " and wrote none");
             if (!enabled) { log("crash report: off in the settings"); return false; }
             if (account == null || !account.SignedIn) { log("crash report: not signed in, not sent"); return false; }
             try
             {
-                string kind = pending.Value.Kind;
+                string kind = pending.Kind;
                 string report = Clean(file != null ? HeadAndTail(file, MaxReport, ReportHead)
-                                                   : ExitCodeReport.Text(pending.Value.ExitCode.Value, windows, mac, playLog), root);
+                                                   : ExitCodeReport.Text(pending.ExitCode.Value, windows, mac, playLog), root);
                 string logText = File.Exists(playLog) ? Clean(LogPart(playLog, ParseLogLimit(Environment.GetEnvironmentVariable(LogVariable))), root) : null;
                 string first = Title(report, kind);
                 var gpu = logText == null ? null : Regex.Match(logText, @"(?:Vulkan|D3D11|device)[^\r\n]{0,20}:\s*([^\r\n(]{4,80})");

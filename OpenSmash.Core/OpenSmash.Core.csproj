@@ -19,5 +19,7 @@
          workflow from the repository's variables (tools/release/make_release.py); OPENSMASH_SUPABASE_URL/_KEY or
          config/account_service.json override it -->
     <EmbeddedResource Include="account_service.json" LogicalName="OpenSmash.Core.account_service.json" />
+    <!-- written beside what it makes and run by SSBU Arena's own Python (Arena/ReplayModels.cs) -->
+    <EmbeddedResource Include="..\tools\arena_replay.py" LogicalName="OpenSmash.Core.arena_replay.py" />
   </ItemGroup>
 </Project>

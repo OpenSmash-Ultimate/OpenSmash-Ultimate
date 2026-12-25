@@ -1234,6 +1234,8 @@ def build_is_current(dll=False):
     library = game_library()
     if not os.path.isfile(EXE) or os.path.isfile(library) != dll:
         return False
+    if not os.path.getsize(EXE):   # (an empty file, as a full disk or a power cut leaves it: the launcher asks for a build)
+        return False
     if not MACOS:
         import isa
         if isa.built_for(os.path.dirname(EXE)) != isa.target(os.path.dirname(EXE))[0]:

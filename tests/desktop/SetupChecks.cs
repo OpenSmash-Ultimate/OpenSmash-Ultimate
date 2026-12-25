@@ -1,0 +1,347 @@
+using System.Drawing;
+using System.Reflection;
+using Avalonia.Headless;
+using Avalonia.Input;
+using OpenSmash;
+using OpenSmash.Core;
+using OpenSmash.Launcher;
+using OpenSmash.Visuals;
+
+// Setup's pages (SetupMenu.cs, InstallerArtwork.cs, SetupProgressArtwork.cs, BootstrapArtwork.cs) with the keys, a simulated controller
+// and the pointer: everything can be reached, and nothing lies over anything else, in narrow windows too.
+static class SetupChecks
+{
+    static void Check(bool ok, string message) { if (!ok) throw new Exception(message); Console.WriteLine("PASS " + message); }
+    const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    internal sealed class OnePad : IPadSource
+    {
+        public HashSet<string> Held = [];
+        public string Problem => "";
+        public IReadOnlyList<PadDevice> Pads() => [new(5, "XInput Controller #1", "xbox360", "")];
+        public ISet<string> Pressed(uint id) => new HashSet<string>(Held);
+        public (int X, int Y) Stick(uint id, bool right) => right ? R : (0, 0); public (int X, int Y) R;
+        public void Dispose() { }
+    }
+
+    internal sealed class Page
+    {
+        public readonly MainWindow Window; public readonly ClassicSurface S; public readonly OnePad Pad = new(); public readonly List<string> Asked = [];
+        public Page(string[] args, string root)
+        {
+            Window = new MainWindow(args, root, enableBackgroundActions: false); S = Window.Surface; S.PadSourceFactory = () => Pad;
+            Window.Show(); Window.Width = 1280; Window.Height = 720; S.FrozenTime = 5; S.ActionRequested += Asked.Add;
+            // (the window does what is asked for only with its background work, but choosing a folder in the launcher needs none)
+            S.ActionRequested += id => { if (S.FoldersHere && (id.StartsWith("pick:") || id == "bootstrap:browse")) typeof(MainWindow).GetMethod("Action", any)!.Invoke(Window, [id]); }; Step();
+        }
+        public T Get<T>(string field) => (T)typeof(ClassicSurface).GetField(field, any)!.GetValue(S)!;
+        public void Set(string field, object? value) => typeof(ClassicSurface).GetField(field, any)!.SetValue(S, value);
+        public string Chosen => Get<string>("_setupSel");
+        public List<(string Id, RectangleF R)> Hits => Get<List<(string Id, RectangleF R)>>("_hits");
+        public void Step() { S.FrozenTime += 1 / 60.0; S.InvalidateVisual(); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); using (Window.CaptureRenderedFrame()) { } S.PollMenuPads(); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); using (Window.CaptureRenderedFrame()) { } }
+        public void Key(PhysicalKey key) { S.Focus(); Window.KeyPressQwerty(key, RawInputModifiers.None); Step(); }
+        public void Press(string control) { Pad.Held.Add(control); Step(); Pad.Held.Remove(control); Step(); }
+        public static bool Choice(string id) => id.StartsWith("pick:") || id.StartsWith("clear:") || id.StartsWith("opt:") || id.StartsWith("act:") || id.StartsWith("bootstrap:") || id is "setup:name" or "setup:terms" or "setup:guide" or "project:choose" or "log";
+
+        /// <summary>every choice of the page is reached from the first one with the arrows, or with a pad's</summary>
+        public void Reach(string name, Action<string> go)
+        {
+            var all = Hits.Select(h => h.Id).Where(Choice).ToHashSet(); var seen = new HashSet<string> { Chosen }; var next = new Queue<string>(seen);
+            while (next.TryDequeue(out string? at))
+                foreach (string way in new[] { "up", "down", "left", "right" })
+                {
+                    if (at.StartsWith("opt:") && (way is "left" or "right")) continue;   // (these change the option)
+                    Set("_setupSel", at); go(way); if (seen.Add(Chosen)) next.Enqueue(Chosen);
+                }
+            Set("_setupSel", Hits.First(h => Choice(h.Id)).Id);
+            Check(all.IsSubsetOf(seen), $"setup, {name}: everything is reached" + (all.IsSubsetOf(seen) ? "" : ": not " + string.Join(", ", all.Except(seen))));
+        }
+        public void Clear(string name)
+        {
+            foreach (var (w, h) in new[] { (1280, 720), (960, 540), (960, 1040), (800, 1000) })
+            {
+                Window.Width = w; Window.Height = h; Step();
+                var hits = Hits.Where(x => x.Id.Contains(':')).ToList();
+                Check(hits.Count > 0 && hits.All(a => a.R.Left >= 0 && a.R.Right <= w && a.R.Bottom <= h && hits.All(b => a.Id == b.Id || a.Id == "opt:jobs" || b.Id == "opt:jobs" || !RectangleF.Inflate(a.R, -1, -1).IntersectsWith(b.R))), $"setup, {name}: nothing overlaps at {w}x{h}");
+            }
+            Window.Width = 1280; Window.Height = 720; Step();
+        }
+    }
+
+    public static void Run(string temporary)
+    {
+        // a project of its own, not built yet
+        string root = Path.Combine(temporary, "setup-pages", "OpenSmash"), games = Path.Combine(temporary, "setup-pages", "game"), keys = Path.Combine(temporary, "setup-pages", "keys");
+        foreach (string folder in new[] { Path.Combine(root, "runtime"), Path.Combine(root, "tools"), Path.Combine(root, "config"), games, keys }) Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), ""); File.WriteAllText(Path.Combine(keys, "prod.keys"), "synthetic"); File.WriteAllText(Path.Combine(games, "made up.nca"), "synthetic");
+
+        var first = new Page(["--first-run"], root);
+        try { FirstStart(first, temporary); } finally { first.Window.Close(); }
+        Emulator(root, temporary);
+        var p = new Page(["--project", root], root);
+        try { Files(p, root, games, keys); Build(p, root); } finally { p.Window.Close(); }
+        AtRandom(root);
+        Check(XInputPadSource.Controls(0x1000 | 0x0002, 0, 200).SetEquals(["south", "dpdown", "righttrigger"]) && XInputPadSource.Controls(0, 0, 0).Count == 0, "setup: XInput's bits are the right buttons");
+    }
+
+    // The mark lands first; a press then opens the page at once and does nothing on it.
+    static void Opening(Page p)
+    {
+        p.S.WipeWhenFrozen = true; p.S.StartEntrance(); p.S.FrozenTime += .5; p.Step(); int asked = p.Asked.Count;
+        try
+        {
+            p.Key(PhysicalKey.Enter); Check(p.Asked.Count == asked && p.S.CurrentView == "installer:bootstrap", "setup opening: a press while the mark is there chooses nothing");
+            string chosen = p.Chosen; p.S.FrozenTime += .5; p.Step(); p.Key(PhysicalKey.ArrowUp); Check(p.Chosen != chosen, "setup opening: the page takes the keys right after it");
+        }
+        finally { p.S.WipeWhenFrozen = false; p.S.FrozenTime += 5; p.Step(); }
+    }
+
+    // What the real scripts print: parts with a size, errors written for a console, lines longer than the page.
+    static void LongLines(Page p)
+    {
+        Check(ClassicSurface.ForThePage("ERROR: apt-get update failed (see above). Fix that, then run this again.") == "apt-get update failed (see the log). Fix that, then resume.", "setup: a script's error reads as the page's own");
+        p.S.ReceiveInstallLine("  part 3.1: 5 of 18 MB"); var run = Get(p).Last(); Check(run.Done == 5 && run.Total == 18, "setup: a part being fetched shows its size");
+        p.S.ReceiveInstallLine("  part 3.1: 18.0 MB in 1s"); Check(Get(p).Last().Total == 0, "setup: and no longer once it is there");
+        string word = "synthetic", line = "ERROR " + string.Join(' ', Enumerable.Repeat(word, 60)); p.S.ReceiveInstallLine(line);
+        var rows = typeof(ClassicSurface).GetMethod("LogRows", any)!; var all = (List<(string Text, string Whole)>)rows.Invoke(p.S, [80])!; var own = all.Where(r => r.Whole == line).ToList();
+        Check(own.Count > 1 && own.All(r => r.Text.Length <= 80) && own.Sum(r => r.Text.Split(' ').Count(w => w == word)) == 60, "setup log: a long line goes on in the next rows, every word of it");
+        p.Set("_logScroll", 10); p.S.ReceiveInstallLine(line); rows.Invoke(p.S, [80]); Check(p.Get<int>("_logScroll") == 10 + own.Count, "setup log: what is being read stays in place while more comes in"); p.Set("_logScroll", 0); p.Set("_errMsg", "");
+        static List<(double Done, double Total)> Get(Page p) => p.Get<System.Collections.IList>("_steps").Cast<object>().Select(s => ((double)s.GetType().GetField("Done")!.GetValue(s)!, (double)s.GetType().GetField("Total")!.GetValue(s)!)).ToList();
+    }
+
+    // Keys, clicks and what a download or a build says, at random over the setup pages (RandomChecks.cs has the others): nothing may end the launcher.
+    static void AtRandom(string root)
+    {
+        int Given(string name, int usual) => int.TryParse(Environment.GetEnvironmentVariable(name), out int n) ? n : usual;
+        int seed = Given("OPENSMASH_TEST_SEED", 1), steps = Given("OPENSMASH_TEST_STEPS", 300); var random = new Random(seed); var seen = new HashSet<string>();
+        Key[] keys = [Key.Up, Key.Down, Key.Left, Key.Right, Key.Up, Key.Down, Key.Left, Key.Right, Key.Enter, Key.Enter, Key.Escape, Key.PageUp, Key.PageDown, Key.Tab, Key.Space, Key.Back, Key.A];
+        string[] lines = ["[1/3] Check this PC", "[2/3] Build the game", "[3/3] Shaders", "  part 1.0: 3 of 18 MB", "  part 1.0: 18.0 MB in 1s", "[####----]  15%  about 1 h 05 min left  (compiling the game: 1,204 of 2,660 files)",
+            "ERROR: synthetic (see above). " + new string('x', 400), "", "##ssbu {\"ev\":\"error\",\"msg\":\"Synthetic.\",\"hint\":\"Hint.\"}", "SHADER_PRIORITY?", "[9/2] no such step"];
+        foreach (string[] start in new[] { new[] { "--first-run" }, ["--project", root] })
+        {
+            var last = new Queue<string>(); var p = new Page(start, root); var s = p.S; s.WipeWhenFrozen = true; if (random.Next(2) == 0) s.StartEntrance();
+            s.ActionRequested += id => { if (id is "act:install" or "act:resume") s.BeginInstall(); else if (id == "bootstrap:download") s.StartBootstrap(); };
+            void Did(string what) { last.Enqueue(s.CurrentView + ": " + what); if (last.Count > 12) last.Dequeue(); }
+            try
+            {
+                for (int i = 0; i < steps; i++)
+                {
+                    seen.Add(s.CurrentView); int what = random.Next(100);
+                    if (what < 45) { var key = keys[random.Next(keys.Length)]; Did(key.ToString()); s.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, Source = s }); }
+                    else if (what < 70 && p.Hits.Where(h => !h.Id.StartsWith("window") && h.Id is not ("close" or "min" or "max") && h.R.Width > 1).ToList() is { Count: > 0 } spots)
+                    {
+                        var (id, at) = spots[random.Next(spots.Count)]; var point = new Avalonia.Point(at.X + at.Width / 2, at.Y + at.Height / 2); Did("click " + id);
+                        p.Window.MouseMove(point); p.Window.MouseDown(point, MouseButton.Left); p.Step(); p.Window.MouseUp(point, MouseButton.Left);
+                    }
+                    else if (what < 74) { Did("wheel"); p.Window.MouseWheel(new(400, 300), new Avalonia.Vector(0, random.Next(-3, 4))); }
+                    else if (what < 78) { string pad = new[] { "south", "east", "dpup", "dpdown", "leftshoulder", "north" }[random.Next(6)]; Did("pad " + pad); p.Press(pad); }
+                    else if (what < 81) { Did("another size"); (p.Window.Width, p.Window.Height) = random.Next(3) switch { 0 => (960, 540), 1 => (800, 1000), _ => (1280, 720) }; }
+                    else if (what < 83) { Did("a question"); s.Confirm("Question", "Words.", () => { }, "Go", "Stay"); }
+                    else if (s.IsFirstRun)
+                    {
+                        if (what < 86) { Did("stopped"); s.FinishBootstrap("Synthetic trouble.\n\nCode"); } else { Did("progress"); s.BootstrapProgress(new BootstrapProgress(new[] { "download", "verify", "extract", "launcher" }[random.Next(4)], random.Next(100), random.Next(-1, 100))); }
+                    }
+                    else if (what < 85) { Did("build"); s.BeginInstall(); }
+                    else if (what < 87) { Did("end"); s.EndInstall(random.Next(2)); }
+                    else { string line = lines[random.Next(lines.Length)]; Did(line); s.ReceiveInstallLine(line); }
+                    p.Step(); s.FrozenTime += random.Next(3) switch { 0 => 0, 1 => .05, _ => .5 };
+                }
+            }
+            catch (Exception e) { throw new Exception($"FAIL setup at random, {seed}, after: {string.Join(", ", last)}\n{e}"); }
+            finally { p.Window.Close(); }
+        }
+        Check(seen.Count(v => v.StartsWith("installer")) >= 3, $"setup: {2 * steps} random keys, clicks and messages do not end the launcher ({string.Join(", ", seen)})");
+    }
+
+    static void FirstStart(Page p, string temporary)
+    {
+        p.S.SetBootstrapParent(temporary); p.Step();
+        Check(p.Chosen == "bootstrap:download", "setup: the first start has Download chosen");
+        Check(MainWindow.DownloadTrouble(new System.Net.Http.HttpRequestException("No such host is known.")).Contains("internet connection")
+            && MainWindow.DownloadTrouble(new System.Net.Http.HttpRequestException("", null, System.Net.HttpStatusCode.NotFound)).Contains("404")
+            && MainWindow.DownloadTrouble(new UnauthorizedAccessException("Access to the path is denied.")).Contains("Choose another")
+            && MainWindow.DownloadTrouble(new IOException("full", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28)).Contains("drive is full")
+            && MainWindow.DownloadTrouble(new InvalidDataException("The download was interrupted. Try again.")) == "The download was interrupted. Try again.", "setup: a stopped download says what to do");
+        Opening(p); p.Set("_setupSel", "bootstrap:download"); p.Step();
+        p.S.SpaceForTest = _ => 5; p.Step(); p.Clear("folder without room"); p.S.SpaceForTest = _ => 500; p.Step();
+        p.Clear("folder"); p.Reach("folder", w => p.Key(Arrow(w))); p.Reach("folder with a pad", w => p.Press("dp" + w));
+        p.Press("east"); Check(p.S.HasPrompt && !p.Asked.Contains("close"), "setup: a pad's back asks before it closes the launcher"); p.Press("east"); Check(!p.S.HasPrompt, "setup: and back again stays");
+        p.Set("_setupSel", "bootstrap:browse"); p.Asked.Clear(); p.Press("south"); Check(p.Asked.Contains("bootstrap:browse"), "setup: a pad's confirm asks for the folder");
+        Check(p.S.FolderAt == temporary, "setup: a pad gets the folders on the screen, from the one chosen before"); p.Press("start"); Check(p.S.FolderAt == null && p.S.BootstrapParent == temporary, "setup: Start takes the open folder");
+        p.S.StartBootstrap(); p.S.BootstrapProgress(new BootstrapProgress("download", 25, 100)); p.Step();
+        Check(p.Chosen == "bootstrap:cancel", "setup: the download has Cancel chosen"); p.Clear("download");
+        p.Asked.Clear(); p.Key(PhysicalKey.Escape); Check(p.Asked.Contains("bootstrap:cancel") && !p.Asked.Contains("close"), "setup: Esc cancels a download");
+        p.Asked.Clear(); p.S.CancellingBootstrap(); p.Step(); p.Press("south"); Check(p.Chosen == "bootstrap:cancel" && p.Asked.Count == 0, "setup: a download being cancelled is not cancelled twice"); p.Clear("download being cancelled");
+        p.S.FinishBootstrap(note: "Download cancelled. Nothing was changed."); p.Step(); Check(p.Chosen == "bootstrap:download" && p.Get<string>("_bootstrapError") == "" && p.Get<string>("_help").StartsWith("Download cancelled"), "setup: a cancelled download is not an error");
+        // (what is in the folder already)
+        string places = Path.Combine(temporary, "setup-places"), taken = Path.Combine(places, "taken"), here = Path.Combine(places, "here"); Directory.CreateDirectory(Path.Combine(taken, "OpenSmash")); File.WriteAllText(Path.Combine(taken, "OpenSmash", "other.txt"), "synthetic");
+        foreach (string d in new[] { "runtime", "tools" }) Directory.CreateDirectory(Path.Combine(here, "OpenSmash", d)); File.WriteAllText(Path.Combine(here, "OpenSmash", "tools", "os_mods.py"), "");
+        p.S.SetBootstrapParent(taken); p.Step(); p.Asked.Clear(); p.Set("_setupSel", "bootstrap:download"); p.Press("south"); Check(p.Chosen == "bootstrap:browse" && p.Asked.Count == 0, "setup: a folder with other files in it is not downloaded into"); p.Clear("folder with other files");
+        p.S.SetBootstrapParent(here); p.Step(); Check(p.S.BootstrapHere, "setup: an OpenSmash that is there already is opened"); p.S.SetBootstrapParent(Directory.CreateDirectory(Path.Combine(places, "empty")).FullName); p.Step(); Check(!p.S.BootstrapHere, "setup: and an empty place is free");   // (not the run's own folder: in the whole run that is an OpenSmash itself, which is opened now)
+        p.S.FinishBootstrap("Synthetic connection failure."); p.Step(); p.Clear("stopped download"); p.Reach("stopped download", w => p.Key(Arrow(w)));
+        p.Asked.Clear(); p.Key(PhysicalKey.Escape); Check(p.Asked.Contains("close"), "setup: Esc closes the first start");
+    }
+
+    // A controller chooses a folder in the launcher (FolderBoard.cs), since it cannot use the system's window.
+    static void Folders(Page p, string keys)
+    {
+        string over = Path.GetDirectoryName(keys)!; for (int n = 0; n < 9; n++) Directory.CreateDirectory(Path.Combine(over, "more " + n));
+        string At() => p.Get<string>("_hover");
+        p.Set("_setupSel", "pick:keys"); p.Press("south"); Check(p.S.FolderAt == keys && At() == "folder:use", "folders: open at the keys chosen before, ready to take them");
+        p.Press("dpright"); p.Press("east"); Check(p.S.FolderAt == over && At().StartsWith("folder:row:"), "folders: back goes up, to the row of the folder that was left");
+        foreach (var (w, h) in new[] { (1280, 720), (960, 540), (800, 1000) })
+        {
+            p.Window.Width = w; p.Window.Height = h; p.Step(); var hits = p.Hits.Where(x => x.Id.StartsWith("folder:") && x.Id != "folder:block").ToList();
+            Check(hits.Count == 8 && hits.All(a => a.R.Left >= 0 && a.R.Right <= w && a.R.Top >= 0 && a.R.Bottom <= h && hits.All(b => a.Id == b.Id || !RectangleF.Inflate(a.R, -1, -1).IntersectsWith(b.R))), $"folders: nothing overlaps at {w}x{h}");
+        }
+        p.Window.Width = 1280; p.Window.Height = 720; p.Step();
+        for (int n = 0; n < 14; n++) p.Press("dpdown"); Check(At() == "folder:use" && p.Hits.Any(h => h.Id == "folder:row:11"), "folders: Down goes through the whole list, then to the answers");
+        p.Press("dpleft"); Check(At() == "folder:cancel", "folders: Left is Cancel"); p.Press("dpup"); Check(At() == "folder:row:11", "folders: Up goes back to the list");
+        p.Press("south"); Check(p.S.FolderAt == Path.Combine(over, "OpenSmash"), "folders: confirm opens one"); p.Press("east"); p.Press("start"); Check(p.S.FolderAt == null && p.S.FolderOf("keys") == keys, "folders: Start takes the open one, and the keys in it are found");
+        p.Press("south"); p.Press("east"); Check(p.S.FolderAt == over && At() == "folder:row:1", "folders: the one with the keys is chosen first"); p.Press("south"); p.Press("south"); Check(p.S.FolderAt == null && p.S.FolderOf("keys") == keys, "folders: confirm twice takes it");
+        p.Press("south"); for (int n = 0; n < 40 && p.S.FolderAt != ""; n++) p.Press("east"); Check(p.S.FolderAt == "" && p.Hits.All(h => h.Id != "folder:use"), "folders: at the top are this computer's places, and none is taken there");
+        p.Press("east"); Check(p.S.FolderAt == null && p.S.FolderOf("keys") == keys, "folders: back from there changes nothing"); p.Step();
+    }
+
+    // An emulator on this PC: its folders are filled in. (The other checks see none, whatever the PC they run on has.)
+    static void Emulator(string root, string temporary)
+    {
+        string home = Path.Combine(temporary, "setup-emulator"), eden = Path.Combine(home, "data", "eden"), keys = Path.Combine(eden, "keys");
+        string game = Path.Combine(eden, "nand", "user", "Contents", "registered"), firmware = Path.Combine(eden, "nand", "system", "Contents", "registered");
+        foreach (string folder in new[] { keys, game, firmware }) Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(keys, "prod.keys"), "synthetic"); foreach (string folder in new[] { game, firmware }) File.WriteAllText(Path.Combine(folder, "synthetic.nca"), "synthetic");
+        var none = ClassicSurface.EmulatorsIn; ClassicSurface.EmulatorsIn = (Path.Combine(home, "data"), home);
+        try
+        {
+            var p = new Page(["--project", root], root);
+            try { Check(p.S.FolderOf("game") == game && p.S.FolderOf("keys") == keys && p.S.FolderOf("firmware") == firmware, "setup: an emulator's folders are filled in"); } finally { p.Window.Close(); }
+        }
+        finally { ClassicSurface.EmulatorsIn = none; }
+    }
+
+    static void Files(Page p, string root, string games, string keys)
+    {
+        Check(p.S.CurrentView == "installer:setup" && p.Chosen == "pick:game", "setup: the files begin at the game files");
+        p.Clear("files"); p.Reach("files", w => p.Key(Arrow(w))); p.Reach("files with a pad", w => p.Press("dp" + w));
+        p.S.SetFolder("game", games); p.S.SetFolder("keys", keys); p.S.SetFolder("firmware", games); p.Step(); p.Clear("chosen files"); p.Reach("chosen files", w => p.Key(Arrow(w)));
+        var here = p.S.Project!;
+        typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, new Project(root, DesktopPlatform.Windows)); p.Step(); p.Clear("files on Windows"); p.Reach("files on Windows", w => p.Key(Arrow(w)));
+        typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, here); p.Step();
+
+        p.Set("_setupSel", "setup:name"); p.Press("south"); Check(p.S.BoardText != null, "setup: a pad types the username on the on-screen keyboard"); p.Press("start"); p.Step();
+        Check(p.S.BoardText == null, "setup: the on-screen keyboard closes again");
+        p.Set("_setupSel", "setup:name"); p.Key(PhysicalKey.Enter); Check(p.Get<Avalonia.Controls.TextBox>("_username").IsFocused, "setup: Enter goes into the username's box");
+        using (var frame = p.Window.CaptureRenderedFrame()!) using (var file = new MemoryStream())
+        {   // (the theme's own look of a box with the focus is black)
+            frame.Save(file); file.Position = 0; using var seen = SkiaSharp.SKBitmap.Decode(file); var box = p.Get<Avalonia.Rect>("_nameRect"); var inside = seen.GetPixel((int)box.Right - 6, (int)box.Center.Y);
+            Check(inside.Red > 200 && inside.Green > 200 && inside.Blue > 200, $"setup: the username's box stays light while it is written in ({inside})");
+        }
+        p.Window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None); p.Step(); Check(!p.Get<Avalonia.Controls.TextBox>("_username").IsFocused && p.Chosen is "pick:firmware" or "clear:firmware", "setup: the arrows leave the username's box");
+
+        Folders(p, keys);
+        p.Key(PhysicalKey.PageDown); Check(p.Chosen == "opt:shortcuts", "setup: PgDn opens the options"); p.Clear("options"); p.Reach("options", w => p.Key(Arrow(w)));
+        p.Set("_setupSel", "opt:shaders"); bool was = p.Get<bool>("_optShaders");
+        PhysicalKey Other() => p.Get<bool>("_optShaders") ? PhysicalKey.ArrowLeft : PhysicalKey.ArrowRight;
+        p.Key(Other()); Check(p.Get<bool>("_optShaders") == was, "setup: Left and Right alone change no option"); p.Set("_setupSel", "opt:shaders"); p.Press("south"); p.Key(Other()); Check(p.Get<bool>("_optShaders") == was && p.Chosen == "opt:shaders", "setup: a held option is not changed yet"); p.Press("east"); Check(p.Get<bool>("_optShaders") == was && p.Chosen == "opt:shaders", "setup: back leaves it as it was");
+        p.Press("south"); p.Key(Other()); p.Press("south"); Check(p.Get<bool>("_optShaders") != was, "setup: confirm keeps the other answer"); p.Key(PhysicalKey.Enter); p.Key(Other()); p.Key(PhysicalKey.Enter); Check(p.Get<bool>("_optShaders") == was, "setup: and so does Enter");
+        p.Set("_jobs", 3); p.Set("_setupSel", "opt:jobs"); p.Press("dpright"); Check(p.Get<int>("_jobs") == 3 && p.Chosen == "opt:jobs", "setup: the arrows alone leave the compiler jobs as they are"); p.Press("south"); p.Press("dpright"); p.Press("east"); Check(p.Get<int>("_jobs") == 3, "setup: back puts them back"); p.Press("south"); p.Press("dpright"); Check(p.Get<int>("_jobs") == 4, "setup: Right is one more compiler job"); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); Check(p.Get<int>("_jobs") == 1, "setup: never fewer than one"); p.Key(PhysicalKey.Enter);
+        p.Press("leftshoulder"); Check(p.Chosen == "pick:game", "setup: a pad's L goes back to the files");
+        var row = p.Hits.First(h => h.Id == "pick:keys").R; p.Window.MouseMove(new Avalonia.Point(row.X + 40, row.Y + row.Height / 2)); p.Step(); p.Step(); Check(p.Chosen == "pick:keys", "setup: the pointer chooses the row under it");
+        p.Window.MouseMove(new Avalonia.Point(4, 400)); p.Step(); Check(p.Chosen == "pick:keys", "setup: the row stays chosen when the pointer leaves");
+        // what is missing is chosen instead of a box that says so
+        void Need(string row, string what) { p.S.Activate("act:install"); p.Step(); Check(p.Chosen == row && !p.S.HasPrompt && !p.Asked.Contains("act:install"), "setup: Build goes to " + what); }
+        p.Asked.Clear(); p.Key(PhysicalKey.PageDown); p.S.SetFolder("game", Path.Combine(games, "gone")); Need("pick:game", "the missing game files"); p.S.SetFolder("game", games);
+        void Scan(string json) { using var doc = System.Text.Json.JsonDocument.Parse(json); p.S.ShowFileCheck(doc.RootElement); p.Step(); }
+        string Rows() => string.Join(", ", ((System.Collections.IEnumerable)p.Get<object>("_modal").GetType().GetField("Files")!.GetValue(p.Get<object>("_modal"))!).Cast<object>().Select(f => $"{Part(f, "Label")} {Part(f, "Value")} {Part(f, "File")} {Part(f, "Ok")}"));
+        static object? Part(object f, string name) => f.GetType().GetProperty(name)!.GetValue(f);
+        Scan("""{"program":{},"summary":["the game (base): 1.0.0 - abc.nca in Game [1].nsp (encrypted, will be decrypted)","the game's update: 13.0.5 - def.nca in Update.nsp (a patch over the base)","DLC: 11 add-on contents"]}""");
+        Check(Rows() == "Game 1.0.0 Game [1].nsp True, Update 13.0.5 Update.nsp True, DLC 11  True", "setup: Check files lists the game, its update and its DLC: " + Rows()); p.Key(PhysicalKey.Enter);
+        Scan("""{"program":null,"problem":"there is the game's update here, but not the game itself.","summary":["the game's update: 13.0.5 - def.nca in Update.nsp (a patch over the base)"]}""");
+        Check(Rows() == "Game Missing  False, Update 13.0.5 Update.nsp True", "setup: Check files says what is missing: " + Rows()); p.Key(PhysicalKey.Enter); Check(p.Chosen == "pick:game", "setup: after a check that failed, the game's folder is chosen");
+        p.S.SetFolder("game", games);
+        p.S.SetFolder("keys", games); Need("pick:keys", "the missing keys"); p.S.SetFolder("keys", keys); p.Get<Avalonia.Controls.TextBox>("_username").Text = ""; Need("setup:name", "the missing username"); p.Get<Avalonia.Controls.TextBox>("_username").Text = "Player";
+        p.Set("_setupSel", "act:install"); p.Asked.Clear(); p.Press("south"); Check(p.Asked.Contains("act:install"), "setup: a pad starts the build");
+    }
+
+    // The scripts say their steps one at a time, and the game's build numbers its own inside the installer's.
+    static void Steps(Page p, string root)
+    {
+        string script = p.S.Project!.PathIn("tools", p.S.Project.Platform switch { DesktopPlatform.Windows => "install_opensmash.ps1", DesktopPlatform.MacOS => "mac/install_mac.py", _ => "linux/install_linux.py" });
+        string build = p.S.Project.PathIn("tools", "build_game.py"); Directory.CreateDirectory(Path.GetDirectoryName(script)!); bool had = File.Exists(script), hadBuild = File.Exists(build);
+        if (!had) File.WriteAllText(script, "step(\"[1/3] Check this PC\")\nstep('[2/3] Build the game')\nstep(\"[3/3] The fonts: your firmware's (dump)\")\n");
+        if (!hadBuild) File.WriteAllText(build, "log(\"\\n[1/3] Check the tools\")\nlog(\"\\n[2/3] Your folders\")\nlog(f\"\\n[3/3] Build the game ({exe})\")\n");
+        string Rows() => string.Join("|", ((System.Collections.IEnumerable)typeof(ClassicSurface).GetField("_steps", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(p.S)!).Cast<object>().Select(step => step.GetType().GetField("Title")!.GetValue(step) + ":" + step.GetType().GetField("State")!.GetValue(step)));
+        try
+        {
+            if (had || hadBuild) return;
+            p.S.BeginInstall(); p.S.ReceiveInstallLine("[1/3] Check this PC");
+            Check(Rows() == "Check this PC:run|Build the game:wait|The fonts: your firmware's:wait", "setup: the steps to come have their names");
+            p.S.ReceiveInstallLine("[2/3] Build the game"); Check(p.S.Progress < .05, "setup: the short steps before the build are a small part of it all");
+            p.S.ReceiveInstallLine("[1/3] Check the tools"); Check(Rows() == "Check the tools:run|Your folders:wait|Build the game:wait", "setup: the build's own steps take the page");
+            p.S.ReceiveInstallLine("[3/3] Build the game (build/ssbu)"); p.S.ReceiveInstallLine("[####--------------------------]  15%  about 1 h 05 min left  (writing the C code: synthetic_module, 101 of 101 modules)");
+            Check(p.S.Progress is > .1 and < .2, "setup: the share done is the build's own, not the C code's"); p.Step();
+            p.S.ReceiveInstallLine("[###############---------------]  50%  about 25 min left  (compiling the game: 1,204 of 2,660 files)"); Check(p.S.Progress is > .4 and < .55, "setup: half of the build is about half of it all"); p.Clear("build with its files");
+            p.S.ReceiveInstallLine("[3/3] The fonts: your firmware's (dump)"); Check(Rows() == "Check this PC:done|Build the game:done|The fonts: your firmware's:run" && p.S.Progress > .8, "setup: after the build the installer's own steps are back");
+            p.S.EndInstall(1); p.Step();
+        }
+        finally { if (!had) File.Delete(script); if (!hadBuild) File.Delete(build); }
+    }
+
+    // A stop the player asked for, a full drive, and too little room for a build.
+    static void Trouble(Page p)
+    {
+        string First() => p.Get<System.Collections.IList>("_steps").Cast<object>().Select(s => (string)s.GetType().GetField("State")!.GetValue(s)!).First();
+        p.S.BeginInstall(); p.S.ReceiveInstallLine("[1/2] Synthetic step"); p.Step(); p.Asked.Clear(); p.S.StoppingInstall(); p.Step(); p.Press("south");
+        Check(p.Chosen == "act:stop" && !p.Asked.Contains("act:stop"), "setup: a build being stopped is not stopped twice"); p.Clear("build being stopped");
+        p.S.EndInstall(130); p.Step(); Check(p.Chosen == "act:resume" && First() == "stop" && p.Get<string>("_errMsg") == "", "setup: the player's own stop is not an error"); p.Clear("build the player stopped");
+        p.S.BeginInstall(); p.S.ReceiveInstallLine("[1/2] Synthetic step"); p.S.ReceiveInstallLine("OSError: [Errno 28] No space left on device"); p.S.ReceiveInstallLine("ERROR: synthetic (see above)"); p.S.EndInstall(1); p.Step();
+        Check(First() == "fail" && p.Get<string>("_errShown").StartsWith("The drive is full") && p.S.InstallFailureInfo().Error.Contains("synthetic"), "setup: a full drive is said plainly, and the report keeps the error");
+        // (the question about the shaders waits under the one about stopping, whichever came first)
+        var answers = new List<string>(); p.S.InputRequested += answers.Add; p.S.BeginInstall();
+        p.S.ReceiveInstallLine("SHADER_PRIORITY?"); p.S.Confirm("Stop the build?", "Words.", () => { }, "Stop", "Keep going"); p.S.Confirm("Stop the build?", "Words.", () => { }, "Stop", "Keep going"); p.Key(PhysicalKey.Escape); Check(p.S.HasPrompt && answers.Count == 0, "setup: Keep going brings the shader question back"); p.S.Activate("modal:yes"); Check(!p.S.HasPrompt && answers.SequenceEqual(["high"]), "setup: which is then answered");
+        p.S.Confirm("Stop the build?", "Words.", () => { }, "Stop", "Keep going"); p.S.ReceiveInstallLine("SHADER_PRIORITY?"); p.S.Activate("modal:no"); Check(p.S.HasPrompt && answers.Count == 1, "setup: and it does not take the place of an open question"); p.S.Activate("modal:mid"); Check(answers.SequenceEqual(["high", "medium"]), "setup: nor is it lost");
+        p.S.EndInstall(1); p.S.Navigate("setup"); p.Step();
+        var here = p.S.Project!; typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, new Project(here.Root, DesktopPlatform.Windows)); bool could = p.S.SaveDiskSupported; p.S.SaveDiskSupported = true;
+        p.S.SpaceForTest = _ => 500; Check(!p.S.AskForSpace(), "setup: with room there is no question");
+        p.S.SpaceForTest = _ => 50; p.Asked.Clear(); Check(p.S.AskForSpace() && p.S.HasPrompt, "setup: a drive without room is asked about before the build"); p.S.Activate("modal:no"); Check(!p.S.SaveDiskOn, "setup: Go back changes nothing");
+        p.S.AskForSpace(); p.S.Activate("modal:yes"); Check(p.S.SaveDiskOn && !p.S.AskForSpace(), "setup: Save space makes it fit");
+        p.S.SpaceForTest = _ => 5; Check(p.S.AskForSpace(), "setup: far too little room is told"); p.S.Activate("modal:yes"); p.S.Activate("opt:save_disk"); Check(!p.S.SaveDiskOn, "setup: Save disk space is one of the options");
+        p.S.SpaceForTest = _ => 500; p.S.SaveDiskSupported = could; typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, here); p.Step();
+    }
+
+    static void Build(Page p, string root)
+    {
+        Steps(p, root);
+        p.S.BeginInstall(); p.Step(); Check(p.Chosen == "act:stop", "setup: the build has Stop chosen"); p.Clear("build without steps");
+        string[] titles = ["Check the tools", "Install the Python packages", "Your folders", "Copy the game's program", "The fonts: your firmware's", "Connect your game data", "Turn on your DLC", "Take out the fighters", "Build the game"];
+        for (int n = 0; n < titles.Length; n++) p.S.ReceiveInstallLine($"[{n + 1}/9] {titles[n]}");
+        for (int n = 0; n < 90; n++) p.S.ReceiveInstallLine($"synthetic line {n}");
+        LongLines(p);
+        p.Step(); p.Clear("build"); p.Reach("build", w => p.Key(Arrow(w)));
+        p.Asked.Clear(); p.Key(PhysicalKey.Escape); Check(p.Asked.Contains("act:stop"), "setup: Esc asks about stopping");
+        if (p.S.HasPrompt) { p.Key(PhysicalKey.Escape); Check(!p.S.HasPrompt && p.S.CurrentView == "installer:build", "setup: Esc answers no"); }
+        p.Press("rightshoulder"); Check(p.Chosen == "log", "setup: a pad's R opens the log"); p.Clear("log");
+        p.Press("dpup"); Check(p.Get<int>("_logScroll") == 3, "setup: Up scrolls the log"); p.Press("dpdown"); p.Press("dpdown"); Check(p.Chosen != "log", "setup: Down at the log's end goes to the buttons");
+        p.Key(PhysicalKey.PageUp); p.S.ReceiveInstallLine("ERROR synthetic failure"); p.S.EndInstall(1); p.Step();
+        Check(p.Chosen == "act:resume", "setup: a stopped build has Resume chosen"); p.Clear("stopped build"); p.Reach("stopped build", w => p.Key(Arrow(w)));
+        p.Press("east"); Check(p.S.CurrentView == "installer:setup", "setup: back goes to the files");
+        var project = p.S.Project!; Directory.CreateDirectory(Path.GetDirectoryName(project.GameExecutable)!); File.WriteAllText(project.GameExecutable, "synthetic test fixture");
+        p.S.BeginInstall(); p.S.EndInstall(0); p.Step(); Check(p.Chosen == "act:continue", "setup: a finished build has Continue chosen"); p.Clear("finished build");
+        File.Delete(project.GameExecutable); Trouble(p); File.WriteAllText(project.GameExecutable, "synthetic test fixture");
+        // the page rests during a build, and is heard like the other menus
+        p.S.BeginInstall(); p.Step(); double Rest(double since, bool front = true) => (double)typeof(ClassicSurface).GetMethod("SetupPace", any)!.Invoke(p.S, [since, front])!;
+        p.Key(PhysicalKey.ArrowRight); Check(Rest(.1) == 0, "setup: the build page is drawn in full while it is used"); p.S.FrozenTime += 4; Check(Rest(5) > 0 && Rest(60) == 1 && Rest(5, false) == 1, "setup: and less often once it is left alone, less still behind other windows");
+        var heard = new List<MenuSound>(); MenuSounds.Heard = heard.Add; p.S.WipeWhenFrozen = true;
+        try
+        {
+            p.S.FrozenTime += 1; p.Key(PhysicalKey.ArrowLeft); Check(heard.SequenceEqual([MenuSound.Move]), "setup: moving is heard once (" + string.Join(" ", heard) + ")");
+            heard.Clear(); p.S.FrozenTime += 1; p.Key(PhysicalKey.PageDown); Check(heard.SequenceEqual([MenuSound.Page]), "setup: another tab is heard (" + string.Join(" ", heard) + ")");
+            heard.Clear(); p.S.FrozenTime += 1; p.S.EndInstall(0); p.Step(); Check(heard.SequenceEqual([MenuSound.Land]), "setup: the end of the build is heard (" + string.Join(" ", heard) + ")");
+        }
+        finally { MenuSounds.Heard = null; p.S.WipeWhenFrozen = false; }
+        p.S.Navigate("setup"); p.Step(); p.Clear("rebuild"); p.Reach("rebuild", w => p.Key(Arrow(w)));
+        p.Press("east"); Check(!p.S.IsInstaller && p.S.CurrentView == "play", "setup: back leaves the rebuild page for Play");
+    }
+
+    static PhysicalKey Arrow(string way) => way switch { "up" => PhysicalKey.ArrowUp, "down" => PhysicalKey.ArrowDown, "left" => PhysicalKey.ArrowLeft, _ => PhysicalKey.ArrowRight };
+}

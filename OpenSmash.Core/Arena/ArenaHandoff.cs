@@ -117,16 +117,17 @@ namespace OpenSmash.Core.Arena
             return State;
         }
 
+        static readonly TimeSpan ReleaseWait = TimeSpan.FromMilliseconds(700);
+
         async Task<ArenaState> LookAsync(bool checkRelease, bool forceRelease, CancellationToken cancel)
         {
-            ArenaRelease latest = null;
             string relWhy = null;
-            if (checkRelease)
+            async Task<ArenaRelease> Latest()
             {
-                try { latest = await ArenaReleases.LatestAsync(cache, forceRelease, Say, opt.Http, cancel); }
-                catch (Exception e) when (!cancel.IsCancellationRequested) { relWhy = e.Message; latest = ArenaReleases.Cached(cache); Say("SSBU Arena release: " + relWhy); }
+                try { return await ArenaReleases.LatestAsync(cache, forceRelease, Say, opt.Http, cancel); }
+                catch (Exception e) when (!cancel.IsCancellationRequested) { relWhy = e.Message; Say("SSBU Arena release: " + relWhy); return ArenaReleases.Cached(cache); }
             }
-            else latest = ArenaReleases.Cached(cache);
+            var asking = checkRelease ? Latest() : null;   // (beside the look at the install, which needs no connection)
             string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile);
             SemVer ver = exe != null ? ArenaInstall.FileVersion(exe) : null;
             ArenaLine status = null;
@@ -136,13 +137,19 @@ namespace OpenSmash.Core.Arena
                 status = st;
                 if (st == null) Say("SSBU Arena: " + exe + " --os-status: " + why);
             }
-            var s = ArenaCard.FromInstall(status, ver, exe, latest, true);
-            s.ReleaseError = relWhy;
             var (dir, drive, free) = ArenaCard.Hint(Root);
-            s.HintDir = dir; s.HintDrive = drive; s.HintFreeGb = free;
-            var last = State;
-            if (last.Cancelled && s.Kind != ArenaStateKind.Ready) s.Cancelled = true;
-            return s;
+            ArenaState With(ArenaRelease latest)
+            {
+                var s = ArenaCard.FromInstall(status, ver, exe, latest, true);
+                s.ReleaseError = relWhy;
+                s.HintDir = dir; s.HintDrive = drive; s.HintFreeGb = free;
+                if (State.Cancelled && s.Kind != ArenaStateKind.Ready) s.Cancelled = true;
+                return s;
+            }
+            if (asking == null) return With(ArenaReleases.Cached(cache));
+            // (GitHub says nothing for now: what is known is shown, so that an installed SSBU Arena can be started meanwhile)
+            if (await Task.WhenAny(asking, Task.Delay(ReleaseWait, cancel)) != asking && State.Kind == ArenaStateKind.Checking && !Busy) Set(With(ArenaReleases.Cached(cache)));
+            return With(await asking);
         }
 
         // ---- install, update, cancel

@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace OpenSmash.Core;
 
-public sealed record BootstrapSource(string Repository, string Revision, string ArchiveUrl, string Sha256 = "")
+// Size: the archive's bytes, for how far the download is. GitHub does not say them for an archive of a commit.
+public sealed record BootstrapSource(string Repository, string Revision, string ArchiveUrl, string Sha256 = "", long Size = -1)
 {
     public static BootstrapSource Bundled()
     {

@@ -890,7 +890,7 @@ class BuildOnMacTests(unittest.TestCase):
                 os.utime(os.path.join(dp, f), (old, old))
         current = self.ns['build_is_current']
         self.assertFalse(current())   # (no program)
-        write(self.exe)
+        write(self.exe, 'program')
         self.assertFalse(current())   # (no SDL3.framework in the app)
         write(self.exe.parent.parent / 'Frameworks' / 'SDL3.framework' / 'SDL3')
         self.assertTrue(current())

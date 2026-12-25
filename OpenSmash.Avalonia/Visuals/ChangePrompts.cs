@@ -4,26 +4,28 @@ namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
     bool _pluginPrompt,_newModsPrompt,_rebuildPrompt,_shaderPrompt,_updatePrompt,_updateDontShow;
-    double _pluginPromptAt,_newModsPromptAt,_rebuildPromptAt,_shaderPromptAt,_updatePromptAt;
+    bool _pluginPromptPlays=true;
     string _pluginPromptKind="update",_pluginPromptText="";
     readonly List<string> _newMods=[];
     TaskCompletionSource<string>? _changeChoice;
-    public bool HasPrompt => _modal!=null||_sharePrompt||_checkModsPrompt||_pluginPrompt||_newModsPrompt||_rebuildPrompt||_shaderPrompt||_updatePrompt;
+    public bool HasPrompt => _modal!=null||_board!=null||_folders!=null||_sharePrompt||_checkModsPrompt||_pluginPrompt||_newModsPrompt||_rebuildPrompt||_shaderPrompt||_updatePrompt||_presetAsk!="";
     public string PluginBuildReason {get;private set;}="";
     public string VanillaBuildReason {get;private set;}="";
     public string PluginRefreshReason {get;private set;}="";
     public string[] WaitingPlugins => _mods.Where(m=>m.Enabled&&m.Code=="waiting").Select(m=>m.Title).Distinct().ToArray();
     public Task<string> ShowNewMods(string[] names)
-    {_newMods.Clear();_newMods.AddRange(names);_newModsPromptAt=Now;_newModsPrompt=true;return ChangeChoice();}
-    public Task<string> ShowPluginPrompt(bool refresh,string text)
-    {_pluginPromptKind=refresh?"refresh":"update";_pluginPromptText=text;_pluginPromptAt=Now;_pluginPrompt=true;return ChangeChoice();}
+    {_newMods.Clear();_newMods.AddRange(names);_newModsPrompt=true;return ChangeChoice();}
+    /// <param name="game">the game itself changed, no mod's plugin</param>
+    /// <param name="play">it holds up a start, which can go on without it</param>
+    public Task<string> ShowPluginPrompt(bool refresh,string text,bool game=false,bool play=true)
+    {_pluginPromptKind=refresh?"refresh":game?"game":"update";_pluginPromptPlays=play;_pluginPromptText=text;_pluginPrompt=true;return ChangeChoice();}
     public Task<string> ShowRebuildPrompt()
-    {_rebuildPromptAt=Now;_rebuildPrompt=true;return ChangeChoice();}
+    {_rebuildPrompt=true;return ChangeChoice();}
     public Task<string> ShowShaderPrompt()
-    {_shaderPromptAt=Now;_shaderPrompt=true;return ChangeChoice();}
-    public bool UpdatePromptEnabled=>Project!=null&&!string.Equals(IniValue(Project.ConfigFile("launcher.ini"),"opensmash","update_prompt"),"off",StringComparison.OrdinalIgnoreCase);
+    {_shaderPrompt=true;return ChangeChoice();}
+    public bool UpdatePromptEnabled=>Project!=null&&!string.Equals(Reading(()=>IniValue(Project.ConfigFile("launcher.ini"),"opensmash","update_prompt"),""),"off",StringComparison.OrdinalIgnoreCase);
     public Task<string> ShowUpdatePrompt()
-    {_updateDontShow=false;_updatePromptAt=Now;_updatePrompt=true;return ChangeChoice();}
+    {_updateDontShow=false;_updatePrompt=true;return ChangeChoice();}
     Task<string> ChangeChoice()
     {
         _changeChoice=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -33,18 +35,19 @@ public sealed partial class ClassicSurface
     public Task<string> ChooseModImport()
     {
         _importChoice=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _modal=new Prompt{Title="ADD MOD",Body="Copy a mod folder into this project, or add it as a symbolic link so changes to the original folder are shared. A link needs its original folder to stay in place. You choose the folder next.",Yes="COPY",Mid="ADD AS LINK",No="CANCEL",OnYes=()=>_importChoice?.TrySetResult("copy"),OnMid=()=>_importChoice?.TrySetResult("link"),OnNo=()=>_importChoice?.TrySetResult("cancel")};
+        _modal=new Prompt{Title="Add mod",Body="Add a mod you downloaded, as it is (.zip, .7z or .rar) or unpacked in a folder. A linked folder stays where it is, and what you change in it changes here too.",Yes="Choose file",Also="Choose folder",Mid="Link folder",No="Cancel",OnYes=()=>_importChoice?.TrySetResult("file"),OnAlso=()=>_importChoice?.TrySetResult("copy"),OnMid=()=>_importChoice?.TrySetResult("link"),OnNo=()=>_importChoice?.TrySetResult("cancel")};
         UpdateNativeControls();InvalidateVisual();return _importChoice.Task;
     }
     public void CancelChangePrompt(){_importChoice?.TrySetResult("cancel");FinishChangeChoice("cancel");}
     void FinishChangeChoice(string choice)
     {
-        if(_updatePrompt&&_updateDontShow&&Project!=null)SetIni(Project.ConfigFile("launcher.ini"),"opensmash","update_prompt","off");
+        // (what could not be written is asked again next time; the question itself goes, or it would be there for good)
+        if(_updatePrompt&&_updateDontShow&&Project!=null)
+            try{SetIni(Project.ConfigFile("launcher.ini"),"opensmash","update_prompt","off");}catch(Exception error) when(error is IOException or UnauthorizedAccessException){}
         _pluginPrompt=_newModsPrompt=_rebuildPrompt=_shaderPrompt=_updatePrompt=false;
         var completion=_changeChoice;_changeChoice=null;
         UpdateNativeControls();InvalidateVisual();completion?.TrySetResult(choice);
     }
-    bool ModHasPlugin(string name)=>Project!=null&&new ModChanges(Project).HasPlugin(name);
     bool ActivateChangePrompt(string id)
     {
         if(!_pluginPrompt&&!_newModsPrompt&&!_rebuildPrompt&&!_shaderPrompt&&!_updatePrompt)return false;

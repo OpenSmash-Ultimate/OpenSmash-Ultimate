@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     async Task RebuildUpdatedGame()
     {
         var p=RequireProject();string marker=UpdateState.GameMarker(p);if(!File.Exists(marker))return;
-        Surface.SetOperationLabel("REBUILDING THE GAME");
+        Surface.SetOperationLabel("Rebuilding the game");
         Command command=p.Platform==DesktopPlatform.Windows
             ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,"-BuildAfterUpdate"],p.Root)
             :new("/bin/bash",new[]{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"}.Concat(p.Platform==DesktopPlatform.MacOS?new[]{"--no-wizard"}:Array.Empty<string>()).ToArray(),p.Root);
@@ -28,14 +28,14 @@ public sealed partial class MainWindow
     {
         if(!File.Exists(UpdateState.GameMarker(RequireProject())))return true;
         Surface.OperationRunning=true;
-        try{await EnsureToolsPython();await RebuildUpdatedGame();return true;}
+        try{await InTheOpen(async()=>{await EnsureToolsPython();await RebuildUpdatedGame();});return true;}
         finally{Surface.OperationRunning=false;Surface.InvalidateVisual();}
     }
     bool TryResumePendingLauncherBuild()
     {
         var p=RequireProject();if(!File.Exists(UpdateState.LauncherMarker(p))||File.Exists(UpdateState.GameMarker(p))||!CanBuildSharedLauncher())return false;
-        Surface.Confirm("FINISH LAUNCHER UPDATE?","The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.",async()=>
-        {try{if(!await DotnetSdkAvailable())throw new InvalidOperationException("Install the .NET SDK or download the new launcher release.");ScheduleLauncherBuildAndRestart();}catch(Exception error){Surface.Alert("LAUNCHER UPDATE PENDING",error.Message);}});
+        Surface.Confirm("Finish launcher update?","The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.",async()=>
+        {try{if(!await DotnetSdkAvailable())throw new InvalidOperationException("Install the .NET SDK or download the new launcher release.");ScheduleLauncherBuildAndRestart();}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);}},"Rebuild","Later");
         return true;
     }
     void ScheduleLauncherBuildAndRestart()

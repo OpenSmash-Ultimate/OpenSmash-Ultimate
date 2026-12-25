@@ -47,6 +47,29 @@ static class Program
         return (l, "http://127.0.0.1:" + ((IPEndPoint)l.LocalEndpoint).Port);
     }
 
+    // an expired session asked for by several at once (Play's ticket, the Profile page's boards): each refresh token is used once
+    static async Task OneRenewal()
+    {
+        string root = Directory.CreateTempSubdirectory("opensmash-renewal-").FullName;
+        int renewals = 0;
+        var (listener, at) = Serve(path =>
+        {
+            if (!path.StartsWith("/auth/v1/token")) return (200, null, "[{\"username\":\"Tester\",\"tag\":1}]");
+            int n = Interlocked.Increment(ref renewals); Thread.Sleep(150);
+            // (the first answer, the start's, is already over: expires_in less the minute kept back)
+            return (200, null, "{\"access_token\":\"a" + n + "\",\"refresh_token\":\"r" + n + "\",\"expires_in\":" + (n == 1 ? 0 : 3600) + ",\"user\":{\"id\":\"u\"}}");
+        });
+        try
+        {
+            var account = new Account(root, new AccountService { Url = at, Key = "k" });
+            typeof(Account).GetMethod("SaveRefresh", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(account, new object[] { "r0" });
+            Check(await account.ResumeAsync(), "a kept session is taken up again");
+            string[] got = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(account.AccessTokenAsync)));
+            Check(renewals == 2 && got.All(a => a == "a2"), "an expired session is renewed once for all who ask at the same time (" + (renewals - 1) + ")");
+        }
+        finally { listener.Stop(); Directory.Delete(root, true); }
+    }
+
     static async Task GitHubFallbackChecks(byte[] exe)
     {
         string commit = new string('c', 40), repo = Releases.Repo;
@@ -474,8 +497,13 @@ static class Program
     static async Task<int> Main(string[] args)
     {
         if (ArenaChecks.Fake(args) is int fakeArena) return fakeArena;   // (this program standing in for SSBU-Arena.exe: ArenaChecks.cs)
+        if (args.Length == 2 && args[0] == "--replay") { ReplayChecks.Small(args[1]); return 0; }   // (writes the match arena/replay5.ssbv is made from)
         await SetupReportChecks.Run(Check);   // (v0.5.5: SetupReportChecks.cs)
         await ArenaChecks.Run(Check);   // (SSBU Arena for the Ranked card: ArenaChecks.cs)
+        ReplayChecks.Run(Check);   // (the matches SSBU Arena recorded: ReplayChecks.cs)
+        ModelChecks.Run(Check);   // (their models: ModelChecks.cs)
+        LaunchPresetChecks.Run(Check);   // (the player's own mods around a preset: LaunchPresetChecks.cs)
+        StoppedModJobChecks.Run(Check);   // ("Close anyway" while a mod installs: StoppedModJobChecks.cs)
         // ---- versions
         Check(SemVer.Parse("0.5.0") > SemVer.Parse("0.5.0-rc.2"), "release newer than its rc");
         Check(SemVer.Parse("0.5.0-rc.10") > SemVer.Parse("0.5.0-rc.2"), "numeric pre-release parts");
@@ -595,6 +623,7 @@ static class Program
         Check(Account.Callback.Parse("GET /callback?state=abc&code=xyz HTTP/1.1", "abc").Code == null, "a code needs the path state");
         Check(Account.Callback.Parse("GET /favicon.ico HTTP/1.1", "abc").Code == null, "stray request ignored");
         Check(Account.Callback.Parse("GET /callback/abc?error=access_denied&error_description=The+user+said+no HTTP/1.1", "abc").Error == "The user said no", "error shown");
+        await OneRenewal();
         var svc = AccountService.Load(null);
         Check(svc.Configured, "the repository's build has the accounts service (every launcher built from source can sign in)");
         // the sign-in page: OpenSmash's accounts site by default, whose /launcher page answers /callback?state=..&refresh_token=..
@@ -849,6 +878,8 @@ static class Program
                   "ranked board: rows read (no name skipped, 3 fighters at most, colours checked, numeric ratings)");
             Check(RankedBoard.Parse("{\"message\":\"x\"}") == null && RankedBoard.Parse("[]")?.Count == 0, "ranked board: an error is no answer, an empty board is one");
             Check(await RankedBoard.TopAsync(null, null) == null, "ranked board: no accounts service, no answer");
+            Check(RankedBoard.Player(rb, "vex", 7) == rb[0] && RankedBoard.Player(rb, "Vex", 8) == null && RankedBoard.Player(rb, "Ann", 0) == null && RankedBoard.Player(null, "Vex", 7) == null
+                  && await RankedBoard.PlayerAsync(null, "Vex", 7) == null, "ranked board: a player's own row by name and number, once placed");
         }
         // ---- the fighter icons kept on disk (Fighters.Icon): a made-up PNG from a fake address, the requests counted
         {
@@ -1236,6 +1267,9 @@ static class Program
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
         Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
+        Check(PrivatePlay.FindCode("join me: 3z000-03f43, hurry") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000\u201303F43") == "3Z000-03F43", "room code: found in a chat message, a long dash too");
+        Check(PrivatePlay.FindCode(" 3z00003f43\n") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000 03F\u200B43") == "3Z000-03F43", "room code: without its dash, or with a space for it");
+        Check(PrivatePlay.FindCode("offer 12345 it") == null && PrivatePlay.FindCode("ZZZZZ-ZZZZZ") == null && PrivatePlay.FindCode(null) == null, "room code: two words, a code of no address and nothing are none");
         Check(ModListCode.Find("my mods: OSMODS1:eJyr_-x\u200BYZ\nthanks") == "OSMODS1:eJyr_-xYZ", "mod list code: found in a chat line, invisible characters dropped, ends at the line end");
         Check(ModListCode.Find("hello") == null && ModListCode.Find(null) == null && ModListCode.Find("OSMODS1: x") == null, "mod list code: none in the text");
 

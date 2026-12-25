@@ -137,7 +137,7 @@ static partial class Tests
         Set("_arenaSettings", RecordedSettings(rec));
         Call("ArenaRowsBuild");
         Check(ArenaKeys().SequenceEqual(new[] { "arena:_about", "arena:_open", "arena:_remove" }), "ready: its version, Open (SSBU Arena's own settings window) and Remove, none of its rows: " + string.Join(", ", ArenaKeys()));
-        Check(((string)Call("SettingHelp", ((Array)Get("_settings")!).Cast<object>().First(s => (string)s.GetType().GetField("Key")!.GetValue(s)! == "net_ping"))!).StartsWith("ALSO SSBU ARENA"), "Online's ping row: also SSBU Arena");
+        Check(((string)Call("SettingHelp", ((Array)Get("_settings")!).Cast<object>().First(s => (string)s.GetType().GetField("Key")!.GetValue(s)! == "net_ping"))!).StartsWith("Also SSBU Arena"), "Online's ping row: also SSBU Arena");
 
         // the catalogs: what the card says, in the six languages
         var english = new List<string>();

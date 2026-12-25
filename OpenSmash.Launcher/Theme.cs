@@ -32,8 +32,8 @@ namespace OpenSmash.Launcher
         public static readonly Color Info    = Color.FromArgb(255, 59, 224, 255);    // --cyan
         public static readonly Color Line    = Color.FromArgb(36, 255, 255, 255);    // --line
 
-        // Settings > Theme (LauncherForm.Theme.cs): the three colors picked, the shades between them mixed from them as
-        // OpenSmash.Avalonia mixes them (Visuals/LauncherTheme.cs); the site's own shades with its own three colors.
+        // Settings > Theme (LauncherForm.Theme.cs): the three colors picked, the shades between them mixed from them;
+        // the site's own shades with its own three colors.
         public static void SetPalette(Color accent, Color bg, Color text, bool defaults)
         {
             Accent = accent; Bg = bg; Text = text;

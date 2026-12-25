@@ -34,6 +34,16 @@ Avoid editing settings with both the prototype and game until the live refresh
 port lands. Linux/macOS hardware, real-controller, Discord and old-install
 update checks remain necessary before any switch of production defaults.
 
+On a PC that cannot keep up (three quarters of its frames come late), pictures stay still and a page rests as soon as its moves are
+done; `OPENSMASH_MOTION=full` or `plain` chooses by hand, and `less` is what a system set to less motion gets. Where Windows has no usable graphics card, the processor paints the window
+directly; `OPENSMASH_RENDERER=cpu` or `gpu` chooses. `dotnet run --project tests/desktop -c Release -- --frame-rate both two large`
+compares the two in turn, with two processors.
+
+To measure a start, set `OPENSMASH_START_TIMES` to a file. Each start adds one line: the milliseconds from the
+program's start to each step. `opened` is the empty window, `drawn` the first page, `answers` the moment a key
+is handled after it, and `processor` the processor time used until then. The first start after an install or a
+restart of the PC reads the program from the disk; leave it out when comparing two builds, or give it separately.
+
 The layout helper only adds missing compatibility aliases. It never deletes
 old entrypoints or rewrites existing installer backends. Existing launchers
 and all their tests remain. This workflow uploads artifacts, not releases.

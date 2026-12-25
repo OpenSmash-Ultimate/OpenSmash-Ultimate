@@ -263,7 +263,7 @@ def read_settings(root):
         v = ini_value(display, "", key)
         return fallback if v is None else v
     s = {"window": d("window", "windowed"), "width": d("width", "1280"), "height": d("height", "720"),
-         "pacing": d("pacing", "clock"), "render_scale": d("render_scale", "1"), "overlay": d("overlay", "1"),
+         "pacing": d("pacing", "clock"), "render_scale": d("render_scale", "1"), "overlay": d("overlay", "0"),
          "hide_cursor": d("hide_cursor", "1"), "volume": d("volume", "100"),
          "keyboard_player": ini_value(pads, "general", "keyboard_player") or "1",
          "background": ini_value(pads, "general", "background") or "1"}

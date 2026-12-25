@@ -123,6 +123,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($env:SSBU_GUI_INSTALL -eq '1') {   # (the shared launcher reads UTF-8, which the Python tools write; Windows PowerShell's own words are in the PC's old code page)
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+}
 Set-StrictMode -Version Latest
 
 $ScriptBound = $PSBoundParameters   # (this script's own arguments, to start the updated copy with)

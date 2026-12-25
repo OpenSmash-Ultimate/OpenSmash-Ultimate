@@ -238,7 +238,7 @@ namespace OpenSmash.Core.Arena
                 case "window": return v is "windowed" or "borderless" or "fullscreen" ? v : null;
                 case "window_size": return ArenaWindowSizes.Contains(v) ? v : null;   // (4K: SSBU Arena has no such size, its own is kept)
                 case "aspect": return v == "16:9" ? "keep" : v is "auto" or "21:9" or "32:9" ? "stretch" : null;
-                case "overlay": return v is "1" or "on" or "true" ? true : v is "0" or "off" or "false" ? false : null;
+                case "overlay": return v is "1" or "2" or "on" or "true" ? true : v is "0" or "off" or "false" ? false : null;
                 case "volume": return int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int vol) ? Math.Clamp(vol, 0, 100) : null;
                 case "keyboard_player": return v is "1" or "2" ? v : v is "0" or "-1" or "none" ? "none" : v != "" ? "auto" : null;   // (players 3-8: SSBU Arena picks)
                 case "complete_save": return v is "off" or "0" or "false" ? false : v is "on" or "1" or "true" ? true : null;

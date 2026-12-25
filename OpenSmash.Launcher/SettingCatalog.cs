@@ -50,7 +50,7 @@ namespace OpenSmash.Launcher
             // stay together here, in the order shown (tests/test_setting_catalog.py).
 
             // ---- Game (the complete save rows: 0.6.0, OpenSmash.Core CompleteSave.cs, written before each start with the game closed, after a copy in save_backups)
-            new() { Key = "game_files", Tab = "Game", Section = "General", Label = "Add DLC or change game files", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
+            new() { Key = "game_files", Tab = "Game", Section = "General", Label = "Change game files", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
             new() { Key = "ui_language", Tab = "Game", Section = "General", Label = "Interface language", GameLabel = "Interface language" },
             // (display.ini language, as the in-game menu's Game language row: gpu_menu.c R_LANGUAGE)
             new() { Key = "language", Tab = "Game", Section = "General", Label = "Game language", GameLabel = "Game language",
@@ -58,10 +58,12 @@ namespace OpenSmash.Launcher
                     Help = "Applies the next time you press Play." },
             new() { Key = "volume", Tab = "Game", Section = "General", Label = "Volume", GameLabel = "Volume", Kind = SettingKind.Slider,
                     Help = "Applies the next time you press Play." },
-            new() { Key = "complete_save", Tab = "Game", Section = "Save data", Label = "Complete save", In = SettingLaunchers.WinForms,
+            new() { Key = "menu_sounds", Tab = "Game", Section = "General", Label = "Menu sounds", In = SettingLaunchers.Avalonia,   // (the launcher's own: Visuals/MenuSounds.cs)
+                    Values = OnOff, Labels = OnOffLabels },
+            new() { Key = "complete_save", Tab = "Game", Section = "Save data", Label = "Complete save",
                     Values = OnOff, Labels = OnOffLabels,
                     Help = "Your save is backed up first." },
-            new() { Key = "unlock_fighters", Tab = "Game", Section = "Save data", Label = "Unlock all fighters", In = SettingLaunchers.WinForms,
+            new() { Key = "unlock_fighters", Tab = "Game", Section = "Save data", Label = "Unlock all fighters",
                     Values = OnOff, Labels = OnOffLabels,
                     Help = "Base-game fighters only." },
 
@@ -90,8 +92,8 @@ namespace OpenSmash.Launcher
                     Help = "F1 toggles it while playing." },
             new() { Key = "hide_cursor", Tab = "Display & Graphics", Section = "Interface", Label = "Hide mouse cursor", GameLabel = "Hide mouse cursor",
                     Values = new[] { "1", "0" }, Labels = new[] { "When idle", "Never" } },
-            // (last: the launcher's own colors, not the game's;: one list of ThemePresets.BuiltIns(), filled by the launcher - LauncherForm.Theme.cs, ThemePresetControls.cs)
-            new() { Key = "theme_preset", Tab = "Display & Graphics", Section = "Interface", Label = "Theme",
+            // (last: the launcher's own colors, not the game's;: one list of ThemePresets.BuiltIns(), filled by LauncherForm.Theme.cs; the Avalonia launcher has one look only)
+            new() { Key = "theme_preset", Tab = "Display & Graphics", Section = "Interface", Label = "Theme", In = SettingLaunchers.WinForms,
                     Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },
 
             // ---- Online (the rows a lobby choice does not use are hidden: OpenSmash.Core.OnlineSettings.Shown)
@@ -140,13 +142,13 @@ namespace OpenSmash.Launcher
             new() { Key = "keyboard_player", Tab = "Controls", Section = "Keyboard", Label = "Keyboard player", GameLabel = "Keyboard player",
                     Values = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "0" },
                     Labels = new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8", "None" } },
-            new() { Key = "background", Tab = "Controls", Section = "Controllers", Label = "Controllers in background", GameLabel = "Controllers in background",
+            new() { Key = "background", Tab = "Controls", Section = "Controllers", Label = "Controllers in background", GameLabel = "Controllers in background", In = SettingLaunchers.WinForms,   // (in Avalonia they always do)
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" } },
-            new() { Key = "remap", Tab = "Controls", Section = "Controllers", Label = "Button layout", Kind = SettingKind.Button,
+            new() { Key = "remap", Tab = "Controls", Section = "Controllers", Label = "Button layout", Kind = SettingKind.Button, In = SettingLaunchers.WinForms,   // (in Avalonia the Controls page is the controller itself: ControllerArtwork.cs)
                     Values = new[] { "open" }, Labels = new[] { "Remap" } },
-            new() { Key = "sticks", Tab = "Controls", Section = "Controllers", Label = "Calibrate sticks", Kind = SettingKind.Button,   // (dead zone and outer zone for the pad: StickPage.cs)
+            new() { Key = "sticks", Tab = "Controls", Section = "Controllers", Label = "Calibrate sticks", Kind = SettingKind.Button, In = SettingLaunchers.WinForms,   // (dead zone and outer zone for the pad: StickPage.cs; in Avalonia they are on the Controls page)
                     Values = new[] { "open" }, Labels = new[] { "Start" } },
-            new() { Key = "pads", Tab = "Controls", Section = "Controllers", Label = "Controller file", GameLabel = "Open controllers.ini", Kind = SettingKind.Button,   // (a name, not a file name: the button names the file)
+            new() { Key = "pads", Tab = "Controls", Section = "Controllers", Label = "Controller file", GameLabel = "Open controllers.ini", Kind = SettingKind.Button, In = SettingLaunchers.WinForms,   // (a name, not a file name: the button names the file)
                     Values = new[] { "open" }, Labels = new[] { "Edit controllers.ini" } },
         };
 

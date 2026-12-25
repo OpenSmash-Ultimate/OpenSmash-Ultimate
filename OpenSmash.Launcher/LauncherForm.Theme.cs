@@ -12,9 +12,8 @@ using OpenSmash.Core;
 
 namespace OpenSmash.Launcher
 {
-    // Settings > Theme, as OpenSmash.Avalonia's (Visuals/LauncherTheme.cs, Visuals/ThemePresetControls.cs): one list of the
-    // built-in palettes (OpenSmash.Avalonia/Core/ThemePresets.cs, linked into this project). The same file as that
-    // launcher's, so both show the same colors: launcher.ini [theme] theme_accent / theme_background / theme_text / preset.
+    // Settings > Theme: one list of the built-in palettes (ThemePresets.cs), kept in launcher.ini
+    // [theme] theme_accent / theme_background / theme_text / preset. (OpenSmash.Avalonia has one look and does not read them.)
     // Colors that match no palette (picked by hand or from a saved preset in an earlier version) stay in use and are listed
     // as "Your earlier colors" until another palette is chosen.
     partial class LauncherForm

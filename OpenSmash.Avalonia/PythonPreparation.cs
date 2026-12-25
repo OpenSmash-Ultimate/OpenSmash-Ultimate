@@ -3,6 +3,7 @@ namespace OpenSmash;
 public sealed partial class MainWindow
 {
     Task? _pythonPreparation;
+    CancellationTokenSource? _pythonStop;   // (while Python is set up by itself, not as a part of an update: closing the launcher stops it, and the next start goes on)
     Task EnsureToolsPython(bool force=false)
     {
         if(_pythonPreparation is {IsCompleted:false})return _pythonPreparation;
@@ -22,12 +23,13 @@ public sealed partial class MainWindow
             if(ready==0)return;
         }
         bool ownsBusy=!Surface.OperationRunning;
-        if(ownsBusy){Surface.SetOperationLabel("SETTING UP PYTHON");Surface.OperationRunning=true;}
+        using var stop=new CancellationTokenSource();
+        if(ownsBusy){_pythonStop=stop;Surface.SetOperationLabel("Setting up Python");Surface.OperationRunning=true;}
         try
         {
-            int code=await ProcessRunner.Run(new Command("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",script,"-PythonOnly"],p.Root),_=>{},CancellationToken.None,logPath:p.PathIn("build","logs","python_setup.log"));
+            int code=await ProcessRunner.Run(new Command("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",script,"-PythonOnly"],p.Root),_=>{},stop.Token,logPath:p.PathIn("build","logs","python_setup.log"));
             if(code!=0)throw new InvalidOperationException("Python setup stopped. See build/logs/python_setup.log; try again when the connection is available.");
         }
-        finally{if(ownsBusy){Surface.OperationRunning=false;Surface.InvalidateVisual();}}
+        finally{if(ownsBusy){_pythonStop=null;Surface.OperationRunning=false;Surface.InvalidateVisual();}}
     }
 }

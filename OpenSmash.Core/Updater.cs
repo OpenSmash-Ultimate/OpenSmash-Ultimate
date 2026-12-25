@@ -123,7 +123,7 @@ namespace OpenSmash.Core
                 Directory.CreateDirectory(dir);
                 string f = Path.Combine(dir, "launcher_update.log");
                 if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) File.Delete(f);
-                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine);
+                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", System.Globalization.CultureInfo.InvariantCulture) + s + Environment.NewLine);
             }
             catch { }
         }
@@ -180,7 +180,7 @@ namespace OpenSmash.Core
             say?.Invoke("Unpacking...");
             Unpack(zip, root);
             // (the commit, as the installer's own updater records it: the next update knows where the sources are)
-            File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), r.Commit + " " + DateTime.UtcNow.ToString("yyyy-MM-dd") + "\n");
+            File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), r.Commit + " " + DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + "\n");
             WriteLobby(r, root);
         }
 

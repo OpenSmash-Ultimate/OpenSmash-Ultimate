@@ -49,6 +49,10 @@ public static class ProjectLayout
         if(!legacy)return;
 
 
+        // (an older install counts every file under tools/ as the game's own code: files written today looked like a change
+        // of the game, and a Windows player was told to update the game for tools/linux/install.sh. They get the date of
+        // the old scripts they stand for)
+        DateTime? dated=Scripts.Select(s=>Path.Combine(root,s.Old)).Where(File.Exists).Select(f=>(DateTime?)File.GetLastWriteTimeUtc(f)).Min();
         foreach(var script in Scripts)
 
 
@@ -58,7 +62,7 @@ public static class ProjectLayout
             string target=Path.Combine(root,script.Current);
 
 
-            if(File.Exists(target))continue;
+            if(File.Exists(target)){Redate(target,script.Resource,dated);continue;}
 
 
             using var resource=typeof(ProjectLayout).Assembly.GetManifestResourceStream(script.Resource)
@@ -74,6 +78,7 @@ public static class ProjectLayout
 
 
             if(!OperatingSystem.IsWindows())File.SetUnixFileMode(target,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute|UnixFileMode.GroupRead|UnixFileMode.GroupExecute|UnixFileMode.OtherRead|UnixFileMode.OtherExecute);
+            Date(target,dated);
 
 
         }
@@ -82,6 +87,7 @@ public static class ProjectLayout
         string askpass=Path.Combine(root,"tools","linux","askpass.sh");
 
 
+        if(File.Exists(askpass))Redate(askpass,"layout.linux.askpass.sh",dated);
         if(!File.Exists(askpass))
 
 
@@ -92,6 +98,7 @@ public static class ProjectLayout
 
 
             File.WriteAllText(askpass,Resource("layout.linux.askpass.sh"));
+            Date(askpass,dated);
 
 
             if(!OperatingSystem.IsWindows())File.SetUnixFileMode(askpass,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute|UnixFileMode.GroupRead|UnixFileMode.GroupExecute|UnixFileMode.OtherRead|UnixFileMode.OtherExecute);
@@ -100,6 +107,23 @@ public static class ProjectLayout
         }
 
 
+    }
+    static void Date(string file,DateTime? dated)
+    {
+        try{if(dated is {} d&&File.GetLastWriteTimeUtc(file)>d)File.SetLastWriteTimeUtc(file,d);}
+        catch(Exception e) when(e is IOException||e is UnauthorizedAccessException){}
+    }
+    // (a file this launcher wrote at an earlier start, still as it wrote it: its date is put right too)
+    static void Redate(string file,string resource,DateTime? dated)
+    {
+        try
+        {
+            if(dated is not {} d||File.GetLastWriteTimeUtc(file)<=d)return;
+            using var stream=typeof(ProjectLayout).Assembly.GetManifestResourceStream(resource);if(stream==null)return;
+            using var memory=new MemoryStream();stream.CopyTo(memory);
+            if(File.ReadAllBytes(file).AsSpan().SequenceEqual(memory.ToArray()))File.SetLastWriteTimeUtc(file,d);
+        }
+        catch(Exception e) when(e is IOException||e is UnauthorizedAccessException){}
     }
     static string Resource(string name)
 

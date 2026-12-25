@@ -116,7 +116,7 @@ void display_speed_tick(void);
 typedef struct DisplaySettings { int mode, width, height, latency, hide_cursor, overlay; Pacing pacing; char gpu[64]; float render_scale; int renderer; } DisplaySettings;
 void display_settings(DisplaySettings *out);
 const char *display_ini_path(void);
-int display_overlay(void);                /* overlay = 1: the frame-rate overlay shows from the start */
+int display_overlay(void);                /* overlay = 1: the frame-rate overlay shows from the start; 2: with its details (F2) */
 float display_overlay_scale(void);        /* overlay_scale = 0.25-2: the overlay's size */
 int display_net_ping(void);               /* net_ping = 1 (SSBU_NET_PING wins): the ping in online rollback fights (net_ping.h) */
 void display_set_mode(int mode);          /* DISPLAY_*: the window switches now (and F11 goes back to it) */

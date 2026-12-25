@@ -1,25 +1,96 @@
 name: Experimental Avalonia launcher
 on:
   pull_request:
-    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
+    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tests/test_avalonia_published.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
   push:
     branches: [main]
-    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
+    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tests/test_avalonia_published.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
   workflow_dispatch:
+    inputs:
+      trimmed:
+        description: Also run tests/desktop trimmed and compiled ahead of time, as the launcher is published (about 10 minutes more)
+        type: boolean
+        default: false
+      windows_only:
+        description: Only on Windows, and of tests/desktop only the part these arguments name (such as --starts), or --real-pad, or old-install; empty runs everything
+        type: string
+        default: ''
+      mac_only:
+        description: Only on macOS (several kinds of machine, as one is often not free), and there also the launcher in a real window with pictures of it
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
-  build:
+  # the launcher in a real window with a controller that Windows itself sees, a virtual one: an Xbox controller on Windows 11,
+  # a PlayStation 4 one on Windows Server, which has no driver for Xbox controllers. Only when asked for: it installs a driver
+  real-pad:
+    if: inputs.windows_only == '--real-pad'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            rid: win-x64
-          - os: ubuntu-latest
-            rid: linux-x64
-          - os: macos-15
-            rid: osx-arm64
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -q zstandard pycryptodomex
+      - name: Virtual controller and the game's SDL
+        run: |
+          $d = "$env:RUNNER_TEMP\pad"; New-Item -ItemType Directory $d | Out-Null; Set-Location $d
+          function Get-Checked($url, $hash) { $f = Split-Path $url -Leaf; curl.exe -sSfLO --retry 3 $url; if ((Get-FileHash $f).Hash -ne $hash) { throw "$f is not the file it should be" } }
+          Get-Checked https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe 89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a
+          Get-Checked https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18-win32-x64.zip 75c2c0fc74e7d1206aaedc22893a35887332f4f85f5c8b74fddc10d177985f2c
+          Get-Checked https://files.pythonhosted.org/packages/06/a5/990701a89ea8d7528a269c2be1ba71d888de38a762a1b0f8d8eae4c2be62/vgamepad-0.2.0.tar.gz 6ac247e6441e194a0277b46f6f9abc02d7995de5ed8dc495b67eddd214364a88
+          Expand-Archive SDL3-3.4.18-win32-x64.zip sdl; tar -xf vgamepad-0.2.0.tar.gz
+          Start-Process .\ViGEmBus_1.22.0_x64_x86_arm64.exe -ArgumentList '/exenoui','/qn' -Wait
+          "OPENSMASH_TEST_SDL=$((Get-ChildItem sdl -Recurse -Filter SDL3.dll)[0].FullName)" >> $env:GITHUB_ENV
+          "PYTHONPATH=$d\vgamepad-0.2.0" >> $env:GITHUB_ENV
+      # (the program for x64, as it is published, whatever the machine is)
+      - run: dotnet build tests/desktop -c Release -r win-x64 --self-contained true -o real-pad
+      - timeout-minutes: 9
+        run: |
+          Get-Process | Where-Object MainWindowTitle | Select-Object ProcessName, MainWindowTitle | Format-Table -AutoSize
+          if (Get-Command Set-DisplayResolution -ErrorAction Ignore) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          # (the machine with Windows 11 stands on the first sign-in's pages, over every window: the launcher gets a desktop of its own)
+          if ("${{ matrix.os }}" -eq "windows-11-arm") { python tests\desktop\own_desktop.py real-pad\OpenSmash.Tests.exe --real-pad } else { .\real-pad\OpenSmash.Tests.exe --real-pad }
+          exit $LASTEXITCODE
+        env:
+          OPENSMASH_TEST_SCREENSHOT: ${{ runner.temp }}/pages/window.png
+          OPENSMASH_TEST_LOG_PICTURES: '1'
+  # the launcher in a real window on a Mac, with pictures of the screen in the log
+  mac-window:
+    if: inputs.mac_only
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project tests/desktop -c Release -- --real-window
+        env:
+          OPENSMASH_TEST_SCREENSHOT: ${{ runner.temp }}/pages/window.png
+          OPENSMASH_TEST_LOG_PICTURES: '1'
+  build:
+    if: inputs.windows_only != '--real-pad'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","rid":"win-x64"}]' ||
+          inputs.mac_only && '[{"os":"macos-15","rid":"osx-arm64"},{"os":"macos-26","rid":"osx-arm64"},{"os":"macos-15-intel","rid":"osx-x64"}]' ||
+          '[{"os":"windows-latest","rid":"win-x64"},{"os":"ubuntu-latest","rid":"linux-x64"},{"os":"macos-15","rid":"osx-arm64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,13 +100,55 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: dotnet run --project tests/desktop -c Release
-      - run: python -m unittest discover -s tests -p test_avalonia_side_by_side.py
-      - run: python tools/publish_avalonia.py --rid ${{ matrix.rid }}
+      # (what tools/os_mods.py needs: some checks add mods with it)
+      - run: python -m pip install -q zstandard pycryptodomex
+      # (the machine's screen is 1024x768 otherwise)
+      - if: inputs.windows_only == '--real-window'
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - if: inputs.windows_only != 'old-install'
+        run: dotnet run --project tests/desktop -c Release -- ${{ inputs.windows_only }}
+        env:
+          OPENSMASH_TEST_SCREENSHOT: ${{ runner.temp }}/pages/page.png
+          OPENSMASH_TEST_LOG_PICTURES: ${{ inputs.windows_only && '1' || '' }}
+      # every page as this system draws it, to look over a change to the design
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: Experimental-Avalonia-${{ matrix.rid }}
+          name: Launcher-pages-${{ inputs.mac_only && matrix.os || matrix.rid }}
+          path: ${{ runner.temp }}/pages/*.png
+          retention-days: 14
+      - if: ${{ !inputs.windows_only }}
+        run: python -m unittest discover -s tests -p test_avalonia_side_by_side.py
+      - if: ${{ !inputs.windows_only || inputs.windows_only == 'old-install' }}
+        run: python tools/publish_avalonia.py --rid ${{ matrix.rid }}
+      # an install that OpenSmash.exe made, opened by both launchers in turn and updated by this one
+      - if: runner.os == 'Windows' && (!inputs.windows_only || inputs.windows_only == 'old-install')
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet publish OpenSmash.Launcher -c Release -p:Version=99.0.0 -o dist/old-launcher
+          python -X utf8 -u tests/test_avalonia_old_install.py -v
+        env:
+          OPENSMASH_TEST_SCREENSHOT: ${{ runner.temp }}/pages/page.png
+          OPENSMASH_TEST_LOG_PICTURES: ${{ inputs.windows_only && '1' || '' }}
+      # the published program itself: that it opens, answers, and how long that takes
+      - if: runner.os != 'Linux' && !inputs.windows_only
+        run: python -m unittest discover -s tests -p test_avalonia_published.py -v
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q xvfb
+          xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" python -m unittest discover -s tests -p test_avalonia_published.py -v
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.windows_only }}
+        with:
+          name: Experimental-Avalonia-${{ inputs.mac_only && matrix.os || matrix.rid }}
           path: |
             dist/avalonia/*.zip
             dist/avalonia/*.tar.gz
           retention-days: 14
+      - if: inputs.trimmed
+        run: >-
+          dotnet publish tests/desktop -c Release -r ${{ matrix.rid }} --self-contained true -o trimmed-tests
+          -p:PublishReadyToRun=true -p:PublishTrimmed=true -p:TrimMode=partial -p:JsonSerializerIsReflectionEnabledByDefault=true
+          -p:SuppressTrimAnalysisWarnings=true
+      - if: inputs.trimmed
+        run: ./trimmed-tests/OpenSmash.Tests
