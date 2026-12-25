@@ -8,9 +8,10 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, "tools"), os.path.join(ROOT, "tools", "mac")]
+sys.path[:0] = [os.path.join(ROOT, "tools"), os.path.join(ROOT, "tools", "mac"), os.path.join(ROOT, "tests")]
 import lift  # noqa: E402
 import nan_ops  # noqa: E402
+from own_toolchain import toolchain_of  # noqa: E402
 
 N, M, A, D = 1, 2, 3, 4
 REG = N << 5 | M << 16 | D
@@ -70,7 +71,8 @@ class Decoding(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "darwin" and platform.machine() == "arm64", "Apple silicon's own instructions")
 class Same(unittest.TestCase):
     def test_every_instruction_with_negations(self):
-        import toolchain as tc
+        with toolchain_of("mac"):
+            import toolchain as tc
         L = lift.Lifter(b"", set(), 0)
         seqs = [[x for x in (neg, w, after) if x] for w in words() for neg in NEGS for after in (0, 0x1E214000 | D << 5 | D, 0x6EE0F800 | D << 5 | D)]
         g, h = [], []

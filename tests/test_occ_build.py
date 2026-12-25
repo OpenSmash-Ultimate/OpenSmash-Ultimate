@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 import coldcode  # noqa: E402
@@ -23,6 +24,10 @@ FUNCS = [(a, 0x10) for a in (0x10, 0x20, 0x30, 0x40)]
 
 class Chosen(unittest.TestCase):
     def setUp(self):
+        import cc
+        isa = mock.patch.object(cc, "ISA", "avx2")   # (the lists' own: this PC's processor may be another, or a Mac's)
+        isa.start()
+        self.addCleanup(isa.stop)
         self.dir, self.was = tempfile.mkdtemp(), occ_build.UNTESTED
         occ_build.sys = OnWindows()
         self.module = os.path.join(self.dir, "main")

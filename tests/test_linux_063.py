@@ -6,15 +6,17 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests")]
 import build_game as B  # noqa: E402
+from own_toolchain import toolchain_of  # noqa: E402
 
 
 class BuildTests(unittest.TestCase):
     def commands(self, **kw):
         ran = []
         tc = mock.Mock(VKD3D_BUILD="/nowhere", ISA="x")
-        with mock.patch.object(B, "run", lambda cmd, _why: ran.append(cmd)), mock.patch.object(B, "linux_toolchain", return_value=tc):
+        with mock.patch.object(B, "run", lambda cmd, _why: ran.append(cmd)), mock.patch.object(B, "linux_toolchain", return_value=tc), \
+                toolchain_of("linux"):   # (tools/linux on sys.path, as linux_toolchain leaves it)
             B.build_linux_program(8, **kw)
         return [cmd[cmd.index("--jobs") + 1] for cmd in ran if "--jobs" in cmd]
 
@@ -28,8 +30,7 @@ class BuildTests(unittest.TestCase):
 
     def test_linux_compiles_within_the_memory_budget(self):
         try:
-            sys.path.insert(0, str(ROOT / "tools" / "linux"))
-            with mock.patch.object(sys, "argv", ["build_linux.py"]):
+            with toolchain_of("linux"), mock.patch.object(sys, "argv", ["build_linux.py"]):
                 import build_linux
         except SystemExit as e:
             self.skipTest(str(e))

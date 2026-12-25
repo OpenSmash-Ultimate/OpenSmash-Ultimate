@@ -75,9 +75,10 @@ class RendererTests(unittest.TestCase):
 
 class WarmTests(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.dict(os.environ, CLEAN)
-        p.start()
-        self.addCleanup(p.stop)
+        # (a Mac asks sysctl for its card: a start of a program too, which these tests would count as the game's)
+        for p in (mock.patch.dict(os.environ, CLEAN), mock.patch.object(S.R, "cards_mac", return_value=[("Apple M2", "25A1")])):
+            p.start()
+            self.addCleanup(p.stop)
 
     def warm(self, d3d11, env=None):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env or {}), mock.patch.object(S, "LINUX", False), \

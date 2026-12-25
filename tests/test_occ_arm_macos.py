@@ -9,9 +9,10 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATHS = [os.path.join(ROOT, 'tools', 'mac'), os.path.join(ROOT, 'tools')]
-sys.path[:0] = [os.path.join(ROOT, 'tools', 'dev', 'mac'), *PATHS]
+sys.path[:0] = [os.path.join(ROOT, 'tools', 'dev', 'mac'), *PATHS, os.path.join(ROOT, 'tests')]
 
 import occ_arm  # noqa: E402
+from own_toolchain import toolchain_of  # noqa: E402
 
 HERE = occ_arm.supported()
 if HERE:
@@ -204,7 +205,8 @@ class MachineCodeGame(unittest.TestCase):
         import boottest
         import eh
         import recomp
-        import toolchain
+        with toolchain_of('mac'):
+            import toolchain
         with tempfile.TemporaryDirectory() as d:
             for name, functions in (('main', 14), ('subsdk0', 2), ('sdk', 6)):
                 assemble.module(name, d, os.path.join(d, 'exefs'), boottest.image(name), toolchain.CLANG)

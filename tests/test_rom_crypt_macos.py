@@ -10,6 +10,8 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tests'))
+from own_toolchain import toolchain_of  # noqa: E402
 try:
     from Cryptodome.Cipher import AES
 except ImportError:
@@ -29,8 +31,8 @@ def aes_part():
 class RomCryptMac(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        sys.path.insert(0, os.path.join(ROOT, 'tools', 'mac'))
-        import toolchain
+        with toolchain_of('mac'):
+            import toolchain
         cls.dir = tempfile.TemporaryDirectory()
         src, lib = os.path.join(cls.dir.name, 'aes.c'), os.path.join(cls.dir.name, 'aes.dylib')
         with open(src, 'w') as f:

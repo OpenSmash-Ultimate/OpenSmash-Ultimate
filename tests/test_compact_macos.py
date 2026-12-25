@@ -11,9 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tests')]
 import compact  # noqa: E402
 import tidy  # noqa: E402
+from own_toolchain import toolchain_of  # noqa: E402
 
 WORDS = b'the same words again and again, '
 
@@ -78,8 +79,8 @@ class CompactMac(unittest.TestCase):
         self.assertEqual(p.read_bytes(), b'new')
 
     def test_link_and_signature(self):
-        sys.path.insert(0, str(ROOT / 'tools' / 'mac'))
-        import toolchain
+        with toolchain_of('mac'):
+            import toolchain
         text = '\n'.join(f'int f{i}(int x) {{ return x * {i} + {i * 7}; }}' for i in range(3000))
         src = self.make('a.c', (text + '\nint main(void) { return f7(1) - 56; }\n').encode())
         obj, one, two = (str(self.dir / n) for n in ('a.o', 'one', 'two'))

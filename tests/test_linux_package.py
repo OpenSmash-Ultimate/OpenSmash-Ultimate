@@ -98,6 +98,7 @@ class PackageFontsTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {'SSBU_LINUX_TOOLCHAIN': str(self.toolchain), 'SSBU_LLVM_BIN': tmp}), \
                 mock.patch.object(sys, 'argv', ['package_linux.py']), mock.patch.object(sys, 'path', list(sys.path)), \
                 mock.patch.dict(sys.modules):   # (its toolchain module, imported here, is not kept for other tests)
+            sys.modules.pop('toolchain', None)   # (tools/mac has one too)
             left_out = runpy.run_path(str(SCRIPT), run_name='package_linux_test')['fonts_left_out']
             fonts, open_fonts = Path(tmp) / 'fonts', Path(tmp) / 'open'
             for d in (fonts, open_fonts):
