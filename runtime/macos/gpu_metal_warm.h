@@ -99,7 +99,11 @@ static int prewarm_take(Shader *s) {
     if (p) {
         p->keep = 1;
         p->used = warm_match ? 2 : 1;
-        if (p->state == PW_READY) { s->lib = p->lib; s->fn = p->fn; s->cs = p->cs; s->entry = p->entry; got = 1; }
+        if (p->state == PW_READY) {
+            /* (an archive's: its lib and fn change under warm_text_lock alone, and make_pipeline takes them from warm_from_text) */
+            if (!p->entry) { s->lib = p->lib; s->fn = p->fn; }
+            s->cs = p->cs; s->entry = p->entry; got = 1;
+        }
         else if (p->state == PW_LOADING) { p->waiter = s; InterlockedIncrement(&compiles_pending); got = 2; }
         else if (p->state == PW_LISTED) p->state = PW_GAME;
     }
@@ -140,7 +144,7 @@ static int prewarm_ready(struct Compiler *me, Prewarm *p, id<MTLLibrary> *lib, i
         AcquireSRWLockExclusive(&warm_lock);
         LONG was = p->state;
         if (was == PW_LISTED) p->state = PW_LOADING;
-        if (was == PW_READY) { *lib = p->lib; *fn = p->fn; }
+        if (was == PW_READY && !p->entry) { *lib = p->lib; *fn = p->fn; }   /* (an archive's: warm_from_text gives them) */
         ReleaseSRWLockExclusive(&warm_lock);
         if (was == PW_READY) return 1;
         if (was == PW_LISTED) break;
