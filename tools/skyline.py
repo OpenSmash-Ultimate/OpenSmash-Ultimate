@@ -1528,6 +1528,12 @@ def unfinished(tree):
     return sys.platform == "darwin" and os.path.exists(os.path.join(tree, "build-mac", "ssbu.unfinished"))
 
 
+def any_mod_on(tree):
+    import mods
+    t = mods.Tree(tree)
+    return bool(mods.seen(t, t.load()))
+
+
 def game_link_reason(tree, mods=True):
     """Why the program itself must be linked again, or None. On Windows a mod plugin's own file is not
     a reason: the game loads that at start. On macOS and Linux it is compiled into the program.
@@ -1553,8 +1559,10 @@ def game_link_reason(tree, mods=True):
     if mods and os.path.exists(patches) and os.path.getmtime(patches) > built:
         return "dump/skyline/patches.txt is newer than the game"
     import std_plugins
+    # (macOS and Linux: their installers fetch none, and the game without mods needs none; the build for a mod fetches them)
+    needed = os.name == "nt" or (mods and any_mod_on(tree))
     for name, plugin in std_plugins.PLUGINS.items():
-        if plugin[5] == "runs" and not os.path.exists(os.path.join(std_plugins.folder(tree), name)):
+        if needed and plugin[5] == "runs" and not os.path.exists(os.path.join(std_plugins.folder(tree), name)):
             return f"{name} isn't fetched"
     for name in std_plugins.outdated(tree):   # (0.6.2: Smashline 1.6 where 2.0 is OpenSmash's - HDR's plugin needs it)
         return f"{name} {std_plugins.PLUGINS[name][0]} isn't fetched (an older release is there)"
@@ -1649,6 +1657,8 @@ NOT_BUILT_UPDATE = ("tools/source_version.txt", "tools/release/", "tools/build_a
                     "tools/Unlock-All-Fighters.ps1")
 if os.environ.get("SSBU_UPDATE_GATE", "1").strip() != "0":
     NOT_BUILT += NOT_BUILT_UPDATE
+# (the launcher writes these at its first opening, after the build)
+NOT_BUILT += tuple(f"tools/{system}/{name}" for system in ("mac", "linux") for name in ("install.sh", "play.sh"))
 
 
 def plugin_refresh_reason(tree):
