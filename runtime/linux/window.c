@@ -147,6 +147,17 @@ static void menu_key_of(const SDL_KeyboardEvent *k) {
     if (key && (key == MENU_KEY_ESC || menu_is_open())) menu_key(key);
 }
 
+/* The desktop's text input (on Wayland: an input method, such as KDE's plasma-keyboard) only while the menu takes typed
+ * characters. SDL has it on from its start, and with it on plasma-keyboard keeps the keys whose letters have accents (A, C, I,
+ * K, L, S, X, Z) for its choice of accents when held: they came as text alone, never as keys, so the keyboard's A, B, X, L and R
+ * did nothing in the game. */
+static void text_input(int on) {
+    static int now = -1;
+    if (on == now) return;
+    now = on;
+    if (on) SDL_StartTextInput(); else SDL_StopTextInput();
+}
+
 /* ---- start-up and the event loop ---------------------------------------------------- */
 static void video_hints(void) {
     setenv("DXVK_WSI_DRIVER", "SDL2", 0);   /* (DXVK's native build asks which window system) */
@@ -199,6 +210,7 @@ int rt_window_init(void) {
     note_refresh();
     keys = SDL_GetKeyboardState(&nkeys);
     focused = 1;
+    text_input(0);
     fprintf(stderr, "[gfx] window ready (SDL %s video driver)\n", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
 #ifdef __linux__
     {   void rt_power_profile_hold(void); rt_power_profile_hold(); }   /* (power_profile.c: the performance profile while the game is open) */
@@ -276,6 +288,7 @@ void rt_window_loop(int every, void (*status)(void)) {
         int ww, wh;
         if (window && display_take_window_size(&ww, &wh) && mode == DISPLAY_WINDOWED) follow_shape(ww, wh);
         if (window) idle_pointer(now);
+        if (window) text_input(menu_takes_text());
         if (every > 0 && status && now - last >= (Uint64)every * 1000) {
             last = now;
             status();

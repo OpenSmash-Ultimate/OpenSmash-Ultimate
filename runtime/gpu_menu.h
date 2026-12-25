@@ -5,6 +5,7 @@
 
 int menu_is_open(void);
 int menu_blocks_input(void);         /* open, or just closed and its keys or buttons still held */
+int menu_takes_text(void);           /* open, and typed characters mean something in it: not while it waits for the key to bind */
 int menu_visible(void);              /* open, or a message showing */
 int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu: menu_draw draws it */
 

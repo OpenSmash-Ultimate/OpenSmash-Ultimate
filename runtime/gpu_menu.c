@@ -336,6 +336,7 @@ static u32 capture_held;
 static ULONGLONG capture_until;
 static int capture_key = -1;     /* the keyboard binding a new key is wanted for */
 static int capture_key_held = 1; /* (keys still held from before: they must go first) */
+int menu_takes_text(void) { return open_ && capture_key < 0 && capture_button < 0; }   /* (Linux's window: gpu_menu.h) */
 static ULONGLONG capture_quiet;  /* until then the window's queued keys are passed over (the key just bound) */
 static int restart_pending;
 static int *overlay_on;           /* the frame-rate overlay's switch (gpu_d3d11.c) */
