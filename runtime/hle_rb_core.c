@@ -1084,6 +1084,8 @@ static int rerun_keep_back(void) {   /* (SSBU_RB_RERUN_KEEP_BACK: see the catch-
 /* A catch-up by part (r26: 14 ms on average, 31-36 at worst, against a 16.7 ms frame): the load, then each frame run
  * again, by depth; one over SSBU_RB_CATCH_SLOW ms (25) gets its own line, 40 a fight at most. */
 static double catch_load_ms, catch_at[17], catch_d_ms[16], catch_d_load[16];
+int rb_put_side(void);   /* (hle_rb_state.c: SSBU_RB_UNDO_ONCE=2, a test: the side of this load; -1: no turns) */
+static double catch_s_ms[2][16], catch_s_load[2][16]; static long long catch_s_n[2][16];
 static long long catch_d_n[16], catch_over, catch_lines;
 static int catch_n, catch_depth;
 /* (2026-11-16) THE SAVES' SPACING, chosen each second (SSBU_RB_NET_SAVE_EVERY=auto, experimental). Saves made only every K-th guessed
@@ -1176,6 +1178,7 @@ static void catch_done(u32 key, double ms) {
     bn_catch();
     int d = catch_depth < 15 ? catch_depth : 15;
     catch_d_n[d]++; catch_d_ms[d] += ms; catch_d_load[d] += catch_load_ms;
+    if (rb_put_side() >= 0) { int s = rb_put_side(); catch_s_n[s][d]++; catch_s_ms[s][d] += ms; catch_s_load[s][d] += catch_load_ms; }
     { void perf_rb_catch(int depth, double ms); perf_rb_catch(catch_depth, ms); }   /* (debug_perf_session.c: the session's summary) */
     auto_cost_catch(ms);   /* (0.6.0 Auto delay v5) */
     if (catch_depth > 0 && ms > catch_load_ms) net_sp_cr += ((ms - catch_load_ms) / catch_depth - net_sp_cr) * 0.05;   /* (the saves' spacing) */
@@ -2026,6 +2029,9 @@ static void net_report(void) {
                                (gpu_q_busy_ms[1] - gb[1]) / net_rerun, (double)(gpu_q_jobs[1] - gj[1]) / net_rerun, gpu_q_busy_ms[0] - gb[0]);
         memcpy(gb, gpu_q_busy_ms, sizeof gb); memcpy(gj, gpu_q_jobs, sizeof gj);
         if (q) fprintf(stderr, "[rb] catch-ups by depth:%s; %lld of %lld over a frame (16.7 ms)\n", t, catch_over, net_rollbacks);
+        for (int d = 1; d < 16; d++) if (catch_s_n[0][d] && catch_s_n[1][d])
+            fprintf(stderr, "[rb] catch-ups by side, depth %d: off %lld of %.2f ms (load %.2f), on %lld of %.2f ms (load %.2f)\n", d, catch_s_n[0][d], catch_s_ms[0][d] / catch_s_n[0][d],
+                    catch_s_load[0][d] / catch_s_n[0][d], catch_s_n[1][d], catch_s_ms[1][d] / catch_s_n[1][d], catch_s_load[1][d] / catch_s_n[1][d]);
         fprintf(stderr, "[rb] wrong guesses by kind: buttons %lld, left stick only %lld, right stick only %lld, triggers only %lld; of the sticks', %lld under 2048 apart\n",
                 rbn_miss[0], rbn_miss[1], rbn_miss[2], rbn_miss[3], rbn_miss[4]);
         /* (a frame run again by part: the game's own time, the census, its save if any, the rest of the safe point) */
@@ -3385,6 +3391,7 @@ static void net_step(Cpu *c, u64 frame) {
             if (!(e && *e == '0')) gpu_hide_fast = 2;
         }
         memset(catch_d_n, 0, sizeof catch_d_n); memset(catch_d_ms, 0, sizeof catch_d_ms); memset(catch_d_load, 0, sizeof catch_d_load);
+        memset(catch_s_n, 0, sizeof catch_s_n); memset(catch_s_ms, 0, sizeof catch_s_ms); memset(catch_s_load, 0, sizeof catch_s_load);
         catch_over = catch_lines = 0; memset(rbn_miss, 0, sizeof rbn_miss); catch_hash_from = 0;
         net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = net_saves_anchor = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
         net_first_desync = -1; gen_reset();
