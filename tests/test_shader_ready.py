@@ -332,7 +332,7 @@ class StateCall(Folder):
         os.remove(os.path.join(self.d, "runtime", "gpu_shader_cache.h"))
         self.assertEqual(self.said()["state"], "needed")
 
-    def test_macos_has_none_yet(self):
+    def test_macos_without_a_pass_of_its_own(self):
         with mock.patch.object(S, "MACOS", True):
             self.assertEqual(self.said()["state"], "none")
 

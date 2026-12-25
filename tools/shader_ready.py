@@ -15,10 +15,12 @@ it is now, reads only, takes no lock and starts nothing.
   dead      runs in a row that ended without a word and had got nowhere (DEAD_RUNS of them: failed)
   pid, born, started, at       the run, and when it last wrote
 """
+import calendar
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -132,12 +134,19 @@ def cards_linux(drm="/sys/class/drm", nvidia="/sys/module/nvidia/version", libra
     return sorted(set(separate or found))
 
 
+def cards_mac():
+    """The processor's name, which is its graphics' too ("Apple M2"), and macOS' build number, which its Metal driver comes with."""
+    r = subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string", "kern.osversion"], capture_output=True, text=True, timeout=10)
+    lines = r.stdout.split("\n")
+    return [(lines[0].strip(), lines[1].strip())] if len(lines) > 1 and lines[0].strip() and lines[1].strip() else []
+
+
 def cards(tries=3):
     """[] when it cannot be told, after some tries (a driver that is being installed): known() has the last ones."""
     for i in range(tries):
         try:
-            found = cards_windows() if os.name == "nt" else cards_linux() if sys.platform.startswith("linux") else []
-        except (OSError, ImportError, AttributeError, ValueError):
+            found = cards_windows() if os.name == "nt" else cards_linux() if sys.platform.startswith("linux") else cards_mac() if sys.platform == "darwin" else []
+        except (OSError, ImportError, AttributeError, ValueError, subprocess.SubprocessError):
             found = []
         if found or os.name != "nt" and not sys.platform.startswith("linux"):
             return found
@@ -221,6 +230,13 @@ def born(pid):
         ok = k.GetProcessTimes(h, *(ctypes.byref(times, 8 * i) for i in range(4))) and k.GetExitCodeProcess(h, ctypes.byref(code))
         k.CloseHandle(h)
         return int(times[0]) if ok and code.value == 259 else 0   # (STILL_ACTIVE)
+    if sys.platform == "darwin":
+        r = subprocess.run(["/bin/ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True, env={"LC_ALL": "C", "TZ": "UTC"})
+        words = r.stdout.split()
+        try:   # ("S Thu Dec 25 04:21:07 2026")
+            return 0 if words[0][0] == "Z" else calendar.timegm(time.strptime(" ".join(words[1:6]), "%a %b %d %H:%M:%S %Y"))
+        except (IndexError, ValueError):
+            return 0
     try:
         with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
             rest = f.read().rsplit(")", 1)[1].split()
