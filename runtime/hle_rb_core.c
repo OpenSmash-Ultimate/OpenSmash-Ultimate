@@ -1949,10 +1949,24 @@ static void net_report(void) {
     else snprintf(name, sizeof name, "build/rb_loop_%d.txt", net_lag_hi);
     FILE *o = fopen(name, "w");
     long long n = 0;
-    if (o) {
-        for (u32 i = 0; i < (u32)net_frames + 600 && i < 1u << 20; i++) if (net_final[i]) { fprintf(o, "%u %016llx\n", i, (unsigned long long)net_final[i]); n++; }
-        fclose(o);
+    /* (Only frames that ran on real pads, as net_final_frame sends them. Every hash was written before: the fight's end leaves the last
+     * few on guesses nothing runs again, and a wrong one made two equal games' files differ at their last frame. What is left out is
+     * said, with its hashes, and more than a game may run ahead of the pads is a failure, not a guess.) */
+    u32 real = rbn_real_to(), newest = 0;
+    int left = 0; char lt[400] = ""; size_t lk = 0;
+    for (u32 i = 0; i < (u32)net_frames + 600 && i < 1u << 20; i++) {
+        if (!net_final[i]) continue;
+        if (net_key0 + i > real) {
+            newest = net_key0 + i;
+            if (left++ < 8) lk += (size_t)snprintf(lt + lk, sizeof lt - lk, " %u:%016llx", i, (unsigned long long)net_final[i]);
+            continue;
+        }
+        if (o) { fprintf(o, "%u %016llx\n", i, (unsigned long long)net_final[i]); n++; }
     }
+    if (o) fclose(o);
+    fprintf(stderr, "[rb] final hashes: real pads to logic frame %u; %d hashed frame(s) after it left out of the file, up to %u frame(s) past it (%d can be)%s%s%s\n",
+            real, left, left ? newest - real : 0, rbn_max_back(), left && newest - real > (u32)rbn_max_back() ? ": TOO MANY LEFT OUT" : "",
+            left ? "; by the file's numbers:" : "", lt);
     char hist[200] = ""; size_t k = 0;
     for (int d = 1; d < 16; d++) if (net_depth[d]) k += snprintf(hist + k, sizeof hist - k, " %d:%lld", d, net_depth[d]);
     fprintf(stderr, "[rb] saves: %lld made, %lld left out (the other's next pad already there, or %lld of them: their logic frame's state already kept, %lld: "
