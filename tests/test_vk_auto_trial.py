@@ -1,6 +1,7 @@
 """renderer = auto's trial (runtime/gpu_vk.c vk_backend_start, vulkan_auto_trial.txt): a start that shows no 600 frames is a
-strike, two give Direct3D 11; a game its player closes while it loads or draws, Prepare Shaders' windowless passes and the plugins' test start are none. A PC that a
-version up to 0.6.4-rc.4 gave Direct3D 11 to by its count gets Vulkan once more; one whose player chose it does not."""
+strike, two give Direct3D 11; a game its player closes while it loads or draws, Prepare Shaders' windowless passes and the
+plugins' test start are none. A PC that a
+version up to 0.6.4-rc.4 gave Direct3D 11 to by its count starts again from none, once; one whose player chose it does not."""
 from pathlib import Path
 import os
 import subprocess
@@ -69,9 +70,10 @@ int main(void) {
     fails = 0;
     old_count(2);                                                             /* (the switch made by the count) */
     if (!start(1, 1) || !there("vulkan_auto_trial.txt")) return 20;           /* (a pass does not use the try up) */
-    if (!game(RENDERER_DEFAULT)) return 21;                                   /* (once more ...) */
-    if (there("vulkan_auto_trial.txt") || trial_read() != 2) return 22;
-    if (game(RENDERER_DEFAULT) || game(RENDERER_DEFAULT)) return 23;          /* (... and only once: it stopped early again) */
+    if (!game(RENDERER_DEFAULT)) return 21;                                   /* (from none again ...) */
+    if (there("vulkan_auto_trial.txt") || trial_read() != 1) return 22;
+    if (!game(RENDERER_DEFAULT) || trial_read() != 2) return 28;              /* (... once only: two that stop early ...) */
+    if (game(RENDERER_DEFAULT) || game(RENDERER_DEFAULT)) return 23;          /* (... give Direct3D 11 as ever) */
     old_count(7);
     if (!game(RENDERER_DEFAULT)) return 24;
     trial_passed();                                                           /* (600 frames: Vulkan from now on) */
@@ -84,8 +86,8 @@ int main(void) {
     if (!there("vulkan_auto_trial.txt") || there("vulkan_auto_trial2.txt")) return 31;
     if (!game(RENDERER_VULKAN) || there("vulkan_auto_trial.txt")) return 32;  /* (Vulkan by name: every count goes) */
     fails = 1; old_count(2);
-    if (game(RENDERER_DEFAULT) || trial_read() != 1) return 33;               /* (no Vulkan on this PC: no strike) */
-    fails = 0; trial_forget(); now = 100000000000ull;
+    if (game(RENDERER_DEFAULT) || trial_read()) return 33;                    /* (no Vulkan on this PC: no strike) */
+    fails = 0; old_count(2); now = 100000000000ull;                           /* (an old version's count before them, too) */
     for (int i = 0; i < 3; i++) {                                             /* (closed by the player: no strike, however often ...) */
         gfx_stat_presented = 0; if (!start(0, 1)) return 40; trial_closed(); if (trial_read()) return 41;                                  /* (... while it loads) */
         gfx_stat_presented = 300; shown_last = now - 16000000; if (!start(0, 1)) return 42; trial_closed(); if (trial_read()) return 43;   /* (... while it draws) */

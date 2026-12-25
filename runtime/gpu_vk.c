@@ -10355,8 +10355,8 @@ static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name)
  * game closed early got Direct3D 11 from then on, and two passes in one preparation gave it to everybody. Nor is the
  * plugins' test start (tools/skyline.py, SSBU_SKYLINE_PROBE): it ends by itself after a few seconds, and two updates with no
  * game played between them gave Direct3D 11 the same way, with its 65,000 shaders to prepare (0.6.3 did it too).
- * Versions up to 0.6.4-rc.4 kept the count in vulkan_auto_trial.txt, wrong ones among it. So a PC they gave Direct3D 11 to
- * gets one more start with Vulkan: two strikes there are one here, and a start that fails again is the second. The launcher
+ * Versions up to 0.6.4-rc.4 kept the count in vulkan_auto_trial.txt, wrong ones among it (a normal close counted too). So a
+ * PC they gave Direct3D 11 to starts again from none, once: the first start counted here takes that file away. The launcher
  * and Prepare Shaders read the two files the same way (OpenSmash.Core/ShaderParts.cs, tools/shader_aot.py). Who chose
  * renderer = direct3d11 keeps it: nothing here is asked then. */
 #define TRIAL_STRIKES 2
@@ -10377,7 +10377,7 @@ static int trial_count(const char *path) {   /* (-1: no such file) */
 }
 static int trial_read(void) {
     int n = trial_count(trial_path);
-    return n >= 0 ? n : trial_count(trial_old) >= TRIAL_STRIKES ? TRIAL_STRIKES - 1 : 0;
+    return n > 0 ? n : 0;
 }
 static int trial_write(int strikes) {
     FILE *f = fopen(trial_path, "w");
@@ -10435,8 +10435,8 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
                      "closed early): Direct3D 11. Settings > Display > Renderer = vulkan tries Vulkan again", trial_before, trial_path);
             return NULL;
         }
-        if (trial_count(trial_path) < 0 && trial_before)
-            fprintf(stderr, "[vulkan] renderer = auto: an earlier version gave Vulkan up on this PC, and it counted starts that had not failed: tried once more\n");
+        if (trial_count(trial_path) < 0 && trial_count(trial_old) >= TRIAL_STRIKES)
+            fprintf(stderr, "[vulkan] renderer = auto: an earlier version gave Vulkan up on this PC, and it counted starts that had not failed: its count is set to zero, Vulkan is tried again\n");
         if (vk_warm_only() || getenv("SSBU_SKYLINE_PROBE")) {}   /* (Prepare Shaders' pass, the plugins' test: no start that failed) */
         else if (trial_write(trial_before + 1)) trial_open = 1;
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);
