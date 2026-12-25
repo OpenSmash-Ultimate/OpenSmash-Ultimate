@@ -59,6 +59,43 @@ class Answers(Folder):
             Path(self.path()).write_bytes(bad)
             self.assertEqual(self.state()["state"], "needed", bad[:20])
 
+    def test_what_could_not_be_made_is_counted_by_its_cause(self):
+        """--state says ready with it, and how many and why; the names are in a file of their own; the next preparation that finds
+        nothing missing takes both away."""
+        run = R.Run(self.d, PARTS)
+        run.missing({"no_file": 2, "refused": 0, "driver_stops": 1, "not_loaded": 0}, ["pipeline a", "pipeline b", "pipeline c"])
+        self.assertEqual(self.state()["missing"], {})   # (not while it runs)
+        run.end()
+        s = self.state()
+        self.assertEqual((s["state"], s["missing"]), ("ready", {"no_file": 2, "driver_stops": 1}))
+        names = os.path.join(self.d, R.NAMES)
+        with open(names, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "pipeline a\npipeline b\npipeline c\n")
+        R.Run(self.d, PARTS).end()   # (a run that finds the pipelines made)
+        self.assertEqual(self.state()["missing"], {"no_file": 2, "driver_stops": 1})
+        run = R.Run(self.d, PARTS)
+        run.missing({"no_file": 0, "refused": 0, "driver_stops": 0, "not_loaded": 0}, [])
+        run.end()
+        self.assertEqual((self.state()["missing"], os.path.exists(names)), ({}, False))
+
+    def test_what_the_windowless_start_says_is_missing(self):
+        """The words of runtime/gpu_vk.c, as the preparation reads them."""
+        source = (ROOT / "runtime" / "gpu_vk.c").read_text(encoding="utf-8")
+        for words in ("[vulkan] load all: missing %s vs", "listed are ready; %u without a file, %u refused, %u the driver stops at, %u not loaded", "[vulkan] warm only: ready, %u given up",
+                      "[vulkan] warm start: passed over, "):
+            self.assertIn(words, source)
+        said = {"names": [], "over": []}
+        for line in ("[vulkan] warm start: passed over, the graphics driver stops at it: pipeline vs 3 ps 4 (sum 5)", "[vulkan] load all: missing pipeline vs 1 ps 2/7 (sum 3): its program has no file",
+                     "[vulkan] load all: missing pipeline vs 3 ps 4/7 (sum 5): the driver stops at it",
+                     "[vulkan] load all: 8 of 10 listed are ready; 1 without a file, 0 refused, 1 the driver stops at, 0 not loaded; 0 compiled anew; private memory 1 MB more"):
+            S.note_missing(said, line)
+        self.assertEqual(said["missing"], {"no_file": 1, "refused": 0, "driver_stops": 1, "not_loaded": 0})
+        self.assertEqual(len(said["names"]), 2)
+        said = {"names": [], "over": []}
+        for line in ("[vulkan] warm start: passed over, the graphics driver stops at it: pipeline vs 3 ps 4 (sum 5)", "[vulkan] warm only: ready, 1 given up: the graphics driver stops at them each time"):
+            S.note_missing(said, line)
+        self.assertEqual((said["missing"], len(said["names"])), ({"driver_stops": 1}, 1))
+
     def test_a_missing_file_of_the_program(self):
         s = R.answer(self.d, None)
         self.assertEqual((s["state"], s["code"]), ("needed", "program"))

@@ -1663,6 +1663,21 @@ def goes_with_us(p):
     return lambda: k.CloseHandle(job)
 
 
+def note_missing(result, line):
+    """What the windowless start says it could not make (runtime/gpu_vk.c load_all_told, pass_give_up): the count by its cause, and the names."""
+    for start, names in (("[vulkan] load all: missing ", "names"), ("[vulkan] warm start: passed over, ", "over")):
+        if line.startswith(start):
+            result[names].append(line[len(start):])
+            return
+    m = re.match(r"\[vulkan\] load all: \d+ of \d+ listed are ready; (\d+) without a file, (\d+) refused, (\d+) the driver stops at, (\d+) not loaded", line)
+    if m:
+        result["missing"] = dict(zip(R.MISSING, map(int, m.groups())))
+        return
+    m = re.match(r"\[vulkan\] warm only: ready, (\d+) given up", line)
+    if m:
+        result["missing"], result["names"] = {"driver_stops": int(m.group(1))}, result["over"]   # (it ends there: nothing is loaded, or told)
+
+
 def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
     """The graphics driver's own pipelines, made before the first play (Vulkan): the game started once with no window
     (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it gives every pipeline of its list to the driver, from the SPIR-V just made, and
@@ -1728,7 +1743,7 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
             fail("program", f"the game could not be started: {e}")
             return False
         tied = goes_with_us(p)
-        result = {"fresh": 0, "at": -1, "noted": False}
+        result = {"fresh": 0, "at": -1, "noted": False, "names": [], "over": []}
 
         def read(p=p, result=result):
             nonlocal said
@@ -1752,9 +1767,11 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
                 elif line.startswith("[vulkan] warm only, done before:"):
                     result["noted"] = True
                 elif line.startswith(("[vulkan] warm only: the menus'", "[vulkan] warm start: passed over", "[vulkan] load all:")):
+                    note_missing(result, line)
                     print(line.replace("[vulkan] warm only: ", "the graphics driver's pipelines: ").replace("[vulkan] ", "  "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
                     result["line"] = line
+                    note_missing(result, line)
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         hung, stands = False, Still()
@@ -1778,6 +1795,8 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
         if p.returncode == 0 and "line" in result:
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
             if not first:
+                if RUN and "missing" in result:
+                    RUN.missing(result["missing"], result["names"])
                 with open(marker, "w", encoding="utf-8", newline="\n") as f:
                     f.write(done)
             return True
