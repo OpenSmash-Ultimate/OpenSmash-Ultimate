@@ -81,6 +81,6 @@ namespace OpenSmash.Core
         /// read from the game's file would not be true there</summary>
         public static string About(string root) => ReadsOwnCopy(root)
             ? "This install reads the game data from its own copy of 14 GB in dump, made by an earlier set-up. The copy stays: do not delete it by hand. What the build no longer needs is removed, and the rest is stored compressed. Counts from the next update."
-            : "About 30 GB less: the game data is read from your game file (keep it where it is: if it moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.";
+            : "About 30 GB less: the game data is read from your own game files (keep them where they are: if one moves, the launcher asks where it went), what the build no longer needs is removed, and the rest is stored compressed. Counts from the next set-up or update.";
     }
 }

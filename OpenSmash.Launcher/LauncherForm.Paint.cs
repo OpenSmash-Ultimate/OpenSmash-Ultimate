@@ -1951,6 +1951,7 @@ namespace OpenSmash.Launcher
 
         string _saveText = "";   // (what the Save disk space row says, read again after two seconds)
         double _saveReadAt = double.NegativeInfinity;
+        string _copyText = "";   // (the update file's row, only while the game reads it: LauncherForm.GameSource.cs)
 
         void PaintStorageSettings(Graphics g, int W, int H, float x, float cw, float listTop, float viewH)
         {
@@ -1958,9 +1959,13 @@ namespace OpenSmash.Launcher
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
             float cwIn = Math.Min(cw, 720 * s);
             // the Save disk space row, between the text and the buttons: as high as its text is in the player's language
-            if (Now - _saveReadAt > 2) { _saveReadAt = Now; _saveText = OpenSmash.Core.DiskSpace.About(_repo); }   // (files: not at every frame)
+            if (Now - _saveReadAt > 2) { _saveReadAt = Now; _saveText = OpenSmash.Core.DiskSpace.About(_repo); _copyText = OwnCopyText(); }   // (files: not at every frame)
             float saveH = Math.Max(78 * s, Math.Min(viewH - 190 * s, 44 * s + g.MeasureString(UiLocale.Text(_saveText), FB(12 * s), (int)(cwIn - 186 * s)).Height));
-            float ch = Math.Min(viewH, 420 * s + saveH);
+            string own = UiLocale.Text("MAKE MY OWN COPY");
+            float wOwn = Math.Max(190 * s, Theme.TextWidth(g, own, FB(12 * s), 0) + 44 * s);
+            float copyH = _copyText == "" ? 0 : Math.Max(66 * s, 44 * s + g.MeasureString(_copyText, FB(12 * s), (int)(cwIn - wOwn - 76 * s)).Height);
+            saveH = Math.Min(saveH, Math.Max(78 * s, viewH - 190 * s - copyH));
+            float ch = Math.Min(viewH, 420 * s + saveH + copyH);
             float pad = 30 * s;
             using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
@@ -1973,7 +1978,7 @@ namespace OpenSmash.Launcher
             float rule = x + pad + Theme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
             if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
-            Theme.DrawWrapped(g, text, FB(14 * s), A(Theme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH));
+            Theme.DrawWrapped(g, text, FB(14 * s), A(Theme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH - copyH));
             float bh = 44 * s, by = listTop + ch - bh - 28 * s, wMove = 260 * s, wRef = 150 * s;
             float xMove = x + cwIn - pad - wMove, xRef = xMove - 12 * s - wRef;
             bool can = !_storageBusy;
@@ -1988,6 +1993,16 @@ namespace OpenSmash.Launcher
                     FB(12 * s), A(Theme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
                 Theme.ButtonAnimated(g, _saveDisk ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, _saveDisk, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
                 AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);
+                if (copyH > 0)   // (the player's update file, read in place: keep it, or a copy of its data here)
+                {
+                    float cy = sy - copyH, xOwn = x + cwIn - pad - wOwn;
+                    bool canOwn = !_storageBusy && !Busy;
+                    HLine(g, x + pad, x + cwIn - pad, cy);
+                    Theme.DrawText(g, OpenSmash.Core.GameSource.CopyTitle, FB(15 * s), A(Theme.Text), x + pad, cy + 8 * s, xOwn - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
+                    Theme.DrawWrapped(g, _copyText, FB(12 * s), A(Theme.Muted), x + pad, cy + 32 * s, xOwn - x - pad - 16 * s, copyH - 34 * s);
+                    Theme.ButtonAnimated(g, "MAKE MY OWN COPY", xOwn, cy + (copyH - hSw) / 2, wOwn, hSw, s, false, Hov("storage:own_copy", canOwn && _hover == "storage:own_copy"), canOwn, 12 * s, _alpha, press: Press("storage:own_copy"));
+                    if (canOwn) AddHit("storage:own_copy", xOwn, cy + (copyH - hSw) / 2, wOwn, hSw);
+                }
             }
             Theme.ButtonAnimated(g, "REFRESH", xRef, by, wRef, bh, s, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 12 * s, _alpha, press: Press("storage:refresh"));
             if (can) AddHit("storage:refresh", xRef, by, wRef, bh);

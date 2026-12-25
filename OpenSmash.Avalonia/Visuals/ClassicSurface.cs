@@ -202,6 +202,10 @@ public sealed partial class ClassicSurface : Control
     public void StartEntrance(){_shownAt=_heroAt=_viewAt=_lastTick=Now;_pendingDt=0;}
     bool _unconfirmed;   // (OpenSmash.Core UnconfirmedFiles: said under the buttons of the game files' page)
     /// <summary>after an install: game files an update left unconfirmed, told once</summary>
+    public void SayKeep()   // (the files the game reads in place, once after the install: OpenSmash.Core/GameSource.cs)
+    {
+        if(_modal==null&&Project!=null&&OpenSmash.Core.GameSource.KeepNow(Project.Root,OpenSmash.Launcher.UiLocale.Text) is {Length:>0} keep)Alert(OpenSmash.Core.GameSource.KeepTitle,keep);
+    }
     public void SayUnconfirmed()
     {
         _unconfirmed=OpenSmash.Core.UnconfirmedFiles.Count(Project?.Root)>0;

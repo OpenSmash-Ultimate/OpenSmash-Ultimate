@@ -353,6 +353,7 @@ public sealed partial class ClassicSurface
         }
 
         string _saveText = "";   // (the Save disk space row: what it says, and its switch, read again after two seconds)
+        string _copyText = "";   // (the update file's row, only while the game reads it: MainWindow.GameSource.cs)
         bool _saveOn;
         double _saveReadAt = double.NegativeInfinity;
         public void ReadSaveRow() { _saveReadAt = double.NegativeInfinity; InvalidateVisual(); }
@@ -366,10 +367,15 @@ public sealed partial class ClassicSurface
             if (Project != null && Math.Abs(Now - _saveReadAt) > 2)   // (files: not at every frame)
             {
                 _saveReadAt = Now;_saveOn = OpenSmash.Core.DiskSpace.Saving(Project.Root);_saveText = OpenSmash.Core.DiskSpace.About(Project.Root);
+                string file = OpenSmash.Core.GameSource.Spare(Project.Root);
+                _copyText = file == "" ? "" : OpenSmash.Launcher.UiLocale.Format(OpenSmash.Core.GameSource.CopyAbout, file, OpenSmash.Core.GameSource.UpdateBytes(Project.Root) / 1e9);
             }
             if (Project != null)
                 saveH = Math.Max(78 * s, Math.Min(viewH - 190 * s, 44 * s + g.MeasureString(OpenSmash.Launcher.UiLocale.Text(_saveText), FB(12 * s), (int)(cwIn - 186 * s)).Height));
-            float ch = Math.Min(viewH, 420 * s + saveH);
+            float wOwn = Math.Max(190 * s, ArtworkTheme.TextWidth(g, OpenSmash.Launcher.UiLocale.Text("MAKE MY OWN COPY"), FB(12 * s), 0) + 44 * s);
+            float copyH = Project == null || _copyText == "" ? 0 : Math.Max(66 * s, 44 * s + g.MeasureString(_copyText, FB(12 * s), (int)(cwIn - wOwn - 76 * s)).Height);
+            if (copyH > 0) saveH = Math.Min(saveH, Math.Max(78 * s, viewH - 190 * s - copyH));
+            float ch = Math.Min(viewH, 420 * s + saveH + copyH);
             float pad = 30 * s;
             using (var p = ArtworkTheme.CutCorners(x, listTop, cwIn, ch, 18 * s))
             {
@@ -382,7 +388,7 @@ public sealed partial class ClassicSurface
             float rule = x + pad + ArtworkTheme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
             if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
-            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH));
+            ArtworkTheme.DrawWrapped(g, text, FB(14 * s), A(ArtworkTheme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH - copyH));
             float bh = 44 * s, by = listTop + ch - bh - 28 * s, wMove = 260 * s, wRef = 150 * s;
             float xMove = x + cwIn - pad - wMove, xRef = xMove - 12 * s - wRef;
             bool can = !_storageBusy;
@@ -398,6 +404,15 @@ public sealed partial class ClassicSurface
                     FB(12 * s), A(ArtworkTheme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
                 ArtworkTheme.ButtonAnimated(g, save ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, save, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
                 AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);
+                if (copyH > 0)   // (the player's update file, read in place: keep it, or a copy of its data here)
+                {
+                    float cy = sy - copyH, xOwn = x + cwIn - pad - wOwn;
+                    HLine(g, x + pad, x + cwIn - pad, cy);
+                    ArtworkTheme.DrawText(g, OpenSmash.Core.GameSource.CopyTitle, FB(15 * s), A(ArtworkTheme.Text), x + pad, cy + 8 * s, xOwn - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
+                    ArtworkTheme.DrawWrapped(g, _copyText, FB(12 * s), A(ArtworkTheme.Muted), x + pad, cy + 32 * s, xOwn - x - pad - 16 * s, copyH - 34 * s);
+                    ArtworkTheme.ButtonAnimated(g, "MAKE MY OWN COPY", xOwn, cy + (copyH - hSw) / 2, wOwn, hSw, s, false, Hov("storage:own_copy", can && _hover == "storage:own_copy"), can, 12 * s, _alpha, press: Press("storage:own_copy"));
+                    if (can) AddHit("storage:own_copy", xOwn, cy + (copyH - hSw) / 2, wOwn, hSw);
+                }
             }
             ArtworkTheme.ButtonAnimated(g, "REFRESH", xRef, by, wRef, bh, s, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 12 * s, _alpha, press: Press("storage:refresh"));
             if (can) AddHit("storage:refresh", xRef, by, wRef, bh);

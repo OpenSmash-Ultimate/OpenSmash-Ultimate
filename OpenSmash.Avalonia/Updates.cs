@@ -125,6 +125,8 @@ public sealed partial class MainWindow
     async Task ApplyUpdate()
     {
         if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;
+        if(_project is {IsBuilt:true} built&&!await GameSourceReady(built))return;   // (the update builds the game, which reads its data from that file: asked for first)
+        if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;
         _updateBusy=true;Surface.SetOperationLabel("UPDATING OPENSMASH");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
         string failure="";bool restart=false,launcherReplaced=false;
         Exception? failureError=null;string stage="sources";   // (v0.5.5: the report's error and the step it stopped in)

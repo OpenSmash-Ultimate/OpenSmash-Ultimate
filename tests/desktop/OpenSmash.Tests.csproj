@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../core/OwnCopyChecks.cs" />
     <ProjectReference Include="../../OpenSmash.Avalonia/OpenSmash.csproj" />
     <PackageReference Include="Avalonia.Headless" Version="12.1.6" />
     <Content Include="References/*.png" CopyToOutputDirectory="PreserveNewest" />

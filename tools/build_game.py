@@ -216,7 +216,24 @@ def romfs_cfg_ok(cfg):
     except OSError:
         return False
     files = lines[1:] if lines[:1] == ["layered"] else lines[:1]
-    return bool(files) and all(os.path.isfile(p) for p in files)
+    if not files or not all(os.path.isfile(p) for p in files):
+        return False
+    import nca
+    try:
+        nca.crypt_lines(nca.crypt_file(cfg))
+    except OSError:
+        pass
+    except nca.CryptDamaged as e:   # (cut short or changed: the data is set up again)
+        log(f"  {e}")
+        return False
+    try:
+        for path in nca.replaced(cfg):   # (another file under the same name: the game refuses it, and only a set-up ends that)
+            log(f"  {path} is not the file the game's data was set up with any more")
+            return False
+    except (OSError, ValueError) as e:
+        log(f"  a file the game's data is read from can't be read: {e}")
+        return False
+    return True
 
 
 RELOCATED_CFGS = ("romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg")
@@ -580,7 +597,8 @@ class DataCheck:
     so a build cut short checks it at the next run."""
     def __init__(self, args):
         self.args, self.lines, self.code, self.freed = args, [], None, None
-        self.layers = os.path.join(MODULES, "romfs.layers")
+        import update
+        self.layers = update.map_of(MODULES)
         self.found = os.path.join(MODULES, "romfs.found.json")   # (update.APART)
 
     def merged(self):
@@ -630,6 +648,7 @@ class DataCheck:
             if not update.to_disk(MODULES):
                 return
             os.remove(verify_pending())
+            update.drop_copy(MODULES)
         self.freed = trim_plain_copy()
 
     def stop(self):
@@ -1371,7 +1390,9 @@ def write_romfs_cfg(game, keys, the_program):
 
 
 SAVE_DISK_FILE = os.path.join("config", "save_disk.txt")
-SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
+SAVE_DISK = {"SSBU_DATA_IN_PLACE": "1", "SSBU_UPDATE_IN_PLACE": "new", "SSBU_TRIM": "c,nsp,map,img", "SSBU_LINK_MAP": "0"}
+if sys.platform != "win32":   # (the update's data read in place: only on Windows so far; SSBU_UPDATE_IN_PLACE=new by hand)
+    del SAVE_DISK["SSBU_UPDATE_IN_PLACE"]
 
 
 def save_disk_setting(root=ROOT):
@@ -1383,7 +1404,8 @@ def save_disk_setting(root=ROOT):
 
 def save_disk_apply(root=ROOT, env=None):
     """With the setting on, the build runs as with SSBU_DATA_IN_PLACE=1 (the game's data read from the game's own
-    file: about 14 GB less, the game files must stay where they are), SSBU_TRIM=c,nsp,map,img (the disk a finished
+    file: about 14 GB less, the game files must stay where they are), SSBU_UPDATE_IN_PLACE=new (Windows: an .nsp update's data as well, 3.8 GB,
+    but where the install has its own copy, or one was asked for: tools/update.py left_where_it_is), SSBU_TRIM=c,nsp,map,img (the disk a finished
     build no longer needs given back) and SSBU_LINK_MAP=0 (no map written at all: 0.8 GB less at the build's peak).
     tools/compact.py reads the same setting (objects, compiler and shaders stored compressed). A variable already set, to anything, is left as it is: by hand wins.
     Returns what it set."""
@@ -1391,6 +1413,8 @@ def save_disk_apply(root=ROOT, env=None):
     if not save_disk_setting(root):
         return {}
     made = {k: v for k, v in SAVE_DISK.items() if k not in env}
+    if env.get("SSBU_DATA_IN_PLACE", "1").strip() != "1":   # (copies wanted, by hand: the update's data too)
+        made.pop("SSBU_UPDATE_IN_PLACE", None)
     env.update(made)
     return made
 

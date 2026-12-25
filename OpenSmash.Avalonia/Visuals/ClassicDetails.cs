@@ -160,6 +160,7 @@ public sealed partial class ClassicSurface
         catch(Exception error){_storageText=error.Message;}
         finally{_storageBusy=false;InvalidateVisual();}
     }
+    public void SetStorageProgress(string text) { _storageText=text;_storageBusy=true;InvalidateVisual(); }
     public void SetStorageResult(string text) { _storageText=text;_storageBusy=false;InvalidateVisual(); }
     public void SetUpdateResult(string state,string message,string local="",string head="",int behind=0)
     {_updateState=state;_updateMessage=message;_updateLocal=local;_updateHead=head;_updateBehind=behind;_updateChecking=state=="checking";_updateApplying=state=="updating";InvalidateVisual();}

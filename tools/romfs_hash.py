@@ -20,7 +20,7 @@ class Source:
     """One of the image's files (nca.open_source's), read into the buffer, its encrypted regions decrypted there."""
 
     def __init__(self, f):
-        self.f, self.fd, self.regions = f, getattr(f, "f", f).fileno(), getattr(f, "regions", ())
+        self.f, self.fd, self.regions = f, getattr(f, "f", f).fileno(), getattr(f, "regions", None)
         if sys.platform == "darwin":
             try:
                 fcntl.fcntl(self.fd, F_NOCACHE, 1)
@@ -37,7 +37,7 @@ class Source:
                 break
             got += n
         end = min(off + size, first + got)
-        for start, stop, nca, key, counter in self.regions:
+        for start, stop, nca, key, counter in self.regions.over(off, end) if self.regions else ():
             lo, hi = max(off, start), min(end, stop)
             if lo >= hi:
                 continue

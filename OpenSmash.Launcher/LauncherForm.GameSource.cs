@@ -27,7 +27,7 @@ public partial class LauncherForm
             foreach (string old in missing)
             {
                 if (File.Exists(old)) continue;   // (back meanwhile: a drive connected)
-                var answer = UiLocale.Message(this, GameSource.MissingText(new[] { old }) + "\n\nPick the file now?",
+                var answer = UiLocale.Message(this, GameSource.MissingText(_repo, old, UiLocale.Text) + "\n\n" + UiLocale.Text(GameSource.MissingPick),
                                               "Game file not found", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (answer != DialogResult.Yes)
                 {
@@ -79,5 +79,52 @@ public partial class LauncherForm
             if (UiLocale.Message(this, d.FileName + ": " + why + ".\n\nPick another file?", "Not the same game file",
                                  MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return false;
         }
+    }
+
+    bool _ownCopying;
+
+    /// <summary>Settings > Storage > MAKE MY OWN COPY: the update's data copied into the install (tools/own_copy.py), so that the
+    /// player's update file can go. Cut short anywhere, the game reads the file as before, or the copy.</summary>
+    async Task MakeOwnCopyAsync()
+    {
+        if (_storageBusy) return;
+        string file = GameSource.Spare(_repo);
+        if (file == "") { Invalidate(); return; }
+        string why = (_gameProcess != null && !_gameProcess.HasExited) || YuzuGameRunning() || _waitingForGame ? "Close the game first." : Busy ? "Wait for the current job to finish." : "";
+        if (why != "") { UiLocale.Message(this, why, "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (!GameSourceReady()) return;
+        long bytes = GameSource.UpdateBytes(_repo);
+        why = GameSource.CopyProblem(_repo, UiLocale.Text);
+        if (why != "") { UiLocale.Message(this, why, "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (UiLocale.Message(this, UiLocale.Format(GameSource.CopyAsk, bytes / 1e9), "OpenSmash", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        _storageBusy = _ownCopying = true;
+        string output = "";
+        int code;
+        try
+        {
+            var work = Task.Run(() => RunPython(new[] { Path.Combine(_repo, "tools", "own_copy.py") }, out output));
+            do
+            {
+                int done = await Task.Run(() => GameSource.CopyPercent(_repo, bytes));
+                _storageText = UiLocale.Text(GameSource.CopyRuns) + (done >= 0 ? " " + done + " %" : "");
+                Invalidate();
+            }
+            while (await Task.WhenAny(work, Task.Delay(700)) != work);
+            code = await work;
+        }
+        catch (Exception e) { code = -1; output = e.Message; }
+        finally { _storageBusy = _ownCopying = false; }
+        Updater.Log(_repo, "own copy of the update's data: " + (code == 0 ? "made" : "exit " + code));
+        _storageText = code == 0 ? GameSource.CopySaid(_repo, file, UiLocale.Text)
+            : UiLocale.Text(GameSource.CopyFailed) + "\n" + (output.Trim().Split('\n').LastOrDefault() ?? "").Trim();
+        _saveReadAt = double.NegativeInfinity;
+        Invalidate();
+    }
+
+    /// <summary>the update file's row of Settings > Storage; "" when the game does not read that file, or it holds the game too</summary>
+    string OwnCopyText()
+    {
+        string file = GameSource.Spare(_repo);
+        return file == "" ? "" : UiLocale.Format(GameSource.CopyAbout, file, GameSource.UpdateBytes(_repo) / 1e9);
     }
 }

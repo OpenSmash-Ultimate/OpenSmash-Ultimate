@@ -32,6 +32,7 @@ static class StorageChecks
         foreach(string code in new[]{"de","fr","ja"}){UiLocale.Select(code);capture("launcher-settings-storage-"+code);}
         UiLocale.Select(language);
 
+        OwnCopy(window,project,check,capture);
         // a made-up game file: 64 KB before its data, the RomFS header (0x50) at 0x10000 as AES-CTR has it
         bool had=Directory.Exists(modules);
         if(had&&File.Exists(Path.Combine(modules,"romfs.crypt")))return;
@@ -74,6 +75,57 @@ static class StorageChecks
             if(cfgBefore!=null)File.WriteAllText(cfg,cfgBefore);else File.Delete(cfg);
             Directory.Delete(games);if(!had)Directory.Delete(modules);
             if(before!=null)File.WriteAllText(file,before);else File.Delete(file);
+        }
+    }
+
+    // MAKE MY OWN COPY's row, its question, the tool's answer (a made-up tools/own_copy.py), and what is said before and after an install
+    static void OwnCopy(MainWindow window,Project project,Action<bool,string> check,Action<string> capture)
+    {
+        var surface=window.Surface;string modules=project.PathIn("dump","modules"),tool=project.PathIn("tools","own_copy.py"),games=Path.Combine(project.Root,"_update");
+        if(Directory.Exists(modules)&&File.Exists(Path.Combine(modules,"romfs.cfg"))||File.Exists(tool))return;
+        bool had=Directory.Exists(modules);var hits=(System.Collections.IEnumerable)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_hits",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;
+        bool Row(){surface.ReadSaveRow();capture("launcher-settings-storage-now");return hits.Cast<object>().Any(h=>h.ToString()!.Contains("storage:own_copy")||h.GetType().GetFields().Any(f=>f.GetValue(h) as string=="storage:own_copy")||h.GetType().GetProperties().Any(f=>f.GetValue(h) as string=="storage:own_copy"));}
+        try
+        {
+            if(OperatingSystem.IsWindows())   // (elsewhere the update's data is copied: the files are named after the set-up only)
+            {
+            var said=Call<Task<bool>>(window,"KeepSaid",project);
+            check(!said.IsCompleted&&surface.HasPrompt,"before an install the player is told to keep the game files");
+            capture("launcher-keep-files-before");surface.Activate("modal:no");
+            check(!Finish(said),"CANCEL: no install");
+            said=Call<Task<bool>>(window,"KeepSaid",project);surface.Activate("modal:yes");
+            check(Finish(said)&&Finish(Call<Task<bool>>(window,"KeepSaid",project)),"INSTALL: said once");
+            }
+            else check(Finish(Call<Task<bool>>(window,"KeepSaid",project)),"nothing to say before the install");
+            check(!Row(),"no row for the update's file while nothing reads it");
+            var (_,update)=OwnCopyChecks.MakeInstall(project.Root,games,200_000_000);
+            check(Row(),"Storage has the update file's row and MAKE MY OWN COPY");
+            string language=UiLocale.Preference;
+            foreach(string code in new[]{"en","de","fr","ja"}){UiLocale.Select(code);surface.ReadSaveRow();capture("launcher-settings-own-copy-"+code);}
+            UiLocale.Select(language);
+            surface.SayKeep();check(surface.HasPrompt,"after the install the files are named");capture("launcher-keep-files-after");
+            surface.Activate("modal:yes");surface.SayKeep();check(!surface.HasPrompt,"once");
+            // the tool: it fails, then it does what tools/update.py own_copy does to the list
+            string own=Path.Combine(modules,"romfs_patch.bin"),cfg=Path.Combine(modules,"romfs.cfg");
+            string Said()=>(string)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_storageText",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;
+            File.WriteAllText(tool,"import sys\nprint('own copy 5 %')\nprint('No room.')\nsys.exit(1)\n");
+            var copy=Call<Task>(window,"MakeOwnCopy");check(!copy.IsCompleted&&surface.HasPrompt,"asked before the copy");
+            capture("launcher-own-copy-ask");surface.Activate("modal:no");Finish(copy);check(GameSource.Update(project.Root)==update,"CANCEL: nothing");
+            copy=Call<Task>(window,"MakeOwnCopy");surface.Activate("modal:yes");Finish(copy);
+            check(Said().Contains(UiLocale.Text(GameSource.CopyFailed))&&Said().EndsWith("No room.")&&!surface.OperationRunning,"a copy that failed says why, and that nothing changed: "+Said());
+            File.WriteAllText(tool,"import time\np,o,u="+string.Join(",",new[]{cfg,own,update}.Select(f=>System.Text.Json.JsonSerializer.Serialize(f)))+"\nopen(o,'w').write('o')\nt=open(p,encoding='utf-8').read().replace(u,o)\nopen(p,'w',encoding='utf-8').write(t)\ntime.sleep(1)\n");   // (the test's folder has a ' in its name)
+            copy=Call<Task>(window,"MakeOwnCopy");surface.Activate("modal:yes");
+            // (the answer goes on in the window's next turn; the tool above then takes a second)
+            for(int i=0;i<200&&!surface.OperationRunning&&!copy.IsCompleted;i++){Avalonia.Threading.Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}
+            check(surface.OperationRunning,"no game starts while it is copied");Finish(copy);
+            check(Said().Contains(UiLocale.Text(GameSource.CopyDone))&&!surface.OperationRunning,"done is said: "+Said());
+            check(!Row(),"and the row goes");
+        }
+        finally
+        {
+            foreach(string f in new[]{tool,project.PathIn("dump","keep_said.txt"),Path.Combine(games,"Game.xci"),Path.Combine(games,"Update 13.0.5.nsp")}.Concat(new[]{"romfs.cfg","romfs.crypt","romfs_patch.bin","romfs_inplace_00000001.layers"}.Select(n=>Path.Combine(modules,n))))if(File.Exists(f))File.Delete(f);
+            if(Directory.Exists(games))Directory.Delete(games);if(!had&&Directory.Exists(modules))Directory.Delete(modules);
+            surface.SetStorageResult("");surface.ReadSaveRow();
         }
     }
 }

@@ -16,6 +16,8 @@
     <Compile Include="SetupReportTests.cs" />
     <Compile Include="ShaderGateTests.cs" />
     <Compile Include="UnconfirmedFilesTests.cs" />
+    <Compile Include="OwnCopyTests.cs" />
+    <Compile Include="../core/OwnCopyChecks.cs" />
     <Compile Include="NoticeTests.cs" />
     <Compile Include="ArenaUiTests.cs" />
     <Compile Include="GameFolderTests.cs" />
