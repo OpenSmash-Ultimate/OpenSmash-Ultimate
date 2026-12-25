@@ -1,8 +1,10 @@
 """runtime/hle_rb_state.c "the copy given back once an online match is over" (SSBU_RB_SHADOW_DROP): the code itself, taken
 from the source and run on made-up chunks of real memory (no game files), and where hle_rb_core.c calls it.
 
-- the pages the copy shared with memory are writable again with their content, no mark left, every copy and undo record
-  given back, a little at each step; what is left when the next first save comes is done at once;
+- every copy and undo record is given back, a little at each step; what is left when the next first save comes is done at once;
+- the pages the copy shared with memory stay read-only and shared until written, and a write opens them with no copy made; the
+  next first save takes those nothing has written as they are, the others are shared anew;
+- =2, the first version: all of them writable again, no mark left;
 - a thread writing those pages all the while loses no write;
 - not with a state kept, the threads held, the state map on, without the shared first save, or switched off;
 - at a match's end only: not while a tie waits for its sudden death, not by the copies taken before a fight."""
@@ -73,9 +75,20 @@ static u64 sm_ap(const void *p) { return (H2G(p) - ALIAS_BASE) >> 12; }
 static int sm_alias(const void *p) { u64 a = H2G(p); return a >= ALIAS_BASE && a < ALIAS_BASE + ALIAS_SIZE; }
 static int sm_bit(const u64 *m, u64 i) { return (int)(m[i >> 6] >> (i & 63) & 1); }
 static void sm_opening(u64 a) { opens[a >> 9]++; }
+static void kmap(u64 (*g)[2], u32 *n) { g[0][0] = area; g[0][1] = (u64)N << CH_SHIFT; *n = 1; }
+static int base_cmp(const void *a, const void *b) { (void)a; (void)b; return 0; }
+static u64 watch_rb_take(u64 lo, u64 hi) { (void)lo; (void)hi; return 77; }
+static int lazy_on(void) { return 1; }
+static int sm_alloc(void) { return 1; }
+static int sm_want = 1, lazy1_want = 1, lazy1_vp_calls;
+static long long lazy1_pages, lazy1_copied;
+static double lazy1_ms, lazy1_vp_ms, lazy1_ch_ms, lazy1_take_ms;
+static int rw_committed(const MEMORY_BASIC_INFORMATION *m) { return m->State == MEM_COMMIT && m->Protect == PAGE_READWRITE; }
+static void set_present(Chunk *c, u32 k, int on) { if (on) c->present[k >> 6] |= 1ull << (k & 63); else c->present[k >> 6] &= ~(1ull << (k & 63)); }
 static int copy_back(void *p) { return VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_READWRITE) != NULL; }
 static int copy_give(void *p, u64 n) { return VirtualFree(p, n, MEM_DECOMMIT) != 0; }
 static Chunk *chunk_of(const u8 *p, int make) { (void)make; return chunk_map[(H2G(p) - area) >> CH_SHIFT]; }
+static volatile int sdrop_nocopy;
 typedef struct Undo { u8 **cur; u8 *how; u8 *data; u32 n, cap, acap; } Undo;
 #define UNDO_SPAN (1u << 20)
 #define UNDO_STEP 256u
@@ -112,7 +125,7 @@ static void arm(void) {
 }
 static void all_given_back(void) {
     MEMORY_BASIC_INFORMATION m;
-    CHECK(!sdrop_run && lazy_pages == 0);
+    CHECK(!sdrop_run && lazy_pages == 0 && !sdrop_nocopy);
     for (u32 i = 0; i < N; i++) {
         Chunk *c = chunk_map[i];
         if (c->kind != K_ALIAS) { CHECK(c->present[0] == ~0ull && !opens[i]); continue; }   /* (not the drop's business) */
@@ -121,6 +134,47 @@ static void all_given_back(void) {
         CHECK(VirtualQuery(c->base, &m, sizeof m) && m.State == MEM_COMMIT && m.Protect == PAGE_READWRITE && (u8 *)m.BaseAddress + m.RegionSize >= c->base + (1ull << CH_SHIFT));
         CHECK(VirtualQuery(c->copy, &m, sizeof m) && m.State == MEM_RESERVE && m.RegionSize == 1ull << CH_SHIFT);
     }
+}
+/* the pages given up, still shared where nothing wrote: `open(a)` says which were written since */
+static u8 wrote_to[N * CH_PAGES];
+static void copies_given_back(void) {
+    MEMORY_BASIC_INFORMATION m;
+    LONG64 shared = 0;
+    CHECK(!sdrop_run && sdrop_nocopy);
+    for (u32 i = 0; i < N; i++) {
+        Chunk *c = chunk_map[i];
+        if (c->kind != K_ALIAS) { CHECK(c->present[0] == ~0ull && !opens[i]); continue; }
+        for (u32 w = 0; w < 8; w++) CHECK(sm_unc[i * 8 + w] == ~0ull && !c->present[w] && !c->pushed[w] && sm_cold[i * 8 + w] == sm_lazy[i * 8 + w]);
+        CHECK(VirtualQuery(c->copy, &m, sizeof m) && m.State == MEM_RESERVE && m.RegionSize == 1ull << CH_SHIFT);
+        for (u32 k = 0; k < CH_PAGES; k++) {
+            u64 a = (u64)i * CH_PAGES + k;
+            CHECK(VirtualQuery(c->base + ((u64)k << 12), &m, sizeof m) && m.State == MEM_COMMIT);
+            CHECK(sm_bit(sm_lazy, a) == (m.Protect == PAGE_READONLY));
+            if (wrote_to[a] || k >= SHARED) CHECK(!sm_bit(sm_lazy, a));
+            shared += sm_bit(sm_lazy, a);
+        }
+    }
+    CHECK(shared == lazy_pages);
+}
+/* a first save's sharing: every page of the area there and shared, those closed all along among them */
+static void first_save(void) {
+    u64 clock = 0;
+    sdrop_rest();
+    LONG64 before = lazy_pages;
+    CHECK(lazy_first(&clock) == 1 && !sdrop_nocopy && clock == 77);
+    MEMORY_BASIC_INFORMATION m;
+    for (u32 i = 0; i < N; i++) {
+        Chunk *c = chunk_map[i];
+        if (c->kind != K_ALIAS) continue;
+        CHECK(VirtualQuery(c->base, &m, sizeof m) && m.Protect == PAGE_READONLY && m.RegionSize >= 1ull << CH_SHIFT);
+        for (u32 w = 0; w < 8; w++) CHECK(c->present[w] == ~0ull && sm_cold[i * 8 + w] == ~0ull && sm_lazy[i * 8 + w] == ~0ull);
+    }
+    CHECK(lazy_pages == (LONG64)(N - 1) * CH_PAGES && before <= lazy_pages);
+    /* a write now makes the copy first again */
+    u64 a = 3 * CH_PAGES + 17; u8 *p = (u8 *)area + (a << 12), was = p[5];
+    p[5] = (u8)(was + 1);
+    CHECK(!sm_bit(sm_unc, a) && chunks[3].copy[(17ull << 12) + 5] == was && p[5] == (u8)(was + 1));
+    p[5] = was;
 }
 static volatile LONG stop_writing;
 static u8 last[N * CH_PAGES];        /* what the thread wrote last to each page's second byte */
@@ -155,12 +209,13 @@ int main(void) {
     CHECK(shadow_ok && lazy_pages == shared && sm_bit(sm_cold, 0) && !opens[0] && !sdrop_run);
     _putenv("SSBU_RB_SHADOW_DROP="); sdrop_want = -1;
 
-    /* a whole one: an undo record and a few chunks a step */
+    /* a whole one, =2: an undo record and a few chunks a step */
+    _putenv("SSBU_RB_SHADOW_DROP=2"); sdrop_want = -1;
     CHECK(undo_more(&ring[0].undo) && undo_more(&ring[0].undo) && undo_more(&ring[7].undo));
     undo_hw[0] = 9;
     CHECK(rb_shadow_drop() && !shadow_ok && !undo_hw[0] && settled);
     CHECK(!rb_shadow_drop());        /* (under way: not twice) */
-    CHECK(lazy_pages == shared);     /* (nothing yet at the match's end itself) */
+    CHECK(lazy_pages == shared && !sdrop_nocopy);     /* (nothing yet at the match's end itself) */
     int steps = 0;
     while (sdrop_run) { rb_shadow_drop_step(); CHECK(++steps < 50); }
     CHECK(steps == (N - 1 + SDROP_STEP - 1) / SDROP_STEP);   /* (two records: fewer steps than the chunks take) */
@@ -183,6 +238,24 @@ int main(void) {
     sdrop_rest();
     all_given_back();
 
+    /* as shipped: the shared pages stay so */
+    AddVectoredExceptionHandler(1, sm_fault);
+    _putenv("SSBU_RB_SHADOW_DROP="); sdrop_want = -1;
+    arm();
+    CHECK(rb_shadow_drop() && sdrop_nocopy);
+    ((volatile u8 *)area)[(5ull << 12) + 9] = 1; wrote_to[5] = 1;                  /* (before its chunk's step, and after) */
+    while (sdrop_run) rb_shadow_drop_step();
+    ((volatile u8 *)area)[((u64)(90 * CH_PAGES + 7) << 12) + 9] = 1; wrote_to[90 * CH_PAGES + 7] = 1;
+    CHECK(sdrop.opened == 0 && sdrop.copies == (N - 1) * (OWN - SHARED) && lazy_pages < shared && lazy_pages > shared - 200 && lazy_filled == 0);
+    copies_given_back();
+    for (u64 a = 0; a < N * CH_PAGES; a++) if (a % CH_PAGES < OWN) CHECK(((u8 *)area)[a << 12] == page_byte(a));
+    first_save();
+    CHECK(VirtualProtect((void *)(uintptr_t)area, ALIAS_SIZE, PAGE_READWRITE, &(DWORD){0}));
+    lazy_pages = 0; memset(wrote_to, 0, sizeof wrote_to);
+    for (u32 i = 0; i < N; i++) copy_give(chunks[i].copy, 1ull << CH_SHIFT);
+    memset(sm_cold, 0, sizeof sm_cold); memset(sm_lazy, 0, sizeof sm_lazy); memset(sm_hot, 0, sizeof sm_hot);
+    _putenv("SSBU_RB_SHADOW_DROP=2"); sdrop_want = -1;
+
     /* a match's real size: 24 records, 1241 chunks (here fewer, so the records are what takes longest) */
     arm();
     for (int i = 0; i < 24; i++) CHECK(undo_more(&ring[i].undo));
@@ -192,7 +265,6 @@ int main(void) {
     all_given_back();
 
     /* a thread writes the pages meanwhile (the state map's own fault handler) */
-    AddVectoredExceptionHandler(1, sm_fault);
     long long wrote = 0, faults = 0;
     for (int round = 0; round < 20; round++) {
         arm();
@@ -210,6 +282,35 @@ int main(void) {
         for (u64 a = 0; a < N * CH_PAGES; a++) CHECK(((u8 *)area)[(a << 12) + 1] == last[a]);
     }
     CHECK(faults > 0);               /* (some of its writes did meet a cold page) */
+
+    /* the same as shipped, and the next first save while it writes on */
+    _putenv("SSBU_RB_SHADOW_DROP="); sdrop_want = -1;
+    for (int round = 0; round < 20; round++) {
+        arm();
+        stop_writing = 0;
+        HANDLE t = CreateThread(NULL, 0, writer, &wrote, 0, NULL);
+        CHECK(t);
+        Sleep(1);
+        CHECK(rb_shadow_drop());
+        for (int k = 0; sdrop_run && k < round; k++) rb_shadow_drop_step();
+        u64 clock;
+        sdrop_rest();
+        CHECK(lazy_first(&clock) == 1);
+        Sleep(2);
+        stop_writing = 1;
+        WaitForSingleObject(t, INFINITE); CloseHandle(t);
+        CHECK(!sdrop_nocopy && wrote > 0);
+        for (u64 a = 0; a < N * CH_PAGES; a++) {
+            CHECK(((u8 *)area)[(a << 12) + 1] == last[a]);
+            if (a / CH_PAGES == 10) continue;
+            MEMORY_BASIC_INFORMATION m;
+            CHECK(VirtualQuery((u8 *)area + (a << 12), &m, sizeof m) && (m.Protect == PAGE_READONLY) == sm_bit(sm_lazy, a) && sm_bit(sm_lazy, a) == sm_bit(sm_unc, a));   /* (closed: shared; open: its copy made) */
+        }
+        CHECK(VirtualProtect((void *)(uintptr_t)area, ALIAS_SIZE, PAGE_READWRITE, &(DWORD){0}));
+        lazy_pages = 0;
+        for (u32 i = 0; i < N; i++) copy_give(chunks[i].copy, 1ull << CH_SHIFT);
+        memset(sm_cold, 0, sizeof sm_cold); memset(sm_lazy, 0, sizeof sm_lazy); memset(sm_hot, 0, sizeof sm_hot);
+    }
     puts("ok");
     return 0;
 }
@@ -222,7 +323,7 @@ class TheCode(unittest.TestCase):
         code = BEFORE + ''.join(body(STATE, h) for h in (
             'static void sm_protect(void *at, u64 len, DWORD prot) {', 'static void lazy_fill_locked(u64 a) {',
             'static u64 sm_open_locked(u64 i, u64 e) {', 'static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {',
-            'static int undo_more(Undo *u) {', 'static void undo_trim(Undo *u, u32 keep) {')) + section() + AFTER
+            'static int undo_more(Undo *u) {', 'static void undo_trim(Undo *u, u32 keep) {', 'static int lazy_first(u64 *clock) {')) + section() + AFTER
         with tempfile.TemporaryDirectory(prefix='shadow drop ') as tmp:
             src, exe = os.path.join(tmp, 'drop.c'), os.path.join(tmp, 'drop.exe')
             Path(src).write_text(code, encoding='utf-8')

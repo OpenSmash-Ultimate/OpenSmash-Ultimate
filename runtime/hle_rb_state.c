@@ -759,17 +759,23 @@ static void sm_protect(void *at, u64 len, DWORD prot) {
  * decommitted since). SSBU_RB_LAZY_SHADOW=0: off (the shadow keeps a copy of every page, as before). */
 static long long lazy_filled, lazy_lost, lazy_between;   /* (lazy_between: lazy pages given their copy between fights) */
 static int sm_ap_lazy(const u8 *p) { return sm_unc && sm_alias(p) && (sm_unc[sm_ap(p) >> 6] >> (sm_ap(p) & 63) & 1); }   /* (its shadow copy not committed) */
+static volatile int sdrop_nocopy;   /* (sm_lock; SSBU_RB_SHADOW_DROP, below) the copy is given up: a shared page is opened without one */
 /* (sm_lock held) Alias page a: its shadow copy committed, and memory's bytes in it if it was lazy. */
 static void lazy_fill_locked(u64 a) {
     if (!sm_lazy || !sm_bit(sm_unc, a)) return;
     u8 *p = G2H(ALIAS_BASE + (a << 12));
     Chunk *c = chunk_of(p, 0);
     if (!c) return;
-    u8 *sh = c->copy + (p - c->base);
-    if (!copy_back(sh)) rt_fatal("rollback: cannot commit a page of the shadow (error %lu)", (unsigned long)GetLastError());
     int was_lazy = sm_bit(sm_lazy, a);
-    if (was_lazy) { memcpy(sh, p, 0x1000); sm_lazy[a >> 6] &= ~(1ull << (a & 63)); lazy_filled++; InterlockedDecrement64(&lazy_pages); }
-    sm_unc[a >> 6] &= ~(1ull << (a & 63));
+    if (sdrop_nocopy) {
+        if (!was_lazy) return;
+        sm_lazy[a >> 6] &= ~(1ull << (a & 63)); InterlockedDecrement64(&lazy_pages);
+    } else {
+        u8 *sh = c->copy + (p - c->base);
+        if (!copy_back(sh)) rt_fatal("rollback: cannot commit a page of the shadow (error %lu)", (unsigned long)GetLastError());
+        if (was_lazy) { memcpy(sh, p, 0x1000); sm_lazy[a >> 6] &= ~(1ull << (a & 63)); lazy_filled++; InterlockedDecrement64(&lazy_pages); }
+        sm_unc[a >> 6] &= ~(1ull << (a & 63));
+    }
     /* (between fights a cold page is a lazy one and nothing else: once it has its copy it is writable and not cold -
      * else a page decommitted and committed again, read-write, kept its cold mark into the next fight, whose state map
      * then took it for a shared one while it was written without a fault, and a load did not put it back) */
@@ -2622,8 +2628,9 @@ static int lazy_first(u64 *clock) {
     double tw = now_ms();
     *clock = watch_rb_take(lo, hi);
     lazy1_take_ms = now_ms() - tw;
-    u64 made = 0, left = 0;
+    u64 made = 0, left = 0, kept = 0;
     AcquireSRWLockExclusive(&sm_lock);
+    sdrop_nocopy = 0;   /* (from here on, under the lock that shares the pages, a write makes the copy first again) */
     for (u32 g = 0; g < ng; g++) {
         u64 a = guest[g][0], b = guest[g][0] + guest[g][1];
         if (b <= ALIAS_BASE || a >= ALIAS_BASE + ALIAS_SIZE) continue;
@@ -2634,7 +2641,20 @@ static int lazy_first(u64 *clock) {
         while (p < end && VirtualQuery(p, &m, sizeof m)) {
             u8 *re = (u8 *)m.BaseAddress + m.RegionSize;
             if (re > end) re = end;
-            if (!rw_committed(&m)) { p = re; continue; }
+            if (!rw_committed(&m)) {
+                /* (after a match whose copy was given up: a page nothing has written since is still shared, read-only and as it
+                 * is now, so it is this state's as it stands. macOS: with the others of its host page) */
+                if (lazy_pages && m.State == MEM_COMMIT && m.Protect == PAGE_READONLY)
+                    for (u8 *q = p; q < re; q += 0x1000) {
+                        u64 i = sm_ap(q);
+                        if (!(sm_lazy[i >> 6] >> (i & 63 & ~(u64)(SM_HP - 1)) & ((1u << SM_HP) - 1)) || !sm_bit(sm_unc, i)) continue;
+                        Chunk *c = chunk_of(q, 1);
+                        set_present(c, (u32)((q - c->base) >> 12), 1);
+                        if (!sm_bit(sm_lazy, i)) { sm_cold[i >> 6] |= 1ull << (i & 63); sm_lazy[i >> 6] |= 1ull << (i & 63); made++; } else kept++;
+                    }
+                p = re;
+                continue;
+            }
             while (p < re) {   /* (a chunk's part at a time) */
                 u8 *ce = (u8 *)(uintptr_t)((((u64)(uintptr_t)p >> CH_SHIFT) + 1) << CH_SHIFT);
                 if (ce > re) ce = re;
@@ -2670,8 +2690,8 @@ static int lazy_first(u64 *clock) {
     lazy1_pages += (long long)made; lazy1_copied += (long long)left;
     lazy1_ms = now_ms() - t0;
     fprintf(stderr, "[rb] SAVE 1 lazy (SSBU_RB_LAZY_FIRST): %llu alias pages (%llu MB) shared with memory, read-only, in %.1f ms (write watch taken "
-            "%.1f ms, %d protect calls %.1f ms, chunks found or made %.1f ms); %llu pages left to be copied\n", made, made >> 8, lazy1_ms, lazy1_take_ms,
-            lazy1_vp_calls, lazy1_vp_ms, lazy1_ch_ms, left);
+            "%.1f ms, %d protect calls %.1f ms, chunks found or made %.1f ms); %llu pages left to be copied; %llu MB more shared still since the last match\n", made, made >> 8, lazy1_ms, lazy1_take_ms,
+            lazy1_vp_calls, lazy1_vp_ms, lazy1_ch_ms, left, kept >> 8);
     return 1;
 }
 
@@ -3280,28 +3300,43 @@ static void gdef_settle(void) {
  * its own copy again (a fault, 4 KB more of memory in use), page after page until the next match with rollback - measured,
  * one online match and then fights without rollback: 254 MB of copies at the match's end, 802 to 822 MB later, and 232 MB of
  * undo records that nothing uses. Now, with no state kept and the state map off, the alias area's copy is given up whole: its
- * pages writable again and marked neither cold nor shared, its copies and the undo records given back, and the next save is a
- * first save again (memory_save, lazy_first). That is the next match's set-up, under its loading screen, which took a refresh
- * there before. The other areas' copies (heap, stacks, modules: some 50 MB) stay, the next first save copies over them.
- * Making some 2 GB writable at once would hold the game's thread for some 100 ms as the results come (lazy_first's protection
- * of as much), so it goes on a little at every safe point outside a fight (rb_shadow_drop_step). Between two steps each page is
- * either as after any fight or as before the first one, and both are left alone by everything until the next save, which does
- * what is left of it first. Only at a match's end (hle_rb_core.c), never because no state is alive: the copies taken before a
- * fight keep none either, and are what the next one refreshes. */
+ * copies and the undo records given back, a little at every safe point outside a fight (rb_shadow_drop_step), and the next save
+ * is a first save again (memory_save, lazy_first). That is the next match's set-up, under its loading screen, which took a
+ * refresh there before. The other areas' copies (heap, stacks, modules: some 50 MB) stay, the next first save copies over them.
+ * The shared pages stay read-only and marked, as after any fight; one that is written is opened with no copy made
+ * (sdrop_nocopy), and the first save takes those nothing has written as they are. Opened all at once, as the first version did
+ * (=2), they cost some 100 ms, and with 2 GB writable the search for the results' countdown (hle_rb_core.c), which looks through
+ * writable memory, read all of the heap: 0.5 GB never used before came into memory, and each search took 210 ms, not 70.
+ * Between two steps a chunk has its copies or not, which nothing looks at until the next save; that one does what is left
+ * first. Only at a match's end (hle_rb_core.c), never because no state is alive: the copies taken before a fight keep none
+ * either, and are what the next one refreshes. */
 #define SDROP_STEP 48   /* (chunks of 2 MB a step) */
 static int sdrop_want = -1, sdrop_run;
 static u32 sdrop_chunk;
 static int sdrop_ring;
 static struct { u64 opened, copies; long long undo; int steps; double ms, worst; } sdrop;
 int rb_shadow_drop_on(void) {
-    if (sdrop_want < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP"); sdrop_want = !(e && *e == '0'); }
+    if (sdrop_want < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP"); sdrop_want = !e || !*e ? 1 : *e == '0' ? 0 : *e == '2' ? 2 : 1; }
     return sdrop_want;
 }
-/* One alias chunk: no page of it cold, shared or present, every copy of it given back. (sm_lock: a thread that writes a cold
- * page meanwhile waits in sm_fault, finds it not cold any more and writable, and goes on.) */
+/* One alias chunk: no page of it present, every copy of it given back; =2: none cold or shared either. (sm_lock: a thread that
+ * writes a cold page meanwhile waits in sm_fault, finds it not cold any more and writable, and goes on.) */
 static void sdrop_one(Chunk *c) {
     u64 b = sm_ap(c->base), cold[CH_PAGES / 64], lazy = 0;
     AcquireSRWLockExclusive(&sm_lock);
+    if (sdrop_nocopy) {
+        for (u32 w = 0; w < CH_PAGES / 64; w++) {
+            u64 i = (b >> 6) + w;
+            sdrop.copies += 64 - (u64)__popcnt64(sm_unc[i]);
+            sm_hot[i] = 0;
+            if (sm_near) sm_near[i] = 0;
+            sm_unc[i] = ~0ull;
+            c->present[w] = c->pushed[w] = 0;
+        }
+        copy_give(c->copy, 1ull << CH_SHIFT);
+        ReleaseSRWLockExclusive(&sm_lock);
+        return;
+    }
     for (u32 w = 0; w < CH_PAGES / 64; w++) {
         u64 i = (b >> 6) + w;
         cold[w] = sm_cold[i];
@@ -3354,7 +3389,8 @@ void rb_shadow_drop_step(void) {
     if (t > sdrop.worst) sdrop.worst = t;
     if (sdrop_ring >= RING_MAX && sdrop_chunk >= nchunks) sdrop_over("");
 }
-/* (memory_save, before a first save) What is left of it, at once; the undo records not reached yet are kept, for that save's states. */
+/* (memory_save, before a first save) What is left of it, at once; the undo records not reached yet are kept, for that save's
+ * states. */
 static void sdrop_rest(void) {
     if (!sdrop_run) return;
     double t = now_ms();
@@ -3372,6 +3408,9 @@ int rb_shadow_drop(void) {
     undo_hw[0] = undo_hw[1] = 0; undo_seen = 0;
     memset(&sdrop, 0, sizeof sdrop);
     sdrop_run = 1; sdrop_chunk = 0; sdrop_ring = 0;
+    AcquireSRWLockExclusive(&sm_lock);
+    sdrop_nocopy = sdrop_want != 2;
+    ReleaseSRWLockExclusive(&sm_lock);
     return 1;
 }
 /* (M7) the logic frame of the state `age` saves back; 0: none */
