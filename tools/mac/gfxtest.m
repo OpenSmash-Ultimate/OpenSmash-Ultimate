@@ -14,6 +14,7 @@
  *     textures (each as its own type, an array as 2D too), render targets as textures (the depth
  *     target as depth; a draw's own target, read as nothing), constants kept on the GPU and
  *     changed between two draws by the command stream (each draw sees its own)
+ *     constant buffers shorter than what a program reads, or missing, or where memory ends: zeros
  *   blending, scissor, write mask, culling; sRGB and integer render targets; dual-source
  *     blending (with one target, and with two bound, which Metal does not take as they are)
  *   the 2D engine: a scaled copy between render targets
@@ -315,6 +316,16 @@ static void cs_copy(Prog *p) {
     assemble(p);
 }
 
+/* compute: constant buffer 3's four words at 0xFF0 to storage buffer 1 */
+static void cs_cbuf(Prog *p) {
+    memset(p, 0, sizeof *p);
+    I(p, "MOV_cbuf", D_(32) | CB_(0, SB_(1)));
+    I(p, "MOV_cbuf", D_(33) | CB_(0, SB_(1) + 4));
+    for (u32 k = 0; k < 4; k++) I(p, "MOV_cbuf", D_(2 + k) | CB_(3, 0xFF0 + 4 * k));
+    for (u32 k = 0; k < 4; k++) I(p, "STG", D_(2 + k) | A_(32) | B_(1, 45, 1) | B_(4, 48, 3) | B_(4 * k, 20, 24));
+    assemble(p);
+}
+
 /* ---- the layout of guest memory --------------------------------------------------------------- */
 #define CODE    (VA0 + 0x000000)   /* programs (the program region) */
 #define RT_A    (VA0 + 0x100000)   /* 64x64 RGBA8 */
@@ -333,6 +344,7 @@ static void cs_copy(Prog *p) {
 #define CS_IN   (VA0 + 0x910000)
 #define CS_OUT  (VA0 + 0x920000)
 #define CS_COPY (VA0 + 0x930000)
+#define CS_SHORT (VA0 + 0x940000)
 #define RT_D    (VA0 + 0xA00000)   /* 64x64 RGBA8 (dual-source blending's second target) */
 #define CS_MANY (VA0 + 0x2000000)  /* resident regions, many */
 #define CS_HP_IN  (VA0 + 0xC00000)  /* a resident region in a host page with the CPU's data: its input */
@@ -343,7 +355,7 @@ static void cs_copy(Prog *p) {
 #define RT_Q    (VA0 + 0xE30000)   /* 16x16 RGBA8 at 2 */
 #define RT_X    (VA0 + 0xE40000)   /* 64x64 RGBA8 at 1.5: 96x96 */
 enum { VS_PASS = 0x0000, VS_CBUF = 0x0400, PS_COLOR = 0x0800, PS_TEXTURE = 0x0C00, CS_COPY_PROG = 0x1000, PS_ARRAY = 0x1400,
-       PS_CUBE_X = 0x1800, PS_CUBE_NZ = 0x1C00, PS_3D = 0x2000, PS_DUAL = 0x2400, PS_POSITION = 0x2800, PS_TEXEL = 0x2C00 };
+       PS_CUBE_X = 0x1800, PS_CUBE_NZ = 0x1C00, PS_3D = 0x2000, PS_DUAL = 0x2400, PS_POSITION = 0x2800, PS_TEXEL = 0x2C00, CS_CBUF = 0x3000 };
 
 static u32 regs[0x1000];
 static CbBinding cb[STAGES][18];
@@ -865,14 +877,17 @@ static void test_blit(void) {
     check(all, "the source scaled up twice, nearest (%08x at 9,13, want %08x)", px(9, 13), texel(4, 6, 0));
 }
 
-static void dispatch(u32 groups) {
+void gfx_gpu_unmapped(u64 va, u64 size);
+static CbBinding cs_cb3;   /* (dispatch_of's constant buffer 3: none at address 0) */
+static void dispatch_of(u32 program, u32 groups) {
     u32 q[64] = {0};
-    q[8] = CS_COPY_PROG;
+    q[8] = program;
     q[12] = groups; q[13] = 1 | 1 << 16;
     q[17] = 0;
     q[18] = 32u << 16; q[19] = 1 | 1 << 16;
     q[20] = 1;   /* constant buffer 0 */
     q[29] = (u32)CS_CB0; q[30] = (u32)(CS_CB0 >> 32) | 0x1000u << 15;
+    if (cs_cb3.address) { q[20] |= 1 << 3; q[35] = (u32)cs_cb3.address; q[36] = (u32)(cs_cb3.address >> 32) | cs_cb3.size << 15; }
     u32 r[0x1000] = {0};
     r[M_PROGRAM_REGION] = (u32)(CODE >> 32); r[M_PROGRAM_REGION + 1] = (u32)CODE;
     gpu_stat_batches++;
@@ -883,6 +898,79 @@ static void dispatch(u32 groups) {
         usleep(5000);
     }
     check(0, "a dispatch was never run");
+}
+static void dispatch(u32 groups) { dispatch_of(CS_COPY_PROG, groups); }
+
+/* Constant buffers shorter than what the programs read at fixed addresses (words 0xFF0 to 0xFFF of
+ * buffer 3): what is past the buffer's end, or not mapped, or of no buffer at all, reads as zero,
+ * whatever lies there in guest memory and whatever the upload memory held before. */
+static void test_short_constants(void) {
+    printf("constant buffers shorter than what the programs read\n");
+    static const struct { const char *what; u64 at; u32 size, words; } T[] = {
+        {"the whole buffer", CB3, 0x1000, 4}, {"64 KB bound", CB3, 0x10000, 4},
+        {"ends 4 bytes short", CB3, 0xFFC, 3}, {"ends 8 bytes short", CB3, 0xFF8, 2}, {"ends after the first word", CB3, 0xFF4, 1},
+        {"ends where the words begin", CB3, 0xFF0, 0}, {"a page less 256 bytes", CB3, 0xF00, 0}, {"16 bytes", CB3, 16, 0}, {"4 bytes", CB3, 4, 0},
+        {"no size", CB3, 0, 0}, {"no address", 0, 0x1000, 0}, {"no buffer", 0, 0, 0},
+        {"at an offset, whole", CB3 + 0x100, 0x1000, 4}, {"at an offset, 8 bytes short", CB3 + 0x100, 0xFF8, 2},
+        {"memory ends at the buffer's end", VA0 + GSIZE - 0x1000, 0x1000, 4},
+        {"memory ends 8 bytes before it", VA0 + GSIZE - 0xFF8, 0x1000, 2}, {"memory ends 8 bytes before, 64 KB bound", VA0 + GSIZE - 0xFF8, 0x10000, 2},
+        {"memory ends where the words begin", VA0 + GSIZE - 0xFF0, 0x1000, 0}, {"memory ends 256 bytes into it", VA0 + GSIZE - 0x100, 0x1000, 0},
+    };
+    float none[4] = {0};
+    u32 ones[4] = {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
+    u32 sb[8] = {(u32)CS_IN, (u32)(CS_IN >> 32), 1024, 0, (u32)CS_SHORT, (u32)(CS_SHORT >> 32), 1024, 0};
+    memset(mem(CS_CB0), 0, 0x1000);
+    memcpy(mem(CS_CB0 + SB_FIRST), sb, sizeof sb);
+    /* ones through the upload memory first: what a program reads past a buffer's end would show */
+    for (u32 o = 0; o < 0x40000; o += 16) memcpy(mem(CS_MANY + o), ones, 16);
+    setup(RT_K, 64, 64, 0, VS_PASS, PS_COLOR);
+    vertex(VERTS, 0, -1, -1, 0.5f, none); vertex(VERTS, 1, 3, -1, 0.5f, none); vertex(VERTS, 2, -1, 3, 0.5f, none);
+    stream(VERTS, 3);
+    regs[M_VERTEX_ATTRIBUTE(1)] = 1 | 0 << 7 | 0x01 << 21 | 7u << 27;
+    regs[M_VERTEX_STREAM(1)] = 16 | 1 << 12;
+    regs[M_VERTEX_STREAM(1) + 1] = (u32)(CS_MANY >> 32); regs[M_VERTEX_STREAM(1) + 2] = (u32)CS_MANY;
+    regs[M_VERTEX_STREAM_LIMIT(1)] = (u32)((CS_MANY + 0x40000 - 1) >> 32); regs[M_VERTEX_STREAM_LIMIT(1) + 1] = (u32)(CS_MANY + 0x40000 - 1);
+    regs[M_VERTEX_ARRAY_START] = 0; regs[M_VERTEX_ARRAY_COUNT] = 3;
+    int drawn = 0;
+    for (int i = 0; i < 512; i++) {   /* 128 MB, 256 KB at a time */
+        put32(CS_MANY, 0x3F800000 + i);   /* (not the bytes it had: uploaded again) */
+        gpu_stat_batches++;
+        drawn += draw(0);
+        if (i % 128 == 127) { read_rt(RT_K, 0); gfx_present(gpu_va_to_guest(RT_K), 64, 64); }
+    }
+    check(drawn == 512, "upload memory filled with ones (%d draws)", drawn);
+    for (int round = 0; round < 3; round++)   /* (again: the paths that keep or reuse what was uploaded) */
+        for (u32 i = 0; i < sizeof T / sizeof *T; i++) {
+            /* 1.0 in every word, before, in and after the buffer */
+            for (u32 o = 0; o < 0x12000; o += 16) memcpy(mem(CB3 + o), ones, 16);
+            for (u32 o = 0; o < 0x2000; o += 16) memcpy(mem(VA0 + GSIZE - 0x2000 + o), ones, 16);
+            gpu_stat_batches++;
+            setup(RT_K, 64, 64, 0, VS_CBUF, PS_COLOR);
+            vertex(VERTS, 0, -1, -1, 0.5f, none); vertex(VERTS, 1, 3, -1, 0.5f, none); vertex(VERTS, 2, -1, 3, 0.5f, none);
+            stream(VERTS, 3);
+            regs[M_VERTEX_ARRAY_START] = 0; regs[M_VERTEX_ARRAY_COUNT] = 3;
+            clear_color(0, 0.5f, 0.5f, 0.5f, 0.5f, 0xF);
+            cb[STAGE_VERTEX][3] = (CbBinding){CB3, 0x1000};   /* (a whole one first: the stage's memory then holds ones) */
+            draw(0);
+            clear_color(0, 0.5f, 0.5f, 0.5f, 0.5f, 0xF);
+            cb[STAGE_VERTEX][3] = (CbBinding){T[i].at, T[i].size};
+            draw(0);
+            read_rt(RT_K, 0);
+            u32 want = T[i].words == 4 ? 0xFFFFFFFFu : (1u << 8 * T[i].words) - 1;
+            check(px(20, 20) == want, "a draw, %s: %08x (want %08x)", T[i].what, px(20, 20), want);
+            cs_cb3 = (CbBinding){CB3, 0x1000};
+            dispatch_of(CS_CBUF, 1);
+            for (u32 k = 0; k < 4; k++) put32(CS_SHORT + 4 * k, 0x77777777);
+            cs_cb3 = (CbBinding){T[i].at, T[i].size};
+            gpu_stat_batches++;
+            dispatch_of(CS_CBUF, 1);
+            gfx_resident_flush(CS_SHORT, 16);
+            int ok = 1;
+            for (u32 k = 0; k < 4; k++) ok &= get32(CS_SHORT + 4 * k) == (k < T[i].words ? 0x3F800000u : 0);
+            check(ok, "a dispatch, %s: %08x %08x %08x %08x", T[i].what, get32(CS_SHORT), get32(CS_SHORT + 4), get32(CS_SHORT + 8), get32(CS_SHORT + 12));
+        }
+    cs_cb3 = (CbBinding){0};
+    gfx_gpu_unmapped(CS_SHORT, 0x1000);   /* (the region its results were kept in) */
 }
 
 static void test_compute(void) {
@@ -1237,7 +1325,7 @@ static void test_cache(void) {
         if (f) fclose(f);
     }
     if (d) closedir(d);
-    check(files == 13 && good == files, "%d MSL files written (13: 12 programs - ps_color for both vertex programs, whose outputs are "
+    check(files == 14 && good == files, "%d MSL files written (14: 13 programs - ps_color for both vertex programs, whose outputs are "
           "alike - and ps_color's alpha-tested variant), %d of them whole", files, good);
 }
 
@@ -1399,6 +1487,7 @@ int main(int argc, char **argv) {
         ps_color(&p); place(PS_COLOR, &p, 0);
         ps_texture(&p); place(PS_TEXTURE, &p, 0);
         cs_copy(&p); place(CS_COPY_PROG, &p, 1);
+        cs_cbuf(&p); place(CS_CBUF, &p, 1);
         ps_texture_at(&p, TEX_ARRAY_2D, 0.5f, 0.5f, 0, 2); place(PS_ARRAY, &p, 0);
         ps_texture_at(&p, TEX_CUBE, 1, 0, 0, 0); place(PS_CUBE_X, &p, 0);
         ps_texture_at(&p, TEX_CUBE, 0, 0, -1, 0); place(PS_CUBE_NZ, &p, 0);
@@ -1419,6 +1508,7 @@ int main(int argc, char **argv) {
         test_texture_types();
         test_targets_as_textures();
         test_kept_constants();
+        test_short_constants();
         test_state();
         test_dual_source();
         test_blit();

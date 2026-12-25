@@ -3079,8 +3079,9 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
         u32 size = cb[mstage][b].size;
         if (size > 0x10000) size = 0x10000;
         if (size > s->info.cbuf_extent[b]) size = s->info.cbuf_extent[b];   /* only what the program can read */
+        u32 least = s->info.cbuf_fixed[b] > 16 ? s->info.cbuf_fixed[b] : 16;   /* (and all it reads without a check, below) */
         View v = {0};
-        if (size >= 0x1000 && cb[mstage][b].address && !draw_logging && (v = kept_cb(cb[mstage][b].address, size)).b) {   /* big ones stay on the GPU */
+        if (size >= 0x1000 && size >= least && cb[mstage][b].address && !draw_logging && (v = kept_cb(cb[mstage][b].address, size)).b) {   /* big ones stay on the GPU */
             out->bt.cb[b] = bind_of(v);
             need(v.b, 0);
             continue;
@@ -3091,14 +3092,15 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
             gfx_stat_biggest_cb.extent = s->info.cbuf_extent[b];
             snprintf(gfx_stat_biggest_cb.shader, sizeof gfx_stat_biggest_cb.shader, "%s", s->name);
         }
-        if (cb[mstage][b].address && size && !draw_logging) {
+        if (cb[mstage][b].address && size && size >= s->info.cbuf_fixed[b] && !draw_logging) {
             v = upload_gpu(stage, b, cb[mstage][b].address, size);
             out->bt.cb[b] = bind_of(v);
             need(v.b, 0);
             continue;
         }
         if (cb[mstage][b].address && size) read_gpu(cb[mstage][b].address, size, data);
-        else { size = 16; memset(data, 0, 16); }
+        else size = 0;
+        if (size < least) { memset(data + size, 0, least - size); size = least; }   /* a buffer shorter than what is read at fixed addresses: zeros after it */
         if (size < 32) memset(data + size, 0, 32 - size);   /* (not the previous buffer's words: the log shows 8) */
         if (draw_logging) {
             const float *f = (const float *)data;
@@ -4327,7 +4329,9 @@ void gfx_dispatch(const u32 *regs, const u32 *q) {
         u32 size = cb[b].size > 0x10000 ? 0x10000 : cb[b].size;
         if (size > cs->info.cbuf_extent[b]) size = cs->info.cbuf_extent[b];
         if (cb[b].address && size) read_gpu(cb[b].address, size, data);
-        else { size = 16; memset(data, 0, 16); }
+        else size = 0;
+        u32 least = cs->info.cbuf_fixed[b] > 16 ? cs->info.cbuf_fixed[b] : 16;   /* (read without a check: bind_resources) */
+        if (size < least) { memset(data + size, 0, least - size); size = least; }
         View v = upload_raw(SHADER_COMPUTE, b, data, size);
         bt.cb[b] = bind_of(v);
         need(v.b, 0);

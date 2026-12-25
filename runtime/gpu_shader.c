@@ -233,6 +233,7 @@ typedef struct Ctx {
     int four_gathers;             /* a gather with an offset per texel as four gathers (vkd3d-shader, MSL) */
     int lod_long;                 /* TMML from the coordinates' derivatives (vkd3d-shader) */
     int sb_words;                 /* compute storage buffers as structured buffers of words (vkd3d-shader) */
+    int msl_new;                  /* MSL as of SHADER_CACHE_MSL_VERSION, not the one before (shader_msl_old) */
     int texel_bufs;               /* buffers only read as Buffer<uint>, indexed by word (glslang) */
     int exit_flag;                /* (glslang, in the dispatch loop) an exit leaves the loop and returns after it: emit_body */
     u32 tex_counter;              /* MSL: texture results' names (HLSL's count on across programs) */
@@ -254,6 +255,13 @@ static void line(Ctx *c, const char *fmt, ...) {
     c->body.n += indent + plen + 1;
     c->body.s[c->body.n] = '\0';
 }
+/* The instruction a line comes from, beside it: not in Metal's, whose compiler is given 14,000 of these texts at the set-up (SSBU_SHADER_NOTES=1: there too). */
+static int notes(const Ctx *c) {
+    static volatile int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_SHADER_NOTES"); on = e && *e == '1'; }
+    return !c->msl_new || on;
+}
+#define note(c, ...) do { if (notes(c)) line(c, __VA_ARGS__); } while (0)
 
 static void unsupported(Ctx *c, const Insn *in, const char *why) {
     if (!c->info->unsupported[0])
@@ -296,6 +304,10 @@ static const char *cbuf(Ctx *c, u32 bank, u32 offset) {
         u32 o = offset & ~15u, k = 0;
         while (k < c->info->sb_count && c->info->sb_offset[k] != o) k++;
         if (k == c->info->sb_count && k < 16) c->info->sb_offset[c->info->sb_count++] = o;
+    }
+    if (c->msl_new) {   /* (no check of its own for each: a third of what Metal's compiler had to do) */
+        if (c->info->cbuf_fixed[bank] < (offset & ~3u) + 4) c->info->cbuf_fixed[bank] = (offset & ~3u) + 4;
+        return tmp("cb%u.p[%uu]", bank, offset >> 2);
     }
     return c->texel_bufs ? tmp("cb%u[%uu]", bank, offset >> 2) : tmp("cb%u.Load(%uu)", bank, offset & ~3u);
 }
@@ -1508,7 +1520,7 @@ static void decode_program(Ctx *c, const u8 *prog, u32 size) {
 
 static void emit_guarded(Ctx *c, const Insn *in) {
     u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
-    line(c, "// %04x: %016llx %s%s%u %s", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p, OPS[in->op].name);
+    note(c, "// %04x: %016llx %s%s%u %s", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p, OPS[in->op].name);
     if (p == PT && neg) return;   /* never executes */
     int guarded = p != PT;
     if (guarded) { line(c, "if (%s) {", PRED(c, p, neg)); c->indent++; }
@@ -1519,7 +1531,7 @@ static void emit_guarded(Ctx *c, const Insn *in) {
 /* Emit one control-flow instruction in dispatch mode; returns 1 if it ends the block. */
 static int emit_flow(Ctx *c, const Insn *in, u32 next) {
     u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
-    line(c, "// %04x: %016llx %s%s%u %s (test %u)", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p,
+    note(c, "// %04x: %016llx %s%s%u %s (test %u)", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p,
          OPS[in->op].name, BITS(in->w, 0, 5));
     if (p == PT && neg) return 0;
     const char *cond;
@@ -1744,7 +1756,7 @@ static void ifs_block(Ctx *c, const Ifs *k, u32 b) {   /* its instructions but t
     u32 end = k->ends[b] ? k->ends[b] - 1 : k->start[b + 1];
     for (u32 i = k->start[b]; i < end; i++) {
         const Insn *in = &c->ins[i];
-        if (is_branchy(in->op) || in->op == OP_EXIT) line(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);   /* (SSY, PBK, one that never goes) */
+        if (is_branchy(in->op) || in->op == OP_EXIT) note(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);   /* (SSY, PBK, one that never goes) */
         else emit_guarded(c, in);
     }
 }
@@ -1758,7 +1770,7 @@ static void ifs_write(Ctx *c, const Ifs *k, u32 b, u32 stop) {
         flow_true(c, in, &cond);
         const char *guard = p == PT ? NULL : PRED(c, p, neg);
         if (strcmp(cond, "true")) guard = guard ? tmp("(%s && %s)", guard, cond) : cond;
-        line(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);
+        note(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);
         if (k->next[b] == join) line(c, "if (%s) {", guard);
         else {
             line(c, guard[0] == '!' && !strchr(guard, ' ') ? "if (%s) {" : "if (!%s) {", guard[0] == '!' && !strchr(guard, ' ') ? guard + 1 : guard);
@@ -1875,7 +1887,7 @@ static void emit_body(Ctx *c) {
             c->leader[i + 1] = 1;
     }
     resolve_stacks(c, ssy_target, pbk_target);
-    if (c->texel_bufs && emit_ifs(c)) {   /* (glslang's dialect: the others keep the loop their compilers were tried with) */
+    if ((c->texel_bufs || c->msl_new) && emit_ifs(c)) {   /* (glslang's dialect and Metal's: fxc keeps the loop it was tried with) */
         free(ssy_target);
         free(pbk_target);
         free(c->stack_to);
@@ -2384,9 +2396,17 @@ static void hlsl_out(Ctx *c, Str *out) {
 }
 
 /* ---- Metal Shading Language ------------------------------------------------------------- */
-static const char MSL_PRELUDE[] =
-    "#include <metal_stdlib>\n"
-    "using namespace metal;\n"
+int shader_msl_old(void) {
+    static volatile int old = -1;
+    if (old < 0) { const char *e = getenv("SSBU_MSL_OLD"); old = e && *e == '1'; }
+    return old;
+}
+static const char MSL_HEAD[] = "#include <metal_stdlib>\nusing namespace metal;\n";
+static const char MSL_CASTS[] =   /* (as functions: a tenth more to compile) */
+    "#define asfloat(x) as_type<float>(x)\n"
+    "#define asuint(x) as_type<uint>(x)\n"
+    "#define asint(x) as_type<int>(x)\n";
+static const char MSL_CASTS_OLD[] =
     "inline float asfloat(uint x) { return as_type<float>(x); }\n"
     "inline float asfloat(int x) { return as_type<float>(x); }\n"
     "inline float asfloat(float x) { return x; }\n"
@@ -2395,7 +2415,8 @@ static const char MSL_PRELUDE[] =
     "inline uint asuint(uint x) { return x; }\n"
     "inline int asint(uint x) { return as_type<int>(x); }\n"
     "inline int asint(float x) { return as_type<int>(x); }\n"
-    "inline int asint(int x) { return x; }\n"
+    "inline int asint(int x) { return x; }\n";
+static const char MSL_PRELUDE[] =
     "inline float f16tof32(uint x) { return float(as_type<half>(ushort(x & 0xFFFFu))); }\n"
     "inline uint f32tof16(float x) { return uint(as_type<ushort>(half(x))); }\n"
     "inline float mad(float a, float b, float c) { return fma(a, b, c); }\n"
@@ -2527,6 +2548,9 @@ static void msl_out(Ctx *c, Str *out) {
     ShaderInfo *info = c->info;
     int stage = c->stage;
     const char *body = c->body.s ? c->body.s : "";
+    put_bytes(out, MSL_HEAD, sizeof MSL_HEAD - 1);
+    if (c->msl_new) put_bytes(out, MSL_CASTS, sizeof MSL_CASTS - 1);
+    else put_bytes(out, MSL_CASTS_OLD, sizeof MSL_CASTS_OLD - 1);
     put_bytes(out, MSL_PRELUDE, sizeof MSL_PRELUDE - 1);
     put(out, "struct Binds_ { Bind_ cb[18]; Bind_ gm[16];%s };\n", stage == SHADER_VERTEX ? " Bind_ vb[32];" : "");
     if (info->ntex) put_bytes(out, MSL_TEXTURES, sizeof MSL_TEXTURES - 1);
@@ -2738,6 +2762,7 @@ static char *translate(int lang, const u8 *program, u32 size, int stage, u32 vs_
     Ctx ctx = {0}, *c = &ctx;
     c->lang = lang;
     c->msl = lang == SHADER_MSL;
+    c->msl_new = c->msl && !shader_msl_old();
     c->four_gathers = lang != SHADER_HLSL_FXC;
     c->lod_long = c->sb_words = lang == SHADER_HLSL_VKD3D || lang == SHADER_HLSL_GLSLANG;
     c->texel_bufs = lang == SHADER_HLSL_GLSLANG;

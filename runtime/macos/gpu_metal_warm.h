@@ -218,6 +218,7 @@ static int warm_pipe_take(Pipeline *p, int *quick) {
 }
 
 typedef struct OwnHead { char magic[8]; u32 size, version; } OwnHead;
+#define OWN_LIST_VERSION (SHADER_CACHE_VERSION * 100 + 3)   /* (the records name the game's programs, not our texts: Metal's dialect alone changing keeps them) */
 static FILE *own_file;
 
 /* (on a compiler thread) the game's own job made a pipeline: listed for this Mac's next start */
@@ -410,7 +411,7 @@ static void made_load(void) {
     memcpy(made_head.magic, "OSMTLMD1", 8);
     made_head.n = warm_nshipped;
     for (u32 i = 0; i < warm_nshipped; i++) made_head.list = made_head.list * 31 + warm_recs[i].sum;
-    snprintf(made_head.system, sizeof made_head.system, "%u %s %s", SHADER_CACHE_MSL_VERSION, dev.name.UTF8String, [NSProcessInfo processInfo].operatingSystemVersionString.UTF8String);
+    snprintf(made_head.system, sizeof made_head.system, "%u %s %s", shader_msl_version(), dev.name.UTF8String, [NSProcessInfo processInfo].operatingSystemVersionString.UTF8String);
     FILE *f = fopen(path, "rb");
     MadeHead h;
     if (f && fread(&h, sizeof h, 1, f) == 1 && !memcmp(&h, &made_head, sizeof h) && fread(warm_state, 1, warm_nshipped, f) == warm_nshipped) {
@@ -553,7 +554,7 @@ static DWORD WINAPI prewarm_main(void *unused) {
 
     /* the texts: the pack's, then the files the game wrote (those it used are made ready even when no list has them) */
     u32 npack = 0;
-    snprintf(path, sizeof path, "%s/ahead_m%u.pack", cache_dir(), SHADER_CACHE_MSL_VERSION);
+    snprintf(path, sizeof path, "%s/ahead_m%u.pack", cache_dir(), shader_msl_version());
     int fd = open(path, O_RDONLY);
     struct stat st;
     if (fd >= 0 && !fstat(fd, &st) && st.st_size > 16) {
@@ -578,7 +579,7 @@ static DWORD WINAPI prewarm_main(void *unused) {
     Found *found = NULL;
     u32 nfound = 0, cap = 0;
     char prefix[32];
-    snprintf(prefix, sizeof prefix, "m%u_", SHADER_CACHE_MSL_VERSION);
+    snprintf(prefix, sizeof prefix, "m%u_", shader_msl_version());
     DIR *d = opendir(cache_dir());
     for (struct dirent *e; d && (e = readdir(d));) {
         unsigned version, vs_outputs;
@@ -615,7 +616,7 @@ static DWORD WINAPI prewarm_main(void *unused) {
     else if (list || groups) fprintf(stderr, "[gfx] prewarm: media/vulkan_pipelines.warm is not a list this build reads\n");
     free(list);
     /* what this renderer draws with and that list has not (tools/mac/metal_first.py), in this Mac's own list's form */
-    OwnHead want = {"OSMTLPW", sizeof(WarmRec), SHADER_CACHE_MSL_VERSION};
+    OwnHead want = {"OSMTLPW", sizeof(WarmRec), OWN_LIST_VERSION};
     u8 *more = warm_file("media/metal_pipelines.more", &size);
     if (more && size >= sizeof want && !memcmp(more, &want, sizeof want))
         for (size_t at = sizeof want; at + sizeof(WarmRec) <= size; at += sizeof(WarmRec)) {
