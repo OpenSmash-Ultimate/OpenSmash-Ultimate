@@ -830,6 +830,16 @@ def shader_texts():
     return subprocess.Popen([sys.executable, os.path.join(REPO, "tools", "mac", "shader_ahead.py"), "--tree", PORT, "--if-needed"])
 
 
+def looked_over():
+    """macOS looks a new program over before its first start (some 5 s for this one, on one processor). That start is this one, which
+    does nothing, beside the shaders' texts: their preparation begins at once then. A process, or None; whatever comes of it, nothing depends on it."""
+    try:
+        return subprocess.Popen([EXE, "--warm-shaders", os.path.join(OUT, "no-cache"), "check"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
 FULL = False   # (a step failed on a full disk: the program ends with disk_room.EXIT, and build_game.py says so)
 
 
@@ -877,13 +887,21 @@ def main():
                 CLEAN.finish()   # (before the link, which reads them)
     free = disk_room.free_gb(PORT)
     late = free is not None and free < TOGETHER_GB   # (each has the room to itself)
-    texts, linked = None if late else shader_texts(), False   # (beside the link, which has one thread)
+    texts, linked, first = None if late else shader_texts(), False, None   # (beside the link, which has one thread)
     try:
         linked = link()
     finally:
         if late and linked:
             texts = shader_texts()
+        if texts and linked:
+            first = looked_over()
         gone = texts.wait() if texts else 0
+        if first:
+            try:
+                first.wait(30)
+            except subprocess.TimeoutExpired:
+                first.kill()
+                first.wait()
     if gone:
         print("the shaders were not prepared: the game makes each at its first draw, and the next setup tries again", file=sys.stderr)
     return linked

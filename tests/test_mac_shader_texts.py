@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -233,7 +234,32 @@ class ShadersMade(unittest.TestCase):
 
     def test_after_the_rest(self):
         source = (ROOT / "tools" / "build_game.py").read_text(encoding="utf-8")
-        self.assertIn("        mac_disk_space()\n        mac_shaders_made()\n", source)
+        self.assertIn("        mac_space_and_shaders()\n", source)
+
+    def test_beside_the_files_stored_compressed(self):
+        """Both at once, what the one says said after the other; with little room one after the other, and a fault of the one is not the other's."""
+        for free, want in ((50.0, ["shaders", "space", "shaders over"]), (None, ["shaders", "space", "shaders over"]),
+                           (3.0, ["space", "shaders", "shaders over"])):
+            did, begun, spaced = [], threading.Event(), threading.Event()
+
+            def space(tree=None, log=None):
+                if log:
+                    begun.wait(10)
+                did.append("space")
+                (log or build_game.log)("space said")
+                spaced.set()
+
+            def shaders():
+                did.append("shaders")
+                begun.set()
+                self.assertTrue(spaced.wait(10))
+                build_game.log("shaders said")
+                did.append("shaders over")
+            with mock.patch.object(disk_room, "free_gb", return_value=free), mock.patch.object(build_game, "mac_disk_space", space), \
+                    mock.patch.object(build_game, "mac_shaders_made", shaders), mock.patch.object(build_game, "log") as log:
+                build_game.mac_space_and_shaders()
+            self.assertEqual(did, want, free)
+            self.assertEqual([c.args[0] for c in log.call_args_list], ["space said", "shaders said"] if free == 3.0 else ["shaders said", "space said"])
 
 
 class FullDisk(unittest.TestCase):
@@ -270,6 +296,26 @@ class FullDisk(unittest.TestCase):
             self.assertEqual(build_mac.shader_texts.called, there > 4)
             self.assertEqual(texts.wait.called, there > 4)   # (not left running)
         return code
+
+    def test_the_program_started_once_beside_the_texts(self):
+        """(macOS looks it over then) after a link that worked, with the texts still being made; not waited for without end"""
+        for there, linked, starts, slow in ((50.0, True, 1, False), (50.0, True, 1, True), (50.0, False, 0, False), (3.0, True, 1, False)):
+            texts, first = mock.Mock(), mock.Mock()
+            texts.wait.return_value = 0
+            first.wait.side_effect = [build_mac.subprocess.TimeoutExpired("x", 30), 0] if slow else [0]
+            with tempfile.TemporaryDirectory() as t, mock.patch.multiple(
+                    build_mac, OUT=t, EXE="exe", FULL=False, SDL3_FRAMEWORK=t, modules=lambda: [1], use_tree=mock.Mock(), link=lambda: linked,
+                    shader_texts=mock.Mock(return_value=texts), print=mock.Mock(), create=True), \
+                    mock.patch.object(build_mac.subprocess, "Popen", return_value=first) as popen, \
+                    mock.patch.object(sys, "argv", ["build_mac.py", "--link-only"]), mock.patch.object(disk_room, "free_gb", return_value=there):
+                (Path(t) / "Headers").mkdir()
+                (Path(t) / "Headers" / "SDL.h").touch()
+                self.assertEqual(build_mac.ended(), 0 if linked else 1)
+            self.assertEqual(popen.call_count, starts)
+            self.assertEqual(first.kill.called, slow)
+            if starts:
+                self.assertEqual(popen.call_args.args[0][:2], ["exe", "--warm-shaders"])
+                self.assertEqual(popen.call_args.args[0][-1], "check")
 
     def test_noted_as_the_link_fails(self):
         """(what is taken away after it leaves room: build_game.py would see a disk with space)"""

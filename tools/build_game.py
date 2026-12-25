@@ -2263,8 +2263,7 @@ def build(a):
         except Exception as e:   # (an update cut short that left tools/compact.py out, say: the build still worked)
             log(f"  (nothing compressed: {e})")
     if MACOS and os.path.isfile(EXE):
-        mac_disk_space()
-        mac_shaders_made()
+        mac_space_and_shaders()
     # (Discord's files: tools/online_files.py)
     online_files(log)
     if LINUX:
@@ -2275,10 +2274,28 @@ def build(a):
         log("\nDone: build\\ssbu.exe is ready. Start the game with OpenSmash.exe.")
 
 
-def mac_disk_space(tree=None):
+def mac_space_and_shaders():
+    """macOS: the shaders, and beside their first seconds the files stored compressed (some 5 s, at a low priority; nothing of the
+    preparation reads them). With little room (4 GB) one after the other: the preparation counts the free space as it begins."""
+    import disk_room
+    free = disk_room.free_gb(ROOT)
+    if free is not None and free < 4:
+        mac_disk_space()
+        mac_shaders_made()
+        return
+    said = []
+    beside = threading.Thread(target=mac_disk_space, args=(None, said.append), daemon=True)
+    beside.start()
+    mac_shaders_made()
+    beside.join()
+    for line in said:
+        log(line)
+
+
+def mac_disk_space(tree=None, log=None):
     """macOS, after a build that worked, with "Save disk space" on: the modules' images and the fighters' files stored compressed
     (the objects are by then: tools/tidy.py), and the shader texts an older version made removed. Never a reason to fail the build."""
-    tree = tree or ROOT
+    tree, log = tree or ROOT, log or globals()["log"]
     try:
         import compact
         compact.run_from_env(tree, only=("nro", "images"), log=log)
