@@ -6693,9 +6693,33 @@ static void load_all_told(void) {
             ready, warm_nrecords + warm_dropped, n[0], n[1], n[2], n[3] + warm_dropped, (long)compiled_anew, (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
 }
 
+/* (Prepare Shaders' pass) A record another thread is at: a compute program, up to 5 s. This thread goes on with the next one and
+ * counts it in its group once it is made, at the latest as it ends, where it used to stand still: two of four processors for the
+ * first 38 s. The game's own threads wait as ever, and Windows' pass too. */
+#define WARM_PASSED 64
+typedef struct WarmPassed { LONG i; u32 g; } WarmPassed;
+static int warm_pass_by(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    return vk_warm_only();
+#endif
+}
+static u32 warm_passed_count(WarmPassed *p, u32 n, int all) {
+    u32 k = 0;
+    for (u32 j = 0; j < n; j++) {
+        while (all && warm_taken[p[j].i] == 1) Sleep(1);
+        if (warm_taken[p[j].i] == 1) p[k++] = p[j];
+        else if (p[j].g < warm_ngroups) InterlockedIncrement(&warm_groups[p[j].g].done);
+    }
+    return k;
+}
+
 static DWORD WINAPI warm_main(void *arg) {
     u32 id = (u32)(uintptr_t)arg;
     int worker = id < warm_threads_bg;
+    WarmPassed passed[WARM_PASSED];
+    u32 npassed = 0;
     /* (Prepare Shaders' last pipelines: two threads begin with the compute programs, up to 5 s each, which would otherwise be what
      * the step ends on, a few threads busy and the others done. Their groups find them made.) */
     static volatile LONG compute_next;
@@ -6713,6 +6737,7 @@ again:
             if (!warm_workers && InterlockedCompareExchange(&warm_workers, 1, 0) == 0) worker = 1;   /* (no worker left: this one) */
             continue;
         }
+        if (npassed) npassed = warm_passed_count(passed, npassed, 0);
         u32 g = 0, a;
         InterlockedIncrement(&warm_busy);   /* (before it takes one: memory_cleanup waits until no thread is at one) */
         if ((warm_parked != 2 || warm_urgent) && again_take(&a)) {
@@ -6743,11 +6768,13 @@ again:
             InterlockedDecrement(&warm_busy);
         } else {
             InterlockedDecrement(&warm_busy);
+            if (warm_taken[i] == 1 && npassed < WARM_PASSED && warm_pass_by()) { passed[npassed++] = (WarmPassed){i, g}; continue; }
             while (warm_taken[i] == 1) Sleep(1);
         }
         if (g < warm_ngroups) InterlockedIncrement(&warm_groups[g].done);   /* (not: one of no group, noted_probe's) */
         warm_note_early();
     }
+    npassed = warm_passed_count(passed, npassed, 1);
     if (worker) { InterlockedDecrement(&warm_workers); worker = 0; }
     if (!InterlockedDecrement(&warm_running)) {
         /* (the last one out: a pair wanted since this thread found nothing left is made by it - vk_match_want saw threads
