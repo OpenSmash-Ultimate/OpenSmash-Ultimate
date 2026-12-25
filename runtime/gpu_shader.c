@@ -306,7 +306,9 @@ static const char *cbuf(Ctx *c, u32 bank, u32 offset) {
         if (k == c->info->sb_count && k < 16) c->info->sb_offset[c->info->sb_count++] = o;
     }
     if (c->msl_new) {   /* (no check of its own for each: a third of what Metal's compiler had to do) */
+#ifdef __APPLE__
         if (c->info->cbuf_fixed[bank] < (offset & ~3u) + 4) c->info->cbuf_fixed[bank] = (offset & ~3u) + 4;
+#endif
         return tmp("cb%u.p[%uu]", bank, offset >> 2);
     }
     return c->texel_bufs ? tmp("cb%u[%uu]", bank, offset >> 2) : tmp("cb%u.Load(%uu)", bank, offset & ~3u);

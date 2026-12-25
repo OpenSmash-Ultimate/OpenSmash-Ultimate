@@ -24,7 +24,9 @@ typedef struct ShaderInfo {
     int stage;
     u32 cbuf_mask;                 /* constant buffer slots read */
     u32 cbuf_extent[18];           /* bytes of each read at most (~0u: indexed, so all of it) */
+#ifdef __APPLE__   /* (Windows and Linux keep this structure on disk: theirs stays as it was) */
     u32 cbuf_fixed[18];            /* MSL: bytes of each its fixed addresses need, read without a check: the renderer binds as many, zeros past the buffer's own end */
+#endif
     u32 inputs;                    /* generic attributes read (vertex: from streams; pixel: interpolated) */
     u32 outputs;                   /* vertex: generic attributes written */
     u8 interp[32];                 /* pixel: per generic input, 1 flat, 2 perspective, 3 linear */
