@@ -222,6 +222,7 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
             Path(tmp, 'build', 'ssbu.exe').write_bytes(b'current game')
+            Path(tmp, 'build', 'ssbu_game.dll').write_bytes(b'current game')
             run = (f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
                    "$global:calls = [Collections.Generic.List[string]]::new(); "
                    "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
@@ -230,7 +231,7 @@ class InstallerDecisionTests(unittest.TestCase):
                           "$r = Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' }; "
                           "'RESULT: ' + $r; 'CALLS: ' + ($global:calls -join '|')")
             # (--std-plugins: the standard plugins are listed before the build, SSBU_PLUGINS_FIRST)
-            self.assertIn('build_game.py --game D:\\Game --keys D:\\Keys --no-firmware --std-plugins --prepare-only', out)
+            self.assertIn('build_game.py --game D:\\Game --keys D:\\Keys --no-firmware --std-plugins --game-dll --prepare-only', out)
             self.assertIn('RESULT: True', out)
             self.assertNotIn('run OpenSmash.exe again', out)
 
@@ -558,6 +559,7 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
             Path(tmp, 'build', 'ssbu.exe').write_bytes(b'current game')
+            Path(tmp, 'build', 'ssbu_game.dll').write_bytes(b'current game')
             out = ps_text(f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
                           "function Invoke-Python { return 0 }; "
                           "Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } | Out-Null")
