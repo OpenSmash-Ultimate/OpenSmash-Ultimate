@@ -139,7 +139,12 @@ CHECK_CFLAGS = [*base_cflags(isa.ANY), "/I", RUNTIME]
 # The generated C's flags: it includes recomp.h or module.h, which read none of the runtime's defines and
 # include folders added to CFLAGS below (SDL3, libopus, libvpx). So their coming and going compiles the
 # runtime again (minutes), not the game (hours: tools/objcache.py keys each object on its command).
-GAME_CFLAGS = [*BASE_CFLAGS, *NARROW, "/I", RUNTIME]
+# And no loops made into vector ones by clang: the width above is a wish only, and its loops over the game's tables kept 32-byte
+# values over a write to the game's memory all the same (main+0x523a80: which slots are in use). With this none of the game's
+# functions has a 32-byte register (tools/upper_halves_check.py looks, before a release). It changes no result: nothing here
+# lets clang reorder floats, in a loop or out of one.
+GAME_NARROW = [*NARROW, "/clang:-fno-vectorize"] if NARROW else []
+GAME_CFLAGS = [*BASE_CFLAGS, *GAME_NARROW, "/I", RUNTIME]
 # Linking through clang-cl: with lld-link when it is next to clang-cl (else Visual Studio's link.exe),
 # and LINK_OPTIONS after /link. With deps\msvc both are given the system root. clang-cl, given
 # /winsysroot, hands lld-link the root's library folders (-libpath:). lld-link, given /winsysroot:,

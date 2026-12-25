@@ -2,6 +2,9 @@
 fault's handler here looks at the very instruction that faulted, as the rollback's page handler gets it: with the mend no copy or
 fill of the C library's, and none the compiler makes with the game's flags, is a 32-byte one; without it they are, so the test
 would see one. And the bytes come out right both ways. No game."""
+import contextlib
+import importlib.util
+import io
 import os
 import re
 import subprocess
@@ -15,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import cc
 import game_dll
+import upper_halves_check
 from test_rb_net import HAVE_CLANG
 
 SOURCE = r'''
@@ -55,14 +59,21 @@ int main(int argc, char **argv) {
 }
 '''
 
+LOOPS = r'''
+typedef unsigned long long u64; typedef unsigned u32;
+u64 slot(u64 p, u64 end, u32 used) { for (; p != end; p += 8) if ((used >> ((0 - (u32)((end - p) >> 3)) & 31)) & 1) break; return p; }
+void bytes(unsigned char *d, int n) { for (int i = 0; i < n; i++) d[i] = (unsigned char)((u64)i * 0x123456789ull >> 32); }
+u32 plain(u32 a) { return a * 3; }
+'''
+
 
 @unittest.skipUnless(os.name == 'nt' and HAVE_CLANG, "Windows' C library, with clang-cl")
 class UpperHalves(unittest.TestCase):
     def build(self, folder, narrow):
         src, exe = os.path.join(folder, 't.c'), os.path.join(folder, f't{narrow}.exe')
         Path(src).write_text(SOURCE, encoding='utf-8')
-        wide = [f for f in cc.GAME_CFLAGS if f not in cc.NARROW]
-        flags = [*wide, *cc.NARROW] if narrow else wide
+        wide = [f for f in cc.GAME_CFLAGS if f not in cc.GAME_NARROW]
+        flags = [*wide, *cc.GAME_NARROW] if narrow else wide
         r = subprocess.run([cc.CLANG, '/nologo', '/O2', *cc.LINK_FLAGS, *flags, '/I', str(ROOT / 'runtime'), src, '/Fe' + exe, '/Fo' + folder + os.sep,
                             '/link', *cc.LINK_OPTIONS], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -91,10 +102,34 @@ class UpperHalves(unittest.TestCase):
 
     def test_wired(self):
         self.assertEqual(cc.NARROW, ['/clang:-mprefer-vector-width=128', '/clang:-fno-slp-vectorize'])
-        for flags in (cc.GAME_CFLAGS, cc.CFLAGS):
-            self.assertEqual([f for f in flags if f in cc.NARROW], cc.NARROW)
+        self.assertEqual(cc.GAME_NARROW, [*cc.NARROW, '/clang:-fno-vectorize'])
+        self.assertEqual([f for f in cc.GAME_CFLAGS if f in cc.GAME_NARROW], cc.GAME_NARROW)
+        self.assertEqual([f for f in cc.CFLAGS if f in cc.GAME_NARROW], cc.NARROW)
         self.assertIn('#include "upper_halves.h"\n', (ROOT / 'runtime' / 'host.c').read_text(encoding='utf-8'))
         self.assertIn('#include "upper_halves.h"', game_dll.tables_text(str(ROOT / 'runtime')))
+
+    @unittest.skipUnless(cc.ISA == 'avx2', 'a build for AVX2')
+    @unittest.skipUnless(importlib.util.find_spec('capstone'), 'no capstone')
+    def test_no_wide_register(self):
+        """Loops of the kinds the width alone left 32 bytes wide in the game's C: none has a ymm register with the game's flags, and
+        the release check finds them, by name, in an install compiled without the last one."""
+        with tempfile.TemporaryDirectory(prefix='upperhalves ') as folder:
+            main = os.path.join(folder, 'build', 'main')
+            os.makedirs(main)
+            src = os.path.join(folder, 'loops.c')
+            Path(src).write_text(LOOPS, encoding='utf-8')
+            for flags, expected in ((cc.GAME_CFLAGS, []), ([f for f in cc.GAME_CFLAGS if f != '/clang:-fno-vectorize'], ['bytes', 'slot'])):
+                for name in ('g0000.obj', 'g0001_occ.obj'):   # (our own compiler's are not looked at)
+                    r = subprocess.run([cc.CLANG, '/nologo', '/c', '/O2', *flags, src, '/Fo' + os.path.join(main, name)], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                objects, read, bad = upper_halves_check.check(folder, jobs=1)
+                self.assertEqual((objects, read), (1, 3))
+                self.assertEqual(sorted(name for _, name, _ in bad), expected)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(upper_halves_check.main([folder]), 1 if expected else 0)
+            os.remove(os.path.join(main, 'g0000.obj'))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(upper_halves_check.main([folder]), 2)   # (nothing read is not a pass)
 
 
 if __name__ == '__main__':
