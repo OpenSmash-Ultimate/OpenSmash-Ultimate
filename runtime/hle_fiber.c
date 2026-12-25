@@ -72,8 +72,13 @@ volatile int rb_keep_fibers;   /* (rollback netplay, SSBU_RB: hle_rb_state.c set
  *  - no snapshot is alive,
  *  - its slot has another host fiber by now, or the slot is gone (a load to before it was made): no switch can find it,
  *  - and no thread is on it. `on` counts the threads on it or being switched to or away from it, as Fib.running does, but a load
- *    does not put it back to the state's: it says what the threads really stand on. */
-struct Host { LPVOID fiber; Fib *f; int on; };
+ *    does not put it back to the state's: it says what the threads really stand on.
+ * In a fight a state is always alive, and some 2,000 a minute piled up there until its end: 1.2 GB committed in 7 minutes, and on
+ * Linux the end of the game ("cannot create a host fiber") after some 16. (SSBU_RB_FIBER_FIGHT, on unless 0: they wait for the
+ * fight's end) So a record also says how many snapshots had been taken when its fiber was made and when its slot let it go:
+ * those in between name it, no other does. With none of them alive it goes, a few a frame (fiber_rb_sweep_states). Not "let go
+ * before the oldest state alive": a player with a good line hardly saves, and the oldest state stays for minutes. */
+struct Host { LPVOID fiber; Fib *f; int on; u64 made_no, left_no; };
 static Host **hosts;          /* (lock) every one made and not deleted yet */
 static u32 nhosts, hosts_cap;
 static int fsnaps;            /* (lock) snapshots alive (fiber_rb_save .. fiber_rb_free) */
@@ -81,6 +86,12 @@ static int sweep_due;         /* (lock) one was left behind since the last sweep
 static u32 sweep_at;          /* (lock) where that sweep is */
 static void sweep_wanted(void) { sweep_due = 1; sweep_at = 0; }   /* (lock held) */
 static u64 swept, swept_bytes;   /* deleted by the sweeps so far */
+#define SNAPS_MAX 80             /* (the ring has 64 at most) */
+static u64 snap_no;              /* (lock) snapshots taken so far; the newest one's number. Never set back */
+static u64 snaps_no[SNAPS_MAX];  /* (lock) those alive */
+static u32 nsnaps_no, snaps_more;   /* (lock) snaps_more: alive with no room above: then every one is taken for named */
+static u32 fight_at;             /* (lock) where fiber_rb_sweep_states goes on */
+static struct { u32 n, points, most, top; u64 bytes; double ms, worst; } fight_now;
 static struct { u32 n, steps; u64 bytes; double ms, worst; } sweep_now;
 static __declspec(thread) Host *left_host;   /* what this thread last switched away from, with `left` */
 static int fiber_free_want = -1;
@@ -89,12 +100,42 @@ static int fiber_free_on(void) {
     return fiber_free_want;
 }
 static int hosts_kept(void) { return fiber_free_on() ? fsnaps != 0 : rb_keep_fibers; }   /* (lock held) */
+static int fight_free_want = -1;
+static int fight_free_on(void) {
+    if (fight_free_want < 0) { const char *e = getenv("SSBU_RB_FIBER_FIGHT"); fight_free_want = !(e && *e == '0'); }
+    return fight_free_want && fiber_free_on();
+}
+static u64 snap_in(void) {   /* (lock held, and kept until the slots are copied: a fiber made in between would be named and not count so) a snapshot's number */
+    fsnaps++;
+    u64 no = ++snap_no;
+    if (nsnaps_no < SNAPS_MAX) snaps_no[nsnaps_no++] = no; else snaps_more++;
+    return no;
+}
+static void snap_out(u64 no) {   /* (lock held) */
+    fsnaps--;
+    u32 i = 0;
+    while (i < nsnaps_no && snaps_no[i] != no) i++;
+    if (i < nsnaps_no) snaps_no[i] = snaps_no[--nsnaps_no]; else snaps_more--;
+}
+/* (lock held) A snapshot alive has h, which no slot has any more, as a slot's own. */
+static int host_in_state(const Host *h) {
+    if (snaps_more) return 1;
+    for (u32 i = 0; i < nsnaps_no; i++) if (snaps_no[i] > h->made_no && snaps_no[i] <= h->left_no) return 1;
+    return 0;
+}
+/* (lock held) Record i out of the list. */
+static void host_out(u32 i) {
+    free(hosts[i]);
+    if (i < sweep_at) { hosts[i] = hosts[--sweep_at]; i = sweep_at; }   /* (between two steps of a sweep: the last one, not looked at yet, must not go where it has been) */
+    hosts[i] = hosts[--nhosts];
+}
 /* The record of a host fiber just made for f, which this thread switches to next: on it already. */
 static void host_made(Fib *f, LPVOID fiber) {
     Host *h = calloc(1, sizeof *h);
     if (!h) rt_fatal("no memory for a host fiber's record");
-    h->fiber = fiber; h->f = f; h->on = 1;
+    h->fiber = fiber; h->f = f; h->on = 1; h->left_no = ~0ull;
     AcquireSRWLockExclusive(&lock);
+    h->made_no = snap_no;
     if (nhosts == hosts_cap) {
         u32 cap = hosts_cap ? hosts_cap * 2 : 1024;
         Host **v = realloc(hosts, sizeof *v * cap);
@@ -102,7 +143,8 @@ static void host_made(Fib *f, LPVOID fiber) {
         hosts = v; hosts_cap = cap;
     }
     hosts[nhosts++] = h;
-    if (f->made) sweep_wanted();   /* (the slot's old one, kept for a state or with a thread still on it) */
+    if (nhosts > fight_now.top) fight_now.top = nhosts;
+    if (f->made) { f->made->left_no = snap_no; sweep_wanted(); }   /* (the slot's old one, kept for a state or with a thread still on it) */
     f->made = h; f->host = fiber;
     ReleaseSRWLockExclusive(&lock);
 }
@@ -112,9 +154,7 @@ static LPVOID host_take(Fib *f) {
     if (!h || h->on) return NULL;
     for (u32 i = nhosts; i--;) if (hosts[i] == h) {
         LPVOID fiber = h->fiber;
-        if (i < sweep_at) { hosts[i] = hosts[--sweep_at]; i = sweep_at; }   /* (between two steps of a sweep: the last one, not looked at yet, must not go where it has been) */
-        hosts[i] = hosts[--nhosts];
-        free(h);
+        host_out(i);
         f->made = NULL; f->host = NULL;
         return fiber;
     }
@@ -148,7 +188,13 @@ static u64 host_bytes(LPVOID fiber) {
 u32 fiber_rb_sweep(u32 most) {
     LPVOID gone[64];
     u32 n = 0, on = 0, over = 0;
-    if (!sweep_due || fsnaps || !fiber_free_on()) return 0;   /* (looked at again under the lock) */
+    if (fsnaps || !fiber_free_on()) return 0;   /* (looked at again under the lock) */
+    if (fight_now.n) {
+        fprintf(stderr, "[rb] fiber stacks given back while states were alive: %u (%.1f MB) at %u safe points, %u at most at one, %.1f ms, the longest %.2f ms; at most %u stacks at once\n",
+                fight_now.n, (double)fight_now.bytes / 1e6, fight_now.points, fight_now.most, fight_now.ms, fight_now.worst, fight_now.top);
+        memset(&fight_now, 0, sizeof fight_now);
+    }
+    if (!sweep_due) return 0;
     if (most > 64) most = 64;
     LARGE_INTEGER q, a, b;
     QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a);
@@ -159,8 +205,7 @@ u32 fiber_rb_sweep(u32 most) {
             if (host_named(h)) { sweep_at++; continue; }
             if (h->on) { on++; sweep_at++; continue; }
             gone[n++] = h->fiber;
-            hosts[sweep_at] = hosts[--nhosts];   /* (the last one here: looked at next) */
-            free(h);
+            host_out(sweep_at);   /* (the last one here: looked at next) */
         }
         if (sweep_at >= nhosts) { sweep_at = 0; sweep_due = 0; over = 1; }
     }
@@ -178,6 +223,37 @@ u32 fiber_rb_sweep(u32 most) {
                     sweep_now.n, (double)sweep_now.bytes / 1e6, sweep_now.steps, sweep_now.ms, sweep_now.worst, nhosts, on, (unsigned long long)swept, (double)swept_bytes / 1e6);
         memset(&sweep_now, 0, sizeof sweep_now);
     }
+    return n;
+}
+
+/* (hle_rb_core.c) With states alive: up to `most` (8 at most) of those no state alive has deleted; how many. A few records looked at
+ * a call, on from where the last one stopped. In a fight at a frame's own safe point once this game's pads are sent, never in the
+ * frames of a rollback or with one waiting. */
+u32 fiber_rb_sweep_states(u32 most) {
+    LPVOID gone[8];
+    u32 n = 0;
+    if (!fsnaps || !fight_free_on()) return 0;
+    if (most > 8) most = 8;
+    LARGE_INTEGER q, a, b;
+    QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a);
+    AcquireSRWLockExclusive(&lock);
+    for (u32 looks = nhosts < 256 ? nhosts : 256; looks && n < most; looks--) {
+        if (fight_at >= nhosts) fight_at = 0;
+        Host *h = hosts[fight_at];
+        if (host_named(h) || h->on || host_in_state(h)) { fight_at++; continue; }
+        gone[n++] = h->fiber;
+        host_out(fight_at);
+    }
+    ReleaseSRWLockExclusive(&lock);
+    if (!n) return 0;
+    u64 bytes = 0;
+    for (u32 i = 0; i < n; i++) { bytes += host_bytes(gone[i]); DeleteFiber(gone[i]); }   /* (no slot, state or thread has them) */
+    QueryPerformanceCounter(&b);
+    double ms = (double)(b.QuadPart - a.QuadPart) * 1e3 / (double)q.QuadPart;
+    swept += n; swept_bytes += bytes;
+    fight_now.n += n; fight_now.bytes += bytes; fight_now.points++; fight_now.ms += ms;
+    if (n > fight_now.most) fight_now.most = n;
+    if (ms > fight_now.worst) fight_now.worst = ms;
     return n;
 }
 
@@ -235,7 +311,7 @@ void fiber_rb_census(u32 *live, u32 *running) {
  * fiber is a thread's: its stack is saved with that thread (hle_rb_state.c). */
 #define RB_FIBER_BLOCK 0x500
 typedef struct FSave { Fib f; Cpu cpu; u8 blk[RB_FIBER_BLOCK]; u8 *stack; u64 rsp, n; int lost; } FSave;   /* lost: switched away, its stack not saved */
-typedef struct FSnap { u32 fib_count, nspare; Fib **spare; u64 started, reclaim_at, reclaimed; FSave *v; u64 bytes; u32 vcap; } FSnap;   /* vcap: SSBU_RB_KPOOL */
+typedef struct FSnap { u32 fib_count, nspare; Fib **spare; u64 started, reclaim_at, reclaimed; FSave *v; u64 bytes, no; u32 vcap; } FSnap;   /* vcap: SSBU_RB_KPOOL */
 /* SSBU_RB_KPOOL=1 (OpenSmash runtime round 5, default off; kernel.c's too): a freed state's records (FSnap and its array of FSave,
  * some KB a fiber slot) are kept, up to FPOOL_MAX, and the next save fills them again: a calloc of the array at every save, fresh
  * from the system, cost ~0.15-0.2 ms a save in a fight. */
@@ -261,8 +337,8 @@ void *fiber_rb_save(u64 *bytes, u32 *suspended, const u64 *live, u32 nlive, u32 
     if (fpool_want) { AcquireSRWLockExclusive(&fpool_lock); if (fpool_n) s = fpool[--fpool_n]; ReleaseSRWLockExclusive(&fpool_lock); }
     FSave *keep_v = s ? s->v : NULL; u32 keep_cap = s ? s->vcap : 0;
     if (s) memset(s, 0, sizeof *s); else s = calloc(1, sizeof *s);
-    AcquireSRWLockExclusive(&lock); fsnaps++; ReleaseSRWLockExclusive(&lock);   /* (from here on nothing it names is deleted) */
-    AcquireSRWLockShared(&lock);
+    AcquireSRWLockExclusive(&lock);
+    s->no = snap_in();   /* (from here on nothing it names is deleted) */
     s->fib_count = fib_count; s->nspare = nspare; s->started = started; s->reclaim_at = reclaim_at; s->reclaimed = reclaimed;
     s->spare = malloc(sizeof *s->spare * (nspare + 1));
     memcpy(s->spare, spare, sizeof *spare * nspare);
@@ -289,7 +365,7 @@ void *fiber_rb_save(u64 *bytes, u32 *suspended, const u64 *live, u32 nlive, u32 
         s->bytes += v->n + RB_FIBER_BLOCK;
         ++*suspended;
     }
-    ReleaseSRWLockShared(&lock);
+    ReleaseSRWLockExclusive(&lock);
     *bytes = s->bytes;
     return s;
 }
@@ -323,6 +399,7 @@ void fiber_rb_load(const void *p, const u64 *live, u32 nlive, u32 *skipped) {
     for (u32 i = 0; i < s->fib_count; i++) {
         const FSave *v = &s->v[i];
         Fib *f = fibs[i];
+        if (f->made && f->made != v->f.made) f->made->left_no = snap_no;   /* (the one back is named by its slot again: its own number counts once that lets it go) */
         *f = v->f;
         *f->cpu = v->cpu;
         if (v->stack && stack_in_use(v->blk, live, nlive)) {
@@ -341,6 +418,7 @@ void fiber_rb_load(const void *p, const u64 *live, u32 nlive, u32 *skipped) {
             memcpy((void *)(uintptr_t)v->rsp, v->stack, v->n);
         }
     }
+    for (u32 i = s->fib_count; i < fib_count; i++) if (fibs[i]->made) fibs[i]->made->left_no = snap_no;
     fib_count = s->fib_count; nspare = s->nspare; started = s->started; reclaim_at = s->reclaim_at; reclaimed = s->reclaimed;
     memcpy(spare, s->spare, sizeof *spare * nspare);
     sweep_wanted();   /* (the host fibers made since that state: no slot has them any more) */
@@ -350,7 +428,7 @@ void fiber_rb_load(const void *p, const u64 *live, u32 nlive, u32 *skipped) {
 void fiber_rb_free(void *p) {
     FSnap *s = p;
     if (!s) return;
-    AcquireSRWLockExclusive(&lock); fsnaps--; ReleaseSRWLockExclusive(&lock);
+    AcquireSRWLockExclusive(&lock); snap_out(s->no); ReleaseSRWLockExclusive(&lock);
     for (u32 i = 0; i < s->fib_count; i++) free(s->v[i].stack);
     free(s->spare); s->spare = NULL;
     if (fpool_want > 0) {

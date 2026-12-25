@@ -384,7 +384,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             { void kernel_dcd_hold(int on); kernel_dcd_hold(0); }   /* (kernel.c SSBU_DCDEFER_ALL: kept outside a fight again from now on) */
             if (hold) sd_hold_arm(c);
         } else { if (sd_holding) sd_hold_frame(c); rb_shadow_drop_step(); }
-        { u32 fiber_rb_sweep(u32 most); fiber_rb_sweep(64); }   /* (hle_fiber.c SSBU_RB_FIBER_FREE: the stacks kept for the states, once none is alive) */
+        { u32 fiber_rb_sweep(u32 most), fiber_rb_sweep_states(u32 most); fiber_rb_sweep(64); fiber_rb_sweep_states(8); }   /* (hle_fiber.c SSBU_RB_FIBER_FREE: the stacks kept for the states, once none is alive) */
         return;
     }
     double t = now_ms();
@@ -3465,6 +3465,7 @@ static void net_step(Cpu *c, u64 frame) {
      * spared a save of every page its frames wrote (7-9 ms at 120 ms one way). SSBU_RB_RERUN_LAST_SAVE=1: saved. Also when the
      * catch-up kept no state of its own (the default, above): the next frame saves; SSBU_RB_RERUN_LAST_DEFER=0: saved
      * then, as before.) */
+    int caught_up;
     {   static int last_save = -1;
         if (last_save < 0) { const char *e = getenv("SSBU_RB_RERUN_LAST_SAVE"); last_save = e && *e == '1'; }
         static int last_defer = -1;
@@ -3474,7 +3475,7 @@ static void net_step(Cpu *c, u64 frame) {
             kernel_rb_census(c->thread, &alive, &waiting, &sleeping, busy, 0, &nbusy);
             if (alive == rb_ring_threads(0)) { skip_save = 1; net_saves_after_catch++; }
         }
-        catch_last = 0;
+        caught_up = catch_last; catch_last = 0;
     }
     if (io_force_save && rb_fast <= 0) { skip_save = 0; io_force_save = 0; }   /* (SSBU_RB_IO_BARRIER: the state after the event) */
     if (skip_save) { net_saves_skipped++; rb_save_ms[0] = rb_save_ms[1] = rb_save_ms[2] = 0; bn_mark("nosave", key); }
@@ -3509,6 +3510,7 @@ static void net_step(Cpu *c, u64 frame) {
         gen_step(key);
         if (early_send_on() == 1 && early_key && early_key + 1 == key) early_skipped++;   /* (SSBU_RB_EARLY_SEND: sent at the frame's first read) */
         else net_send(key);
+        { u32 fiber_rb_sweep_states(u32 most); if (!caught_up && !rbn_peek_mismatch()) fiber_rb_sweep_states(2); }   /* (hle_fiber.c SSBU_RB_FIBER_FIGHT: stacks no state has any more; not in a rollback's last frame, nor with one waiting) */
         net_gone_check(key, 0);
         rb_io_gate(key);   /* (SSBU_RB_IO_BARRIER: a guest thread's irreversible event let go here) */
         if (!rbn_can_run(key + 1)) {
@@ -7315,6 +7317,7 @@ int runahead_point(Cpu *c, u64 frame) {
         ra_trace(c, 'R', key);   /* (a normal frame's state, or R's start: real) */
         if (ra.phase == RA_REAL) ra_t_start = now_ms();
     }
+    if (act != RA_LOAD) { u32 fiber_rb_sweep_states(u32 most); fiber_rb_sweep_states(2); }   /* (hle_fiber.c: a load a frame leaves stacks behind here too) */
     ra_next(c, key, hide);
     return 1;
 }
