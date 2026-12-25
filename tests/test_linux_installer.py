@@ -161,6 +161,11 @@ class UpdateTests(unittest.TestCase):
 
 
 class SystemTests(unittest.TestCase):
+    @staticmethod
+    def no_kit():
+        """As if OpenSmash's own build kit were nowhere: the folder these tests run in may have it (deps/linux-kit)."""
+        return unittest.mock.patch.multiple(il.kit, here=lambda: False, offered=lambda: False)
+
     def test_package_manager(self):
         def pm(text, have=lambda tool: True):
             return il.package_manager(il.os_release(text), have)
@@ -238,6 +243,7 @@ class SystemTests(unittest.TestCase):
                                           vulkan_ready=lambda: True, info=lambda text: None, step=lambda text: None,
                                           read_only=lambda path='/usr': False, missing_headers=lambda m, exists: [],
                                           build_tools=lambda: set(have), gpu_vendors=lambda: list(vendors)), \
+                self.no_kit(), \
                 unittest.mock.patch('shutil.which', return_value='/usr/bin/x'), \
                 unittest.mock.patch('os.path.exists', side_effect=lambda p: there.get(p, False)):
             il.step_packages(a)
@@ -319,6 +325,7 @@ class SystemTests(unittest.TestCase):
                                           build_tools=set,
                                           missing_headers=lambda m, exists: [(h, by[m]) for h, by in il.HEADERS.items()
                                                                              if h in gone]), \
+                self.no_kit(), \
                 unittest.mock.patch('shutil.which', return_value='/usr/bin/pacman'), \
                 unittest.mock.patch('os.path.exists', return_value=False):
             il.step_packages(types.SimpleNamespace(no_packages=no_packages, dry_run=False, host_packages=False))
