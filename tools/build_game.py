@@ -2375,7 +2375,7 @@ READY_GB = 3.0   # (the archives take 0.3 GB; Metal's own cache of what it compi
 
 def mac_shaders_made(tree=None, exe=None):
     """Every listed shader compiled for this Mac's GPU (ssbu --warm-shaders, runtime/macos/gpu_metal_ready.h), so that the game has them
-    all before its menu and makes none in a match. The longest step on a Mac without a fan (some 13 minutes on an M4 the first time);
+    all before its menu and makes none in a match. The longest step on a Mac without a fan (six and a half minutes on an M4 the first time);
     later ones make only what is new, or all after macOS was updated; one stopped halfway goes on where it was. Never a reason to fail:
     what is missing the game makes behind its menus. SSBU_SHADER_READY=0: not made."""
     tree, exe = tree or ROOT, exe or EXE
