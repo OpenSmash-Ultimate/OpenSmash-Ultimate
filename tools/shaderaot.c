@@ -6,6 +6,7 @@
  *        shaderaot <compute pack> <cache dir> --compute
  *        shaderaot <pack> <cache dir> <part> <parts> --inputs
  *        shaderaot --spirv-version
+ *        shaderaot <cache dir> --infos-names
  *   Part mode (the default, part 0 of 1): the process translates all vertex programs (their
  *   outputs are the paired pixel programs' inputs) and compiles the keys that are <part> modulo
  *   <parts> - by the key, not by where the program is in the pack (the same program is often
@@ -331,8 +332,8 @@ enum { SPV_OFF, SPV_EXISTING, SPV_MADE, SPV_TABLES, SPV_FAILED };
 
 /* What each translation says of its program, one record beside its file (runtime/gpu_shader_info.h): the game then draws with
  * it at once. SSBU_SHADER_INFOS=0: not written (the programs in no list of what the game draws: it would not look there).
- * --infos-only: the records alone, for shader files made before there were any; --infos-check: a fresh translation of
- * each key compared with its record. */
+ * --infos-only: the records alone, for shader files made before there were any (0.6.4-rc.4's, of the same names): shader_aot.py
+ * asks for the ones --infos-names does not say. --infos-check: a fresh translation of each key compared with its record. */
 enum { INFOS_WITH_FILES, INFOS_ONLY, INFOS_CHECK };
 static int infos_mode;
 static int infos_wanted(void) {
@@ -349,10 +350,14 @@ static char *translate_spirv(Program *p, int stage, u32 vs_outputs, int alpha, S
                      : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, p->local, 0, info, constants ? file_cbuf : zero_cbuf, constants);
     return hlsl;
 }
-static void info_write(const char *dir, u64 file_hash, u32 vs_outputs, const ShaderInfo *info) {
+/* (0: it could not be written, which counts as a file that could not) */
+static int info_write(const char *dir, u64 file_hash, u32 vs_outputs, const ShaderInfo *info) {
     char path[1200];
     info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
-    info_add(path, spv_version(), spirv_glslang_version(), file_hash, vs_outputs, info);
+    if (info_add(path, spv_version(), spirv_glslang_version(), file_hash, vs_outputs, info) || !info_fits(info, info->stage)) return 1;
+    count.unwritten++;
+    fprintf(stderr, "a program's description could not be written: %s\n", path);
+    return 0;
 }
 typedef struct InfoSeen { InfoRecord r; ShaderInfo info; int ok; } InfoSeen;
 static InfoSeen *infos;
@@ -364,7 +369,8 @@ static void info_seen(const InfoRecord *r, const u8 *data, void *user) {
     infos[ninfos].ok = info_unpack(data, r->bytes, &infos[ninfos].info) && info_fits(&infos[ninfos].info, r->stage);
     ninfos++;
 }
-/* (--infos-check, --infos-only) one key: "same", "differs", "none" (no record), "made", "tables", "untranslated" */
+/* (--infos-check, --infos-only) one key: "same", "differs", "none" (no record), "made", "unwritten", "unfit" (it can have
+ * none), "tables", "untranslated" */
 static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *dir) {
     ShaderInfo info;
     memset(&info, 0, sizeof info);
@@ -372,7 +378,7 @@ static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u6
     if (!hlsl) return "untranslated";
     free(hlsl);
     if (info.ntables) return "tables";
-    if (infos_mode == INFOS_ONLY) { info_write(dir, file_hash, vs_outputs, &info); return "made"; }
+    if (infos_mode == INFOS_ONLY) return !info_fits(&info, stage) ? "unfit" : info_write(dir, file_hash, vs_outputs, &info) ? "made" : "unwritten";
     if (!infos) {
         char path[1200];
         info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
@@ -393,6 +399,28 @@ static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u6
         said = "same";
     }
     return said;
+}
+static void info_name(const InfoRecord *r, const u8 *data, void *user) {
+    ShaderInfo info;
+    (void)user;
+    if (info_unpack(data, r->bytes, &info) && info_fits(&info, r->stage)) printf("%016llx %u %08x\n", (unsigned long long)r->hash, r->stage, r->vs_outputs);
+}
+/* --infos-names: the programs that have a record the game would take, a line each */
+static int print_infos(const char *dir) {
+    char path[1200], why[300];
+    if (!spirv_have_glslang(why, sizeof why)) { fprintf(stderr, "%s\n", why); return 3; }
+    info_path(path, sizeof path, dir, spv_version(), spirv_glslang_version());
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *all = n > 0 ? malloc((size_t)n) : NULL;
+    int ok = n <= 0 || (all && fread(all, 1, (size_t)n, f) == (size_t)n);
+    if (all && ok) info_each(all, (size_t)n, spv_version(), spirv_glslang_version(), info_name, NULL);
+    free(all);
+    fclose(f);
+    return ok ? 0 : 1;
 }
 /* A program in the glslang dialect (freed here) through glslang into its file, dated as not yet used. */
 static int spirv_write(char *hlsl, int stage, const char *name, const char *path) {
@@ -555,10 +583,8 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             u64 file_hash = alpha ? (p->hash ^ 0x616C706861743032ull) * 1099511628211ull : p->hash;
 #ifdef SPV_PARTS
             if (infos_mode) {
-                printf("done %s %016llx %08x %s %llu\n", stage == SHADER_VERTEX ? "vs" : alpha ? "pa" : "ps", hash, vs_outputs,
-                       info_key(p, stage, vs_outputs, alpha, file_hash, dir), clock_ms() - t0);
-                fflush(stdout);
-                continue;
+                outcome = info_key(p, stage, vs_outputs, alpha, file_hash, dir);
+                goto told;
             }
 #endif
             shader_cache_file(path, sizeof path, dir, stage, file_hash, vs_outputs, 0);
@@ -583,6 +609,9 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
                 else if (v == SPV_MADE) outcome = "compiled";
             }
             if (outcome[0] == 'e') count.existing++;
+#ifdef SPV_PARTS
+        told:
+#endif
             if (count.unwritten != unwritten) outcome = "unwritten";
             if (outcome[0] == 'f' || !strcmp(outcome, "untranslated"))
                 fprintf(stderr, "not translated: %s %08x: %s\n", name, vs_outputs, outcome[0] == 'f' ? "the compiler refused it" : fatal_text[0] ? fatal_text : "?");
@@ -762,6 +791,7 @@ int main(int argc, char **argv) {
         printf("g%u.%08x\n", spv_version(), spirv_glslang_version());
         return 0;
     }
+    if (argc == 3 && !strcmp(argv[2], "--infos-names")) return print_infos(argv[1]);
 #endif
 #if defined SPV_PARTS || defined __APPLE__
     if (argc == 4 && !strcmp(argv[3], "--compute")) return make_compute(argv[1], argv[2]);
