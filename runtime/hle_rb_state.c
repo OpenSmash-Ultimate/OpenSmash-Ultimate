@@ -1498,6 +1498,36 @@ static void settle_range(u8 *lo, u8 *hi, int to_shadow) {
 }
 
 /* The whole layout: every page of the guest's regions (some 16 ms), and every page the shadow has. */
+/* Shared pages of chunk c (sm_lazy: read-only, memory's bytes stand for the shadow's) outside the game's map now, but still in
+ * memory: given back by the game and kept committed by the kernel (SSBU_RB_DCDEFER). settle_page, told only that they are not
+ * there, took their marks and left them read-only: a stray write to one, which DCDEFER keeps them for, was then nobody's fault
+ * to handle and a crash; and the older states were dropped, their bytes taken for lost. So they are opened first, as a write
+ * opens them: each its copy, then writable. By runs: a question about memory reads the whole map of it on an older Linux. */
+static void settle_kept(Chunk *c, u64 (*guest)[2], u32 ng) {
+    static int told;
+    if (c->kind != K_ALIAS || !lazy_pages) return;
+    u64 b = sm_ap(c->base);
+    for (u32 k = 0, e; k < CH_PAGES; k = e) {
+#define KEPT(i) (is_present(c, i) && sm_bit(sm_lazy, b + (i)) && !in_guest(H2G(c->base + ((u64)(i) << 12)), guest, ng))
+        e = k + 1;
+        if (!KEPT(k)) continue;
+        while (e < CH_PAGES && KEPT(e)) e++;
+#undef KEPT
+        for (u8 *p = c->base + ((u64)k << 12), *end = c->base + ((u64)e << 12); p < end;) {
+            MEMORY_BASIC_INFORMATION m;
+            if (!VirtualQuery(p, &m, sizeof m)) break;
+            u8 *re = (u8 *)m.BaseAddress + m.RegionSize;
+            if (re > end) re = end;
+            if (m.State == MEM_COMMIT) {
+                AcquireSRWLockExclusive(&sm_lock);
+                sm_open_locked(sm_ap(p), sm_ap(p) + ((u64)(re - p) >> 12));
+                ReleaseSRWLockExclusive(&sm_lock);
+                if (!told++) fprintf(stderr, "[rb] shared pages the game gave back, kept in memory: writable again, with their copies (first %#llx, %llu pages; said once)\n", H2G(p), (u64)(re - p) >> 12);
+            }
+            p = re;
+        }
+    }
+}
 static void settle_all(int to_shadow) {
     static u64 guest[16384][2];
     u32 ng;
@@ -1506,6 +1536,7 @@ static void settle_all(int to_shadow) {
     qsort(guest, ng, sizeof *guest, base_cmp);
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
+        settle_kept(c, guest, ng);
         for (u32 k = 0; k < CH_PAGES; k++) {
             if (!is_present(c, k)) continue;
             if (!in_guest(H2G(c->base + ((u64)k << 12)), guest, ng)) settle_page(c->base + ((u64)k << 12), 0, to_shadow);
