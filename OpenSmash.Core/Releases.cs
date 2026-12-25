@@ -75,14 +75,14 @@ namespace OpenSmash.Core
             if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsFile) return await File.ReadAllBytesAsync(u.LocalPath, cancel);
             using var rq = new HttpRequestMessage(HttpMethod.Get, url);
             if (accept != null) rq.Headers.Accept.ParseAdd(accept);
-            using var rs = await Http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, cancel);
+            using var rs = await Downloads.Within(c => Http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, c), cancel);
             rs.EnsureSuccessStatusCode();
             long total = rs.Content.Headers.ContentLength ?? -1;
             using var s = await rs.Content.ReadAsStreamAsync(cancel);
             using var m = new MemoryStream();
             var buf = new byte[1 << 16];
             int n;
-            while ((n = await s.ReadAsync(buf, cancel)) > 0)
+            while ((n = await Downloads.Within(c => s.ReadAsync(buf, c).AsTask(), cancel)) > 0)
             {
                 m.Write(buf, 0, n);
                 if (total > 0) progress?.Report((double)m.Length / total);
@@ -96,7 +96,8 @@ namespace OpenSmash.Core
         public static async Task<byte[]> DownloadCheckedAsync(ReleaseFile f, CancellationToken cancel = default, IProgress<double> progress = null)
         {
             if (f?.Url == null || string.IsNullOrEmpty(f.Sha256)) throw new InvalidDataException("the release does not list this file");
-            byte[] b = await GetAsync(f.Url, cancel, null, progress);
+            byte[] b = null;
+            await Downloads.Tried(async () => b = await GetAsync(f.Url, cancel, null, progress), cancel);
             if (!string.Equals(Sha256(b), f.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(f.File + ": the download does not match its SHA-256, not used");
             return b;

@@ -205,7 +205,8 @@ namespace OpenSmash.Core
         public static async Task FirstInstallAsync(Release r, string root, Action<string> say, CancellationToken cancel = default, IProgress<double> progress = null)
         {
             say?.Invoke("Downloading OpenSmash " + r.Version + "...");
-            byte[] zip = await Releases.GetAsync(r.SourceZipUrl, cancel, null, progress);
+            byte[] zip = null;
+            await Downloads.Tried(async () => zip = await Releases.GetAsync(r.SourceZipUrl, cancel, null, progress), cancel);
             say?.Invoke("Unpacking...");
             Unpack(zip, root);
             // (the commit, as the installer's own updater records it: the next update knows where the sources are)

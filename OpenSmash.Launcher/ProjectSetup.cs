@@ -147,9 +147,13 @@ namespace OpenSmash.Launcher
         };
 
         // GET url into destination; onProgress(bytes so far, total or -1 when the server does not say).
-        public static async Task DownloadAsync(string url, string destination, Func<long, long, Task> onProgress, CancellationToken ct = default)
+        // (0.6.4) One that stands still for a minute, or is cut, is tried again from its start (Core Downloads).
+        public static Task DownloadAsync(string url, string destination, Func<long, long, Task> onProgress, CancellationToken ct = default) =>
+            OpenSmash.Core.Downloads.Tried(() => DownloadOnceAsync(url, destination, onProgress, ct), ct);
+
+        static async Task DownloadOnceAsync(string url, string destination, Func<long, long, Task> onProgress, CancellationToken ct)
         {
-            using var response = await DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await OpenSmash.Core.Downloads.Within(c => DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, c), ct);
             response.EnsureSuccessStatusCode();
 
             long total = response.Content.Headers.ContentLength ?? -1;
@@ -160,7 +164,7 @@ namespace OpenSmash.Launcher
             long received = 0;
             int read;
 
-            while ((read = await source.ReadAsync(buffer, ct)) > 0)
+            while ((read = await OpenSmash.Core.Downloads.Within(c => source.ReadAsync(buffer, c).AsTask(), ct)) > 0)
             {
                 await target.WriteAsync(buffer.AsMemory(0, read), ct);
                 received += read;

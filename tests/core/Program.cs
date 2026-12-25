@@ -1308,6 +1308,12 @@ static class Program
         File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");
         Check(DiskSpace.SlowCompiler(droot), "save disk space: our compiler blocked at the last build: the space for the slower one");
         OwnCopyChecks.Run(droot, Check);   // (OwnCopyChecks.cs)
+        DownloadChecks.Run("a release file", async (url, c) =>
+        {
+            byte[] b = null;
+            await Downloads.Tried(async () => b = await Releases.GetAsync(url, c), c);
+            return b;
+        }, Check).GetAwaiter().GetResult();   // (DownloadChecks.cs)
         Directory.Delete(droot, true);
 
         // the game file the data is read from in place, moved (GameSource.cs): found missing, a wrong file refused, the

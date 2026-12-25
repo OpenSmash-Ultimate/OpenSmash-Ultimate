@@ -51,6 +51,12 @@ static partial class Tests
             SetupStopChecks();   // (SetupReportTests.cs)
             UnconfirmedFilesChecks(Path.Combine(root, "unconfirmed"));   // (UnconfirmedFilesTests.cs)
             OwnCopyInstallerChecks(Path.Combine(root, "own copy"));   // (OwnCopyTests.cs)
+            string fetched = Path.Combine(root, "fetched.zip");
+            Task.Run(() => DownloadChecks.Run("the first start's download", async (url, c) =>
+            {
+                await ProjectSetup.DownloadAsync(url, fetched, (_, _) => Task.CompletedTask, c);
+                return File.ReadAllBytes(fetched);
+            }, Check)).GetAwaiter().GetResult();   // (../core/DownloadChecks.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
             OnlineRules(Path.Combine(root, "online"));
             FreshFolder(Path.Combine(root, "fresh"));

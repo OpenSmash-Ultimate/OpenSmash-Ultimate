@@ -26,7 +26,7 @@ public sealed class ProjectBootstrap(HttpClient client)
         try
         {
             string archive = Path.Combine(work, "source.zip");
-            await Download(source, archive, progress, cancellation);
+            await Downloads.Tried(() => Download(source, archive, progress, cancellation), cancellation);
             string extract = Path.Combine(work, "extract");
             string root = await Task.Run(() => Extract(archive, extract, progress, cancellation), cancellation);
             cancellation.ThrowIfCancellationRequested();
@@ -61,17 +61,17 @@ public sealed class ProjectBootstrap(HttpClient client)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, source.ArchiveUrl);
         request.Headers.UserAgent.ParseAdd("OpenSmash-Setup/1.0");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await Downloads.Within(c => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, c), ct);
         response.EnsureSuccessStatusCode();
         long total = response.Content.Headers.ContentLength ?? -1;
         if (total > MaxDownload) throw new InvalidDataException("The project download is unexpectedly large.");
         await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
+        await using var output = new FileStream(archive, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[81920]; long done = 0; var clock = Stopwatch.StartNew();
         progress(new("download", 0, total));
         int read;
-        while ((read = await input.ReadAsync(buffer, ct)) > 0)
+        while ((read = await Downloads.Within(c => input.ReadAsync(buffer, c).AsTask(), ct)) > 0)
         {
             done += read;
             if (done > MaxDownload) throw new InvalidDataException("The project download is unexpectedly large.");

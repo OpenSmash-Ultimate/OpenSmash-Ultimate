@@ -847,6 +847,73 @@ function Write-Info { param([string]$Text) Write-Host "  $Text" }
 function Write-Warn { param([string]$Text) Write-Host "  $Text" -ForegroundColor Yellow }
 function Write-Would { param([string]$Text) Write-Host "  (dry run) would $Text" -ForegroundColor DarkGray }
 
+# One download's patience: a line every so many seconds, given up for a new connection when no byte came for so long, and
+# how often it is tried (rc.4: two setups stopped by hand after minutes of a window that said nothing)
+$DownloadSaySeconds = 5
+$DownloadStallSeconds = 60
+$DownloadTries = 3
+$DownloadPauseSeconds = 3
+
+function Receive-Url {
+    <# One try of a download into $File: says every few seconds how far it is, or that nothing comes; throws when no byte
+       came for $DownloadStallSeconds or the file ended early. #>
+    param([string]$Url, [string]$File, [string]$What)
+    Add-Type -AssemblyName System.Net.Http
+    $client = New-Object System.Net.Http.HttpClient
+    $stop = New-Object System.Threading.CancellationTokenSource
+    $resp = $null; $from = $null; $to = $null; $whole = $false
+    try {
+        $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan   # (the wait below decides)
+        [void]$client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', $UserAgent)
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $got = [long]0; $total = [long]0; $last = 0.0; $said = 0.0; $saidGot = [long]0
+        $buffer = New-Object byte[] (1MB)
+        $task = $client.GetAsync($Url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $stop.Token)
+        while ($true) {
+            $here = $task.IsCompleted -or ([IAsyncResult]$task).AsyncWaitHandle.WaitOne(250)
+            $now = $clock.Elapsed.TotalSeconds
+            if ($now - $said -ge $DownloadSaySeconds) {
+                $size = if ($total) { '{0:N1} of {1:N1} MB' -f ($got / 1MB), ($total / 1MB) } else { '{0:N1} MB so far' -f ($got / 1MB) }
+                if ($got -gt $saidGot) { Write-Info ('{0}: {1}, {2:N0} KB/s' -f $What, $size, (($got - $saidGot) / 1KB / ($now - $said))) }
+                else { Write-Info ('{0}: {1}, nothing new for {2:N0} s' -f $What, $size, ($now - $last)) }
+                $said = $now; $saidGot = $got
+            }
+            if (-not $here) {
+                if ($now - $last -ge $DownloadStallSeconds) { throw "nothing came for $DownloadStallSeconds s" }
+                continue
+            }
+            $answer = $task.GetAwaiter().GetResult()
+            $last = $now
+            if (-not $resp) {
+                $resp = $answer
+                if (-not $resp.IsSuccessStatusCode) {
+                    $code = [int]$resp.StatusCode
+                    $e = New-Object System.Exception "the server answered HTTP $code"
+                    if ($code -lt 500 -and $code -ne 408 -and $code -ne 429) { $e.Data['Final'] = $true }   # (asking again changes nothing)
+                    throw $e
+                }
+                if ($resp.Content.Headers.ContentLength) { $total = [long]$resp.Content.Headers.ContentLength }
+                $from = $resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+                # (.NET takes the path as it is: a folder with [ ] in its name is no pattern here, #757)
+                $to = [IO.File]::Open($File, 'Create', 'Write', 'Read')
+            } else {
+                if ($answer -eq 0) { break }
+                $to.Write($buffer, 0, $answer)
+                $got += $answer
+            }
+            $task = $from.ReadAsync($buffer, 0, $buffer.Length)
+        }
+        if ($total -and $got -ne $total) { throw ('the connection ended early, at {0:N1} of {1:N1} MB' -f ($got / 1MB), ($total / 1MB)) }
+        $whole = $true
+    } finally {
+        if ($to) { $to.Dispose() }
+        if (-not $whole) { $stop.Cancel() }   # (a connection that stands still is cut, not waited for)
+        if ($resp) { $resp.Dispose() }
+        $client.Dispose()
+        $stop.Dispose()
+    }
+}
+
 function Invoke-Download {
     param([string]$Url, [string]$Dest, [string]$What)
     Write-Info "downloading $What"
@@ -854,22 +921,20 @@ function Invoke-Download {
     $dir = Split-Path -Parent $Dest
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $partial = "$Dest.partial"
-    # Windows PowerShell 5.1's -OutFile takes its path as a wildcard pattern and has no literal form: a folder
-    # named with [ ] (as "Super Smash Bros. Ultimate [OpenSmash]") fails with "the specified file was not found"
-    # (#757), and escaping it does not help. Such a download goes to the temporary folder first.
-    $out = $partial
-    if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($partial)) {
-        $out = Join-Path ([IO.Path]::GetTempPath()) ('opensmash-' + [guid]::NewGuid().ToString('N') + '.partial')
+    for ($try = 1; ; $try++) {
+        try { Receive-Url $Url $partial $What; break }
+        catch {
+            $e = $_.Exception
+            while ($e.InnerException) { $e = $e.InnerException }
+            if ($e.Data['Final'] -or $try -ge $DownloadTries) {
+                $times = if ($try -gt 1) { " after $try tries" } else { '' }
+                throw "$What could not be downloaded$($times): $($e.Message). Check the internet connection (a VPN, a firewall or an antivirus can hold it too), then start this again. ($Url)"
+            }
+            Write-Warn "$($What): $($e.Message); trying again over a new connection ($($try + 1) of $DownloadTries)"
+            Start-Sleep -Seconds $DownloadPauseSeconds
+        }
     }
-    $old = $ProgressPreference
-    $ProgressPreference = 'SilentlyContinue'   # (the progress bar makes Windows PowerShell's downloads very slow)
-    try {
-        Invoke-WebRequest -Uri $Url -OutFile $out -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent }
-    } finally {
-        $ProgressPreference = $old
-    }
-    if ($out -ne $partial) { Move-Item -LiteralPath $out -Destination $partial -Force }
-    Move-Item -LiteralPath $partial -Destination $Dest -Force
+    Invoke-WithRetry { Move-Item -LiteralPath $partial -Destination $Dest -Force }   # (S6: an antivirus reading it)
     Write-Info ("  {0:N1} MB" -f ((Get-Item -LiteralPath $Dest).Length / 1MB))
 }
 
@@ -1207,7 +1272,7 @@ function Update-FromZipLocked {
     param([string]$Old, [string]$New, [string]$NewDate)
     $work = Get-UpdateWorkFolder
     $zip = Join-Path $work "OpenSmash-$New.zip"
-    Invoke-WithRetry { Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))" }
+    Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))"   # (tries again by itself)
     # (S5) into deps\update\x\s rather than deps\update\extract\OpenSmash-Ultimate-<sha>: 60 characters shorter.
     # SSBU_UPDATE_LONG_EXTRACT=1: as 0.5.7.
     $extract = Join-Path $work 'x'

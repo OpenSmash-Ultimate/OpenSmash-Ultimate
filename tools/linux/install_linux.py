@@ -442,29 +442,43 @@ def api(url):
     return None, (code == 404, err or f"HTTP {code}")
 
 
+STALL, TRIES, PAUSE = 60, 3, 3   # (a download: given up for a new connection after so many seconds without a byte; how often)
+
+
 def download(url, dest, what, sha256=None):
-    """A file, shown as it comes; with sha256, checked (a mismatch is deleted and stops)."""
+    """A file, shown as it comes; a connection that stands still or ends early is given up for a new one, and that is
+    said; with sha256, checked (a mismatch is deleted and stops)."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     partial = dest + ".partial"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    t0, shown, h = time.time(), 0, hashlib.sha256()
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r, open(partial, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            done = 0
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                h.update(chunk)
-                done += len(chunk)
-                if time.time() - shown > 2:
-                    shown = time.time()
-                    info(f"{what}: {done / 2**20:.0f}" + (f" of {total / 2**20:.0f}" if total else "") + " MB")
-    except (urllib.error.URLError, OSError) as e:
-        raise Stop(f"Could not download {what} from {url} ({getattr(e, 'reason', e)}). Check the internet "
-                   "connection, then run this again.")
+    for attempt in range(1, TRIES + 1):
+        t0, shown, h = time.time(), 0, hashlib.sha256()
+        try:
+            with urllib.request.urlopen(req, timeout=STALL) as r, open(partial, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0)
+                done = 0
+                while chunk := r.read1(1 << 18):   # (what is there: a slow line is shown too)
+                    f.write(chunk)
+                    h.update(chunk)
+                    done += len(chunk)
+                    if time.time() - shown > 2:
+                        shown = time.time()
+                        info(f"{what}: {done / 2**20:.0f}" + (f" of {total / 2**20:.0f}" if total else "") + " MB")
+            if total and done != total:   # (read1 ends without an error when the line is cut)
+                raise OSError(f"the connection ended early, at {done / 2**20:.0f} of {total / 2**20:.0f} MB")
+            break
+        except (OSError, http_client.HTTPException) as e:   # (URLError and a time-out are OSErrors)
+            why = getattr(e, "reason", None) or e
+            if isinstance(why, TimeoutError):
+                why = f"nothing came for {STALL} s"
+            if isinstance(e, urllib.error.HTTPError):
+                why = f"HTTP {e.code}"
+            final = isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code not in (408, 429)
+            if final or attempt == TRIES:
+                raise Stop(f"Could not download {what} from {url} ({why}). Check the internet "
+                           "connection, then run this again.")
+            info(f"{what}: {why}; trying again over a new connection ({attempt + 1} of {TRIES})")
+            time.sleep(PAUSE)
     if sha256 and h.hexdigest() != sha256:
         os.remove(partial)
         raise Stop(f"The downloaded {what} does not match its SHA-256 ({h.hexdigest()}, expected {sha256}). Run this "

@@ -292,21 +292,35 @@ def curl():
     return system if os.path.isfile(system) else shutil.which("curl.exe") or shutil.which("curl")     # carry its own roots)
 
 
+STALL, SAY = 60, 10   # (seconds: a connection that brings nothing is given up; a line about the downloads at least so often)
 _through_curl = []   # (set once Python's HTTPS was refused: every later download goes through curl)
 
 
-def curl_get(url, dest=None):
-    """url through curl: into dest, or its bytes when dest is None."""
+def curl_get(url, dest=None, seen=None):
+    """url through curl: into dest, or its bytes when dest is None. One that brings nothing for STALL seconds ends
+    (download() tries a file again, and says so). seen(bytes so far) is told every second."""
     exe = curl()
     if not exe:
         raise Failed(f"Python could not check the certificate of {url}, and there is no curl.exe to try instead. "
                      "Update Windows (Windows Update also brings its root certificates), or turn off the HTTPS "
                      "scanning of an antivirus, then run this again.")
-    cmd = [exe, "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--user-agent", USER_AGENT, url]
-    r = subprocess.run(cmd + (["--output", dest] if dest else []), capture_output=True)
-    if r.returncode:
-        raise Failed(f"curl could not download {url}: {r.stderr.decode('utf-8', 'replace').strip()}")
-    return None if dest else r.stdout
+    cmd = [exe, "--fail", "--silent", "--show-error", "--location", "--retry", "0" if dest else "2", "--connect-timeout", str(STALL),
+           "--speed-limit", "1", "--speed-time", str(STALL), "--user-agent", USER_AGENT, url]
+    with subprocess.Popen(cmd + (["--output", dest] if dest else []), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        try:
+            while True:
+                try:
+                    out, err = p.communicate(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if seen and dest and os.path.isfile(dest):
+                        seen(os.path.getsize(dest))
+        except BaseException:   # (stopped by the player too)
+            p.kill()
+            raise
+    if p.returncode:
+        raise Failed(f"curl could not download {url}: {err.decode('utf-8', 'replace').strip()}")
+    return None if dest else out
 
 
 def refused_once(e, url):
@@ -339,9 +353,11 @@ def sha256_of(path):
 
 
 class Progress:
-    """Bytes as they arrive (from several threads), shown as one line per tenth of the total."""
+    """Bytes as they arrive (from several threads), shown as one line per tenth of the total, and at least every SAY
+    seconds on a slow line."""
     def __init__(self, label, total):
         self.label, self.total, self.done, self.shown = label, total, 0, 0
+        self.said = time.monotonic()
         self.lock = threading.Lock()
 
     def __call__(self, n):
@@ -349,8 +365,11 @@ class Progress:
             self.done += n
             tenth = min(10, self.done * 10 // self.total) if self.total else 0
             if tenth > self.shown:
-                self.shown = tenth
+                self.shown, self.said = tenth, time.monotonic()
                 log(f"    {self.label}: {tenth * 10}% of {self.total / 1e6:.0f} MB")
+            elif n > 0 and time.monotonic() - self.said >= SAY:
+                self.said = time.monotonic()
+                log(f"    {self.label}: {self.done / 1e6:.1f}" + (f" of {self.total / 1e6:.0f}" if self.total else "") + " MB")
 
 
 def download(url, dest, sha256=None, size=None, what=None, progress=None):
@@ -371,18 +390,21 @@ def download(url, dest, sha256=None, size=None, what=None, progress=None):
         try:
             h = hashlib.sha256()
             if _through_curl:
-                curl_get(url, partial)
+                def seen(size):
+                    nonlocal got
+                    if progress:
+                        progress(size - got)
+                    got = size
+                curl_get(url, partial, seen)
+                seen(os.path.getsize(partial))
                 with open(partial, "rb") as f:
                     for block in iter(lambda: f.read(1 << 20), b""):
                         h.update(block)
-                        got += len(block)
-                if progress:
-                    progress(got)
             else:
                 req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=120) as r, open(partial, "wb") as f:
+                with urllib.request.urlopen(req, timeout=STALL) as r, open(partial, "wb") as f:
                     while True:
-                        block = r.read(1 << 20)
+                        block = r.read(1 << 18)
                         if not block:
                             break
                         f.write(block)
@@ -404,9 +426,10 @@ def download(url, dest, sha256=None, size=None, what=None, progress=None):
             if not _through_curl and cert_refused(e) and attempt < 3:   # (no passing failure: Python is not asked again)
                 refused_once(e, url)
                 continue
+            why = f"nothing came for {STALL} s" if isinstance(getattr(e, "reason", e), TimeoutError) else e
             if attempt == 3:
-                raise Failed(f"could not download {url}: {e}")
-            log(f"    {e}; trying again")
+                raise Failed(f"could not download {url}: {why}. Check the internet connection, then run this again")
+            log(f"    {os.path.basename(dest)}: {why}; trying again ({attempt + 1} of 3)")
             time.sleep(3 * attempt)
 
 

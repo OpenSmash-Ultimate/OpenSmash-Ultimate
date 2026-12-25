@@ -18,6 +18,7 @@
     <Compile Include="UnconfirmedFilesTests.cs" />
     <Compile Include="OwnCopyTests.cs" />
     <Compile Include="../core/OwnCopyChecks.cs" />
+    <Compile Include="../core/DownloadChecks.cs" />
     <Compile Include="NoticeTests.cs" />
     <Compile Include="ArenaUiTests.cs" />
     <Compile Include="GameFolderTests.cs" />

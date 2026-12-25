@@ -85,7 +85,7 @@
         mkdir -p deps/downloads || return 1
         if [ ! -f "$tgz" ] || [ "$(shasum -a 256 "$tgz" | cut -d ' ' -f 1)" != "$PY_SHA256" ]; then
             echo "  downloading $PY_URL"
-            if ! curl -fsSL --retry 3 -o "$tgz.partial" "$PY_URL"; then
+            if ! curl -fsSL --retry 3 --connect-timeout 60 --speed-limit 1 --speed-time 60 -o "$tgz.partial" "$PY_URL"; then
                 rm -f "$tgz.partial"
                 echo "Could not download Python. Check the internet connection, then run this again."
                 return 1
