@@ -232,11 +232,11 @@ def born(pid):
         k.CloseHandle(h)
         return int(times[0]) if ok and code.value == 259 else 0   # (STILL_ACTIVE)
     if sys.platform == "darwin":
-        r = subprocess.run(["/bin/ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True, env={"LC_ALL": "C", "TZ": "UTC"})
-        words = r.stdout.split()
-        try:   # ("S Thu Dec 25 04:21:07 2026")
+        try:   # ("S Thu Dec 25 04:21:07 2026"; no /proc there)
+            r = subprocess.run(["/bin/ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10, env={"LC_ALL": "C", "TZ": "UTC"})
+            words = r.stdout.split()
             return 0 if words[0][0] == "Z" else calendar.timegm(time.strptime(" ".join(words[1:6]), "%a %b %d %H:%M:%S %Y"))
-        except (IndexError, ValueError):
+        except (OSError, IndexError, ValueError, subprocess.SubprocessError):
             return 0
     try:
         with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
@@ -247,8 +247,9 @@ def born(pid):
 
 
 def alive(record):
+    """(a start nobody could tell, 0, is no process that runs: taken for one, its preparation would be running for ever and Play stay shut)"""
     try:
-        return bool(record.get("pid")) and born(int(record["pid"])) == int(record.get("born", -1))
+        return bool(record.get("pid")) and born(int(record["pid"])) == int(record.get("born", -1)) != 0
     except (TypeError, ValueError):
         return False
 

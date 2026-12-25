@@ -202,6 +202,11 @@ class Killed(Folder):
         R.save(self.d, dict(r, born=r["born"] + 1))
         self.assertEqual(self.state()["state"], "needed")
 
+    def test_a_start_that_nobody_can_tell_is_not_running_for_ever(self):
+        with mock.patch.object(R, "born", return_value=0):
+            R.Run(self.d, PARTS)
+            self.assertEqual(self.state()["state"], "needed")
+
 
 class Writing(Folder):
     def test_a_full_disk_writes_over_what_is_there(self):
