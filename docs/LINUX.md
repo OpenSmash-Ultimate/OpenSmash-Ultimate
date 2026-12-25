@@ -83,9 +83,8 @@ The setup installs the build's packages with `sudo`. With no terminal, `sudo` as
 in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The notes in
 [Installing on Linux](#installing-on-linux) apply as they are:
 
-- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** OpenSmash is set up in a container. The launcher asks
-  before it makes one; the web page has no place to ask in, so it stops and says to start the first setup from a
-  terminal (`bash install-opensmash.sh`). See [Image-based systems](#image-based-systems).
+- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** OpenSmash downloads a build kit of its own (54 MB)
+  and adds nothing to the system: no packages, no password, no terminal. See [Image-based systems](#image-based-systems).
 
 Run the setup in Desktop Mode. A password dialog may not show in Game Mode.
 
@@ -95,7 +94,7 @@ Some systems come as one image: Fedora Silverblue and Kinoite, Universal Blue's 
 SteamOS. Do not add OpenSmash's packages to the image. Packages layered with `rpm-ostree` can hold back or break the
 system's updates, and some can't be added at all (Bazzite: `SDL2-devel`, #464, #666). What `pacman` adds to SteamOS
 is gone after its next update. These systems come with a tool for this: **Toolbx** (`toolbox`) on Fedora's own,
-**distrobox** on Universal Blue's and SteamOS. OpenSmash is built in such a container and runs from it. The
+**distrobox** on Universal Blue's and SteamOS. OpenSmash uses its build kit (1 below); without it, it is built in such a container and runs from it. The
 container sees your home folder, the screen, the sound, the graphics card and the game pads.
 
 Run the installer in a terminal, on the system itself:
@@ -106,8 +105,9 @@ bash install-opensmash.sh
 
 1. If what the build needs is there already, it goes on without a container.
    So it does with the build kit: compiler, headers and libraries in one file, unpacked to `deps/linux-kit/`, with
-   nothing added to the system. The kit isn't offered for download yet: `SSBU_KIT_FILE=<path>` names a copy
-   (`tools/linux/make_kit.py` makes one), which must have the SHA-256 in `tools/linux/kit.py`. `SSBU_KIT=0` leaves it
+   nothing added to the system. The installer downloads it by itself from OpenSmash's GitHub releases
+   (`linux-kit-test1`) and checks its SHA-256, the one in `tools/linux/kit.py`. `SSBU_KIT_FILE=<path>` names a copy
+   already on the PC instead (`tools/linux/make_kit.py` makes one). `SSBU_KIT=0` leaves it
    out. `deps/linux-kit/KIT.txt` lists its parts with their versions, licences and sources.
 2. Otherwise it says what it would make (a container named `opensmash`: Fedora of your version, or Arch on SteamOS;
    about 500 MB to download, then its packages, about 4 GB of disk in all) and asks. *No* changes nothing. `--container` answers yes.
@@ -180,8 +180,8 @@ the build needs, finds your game files, and builds the game. It needs:
 - **Your password for `sudo`**, to install packages. It knows the package managers of Ubuntu,
   Debian, Linux Mint, Fedora, Arch, Manjaro and openSUSE, and the families built on them. It first looks at what is
   there already (a compiler that works, each library with its headers), whatever package it came from, and installs
-  only the rest. On an image-based system (Silverblue, Kinoite, Bazzite, Bluefin, Aurora, SteamOS) it uses a
-  container instead, after asking: [Image-based systems](#image-based-systems).
+  only the rest. On an image-based system (Silverblue, Kinoite, Bazzite, Bluefin, Aurora, SteamOS) it downloads
+  a build kit of its own instead, and needs no password: [Image-based systems](#image-based-systems).
 - **Your own game files**: the game (its `.nca` files, or an `.nsp` or `.xci`), with its 13.0.5
   update (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys
   (`prod.keys` and `title.keys`); and your firmware's `.nca` files. An emulator's own folders work

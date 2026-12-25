@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools" / "linux"))
 import install_linux as i  # noqa: E402
 import kit  # noqa: E402
 
+ADDRESS = kit.URL   # (the tests put "" there, so that none of them downloads)
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the Linux installer")
 class KitTests(unittest.TestCase):
@@ -83,6 +84,23 @@ class KitTests(unittest.TestCase):
                     mock.patch.object(i, "served", side_effect=Asked):
                 with self.assertRaises(Asked):
                     self.packages(**options)
+
+    def test_downloaded_from_where_it_is_published(self):   # (no file on the PC: the address this source names)
+        self.assertEqual(ADDRESS, "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/download/linux-kit-test1/" + kit.NAME)
+        data = self.file.read_bytes()
+        self.file.unlink()
+        asked = []
+
+        def download(url, dest, what, sha256=None):
+            asked.append((url, sha256))
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(data)
+        with mock.patch.object(kit, "URL", ADDRESS), mock.patch.object(i, "TOOLCHAIN", str(self.top / "toolchain")), \
+                mock.patch.object(i, "download", download):
+            self.assertTrue(kit.offered())
+            self.packages()
+        self.assertEqual(asked, [(ADDRESS, kit.SHA256)])
+        self.assertTrue(kit.here())
 
     def test_nowhere_to_have_it_from(self):
         self.file.unlink()

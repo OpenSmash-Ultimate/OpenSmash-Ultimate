@@ -146,7 +146,7 @@ static class Program
         {
             Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", ab);
             Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", wb);
-            var beta = new[] { ("v0.6.4-rc.2", "0.6.4-rc.2", rc2), osopt[0], osopt[1], ("v0.6.3", "0.6.3", old), ("launcher-main", "", ""), ("glslang-16.6.0-e620c0da86a8", "", "") };
+            var beta = new[] { ("v0.6.4-rc.2", "0.6.4-rc.2", rc2), osopt[0], osopt[1], ("v0.6.3", "0.6.3", old), ("launcher-main", "", ""), ("glslang-16.6.0-e620c0da86a8", "", ""), ("linux-kit-test1", "", "") };
             Out(beta); draft = "v0.6.4-rc.1";
             string got;
             foreach (string channel in new[] { null, "stable", "testing" })
