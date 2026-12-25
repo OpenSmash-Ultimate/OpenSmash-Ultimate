@@ -333,6 +333,8 @@ static void sd_hold_arm(Cpu *c);
 static void sd_hold_frame(Cpu *c);
 static void sd_hold_end(const char *why);
 static void sd_hold_fight(void);
+int rb_shadow_drop_on(void);   /* (hle_rb_state.c: the copy of memory given back once a match is over) */
+void rb_shadow_drop_step(void);
 static void dcd_pre_start(void);   /* (SSBU_RB_DCDEFER_PRE: what the game gives back kept committed from the set-up's copy on, below) */
 static void dcd_pre_fight(int deferred);
 static void dcd_pre_drop(const char *why);
@@ -376,11 +378,12 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             rb_catchup = 0;
             { void rb_release_held(void); rb_release_held(); }
             if (net_mode == 2) { void rb_ring_drop(void); rb_ring_drop(); }   /* (the GO! freeze: no undo of the next loading at the next fight's first save) */
+            if (net_mode == 2 && !hold) { int rb_shadow_drop(void); rb_shadow_drop(); }   /* (hle_rb_state.c SSBU_RB_SHADOW_DROP: the copy of memory given back, a little each frame from here) */
             { void rb_stacks_release(void); rb_stacks_release(); }
             { void kernel_rb_defer_fight(int on); kernel_rb_defer_fight(0); }   /* (kernel.c SSBU_RB_DCDEFER: what the game gave back in the fight, decommitted now) */
             { void kernel_dcd_hold(int on); kernel_dcd_hold(0); }   /* (kernel.c SSBU_DCDEFER_ALL: kept outside a fight again from now on) */
             if (hold) sd_hold_arm(c);
-        } else if (sd_holding) sd_hold_frame(c);
+        } else { if (sd_holding) sd_hold_frame(c); rb_shadow_drop_step(); }
         return;
     }
     double t = now_ms();
@@ -5086,6 +5089,8 @@ static void sd_hold_end(const char *why) {
     online_restore();
     if (net_mode == 2) net_left_send();
     tag_restore("the fight is over");
+    int rb_shadow_drop(void);
+    if (rb_shadow_drop_on()) { sm_pre_reset(); rb_shadow_drop(); }   /* (the state map the hold turned on goes first) */
 }
 static void sd_hold_frame(Cpu *c) {
     u32 lf = ld32(LOGIC_FRAME);

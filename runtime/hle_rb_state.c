@@ -2765,6 +2765,7 @@ void rb_prof_report(const char *when) {
     }
 }
 
+static void sdrop_rest(void);   /* (SSBU_RB_SHADOW_DROP, below) */
 static int memory_save(int *lost) {
     double t0 = now_ms();
     flags_once();
@@ -2773,6 +2774,7 @@ static int memory_save(int *lost) {
     if (!shadow_ok) {   /* the first save: every page of the guest's regions, then the write watches from here */
         Undo *keep = undo_to;
         undo_to = NULL;
+        sdrop_rest();
         mstat.whole_pages = 0;
         ph_forget_all();
         u64 lazy_clock = 0;
@@ -3271,6 +3273,106 @@ static void gdef_settle(void) {
         if (rb_gdef_lost <= 5) fprintf(stderr, "[rb] save: the GPU's bytes after the save %s: the states kept are dropped\n", gdef.overrun ? "ran over their log" : "lacked undo room");
         while (ring_count) { Slot *z = slot_at(ring_count - 1); ring_count--; slot_free(z); }
     }
+}
+/* ---- THE COPY GIVEN BACK ONCE AN ONLINE MATCH IS OVER ---- (SSBU_RB_SHADOW_DROP, on unless 0: as before)
+ * The states go at the match's end (rb_ring_drop), but the copy of memory they were built on stayed, for the next match to
+ * refresh: nearly all of it shared with memory then (sm_lazy), and each page the menus and the next loading wrote first got
+ * its own copy again (a fault, 4 KB more of memory in use), page after page until the next match with rollback - measured,
+ * one online match and then fights without rollback: 254 MB of copies at the match's end, 802 to 822 MB later, and 232 MB of
+ * undo records that nothing uses. Now, with no state kept and the state map off, the alias area's copy is given up whole: its
+ * pages writable again and marked neither cold nor shared, its copies and the undo records given back, and the next save is a
+ * first save again (memory_save, lazy_first). That is the next match's set-up, under its loading screen, which took a refresh
+ * there before. The other areas' copies (heap, stacks, modules: some 50 MB) stay, the next first save copies over them.
+ * Making some 2 GB writable at once would hold the game's thread for some 100 ms as the results come (lazy_first's protection
+ * of as much), so it goes on a little at every safe point outside a fight (rb_shadow_drop_step). Between two steps each page is
+ * either as after any fight or as before the first one, and both are left alone by everything until the next save, which does
+ * what is left of it first. Only at a match's end (hle_rb_core.c), never because no state is alive: the copies taken before a
+ * fight keep none either, and are what the next one refreshes. */
+#define SDROP_STEP 48   /* (chunks of 2 MB a step) */
+static int sdrop_want = -1, sdrop_run;
+static u32 sdrop_chunk;
+static int sdrop_ring;
+static struct { u64 opened, copies; long long undo; int steps; double ms, worst; } sdrop;
+int rb_shadow_drop_on(void) {
+    if (sdrop_want < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP"); sdrop_want = !(e && *e == '0'); }
+    return sdrop_want;
+}
+/* One alias chunk: no page of it cold, shared or present, every copy of it given back. (sm_lock: a thread that writes a cold
+ * page meanwhile waits in sm_fault, finds it not cold any more and writable, and goes on.) */
+static void sdrop_one(Chunk *c) {
+    u64 b = sm_ap(c->base), cold[CH_PAGES / 64], lazy = 0;
+    AcquireSRWLockExclusive(&sm_lock);
+    for (u32 w = 0; w < CH_PAGES / 64; w++) {
+        u64 i = (b >> 6) + w;
+        cold[w] = sm_cold[i];
+        lazy += (u64)__popcnt64(sm_lazy[i]);
+        sdrop.copies += 64 - (u64)__popcnt64(sm_unc[i]);
+        sm_cold[i] = sm_lazy[i] = sm_hot[i] = 0;
+        if (sm_near) sm_near[i] = 0;
+        sm_unc[i] = ~0ull;
+        c->present[w] = c->pushed[w] = 0;
+    }
+    sm_opening(b);   /* (the marks first, then the count, then writable: see sm_opens) */
+    for (u32 k = 0; k < CH_PAGES;) {
+        if (!sm_bit(cold, k)) { k++; continue; }
+        u32 e = k;
+        while (e < CH_PAGES && sm_bit(cold, e)) e++;
+        sm_protect(c->base + ((u64)k << 12), (u64)(e - k) << 12, PAGE_READWRITE);
+        sdrop.opened += e - k;
+        k = e;
+    }
+    copy_give(c->copy, 1ull << CH_SHIFT);
+    InterlockedExchangeAdd64(&lazy_pages, -(LONG64)lazy);
+    ReleaseSRWLockExclusive(&sm_lock);
+}
+static void sdrop_chunks(u32 n) {
+    for (; n && sdrop_chunk < nchunks; sdrop_chunk++) {
+        Chunk *c = chunk_map[chunk_ids[sdrop_chunk]];
+        if (c->kind == K_ALIAS) { sdrop_one(c); n--; }
+    }
+}
+static void sdrop_over(const char *how) {
+    sdrop_run = 0;
+    fprintf(stderr, "[rb] the match is over, its copy of memory given up%s: %llu MB of copies and %lld MB of undo records given back, %llu MB writable again, in %d steps: %.1f ms, the longest %.1f ms\n",
+            how, sdrop.copies >> 8, sdrop.undo >> 8, sdrop.opened >> 8, sdrop.steps, sdrop.ms, sdrop.worst);
+}
+/* (hle_rb_core.c, each safe point outside a fight) One undo record's pages and a few chunks: some 30 safe points in all, half
+ * a second. The results are loaded some 110 after the fight's end, and both are the system's again by then: with them
+ * still there that loading was a match's highest memory in use (a Mac: 5.13 GB, 0.41 of copies and 0.26 of empty records). */
+void rb_shadow_drop_step(void) {
+    if (!sdrop_run) return;
+    double t = now_ms();
+    while (sdrop_ring < RING_MAX && !ring[sdrop_ring].undo.cap) sdrop_ring++;
+    if (sdrop_ring < RING_MAX) {
+        long long had = undo_committed;
+        undo_trim(&ring[sdrop_ring++].undo, 0);
+        sdrop.undo += had - undo_committed;
+    }
+    sdrop_chunks(SDROP_STEP);
+    t = now_ms() - t;
+    sdrop.ms += t; sdrop.steps++;
+    if (t > sdrop.worst) sdrop.worst = t;
+    if (sdrop_ring >= RING_MAX && sdrop_chunk >= nchunks) sdrop_over("");
+}
+/* (memory_save, before a first save) What is left of it, at once; the undo records not reached yet are kept, for that save's states. */
+static void sdrop_rest(void) {
+    if (!sdrop_run) return;
+    double t = now_ms();
+    sdrop_chunks(nchunks);
+    sdrop.ms += now_ms() - t;
+    sdrop_over(" (the end of it at the next first save)");
+}
+/* (hle_rb_core.c, an online match is over) 1: begun. Not with a state kept, a hold or the state map on; not without the shared
+ * first save either (SSBU_RB_LAZY_FIRST=0): the next one would copy all of memory, 2 GB. */
+int rb_shadow_drop(void) {
+    if (!rb_shadow_drop_on() || !shadow_ok || sm_on || held || !lazy1_on() || !sm_cold || !sm_lazy || !sm_unc) return 0;
+    gdef_settle();
+    if (ring_count) return 0;
+    shadow_ok = 0;
+    undo_hw[0] = undo_hw[1] = 0; undo_seen = 0;
+    memset(&sdrop, 0, sizeof sdrop);
+    sdrop_run = 1; sdrop_chunk = 0; sdrop_ring = 0;
+    return 1;
 }
 /* (M7) the logic frame of the state `age` saves back; 0: none */
 u32 rb_ring_tag(int age) { return age >= 0 && age < ring_count ? slot_at(age)->tag : 0; }
