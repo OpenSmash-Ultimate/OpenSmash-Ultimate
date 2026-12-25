@@ -24,6 +24,9 @@ typedef struct ShaderInfo {
     int stage;
     u32 cbuf_mask;                 /* constant buffer slots read */
     u32 cbuf_extent[18];           /* bytes of each read at most (~0u: indexed, so all of it) */
+#ifdef __APPLE__   /* (Windows and Linux keep this structure on disk: theirs stays as it was) */
+    u32 cbuf_fixed[18];            /* MSL: bytes of each its fixed addresses need, read without a check: the renderer binds as many, zeros past the buffer's own end */
+#endif
     u32 inputs;                    /* generic attributes read (vertex: from streams; pixel: interpolated) */
     u32 outputs;                   /* vertex: generic attributes written */
     u8 interp[32];                 /* pixel: per generic input, 1 flat, 2 perspective, 3 linear */
@@ -87,12 +90,17 @@ char *shader_translate(int lang, const u8 *program, u32 size, int stage, u32 vs_
 /* And a pixel shader with the alpha test, as shader_hlsl_alpha_tested's, in any of them. */
 char *shader_translate_alpha_tested(int lang, const u8 *program, u32 size, u32 vs_outputs, ShaderInfo *info, CbufReader *read, void *user);
 
+/* SSBU_MSL_OLD=1: Metal's texts as version 1003 had them, under that version's names (shader_msl_version), to compare. */
+int shader_msl_old(void);
+
 /* ---- Metal (SHADER_MSL) -------------------------------------------------------------------
  * Entry points vs_main, ps_main, cs_main, each with, in its stage's argument tables:
  *   buffer(0)     DrawParams (set*Bytes)
  *   buffer(1)     ShaderBinds: the stage's raw buffers by GPU address and size (set*Bytes, its first
  *                 shader_binds_size(stage) bytes); each buffer made resident (useResource, a
- *                 residency set or a heap). Words past a size read 0, and are not written.
+ *                 residency set or a heap). Words past a size read 0, and are not written - but a constant
+ *                 buffer's words at fixed addresses are read as they are: at least ShaderInfo.cbuf_fixed
+ *                 bytes must be there, zeros where the buffer is shorter, also for one not bound at all
  *   texture(k)    texture k of ShaderInfo.tex, of the type shader_msl_texture says
  *   sampler(k)    its sampler, for k < shader_msl_samplers(info)
  * A pixel shader's outputs are typed by function constant SHADER_MSL_RT_TYPES (a uint, 2 bits a

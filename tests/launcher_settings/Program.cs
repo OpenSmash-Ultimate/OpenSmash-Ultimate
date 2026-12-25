@@ -48,6 +48,7 @@ static partial class Tests
         {
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
+            SetupStopChecks();   // (SetupReportTests.cs)
             UnconfirmedFilesChecks(Path.Combine(root, "unconfirmed"));   // (UnconfirmedFilesTests.cs)
             OwnCopyInstallerChecks(Path.Combine(root, "own copy"));   // (OwnCopyTests.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
@@ -71,6 +72,7 @@ static partial class Tests
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
+            ShaderGateChecks(Path.Combine(root, "shader gate"));   // (ShaderGateTests.cs: asked again after a change of the mods)
             UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
             ForcedUpdateChecks();   // (ForcedUpdateTests.cs: 0.6.0's start screen)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
@@ -107,7 +109,7 @@ static partial class Tests
         File.WriteAllText(Path.Combine(dir, "nvidia", "GLCache", "38af177a636d64eb6428bd306291f7a8", "x.bin"), "x");
         string[] gone =
         {
-            "complete.txt", "prepare_tries.txt", "warm.done", "prewarm-all.done", "warm.log", "warm.lock",
+            "prepared.json", "complete.txt", "prepare_tries.txt", "warm.done", "prewarm-all.done", "warm.log", "warm.lock",
             "v10_vs_0123456789abcdef_000003ff_0000000000000000.dxbc",
             "v9_PS_0123456789abcdef_0000003f_0000000000000000.dxbc",
             "g1002.01100600_ps_4e9c6d74942d892b_00000007_0000000000000000.spv",
@@ -128,7 +130,7 @@ static partial class Tests
         var targets = ShaderCache.RebuildTargets(repo);
         string full = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
         Check(targets.All(t => Path.GetFullPath(t).StartsWith(full, StringComparison.OrdinalIgnoreCase)), "rebuild: only inside dump/shadercache");
-        Check(targets.Count > 0 && Path.GetFileName(targets[0]) == "complete.txt", "rebuild: complete.txt goes first");
+        Check(targets.Count > 0 && Path.GetFileName(targets[0]) == "prepared.json", "rebuild: prepared.json goes first");
         var names = targets.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var f in gone) Check(names.Contains(f), "rebuild deletes " + f);
         Check(names.Contains("nvidia"), "rebuild deletes the game's nvidia folder");

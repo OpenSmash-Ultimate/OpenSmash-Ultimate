@@ -116,6 +116,11 @@ static void tick(Peer *p, int t) {
     }
     /* a wrong guess: back to before it, run again */
     uint32_t m = rbn_take_mismatch();
+    if (m && !leave) {   /* (rbn_wrong names that frame, and the player whose guess it was) */
+        int w = 0;
+        for (int j = 0; j < np; j++) w += rbn_wrong(j, m);
+        if (!w || rbn_wrong(p->who, m)) { fprintf(stderr, "FAIL: frame %u ran on a wrong guess, and rbn_wrong does not say so\n", m); exit(1); }
+    }
     if (m && m <= p->cur && !sabotage) {
         long back = (long)(p->cur - m + 1);
         if (back > p->max_back) p->max_back = back;
@@ -347,6 +352,20 @@ int main(int argc, char **argv) {
             if (got.lx != want[i]) { fprintf(stderr, "FAIL: stick hysteresis at %d: %d, want %d%c", i, got.lx, want[i], 10); return 1; }
         }
         printf("stick hysteresis: small wavers kept at the value sent\n");
+        rbn_reset(2, 0, 2);
+    }
+    {   /* rbn_real_to: known pads are not enough, the frame must have run on them (a pad after the fight's last safe point) */
+        RbnPad held = {0}, other = {0}; held.buttons = 1; other.buttons = 2;
+        rbn_reset(2, 0, 0);
+        for (uint32_t f = 1; f <= 7; f++) { rbn_local(f, held); if (f <= 3) rbn_remote(1, f, held); rbn_get(1, f, NULL); }
+        uint32_t a = rbn_real_to();                                               /* 3: the rest guessed */
+        rbn_remote(1, 4, held); uint32_t b = rbn_real_to();                       /* 4: the guess was right */
+        rbn_remote(1, 5, other); rbn_remote(1, 6, other); rbn_remote(1, 7, other);
+        uint32_t c = rbn_real_to(), k = rbn_confirmed();                          /* 4: every pad known, 5 ran on a wrong guess */
+        uint32_t m = rbn_take_mismatch(), d = rbn_real_to();                      /* 7: taken, to be run again */
+        rbn_put_mismatch(m); uint32_t e = rbn_real_to();                          /* 4: put back, not run again */
+        if (a != 3 || b != 4 || c != 4 || k != 7 || m != 5 || d != 7 || e != 4) { fprintf(stderr, "FAIL: real to %u %u %u (known %u) %u %u, wrong at %u%c", a, b, c, k, d, e, m, 10); return 1; }
+        printf("real pads: a frame that ran on a wrong guess is not final once its pad is known\n");
         rbn_reset(2, 0, 2);
     }
     sabotage = argc > 2 && !strcmp(argv[2], "norollback");

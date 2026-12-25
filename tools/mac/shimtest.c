@@ -1305,12 +1305,15 @@ u64 present_frames(void) { return 0; }
 void gpu_memory_unmapping(u64 addr, u64 size) { (void)addr; (void)size; }   /* (hle_nv.c's: no GPU here) */
 void gfx_report_compiles(void (*line)(const char *text)) { line("(shimtest: no shaders)\n"); }
 void gfx_status_lines(void) {}   /* (the renderer's [status] lines: none here) */
+int gfx_warm_shaders_main(const char *dir, const char *arg) { (void)dir; (void)arg; return 1; }   /* (ssbu --warm-shaders) */
 void settings_args(int argc, char **argv) { (void)argc; (void)argv; }   /* (hle_settings.c's --online: no netplay here) */
 void display_dpi_aware(void) {}
 int input_seq_on(void) { return 0; }   /* (hle_hid.c's SSBU_SEQ, and hle_movie_skip.c's movies: none here) */
 void input_seq_mark(const char *what) { (void)what; }
 void movie_test_start(void) {}
 void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }   /* (hle_rb_*.c: no rollback here) */
+void rb_thread_record(void *kthread) { (void)kthread; }
+void *rb_thread_ended(void) { return 0; }
 void rb_wait_point(Cpu *c) { (void)c; }
 volatile LONG rb_vi_point;
 void zstd_native_install(void) {}   /* (hle_zstd.c: no game code to unpack for here) */

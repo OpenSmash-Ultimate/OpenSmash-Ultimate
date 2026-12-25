@@ -140,7 +140,7 @@ class ByGameTests(unittest.TestCase):
     def test_the_games_run_never_starts_the_windowless_game(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, self.ENV), \
                 mock.patch.object(S, "LINUX", False), mock.patch.object(S.subprocess, "Popen") as popen:
-            self.assertFalse(S.pipeline_warm(d, game=__file__, limit=1.0))
+            self.assertFalse(S.pipeline_warm(d, game=__file__))
             popen.assert_not_called()
 
     def run_queue(self, d, env, made=True):

@@ -1172,6 +1172,21 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.online('off\n', None, 'off')[0], 'R=|C=|N=|D=0')   # (as Play SSBU.bat: read either way)
         self.assertFalse((self.top / 'online_name.txt').exists())                # (offline: no name asked)
 
+    def test_how_the_game_ended(self):
+        """Only an error's own line in the log is told as one: a game closed by its player, or started again after a language
+        change, is not (tools/mac/launch.sh follow; open -W tells no exit code)."""
+        def follow(*lines):
+            log = self.top / 'game.log'
+            log.write_text('\n'.join(('[boot] ready', *lines)) + '\n')
+            r = self.sh('pause() { :; }; log="$PWD/game.log"; opened="$PWD/open.txt"; : > "$opened"; true & opener=$!; follow', gui=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+        self.assertNotIn('stopped with an error', follow('[kernel] ExitProcess: the player closed the game'))
+        self.assertNotIn('stopped with an error', follow('[settings] the game starts again: another language', '[boot] ready'))
+        said = follow('*** stopped during boot: cannot open x', 'more')
+        self.assertIn('The game stopped with an error: stopped during boot: cannot open x.', said)
+        self.assertIn('The game stopped with an error: host exception', follow('*** host exception C0000005 at 0x10'))
+
     def test_only_online_play_names_the_files(self):
         """--online for Play alone: what the settings menu wrote to the files counts when the game starts again from there."""
         body = ('open() { echo "OPEN $*" > "$root/opened"; }; pick_game() { tree=$root app=X; }; go_online() { :; }; online_ticket() { :; }; '
@@ -1394,7 +1409,7 @@ class OpenTests(unittest.TestCase):
                               SSBU_NET_BIND='127.0.0.1', SSBU_NET_ROOM='mine', SSBU_LOG='/tmp/not-this', SSBU_CWD='/tmp')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         cwd, args, env = self.record()
-        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30'])
+        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30', '--online'])   # (the lobby's files are the game's to read too: a change in the menu counts at its next start)
         self.assertEqual(cwd, 'cwd=/')   # (open starts apps in /: the runtime goes to SSBU_CWD)
         # (what Play SSBU.bat clears is gone, SSBU_LOG and SSBU_CWD are the launcher's, the rest passes on)
         self.assertEqual(env, {'SSBU_CWD': str(self.top), 'SSBU_LOG': f'{tree}/build/play.log', 'SSBU_HITCH': '40',
@@ -1487,7 +1502,7 @@ class OpenTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         cwd, args, env = self.record()
-        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30'])
+        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30', '--online'])
         self.assertEqual(env['SSBU_CWD'], str(self.top))
         self.assertEqual(env['SSBU_LOG'], f'{tree}/build/play.log')
         self.assertNotIn('SSBU_NET_RELAY', env)

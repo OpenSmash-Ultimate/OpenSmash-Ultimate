@@ -1938,6 +1938,14 @@ def link(dirs, exe, rt_dir=None, steps=None):
                 group.sort(key=lambda job: -os.path.getsize(job[0]))   # (the longest first: the last to end is not one of them)
                 failures.extend(cc.compile_each(group, workers, compiled=lambda job, _level: record.compiled(job[1], keys[job[1]]),
                                                 flags=None if flags is None else list(flags), steps=steps))
+    def say_clang():
+        # which clang made the library's objects, for a desync's report (runtime/hle_rb_core.c game_code_made): every player's
+        # PC compiles the game with its own, and until now only the objects' keys knew which
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(game_lib)), "clang.txt"), "w", encoding="utf-8", newline="\n") as f:
+                f.write((cc.clang_version(cc.CLANG)[1] or "not known") + "\n")
+        except OSError:
+            pass
     def link_game():   # (the library: from the modules' objects, and its two small ones, alone)
         try:
             cc.link_library(library, game_lib)
@@ -1948,6 +1956,7 @@ def link(dirs, exe, rt_dir=None, steps=None):
             if os.path.exists(exe):
                 os.remove(exe)
             raise
+        say_clang()
 
     def beside():   # (what the program needs next to it)
         isa.record(os.path.dirname(os.path.abspath(exe)), cc.ISA, cc.ISA_TOLD)   # (what build_game.py's build_is_current compares)
@@ -1973,6 +1982,8 @@ def link(dirs, exe, rt_dir=None, steps=None):
             every = [job for job in every if job not in first]
         if GAME_DLL and not failures:
             kept = library_kept(library, game_lib)
+            if kept:   # (its objects are this clang's: another one's would have been compiled again)
+                say_clang()
             if not kept:
                 library_stamp(game_lib, None)
                 if os.path.exists(game_lib):   # (made again now)

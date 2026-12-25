@@ -644,12 +644,25 @@ def write_mods_list(tree, log=print):
 HDR_PLUGINS = ("arcropolis", "nro_hook", "smashline", "stage_alts", "stage_config")
 
 
-def write_list(tree, log=print):
+VANILLA_LIST = "plugins_vanilla.txt"   # (dump/skyline: there while plugins.txt is Vanilla's; what it left out)
+
+
+def is_own(owner):
+    """Whether a plugins_all.txt line's plugin is one OpenSmash brings itself (tools/std_plugins.py) - not a mod's, nor
+    one the player or HDR put among them."""
+    import std_plugins
+    return owner.startswith("(standard) ") and owner[len("(standard) "):] in std_plugins.PLUGINS
+
+
+def write_list(tree, log=print, vanilla=False):
     """dump/skyline/plugins.txt, the plugins the game runs itself (not ARCropolis' chainload), from plugins_all.txt
     (sync's): all of them, but in the launcher's HDR mode (mods.hdr_mode) only HDR_PLUGINS and HDR's own - a mod's
     plugin with a name of its own (not plugin.nro) runs whatever ARCropolis' workspace says, and community plugins
     HDR doesn't ship with crash its matches. The game reads it as it starts, so this
-    needs no build. The names written, or None without plugins_all.txt."""
+    needs no build. The names written, or None without plugins_all.txt.
+    vanilla (0.6.4, mods.play_vanilla): OpenSmash's own alone. A mod's plugin with a name of its own ran in PLAY VANILLA
+    too, and one that stops the game (HDR's own launcher for the console) left the player no way in. plugins_all.txt keeps
+    every one, so the next start with mods has them again; VANILLA_LIST tells the launcher that such a start is due one."""
     import mods
     p = Paths(tree)
     try:
@@ -671,6 +684,11 @@ def write_list(tree, log=print):
     hdr_on = all(t.load()["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
     stage = {"stage_alts", "stage_config"} if keep and not hdr and not hdr_on else set()
     names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage]
+    left = [r[0] for r in rows if r[0] in names and not is_own(r[1])] if vanilla else []
+    if vanilla:
+        names = [n for n in names if n not in left]
+        if left:
+            log("Vanilla: plugins that aren't OpenSmash's own left out: " + ", ".join(left))
     if stage & {r[0] for r in rows}:
         log("Play: HDR's stage plugins left out (they run in HDR mode, or with HDR switched on)")
     if hdr and len(names) < len(rows):
@@ -681,6 +699,11 @@ def write_list(tree, log=print):
     if text != old:
         with open(p.list, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
+    mark = os.path.join(p.skyline, VANILLA_LIST)
+    if left:
+        _write_text(mark, "".join(n + "\n" for n in left))
+    elif os.path.exists(mark):
+        os.remove(mark)
     return names
 
 

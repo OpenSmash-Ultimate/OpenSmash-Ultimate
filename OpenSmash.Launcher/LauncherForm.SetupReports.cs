@@ -34,6 +34,17 @@ namespace OpenSmash.Launcher
             return hit ?? lines.LastOrDefault() ?? "";
         }
 
+        /// <summary>the setup's own "ERROR: ..." line of the step that stopped, without the word; null: it has none.
+        /// "ERROR: The build stopped (the message above says why)" gives way to the ERROR line before it, which says why
+        /// (PointsAbove); an earlier step's ERROR line is not taken.</summary>
+        internal static string? StepError(IReadOnlyList<string> log)
+        {
+            int from = log.Count;
+            while (from > 0 && !Regex.IsMatch(log[from - 1], @"^\[\d+/\d+\] ")) from--;
+            var errors = log.Skip(from).Where(l => l.StartsWith("ERROR:", StringComparison.Ordinal)).Select(l => l.Substring(6).Trim()).Where(l => l.Length > 0).ToList();
+            return errors.LastOrDefault(l => !PointsAbove(l)) ?? errors.LastOrDefault();
+        }
+
         /// <summary>a closing line that only says the reason is above it (see ErrorLine)</summary>
         internal static bool PointsAbove(string line) =>
             Regex.IsMatch(line, @"the message above says why|\(see above\)\.? If the PC ran out of memory|^(\+ FullyQualifiedErrorId : )?The game build failed \(\d+\)\.?$|^PS>|^>> |^\+ ",

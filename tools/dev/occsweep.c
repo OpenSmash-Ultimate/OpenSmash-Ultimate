@@ -241,10 +241,15 @@ static void start_state(Cpu *c, u64 seed) {
         u64 h = mix(seed * 64 + 0x5000 + (u64)i), v = pattern(h);
         if ((h >> 40 & 15) == 0) v = 0x7FC000007F800000ull; else if ((h >> 40 & 15) == 1) v = h;
         if (odd_ && h >> 50 & 1) v = h >> 52 & 1 ? 0x7FF8000000000123ull ^ (h >> 53 & 1) << 63 : 0x7FA000017FC00002ull ^ (h >> 53 & 1) << 31;
+        if (all_nans && h >> 44 & 3) v = a_nan(h >> 54);          /* (three of four: often both operands) */
+        if (hard_floats && !odd_ && h >> 47 & 7) v = a_hard(h);
         c->v[i / 2].d[i & 1] = v;
     }
     if (plugin) c->fpsr = (u32)mix(seed ^ 5) & 0xF800009F;
 }
+/* The rounding and flush state every run has (OCCSWEEP_CSR, hex; unset: what Windows gives a thread, which the game never
+ * changes), and what the processor noted in the reference's runs (its flags: 1 invalid, 2 a denormal operand, 4 division by zero, 8 overflow, 10 underflow, 20 rounded). */
+static u32 csr = 0x1F80, noted;
 static void one(GuestFn *fn, u64 seed, u32 way, struct End *e) {   /* (way: 0 from the start, or from the way-th of the function's `enter`) */
     int r = (int)(mix(seed ^ 9) & 1);
     if (r != rich || !heaps) {                                 /* (only the run's own heap can be got at) */
@@ -255,7 +260,10 @@ static void one(GuestFn *fn, u64 seed, u32 way, struct End *e) {   /* (way: 0 fr
     if (way) { u32 f = plugin ? e->c.fpsr : (u32)mix(seed ^ 11); e->c.thread = (void *)(((u64)(f & 0xF0000000u) << 32) | way); }
     calls = trace = 0; budget = 120; fault_at = 0;
     static const u32 th[4] = {0, 0, 7, 30}; throws = th[mix(seed ^ 3) & 3];
+    _mm_setcsr(csr);
     e->fault = run(fn, &e->c);
+    noted = _mm_getcsr(); _mm_setcsr(0x1F80);
+    if ((noted & ~63u) != csr) { printf("the code changed MXCSR: %x\n", noted); fflush(stdout); exit(2); }
     e->at = e->fault == EXCEPTION_ACCESS_VIOLATION ? fault_at : 0;
     e->calls = calls; e->trace = trace;
     settle(&e->written, &e->writes);
@@ -288,7 +296,7 @@ static int verdict(const struct End *r, const struct End *o, u32 pc) {
 int main(int argc, char **argv) {
     if (argc < 11) return 2;
     by_clang = getenv("OCCSWEEP_CLANG") != NULL;
-    dump = getenv("OCCTEST_DUMP") != NULL; all_pointers = getenv("OCCSWEEP_POINTERS") != NULL;   /* (set: half of the runs have pointers only) */
+    dump = getenv("OCCTEST_DUMP") != NULL; all_pointers = getenv("OCCSWEEP_POINTERS") != NULL; all_nans = getenv("OCCSWEEP_NANS") != NULL; hard_floats = getenv("OCCSWEEP_HARD") != NULL; if (getenv("OCCSWEEP_CSR")) csr = (u32)strtoul(getenv("OCCSWEEP_CSR"), NULL, 16);   /* (set: half of the runs have pointers only) */
     base = _strtoui64(argv[2], NULL, 16); plugin = atoi(argv[9]); const char *dir = argv[3];
     u32 first = (u32)atoi(argv[4]), last = (u32)atoi(argv[5]), states = (u32)atoi(argv[6]); u64 seed0 = _strtoui64(argv[7], NULL, 10);
     HANDLE file = CreateFileA(argv[1], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL); LARGE_INTEGER size = {0};
@@ -314,7 +322,7 @@ int main(int argc, char **argv) {
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &runner, 0, FALSE, DUPLICATE_SAME_ACCESS);
     CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, NULL));
     FILE *cov = fopen(argv[10], "wb"); if (!cov) return 2;
-    static u8 got[1 << 20]; u64 kinds[4] = {0}, runs = 0, own = 0;
+    static u8 got[1 << 20]; u64 kinds[4] = {0}, runs = 0, own = 0, flagged[7] = {0};
     for (u32 k = first; k < last; k++) {
         cur = fns[k]; u32 n = cur.size / 4; memset(got, 0, n);
         if (!todo[k] || !sweep_code[k] || n > sizeof got) { fwrite(got, 1, n, cov); continue; }
@@ -328,7 +336,7 @@ int main(int argc, char **argv) {
             u32 way = ways && s > 1 ? (s - 2) % ways + 1 : 0; from = way ? enter[e0 + way - 1] : cur.start; with_flags = way != 0;
             static struct End r, o, x; u64 seed = mix(seed0 * 1000003 + ((u64)cur.start << 20) + s);
             memset(now, 0, n);
-            one(interpret, seed, way, &r); runs++;
+            one(interpret, seed, way, &r); runs++; u32 did = noted;
             if (r.fault == TOO_LONG) { kinds[2]++; goto next; }
             u32 pc = here;
             one(sweep_code[k], seed, way, &o);
@@ -348,6 +356,7 @@ int main(int argc, char **argv) {
                 if (getenv("OCCSWEEP_FIRST")) { kinds[3]++; break; }
             }
             kinds[v]++;
+            if (v < 2) { flagged[0]++; for (int b = 0; b < 6; b++) flagged[1 + b] += did >> b & 1; }
             if (v < 2) for (u32 i = 0; i < n; i++) got[i] |= v ? now[i] << 4 : now[i];
         next:
             if (s >= 3 && s % 4 == 3 && states <= 16) {                        /* (every instruction, both ways: no more to see here) */
@@ -359,6 +368,7 @@ int main(int argc, char **argv) {
         fwrite(got, 1, n, cov);
     }
     fclose(cov);
+    if (getenv("OCCSWEEP_NOTED")) { FILE *n = fopen(getenv("OCCSWEEP_NOTED"), "a"); if (n) { for (int b = 0; b < 7; b++) fprintf(n, "%llu ", flagged[b]); fprintf(n, "\n"); fclose(n); } }
     printf("RUNS %llu end %llu access %llu none %llu differ %llu own %llu\n", runs, kinds[0], kinds[1], kinds[2], kinds[3], own);
     return 0;
 }

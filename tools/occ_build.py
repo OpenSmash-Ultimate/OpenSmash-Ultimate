@@ -20,8 +20,8 @@ nothing is built again for the setting alone. cold: only the
 functions the coverage list (tools/coldcode.py) never saw run. all: every function occ can take (for the tests: the
 game must behave the same). SSBU_OCC_MODULES: the modules it applies to, a comma list with or without the lua2cpp_
 prefix (unset or all: every one). x64 only: Windows (COFF objects with its unwind data) and Linux (System V code in ELF
-objects, tools/linux/build_linux.py links them; there only with SSBU_OCC=1 so far). SSBU_OCC_SYSTEM=linux writes Linux's
-on Windows, for a Linux build made there.
+objects, tools/linux/build_linux.py links them; with a list of untested functions of its own, 13.0.5_untested_linux.txt).
+SSBU_OCC_SYSTEM=linux writes Linux's on Windows, for a Linux build made there.
 
 tools/recomp.py (_build) writes a module's occ objects (g####_occ.obj) with its C, names them in occ.tsv, and their
 helper functions in C (g_occ.c: the statements it does not write inline) are compiled with the rest.
@@ -44,7 +44,7 @@ UNTESTED_LINUX = os.path.join(TOOLS, "coverage", "13.0.5_untested_linux.txt")   
 LISTING = "occ.tsv"
 HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SYSTEM = os.environ.get("SSBU_OCC_SYSTEM", "")   # (whose objects: this system's unless set)
-LINUX_DEFAULT = "0"   # (SSBU_OCC where it is not set, on Linux: "1" once the game has run there with it)
+LINUX_DEFAULT = "1"   # (SSBU_OCC where it is not set, on Linux: "0" and clang makes the whole game there again)
 PER_FILE = {1: 60000, 2: 400000}   # (guest instructions an object, by tier)
 BLOCKED = os.path.join(os.path.dirname(TOOLS), "build", "occ", "blocked.txt")   # (why our compiler did not run at the last build)
 DURING = "during the build: "   # (... it began to, and was stopped later)
@@ -60,7 +60,35 @@ def mode(env=None):
     text = (env or os.environ).get("SSBU_OCC", "").strip().lower() or (LINUX_DEFAULT if linux() else "1")
     if text == "0" or not linux() and sys.platform != "win32":
         return ""
-    return text if text in ("all", "cold") else "hot"
+    if text not in ("all", "cold"):
+        return "hot" if set_tested() else ""
+    return text
+
+
+@functools.lru_cache(maxsize=None)
+def _sets(path):
+    """The instruction sets (tools/isa.py) the list of untested functions was made for; one that names none: avx2, all sweeps' until 24/12/2026."""
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return next((tuple(line.split()[3:]) for line in f if line.startswith("# instruction sets ")), ("avx2",))
+    except OSError:
+        return ("avx2",)
+
+
+def set_tested():
+    """Whether our compiler's code was tested for the instruction set this build is for (cc.ISA: by the processor, or SSBU_ISA).
+    When not, the whole build is clang's, as with SSBU_OCC=0: the room asked for and the time shown go by mode() too."""
+    import cc
+    return cc.ISA in _sets(untested_list())
+
+
+def first_build(env=None):
+    """How long the first build takes, for the log."""
+    if mode(env):
+        return "from a few minutes to an hour"
+    if (env or os.environ).get("SSBU_OCC", "").strip() != "0" and not set_tested():
+        return "one to a few hours, because this processor has no AVX2: OpenSmash's own fast compiler is not tested for it yet, so clang makes the whole game"
+    return "one to a few hours, with clang alone"
 
 
 def linux():

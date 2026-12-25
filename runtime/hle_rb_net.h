@@ -23,6 +23,7 @@ void rbn_reset(int nplayers, int local, int delay);   /* a match starts: frames 
 int rbn_delay(void);
 RbnPad rbn_rest(RbnPad p);                             /* sticks and triggers as both sides store them */
 int rbn_same(const RbnPad *a, const RbnPad *b);
+int rbn_wrong(int p, uint32_t frame);   /* 1: `frame` ran on a guess of player p's pad that the real one contradicted (within RBN_RING frames) */
 /* the local pad read at `frame`: kept for frame + delay; returns the one for `frame` (none in the first frames) */
 RbnPad rbn_local(uint32_t frame, RbnPad now);
 int rbn_local_get(uint32_t frame, RbnPad *out);
@@ -35,8 +36,10 @@ uint32_t rbn_remote_newest(int p);                     /* the newest frame such 
 RbnPad rbn_get(int p, uint32_t frame, int *guessed);
 uint32_t rbn_peek_mismatch(void);                      /* (the pending one, left where it is) */
 uint32_t rbn_take_mismatch(void);                      /* the earliest frame run on a wrong guess since the last call, or 0 */
+uint32_t rbn_take_wrong(void);                         /* (a desync's report) the same of the wrong guesses alone, not what was put back or a resync's */
 void rbn_put_mismatch(uint32_t frame);                 /* (a rollback that could not be done now: again next time) */
 uint32_t rbn_confirmed(void);                          /* the newest frame every player's real pad is known for */
+uint32_t rbn_real_to(void);                            /* the newest frame that also RAN on real pads: before a wrong guess not yet run again */
 /* may the game run `frame` now? Not when it would put a guess further back than RBN_MAX_BACK */
 int rbn_max_back(void);   /* the furthest a rollback goes (RBN_MAX_BACK, or SSBU_RB_MAXBACK); the state ring is sized from it */
 int rbn_can_run(uint32_t frame);

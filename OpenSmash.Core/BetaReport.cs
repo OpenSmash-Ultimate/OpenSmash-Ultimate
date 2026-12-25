@@ -107,8 +107,8 @@ namespace OpenSmash.Core
         static readonly string[] FightNumbers = FrameNumbers.Concat(new[]
         {
             "n", "ft_max_at", "length_s", "load_s", "load_ft_max", "stutters", "shader_compiles", "shader_hitch_ms", "rb_rollbacks", "rb_frames_again", "rb_depth_max", "rb_tick_p50", "rb_tick_p99", "rb_over",
-            "slipped", "waits", "delay", "rtt_p50", "rtt_p95", "desyncs", "desync_frame", "resyncs", "commit_mb", "ram_avail_mb", "stage_id",
-            "tex_back", "tex_back_mb", "tex_remade_before", "tex_remade", "card_mb", "rb_mem_mb", "pipelines", "blocks_open",
+            "slipped", "waits", "delay", "rtt_p50", "rtt_p95", "desyncs", "desync_frame", "resyncs", "rb_impossible", "rb_unguarded", "commit_mb", "ram_avail_mb", "stage_id",
+            "tex_back", "tex_back_mb", "tex_remade_before", "tex_remade", "card_mb", "rb_mem_mb", "pipelines", "pipelines_made", "pipelines_wait_ms", "pipelines_max_ms", "blocks_open",
         }).ToArray();
 
         static Dictionary<string, object> Pick(JsonElement j, string[] numbers, string[] flags, string[] words)
@@ -162,9 +162,32 @@ namespace OpenSmash.Core
                 var o = Pick(j, FightNumbers, new[] { "online", "rollback" }, new[] { "mode", "stage", "end", "match" });
                 if (j.TryGetProperty("fighters", out var f) && f.ValueKind == JsonValueKind.Array)
                     o["fighters"] = f.EnumerateArray().Take(8).Where(x => x.ValueKind == JsonValueKind.String && Regex.IsMatch(x.GetString(), "^[a-z0-9_]{1,24}$")).Select(x => x.GetString()).ToArray();
+                if (Word(j, "pipelines_list", "^[0-9a-f]{1,32}$") is { } list) o["pipelines_list"] = list;
+                if (j.TryGetProperty("pipelines_missing", out var m) && m.ValueKind == JsonValueKind.Array && MissingPipelines(m) is { Count: > 0 } missing) o["pipelines_missing"] = missing;
                 return o;
             }
             catch (JsonException) { return null; }   // (a line cut by a crash)
+        }
+        static string Word(JsonElement j, string k, string form) => j.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String && Regex.IsMatch(v.GetString(), form) && !v.GetString().EndsWith('\n') ? v.GetString() : null;
+
+        /// <summary>the pipelines a fight's draws needed and were not ready (runtime/debug_perf_session.c pipes_print): hashes and numbers alone.
+        /// The server refuses the whole list for one entry with another key or form, so only entries of the form are taken, each sum once.</summary>
+        const int MissingBytes = 7000;
+        static List<Dictionary<string, object>> MissingPipelines(JsonElement array)
+        {
+            var all = new List<Dictionary<string, object>>();
+            var sums = new HashSet<string>();
+            int room = MissingBytes;   // (a fight's row holds 16,384 bytes in all)
+            foreach (var j in array.EnumerateArray().Take(1000))
+            {
+                if (j.ValueKind != JsonValueKind.Object) continue;
+                string s = Word(j, "s", "^[0-9a-f]{8}$"), v = Word(j, "v", "^[0-9a-f]{16}$"), p = Word(j, "p", "^[0-9a-f]{16}$"), o = Word(j, "o", "^[0-9a-f]{1,8}$"), d = Word(j, "d", "^[0-9a-f.,]{1,160}$");
+                if (s == null || v == null || p == null || o == null || d == null || Number(j, "w") is not (0 or 1) || Number(j, "ms") is not (>= 0 and <= 600000) || !sums.Add(s)) continue;
+                var one = new Dictionary<string, object> { ["s"] = s, ["v"] = v, ["p"] = p, ["o"] = o, ["d"] = d, ["w"] = (int)Number(j, "w").Value, ["ms"] = (int)Number(j, "ms").Value };
+                all.Add(one);
+            }
+            // (the most useful first: in no list, then the longest wait; 64 at most, a longer list is refused whole)
+            return all.OrderBy(x => (int)x["w"]).ThenByDescending(x => (int)x["ms"]).Take(64).TakeWhile(x => (room -= JsonSerializer.Serialize(x).Length + 1) >= 0).ToList();
         }
 
         /// <summary>the PC's kind, with what the game's log says of its screen and renderer</summary>

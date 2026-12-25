@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Whether a changed tools/occ_opt.c still writes the same Windows objects, and if so its line in tools/coverage/13.0.5_untested.txt.
 
-Usage: occsamelist.py <dump folder> --old occ_opt.c [--results FILE] [--jobs 6] [--modules a,b] [--write]
+Usage: occsamelist.py <dump folder> --old occ_opt.c [--results FILE] [--jobs 6] [--modules a,b] [--linux] [--write]
 
 That list is one compiler's (tools/occ_build.py): with another occ_opt.c than the ones it names, every module goes to clang. A
 change that is for another system only (System V, ELF) leaves the Windows code as it was, and then so are the ways through
 the compiler that were tested. --old: the source the list was made with (git show <commit>:tools/occ_opt.c > file); its digest
 must be in the list. Every module of the list, its file the listed one, is compiled whole by both: for both processors
 the build knows (tools/isa.py), each without and with entries in the middle of functions (what the tests use). The objects are
-compared byte for byte. --results: what is done, to go on from. --write: the new digest goes into the list, only when every module of it
+compared byte for byte. --linux: the same for Linux's objects (System V, ELF) and 13.0.5_untested_linux.txt. --results: what is done, to go on from. --write: the new digest goes into the list, only when every module of it
 was compared and is the same. Otherwise the functions that differ are named: those are to be swept (occsweep.py --only).
 Exit code 0: all the same."""
 import os
@@ -23,7 +23,9 @@ import coldcode
 import occ_build
 import occ_opt
 
-SAID = "# The next one writes the same Windows objects, byte for byte, in all {} modules (tools/dev/occsamelist.py):\n"
+LINUX = "--linux" in sys.argv   # (the processes get it too)
+LIST = occ_build.UNTESTED_LINUX if LINUX else occ_build.UNTESTED
+SAID = f"# The next one writes the same {'Linux' if LINUX else 'Windows'} objects, byte for byte, in all {{}} modules (tools/dev/occsamelist.py):\n"
 NEW = occ_opt.SOURCE
 
 
@@ -53,7 +55,7 @@ def compiled(mod, source, funcs, obj):
     return data, left, stats
 
 
-def compare(dump, name, old, new, folder):
+def compare(dump, name, old, new, folder, linux):
     """(functions, bytes compared, [offsets of the functions that differ])."""
     if sys.platform == "win32":
         import ctypes
@@ -64,6 +66,7 @@ def compare(dump, name, old, new, folder):
     _path, L, funcs = occuntested.module(dump, os.path.join(folder, name, "state.npz"))
     funcs = [(a, z // 4 * 4) for a, z in funcs]
     mod = occ_opt.Module(L, funcs, [a for a, _z in funcs])
+    mod.sysv = mod.elf = linux
     obj, size, bad = os.path.join(folder, f"same_{os.getpid()}.obj"), 0, set()
 
     def differ(some):
@@ -104,11 +107,11 @@ def main():
         raise SystemExit(__doc__)
     dump, old, t0 = os.path.abspath(sys.argv[1]), os.path.abspath(arg("--old")), time.time()
     was, now = digest(old), digest(NEW)
-    with open(occ_build.UNTESTED, encoding="ascii") as f:
+    with open(LIST, encoding="ascii") as f:
         if f"# compiler {was}" not in f.read().splitlines():
-            raise SystemExit(f"{old} ({was}) is not the compiler {occ_build.UNTESTED} was made with")
-    listed = coldcode._load(occ_build.UNTESTED)
-    results = os.path.abspath(arg("--results", os.path.join(os.path.dirname(occ_opt.TOOLS), "build", "occ", "same.txt")))
+            raise SystemExit(f"{old} ({was}) is not the compiler {LIST} was made with")
+    listed = coldcode._load(LIST)
+    results = os.path.abspath(arg("--results", os.path.join(os.path.dirname(occ_opt.TOOLS), "build", "occ", "same_linux.txt" if LINUX else "same.txt")))
     os.makedirs(os.path.dirname(results), exist_ok=True)
     have = {}
     if os.path.exists(results):
@@ -129,7 +132,7 @@ def main():
         occ_opt.dll()
     occ_opt.SOURCE = NEW
     with ProcessPoolExecutor(int(arg("--jobs", "6")), max_tasks_per_child=1) as pool:
-        run = {pool.submit(compare, dump, n, old, NEW, os.path.dirname(results)): n for n in todo}
+        run = {pool.submit(compare, dump, n, old, NEW, os.path.dirname(results), LINUX): n for n in todo}
         for f in as_completed(run):
             n, (count, size, bad) = run[f], f.result()
             said = ",".join(f"{a:x}" for a in bad) or "same"
@@ -142,8 +145,8 @@ def main():
     if "--write" in sys.argv and not bad:
         if set(names) != set(listed):
             raise SystemExit("--write: only with every module of the list")
-        write(occ_build.UNTESTED, now, len(names))
-        print(f"{occ_build.UNTESTED}: compiler {now} is in it")
+        write(LIST, now, len(names))
+        print(f"{LIST}: compiler {now} is in it")
     return 1 if bad else 0
 
 

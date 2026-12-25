@@ -1256,7 +1256,7 @@ def scan_game(folder, keys):
         lines.append("romfs.bin found (the game data, used as it is).")
     if scan.get("program"):
         return True, " ".join(lines)
-    return False, " ".join(lines + [f"Problem: {scan.get('problem')}"])
+    return False, " ".join([f"Problem: {scan.get('problem')}"] + lines)   # (the problem first, as on Windows: a window shows the start)
 
 
 def ask(label, default, interactive):
@@ -1285,7 +1285,9 @@ def ask_folder(label, value, check, interactive):
                  "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
             return None
         if not interactive:
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label} (see bash install-opensmash.sh --help).")
+            why = text.removeprefix("Problem: ").rstrip(".")
+            raise Stop(f"The {label} folder cannot be used: {why}. "
+                       f"Name it with --{label} (see bash install-opensmash.sh --help), or choose it in the launcher.")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 
@@ -1416,8 +1418,9 @@ def step_build(a, files):
     if a.dry_run:
         would("run: " + " ".join(cmd))
         return False
+    import occ_build
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
-         ", then the build: one to a few hours the first time"))
+         f", then the build, the first time {occ_build.first_build()}"))
     env = {**os.environ, "SSBU_LINUX_TOOLCHAIN": TOOLCHAIN}
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run bash install-opensmash.sh again: it "
@@ -1468,6 +1471,20 @@ def start_install_sh(command):
     sys.stdout.flush()
     os.environ.update(SSBU_INSTALL_SH="1", SSBU_INSTALL_LOG="0")   # (the first also when the script is an older one: no going round)
     os.execvp(command[0], command)
+
+
+def step_shaders():
+    """Every shader before the first start. From the launcher's window (SSBU_GUI_INSTALL) the launcher does it, with its bar and
+    PLAY shut until they are made. Stopped or failed: what is made is kept, and the game waits for the rest before its menu."""
+    if os.environ.get("SSBU_GUI_INSTALL") == "1" or os.environ.get("OPENSMASH_SHADERS_AUTO") == "0":
+        return
+    print("\nThe shaders are made now, before the first start (Ctrl+C stops it; what is made is kept).", flush=True)
+    try:
+        made = subprocess.call(["bash", os.path.join(ROOT, "launchers", "prepare-shaders.sh"), "--priority", "high"]) == 0
+    except KeyboardInterrupt:   # (the set-up itself is done: this is no "stopped")
+        made = False
+    if not made:
+        print("The shaders are not all made (see above). The next start of the game goes on with them.")
 
 
 def main(argv=None):
@@ -1535,7 +1552,7 @@ def main(argv=None):
         print()
         print("Done. Start the game with ./play-ssbu.sh, or OpenSmash in your applications menu." if built else "Setup done.")
         if built:
-            print("To make the game's shaders in advance (no hitch when an effect shows first): bash launchers/prepare-shaders.sh")
+            step_shaders()
         return 0
     except Stop as e:
         print(f"\nERROR: {e}")

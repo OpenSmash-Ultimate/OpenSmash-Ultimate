@@ -19,9 +19,13 @@
  * started all the same and plays once loaded (SSBU_RB_MOVIE_WAIT_MS=<ms>, default 0: wait that long for it first - a
  * 2 s wait there never saw it load, its loading goes on in the frames after: a 2 s hitch for nothing); a movie still playing when
  * is_end_movie turns 1 is cut by the script's exit_movie as the status ends (Sephiroth's ends at its own 345-frame
- * count either way, as with the real clock). The movie itself still plays on real time (SSBU_RB_CLOCK_MOVIE_REAL). */
+ * count either way, as with the real clock). The movie itself still plays on real time (SSBU_RB_CLOCK_MOVIE_REAL).
+ *
+ * Both frames are part of a state (hle_rb_movie.h). Without that, a prepare_movie of a frame run on a wrong guess while a movie played
+ * stayed after the load that took its frame back: start_at was -1 on that PC alone, and there the movie never ended by the rule. */
 #include "host.h"
 #include "frame_hooks.h"
+#include "hle_rb_movie.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -35,7 +39,9 @@ extern volatile int rb_clock_fixed;  /* (kernel.c: the fixed clock of a fight wi
 #define MOVIE_LOGIC_FRAME 0x71052c5184ull   /* (the match's logic frame, as hle_fight_test.c's SSBU_DEBUG_FINAL_LOGIC) */
 static int movie_frames = -1, prep_frames = 30, end_frames = 300, wait_ms = 0;
 static GuestFn *orig_prepare, *orig_prepared, *orig_start, *orig_end;
-static volatile long long prep_at = -1, start_at = -1;   /* (logic frames of the last prepare_movie / start_movie) */
+static RbMovie movie = {-1, -1};     /* (only the main thread's: the four hooks, a save and a load) */
+void rb_movie_save(RbMovie *to) { *to = movie; }
+void rb_movie_load(const RbMovie *from) { movie = *from; }
 static long long said_prep, said_end, waits, waits_ms, waits_failed;
 
 static int movie_switch(void) {
@@ -59,20 +65,20 @@ static int movie_state(u64 mgr) {   /* (the movie object's state, as the game's 
 
 static void prepare_hook(Cpu *c) {
     if (rb_clock_fixed) {
-        prep_at = logic_frame(); start_at = -1;
+        movie.prep_at = logic_frame(); movie.start_at = -1;
         kernel_rb_movie_now();   /* (its threads load it on real time: SSBU_RB_CLOCK_MOVIE_REAL) */
     }
     orig_prepare(c);
 }
 static void start_hook(Cpu *c) {
-    if (rb_clock_fixed) start_at = logic_frame();
+    if (rb_clock_fixed) movie.start_at = logic_frame();
     orig_start(c);
 }
 static void prepared_hook(Cpu *c) {
     u64 mgr = c->x[0];
     orig_prepared(c);
     if (!rb_clock_fixed) return;
-    long long f = logic_frame(), at = prep_at;
+    long long f = logic_frame(), at = movie.prep_at;
     int real = (int)(c->x[0] & 1), det = at >= 0 && f >= at && f - at >= prep_frames;
     if (det && !real) {   /* (not loaded yet on this PC: started all the same; SSBU_RB_MOVIE_WAIT_MS: wait for it first) */
         kernel_rb_movie_now();
@@ -93,7 +99,7 @@ static void prepared_hook(Cpu *c) {
 static void end_hook(Cpu *c) {
     orig_end(c);
     if (!rb_clock_fixed) return;
-    long long f = logic_frame(), at = start_at;
+    long long f = logic_frame(), at = movie.start_at;
     int real = (int)(c->x[0] & 1), det = at >= 0 && f >= at && f - at >= end_frames;
     static int last_det = -1, last_real = -1;
     if ((det != last_det || real != last_real) && said_end < 32 && (said_end++, 1))

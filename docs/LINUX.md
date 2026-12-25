@@ -209,8 +209,10 @@ the build needs, finds your game files, and builds the game. It needs:
 
    It checks each one and says what it found, then asks for the name other players see online. A
    game that isn't version 13.0.5 is refused, with what to add.
-5. **Wait for the build.** The first one compiles the whole game: from one to a few hours,
-   depending on the processor and the memory. Later ones redo only what changed. If it stops, run
+5. **Wait for the build.** The first one compiles the whole game: from a few minutes to an hour,
+   depending on the processor, the memory and the disk. (OpenSmash's own compiler makes most of it. When that one cannot
+   run on your PC, the build says so and clang makes all of it, which takes one to a few hours; `SSBU_OCC=0` before the
+   command asks for that.) Later ones redo only what changed. If it stops, run
    `bash install-opensmash.sh` again: it carries on where it stopped. Everything it says also
    goes to `install.log`. While it writes the game's code as C, then while it compiles it, a line
    now and then shows how far it has got and the time left. The time left appears once the first

@@ -725,7 +725,7 @@ namespace OpenSmash.Launcher
             }
 
             float x = 40 * s, dot = 8 * s, dy = y + h / 2;
-            Color dc = _built ? Theme.Ready : Theme.Bad;
+            Color dc = _built && !ShadersFailed ? Theme.Ready : Theme.Bad;
             if (_built)
             {
                 float ph = (float)(Now % 2.0 / 2.0);
@@ -740,11 +740,11 @@ namespace OpenSmash.Launcher
 
             var fb = FM(11 * s, true);
             float sp = 11 * s * 0.12f;
-            float lw = Theme.Label(g, _built ? "READY" : "NOT BUILT", fb, A(Theme.Text), x + dot + 10 * s, y, h, sp);
-            string info = _built
+            float lw = Theme.Label(g, _built ? ShadersFailed ? "The shaders could not be prepared." : "READY" : "NOT BUILT", fb, A(Theme.Text), x + dot + 10 * s, y, h, sp);
+            string info = ShadersFailed ? "" : _built
                 ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
                 : "RUN THE INSTALLER TO BUILD THE GAME";
-            if (_built && _view == "play") info += "  /  " + RendererChip() + "  /  F1  GAME MENU";   // (the old home page's chips)
+            if (_built && _view == "play") info += (info == "" ? "" : "  /  ") + RendererChip() + "  /  F1  GAME MENU";   // (the old home page's chips)
             Theme.Label(g, info, FM(11 * s), A(Theme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);
 
             string hint = _view switch

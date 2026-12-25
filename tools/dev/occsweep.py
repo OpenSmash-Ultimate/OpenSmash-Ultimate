@@ -73,6 +73,13 @@ def write(path, text):
         f.write(text)
 
 
+def nans(r):
+    """The environment of round r's programs: in every fourth, half of the numbers are NaNs (occtest_calls.c, a_nan), so the NaN helper is
+    entered with one or both operands so, from every place that calls it."""
+    env = {k: v for k, v in os.environ.items() if k != "OCCSWEEP_NANS"}
+    return dict(env, OCCSWEEP_NANS="1") if r % 4 == 3 else env
+
+
 def shape(text):
     """(the statement with its numbers taken out, the numbers)."""
     nums = []
@@ -101,8 +108,14 @@ def abi_header(folder):
 
 
 def abi_helpers(text):
-    """occ.helpers_c's functions, declared so."""
-    return re.sub(r"^(void ow_|void occ_\w+_fp\(|GuestFn \*occ_\w+_target\()", r"__attribute__((sysv_abi)) \1", text, flags=re.M) if SYSV else text
+    """occ.helpers_c's functions that occ's code calls, in the convention under test, each leaving nothing in the registers it may
+    change (occspoil.h): the NaN helper, which returns in many places, from a function around it."""
+    text, n = re.subn(r"^GuestFn \*(occ_\w+_target)\((.*?)\) \{ return (.*); \}$", r"OCC_CONV GuestFn *\1(\2) { GuestFn *t_ = \3; OCC_SPOIL_KEEP; return t_; }", text, flags=re.M)
+    text, m = re.subn(r"^void (occ_\w+_fp)\(Cpu \*c, u32 w\) \{(.*?)^\}$", r"static void \1_in(Cpu *c, u32 w) {\2}\nOCC_CONV void \1(Cpu *c, u32 w) { \1_in(c, w); OCC_SPOIL; }", text, flags=re.M | re.S)
+    text, k = re.subn(r"^void (ow_\w+\(.*?\)) \{ (.*) \}$", r"OCC_CONV void \1 { \2 OCC_SPOIL; }", text, flags=re.M)
+    if (n, m) not in ((0, 0), (1, 1)) or re.search(r"^(void (ow_|occ_\w+_fp\()|GuestFn \*occ_)", text, flags=re.M) or re.search(r"^OCC_CONV void ow_.*\breturn\b", text, flags=re.M):
+        raise SystemExit("occ.helpers_c's text is not the one abi_helpers knows")
+    return '#include "occspoil.h"\n' + text
 
 
 class Sweep:
@@ -111,7 +124,7 @@ class Sweep:
         from eh import landing_pads
         from lift import Lifter
         from nso import Module
-        self.on, self.holes, self.false_starts = False, [], 0
+        self.on, self.holes, self.false_starts, self.over = False, [], 0, False
         self.name, self.image, self.base, self.jobs = os.path.basename(path).removesuffix(".nro"), image, base, jobs
         self.work = os.path.join(work, self.name)
         os.makedirs(self.work, exist_ok=True)
@@ -258,8 +271,9 @@ class Sweep:
         self.inside &= np.frombuffer(reach.raw, "u1") > 0   # (what no way leads to is not in the code)
         done, tag, base = set(self.done), f"{self.base:x}", self.base
         near = {a for a in self.entries if 0 <= a < len(self.img)}
-        table = [HEAD.replace("#define", "//"), "void occt_stub(Cpu *c, u64 addr);\n"]
-        table += [f"GuestFn f_{base + a:x}; void f_{base + a:x}(Cpu *c) {{ occt_stub(c, 0x{base + a:X}ull); }}\n" for a in sorted(near)]
+        table = [HEAD.replace("#define", "//"), '#include "occspoil.h"\n', "void occt_stub(Cpu *c, u64 addr);\n",
+                 "OCC_CONV static __attribute__((noinline)) void spoiled(Cpu *c, u64 addr) { occt_stub(c, addr); OCC_SPOIL; }\n"]   # (once: a stub ends with a jump to it)
+        table += [f"GuestFn f_{base + a:x}; void f_{base + a:x}(Cpu *c) {{ spoiled(c, 0x{base + a:X}ull); }}\n" for a in sorted(near)]
         table += [f"GuestFn g_{base + a:x};\n" for a in self.done]
         table.append("GuestFn *const sweep_code[] = {" + ", ".join(f"g_{base + a:x}" if a in done else "0" for a, _z in self.funcs) + "};\n")
         table.append("typedef void Stmt(Cpu *c, OccF *f, const u64 *p);\n" + "".join(f"Stmt {n};\n" for n in mine))
@@ -399,7 +413,7 @@ class Sweep:
             os.environ.pop("OCCSWEEP_POINTERS", None) if not d.get("pointers") else os.environ.__setitem__("OCCSWEEP_POINTERS", "1")
             for _ in range(times):
                 q = subprocess.run([exe, self.filled if d.get("globals") else self.image, f"{self.base:x}", self.work, str(k), str(k + 1), str(max(17, d["state"] + 1)), str(d["seed"]), path, str(int(self.plugin)), out],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, env=nans(d["round"]))
                 hit = [ln.split()[0] for ln in q.stdout.splitlines() if ln.startswith(("DIFF", "ONCE", "SELF")) and int(ln.split()[2]) == d["state"]]
                 d["again"].append(hit[0] if hit else "same" if not q.returncode else hex(q.returncode & 0xFFFFFFFF))
             print(f"   replay {d['kind']} {d['address']} round {d['round']} state {d['state']}: {d['again']}", flush=True)
@@ -421,7 +435,7 @@ class Sweep:
                 for t in range(30):   # (now and then Windows has put something of its own where the image or the heap must go: it ends before any function)
                     with open(out + ".at", "w") as err:
                         q = subprocess.run([exe, image, f"{self.base:x}", self.work, str(a), str(b), str(states), str(seed), path, str(int(self.plugin)), out],
-                                           stdout=subprocess.PIPE, stderr=err, text=True)
+                                           stdout=subprocess.PIPE, stderr=err, text=True, env=nans(r))
                     if os.path.exists(out):
                         break
                     self.false_starts += 1
@@ -477,7 +491,8 @@ class Sweep:
         done = np.isin(order[0] * 4, np.array(self.done))
         state, self.filled = os.path.join(self.work, "state.npz"), self.globals()
         if "--resume" in sys.argv and os.path.exists(state):
-            old = np.load(state)
+            with np.load(state) as state_file:   # (closed again: Windows does not replace an open file)
+                old = dict(state_file)
             if len(old["got"]) != len(w) or int(old["seed"]) != seed:
                 raise SystemExit(f"{state}: another module's or seed's")
             got, anywhere, history, met, runs, first = old["got"], old["anywhere"], old["history"], old["met"], old["runs"], int(old["round"])
@@ -493,7 +508,8 @@ class Sweep:
             unfull = self.inside & ~full
             need = np.concatenate([[0], np.cumsum(unfull)])
             todo = done & (need[order[0] + order[1]] > need[order[0]])
-            if not todo.any():
+            if not todo.any():   # (every instruction and both ways of every branch: nothing is left to do)
+                self.over = True
                 break
             enter = ()
             if r >= turning:   # starts at blocks not done with and at those before them, and the ways not seen
@@ -526,12 +542,17 @@ class Sweep:
                 break
             met[((fresh | fresh >> 4) & 1 > 0) & ((got | got >> 4) & 1 == 0)] = r
             anywhere |= fresh
+            if "--keep-rounds" in sys.argv:   # (for occways.py: the code of this round, and what its agreeing runs went over)
+                at = np.nonzero(fresh)[0]
+                np.savez_compressed(os.path.join(self.work, f"round{r}.npz"), at=at.astype("u4"), mark=fresh[at], enter=np.asarray(enter, "u4"),
+                                    turned=np.nonzero(turned)[0].astype("u4"), seed=seed)
             if len(enter):   # (the block a run started in)
                 own = np.zeros(len(self.leader), bool)
                 own[self.block[enter]] = True
                 fresh[own[self.block]] = 0
             got |= fresh
-            np.savez(state, got=got, anywhere=anywhere, history=history, met=met, runs=runs, round=r + 1, seed=seed)
+            np.savez(state[:-4] + ".new.npz", got=got, anywhere=anywhere, history=history, met=met, runs=runs, round=r + 1, seed=seed)
+            os.replace(state[:-4] + ".new.npz", state)   # (ended while it writes: the round before stays whole)
             strong = got | got >> 4
             ways = cond & (strong & 1 > 0)
             line = (f"  round {r}: {int(todo.sum()):,} functions; {len(enter):,} entries; so far {100 * (strong[self.inside] & 1).mean():.2f} % of instructions "
@@ -555,6 +576,13 @@ def main():
         raise SystemExit("--rounds: 64 at most")
     if arg("--source"):
         occ_opt.SOURCE = arg("--source")
+    import occcases
+    with open(occ_opt.SOURCE, encoding="utf-8") as f:   # (occcases.py ROOM)
+        text = occcases.roomy(f.read())
+    os.makedirs(work, exist_ok=True)
+    occ_opt.SOURCE = os.path.join(os.path.abspath(work), "occ_opt_roomy.c")
+    with open(occ_opt.SOURCE, "w", encoding="utf-8") as f:
+        f.write(text)
     import recomp
     from occtest import nro_base
     paths = [os.path.join(dump, "exefs", n) for n in ("main", "subsdk0", "sdk")] + sorted(glob.glob(os.path.join(dump, "nro", "*.nro")))
@@ -565,6 +593,8 @@ def main():
     lib = {"dir": os.path.join(work, "lib"), "n": 0, "objects": [], "harness": os.path.join(work, "occsweep.obj")}
     if SYSV:
         abi_header(os.path.join(os.path.abspath(work), "abi"))
+    for flags in (cc.CFLAGS, cc.GAME_CFLAGS):
+        flags[1:1] = ["/I", HERE, *(["/DOCC_SYSV"] if SYSV else [])]
     cc.compile_one(os.path.join(HERE, "occsweep.c"), lib["harness"])
     seen, unfinished, bad, holes, t0, sums = set(), [], 0, 0, time.time(), np.zeros(8, "i8")
     for p in paths:
@@ -594,8 +624,11 @@ def main():
         sums += mine
         holes += len(s.holes)
         state = os.path.join(s.work, "state.npz")
-        reached = int(np.load(state)["round"]) if os.path.exists(state) else 0
-        if reached >= rounds:
+        reached = 0
+        if os.path.exists(state):
+            with np.load(state) as state_file:
+                reached = int(state_file["round"])
+        if reached >= rounds or s.over:
             with open(summary, "w") as f:
                 json.dump({"rounds": rounds, "sums": mine}, f)
         else:

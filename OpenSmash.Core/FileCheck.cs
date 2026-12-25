@@ -10,7 +10,7 @@
 //     launcher ran, or made from the files as they are at the first check): a file gone, empty, or of another size
 //     without being newer than the list (a copy cut short, a disk fault, an antivirus);
 //   - the build (build\ssbu.exe, the Vulkan shader translator beside it), the plugins built in
-//     (dump\skyline\plugins.txt), and whether the shaders are prepared (dump\shadercache\complete.txt).
+//     (dump\skyline\plugins.txt), and whether the shaders are prepared (dump\shadercache\prepared.json).
 // Each problem says how it is repaired: Build (the installer's build step, which makes again only what is missing:
 // tools\install_opensmash.ps1 -BuildAfterUpdate), Plugins (the plugins built in again), Shaders (Prepare Shaders),
 // Setup (the game files are not where they were: the set-up asks for them again), Relink (the game's own file the data is
@@ -214,14 +214,7 @@ namespace OpenSmash.Core
                     }
                     catch (IOException) { }
                 // the shaders
-                bool prepared = false;
-                try
-                {
-                    string done = Path.Combine(dump, "shadercache", "complete.txt");
-                    prepared = File.Exists(done) && File.ReadAllLines(done).Any(l => l.StartsWith("spirv ") || l.StartsWith("dxbc ") || l.Trim() == "complete");
-                }
-                catch (IOException) { }
-                if (!prepared && !OperatingSystem.IsMacOS()) Add("Shaders", "the shaders are not prepared yet (the game makes each at its first use, or prepares them at its start)", FileRepair.Shaders);
+                if (ShaderState.Read(root)?.State is not ("ready" or "none")) Add("Shaders", "the shaders are not all prepared yet (Play opens when they are)", FileRepair.Shaders);
             }
 
             if (bad.Any(b => b.Repair == FileRepair.Build) && !gameThere && File.Exists(folders))

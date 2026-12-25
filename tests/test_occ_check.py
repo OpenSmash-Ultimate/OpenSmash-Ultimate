@@ -59,6 +59,12 @@ class Planted(unittest.TestCase):
         self.assertTrue(self.left(EVICTED, ("{ vput(j, x); j->s.xv[x] = -1; return x; }",
                                             "{ j->s.xd &= ~(1 << x); j->s.xv[x] = -1; return x; }")))
 
+    def test_no_room_left(self):
+        """Too little room asked for the code: nothing is written past the table's end, the function goes to clang; one that fits is made."""
+        ask = "static void reserve(J *j, u32 more) { GROW(j->t, j->n, j->cap, more); }"
+        self.assertTrue(self.left(EVICTED, (ask, "static void reserve(J *j, u32 more) { (void)more; if (!j->t) GROW(j->t, j->n, j->cap, 8); }")))
+        self.assertFalse(self.left([RET], (ask, "static void reserve(J *j, u32 more) { (void)more; if (!j->t) GROW(j->t, j->n, j->cap, 8); }")))
+
 
 if __name__ == "__main__":
     unittest.main()

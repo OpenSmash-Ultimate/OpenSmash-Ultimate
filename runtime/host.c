@@ -82,9 +82,7 @@ void movie_test_start(void);   /* (hle_movie_skip.c) SSBU_SKIP_MOVIES, SSBU_SEQ'
 void test_fight_start(void);   /* (hle_fight_test.c) SSBU_FIGHT_HASH, SSBU_DETERMINISTIC, SSBU_DEBUG_MATCH... */
 void gfx_report_compiles(void (*line)(const char *text));
 void gfx_status_lines(void);
-#if defined(_WIN32) || defined(__linux__)
-int gfx_warm_shaders_main(const char *dir, const char *arg);   /* (gpu_d3d11.c: ssbu --warm-shaders) */
-#endif
+int gfx_warm_shaders_main(const char *dir, const char *arg);   /* (gpu_d3d11.c, macos/gpu_metal_ready.h: ssbu --warm-shaders) */
 const char *rt_data_dir;
 /* This thread is reading another thread's stack (debug_profile.c): a fault there is expected and
  * handled where it happens, not a crash. */
@@ -1208,7 +1206,10 @@ void rt_backtrace_thread(HANDLE thread, int max_frames) {
  * The report is written by a thread of its own, the faulting one only waits: its stack may be
  * what ran out - and after a stack overflow, too little of it is left for writing a report (on
  * the graphics driver's threads, whose stacks are 64 KB, there is no room to keep for one). */
-static struct { HANDLE go; EXCEPTION_POINTERS *e; DWORD tid; } fault;
+static struct { HANDLE go; EXCEPTION_POINTERS *e; DWORD tid; Cpu *cpu; } fault;   /* cpu: the faulting thread's guest registers; NULL: not a thread of the game's */
+extern __thread Cpu *rt_thread_cpu;   /* kernel.c */
+Cpu *rt_fiber_cpu(void);              /* hle_fiber.c */
+void (*rt_crash_state_hook)(char *b, size_t n, const void *kthread);   /* hle_rb_state.c, once there is a savestate: how the rollback stood */
 
 int kernel_fault_report(void (*line)(const char *), u64 g);    /* (kernel.c) */
 void kernel_thread_states(void (*line)(const char *text));     /* (kernel.c) */
@@ -1302,6 +1303,17 @@ static _Noreturn void crash_report(EXCEPTION_POINTERS *e, DWORD tid) {
     }
     gfx_report_compiles(out_line);   /* (a fault in the driver's shader compiler names the program) */
     print_frames(frames, nframes, 1);   /* from the faulting frame (taken above) */
+    if (rt_crash_state_hook) {
+        char state[512] = "";
+        rt_probing = 1;
+        __try {
+            rt_crash_state_hook(state, sizeof state, fault.cpu ? fault.cpu->thread : NULL);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            state[0] = 0;
+        }
+        rt_probing = 0;
+        if (state[0]) out("%s\n", state);
+    }
     if (fault_addr) {   /* (the other threads too: who else was at work on that memory) */
         out("\nGuest threads:\n");
         kernel_thread_states(out_line);
@@ -1344,6 +1356,8 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
     }
     fault.e = e;
     fault.tid = GetCurrentThreadId();
+    fault.cpu = rt_thread_cpu;   /* (only the game's threads have it: a driver's own fiber is not asked) */
+    if (fault.cpu) { Cpu *f = rt_fiber_cpu(); if (f) fault.cpu = f; }
     if (fault.go && SetEvent(fault.go)) for (;;) Sleep(INFINITE);   /* (the reporter ends the process) */
     crash_report(e, fault.tid);
 }
@@ -1555,6 +1569,12 @@ void rt_backtrace_thread(HANDLE thread, int max_frames) {
 
 #ifdef __linux__
 #include "linux/include/read_guard.h"
+#include "crash_torn.h"
+#define GUEST_OUT out
+#include "crash_guest.h"
+extern __thread Cpu *rt_thread_cpu;   /* kernel.c */
+Cpu *rt_fiber_cpu(void);              /* hle_fiber.c */
+void (*rt_crash_state_hook)(char *b, size_t n, const void *kthread);   /* hle_rb_state.c, once there is a savestate: how the rollback stood */
 _Thread_local RtReadGuard rt_read_guard;
 #endif
 /* A host fault inside recompiled code is a guest fault: report where, and what it touched.
@@ -1580,9 +1600,15 @@ static void on_fault(int sig, siginfo_t *si, void *ucv) {
     u64 addr = (u64)si->si_addr, pc = (u64)uc->uc_mcontext.gregs[REG_RIP];
     static volatile pid_t reporter;
     pid_t me = gettid(), none = 0;
+    static TornFault first;
+    static volatile int torn;
+    if (reporter == me && !torn) { torn = 1; torn_report(2, report_fd, &first, (int)me, pc, sig, addr, rt_build_commit()); }
 #endif
     if (reporter == me) _exit(6);   /* (a fault while reporting one) */
     if (!__atomic_compare_exchange_n(&reporter, &none, me, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) for (;;) pause();   /* (one report at a time) */
+#ifndef __APPLE__
+    first = (TornFault){pc, addr, (u64)uc->uc_mcontext.gregs[REG_RSP], (u64)uc->uc_mcontext.gregs[REG_RBP], sig};
+#endif
     char name[96], report[MAX_PATH];
     fflush(stdout);
     report_open("crash", report, sizeof report);
@@ -1626,6 +1652,18 @@ static void on_fault(int sig, siginfo_t *si, void *ucv) {
     for (int i = from + 1; i < n && i < from + 24; i++) host_frame("  host frame ", frames[i]);
     gfx_report_compiles(out_line);   /* (a fault in the shader compiler names the program) */
     print_frames(frames + from, n - from, from_pc);
+#ifdef __linux__
+    {   /* (last: should this fault too, what is above is written, and crash_torn.h says the rest) */
+        static const int R[16] = {REG_RAX, REG_RBX, REG_RCX, REG_RDX, REG_RSI, REG_RDI, REG_RBP, REG_RSP, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+        unsigned long long host[16], x[31];
+        Cpu *c = rt_fiber_cpu();
+        if (!c) c = rt_thread_cpu;
+        for (int i = 0; i < 16; i++) host[i] = (unsigned long long)uc->uc_mcontext.gregs[R[i]];
+        if (c) for (int i = 0; i < 31; i++) x[i] = c->x[i];
+        if (c && rt_crash_state_hook) { char b[512]; rt_crash_state_hook(b, sizeof b, c->thread); out("%s\n", b); }
+        guest_report(host, c ? x : NULL, c ? c->sp : 0);
+    }
+#endif
     report_close(report);
     fflush(stderr);
     _exit(5);
@@ -2430,6 +2468,7 @@ static void print_status(void) {
     fprintf(stderr, "[status] fibers: %llu started, %u host fibers (%u finalized, kept for the next ones)\n",
             (unsigned long long)fibers_made, fiber_slots, fibers_finalized);
     kernel_map_status();
+    kernel_thread_line("status");
     kernel_dump_threads();
     fflush(stderr);
 }
@@ -2674,10 +2713,14 @@ static int game_version_ok(void) {
 }
 
 /* SSBU_CRASH_TEST=<seconds>[,<guest address, hex>]: a deliberate fault then (to try the crash report and minidump):
- * a write to address 0, or a read of that guest address (an unmapped one: the report's memory section). */
+ * a write to address 0, or a read of that guest address (an unmapped one: the report's memory section).
+ * Linux, "stack" for the address: a fault with its frame pointer ruined, which the report itself falls over (crash_torn.h). */
 static DWORD WINAPI crash_test(void *seconds) {
     Sleep((DWORD)(uintptr_t)seconds * 1000);
     const char *e = getenv("SSBU_CRASH_TEST"), *comma = e ? strchr(e, ',') : NULL;
+#ifdef __linux__
+    if (comma && !strcmp(comma + 1, "stack")) { fprintf(stderr, "[test] SSBU_CRASH_TEST: a fault with a ruined stack\n"); torn_test(); }
+#endif
     if (comma) {
         u64 g = strtoull(comma + 1, NULL, 16);
         fprintf(stderr, "[test] SSBU_CRASH_TEST: reading guest address %#llx\n", g);
@@ -2695,8 +2738,8 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--yuzu-client-check")) { puts("yuzu-room-client protocol=1"); return 0; }
     if (argc >= 6 && !strcmp(argv[1], "--write-dump")) return write_dump_main(argv);
     if (argc >= 3 && !strcmp(argv[1], "--warm-shaders")) return gfx_warm_shaders_main(argv[2], argc >= 4 ? argv[3] : "");
-#elif defined(__linux__)
-    /* (macOS has no --warm-shaders pass: Metal's prewarm is gpu_metal.m's, at the game's start) */
+#elif defined(__linux__) || defined(__APPLE__)
+    /* (macOS: macos/gpu_metal_ready.h) */
     if (argc >= 3 && !strcmp(argv[1], "--warm-shaders")) return gfx_warm_shaders_main(argv[2], argc >= 4 ? argv[3] : "");
 #endif
 #ifdef __APPLE__

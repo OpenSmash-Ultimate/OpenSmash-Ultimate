@@ -29,7 +29,7 @@ public sealed partial class MainWindow
     async Task HostJoin()
     {
         var p = RequireProject();
-        if (!p.IsBuilt || Surface.GameRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.OperationRunning || Surface.HasPrompt) return;
+        if (!p.IsBuilt || Surface.GameRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.OperationRunning || Surface.HasPrompt || !await ShadersLetPlay()) return;
         // (the last code typed and the router warning: files of their own, launcher.ini being the settings page's)
         string codeFile = p.ConfigFile("join_code.txt"), quietFile = p.ConfigFile("upnp_warn_off.txt");
         string code = File.Exists(codeFile) ? File.ReadAllText(codeFile).Trim() : "";

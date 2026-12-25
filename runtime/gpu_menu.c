@@ -27,6 +27,7 @@
 #include "host.h"
 #include "config_folder.h"
 #include "display.h"
+#include "gpu_backend.h"   /* (ShaderPrep) */
 #include "gpu_menu.h"
 #include "gpu_news.h"
 #include "audio.h"
@@ -56,8 +57,9 @@ int gfx_adapter_names(char names[][64], int max); /* (gpu_d3d11.c) the graphics 
 
 static volatile int open_, releasing;
 static volatile int news_open_;   /* the news window (below) */
-int menu_is_open(void) { return open_ || news_open_; }   /* (the window's keys and pointer come here: the news window's too) */
-int menu_blocks_input(void) { return open_ || news_open_ || releasing; }
+static volatile int wait_on;      /* the wait for the shaders before the first picture (menu_shader_wait) */
+int menu_is_open(void) { return open_ || news_open_ || wait_on; }   /* (the window's keys and pointer come here: the news window's too) */
+int menu_blocks_input(void) { return open_ || news_open_ || wait_on || releasing; }
 
 /* ---- messages ------------------------------------------------------------------------- */
 static SRWLOCK toast_lock = SRWLOCK_INIT;
@@ -150,7 +152,7 @@ static void private_play_notices(void)
 int menu_visible(void)
 {
     private_play_notices();
-    return open_ || news_open_ || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
+    return open_ || news_open_ || wait_on || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
 static volatile LONG q[64], q_head, q_tail;
@@ -176,7 +178,7 @@ void menu_char(unsigned ch)
 static volatile LONG mouse_at = -1, mouse_moved;
 
 void menu_mouse_move(int x, int y, int w, int h) {
-    if (!(open_ || news_open_) || w <= 0 || h <= 0) return;
+    if (!(open_ || news_open_ || wait_on) || w <= 0 || h <= 0) return;
     unsigned fx, fy, fw, fh;
     display_fit((unsigned)w, (unsigned)h, &fx, &fy, &fw, &fh);
     x -= (int)fx;
@@ -2459,6 +2461,8 @@ static u64 news_kb_y;        /* NB_Y when the keyboard's Y is down (for the news
 static u32 glyph_held;       /* (a bit a slot with a button held) */
 
 /* Every pad's buttons as the menu's: the d-pad or left stick, A, B, L/ZL, R/ZR, Y, +. */
+static void quit_now(void);
+static void wait_input(u64 nb);
 static u64 pad_nav(int *combo, u32 *guide)
 {
     u64 nb = 0;
@@ -2764,11 +2768,7 @@ static void event(int ev, unsigned ch)
                 do_reset(what);
             else
             {
-                fprintf(stderr, "[menu] quit\n");
-                { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */
-                gfx_closing();
-                fflush(stderr);
-                ExitProcess(0);
+                quit_now();
             }
         }
         else if (ev == EV_B || ev == EV_BKSP || ev == EV_ESC)
@@ -3333,6 +3333,14 @@ int menu_frame(int *overlay, int f3)
     int combo;
     u32 guide;
     u64 nb = pad_nav(&combo, &guide);
+    if (wait_on)
+    {
+        wait_input(nb);
+        guide_held = guide;   /* (still held when the wait ends: not a press that opens the settings) */
+        if (combo)
+            combo_armed = 0;
+        return 0;
+    }
     int focused = gfx_window_focused();
     int toggle = guide && !guide_held && (focused || open_);
     guide_held = guide;
@@ -3612,6 +3620,214 @@ static void modal_box(float w, float h, float x, float y, float bw, float bh, fl
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 120));
     ovl_rect(x, y, bw, bh, OVL_RGBA(30, 34, 48, 255));
     ovl_rect(x, y, bw, 3 * s, OVL_RGBA(225, 60, 60, 255));
+}
+
+/* ---- the wait before the first picture: the shaders are prepared --------------------------------------
+ * A game started without the launcher (or after a new graphics driver) prepares them itself: what is done, about how long it still
+ * takes, and, when it failed, why, with a way on. The texts are the launchers' (OpenSmash.Core/ShaderGate.cs). */
+static ShaderPrep wait_p;
+static int wait_sel, wait_failed, wait_choice;   /* wait_sel -1: none (while it runs, until a direction is pressed: A alone must not quit) */
+static u64 wait_held;
+enum { WAIT_QUIT = 3 };
+static const char *const WAIT_NAMES[] = {"", "TRY AGAIN", "PLAY ANYWAY", "Quit the game"};
+
+static int wait_buttons(int id[3])
+{
+    int n = 0;
+    if (wait_p.state == SHADERS_FAILED)
+        id[n++] = MENU_WAIT_AGAIN;
+    if (n && wait_p.tries >= 2)
+        id[n++] = MENU_WAIT_ANYWAY;
+    id[n++] = WAIT_QUIT;
+    return n;
+}
+
+static void quit_now(void)
+{
+    fprintf(stderr, "[menu] quit\n");
+    { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */
+    gfx_closing();
+    fflush(stderr);
+    ExitProcess(0);
+}
+
+int menu_shader_wait(const ShaderPrep *p)
+{
+    int chosen = wait_choice, id[3], before = wait_buttons(id);
+    wait_choice = 0;
+    if (!p || (p->state != SHADERS_RUNNING && p->state != SHADERS_FAILED))   /* (ready: over, also when the caller forgets to say so) */
+    {
+        if (wait_on)
+        {
+            q_tail = q_head;
+            nhits = 0;
+            releasing = 1; /* (the button that chose is not the game's first press) */
+        }
+        wait_on = 0;
+        return chosen;
+    }
+    int first = !wait_on;
+    wait_failed = p->state == SHADERS_FAILED;
+    wait_p = *p;
+    if (first || wait_buttons(id) != before)
+    { /* (other buttons: what is still held or queued from before chooses none of them) */
+        wait_sel = wait_failed ? 0 : -1;
+        wait_held = ~0ull;
+        q_tail = q_head;
+        nhits = 0;
+    }
+    wait_on = 1;
+    return chosen;
+}
+
+static void wait_choose(int i)
+{
+    int id[3], n = wait_buttons(id);
+    if (i < 0 || i >= n || wait_choice)
+        return;
+    if (id[i] == WAIT_QUIT)
+        quit_now();
+    wait_choice = id[i];
+}
+
+/* (menu_frame, instead of all the rest) nb: the pads' buttons now */
+static void wait_input(u64 nb)
+{
+    int id[3], n = wait_buttons(id);
+    if (InterlockedExchange(&mouse_moved, 0))
+    {
+        const Hit *t = hit_at(NULL);
+        if (t && t->a < n)
+            wait_sel = t->a;
+    }
+    int step = 0, enter = 0;
+    while (q_tail != q_head)
+    {
+        LONG v = q[q_tail & 63];
+        InterlockedIncrement(&q_tail);
+        if (v == MENU_MOUSE_LEFT)
+        {
+            const Hit *t = hit_at(NULL);
+            if (t)
+                wait_choose(t->a);
+        }
+        else if (v == MENU_KEY_LEFT || v == MENU_KEY_UP || v == MENU_KEY_SHIFT_TAB)
+            step--;
+        else if (v == MENU_KEY_RIGHT || v == MENU_KEY_DOWN || v == MENU_KEY_TAB)
+            step++;
+        else if (v == MENU_KEY_ENTER)
+            enter = 1;
+    }
+    u64 pressed = nb & ~wait_held;
+    wait_held = nb;
+    step += ((pressed & (NB_RIGHT | NB_DOWN)) != 0) - ((pressed & (NB_LEFT | NB_UP)) != 0);
+    if (step)
+        wait_sel = wait_sel < 0 ? 0 : (wait_sel + n + (step > 0 ? 1 : -1)) % n;
+    if (enter || pressed & NB_A)
+        wait_choose(wait_sel);
+}
+
+/* fmt with {0} and {1} in it (the launchers' texts), translated */
+static void wait_fill(char *out, size_t size, const char *fmt, int a, int b)
+{
+    size_t n = 0;
+    out[0] = 0;
+    for (const char *p = ui_text(fmt); *p && n + 1 < size;)
+    {
+        if (p[0] == '{' && (p[1] == '0' || p[1] == '1') && p[2] == '}')
+        {
+            int k = snprintf(out + n, size - n, "%d", p[1] == '0' ? a : b);
+            n += k > 0 && (size_t)k < size - n ? (size_t)k : 0;
+            p += 3;
+        }
+        else
+            out[n++] = *p++;
+    }
+    out[n] = 0;
+}
+
+/* the buttons side by side; one alone as wide as one of three */
+static void wait_row(const int *id, int n, float ix, float by, float iw, float s)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255);
+    float gap = 20 * s, b = n > 1 ? (iw - gap * (float)(n - 1)) / (float)n : iw / 3;
+    if (n == 1)
+        ix += (iw - b) / 2;
+    for (int i = 0; i < n; i++)
+    {
+        float bx = ix + (float)i * (b + gap), size = 28 * s, tw = text_w(WAIT_NAMES[id[i]], size);
+        const Hit *over = hit_add(bx, by, b, 60 * s, HIT_ROW, i, 0);
+        if (tw > b - 20 * s)
+            size *= (b - 20 * s) / tw, tw = b - 20 * s;
+        ovl_rect(bx, by, b, 60 * s, i == wait_sel ? OVL_RGBA(225, 60, 60, 255) : hit_at(NULL) == over ? OVL_RGBA(55, 62, 90, 255) : OVL_RGBA(40, 45, 62, 255));
+        ovl_text(bx + (b - tw) / 2, by + (60 * s - size) / 2, size, WHITE, ui_text(WAIT_NAMES[id[i]]));
+    }
+}
+
+static void wait_draw(float w, float h)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255);
+    float s = h / 1080.0f, bw = 1240 * s, bh = wait_failed ? 470 * s : 350 * s;
+    nhits = 0;
+    draw_w = w;
+    draw_h = h;
+    if (bw > w * 0.94f)
+        bw = w * 0.94f;
+    float x = (w - bw) / 2, y = (h - bh) / 2, ix = x + 40 * s, iw = bw - 80 * s;
+    char t[900];
+    int id[3], n = wait_buttons(id), cols = (int)(iw / (14 * s));
+    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 255));
+    box(x, y, bw, bh, s);
+    if (!wait_failed)
+    {
+        double done = wait_p.total > 0 ? (double)wait_p.done / wait_p.total : 0;
+        done = done < 0 ? 0 : done > 1 ? 1 : done;
+        ovl_text(ix, y + 34 * s, 44 * s, WHITE, ui_text("PREPARING SHADERS"));
+        if (wait_p.total > 0)
+        {
+            snprintf(t, sizeof t, "%d %%", (int)(done * 100));
+            ovl_text(ix + iw - text_w(t, 44 * s), y + 34 * s, 44 * s, WHITE, t);
+        }
+        ovl_rect(ix, y + 110 * s, iw, 18 * s, OVL_RGBA(40, 45, 62, 255));
+        ovl_rect(ix, y + 110 * s, iw * (float)done, 18 * s, OVL_RGBA(225, 60, 60, 255));
+        ovl_text(ix, y + 154 * s, 28 * s, WHITE, ui_text("The game starts by itself when they are done."));
+        int left = wait_p.left_s, min = (left + 59) / 60;
+        if (left >= 0)
+        { /* (as ShaderGate.Left) */
+            if (left < 60)
+                snprintf(t, sizeof t, "%s", ui_text("less than a minute left"));
+            else if (min < 60)
+                wait_fill(t, sizeof t, "about {0} min left", min, 0);
+            else
+                wait_fill(t, sizeof t, "about {0} h {1} min left", (left + 30) / 3600, (left + 30) / 60 % 60);
+            ovl_text(ix, y + 196 * s, 28 * s, GREY, t);
+        }
+        wait_row(id, n, ix, y + bh - 92 * s, iw, s);
+        return;
+    }
+    static const struct { const char *code, *text; } CAUSES[] = {
+        {"disk_full", "The disk is full. Free some space, then press TRY AGAIN. What is done is kept."},
+        {"driver", "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN."},
+        {"program", "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again."},
+        {"no_vulkan", "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN."}};
+    const char *cause = "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.";
+    for (u32 i = 0; i < sizeof CAUSES / sizeof *CAUSES; i++)
+        if (!strcmp(wait_p.code, CAUSES[i].code))
+            cause = CAUSES[i].text;
+    ovl_text(ix, y + 34 * s, 40 * s, WHITE, ui_text("The shaders could not be prepared."));
+    wrap(cause, cols, t, sizeof t);
+    float ty = ovl_text(ix, y + 104 * s, 28 * s, WHITE, t) + 14 * s;
+    if (wait_p.why[0])
+    {
+        ui_wrap(wait_p.why, (int)(iw / (12 * s)), t, sizeof t);
+        ty = ovl_text(ix, ty, 24 * s, GREY, t) + 14 * s;
+    }
+    if (n == 3)
+    {
+        wrap("PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.", cols, t, sizeof t);
+        ovl_text(ix, ty, 28 * s, GREY, t);
+    }
+    wait_row(id, n, ix, y + bh - 92 * s, iw, s);
 }
 
 static void draw_toast(float w, float h, float s)
@@ -4360,6 +4576,11 @@ static void news_tab_draw(float w, float h, float s, float yoff)
 
 void menu_draw(float w, float h)
 {
+    if (wait_on)
+    {
+        wait_draw(w, h);
+        return;
+    }
     float s = h / 1080.0f;
     static int entries_seen;
     static ULONGLONG on_menu_since;

@@ -138,7 +138,7 @@ public sealed partial class ClassicSurface
             if(setting.Key=="theme_reset"){ResetTheme();return true;}
             if(setting.Key=="theme_save"){_ = NameThemePreset();return true;}
             if(ThemeDefaults().Any(item=>item.Key==setting.Key)){_ = PickThemeColor(setting.Key,setting.Label);return true;}
-            if(setting.Action!=null){if(SettingOn(setting))ActionRequested?.Invoke(setting.Key=="preload_shaders"&&_shaderUi?"shaders:cancel":setting.Action);return true;}
+            if(setting.Action!=null){if(SettingOn(setting))ActionRequested?.Invoke(setting.Action);return true;}
             if(words.Length==4&&words[2]=="opt"&&int.TryParse(words[3],out int option)&&option>=0&&option<setting.Values.Length)
             {ChangeSetting(setting.Key,setting.Values[option]);_openDropdownKey=null;return true;}
             if(setting.Key=="pads"){ActionRequested?.Invoke("settings:pads");return true;}

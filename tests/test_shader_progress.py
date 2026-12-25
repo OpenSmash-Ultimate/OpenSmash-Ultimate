@@ -22,12 +22,14 @@ class Out(io.StringIO):
 
 class ProgressTests(unittest.TestCase):
     def test_marker_says_when_spirv_was_made(self):
-        # (OpenSmash.Launcher's ShadersDone asks for Prepare Shaders again when Vulkan may draw and "\nspirv " is missing)
         self.assertEqual(S.marker_text(10, None), 'version 10\n')
         self.assertIn('\nspirv g1001.01100600\n', S.marker_text(10, 'g1001.01100600'))
-        launcher = (ROOT / 'OpenSmash.Launcher' / 'LauncherForm.cs').read_text(encoding='utf-8')
-        self.assertIn('"\\nspirv "', launcher)
-        self.assertIn('SHADER_CACHE_SPV_VERSION', launcher)   # (this version's names: an older version's SPIR-V is not enough)
+        # (this version's names: an older version's SPIR-V is not enough. The launchers ask --state, which holds these versions)
+        for rel in ('OpenSmash.Launcher/LauncherForm.ShaderGate.cs', 'OpenSmash.Avalonia/MainWindow.ShaderGate.cs'):
+            self.assertIn('"--state"', (ROOT / rel).read_text(encoding='utf-8'))
+        names = dict(S.state_parts(ROOT, cards=[('1002:73bf', '1')])['files'][0])
+        self.assertIn('SHADER_CACHE_SPV_VERSION', names)
+        self.assertIn('SHADER_CACHE_DXBC_VERSION', names)
 
     def test_a_marker_for_other_spirv_names_is_removed(self):
         # (#330 changed g1001 to g1002; the launcher's "\nspirv " check let the stale cache count as prepared)
@@ -59,8 +61,6 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(S.marker_text(10, None, 1002), 'version 10\ndxbc v1002\n')
         self.assertEqual(S.marker_text(10, 'g1002.01100600', 1002),
                          'version 10\ndxbc v1002\nspirv g1002.01100600\n')
-        for rel in (('OpenSmash.Launcher', 'LauncherForm.cs'), ('OpenSmash.Avalonia', 'Shaders.cs')):
-            self.assertIn('SHADER_CACHE_DXBC_VERSION', (ROOT / Path(*rel)).read_text(encoding='utf-8'))
 
     def test_parse(self):
         self.assertEqual(S.parse_progress('progress 16 11601\n'), (16, 11601))

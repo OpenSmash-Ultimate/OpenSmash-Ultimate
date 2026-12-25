@@ -11,6 +11,7 @@ of them are tested, the same for the distinct sets of them one instruction takes
 import collections
 import ctypes
 import glob
+import hashlib
 import os
 import re
 import subprocess
@@ -39,13 +40,35 @@ def arg(name, default=None):
 # What has no say in the code that is written: names' numbers, and the compiler's check of itself (it only refuses). Counted,
 # the same way through the rest would be a case for each of theirs: a callee named before in the object or not, or
 # (occcover.py --only) one that is not among the chosen functions.
-NO_SAY = ("symbol", "fsym", "callee", "str_sym", "loses", "wrote_x", "gpr_op", "ctx_op", "did_m", "did_r", "did_ri", "contract", "arrive", "wants", "flags_ok")
+NO_SAY = ("symbol", "fsym", "callee", "str_sym", "loses", "wrote_x", "gpr_op", "ctx_op", "did_m", "did_r", "did_ri", "contract", "arrive", "wants", "flags_ok",
+          "pad_at", "tab_at", "word_info")   # (searches in sorted tables: which half came first; what they found or not, their callers' branches show)
 # --values: only what says which operation is done on which values. Which register or slot has a value, and its way there, is
 # what the compiler checks itself in every function (occ_opt.c WRONG); the bytes of one x86 instruction depend on nothing around it.
 PLACES = ("unmap", "alloc", "put", "evict", "wants_cs", "map", "use", "def", "defk", "over", "take", "fresh", "copy", "vput", "vflush", "vdrop", "vfind", "valloc",
           "vuse", "vdef", "vkeep", "vtemp", "vfree", "newst", "empty", "setstate", "join_state", "same", "conform", "fixup", "jump", "settle", "reserve", "flush")
 BYTES = ("b1", "b4", "b8", "M", "G", "slot", "opbytes", "rm_m", "rm_r", "mov_rr", "fits32", "mov_ri", "load", "store", "store_imm", "lea", "alu_rr", "alu_ri", "alu_mi8", "test_rr",
          "sh_ri", "unary", "setcc_r", "setcc_m", "sym_ref", "call_sym", "jmp_sym", "rip_sym", "movaps")
+# What the counted compiler has in the place of a line of its own, so that a branch that decides nothing has no number (occcases.c):
+INSTEAD = ((r"^#define GROW\(.*$", "#define GROW(p, n, c, more) ((p) = enlarged((p), sizeof *(p), (size_t)(n) + (more), &(c)))"),
+           (r"^    int sf = w >> 31, rd = w & 31, rn = w >> 5 & 31, rm = w >> 16 & 31, op0 =", "    int sf = w >> 31, rd = field(w, 0), rn = field(w, 5), rm = field(w, 16), op0 ="),
+           # (which system the code is for: not a branch, clang takes one of two numbers. asked: this instruction's code has to do with it)
+           (r"^#define SYSV \(j->in->sysv != 0\)$", "#define SYSV (asked(j->in->sysv != 0))"),
+           (r"^    const u8 \(\*order\)\[15\] = order_ \+ \(SYSV \? 2 : 0\);$", "    const u8 (*order)[15] = order_ + (j->in->sysv ? 2 : 0);"),   # (alloc: which register is free first)
+           (r"^static Mem slot\(J \*j, int k\) \{ return M\(RSP, j->slots", "static Mem slot(J *j, int k) { return M(RSP, asked(0) + j->slots"))
+FRAME = r"M\((RSP|RDX), j->fb", r"M(\1, asked(0) + j->fb"   # (the function's own room on the stack is elsewhere on each system)
+# Room for the start of a function whose runs can begin at many places (In.enter, only a sweep's): occ_opt.c reserves for its prologue once, and
+# the jumps to those places use it up. What came after was written past the table's end (24/12/2026: other code each time, or a crash). No
+# game function has such places, and none comes near the end without them (occgrow.py), so the compiler itself stays as it is. Not part of
+# rule(): a reservation has no number, so no count changes.
+ROOM = "    /* the first block, when a jump leads back to it: a state of its own */\n"
+
+
+def roomy(text):
+    if text.count(ROOM) != 1:
+        raise SystemExit("occcases.py ROOM: not in the compiler as it was")
+    return text.replace(ROOM, "    reserve(j, 4096);\n" + ROOM)
+
+
 ARITHMETIC = {"I_" + n for n in ("ADDI ADDR ADDX LOGI LOGR MOVK BFM EXTR MADD MADDL MULH ADC CCMP CSEL REV SHV FARITH VARITH FCMP FCSEL FABS FNEG SCVTF VLOGIC VCVT VNOT").split()}
 
 
@@ -53,6 +76,14 @@ def op_names():
     """The names of the compiler's own instruction numbers (its enum I_...)."""
     text = re.search(r"enum \{\s*(I_NOP,.*?)\}", open(occ_opt.SOURCE, encoding="utf-8").read(), re.S).group(1)
     return [n.strip() for n in text.split(",") if n.strip()]
+
+
+def rule():
+    """What is counted, as a number: ways counted by another rule are not to be put together (occways.py, occuntested.py)."""
+    h = hashlib.sha256(repr((INSTEAD, FRAME, NO_SAY, PLACES + BYTES if "--values" in sys.argv else ())).encode())
+    with open(os.path.join(HERE, "occcases.c"), "rb") as f:
+        h.update(f.read().replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:16]
 
 
 def build(folder):
@@ -64,9 +95,21 @@ def build(folder):
             raise SystemExit(f"occcases.py NO_SAY: not in the compiler: {gone}")
     with open(ignore, "w") as f:
         f.write("" if arg("--every-branch") else "".join(f"fun:{n}\n" for n in NO_SAY + (PLACES + BYTES if "--values" in sys.argv else ())))
+    os.makedirs(os.path.join(folder, "counted"), exist_ok=True)
+    counted = os.path.join(folder, "counted", "occ_opt.c").replace("\\", "/")   # (the compiler, with INSTEAD)
+    text = open(occ_opt.SOURCE, encoding="utf-8").read()
+    for old, new in INSTEAD:
+        text, n = re.subn(old, lambda _m, new=new: new, text, flags=re.M)
+        if n != 1:
+            raise SystemExit(f"occcases.py INSTEAD: not in the compiler as it was: {old}")
+    text, n = re.subn(*FRAME, text)
+    if n < 10:
+        raise SystemExit("occcases.py FRAME: not in the compiler as it was")
+    with open(counted, "w", encoding="utf-8") as f:
+        f.write(roomy(text))
     win = ["/winsysroot", cc.WINSYSROOT] if cc.WINSYSROOT else []
     obj = path[:-4] + ".obj"   # (compiled and linked apart: the driver would ask for a sanitizer's library, the functions it calls are in occcases.c)
-    for cmd in (["/c", "/Od", "/Z7", "/MT", "/D_CRT_SECURE_NO_WARNINGS", "/W0", "-fsanitize-coverage=trace-pc-guard,pc-table", "-fsanitize-coverage-ignorelist=" + ignore, os.path.join(HERE, "occcases.c"), "/Fo" + obj],
+    for cmd in (["/c", "/Od", "/Z7", "/MT", "/D_CRT_SECURE_NO_WARNINGS", "/W0", "-fsanitize-coverage=trace-pc-guard,pc-table", "-fsanitize-coverage-ignorelist=" + ignore, f'/DOCC_SOURCE="{counted}"', os.path.join(HERE, "occcases.c"), "/Fo" + obj],
                 ["/c", "/MT", "/DENDS", os.path.join(HERE, "occcases.c"), "/Fo" + path[:-4] + "_ends.obj"],
                 ["/MT", "/LD", obj, path[:-4] + "_ends.obj", "/Fe" + path, "/link", "/DEBUG", "/NODEFAULTLIB:clang_rt.ubsan_standalone.lib", "/PDB:" + path[:-4] + ".pdb"]):
         r = subprocess.run([cc.CLANG, "/nologo", *win, *cmd], capture_output=True, text=True, errors="replace")

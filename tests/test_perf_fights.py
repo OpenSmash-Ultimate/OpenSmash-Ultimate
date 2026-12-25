@@ -33,6 +33,21 @@ static unsigned long long card(void) { return 900ull << 20; }
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
     perf_fight_keys(key);
+    if (argc > 1 && !strcmp(argv[1], "pipes")) {
+        PerfPipe p = {0xabc, 0x1f, 0x11, 0, 0, 3.4, "3.0.0"};
+        perf_frame_shown();
+        perf_pipe_made(&p);   /* (before the renderer has told its list: not counted) */
+        perf_pipe_list(0x5eed);
+        setup(0); show(3); perf_fight_flag(1, 0, ~0u); show(5); perf_fight_flag(0, 0, 0); show(100);   /* none missing */
+        p.sum = 1; perf_pipe_made(&p);   /* (the menus') */
+        setup(0); show(3);
+        p.sum = 2; p.listed = 1; perf_pipe_made(&p); p.sum = 3; p.listed = 0; p.ps = 0x22; p.ms = 900.6; perf_pipe_made(&p);   /* (while it loads) */
+        perf_fight_flag(1, 0, ~0u); show(5); p.ms = 1; perf_pipe_made(&p); perf_fight_flag(0, 0, 0); show(100);
+        setup(0); show(3); perf_fight_flag(1, 0, ~0u); show(5);
+        for (int i = 0; i < 200; i++) { p.sum = 0x100 + i; p.listed = i % 4 != 0; p.ms = 1 + i; perf_pipe_made(&p); }
+        perf_fight_flag(0, 0, 0); show(100);
+        return 0;
+    }
     if (cost) {   /* what a frame costs with it: the bench's number (tests print it, no limit but a loose one) */
         LARGE_INTEGER f, a, b;
         QueryPerformanceFrequency(&f);
@@ -54,7 +69,9 @@ int main(int argc, char **argv) {
     perf_fight_flag(0, 1, 7);
     PerfFightNet n = {3, 5, 40, 2, 1, 7, 0x00112233aabbccddull, "normal", 710};
     gfx_stat_card_bytes = 1536ull << 20; perf_stat_pipelines = 15752;   /* (Vulkan's) */
+    n.impossible = 2; n.unguarded = 9;
     perf_fight_net(&n);
+    n.impossible = n.unguarded = 0;
     show(100);
     /* the second: offline, another stage */
     rt_romfs_blocks_open = 7;   /* (set once at the game's start; here to see both) */
@@ -113,6 +130,19 @@ class PerfFights(unittest.TestCase):
                                             'commit_peak_mb', 'ram_avail_min_mb']), "a stable launcher's file has the fields of 0.6.3")
         self.assertEqual(self.run_it('quit', SSBU_PERF_FIGHTS='1', SSBU_PERF_SESSION='0')[:2], (None, None))
 
+    def test_missing_pipelines(self):
+        """Counted from the fight's set-up on; each named once, those in no list first, the longest wait first, 64 at most: the
+        others are only counted."""
+        _, f, _ = self.run_it('pipes', SSBU_PERF_FIGHTS='1')
+        some = lambda x: [x.get(k) for k in ('pipelines_list', 'pipelines_made', 'pipelines_wait_ms', 'pipelines_max_ms')]
+        self.assertEqual([some(x) for x in f], [['00005eed', 0, 0, 0], ['00005eed', 3, 905, 901], ['00005eed', 200, 20100, 200]])
+        self.assertNotIn('pipelines_missing', f[0])
+        one = {'v': '0000000000000011', 'o': '1f', 'd': '3.0.0'}
+        self.assertEqual(f[1]['pipelines_missing'], [dict(one, s='00000003', p='0000000000000022', w=0, ms=901), dict(one, s='00000002', p='0' * 16, w=1, ms=3)])
+        m = f[2]['pipelines_missing']
+        self.assertEqual([(x['s'], x['w'], x['ms']) for x in m], [('%08x' % (0x100 + i), int(i % 4 != 0), 1 + i) for i in
+                                                                  [*range(196, -1, -4), *[i for i in range(199, 0, -1) if i % 4][:14]]])
+
     def test_fights(self):
         s, f, _ = self.run_it('quit', SSBU_PERF_FIGHTS='1')
         self.assertEqual([(x['n'], x['mode'], x.get('end')) for x in f], [(1, 'rollback', 'normal'), (2, 'offline', None), (2, 'offline_again', None), (3, 'rollback', 'left'),
@@ -125,6 +155,8 @@ class PerfFights(unittest.TestCase):
                          {'online': True, 'rollback': True, 'stage': '11aabbccdd', 'stage_id': 7, 'fighters': ['mario', 'fox'], 'rb_rollbacks': 100, 'rb_frames_again': 204, 'rb_depth_max': 6,
                           'rb_tick_p50': 3.12, 'rb_tick_p99': 20.12, 'rb_over': 1, 'rtt_p50': 60, 'rtt_p95': 90, 'delay': 3, 'waits': 5, 'slipped': 40, 'desyncs': 2, 'desync_frame': 7, 'resyncs': 1,
                           'match': '00112233aabbccdd', 'shader_compiles': 1})
+        self.assertEqual([(x.get('rb_impossible'), x.get('rb_unguarded')) for x in f], [(2, 9), (None, None), (None, None), (0, 0), (None, None), (0, 0)],
+                         'the wrong guesses no state could take back and the events with a guess open: every rollback fight, no other')
         self.assertTrue(55 <= a['frames'] <= 62 and sum(a['hist'].values()) == a['frames'], a)
         self.assertTrue(0 < a['length_s'] < 10 and 0 < a['load_s'] < 5 and a['commit_mb'] >= 0 and a['ram_avail_mb'] > 0, a)
         self.assertTrue(b['stage'] == '11aabbccde' and not b['online'] and not b['rollback'] and 'rb_rollbacks' not in b and 'rtt_p50' not in b and 'match' not in b and b['shader_compiles'] == 0, b)

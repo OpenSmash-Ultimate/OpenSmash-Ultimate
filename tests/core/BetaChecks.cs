@@ -92,10 +92,31 @@ static class BetaChecks
         void Log(string s) => said.Add(s);
         var service = AccountService.Load(null);
         BetaReport.TestFolder = mine;
+        {   // (a fight's missing pipelines: exactly the seven keys, each of its form, no sum twice; any other entry is left out, and the fight stays)
+            const string good = "{\"s\":\"0000abcd\",\"v\":\"0123456789abcdef\",\"p\":\"0000000000000000\",\"o\":\"1f\",\"d\":\"3.0.0.2.1,1.1.4,0,82.25\",\"w\":0,\"ms\":12,\"name\":\"Zoë\"}";
+            string With(string list) => "{\"n\":1,\"pipelines_made\":3,\"pipelines_wait_ms\":40,\"pipelines_max_ms\":30,\"pipelines_list\":\"00005eed\",\"pipelines_missing\":" + list + "}";
+            string bad = string.Join(",", new[] { ("0000abcd", "0000ABCE"), ("0123456789abcdef", "123"), ("3.0.0.2.1,1.1.4,0,82.25", "Zoë"), ("\"w\":0", "\"w\":2"), ("\"ms\":12", "\"ms\":-1"), ("\"o\":\"1f\",", ""), ("0000abcd", "0000abcd\\n") }
+                .Select(x => good.Replace(x.Item1, x.Item2)));
+            var fight = BetaReport.FightData(With("[" + good + "," + good + "," + bad + ",7," + good.Replace("0000abcd", "0000abcf").Replace("\"w\":0", "\"w\":1") + "]"));
+            string sent = JsonSerializer.Serialize(fight["pipelines_missing"]), one = good.Replace(",\"name\":\"Zoë\"", "");
+            check(sent == "[" + one + "," + one.Replace("0000abcd", "0000abcf").Replace("\"w\":0", "\"w\":1") + "]" && (string)fight["pipelines_list"] == "00005eed" && (double)fight["pipelines_made"] == 3,
+                  "beta data: a fight's missing pipelines are sent in their form alone (" + sent + ")");
+            string many = "[" + string.Join(",", Enumerable.Range(0, 64).Select(i => good.Replace("0000abcd", i.ToString("x8")).Replace("3.0.0.2.1,1.1.4,0,82.25", new string('f', 160)))) + "]";
+            var full = (List<Dictionary<string, object>>)BetaReport.FightData(With(many))["pipelines_missing"];
+            int bytes = JsonSerializer.Serialize(full).Length;
+            check(bytes <= 7002 && bytes > 6600 && full.Select((x, i) => (string)x["s"] == i.ToString("x8")).All(x => x), "beta data: 64 missing pipelines with the longest states: the first ones, " + full.Count + " of them, " + bytes + " bytes");
+            // (200 of them, the shortest wait first, three of four in the list: the 50 in none come first, then the longest waits)
+            string Of(int i) => good.Replace("0000abcd", i.ToString("x8")).Replace("\"ms\":12", "\"ms\":" + (i + 1)).Replace("\"w\":0", "\"w\":" + (i % 4 == 0 ? 0 : 1)).Replace("3.0.0.2.1,1.1.4,0,82.25", "3");
+            var most = (List<Dictionary<string, object>>)BetaReport.FightData(With("[" + string.Join(",", Enumerable.Range(0, 200).Select(Of)) + "]").Replace("\"pipelines_made\":3", "\"pipelines_made\":200"))["pipelines_missing"];
+            var want = Enumerable.Range(0, 200).Reverse().OrderBy(i => i % 4 == 0 ? 0 : 1).Take(64).Select(i => i.ToString("x8"));
+            check(most.Count <= 64 && JsonSerializer.Serialize(most).Length <= 7002 && most.Count > 50 && most.Select(x => (string)x["s"]).SequenceEqual(want.Take(most.Count)),
+                  "beta data: 200 missing pipelines: " + most.Count + " sent, " + JsonSerializer.Serialize(most).Length + " bytes, in no list and longest wait first");
+            check(new[] { "[]", "null", "7", "[" + bad + "]" }.All(x => BetaReport.FightData(With(x)) is { } f && !f.ContainsKey("pipelines_missing") && f.ContainsKey("pipelines_made")), "beta data: a fight with none missing, or none of the form, is sent without them");
+        }
         string P(params string[] p) => Path.Combine(new[] { root }.Concat(p).ToArray());
         void Off(string file, bool off) { if (off) File.WriteAllText(P("config", file), "off\n"); else File.Delete(P("config", file)); }
         const string Summary = "{\"schema\":1,\"clean_exit\":true,\"session_s\":310,\"frames\":18600,\"ft_p50\":16.6,\"ft_p95\":17.1,\"ft_p99\":18.2,\"ft_max\":70.1,\"late_pct\":0.4,\"stutters\":2,\"hist\":{\"<8\":0,\"<17.5\":18000,\">=100\":1,\"Mario Rossi\":4},\"fights\":2,\"screens\":{\"fight\":{\"frames\":9000,\"ft_p50\":16.6},\"menu\":{\"frames\":9000},\"Mario Rossi\":{\"frames\":1}},\"player\":\"Mario Rossi\"}";
-        string Fight(int n) => "{\"n\":" + n + ",\"online\":true,\"rollback\":true,\"mode\":\"rollback\",\"stage\":\"battlefield\",\"match\":\"00112233aabbccdd\",\"fighters\":[\"mario\",\"Mario Rossi\",\"ice_climber\"],\"length_s\":120.5,\"ft_max\":41.5,\"ft_max_at\":3120,\"ft_p50\":16.67,\"frames\":7200,\"rb_rollbacks\":531,\"delay\":3,\"rtt_p50\":62,\"desyncs\":1,\"desync_frame\":7,\"blocks_open\":12,\"end\":\"normal\",\"name\":\"Zoë\",\"hist\":{\"<17.5\":7000}}";
+        string Fight(int n) => "{\"n\":" + n + ",\"online\":true,\"rollback\":true,\"mode\":\"rollback\",\"stage\":\"battlefield\",\"match\":\"00112233aabbccdd\",\"fighters\":[\"mario\",\"Mario Rossi\",\"ice_climber\"],\"length_s\":120.5,\"ft_max\":41.5,\"ft_max_at\":3120,\"ft_p50\":16.67,\"frames\":7200,\"rb_rollbacks\":531,\"delay\":3,\"rtt_p50\":62,\"desyncs\":1,\"desync_frame\":7,\"blocks_open\":12,\"rb_impossible\":2,\"rb_unguarded\":9,\"end\":\"normal\",\"name\":\"Zoë\",\"hist\":{\"<17.5\":7000}}";
         void Played(DateTime at, string log, bool crash = false)
         {
             File.WriteAllText(P("reports", "perf_session.json"), Summary);
@@ -154,7 +175,7 @@ static class BetaChecks
             var d0 = items[0].GetProperty("data"); var d2 = items[2].GetProperty("data");
             check(d0.GetProperty("frames").GetDouble() == 18600 && d0.GetProperty("boot_s").GetDouble() == 4.2 && d0.GetProperty("mods").GetInt32() == 5 && !d0.GetProperty("crashed").GetBoolean() && d0.GetProperty("renderer").GetString() == "vulkan"
                   && d0.GetProperty("screens").GetProperty("fight").GetProperty("frames").GetDouble() == 9000 && d0.TryGetProperty("os", out _), "beta data: the session's numbers, start time, mods, screens and PC kind");
-            check(d2.GetProperty("n").GetInt32() == 2 && d2.GetProperty("fighters").GetArrayLength() == 2 && d2.GetProperty("match").GetString() == "00112233aabbccdd" && d2.GetProperty("desync_frame").GetInt32() == 7 && d2.GetProperty("blocks_open").GetInt32() == 12 && d2.GetProperty("ft_max_at").GetInt32() == 3120 && d2.GetProperty("online").GetBoolean() && !d2.TryGetProperty("name", out _),
+            check(d2.GetProperty("n").GetInt32() == 2 && d2.GetProperty("fighters").GetArrayLength() == 2 && d2.GetProperty("match").GetString() == "00112233aabbccdd" && d2.GetProperty("desync_frame").GetInt32() == 7 && d2.GetProperty("blocks_open").GetInt32() == 12 && d2.GetProperty("rb_impossible").GetInt32() == 2 && d2.GetProperty("rb_unguarded").GetInt32() == 9 && d2.GetProperty("ft_max_at").GetInt32() == 3120 && d2.GetProperty("online").GetBoolean() && !d2.TryGetProperty("name", out _),
                   "beta data: the second fight's numbers; a fighter that is no key and an unknown field left out");
             check(!File.Exists(P("reports", "perf_session.json")) && !File.Exists(P("reports", "perf_fights.jsonl")), "beta data: the game's files are used once");
             Played(started.AddSeconds(-60), log0); BetaReport.CollectGame(root, started, 0, null, null, Log, null);
@@ -413,6 +434,14 @@ static class BetaChecks
             check(!ins.GetProperty("ok").GetBoolean() && ins.GetProperty("total_s").GetDouble() >= 99 && ins.GetProperty("steps").GetArrayLength() == 4 && ins.GetProperty("playable_s").GetDouble() < 5 && ins.GetProperty("download_mb").GetDouble() == 589.1 && ins.GetProperty("download_mbps").GetDouble() == 10.9
                   && ins.GetProperty("compiler").GetString() == "own" && ins.GetProperty("runtime").GetString() == "built" && ins.GetProperty("runtime_why").GetString().StartsWith("HTTP 404") && ins.GetProperty("shader_tool").GetString() == "ready" && ins.GetProperty("shader_files").GetDouble() == 27242
                   && ins.GetProperty("free_before_gb").GetDouble() > 0 && ins.GetProperty("free_least_gb").GetDouble() > 0 && ins.GetProperty("free_after_gb").GetDouble() == 80 && ins.GetProperty("from_version").GetString() == "0.6.3" && ins.GetProperty("error_code").GetString().Length == 8, "beta data: the install's numbers");
+            string wrong = ins.GetProperty("error_line").GetString();
+            check(wrong.StartsWith("no room on ") && !wrong.Contains("private") && !wrong.Contains("folder\\"), "beta data: the error's own line, without the player's folder: " + wrong);
+            foreach (var (told, bare) in new[] { ("ERROR: " + Me + " has no prod.keys in C:\\Users\\Luigi Verdi\\my keys", false), ("The packages are still missing after pip install.", true), ("stopped", false) })
+            {
+                var got = new BetaInstall(root, "install", null).Items(false, DateTime.UtcNow, 80, 1, told, "s3 Python", null, new[] { Me }, null)[0].Data;
+                string l = got.TryGetValue("error_line", out var v) ? (string)v : null;
+                check(told == "stopped" ? l == null : bare ? l == told : l != null && !l.Contains(Me) && !l.Contains("Luigi") && !l.Contains("my keys"), "beta data: the error's line, cleaned as the logs: " + l);
+            }
             if (Environment.GetEnvironmentVariable("BETA_DUMP") is { Length: > 0 } dump) File.WriteAllLines(dump, s.Bodies);
 
             // ---- the queue: no network, limits, refusals

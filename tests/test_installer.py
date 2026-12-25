@@ -1369,6 +1369,27 @@ class InstallerDecisionTests(unittest.TestCase):
                 self.assertEqual((venv / '.opensmash-ready').exists(), not own, out)
                 self.assertEqual(venv.exists(), not own, out)            # (a retry must not find the broken one)
 
+    def test_own_python_whose_packages_do_not_load_is_set_up_again_once(self):
+        """deps\\python there, pip content, a package that cannot be loaded: every Resume stopped after 2 seconds (0.6.4 rc.4)."""
+        # there: a deps\python of an earlier run; loads: after how many set-ups its packages load; pip: what pip's install returns
+        for there, loads, pip, sac, setups, told in ((True, 1, 0, 0, 1, 'uses=own'), (True, 9, 0, 0, 1, 'An antivirus may'), (True, 9, 0, 1, 1, 'Smart App Control is on'),
+                                                     (False, 9, 0, 0, 1, 'An antivirus may'), (True, 9, 1, 0, 0, 'pip could not install')):
+            with self.subTest(there=there, loads=loads, pip=pip, sac=sac), tempfile.TemporaryDirectory() as top:
+                own = Path(top) / 'deps' / 'python' / 'python.exe'
+                if there:
+                    own.parent.mkdir(parents=True)
+                    own.write_text('')
+                out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:setups = 0; function Find-VenvBase {{ $null }}; "
+                              "function Test-PythonCommand { '3.14.8' }; function Get-PythonFault { $null }; "
+                              f"function Get-SmartAppControlState {{ {sac} }}; function Invoke-Python {{ {pip} }}; "
+                              f"function Get-PythonOutput {{ param($a) if ($a[1] -like 'import Crypto*' -and $global:setups -lt {loads}) "
+                              "{ @{ Code = 1; Output = ('Traceback' + [char]10 + 'ImportError: blocked') } } else { @{ Code = 0; Output = '' } } }; "
+                              f"function Install-OwnPython {{ $global:setups++; @{{ Command = @('{own}'); Version = '3.14.8' }} }}; "
+                              "try { Step-Python; 'uses=own' } catch { $_.Exception.Message }; 'setups=' + $global:setups; $global:said")
+                self.assertIn(told, out)
+                self.assertIn(f'setups={setups}', out)
+                self.assertEqual('ImportError: blocked' in out, pip == 0, out)     # (the log says which package, and why)
+
     def test_own_python_is_unpacked_again_when_damaged(self):
         for bad, told in ((1, 'uses=3.14.8'), (2, 'does not work after two downloads')):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as top:
