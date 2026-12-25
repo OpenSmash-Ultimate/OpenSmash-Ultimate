@@ -841,7 +841,7 @@ namespace OpenSmash.Launcher
             {
                 string rest = bar.Groups[2].Value;
                 var paren = Regex.Match(rest, @"\(([^()]*)\)\s*$");
-                string label = paren.Success ? paren.Groups[1].Value.Trim() : TimeLeft.Replace(rest, "").Trim(' ', ',');
+                string label = paren.Success ? paren.Groups[1].Value.Trim() : TimeLeft.Replace(rest, "").Replace("estimating the time left", "").Trim(' ', ',');
                 // (one module's own bar, "writing main's C, 3 of 12 files", is not the build's: an older
                 // tools\recomp.py printed it under the build's)
                 if (Regex.IsMatch(label, @"^writing \S+'s C, [\d,]+ of [\d,]+ files$")) return;
