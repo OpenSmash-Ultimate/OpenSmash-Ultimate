@@ -122,6 +122,66 @@ class Answers(Folder):
         self.assertEqual((code, s["state"], s["missing"], marked), (0, "ready", {R.UNTRANSLATED: 2}, True))
         self.assertEqual(self.said.getvalue().count("cannot be translated: vs "), 2)
 
+    def describing(self, have, outcomes):
+        """Files that are all there, these of them with a description; each asked-for one gets its next outcome. (what was asked for, the count, --state)"""
+        keys = [S.Key("vs", f"{1:016x}", None, 1), S.Key("ps", f"{2:016x}", "0000000f", 1), S.Key("pa", f"{2:016x}", "0000000f", 1)]
+        asked = []
+
+        def serve(_exe, _pack, _cache, todo, *_a, answered, popen, **_k):
+            with mock.patch.object(S.subprocess, "Popen") as started:
+                popen()
+            self.assertIn("--infos-only", started.call_args[0][0])
+            asked.append([k.line for k in todo])
+            said = [outcomes.pop(0) for _ in todo]
+            for k, o in zip(todo, said):
+                answered(k.key, o)
+            return dict(collections.Counter(said))
+        with mock.patch.multiple(S, ROOT=self.d, SPIRV="g1.2", serve=serve, described=have, RUN=R.Run(self.d, PARTS), FAILED=None, UNWRITTEN=0, UNTRANSLATED={},
+                                 state_parts=lambda **_k: PARTS, spirv_keys=lambda *_a: {S.key_of("vs", f"{1:016x}", None), S.key_of("ps", f"{2:016x}", "0000000f"),
+                                                                                          S.key_of("ps", S.alpha_file_hash(f"{2:016x}"), "0000000f")}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(S.run_spirv_pass("exe", "pack", self.d, keys, 1))
+            S.untranslated_told()
+            S.run_end(self.d, 0)
+        return asked, R.answer(self.d, PARTS)
+
+    ALPHA = (int(S.alpha_file_hash(f"{2:016x}"), 16), 1, 15)
+
+    def test_the_descriptions_missing_beside_files_are_made(self):
+        """0.6.4-rc.4 made files of the same names and no descriptions: the game would translate each at its first draw."""
+        asked, s = self.describing(lambda *_a: {(1, 0, 0), self.ALPHA}, ["made"])
+        self.assertEqual((asked, s["state"], s["missing"]), ([[f"ps {2:016x} 0000000f"]], "ready", {}))
+
+    def test_nothing_is_started_when_all_are_described(self):
+        asked, s = self.describing(lambda *_a: {(1, 0, 0), (2, 1, 15), self.ALPHA}, [])
+        self.assertEqual((asked, s["state"]), ([], "ready"))
+
+    def test_descriptions_that_cannot_be_looked_at_are_all_made(self):
+        asked, s = self.describing(mock.Mock(side_effect=OSError("no")), ["made", "died", "made", "made"])
+        self.assertEqual((len(asked[0]), len(asked[1]), s["state"], s["missing"]), (3, 1, "ready", {}))   # (one worker ended: asked again)
+
+    def test_a_translator_that_answers_nothing_ends_it(self):
+        with mock.patch.object(S, "GIVE_UP_MAX", 1):
+            asked, s = self.describing(lambda *_a: {self.ALPHA}, ["died"] * 4)
+        self.assertEqual((len(asked), s["state"], s["why"]), (2, "failed", "2 programs' descriptions could not be made"))
+
+    def test_an_answer_that_cannot_be_read_ends_the_worker_at_once(self):
+        """Not after two minutes at each program: the descriptions' answer for a vertex program once had another form."""
+        proc = mock.Mock(stdout=io.StringIO("serving 1 programs\ndone vs 156b55e7c85a2cce 00000000 made 0\n"), stderr=io.StringIO(""))
+        w = S.Worker(proc)
+        self.assertIsNone(w.receive())
+        proc.kill.assert_called_once()
+        self.assertIn("cannot be read", w.errors[0])
+
+    def test_the_tool_answers_in_one_place(self):
+        self.assertEqual((ROOT / "tools" / "shaderaot.c").read_text(encoding="utf-8").count('printf("done '), 2)   # (a vertex program's, a pixel program's)
+
+    def test_a_description_that_cannot_be_made_or_written(self):
+        _asked, s = self.describing(lambda *_a: {self.ALPHA}, ["made", "unfit"])
+        self.assertEqual((s["state"], s["missing"]), ("ready", {R.UNTRANSLATED: 1}))
+        _asked, s = self.describing(lambda *_a: {self.ALPHA}, ["made", "unwritten"])
+        self.assertEqual((s["state"], s["why"]), ("failed", "1 shader files could not be written"))
+
     def test_what_the_windowless_start_says_is_missing(self):
         """The words of runtime/gpu_vk.c, as the preparation reads them."""
         source = (ROOT / "runtime" / "gpu_vk.c").read_text(encoding="utf-8")

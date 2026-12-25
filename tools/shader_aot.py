@@ -1498,11 +1498,61 @@ def stored_as():
         return ""
 
 
+def described(exe, cache):
+    """The programs that have a description the game would take (runtime/gpu_shader_info.h): {(hash, stage, vertex outputs)}."""
+    r = subprocess.run([exe, cache, "--infos-names"], capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise OSError(r.stderr.strip()[-200:] or f"exit code {r.returncode}")
+    return {(int(h, 16), int(stage), int(outputs, 16)) for h, stage, outputs in map(str.split, r.stdout.splitlines())}
+
+
+def describe(exe, pack, cache, there, jobs):
+    """The descriptions of programs whose files are `there` without one, as those of 0.6.4-rc.4 are (the same names, no descriptions
+    yet): without it the game translates such a program at its first draw, in a match too, and leaves its draws out meanwhile. The
+    translation alone, not the compiler: a few ms each."""
+    if not there:
+        return
+    t0 = time.time()
+    try:
+        have = described(exe, cache)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"the programs' descriptions could not be looked at ({e}): all are made", flush=True)
+        have = set()
+    hash_ = lambda k: int(alpha_file_hash(k.hash) if k.kind == "pa" else k.hash, 16)   # noqa: E731
+    todo = [k for k in there if (hash_(k), int(k.kind != "vs"), int(k.mask or "0", 16)) not in have]
+    print(f"the programs' descriptions: {len(there) - len(todo):,} of {len(there):,} are there, looked at in {time.time() - t0:.2f} s", flush=True)
+    if not todo:
+        return
+    show = Progress(sys.stdout, window=None)
+    if RUN:
+        done, of = RUN.steps["files"]
+        RUN.expect("files", of + len(todo), done)
+        RUN.say("Shaders")
+        show = said_to_run(show, "files")
+    popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--infos-only"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,   # noqa: E731
+                                     stderr=subprocess.PIPE, text=True, bufsize=1, **low_priority())
+    t0, totals, said = time.time(), collections.Counter(), {}
+    for _ in range(2):   # (those whose worker ended: once more)
+        left = [k for k in todo if said.get(k.key, "died") == "died"]
+        if left:
+            totals.update(serve(exe, pack, cache, left, max(1, min(jobs, len(left))), {}, show, popen=popen, paused=game_running, answered=said.__setitem__, still=STILL_S))
+    ended = [k for k in todo if said.get(k.key, "died") == "died"]
+    if len(ended) > GIVE_UP_MAX:   # (no fault of so many programs)
+        print(f"the programs' descriptions: stopped, their translator ended each time ({len(ended):,} not made)", flush=True)
+        fail("other", f"{len(ended):,} programs' descriptions could not be made")
+        return
+    UNTRANSLATED.update((k.key, f"{k.line}: its description ({said.get(k.key, 'died')})") for k in todo if said.get(k.key, "died") not in ("made", "unwritten"))
+    unwritten(totals["unwritten"])
+    print(f"the programs' descriptions: {totals['made']:,} made in {time.time() - t0:.1f} s, {len(todo) - totals['made']:,} could not be", flush=True)
+
+
 def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     """The first pass (spirv_first): the keys without a SPIR-V file yet, through the same queue and workers, each
     making only that file. True unless a worker died. `rest`: the ones left after those the game is known to use."""
     have = spirv_keys(cache, SPIRV)
     todo = [k for k in keys if not cached(k, have)]
+    if not rest:
+        describe(exe, pack, cache, [k for k in keys if cached(k, have)], jobs)
     if rest:
         print(f"the rest of the Vulkan renderer's shaders, in no list of what the game draws: {len(todo):,} to make", flush=True)
     else:
@@ -2778,6 +2828,10 @@ class Worker:
             got = parse_done_line(line)
             if got:
                 return got
+            if line.startswith("done "):   # (another answer than this one reads: it would be waited for, key by key)
+                self.errors.append(f"an answer that cannot be read, its worker is ended: {line.strip()}")
+                self.proc.kill()
+                return None
 
     def close(self):
         try:
