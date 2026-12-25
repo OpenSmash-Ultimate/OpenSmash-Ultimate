@@ -112,6 +112,7 @@ static LPVOID host_take(Fib *f) {
     if (!h || h->on) return NULL;
     for (u32 i = nhosts; i--;) if (hosts[i] == h) {
         LPVOID fiber = h->fiber;
+        if (i < sweep_at) { hosts[i] = hosts[--sweep_at]; i = sweep_at; }   /* (between two steps of a sweep: the last one, not looked at yet, must not go where it has been) */
         hosts[i] = hosts[--nhosts];
         free(h);
         f->made = NULL; f->host = NULL;
