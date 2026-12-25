@@ -1,6 +1,6 @@
 """On a PC whose display adapters are all AMD's, the launcher's Prepare Shaders makes the Vulkan translation an AMD
 card's game reads (#353's exact-f32tof16 SPIR-V), not the plain one it never reads (tools/shader_aot.py amd_only_auto),
-and the launcher counts that translation as prepared (LauncherForm.cs ShadersDone)."""
+and what says whether the shaders are prepared looks at that translation (shader_aot.py --state, which both launchers ask)."""
 from pathlib import Path
 import os
 import sys
@@ -58,10 +58,13 @@ class AmdAutoTests(unittest.TestCase):
         os.environ["SSBU_SHADER_AMD_AUTO"] = "0"
         self.assertFalse(S.amd_only_auto(["1002"]))
 
-    def test_the_launcher_counts_either_translation(self):
-        cs = (ROOT / "OpenSmash.Launcher" / "LauncherForm.cs").read_text(encoding="utf-8-sig")
-        self.assertIn("SHADER_CACHE_SPV_EXACT_F16", cs)
-        self.assertIn("!text.Contains(want) && !text.Contains(wantExact)", cs)
+    def test_prepared_is_asked_of_the_translation_the_card_reads(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as cache:
+            exact = lambda *makers: S.state_parts(str(ROOT), cache, [(m + ":0001", "1.0") for m in makers])["files"][2]
+            self.assertEqual(exact("1002"), not S.LINUX)
+            self.assertFalse(exact("10de"))
+            self.assertFalse(exact("1002", "10de"))
         header = (ROOT / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")
         self.assertIn("#define SHADER_CACHE_SPV_EXACT_F16 ", header)
 
@@ -155,7 +158,15 @@ class DxbcSkipTests(unittest.TestCase):
         for sign in (S.TRIAL_FILE, S.TRIAL_OLD, S.TRIAL_SAID.decode()):
             self.assertIn(f'"{sign}"', core)
         launcher = (ROOT / "OpenSmash.Launcher" / "LauncherForm.cs").read_text(encoding="utf-8")
-        self.assertIn("ShaderParts.Direct3D11Drawn(_repo)", launcher)
+        self.assertIn("ShaderGate", launcher)   # (it asks shader_aot.py --state, which has the rule from dxbc_skip)
+
+    @unittest.skipIf(S.HOST_LINUX, "Windows' renderers")
+    def test_what_draws_is_part_of_what_was_prepared(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as cache:
+            for why, draws in (("Vulkan draws", "vulkan"), ("", "direct3d11")):
+                with mock.patch.object(S, "dxbc_skip", return_value=why), mock.patch.object(S, "dxvk_draws", return_value=False):
+                    self.assertEqual(S.state_parts(str(ROOT), cache, [("1002:0001", "1.0")])["draws"], draws)
 
 
 if __name__ == "__main__":
