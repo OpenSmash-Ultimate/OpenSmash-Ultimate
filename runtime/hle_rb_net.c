@@ -155,6 +155,11 @@ uint32_t rbn_confirmed(void) {
     for (int p = 0; p < nplayers; p++) if (p != local_player && known_up_to(p) < c) c = known_up_to(p);
     return c;
 }
+/* (a pad can come after the fight's last safe point: it is known then, but the frame ran on the guess it contradicts and never runs again) */
+uint32_t rbn_real_to(void) {
+    uint32_t c = rbn_confirmed();
+    return mismatch && mismatch <= c ? mismatch - 1 : c;
+}
 /* SSBU_RB_MAXBACK=<n> (1..16): how far past a peer's newest pad the game runs before it waits (default RBN_MAX_BACK) */
 int rbn_max_back(void) {
     static int max_back = -1;

@@ -39,6 +39,7 @@ uint32_t rbn_take_mismatch(void);                      /* the earliest frame run
 uint32_t rbn_take_wrong(void);                         /* (a desync's report) the same of the wrong guesses alone, not what was put back or a resync's */
 void rbn_put_mismatch(uint32_t frame);                 /* (a rollback that could not be done now: again next time) */
 uint32_t rbn_confirmed(void);                          /* the newest frame every player's real pad is known for */
+uint32_t rbn_real_to(void);                            /* the newest frame that also RAN on real pads: before a wrong guess not yet run again */
 /* may the game run `frame` now? Not when it would put a guess further back than RBN_MAX_BACK */
 int rbn_max_back(void);   /* the furthest a rollback goes (RBN_MAX_BACK, or SSBU_RB_MAXBACK); the state ring is sized from it */
 int rbn_can_run(uint32_t frame);

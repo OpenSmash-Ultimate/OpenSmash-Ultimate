@@ -1941,6 +1941,7 @@ static void rg_end(void) {   /* (a round frame a little before the last one, so 
     if (c >= 38) rg_say((c - 8) / 30 * 30, " (the fight's end)");
     rg_last = 0;
 }
+static u32 we_sp_key;   /* (the last real safe point's logic frame; below) */
 static void net_report(void) {
     char name[64];
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
@@ -1949,10 +1950,25 @@ static void net_report(void) {
     else snprintf(name, sizeof name, "build/rb_loop_%d.txt", net_lag_hi);
     FILE *o = fopen(name, "w");
     long long n = 0;
-    if (o) {
-        for (u32 i = 0; i < (u32)net_frames + 600 && i < 1u << 20; i++) if (net_final[i]) { fprintf(o, "%u %016llx\n", i, (unsigned long long)net_final[i]); n++; }
-        fclose(o);
+    /* (Only frames that ran on real pads, as net_final_frame sends them. Every hash was written before: the fight's end leaves the last
+     * few on guesses nothing runs again, and a wrong one made two equal games' files differ at their last frame. What is left out is
+     * said, with its hashes, and a game that ran further past the pads than it may is a failure, not a guess: counted by the frames it
+     * ran, as one whose rollback is put off again and again hashes none of them.) */
+    u32 real = rbn_real_to(), newest = we_sp_key;
+    int left = 0; char lt[400] = ""; size_t lk = 0;
+    for (u32 i = 0; i < (u32)net_frames + 600 && i < 1u << 20; i++) {
+        if (!net_final[i]) continue;
+        if (net_key0 + i > real) {
+            if (net_key0 + i > newest) newest = net_key0 + i;
+            if (left++ < 8) lk += (size_t)snprintf(lt + lk, sizeof lt - lk, " %u:%016llx", i, (unsigned long long)net_final[i]);
+            continue;
+        }
+        if (o) { fprintf(o, "%u %016llx\n", i, (unsigned long long)net_final[i]); n++; }
     }
+    if (o) fclose(o);
+    fprintf(stderr, "[rb] final hashes: real pads to logic frame %u; %d hashed frame(s) after it left out of the file, the game ran up to %u frame(s) past it (%d can be)%s%s%s\n",
+            real, left, newest > real ? newest - real : 0, rbn_max_back(), newest > real && newest - real > (u32)rbn_max_back() ? ": TOO MANY LEFT OUT" : "",
+            left ? "; by the file's numbers:" : "", lt);
     char hist[200] = ""; size_t k = 0;
     for (int d = 1; d < 16; d++) if (net_depth[d]) k += snprintf(hist + k, sizeof hist - k, " %d:%lld", d, net_depth[d]);
     fprintf(stderr, "[rb] saves: %lld made, %lld left out (the other's next pad already there, or %lld of them: their logic frame's state already kept, %lld: "
