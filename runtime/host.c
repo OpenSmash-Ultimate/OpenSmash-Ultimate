@@ -82,9 +82,7 @@ void movie_test_start(void);   /* (hle_movie_skip.c) SSBU_SKIP_MOVIES, SSBU_SEQ'
 void test_fight_start(void);   /* (hle_fight_test.c) SSBU_FIGHT_HASH, SSBU_DETERMINISTIC, SSBU_DEBUG_MATCH... */
 void gfx_report_compiles(void (*line)(const char *text));
 void gfx_status_lines(void);
-#if defined(_WIN32) || defined(__linux__)
-int gfx_warm_shaders_main(const char *dir, const char *arg);   /* (gpu_d3d11.c: ssbu --warm-shaders) */
-#endif
+int gfx_warm_shaders_main(const char *dir, const char *arg);   /* (gpu_d3d11.c, macos/gpu_metal_ready.h: ssbu --warm-shaders) */
 const char *rt_data_dir;
 /* This thread is reading another thread's stack (debug_profile.c): a fault there is expected and
  * handled where it happens, not a crash. */
@@ -2724,8 +2722,8 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--yuzu-client-check")) { puts("yuzu-room-client protocol=1"); return 0; }
     if (argc >= 6 && !strcmp(argv[1], "--write-dump")) return write_dump_main(argv);
     if (argc >= 3 && !strcmp(argv[1], "--warm-shaders")) return gfx_warm_shaders_main(argv[2], argc >= 4 ? argv[3] : "");
-#elif defined(__linux__)
-    /* (macOS has no --warm-shaders pass: Metal's prewarm is gpu_metal.m's, at the game's start) */
+#elif defined(__linux__) || defined(__APPLE__)
+    /* (macOS: macos/gpu_metal_ready.h) */
     if (argc >= 3 && !strcmp(argv[1], "--warm-shaders")) return gfx_warm_shaders_main(argv[2], argc >= 4 ? argv[3] : "");
 #endif
 #ifdef __APPLE__

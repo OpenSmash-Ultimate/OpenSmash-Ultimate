@@ -1512,7 +1512,7 @@ def build_is_current(dll=False):
         for folder in ("linux", os.path.join("linux", "include"), "macos", os.path.join("macos", "include")):
             d = os.path.join(ROOT, "runtime", folder)
             inputs += [os.path.join(d, n) for n in os.listdir(d)] if os.path.isdir(d) else []
-        inputs += [os.path.join(TOOLS, "mac", n) for n in os.listdir(os.path.join(TOOLS, "mac")) if n.endswith((".py", ".m"))]
+        inputs += [os.path.join(TOOLS, "mac", n) for n in os.listdir(os.path.join(TOOLS, "mac")) if n.endswith((".py", ".m", ".c"))]
     inputs += [os.path.join(EXEFS, n) for n in os.listdir(EXEFS)]
     nro = os.path.join(DUMP, "nro")
     inputs += [os.path.join(nro, n) for n in os.listdir(nro) if n.endswith(".nro")] if os.path.isdir(nro) else []
@@ -2240,6 +2240,7 @@ def build(a):
             log(f"  (nothing compressed: {e})")
     if MACOS and os.path.isfile(EXE):
         mac_disk_space()
+        mac_shaders_made()
     # (Discord's files: tools/online_files.py)
     online_files(log)
     if LINUX:
@@ -2369,6 +2370,37 @@ def mac_shader_texts():
         return
     if subprocess.run([sys.executable, os.path.join("tools", "mac", "shader_ahead.py"), "--tree", ROOT, "--if-needed"], cwd=ROOT).returncode:
         log("  the shaders were not prepared: the game makes each at its first draw, and the next setup tries again")
+
+
+READY_GB = 3.0   # (the archives take 0.3 GB; Metal's own cache of what it compiles 2 meanwhile)
+
+
+def mac_shaders_made(tree=None, exe=None):
+    """Every listed shader compiled for this Mac's GPU (ssbu --warm-shaders, runtime/macos/gpu_metal_ready.h), so that the game has them
+    all before its menu and makes none in a match. The longest step on a Mac without a fan (six and a half minutes on an M4 the first time);
+    later ones make only what is new, or all after macOS was updated; one stopped halfway goes on where it was. Never a reason to fail:
+    what is missing the game makes behind its menus. SSBU_SHADER_READY=0: not made."""
+    tree, exe = tree or ROOT, exe or EXE
+    cache = os.path.join(tree, "dump", "shadercache")
+    if os.environ.get("SSBU_SHADER_READY") == "0" or not os.path.isdir(cache) or not any(n.startswith("ahead_m") and n.endswith(".pack") for n in os.listdir(cache)):
+        return
+    import disk_room
+    free = disk_room.free_gb(tree)
+    if free is not None and free < READY_GB:
+        log(f"  the shaders were not compiled: that needs {READY_GB:.0f} GB free, {free:.1f} are. The game makes them behind its menus")
+        return
+    log("  the shaders, compiled for this Mac's graphics (the first time some minutes; if it stops, run this again to carry on):")
+    try:
+        if subprocess.run([exe, "--warm-shaders", cache], cwd=tree).returncode:
+            log("  not all shaders were compiled: the game makes the rest behind its menus, and the next setup tries again")
+        # (all opened once as a start does it, in a process of its own: what would stop the game stops that one)
+        if subprocess.run([exe, "--warm-shaders", cache, "check"], cwd=tree, stderr=subprocess.DEVNULL).returncode < 0:
+            log("  this macOS does not open the compiled shaders: they are removed, and the game makes them behind its menus")
+            for n in os.listdir(cache):
+                if n.startswith("metal_ready_"):
+                    os.remove(os.path.join(cache, n))
+    except OSError as e:
+        log(f"  the shaders were not compiled: {e}")
 
 
 def build_mac_program(jobs, dll=False, gen_jobs=None, ahead=None):

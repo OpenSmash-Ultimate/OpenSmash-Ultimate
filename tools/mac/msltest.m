@@ -1400,6 +1400,7 @@ static int run_corpus(void) {
         int bad = check_decoding(p, text);
         ShaderInfo hinfo;   /* (what the translator tells of a program does not depend on the language) */
         free(shader_translate(SHADER_HLSL_VKD3D, p->bytes, p->size, p->stage, outs, p->local, p->shared, &hinfo, read_cbuf, p));
+        memcpy(hinfo.cbuf_fixed, info.cbuf_fixed, sizeof info.cbuf_fixed);   /* (but this, which only MSL has) */
         if (memcmp(&hinfo, &info, sizeof info)) { printf("  %s: ShaderInfo differs from HLSL's\n", p->name); bad = 1; }
         double ms = 0, ms14 = 0;
         NSString *err = nil, *err14 = nil;
@@ -2365,6 +2366,7 @@ static int run_fuzz(int only) {
         char *text = msl_of(&fz, outs, &info);
         ShaderInfo hinfo;
         free(shader_translate(SHADER_HLSL_FXC, fz.bytes, fz.size, fz.stage, outs, fz.local, fz.shared, &hinfo, read_cbuf, &fz));
+        memcpy(hinfo.cbuf_fixed, info.cbuf_fixed, sizeof info.cbuf_fixed);   /* (but this, which only MSL has) */
         if (memcmp(&hinfo, &info, sizeof info)) { printf("fuzz %u: ShaderInfo differs from HLSL's\n", i); infos_differ++; }
         if (only >= 0) {   /* (one program's MSL) */
             if ((int)i == only) { fputs(text, stdout); return 0; }
@@ -2458,6 +2460,7 @@ static int run_dir(const char *dir, const char *filter) {
 
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "all";
+    setenv("SSBU_SHADER_NOTES", "1", 0);   /* (the instructions beside their lines, for check_decoding) */
     build_corpus();
     if (!strcmp(mode, "hlsl") || !strcmp(mode, "hlsldiff")) {
         if (argc < 4) { fprintf(stderr, "usage: msltest %s <fxc|vkd3d|api> <file>\n", mode); return 2; }
