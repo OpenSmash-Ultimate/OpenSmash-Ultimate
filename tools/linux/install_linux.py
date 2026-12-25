@@ -1180,12 +1180,20 @@ def step_python(a):
 
 def step_python_optional(py):
     """py7zr: the mod manager opens .7z mods with it when no 7-Zip or bsdtar is installed (GNU tar can't); as the
-    Windows installer adds it. Not needed for the game: a failure is only said."""
+    Windows installer adds it. Not needed for the game: a failure is only said, in one line (two of its parts have no wheel for
+    a new Python at first, and pip's 100 lines about compiling them look like a broken setup: build/logs/py7zr.log has them)."""
     if subprocess.run([py, "-c", "import py7zr"], capture_output=True).returncode == 0:
         return
     info("adding py7zr (the mod manager opens .7z mods with it)")
-    if subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", PY7ZR]).returncode:
-        info("py7zr could not be added: .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
+    r = subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", PY7ZR],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode:
+        os.makedirs(os.path.join(ROOT, "build", "logs"), exist_ok=True)
+        with open(os.path.join(ROOT, "build", "logs", "py7zr.log"), "wb") as f:
+            f.write(r.stdout)
+        own = next((n for n in ("bsdtar", "7zz", "7z", "7za") if shutil.which(n)), None)   # (tools/mods.py's UNPACKERS)
+        info(f"py7zr is not to be had for this Python: .7z mods are opened with this system's {own}" if own else
+             "py7zr is not to be had for this Python: .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
 
 
 # ---- step 5: the build's third-party parts ------------------------------------------------------------
