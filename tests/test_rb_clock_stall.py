@@ -111,13 +111,14 @@ class MovieFrames(unittest.TestCase):
 
     def test_hooks(self):
         for a in ('0x7102141890ull, prepare_hook', '0x71021418a0ull, prepared_hook', '0x71021418f0ull, start_hook',
-                  '0x7102141910ull, end_hook'):
+                  '0x7102141900ull, start_2d_hook', '0x7102141910ull, end_hook'):
             self.assertIn(a, M)
         self.assertIn('#define MOVIE_LOGIC_FRAME 0x71052c5184ull', M)
 
     def test_answers(self):
         self.assertIn('det = at >= 0 && f >= at && f - at >= prep_frames;', M)
-        self.assertIn('det = at >= 0 && f >= at && f - at >= end_frames;', M)
+        self.assertIn('end = movie.start_2d ? end_2d_frames : end_frames, det = at >= 0 && f >= at && f - at >= end;', M)
+        self.assertIn('end_2d_frames = 400;', M)   # Steve's movie
         self.assertEqual(M.count('c->x[0] = (u64)det;'), 2)
         self.assertEqual(M.count('if (!rb_clock_fixed) return;'), 2)   # outside such a fight: the game's own answer
 
@@ -168,14 +169,18 @@ int main(int argc, char **argv) {   /* the missing function's address or 0; prin
     printf("%d %d %d\n", before, rb_movie_ready(), asked);
     if (argc < 3 || !rb_movie_ready()) return 0;
     /* a movie prepared at 100 and started at 130; at 200 a frame run on a wrong guess prepares another; a load takes that frame back, if
-     * asked to (argv[2] 1). Prints: the state's two frames, those after the wrong guess, those after the load, over at 429 and at 430 */
+     * asked to (argv[2] 1; 2: the first movie is Steve's, started the other way, and the wrong guess starts the second one too). Prints: the
+     * state's two frames, those after the wrong guess, those after the load, over one frame before its end and at it */
+    int steve = atoi(argv[2]) == 2, end = steve ? 530 : 430;
     Cpu c = {{0}}; RbMovie kept, now; rb_clock_fixed = 1;
     frame = 100; prepare_hook(&c); frame = 129; prepared_hook(&c); printf("%d", (int)c.x[0]); frame = 130; prepared_hook(&c); printf(" %d", (int)c.x[0]);
-    start_hook(&c); frame = 199; rb_movie_save(&kept); printf(" %lld %lld", kept.prep_at, kept.start_at);
-    frame = 200; prepare_hook(&c); rb_movie_save(&now); printf(" %lld %lld", now.prep_at, now.start_at);
+    if (steve) start_2d_hook(&c); else start_hook(&c);
+    frame = 199; rb_movie_save(&kept); printf(" %lld %lld", kept.prep_at, kept.start_at);
+    frame = 200; prepare_hook(&c); if (steve) start_hook(&c);
+    rb_movie_save(&now); printf(" %lld %lld", now.prep_at, now.start_at);
     if (atoi(argv[2])) rb_movie_load(&kept);
     rb_movie_save(&now); printf(" %lld %lld", now.prep_at, now.start_at);
-    frame = 429; end_hook(&c); printf(" %d", (int)c.x[0]); frame = 430; end_hook(&c); printf(" %d\n", (int)c.x[0]);
+    frame = end - 1; end_hook(&c); printf(" %d", (int)c.x[0]); frame = end; end_hook(&c); printf(" %d\n", (int)c.x[0]);
     return 0;
 }
 '''
@@ -205,23 +210,25 @@ class MovieHooksMissing(unittest.TestCase):
                 e.update(switches)
                 r = subprocess.run([str(exe), missing, *more], capture_output=True, text=True, env=e, timeout=30)
                 return r.stdout.strip(), r.stderr
-            self.assertEqual(run()[0], '0 1 4')   # not before the hooks are in; then yes
-            for a in ('7102141890', '71021418a0', '71021418f0', '7102141910'):
+            self.assertEqual(run()[0], '0 1 5')   # not before the hooks are in; then yes
+            for a in ('7102141890', '71021418a0', '71021418f0', '7102141900', '7102141910'):
                 out, log = run(a)
-                self.assertEqual(out, '0 0 4', a)   # any one missing: no
+                self.assertEqual(out, '0 0 5', a)   # any one missing: no
                 self.assertIn('no rollback online in this session', log)
             self.assertEqual(run(SSBU_RB_MOVIE_FRAMES='0')[0], '1 1 0')   # switched off by hand (tests): as before
             self.assertEqual(run(SSBU_RB_CLOCK_STALL_SYNC='0')[0], '1 1 0')
             # a second movie prepared on a wrong guess while one plays: the load puts the first one's frames back, and it ends at 130 + 300
             self.assertEqual(run('0', '1')[0].splitlines()[1], '0 1 100 130 200 -1 100 130 0 1')
             self.assertEqual(run('0', '0')[0].splitlines()[1], '0 1 100 130 200 -1 200 -1 0 0')   # without the load's part it never ends
+            # Steve's: over at 130 + 400, not at 399, though the frame taken back had started one of the other kind
+            self.assertEqual(run('0', '2')[0].splitlines()[1], '0 1 100 130 200 200 100 130 0 1')
 
     def test_part_of_a_state(self):
         """kept with each save and put back by each load, whole: a value beside the struct would be left out"""
         s = (ROOT / 'runtime' / 'hle_rb_state.c').read_text(encoding='utf-8')
         self.assertEqual((s.count('rb_movie_save(&s->movie);'), s.count('rb_movie_load(&s->movie);')), (1, 1))
         self.assertLess(s.index('kernel_rb_load(s->kernel);'), s.index('rb_movie_load(&s->movie);'))
-        self.assertIn('static RbMovie movie = {-1, -1};', M)
+        self.assertIn('static RbMovie movie = {-1, -1, 0};', M)
         self.assertNotIn('volatile long long', M)
 
     def test_asked_at_the_set_up(self):

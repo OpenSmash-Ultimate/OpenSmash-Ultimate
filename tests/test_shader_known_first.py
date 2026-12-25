@@ -33,10 +33,28 @@ class KnownFirstTests(unittest.TestCase):
     def test_a_lists_programs(self):
         with tempfile.TemporaryDirectory() as d:
             good, bad = Path(d, "a.warm"), Path(d, "b.warm")
-            good.write_bytes(warm_list([((VS, 0, 0, 0), (PS, 0, 7, 1)), ((VS, 0, 0, 0), (TABLE, 5, 7, 1))]) + b"torn")
+            good.write_bytes(warm_list([((VS, 0, 0, 0), (PS, 0, 7, 1)), ((VS, 0, 0, 0), (TABLE, 5, 7, 1)), ((TABLE, 6, 0, 0), (PS, 0, 7, 1)),
+                                        ((TABLE, 9, 0, 0), (PS, 0, 7, 1))]) + b"torn")
             bad.write_bytes(warm_list([((OTHER, 0, 0, 0), (OTHER, 0, 7, 1))], magic=b"another\0"))
             found = S.listed_keys([str(good), str(bad), os.path.join(d, "none.warm")])
-            self.assertEqual(found, {key("vs", VS, 0).key, key("ps", PS, 7).key})   # (not a program with jump tables)
+            # (a vertex program with jump tables is one of the pack's; a pixel program's is left to the game)
+            self.assertEqual(found, {key("vs", VS, 0).key, key("vs", TABLE, 0).key, key("ps", PS, 7).key})
+            self.assertEqual(S.listed_tables([str(good), str(bad)]), ",".join(f"{TABLE:016x}:{t:016x}" for t in (5, 6, 9)))
+
+    def test_the_translator_is_told_the_listed_jump_tables(self):
+        """Those of the shipped list: without them the preparation leaves these programs out, and the first start's draws with them."""
+        told = {}
+
+        def serve(*_a, popen, **_k):
+            with mock.patch.object(S.subprocess, "Popen", side_effect=lambda *_b, env, **_c: told.update(env)):
+                popen()
+            return {}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "serve", side_effect=serve), mock.patch.object(S, "SPIRV", "g1.2"), \
+                mock.patch("builtins.print"):
+            S.run_spirv_pass("exe", "pack", d, [key("vs", TABLE, 0)], 1)
+        listed = told["SSBU_SHADER_TABLES"].split(",")
+        self.assertGreaterEqual(len(listed), 6)
+        self.assertTrue(all(len(x) == 33 and x[16] == ":" for x in listed))
 
     def test_the_shipped_list_names_programs(self):
         found = S.listed_keys([str(ROOT / "media" / "vulkan_pipelines.warm")])

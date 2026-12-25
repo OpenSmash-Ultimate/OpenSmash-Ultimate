@@ -206,6 +206,36 @@ class ShaderTexts(unittest.TestCase):
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+class ShadersMade(unittest.TestCase):
+    """The set-up's last step: every listed shader compiled, by the launcher's own command (tests/test_mac_shader_state.py has the rest)."""
+    def step(self, code=0, env=None, pack=True):
+        with tempfile.TemporaryDirectory() as tree:
+            cache = os.path.join(tree, "dump", "shadercache")
+            os.makedirs(cache)
+            if pack:
+                open(os.path.join(cache, "ahead_m9.pack"), "wb").close()
+            with mock.patch.object(build_game, "log") as log, mock.patch.dict(build_game.os.environ, env or {}), \
+                    mock.patch.object(build_game.subprocess, "run", return_value=mock.Mock(returncode=code)) as run:
+                build_game.mac_shaders_made(tree)
+            for c in run.call_args_list:
+                self.assertEqual((c.args[0][1:], c.kwargs["cwd"]), ([os.path.join(tree, "tools", "shader_aot.py"), "--priority", "high"], tree))
+            return run.call_count, " ".join(c.args[0] for c in log.call_args_list)
+
+    def test_made(self):
+        ran, said = self.step()
+        self.assertEqual(ran, 1)
+        self.assertNotIn("not all", said)
+        self.assertIn("before the game starts", self.step(code=10)[1])   # (and the setup goes on)
+
+    def test_left_out(self):
+        self.assertEqual(self.step(env={"SSBU_SHADER_READY": "0"}), (0, ""))
+        self.assertEqual(self.step(pack=False), (0, ""))   # (no texts to compile)
+
+    def test_after_the_rest(self):
+        source = (ROOT / "tools" / "build_game.py").read_text(encoding="utf-8")
+        self.assertIn("        mac_disk_space()\n        mac_shaders_made()\n", source)
+
+
 class FullDisk(unittest.TestCase):
     ADVICE = "The build failed (see above). If the Mac ran out of memory, build with fewer jobs at a time: --jobs 3"
 

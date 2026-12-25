@@ -4085,10 +4085,46 @@ static u64 tag_line_up(u64 s, u64 g) {
     }
     return found;
 }
+/* Both copies by the game's own pointers (13.0.5; the same chains in six memories): its own list as tag_game_list has it, and the
+ * other in its save data D = *(*(*0x710593b7e8 + 0xb0) + 0x5a0), the no-name slot at D + 0x42f0. Read by the kernel's table of the
+ * memory (kernel_read64), some 0.1 ms: a question to Windows costs 35-70 ms over the game's heap, and the search below with
+ * its lining up asked for 2-6 s of them, a black screen at the first online set-up. The other copy counts only if its 61 heads
+ * and what is before them are the game's list's, as tag_line_up asks; else all is searched for as before.
+ * SSBU_RB_TAG_FIXED=0: always searched for. */
+#define TAG_ROOT2 0x710593b7e8ull
+static u64 tag_step(u64 a) { u64 v; return a && kernel_read64(a, &v) ? v : 0; }
+static int tag_same(u64 t, u64 g) {
+    if (t < 0x40 || g < 0x40 || t == g) return 0;
+    int controls = 0;   /* (the game's no-name slot holds some, as tag_game_list asks) */
+    for (int k = 0; k <= TAG_SLOTS; k++)
+        for (int o = k ? 0 : -0x40; o < RBN_TAG_BYTES; o += 8) {
+            u64 x, y, at = TAG_STRIDE * (u64)k + (u64)(i64)o;
+            if (!kernel_read64(t + at, &x) || !kernel_read64(g + at, &y) || x != y) return 0;
+            if (!k && o == 0x28) controls = y != 0;
+        }
+    return controls;
+}
+static int tag_find_fixed(void) {
+    const char *e = getenv("SSBU_RB_TAG_FIXED");
+    if (e && *e == '0') return 0;
+    double t0 = now_ms();
+    u64 p = tag_step(tag_step(TAG_ROOT)), g = p ? tag_step(tag_step(tag_step(p + 0x58))) : 0;
+    u64 q = tag_step(TAG_ROOT2);
+    q = q ? tag_step(q + 0xb0) : 0;
+    q = q ? tag_step(q + 0x5a0) : 0;
+    if (!g || !q || !tag_same(q + 0x42f0, g)) {
+        fprintf(stderr, "[rb] name tags: the game's pointers do not lead to two copies of the list alike (%#llx, %#llx): searched for\n", (unsigned long long)g, (unsigned long long)q);
+        return 0;
+    }
+    tag_list[0] = g + TAG_STRIDE; tag_list[1] = q + 0x42f0 + TAG_STRIDE;
+    tag_lists = 2; tag_slots = TAG_SLOTS; tag_from_game = 1;
+    fprintf(stderr, "[rb] name tags: both copies of the list by the game's pointers (%#llx, %#llx), in %.2f ms\n", (unsigned long long)tag_list[0], (unsigned long long)tag_list[1], now_ms() - t0);
+    return 1;
+}
 /* (both copies: the game's own (tag_game_list), and the other from any empty slot's head: back to the first slot, then
  * counted, some 200 ms; without the game's list, both from the search) */
 static void tag_find(void) {
-    if (tag_lists) return;
+    if (tag_lists || tag_find_fixed()) return;
     int layouts = 0, flags = 0;
     u64 game = tag_game_list(&layouts, &flags);
     if (game) { tag_list[0] = game + TAG_STRIDE; tag_slots = TAG_SLOTS; tag_from_game = 1; }

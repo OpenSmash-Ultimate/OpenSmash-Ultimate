@@ -62,7 +62,7 @@ static u8 cache[64]; static size_t cache_size; static int device, asked;   /* (t
 static int vkGetPipelineCacheData(int d, int c, size_t *n, void *p) { (void)d; (void)c; if (p) { memcpy(p, cache, cache_size); asked++; } *n = cache_size; return 0; }
 static const char *pipeline_cache_path;
 static volatile size_t pipeline_cache_kept, pc_covered;
-static volatile LONG made_due, pc_saves, pc_state, pc_lost, pc_makes;
+static volatile LONG made_due, pc_saves, pc_state, pc_lost, pc_makes, pass_running;
 static int pass_save_left;
 static int match_no_save(void) { return 0; } static int fight_now(void) { return 0; }
 static int pc_save_begin(u32 ms, int firm) { (void)ms; (void)firm; return 1; } static void pc_save_end(void) {}
@@ -118,6 +118,10 @@ int main(int argc, char **argv) {
     pc_covered = pipeline_cache_kept + 1; make(6);       /* (a driver that says more than it took from the file, with nothing new: not written) */
     WANT(save() == 0);
     make(7);
+    WANT(save() == 1 && same());
+    pass_running = 1; make(8);                           /* (a preparation beside the game: the file is its own until it has ended) */
+    WANT(save() == 0 && quit() == 0 && !same());
+    pass_running = 0;
     WANT(save() == 1 && same());
 #ifdef _WIN32
     _putenv("SSBU_VK_SAVE_SAME=1");

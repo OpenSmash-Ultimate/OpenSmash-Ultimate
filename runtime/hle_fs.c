@@ -800,6 +800,7 @@ static const char *data_root(char *out, size_t n, const char *leaf) {   /* nativ
  * always did, and says so in the log; with SSBU_FS_LOCK_STRICT=1 nothing is done without it: the
  * mount fails, Commit fails and a decided commit waits (another process may be applying it). One
  * process mounts a save once. */
+#include "host_open.h"
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)   /* (a commit can move a file someone reads) */
 #define JOURNAL_FORMAT "ssbu-save-journal 1"   /* the journal's first line */
 #ifndef ERROR_SHARING_VIOLATION
@@ -961,6 +962,19 @@ static int replace_open_file(const char *from, const char *to) {
 #define not_read_only(path) ((void)0)   /* (POSIX: a file's own permissions never stop a rename or a deletion) */
 #define replace_open_file(from, to) 0   /* (rename replaces an open file) */
 #endif
+
+/* The game's own opens: a moment's wait while another program holds the file (its thread waits with it: a quarter of a
+ * second at most), and a line in the log for any reason but "not there" - the game is told "path not found" for all of
+ * them, and nothing showed that a file could not be opened at all. */
+static HANDLE open_for_game(const char *path, DWORD access) {
+    HANDLE h = host_open_patient(path, access, 250, 0);
+    DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    static volatile LONG said;
+    if (e && e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND && !is_dir(path) && InterlockedIncrement(&said) <= 32)
+        fprintf(stderr, "[fs] cannot open %s: system error %lu, %s\n", path, (unsigned long)e, host_open_why(e));
+    if (e) SetLastError(e);
+    return h;
+}
 
 /* Windows: a file someone holds open (an antivirus scan, a backup) cannot be moved or deleted
  * for a moment - tried again for about a second. */
@@ -1437,7 +1451,7 @@ static u32 save_open(struct Mount *m, const char *rest, Handle *h) {
             snprintf(path, sizeof path, "%s", w);
         }
     }
-    h->host = CreateFileA(path, GENERIC_READ | (h->mode & OPEN_WRITE ? GENERIC_WRITE : 0), SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+    h->host = open_for_game(path, GENERIC_READ | (h->mode & OPEN_WRITE ? GENERIC_WRITE : 0));
     return h->host == INVALID_HANDLE_VALUE ? R_PATH_NOT_FOUND : 0;
 }
 
@@ -1688,7 +1702,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
     } else {
         char path[1024];
         host_path(path, sizeof path, m, rest);
-        h.host = CreateFileA(path, GENERIC_READ | (mode & OPEN_WRITE ? GENERIC_WRITE : 0), SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+        h.host = open_for_game(path, GENERIC_READ | (mode & OPEN_WRITE ? GENERIC_WRITE : 0));
         if (h.host == INVALID_HANDLE_VALUE) { c->x[0] = R_PATH_NOT_FOUND; return; }
         const char *extension = strrchr(path, '.');
         if (!(mode & OPEN_WRITE) && extension && !_stricmp(extension, ".nutexb"))

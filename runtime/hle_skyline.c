@@ -2034,6 +2034,13 @@ void skyline_load_plugins(Cpu *c) {
     while (fgets(line, sizeof line, f) && count < 64) {
         line[strcspn(line, "\r\n#")] = 0;
         if (!*line) continue;
+        /* (HDR's console launcher and updater (hdr_launcher_react), there when HDR's package was put into mods by hand; known by the
+         * name inside the plugin, not its file's or folder's: any hdr_launcher..., another version or a second copy too. It asks for a web page that only a console shows, and from the second
+         * start on ended the game while it cleared that page's folder on the SD card. tools/hdr.py's own install leaves it out too) */
+        if (!strncmp(line, "hdr_launcher", 12)) {
+            fprintf(stderr, "[skyline] plugin %s: HDR's updater for the console, not started (HDR itself is not affected; OpenSmash can install and update HDR)\n", line);
+            continue;
+        }
         u64 base = rt_load_nro_named(c, line);
         if (!base) { fprintf(stderr, "[skyline] plugin %s is not recompiled into this build: left out\n", line); missing++; continue; }
         snprintf(names[count], sizeof names[count], "%s", line);
