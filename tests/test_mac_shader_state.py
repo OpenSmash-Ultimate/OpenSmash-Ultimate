@@ -122,7 +122,7 @@ class MacState(unittest.TestCase):
     def test_archives_that_stop_a_start(self):
         """(Apple's driver ended the program as it opened them: they go, the game makes the shaders itself, and nothing is tried again)"""
         body = f"import os, sys; open(r'{self.cache / 'metal_ready_00.marc'}', 'ab').close(); 'check' in sys.argv and STOP"
-        with mock.patch.object(S.subprocess.Popen, "wait", autospec=True, side_effect=lambda p, *a: -9 if "check" in p.args else 0):
+        with mock.patch.object(S.subprocess.Popen, "wait", autospec=True, side_effect=lambda p, *a, **k: -9 if "check" in p.args else 0):
             self.assertEqual(self.prepare(body.replace("STOP", "sys.exit(9)")), 0)
         self.assertFalse((self.cache / "metal_ready_00.marc").exists())
         self.assertEqual((self.said()["state"], self.said()["missing"]), ("ready", {"not_opened": 1}))

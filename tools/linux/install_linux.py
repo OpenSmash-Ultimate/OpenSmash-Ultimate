@@ -1422,6 +1422,8 @@ def step_build(a, files):
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
          f", then the build, the first time {occ_build.first_build()}"))
     env = {**os.environ, "SSBU_LINUX_TOOLCHAIN": TOOLCHAIN}
+    if shaders_follow():   # (build_linux.py early_shaders: begun beside the compile; the launcher asks for it itself)
+        env.setdefault("SSBU_SHADERS_EARLY", "1")
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run bash install-opensmash.sh again: it "
                    "carries on where it stopped.")
@@ -1473,10 +1475,15 @@ def start_install_sh(command):
     os.execvp(command[0], command)
 
 
+def shaders_follow():
+    """Whether this run prepares the shaders itself, right after the build."""
+    return os.environ.get("SSBU_GUI_INSTALL") != "1" and os.environ.get("OPENSMASH_SHADERS_AUTO") != "0"
+
+
 def step_shaders():
     """Every shader before the first start. From the launcher's window (SSBU_GUI_INSTALL) the launcher does it, with its bar and
     PLAY shut until they are made. Stopped or failed: what is made is kept, and the game waits for the rest before its menu."""
-    if os.environ.get("SSBU_GUI_INSTALL") == "1" or os.environ.get("OPENSMASH_SHADERS_AUTO") == "0":
+    if not shaders_follow():
         return
     print("\nThe shaders are made now, before the first start (Ctrl+C stops it; what is made is kept).", flush=True)
     try:

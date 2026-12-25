@@ -41,6 +41,8 @@ SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "
 HOT = os.path.join(TOOLS, "coverage", "13.0.5_hot.txt")
 UNTESTED = os.path.join(TOOLS, "coverage", "13.0.5_untested.txt")
 UNTESTED_LINUX = os.path.join(TOOLS, "coverage", "13.0.5_untested_linux.txt")   # (System V code: other registers, other ways through the compiler)
+UNPLAYED = os.path.join(TOOLS, "coverage", "13.0.5_unplayed.txt")   # (listed functions no counted fight ran: clang makes them unoptimised)
+UNPLAYED_PER_FILE = 12000   # (guest instructions a C file of them)
 LISTING = "occ.tsv"
 HELPERS, HELPERS_PER_FILE = "g_occ.c", 1500   # (g_occ.c, g_occ1.c, ...)
 SYSTEM = os.environ.get("SSBU_OCC_SYSTEM", "")   # (whose objects: this system's unless set)
@@ -261,7 +263,8 @@ def fingerprint_tag(name, env=None):
     e = _entry(name, env)
     if m == "hot" and e:
         u = _untested(name)
-        return f"\nocc {m} {e[1]} {u[1]} {tier(env)}{counted} {_tools_digest()}" if u else ""
+        p = coldcode._load(UNPLAYED).get(name)
+        return f"\nocc {m} {e[1]} {u[1]} {tier(env)}{counted} {_tools_digest()}" + (f" unplayed {p[1]}" if p else "") if u else ""
     return f"\nocc {m} {e[1]} {tier(env)}{counted} {_tools_digest()}" if e else ""
 
 
@@ -289,6 +292,13 @@ def chosen(name, path, funcs, log=print, env=None):
     # (a script function clang would only get unoptimised, coldcode.big_threshold: ours is the faster code)
     big = coldcode.big_threshold(env) if m == "hot" and coldcode.big_scope(name, env) else 0
     return (set(starts) - ran | ({a for a, size in funcs if size // 4 > big} if big else set())) - untested
+
+
+def unplayed(name, path, funcs, log=print):
+    """The offsets of the module's functions that never ran in a counted fight and are clang's only for the list of untested
+    functions (a set): recomp.py gives those chosen() did not take files of their own, compiled unoptimised (recomp.COLD_SUFFIX)."""
+    e = coldcode._load(UNPLAYED).get(name)
+    return (coldcode.listed(name, path, [a for a, _s in funcs], e, log) or set()) if e else set()
 
 
 def helper_files(tag, helpers):

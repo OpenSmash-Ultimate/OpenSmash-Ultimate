@@ -213,6 +213,9 @@ def game_jobs():
                     with open(wrapper, "w") as f:
                         f.write(text)
                 job, inputs = (wrapper, obj, opt), [wrapper, src]
+            if fname.endswith("_cold.c") and occ_build.mode() == "hot":   # (never ran in a counted fight: occ_build.unplayed)
+                opt = "-O0"
+                job = (job[0], obj, opt)
             if GAME_DLL:
                 job = (*job, GAME_DLL_FLAGS)
             model = progress.TABLE if fname == "g_module.c" else progress.clang_cost(insns, left, opt, cxx)
@@ -640,8 +643,9 @@ def early_shaders():
     if os.environ.pop("SSBU_SHADERS_EARLY", "") != "1" or os.path.exists(os.path.join(OUT, "ssbu")) or not sys.platform.startswith("linux"):
         return
     with open("/proc/meminfo", encoding="ascii") as f:
-        free = next((int(line.split()[1]) for line in f if line.startswith("MemAvailable")), 0)
-    if free < 5 << 20:   # (KB: up to 1.5 GB of it, beside the compilers)
+        memory = {line.split(":")[0]: int(line.split()[1]) for line in f if line.startswith(("MemTotal:", "MemAvailable:"))}
+    # (KB: up to 1.5 GB of it, beside the compilers, which have not started yet; 12 GB in the PC, as on Windows: build_game.py shaders_early)
+    if memory.get("MemTotal", 0) < 12 << 20 or memory.get("MemAvailable", 0) < 5 << 20:
         return
     try:
         with open(os.path.join(OUT, "shaders_early.log"), "w", encoding="utf-8") as log:

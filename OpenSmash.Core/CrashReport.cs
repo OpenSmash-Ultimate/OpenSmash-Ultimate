@@ -119,7 +119,7 @@ namespace OpenSmash.Core
 
         /// <summary>what a cut play log keeps of its middle: each rollback fight's start, its pace every ten seconds, its long waits, the generators compared, its
         /// slow catch-ups and its end (runtime/hle_rb_core.c). A test log of 23/12 had two of its three fights in the part left out.</summary>
-        public static readonly Regex FightLines = new Regex(@"^(\d\d:\d\d:\d\d\.\d{3} )?\[rb\] (fight start: fight|net pace,|long waits?\b|slow catch-up|loop mode done|time sync:|net info\b|  global generator|report: |net mode \(player|net mode: (\d+ players,|the link then|player \d+ is gone|DESYNC|logic frame \d+))",
+        public static readonly Regex FightLines = new Regex(@"^(\d\d:\d\d:\d\d\.\d{3} )?\[rb\] (fight start: fight|net pace,|long waits?\b|slow catch-up|loop mode done|time sync:|net info\b|  (global|script) generator|report: |net mode \(player|net mode: (\d+ players,|the link then|player \d+ is gone|DESYNC|logic frame \d+))",
             RegexOptions.CultureInvariant);
 
         // the lines from `from` to the end part that keep names, most bytes with their mark, the newest ones when there are more. The end part

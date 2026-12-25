@@ -208,6 +208,14 @@ static void test_rest(void) {
           buf[8] == 0x44 && buf[11] == 0x11 && buf[12] == 0 && buf[16] == 0xcc && buf[19] == 0xff, "GEN's bytes");
     CHECK(rbn_gen_parse(buf, k, &gb) && gb.player == 6 && gb.count == 3 && gb.first == 0x01020304 && gb.h[0] == 0x11223344 && !gb.h[1] && gb.h[2] == 0xffeeddcc, "GEN back");
     CHECK(!rbn_gen_parse(buf, k - 1, &gb) && !rbn_gen_parse(buf, k + 1, &gb), "a GEN of another length is dropped");
+    gn.which = 1;
+    CHECK(rbn_gen_build(buf, sizeof buf, &gn) == k && buf[3] == 1 && rbn_gen_parse(buf, k, &gb) && gb.which == 1 && gb.h[2] == 0xffeeddcc, "GEN of script generator 1 and back");
+    buf[3] = RBN_GENS;
+    CHECK(!rbn_gen_parse(buf, k, &gb), "a GEN of no known generator is dropped");
+    gn.which = RBN_GENS;
+    CHECK(!rbn_gen_build(buf, sizeof buf, &gn), "no GEN of no known generator is built");
+    gn.which = 0; rbn_gen_build(buf, sizeof buf, &gn);
+    CHECK(rbn_gen_parse(buf, k, &gb) && gb.which == 0, "GEN of the global generator again");
     buf[2] = RBN_GEN_MAX + 1;
     CHECK(!rbn_gen_parse(buf, RBN_GEN_HEAD + 4 * (RBN_GEN_MAX + 1), &gb), "a GEN with too many frames is dropped");
     buf[2] = 3; buf[1] = RBN_PLAYERS;

@@ -2,6 +2,7 @@
 step_shaders. The preparation itself is not run."""
 import os
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +31,23 @@ class Linux(unittest.TestCase):
     def test_the_launcher_does_it_itself(self):
         self.assertFalse(self.run_step(SSBU_GUI_INSTALL="1")[0].called)
         self.assertFalse(self.run_step(OPENSMASH_SHADERS_AUTO="0")[0].called)
+
+    def test_a_terminal_install_begins_them_beside_the_compile(self):
+        """step_build asks for them as the launcher does (build_linux.py early_shaders), only when this run goes on to make them."""
+        def asked(**env):
+            args = types.SimpleNamespace(jobs=None, skip_build=False, dry_run=False)
+            with mock.patch.dict(os.environ, env), mock.patch.object(install_linux.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
+                    mock.patch("builtins.print"):
+                for name in ("SSBU_GUI_INSTALL", "OPENSMASH_SHADERS_AUTO", "SSBU_SHADERS_EARLY"):
+                    if name not in env:
+                        os.environ.pop(name, None)
+                install_linux.step_build(args, {})
+                return run.call_args.kwargs["env"].get("SSBU_SHADERS_EARLY")
+        self.assertEqual(asked(), "1")
+        self.assertEqual(asked(SSBU_SHADERS_EARLY="0"), "0")
+        self.assertIsNone(asked(OPENSMASH_SHADERS_AUTO="0"))
+        self.assertIsNone(asked(SSBU_GUI_INSTALL="1"))   # (shaders not wanted next: the launcher did not ask)
+        self.assertEqual(asked(SSBU_GUI_INSTALL="1", SSBU_SHADERS_EARLY="1"), "1")
 
     def test_a_failure_is_said_and_stops_nothing(self):
         self.assertIn("not all made", self.run_step(code=10)[1])

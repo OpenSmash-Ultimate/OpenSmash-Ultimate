@@ -890,9 +890,9 @@ def _cover(funcs):
 
 
 def _emit(args):
-    index, funcs, outdir, to_occ = (*args, False)[:4]   # (to_occ: for our own compiler)
+    index, funcs, outdir, to_occ = (*args, False)[:4]   # (to_occ: for our own compiler; COLD_SUFFIX: a file compiled unoptimised, whole)
     lifter = _lifter()
-    if to_occ:   # (a chunk for our own compiler: what it leaves, if anything, goes on as C)
+    if to_occ and to_occ != COLD_SUFFIX:   # (a chunk for our own compiler: what it leaves, if anything, goes on as C)
         obj = f"g{index:04d}{occ_build.suffix()}"
         path = os.path.join(outdir, obj)
         done, left, helpers, stats = occ_build.emit(lifter, funcs, _state["defined"], path + ".tmp")
@@ -911,7 +911,7 @@ def _emit(args):
         bad += sum(why.values())
         bodies.append(code)
         ext |= callees
-    name = f"g{index:04d}.c"
+    name = f"g{index:04d}" + (COLD_SUFFIX if to_occ else ".c")
     slots = sorted(lifter.hookable & (ext | own))   # (the hookable functions it calls or defines)
     executed, big = _state.get("executed"), _state.get("big") or 0
     # (tools/coldcode.py: never executed in play, or longer than SSBU_BIG_O0; a hookable function is left optimised:
@@ -932,7 +932,7 @@ def _emit(args):
     cold_name = name[:-2] + COLD_SUFFIX
     if marked:
         parts.append((cold_name, [b for (a, _), b in zip(funcs, bodies) if a in marked], [f for f in funcs if f[0] in marked]))
-    elif os.path.exists(os.path.join(outdir, cold_name)):
+    elif not to_occ and os.path.exists(os.path.join(outdir, cold_name)):
         os.remove(os.path.join(outdir, cold_name))
     rows, problems, listed = [], [], lifter.hookable | hookables(lifter.base)
     for fname, part, pfuncs in parts:
@@ -1355,9 +1355,13 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     if occ_build.tier() == 1 and os.environ.get("SSBU_FLAGS_XFER") == "1":   # (a plugin's flags: only tools/occ_opt.c)
         to_occ = set()
     hot = bool(to_occ) and occ_build.mode() == "hot"
-    chunks = split([f for f in funcs if f[0] not in to_occ], min(per_file, occ_build.HOT_PER_FILE) if hot else per_file,
+    # (what clang makes only for the list of untested functions and no counted fight ran: unoptimised, in files of their own,
+    # those with landing sites apart, as they are C++ on Linux and take longer. A hookable function stays where it was: _emit)
+    idle = occ_build.unplayed(name, path, funcs) - to_occ - set(slots) if hot else set()
+    chunks = split([f for f in funcs if f[0] not in to_occ and f[0] not in idle], min(per_file, occ_build.HOT_PER_FILE) if hot else per_file,
                    occ_build.SLOW.get(name, ()) if hot else ())
     own_chunks = split([f for f in funcs if f[0] in to_occ], occ_build.PER_FILE[occ_build.tier()])
+    idle_chunks = [c for sites in (False, True) for c in split([f for f in funcs if f[0] in idle and bool(pads.get(f[0])) == sites], occ_build.UNPLAYED_PER_FILE)]
     defined = {a for a, _ in funcs}
     missing, manifest, bad, unresolved, problems = set(), [], 0, [], []
     points = sorted(set(inline_points(name)))   # (those at an instruction of a function)
@@ -1376,7 +1380,8 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
                   "the others compiled unoptimised (SSBU_COLD_O0)")
     with (Pool if jobs > 1 else _Here)(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
                             slots, patches, inline, executed, big, defined if to_occ else ())) as pool:
-        tasks = [(i, c, outdir, i >= len(chunks)) for i, c in enumerate(chunks + own_chunks)]
+        kinds = [False] * len(chunks) + [COLD_SUFFIX] * len(idle_chunks) + [True] * len(own_chunks)
+        tasks = [(i, c, outdir, kinds[i]) for i, c in enumerate(chunks + idle_chunks + own_chunks)]
         objects, helpers, own_insns, own_funcs, own_left = [], {}, 0, 0, Counter()
         done, total, started, last = 0, max(1, len(tasks)), time.time(), 0.0
         for _name, ext, _insns, _biggest, b, unres, rows, own, probs in pool.imap_unordered(_emit, tasks):

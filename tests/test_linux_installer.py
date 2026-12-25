@@ -799,6 +799,7 @@ class GenerateOnlyTests(unittest.TestCase):
                 compile_dirs=compile_dirs,
                 link=lambda dirs, exe, steps=None: done.append(('link', exe)) or True,
                 modcache=types.SimpleNamespace(build_info=lambda t: None, find_built=lambda *x: None, by_meaning=lambda: False,
+                                               fingerprint=lambda text, legacy=None: text,   # (with our own compiler on, Linux's default)
                                                write_stamp=lambda t, *x: stamps.append(os.path.basename(t))))
             no_title = unittest.mock.patch.object(g['progress'], 'save_title', return_value=None)   # (the bar's)
             with contextlib.redirect_stdout(io.StringIO()), no_title:
