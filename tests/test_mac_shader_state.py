@@ -79,7 +79,7 @@ class MacState(unittest.TestCase):
             self.prepare(self.ALL)
             self.assertEqual(self.said()["state"], "ready", name)
             path = self.d / name
-            path.write_bytes(path.read_bytes().replace(b"* 100 + 3)", b"* 100 + 4)") if name.endswith(".h") else b"y")
+            path.write_bytes(path.read_bytes().replace(b"* 100 + 4)", b"* 100 + 5)") if name.endswith(".h") else b"y")
             self.assertEqual(self.said()["state"], "needed", name)
 
     def test_the_mac_cannot_be_asked_just_now(self):
@@ -118,6 +118,30 @@ class MacState(unittest.TestCase):
         self.assertEqual(self.prepare(self.ALL, texts="raise SystemExit(1)"), 1)
         self.assertIn("texts", self.said()["why"])
         self.assertEqual(self.prepare(self.ALL, ), 0)
+
+    def test_archives_that_stop_a_start(self):
+        """(Apple's driver ended the program as it opened them: they go, the game makes the shaders itself, and nothing is tried again)"""
+        body = f"import os, sys; open(r'{self.cache / 'metal_ready_00.marc'}', 'ab').close(); 'check' in sys.argv and STOP"
+        with mock.patch.object(S.subprocess.Popen, "wait", autospec=True, side_effect=lambda p, *a: -9 if "check" in p.args else 0):
+            self.assertEqual(self.prepare(body.replace("STOP", "sys.exit(9)")), 0)
+        self.assertFalse((self.cache / "metal_ready_00.marc").exists())
+        self.assertEqual((self.said()["state"], self.said()["missing"]), ("ready", {"not_opened": 1}))
+        self.assertEqual(self.prepare(body.replace("STOP", "0")), 0)
+        self.assertTrue((self.cache / "metal_ready_00.marc").exists())
+        self.assertEqual(self.said()["missing"], {})
+
+    def test_its_program_says_what_is_read_here(self):
+        """(the pass's own words and codes, runtime/macos/gpu_metal_ready.h)"""
+        source = (ROOT / "runtime" / "macos" / "gpu_metal_ready.h").read_text(encoding="utf-8")
+        for words in ('"%s/metal_ready_%02u.%s"', '"shaders: %u of %u (%u %%), about', '%u not made\\n"', '"check"', '"rewarm"'):
+            self.assertIn(words, source)
+        self.assertEqual(S.NOT_MADE.search("shaders: all made in 382 s, 39 archives, 2 not made").group(1), "2")
+        self.assertIsNone(S.LINE.search("shaders: 1024 pipelines are there, 20 to make, 8 threads"))
+        self.assertEqual(S.LINE.search("shaders: 1024 of 19759 (5 %), about 7 min left").groups(), ("1024", "19759"))
+
+    def test_switched_off(self):
+        with mock.patch.dict(os.environ, {"SSBU_SHADER_READY": "0"}):
+            self.assertEqual(self.said()["state"], "none")
 
     def test_no_metal_3_is_asked_about_once_for_each_macos(self):
         self.assertEqual(self.prepare("raise SystemExit(2)"), 0)

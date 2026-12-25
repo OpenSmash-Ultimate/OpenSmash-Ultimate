@@ -1,7 +1,7 @@
 """macOS: what `shader_aot.py --state` answers there, and the preparation it asks for: Metal's archives of every listed pipeline, made
-by the game's own program without playing (`ssbu --warm-shaders <cache>`, runtime/macos). prepared.json is the other systems'
+by the game's own program without playing (`ssbu --warm-shaders <cache>`, runtime/macos/gpu_metal_ready.h). prepared.json is the other systems'
 (tools/shader_ready.py): after a macOS update, on another Mac, with another list or translator, the launcher prepares again before Play.
-A program that has no such pass answers "none", as before: Play is open and the game makes them itself."""
+A program that has no such pass answers "none", and so does SSBU_SHADER_READY=0: Play is open and the game makes them itself."""
 import contextlib
 import mmap
 import os
@@ -31,6 +31,8 @@ def program(root):
 
 
 def can(root):
+    if os.environ.get("SSBU_SHADER_READY") == "0":
+        return False
     try:
         with open(program(root), "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
             return m.find(MARK) >= 0
@@ -145,6 +147,20 @@ def make(command, root, cache, run, stuck=STUCK_S, look=5.0):
             p.wait()
 
 
+def opened(command, root):
+    """All opened once as a start does it, in a process of its own: False when that stopped it, as it would stop the game at every start
+    (Apple's driver has done so)."""
+    p = subprocess.Popen([c for c in command if c != "rewarm"] + ["check"], cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return not 0 > p.wait(STUCK_S)
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
 def prepare(root, cache, again=False, command=None, texts=None):
     """Everything the launcher waits for. The exit code (shader_ready.EXIT); prepared.json says the rest."""
     if not can(root):
@@ -207,6 +223,12 @@ def steps(root, cache, again, run, command, texts):
         return failed(*(("disk_full", low(cache)) if low(cache) else ("other", f"the pass that makes the shaders ended with code {code}")))
     else:   # (what Metal refuses is no reason to fail: another run would find the same)
         run.missing({"refused": lost}, [f"{lost} pipelines Metal refused"] if lost else [])
+        run.say("Checking the shaders")
+        if opened(command, root) is False:
+            print("this macOS does not open the compiled shaders: they are removed, and the game makes them behind its menus", flush=True)
+            for name, _, _ in archives(cache):
+                os.remove(os.path.join(cache, name))
+            run.missing({"not_opened": 1}, ["every pipeline: the archives stop this macOS's program"])
     now = parts(root, cache)
     if not now:
         return failed("program", "a file of OpenSmash is missing")
