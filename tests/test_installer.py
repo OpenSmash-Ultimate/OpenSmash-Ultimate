@@ -222,6 +222,7 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
             Path(tmp, 'build', 'ssbu.exe').write_bytes(b'current game')
+            Path(tmp, 'build', 'ssbu_game.dll').write_bytes(b'current game')
             run = (f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
                    "$global:calls = [Collections.Generic.List[string]]::new(); "
                    "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
@@ -230,7 +231,7 @@ class InstallerDecisionTests(unittest.TestCase):
                           "$r = Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' }; "
                           "'RESULT: ' + $r; 'CALLS: ' + ($global:calls -join '|')")
             # (--std-plugins: the standard plugins are listed before the build, SSBU_PLUGINS_FIRST)
-            self.assertIn('build_game.py --game D:\\Game --keys D:\\Keys --no-firmware --std-plugins --prepare-only', out)
+            self.assertIn('build_game.py --game D:\\Game --keys D:\\Keys --no-firmware --std-plugins --game-dll --prepare-only', out)
             self.assertIn('RESULT: True', out)
             self.assertNotIn('run OpenSmash.exe again', out)
 
@@ -558,6 +559,7 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
             Path(tmp, 'build', 'ssbu.exe').write_bytes(b'current game')
+            Path(tmp, 'build', 'ssbu_game.dll').write_bytes(b'current game')
             out = ps_text(f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
                           "function Invoke-Python { return 0 }; "
                           "Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } | Out-Null")
@@ -584,6 +586,25 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('nothing that goes into the game changed: no build', out)
             builds = [c for c in out.split('CALLS: ')[-1].strip().split('|') if c.startswith('build_game.py')]
             self.assertTrue(builds and all(c.endswith('--prepare-only') for c in builds), out)   # (the DLC read only)
+
+    def test_every_build_has_the_game_library_and_only_a_release_its_runtime(self):
+        # (without a release's tag - the script run by hand, a ZIP of main, GitHub not answering the launcher - it built one
+        # ssbu.exe of 1.04 GB, which is never stored compressed; and no tag, no release whose runtime could be fetched)
+        for tag, fetched in (('', False), ('main', False), ('v9.9.9', True), ('v9.9.9-rc.1', True)):
+            with self.subTest(tag), tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, 'build'))
+                out = ps_text(f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
+                              f"$env:OPENSMASH_RELEASE_TAG = '{tag}'; $global:calls = [Collections.Generic.List[string]]::new(); "
+                              "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
+                              "$global:calls.Add($a -join ' '); if ($a[0] -eq 'build_game.py') "
+                              "{ Set-Content (Join-Path $Root 'build\\ssbu_game.dll') 'the game' }; return 0 }; "
+                              "Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } | Out-Null; "
+                              "'CALLS: ' + ($global:calls -join '|')")
+                calls = out.split('CALLS: ')[-1].strip().split('|')
+                builds = [c for c in calls if c.startswith('build_game.py')]
+                self.assertEqual(len(builds), 1, out)
+                self.assertEqual(builds[0].split().count('--game-dll'), 1, out)
+                self.assertEqual([c for c in calls if c.startswith('runtime_fetch.py')], ['runtime_fetch.py ' + tag] if fetched else [], out)
 
     def test_build_forgets_stale_prepared_shaders(self):
         # (built, or nothing to build: tools\shader_aot.py --forget-stale asks for Prepare Shaders again when the
