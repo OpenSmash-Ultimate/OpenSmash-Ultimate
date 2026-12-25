@@ -88,7 +88,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arc import Arc, data_arc_offset  # noqa: E402
 from game_version import needs  # noqa: E402
 from nsz import make_sparse  # noqa: E402
-from nca import (CryptDamaged, LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, crypt_lines, nsp_ncas, open_source, pfs0_entries, put_in_place, read_crypt, read_layers,  # noqa: E402
+from nca import (CryptDamaged, LAYER_ZERO, Nca, RomfsImage, add_crypts, copy_out, crypt_file, crypt_lines, drop_cfgs, nsp_ncas, open_source, pfs0_entries, put_in_place, read_crypt, read_layers,  # noqa: E402
                  romfs_entries, sample as nca_sample, write_layers)
 
 ZERO = "zero"        # a piece of zeros
@@ -962,13 +962,7 @@ def write_patch_data(patch, path, end, cfg=None):
     the game data is not set up, which the launcher sees and goes on with."""
     def ours():
         if cfg and os.path.exists(path):
-            try:
-                with open(cfg, encoding="utf-8-sig") as f:
-                    named = os.path.basename(path).lower() in f.read().replace("\\", "/").lower().replace("/", "\n").splitlines()
-            except (OSError, UnicodeDecodeError):
-                named = False
-            if named:
-                os.remove(cfg)
+            drop_cfgs(cfg, path)
     if patch.nca.split and patch.sec.start == 0x4000:
         ours()
         if patch.nca.split.take(path, end):
@@ -1139,6 +1133,26 @@ class NoCopy(Exception):
     """Why no own copy was made, for the player."""
 
 
+def read_elsewhere(modules, package):
+    """Whether the game reads `package`, or may, for more than the update's data: a cfg names it, or a file that may be the same one, in
+    another place than the update's. What can't be told counts as yes. (As OpenSmash.Core GameSource.cs OnlyTheUpdate.)"""
+    own = os.path.join(modules, "romfs_patch.bin")
+    try:
+        for name in os.listdir(modules):
+            if not name.lower().endswith(".cfg"):
+                continue
+            with open(os.path.join(modules, name), encoding="utf-8-sig") as f:
+                lines = [l.strip() for l in f.read().splitlines() if l.strip()]
+            for k, line in enumerate(lines):
+                if not os.path.isabs(line) or _is(line, own) or (k == 3 and lines[0] == "layered" and _is(line, package)):
+                    continue
+                if _is(line, package) or os.path.samefile(line, package):
+                    return True
+    except (OSError, ValueError):
+        return True
+    return False
+
+
 def own_copy(modules, say=log):
     """("Make my own copy") The update's data, read from the player's package until now, copied to romfs_patch.bin, and the package not
     needed any more. The copy has every byte at the place it has in the package (what is before it is a hole), so no map changes, not a
@@ -1156,6 +1170,8 @@ def own_copy(modules, say=log):
         raise NoCopy("The game's data is not checked yet. Finish the set-up first.")
     if not os.path.isfile(package):
         raise NoCopy(f"The update file is not there: {package}")
+    if read_elsewhere(modules, package):
+        raise NoCopy(f"The game itself may be read from this file too, so it has to stay, and a copy would save nothing: {package}")
     samples = []
     for line in crypt_lines(crypt) if os.path.exists(crypt) else []:
         p = line.split("\t")
@@ -1273,10 +1289,30 @@ def patch_samples(patch, start, end, regions):
     return [nca_sample(start + a, patch.storage(a, min(size, end - a))) for a in sorted(at) if a < end]
 
 
+def listed_so(cfg, path, start, end, regions, samples):
+    """Whether romfs.crypt has `path` with these regions in [start, end), and these samples or none (the base's step took them away): then
+    it is the package it was, and a cfg that names it stays right while romfs.crypt is written."""
+    mine, seen = set(), set()
+    try:
+        lines = crypt_lines(crypt_file(cfg))
+    except FileNotFoundError:
+        lines = []
+    for line in lines:
+        p = line.split("\t")
+        if not _is(p[0], os.path.abspath(path)):
+            continue
+        if len(p) == 5 and p[1] == "=":
+            seen.add((int(p[2]), int(p[3]), int(p[4], 16)))
+        elif len(p) == 6 and int(p[1]) < end and int(p[2]) > start:
+            mine.add((int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])))
+    return mine == set(regions) and (seen == set(samples) if seen else bool(regions))
+
+
 def write_data(patch, base_path, layers, patch_end, dump, original):
     """The updated data for the game to read, its check still to come (VERIFY_PENDING): the update's own data copied, or left in the
     player's package (left_where_it_is), the layer map, and romfs.cfg last. Returns romfs.cfg's path.
-    Cut short anywhere, romfs.cfg still names the data of before, whole, or there is none (a copy put in the place of a copy): the two
+    Cut short anywhere, romfs.cfg still names the data of before, whole, or there is none (a copy put in the place of a copy, or another
+    package that has the name of the one before): the two
     ways, and two packages, have other offsets in their maps, so a map in place has a name of its own, by what is in it, and
     romfs.cfg is changed in one step."""
     modules = os.path.join(dump, "modules")
@@ -1296,7 +1332,10 @@ def write_data(patch, base_path, layers, patch_end, dump, original):
     with open(pending, "w", newline="\n") as f:   # (before the map: a run cut short here checks the data again)
         f.write("the updated game data is not checked yet: tools/update.py check\n" + ("" if original else MERGED + "\n"))
     if place:   # (after the mark, before the cfg that needs it)
-        add_crypts(cfg, bin_path, start, start + patch_end, regions, patch_samples(patch, start, patch_end, regions), damaged_ok=False)
+        samples = patch_samples(patch, start, patch_end, regions)
+        if not listed_so(cfg, bin_path, start, start + patch_end, regions, samples):   # (another package under the name of the one before)
+            drop_cfgs(cfg, bin_path)
+        add_crypts(cfg, bin_path, start, start + patch_end, regions, samples, damaged_ok=False)
         half = os.path.join(modules, "romfs_inplace.partial")
         write_layers(half, patch.l6size, layers)
         with open(half, "r+b") as f:

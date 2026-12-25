@@ -64,7 +64,7 @@ public sealed partial class MainWindow
     async Task MakeOwnCopy()
     {
         var p = RequireProject();
-        string file = GameSource.Update(p.Root);
+        string file = GameSource.Spare(p.Root);
         if (file == "") { Surface.ReadSaveRow(); return; }
         if (Surface.GameRunning || Surface.RoomGameRunning) { Surface.Alert("CLOSE THE GAME", OpenSmash.Launcher.UiLocale.Text("Close the game first.")); return; }
         if (_updateBusy || Surface.OperationRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.HasPrompt || !await GameSourceReady(p)) return;
@@ -86,7 +86,7 @@ public sealed partial class MainWindow
             }
             while (await Task.WhenAny(work, Task.Delay(700)) != work);
             await work;
-            said = OpenSmash.Launcher.UiLocale.Text(GameSource.CopyDone) + "\n" + file;
+            said = GameSource.CopySaid(p.Root, file, OpenSmash.Launcher.UiLocale.Text);
         }
         catch (Exception e) { said = OpenSmash.Launcher.UiLocale.Text(GameSource.CopyFailed) + "\n" + (e.Message.Trim().Split('\n').LastOrDefault() ?? "").Trim(); }
         finally { _updateBusy = false; Surface.OperationRunning = false; Surface.SetStorageResult(said); Surface.ReadSaveRow(); }

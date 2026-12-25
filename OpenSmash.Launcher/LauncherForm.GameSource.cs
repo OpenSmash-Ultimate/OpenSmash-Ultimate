@@ -88,7 +88,7 @@ public partial class LauncherForm
     async Task MakeOwnCopyAsync()
     {
         if (_storageBusy) return;
-        string file = GameSource.Update(_repo);
+        string file = GameSource.Spare(_repo);
         if (file == "") { Invalidate(); return; }
         string why = (_gameProcess != null && !_gameProcess.HasExited) || YuzuGameRunning() || _waitingForGame ? "Close the game first." : Busy ? "Wait for the current job to finish." : "";
         if (why != "") { UiLocale.Message(this, why, "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
@@ -115,16 +115,16 @@ public partial class LauncherForm
         catch (Exception e) { code = -1; output = e.Message; }
         finally { _storageBusy = _ownCopying = false; }
         Updater.Log(_repo, "own copy of the update's data: " + (code == 0 ? "made" : "exit " + code));
-        _storageText = code == 0 ? UiLocale.Text(GameSource.CopyDone) + "\n" + file
+        _storageText = code == 0 ? GameSource.CopySaid(_repo, file, UiLocale.Text)
             : UiLocale.Text(GameSource.CopyFailed) + "\n" + (output.Trim().Split('\n').LastOrDefault() ?? "").Trim();
         _saveReadAt = double.NegativeInfinity;
         Invalidate();
     }
 
-    /// <summary>the update file's row of Settings > Storage; "" when the game does not read that file</summary>
+    /// <summary>the update file's row of Settings > Storage; "" when the game does not read that file, or it holds the game too</summary>
     string OwnCopyText()
     {
-        string file = GameSource.Update(_repo);
+        string file = GameSource.Spare(_repo);
         return file == "" ? "" : UiLocale.Format(GameSource.CopyAbout, file, GameSource.UpdateBytes(_repo) / 1e9);
     }
 }

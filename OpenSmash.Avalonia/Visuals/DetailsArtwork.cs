@@ -367,7 +367,7 @@ public sealed partial class ClassicSurface
             if (Project != null && Math.Abs(Now - _saveReadAt) > 2)   // (files: not at every frame)
             {
                 _saveReadAt = Now;_saveOn = OpenSmash.Core.DiskSpace.Saving(Project.Root);_saveText = OpenSmash.Core.DiskSpace.About(Project.Root);
-                string file = OpenSmash.Core.GameSource.Update(Project.Root);
+                string file = OpenSmash.Core.GameSource.Spare(Project.Root);
                 _copyText = file == "" ? "" : OpenSmash.Launcher.UiLocale.Format(OpenSmash.Core.GameSource.CopyAbout, file, OpenSmash.Core.GameSource.UpdateBytes(Project.Root) / 1e9);
             }
             if (Project != null)

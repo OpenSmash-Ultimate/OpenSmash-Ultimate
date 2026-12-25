@@ -87,12 +87,16 @@ static class StorageChecks
         bool Row(){surface.ReadSaveRow();capture("launcher-settings-storage-now");return hits.Cast<object>().Any(h=>h.ToString()!.Contains("storage:own_copy")||h.GetType().GetFields().Any(f=>f.GetValue(h) as string=="storage:own_copy")||h.GetType().GetProperties().Any(f=>f.GetValue(h) as string=="storage:own_copy"));}
         try
         {
+            if(OperatingSystem.IsWindows())   // (elsewhere the update's data is copied: the files are named after the set-up only)
+            {
             var said=Call<Task<bool>>(window,"KeepSaid",project);
             check(!said.IsCompleted&&surface.HasPrompt,"before an install the player is told to keep the game files");
             capture("launcher-keep-files-before");surface.Activate("modal:no");
             check(!Finish(said),"CANCEL: no install");
             said=Call<Task<bool>>(window,"KeepSaid",project);surface.Activate("modal:yes");
             check(Finish(said)&&Finish(Call<Task<bool>>(window,"KeepSaid",project)),"INSTALL: said once");
+            }
+            else check(Finish(Call<Task<bool>>(window,"KeepSaid",project)),"nothing to say before the install");
             check(!Row(),"no row for the update's file while nothing reads it");
             var (_,update)=OwnCopyChecks.MakeInstall(project.Root,games,200_000_000);
             check(Row(),"Storage has the update file's row and MAKE MY OWN COPY");

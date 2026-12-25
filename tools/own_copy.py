@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The launcher's "Make my own copy" (Settings > Storage): the update's data, read from the player's own update file until now, is
-copied into the install (3.8 GB), and that file is not needed any more (tools/update.py own_copy).
+copied into the install (3.8 GB), and that file is not read any more (tools/update.py own_copy). Not for a file that holds the game too.
 
     python tools/own_copy.py        0: done, or done before; 1: not done, and the last line says why; nothing was changed then"""
 import os
@@ -24,7 +24,7 @@ def main():
             pass
         print(e)
         return 1
-    print("The update's data is OpenSmash's own copy now: the update file can be moved or deleted." if made else
+    print("The update's data is OpenSmash's own copy now." if made else
           "The update's data is OpenSmash's own copy already.")
     return 0
 

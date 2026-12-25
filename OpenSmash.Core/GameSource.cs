@@ -321,12 +321,49 @@ namespace OpenSmash.Core
                 try
                 {
                     var read = File.ReadAllLines(Path.Combine(Modules(root), name)).Select(l => l.Trim()).Where(l => l != "").ToArray();
-                    if (read.Length > 3 && read[0] == "layered" && ReadSamples(root).Any(s => Same(s.File, read[3]))) return read[3];
+                    if (read.Length > 3 && read[0] == "layered" && ReadSamples(root).Any(s => Same(s.File, read[3])))
+                        return Same(read[2], read[3]) ? "" : read[3];   // (one package with the game and its update: the game's file)
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             return "";
         }
+
+        /// <summary>the update file a copy can stand in for, so that the player may delete it: Update(), and nothing else reads that file;
+        /// else "". A file that holds the game too, or that may (it can't be told), is never one.</summary>
+        public static string Spare(string root)
+        {
+            string file = Update(root);
+            return file != "" && OnlyTheUpdate(root, file) ? file : "";
+        }
+
+        /// <summary>whether nothing here names `file`, nor a file that may be the same one, but as the update's data (after the copy: nothing
+        /// at all). What can't be told counts as no. The same rule as tools/update.py read_elsewhere.</summary>
+        public static bool OnlyTheUpdate(string root, string file, bool copied = false)
+        {
+            try
+            {
+                string own = Path.Combine(Modules(root), "romfs_patch.bin");
+                foreach (string cfg in Directory.GetFiles(Modules(root), "*.cfg"))
+                {
+                    var read = File.ReadAllLines(cfg).Select(l => l.Trim()).Where(l => l != "").ToArray();
+                    for (int i = 0; i < read.Length; i++)
+                    {
+                        if (!Path.IsPathRooted(read[i]) || Same(read[i], own)) continue;
+                        if (Same(read[i], file)) { if (copied || i != 3 || read[0] != "layered") return false; }
+                        else if (Length(read[i]) == Length(file)) return false;   // (another name of one file: a link, a drive with two letters)
+                    }
+                }
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
+        }
+
+        static long Length(string file) { using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); return f.Length; }
+
+        /// <summary>what is said once the copy is made: the file can go, or it has to stay</summary>
+        public static string CopySaid(string root, string file, Func<string, string> t) =>
+            t(OnlyTheUpdate(root, file, copied: true) ? CopyDone : KeepAfter) + "\n" + file;
 
         /// <summary>how many bytes "Make my own copy" writes (tools/update.py own_copy): from the first sample to the last</summary>
         public static long UpdateBytes(string root)
@@ -370,8 +407,9 @@ namespace OpenSmash.Core
         public const string CopyFailed = "The copy was not made. Nothing was changed: keep the update file.";
 
         /// <summary>whether the next set-up will read the player's files in place, as far as can be said before it: "Save disk space" is on
-        /// and no data is set up here yet</summary>
-        public static bool WillKeep(string root) => DiskSpace.Saving(root) && !File.Exists(Path.Combine(Modules(root), "romfs.cfg"));
+        /// and no data is set up here yet. (Not on Linux and macOS, where the update's data is copied: tools/build_game.py SAVE_DISK. There the
+        /// files the game reads are named after the set-up, KeepNow.)</summary>
+        public static bool WillKeep(string root) => OperatingSystem.IsWindows() && DiskSpace.Saving(root) && !File.Exists(Path.Combine(Modules(root), "romfs.cfg"));
 
         /// <summary>what is said once after an install, for the files it reads now; "" when it reads none or it was said for them</summary>
         public static string KeepNow(string root, Func<string, string> t)
@@ -386,7 +424,7 @@ namespace OpenSmash.Core
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            return t(KeepAfter) + "\n\n" + string.Join("\n", files) + (Update(root) != "" ? "\n\n" + t(KeepCopy) : "");
+            return t(KeepAfter) + "\n\n" + string.Join("\n", files) + (Spare(root) != "" ? "\n\n" + t(KeepCopy) : "");
         }
 
         public const string MissingGame = "The game cannot start: your game file is not where it was.";

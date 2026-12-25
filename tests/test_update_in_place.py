@@ -30,6 +30,11 @@ def tearDownModule():
     rom.RomCryptTests.tearDownClass()
 
 
+def open_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
 class InPlaceTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -248,7 +253,7 @@ class InPlaceTests(unittest.TestCase):
                     os.remove(os.path.join(self.modules, name))
 
     def test_my_own_copy_of_an_update_in_the_games_package(self):
-        """One file holds the game and its update: its lines for the game stay, and it goes on being read for that."""
+        """One file holds the game and its update: no copy, as the game goes on being read from it, and nothing is changed."""
         patch, cfg = self.ready()
         package = patch.nca.path
         key, plain, at = self.r.randbytes(16), self.r.randbytes(500_000), (os.path.getsize(package) + 15) // 16 * 16
@@ -267,11 +272,117 @@ class InPlaceTests(unittest.TestCase):
         with open(cfg, 'w', encoding='utf-8') as f:
             f.write('\n'.join(lines) + '\n')
         was = self.image(cfg)[0]
+        self.refused(cfg, was)
+
+    def refused(self, cfg, was):
+        before = {n: open_bytes(os.path.join(self.modules, n)) for n in os.listdir(self.modules)}
+        with self.assertRaisesRegex(update.NoCopy, 'it has to stay'):
+            update.own_copy(self.modules, self.log)
+        self.assertEqual({n: open_bytes(os.path.join(self.modules, n)) for n in os.listdir(self.modules)}, before)
+        self.assertTrue(self.image(cfg)[0] == was)
+
+    def test_no_own_copy_of_a_file_that_may_hold_the_game(self):
+        """The base's list names it; the base is another name of the same file; a file that can't be looked at."""
+        patch, cfg = self.ready()
+        was, base_cfg = self.image(cfg)[0], os.path.join(self.modules, 'romfs_base.cfg')
+        link = os.path.join(self.games, 'the game.xci')
+        os.link(patch.nca.path, link)
+        for what, line in (('named', patch.nca.path), ('a link', link), ('not there', os.path.join(self.games, 'gone.xci'))):
+            with self.subTest(what):
+                with open(base_cfg, 'w', encoding='utf-8') as f:
+                    f.write(f'{line}\n16\n')
+                self.refused(cfg, was)
+        with open(base_cfg, 'w', encoding='utf-8') as f:
+            f.write(f'{self.base}\n16\n')
         self.assertTrue(update.own_copy(self.modules, self.log))
-        now, paths = self.image(cfg)
-        self.assertTrue(now == was)
-        self.assertEqual(paths, [package, os.path.join(self.modules, 'romfs_patch.bin')])
-        self.assertEqual([len(r) for r in nca.read_crypt(cfg).values()], [1])
+
+    def test_another_file_under_the_same_name(self):
+        """The game refuses it; so the set-up must not call the data done, and cut short anywhere it leaves the data to be set up, never the map of
+        before with the file of now. The two steps of a Repair: the base's (`romfs-cfg`), then the update's."""
+        import build_game
+        cfg, base_cfg = os.path.join(self.modules, 'romfs.cfg'), os.path.join(self.modules, 'romfs_base.cfg')
+        path, layers = os.path.join(self.games, 'a.nsp'), self.layers()
+        done = mock.patch.object(build_game, 'log', self.log)
+        done.start()
+        self.addCleanup(done.stop)
+        for encrypted in (True, False):
+            for mods in (False, True):
+                old = self.patch(path, encrypted)
+                was = open_bytes(path)
+                new = self.patch(path, encrypted)
+                new.nca.base += 0x700   # (its data at another place)
+                now = open_bytes(path)
+                now = self.r.randbytes(0x700) + now
+                base = types.SimpleNamespace(plaintext=False, base=0, body_key=bytes(16), section=lambda k: types.SimpleNamespace(
+                    enc_type=3, start=0, end=400_000, data_off=0, ctr_hi=bytes(8)))
+
+                def write(data):
+                    with open(path, 'wb') as f:
+                        f.write(data)
+
+                def base_step():
+                    with mock.patch.object(nca, 'Nca', lambda *a: base), mock.patch.object(nca, 'is_plain_romfs', lambda p: False), mock.patch('builtins.print'), \
+                            mock.patch.object(sys, 'argv', ['nca.py', 'romfs-cfg', self.base, '--keys', 'k', '--out', base_cfg, '--in-place']):
+                        nca.main()
+                real, gone, cuts = os.replace, os.remove, 0
+                for step in range(1, 30):
+                    write(was)
+                    base_step()
+                    self.write(old, layers)
+                    self.assertTrue(build_game.romfs_cfg_ok(cfg))
+                    if mods:
+                        with open(os.path.join(self.modules, 'romfs_vanilla.cfg'), 'w', encoding='utf-8') as f:
+                            f.write(open_bytes(cfg).decode())
+                    write(now)
+                    self.assertFalse(build_game.romfs_cfg_ok(cfg))
+                    count, cut = [0], False
+
+                    def then(do):
+                        def one(*a):
+                            do(*a)
+                            count[0] += 1
+                            if count[0] == step:
+                                raise KeyboardInterrupt
+                        return one
+                    with self.subTest(encrypted=encrypted, mods=mods, step=step):
+                        with mock.patch('os.replace', then(real)), mock.patch('os.remove', then(gone)):
+                            try:
+                                base_step()
+                                self.write(new, layers)
+                            except KeyboardInterrupt:
+                                cut = True
+                        for name in ('romfs.cfg', 'romfs_vanilla.cfg'):   # (there: the new data, or refused by the samples)
+                            one = os.path.join(self.modules, name)
+                            if os.path.exists(one) and not nca.replaced(one):
+                                self.assertTrue(self.right(one, new, layers))
+                        cuts += cut
+                        base_step()
+                        self.write(new, layers)
+                        self.assertTrue(build_game.romfs_cfg_ok(cfg))
+                        self.assertTrue(self.right(cfg, new, layers))
+                    if not cut:
+                        break
+                self.assertGreaterEqual(cuts, 5 if mods else 4)
+                for name in os.listdir(self.modules):
+                    os.remove(os.path.join(self.modules, name))
+
+    def right(self, cfg, patch, layers):
+        """the pieces that come from the update are this package's"""
+        img = nca.RomfsImage(cfg)
+        try:
+            ends = [a for a, _, _ in layers[1:]] + [patch.l6size]
+            return all(img.read(a, min(e - a, 500)) == patch.plain[o:o + min(e - a, 500)] for (a, s, o), e in zip(layers, ends) if s == 1)
+        finally:
+            img.close()
+
+    def test_a_repair_with_the_same_file_keeps_the_data(self):
+        """Nothing goes when the package is the one it was: cut short, the game can still be played."""
+        patch, cfg = self.ready()
+        want = self.image(cfg)[0]
+        nca.add_crypt(cfg, self.base, 0, 0, 0, bytes(16), bytes(8))   # (the base's step takes the samples away)
+        with mock.patch('os.remove', side_effect=AssertionError('removed')):
+            self.assertTrue(self.image(self.write(patch, self.layers()))[0] != want)
+            self.write(patch, self.layers())
 
     def test_my_own_copy_killed_at_any_write(self):
         """Just before and just after each rename, with a full disk at each flush, and in the middle of the copy: the game reads the same
@@ -386,11 +497,24 @@ class InPlaceTests(unittest.TestCase):
             f.write(stored)
         c = self.patch(os.path.join(self.games, 'c.nsp'))   # (another update)
         one, two = self.layers(), self.layers()   # (the maps differ too, so that a mixture shows)
-        ways = {'copy': lambda l: self.write(a, l, on=False), 'a': lambda l: self.write(a, l), 'b': lambda l: self.write(b, l),
+        same = os.path.join(self.games, 'same.nsp')   # (a, then b, under one name)
+        whole = {n: open_bytes(p.nca.path) for n, p in (('a', a), ('b', b))}
+
+        def named(p, n):
+            q = types.SimpleNamespace(**{**vars(p), 'nca': types.SimpleNamespace(**{**vars(p.nca), 'path': same})})
+            q.sec = types.SimpleNamespace(nca=q.nca, start=SECTION, enc_type=4)
+
+            def way(l):
+                with open(same, 'wb') as f:
+                    f.write(whole[n])
+                return self.write(q, l)
+            return way
+        ways = {'a, one name': named(a, 'a'), 'b, one name': named(b, 'b'), 'copy': lambda l: self.write(a, l, on=False), 'a': lambda l: self.write(a, l), 'b': lambda l: self.write(b, l),
                 'other copy': lambda l: self.write(c, l, on=False)}
         cfg, own = os.path.join(self.modules, 'romfs.cfg'), os.path.join(self.modules, 'romfs_patch.bin')
         real, sync, done, full = os.replace, os.fsync, 0, 0
-        for first, then in (('copy', 'a'), ('a', 'copy'), ('a', 'b'), ('b', 'a'), ('copy', 'other copy')):
+        for first, then in (('a, one name', 'b, one name'), ('b, one name', 'a, one name'),
+                            ('copy', 'a'), ('a', 'copy'), ('a', 'b'), ('b', 'a'), ('copy', 'other copy')):
             for how in ('before', 'after', 'full disk'):
                 for step in range(1, 9):
                     ways[first](one)
@@ -418,8 +542,10 @@ class InPlaceTests(unittest.TestCase):
                             except (KeyboardInterrupt, OSError):
                                 cut = True
                         now = self.image(cfg)[0] if os.path.exists(cfg) else None
-                        if now is None:   # (not set up: only where one copy takes the other's place)
-                            self.assertEqual((cut, then), (True, 'other copy'))
+                        if now is None:   # (not set up: only where one file takes the other's place)
+                            self.assertTrue(cut and then in ('other copy', 'a, one name', 'b, one name'))
+                        elif cut and 'one name' in then:   # (the file of before is not there any more)
+                            self.assertNotEqual(now, was)
                         new = self.image(ways[then](two))[0]
                         self.assertNotEqual(was, new)
                         self.assertIn(now, (was, new, None) if cut else (new,))

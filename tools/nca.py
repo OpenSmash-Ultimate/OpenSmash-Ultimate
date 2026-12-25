@@ -439,6 +439,63 @@ def drop_damaged(cfg):
                 os.remove(path)
 
 
+def named_by(cfg):
+    """The files a cfg names, as _same has them; none without one."""
+    try:
+        with open(cfg, encoding="utf-8-sig", errors="replace") as f:
+            return {_same(l.strip()) for l in f if l.strip()}
+    except OSError:
+        return set()
+
+
+def replaced(cfg):
+    """The files `cfg` reads that are not the ones it was made with any more: a sample of theirs in romfs.crypt is not in them. (One
+    that is not there is not named; OSError when one can't be read.)"""
+    try:
+        lines, named = crypt_lines(crypt_file(cfg)), named_by(cfg)
+    except FileNotFoundError:
+        return []
+    samples = {}
+    for line in lines:
+        p = line.split("\t")
+        if len(p) == 5 and p[1] == "=" and _same(p[0]) in named and os.path.isfile(p[0]):
+            samples.setdefault(p[0], []).append((int(p[2]), int(p[3]), int(p[4], 16)))
+    crypt, wrong = read_crypt(cfg), []
+    for path, those in samples.items():
+        f = open_source(path, crypt)
+        try:
+            for at, size, crc in those:
+                f.seek(at)
+                if zlib.crc32(f.read(size)) != crc:
+                    wrong.append(path)
+                    break
+        finally:
+            f.close()
+    return wrong
+
+
+def drop_cfgs(cfg, path):
+    """romfs.cfg, and the one kept beside a mod's (romfs_vanilla.cfg), go when they name `path`, whose bytes or romfs.crypt lines are about
+    to be others: with the map of before they would be the wrong data. Stopped there, the game's data is not set up, which the
+    launcher sees and goes on with."""
+    for name in ("romfs.cfg", "romfs_vanilla.cfg"):
+        one = os.path.join(os.path.dirname(crypt_file(cfg)), name)
+        if _same(path) in named_by(one):
+            os.remove(one)
+
+
+def drop_replaced(cfg):
+    """(`romfs-cfg`, the set-up's first step) A file read in place that is another one now, under the same name: the game refuses it by its
+    samples. This step writes romfs.crypt anew without them, so the cfgs that name the file go before that."""
+    try:
+        for name in ("romfs.cfg", "romfs_vanilla.cfg"):
+            for path in replaced(os.path.join(os.path.dirname(crypt_file(cfg)), name)):
+                print(f"  {path} is not the file the game's data was set up with any more: it is set up from the start")
+                drop_cfgs(cfg, path)
+    except OSError as e:   # (it can't be read now: the cfgs stay, and the steps that need the file say why)
+        print(f"  {e}")
+
+
 def write_crypt(name, lines):
     """Whole or not at all, also when the PC stops in the middle."""
     os.makedirs(os.path.dirname(name), exist_ok=True)
@@ -875,6 +932,7 @@ def main():
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         at = getattr(nca, "base", 0) + sec.start + sec.data_off   # (base: where the NCA starts in its package)
         drop_damaged(a.out)
+        drop_replaced(a.out)
         if encrypted:   # (read in place, decrypted as it is read: romfs.crypt)
             add_crypt(a.out, a.nca, nca.base + sec.start, nca.base + sec.end, nca.base, nca.body_key, sec.ctr_hi)
         with open(a.out, "w") as f:
