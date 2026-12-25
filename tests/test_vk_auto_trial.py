@@ -1,5 +1,5 @@
 """renderer = auto's trial (runtime/gpu_vk.c vk_backend_start, vulkan_auto_trial.txt): a start that shows no 600 frames is a
-strike, two give Direct3D 11; Prepare Shaders' windowless passes and the plugins' test start are none. A PC that a
+strike, two give Direct3D 11; a game its player closes while it loads or draws, Prepare Shaders' windowless passes and the plugins' test start are none. A PC that a
 version up to 0.6.4-rc.4 gave Direct3D 11 to by its count gets Vulkan once more; one whose player chose it does not."""
 from pathlib import Path
 import os
@@ -31,6 +31,10 @@ static int vk_warm_only(void) { return warm_only; }
 static void vk_warm_only_go(void) {}
 static const char *cache_dir(void) { return "."; }
 static void start_undo(void) {}
+typedef unsigned long long u64;
+static volatile u64 gfx_stat_presented, shown_last;
+static u64 now;
+static u64 rt_clock_ns(void) { return now; }
 """ + block + r"""
 static const GfxBackend *start_backend(char *why, size_t size, int automatic) { static GfxBackend b; return fails ? NULL : &b; }
 enum { RENDERER_DEFAULT, RENDERER_VULKAN, RENDERER_D3D11 };
@@ -81,9 +85,22 @@ int main(void) {
     if (!game(RENDERER_VULKAN) || there("vulkan_auto_trial.txt")) return 32;  /* (Vulkan by name: every count goes) */
     fails = 1; old_count(2);
     if (game(RENDERER_DEFAULT) || trial_read() != 1) return 33;               /* (no Vulkan on this PC: no strike) */
+    fails = 0; trial_forget(); now = 100000000000ull;
+    for (int i = 0; i < 3; i++) {                                             /* (closed by the player: no strike, however often ...) */
+        gfx_stat_presented = 0; if (!start(0, 1)) return 40; trial_closed(); if (trial_read()) return 41;                                  /* (... while it loads) */
+        gfx_stat_presented = 300; shown_last = now - 16000000; if (!start(0, 1)) return 42; trial_closed(); if (trial_read()) return 43;   /* (... while it draws) */
+    }
+    gfx_stat_presented = 300; shown_last = now - 3000000000ull;               /* (nothing shown any more for 3 s, and closed for that) */
+    if (!start(0, 1)) return 44;
+    trial_closed(); if (trial_read() != 1) return 45;
+    shown_last = now; if (!start(0, 1)) return 46;                            /* (a close that is none leaves the strike before it) */
+    trial_closed(); if (trial_read() != 1) return 47;
+    if (!start(0, 1) || trial_read() != 2 || start(0, 1)) return 48;          /* (a crash: the second) */
     return 0;
 }
 """
+        closing = source[source.index("static void vk_closing(void) {"):]
+        self.assertLess(closing.index("trial_closed();"), closing.index("warm_running"))   # (every close by the player comes there, and before the save)
         with tempfile.TemporaryDirectory() as d:
             src, exe = Path(d, "trial.c"), Path(d, "trial.exe")
             src.write_text(harness, encoding="utf-8")
