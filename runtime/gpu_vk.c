@@ -2720,7 +2720,10 @@ static int nskip_pipes = -1;
  * was being made at the time. Later starts leave them out as SSBU_VK_SKIP_PIPE does: a draw that needs one is skipped
  * (an effect may not show) rather than the same crash at the same moment again - NVIDIA's nvgpucomp64.dll on Kirby's
  * flaming hammer, pipeline 831aa03d, every time on one PC. Deleting the file tries them again; SSBU_VK_AUTO_SKIP=0
- * neither reads nor writes it. */
+ * neither reads nor writes it.
+ * (0.6.4) That file is of no driver version, and stood for ever. With every shader loaded (SSBU_VK_LOAD_ALL, not 0) it is not read any
+ * more, and left where it is: the preparation finds out by itself what this version stops at (pass_over_path). What a draw alone
+ * needs, in no list, is noted in vulkan_skip_<driver version>.txt. */
 static const char *cache_dir(void);
 static char auto_skip_path[1100];
 static int auto_skip_off = -1;
@@ -2741,7 +2744,16 @@ static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
         const char *off = getenv("SSBU_VK_AUTO_SKIP");
         auto_skip_off = off && !strcmp(off, "0");
         if (!auto_skip_off) {
-            snprintf(auto_skip_path, sizeof auto_skip_path, "%s/vulkan_skip_auto.txt", cache_dir());
+            const char *all = getenv("SSBU_VK_LOAD_ALL");   /* (not load_all(): the menus' own pass is one of its steps) */
+            if (all && *all == '0') snprintf(auto_skip_path, sizeof auto_skip_path, "%s/vulkan_skip_auto.txt", cache_dir());
+            else {
+                static volatile LONG said;
+                char old[1100];   /* (several threads may be here at once: auto_skip_path is never the old one's name) */
+                snprintf(old, sizeof old, "%s/vulkan_skip_auto.txt", cache_dir());
+                snprintf(auto_skip_path, sizeof auto_skip_path, "%s/vulkan_skip_%x.txt", cache_dir(), lost_driver);
+                if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES && !InterlockedExchange(&said, 1))
+                    fprintf(stderr, "[vulkan] %s, an earlier version's list, is not read any more: what it names is made again\n", old);
+            }
             FILE *f = fopen(auto_skip_path, "r");
             int took = 0;
             if (f) {
@@ -6044,7 +6056,7 @@ static WarmShader *warm_ready(const WarmKey *k) {
  * finish - the driver crashed on a record, or the game was closed in those seconds - so the list is started
  * again rather than given to the driver once more: one start without warmed pipelines, not a crash at each. */
 /* (the crash handler's report thread, from warm_crash_note: Win32 file calls and snprintf only) The one pipeline being
- * made when the driver's compiler crashed, added to vulkan_skip_auto.txt. With several being made the guilty one is not
+ * made when the driver's compiler crashed, added to the list pipe_skip_listed reads. With several being made the guilty one is not
  * known: nothing is written. */
 static void auto_skip_note(void) {
     if (auto_skip_off != 0 || !auto_skip_path[0]) return;

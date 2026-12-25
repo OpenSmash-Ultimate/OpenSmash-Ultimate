@@ -166,7 +166,7 @@ class StackLandingTests(unittest.TestCase):
 
     def skip_program(self):
         skip = block('/* SSBU_VK_SKIP_PIPE: record sums', 'static DWORD WINAPI maker_main')
-        return PRELUDE + skip + r'''
+        return PRELUDE + 'static unsigned lost_driver = 0x80015a;\n' + skip + r'''
 static const char *cache_dir(void) { const char *d = getenv("TEST_CACHE_DIR"); return d ? d : "."; }
 int main(void) {
     int a = pipe_skip_listed(0x1a2b3c4d, 0, 0), b = pipe_skip_listed(5, 0x0123456789abcdefull, 0),
@@ -192,12 +192,36 @@ int main(void) {
         with tempfile.TemporaryDirectory() as cache:
             with open(os.path.join(cache, 'vulkan_skip_auto.txt'), 'w') as f:
                 f.write('1a2b3c4d\n\nnot hex\n')
-            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache})
+            old = {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache, 'SSBU_VK_LOAD_ALL': '0'}
+            run = self.build_and_run(self.skip_program(), old)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.split(), ['1', '1', '0', '0', '0', '0'])
             self.assertIn('crashed on before are left out', run.stderr)
-            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache, 'SSBU_VK_AUTO_SKIP': '0'})
+            run = self.build_and_run(self.skip_program(), {**old, 'SSBU_VK_AUTO_SKIP': '0'})
             self.assertEqual(run.stdout.split(), ['0', '0', '0', '0', '0', '0'])
+
+    def test_old_auto_skip_file_is_not_read_with_every_shader_loaded(self):
+        # (0.6.4) what it names is made again, and it stays as it was; this driver version's own list is read, another's is not,
+        # and what the player set by hand (SSBU_VK_SKIP_PIPE) counts as ever
+        with tempfile.TemporaryDirectory() as cache:
+            old = os.path.join(cache, 'vulkan_skip_auto.txt')
+            with open(old, 'w') as f:
+                f.write('1a2b3c4d\n0123456789abcdef\n')
+            with open(os.path.join(cache, 'vulkan_skip_80015b.txt'), 'w') as f:
+                f.write('1a2b3c4d\n')
+            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache})
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.split(), ['0', '0', '0', '0', '0', '0'])
+            self.assertEqual(run.stderr.count('is not read any more'), 1)
+            self.assertNotIn('are left out', run.stderr)
+            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '1a2b3c4d', 'TEST_CACHE_DIR': cache})
+            self.assertEqual(run.stdout.split(), ['1', '1', '0', '0', '0', '0'])
+            with open(os.path.join(cache, 'vulkan_skip_80015a.txt'), 'w') as f:
+                f.write('0123456789abcdef\n')
+            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache})
+            self.assertEqual(run.stdout.split(), ['1', '0', '1', '0', '0', '0'])
+            with open(old) as f:
+                self.assertEqual(f.read(), '1a2b3c4d\n0123456789abcdef\n')
 
 
 if __name__ == '__main__':
