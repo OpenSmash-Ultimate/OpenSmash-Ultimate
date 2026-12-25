@@ -270,7 +270,7 @@ The Vulkan back end ([`gpu_vk.c`](../runtime/gpu_vk.c)) is chosen with `SSBU_REN
 | `SSBU_VK_TEST_SLOW_READ=<ms>` | The pipeline cache's file is read back after a fight with that pause after each 4 MB: to have the next match, or the close, come before it is back. |
 | `SSBU_VK_TEST_CRASH=<sum>` | The windowless pass ends at the pipeline with that record sum as if the graphics driver had crashed there: it must be started again and go on without what it was making. The game with it set ends there too when its own warm start makes that pipeline, which it must not once the pass has crashed on it. |
 | `SSBU_VK_TEST_LOST=<frame>` | From that frame on every submit counts as a lost device (`VK_ERROR_DEVICE_LOST`): the report, the message, the `.lost` file and what the next start draws with. |
-| `SSBU_VK_LOST_KEEPS=1`, `0` | Windows: this card is taken for one that stays with Vulkan after a lost device (as Intel's do), or for one that doesn't. |
+| `SSBU_VK_LOST_KEEPS=0`, `2` | Windows, after a lost device: 0, the next `auto` start draws with Direct3D 11, as before 0.6.4; 2, this card is taken for an Intel one (the message's words). |
 | `SSBU_VK_SAVE_APART=0` | The pipeline cache is saved while pipelines are being made, as before. Unset, a save waits up to a second for those at the driver, the warm threads take no new one meanwhile, and it is tried again five seconds later when a draw needs one. |
 | `SSBU_VK_NET_PARK=0` | The warm threads stop at a networked match's loading, as before, not as its set-up begins. |
 | `SSBU_VK_SAVE_MATCH=0` | The pipeline cache may be saved between a match's set-up and its fight, as before. |

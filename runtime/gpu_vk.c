@@ -466,12 +466,14 @@ static void bury_view(VkImageView v) { if (v) bury_grave((Grave){VK_NULL_HANDLE,
  * process with no warm start running (one still running takes #430's cap instead: warm_crash_note). The next auto start
  * draws with Direct3D 11 on this card while the same driver is installed (the file holds its version): a new driver,
  * renderer = vulkan, or deleting the file tries Vulkan again (start_backend).
- * Not on Intel's cards on Windows after a lost device: Direct3D 11 draws a fight wrong there (#81: red light over the fighters,
- * no damage numbers, no timer), so auto stays with Vulkan. The file then counts the losses within LOST_EARLY_S of
- * the start ("early <n>", from 0 again after a later one); from the second on the message offers Direct3D 11, with what is wrong with it. */
+ * (0.6.4) On Windows a lost device changes nothing by itself any more: auto stays with Vulkan, and the file counts the losses
+ * with this driver ("times <n>") and those within LOST_EARLY_S of the start ("early <n>", from 0 again after a later one). From
+ * the second loss on the message offers Direct3D 11; on Intel's cards, where it draws a fight wrong (#81: red light over the
+ * fighters, no damage numbers, no timer), only from the second early one on, with what is wrong with it. */
 #define LOST_EARLY_S 300
-static int lost_keeps;             /* (such a card; SSBU_VK_LOST_KEEPS=1 or 0, a test: this one taken for one, or not) */
-static unsigned lost_early;        /* (such losses so far: the file's, and this one once noted) */
+static int lost_keeps;             /* (auto stays with Vulkan after a loss; SSBU_VK_LOST_KEEPS=0, a test: Direct3D 11 at the next start, as before) */
+static int lost_intel;             /* (Direct3D 11 draws wrong on this card) */
+static unsigned lost_times, lost_early;   /* (the losses so far: the file's, and this one once noted) */
 static u64 lost_t0;                /* (when Vulkan started) */
 static char lost_path[1100];
 static int lost_auto;              /* (renderer = auto started Vulkan: a loss is written down) */
@@ -485,7 +487,8 @@ static void lost_note(const char *what, int device) {   /* (device: a lost one, 
     int n;
     if (device && lost_keeps) {
         lost_early = rt_clock_ns() - lost_t0 < LOST_EARLY_S * 1000000000ull ? lost_early + 1 : 0;
-        n = snprintf(text, sizeof text, "driver %u\n%s.\nearly %u\nrenderer = auto stays with Vulkan on this card: Direct3D 11 draws a fight wrong on it.\n", lost_driver, what, lost_early);
+        lost_times++;
+        n = snprintf(text, sizeof text, "driver %u\n%s.\nearly %u\ntimes %u\nrenderer = auto stays with Vulkan on this card.\n", lost_driver, what, lost_early, lost_times);
     } else n = snprintf(text, sizeof text, "driver %u\n%s.\nrenderer = auto draws with Direct3D 11 on this card until its driver changes. "
                      "Delete this file, or set Renderer = vulkan (Esc > Settings > Display), to try Vulkan again.\n", lost_driver, what);
     HANDLE f = CreateFileA(lost_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -501,11 +504,18 @@ static void check(VkResult r, const char *doing) {
     if (r == VK_ERROR_DEVICE_LOST) {
         lost_report(doing);
         lost_note("The graphics device was lost (VK_ERROR_DEVICE_LOST)", 1);
-        if (lost_keeps && lost_early >= 2)
+        if (lost_keeps && !lost_intel && lost_times >= 2)
+            rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST), %u times by now with this graphics driver. "
+                     "A newer driver may cure it. Until then the game can draw with Direct3D 11: Esc > Settings > Display > Renderer = "
+                     "direct3d11.", doing, lost_times);
+        if (lost_keeps && !lost_intel && lost_auto)
+            rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST). Nothing can be drawn after that: start the game "
+                     "again. If it happens again, a newer graphics driver may cure it.", doing);
+        if (lost_keeps && lost_intel && lost_early >= 2)
             rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST), again within minutes of the start. "
                      "A newer driver from Intel may cure it. Until then the game can draw with Direct3D 11 (Esc > Settings > Display > Renderer = "
                      "direct3d11), but on Intel's cards that picture is wrong in a fight: red light over the fighters, no damage numbers, no timer.", doing);
-        if (lost_keeps)
+        if (lost_keeps && lost_intel)
             rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST). Nothing can be drawn after that: start the game "
                      "again. If it happens again, a newer driver from Intel may cure it.", doing);
         if (lost_written)   /* (another thread may still be writing it: then the plain message below) */
@@ -9653,7 +9663,8 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     lost_t0 = rt_clock_ns();
 #ifdef _WIN32
     {   const char *t = getenv("SSBU_VK_LOST_KEEPS");
-        lost_keeps = t && *t ? *t == '1' : props.vendorID == 0x8086; }
+        lost_keeps = !(t && *t == '0');
+        lost_intel = props.vendorID == 0x8086 || (t && *t == '2'); }   /* (2, a test: this card taken for an Intel one) */
 #endif
     if (GetFileAttributesA(lost_path) != INVALID_FILE_ATTRIBUTES) {
         unsigned was = 0;
@@ -9667,9 +9678,11 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
             fprintf(stderr, "[vulkan] renderer = auto: %s lost its device with another driver (%u, now %u): Vulkan is tried again\n", card, was, props.driverVersion);
             DeleteFileA(lost_path);
         } else if (lost_keeps && strstr(note, "VK_ERROR_DEVICE_LOST")) {   /* (a file of before 0.6.4 too: back from Direct3D 11) */
-            const char *e = strstr(note, "\nearly ");
+            const char *e = strstr(note, "\nearly "), *m = strstr(note, "\ntimes ");
             if (e) sscanf(e, "\nearly %u", &lost_early);
-            fprintf(stderr, "[vulkan] renderer = auto: %s lost its device before (%u times soon after a start): Vulkan all the same, Direct3D 11 draws a fight wrong on it\n", card, lost_early);
+            lost_times = 1;   /* (an older file: written at the first loss, and Direct3D 11 since) */
+            if (m) sscanf(m, "\ntimes %u", &lost_times);
+            fprintf(stderr, "[vulkan] renderer = auto: %s lost its device before (%u times with this driver, %u in a row soon after a start): Vulkan all the same\n", card, lost_times, lost_early);
         } else {
             snprintf(why, size, "Vulkan lost its device on %s with this driver before: Direct3D 11. Esc > Settings > Display > "
                      "Renderer = vulkan, a new driver, or deleting %s tries Vulkan again", card, lost_path);
