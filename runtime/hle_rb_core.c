@@ -384,6 +384,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             { void kernel_dcd_hold(int on); kernel_dcd_hold(0); }   /* (kernel.c SSBU_DCDEFER_ALL: kept outside a fight again from now on) */
             if (hold) sd_hold_arm(c);
         } else { if (sd_holding) sd_hold_frame(c); rb_shadow_drop_step(); }
+        { u32 fiber_rb_sweep(u32 most); fiber_rb_sweep(64); }   /* (hle_fiber.c SSBU_RB_FIBER_FREE: the stacks kept for the states, once none is alive) */
         return;
     }
     double t = now_ms();

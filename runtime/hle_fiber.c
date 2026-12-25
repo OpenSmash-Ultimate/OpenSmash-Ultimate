@@ -13,7 +13,8 @@
  *
  * A fiber nn::os::FinalizeFiber is done with gives its slot to the next new one: the game's
  * script coroutines come and go by the thousand in a match. Its host fiber is deleted only
- * then - it stays where the guest fiber last stopped, and is never switched to again. A fiber
+ * then - it stays where the guest fiber last stopped, and is never switched to again (with a
+ * savestate alive it is deleted later: THE STACKS KEPT FOR THE SAVESTATES, below). A fiber
  * finalized while it runs (the game's phx::Fiber can be destroyed from inside itself) gives its
  * slot up once it has been switched away from, never before: another thread could otherwise
  * delete its host fiber under it.
@@ -30,6 +31,9 @@
 #include <stdio.h>
 
 #include "host.h"
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 #define TOKEN_TAG 0xF1BE000000000000ull
 #define TOKEN_USE 0x0000FFFF00000000ull   /* how often the slot was used: an old fiber's token is not the new one's */
@@ -37,8 +41,10 @@
 #define CONTEXT 0x50                      /* (nn::os::FiberType: where the context is kept) */
 #define MAX_FIBERS 16384
 
+typedef struct Host Host;
 typedef struct Fib {
     LPVOID host; Cpu *cpu; u64 token; u64 guest;
+    Host *made;         /* host's own record below; NULL: a thread's own fiber */
     int finalized;
     int running;        /* threads it runs on, or is being switched to or away from on (lock) */
     int spare_on_leave; /* finalized while running: spare once switched away from */
@@ -52,7 +58,127 @@ static u64 started, reclaim_at, reclaimed;
 static u32 reclaim_from;   /* slots before reclaim looks: 1024 (SSBU_FIBER_RECLAIM_FROM for tests) */
 static SRWLOCK lock = SRWLOCK_INIT;
 static __declspec(thread) Fib *left;   /* what this thread last switched away from: not running once the switch is done */
-volatile int rb_keep_fibers;   /* (rollback netplay, SSBU_RB: hle_rb_state.c sets it once a savestate exists) host fibers are never deleted */
+volatile int rb_keep_fibers;   /* (rollback netplay, SSBU_RB: hle_rb_state.c sets it once a savestate exists) */
+
+/* ---- THE STACKS KEPT FOR THE SAVESTATES, GIVEN BACK ---- (SSBU_RB_FIBER_FREE, on unless 0: never deleted once a state was made)
+ * A savestate names the host fiber of every slot, so while one is alive none may go: a new guest fiber in a spare slot leaves
+ * the slot's old one where it is, and a load leaves those made since its state behind. They were never deleted again, in no
+ * later match or menu either: some 1,800 to 2,300 a one-minute match with rollbacks, 142 to 174 MB committed and 20 to 24 MB
+ * of memory in use, match after match (Windows, six matches in one start), each with 64 MB of address space - on Linux two
+ * mappings of the 65,530 a process has.
+ * Now every host fiber made here has a record (Host), and with no state alive (fsnaps: the snapshots themselves are counted,
+ * whoever holds them) a spare slot's old one is deleted as in a game that never made a state, and those left behind meanwhile
+ * go a few at each safe point outside a fight, from the match's end on (fiber_rb_sweep). One goes only when
+ *  - no snapshot is alive,
+ *  - its slot has another host fiber by now, or the slot is gone (a load to before it was made): no switch can find it,
+ *  - and no thread is on it. `on` counts the threads on it or being switched to or away from it, as Fib.running does, but a load
+ *    does not put it back to the state's: it says what the threads really stand on. */
+struct Host { LPVOID fiber; Fib *f; int on; };
+static Host **hosts;          /* (lock) every one made and not deleted yet */
+static u32 nhosts, hosts_cap;
+static int fsnaps;            /* (lock) snapshots alive (fiber_rb_save .. fiber_rb_free) */
+static int sweep_due;         /* (lock) one was left behind since the last sweep went through */
+static u32 sweep_at;          /* (lock) where that sweep is */
+static void sweep_wanted(void) { sweep_due = 1; sweep_at = 0; }   /* (lock held) */
+static u64 swept, swept_bytes;   /* deleted by the sweeps so far */
+static struct { u32 n, steps; u64 bytes; double ms, worst; } sweep_now;
+static __declspec(thread) Host *left_host;   /* what this thread last switched away from, with `left` */
+static int fiber_free_want = -1;
+static int fiber_free_on(void) {
+    if (fiber_free_want < 0) { const char *e = getenv("SSBU_RB_FIBER_FREE"); fiber_free_want = !(e && *e == '0'); }
+    return fiber_free_want;
+}
+static int hosts_kept(void) { return fiber_free_on() ? fsnaps != 0 : rb_keep_fibers; }   /* (lock held) */
+/* The record of a host fiber just made for f, which this thread switches to next: on it already. */
+static void host_made(Fib *f, LPVOID fiber) {
+    Host *h = calloc(1, sizeof *h);
+    if (!h) rt_fatal("no memory for a host fiber's record");
+    h->fiber = fiber; h->f = f; h->on = 1;
+    AcquireSRWLockExclusive(&lock);
+    if (nhosts == hosts_cap) {
+        u32 cap = hosts_cap ? hosts_cap * 2 : 1024;
+        Host **v = realloc(hosts, sizeof *v * cap);
+        if (!v) rt_fatal("no memory for the host fibers' records");
+        hosts = v; hosts_cap = cap;
+    }
+    hosts[nhosts++] = h;
+    if (f->made) sweep_wanted();   /* (the slot's old one, kept for a state or with a thread still on it) */
+    f->made = h; f->host = fiber;
+    ReleaseSRWLockExclusive(&lock);
+}
+/* (lock held) f's host fiber, out of the records to be deleted: NULL when it has none of its own or a thread is on it. */
+static LPVOID host_take(Fib *f) {
+    Host *h = f->made;
+    if (!h || h->on) return NULL;
+    for (u32 i = nhosts; i--;) if (hosts[i] == h) {
+        LPVOID fiber = h->fiber;
+        hosts[i] = hosts[--nhosts];
+        free(h);
+        f->made = NULL; f->host = NULL;
+        return fiber;
+    }
+    return NULL;
+}
+static int host_named(const Host *h) {   /* (lock held) a slot's own one still: a switch may find it */
+    u64 i = h->f->token & 0xFFFFFFFF;
+    return i < fib_count && fibs[i] == h->f && h->f->made == h;
+}
+/* What a host fiber's stack holds of memory: on Windows what it committed (the block's StackBase - StackLimit), elsewhere what
+ * is in memory of its last 256 KB. For the log alone. */
+static u64 host_bytes(LPVOID fiber) {
+    u64 base = *(const u64 *)((const u8 *)fiber + 0x10);
+#ifdef _WIN32
+    return base - *(const u64 *)((const u8 *)fiber + 0x18);
+#else
+    unsigned char in[64] = {0};
+    u64 n = 0;
+#ifdef __APPLE__
+    const u64 page = 0x4000;
+    if (mincore((void *)(uintptr_t)(base - 0x40000), 0x40000, (char *)in)) return 0;
+#else
+    const u64 page = 0x1000;
+    if (mincore((void *)(uintptr_t)(base - 0x40000), 0x40000, in)) return 0;
+#endif
+    for (u32 i = 0; i < 0x40000 / page; i++) n += in[i] & 1;
+    return n * page;
+#endif
+}
+/* (hle_rb_core.c, each safe point outside a fight) Up to `most` (64 at most) of those left behind deleted; how many. */
+u32 fiber_rb_sweep(u32 most) {
+    LPVOID gone[64];
+    u32 n = 0, on = 0, over = 0;
+    if (!sweep_due || fsnaps || !fiber_free_on()) return 0;   /* (looked at again under the lock) */
+    if (most > 64) most = 64;
+    LARGE_INTEGER q, a, b;
+    QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a);
+    AcquireSRWLockExclusive(&lock);
+    if (sweep_due && !fsnaps) {
+        while (n < most && sweep_at < nhosts) {
+            Host *h = hosts[sweep_at];
+            if (host_named(h)) { sweep_at++; continue; }
+            if (h->on) { on++; sweep_at++; continue; }
+            gone[n++] = h->fiber;
+            hosts[sweep_at] = hosts[--nhosts];   /* (the last one here: looked at next) */
+            free(h);
+        }
+        if (sweep_at >= nhosts) { sweep_at = 0; sweep_due = 0; over = 1; }
+    }
+    ReleaseSRWLockExclusive(&lock);
+    u64 bytes = 0;
+    for (u32 i = 0; i < n; i++) { bytes += host_bytes(gone[i]); DeleteFiber(gone[i]); }   /* (no slot, state or thread has them) */
+    QueryPerformanceCounter(&b);
+    double ms = (double)(b.QuadPart - a.QuadPart) * 1e3 / (double)q.QuadPart;
+    swept += n; swept_bytes += bytes;
+    sweep_now.n += n; sweep_now.bytes += bytes; sweep_now.steps++; sweep_now.ms += ms;
+    if (ms > sweep_now.worst) sweep_now.worst = ms;
+    if (over) {
+        if (sweep_now.n || on)
+            fprintf(stderr, "[rb] fiber stacks kept for the savestates given back: %u (%.1f MB) in %u steps, %.1f ms, the longest %.1f ms; %u left (%u with a thread on them); %llu (%.1f MB) in all so far\n",
+                    sweep_now.n, (double)sweep_now.bytes / 1e6, sweep_now.steps, sweep_now.ms, sweep_now.worst, nhosts, on, (unsigned long long)swept, (double)swept_bytes / 1e6);
+        memset(&sweep_now, 0, sizeof sweep_now);
+    }
+    return n;
+}
 
 static Fib *by_token(u64 token) {
     if ((token & 0xFFFF000000000000ull) != TOKEN_TAG) return NULL;
@@ -76,6 +202,12 @@ static Fib *new_fib(Cpu *cpu) {
 static void make_spare(Fib *f) {   /* (lock held; f not running) */
     f->finalized = 1;
     spare[nspare++] = f;
+}
+
+void fiber_host_counts(u32 *alive, u64 *back, u64 *bytes) {   /* (the status lines) host fibers made and not deleted; given back by the sweeps */
+    AcquireSRWLockShared(&lock);
+    *alive = nhosts; *back = swept; *bytes = swept_bytes;
+    ReleaseSRWLockShared(&lock);
 }
 
 void fiber_counts(u32 *slots, u32 *finalized, u64 *made) {
@@ -128,6 +260,7 @@ void *fiber_rb_save(u64 *bytes, u32 *suspended, const u64 *live, u32 nlive, u32 
     if (fpool_want) { AcquireSRWLockExclusive(&fpool_lock); if (fpool_n) s = fpool[--fpool_n]; ReleaseSRWLockExclusive(&fpool_lock); }
     FSave *keep_v = s ? s->v : NULL; u32 keep_cap = s ? s->vcap : 0;
     if (s) memset(s, 0, sizeof *s); else s = calloc(1, sizeof *s);
+    AcquireSRWLockExclusive(&lock); fsnaps++; ReleaseSRWLockExclusive(&lock);   /* (from here on nothing it names is deleted) */
     AcquireSRWLockShared(&lock);
     s->fib_count = fib_count; s->nspare = nspare; s->started = started; s->reclaim_at = reclaim_at; s->reclaimed = reclaimed;
     s->spare = malloc(sizeof *s->spare * (nspare + 1));
@@ -209,12 +342,14 @@ void fiber_rb_load(const void *p, const u64 *live, u32 nlive, u32 *skipped) {
     }
     fib_count = s->fib_count; nspare = s->nspare; started = s->started; reclaim_at = s->reclaim_at; reclaimed = s->reclaimed;
     memcpy(spare, s->spare, sizeof *spare * nspare);
+    sweep_wanted();   /* (the host fibers made since that state: no slot has them any more) */
     ReleaseSRWLockExclusive(&lock);
 }
 
 void fiber_rb_free(void *p) {
     FSnap *s = p;
     if (!s) return;
+    AcquireSRWLockExclusive(&lock); fsnaps--; ReleaseSRWLockExclusive(&lock);
     for (u32 i = 0; i < s->fib_count; i++) free(s->v[i].stack);
     free(s->spare); s->spare = NULL;
     if (fpool_want > 0) {
@@ -255,9 +390,11 @@ static void reclaim(void) {
 void fp_look(void *kthread, const char *where, u32 n);   /* (kernel.c) */
 static __declspec(noinline) void arrived(void) {
     Fib *l = left;
-    left = NULL;
+    Host *lh = left_host;
+    left = NULL; left_host = NULL;
     if (!l) return;
     AcquireSRWLockExclusive(&lock);
+    if (lh && !--lh->on && !host_named(lh)) sweep_wanted();   /* (a sweep left it for this thread) */
     if (--l->running == 0 && l->spare_on_leave) {
         l->spare_on_leave = 0;
         make_spare(l);
@@ -313,6 +450,7 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
     me->cpu = c;
     st64(save, me->token);
 
+    LPVOID old = NULL;
     AcquireSRWLockExclusive(&lock);
     Fib *next = by_token(target);
     int fresh = !next;
@@ -322,15 +460,16 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         if (next) {
             next->token = TOKEN_TAG | ((next->token + (1ull << 32)) & TOKEN_USE) | (next->token & 0xFFFFFFFF);
             next->finalized = 0;
+            if (!hosts_kept()) old = host_take(next);   /* (else a savestate may need it again: fiber_rb_sweep) */
         }
         started++;
-    }
+    } else if (next->made) next->made->on++;
     if (next) next->running++;
     ReleaseSRWLockExclusive(&lock);
     if (fresh) {
         Cpu *n;
         if (next) {
-            if (!rb_keep_fibers) DeleteFiber(next->host);   /* (SSBU_RB: a savestate may need it again; kept, leaked) */
+            if (old) DeleteFiber(old);
             n = next->cpu;
         } else {
             n = _aligned_malloc(sizeof *n, 64);
@@ -342,14 +481,16 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         for (int q = 8; q <= 15; q++) memcpy(&n->v[q], P(void, target + 0x70 + 16ull * (q - 8)), 16);
         n->sp = target + FRAME;
         next->guest = load - CONTEXT;
-        next->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
-        if (!next->host) rt_fatal("cannot create a host fiber (error %lu)", (unsigned long)GetLastError());
+        LPVOID fiber = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
+        if (!fiber) rt_fatal("cannot create a host fiber (error %lu)", (unsigned long)GetLastError());
+        host_made(next, fiber);
     } else {
         next->cpu->x[0] = 0;   /* what the frame of a suspended context holds in x0 */
     }
     Cpu *n = next->cpu;
     n->thread = c->thread; n->tpidrro = c->tpidrro; n->tpidr = c->tpidr; n->fpcr = c->fpcr; n->fpsr = c->fpsr;
     left = me;
+    left_host = me->made && me->made->fiber == GetCurrentFiber() ? me->made : NULL;   /* (not the one it is on: that one is never taken for left) */
     SwitchToFiber(next->host);
     /* Resumed - possibly on another thread, whose identity the switcher handed us. */
     arrived();

@@ -2476,8 +2476,11 @@ static void print_status(void) {
     u32 fiber_slots, fibers_finalized;
     u64 fibers_made;
     fiber_counts(&fiber_slots, &fibers_finalized, &fibers_made);
-    fprintf(stderr, "[status] fibers: %llu started, %u host fibers (%u finalized, kept for the next ones)\n",
-            (unsigned long long)fibers_made, fiber_slots, fibers_finalized);
+    u32 hosts_alive;
+    u64 hosts_back, hosts_bytes;
+    fiber_host_counts(&hosts_alive, &hosts_back, &hosts_bytes);
+    fprintf(stderr, "[status] fibers: %llu started, %u host fibers (%u finalized, kept for the next ones); %u host stacks now, %llu kept for savestates given back (%.1f MB)\n",
+            (unsigned long long)fibers_made, fiber_slots, fibers_finalized, hosts_alive, (unsigned long long)hosts_back, (double)hosts_bytes / 1e6);
     kernel_map_status();
     kernel_thread_line("status");
     kernel_dump_threads();
