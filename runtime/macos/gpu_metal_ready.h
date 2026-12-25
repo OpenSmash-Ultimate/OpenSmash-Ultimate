@@ -388,7 +388,9 @@ static void ready_tell(void) {
     ready_job.told = rt_clock_ns();
     if (!ready_job.done) return;
     double s = (ready_job.told - ready_job.t0) / 1e9, left = s / ready_job.done * (ready_job.n - ready_job.done);
-    if (left < 60) printf("shaders: %u of %u (%u %%), under a minute left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n));
+    if (ready_job.done < ready_job.n && (s < 10 || ready_job.done < 100))   /* (the first one after 3 s: "about 1000 min") */
+        printf("shaders: %u of %u (%u %%), estimating the time left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n));
+    else if (left < 60) printf("shaders: %u of %u (%u %%), under a minute left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n));
     else printf("shaders: %u of %u (%u %%), about %.0f min left\n", ready_job.done, ready_job.n, (u32)((u64)ready_job.done * 100 / ready_job.n), left / 60);
     fflush(stdout);
 }

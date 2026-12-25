@@ -2991,7 +2991,7 @@ def parse_progress(line):
 
 
 def progress_text(done, of, rate=None, width=30, work=None):
-    """The bar, the share done, and the time left at `rate` shaders a second (once there is one).
+    """The bar, the share done, and the time left at `rate` shaders a second (None: not known yet, and said so).
     With `work` (done, of) in units of compile time, the share and the time left go by it, at
     `rate` units a second: the queue starts with its longest compiles, so the count says little."""
     wdone, wof = work if work and work[1] else (done, of)
@@ -2999,6 +2999,8 @@ def progress_text(done, of, rate=None, width=30, work=None):
     text = f"{bar(frac, width)} {frac:4.0%}  {done:,} of {of:,} shaders"
     if rate and 0 < done < of and wdone < wof:
         text += ", " + time_left((wof - wdone) / rate)
+    elif 0 < done < of:
+        text += ", estimating the time left"
     return text
 
 
@@ -3015,6 +3017,7 @@ class Progress:
     compiles, which a 4-core PC takes many minutes over (the launcher said "0 of 65,189" meanwhile)."""
 
     LOG_EVERY = 5.0   # seconds: the longest a log goes without a line while shaders are being done
+    ENOUGH = 100
     WINDOW = 120  # seconds of recent pace the time left goes by (the parts' pace picks up after the start);
                    # None for the pace since the start (the queue's, by work: steadier than a window a long compile lands in)
 
@@ -3023,6 +3026,7 @@ class Progress:
         self.console = out.isatty() if console is None else console
         self.window = window
         self.samples = []   # (time, shaders done), once every part has said how much it has
+        self.first = None   # (the shaders and the work that were done as it began)
         self.ready_said = False
         self.shown = -1     # (the last percent a log line was written for)
         self.last = None
@@ -3031,7 +3035,8 @@ class Progress:
         self.width = 0
 
     def rate(self, now, done):
-        """Shaders (or work) a second over the last `window` seconds, once there are 10 seconds of them."""
+        """Shaders (or work) a second over the last `window` seconds, once there are 10 seconds of them. (__call__ shows it once ENOUGH
+        shaders are done, or a hundredth of the work: a first one after 10 seconds read as hundreds of hours.)"""
         self.samples.append((now, done))
         while self.window is not None and len(self.samples) > 2 and self.samples[1][0] <= now - self.window:
             self.samples.pop(0)
@@ -3047,7 +3052,12 @@ class Progress:
                 self.ready_said = True
             return
         done, of = sum(d for d, _o in state), sum(o for _d, o in state)
-        text = progress_text(done, of, self.rate(now, work[0] if work else done), work=work)
+        rate = self.rate(now, work[0] if work else done)
+        if self.first is None:
+            self.first = done, work[0] if work else 0
+        if done - self.first[0] < self.ENOUGH and not (work and work[0] - self.first[1] >= work[1] / 100):
+            rate = None
+        text = progress_text(done, of, rate, work=work)
         if self.console:
             self.out.write("\r" + text.ljust(self.width) + ("\n" if final else ""))
             self.width = len(text)
