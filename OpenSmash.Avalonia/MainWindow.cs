@@ -197,6 +197,7 @@ public sealed partial class MainWindow : Window
                 case "update:build":await RebuildAll();break;   // Maintenance.cs
                 case "storage:refresh":Surface.SetStorageResult(await Python("data_location.py"));break;
                 case "storage:save_disk":string saveRoot=RequireProject().Root;OpenSmash.Core.DiskSpace.SetSaving(saveRoot,!OpenSmash.Core.DiskSpace.Saving(saveRoot));Surface.ReadSaveRow();break;
+                case "storage:own_copy":await MakeOwnCopy();break;
                 case "storage:move":
                     var targets=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose a destination for dump and build",AllowMultiple=false});
                     if(targets.FirstOrDefault()?.TryGetLocalPath() is string target)Surface.Confirm("MOVE GAME FILES?","Move dump and build into "+target+"? Close the game first. This can take a while; links are left in their place.",async()=>{try{Surface.SetStorageResult(await Python("data_location.py","--move",target));}catch(Exception error){Surface.Alert("MOVE STOPPED",error.Message);}});break;
@@ -228,6 +229,7 @@ public sealed partial class MainWindow : Window
         if(p.Platform==DesktopPlatform.Windows&&!Surface.AcceptLicense){Surface.Alert("LICENSE TERMS","Accept Microsoft's license terms in Options before installing the compiler, or install the build tools yourself first.");return;}
         var options=new Commands.InstallOptions(Surface.GameFolder,Surface.KeysFolder,Surface.FirmwareFolder,Surface.Username,Surface.Jobs,
             Surface.Shortcuts,Surface.Firewall,Surface.Shaders,Surface.Updates,Surface.AcceptLicense);
+        if(!await KeepSaid(p)||Surface.IsInstalling)return;   // (said before the player could delete a file the game will need)
         Directory.CreateDirectory(p.PathIn("build","logs"));
         BetaStart(p,"install");
         Surface.BeginInstall();_installerCancel=new CancellationTokenSource();int exit=1;
@@ -260,6 +262,7 @@ public sealed partial class MainWindow : Window
             if(exit!=0&&exit!=130&&!_closeAfterInstall)ReportInstallStop(p,exit);Surface.SetProject(p);if(_closeAfterInstall)Close();}
         if(exit==0&&options.Shaders&&OperatingSystem.IsLinux())_=AskShaders();
         if(exit==0&&!_closeAfterInstall)Surface.SayUnconfirmed();   // (after AskShaders: with a message open it starts nothing)
+        if(exit==0&&!_closeAfterInstall)Surface.SayKeep();
     }
     async Task Play()
     {

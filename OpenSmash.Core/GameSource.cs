@@ -314,11 +314,88 @@ namespace OpenSmash.Core
                                   ? "game=" + Path.GetDirectoryName(full) : l);
         }
 
+        /// <summary>the player's update file when the update's data is read from it in place (tools/update.py left_where_it_is), else ""</summary>
+        public static string Update(string root)
+        {
+            foreach (string name in new[] { "romfs.cfg", "romfs_vanilla.cfg" })   // (mods or not: the file has the same place in both)
+                try
+                {
+                    var read = File.ReadAllLines(Path.Combine(Modules(root), name)).Select(l => l.Trim()).Where(l => l != "").ToArray();
+                    if (read.Length > 3 && read[0] == "layered" && ReadSamples(root).Any(s => Same(s.File, read[3]))) return read[3];
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            return "";
+        }
+
+        /// <summary>how many bytes "Make my own copy" writes (tools/update.py own_copy): from the first sample to the last</summary>
+        public static long UpdateBytes(string root)
+        {
+            var samples = ReadSamples(root);
+            return samples.Count == 0 ? 0 : samples.Max(s => s.At + s.Size) - samples.Min(s => s.At);
+        }
+
+        /// <summary>how much of it is written, 0 to 99; -1 before the first byte</summary>
+        public static int CopyPercent(string root, long bytes)
+        {
+            try
+            {
+                var half = new FileInfo(Path.Combine(Modules(root), "romfs_patch.bin.partial"));
+                long start = ReadSamples(root).Select(s => s.At).DefaultIfEmpty(0).Min();
+                return !half.Exists || bytes <= 0 || half.Length < start ? -1 : (int)Math.Clamp((half.Length - start) * 99 / bytes, 0, 99);
+            }
+            catch (IOException) { return -1; }
+            catch (UnauthorizedAccessException) { return -1; }
+        }
+
+        /// <summary>why "Make my own copy" cannot start now, in the player's language, or ""</summary>
+        public static string CopyProblem(string root, Func<string, string> t)
+        {
+            double need = (UpdateBytes(root) + (200L << 20)) / 1e9, free;
+            try { free = new DriveInfo(Path.GetFullPath(Modules(root))).AvailableFreeSpace / 1e9; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }   // (tools/update.py looks again)
+            return free >= need ? "" : string.Format(CultureInfo.CurrentCulture, t("Not enough free space: the copy needs {0:0.0} GB, {1:0.0} GB are free."), need, free);
+        }
+
+        public const string KeepTitle = "KEEP YOUR GAME FILES";
+        /// <summary>said before an install that will read the player's files in place</summary>
+        public const string KeepBefore = "OpenSmash reads the game from your own files, the game and its update. That saves a lot of disk space.\n\nDo not delete, move or rename these files after the install: the game does not start without them.";
+        public const string KeepAfter = "The game needs these files to start. Do not delete, move or rename them:";
+        public const string KeepCopy = "Do you want to delete the update file? First use Make my own copy in Settings > Storage.";
+        public const string CopyTitle = "Update file";
+        public const string CopyAbout = "The game needs this file: {0}. Do not delete or move it. With your own copy ({1:0.0} GB more) you can delete it.";
+        public const string CopyAsk = "The update's data is copied into OpenSmash's folder ({0:0.0} GB). After that the game does not need the update file any more, and you can delete it.\n\nThis can take a few minutes. The game cannot be played meanwhile.";
+        public const string CopyRuns = "Copying the update's data…";
+        public const string CopyDone = "Done. You can delete the update file now.";
+        public const string CopyFailed = "The copy was not made. Nothing was changed: keep the update file.";
+
+        /// <summary>whether the next set-up will read the player's files in place, as far as can be said before it: "Save disk space" is on
+        /// and no data is set up here yet</summary>
+        public static bool WillKeep(string root) => DiskSpace.Saving(root) && !File.Exists(Path.Combine(Modules(root), "romfs.cfg"));
+
+        /// <summary>what is said once after an install, for the files it reads now; "" when it reads none or it was said for them</summary>
+        public static string KeepNow(string root, Func<string, string> t)
+        {
+            var files = Sources(root);
+            if (files.Count == 0) return "";
+            string said = Path.Combine(root, "dump", "keep_said.txt"), now = string.Join("\n", files);
+            try
+            {
+                if (File.Exists(said) && File.ReadAllText(said).Trim() == now) return "";
+                File.WriteAllText(said, now + "\n");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return t(KeepAfter) + "\n\n" + string.Join("\n", files) + (Update(root) != "" ? "\n\n" + t(KeepCopy) : "");
+        }
+
+        public const string MissingGame = "The game cannot start: your game file is not where it was.";
+        public const string MissingUpdate = "The game cannot start: your update file is not where it was.";
+        public const string MissingWhat = "It was moved, renamed or deleted, or its drive is not connected. If you still have the file, show OpenSmash where it is: nothing is downloaded or built again.\n\nIf you do not have it any more, get the same file again, or run the set-up again with your game files.";
+        public const string MissingPick = "Show where the file is now?";
+
         /// <summary>what the player is told when the source is missing</summary>
-        public static string MissingText(IReadOnlyList<string> missing) =>
-            "OpenSmash reads the game's data straight from your game file (Save disk space), and it is not where it was:\n\n"
-            + string.Join("\n", missing.Select(m => "  " + m))
-            + "\n\nIt was moved, renamed or deleted, or its drive is not connected. Pick where the file is now and the game plays as before: "
-            + "nothing is downloaded or built again. (Without the file, run the set-up again with your game files.)";
+        public static string MissingText(string root, string missing, Func<string, string> t) =>
+            t(Same(missing, Update(root)) ? MissingUpdate : MissingGame) + "\n\n  " + missing + "\n\n" + t(MissingWhat);
     }
 }

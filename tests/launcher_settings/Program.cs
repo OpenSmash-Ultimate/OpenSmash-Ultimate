@@ -49,6 +49,7 @@ static partial class Tests
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
             UnconfirmedFilesChecks(Path.Combine(root, "unconfirmed"));   // (UnconfirmedFilesTests.cs)
+            OwnCopyInstallerChecks(Path.Combine(root, "own copy"));   // (OwnCopyTests.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
             OnlineRules(Path.Combine(root, "online"));
             FreshFolder(Path.Combine(root, "fresh"));
@@ -859,6 +860,7 @@ static partial class Tests
         for (int i = 0; i < hits.Count; i++)
             for (int j = i + 1; j < hits.Count; j++)
                 Check(!hits[i].R.IntersectsWith(hits[j].R), $"Storage: {hits[i].Id} and {hits[j].Id} do not overlap");
+        OwnCopyRowChecks(form, repo, Shot);   // (OwnCopyTests.cs)
         // (Settings > DLC, LauncherForm.Dlc.cs: none yet, then a made-up list of 99 and the answer of an add)
         Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "DLC"));
         Shot("settings-dlc-none.png", "settings");

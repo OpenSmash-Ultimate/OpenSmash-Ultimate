@@ -410,7 +410,9 @@ static HANDLE rom_file_open(const char *path) {
             if (h != INVALID_HANDLE_VALUE) fprintf(stderr, "[fs] romfs.cfg names %s, which is not there: using %s (the folder was moved)\n", path, moved);
         }
     }
-    if (h == INVALID_HANDLE_VALUE) rt_fatal("cannot open the game's RomFS at %s (moved the folder to another PC? run the installer there once)", path);
+    if (h == INVALID_HANDLE_VALUE)
+        rt_fatal("The game needs this file and can't open it: %s. It was moved, renamed or deleted, or its drive is not connected. Put it back, or press Play in "
+                 "the OpenSmash launcher and show where it is now. (The whole folder moved to another PC: run the installer there once.)", path);
     return h;
 }
 

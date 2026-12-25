@@ -132,7 +132,7 @@ namespace OpenSmash.Launcher
 
         // While any of these run, Play is greyed out so two jobs cannot overlap.
         bool Busy => _yuzuPage?.IsBusy == true || _modsBusy || _setupModding || _pluginBuildUi || _loadOn || _startingPlay || _newModsBusy
-            || _updateApplying || _marketplaceInstalling.Count > 0 || _maintenanceBuildUi || _shaderClearing
+            || _updateApplying || _marketplaceInstalling.Count > 0 || _maintenanceBuildUi || _shaderClearing || _ownCopying
             || ArenaPlayBusy;   // (SSBU Arena's PLAY: the two games never run together - LauncherForm.Arena.cs)
 
         bool _rebuildPrompt;
@@ -1339,6 +1339,11 @@ namespace OpenSmash.Launcher
                 return;
             }
             _lastUpdateFailed = false; _lastUpdateWhy = "";
+            if (GameFolder.IsBuilt(_repo) && !GameSourceReady())   // (the update builds the game, which reads its data from that file: asked for first)
+            {
+                _lastUpdateFailed = true; _lastUpdateWhy = UiLocale.Text(OpenSmash.Core.GameSource.MissingGame);
+                return;
+            }
             _updateApplying = true;
             _gameBuildRecompiles = false;   // (a try before this one)
             _updateState = "updating";
@@ -3131,6 +3136,7 @@ namespace OpenSmash.Launcher
             else if (id == "storage:save_disk") ToggleSaveDisk();
             else if (id == "storage:move") _ = StorageMoveAsync();
             else if (id == "storage:shaders") _ = RebuildShadersAsync();
+            else if (id == "storage:own_copy") _ = MakeOwnCopyAsync();
             else if (id.StartsWith("dlc:")) ActivateDlcHit(id);   // (Settings > DLC: LauncherForm.Dlc.cs)
             else if (id == "update:apply") _ = ApplyUpdateAsync();
             else if (id == "rebuild_prompt:cancel") { _rebuildPrompt = false; Invalidate(); }

@@ -967,6 +967,7 @@ namespace OpenSmash.Launcher
         // ---------------------------------------------------------------------------
         // Jobs
         // Each stage may ask the user first; "Yes" continues with the next stage.
+        bool _keepAsked;
         void StartInstall(bool dry)
         {
             if (_running) return;
@@ -1005,6 +1006,11 @@ namespace OpenSmash.Launcher
             {
                 Confirm("SMART APP CONTROL IS ON", SmartAppControl.Advice + "\n\nGo on anyway?", "GO ON ANYWAY",
                     () => { _sacAsked = true; StartInstall(dry); });
+                return;
+            }
+            if (!dry && !_keepAsked && GameSource.WillKeep(_repo))   // (said before the player could delete a file the game will need)
+            {
+                Confirm(GameSource.KeepTitle, UiLocale.Text(GameSource.KeepBefore), "INSTALL", () => { _keepAsked = true; StartInstall(dry); });
                 return;
             }
             string root = PsQuote(_repo);
@@ -1130,6 +1136,7 @@ namespace OpenSmash.Launcher
                 if (ok) Installed = GameFolder.IsBuilt(_repo);
                 _unconfirmed = UnconfirmedFiles.Count(_repo) > 0;
                 if (ok && _modal == null && UnconfirmedFiles.SayNow(_repo)) Alert(UnconfirmedFiles.Title, UiLocale.Text(UnconfirmedFiles.Text));
+                if (ok && _modal == null && GameSource.KeepNow(_repo, UiLocale.Text) is { Length: > 0 } keep) Alert(GameSource.KeepTitle, keep);
             }
             if (_jobKind == "bootstrap" && ok)
             {

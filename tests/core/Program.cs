@@ -1306,6 +1306,7 @@ static class Program
         Directory.CreateDirectory(Path.Combine(droot, "build", "occ"));
         File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");
         Check(DiskSpace.SlowCompiler(droot), "save disk space: our compiler blocked at the last build: the space for the slower one");
+        OwnCopyChecks.Run(droot, Check);   // (OwnCopyChecks.cs)
         Directory.Delete(droot, true);
 
         // the game file the data is read from in place, moved (GameSource.cs): found missing, a wrong file refused, the
@@ -1524,11 +1525,11 @@ static class Program
                 GameSource.Relink(inst, gonePath, to);
                 Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(new[] { near }.Concat(Own(to))), "game source: the other data of one package keeps its lines");
                 // (a damaged one is not made to look whole)
-                string half = Whole(Own(gonePath)); half = half.Substring(0, half.Length - 30);
-                File.WriteAllText(crypt, half); File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath));
+                string torn = Whole(Own(gonePath)); torn = torn.Substring(0, torn.Length - 30);
+                File.WriteAllText(crypt, torn); File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath));
                 bool threw2 = false;
                 try { GameSource.Relink(inst, gonePath, to); } catch (IOException) { threw2 = true; }
-                Check(threw2 && File.ReadAllText(crypt) == half && File.ReadAllText(cfgFile).Contains(gonePath), "game source: a damaged romfs.crypt is refused, nothing written");
+                Check(threw2 && File.ReadAllText(crypt) == torn && File.ReadAllText(cfgFile).Contains(gonePath), "game source: a damaged romfs.crypt is refused, nothing written");
                 File.WriteAllText(baseCfg, baseBefore);
                 File.WriteAllText(crypt, before); File.WriteAllText(cfgFile, cfgBefore);
             }
