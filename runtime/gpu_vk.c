@@ -10673,7 +10673,9 @@ int vk_present_again(void) {
     return 1;
 }
 
-#else
+#else   /* (macOS, and a build without the Vulkan headers) */
+
+#include "gpu_backend.h"   /* (ShaderPrep) */
 
 int vk_present_again(void) { return 0; }
 volatile int gfx_shader_prep_asks;
