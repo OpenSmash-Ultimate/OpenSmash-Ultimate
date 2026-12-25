@@ -3309,6 +3309,7 @@ static int spirv_glslang(VShader *s, const char *hlsl, SpirvCode *spv) {
 static int spirv_vkd3d(VShader *s, const char *hlsl, SpirvCode *spv);
 
 /* The program as SPIR-V (spirv_glslang or spirv_vkd3d), as a shader module (and a compute program's pipeline). */
+static int compute_guilty(u64 hash);   /* (below, with the suspects) */
 static void shader_make(VShader *s, const char *hlsl) {
     SpirvCode spv;
     if (!(glslang_for(s->stage) ? spirv_glslang(s, hlsl, &spv) : spirv_vkd3d(s, hlsl, &spv))) {
@@ -3324,7 +3325,7 @@ static void shader_make(VShader *s, const char *hlsl) {
         VkComputePipelineCreateInfo cpi = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
                                            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", NULL},
                                            cs_layout, VK_NULL_HANDLE, -1};
-        if (nskip_pipes && pipe_skip_listed(0, s->hash, 0)) made = 0;   /* (SSBU_VK_SKIP_PIPE) */
+        if ((nskip_pipes && pipe_skip_listed(0, s->hash, 0)) || compute_guilty(s->hash)) made = 0;   /* (SSBU_VK_SKIP_PIPE; passed over) */
         else {
             VkPipelineCache cache = pc_make_begin(MAKE_DRAWN);
             making_begin(MAKING_COMPUTE, 0, s->hash, 0);   /* (for a crash report) */
@@ -4381,6 +4382,7 @@ static void pass_test_crash(u32 sum) {   /* (tests: SSBU_VK_TEST_CRASH, SSBU_VK_
     warm_crash_note("nvoglv64.dll");
     ExitProcess(0xC0000005u);
 }
+static int draw_guilty(const Pipe *e, u32 sum);   /* (below, with the suspects) */
 static void pipe_make(Pipe *e) {
     const PipeKey *k = &e->key;
     VkPipelineShaderStageCreateInfo st[2] = {
@@ -4428,7 +4430,7 @@ static void pipe_make(Pipe *e) {
                                         &ds, &cb, &dy, gfx_layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
     VkPipeline p;
     u32 sum = pipe_sum(e);
-    if (nskip_pipes && pipe_skip_listed(sum, e->wvs.hash, e->wps.hash)) {   /* (SSBU_VK_SKIP_PIPE: as one the driver could not make) */
+    if ((nskip_pipes && pipe_skip_listed(sum, e->wvs.hash, e->wps.hash)) || (!e->warm && draw_guilty(e, sum))) {   /* (SSBU_VK_SKIP_PIPE; passed over: as one the driver could not make) */
         InterlockedExchange(&e->state, 2);
         return;
     }
@@ -5989,7 +5991,6 @@ static void prepare_wait(void) {
     while (prep_state == 1) Sleep(20);
 }
 
-static int compute_guilty(u64 hash);
 static void warm_load(WarmShader *w) {
     char path[1200];
     prepare_wait();   /* (a cache that is not prepared for this translator is prepared now, before a file is missed) */
@@ -6250,6 +6251,21 @@ static int rec_guilty(const WarmRecord *r) {
 static int compute_guilty(u64 hash) {
     for (u32 i = 0; i < nguilty; i++) if (guilty_sums[i] == hash) return 1;
     return 0;
+}
+/* A draw's own pipeline is one that is passed over: not given to the driver either. What pass_give_up left out has its record's sum: as rec_is. */
+static int draw_guilty(const Pipe *e, u32 sum) {
+    if (!nguilty) return 0;
+    int is = compute_guilty(sum);
+    if (!is && e->key.depth == warm_z24 && warm_z24 != VK_FORMAT_D24_UNORM_S8_UINT) {
+        Pipe z = *e;
+        z.key.depth = VK_FORMAT_D24_UNORM_S8_UINT;
+        is = compute_guilty(pipe_sum(&z));
+    }
+    static volatile LONG told;
+    if (is && InterlockedIncrement(&told) <= 20)
+        fprintf(stderr, "[vulkan] a draw needs a pipeline the graphics driver stops at: not made, the draw is skipped: vs %016llx ps %016llx (sum %08x)\n",
+                (unsigned long long)e->wvs.hash, (unsigned long long)e->wps.hash, sum);
+    return is;
 }
 /* One record made (or left out, and counted).
  * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 6, 7, 8 or 9. */

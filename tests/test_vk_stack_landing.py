@@ -223,6 +223,37 @@ int main(void) {
             with open(old) as f:
                 self.assertEqual(f.read(), '1a2b3c4d\n0123456789abcdef\n')
 
+    def test_a_draw_does_not_give_the_driver_what_was_passed_over(self):
+        # (0.6.4) the preparation's list (<list>.passed-over: guilty_sums), asked for by a draw of the game's own: a pipeline by its sum,
+        # also by the shipped record's (Z24S8, drawn as D32S8 on a card without it), a compute program by its hash
+        guilty = block('static int compute_guilty(u64 hash) {', '/* One record made')
+        run = self.build_and_run(PRELUDE + r'''
+typedef enum { VK_FORMAT_D24_UNORM_S8_UINT = 129, VK_FORMAT_D32_SFLOAT_S8_UINT = 130 } VkFormat;
+typedef struct Pipe { struct { VkFormat depth; } key; struct { u64 hash; } wvs, wps; u32 is; } Pipe;
+static VkFormat warm_z24 = VK_FORMAT_D32_SFLOAT_S8_UINT;
+static u64 guilty_sums[4];
+static u32 nguilty;
+static u32 pipe_sum(const Pipe *e) { return e->is + (e->key.depth == VK_FORMAT_D24_UNORM_S8_UINT ? 0x1000 : 0); }
+''' + guilty + r'''
+int main(void) {
+    Pipe a = {{VK_FORMAT_D32_SFLOAT_S8_UINT}, {1}, {2}, 0x831aa03d}, b = a, c = a;
+    b.is = 0x500; c.is = 7;
+    printf("%d ", draw_guilty(&a, pipe_sum(&a)));
+    guilty_sums[0] = 0x831aa03d; guilty_sums[1] = 0x1500; guilty_sums[2] = 0x628b1312ccf3cda6ull; nguilty = 3;
+    printf("%d %d %d ", draw_guilty(&a, pipe_sum(&a)), draw_guilty(&b, pipe_sum(&b)), draw_guilty(&c, pipe_sum(&c)));
+    warm_z24 = VK_FORMAT_D24_UNORM_S8_UINT;
+    printf("%d %d %d\n", draw_guilty(&b, pipe_sum(&b)), compute_guilty(0x628b1312ccf3cda6ull), compute_guilty(0x628b1312ccf3cda7ull));
+    return 0;
+}
+''')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.split(), ['0', '1', '1', '0', '0', '1', '0'])
+        self.assertEqual(run.stderr.count('the draw is skipped'), 2)
+        for start, asked, given in (('static void pipe_make(Pipe *e) {', 'draw_guilty(e, sum)', 'vkCreateGraphicsPipelines('),
+                                    ('static void shader_make(VShader *s, const char *hlsl) {', 'compute_guilty(s->hash)', 'vkCreateComputePipelines(')):
+            made = block(start, '\n}\n')
+            self.assertLess(made.index(asked), made.index(given))
+
 
 if __name__ == '__main__':
     unittest.main()
