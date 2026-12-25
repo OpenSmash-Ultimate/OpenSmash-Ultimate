@@ -57,7 +57,7 @@ public sealed partial class MainWindow
         var p=RequireProject();if(!CanBuildSharedLauncher())throw new InvalidOperationException("The shared launcher sources are missing. Download the current launcher release.");
         UpdateState.Mark(UpdateState.LauncherMarker(p),DateTime.UtcNow.ToString("O"));
         Command command=p.Platform==DesktopPlatform.Windows
-            ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.PathIn("tools","rebuild_avalonia_after_update.ps1"),"-WaitForProcessId",Environment.ProcessId.ToString(),"-Repo",p.Root,"-LauncherPath",p.PathIn("OpenSmash.Avalonia.exe"),"-PendingMarker",UpdateState.LauncherMarker(p)],p.Root)
+            ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.PathIn("tools","rebuild_launcher_after_update.ps1"),"-WaitForProcessId",Environment.ProcessId.ToString(),"-Repo",p.Root,"-LauncherPath",p.PathIn("OpenSmash.exe"),"-PendingMarker",UpdateState.LauncherMarker(p)],p.Root)
             :new(p.Python,[p.PathIn("tools","rebuild_avalonia_after_update.py"),"--pid",Environment.ProcessId.ToString(),"--root",p.Root],p.Root);
         var info=command.StartInfo();info.CreateNoWindow=true;
         using var process=Process.Start(info)??throw new InvalidOperationException("Could not start the launcher rebuild helper.");Close();

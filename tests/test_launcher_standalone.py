@@ -13,7 +13,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILT = [ROOT / 'OpenSmash.Launcher' / 'bin' / 'publish' / 'OpenSmash.exe', ROOT / 'OpenSmash.exe']
+BUILT = [ROOT / 'OpenSmash.Launcher' / 'bin' / 'publish' / 'OpenSmash.exe']   # (the earlier Windows launcher; the root's is OpenSmash.Avalonia)
 EXE = next((p for p in BUILT if p.exists()), None) if os.name == 'nt' else None
 TOP = 'OpenSmash-Ultimate-main/'
 

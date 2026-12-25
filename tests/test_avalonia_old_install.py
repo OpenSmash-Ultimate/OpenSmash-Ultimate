@@ -1,11 +1,15 @@
 """The published shared launcher on an install that OpenSmash.exe (the Windows launcher) made and used, for real on a Windows
 desktop: both open it in turn and neither loses the other's settings, the shared launcher updates it to a newer release by
 itself (the installer's own update step, from a stand-in of GitHub on this PC), and OpenSmash.exe opens it again after that.
+Then the way every player gets it: a release whose OpenSmash.exe is the shared launcher, taken by the earlier OpenSmash.exe and
+by the shared launcher itself, which replaces its own file, starts again and goes on with the update.
 
 Made-up folders only. The installer's addresses are changed to the stand-in's and its last step, the game's build, is left out
 (it needs the game's files); its Python step is the real one and downloads Python. Pictures of the windows go to
 OPENSMASH_TEST_SCREENSHOT's folder, and into the log with OPENSMASH_TEST_LOG_PICTURES=1. Skipped off Windows and without both
-programs (tools/publish_avalonia.py --rid win-x64; dotnet publish OpenSmash.Launcher -p:Version=99.0.0 -o dist/old-launcher)."""
+programs (tools/publish_avalonia.py --rid win-x64; dotnet publish OpenSmash.Launcher -p:Version=99.0.0 -o dist/old-launcher). The
+release's needs two more: publish_avalonia.py with --version 99.0.0 --output-root dist/next, and OpenSmash.Launcher without a
+version into dist/older-launcher."""
 import base64
 import ctypes
 import hashlib
@@ -28,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == 'nt'
 NEW = ROOT / 'dist' / 'avalonia' / 'win-x64' / 'OpenSmash.Avalonia.exe'
 OLD = ROOT / 'dist' / 'old-launcher' / 'OpenSmash.exe'
+NEXT = ROOT / 'dist' / 'next' / 'win-x64' / 'OpenSmash.Avalonia.exe'
+OLDER = ROOT / 'dist' / 'older-launcher' / 'OpenSmash.exe'
 REPO = 'OpenSmash-Ultimate/OpenSmash-Ultimate'
 BEFORE, AFTER, TAG = 'a' * 40, 'b' * 40, 'v99.0.0'
 
@@ -67,6 +73,30 @@ def windows_of(pid):
         return True
     user32.EnumWindows(CALLBACK(visit), 0)
     return [window for _, window in sorted(found, reverse=True)]
+
+
+class Running:
+    """a program that this test did not start itself, asked as subprocess.Popen is"""
+    def __init__(self, pid):
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        self.pid, self.returncode, self.ask = pid, None, kernel32.GetExitCodeProcess
+        self.handle = kernel32.OpenProcess(0x1000, False, pid)   # (PROCESS_QUERY_LIMITED_INFORMATION; the handle keeps the exit code)
+
+    def poll(self):
+        code = wintypes.DWORD()
+        if self.ask(self.handle, ctypes.byref(code)) and code.value != 259:   # (STILL_ACTIVE)
+            self.returncode = code.value
+        return self.returncode
+
+
+def running(path):
+    """the ids of the processes that run this program file"""
+    script = "Get-CimInstance Win32_Process -Filter \"Name = '%s'\" | ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)\" }" % path.name
+    out = subprocess.run(['powershell', '-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + script],
+                         capture_output=True, text=True, encoding='utf-8', timeout=60).stdout
+    return [int(pid) for pid, _, exe in (line.partition('|') for line in out.splitlines()) if exe and Path(exe) == path]
 
 
 class GitHub(BaseHTTPRequestHandler):
@@ -123,6 +153,7 @@ class OldInstallTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f'http://127.0.0.1:{self.server.server_port}'
         self.env = dict(os.environ, OPENSMASH_SETTINGS_DIR=str(self.dir / 'settings'), OPENSMASH_SETUP_REPORTS='0',
+                        WEBVIEW2_USER_DATA_FOLDER=str(self.dir / 'webview'),   # (else the launchers' pages write into this PC's own)
                         OPENSMASH_GITHUB_API=self.base + '/api', OPENSMASH_GITHUB_WEB=self.base + '/web', OPENSMASH_SUPABASE_URL=self.base,
                         SSBU_BUILD_COMMIT_CHECK='0')   # (the made-up game does not say what it was built from)
         self.started = []
@@ -131,6 +162,8 @@ class OldInstallTests(unittest.TestCase):
         for p in self.started:
             if p.poll() is None:
                 subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], capture_output=True)
+        for pid in running(self.root / 'OpenSmash.exe'):   # (one that a launcher started: open, it keeps the next test's from opening)
+            subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True)
         self.server.shutdown()
         self.server.server_close()
         for _ in range(20):
@@ -148,7 +181,7 @@ class OldInstallTests(unittest.TestCase):
         self.assertIn(build, data)
         return data.replace(build, build + b"\n    Write-Host 'the stand-in build'; return\n")
 
-    def install(self):
+    def install(self, release=OLD):
         """a copy of this repository as an older release, used by OpenSmash.exe, and a newer release of it on the stand-in"""
         archive = subprocess.run(['git', 'archive', 'HEAD', '--', ':!tests', ':!ssbu-recomp'], cwd=ROOT, capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
@@ -164,7 +197,7 @@ class OldInstallTests(unittest.TestCase):
             for name, data in {**source, 'README.md': b'the newer release', 'tools/new_in_the_release.py': b'# new'}.items():
                 z.writestr(f'OpenSmash-Ultimate-{AFTER}/{name}', data)
         GitHub.zip = packed.getvalue()
-        exe = OLD.read_bytes()
+        exe = release.read_bytes()
         digest = hashlib.sha256(exe).hexdigest()
         GitHub.files = {'OpenSmash.exe': exe, 'OpenSmash.exe.sha256': f'{digest}  OpenSmash.exe', 'opensmash-release.json': json.dumps({
             'schema': 1, 'version': TAG[1:], 'commit': AFTER, 'channel': 'stable', 'launcher': {'windows-x64': {'file': 'OpenSmash.exe', 'sha256': digest}}, 'runtime': {}})}
@@ -247,6 +280,7 @@ class OldInstallTests(unittest.TestCase):
         self.install()
         self.commit(AFTER)   # (nothing to update: only what each does to the other's files)
         self.turn('OpenSmash.exe', '1-old')
+        self.assertTrue((self.dir / 'webview').is_dir(), 'its mod browser is in the made-up folder')
         self.turn('OpenSmash.Avalonia.exe', '2-new')
         self.turn('OpenSmash.exe', '3-old-again')
         self.turn('OpenSmash.Avalonia.exe', '4-new-again')
@@ -256,6 +290,15 @@ class OldInstallTests(unittest.TestCase):
         with (self.root / 'OpenSmash.exe').open('ab') as exe:
             exe.write(b'an older one')
         p = self.start('OpenSmash.Avalonia.exe')
+        self.updated(p)
+        self.close(p, 'OpenSmash.Avalonia.exe')
+        self.kept('updated')
+        self.turn('OpenSmash.exe', '7-old-after-update')
+        self.turn('OpenSmash.Avalonia.exe', '8-new-after-update')
+        print('asked:\n' + '\n'.join(self.server.asked))
+
+    def answered(self, p):
+        """p's question at the start, which its update waits for"""
         # (the made-up game lacks the plugin that mods need: that question comes first, and the update waits for its answer)
         self.wait('Python is ready', 240, lambda: (self.root / 'deps/venv/.opensmash-ready').is_file())
         time.sleep(8)
@@ -265,6 +308,10 @@ class OldInstallTests(unittest.TestCase):
         user32.keybd_event(0x1B, 0, 2, 0)
         time.sleep(3)
         self.picture('5-updating')
+
+    def updated(self, p):
+        """p brings the install to the release by itself"""
+        self.answered(p)
         self.wait('the sources are the release', 240, lambda: (self.root / 'tools/source_version.txt').read_text().startswith(AFTER) or p.poll() is not None)
         self.wait('the build after it', 420, lambda: 'the stand-in build' in self.text('build/logs/update_game_build.log') or p.poll() is not None)
         self.wait('the update ends', 60, lambda: not (self.root / 'config/update-game-build.pending').exists())
@@ -275,11 +322,31 @@ class OldInstallTests(unittest.TestCase):
         self.assertTrue((self.root / 'tools/new_in_the_release.py').is_file())
         self.assertFalse((self.root / 'tools/dropped_by_the_release.py').exists())
         self.assertEqual((self.root / 'OpenSmash.exe').read_bytes(), GitHub.files['OpenSmash.exe'], "the Windows launcher is the release's")
-        self.close(p, 'OpenSmash.Avalonia.exe')
-        self.kept('updated')
-        self.turn('OpenSmash.exe', '7-old-after-update')
-        self.turn('OpenSmash.Avalonia.exe', '8-new-after-update')
-        print('asked:\n' + '\n'.join(self.server.asked))
+
+    def takes_the_release(self, first, name):
+        self.install(NEXT)
+        exe = self.root / 'OpenSmash.exe'
+        shutil.copy2(first, exe)
+        p = self.start('OpenSmash.exe')
+        self.wait("the release's launcher in place", 240, lambda: exe.is_file() and exe.stat().st_size == NEXT.stat().st_size and exe.read_bytes() == NEXT.read_bytes())
+        self.wait('the one before it ends', 60, lambda: p.poll() is not None)
+        print(name, 'ended with', hex(p.returncode & 0xffffffff), flush=True)
+        successor = Running(self.wait('the new one runs', 60, lambda: running(exe))[0])
+        self.started.append(successor)
+        self.wait('the new one opens', 60, lambda: windows_of(successor.pid) or successor.poll() is not None)
+        self.updated(successor)
+        self.close(successor, 'OpenSmash.exe')
+        self.kept(name)
+        self.turn('OpenSmash.exe', name + '-again')
+        return p.returncode
+
+    @unittest.skipUnless(NEXT.is_file() and OLDER.is_file(), "needs the release's launcher and an earlier one")
+    def test_the_earlier_launcher_becomes_this_one(self):
+        self.takes_the_release(OLDER, '9-from-the-earlier-one')
+
+    @unittest.skipUnless(NEXT.is_file(), "needs the release's launcher")
+    def test_it_replaces_itself(self):
+        self.assertEqual(self.takes_the_release(NEW, '10-from-itself'), 0)
 
     def text(self, name):
         file = self.root / name

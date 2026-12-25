@@ -29,9 +29,7 @@ static class BootstrapChecks
         BootstrapSource Source(byte[] zip)=>new("OpenSmash-Ultimate/OpenSmash-Ultimate",new string('a',40),"https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/download/test/OpenSmash-Source.zip",Convert.ToHexString(SHA256.HashData(zip)));
         var deployment=new LauncherDeployment(launcher,DesktopPlatform.Windows);
         string alongside=Path.Combine(root,"alongside");Directory.CreateDirectory(alongside);
-        File.WriteAllText(Path.Combine(alongside,"OpenSmash.exe"),"production launcher");
-        string experimental=deployment.CopyInto(alongside);
-        check(Path.GetFileName(experimental)=="OpenSmash.Avalonia.exe"&&File.ReadAllText(Path.Combine(alongside,"OpenSmash.exe"))=="production launcher","experimental deployment preserves the shipping Windows launcher");
+        check(deployment.CopyInto(alongside)==Path.Combine(alongside,"OpenSmash.exe"),"a new install on Windows gets the launcher as OpenSmash.exe, the name its shortcuts and updates use");
         int index=0;
         string Parent()=>Path.Combine(root,"case "+(++index)+" ' & spaces");
         foreach(var (prefix,legacy) in new[]{("",false),("OpenSmash-test/",false),("Legacy-source/",true)})

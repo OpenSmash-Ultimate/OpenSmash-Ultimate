@@ -12,11 +12,13 @@ on:
   push:
     branches: [main]
     paths:
+      - 'OpenSmash.Avalonia/**'
       - 'OpenSmash.Launcher/**'
       - 'OpenSmash.Core/**'
       - 'locales/*.json'
       - 'media/opensmash.ico'
       - 'tools/build_launcher.ps1'
+      - 'tools/publish_avalonia.py'
       - '.github/workflows/launcher-main.yml'
   workflow_dispatch:
 
@@ -38,6 +40,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Build OpenSmash.exe
         shell: pwsh

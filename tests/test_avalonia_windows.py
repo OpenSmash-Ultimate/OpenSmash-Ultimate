@@ -75,7 +75,8 @@ class WindowsLauncherTests(unittest.TestCase):
         if launcher_open():
             self.skipTest('an OpenSmash launcher is open on this PC')
         self.dir = Path(tempfile.mkdtemp(prefix='opensmash-windows-')).resolve()
-        self.env = dict(os.environ, OPENSMASH_SETTINGS_DIR=str(self.dir / 'settings'), OPENSMASH_SETUP_REPORTS='0')
+        self.env = dict(os.environ, OPENSMASH_SETTINGS_DIR=str(self.dir / 'settings'), OPENSMASH_SETUP_REPORTS='0',
+                        WEBVIEW2_USER_DATA_FOLDER=str(self.dir / 'webview'))   # (else the launchers' pages write into this PC's own)
         self.started = []
 
     def tearDown(self):

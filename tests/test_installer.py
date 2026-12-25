@@ -1012,6 +1012,22 @@ class InstallerDecisionTests(unittest.TestCase):
         for helper in ('tools/rebuild_launcher_after_update.ps1', 'tools/rebuild-all.ps1'):
             self.assertIn('-LauncherOnly', (ROOT / helper).read_text(encoding='utf-8'), helper)
 
+    def test_shortcuts_on_the_desktop_and_in_the_start_menu(self):
+        with tempfile.TemporaryDirectory() as root:
+            places = [os.path.join(root, 'desk'), os.path.join(root, 'programs')]
+            for place in places:
+                os.mkdir(place)
+            Path(root, 'OpenSmash.exe').write_bytes(b'MZ')
+            step = (f"$Root = '{root}'; function Get-DesktopFolder {{ '{places[0]}' }}; function Get-ProgramsFolder {{ '{places[1]}' }}; "
+                    "Step-Extras @{ Shortcut = $%s; Firewall = $false }; ")
+            ps_text(step % 'false')
+            self.assertEqual([os.listdir(place) for place in places], [[], []])
+            out = ps_text(step % 'true')
+            names = ['OpenSmash-Launcher.lnk', 'OpenSmash-Ultimate.lnk']
+            self.assertEqual(sorted(os.listdir(places[0])), names, out)
+            self.assertEqual(sorted(os.listdir(os.path.join(places[1], 'OpenSmash'))), names, out)
+            self.assertIn('already there', ps_text(step % 'true'))
+
     def test_sha256(self):
         with tempfile.TemporaryDirectory() as root:
             Path(root, 'f').write_bytes(b'abc')

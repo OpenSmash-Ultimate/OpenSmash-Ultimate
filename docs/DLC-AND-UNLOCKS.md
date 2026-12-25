@@ -27,7 +27,7 @@ The build extracts and compiles the 98 modules in the game archive's `prebuilt:/
 
 Without `aoc.cfg`, the game sees no DLC. **With `OpenSmash.exe`**, put your DLC `.nsp` files in the game folder you give it (loose, or in a folder named `dlc` there), next to the game and its 13.0.5 update, and run it: it makes `aoc.cfg` itself, and reads the DLC again each time it runs, so DLC added after the first build counts too. With an emulator's installed-content folder (yuzu's or Ryujinx's `registered`), install the DLC in the emulator and give that folder.
 
-**DLC you get after the install:** in the launcher, open **Settings → DLC** (**Settings → Manage Install → DLC** in the Windows launcher) and press **Add DLC files** (your `.nsp` or `.nsz` files, or an `.xci` with the DLC in it) or **Add a folder** (a folder of them, or an emulator's `registered` folder). The launcher uses the keys folder of the install (it asks for one if that folder is gone), checks that each file is an add-on content of Super Smash Bros. Ultimate, and adds it to `aoc.cfg`: the DLC already on stays on. Nothing is copied and nothing is built again: the game reads the list when it starts. The tab shows how many add-on contents are on. A later update that reads the game folder's DLC again adds to this list instead of replacing it (`nca.py aoc-cfg --merge`).
+**DLC you get after the install:** in the launcher, open **Settings → Manage Install → DLC** and press **Add DLC files** (your `.nsp` or `.nsz` files, or an `.xci` with the DLC in it) or **Add a folder** (a folder of them, or an emulator's `registered` folder). The launcher uses the keys folder of the install (it asks for one if that folder is gone), checks that each file is an add-on content of Super Smash Bros. Ultimate, and adds it to `aoc.cfg`: the DLC already on stays on. Nothing is copied and nothing is built again: the game reads the list when it starts. The tab shows how many add-on contents are on. A later update that reads the game folder's DLC again adds to this list instead of replacing it (`nca.py aoc-cfg --merge`).
 
 To make `aoc.cfg` by hand from your own DLC files:
 
@@ -61,9 +61,9 @@ Without it, the game keeps announcing things you unlocked: a new challenger, a f
 - the Mii Fighter outfits that are not paid add-ons, the Vault's movies, and the "how to play" pages a mode shows the first time;
 - the milestones and notices the game would add for these, marked as already shown.
 
-It is **on by default**. The launcher (`OpenSmash.exe`, and the Linux and macOS launcher) applies it **before each start of the game**, only while the game is closed. Once the save is complete, it changes nothing.
+It is **on by default**. The launcher applies it **before each start of the game**, only while the game is closed. Once the save is complete, it changes nothing.
 
-- **To turn it off:** in `OpenSmash.exe`, **Settings → Game → Complete save → Off**. The Linux and macOS launcher has no switch for it yet: write `off` in `config/complete_save.txt`. The environment variable `SSBU_COMPLETE_SAVE=0` turns it off too (`1` turns it on), whatever the setting says.
+- **To turn it off:** **Settings → Game → Complete save → Off** in the launcher, or write `off` in `config/complete_save.txt`. The environment variable `SSBU_COMPLETE_SAVE=0` turns it off too (`1` turns it on), whatever the setting says.
 - **What it did:** `build\complete_save.log`.
 - **Backup:** before it changes your save, it copies it to `save_backups\system_data.bin.before-complete-<date>`. To undo, close the game and copy that file back over `save\0123456789abcdeffedcba9876543210\save_data\system_data.bin`, then turn the complete save off.
 

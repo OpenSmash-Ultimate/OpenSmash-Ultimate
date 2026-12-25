@@ -119,6 +119,14 @@ jobs:
           retention-days: 14
       - if: ${{ !inputs.windows_only }}
         run: python -m unittest discover -s tests -p test_avalonia_side_by_side.py
+      # OpenSmash.exe as the release and a player's PC build it
+      - if: runner.os == 'Windows' && (!inputs.windows_only || inputs.windows_only == 'old-install')
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_launcher.ps1
+          $said = & ./OpenSmash.exe --source-info | Out-String
+          if ($said -notmatch 'Revision') { throw "OpenSmash.exe is not the shared launcher: $said" }
+          Remove-Item OpenSmash.exe
       - if: ${{ !inputs.windows_only || inputs.windows_only == 'old-install' }}
         run: python tools/publish_avalonia.py --rid ${{ matrix.rid }}
       # an install that OpenSmash.exe made, opened by both launchers in turn and updated by this one
@@ -126,6 +134,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet publish OpenSmash.Launcher -c Release -p:Version=99.0.0 -o dist/old-launcher
+          dotnet publish OpenSmash.Launcher -c Release -o dist/older-launcher
+          python tools/publish_avalonia.py --rid win-x64 --version 99.0.0 --output-root dist/next
           python -X utf8 -u tests/test_avalonia_old_install.py -v
         env:
           OPENSMASH_TEST_SCREENSHOT: ${{ runner.temp }}/pages/page.png

@@ -1,10 +1,10 @@
-# The OpenSmash launcher (OpenSmash.Launcher, OpenSmash.exe), built here so players need no .NET SDK: the
+# The OpenSmash launcher (OpenSmash.Avalonia, OpenSmash.exe), built here so players need no .NET SDK: the
 # installer (tools/install_opensmash.ps1, Step-Launcher) downloads releases/latest/download/OpenSmash.exe and
 # checks it against OpenSmash.exe.sha256 beside it. Nothing in it comes from the game. A tag v<n> or
 # launcher-v<n> publishes both to that tag's release (a plain v<major>.<minor>.<patch> tag is the real release that becomes
 # "latest"; a tag with a suffix such as -alpha.1 is a prerelease and never takes "latest", so the download URL above keeps working); a manual run keeps them as the run's artifact.
 # This one exe is what players download and what old installs self-update from (one asset, one name). Alone, it gets the project from GitHub into a folder, makes the
-# shortcuts and opens the launcher there (OpenSmash.Launcher\FirstRunForm.cs).
+# shortcuts and opens the launcher there (OpenSmash.Avalonia/Bootstrap.cs).
 name: Launcher release
 
 on:
@@ -25,6 +25,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Build OpenSmash.exe
         shell: pwsh

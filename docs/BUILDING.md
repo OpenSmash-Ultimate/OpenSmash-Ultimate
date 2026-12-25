@@ -218,7 +218,7 @@ When it's finished, go to [step 15](#step-15-play). Steps 6–14 below do the sa
 
 ### Rebuild the game and launcher
 
-In the Windows launcher, open **Settings → Manage Install → Update** and choose **Build game + launcher**. The status bar shows the build's live progress. The game build and launcher publish are incremental; only changed inputs are rebuilt. When publishing finishes, the launcher closes and the new `OpenSmash.exe` opens.
+In the launcher, open **Settings → Manage Install → Update** and choose **Rebuild OpenSmash**. The status bar shows the build's live progress. The game build is incremental; only changed inputs are rebuilt. With the .NET 8 SDK installed, the launcher then closes, builds itself and opens again; without it, only the game is rebuilt.
 
 To run the same process outside the launcher, use PowerShell in the repository folder:
 
@@ -226,7 +226,7 @@ To run the same process outside the launcher, use PowerShell in the repository f
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\rebuild-all.ps1
 ```
 
-This needs the .NET 8 SDK to publish `OpenSmash.exe`; the game build also needs the tools and folders described above.
+This needs the .NET 8 SDK and Python to build `OpenSmash.exe` (without the SDK it takes the latest release's); the game build also needs the tools and folders described above.
 
 ### Step 6: Open PowerShell in the OpenSmash folder
 
