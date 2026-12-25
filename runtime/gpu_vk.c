@@ -8242,7 +8242,8 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
     }
 
     if (key.depth == VK_FORMAT_UNDEFINED && ncolor == 1 && key.color[0] == VK_FORMAT_R8G8B8A8_SRGB && key.blend[0][0] &&
-        key.blend[0][5] == VK_BLEND_FACTOR_ZERO && key.blend[0][6] == VK_BLEND_FACTOR_DST_ALPHA)
+        rts[0]->width >= 1280 && key.blend[0][5] == VK_BLEND_FACTOR_ZERO &&   /* (the last factor: an effect's; or one of the two of a KO burst's) */
+        (key.blend[0][6] == VK_BLEND_FACTOR_DST_ALPHA || key.blend[0][6] == VK_BLEND_FACTOR_ONE || key.blend[0][6] == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA))
         odd_target_note(rts[0], &key, vs->hash, ps ? ps->hash : 0);
 
     /* (draws after one another mostly have the same state: the last one's pipeline without the lookup) */
