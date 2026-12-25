@@ -6,7 +6,8 @@ rule without exceptions needs no reading of the code's paths. A player's install
     python tools/upper_halves_check.py <install folder>     (exit code 1: a function has one; 2: not every object
                                                              the game library was linked from was there to read)
 
-Not looked at: objects of our own compiler (*_occ.obj: it has no 32-byte instruction), the runtime's and the codecs' (they
+Not looked at: objects of our own compiler (g0002_occ.obj and so on: it has no 32-byte instruction; g_occ.obj, the helpers
+it leaves to clang, is read), the runtime's and the codecs' (they
 keep some, none over a write to the game's memory in a fight: 25/12/2026) and the C library's (off at the start)."""
 import os
 import re
@@ -17,6 +18,8 @@ from concurrent.futures import ProcessPoolExecutor
 # The first bytes of a VEX instruction with its L bit (32 bytes): C5 and a byte with bit 2, or C4, a map and a byte with bit 2.
 WIDE = re.compile(rb'\xc5[' + b''.join(re.escape(bytes([b])) for b in range(256) if b & 4) + rb']|\xc4[\x01-\xff][' +
                   b''.join(re.escape(bytes([b])) for b in range(256) if b & 4) + rb']', re.S)
+
+OWN = re.compile(r'g\d+_occ\.obj$')   # (our own compiler's object, by its name: tools/occ_build.py)
 
 
 def functions(data):
@@ -75,7 +78,7 @@ def game_objects(tree):
     nro = os.path.join(build, 'nro')
     folders += [os.path.join(nro, n) for n in sorted(os.listdir(nro))] if os.path.isdir(nro) else []
     return [os.path.join(d, n) for d in folders if os.path.isdir(d) for n in sorted(os.listdir(d))
-            if n.endswith('.obj') and not n.endswith('_occ.obj')]
+            if n.endswith('.obj') and not OWN.match(n)]
 
 
 def linked(tree):
@@ -88,7 +91,7 @@ def linked(tree):
                 listed = {os.path.normcase(os.path.abspath(os.path.join(tree, line.strip().strip('"')))) for line in f if line.strip().strip('"').endswith('.obj')}
             build = os.path.normcase(os.path.abspath(os.path.join(tree, 'build'))) + os.sep
             game = re.compile(r'(main|rtld|sdk|subsdk[^\\/]*|nro[\\/][^\\/]+)[\\/][^\\/]+$')
-            return {p for p in listed if p.startswith(build) and game.match(p[len(build):]) and not p.endswith('_occ.obj')}
+            return {p for p in listed if p.startswith(build) and game.match(p[len(build):]) and not OWN.match(os.path.basename(p))}
     return None
 
 
