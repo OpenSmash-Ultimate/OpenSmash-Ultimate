@@ -6956,7 +6956,7 @@ __attribute__((noinline)) void rb_job_kick(Cpu *c, GuestFn *orig) {
  * or the auto test (they own the savestates); every pad is read live then (no tape). The hidden frames
  * run as a catch-up's (rb_fast: not shown, not paced; with rb_fast 1, so no presentation work is left
  * out: the camera and the HUD go on in the real frames); the sound queued in the frames thrown away
- * goes at the load (ipc_audio.c's splice, SSBU_RB_AUDIO_SPLICE). A load refused leaves the predicted
+ * is mixed over after the load (ipc_audio.c's splice, SSBU_RB_AUDIO_SPLICE). A load refused leaves the predicted
  * frames as the real ones (counted); a save refused makes that frame a normal one.
  * SSBU_RA_TRACE=<file> (tests, with or without run-ahead): per fight safe point, "R <logic frame> <fight
  * hash> <player 1's status> <motion>" for a real state, "S <frame shown> <logic frame> <hash> <status>

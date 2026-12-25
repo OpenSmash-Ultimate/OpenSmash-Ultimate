@@ -55,7 +55,8 @@
 
 static struct {
     u8 ring[RING];
-    u64 wpos, rpos;                               /* bytes appended / taken by the device, ever */
+    u64 wpos, rpos;                               /* the queue's end / bytes taken by the device, ever */
+    u64 mix;                                      /* where the next append goes: wpos, but behind it after a rollback (audio_rb_load) */
     struct { u64 tag, end; } held[MAX_BUFFERS];   /* appended, not reported played yet; oldest first */
     u32 head, count;
     u64 released[MAX_BUFFERS * 2];
@@ -67,7 +68,6 @@ static struct {
     u32 lead;        /* bytes */
     u64 dry_count;
     f32 volume;
-    u64 skip;        /* (rollback build, M6: bytes of the next appends already heard: dropped, audio_rb_load) */
     CRITICAL_SECTION lock;
 } audio = {.volume = 1.0f};
 static volatile LONG master = -1;   /* the master volume, % (-1: not read yet) */
@@ -576,18 +576,20 @@ static void append(u64 desc, u64 tag) {
     test_tap(P(u8, addr + offset), size);
     EnterCriticalSection(&audio.lock);
     int any;
-    if (!audio.output || audio.count == MAX_BUFFERS || audio.wpos + size - audio.rpos > RING) {
+    if (!audio.output || audio.count == MAX_BUFFERS || (audio.mix + size > audio.rpos && audio.mix + size - audio.rpos > RING)) {
         /* no device (or saturated): hand the buffer straight back */
         if (audio.nreleased < MAX_BUFFERS * 2) audio.released[audio.nreleased++] = tag;
         any = 1;
     } else {
         const u8 *src = P(u8, addr + offset);
         /* (rollback build, M6: after a load, the game mixes again what the device already played since the
-         * save: that much is left out, so the sound neither repeats nor misses a beat) */
-        u64 drop = audio.skip < size ? audio.skip : size;
-        audio.skip -= drop; src += drop; size -= drop;
+         * save: that much is left out, so the sound neither repeats nor misses a beat; the rest goes over
+         * what is still queued of the run before) */
+        u64 end = audio.mix + size, drop = audio.rpos > audio.mix ? audio.rpos - audio.mix : 0;
+        if (drop > size) drop = size;
+        src += drop; size -= drop;
         for (u64 done = 0; done < size;) {
-            u32 at = (u32)((audio.wpos + done) % RING), k = (u32)(size - done);
+            u32 at = (u32)((audio.mix + drop + done) % RING), k = (u32)(size - done);
             if (k > RING - at) k = RING - at;
             memcpy(audio.ring + at, src + done, k);
             f32 gain = audio.volume * (f32)audio_master_volume() / 100.0f;
@@ -600,9 +602,10 @@ static void append(u64 desc, u64 tag) {
             }
             done += k;
         }
-        audio.wpos += size;
+        audio.mix = end;
+        if (end > audio.wpos) audio.wpos = end;
         audio.held[(audio.head + audio.count) % MAX_BUFFERS].tag = tag;
-        audio.held[(audio.head + audio.count) % MAX_BUFFERS].end = audio.wpos;
+        audio.held[(audio.head + audio.count) % MAX_BUFFERS].end = end;
         audio.count++;
         any = release_due();
     }
@@ -737,10 +740,13 @@ IpcObject *service_audio(const char *name) {
  * M6, the sound itself: a load puts the game's mixer back to the save, and it mixes that stretch
  * again, while what it mixed the first time was still queued and partly played: every rollback
  * repeated a slice of sound (33-117 ms; 150-200 rollbacks a match on the PC ahead). Now the save
- * keeps how far the queue was written (wpos); a load drops what was queued since and not yet played
- * (the run again mixes it right), and what was played since is left out of the next appends (skip),
- * so the sound goes on from where the device is, without a repeat or a gap. SSBU_RB_AUDIO_SPLICE=0:
- * as before. */
+ * keeps how far the mixer was (mix); a load puts it back there. What was queued since and not yet
+ * played stays until the run again writes over it, and what was played since is left out of the next
+ * appends, so the sound goes on from where the device is, without a repeat or a gap.
+ * (0.6.4: up to 0.6.3 the load threw the queued sound away at once. The queue is about 55 ms, so a
+ * rollback of 4 frames or more left it empty while the frames ran again: a hole at about every second
+ * one, on every system, 600 to 3,200 in a three minute fight on a bad line.)
+ * SSBU_RB_AUDIO_SPLICE=1: that way; 0: no splice at all, every rollback repeats a slice. */
 typedef struct AudioSave { struct { u64 tag, end; } held[MAX_BUFFERS]; u32 head, count; u64 released[MAX_BUFFERS * 2]; u32 nreleased; u64 wpos; } AudioSave;
 static long long splice_loads;
 static u64 splice_dropped, splice_skipped;
@@ -752,7 +758,7 @@ void *audio_rb_save(void) {
     s->head = audio.head; s->count = audio.count;
     memcpy(s->released, audio.released, sizeof s->released);
     s->nreleased = audio.nreleased;
-    s->wpos = audio.wpos - audio.skip;   /* (where the mixer is on the queue's timeline: a skip still owed, it is that far behind the queue) */
+    s->wpos = audio.mix;
     LeaveCriticalSection(&audio.lock);
     return s;
 }
@@ -761,24 +767,25 @@ void audio_rb_load(const void *p) {
     const AudioSave *s = p;
     if (!audio.event) return;
     static int splice = -1;
-    if (splice < 0) { const char *e = getenv("SSBU_RB_AUDIO_SPLICE"); splice = !(e && *e == '0'); }
+    if (splice < 0) { const char *e = getenv("SSBU_RB_AUDIO_SPLICE"); splice = e && (*e == '0' || *e == '1') ? *e - '0' : 2; }
     EnterCriticalSection(&audio.lock);
     memcpy(audio.held, s->held, sizeof s->held);
     audio.head = s->head; audio.count = s->count;
     memcpy(audio.released, s->released, sizeof s->released);
     audio.nreleased = s->nreleased;
     u64 dropped = 0, skip = 0;
-    if (splice && s->wpos && audio.wpos - audio.skip >= s->wpos) {   /* (the mixer now at or past where it was at the save) */
-        u64 cut = s->wpos > audio.rpos ? s->wpos : audio.rpos;   /* (written since the save and not played: goes) */
-        if (audio.wpos > cut) { dropped = audio.wpos - cut; audio.wpos = cut; }
-        skip = audio.rpos > s->wpos ? audio.rpos - s->wpos : 0;  /* (played since the save: the run again's first bytes) */
-        audio.skip = skip;
+    if (splice && s->wpos && audio.mix >= s->wpos) {   /* (the mixer now at or past where it was at the save) */
+        u64 cut = s->wpos > audio.rpos ? s->wpos : audio.rpos;   /* (from here on what is queued gets mixed again) */
+        if (audio.wpos > cut) dropped = audio.wpos - cut;
+        if (splice == 1) audio.wpos = cut;
+        audio.mix = s->wpos;
+        skip = audio.rpos > s->wpos ? audio.rpos - s->wpos : 0;   /* (played since the save) */
         splice_loads++; splice_dropped += dropped; splice_skipped += skip;
     }
     LeaveCriticalSection(&audio.lock);
     if (splice_loads && (splice_loads <= 3 || splice_loads % 200 == 0))
-        fprintf(stderr, "[audio] rollback %lld: %.1f ms of sound queued since the save dropped, %.1f ms already heard left out of the run again "
-                "(so far: %.1f s dropped, %.1f s left out)\n", splice_loads, dropped / (double)(RATE / 1000 * FRAME), skip / (double)(RATE / 1000 * FRAME),
+        fprintf(stderr, "[audio] rollback %lld: %.1f ms of sound queued since the save mixed again, %.1f ms already heard left out "
+                "(so far: %.1f s mixed again, %.1f s left out)\n", splice_loads, dropped / (double)(RATE / 1000 * FRAME), skip / (double)(RATE / 1000 * FRAME),
                 splice_dropped / (double)(RATE * FRAME), splice_skipped / (double)(RATE * FRAME));
     if (audio.event) kernel_signal_event(audio.event);
 }
